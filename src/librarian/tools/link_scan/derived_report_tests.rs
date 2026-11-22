@@ -330,6 +330,9 @@ async fn link_scan_reports_hex_ids_by_the_lint_verdict_live_with_their_key_dead_
         hint.contains("cite_as") && hint.contains("dead"),
         "the hint names the split: {hint}"
     );
+    // E4d Task 5 (t4m12): only a NON-EMPTY catalog calls an id dead; an empty one calls none.
+    // mutation: say "one it does not hold is a dead_id" again.
+    assert!(hint.contains("a non-empty old catalog"), "{hint}");
 
     // An empty old catalog (CI's case) calls no id dead, as `audit_doc_refs` does not.
     let empty = derived_ctx(plain(&root), &[]);
@@ -521,4 +524,67 @@ async fn the_agent_texts_on_the_derived_path_send_no_caller_to_a_write_mode_link
         ),
         "{old_recoverable}"
     );
+}
+
+/// E4d Task 5: the guide text a `link_scan` call is delivered (librarian) and the one a tracker
+/// `doc(link)` is delivered (tracker-conventions) say what a derived-index checkout does, read from
+/// the code: `write=true` is refused there (a real call's refusal), and the reference names every
+/// top-level field the derived report gives that the old report does not.
+// mutation: drop the derived-index clause from either section.
+#[tokio::test]
+async fn the_guides_delivered_to_link_scan_and_to_a_tracker_link_say_what_the_derived_path_does() {
+    use crate::prompts::guide_index::GUIDE_INDEX;
+    use std::collections::BTreeSet;
+
+    let sections = |topic: &str, sel: &str, result: Value| -> String {
+        GUIDE_INDEX
+            .match_sections(topic, Some(sel), &result)
+            .iter()
+            .map(|s| s.body)
+            .collect()
+    };
+    let reference = sections("librarian", "librarian.link_scan", json!({}));
+    let cross_linking = sections(
+        "tracker-conventions",
+        "doc.link",
+        json!({"abs_path": "docs/trackers/x.md"}),
+    );
+    assert!(!reference.is_empty() && !cross_linking.is_empty());
+
+    let (_tmp, root) = citing_fixture();
+    let ctx = derived_ctx(plain(&root), &[]);
+    let derived = super::call(&ctx, json!({})).await.unwrap();
+    let refused = refusal(super::call(&ctx, json!({"write": true})).await.unwrap_err());
+    assert!(refused.contains("write=true is refused"), "{refused}");
+
+    let tmp = tempfile::tempdir().unwrap();
+    let old_root = std::fs::canonicalize(tmp.path()).unwrap().join("old");
+    committed_checkout(&old_root, &[("docs/a.md", "# A\n\nSee Z-1.\n")]);
+    let old_ctx = checkout_ctx(&old_root, &[row(&old_root, "docs/a.md")]);
+    assert!(
+        derived_checkout(&old_ctx).unwrap().is_none(),
+        "precondition"
+    );
+    let old = super::call(&old_ctx, json!({})).await.unwrap();
+
+    let keys = |r: &Value| -> BTreeSet<String> { r.as_object().unwrap().keys().cloned().collect() };
+    let added: Vec<String> = keys(&derived).difference(&keys(&old)).cloned().collect();
+    assert!(!added.is_empty(), "{derived:#}");
+    for field in &added {
+        assert!(
+            reference.contains(&format!("`{field}`")),
+            "the reference names `{field}`, which the derived report gives:\n{reference}"
+        );
+    }
+    let says_refused = |text: &str| {
+        text.split(". ").any(|s| {
+            s.contains("derived-index checkout") && s.contains("write=true") && s.contains("refuse")
+        })
+    };
+    for (name, text) in [("reference", &reference), ("cross-linking", &cross_linking)] {
+        assert!(
+            says_refused(text),
+            "the {name} text says write=true is refused on a derived-index checkout:\n{text}"
+        );
+    }
 }

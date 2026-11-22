@@ -43,9 +43,9 @@ impl Tool for Librarian {
              legibility_scan: rank refactor candidates from usage.db friction + the \
              AST symbol index; writes the legibility-backlog tracker, auto-closing \
              refactored ones. write=false for a dry-run JSON. \
-             link_scan: report citations (dangling, ambiguous, cross-repo, \
-             legacy forms); write=true materializes/prunes rel=\"cites\" edges, \
-             refused on a derived-index checkout. \
+             link_scan: report citations (dangling, ambiguous, cross-repo; \
+             legacy forms on a derived-index checkout); write=true materializes/prunes \
+             rel=\"cites\" edges, refused there. \
              doctor: catalog/statement/bug-record/augmentation checks (read-only \
              by default): abs_path form, ADS colons, '..' segments, missing \
              files; commits.git_root form; worktree-scoped rows; frontmatter id \
@@ -289,7 +289,10 @@ fn ignored_params_hint(action: &str, keys: &[String]) -> String {
             "reindex" => {
                 " reindex has no per-file scope; `repo` restricts it to one workspace root."
             }
-            "link_scan" => " link_scan has no per-file scope; `scope` and `limit` bound it.",
+            "link_scan" => {
+                " link_scan has no per-file scope; `scope` and `limit` bound it, except on a \
+                 derived-index checkout, which takes scope=\"project\" only and leaves `limit` unused."
+            }
             _ => "",
         });
     }
@@ -538,6 +541,32 @@ mod tests {
         assert!(ignored_params_hint("audit_doc_refs", &keys).contains("paths=["));
         assert!(ignored_params_hint("reindex", &keys).contains("`repo`"));
         assert!(ignored_params_hint("link_scan", &keys).contains("`scope`"));
+        // E4d Task 5 (t4m2): on a derived-index checkout `limit` is unused and `scope` is
+        // `project` only, so the hint must not say both bound the scan there.
+        // mutation: drop the derived-index clause from the link_scan hint.
+        let link_scan = ignored_params_hint("link_scan", &keys);
+        assert!(
+            link_scan.contains("derived-index checkout") && link_scan.contains("unused"),
+            "{link_scan}"
+        );
+    }
+
+    /// E4d Task 5 (t4m3): `legacy_forms` exists only in the derived report, so the description
+    /// names legacy forms only for a derived-index checkout; the old report has no such field.
+    // mutation: list "legacy forms" among the findings of both paths again.
+    #[test]
+    fn the_description_names_legacy_forms_only_for_a_derived_index_checkout() {
+        let desc = Librarian.description();
+        let clause = desc
+            .split("link_scan:")
+            .nth(1)
+            .and_then(|rest| rest.split("doctor:").next())
+            .unwrap();
+        assert!(
+            clause.contains("legacy forms on a derived-index checkout"),
+            "{clause}"
+        );
+        assert_eq!(clause.matches("legacy forms").count(), 1, "{clause}");
     }
 
     /// BUG 27d66ed4f2d89fa4: a key the schema declares, sent to an action that does not read

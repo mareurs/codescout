@@ -2104,3 +2104,91 @@ async fn entry_prefix_declared_twice_names_its_rival_by_rel_path_on_the_derived_
         "{old}"
     );
 }
+
+/// Whether one sentence of `text` (split at ". ") holds every one of `needles`.
+fn a_sentence_holds(text: &str, needles: &[&str]) -> bool {
+    text.split(". ")
+        .any(|sentence| needles.iter().all(|n| sentence.contains(n)))
+}
+
+/// E4d Task 5: the guide sections a `doctor` call is delivered state what its derived-path report
+/// holds, read from the code and not copied: every `summary` field a derived run adds to the old
+/// path's, the two key checks, every `served` source, the unit `by_check.duplicate_key` counts
+/// (one row per holder, P11), when a key check is a `by_check` key (P18), and which store serves a
+/// `pending` or `failed` checkout (P17).
+// mutation: delete the derived-path paragraph of the librarian guide's doctor section.
+#[tokio::test]
+async fn the_guide_a_doctor_call_is_delivered_names_the_derived_report_the_code_gives() {
+    use super::population::Source;
+    use crate::librarian::derived::testkit::opted_in;
+    use crate::librarian::tools::testfixture::{derived_ctx, plain};
+    use std::collections::BTreeSet;
+
+    let guide: String = crate::prompts::guide_index::GUIDE_INDEX
+        .match_sections("librarian", Some("librarian.doctor"), &json!({}))
+        .iter()
+        .map(|s| s.body)
+        .collect();
+    assert!(!guide.is_empty(), "doctor is delivered librarian sections");
+
+    let (_tmp, root) = opted_in(&[("docs/a/dup.md", KEY_DOC), ("docs/b/dup.md", KEY_DOC)]);
+    let derived = call(&derived_ctx(plain(&root), &[]), json!({}))
+        .await
+        .unwrap();
+    let old_tmp = tempfile::tempdir().unwrap();
+    let old = call(&project_ctx(old_tmp.path()), json!({})).await.unwrap();
+
+    let keys = |r: &Value| -> BTreeSet<String> {
+        r["summary"].as_object().unwrap().keys().cloned().collect()
+    };
+    let added: Vec<String> = keys(&derived).difference(&keys(&old)).cloned().collect();
+    assert!(
+        !added.is_empty(),
+        "a derived run adds summary fields: {derived:#}"
+    );
+    for field in &added {
+        assert!(
+            guide.contains(&format!("summary.{field}")),
+            "the guide names `summary.{field}`, which a derived run gives:\n{guide}"
+        );
+    }
+    for check in Check::ALL.iter().filter(|c| c.is_derived_path_only()) {
+        assert!(
+            guide.contains(&format!("`{}`", check.as_str())),
+            "the guide names the key check `{}`:\n{guide}",
+            check.as_str()
+        );
+    }
+    for source in [
+        Source::Derived,
+        Source::OldCatalog,
+        Source::Pending,
+        Source::Failed,
+    ] {
+        let value = serde_json::to_value(source).unwrap();
+        let value = value.as_str().unwrap();
+        assert!(
+            guide.contains(&format!("`{value}`")),
+            "the guide names the served source `{value}`:\n{guide}"
+        );
+    }
+
+    let holders = rows_of(&derived, "duplicate_key").len();
+    assert_eq!(holders, 2, "{derived:#}");
+    assert_eq!(derived["summary"]["by_check"]["duplicate_key"], holders);
+    assert!(
+        a_sentence_holds(&guide, &["duplicate_key", "holder"]),
+        "the guide gives the unit `by_check.duplicate_key` counts:\n{guide}"
+    );
+    assert!(
+        a_sentence_holds(
+            &guide,
+            &["by_check", "at least one checkout", "summary.not_run"]
+        ),
+        "the guide says when a key check is a `by_check` key:\n{guide}"
+    );
+    assert!(
+        a_sentence_holds(&guide, &["`pending`", "old catalog"]),
+        "the guide says which store serves a pending or failed checkout:\n{guide}"
+    );
+}

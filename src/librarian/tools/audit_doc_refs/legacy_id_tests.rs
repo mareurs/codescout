@@ -143,6 +143,27 @@ async fn a_dead_hex_id_keeps_artifact_missing_on_the_derived_path() {
     assert_eq!(answer["exit_code"], 1, "a dead id still gates: {answer}");
 }
 
+/// E4d Task 5 (t1m2): the self-citation carve-out holds on the derived path. A document the
+/// non-empty catalog does not hold yet (a new file) that quotes its own id stays `Resolved`; without
+/// the carve-out the id is one the catalog lacks, so `ArtifactMissing` at High would gate it.
+// mutation: remove the own-id branch of `legacy_id_verdict`.
+#[tokio::test]
+async fn a_document_quoting_its_own_id_stays_resolved_on_the_derived_path() {
+    let (_tmp, root) = checkout();
+    let own = id_at(&root, "docs/new.md");
+    write(&root, "docs/new.md", &format!("# New\n\nid: `{own}`\n"));
+    let ctx = derived_ctx(plain(&root), &[row(&root, "docs/plan.md")]);
+
+    let answer = audit(&ctx, &["docs/new.md"], "high").await;
+    let found = id_findings(&answer);
+
+    assert_eq!(found.len(), 1, "{answer}");
+    assert_eq!(found[0]["raw_ref"], own.as_str(), "{answer}");
+    assert_eq!(found[0]["verdict"], "resolved", "{answer}");
+    assert_eq!(answer["exit_code"], 0, "{answer}");
+    assert_eq!(answer["n_refs_broken"], 0, "{answer}");
+}
+
 // mutation: apply the three-way split on the old path too.
 #[tokio::test]
 async fn the_old_path_resolves_hex_ids_against_the_catalog_unchanged() {

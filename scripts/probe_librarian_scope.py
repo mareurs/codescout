@@ -8,12 +8,16 @@ recorded `artifact` / `librarian` / `artifact_*` call:
   ROUTING       every action bucketed by how it treats scope. STATIC, transcribed
                 from src/librarian/tools/*.rs -- not inferred from the data:
                   scope_aware   routes through apply_scope()  (find, context,
-                                workspace_state_at, state_at, link_scan)
+                                workspace_state_at, state_at, link_scan,
+                                doctor). On a derived-index checkout
+                                link_scan takes `project` only, and doctor
+                                reads each checkout of the scope from its
+                                own store (summary.served).
                   scope_adhoc   takes a `scope` param but hand-rolls its own
                                 prefix (list_stale, reindex, audit_doc_refs,
                                 legibility_scan)
                   id_addressed  no scope param; a 16-hex id reaches any repo
-                  machine_wide  scans the catalog across every root (doctor)
+                  machine_wide  takes no `scope` (merge_worktree)
                 If those source files change, THIS TABLE LIES -- re-verify with
                 `references(symbol="apply_scope", path="src/librarian/tools/scope.rs")`.
 
@@ -61,7 +65,8 @@ BLIND SPOTS:
     with 0 is a success. The zero-rate alone proves nothing; the retry pairing
     is what carries signal.
 
-Baseline 2026-08-27 (12 dbs, 4,444 calls, 24d, 4,412 of them from codescout):
+Baseline 2026-08-27 (12 dbs, 4,444 calls, 24d, 4,412 of them from codescout;
+measured while this table bucketed doctor as machine_wide):
   75.7% id_addressed / 17.6% scope_aware; 88.3% of scope-accepting calls omitted
   `scope`; ZERO default-scoped find/context calls returned an out-of-project row
   (all 12 cross-repo finds passed umbrella=8 / all=4); scope_fallback fired 0
@@ -97,13 +102,13 @@ ROUTING = {
     "reindex": "scope_adhoc",
     "legibility_scan": "scope_adhoc",
     "audit_doc_refs": "scope_adhoc",
-    "doctor": "machine_wide",
+    "doctor": "scope_aware",
     "merge_worktree": "machine_wide",
 }
 
 SCOPE_ACCEPTING = {
     "find", "context", "workspace_state_at", "state_at",
-    "link_scan", "list_stale", "reindex", "legibility_scan",
+    "link_scan", "list_stale", "reindex", "legibility_scan", "doctor",
 }
 
 # Scopes that are strictly WIDER than the project default. `project` is not one

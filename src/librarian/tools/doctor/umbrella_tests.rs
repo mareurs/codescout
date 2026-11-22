@@ -692,6 +692,42 @@ async fn cross_root_cites_come_from_the_derived_cross_repo_edges() {
     assert_eq!(umbrella["catalog_health"]["cross_root_cites_edges"], 0);
 }
 
+/// E4d Task 5 (t3cm7): on the derived path the zero-case hint of `cross_root_cites_edges` names
+/// what that count reads there, the derived `cross_repo` edges (`[[repo/key]]`), and neither the
+/// catalog tables nor a write-mode `link_scan`, which that path refuses.
+// mutation: give the derived path the old path's hint.
+#[tokio::test]
+async fn the_zero_cross_root_cites_hint_names_the_derived_edges_on_the_derived_path() {
+    let tmp = tempfile::tempdir().unwrap();
+    let base = base_of(&tmp);
+    let cites = doc("spec", "active", "A", "", "See [[sib/target]].\n");
+    let alpha = member(
+        &base,
+        "alpha",
+        "alpha",
+        &[("docs/notes/a.md", cites.as_str())],
+    );
+    let sib = member(&base, "sib", "sib", &[("docs/notes/target.md", KEY_DOC)]);
+    let ctx = umbrella_ctx(in_umbrella(&alpha), &[&alpha, &sib], &[], true);
+
+    let umbrella = call(&ctx, json!({"scope": "umbrella"})).await.unwrap();
+
+    assert_eq!(umbrella["catalog_health"]["cross_root_cites_edges"], 0);
+    let hint = umbrella["catalog_health"]["hint"].as_str().unwrap();
+    let zero = hint
+        .split("0 cross_root_cites_edges")
+        .nth(1)
+        .unwrap_or_else(|| panic!("the zero-case hint is given: {hint}"));
+    assert!(
+        zero.contains("cross_repo") && zero.contains("[[repo/key]]"),
+        "{zero}"
+    );
+    assert!(
+        !zero.contains("artifact_link") && !zero.contains("write=true"),
+        "{zero}"
+    );
+}
+
 /// Review I1 (fix round 1): the relevance exemption reaches a derived sibling's document. A
 /// session document cites `[[sib/target]]`; at `scope=project` the sibling's finding on that
 /// document is admitted (it is cited from the project), and its finding on a document nothing

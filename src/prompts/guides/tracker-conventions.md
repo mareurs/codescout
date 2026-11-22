@@ -69,9 +69,9 @@ in its live directory is never repaired by the sweep.
 ### Why a green gate proves nothing about the sweep
 <!-- serves: doc.move(path~docs/trackers/) -->
 
-Be precise about *why* a green run proves nothing here: `audit_doc_refs` finds the citation,
-but reports it at `Med` on purpose, so `--fail-on high` passes. The gate is silent by design;
-the grep is the check.
+Be precise about *why* a green run proves nothing here: `audit_doc_refs` finds a stale path
+citation at `High`, but drops it to `Med` in a tracker, plan, issue record or archive, so
+`--fail-on high` passes there. The grep is the check.
 
 ## Tracker artifacts (docs/trackers/)
 <!-- serves: doc.create(path~docs/trackers/) -->
@@ -263,14 +263,17 @@ F-33                          → several definers, Ambiguous, resolves to nothi
 ```
 
 A qualifier naming no file in this repo is a cross-repo reference (`codescout:A-11`): reported,
-never an edge. One naming a file that lacks the entry is **dangling**, not ambiguous.
+never an edge. One naming a file that lacks the entry is **dangling**, not ambiguous. On a
+derived-index checkout write `[[<key>:F-33]]`, `[[<repo>/<key>:F-33]]` across repos; the
+unbracketed form is legacy there.
 
 ### Citing an entry — a third shape, and mentioning without citing
 <!-- serves: doc.update_entry(path~docs/trackers/) -->
 
 `<repo>:<file-stem>:<TOKEN>` has no grammar: `link_scan` reports it and never resolves it.
 **Mentioning an id without citing it:** `link_scan` derives a `cites` edge from any entry token
-in prose, inline backticks included. Only a fenced code block is literal.
+in prose, inline backticks included. Only a fenced code block is literal (inline code too, on a
+derived-index checkout).
 
 ### One entry format, never two
 
@@ -347,10 +350,12 @@ Deeper mechanics: `get_guide("librarian")`; trackers that carry cross-session be
 - **Cite by ID in prose.** Entry IDs (`A-11`, `F-3`, `BUG-40`), artifact ids (16-hex) or
   rel_paths, `<repo>:<ID>` across repos. Citations are written in prose or by `append_entry`
   `cites=` (its own `**Cites:**` line); never hand-create `cites` edges.
-  **Entry IDs are stable; artifact ids are not** (a 16-hex id changes
-  when the file moves), so prefer an entry ID or rel_path for a target likely to be archived.
+  **Entry IDs are stable; a 16-hex id changes when its file moves**, so prefer an entry ID or
+  rel_path for a target likely to be archived.
 - **`link_scan` derives the edges:** `librarian(action="link_scan")` reports, `write=true`
-  applies. It is idempotent and heals what bypasses `doc(action="move")`.
+  applies; idempotent, it heals what bypasses `doc(action="move")`. On a derived-index checkout
+  the index reads citations from the files and `write=true` is refused; there cite `[[key]]`,
+  `[[key:TOKEN]]` or a bare token, as a 16-hex id is a legacy form.
 - **Manual rels are few and deliberate:** `evidence-for`, `promoted-to`, `refutes`.
   `supersedes` flips the destination's status: archiving a tracker that has a successor
   REQUIRES a `supersedes` edge through `doc(action="link")`, never a bare status edit.

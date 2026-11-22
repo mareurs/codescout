@@ -291,32 +291,38 @@ Accepted keys: `status, title, owners, tags, topic, time_scope, extra, body, bod
 
 | Action | What it does |
 |--------|-------------|
-| `context` | Packs a semantic bundle of relevant artifacts around a `topic` or `anchor_id`. Call first before any artifact task. |
-| `reindex` | Re-scan and classify markdown artifacts in the project. Run after bulk file moves or renames. |
-| `link_scan` | Derive `rel="cites"` edges from prose citations (entry tokens, ids, markdown links). Default reports only; `write=true` materialises and prunes cites edges. |
-| `tracker_design` | Returns teaching prompt + archetype library. Call BEFORE creating a tracker. |
-| `workspace_state_at` | Time-travel snapshot of all artifacts at a commit or timestamp. |
-| `audit_doc_refs` | Lint markdown for stale code refs (paths, symbols, link targets, line refs). Manual — run before doc-heavy merges or when drift is suspected. Emits an `audit_issues` tracker. |
-| `legibility_scan` | Rank code-legibility refactor candidates from usage.db friction + the symbol index. Writes the `legibility-backlog` tracker (open targets by observed cost; auto-closes refactored ones). `write=false` for dry-run. |
-| `doctor` | Read-only checks across four families — catalog drift (path form, ADS colons, `..` segments, missing files), statement validity (stale/undefined/duplicate entries), bug records (`claim_liveness`), and augmentation (declared-but-absent, sidecar/params drift). Manual — run after large refactors or when LIKE queries return empty. Per-check JSON report; read-only. |
+| `context` | Packs a semantic bundle around a `topic` or `anchor_id`; call it before any artifact task. |
+| `reindex` | Re-scan and classify the project's markdown; run after bulk moves or renames. |
+| `link_scan` | Report prose citations (dangling, ambiguous, cross-repo); `write=true` materialises and prunes `rel="cites"` edges. On a derived-index checkout (root `.gitignore` commits `/.codescout/derived.db*`) it reports edges by kind, `malformed` and `legacy_forms`, and refuses `write=true`. |
+| `tracker_design` | Teaching prompt + archetypes; call BEFORE creating a tracker. |
+| `workspace_state_at` | Snapshot of all artifacts at a commit or timestamp. |
+| `audit_doc_refs` | Lint markdown for stale code refs (paths, symbols, link targets, line refs). Manual — run before doc-heavy merges. Emits an `audit_issues` tracker. On a derived-index checkout a 16-hex id is Low `legacy_id`; one a non-empty catalog lacks stays High `artifact_missing`. |
+| `legibility_scan` | Rank legibility refactor candidates from usage.db friction + the symbol index. Writes the `legibility-backlog` tracker, auto-closing refactored ones. `write=false` for dry-run. |
+| `doctor` | Read-only checks — catalog drift (path form, ADS colons, `..` segments, missing files), statement validity (stale/undefined/duplicate entries), bug records (`claim_liveness`), augmentation (declared-but-absent, sidecar/params drift) and, on a derived-index checkout, keys. Per-check JSON report. |
 | `merge_worktree` | Fold a worktree session's shadow rows onto their main twins (delta-only) and close the registration. See § Worktree overlay below. |
-| `audit_log` | Query the catalog audit trail — who mutated what, when; actor 'unknown' = an unidentified writer. Also merges other hosts' committed shard files (`.codescout/audit/*.jsonl`) for the repo, so a clone can answer for another host's history. `export=true` writes this host's new rows to its shard — commit it to share. `prune_before_ms`+`confirm` prunes (dry-run by default; excludes `export`). |
+| `audit_log` | Query the catalog audit trail — who mutated what, when; actor 'unknown' = an unidentified writer. Also merges other hosts' committed shards (`.codescout/audit/*.jsonl`). `export=true` writes this host's shard; commit it. `prune_before_ms`+`confirm` prunes (dry-run by default; excludes `export`). |
 
 **context params:**
 ```
-librarian(action="context", topic="auth middleware")          ← semantic search
+librarian(action="context", topic="auth middleware")  ← semantic search
 librarian(action="context", anchor_id="<id>", max_tokens=N)  ← link-graph neighbourhood
 ```
-
----
 
 ### doctor repairs — what each `fix=` mode does
 <!-- serves: librarian.doctor -->
 
 Every mode WRITES and is a **dry run until `confirm=true`**. Every mode but `mint_slugs` is scoped (`root=` or the
-active project); that one is corpus-wide by design and its row says why. The
+active project); its row says why. The
 report these repair is project-scoped by default too; a foreign finding
 surfaces only when a local artifact cites it (umbrella siblings only).
+
+On a derived-index checkout, file checks read each scope checkout (`project` adds a worktree's
+main checkout, `repo` every checkout, `umbrella` every member) from its own store; catalog-row
+checks stay on the old catalog. `summary.served` names each checkout's source (`derived`,
+`old_catalog`, `pending`, `failed`); a `pending` or `failed` one is checked on the old catalog.
+Rows name a document by `key` and relative `path` (and `checkout`). `duplicate_key` (one row per
+holder: `by_check` counts holders) and `invalid_key` run per checkout; each is a `by_check` key
+once it ran on at least one checkout; each checkout it missed is in `summary.not_run`.
 
 | `fix=` | what it does |
 |---|---|

@@ -414,12 +414,15 @@ reads the old catalog, as before.
 
 | Call | What it reads from the derived index |
 |---|---|
-| `doc(get)` | The document, its latest event and its freshness. |
+| `doc(get)` | The document, its latest event and its freshness; with `links`, the citations its file writes and the citations of it. |
 | `doc(event_list)` | The event sections of the file. |
 | `doc(graph)` | The resolved citations; with `include_events`, the event sections of each document it visits. |
 | `doc(state_at)` | The file in the tree of the cutoff commit. |
 | `librarian(workspace_state_at)` | The tree of the cutoff commit, at scope `project`, `repo`, `umbrella` or `all`. |
 | `doc(find)` | A structured find at scope `project`, `repo`, `umbrella` or `all`. |
+| `librarian(doctor)` | The documents of each checkout of the scope and the key problems of the index; the catalog-row checks still read the old catalog. |
+| `librarian(link_scan)` | The citation edges of the index, plus the legacy citation forms of the files. |
+| `librarian(audit_doc_refs)` | The key of a document that a 16-hex id names, for the remedy. |
 
 These read the old catalog: `doc(find)` with `semantic`, `librarian(status)` and
 `librarian(context)`. The CLI (`codescout doc …` and `codescout call doc`) reads the
@@ -518,7 +521,8 @@ that has not sends the whole call to the old catalog. The answer then has
 `hints.scope_store = "old_catalog"`, and `hints.not_opted_in` names those members. A
 member with no git repository is named by its directory, and `hints.not_opted_in_hint`
 tells you to run `git init` in it and commit its files. A page never mixes the two
-stores.
+stores. `librarian(doctor)` is the exception: it serves each member from its own store
+(see [Doctor](#doctor)).
 
 `doc(find)` at scope `project` or `repo` adds
 `widen_to_umbrella: {"members": N, "call": "scope=\"umbrella\""}` when the project has an
@@ -541,6 +545,95 @@ A member with no `derived.db` yet builds it on its first open: 6 to 10 seconds a
 a repository the size of codescout's own. In a measurement on one 64-thread machine, 16
 to 17 such members opened at once answered within the 30 seconds. With 18 or more, at
 most one answered: the builds share the processors and finish together.
+
+### Doctor
+
+`librarian(doctor)` on a checkout that reads its derived index checks the documents of
+each checkout of the scope:
+
+- `project`: the session's checkout and, in a linked worktree, the main checkout;
+- `repo`: every checkout of the repository (each linked worktree whose directory exists);
+- `umbrella`, and `all`: every member of the umbrella.
+
+The members of the umbrella are read at every scope, for the count of citations from
+outside a document. Each checkout is served from its own store, and
+`summary.served` lists them as `{member, source}`. `source` is `derived` (its index
+answered), `old_catalog` (it has not opted in, or it has no git repository), `pending`
+(its index was not open at the fan-out deadline) or `failed` (its index could not be
+read). A `pending` or `failed` checkout is checked from the old catalog. The main
+checkout of a worktree session is named `<name> (main checkout)`.
+
+The checks of catalog rows (path forms, worktree rows, frontmatter ids, augmentations)
+read the old catalog as before. The checks of documents read the documents of each
+`derived` checkout. A row about such a document has `path` relative to its checkout,
+`key`, and `checkout` when the document is not in the session's checkout.
+`artifact_id` is given only where the key does not name the document alone, for example
+no key, a key that several documents share, or a document of another repository. A file outside
+the key space is not a document of the index, so these checks do not read it.
+
+Two checks exist only here. `duplicate_key` gives one row for each document that holds a
+shared key, so `summary.by_check.duplicate_key` counts the holders, not the keys.
+`invalid_key` gives one row for each file whose name gives no key. Each runs once for
+each `derived` checkout of the scope. Each is a key of `summary.by_check` when it ran on
+at least one checkout. Every checkout it did not run on is listed in `summary.not_run`
+as `{check, reason, scope}`, where `scope` is the checkout's name. `summary.not_run` is
+`[]` when both ran everywhere. When the session's own index cannot be read (it does not
+open, git cannot read the repository, or the build is not done by the deadline), the
+report is still given: the document checks read the old catalog, and both key checks
+are in `summary.not_run`.
+
+`summary.served` and `summary.not_run` are given only on a run that tried the derived
+index. A repository that has not opted in gets the report it got before, and
+`summary.by_check` has neither key check.
+
+`catalog_health.cross_root_cites_edges` counts the `[[repo/key]]` citations from a
+document inside the scope whose `repo` is a checkout the report reads and whose key
+exactly one document of that checkout holds, outside the scope.
+
+### Link scan
+
+`librarian(link_scan, write=true)` is refused: the index derives every citation edge
+from the files each time it is read, so there is no row to write. To change an edge,
+edit the citing file. A `scope` other than `project` is refused, and `limit` is not
+used.
+
+The report reads the edges of the index:
+
+- `dangling`: `unknown_key` and `undefined_token` edges, and 16-hex ids that a
+  non-empty old catalog does not hold (`counts.dangling_dead_ids` gives their share);
+- `ambiguous`: `ambiguous_token` and `key_collision` edges;
+- `cross_repo`: `[[repo/key]]` citations;
+- `malformed`: citations the grammar refuses.
+
+Each finding names its citing document by `key` and `rel_path`. `legacy_forms` counts
+the citation forms the grammar does not take: `hex_id` (a 16-hex id the old catalog
+holds; `cite_as` gives its `[[key]]` where one document holds that key), `dead_id`,
+`path_link` (a Markdown link to a document of the index), `stem_token`
+(`<stem>:TOKEN`) and `double_qualified` (`<a>:<b>:TOKEN`). An empty or unreadable old
+catalog calls no id dead.
+
+The old report's fields for writing are not given: `edges_missing`, `edges_stale`,
+`edges_added`, `edges_pruned` and `prefix_conflicts`. `counts.dangling` counts dead
+16-hex ids as well, so do not compare it across a run before and a run after the
+repository opted in.
+
+### Hex ids in `audit_doc_refs`
+
+On a repository that has opted in, a 16-hex id is the old identity of a document. When
+the old catalog holds it, or the old catalog is empty or cannot be read, the finding is
+`legacy_id` at `Low`: `--fail-on` does not count it, and the tracker opens no issue for
+it. Its `notes` give the `[[key]]` to cite where the document has a key. An id that a
+non-empty old catalog does not hold stays `artifact_missing` at `High`. A document that
+quotes its own id is not a finding.
+
+### Links in `doc(get)`
+
+`links` and `entry_links` come from the edges of the index. An item is
+`{key, rel_path, rel, kind, line}` (`entry_links` adds `token`), with `id` only where
+the key does not name the document alone. Links that only the old catalog holds are not
+shown until the cutover writes them into the files: for example links made with
+`doc(link)`, entry citations written by `append_entry`, and citations by a 16-hex id, a
+Markdown path link or `<stem>:TOKEN`. `links_note` in the answer says so.
 
 ## The CLI and `rel_path`
 

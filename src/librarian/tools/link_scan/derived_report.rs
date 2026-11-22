@@ -58,8 +58,8 @@ const HINT: &str = "report of this checkout's derived index: citation edges come
      on every read, so there is nothing to write. Fix a dangling, ambiguous or malformed citation \
      by editing its file; cite a legacy form as [[key]] or [[key:TOKEN]]. A 16-hex id is split as \
      audit_doc_refs judges it: one the old catalog holds is a hex_id, cited as its cite_as where \
-     the index names its document; one it does not hold is a dead_id, also counted in dangling \
-     (dangling_dead_ids).";
+     the index names its document; one a non-empty old catalog does not hold is a dead_id, also \
+     counted in dangling (dangling_dead_ids). An empty or unreadable old catalog calls no id dead.";
 
 /// The report's arms, each the `edge.kind`s it reads.
 const DANGLING: [&str; 2] = ["unknown_key", "undefined_token"];

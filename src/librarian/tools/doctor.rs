@@ -1723,6 +1723,19 @@ pub async fn call(ctx: &ToolContext, args: Value) -> Result<Value> {
     // the same reading forever, not because the remedy failed but because the query
     // still never ran. So `None` gets a distinct, remedy-free note instead.
     match doctor_scope.cross_root_cites_edges() {
+        // On the derived path the count reads the derived `cross_repo` edges (`DocSource::
+        // cross_root_cites`), not the catalog tables, and a write-mode link_scan is refused there.
+        Some(0) if matches!(doctor_scope.doc_source(), DocSource::Derived { .. }) => {
+            hint_parts.push(
+                "0 cross_root_cites_edges: no derived cross_repo edge crosses this scope's root \
+                 boundary, so DoctorScope::admit's relevance exemption has nothing to admit right \
+                 now — inert, not broken. To create one, cite a document of another member \
+                 checkout from a document inside this scope as [[repo/key]], using that \
+                 repository's committed name (.codescout/repo.toml) and a key exactly one of its \
+                 documents holds; the derived index reads the citation from the file."
+                    .to_string(),
+            );
+        }
         Some(0) => {
             hint_parts.push(
                 "0 cross_root_cites_edges: no cites edge (artifact_link or entry_cite) \
