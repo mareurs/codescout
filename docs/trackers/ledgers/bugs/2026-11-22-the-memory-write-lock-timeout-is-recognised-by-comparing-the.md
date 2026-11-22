@@ -1,11 +1,13 @@
 ---
 kind: entry
-status: open
+status: fixed
 title: The memory write-lock timeout is recognised by comparing the error's message text, so a later `.context()` silently turns the retry refusal into a plain error
+closed: 2026-11-22
 created: 2026-11-22
 entry_kind: bug
 log:
 - '2026-11-22 open created codescout:5443bcbc-7b96-44df-a06c-1956269648bb'
+- '2026-11-22 open -> fixed codescout:e15cfd75-25a3-45d1-a567-17b50775b833'
 severity: low
 status_since: 2026-11-22
 unverified: 'Not established: that wrapping the error changes `to_string()` was not run (it is how `anyhow` documents `Error::to_string`; not measured here); that the hinted refusal works today under a real contended lock was not run (no test covers it); whether any caller other than `applied` matches the constant (the grep over `src` found none). No fix exists, so there is no regression test.'
@@ -47,11 +49,14 @@ None; this is read from the code. Source: Task 3 review, `.superpowers/sdd/2026-
 
 ## Fix
 
-Not started. A typed error would pin it: a small error type (for example `MemoryLockTimedOut`) returned by `prepare`, found in `applied` by `downcast_ref` through the context chain, plus a test that contends the lock and asserts the hinted refusal. `downcast_ref` on an `anyhow::Error` sees through `.context(...)`, which is the point.
+`WriteTransaction::begin` (`src/memory/write_transaction.rs`) returns `LockTimedOut`, a small error type with the old message, instead of `bail!` on a text constant. `applied` (`src/tools/memory/intent.rs`) finds it with `downcast_ref::<LockTimedOut>()`, which sees through `.context(...)`. The message constant is private, so no caller can match on text again. A test-only `hold_lease` (`src/memory/write_transaction.rs`, re-exported under `cfg(test)`) lets a test make a second writer meet a contended lock. The five-second limit is unchanged and not injectable.
 
 ## Tests added
 
-None. The bug is open.
+- `src/memory/write_transaction.rs`, `a_contended_lease_gives_the_typed_timeout_through_added_context`: red before the fix (`the timeout is not found through the context: a layer added later: memory write lock timed out; ...`).
+- `src/tools/memory/tests/intent.rs`, `a_section_verb_on_a_store_another_writer_holds_is_a_refusal_that_says_to_retry`: passed before the fix, because the text match worked while nothing wrapped the error; it gives the retry refusal the test coverage it lacked. Mutation, 2026-11-22: with the text comparison and an error wrapped in `.context("a layer added later")` it fails (`expected a RecoverableError, got a plain error: a layer added later: memory write lock timed out; ...`), the symptom of this entry; with the typed lookup and the same wrapped error it passes.
+
+Both tests wait out the five seconds of the limit and assert no upper bound, so a loaded host makes them slower and not red.
 
 ## Workarounds
 
@@ -59,7 +64,12 @@ None needed today. Until it is fixed, do not add `.context()` to the timeout pat
 
 ## Resume
 
-Add a test that holds the lease from a second `WriteTransaction` in a thread, calls a section verb, and asserts the answer is the refusal with the retry hint (note that this takes the five seconds of the limit, or needs the limit made injectable). Then introduce the typed error. Check `docs/trackers/ledgers/bugs/2026-11-22-section-write-reads-and-writes-under-one-lease-fails-with.md` first: it concerns the same limit.
+None. Fixed. Related and still open: `2026-11-22-section-write-reads-and-writes-under-one-lease-fails-with` (the same five-second limit on a loaded host).
+
+## Fix provenance
+
+- **SHA:** 344856899 (experiments)
+- **patch-id:** 095afd0075e10df650c9713978a69a235b8d090d
 
 ## References
 
