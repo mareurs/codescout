@@ -147,7 +147,12 @@ pub(super) fn box_commit_vetoed(git: &Git) -> Result<bool> {
 }
 
 /// Why `path` cannot be committed as a new entry of the box folder `dir`, or `None`.
-fn refusal(root: &Path, dir: &str, path: &str, before: &BTreeSet<String>) -> Option<String> {
+pub(super) fn refusal(
+    root: &Path,
+    dir: &str,
+    path: &str,
+    before: &BTreeSet<String>,
+) -> Option<String> {
     let clean = !path.is_empty()
         && !path.starts_with('/')
         && !path.contains('\\')

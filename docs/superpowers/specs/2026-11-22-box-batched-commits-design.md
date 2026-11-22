@@ -87,6 +87,7 @@ Instrument: `git log --since=2026-11-15` on `experiments`, the subject `<box>: <
 **Decision:** `parse_commit` accepts `new-entries` and `batched`. `new-entries` behaves as today. Under `batched`:
 
 - the core verbs `add`, `now`, `edit` and `close`, and the script verbs that run them through `codescout.box.*`, write the file and record the write;
+- the decision verbs `supersede` and `reaffirm` record each file they write, one record per file with the blob read before the door writes it (`Absent` for the new decision of `supersede`). A file in a box that is not batched stays on the printed commit line, and the answer is `PENDING` only when no file is left for that line;
 - `run_and_commit` records each file in `VerbRun.created` of a script verb, in place of `commit_new_entries` (operator decision 4). It records only what the per-run check of `refusal` accepts today, so a script verb's new entries join the batch, and an edit made by a script verb (for example `frictions promote`) does not: that verb keeps printing its commit line;
 - a script verb run in a linked worktree is refused, as the core write verbs are;
 - none of them commits, and none prints a commit line. They print one line: `pending: committed at the end of the turn (codescout box flush)`.

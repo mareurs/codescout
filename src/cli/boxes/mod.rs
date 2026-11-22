@@ -720,8 +720,8 @@ async fn write(
         "edit" => write::edit(root, key, &rest, json, input, reason, &rec).await,
         "close" => write::close(root, key, &rest, json, input, reason, &rec).await,
         "promote" => promote::promote(root, key, &rest, json, input).await,
-        "supersede" => write::supersede(root, key, &rest, json, input, reason).await,
-        "reaffirm" => write::reaffirm(root, key, &rest, json, input, reason).await,
+        "supersede" => write::supersede(root, key, &rest, json, input, reason, &rec).await,
+        "reaffirm" => write::reaffirm(root, key, &rest, json, input, reason, &rec).await,
         "end" => end::end(root, key, &rest, json).await,
         other => Ok(not_done(json, &format!("`{other}` is not a write verb"))),
     }

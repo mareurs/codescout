@@ -269,6 +269,22 @@ fn close_commands(olds: &[&Old]) -> String {
         .join("; ")
 }
 
+/// The box and the repo-relative path of each of `olds` that [`box_supersede`] would close, read
+/// before it writes, so that a caller can take the blob each file holds now. Reads only. An error is
+/// the one `box_supersede` gives for the same input.
+pub(crate) async fn supersede_reach(
+    door: &dyn DocDoor,
+    box_key: &str,
+    olds: &[&str],
+) -> Result<Vec<(String, String)>> {
+    let declared = box_declarations(door, box_key).await?;
+    let resolved = resolve_olds(door, olds, &declared.dir).await?;
+    Ok(resolved
+        .into_iter()
+        .map(|o| (o.box_key, o.rel_path))
+        .collect())
+}
+
 /// Files a decision in the box `box_key` that replaces each of `olds` (an entry key, in any box),
 /// and closes each as `superseded`.
 ///

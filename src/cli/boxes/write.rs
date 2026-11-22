@@ -1,7 +1,9 @@
 //! The core verbs that write: `codescout box <key> add`, `now`, `edit`, `close`, `supersede` and
 //! `reaffirm`. The last two are the decision verbs: [`box_supersede`] and [`box_reaffirm`] run
 //! every check before the first write, commit nothing, and print one commit line that names every
-//! file written ([`commit_line`]); `add` also takes `--anchor TARGET` for a decision.
+//! file written ([`commit_line`]); `add` also takes `--anchor TARGET` for a decision. In a box that
+//! says `commit: batched` they record each file instead ([`land_decision`]); a file of a box that is
+//! not batched stays on the commit line.
 //!
 //! A write goes through the `doc` door ([`DocDoor`]) and runs the box function that the memory route
 //! runs too ([`file_entry`], [`box_now`], [`box_edit`], [`box_close_with`]), so both routes write one
@@ -36,12 +38,15 @@
 //! ([`commit_new_entries`]), and what that step did goes to stderr. A refusal is `NOT DONE —
 //! <reason>` (and its hint on the lines after it), exit 2, and nothing is written.
 
+use std::collections::{BTreeMap, BTreeSet};
 use std::io::{Read, Write};
 use std::path::Path;
 
 use anyhow::Result;
 use serde_json::{json, Map, Value};
 
+use super::batch::{self, Blob};
+use super::commit::refusal as new_file_refusal;
 use super::door::LibrarianDoor;
 use super::read::{resolve, rows};
 use super::record::{
@@ -54,10 +59,13 @@ use crate::cli::text_fields::{
     TextArg,
 };
 use crate::librarian::lifecycle::collection::{load_collection, load_collection_lenient};
+use crate::librarian::lifecycle::schema::{CollectionSchema, CommitMode};
 use crate::memory::intent::boxes::{
     file_entry, linked_worktree, DocDoor, LinkedWorktree, LiveDuplicate, NewBoxEntry,
 };
-use crate::memory::intent::decisions::{box_reaffirm, box_supersede, file_decision};
+use crate::memory::intent::decisions::{
+    box_reaffirm, box_supersede, file_decision, supersede_reach,
+};
 use crate::tools::RecoverableError;
 
 mod rewrite;
@@ -472,11 +480,23 @@ pub(super) async fn context_of(root: &Path) -> Result<crate::librarian::tools::T
 /// The answer of a `now`, `edit` or `close` that wrote and recorded: the key of the entry and the
 /// pending line (`--json`: `"commit": null` and `"pending": true`).
 fn pending_answer(json: bool, key: &str, entry_key: &str, rel: &str) -> Outcome {
+    pending_answer_with(json, key, entry_key, rel, &Value::Null)
+}
+
+/// [`pending_answer`] with the keys of `extra` (an object) added to the `--json` answer.
+fn pending_answer_with(
+    json: bool,
+    key: &str,
+    entry_key: &str,
+    rel: &str,
+    extra: &Value,
+) -> Outcome {
     let stdout = if json {
-        format!(
-            "{}\n",
-            json!({"done": true, "box": key, "key": entry_key, "path": rel, "commit": null, "pending": true})
-        )
+        let mut v = json!({"done": true, "box": key, "key": entry_key, "path": rel, "commit": null, "pending": true});
+        if let (Value::Object(map), Value::Object(more)) = (&mut v, extra) {
+            map.extend(more.clone());
+        }
+        format!("{v}\n")
     } else {
         format!("{entry_key}\n{PENDING}\n")
     };
@@ -852,6 +872,7 @@ pub async fn supersede(
     json: bool,
     stdin: &mut dyn Read,
     _reason: &mut String,
+    rec: &Recorder,
 ) -> Result<Outcome> {
     if let Some(wt) = linked_worktree(root) {
         return Ok(refused(json, &worktree_refusal(key, "supersede", &wt)));
@@ -882,12 +903,139 @@ pub async fn supersede(
     let ctx = context_of(root).await?;
     let _lock = crate::cli::write_lock::take(&ctx, &format!("box {key} supersede")).await?;
     let door = LibrarianDoor::new(&ctx)?;
-    Ok(supersede_through(&door, key, &names, &anchors, &successor, json).await)
+    Ok(supersede_through(
+        &door,
+        key,
+        &names,
+        &anchors,
+        &successor,
+        json,
+        rec,
+        &mut std::io::stderr(),
+    )
+    .await)
 }
 
-/// `supersede` through `door` ([`box_supersede`]). Nothing is committed: the answer is the key of
-/// the new decision and the one `git add … && git commit …` line that commits every file written,
-/// the new decision first and then each decision it closed.
+/// What a decision verb reads before it writes, for each box it will write into that says
+/// `commit: batched`: the box folder and schema, and the blob each existing file holds now.
+#[derive(Default)]
+struct Reach {
+    /// Batched boxes by key: their folder and schema.
+    plans: BTreeMap<String, (String, CollectionSchema)>,
+    /// The blob of each file that exists, by repo-relative path, or why it could not be read.
+    pre: BTreeMap<String, Result<Blob, String>>,
+}
+
+impl Reach {
+    /// The reach of a verb that writes into the box `key` and changes each of `files` (a box key and
+    /// a repo-relative path).
+    fn of(root: &Path, key: &str, files: &[(String, String)]) -> Reach {
+        let mut reach = Reach::default();
+        let boxes: BTreeSet<&str> = std::iter::once(key)
+            .chain(files.iter().map(|(b, _)| b.as_str()))
+            .collect();
+        for b in boxes {
+            let batched = load_collection_lenient(root, b).ok().and_then(|loaded| {
+                let node = loaded
+                    .tree
+                    .collections
+                    .iter()
+                    .find(|c| c.dir == loaded.dir)?;
+                (node.schema.commit == CommitMode::Batched)
+                    .then(|| (loaded.dir.clone(), node.schema.clone()))
+            });
+            if let Some(plan) = batched {
+                reach.plans.insert(b.to_string(), plan);
+            }
+        }
+        for (b, rel) in files {
+            if reach.plans.contains_key(b) {
+                reach.pre.insert(
+                    rel.clone(),
+                    batch::blob_of(root, rel).map_err(|e| format!("{e:#}")),
+                );
+            }
+        }
+        reach
+    }
+}
+
+/// Record what a decision verb wrote, in each batched box it wrote into ([`record_or_commit`]): the
+/// new file `new` (a box key and a path; it did not exist) and each of `changed` (a box key and a
+/// path; [`Reach::pre`] holds the blob it held before). Answers the paths that no record took, in
+/// the order of `new` and `changed`: a box that is not batched, a session with no id, a veto, a file
+/// that cannot be recorded (said on `notes`). The commit line names those, and when there are none
+/// the write is pending.
+fn land_decision(
+    root: &Path,
+    verb: &str,
+    rec: &Recorder,
+    notes: &mut dyn Write,
+    reach: &Reach,
+    new: Option<(&str, &str)>,
+    changed: &[(&str, &str)],
+) -> Vec<String> {
+    let mut left: Vec<String> = Vec::new();
+    // The files to record in each batched box, in the order they were written.
+    let mut groups: Vec<(String, Vec<(String, Blob)>)> = Vec::new();
+    let mut take = |b: &str, rel: &str, pre: Blob| match groups.iter_mut().find(|g| g.0 == b) {
+        Some(g) => g.1.push((rel.to_string(), pre)),
+        None => groups.push((b.to_string(), vec![(rel.to_string(), pre)])),
+    };
+    if let Some((b, rel)) = new {
+        match reach.plans.get(b) {
+            Some((dir, _)) => match new_file_refusal(root, dir, rel, &BTreeSet::new()) {
+                None => take(b, rel, Blob::Absent),
+                Some(why) => {
+                    say_not_recorded(notes, b, verb, &why, &[rel.to_string()]);
+                    left.push(rel.to_string());
+                }
+            },
+            None => left.push(rel.to_string()),
+        }
+    }
+    for (b, rel) in changed {
+        match (reach.plans.contains_key(*b), reach.pre.get(*rel)) {
+            (true, Some(Ok(pre))) => take(b, rel, pre.clone()),
+            (true, Some(Err(why))) => {
+                say_not_recorded(notes, b, verb, why, &[rel.to_string()]);
+                left.push(rel.to_string());
+            }
+            _ => left.push(rel.to_string()),
+        }
+    }
+    for (b, items) in groups {
+        let Some((dir, schema)) = reach.plans.get(&b) else {
+            continue;
+        };
+        let landing = Landing {
+            root,
+            dir,
+            schema,
+            key: &b,
+            verb,
+            rec,
+            lock: Lock::Held,
+        };
+        let rels: Vec<String> = items.iter().map(|(rel, _)| rel.clone()).collect();
+        match record_or_commit(&landing, Writes::Changed(&items)) {
+            Step::Pending => {}
+            Step::NotRecorded(why) => {
+                say_not_recorded(notes, &b, verb, &why, &rels);
+                left.extend(rels);
+            }
+            Step::Line | Step::Commit(_) => left.extend(rels),
+        }
+    }
+    left
+}
+
+/// `supersede` through `door` ([`box_supersede`]). A box that does not say `commit: batched` is not
+/// committed: the answer is the key of the new decision and the one `git add … && git commit …`
+/// line that commits every file written, the new decision first and then each decision it closed. A
+/// batched box records each file ([`land_decision`]) and the answer is the key and [`PENDING`]; a
+/// file in a box that is not batched, or that no record took, stays on the commit line.
+#[allow(clippy::too_many_arguments)]
 async fn supersede_through(
     door: &dyn DocDoor,
     key: &str,
@@ -895,6 +1043,8 @@ async fn supersede_through(
     anchors: &[String],
     successor: &Successor,
     json: bool,
+    rec: &Recorder,
+    notes: &mut dyn Write,
 ) -> Outcome {
     let entry = NewBoxEntry {
         kind: None,
@@ -904,6 +1054,10 @@ async fn supersede_through(
         fields: successor.fields.as_ref(),
     };
     let olds: Vec<&str> = olds.iter().map(String::as_str).collect();
+    let root = door.root();
+    // Read before the write; a refusal here is `box_supersede`'s own, in its words, and it follows.
+    let reach_files = supersede_reach(door, key, &olds).await.unwrap_or_default();
+    let reach = Reach::of(root, key, &reach_files);
     let done = match box_supersede(door, key, &olds, &entry, anchors).await {
         Ok(done) => done,
         Err(e) => return refused(json, &refusal_of(e)),
@@ -911,17 +1065,25 @@ async fn supersede_through(
     let new_key = done["key"].as_str().unwrap_or_default();
     let new_rel = done["rel_path"].as_str().unwrap_or_default();
     let closed = done["closed"].as_array().cloned().unwrap_or_default();
-    let rels: Vec<&str> = std::iter::once(new_rel)
-        .chain(closed.iter().filter_map(|c| c["rel_path"].as_str()))
+    let closed_files: Vec<(&str, &str)> = closed
+        .iter()
+        .filter_map(|c| Some((c["collection"].as_str()?, c["rel_path"].as_str()?)))
         .collect();
-    changed(
-        json,
-        key,
+    let left = land_decision(
+        root,
         "supersede",
-        new_key,
-        &rels,
-        json!({"closed": closed, "anchors": done["anchors"]}),
-    )
+        rec,
+        notes,
+        &reach,
+        Some((key, new_rel)),
+        &closed_files,
+    );
+    let extra = json!({"closed": closed, "anchors": done["anchors"]});
+    if left.is_empty() {
+        return pending_answer_with(json, key, new_key, new_rel, &extra);
+    }
+    let rels: Vec<&str> = left.iter().map(String::as_str).collect();
+    changed(json, key, "supersede", new_key, &rels, extra)
 }
 
 /// `codescout box <key> reaffirm <entry> [--anchor TARGET]... [--text reason -]` in the checkout
@@ -934,6 +1096,7 @@ pub async fn reaffirm(
     json: bool,
     stdin: &mut dyn Read,
     _reason: &mut String,
+    rec: &Recorder,
 ) -> Result<Outcome> {
     if let Some(wt) = linked_worktree(root) {
         return Ok(refused(json, &worktree_refusal(key, "reaffirm", &wt)));
@@ -954,7 +1117,17 @@ pub async fn reaffirm(
     let ctx = context_of(root).await?;
     let _lock = crate::cli::write_lock::take(&ctx, &format!("box {key} reaffirm")).await?;
     let door = LibrarianDoor::new(&ctx)?;
-    Ok(reaffirm_through(&door, key, &entry, &anchors, reason.as_deref(), json).await)
+    Ok(reaffirm_through(
+        &door,
+        key,
+        &entry,
+        &anchors,
+        reason.as_deref(),
+        json,
+        rec,
+        &mut std::io::stderr(),
+    )
+    .await)
 }
 
 /// The key that `reaffirm` hands the box function for `entry`: the entry as `show` names it
@@ -1004,8 +1177,27 @@ fn reaffirm_subject(root: &Path, key: &str, entry: &str) -> Result<String, Refus
     }
 }
 
-/// `reaffirm` through `door` ([`box_reaffirm`]). Nothing is committed: the answer is the key of the
-/// entry and the one `git add … && git commit …` line to run.
+/// The repo-relative path of the entry `subject` (as [`reaffirm_subject`] gives it) of the box `key`:
+/// the row `show` would name, or else the file of that name whose `anchors` list does not read.
+fn subject_rel(root: &Path, key: &str, subject: &str) -> Option<String> {
+    let loaded = load_collection_lenient(root, key).ok()?;
+    let all = rows(&loaded);
+    if let Ok(row) = resolve(&all, subject, key) {
+        return Some(row.node.rel_path.clone());
+    }
+    super::read::unparsed_only(&loaded)
+        .into_iter()
+        .find(|p| {
+            let name = p.rsplit('/').next().unwrap_or(p);
+            name.strip_suffix(".md").unwrap_or(name) == subject
+        })
+        .map(|p| p.to_string())
+}
+
+/// `reaffirm` through `door` ([`box_reaffirm`]). A box that does not say `commit: batched` is not
+/// committed: the answer is the key of the entry and the one `git add … && git commit …` line to
+/// run. A batched box records the file ([`land_decision`]) and the answer is the key and [`PENDING`].
+#[allow(clippy::too_many_arguments)]
 async fn reaffirm_through(
     door: &dyn DocDoor,
     key: &str,
@@ -1013,25 +1205,31 @@ async fn reaffirm_through(
     anchors: &[String],
     reason: Option<&str>,
     json: bool,
+    rec: &Recorder,
+    notes: &mut dyn Write,
 ) -> Outcome {
     let subject = match reaffirm_subject(door.root(), key, entry) {
         Ok(subject) => subject,
         Err(r) => return refused(json, &r),
     };
+    let root = door.root();
+    let files: Vec<(String, String)> = subject_rel(root, key, &subject)
+        .map(|rel| (key.to_string(), rel))
+        .into_iter()
+        .collect();
+    let reach = Reach::of(root, key, &files);
     let done = match box_reaffirm(door, key, &subject, Some(anchors), reason).await {
         Ok(done) => done,
         Err(e) => return refused(json, &refusal_of(e)),
     };
     let entry_key = done["key"].as_str().unwrap_or_default();
     let rel = done["rel_path"].as_str().unwrap_or_default();
-    changed(
-        json,
-        key,
-        "reaffirm",
-        entry_key,
-        &[rel],
-        json!({"anchors": done["anchors"]}),
-    )
+    let extra = json!({"anchors": done["anchors"]});
+    let left = land_decision(root, "reaffirm", rec, notes, &reach, None, &[(key, rel)]);
+    if left.is_empty() {
+        return pending_answer_with(json, key, entry_key, rel, &extra);
+    }
+    changed(json, key, "reaffirm", entry_key, &[rel], extra)
 }
 
 #[cfg(test)]
@@ -1083,9 +1281,15 @@ mod tests {
 
         /// The file of the box `k` whose catalog id is `id`.
         pub(super) fn file_of(&self, id: &str) -> Option<PathBuf> {
-            let mut dirs = vec![self.root.join("docs/trackers/ledgers/k")];
+            let mut dirs = vec![
+                self.root.join("docs/trackers/ledgers/k"),
+                self.root.join("docs/trackers/ledgers/j"),
+            ];
             while let Some(dir) = dirs.pop() {
-                for e in std::fs::read_dir(&dir).ok()?.flatten() {
+                let Ok(entries) = std::fs::read_dir(&dir) else {
+                    continue;
+                };
+                for e in entries.flatten() {
                     let path = e.path();
                     if path.is_dir() {
                         dirs.push(path);
@@ -1377,6 +1581,7 @@ mod tests {
                 false,
                 &mut none(),
                 &mut reason,
+                &rec,
             )
             .await
             .unwrap(),
@@ -1387,6 +1592,7 @@ mod tests {
                 false,
                 &mut none(),
                 &mut reason,
+                &rec,
             )
             .await
             .unwrap(),
@@ -2393,6 +2599,65 @@ mod tests {
 
     // ---- `supersede`, `reaffirm` and `add --anchor` -----------------------------------------------
 
+    /// [`supersede_through`] for a session with no id; what went to stderr is dropped.
+    async fn supersede_with(
+        door: &FakeDoor,
+        key: &str,
+        olds: &[String],
+        anchors: &[String],
+        successor: &Successor,
+        json: bool,
+    ) -> Outcome {
+        supersede_as(door, &Recorder::none(), key, olds, anchors, successor, json)
+            .await
+            .0
+    }
+
+    /// [`supersede_through`] for the session of `rec`, with what went to stderr.
+    async fn supersede_as(
+        door: &FakeDoor,
+        rec: &Recorder,
+        key: &str,
+        olds: &[String],
+        anchors: &[String],
+        successor: &Successor,
+        json: bool,
+    ) -> (Outcome, String) {
+        let mut notes = Vec::new();
+        let out =
+            supersede_through(door, key, olds, anchors, successor, json, rec, &mut notes).await;
+        (out, String::from_utf8(notes).unwrap())
+    }
+
+    /// [`reaffirm_through`] for a session with no id; what went to stderr is dropped.
+    async fn reaffirm_with(
+        door: &FakeDoor,
+        key: &str,
+        entry: &str,
+        anchors: &[String],
+        reason: Option<&str>,
+        json: bool,
+    ) -> Outcome {
+        reaffirm_as(door, &Recorder::none(), key, entry, anchors, reason, json)
+            .await
+            .0
+    }
+
+    /// [`reaffirm_through`] for the session of `rec`, with what went to stderr.
+    async fn reaffirm_as(
+        door: &FakeDoor,
+        rec: &Recorder,
+        key: &str,
+        entry: &str,
+        anchors: &[String],
+        reason: Option<&str>,
+        json: bool,
+    ) -> (Outcome, String) {
+        let mut notes = Vec::new();
+        let out = reaffirm_through(door, key, entry, anchors, reason, json, rec, &mut notes).await;
+        (out, String::from_utf8(notes).unwrap())
+    }
+
     /// The box `k` with the kinds `decision` and `finding`, and `superseded` as a terminal status.
     fn decision_box() -> Repo {
         let r = Repo::new();
@@ -2648,7 +2913,7 @@ mod tests {
             fields: None,
         };
 
-        let out = supersede_through(
+        let out = supersede_with(
             &door,
             "k",
             &[old.to_string()],
@@ -2700,7 +2965,7 @@ mod tests {
             ..successor
         };
         let second = decision_entry(&r, "2026-11-02-second", "Second", "", "b\n");
-        let out = supersede_through(
+        let out = supersede_with(
             &door,
             "k",
             &["2026-11-02-second".to_string()],
@@ -2728,7 +2993,7 @@ mod tests {
             fields: None,
         };
 
-        let out = supersede_through(
+        let out = supersede_with(
             &door,
             "k",
             &["2026-11-01-nothing".to_string()],
@@ -2765,8 +3030,7 @@ mod tests {
         let door = FakeDoor::new(&r);
 
         // A fragment of the key names the entry; no `--anchor` hashes the stored target again.
-        let out =
-            reaffirm_through(&door, "k", "keep-a", &[], Some("measured again\n"), false).await;
+        let out = reaffirm_with(&door, "k", "keep-a", &[], Some("measured again\n"), false).await;
 
         assert_eq!(out.code, 0, "{out:?}");
         assert_eq!(
@@ -2792,13 +3056,231 @@ mod tests {
         assert_eq!(git(r.path(), &["diff", "--cached", "--name-only"]), "");
 
         // An entry that does not exist, and an archived one, are refused before any write.
-        let out = reaffirm_through(&door, "k", "zzz-nothing", &[], None, false).await;
+        let out = reaffirm_with(&door, "k", "zzz-nothing", &[], None, false).await;
         assert_eq!(out.code, 2, "{out:?}");
         assert!(
             out.stdout.starts_with("NOT DONE — no entry matches"),
             "{out:?}"
         );
     }
+    // ---- a batched box records the decision verbs too --------------------------------------------
+
+    const BATCHED_DECISIONS: &str = "---\ntitle: K\nentry_kinds: [decision, finding]\nstatuses: {open: open, done: terminal, superseded: terminal}\ninitial_status: open\ncommit: batched\n---\nThe readme body.\n";
+
+    /// [`decision_box`] with `commit: batched`.
+    fn batched_decision_box() -> Repo {
+        let r = decision_box();
+        r.write("docs/trackers/ledgers/k/readme.md", BATCHED_DECISIONS);
+        r
+    }
+
+    fn new_choice() -> Successor {
+        Successor {
+            title: "New choice".to_string(),
+            body: "Because.\n".to_string(),
+            fields: None,
+        }
+    }
+
+    /// The record of `path`, which there must be one of.
+    fn record_of<'a>(recs: &'a [BatchRecord], path: &str) -> &'a BatchRecord {
+        let hits: Vec<&BatchRecord> = recs.iter().filter(|x| x.path == path).collect();
+        assert_eq!(hits.len(), 1, "{path}: {recs:?}");
+        hits[0]
+    }
+
+    // mutation: `supersede_through` does not record, or records only the new decision.
+    #[tokio::test]
+    async fn a_batched_supersede_records_the_new_decision_and_each_closed_one() {
+        let r = batched_decision_box();
+        let old = "2026-11-01-old-choice";
+        let old_rel = decision_entry(&r, old, "Old choice", "", "We chose old.\n");
+        committed(&r);
+        let before = head_blob_of(&r, &old_rel);
+        let head = git(r.path(), &["rev-parse", "HEAD"]);
+        let door = FakeDoor::new(&r);
+
+        let (out, notes) = supersede_as(
+            &door,
+            &rec("s1"),
+            "k",
+            &[old.to_string()],
+            &[],
+            &new_choice(),
+            false,
+        )
+        .await;
+
+        assert_eq!(out.code, 0, "{out:?} {notes}");
+        let lines: Vec<&str> = out.stdout.lines().collect();
+        assert_eq!(lines.len(), 2, "{out:?}");
+        assert!(lines[0].ends_with("-new-choice"), "{out:?}");
+        assert_eq!(
+            lines[1], PENDING,
+            "the pending line replaces the commit line"
+        );
+        assert_eq!(notes, "");
+        let new_rel = format!("docs/trackers/ledgers/k/{}.md", lines[0]);
+        let recs = records(&door);
+        assert_eq!(recs.len(), 2, "one record for each file written: {recs:?}");
+        let created = record_of(&recs, &new_rel);
+        assert_eq!(created.pre, Blob::Absent);
+        assert_eq!(created.post, blob(&r, &new_rel));
+        let closed = record_of(&recs, &old_rel);
+        assert_eq!(closed.pre, before);
+        assert_eq!(closed.post, blob(&r, &old_rel));
+        assert_ne!(closed.pre, closed.post);
+        assert!(recs
+            .iter()
+            .all(|x| x.verb == "supersede" && x.session == "s1" && x.box_key == "k"));
+        assert_eq!(git(r.path(), &["rev-parse", "HEAD"]), head, "no commit");
+        assert_eq!(git(r.path(), &["diff", "--cached", "--name-only"]), "");
+
+        // `--json`: the answer says pending, has no commit line and keeps `closed` and `anchors`.
+        let old2 = "2026-11-02-older-choice";
+        decision_entry(&r, old2, "Older choice", "", "We chose older.\n");
+        committed(&r);
+        let other = Successor {
+            title: "Other choice".to_string(),
+            body: String::new(),
+            fields: None,
+        };
+        let (out, _) = supersede_as(
+            &door,
+            &rec("s1"),
+            "k",
+            &[old2.to_string()],
+            &[],
+            &other,
+            true,
+        )
+        .await;
+        let v: Value = serde_json::from_str(&out.stdout).unwrap();
+        assert_eq!(v["pending"], true, "{v}");
+        assert_eq!(v["commit"], Value::Null, "{v}");
+        assert_eq!(v["closed"].as_array().map(Vec::len), Some(1), "{v}");
+        assert_eq!(v["anchors"], 0, "{v}");
+    }
+
+    // mutation: `reaffirm_through` does not record, or records no pre-image.
+    #[tokio::test]
+    async fn a_batched_reaffirm_records_the_decision_pre_and_post() {
+        let r = batched_decision_box();
+        let rel = decision_entry(
+            &r,
+            "2026-11-01-keep-a",
+            "Keep a",
+            &a_rs_anchor(),
+            "We keep a.\n",
+        );
+        committed(&r);
+        let before = head_blob_of(&r, &rel);
+        let head = git(r.path(), &["rev-parse", "HEAD"]);
+        let door = FakeDoor::new(&r);
+
+        let (out, notes) = reaffirm_as(
+            &door,
+            &rec("s1"),
+            "k",
+            "keep-a",
+            &[],
+            Some("measured again\n"),
+            false,
+        )
+        .await;
+
+        assert_eq!(out.code, 0, "{out:?} {notes}");
+        assert_eq!(out.stdout, format!("2026-11-01-keep-a\n{PENDING}\n"));
+        assert_eq!(notes, "");
+        let recs = records(&door);
+        assert_eq!(recs.len(), 1, "{recs:?}");
+        assert_eq!(
+            (recs[0].path.as_str(), recs[0].verb.as_str()),
+            (rel.as_str(), "reaffirm")
+        );
+        assert_eq!(recs[0].pre, before);
+        assert_eq!(recs[0].post, blob(&r, &rel));
+        assert_ne!(recs[0].pre, recs[0].post);
+        assert_eq!(git(r.path(), &["rev-parse", "HEAD"]), head, "no commit");
+    }
+
+    // mutation: a decision verb of a batched box records although the session has no id.
+    #[tokio::test]
+    async fn a_batched_box_without_a_session_id_prints_the_commit_line_for_a_decision_verb() {
+        let r = batched_decision_box();
+        let old = "2026-11-01-old-choice";
+        let old_rel = decision_entry(&r, old, "Old choice", "", "We chose old.\n");
+        let keep_rel = decision_entry(&r, "2026-11-01-keep-a", "Keep a", "", "We keep a.\n");
+        committed(&r);
+        let door = FakeDoor::new(&r);
+
+        let out = supersede_with(&door, "k", &[old.to_string()], &[], &new_choice(), false).await;
+        assert_eq!(out.code, 0, "{out:?}");
+        let lines: Vec<&str> = out.stdout.lines().collect();
+        assert_eq!(lines.len(), 2, "{out:?}");
+        let new_rel = format!("docs/trackers/ledgers/k/{}.md", lines[0]);
+        assert_eq!(
+            lines[1],
+            format!(
+                "git add -- {new_rel} {old_rel} && git commit -m 'docs(trackers): k: supersede {}' -- {new_rel} {old_rel}",
+                lines[0]
+            )
+        );
+        let out = reaffirm_with(&door, "k", "keep-a", &[], None, false).await;
+        assert!(
+            out.stdout.contains(&format!(
+                "git commit -m 'docs(trackers): k: reaffirm 2026-11-01-keep-a' -- {keep_rel}"
+            )),
+            "{out:?}"
+        );
+        assert!(!door.root().join(batch::BATCH_DIR).exists(), "no record");
+    }
+
+    // mutation: a decision in a box that is not batched is recorded with the batched box's files.
+    #[tokio::test]
+    async fn a_supersede_records_the_files_of_a_batched_box_and_prints_the_line_for_the_rest() {
+        let r = batched_decision_box();
+        r.write(
+            "docs/trackers/ledgers/j/readme.md",
+            "---\ntitle: J\nentry_kinds: [decision]\nstatuses: {open: open, superseded: terminal}\ninitial_status: open\n---\nThe readme body.\n",
+        );
+        let old = "2026-11-01-j-old";
+        let old_rel = format!("docs/trackers/ledgers/j/{old}.md");
+        r.write(
+            &old_rel,
+            "---\nentry_kind: decision\ntitle: J old\nstatus: open\nstatus_since: 2026-11-01\ncreated: 2026-11-01\n---\nWe chose j.\n",
+        );
+        committed(&r);
+        let door = FakeDoor::new(&r);
+
+        let (out, notes) = supersede_as(
+            &door,
+            &rec("s1"),
+            "k",
+            &[old.to_string()],
+            &[],
+            &new_choice(),
+            false,
+        )
+        .await;
+
+        assert_eq!(out.code, 0, "{out:?} {notes}");
+        let lines: Vec<&str> = out.stdout.lines().collect();
+        assert_eq!(lines.len(), 2, "{out:?}");
+        let new_rel = format!("docs/trackers/ledgers/k/{}.md", lines[0]);
+        let recs = records(&door);
+        assert_eq!(recs.len(), 1, "only the batched box's file: {recs:?}");
+        assert_eq!(recs[0].path, new_rel);
+        assert_eq!(
+            lines[1],
+            format!(
+                "git add -- {old_rel} && git commit -m 'docs(trackers): k: supersede {}' -- {old_rel}",
+                lines[0]
+            ),
+            "the file of the box that is not batched stays on the line"
+        );
+    }
+
     #[tokio::test]
     async fn reaffirm_of_an_archived_decision_is_refused_and_names_supersede() {
         let r = decision_box();
@@ -2809,7 +3291,7 @@ mod tests {
         committed(&r);
         let door = FakeDoor::new(&r);
 
-        let out = reaffirm_through(&door, "k", "2026-09-01-gone", &[], None, false).await;
+        let out = reaffirm_with(&door, "k", "2026-09-01-gone", &[], None, false).await;
 
         assert_eq!(out.code, 2, "{out:?}");
         assert!(
@@ -2823,7 +3305,7 @@ mod tests {
             "the refusal names the verb that reaches an archived decision: {out:?}"
         );
         // Under --json the hint travels in its own field.
-        let out = reaffirm_through(&door, "k", "2026-09-01-gone", &[], None, true).await;
+        let out = reaffirm_with(&door, "k", "2026-09-01-gone", &[], None, true).await;
         let v: serde_json::Value = serde_json::from_str(&out.stdout).unwrap();
         assert!(
             v["hint"]
@@ -2878,7 +3360,7 @@ mod tests {
 
         // `resolve` does not know the file (it does not parse as an entry), and no `--anchor` has
         // nothing to re-hash: the refusal names the repair, and nothing is written.
-        let out = reaffirm_through(&door, "k", "keep-a", &[], None, false).await;
+        let out = reaffirm_with(&door, "k", "keep-a", &[], None, false).await;
         assert_eq!(out.code, 2, "{out:?}");
         assert!(
             out.stdout
@@ -2892,8 +3374,7 @@ mod tests {
         assert!(door.anchors().is_empty());
 
         // With `--anchor` the decision is found by a fragment of its key and the list is replaced.
-        let out =
-            reaffirm_through(&door, "k", "keep-a", &["src/a.rs".to_string()], None, false).await;
+        let out = reaffirm_with(&door, "k", "keep-a", &["src/a.rs".to_string()], None, false).await;
         assert_eq!(out.code, 0, "{out:?}");
         assert!(
             out.stdout.starts_with("2026-11-01-keep-a\ngit add -- "),
@@ -2924,6 +3405,7 @@ mod tests {
             false,
             &mut "".as_bytes(),
             &mut reason,
+            &Recorder::none(),
         )
         .await
         .unwrap();
@@ -2945,6 +3427,7 @@ mod tests {
             false,
             &mut "".as_bytes(),
             &mut reason,
+            &Recorder::none(),
         )
         .await
         .unwrap();
