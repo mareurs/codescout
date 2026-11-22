@@ -8,10 +8,34 @@ use std::io::{ErrorKind, Write};
 use std::path::{Path, PathBuf};
 use std::time::{Duration, Instant};
 
-/// The message of the error [`WriteTransaction::begin`] returns when another process held the
-/// store's write lock for its whole wait. A caller that can tell the agent to retry matches on it.
-pub(crate) const LOCK_TIMED_OUT: &str =
-    "memory write lock timed out; another process is writing this store";
+/// The message of [`LockTimedOut`]. Not a way to recognise the error: a caller finds it by its
+/// type, because a text comparison stops matching as soon as anyone adds a `.context(...)`.
+const LOCK_TIMED_OUT: &str = "memory write lock timed out; another process is writing this store";
+
+/// The error [`WriteTransaction::begin`] returns when another process held the store's write
+/// lock for its whole wait. A caller that can tell the agent to retry finds it with
+/// `downcast_ref::<LockTimedOut>()`, which sees through any `.context(...)` laid over it; its
+/// message is [`LOCK_TIMED_OUT`].
+#[derive(Debug)]
+pub(crate) struct LockTimedOut;
+
+impl std::fmt::Display for LockTimedOut {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.write_str(LOCK_TIMED_OUT)
+    }
+}
+
+impl std::error::Error for LockTimedOut {}
+
+/// A write lease held by a test, so that a second writer meets a contended lock.
+#[cfg(test)]
+pub(crate) struct HeldLease(#[allow(dead_code)] WriteTransaction);
+
+/// Take the write lease of `store` and keep it until the value is dropped.
+#[cfg(test)]
+pub(crate) fn hold_lease(store: &MemoryStore, topic: &str) -> Result<HeldLease> {
+    WriteTransaction::begin(store, topic).map(HeldLease)
+}
 
 pub(super) struct WriteTransaction {
     // Independent open-file descriptions contend even inside the same process.
@@ -58,7 +82,7 @@ impl WriteTransaction {
                 Ok(()) => break,
                 Err(e) if e.raw_os_error() == fs4::lock_contended_error().raw_os_error() => {
                     if started.elapsed() >= Duration::from_secs(5) {
-                        bail!(LOCK_TIMED_OUT);
+                        return Err(LockTimedOut.into());
                     }
                     std::thread::sleep(Duration::from_millis(25));
                 }
@@ -319,5 +343,25 @@ mod tests {
         store.write("private-topic", "# t\n\n## A\n\ny\n").unwrap();
 
         assert_eq!(mode_of(&topic), 0o600);
+    }
+
+    /// A caller finds the lock timeout by its type, so a `.context(...)` that a later change lays
+    /// over it cannot hide it. The test waits out the 5 s of the lock limit; it asserts no upper
+    /// bound, so a loaded host only makes it slower.
+    #[test]
+    fn a_contended_lease_gives_the_typed_timeout_through_added_context() {
+        let dir = tempfile::tempdir().unwrap();
+        let store = MemoryStore::from_dir(dir.path().to_path_buf()).unwrap();
+        let _held = WriteTransaction::begin(&store, "t").unwrap();
+
+        let Err(error) = WriteTransaction::begin(&store, "t") else {
+            panic!("a second writer must not get the lease while the first holds it");
+        };
+        let wrapped = error.context("a layer added later");
+
+        assert!(
+            wrapped.downcast_ref::<LockTimedOut>().is_some(),
+            "the timeout is not found through the context: {wrapped:#}"
+        );
     }
 }

@@ -14,7 +14,9 @@ pub mod semantic_store;
 pub mod sqlite_semantic_store;
 mod write_transaction;
 
-pub(crate) use write_transaction::LOCK_TIMED_OUT;
+#[cfg(test)]
+pub(crate) use write_transaction::hold_lease;
+pub(crate) use write_transaction::LockTimedOut;
 
 use crate::tools::RecoverableError;
 use anyhow::Result;

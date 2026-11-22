@@ -249,6 +249,39 @@ async fn reviewed_on_a_topic_with_no_changed_anchor_answers_plain_ok() {
 
     assert_eq!(result, json!("ok"));
 }
+/// A section verb that meets a store another writer holds for its whole wait answers a refusal
+/// that says to retry, not a plain error that would reach the client as `isError: true`. The
+/// refusal is found by the type of the timeout, so a `.context(...)` laid over it later cannot
+/// hide it. The test waits out the 5 s of the lock limit and asserts no upper bound, so a loaded
+/// host only makes it slower.
+#[tokio::test]
+async fn a_section_verb_on_a_store_another_writer_holds_is_a_refusal_that_says_to_retry() {
+    let (dir, ctx) = test_ctx_with_project().await;
+    let text = "# Notes\n\n## Keep\n\nkept\n";
+    seed(&memories(&dir), "notes", text);
+    let store = crate::memory::MemoryStore::from_dir(memories(&dir)).unwrap();
+    let _held = crate::memory::hold_lease(&store, "notes").unwrap();
+
+    let err = Memory
+        .call(
+            json!({ "action": "add", "topic": "notes", "subject": "New", "content": "first" }),
+            &ctx,
+        )
+        .await
+        .unwrap_err();
+
+    let r = refusal(&err);
+    assert!(r.message.contains("was not changed"), "{r}");
+    assert!(
+        r.hint().is_some_and(|h| h.contains("retry the call")),
+        "{r}"
+    );
+    assert_eq!(
+        std::fs::read_to_string(memories(&dir).join("notes.md")).unwrap(),
+        text,
+        "the refused call wrote nothing"
+    );
+}
 
 #[tokio::test]
 async fn add_with_neither_topic_nor_box_names_both() {

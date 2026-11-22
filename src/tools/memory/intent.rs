@@ -266,7 +266,7 @@ fn applied(
                 );
                 return Err(e);
             }
-            if e.to_string() == crate::memory::LOCK_TIMED_OUT {
+            if e.downcast_ref::<crate::memory::LockTimedOut>().is_some() {
                 return Err(refuse(
                     format!("topic `{topic}` was not changed: {e}"),
                     "another process is writing this memory store; retry the call",
