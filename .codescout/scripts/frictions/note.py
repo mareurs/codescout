@@ -43,6 +43,7 @@ SEVERITIES = ["low", "med", "high"]
 OPEN_BUG_STATUSES = ["open", "taken", "investigating"]
 CLOSED_FRICTION_STATUSES = {"fixed-verified", "wontfix", "not-a-friction", "duplicate"}
 NOT_ENTRIES = {"readme.md"}
+BUGS_BOX_DIR = "docs/trackers/ledgers/bugs/"
 MAX_CANDIDATES = 3
 WIDTH = 200
 REFUSAL = "NOT DONE — "
@@ -292,6 +293,14 @@ def live_entries(root):
     prefix = codescout.box.dir().rstrip("/") + "/"
     rows = codescout.doc.find_iter(filter={"rel_path": {"contains": prefix}})
     return [r for r in rows if is_entry(r, root)]
+def open_box_bugs():
+    """Open bugs of the bugs box, read by its folder: the catalog has no `entry_kind` column.
+
+    `find` hides archived rows by default, so only live entries come back. The status filter is
+    the one the legacy bug search uses; it also drops the readme, whose status is `active`.
+    """
+    rows = codescout.doc.find_iter(filter={"rel_path": {"contains": BUGS_BOX_DIR}})
+    return [r for r in rows if r.get("status") in OPEN_BUG_STATUSES]
 
 
 def candidates(title, entries, root):
@@ -303,7 +312,7 @@ def candidates(title, entries, root):
     bugs = codescout.doc.find_iter(kind="bug", filter={"status": {"in": OPEN_BUG_STATUSES}})
     frictions = [r for r in entries if r.get("status") not in CLOSED_FRICTION_STATUSES]
     scored = []
-    for row in list(bugs) + frictions:
+    for row in list(bugs) + open_box_bugs() + frictions:
         row_title = row.get("title")
         if not isinstance(row_title, str):
             continue

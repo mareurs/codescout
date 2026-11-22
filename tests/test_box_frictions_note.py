@@ -20,6 +20,7 @@ VERB_PATH = (
 )
 ROOT = "/home/dev/checkout"
 BOX_DIR = "docs/trackers/ledgers/frictions"
+BUGS_BOX_DIR = "docs/trackers/ledgers/bugs/"
 SESSION = "11111111-aaaa-bbbb-cccc-222222222222"
 REFUSAL = "NOT DONE — "
 
@@ -36,6 +37,7 @@ class FakeCodescout(types.ModuleType):
         self.creates = []
         self.box_rows = []
         self.bug_rows = []
+        self.bugs_box_rows = []
         self.create_result = {"key": "2026-11-21-a-friction", "id": "x", "abs_path": "/x"}
         fake = self
 
@@ -46,6 +48,8 @@ class FakeCodescout(types.ModuleType):
                     raise AssertionError("the verb must not ask for a semantic search")
                 if filters.get("kind") == "bug":
                     rows = fake.bug_rows
+                elif BUGS_BOX_DIR in json.dumps(filters):
+                    rows = fake.bugs_box_rows
                 elif BOX_DIR in json.dumps(filters):
                     rows = fake.box_rows
                 else:
@@ -400,6 +404,55 @@ def test_candidates_include_frictions_and_open_bugs(world, monkeypatch, capsys):
     assert f"- {BOX_DIR}/2026-11-02-regex.md: Regex errors of grep are hidden by the hint" in out
     assert "edit_code retry" not in out
     assert "readme.md" not in out
+def test_candidates_include_open_box_bugs(world, monkeypatch, capsys):
+    world.bug_rows = [
+        {
+            "id": "b1",
+            "title": "Grep hides the regex error in the output",
+            "status": "open",
+            "abs_path": f"{ROOT}/docs/issues/2026-11-01-grep.md",
+        }
+    ]
+    world.bugs_box_rows = [
+        {
+            "id": "b2",
+            "title": "Regex errors of grep are hidden by the hint",
+            "status": "open",
+            "abs_path": f"{ROOT}/{BUGS_BOX_DIR}2026-11-02-regex.md",
+        }
+    ]
+    code, out = run(world, monkeypatch, capsys, base_argv(**{"--title": "grep regex error hidden"}))
+    assert code == 0, out
+    assert "- docs/issues/2026-11-01-grep.md: Grep hides the regex error in the output" in out
+    assert f"- {BUGS_BOX_DIR}2026-11-02-regex.md: Regex errors of grep are hidden by the hint" in out
+
+
+def test_candidates_leave_out_terminal_box_bugs_and_the_box_readme(world, monkeypatch, capsys):
+    title = "Regex errors of grep are hidden by the hint"
+    world.bugs_box_rows = [
+        {"id": "f", "title": title, "status": "fixed", "abs_path": f"{ROOT}/{BUGS_BOX_DIR}2026-11-02-fixed.md"},
+        {"id": "r", "title": title, "status": "active", "abs_path": f"{ROOT}/{BUGS_BOX_DIR}readme.md"},
+    ]
+    code, out = run(world, monkeypatch, capsys, base_argv(**{"--title": "grep regex error hidden"}))
+    assert code == 0, out
+    assert "2026-11-02-fixed" not in out
+    assert "readme.md" not in out
+
+
+def test_candidates_over_legacy_bugs_box_bugs_and_frictions_are_capped_at_three(world, monkeypatch, capsys):
+    world.bug_rows = [
+        {"id": "b1", "title": "Grep hides the regex error in the output", "status": "open",
+         "abs_path": f"{ROOT}/docs/issues/2026-11-01-grep.md"},
+    ]
+    world.bugs_box_rows = [
+        {"id": f"x{i}", "title": f"Grep regex error hidden variant {i}", "status": "open",
+         "abs_path": f"{ROOT}/{BUGS_BOX_DIR}2026-11-02-v{i}.md"}
+        for i in range(2)
+    ]
+    world.box_rows = [entry_row("Grep regex error hidden in a friction", "2026-11-03-f.md", rid="e1")]
+    code, out = run(world, monkeypatch, capsys, base_argv(**{"--title": "grep regex error hidden"}))
+    assert code == 0, out
+    assert len([l for l in out.splitlines() if l.startswith("- ")]) == 3, out
 
 
 def test_usage_db_in_a_linked_worktree_is_the_main_checkouts(world, tmp_path):

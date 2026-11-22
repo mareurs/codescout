@@ -35,6 +35,7 @@ FRICTIONS_DIR = "docs/trackers/ledgers/frictions/"
 # A collection readme is no entry. Entry keys start with a date, so no entry of a box carries
 # this name.
 NOT_ENTRIES = {"readme.md"}
+BUGS_BOX_DIR = "docs/trackers/ledgers/bugs/"
 MAX_CANDIDATES = 3
 REFUSAL = "NOT DONE — "
 
@@ -155,6 +156,14 @@ def live_entries():
     prefix = codescout.box.dir().rstrip("/") + "/"
     rows = codescout.doc.find_iter(filter={"rel_path": {"contains": prefix}})
     return [r for r in rows if is_entry(r)]
+def open_box_bugs():
+    """Open bugs of the bugs box, read by its folder: the catalog has no `entry_kind` column.
+
+    `find` hides archived rows by default, so only live entries come back. The status filter is
+    the one the legacy bug search uses; it also drops the readme, whose status is `active`.
+    """
+    rows = codescout.doc.find_iter(filter={"rel_path": {"contains": BUGS_BOX_DIR}})
+    return [r for r in rows if r.get("status") in OPEN_BUG_STATUSES]
 
 
 def candidates(title):
@@ -168,7 +177,7 @@ def candidates(title):
     )
     frictions = list(codescout.doc.find_iter(filter={"rel_path": {"contains": FRICTIONS_DIR}}))
     scored = []
-    for row in list(bugs) + [r for r in frictions if is_entry(r)]:
+    for row in list(bugs) + open_box_bugs() + [r for r in frictions if is_entry(r)]:
         row_title = row.get("title")
         if not isinstance(row_title, str):
             continue

@@ -38,6 +38,7 @@ class FakeCodescout(types.ModuleType):
         self.creates = []
         self.box_rows = []
         self.bug_rows = []
+        self.bugs_box_rows = []
         self.friction_rows = []
         self.create_result = {"key": "2026-11-18-a-finding", "id": "x", "abs_path": "/x"}
         self.fail_on = None
@@ -53,6 +54,8 @@ class FakeCodescout(types.ModuleType):
                     raise FakeCodescout.CodescoutError("find failed")
                 if filters.get("kind") == "bug":
                     rows = fake.bug_rows
+                elif "ledgers/bugs" in text:
+                    rows = fake.bugs_box_rows
                 elif "frictions" in text:
                     # A find names one folder; return only the rows that folder holds, so a
                     # search of the wrong folder finds nothing, as the real catalog does.
@@ -224,6 +227,42 @@ def test_candidates_are_capped_at_three(world, monkeypatch, capsys):
     lines = out.splitlines()
     assert lines[1] == "candidates:"
     assert len([l for l in lines[2:] if l.startswith("- ")]) == 3
+def test_candidates_include_open_box_bugs(world, monkeypatch, capsys):
+    world.bug_rows = [row("Edit tool drops the final newline", path="docs/issues/old.md", rid="old")]
+    world.bugs_box_rows = [
+        row(
+            "Edit tool drops the final newline in a box bug",
+            path="docs/trackers/ledgers/bugs/2026-11-02-edit.md",
+            rid="new",
+        )
+    ]
+    code, out = run(world, monkeypatch, capsys, good())
+    assert code == 0, out
+    assert "- docs/issues/old.md: Edit tool drops the final newline" in out
+    assert "- docs/trackers/ledgers/bugs/2026-11-02-edit.md: Edit tool drops the final newline in a box bug" in out
+
+
+def test_candidates_leave_out_terminal_box_bugs_and_the_box_readme(world, monkeypatch, capsys):
+    title = "Edit tool drops the final newline"
+    world.bugs_box_rows = [
+        row(title, path="docs/trackers/ledgers/bugs/2026-11-02-fixed.md", status="fixed", rid="f"),
+        row(title, path="docs/trackers/ledgers/bugs/readme.md", status="active", rid="r"),
+    ]
+    code, out = run(world, monkeypatch, capsys, good())
+    assert code == 0, out
+    assert out.splitlines() == ["2026-11-18-a-finding", "candidates: none"]
+
+
+def test_candidates_over_legacy_bugs_box_bugs_and_frictions_are_capped_at_three(world, monkeypatch, capsys):
+    world.bug_rows = [row("Edit tool drops the final newline legacy", rid="b1")]
+    world.bugs_box_rows = [
+        row(f"Edit tool drops the final newline box {i}", path=f"docs/trackers/ledgers/bugs/2026-11-02-v{i}.md", rid=f"x{i}")
+        for i in range(2)
+    ]
+    world.friction_rows = [row("Edit tool newline friction", path="docs/trackers/ledgers/frictions/2026-11-11-f.md", rid="f")]
+    code, out = run(world, monkeypatch, capsys, good())
+    assert code == 0, out
+    assert len([l for l in out.splitlines() if l.startswith("- ")]) == 3, out
 
 
 def test_candidates_are_best_first_and_name_a_path_and_a_title(world, monkeypatch, capsys):
