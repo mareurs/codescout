@@ -353,9 +353,6 @@ impl Degradation {
 
 pub mod merger;
 
-#[cfg(test)]
-mod legacy_id_tests;
-
 #[derive(Debug, Clone, Serialize, Deserialize)]
 pub struct Issue {
     pub n: u32,
@@ -1584,6 +1581,9 @@ fn finding_to_json(f: &Finding) -> Value {
         "notes": f.resolution.notes,
     })
 }
+
+#[cfg(test)]
+mod legacy_id_tests;
 
 #[cfg(test)]
 mod tests {

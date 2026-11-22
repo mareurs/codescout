@@ -22,8 +22,6 @@ pub mod extract;
 pub mod resolve;
 
 mod derived_report;
-#[cfg(test)]
-mod derived_report_tests;
 
 use std::collections::{BTreeMap, BTreeSet, HashSet};
 
@@ -1045,6 +1043,9 @@ pub async fn call(ctx: &ToolContext, args: Value) -> Result<Value> {
         },
     }))
 }
+
+#[cfg(test)]
+mod derived_report_tests;
 
 #[cfg(test)]
 mod tests {
