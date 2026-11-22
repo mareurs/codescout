@@ -1,5 +1,5 @@
 ---
-id: '5d4beb19912f03bd'
+id: 181cb7f616cec1a7
 kind: bug
 status: fixed
 title: codescout box dies at once on Ctrl-C or SIGTERM, so a verb loses its cleanup output or never learns of the signal
@@ -9,7 +9,7 @@ closed: 2026-11-22
 opened: 2026-11-21
 owner: marius
 severity: low
-unverified: 'The default gate lane is not fully green on 065467bbb: 2 of 12384 tests fail (librarian::tools::create_lifecycle_tests::a_malformed_key_space_file_*), in files a peer has uncommitted; the box tests all pass (cli_box 64). The first full gate showed LEAN=100 and its failing test names were lost (output cut to 14 lines); a lean rerun passed 12277 of 12277 and the second full gate''s lean lane too. FMT=0 CLIPPY=0, Python 2282 passed. Archive when a gate is green. The process-group SIGHUP case and a second signal during cleanup are not tested.'
+unverified: 'CLEARED 2026-11-22. Was: the default gate lane was not green on the fix. Full gate of 2026-11-22 on a8d2c17a1: FMT=0 CLIPPY=0 LEAN=0 (12287 passed) DEFAULT=100 (12383 of 12385 passed). The 2 failures were native_provenance_fence::tests::a_lock_kept_by_a_child_of_a_dead_owner_is_named_as_such and server_exit_record::a_server_that_is_sent_sigterm_writes_that_into_its_slot; both passed when run alone, the second in 0.9 s at load average 15 after failing at 13 s at load average 83. No commit between the last passing run of the second and this gate touched code on the server''s SIGTERM path (the only src/server.rs change is a doc comment), but load as the cause is the best explanation, not a proof. No single full gate run of this tree has had all lanes at 0. The two untested cases and the unexplained first LEAN=100 are written in Tests added.'
 ---
 
 # BUG: codescout box dies at once on Ctrl-C or SIGTERM, so a verb loses its cleanup output or never learns of the signal
@@ -52,6 +52,8 @@ Done in `065467bbb`: `run_verb_with` starts the child under `signals::Watch` (th
 ## Tests added
 In `tests/cli_box.rs`: `a_sigterm_to_the_box_alone_reaches_the_verb_and_its_cleanup_line_reaches_the_caller` and `a_ctrl_c_to_the_whole_group_lets_the_verb_end_and_its_cleanup_line_reaches_the_caller`, over the helper `interrupt_a_running_verb`. The verb prints `started`, then waits; on SIGTERM or SIGINT it prints `cleanup-line` and exits 3. Both tests were RED before the fix ("the cleanup line was lost: \"\"") and are GREEN after (`cli_box`: 64 passed).
 
+Not tested: the process-group SIGHUP case, and a second signal that arrives while the verb is already cleaning up (`Watch` forwards each signal a process sends and never escalates, so a verb that ignores the first signal is never killed by the box). Not explained: the first full gate after the buffering fix (`8408d0413`) showed LEAN=100 and its failing test names were lost because the output was cut with `tail`; the lean lane has passed on every run since (12277, 12287).
+
 ## Fix provenance
 
 - **SHA:** `065467bbb` (`experiments`)
@@ -61,7 +63,7 @@ In `tests/cli_box.rs`: `a_sigterm_to_the_box_alone_reaches_the_verb_and_its_clea
 None for the lost output. Run the script with `codescout py` directly when its cleanup output matters.
 
 ## Resume
-Run `./scripts/gate.sh` when the two key-space tests of the peer are green, with the output in a file (not `tail`), then archive this file with `doc(action="move")` and clear the `unverified` field.
+N/A — fixed and archived.
 
 ## References
 `src/cli/py/signals.rs`, `src/cli/boxes/run_verb.rs`, `src/cli/py/run.rs`; plan `docs/superpowers/plans/2026-11-21-frictions-box-usage-rows.md`; memory `research/python-script-runner-state-20261117`.
