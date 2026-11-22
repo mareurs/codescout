@@ -1,7 +1,7 @@
 ---
 kind: entry
 status: open
-title: 'BUG: call_graph on a cold language server has no time bound, so its first call ends at the 60 s tool timeout with no result'
+title: call_graph on a cold language server has no time bound, so its first call ends at the 60 s tool timeout with no result
 created: 2026-11-22
 entry_kind: bug
 log:

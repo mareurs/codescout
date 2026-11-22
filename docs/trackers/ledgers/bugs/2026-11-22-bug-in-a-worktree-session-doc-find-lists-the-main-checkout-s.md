@@ -1,7 +1,7 @@
 ---
 kind: entry
 status: open
-title: 'BUG: in a worktree session, doc(find) lists the main checkout''s ids and doc(update) with those ids writes to the worktree''s copy under a new id'
+title: in a worktree session, doc(find) lists the main checkout's ids and doc(update) with those ids writes to the worktree's copy under a new id
 created: 2026-11-22
 entry_kind: bug
 log:

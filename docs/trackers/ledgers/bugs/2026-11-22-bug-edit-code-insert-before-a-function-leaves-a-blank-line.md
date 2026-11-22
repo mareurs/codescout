@@ -1,7 +1,7 @@
 ---
 kind: entry
 status: open
-title: 'BUG: edit_code insert before a function leaves a blank line between an inserted attribute and the function''s own attribute'
+title: edit_code insert before a function leaves a blank line between an inserted attribute and the function's own attribute
 created: 2026-11-22
 entry_kind: bug
 log:
