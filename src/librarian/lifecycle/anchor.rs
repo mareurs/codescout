@@ -1,15 +1,21 @@
 //! Decision anchors: a target (a code symbol, a markdown heading section, or a whole file) and the
-//! hash of its text. The hash shows later whether the code a decision rests on changed. This module
-//! is pure: it parses targets, cuts the target's text out of a file's text and hashes it. Reading
-//! the file, and comparing the stored hash with the current one, belong to the callers.
+//! hash of its text. The hash shows later whether the code a decision rests on changed. Parsing a
+//! target, cutting its text out of a file's text and hashing it are pure. Reading the file, and
+//! comparing the stored hash with the current one, belong to the callers, except at write time:
+//! [`prepare`] is the one function here that touches the checkout (git and the read door), because
+//! a hash may be written only for a file that is committed as it is.
 
 use std::fmt;
 use std::path::Path;
 
 use sha2::{Digest, Sha256};
 
+use super::scan::git;
 use crate::librarian::preview::headings;
+use crate::librarian::read_door;
 use crate::lsp::symbols::SymbolInfo;
+use crate::memory::anchors::machine_local;
+use crate::util::gitignore::build_root_gitignore;
 
 /// The frontmatter key that holds a decision's anchor items.
 pub const KEY_ANCHORS: &str = "anchors";
@@ -270,6 +276,197 @@ fn heading_text(source: &str, heading: &str) -> Result<String, AnchorError> {
         }),
     }
 }
+/// Why a target could not be turned into an anchor at write time. Every variant carries the
+/// target as it was given (`path#name`, `path.md#heading` or `path`), and its text names it, so
+/// the message a user sees says which of several targets was refused.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum PrepareError {
+    /// The target does not parse, or its text cannot be cut out of the file (no such symbol or
+    /// heading, an ambiguous one, a file type with no symbol grammar).
+    Anchor { target: String, error: AnchorError },
+    /// The file lies outside the project root: a link whose target is outside. (A path spelled
+    /// outside by `..` or an absolute path does not parse: [`PrepareError::Anchor`].)
+    Outside { target: String },
+    /// `.gitignore` names the file, so it is machine-local and its hash would differ per machine.
+    Ignored { target: String },
+    /// Git does not track the file.
+    Untracked { target: String },
+    /// The file differs from `HEAD`, in the working tree or in the index.
+    Differs { target: String },
+    /// There is no such file.
+    Missing { target: String },
+    /// The read door refused the file or the OS could not read it.
+    Unreadable { target: String, why: String },
+    /// Git could not answer (no commit yet, not a checkout, `git` missing).
+    Git { target: String, why: String },
+}
+
+impl fmt::Display for PrepareError {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        match self {
+            PrepareError::Anchor { target, error } => write!(f, "anchor `{target}`: {error}"),
+            PrepareError::Outside { target } => write!(
+                f,
+                "anchor `{target}`: the file is outside the project root; anchor a file inside \
+                 the repository"
+            ),
+            PrepareError::Ignored { target } => write!(
+                f,
+                "anchor `{target}`: `.gitignore` names the file, so it is machine-local and its \
+                 hash would differ on every machine; anchor a tracked file"
+            ),
+            PrepareError::Untracked { target } => write!(
+                f,
+                "anchor `{target}`: git does not track the file; commit it first, then anchor it"
+            ),
+            PrepareError::Differs { target } => write!(
+                f,
+                "anchor `{target}`: the file differs from HEAD (staged or unstaged changes); \
+                 commit it first, so that the hash matches committed code"
+            ),
+            PrepareError::Missing { target } => {
+                write!(f, "anchor `{target}`: the file does not exist")
+            }
+            PrepareError::Unreadable { target, why } => {
+                write!(f, "anchor `{target}`: the file cannot be read: {why}")
+            }
+            PrepareError::Git { target, why } => {
+                write!(f, "anchor `{target}`: git could not check the file: {why}")
+            }
+        }
+    }
+}
+
+impl std::error::Error for PrepareError {}
+
+/// Turn `targets` (`path#name_path`, `path.md#heading` or `path`, relative to `root`, the top of a
+/// git checkout) into anchors, in order, or refuse the whole call at the first target that cannot
+/// be anchored. A target is anchored only when the file is committed as it is: tracked, not named
+/// by `.gitignore`, inside `root`, and equal to `HEAD` in the working tree and in the index. The
+/// hash is of the working-tree text, read through the read door (which also refuses a leaf link:
+/// git compares the link's own text, not the text of the file it names), and so equals the hash of
+/// the committed text.
+///
+/// Git runs through the scan's `git` builder, which removes the variables that redirect or reshape
+/// git (`GIT_DIR`, `GIT_WORK_TREE`, the pathspec switches), so a caller's environment cannot make
+/// the checks answer for another repository.
+pub fn prepare(root: &Path, targets: &[String]) -> Result<Vec<Anchor>, PrepareError> {
+    let ignore = build_root_gitignore(root);
+    let door = read_door::for_project(root);
+    let real_root = std::fs::canonicalize(root).unwrap_or_else(|_| root.to_path_buf());
+    targets
+        .iter()
+        .map(|raw| prepare_one(root, &real_root, ignore.as_ref(), &door, raw))
+        .collect()
+}
+
+fn prepare_one(
+    root: &Path,
+    real_root: &Path,
+    ignore: Option<&ignore::gitignore::Gitignore>,
+    door: &read_door::ReadDoor,
+    raw: &str,
+) -> Result<Anchor, PrepareError> {
+    let target_string = || raw.to_string();
+    let anchor_error = |error| PrepareError::Anchor {
+        target: target_string(),
+        error,
+    };
+    let target = parse_target(raw).map_err(anchor_error)?;
+    let path = target.path();
+    let full = root.join(path);
+    match std::fs::canonicalize(&full) {
+        Ok(real) if !real.starts_with(real_root) => {
+            return Err(PrepareError::Outside {
+                target: target_string(),
+            })
+        }
+        Ok(_) => {}
+        Err(e) if e.kind() == std::io::ErrorKind::NotFound => {
+            return Err(PrepareError::Missing {
+                target: target_string(),
+            })
+        }
+        Err(e) => {
+            return Err(PrepareError::Unreadable {
+                target: target_string(),
+                why: e.to_string(),
+            })
+        }
+    }
+    if machine_local(ignore, path) {
+        return Err(PrepareError::Ignored {
+            target: target_string(),
+        });
+    }
+    let git_error = |why| PrepareError::Git {
+        target: target_string(),
+        why,
+    };
+    if !is_tracked(root, path).map_err(git_error)? {
+        return Err(PrepareError::Untracked {
+            target: target_string(),
+        });
+    }
+    if differs_from_head(root, path).map_err(git_error)? {
+        return Err(PrepareError::Differs {
+            target: target_string(),
+        });
+    }
+    let text = door
+        .text_for_write(&full)
+        .map_err(|e| PrepareError::Unreadable {
+            target: target_string(),
+            why: e.to_string(),
+        })?;
+    let cut = target_text(&text, &target).map_err(anchor_error)?;
+    Ok(Anchor {
+        target,
+        hash: hash_text(&cut),
+    })
+}
+
+/// A literal pathspec for `path`, so a glob character in a file name is not read as a pattern.
+fn literal(path: &str) -> String {
+    format!(":(literal){path}")
+}
+
+/// Whether the index holds the file `path` (a directory is not a file).
+fn is_tracked(root: &Path, path: &str) -> Result<bool, String> {
+    let mut cmd = git(root);
+    cmd.args(["ls-files", "-z", "--cached", "--"])
+        .arg(literal(path));
+    let out = cmd.output().map_err(|e| format!("cannot run `git`: {e}"))?;
+    if !out.status.success() {
+        return Err(String::from_utf8_lossy(&out.stderr).trim().to_string());
+    }
+    Ok(out
+        .stdout
+        .split(|b| *b == 0)
+        .any(|listed| listed == path.as_bytes()))
+}
+
+/// Whether the file differs from `HEAD`: in the working tree (`git diff HEAD`) or in the index
+/// (`git diff --cached`; an edit staged and then undone in the working tree still counts, since
+/// the next commit would publish it).
+fn differs_from_head(root: &Path, path: &str) -> Result<bool, String> {
+    for staged in [false, true] {
+        let mut cmd = git(root);
+        cmd.args(["diff", "--quiet", "--no-ext-diff"]);
+        if staged {
+            cmd.arg("--cached");
+        }
+        cmd.args(["HEAD", "--"]).arg(literal(path));
+        let out = cmd.output().map_err(|e| format!("cannot run `git`: {e}"))?;
+        // `--quiet` implies `--exit-code`: 0 is no difference, 1 is a difference.
+        match out.status.code() {
+            Some(0) => {}
+            Some(1) => return Ok(true),
+            _ => return Err(String::from_utf8_lossy(&out.stderr).trim().to_string()),
+        }
+    }
+    Ok(false)
+}
 
 #[cfg(test)]
 mod tests {
@@ -474,5 +671,226 @@ mod tests {
             hash_text(&target_text("one\rtwo\r", &f).unwrap()),
             hash_text("one\ntwo\n")
         );
+    }
+}
+
+#[cfg(test)]
+mod prepare_tests {
+    use super::*;
+    use std::path::PathBuf;
+    use std::process::Command;
+
+    const LIB: &str = "fn alpha() {\n    1\n}\n\nfn beta() {\n    2\n}\n";
+    const DUP: &str = "struct S;\nimpl S { fn new() -> S { S } }\nimpl S { fn new() -> S { S } }\n";
+    const DOC: &str = "# Title\n\nbody\n\n## Sub\n\nx\n";
+    const SMALL: &str = "fn f() {}\n";
+
+    /// `git` for a fixture: the production builder, with the machine's git configuration shut out
+    /// (this machine signs commits, and a global ignore file would change what the fixture lists).
+    fn hermetic(dir: &Path) -> Command {
+        let mut cmd = git(dir);
+        cmd.env("GIT_CONFIG_GLOBAL", "/dev/null")
+            .env("GIT_CONFIG_NOSYSTEM", "1")
+            .env("XDG_CONFIG_HOME", dir)
+            .env("LC_ALL", "C");
+        cmd
+    }
+
+    fn run_git(dir: &Path, args: &[&str]) {
+        let out = hermetic(dir)
+            .args(["-c", "user.name=t", "-c", "user.email=t@t"])
+            .args(["-c", "commit.gpgsign=false"])
+            .args(args)
+            .output()
+            .unwrap();
+        assert!(
+            out.status.success(),
+            "git {args:?}: {}",
+            String::from_utf8_lossy(&out.stderr)
+        );
+    }
+
+    fn write(root: &Path, rel: &str, text: &str) {
+        let path = root.join(rel);
+        std::fs::create_dir_all(path.parent().unwrap()).unwrap();
+        std::fs::write(path, text).unwrap();
+    }
+
+    /// A checkout with one commit that holds clean files, then: `dirty.rs` edited and unstaged,
+    /// `staged.rs` edited and staged, `revert.rs` edited, staged and edited back (the index
+    /// differs from `HEAD`, the file does not), `new.rs` untracked, `ignored.rs` named by
+    /// `.gitignore`.
+    fn repo() -> (tempfile::TempDir, PathBuf) {
+        let tmp = tempfile::tempdir().unwrap();
+        let root = std::fs::canonicalize(tmp.path()).unwrap();
+        run_git(&root, &["-c", "init.defaultBranch=main", "init", "-q"]);
+        write(&root, ".gitignore", "ignored.rs\n");
+        write(&root, "src/lib.rs", LIB);
+        write(&root, "dup.rs", DUP);
+        write(&root, "docs/d.md", DOC);
+        write(&root, "scripts/g.sh", "echo hi\n");
+        write(&root, "notes.txt", "notes\n");
+        for f in ["dirty.rs", "staged.rs", "revert.rs"] {
+            write(&root, f, SMALL);
+        }
+        run_git(&root, &["add", "-A"]);
+        run_git(&root, &["commit", "-q", "-m", "init"]);
+        write(&root, "dirty.rs", "fn f() { 1 }\n");
+        write(&root, "staged.rs", "fn f() { 2 }\n");
+        write(&root, "revert.rs", "fn f() { 3 }\n");
+        run_git(&root, &["add", "staged.rs", "revert.rs"]);
+        write(&root, "revert.rs", SMALL);
+        write(&root, "new.rs", SMALL);
+        write(&root, "ignored.rs", SMALL);
+        (tmp, root)
+    }
+
+    fn refused(root: &Path, target: &str) -> PrepareError {
+        let err = prepare(root, &[target.to_string()])
+            .expect_err(&format!("`{target}` should be refused"));
+        assert!(
+            err.to_string().contains(target),
+            "the refusal names the target `{target}`: {err}"
+        );
+        err
+    }
+
+    #[test]
+    fn prepare_refuses_a_dirty_an_untracked_an_ignored_and_an_outside_path() {
+        let (_tmp, root) = repo();
+        for target in ["dirty.rs", "dirty.rs#f", "staged.rs", "revert.rs"] {
+            assert!(
+                matches!(refused(&root, target), PrepareError::Differs { .. }),
+                "{target}"
+            );
+        }
+        assert!(matches!(
+            refused(&root, "new.rs"),
+            PrepareError::Untracked { .. }
+        ));
+        assert!(matches!(
+            refused(&root, "ignored.rs"),
+            PrepareError::Ignored { .. }
+        ));
+        assert!(matches!(
+            refused(&root, "gone.rs#f"),
+            PrepareError::Missing { .. }
+        ));
+        // A path that leaves the root by its spelling.
+        for target in ["../outside.rs", "/etc/hostname"] {
+            assert!(
+                matches!(refused(&root, target), PrepareError::Anchor { .. }),
+                "{target}"
+            );
+        }
+        // One bad target refuses the call: nothing is hashed for the good one before it, and the
+        // error names the bad one.
+        let err = prepare(&root, &["src/lib.rs#alpha".into(), "new.rs".into()]).unwrap_err();
+        assert_eq!(
+            err,
+            PrepareError::Untracked {
+                target: "new.rs".into()
+            }
+        );
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn prepare_refuses_a_path_that_leaves_the_root_through_a_link() {
+        let (_tmp, root) = repo();
+        let outside = tempfile::tempdir().unwrap();
+        write(outside.path(), "f.rs", SMALL);
+        std::os::unix::fs::symlink(outside.path(), root.join("link")).unwrap();
+        std::os::unix::fs::symlink(root.join("src/lib.rs"), root.join("lib-link.rs")).unwrap();
+        run_git(&root, &["add", "lib-link.rs"]);
+        run_git(&root, &["commit", "-q", "-m", "link", "--", "lib-link.rs"]);
+        assert!(matches!(
+            refused(&root, "link/f.rs"),
+            PrepareError::Outside { .. }
+        ));
+        // A leaf link is not read: git compares the link's own text, not the file it names.
+        assert!(matches!(
+            refused(&root, "lib-link.rs"),
+            PrepareError::Unreadable { .. }
+        ));
+    }
+
+    #[test]
+    fn prepare_refuses_a_checkout_with_no_commit() {
+        let tmp = tempfile::tempdir().unwrap();
+        let root = std::fs::canonicalize(tmp.path()).unwrap();
+        run_git(&root, &["-c", "init.defaultBranch=main", "init", "-q"]);
+        write(&root, "a.rs", SMALL);
+        run_git(&root, &["add", "a.rs"]);
+        assert!(matches!(refused(&root, "a.rs"), PrepareError::Git { .. }));
+    }
+
+    #[test]
+    fn prepare_hashes_a_committed_symbol() {
+        let (_tmp, root) = repo();
+        let got = prepare(
+            &root,
+            &[
+                "src/lib.rs#alpha".to_string(),
+                "docs/d.md#Sub".to_string(),
+                "scripts/g.sh".to_string(),
+            ],
+        )
+        .unwrap();
+        let want = [
+            ("src/lib.rs#alpha", hash_text("fn alpha() {\n    1\n}")),
+            ("docs/d.md#Sub", hash_text("## Sub\n\nx")),
+            ("scripts/g.sh", hash_text("echo hi\n")),
+        ];
+        assert_eq!(got.len(), want.len());
+        for (anchor, (target, hash)) in got.iter().zip(want) {
+            assert_eq!(anchor.target.to_string(), target);
+            assert_eq!(anchor.hash, hash, "{target}");
+            assert_eq!(Anchor::parse(&anchor.render()).as_ref(), Some(anchor));
+        }
+        assert_eq!(prepare(&root, &[]).unwrap(), Vec::new());
+    }
+
+    #[test]
+    fn every_prepare_error_names_its_full_target() {
+        let (_tmp, root) = repo();
+        // The cut refusals of `target_text`, whose own texts name no file.
+        for (target, what) in [
+            ("src/lib.rs#nope", "not found"),
+            ("dup.rs#S/new", "ambiguous"),
+            ("notes.txt#f", "no symbol grammar"),
+            ("docs/d.md#Nope", "not found"),
+            ("a b.rs", "whitespace"),
+        ] {
+            let err = refused(&root, target);
+            assert!(matches!(err, PrepareError::Anchor { .. }), "{target}");
+            assert!(err.to_string().contains(what), "{target}: {err}");
+        }
+        // Every variant, built by hand.
+        let t = || "src/a b.rs#S/new".to_string();
+        let variants = [
+            PrepareError::Anchor {
+                target: t(),
+                error: AnchorError::SymbolNotFound {
+                    name_path: "S/new".into(),
+                },
+            },
+            PrepareError::Outside { target: t() },
+            PrepareError::Ignored { target: t() },
+            PrepareError::Untracked { target: t() },
+            PrepareError::Differs { target: t() },
+            PrepareError::Missing { target: t() },
+            PrepareError::Unreadable {
+                target: t(),
+                why: "why".into(),
+            },
+            PrepareError::Git {
+                target: t(),
+                why: "why".into(),
+            },
+        ];
+        for e in variants {
+            assert!(e.to_string().contains("`src/a b.rs#S/new`"), "{e}");
+        }
     }
 }

@@ -26,6 +26,7 @@ use std::path::Path;
 use anyhow::Result;
 use serde_json::{json, Value};
 
+use crate::librarian::lifecycle::anchor::Anchor;
 use crate::librarian::lifecycle::collection::{
     load_collection, load_collection_lenient, CollectionLoadError, Unread,
 };
@@ -49,6 +50,22 @@ pub trait DocDoor: Send + Sync {
     /// so the root of its door is the project root `cli::open_ctx` resolved, which for a write is
     /// a main checkout (or a checkout with no worktrees).
     fn root(&self) -> &Path;
+
+    /// Writes the `anchors` of the decision whose catalog row is `id`, replacing the list the
+    /// file holds, and answers `{"id", "rel_path", "anchors": <count>}`. The one seam that writes
+    /// the reserved frontmatter key `anchors`: the JSON of [`DocDoor::call`] refuses it as a
+    /// field, and no public parameter is added for it. The default refuses, so a route that does
+    /// not implement it (the memory route) cannot write anchors; only the command-line door does,
+    /// from anchors whose hashes the binary computed
+    /// ([`prepare`](crate::librarian::lifecycle::anchor::prepare)). Like every write of a door it
+    /// takes no lock: the verb holds the project write lock.
+    async fn set_anchors(&self, _id: &str, _anchors: &[Anchor]) -> Result<Value> {
+        Err(RecoverableError::with_hint(
+            "anchors are written by `codescout box` only",
+            "use `codescout box <key> supersede`, `reaffirm`, or `add --anchor` from a shell",
+        )
+        .into())
+    }
 }
 /// A linked git worktree and the main checkout it belongs to, as [`linked_worktree`] finds them.
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -1053,6 +1070,34 @@ mod tests {
         crate::tools::memory::AdapterDoor::new(fx.doc.clone(), &fx.ctx)
             .await
             .unwrap_or_else(|e| panic!("the memory route's door: {e:#}"))
+    }
+
+    /// The timeline verbs are command-line verbs: the memory route's door keeps the trait's
+    /// default, which refuses, and writes nothing.
+    #[tokio::test]
+    async fn the_memory_route_door_refuses_set_anchors() {
+        let fx = fixture().await;
+        let door = door(&fx).await;
+        let anchor = crate::librarian::lifecycle::anchor::Anchor::parse(&format!(
+            "src/a.rs#f sha256:{}",
+            "a".repeat(64)
+        ))
+        .unwrap();
+
+        let err = door
+            .set_anchors("an-id", &[anchor])
+            .await
+            .expect_err("the memory route must not write anchors");
+
+        let refusal = err
+            .downcast_ref::<RecoverableError>()
+            .unwrap_or_else(|| panic!("a refusal the agent can read, not a failure: {err:#}"));
+        assert!(
+            refusal
+                .message
+                .contains("anchors are written by `codescout box` only"),
+            "{refusal:?}"
+        );
     }
 
     /// The directory of the box `key`, as the catalog spells it.

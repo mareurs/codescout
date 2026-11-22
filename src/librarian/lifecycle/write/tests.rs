@@ -754,6 +754,26 @@ fn set_anchors_replaces_the_list_and_leaves_the_rest_of_the_entry() {
 }
 
 #[test]
+fn set_anchors_replaces_a_list_that_does_not_read_and_refuses_another_defect() {
+    let anchors = two_anchors();
+    let with = |item: &str| doc("open").replacen("---\n", &format!("---\nanchors: {item}\n"), 1);
+    for bad in ["5", "['not an anchor']"] {
+        let broken = with(bad);
+        assert!(
+            read_entry(&broken).is_err(),
+            "the fixture is corrupt: {bad}"
+        );
+        let repaired = set_anchors(&broken, &anchors).unwrap();
+        assert_eq!(read_entry(&repaired).unwrap().anchors, anchors, "{bad}");
+    }
+    let two_faults = with("5").replacen("status: open\n", "", 1);
+    assert!(
+        set_anchors(&two_faults, &anchors).is_err(),
+        "a missing status still refuses"
+    );
+}
+
+#[test]
 fn set_anchors_on_a_document_with_no_frontmatter_is_refused() {
     let problems = set_anchors("just text\n", &two_anchors()).unwrap_err();
     assert!(
