@@ -672,9 +672,10 @@ pub(crate) async fn box_close_with(
     Ok(answer)
 }
 
-/// Lists the live entries of the box: title, status, path and id of each. An empty listing's note
-/// names what the box holds that is not listed: the terminal (closed) and archived entries, the
-/// entry files that do not parse, the files that could not be read.
+/// Lists the live entries of the box: title, status, path and id of each. The answer always carries
+/// `not_listed`, `{terminal, archived}`: how many closed and how many archived entries the listing
+/// leaves out (0 when none). An empty listing's note also names them, with the entry files that do
+/// not parse and the files that could not be read.
 pub(crate) async fn box_list(door: &dyn DocDoor, box_key: &str) -> Result<Value> {
     let bx = open_box(door, box_key, Opening::Read).await?;
     let (entries, _) = live_entries(door, &bx, None).await?;
@@ -696,7 +697,9 @@ pub(crate) async fn box_list(door: &dyn DocDoor, box_key: &str) -> Result<Value>
         let files = if n == 1 { "file" } else { "files" };
         note.push_str(&format!("; {n} {files} not read (`unread`)"));
     }
-    Ok(listing(&bx, &entries, note))
+    let mut answer = listing(&bx, &entries, note);
+    answer["not_listed"] = json!({ "terminal": terminal, "archived": bx.archived });
+    Ok(answer)
 }
 
 /// The answer of a listing or a query: the box, its folder, the entries. An empty answer carries
@@ -2182,6 +2185,47 @@ mod tests {
     }
 
     #[tokio::test]
+    async fn box_list_counts_the_closed_and_archived_entries_it_leaves_out_in_every_answer() {
+        let fx = fixture().await;
+        make_box(&fx, "notes").await;
+        add(&fx, "notes", "Open one", "a\n").await;
+        add(&fx, "notes", "Closed one", "b\n").await;
+        add(&fx, "notes", "Closed two", "c\n").await;
+
+        // Nothing is left out yet: the key is there, with zeros.
+        let answer = box_list(&door(&fx).await, "notes").await.unwrap();
+        assert_eq!(
+            answer["not_listed"],
+            json!({ "terminal": 0, "archived": 0 }),
+            "{answer}"
+        );
+
+        for title in ["Closed one", "Closed two"] {
+            box_close(&door(&fx).await, "notes", title, "done", "shipped")
+                .await
+                .unwrap();
+        }
+        let dir = fx.root.join("docs/trackers/ledgers/notes");
+        std::fs::create_dir_all(dir.join("archive")).unwrap();
+        std::fs::write(
+            dir.join("archive/2026-10-01-old.md"),
+            "---\nentry_kind: finding\ntitle: Old\nstatus: done\nstatus_since: 2026-10-01\n\
+             created: 2026-10-01\nclosed: 2026-10-01\n---\nold\n",
+        )
+        .unwrap();
+
+        let answer = box_list(&door(&fx).await, "notes").await.unwrap();
+
+        assert_eq!(titles(&answer), ["Open one"], "{answer}");
+        assert_eq!(
+            answer["not_listed"],
+            json!({ "terminal": 2, "archived": 1 }),
+            "a non-empty answer counts what it leaves out: {answer}"
+        );
+        assert!(answer.get("note").is_none(), "{answer}");
+    }
+
+    #[tokio::test]
     async fn an_empty_listing_names_the_closed_archived_and_unparsed_entries_it_hides() {
         let fx = fixture().await;
         make_box(&fx, "notes").await;
@@ -2206,6 +2250,11 @@ mod tests {
         let answer = box_list(&door(&fx).await, "notes").await.unwrap();
 
         assert_eq!(answer["count"], json!(0), "{answer}");
+        assert_eq!(
+            answer["not_listed"],
+            json!({ "terminal": 1, "archived": 1 }),
+            "{answer}"
+        );
         let note = answer["note"].as_str().unwrap();
         assert!(
             note.contains("1 terminal") && note.contains("1 archived"),

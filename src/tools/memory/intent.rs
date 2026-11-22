@@ -509,7 +509,8 @@ async fn read_box(input: &Value, ctx: &ToolContext) -> anyhow::Result<Value> {
     boxes::box_query(&AdapterDoor::new(doc, ctx).await?, key, query, limit).await
 }
 
-/// `list` with `box`: the live entries of that box.
+/// `list` with `box`: the live entries of that box, and in `not_listed` how many closed and
+/// archived entries it leaves out.
 async fn list_box(input: &Value, ctx: &ToolContext) -> anyhow::Result<Value> {
     let key = box_and_no_topic("list", input)?;
     let doc = box_doc(ctx, key)?;

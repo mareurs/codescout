@@ -968,6 +968,47 @@ mod with_a_doc_tool {
             .unwrap()
             .contains("## Closed\n\nmeasured"));
     }
+    /// `list` with `box` leaves out the closed entry and says how many: `not_listed` in the answer.
+    #[tokio::test]
+    async fn list_with_a_box_counts_the_closed_entries_it_leaves_out() {
+        let (_tmp, _root, ctx) = fixture().await;
+        for subject in ["Open one", "Closed one"] {
+            Memory
+                .call(
+                    json!({
+                        "action": "add", "box": "notes", "kind": "finding",
+                        "subject": subject, "content": "body\n"
+                    }),
+                    &ctx,
+                )
+                .await
+                .unwrap_or_else(|e| panic!("add: {e:#}"));
+        }
+        Memory
+            .call(
+                json!({
+                    "action": "close", "box": "notes", "subject": "Closed one",
+                    "status": "done", "content": "measured"
+                }),
+                &ctx,
+            )
+            .await
+            .unwrap_or_else(|e| panic!("close: {e:#}"));
+
+        let listed = Memory
+            .call(json!({ "action": "list", "box": "notes" }), &ctx)
+            .await
+            .unwrap();
+
+        assert_eq!(listed["count"], json!(1), "{listed}");
+        assert_eq!(listed["entries"][0]["title"], json!("Open one"), "{listed}");
+        assert_eq!(
+            listed["not_listed"],
+            json!({ "terminal": 1, "archived": 0 }),
+            "{listed}"
+        );
+    }
+
     /// An entry whose `Now` and `Closed` are `###` headings under a `##` goal: `now` and `close`
     /// replace them where they are, through the tool, and add no `## Now` or `## Closed`.
     #[tokio::test]

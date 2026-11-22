@@ -1073,7 +1073,9 @@ impl Tool for Memory {
              - `read`: a topic (`sections` narrows it). With `query` and no `topic` or `box`, \
              searches the memory topics by meaning. With `box` and `query`, searches that box \
              (`limit`, default 5).\n\
-             - `list`: the topics; with `box`, the live entries of that box.\n\
+             - `list`: the topics; with `box`, the live entries of that box. `not_listed` counts \
+             the closed and archived entries left out; `codescout box <key> list --all` in a \
+             shell lists them.\n\
              - `add`: topic: appends `content` to the section `subject`, creating the section at \
              the end when it is missing. Box: files a new entry of `kind` titled `subject`, with \
              `content` as its body and `fields` as its declared fields; refused when a live entry \
