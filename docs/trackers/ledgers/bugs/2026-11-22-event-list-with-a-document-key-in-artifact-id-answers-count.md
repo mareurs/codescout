@@ -1,0 +1,35 @@
+---
+kind: entry
+status: open
+title: event_list with a document key in artifact_id answers count 0 although id=<key> and the hex id answer 1, and state_at answers artifact not found
+created: 2026-11-22
+entry_kind: bug
+log:
+- '2026-11-22 open created codescout:e15cfd75-25a3-45d1-a567-17b50775b833'
+severity: low
+status_since: 2026-11-22
+---
+
+**Summary:** `doc(event_list)` and `doc(state_at)` resolve a document key only in `id`. The internal spelling `artifact_id` is not in `key_fields`, so a key there reaches the verb as a raw id. `event_list` answers an empty page (a false zero) and `state_at` answers `artifact not found: <key>` with no hint. A caller of the unadvertised `artifact_id` spelling is affected; the advertised `id` is fine.
+
+**Symptom:** on 2026-11-22, tree `220fe113a`, one document with one event (`ba582a0491048f1d`, key `2026-11-22-a-key-in-event-also-mutates-or-in-a-superseded-by-target`):
+
+```
+event_list id=ba582a0491048f1d              -> "count":1
+event_list id=<key>                         -> "count":1
+event_list artifact_id=<key>                -> "count":0
+state_at   artifact_id=conventions          -> {"ok":false,"error":"artifact not found: conventions"}
+state_at   id=conventions                   -> {"ok":false,"error":"`id`: no catalogued document of this repository has the key `conventions`; ..."}
+```
+
+**Reproduction:** `codescout call doc '{"action":"event_list","artifact_id":"<a document key with events>"}'`, then the same with `"id"`. Tree `220fe113a`.
+
+**Root cause:** `key_fields` (`src/librarian/tools/doc_ref.rs`) lists `id` for `event_list` and `state_at`, and no `artifact_id`. `id_as_artifact_id` (`src/librarian/tools/artifact.rs`) copies `id` into `artifact_id` with `entry(...).or_insert`, so an explicit `artifact_id` is kept as it came. `state_at::Args` reads `artifact_id` with `#[serde(alias = "id")]` (`src/librarian/tools/state_at.rs`). Measured by the five calls above; the code was read, not changed.
+
+**Evidence:** the five outputs above, from `codescout call doc` on 2026-11-22.
+
+**Fix:** open. Either resolve `artifact_id` with the rule `id` has (add it to `key_fields` for these two actions), or refuse a non-hex `artifact_id` with a recoverable error naming the field. The first matches the rule of Plan E3 (a key wherever a document id is taken).
+
+**Tests added:** none yet.
+
+**Resume:** write a failing test in `src/librarian/tools/doc_ref.rs` tests (a key in `artifact_id` on `event_list` gives the same events as the hex id), then choose between the two fixes. Found while checking the two doors that the entry `2026-11-22-a-key-in-event-also-mutates-or-in-a-superseded-by-target` named as related.

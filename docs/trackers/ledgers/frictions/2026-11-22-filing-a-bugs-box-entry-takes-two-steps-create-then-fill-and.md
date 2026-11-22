@@ -26,7 +26,7 @@ Three calls after the create, and one more to confirm the file. Earlier in the s
 
 **The operator's wish, 2026-11-22:** no two-step flow anywhere, if it can be avoided. Read as: filing an entry should be one call that takes the body, or one verb that does both.
 
-**Not measured:** whether `create` with a `body` given keeps the body or replaces it with the skeleton. The readme says "leave the body out" without a reason. This entry does not claim either.
+**Measured later the same day:** a `create` that carries the body (`--text body -`) keeps the body and drops the skeleton, in one call. So the two-step flow is not forced; the readme only tells a session to leave the body out. That is its own entry: `2026-11-22-the-bugs-readme-says-to-leave-the-body-out-of-a-create-which`.
 
 **Related, not the same:** `filing-a-bug-in-the-bugs-box-needs-hand-written-json`, `closing-a-bugs-box-entry-takes-a-hand-made-script`.
 
