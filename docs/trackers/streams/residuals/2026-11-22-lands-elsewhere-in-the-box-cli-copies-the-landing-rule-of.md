@@ -1,12 +1,14 @@
 ---
 kind: entry
-status: open
+status: done
 title: lands_elsewhere in the box CLI copies the landing rule of find_entry and no test ties the two
+closed: 2026-11-22
 created: 2026-11-22
 direction: box
 entry_kind: residual
 log:
 - '2026-11-22 open created codescout:913e8652-e7da-47b8-88c6-4136c700c948'
+- '2026-11-22 open -> done codescout:150acfa9-7af0-461a-b307-7948c276939a'
 source: final review of box core part 2, integration of 2026-11-22
 status_since: 2026-11-22
 ---
@@ -22,3 +24,7 @@ Two texts of `find_entry` are also wrong for the closed entries it searches: its
 ## Now
 
 2026-11-22: since 64a328dec a close of a closed entry is refused on both routes, so the `find_entry` tie text 'retitle or close all but one of them' (`src/memory/intent/boxes.rs`, the `n =>` arm) is unworkable for a tie of closed entries: only retitling works.
+
+## Closed
+
+Fixed in 8a24b843e (patch-id 3d5d21b2e4967140fd21ed602f1f43a2061e54d5): a table test (`lands_elsewhere_agrees_with_the_search_of_the_box_functions_for_every_title_shape`) ties `lands_elsewhere` to `find_entry` through the test helper `title_lands_on`; `find_entry` words a tie of closed entries as "retitle all but one of them" and a miss as "has no entry titled", which is what it searched. The copy itself stays (the structural fix, giving `box_now` and `box_edit` the id the CLI resolved, is not done; the test catches a drift).
