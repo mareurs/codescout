@@ -99,6 +99,16 @@ pub(crate) const CATALOG_NAMES: [&str; 4] = [
     ".codescout/derived.db-journal",
 ];
 
+/// The vectors sidecar and its three side files, relative to the git root; all under
+/// [`IGNORE_LINE`]'s glob. Kept apart from [`CATALOG_NAMES`], which the seed and the catalog's
+/// tests read as exactly `derived.db` and its side files.
+pub(crate) const VECTORS_NAMES: [&str; 4] = [
+    ".codescout/derived.db.vectors",
+    ".codescout/derived.db.vectors-wal",
+    ".codescout/derived.db.vectors-shm",
+    ".codescout/derived.db.vectors-journal",
+];
+
 /// True when `canonical_dir`, the resolved `.codescout` of a checkout, is the one directory of that
 /// name in the git root. A belt behind the link check: it needs `git_root` to be canonical.
 fn catalog_dir_is_the_checkouts(git_root: &Path, canonical_dir: &Path) -> bool {
@@ -113,7 +123,7 @@ fn catalog_dir_is_the_checkouts(git_root: &Path, canonical_dir: &Path) -> bool {
 /// link is a name for a file that another path also names, so a write through it changes that
 /// other file (E1-R12 says "link"; a hard link is one). On a platform without a link count, a hard
 /// link is not refused (see [`has_other_hard_links`]).
-pub(crate) fn refuse_unsafe_catalog_path(repo: &git2::Repository, git_root: &Path) -> Result<()> {
+fn refuse_unsafe_paths(repo: &git2::Repository, git_root: &Path, names: &[&str]) -> Result<()> {
     let dir = git_root.join(".codescout");
     match std::fs::symlink_metadata(&dir) {
         Ok(meta) if meta.file_type().is_symlink() => bail!(
@@ -140,7 +150,7 @@ pub(crate) fn refuse_unsafe_catalog_path(repo: &git2::Repository, git_root: &Pat
             e.kind()
         ),
     }
-    for name in CATALOG_NAMES {
+    for name in names.iter().copied() {
         match std::fs::symlink_metadata(git_root.join(name)) {
             Ok(meta) if meta.file_type().is_symlink() => bail!(
                 "{name} is a link, and build does not write through a link. Remove it, then run \
@@ -162,7 +172,7 @@ pub(crate) fn refuse_unsafe_catalog_path(repo: &git2::Repository, git_root: &Pat
     let index = repo
         .index()
         .map_err(|_| anyhow!("git cannot read the index of this checkout"))?;
-    for name in CATALOG_NAMES {
+    for name in names.iter().copied() {
         // Stage 0 is a tracked file; stages 1 to 3 are a conflicted merge entry.
         if (0..=3).any(|stage| index.get_path(Path::new(name), stage).is_some()) {
             bail!(
@@ -172,6 +182,16 @@ pub(crate) fn refuse_unsafe_catalog_path(repo: &git2::Repository, git_root: &Pat
         }
     }
     Ok(())
+}
+
+/// [`refuse_unsafe_paths`] for [`CATALOG_NAMES`]: the refusals before the new catalog is opened.
+pub(crate) fn refuse_unsafe_catalog_path(repo: &git2::Repository, git_root: &Path) -> Result<()> {
+    refuse_unsafe_paths(repo, git_root, &CATALOG_NAMES)
+}
+
+/// [`refuse_unsafe_catalog_path`] for the vectors sidecar and its side files ([`VECTORS_NAMES`]).
+pub(crate) fn refuse_unsafe_vectors_path(repo: &git2::Repository, git_root: &Path) -> Result<()> {
+    refuse_unsafe_paths(repo, git_root, &VECTORS_NAMES)
 }
 
 /// True when the file has another name. On a platform without a link count in its metadata the
@@ -193,7 +213,17 @@ fn has_other_hard_links(meta: &std::fs::Metadata) -> bool {
 /// (`.gitignore`, the repository's `info/exclude`, `core.excludesFile`). `build` writes them in the
 /// working tree, and a file that git does not ignore can be committed by the next `git add -A`.
 pub(crate) fn refuse_unless_ignored(repo: &git2::Repository) -> Result<()> {
-    for name in CATALOG_NAMES {
+    refuse_names_unless_ignored(repo, &CATALOG_NAMES)
+}
+
+/// [`refuse_unless_ignored`] for the vectors sidecar and its side files ([`VECTORS_NAMES`]); the
+/// same [`IGNORE_LINE`] covers them.
+pub(crate) fn refuse_vectors_unless_ignored(repo: &git2::Repository) -> Result<()> {
+    refuse_names_unless_ignored(repo, &VECTORS_NAMES)
+}
+
+fn refuse_names_unless_ignored(repo: &git2::Repository, names: &[&str]) -> Result<()> {
+    for name in names.iter().copied() {
         let ignored = repo.is_path_ignored(name).map_err(|_| {
             anyhow!("git cannot tell whether {DERIVED_CATALOG_REL} is ignored in this checkout")
         })?;

@@ -142,7 +142,7 @@ fn open_fresh_body(git_root: &Path, seeding: bool) -> anyhow::Result<Fresh> {
 /// The repository whose working directory is `root` (canonical), or the refusal of any other
 /// path: one inside a checkout but not its root, a bare repository, a directory with no
 /// repository. The repository is opened at `root` itself, never searched for upward.
-fn open_checkout(root: &Path) -> anyhow::Result<git2::Repository> {
+pub(super) fn open_checkout(root: &Path) -> anyhow::Result<git2::Repository> {
     let repo = match git2::Repository::open(root) {
         Ok(repo) => repo,
         Err(e) if e.code() == git2::ErrorCode::NotFound => {

@@ -17,6 +17,7 @@ mod refresh;
 pub mod scan;
 pub mod schema;
 mod seed;
+pub mod vectors;
 pub mod worktree;
 
 #[cfg(test)]
