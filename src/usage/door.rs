@@ -187,6 +187,10 @@ pub fn record_call(
 /// The longest argument a run's row keeps, in characters.
 // cap-class: NOT_A_CAP — bounds each argument stored in a usage row; the run itself gets every argument whole, and a cut argument ends in `…` in the row, so no result is shortened
 const ARG_CAP: usize = 1000;
+/// The most arguments a run's row keeps. A run with more keeps the first `ARG_COUNT_CAP` and one
+/// marker that says how many were left out.
+// cap-class: NOT_A_CAP — bounds the number of arguments stored in a usage row; the run itself gets every argument, and the row ends in a marker that counts the ones left out, so no result is shortened
+const ARG_COUNT_CAP: usize = 64;
 /// The longest reason a failed run's row keeps, in characters.
 // cap-class: NOT_A_CAP — bounds the one-line reason stored in a usage row; the run's own output reaches the caller whole, so no result is shortened
 const REASON_CAP: usize = 400;
@@ -252,10 +256,14 @@ pub fn run_result(code: i32, reason: &str) -> anyhow::Result<Value> {
     }
 }
 
-/// The arguments of a run as its row keeps them: an argument of more than 1,000 characters is cut
+/// The arguments of a run as its row keeps them. An argument of more than 1,000 characters is cut
 /// to 1,000 and ends in `…`, so a verb given a 50 KB `--body` does not put 50 KB into `usage.db`.
+/// A run of more than [`ARG_COUNT_CAP`] arguments keeps the first ones and ends in one marker,
+/// `…and N more`, so a call with 50,000 arguments does not put them all there either.
 pub fn capped_args(args: &[String]) -> Vec<String> {
-    args.iter()
+    let mut out: Vec<String> = args
+        .iter()
+        .take(ARG_COUNT_CAP)
         .map(|a| {
             if a.chars().count() > ARG_CAP {
                 let mut cut: String = a.chars().take(ARG_CAP).collect();
@@ -265,7 +273,11 @@ pub fn capped_args(args: &[String]) -> Vec<String> {
                 a.clone()
             }
         })
-        .collect()
+        .collect();
+    if args.len() > ARG_COUNT_CAP {
+        out.push(format!("…and {} more", args.len() - ARG_COUNT_CAP));
+    }
+    out
 }
 
 #[cfg(test)]
@@ -713,6 +725,26 @@ mod tests {
         assert!(out[0].ends_with('…'));
         assert_eq!(out[1], exact);
         assert_eq!(out[2], "short");
+    }
+
+    // mutation: keep every argument; cap at a different count; drop the marker or miscount it.
+    #[test]
+    fn capped_args_keep_a_bounded_number_of_arguments_and_say_how_many_were_left_out() {
+        let many: Vec<String> = (0..50_000).map(|i| i.to_string()).collect();
+        let out = capped_args(&many);
+        assert_eq!(out.len(), ARG_COUNT_CAP + 1);
+        assert_eq!(&out[..ARG_COUNT_CAP], &many[..ARG_COUNT_CAP]);
+        assert_eq!(
+            out[ARG_COUNT_CAP],
+            format!("…and {} more", 50_000 - ARG_COUNT_CAP)
+        );
+        // At the cap exactly, nothing is left out and there is no marker.
+        let exact: Vec<String> = (0..ARG_COUNT_CAP).map(|i| i.to_string()).collect();
+        assert_eq!(capped_args(&exact), exact);
+        // One more argument: one left out.
+        let one_over: Vec<String> = (0..=ARG_COUNT_CAP).map(|i| i.to_string()).collect();
+        let out = capped_args(&one_over);
+        assert_eq!(out.last().map(String::as_str), Some("…and 1 more"));
     }
 
     #[test]
