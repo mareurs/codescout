@@ -320,6 +320,40 @@ class CommandFailureTests(unittest.TestCase):
             "server without the columns (older build)": 1,
             "input or output not recorded": 1,
         })
+    def test_a_held_row_is_named_by_its_column_when_no_output_is_stored(self):
+        # `command_held` marks a refusal that ran nothing. A server without `--debug` stores no
+        # output, so the text match on `output_json` cannot see it; and a held command that was
+        # asked to run in the background must not be called a background start.
+        tmp = tempfile.TemporaryDirectory()
+        self.addCleanup(tmp.cleanup)
+        db = Path(tmp.name) / "usage.db"
+        now = datetime.datetime.now(datetime.timezone.utc).replace(tzinfo=None, microsecond=0)
+        plain = '{"command":"rm -rf x"}'
+        background = '{"command":"rm -rf x","run_in_background":true}'
+        sleep_bg = '{"command":"sleep 1","run_in_background":true}'
+        with sqlite3.connect(db) as conn:
+            conn.execute("""CREATE TABLE tool_calls (
+                id INTEGER PRIMARY KEY, tool_name TEXT, called_at TEXT, outcome TEXT,
+                err_family TEXT, error_msg TEXT, session_id TEXT, cc_session_id TEXT,
+                codescout_sha TEXT, codescout_dirty INTEGER, input_json TEXT, output_json TEXT,
+                command_exit INTEGER, command_timed_out INTEGER, client_name TEXT,
+                output_bytes INTEGER, command_held INTEGER)""")
+            # (input, output, held)
+            rows = [
+                (plain, None, 1),         # held, no output stored
+                (background, None, 1),    # held, asked for the background: still a refusal
+                (sleep_bg, None, None),   # a real background start
+            ]
+            for i, (inp, out, held) in enumerate(rows, 1):
+                conn.execute(
+                    "INSERT INTO tool_calls VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)",
+                    (i, "run_command", now.isoformat(" "), "success", None, None, "A", "c",
+                     "b", 0, inp, out, None, None, "claude-code", 10, held))
+        r = self.failures(db)
+        self.assertEqual(r["no_exit_by_cause"], {
+            "pending_ack refusal": 2,
+            "background start": 1,
+        })
 
 
     def by_client(self, db):

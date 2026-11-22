@@ -308,6 +308,10 @@ pub fn open_db(project_root: &Path) -> Result<Connection> {
     //   command killed by a signal, whose result says `exit_code: null`.
     // - `command_timed_out` is the `timed_out` of a `run_command` result: 1 or 0 when the result
     //   has the key, NULL when it has none.
+    // - `command_held` is 1 on a `run_command` row whose answer was a `pending_ack`: the
+    //   dangerous-command gate held the command for acknowledgement and RAN NOTHING, yet the row
+    //   reads `success`. NULL otherwise, never 0: it marks the one case a reader cannot tell from
+    //   a background start, which also has no exit.
     // - `client_name` is the `clientInfo.name` of the MCP client that made the call (for example
     //   `claude-code` or `codex`), from the `initialize` handshake. It names the HARNESS, which no
     //   other column does: a row cannot otherwise be split by client, and whether a server ran
@@ -320,6 +324,7 @@ pub fn open_db(project_root: &Path) -> Result<Connection> {
         ("output_bytes", "INTEGER"),
         ("command_exit", "INTEGER"),
         ("command_timed_out", "INTEGER"),
+        ("command_held", "INTEGER"),
         ("client_name", "TEXT"),
     ] {
         let present = conn
@@ -473,6 +478,9 @@ pub struct MeasurementLinkage<'a> {
     pub command_exit: Option<i64>,
     /// The `timed_out` of a `run_command` result; `None` when the result has no such key.
     pub command_timed_out: Option<bool>,
+    /// `Some(true)` when a `run_command` answer was a `pending_ack` (held, nothing ran); `None`
+    /// otherwise. See the `command_held` note in `open_db`.
+    pub command_held: Option<bool>,
     /// The `clientInfo.name` of the MCP client that made the call; `None` when the call did
     /// not reach the recorder with a handshake. See the `client_name` note in `open_db`.
     pub client_name: Option<&'a str>,
@@ -596,8 +604,8 @@ pub fn insert_record<'a, B: Into<BuildProvenance<'a>>>(
         // lexicographic compare against a `datetime()`-shaped literal, and the shared
         // prefix is fixed-width, so a `.SSS` suffix always sorts after the same second
         // and before the next one.
-        "INSERT INTO tool_calls (tool_name, called_at, latency_ms, outcome, overflowed, error_msg, codescout_sha, codescout_dirty, project_sha, session_id, input_json, output_json, cc_session_id, friction_target, overflow_tokens, err_family, project_root, started_at, agent_id, emitted_output_id, read_output_ids, effect_class, tool_use_id, deliveries_json, observed_changed, attribution_outcome, attribution_ms, output_bytes, command_exit, command_timed_out, client_name)
-                 VALUES (?1, strftime('%Y-%m-%d %H:%M:%f','now'), ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10, ?11, ?12, ?13, ?14, ?15, ?16, ?17, ?18, ?19, ?20, ?21, ?22, ?23, ?24, ?25, ?26, ?27, ?28, ?29, ?30)",
+        "INSERT INTO tool_calls (tool_name, called_at, latency_ms, outcome, overflowed, error_msg, codescout_sha, codescout_dirty, project_sha, session_id, input_json, output_json, cc_session_id, friction_target, overflow_tokens, err_family, project_root, started_at, agent_id, emitted_output_id, read_output_ids, effect_class, tool_use_id, deliveries_json, observed_changed, attribution_outcome, attribution_ms, output_bytes, command_exit, command_timed_out, command_held, client_name)
+                 VALUES (?1, strftime('%Y-%m-%d %H:%M:%f','now'), ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10, ?11, ?12, ?13, ?14, ?15, ?16, ?17, ?18, ?19, ?20, ?21, ?22, ?23, ?24, ?25, ?26, ?27, ?28, ?29, ?30, ?31)",
         params![
             tool_name,
             latency_ms,
@@ -628,6 +636,7 @@ pub fn insert_record<'a, B: Into<BuildProvenance<'a>>>(
             measurement.output_bytes,
             measurement.command_exit,
             measurement.command_timed_out.map(i64::from),
+            measurement.command_held.map(i64::from),
             measurement.client_name,
             ],
     )?;
@@ -2591,6 +2600,53 @@ mod tests {
 
         drop(conn);
         open_db(dir.path()).expect("a second open on a migrated file must not fail");
+    }
+    /// `command_held` (a `run_command` held for acknowledgement): 1 when set, NULL otherwise, and
+    /// an old file gains the column without disturbing its rows. NULL is never written as 0.
+    #[test]
+    fn command_held_round_trips_as_one_or_null() {
+        let dir = TempDir::new().unwrap();
+        let conn = open_db(dir.path()).unwrap();
+        for (name, held) in [("held", Some(true)), ("ran", None)] {
+            write_record(
+                &conn,
+                name,
+                1,
+                "success",
+                false,
+                None,
+                "unknown",
+                None,
+                "s",
+                None,
+                None,
+                None,
+                None,
+                None,
+                None,
+                None,
+                None,
+                None,
+                Default::default(),
+                None,
+                MeasurementLinkage {
+                    command_held: held,
+                    ..Default::default()
+                },
+            )
+            .unwrap();
+        }
+        let got: Vec<(String, Option<i64>)> = conn
+            .prepare("SELECT tool_name, command_held FROM tool_calls ORDER BY id")
+            .unwrap()
+            .query_map([], |r| Ok((r.get(0)?, r.get(1)?)))
+            .unwrap()
+            .collect::<rusqlite::Result<_>>()
+            .unwrap();
+        assert_eq!(
+            got,
+            vec![("held".to_string(), Some(1)), ("ran".to_string(), None)]
+        );
     }
 
     #[test]

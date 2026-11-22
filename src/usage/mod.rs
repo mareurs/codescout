@@ -441,6 +441,7 @@ impl UsageRecorder {
                 output_bytes: facts.output_bytes,
                 command_exit: facts.command_exit,
                 command_timed_out: facts.command_timed_out,
+                command_held: facts.command_held,
                 client_name: self.client_name.as_deref(),
             },
         )?;
@@ -549,6 +550,7 @@ struct ResultFacts {
     output_bytes: Option<i64>,
     command_exit: Option<i64>,
     command_timed_out: Option<bool>,
+    command_held: Option<bool>,
 }
 
 /// The size of the text the caller received, and, for `run_command`, the `exit_code` and
@@ -581,6 +583,10 @@ fn result_facts(tool_name: &str, result: &Result<Vec<Content>>) -> ResultFacts {
         if let Some(v) = parsed {
             facts.command_exit = v.get("exit_code").and_then(Value::as_i64);
             facts.command_timed_out = v.get("timed_out").and_then(Value::as_bool);
+            // A held command ran nothing: say so, so a reader can tell it from a background start.
+            if v.get("pending_ack").is_some() {
+                facts.command_held = Some(true);
+            }
         }
     }
     facts
@@ -926,6 +932,7 @@ mod content_tests {
                 output_bytes: Some(failed.len() as i64),
                 command_exit: Some(101),
                 command_timed_out: None,
+                command_held: None,
             }
         );
 
@@ -959,6 +966,31 @@ mod content_tests {
             (f.output_bytes, f.command_exit),
             (Some("plain text, no json".len() as i64), None)
         );
+    }
+
+    /// A refusal that holds a command for acknowledgement runs nothing, yet its row reads
+    /// `success`. `command_held` is how a reader tells it from a background start, which also
+    /// carries no exit. Only `run_command` can hold, and only a top-level `pending_ack` counts:
+    /// a command's own stdout that mentions the word is not a hold.
+    #[test]
+    fn result_facts_marks_a_run_command_held_for_acknowledgement() {
+        let text = |s: &str| Ok(vec![Content::text(s.to_string())]);
+
+        let held = r#"{"pending_ack":"@ack_00000001","reason":"recursive delete","hint":"run_command(\"@ack_00000001\") to execute"}"#;
+        let f = result_facts("run_command", &text(held));
+        assert_eq!(
+            (f.command_held, f.command_exit, f.command_timed_out),
+            (Some(true), None, None)
+        );
+
+        // A background start is not a hold; a command that ran is not a hold.
+        let bg = r#"{"output_id":"@bg_00000001","hint":"Started"}"#;
+        assert_eq!(result_facts("run_command", &text(bg)).command_held, None);
+        let ran = r#"{"exit_code":0,"stdout":"{\"pending_ack\":1}"}"#;
+        assert_eq!(result_facts("run_command", &text(ran)).command_held, None);
+
+        // Another tool's `pending_ack` (a write outside the project) is not a command hold.
+        assert_eq!(result_facts("create_file", &text(held)).command_held, None);
     }
 
     /// The control for the test above: the command fields are read only from `run_command`.
@@ -2104,6 +2136,16 @@ mod content_tests {
                 Ok(vec![Content::text("ok")])
             })
             .await;
+        // A command held for acknowledgement ran nothing; its row says so in `command_held`.
+        let held_body = r#"{"pending_ack":"@ack_00000001"}"#;
+        let _ = named
+            .record_content(
+                "run_command",
+                &json!({"command": "rm -rf x"}),
+                None,
+                || async { Ok(vec![Content::text(held_body)]) },
+            )
+            .await;
 
         let conn = crate::usage::db::open_db(dir.path()).unwrap();
         type Row = (
@@ -2145,8 +2187,24 @@ mod content_tests {
                     None,
                 ),
                 ("grep".to_string(), None, None, None, Some(2), None),
+                (
+                    "run_command".to_string(),
+                    Some("codex".to_string()),
+                    None,
+                    None,
+                    Some(held_body.len() as i64),
+                    None,
+                ),
             ]
         );
+        let held: Vec<Option<i64>> = conn
+            .prepare("SELECT command_held FROM tool_calls ORDER BY id")
+            .unwrap()
+            .query_map([], |r| r.get(0))
+            .unwrap()
+            .collect::<rusqlite::Result<_>>()
+            .unwrap();
+        assert_eq!(held, vec![None, None, Some(1)]);
     }
 
     /// The other half of the same wiring: a client that sent no `claudecode/toolUseId`
