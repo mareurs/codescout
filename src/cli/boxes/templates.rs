@@ -469,6 +469,7 @@ mod tests {
                 ("done".to_string(), StatusClass::Terminal),
                 ("promoted".to_string(), StatusClass::Terminal),
                 ("dropped".to_string(), StatusClass::Terminal),
+                ("superseded".to_string(), StatusClass::Terminal),
             ]
             .into_iter()
             .collect()

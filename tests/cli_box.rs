@@ -5859,6 +5859,50 @@ fn keyless_add_files_an_entry_in_runtime() {
     assert_eq!(entries.len(), 1, "{entries:?}");
     assert_eq!(format!("{}.md", stdout.trim_end()), entries[0], "{stdout}");
 }
+// mutation: drop `superseded: terminal` from the `runtime` template; the key-less `supersede` then
+// refuses with "box `runtime` does not declare the status `superseded`".
+#[test]
+fn keyless_supersede_replaces_a_decision_of_runtime_and_reaffirm_keeps_one() {
+    let fx = fixture();
+    runtime_box(&fx, &[]);
+    let filed = |title: &str| {
+        let out = boxed_stdin(
+            &fx,
+            &[
+                "add", "--title", title, "--kind", "decision", "--text", "body", "-",
+            ],
+            "We decide.\n",
+        );
+        assert_eq!(out.status.code(), Some(0), "{}", text(&out.stderr));
+        text(&out.stdout).trim_end().to_string()
+    };
+    let old = filed("Old call");
+    let out = boxed_stdin(
+        &fx,
+        &["supersede", &old, "--title", "New call"],
+        "We changed.\n",
+    );
+    let shown = format!("{}{}", text(&out.stdout), text(&out.stderr));
+    assert_eq!(out.status.code(), Some(0), "{shown}");
+    let ledger = fx.root.join("docs/trackers/ledgers/runtime");
+    let old_text = std::fs::read_to_string(ledger.join(format!("{old}.md"))).unwrap();
+    assert!(old_text.contains("\nstatus: superseded\n"), "{old_text}");
+    assert_eq!(runtime_entries(&fx).len(), 2, "{:?}", runtime_entries(&fx));
+    // The successor is in force: a key-less `reaffirm` reaches it.
+    let new = runtime_entries(&fx)
+        .into_iter()
+        .map(|f| f.trim_end_matches(".md").to_string())
+        .find(|k| *k != old)
+        .unwrap();
+    let out = boxed(&fx, &["reaffirm", &new]);
+    assert_eq!(
+        out.status.code(),
+        Some(0),
+        "{}{}",
+        text(&out.stdout),
+        text(&out.stderr)
+    );
+}
 
 #[test]
 fn runtime_add_is_the_same_write() {

@@ -24,6 +24,7 @@ statuses:
   done: terminal
   promoted: terminal
   dropped: terminal
+  superseded: terminal
 initial_status: open
 key_style: dated
 hot_cap: 12
@@ -48,6 +49,7 @@ The entries of this repository that no other box holds: notes, questions, ideas,
 - `done`: finished, and nothing is worth keeping.
 - `promoted`: the content went to a box that lasts, or to a file. The entry names it in a `**Promoted to:**` line.
 - `dropped`: nobody will act on it. The entry says why in one line.
+- `superseded`: a newer decision replaces this decision. `codescout box supersede <old> --title T --text body -` files the new decision and closes the old one.
 
 ## Entry template
 
