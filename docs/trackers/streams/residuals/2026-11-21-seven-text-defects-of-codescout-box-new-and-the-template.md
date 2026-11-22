@@ -1,17 +1,19 @@
 ---
 kind: entry
-status: open
+status: done
 title: Seven text defects of codescout box new and the template loader, none with a data effect
+closed: 2026-11-22
 created: 2026-11-21
 direction: box
 entry_kind: residual
 log:
 - '2026-11-21 open created codescout:150acfa9-7af0-461a-b307-7948c276939a'
+- '2026-11-22 open -> done codescout:150acfa9-7af0-461a-b307-7948c276939a'
 source: docs/superpowers/plans/2026-11-21-box-templates-and-new.md
-status_since: 2026-11-21
+status_since: 2026-11-22
 ---
 
-**Open.** Seven small defects left by the last scoped re-review and the final review of box templates. None changes data; each is a wrong or misleading text.
+**Fixed** in `9ff10d2b0` on `experiments` (patch-id `59ecd43b0e206690716cfae9f9cacb2d94516aa3`; local, not pushed). `tests/cli_box.rs` 65 passed on the rebased branch; the full gate was green on the pre-rebase head. Left open as optional minors: a redundant `const FLAGS: &str = PARSE_FLAGS;` alias in `parse_args`; `visible` does not escape U+2028, U+2029 or bidi overrides and leaves a literal backslash; an unreachable `None => format!("{e:#}")` fallback in `read_template`. Seven small defects left by the last scoped re-review and the final review of box templates. None changes data; each is a wrong or misleading text.
 
 1. The `broken` reason of a refused template link carries the read door's agent-facing hint ("the librarian reads … your file tools"). `read_template` in `src/cli/boxes/templates.rs` should show only the door's `message`.
 2. `--project` placed after the template name lands among the template's arguments. The refusal that says it goes before the template name does not fire when `project_root` or the template lookup fails first (outside a repository, or in a repository without the template). Check `args.args` before `project_root` in `make` (`src/cli/boxes/new.rs`).
