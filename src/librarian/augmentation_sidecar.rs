@@ -83,9 +83,11 @@ pub fn path_for(repo_root: &Path, artifact_abs_path: &Path) -> PathBuf {
 /// The repo-relative form written into the artifact's `expects_augmentation:` declaration.
 ///
 /// `docs/trackers/tool-usage-patterns.md` -> `docs/augmentations/docs-trackers-tool-usage-patterns.yaml`.
-/// Verbose, and deliberately so: the mapping is injective because repo-relative paths are,
-/// and it is reversible by eye. An artifact outside the repo root (which should not happen,
-/// but the catalog spans machines) falls back to the file name alone.
+/// Verbose, and deliberately so: it is reversible by eye. It is NOT injective: components are
+/// joined with `-`, which is valid inside a component too, so `docs/a-b.md` and `docs/a/b.md`
+/// give one name. A writer must therefore refuse a second document that maps to a path another
+/// one holds (`doctor`'s sidecar export and the cutover planner do). An artifact outside the repo
+/// root (which should not happen, but the catalog spans machines) falls back to the file name alone.
 pub fn rel_path_for(repo_root: &Path, artifact_abs_path: &Path) -> String {
     let rel = artifact_abs_path
         .strip_prefix(repo_root)
