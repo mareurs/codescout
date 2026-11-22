@@ -243,8 +243,9 @@ pub fn help_text(root: &Path, key: Option<&str>, verb: Option<&str>) -> Result<S
     if let Some(core) = CORE.iter().find(|v| v.name == verb) {
         let mut text = format!("{}\n  {}\n", core.usage, core.summary);
         // `check` runs the box's `check.py` after its findings, so its first docstring line is
-        // part of what `check` does in a box. The root box has no `check` (a `check.py` directly
-        // in `.codescout/scripts/` never runs), so with no key the line is left out.
+        // part of what `check` does in a box. With no key the line is left out, although the
+        // key-less `check` and `codescout box runtime check` both run `.codescout/scripts/check.py`
+        // after their findings.
         if verb == "check" && key.is_some() {
             if let Some(check) = names::script(root, key, "check") {
                 let said = if check.description.is_empty() {
@@ -559,7 +560,8 @@ mod tests {
 
     #[test]
     fn help_of_check_at_the_root_box_is_the_core_usage_only() {
-        // The root box has no `check`: a `check.py` directly in `.codescout/scripts/` never runs.
+        // With no key the help is the core usage only, although the key-less `check` runs a
+        // `check.py` directly in `.codescout/scripts/` after its findings.
         let dir = tempfile::tempdir().unwrap();
         let scripts = dir.path().join(".codescout/scripts");
         std::fs::create_dir_all(&scripts).unwrap();

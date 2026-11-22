@@ -6462,6 +6462,33 @@ fn the_runtime_alias_never_runs_a_root_script_that_a_box_key_names() {
     assert!(!stdout.contains("the script ran"), "{stdout}");
 }
 
+// mutation: let `as_root_verb` test the key with a strict `load_collection`; a key held by two live
+// folders (an ambiguous load) then runs `k.py`, while `check` says that script never runs.
+#[test]
+fn a_live_box_key_that_fails_a_strict_load_still_wins_over_a_root_script_of_its_name() {
+    let fx = fixture();
+    identity_repo(&fx);
+    write_ledger(&fx, "k");
+    let stream = fx.root.join("docs/trackers/streams/k");
+    std::fs::create_dir_all(&stream).unwrap();
+    std::fs::write(stream.join("readme.md"), LEDGER).unwrap();
+    let scripts = fx.root.join(".codescout/scripts");
+    std::fs::create_dir_all(&scripts).unwrap();
+    std::fs::write(scripts.join("k.py"), "print('the script ran')\n").unwrap();
+    git(&fx.root, &["add", "-A"]);
+    git(&fx.root, &["commit", "-q", "-m", "first"]);
+    let out = boxed(&fx, &["k"]);
+    let stdout = text(&out.stdout);
+    assert!(
+        !stdout.contains("the script ran"),
+        "{stdout}{}",
+        text(&out.stderr)
+    );
+    assert!(!text(&out.stderr).contains("the script ran"));
+    assert_eq!(out.status.code(), Some(2), "{stdout}{}", text(&out.stderr));
+    assert!(stdout.starts_with("NOT SHOWN — "), "{stdout}");
+}
+
 // mutation: drop the core-name collision check of `root::refusal`; `box list` then lists the root
 // ledger, and with no ledger it names `codescout box new runtime`.
 #[test]
