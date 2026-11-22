@@ -29,7 +29,7 @@ lost work, or no recovery.
 
 **Observed:** what happened, in one or two sentences: the tool, the call, the result, and what you expected instead.
 
-**Query:** the SQL or script that produced each number (rule 1 of "Rules for entries"). An `inbox` entry may leave this label and the next three out. `codescout box frictions promote` refuses until all four are present.
+**Query:** the SQL or script that produced each number (rule 1 of "Rules for entries"). An `inbox` entry may leave this label and the next three out. `codescout box frictions admit` refuses until all four are present.
 
 **Window:** the UTC period of the data.
 

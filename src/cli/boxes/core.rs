@@ -31,7 +31,7 @@ pub const CORE: &[CoreVerb] = &[
     CoreVerb {
         name: "add",
         usage: "codescout box <key> add [--title T] [--kind K] [--status S] [--text FIELD SOURCE] [JSON]",
-        summary: "file one entry and print its key; a live entry with the same title refuses it, and a readme with commit: new-entries commits it",
+        summary: "file one entry and print its key; a live entry with the same title refuses it, and a readme with commit: new-entries commits it; --text FIELD SOURCE sets a field from raw text (not JSON; - reads stdin)",
     },
     CoreVerb {
         name: "check",
@@ -41,7 +41,7 @@ pub const CORE: &[CoreVerb] = &[
     CoreVerb {
         name: "close",
         usage: "codescout box <key> close <entry> <status> [--text FIELD SOURCE] [JSON]",
-        summary: "move the entry to a terminal status of the box, with the reason (--text reason -) as its Closed section; a status the readme does not declare terminal, or an entry closed already, refuses; commits nothing and prints the git commit line to run",
+        summary: "move the entry to a terminal status of the box, with the reason (--text reason -, raw text) as its Closed section; a status the readme does not declare terminal, or an entry closed already, refuses; commits nothing and prints the git commit line to run",
     },
     CoreVerb {
         name: "decisions",
@@ -51,7 +51,7 @@ pub const CORE: &[CoreVerb] = &[
     CoreVerb {
         name: "edit",
         usage: "codescout box <key> edit <entry> [--old T --new T] [--text FIELD SOURCE] [JSON]",
-        summary: "replace the one occurrence of old with new in the entry (none, or two or more, refuse and say how many); commits nothing and prints the git commit line to run",
+        summary: "replace the one occurrence of old with new in the entry (none, or two or more, refuse and say how many); --text sources are raw text, not JSON; commits nothing and prints the git commit line to run",
     },
     CoreVerb {
         name: "find",
@@ -71,7 +71,7 @@ pub const CORE: &[CoreVerb] = &[
     CoreVerb {
         name: "now",
         usage: "codescout box <key> now <entry> [--text body -] [JSON]",
-        summary: "replace the Now section of the entry, or add one; commits nothing and prints the git commit line to run",
+        summary: "replace the Now section of the entry with raw text (--text body -, not JSON), or add one; commits nothing and prints the git commit line to run",
     },
     CoreVerb {
         name: "show",
@@ -266,12 +266,16 @@ mod tests {
     #[test]
     fn the_card_is_at_most_800_bytes_and_names_every_core_verb() {
         assert!(CARD.len() <= 800, "the card is {} bytes", CARD.len());
-        // A verb has a card line that starts with its name; the read verbs that take an optional
-        // key (`decisions`, `timeline`) share one line and point to `help` for their usage.
+        // A verb is named in the head of an indented card line: the words before the first double
+        // space or before ` (`. The read verbs that take an optional key (`decisions`,
+        // `timeline`) share one line, and a name that only occurs in the help text of a line
+        // (`(codescout box help decisions)`, a description) does not count.
         for v in CORE {
-            let on_a_line = CARD
-                .lines()
-                .any(|l| l.starts_with("  ") && l.split_whitespace().any(|w| w == v.name));
+            let on_a_line = CARD.lines().filter(|l| l.starts_with("  ")).any(|l| {
+                let head = l.trim_start().split("  ").next().unwrap_or_default();
+                let head = head.split(" (").next().unwrap_or_default();
+                head.split_whitespace().any(|w| w == v.name)
+            });
             assert!(on_a_line, "the card has no line for {}", v.name);
         }
     }
