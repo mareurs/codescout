@@ -46,7 +46,11 @@ On a derived-index checkout (root `.gitignore` commits `/.codescout/derived.db*`
 `doc(action="find", semantic=...)` at scope project or repo reads the checkout's own
 vectors. `librarian(action="reindex")` fills them. The page carries
 `semantic_coverage: {embedded, chunks}`; while `embedded < chunks`, run `reindex`.
-Umbrella and all scope read the catalog vectors.
+At scope umbrella and all it reads every member's derived store when every member has
+opted in (`semantic_coverage_members` names each one's coverage); otherwise the whole call
+answers from the old catalog and says so. `reindex` at scope umbrella embeds each opted-in
+member, and a store whose embedding dimension changed is recreated by it. `status` shows
+derived progress as rows with `"store": "derived"`.
 
 ## `contains` vs `prefix` SQL semantics
 
