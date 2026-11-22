@@ -1,6 +1,6 @@
 //! The two views of `codescout box`: the root box and the box of one collection.
 
-use std::collections::BTreeSet;
+use std::collections::{BTreeMap, BTreeSet};
 use std::fmt::Write as _;
 use std::path::Path;
 use std::process::{Command, Stdio};
@@ -360,7 +360,9 @@ fn collections(root: &Path, today: NaiveDate) -> Vec<CollectionLine> {
     for key in keys {
         match load_collection_lenient(root, &key) {
             Ok(loaded) => out.push(CollectionLine {
-                hot: build_hot_view(&loaded, today).ok().map(|v| v.hot),
+                hot: build_hot_view(&loaded, today, &BTreeMap::new())
+                    .ok()
+                    .map(|v| v.hot),
                 lifecycle: lifecycle_word(loaded.lifecycle),
                 unread: loaded.unread.len(),
                 key,

@@ -24,7 +24,7 @@ use super::read::{clipped, without_json};
 use crate::cli::hot_view::{not_shown, Outcome};
 use crate::librarian::identity::key::Key;
 use crate::librarian::lifecycle::anchor::AnchorTarget;
-use crate::librarian::lifecycle::collection::load_collection_lenient;
+use crate::librarian::lifecycle::collection::{load_collection_lenient, LoadedCollection};
 use crate::librarian::lifecycle::entry::{parse_date, EntryMeta};
 use crate::librarian::lifecycle::layout::Role;
 use crate::librarian::lifecycle::timeline as judge;
@@ -573,6 +573,89 @@ pub fn decisions(root: &Path, key: Option<&str>, args: &[String], json: bool) ->
     ))
 }
 
+/// One decision in force of a box, judged, for `check` and the hot view.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct Judged {
+    pub key: Key,
+    pub rel_path: String,
+    /// Every reason the decision is suspect, as `decisions` words it; empty when it is not.
+    pub reasons: Vec<String>,
+    /// `(target, the box that holds it)` for each `**Supersedes:**` target that is still in force.
+    pub live_targets: Vec<(Key, Key)>,
+}
+
+/// The decisions in force of the box `loaded`, judged against the working tree, newest first. Only
+/// the box's own decisions: a decision of another box is that box's. The documents come from
+/// `load_for_box`, so a citation into another folder is followed. A box whose tree holds no
+/// decision costs no repository listing: the answer is empty and nothing is read.
+pub fn judge_box(root: &Path, loaded: &LoadedCollection) -> Result<Vec<Judged>> {
+    let hash = memoised(|target| load::hash_in_worktree(root, target));
+    judge_box_with(
+        loaded,
+        || load::load_for_box(root, std::slice::from_ref(&loaded.dir)),
+        &hash,
+    )
+}
+
+fn judge_box_with(
+    loaded: &LoadedCollection,
+    load_set: impl FnOnce() -> Result<DocSet>,
+    hash: &dyn Fn(&AnchorTarget) -> AnchorState,
+) -> Result<Vec<Judged>> {
+    let holds = loaded
+        .node()
+        .entries
+        .iter()
+        .any(|e| e.meta.entry_kind == load::DECISION_KIND);
+    if !holds {
+        return Ok(Vec::new());
+    }
+    let set = load_set()?;
+    let only: Only = (loaded.key.clone(), loaded.dir.clone());
+    let views = box_views(&set, Some(&only));
+    let Some(view) = views.first() else {
+        return Ok(Vec::new());
+    };
+    Ok(view
+        .held
+        .iter()
+        .filter(|h| judge::in_force(h.meta))
+        .map(|h| Judged {
+            key: h.doc.key.clone(),
+            rel_path: h.doc.rel_path.clone(),
+            reasons: match judge::assess(&set, &h.doc.key, hash) {
+                State::Suspect(reasons) => reasons.iter().map(ToString::to_string).collect(),
+                State::Fresh | State::Unanchored => Vec::new(),
+            },
+            live_targets: judge::supersedes_target_live(&set, &h.doc.key)
+                .into_iter()
+                .filter_map(|target| {
+                    let holder = set
+                        .doc_of(&target)
+                        .ok()?
+                        .placement
+                        .as_ref()?
+                        .collection
+                        .clone();
+                    Some((target, holder))
+                })
+                .collect(),
+        })
+        .collect())
+}
+
+/// The first reason of each suspect decision in force of the box `loaded`, by entry key: what the
+/// hot view flags. A box that holds no decision costs no repository listing. When the documents
+/// cannot be read (no git, an unreadable tracker file) the map is empty: the hot view then shows no
+/// flag rather than failing, and `check` is what names the cause.
+pub fn suspect_reasons(root: &Path, loaded: &LoadedCollection) -> BTreeMap<Key, String> {
+    judge_box(root, loaded)
+        .unwrap_or_default()
+        .into_iter()
+        .filter_map(|j| Some((j.key, j.reasons.into_iter().next()?)))
+        .collect()
+}
+
 /// `(in force, suspect)` of the decisions in the box folder `dir` (repo-relative), for the open
 /// view; `None` when the box holds no decision, and when its documents cannot be read (the open
 /// view then shows no such line rather than a failure).
@@ -863,6 +946,86 @@ mod tests {
             Key::parse(key).unwrap(),
             format!("docs/trackers/streams/{key}"),
         )
+    }
+
+    const BOX_README: &str = "---\ntitle: S\nentry_kinds: [decision, note]\nstatuses: {open: open, done: terminal, superseded: terminal}\ninitial_status: open\n---\nBody.\n";
+
+    /// The ledger `s` of a temp directory, loaded: `readme.md` and the files `(name, text)`.
+    fn loaded_box(readme: &str, files: &[(&str, String)]) -> (tempfile::TempDir, LoadedCollection) {
+        let dir = tempfile::tempdir().unwrap();
+        let folder = dir.path().join("docs/trackers/ledgers/s");
+        std::fs::create_dir_all(&folder).unwrap();
+        std::fs::write(folder.join("readme.md"), readme).unwrap();
+        for (name, text) in files {
+            std::fs::write(folder.join(format!("{name}.md")), text).unwrap();
+        }
+        let loaded = crate::librarian::lifecycle::collection::load_collection_dir(
+            dir.path(),
+            "docs/trackers/ledgers/s",
+        )
+        .unwrap();
+        (dir, loaded)
+    }
+
+    #[test]
+    fn a_box_with_no_decision_is_judged_without_loading_any_document() {
+        let note = "---\nentry_kind: note\ntitle: n\nstatus: open\nstatus_since: 2026-11-01\ncreated: 2026-11-01\n---\n";
+        let (_dir, loaded) = loaded_box(BOX_README, &[("2026-11-01-n", note.to_string())]);
+        let judged = judge_box_with(
+            &loaded,
+            || panic!("a box with no decision lists nothing"),
+            &|_| panic!("a box with no decision hashes nothing"),
+        )
+        .unwrap();
+        assert!(judged.is_empty());
+        // The same box with a decision does load.
+        let (_dir, loaded) = loaded_box(
+            BOX_README,
+            &[("2026-11-01-d", decision("D", "open", "2026-11-01", "", ""))],
+        );
+        let loads = Cell::new(0);
+        let judged = judge_box_with(
+            &loaded,
+            || {
+                loads.set(loads.get() + 1);
+                Ok(set(&[(
+                    "docs/trackers/ledgers/s/2026-11-01-d.md".to_string(),
+                    decision("D", "open", "2026-11-01", "", ""),
+                )]))
+            },
+            &|_| hash_of('1'),
+        )
+        .unwrap();
+        assert_eq!(loads.get(), 1);
+        assert_eq!(judged.len(), 1);
+        assert!(judged[0].reasons.is_empty());
+    }
+
+    #[test]
+    fn a_judged_decision_carries_all_its_reasons_and_the_box_of_a_live_supersession_target() {
+        let target = "src/a.rs#f";
+        let mine = decision(
+            "Mine",
+            "open",
+            "2026-11-05",
+            &anchored(target, '1'),
+            "**Supersedes:** [[2026-11-01-far]]",
+        );
+        let far = decision("Far", "open", "2026-11-01", "", "");
+        let (_dir, loaded) = loaded_box(BOX_README, &[("2026-11-05-mine", mine.clone())]);
+        let docs = set(&[
+            (
+                "docs/trackers/ledgers/s/2026-11-05-mine.md".to_string(),
+                mine,
+            ),
+            ("docs/trackers/ledgers/o/2026-11-01-far.md".to_string(), far),
+        ]);
+        // The anchor changed: a reason; the target in another box is still in force: a live target.
+        let judged = judge_box_with(&loaded, || Ok(docs), &|_| hash_of('2')).unwrap();
+        assert_eq!(judged.len(), 1, "only the decisions of this box");
+        assert_eq!(judged[0].reasons, ["anchor src/a.rs#f changed"]);
+        let (target, holder) = &judged[0].live_targets[0];
+        assert_eq!((target.as_str(), holder.as_str()), ("2026-11-01-far", "o"));
     }
 
     // ---- arguments ----

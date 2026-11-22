@@ -36,7 +36,7 @@ use crate::librarian::lifecycle::tree::closed_of;
 use crate::librarian::read_door::{self, ReadDoor, ReadError};
 
 /// The `entry_kind` of a decision.
-const DECISION_KIND: &str = "decision";
+pub const DECISION_KIND: &str = "decision";
 /// The label of the line that names the document that replaced this one (compared without case,
 /// as `relations::is_backward` compares labels).
 pub(super) const SUPERSEDED_BY: &str = "Superseded by";

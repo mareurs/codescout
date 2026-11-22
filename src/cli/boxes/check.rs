@@ -21,18 +21,22 @@ use std::path::Path;
 use super::names::{plain_name, script, shadowed};
 use super::read::{clipped, clipped_to, unread_json, UNREAD_PATH_CLIP};
 use super::run_verb::{run_verb_with, NotDone};
+use super::timeline::judge_box;
 use super::{not_done, Outcome};
 use crate::cli::hot_view::one_line;
 use crate::cli::tee::Sink;
 use crate::librarian::lifecycle::collection::{load_collection_lenient, Unread};
 use crate::librarian::lifecycle::log::log_disagreement;
 
-/// What the check found in the collection folder and among the box's scripts.
+/// What the check found in the collection folder and among the box's scripts, and in the decisions
+/// of the box (judged against the working tree and the documents they cite).
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct Findings {
     /// The first line of the report: the box and what the check covers.
     pub scope: String,
-    /// Tree problems: a file the lifecycle tree could not place, parse or validate.
+    /// Tree problems: a file the lifecycle tree could not place, parse or validate. A box with
+    /// decisions whose documents could not be listed or read also has one line here, saying that
+    /// its decisions were not judged.
     pub problems: Vec<String>,
     /// `<entry path>: <complaint>` for each entry (archived ones included) whose log ends at another status.
     pub log_disagreements: Vec<String>,
@@ -42,6 +46,12 @@ pub struct Findings {
     /// an unread file is incomplete, so each is a finding. The text report says
     /// `<path>: not read: <reason>`; `--json` gives `{path, reason}`, as `list` does.
     pub unread: Vec<Unread>,
+    /// `<entry path>: supersedes [[<target>]], which is still in force; run <the close command>`
+    /// for each decision of this box with a `**Supersedes:**` line whose target is a decision still
+    /// in force (the supersession was written by hand and the old decision was not closed).
+    pub supersedes_target_live: Vec<String>,
+    /// `<entry path>: suspect: <reasons>` for each decision of this box in force that is suspect.
+    pub suspect: Vec<String>,
 }
 
 impl Findings {
@@ -50,6 +60,8 @@ impl Findings {
             && self.log_disagreements.is_empty()
             && self.shadowed.is_empty()
             && self.unread.is_empty()
+            && self.supersedes_target_live.is_empty()
+            && self.suspect.is_empty()
     }
 }
 
@@ -57,7 +69,7 @@ impl Findings {
 pub fn findings(root: &Path, key: &str) -> Result<Findings> {
     plain_name(key).map_err(|e| anyhow!(e))?;
     let loaded = load_collection_lenient(root, key)?;
-    let problems = loaded
+    let mut problems: Vec<String> = loaded
         .tree
         .problems
         .iter()
@@ -73,15 +85,40 @@ pub fn findings(root: &Path, key: &str) -> Result<Findings> {
             log_disagreement(&e.meta.status, &e.meta.log).map(|l| format!("{}: {l}", e.rel_path))
         })
         .collect();
+    // The box's own decisions, judged: a box with none reads no repository listing. When the
+    // documents cannot be listed or read, the decisions are not judged and a finding says so (a
+    // check that skipped them would pass them).
+    let judged = judge_box(root, &loaded).unwrap_or_else(|e| {
+        problems.push(format!("the decisions of this box were not judged: {e}"));
+        Vec::new()
+    });
+    let supersedes_target_live = judged
+        .iter()
+        .flat_map(|j| {
+            j.live_targets.iter().map(move |(target, holder)| {
+                format!(
+                    "{}: supersedes [[{target}]], which is still in force; run `codescout box {holder} close {target} superseded`",
+                    j.rel_path
+                )
+            })
+        })
+        .collect();
+    let suspect = judged
+        .iter()
+        .filter(|j| !j.reasons.is_empty())
+        .map(|j| format!("{}: suspect: {}", j.rel_path, j.reasons.join("; ")))
+        .collect();
     Ok(Findings {
         scope: format!(
-            "check: {key} ({}). Scope: this collection folder and the names of the box's scripts; a cited target in another folder is not checked.",
+            "check: {key} ({}). Scope: this collection folder and the names of the box's scripts; for its decisions, the documents they cite in other folders.",
             loaded.dir
         ),
         problems,
         log_disagreements,
         shadowed: shadowed(root, key),
         unread: loaded.unread,
+        supersedes_target_live,
+        suspect,
     })
 }
 
@@ -116,6 +153,8 @@ fn render_text(f: &Findings) -> String {
         ("problems", &f.problems),
         ("log disagreements", &f.log_disagreements),
         ("unread files", &unread),
+        ("supersedes with a live target", &f.supersedes_target_live),
+        ("suspect decisions", &f.suspect),
         ("shadowed scripts", &shadowed),
     ] {
         if !list.is_empty() {
@@ -186,6 +225,8 @@ pub fn check_box(
                 "log_disagreements": f.log_disagreements,
                 "shadowed": f.shadowed,
                 "unread": unread_json(&f.unread),
+                "supersedes_target_live": f.supersedes_target_live,
+                "suspect": f.suspect,
                 "box_check": {"code": script_code, "ran": script_code.is_some()},
             })
         )
@@ -303,8 +344,166 @@ mod tests {
         let (text, _) = r.check(false);
         assert_eq!(
             text.lines().next().unwrap(),
-            "check: l (docs/trackers/ledgers/l). Scope: this collection folder and the names of the box's scripts; a cited target in another folder is not checked."
+            "check: l (docs/trackers/ledgers/l). Scope: this collection folder and the names of the box's scripts; for its decisions, the documents they cite in other folders."
         );
+    }
+
+    /// A box that holds decisions: a decision ends as `superseded` or `dropped`, or is carried out as `done`.
+    const DECISION_README: &str = "---\ntitle: D\nentry_kinds: [decision]\nstatuses: {open: open, done: terminal, superseded: terminal, dropped: terminal}\ninitial_status: open\n---\nBody.\n";
+
+    impl Repo {
+        /// A decision of the box `boxname`: `extra` is more frontmatter lines, `body` the text below.
+        fn decision(
+            &self,
+            boxname: &str,
+            name: &str,
+            status: &str,
+            created: &str,
+            extra: &str,
+            body: &str,
+        ) {
+            self.write(
+                &format!("docs/trackers/ledgers/{boxname}/{name}.md"),
+                &format!(
+                    "---\nentry_kind: decision\ntitle: t\nstatus: {status}\nstatus_since: {created}\ncreated: {created}\n{extra}---\n{body}\n"
+                ),
+            );
+        }
+
+        /// The decision `name` of `boxname`, superseded on `on` (it names no successor).
+        fn superseded(&self, boxname: &str, name: &str, created: &str, on: &str) {
+            self.decision(
+                boxname,
+                name,
+                "superseded",
+                created,
+                &format!(
+                    "closed: {on}\nlog:\n  - \"{created} open created me\"\n  - \"{on} open -> superseded me\"\n"
+                ),
+                "",
+            );
+        }
+
+        /// The check of the box `key`: the report as text, and the outcome.
+        fn check_of(&self, key: &str, json: bool) -> (String, Outcome) {
+            let mut out = Vec::new();
+            let o = check_box(Err("none"), self.0.path(), key, json, &[], &mut out).unwrap();
+            (String::from_utf8(out).unwrap(), o)
+        }
+    }
+
+    #[test]
+    fn a_suspect_decision_is_a_finding_of_its_own_box_only() {
+        let r = Repo::new();
+        r.write("docs/trackers/ledgers/l/readme.md", DECISION_README);
+        r.write("docs/trackers/ledgers/s/readme.md", DECISION_README);
+        // `A` of box `l` rests on `b` of box `s`, which left force after `A` was set.
+        r.decision(
+            "l",
+            "2026-11-01-a",
+            "open",
+            "2026-11-01",
+            "",
+            "**Rests on:** [[2026-11-02-b]]",
+        );
+        r.superseded("s", "2026-11-02-b", "2026-11-02", "2026-11-10");
+        // `c` of box `s` names `A` as where it came from (a backward label: it rests on nothing),
+        // so `A` is loaded into the check of `s` and must still not be a finding of `s`.
+        r.decision(
+            "s",
+            "2026-11-03-c",
+            "open",
+            "2026-11-03",
+            "",
+            "**Promoted from:** [[2026-11-01-a]]",
+        );
+
+        let (text, o) = r.check_of("l", false);
+        assert_eq!(o.code, 1, "{text}");
+        assert!(
+            text.contains("suspect decisions (1):\n- docs/trackers/ledgers/l/2026-11-01-a.md: suspect: rests on [[2026-11-02-b]], which was superseded\n"),
+            "{text}"
+        );
+        let f = findings(r.0.path(), "l").unwrap();
+        assert_eq!(f.suspect.len(), 1, "{f:?}");
+        assert!(f.supersedes_target_live.is_empty(), "{f:?}");
+
+        // The suspect decision belongs to `l`: the box `s`, which holds the superseded `b` and the
+        // fresh `c`, has no finding.
+        let (text, o) = r.check_of("s", false);
+        assert_eq!(o.code, 0, "{text}");
+        assert!(text.contains("no findings."), "{text}");
+
+        // `--json`: both new keys are arrays of strings.
+        let (_, o) = r.check_of("l", true);
+        let v: Value = serde_json::from_str(&o.stdout).unwrap();
+        assert_eq!(v["suspect"], json!([f.suspect[0]]), "{v}");
+        assert_eq!(v["supersedes_target_live"], json!([]), "{v}");
+        let (_, o) = r.check_of("s", true);
+        let v: Value = serde_json::from_str(&o.stdout).unwrap();
+        assert_eq!(v["suspect"], json!([]), "{v}");
+    }
+
+    #[test]
+    fn a_hand_written_supersedes_line_on_a_live_target_is_a_finding_that_names_the_command() {
+        let r = Repo::new();
+        r.write("docs/trackers/ledgers/l/readme.md", DECISION_README);
+        r.write("docs/trackers/ledgers/s/readme.md", DECISION_README);
+        r.decision("l", "2026-11-01-old", "open", "2026-11-01", "", "");
+        r.decision(
+            "l",
+            "2026-11-05-new",
+            "open",
+            "2026-11-05",
+            "",
+            "**Supersedes:** [[2026-11-01-old]]",
+        );
+        let (text, o) = r.check_of("l", false);
+        assert_eq!(o.code, 1, "{text}");
+        assert!(
+            text.contains("supersedes with a live target (1):\n- docs/trackers/ledgers/l/2026-11-05-new.md: supersedes [[2026-11-01-old]], which is still in force; run `codescout box l close 2026-11-01-old superseded`\n"),
+            "{text}"
+        );
+        let f = findings(r.0.path(), "l").unwrap();
+        assert!(
+            f.suspect.is_empty(),
+            "a supersession is a note, not a reason: {f:?}"
+        );
+
+        // The command names the box that holds the target: here another box.
+        r.decision("s", "2026-11-02-far", "open", "2026-11-02", "", "");
+        r.decision(
+            "l",
+            "2026-11-06-newer",
+            "open",
+            "2026-11-06",
+            "",
+            "**Supersedes:** [[2026-11-02-far]]",
+        );
+        let (text, _) = r.check_of("l", false);
+        assert!(
+            text.contains("2026-11-06-newer.md: supersedes [[2026-11-02-far]], which is still in force; run `codescout box s close 2026-11-02-far superseded`"),
+            "{text}"
+        );
+
+        // Closing the targets as superseded clears both findings.
+        r.superseded("l", "2026-11-01-old", "2026-11-01", "2026-11-05");
+        r.superseded("s", "2026-11-02-far", "2026-11-02", "2026-11-06");
+        let (text, o) = r.check_of("l", false);
+        assert_eq!(o.code, 0, "{text}");
+        assert!(text.contains("no findings."), "{text}");
+    }
+
+    #[test]
+    fn a_box_with_no_decision_is_judged_without_listing_the_repository() {
+        // A directory with no repository: the listing would fail. The box holds no decision, so
+        // none is made, and the report is the one it always was.
+        let dir = tempfile::tempdir().unwrap();
+        let p = dir.path().join("docs/trackers/ledgers/l");
+        std::fs::create_dir_all(&p).unwrap();
+        std::fs::write(p.join("readme.md"), README).unwrap();
+        let f = findings(dir.path(), "l").unwrap();
+        assert!(f.is_empty(), "{f:?}");
     }
 
     #[test]

@@ -4436,3 +4436,127 @@ fn core_add_with_an_anchor_is_refused_for_a_kind_other_than_decision() {
         "{help}"
     );
 }
+
+// ---- `check` and the hot view report suspect decisions --------------------------------------------
+
+#[test]
+fn check_reports_a_suspect_decision_in_its_own_box_only() {
+    let fx = repo_fixture();
+    put(&fx, "docs/trackers/ledgers/l/readme.md", DECISION_BOX);
+    put(&fx, "docs/trackers/ledgers/s/readme.md", DECISION_BOX);
+    // `a` of box `l` rests on `b` of box `s`, which left force after `a` was set.
+    put(
+        &fx,
+        "docs/trackers/ledgers/l/2026-11-01-a.md",
+        &decision_file(
+            "A",
+            "open",
+            "2026-11-01",
+            "",
+            "**Rests on:** [[2026-11-02-b]]",
+        ),
+    );
+    put(
+        &fx,
+        "docs/trackers/ledgers/s/2026-11-02-b.md",
+        &decision_file(
+            "B",
+            "superseded",
+            "2026-11-02",
+            &superseded_on("2026-11-02", "2026-11-10"),
+            "",
+        ),
+    );
+    // `c` of box `s` names `a` as where it came from (a backward label), so `a` is loaded into
+    // the check of `s` and must still not be a finding of `s`.
+    put(
+        &fx,
+        "docs/trackers/ledgers/s/2026-11-03-c.md",
+        &decision_file(
+            "C",
+            "open",
+            "2026-11-03",
+            "",
+            "**Promoted from:** [[2026-11-01-a]]",
+        ),
+    );
+    commit_all(&fx);
+
+    let out = boxed(&fx, &["l", "check"]);
+    let shown = text(&out.stdout);
+    assert_eq!(out.status.code(), Some(1), "{shown}{}", text(&out.stderr));
+    assert!(
+        shown.contains("- docs/trackers/ledgers/l/2026-11-01-a.md: suspect: rests on [[2026-11-02-b]], which was superseded\n"),
+        "{shown}"
+    );
+    let out = boxed(&fx, &["s", "check"]);
+    let shown = text(&out.stdout);
+    assert_eq!(out.status.code(), Some(0), "{shown}{}", text(&out.stderr));
+    assert!(shown.contains("no findings."), "{shown}");
+    // The same finding in `--json`, as an array of strings.
+    let out = boxed(&fx, &["l", "check", "--json"]);
+    let v: serde_json::Value = serde_json::from_slice(&out.stdout).unwrap();
+    assert_eq!(v["suspect"].as_array().unwrap().len(), 1, "{v}");
+    assert!(v["suspect"][0].is_string(), "{v}");
+    assert_eq!(v["supersedes_target_live"], serde_json::json!([]), "{v}");
+}
+
+#[test]
+fn the_open_view_flags_a_suspect_decision_and_lists_a_suspect_done_decision() {
+    let fx = repo_fixture();
+    put(&fx, "src/lib.rs", LIB_RS);
+    put(&fx, "docs/trackers/ledgers/l/readme.md", DECISION_BOX);
+    put(
+        &fx,
+        "docs/trackers/ledgers/l/2026-11-01-live.md",
+        &decision_file(
+            "Live",
+            "open",
+            "2026-11-01",
+            &anchors_of(LIB_RS, "src/lib.rs#alpha"),
+            "",
+        ),
+    );
+    put(
+        &fx,
+        "docs/trackers/ledgers/l/2026-11-02-carried.md",
+        &decision_file(
+            "Carried",
+            "done",
+            "2026-11-02",
+            &format!(
+                "closed: 2026-11-03\n{}",
+                anchors_of(LIB_RS, "src/lib.rs#beta")
+            ),
+            "",
+        ),
+    );
+    put(
+        &fx,
+        "docs/trackers/ledgers/l/2026-11-03-steady.md",
+        &decision_file("Steady", "done", "2026-11-03", "closed: 2026-11-03\n", ""),
+    );
+    commit_all(&fx);
+    // Both anchored functions change after the commit.
+    put(
+        &fx,
+        "src/lib.rs",
+        &LIB_RS.replace("1\n", "10\n").replace("2\n", "20\n"),
+    );
+
+    let out = boxed(&fx, &["l"]);
+    let shown = text(&out.stdout);
+    assert_eq!(out.status.code(), Some(0), "{shown}{}", text(&out.stderr));
+    assert!(
+        shown.contains("- [[2026-11-01-live]] Live: open since 2026-11-01, SUSPECT: anchor src/lib.rs#alpha changed\n"),
+        "{shown}"
+    );
+    assert!(
+        shown.contains("- [[2026-11-02-carried]] Carried: done since 2026-11-02, SUSPECT: anchor src/lib.rs#beta changed\n"),
+        "a suspect done decision is hot: {shown}"
+    );
+    assert!(
+        !shown.contains("steady"),
+        "a done decision that is not suspect is not hot: {shown}"
+    );
+}

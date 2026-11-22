@@ -5,6 +5,7 @@
 //! is no longer an example of an unknown key. The control and the bad-commit test show the same
 //! readers do refuse a malformed schema key, so the first test could have failed.
 
+use std::collections::BTreeMap;
 use std::path::Path;
 
 use chrono::NaiveDate;
@@ -67,7 +68,7 @@ async fn an_extra_readme_key_is_ignored_by_every_lifecycle_reader() {
     assert_eq!(v["key"], json!("pick-x"), "{v}");
 
     let loaded = load_collection(root, "d").unwrap();
-    let view = hot_view(&loaded, today()).unwrap();
+    let view = hot_view(&loaded, today(), &BTreeMap::new()).unwrap();
     assert_eq!(view.hot, 1, "the new open entry is hot: {view:?}");
 
     let report = lifecycle_findings(root, today(), &CheckPolicy::default()).unwrap();
