@@ -17,7 +17,7 @@ topic: gate-build-cache
 
 ## Status
 
-Proposed. It is not accepted. The decision depends on experiment E5 (below), which has not run.
+Proposed. Experiments E5, E5b, E5d and E5e have run and support the decision below. The full gate has not run in the new setup (experiment E8), so acceptance waits for the operator and for E8.
 
 It rests on measurements of 2026-11-23 on the machine "ripper" (64 cores, peer sessions running). Each build timing is one run unless the text says more. The scripts that made them are the entries of the box `debug` (`codescout box debug`).
 
@@ -59,7 +59,7 @@ A lease "changes lessee" when its checkout differs from the previous lease of th
 
 At each lease the log records `gens_codescout`, the number of generations of the `codescout` unit in the slot. Over all leases the median is 19 and the maximum is 61.
 
-### Build steps (default features, `cargo test --workspace --no-run --timings`)
+### Build steps in a leased slot (default features, `cargo test --workspace --no-run --timings`)
 
 | Step | RAM tier (no incremental) | Disk tier (incremental) |
 |---|---|---|
@@ -71,82 +71,112 @@ At each lease the log records `gens_codescout`, the number of generations of the
 
 The unit `codescout "lib" (test)` sets the wall time: 115.7 s, with the rlib `codescout` at 44.5 s. Each of the 66 test binaries relinks in 2 to 4 s after the rlib. An earlier explicit-incremental run on a disk target with `sccache` off took 38.3 s for the one-line edit and 172.6 s cold.
 
+### Build at a constant path (E5 to E5e)
+
+The build ran in a private mount namespace (`unshare -Urm`). The checkout and the target dir were bind-mounted at one fixed path each. `sccache` ran with a server of its own inside the namespace (`SCCACHE_SERVER_PORT`). The disk-tier settings applied: `CARGO_INCREMENTAL` unset, `sccache` on. The two commits, called X and A, differ in 13 files under `src/` (682 insertions, 80 deletions). `Cargo.toml` and `Cargo.lock` are the same.
+
+| Step | Time |
+|---|---|
+| c1: cold build of X | 188.2 s (`lib (test)` 159.3 s) |
+| c2: same commit X in a new checkout, no eviction | 31.0 s (`lib (test)` 30.3 s) |
+| d1: X to A, a real diff, no eviction | 96.0 s |
+| d2: A to X, a real diff, no eviction | 84.2 s |
+| k1: A to X, files two days old, no eviction, no touch | 96.2 s, and the hash of the lib test binary changed |
+| h1, h2 (E5c): X to A with files two days old, no eviction | 90.5 s without a touch, then 30.5 s after a touch of the tracked files |
+| m1: X to A, with the production eviction (73 units in 0.4 s) | 79.3 s |
+| m2: A to X, with the production eviction | 78.2 s |
+
+For comparison, E4 (same slot, real path, eviction) took 140.7 s for a build of the same content.
+
+In E5e the lease and the eviction ran outside the namespace, with the real checkout path, and only the build ran inside. The eviction therefore used the real path as the lessee.
+
 ### Other facts
 
-- **Unit identity does not depend on the path.** Cargo hashes a workspace member by its path relative to the workspace root. The header of `slot_evict_foreign_members` says so and cites a measurement of 2026-10-17. In E2 the executable hashes of a build at a canonical path and at the real path were the same.
-- **Freshness depends on mtime.** In E2, a checkout whose files were older than the slot's last build printed `Finished` after 0.3 s to 0.4 s with no `Compiling codescout` line. It differs from the built one in 13 files under `src/`, `Cargo.toml` and `Cargo.lock`. This is the hazard that the eviction exists to close. E2 did not run the tests of that build.
+- **Unit identity does not depend on the path.** Cargo hashes a workspace member by its path relative to the workspace root. The header of `slot_evict_foreign_members` says so and cites a measurement of 2026-10-17. In E2 the executable hashes of a build at a constant path and at the real path were the same.
+- **The false-fresh hazard exists, and one run did not reproduce it.** In E2 a checkout whose files were older than the slot's last build printed `Finished` after 0.3 s to 0.4 s with no `Compiling codescout` line, though it differed in 13 files. The eviction exists to close this hazard. In E5d (k1) a checkout with files two days old, built over a tree last built from another commit, compiled and changed the hash of the binary. The difference between the two runs is not explained. E2 did not run the tests of its build.
 - **`sccache` cannot cache the dominant unit.** A revert to a source state that was built before gave 426 Rust hits and still 118 s for `lib (test)`. `sccache` reports bin, proc-macro and incremental compiles as not cacheable.
-- **A mount namespace breaks the `sccache` server.** The server runs outside the namespace and cannot see a bind mount. The first E2 run stopped with `Failed to write dep-info`.
+- **The `sccache` server must run in the namespace.** The first E2 run used the server of the host, which cannot see a bind mount. It stopped with `Failed to write dep-info`.
 - **`trim-paths` is not stable here.** Cargo 1.99.1 answers `feature trim-paths is required`.
 - **A reflink clone is not free to use.** A 16.1 GiB target cloned in 1.0 s on btrfs. The first no-op build in the clone took 60.3 s. A one-line edit there took 47.5 s. The RAM pool is ext4, which has no reflink support. This was not tried on the pool.
 - **Space.** A RAM slot held 143 executables of 9.77 GiB in 13.9 GiB. 5.6 GiB of those were not the newest variant of their target. That count does not separate stale builds from the lean and default builds that both belong. One 292 MiB test binary held `.strtab` 97.5 MiB, `.text` 57.1 MiB, `.debug_*` about 95 MiB and `.symtab` 11.7 MiB.
 
 ## Decision
 
-**Keep the leased slots. Add no per-configuration cache key and no cloned base tree. Run experiment E5 first. If a constant source path lets incremental state survive a change of lessee, build every checkout at that path. If it does not, change nothing.**
+**Keep the leased slots and the eviction. Add no per-configuration cache key and no cloned base tree. Run the cargo commands of each lease at one constant source path and one constant target path, in a private mount namespace with its own `sccache` server. Take the lease and its eviction outside the namespace, with the real checkout path.**
 
-The rule for E5 is fixed before the run. It passes when the first build after a lessee change, with identical content, takes 60 s or less on the default lane (E4 took 140.7 s). The threshold is a choice of the author. The operator may change it. The same holds for the 25% in the revisit list.
+The rule for E5 was fixed before the run: the first build after a lessee change, with identical content, takes 60 s or less. It took 31.0 s. The threshold was a choice of the author.
 
-If E5 passes, the eviction stays until a test shows that a touch of the checkout's tracked files closes the same hole. The test builds two different commits in one tree and compares the outputs, as the 2026-10-17 toy workspace did.
+The measured effect on the default build after a lessee change:
+
+- 78 s to 96 s for a real diff of 13 files, against 140.7 s without the constant path (E4).
+- 31 s for identical content.
+
+The diff in the second bullet is the best case. No gate-level estimate is made, because the lean and clippy builds were not timed.
+
+The touch rule that an earlier version of this ADR proposed is dropped. E5d did not show that it is needed, and E5e shows that the existing eviction keeps the reuse.
 
 ## Why not a key per configuration
 
 Cargo already keeps configurations apart inside one tree. The names of the units carry a hash of features, profile and flags, so the lean, default and clippy units sit side by side in one slot. A key per configuration would index what cargo indexes.
 
-What blocks reuse is the checkout. E4 held the content and the slot fixed, changed only the path, and the build took as long as a full build. Reuse fails at the checkout, and a key does not reach it.
+What blocked reuse is the source path. E4 and E5e both evicted the fingerprints of a leased slot and built the same kind of diff. E4 took 140.7 s. E5e, at a constant path, took 78 s to 79 s. The two runs also differ in the history of the target, so the path is the most likely cause and not a proven one.
 
 ## Alternatives considered
 
-- **A. A base tree per key, cloned by reflink for each lease (the operator's proposal).** Rejected for now. The clone is cheap, but the first build in it took 60.3 s with no change, and E4 shows that the state is not reused across checkouts. The RAM tier is ext4 and would need a different mechanism. A clone becomes cheap to add once cross-checkout reuse works.
+- **A. A base tree per key, cloned by reflink for each lease (the operator's proposal).** Rejected for now. The clone is cheap, but the first build in it took 60.3 s with no change. It does not remove the cost of a changed path. The RAM tier is ext4 and would need a different mechanism. A clone may be worth adding later, to bound space.
 - **B. `sccache` for the workspace crates, with `CARGO_INCREMENTAL=0` everywhere.** Rejected. It keys on content, so it serves only a build whose content was built before. It cannot cache `lib (test)`.
-- **C. Incremental in the RAM tier.** Deferred. It would cut a rerun in the same checkout from about 116 s to about 33 s. It does nothing for the 59% of gate leases that change lessee. It costs space: the incremental directory was 5.7 GiB of 16.1 GiB in one disk target.
-- **D. Split the `codescout` crate, so a diff touches fewer units.** Not evaluated. It is the change that would give "compile only the diff" at crate level. The size of the crate was not measured here. Reopen it if E5 fails.
-- **E. Build at a constant path in a private mount namespace (E5).** Chosen as the experiment. It needs a `sccache` server of its own in the namespace.
-- **F. Change nothing.** Valid if E5 fails.
+- **C. Incremental in the RAM tier.** Deferred. It would cut a rerun in the same checkout from about 116 s to about 33 s. It costs space: the incremental directory was 5.7 GiB of 16.1 GiB in one disk target. With the constant path it would also help a changed lessee. This needs its own measurement of slot size.
+- **D. Split the `codescout` crate, so a diff touches fewer units.** Not evaluated. Even with incremental reuse, `lib (test)` took 83 s to 93 s for a diff of 13 files. A split is the change that would lower that. The size of the crate was not measured here. Reopen it when the gain of this ADR is in use and the lib build is still the longest unit.
+- **E. A constant path through a mount namespace.** Chosen.
+- **F. Change nothing.** Valid, but it leaves 59% of gate leases and 48% of targeted runs at the full cost.
 
 ## Consequences
 
 **Now easier**
 
-- The scope is narrow. One experiment decides the direction.
-- If E5 passes, the cost of the first build in a new checkout can fall for the 59% of gate leases and the 48% of targeted runs that change lessee.
+- The first build in a new checkout can reuse the incremental state of the slot, and the eviction still protects against a stale unit.
+- The change is small. The lease, the eviction and the pool stay as they are. The cargo commands run under `unshare`.
 
-**Now harder, if E5 passes**
+**Now harder**
 
-- Every gate runs in a mount namespace. Tools that read the real checkout path inside it may differ. This is not measured.
-- The `sccache` server must start inside the namespace and stop after it.
-- The lessee stamp of the slot must use the real checkout, not the constant path.
+- Every cargo command of `gate.sh` and `with-slot.sh` must run inside the namespace, or the paths differ and the reuse is lost. This includes the six gate commands and the test processes that nextest starts. The full gate has not run in the namespace.
+- The test binaries bake `CARGO_MANIFEST_DIR` into themselves. About 50 test files use it. A binary run by hand outside the namespace finds the constant path absent.
+- The `sccache` server starts in the namespace, on its own port, and stops with it. Two namespaces must not use the same port. Each lease needs a free one.
+- User namespaces must stay enabled for the user. Here `unprivileged_userns_clone` is 1 and `unshare -Urm` worked.
+- The shared `sccache` cache directory then has two servers writing to it at times. This was not measured.
 
 ## Change scenarios absorbed
 
-- A new worktree for each task, which the log shows (54 checkouts leased in 40 hours), must not pay a full workspace build.
-- A targeted test run in a new checkout (1051 such leases) must not pay it either.
-- A toolchain upgrade or a change of `Cargo.lock` must rebuild once and leave no dead variants behind. This scenario is not addressed by E5. It is the space problem below.
+- A new worktree for each task, which the log shows (54 checkouts leased in 40 hours), pays the diff and not a full build.
+- A targeted test run in a new checkout (1051 such leases) pays the same.
+- A toolchain upgrade or a change of `Cargo.lock` rebuilds once. This ADR does not address the dead variants that stay behind. That is the space problem below.
 
 ## Revisit when
 
-- E5 has a result.
+- E8 fails: the full gate does not pass in the namespace, or passes slower.
 - `trim-paths` becomes stable in cargo. It may give a constant path without a namespace.
-- The share of leases that change lessee falls below 25%.
-- The `codescout` crate is split. Experiment D then costs less.
+- The share of leases that change lessee falls below 25%. The threshold is a choice of the author.
+- The `codescout` crate is split.
 
 ## Confidence
 
-**Measured, with the scope above:** the lane medians, the lease counts, the build steps in the table, the hash equality in E2, the `sccache` failure, the `trim-paths` refusal.
+**Measured, with the scope above:** the lane medians, the lease counts, the build steps in the tables, the hash equality in E2, the `sccache` failure and its fix, the `trim-paths` refusal, the effect of the eviction in E5e.
 
 **Inferred, and the weakest steps:**
 
-- That the absolute source path is what stops rustc from reusing incremental state across checkouts. E4 shows the result. It does not show the cause. E5 tests the cause.
-- That 33 s would hold for a diff of many files. The edits in the table are one line each.
-- That the gain in the lean and clippy lanes resembles the gain in the default lane. Only the default build was timed.
+- That the source path is the cause. E4 and E5e support it. Their target histories differ.
+- That the gain holds for the lean and clippy builds. Only the default build was timed.
+- That the gate passes in the namespace. No test ran there.
+- That a diff of many commits behaves like the 13-file diff.
 
-**Falsifiable:** if E5 shows 60 s or less on the first build after a lessee change with identical content, the cause is the path. If it shows more, the cause lies elsewhere and the decision is "change nothing".
+**Falsifiable:** E8 passes only if all six commands are green in the namespace and the first lane build after a lessee change is faster than the 140.7 s of E4.
 
 ## Experiments
 
-- **E5.** In a private mount namespace with its own `sccache` server (`SCCACHE_SERVER_PORT`), bind-mount worktree B at a constant path and build. Touch the files of worktree C, with the same commit. Bind-mount C at the same path and build in the same target. Compare the second build with the 140.7 s of E4.
+- **E5 to E5e. Done.** See the table.
 - **E6.** Time each lane's build step separately in one slot, with `--timings`. This gives the compile share of clippy, lean and default.
 - **E7.** After one gate on a clean slot, list the files that no lane of that gate touched. This gives the stale share that bounds a garbage collection.
+- **E8.** Run the full `./scripts/gate.sh` with every cargo command inside the namespace, on a linked worktree. Compare the lane times with the medians above and read every red test.
 
 ## Related levers, not decided here
 
@@ -157,8 +187,8 @@ These affect space, not the reuse of compiled units.
 
 ## References
 
-- `scripts/gate.sh`, `scripts/slot-pool.sh` (`lease_gate_target`, `slot_evict_foreign_members`), `scripts/gate_runs.py`, `.cargo/config.toml`.
+- `scripts/gate.sh`, `scripts/slot-pool.sh` (`lease_gate_target`, `lease_evict_lessee`, `slot_evict_foreign_members`), `scripts/gate_runs.py`, `.cargo/config.toml`.
 - Memories `research/gate-speed-20261101` and `research/gate-ram-tier-calibration-20261101` (the lane times of 2026-11-01 and the RAM tier figures).
 - `docs/conventions/gate-ram-tier.md`, `docs/conventions/gate-ordering.md`.
 - `docs/adrs/2026-09-02-isolate-what-is-cheap-own-what-is-shared.md` (layer 3: `target/` per lane).
-- Box `debug`: the build-timing, timing-report, target-breakdown and reflink-clone recipes.
+- Box `debug`: the build-timing, timing-report, target-breakdown, reflink-clone and constant-path recipes.
