@@ -283,7 +283,7 @@ fn refuse(message: impl Into<String>, hint: impl Into<String>) -> anyhow::Error 
 }
 
 /// A title as the duplicate check compares it: lowercase, punctuation removed, whitespace
-/// collapsed (the rule of `.codescout/scripts/residuals/add.py:normalise`). The read verbs of a
+/// collapsed (the duplicate rule of `codescout box <key> add`). The read verbs of a
 /// box (`cli::boxes::read`) name an entry by a title with the same rule.
 pub(crate) fn normalise(title: &str) -> String {
     title
