@@ -132,7 +132,8 @@ pub fn run_verb(
 /// to this process's stderr, and its stdin is inherited. Both streams pass through a [`Tee`]
 /// unchanged, and the last bytes of each are in the returned [`VerbRun`]. Because the verb's streams
 /// are pipes and not the caller's own, a verb that tests `isatty` on them sees a pipe, and a process
-/// the verb leaves running loses them when this process exits.
+/// the verb leaves running loses them when this process exits. The verb gets `PYTHONUNBUFFERED=1`, so
+/// a Python verb's text is not held back by the block buffering of a pipe.
 pub fn run_verb_with(
     exe: &Path,
     root: &Path,
@@ -180,6 +181,9 @@ pub fn run_verb_with(
         .env("CODESCOUT_BOX_DIR", &loaded.dir)
         .env("CODESCOUT_BOX_STATE", &state)
         .env("CODESCOUT_BOX_CREATED", created.path())
+        // The verb's stdout is a pipe (the tee needs it), and Python block-buffers a pipe: a line
+        // printed without a flush would reach the caller only when the verb ends.
+        .env("PYTHONUNBUFFERED", "1")
         .stdout(Stdio::piped())
         .stderr(Stdio::piped())
         .spawn()

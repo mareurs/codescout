@@ -49,8 +49,14 @@ fn boxed(fx: &Fixture, args: &[&str]) -> Output {
 fn boxed_in(fx: &Fixture, session: Option<&str>, args: &[&str]) -> Output {
     boxed_at(fx, &fx.root, session, args)
 }
-/// `codescout box <args>` run in `dir` (a folder of the fixture project), in the session `session`.
-fn boxed_at(fx: &Fixture, dir: &std::path::Path, session: Option<&str>, args: &[&str]) -> Output {
+/// The command `codescout box <args>` in `dir`, in the Claude Code session `session` (`None`: none),
+/// ready to run or to spawn. State goes to the fixture's scratch directory.
+fn box_command(
+    fx: &Fixture,
+    dir: &std::path::Path,
+    session: Option<&str>,
+    args: &[&str],
+) -> Command {
     let mut cmd = Command::new(env!("CARGO_BIN_EXE_codescout"));
     cmd.arg("box")
         .args(args)
@@ -73,7 +79,12 @@ fn boxed_at(fx: &Fixture, dir: &std::path::Path, session: Option<&str>, args: &[
         Some(id) => cmd.env("CLAUDE_CODE_SESSION_ID", id),
         None => cmd.env_remove("CLAUDE_CODE_SESSION_ID"),
     };
-    cmd.output().unwrap()
+    cmd
+}
+
+/// `codescout box <args>` run in `dir` (a folder of the fixture project), in the session `session`.
+fn boxed_at(fx: &Fixture, dir: &std::path::Path, session: Option<&str>, args: &[&str]) -> Output {
+    box_command(fx, dir, session, args).output().unwrap()
 }
 
 #[test]
@@ -1116,6 +1127,50 @@ fn the_verbs_output_reaches_the_terminal_unchanged_in_both_streams() {
         "stderr holds the verb's bytes, the invalid one included: {:?}",
         out.stderr
     );
+}
+
+// mutation: drop the `PYTHONUNBUFFERED` the box sets for the verb, so its stdout is block-buffered again.
+#[test]
+fn a_verb_line_printed_without_a_flush_reaches_the_caller_before_the_verb_ends() {
+    use std::io::{BufRead, BufReader};
+    use std::process::Stdio;
+    use std::time::Duration;
+    let fx = fixture();
+    let go = fx.root.join("go");
+    // The verb prints one line with no flush, then waits for the file `go` (at most 15 s) and ends.
+    box_with_verb(
+        &fx,
+        "stream",
+        &format!(
+            "import os, time\nprint('first')\nfor _ in range(300):\n    if os.path.exists({go:?}):\n        break\n    time.sleep(0.05)\nprint('last')\n"
+        ),
+    );
+    // A first run builds the Python environment, so the wait below measures the verb alone.
+    std::fs::write(&go, "").unwrap();
+    let warm = boxed(&fx, &["l", "stream"]);
+    assert_eq!(warm.status.code(), Some(0), "{}", text(&warm.stderr));
+    std::fs::remove_file(&go).unwrap();
+
+    let mut child = box_command(&fx, &fx.root, None, &["l", "stream"])
+        .stdout(Stdio::piped())
+        .stderr(Stdio::null())
+        .spawn()
+        .unwrap();
+    let stdout = child.stdout.take().unwrap();
+    let (tx, rx) = std::sync::mpsc::channel();
+    std::thread::spawn(move || {
+        let mut line = String::new();
+        BufReader::new(stdout).read_line(&mut line).ok();
+        tx.send(line).ok();
+    });
+    let first = rx.recv_timeout(Duration::from_secs(10));
+    // Let the verb end whatever the result was, so the test never leaves it running.
+    std::fs::write(&go, "").unwrap();
+    child.wait().unwrap();
+    match first {
+        Ok(line) => assert_eq!(line, "first\n"),
+        Err(e) => panic!("no line within 10 s while the verb was still running ({e}): its stdout is block-buffered"),
+    }
 }
 
 #[test]
