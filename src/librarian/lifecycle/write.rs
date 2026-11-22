@@ -10,7 +10,7 @@ use serde_json::Value;
 use super::entry::{parse_entry, validate_entry, EntryMeta, EntryProblem, RESERVED};
 use super::log::{actor_token, LogEvent, LogItem, KEY_LOG};
 use super::naming::{entry_rel_path, entry_stem, slug, StemError, RESERVED_STEM};
-use super::schema::{CollectionSchema, StatusClass};
+use super::schema::{CollectionSchema, StatusClass, TABLE_COLUMNS};
 use crate::librarian::frontmatter::{self, Frontmatter, RESERVED_KEYS};
 use crate::librarian::identity::key::Key;
 use crate::util::markdown_fence::FenceState;
@@ -70,14 +70,20 @@ pub enum WriteProblem {
 
 /// The text of `FieldReserved`. It names no tool: a reserved name is refused on the create path
 /// and on the field-edit path alike, and the same words are true on both. The reserved set is
-/// read from the two lists `is_reserved_name` reads.
+/// read from the two lists `is_reserved_name` reads, and the table columns `is_table_column` reads.
 fn field_reserved_text(name: &str) -> String {
-    let reserved = RESERVED_KEYS
+    let mut names: Vec<&str> = RESERVED_KEYS
         .iter()
         .chain(RESERVED.iter())
         .copied()
-        .collect::<Vec<_>>()
-        .join(", ");
+        .collect();
+    // The table columns are reserved for a SET too (`is_table_column`), so the text names them.
+    for column in TABLE_COLUMNS {
+        if !names.contains(column) {
+            names.push(column);
+        }
+    }
+    let reserved = names.join(", ");
     format!(
         "field {name:?} is a reserved name and cannot be set as a field (reserved: {reserved}); use another name for a field, because status, revisit_by, title, tags, valid are written by the write path and the other reserved names are kept by it"
     )
@@ -177,6 +183,14 @@ fn iso(date: NaiveDate) -> Value {
 /// A name no field may take: a typed frontmatter key or one `parse_entry` reads itself.
 pub(crate) fn is_reserved_name(name: &str) -> bool {
     RESERVED_KEYS.contains(&name) || RESERVED.contains(&name)
+}
+/// A name a declared field may not take because it is a column of the entry table (`key`,
+/// `class`, `archived`, `fields`, and the columns `is_reserved_name` already lists). A schema that
+/// declares one is refused, so the remedy "declare it under fields" cannot work for it. Unlike
+/// `is_reserved_name` this is asked only when a field is being SET: a stray key of such a name that
+/// a person put in by hand may still be deleted, which is the repair route.
+fn is_table_column(name: &str) -> bool {
+    TABLE_COLUMNS.contains(&name)
 }
 
 /// The re-read every `Ok` text passes: it parses, reads as an entry and validates clean.
@@ -385,7 +399,7 @@ fn apply_revisit(
 }
 /// Set or delete declared fields of an entry document. `Some(v)` sets a field; `None` and
 /// `Some(Value::Null)` delete it. Every refusal is collected before any edit: a reserved name
-/// (set or deleted) is `FieldReserved`, and an undeclared name being set is `FieldUndeclared`. An undeclared,
+/// (set or deleted) is `FieldReserved`, a table column being set is too, and an undeclared name being set is `FieldUndeclared`. An undeclared,
 /// non-reserved key the document already carries may be deleted, so a stray key can be repaired;
 /// one it does not carry is refused too, so a typo is not a silent no-op (a declared key that is
 /// absent still deletes, as a no-op).
@@ -420,6 +434,9 @@ fn apply_fields(
                 return Some(WriteProblem::FieldReserved(name.clone()));
             }
             let deleting = matches!(edit, None | Some(Value::Null));
+            if !deleting && is_table_column(name) {
+                return Some(WriteProblem::FieldReserved(name.clone()));
+            }
             let known = if deleting {
                 schema.fields.contains_key(name) || fm.extra.contains_key(name)
             } else {
@@ -658,7 +675,7 @@ pub fn render_entry(
         }
     };
     for name in input.fields.keys() {
-        if is_reserved_name(name) {
+        if is_reserved_name(name) || is_table_column(name) {
             problems.push(WriteProblem::FieldReserved(name.clone()));
         } else if !schema.fields.contains_key(name) {
             problems.push(WriteProblem::FieldUndeclared(name.clone()));

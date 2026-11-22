@@ -800,6 +800,75 @@ fn a_stray_undeclared_key_can_be_deleted() {
     );
 }
 
+/// The table columns no declared field may take and `is_reserved_name` does not list: `key`,
+/// `class`, `archived`, `fields`.
+fn table_only_names() -> Vec<&'static str> {
+    crate::librarian::lifecycle::schema::TABLE_COLUMNS
+        .iter()
+        .copied()
+        .filter(|n| !is_reserved_name(n))
+        .collect()
+}
+
+// mutation: leave the table columns out of both checks; refuse the delete of a carried stray
+// table-column key too; drop the columns from the text.
+#[test]
+fn a_table_column_name_is_reserved_when_set_on_either_write_path() {
+    let names = table_only_names();
+    assert!(
+        names.contains(&"archived") && names.contains(&"class"),
+        "{names:?}"
+    );
+    for name in names {
+        // The field-edit path.
+        assert_eq!(
+            alter(&bare(), &[(name, Some(json!("x")))]).unwrap_err(),
+            vec![WriteProblem::FieldReserved(name.into())],
+            "{name}"
+        );
+        // The create path.
+        let mut i = input("friction", "Reserved column");
+        i.fields.insert(name.into(), json!("x"));
+        let problems = make(&i).unwrap_err();
+        assert!(
+            problems.contains(&WriteProblem::FieldReserved(name.into())),
+            "{name}: {problems:?}"
+        );
+        assert!(
+            !problems.contains(&WriteProblem::FieldUndeclared(name.into())),
+            "{name}: its remedy, declare it under fields, cannot work: {problems:?}"
+        );
+    }
+}
+
+/// A stray key a person put in by hand is repaired by deleting it, and that stays true for a name
+/// that is a table column: reserving the name for a SET must not take the repair away.
+#[test]
+fn a_stray_table_column_key_can_still_be_deleted() {
+    for name in table_only_names() {
+        let stray = bare().replacen("status: open\n", &format!("status: open\n{name}: x\n"), 1);
+        assert!(stray.contains(&format!("{name}: x")), "{name}");
+        for gone in [None, Some(Value::Null)] {
+            let fixed = alter(&stray, &[(name, gone)]).unwrap();
+            assert!(!fixed.contains(&format!("{name}: x")), "{name}: {fixed}");
+        }
+    }
+}
+
+#[test]
+fn the_reserved_text_lists_the_table_columns() {
+    let text = WriteProblem::FieldReserved("created".into()).to_string();
+    let list = text
+        .split("(reserved: ")
+        .nth(1)
+        .and_then(|rest| rest.split(')').next())
+        .unwrap();
+    let listed: Vec<&str> = list.split(", ").collect();
+    for name in table_only_names() {
+        assert!(listed.contains(&name), "{name} missing from: {list}");
+    }
+}
+
 #[test]
 fn deleting_an_undeclared_key_the_document_lacks_is_refused() {
     for gone in [None, Some(Value::Null)] {
