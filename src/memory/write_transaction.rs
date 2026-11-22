@@ -133,7 +133,16 @@ impl WriteTransaction {
             sync_directory(&backup_dir)?;
         }
         let parent = self.path.parent().context("memory target has no parent")?;
-        let mut staged = tempfile::NamedTempFile::new_in(parent).context("stage memory write")?;
+        // A new topic gets the default `0666 & !umask` of a plain new file (the umask still
+        // narrows it). `NamedTempFile::new_in` alone would leave the staging file `0600`, and
+        // `persist` would carry that into place. An existing topic keeps its own mode below.
+        let mut staging = tempfile::Builder::new();
+        #[cfg(unix)]
+        {
+            use std::os::unix::fs::PermissionsExt;
+            staging.permissions(std::fs::Permissions::from_mode(0o666));
+        }
+        let mut staged = staging.tempfile_in(parent).context("stage memory write")?;
         if let Ok(meta) = std::fs::symlink_metadata(&self.path) {
             staged.as_file().set_permissions(meta.permissions())?;
         }
@@ -272,4 +281,43 @@ fn sync_directory(path: &Path) -> Result<()> {
     #[cfg(not(unix))]
     let _ = path;
     Ok(())
+}
+
+#[cfg(all(test, unix))]
+mod tests {
+    use super::*;
+    use std::os::unix::fs::PermissionsExt;
+
+    fn mode_of(path: &Path) -> u32 {
+        std::fs::metadata(path).unwrap().permissions().mode() & 0o777
+    }
+
+    /// A new topic gets the mode a plain new file gets under the same umask, not the 0600 of the
+    /// staging file. Compared with a file that `std::fs::write` creates in the same directory, so
+    /// the test needs no umask value.
+    #[test]
+    fn a_new_topic_gets_the_mode_of_a_plain_new_file() {
+        let dir = tempfile::tempdir().unwrap();
+        let store = MemoryStore::from_dir(dir.path().to_path_buf()).unwrap();
+        let plain = dir.path().join("plain.txt");
+        std::fs::write(&plain, "x").unwrap();
+
+        store.write("new-topic", "# t\n\n## A\n\nx\n").unwrap();
+
+        assert_eq!(mode_of(&store.topic_path("new-topic")), mode_of(&plain));
+    }
+
+    /// An existing topic keeps its own mode across a write, so a private topic stays private.
+    #[test]
+    fn an_existing_private_topic_stays_private_after_a_write() {
+        let dir = tempfile::tempdir().unwrap();
+        let store = MemoryStore::from_dir(dir.path().to_path_buf()).unwrap();
+        store.write("private-topic", "# t\n\n## A\n\nx\n").unwrap();
+        let topic = store.topic_path("private-topic");
+        std::fs::set_permissions(&topic, std::fs::Permissions::from_mode(0o600)).unwrap();
+
+        store.write("private-topic", "# t\n\n## A\n\ny\n").unwrap();
+
+        assert_eq!(mode_of(&topic), 0o600);
+    }
 }
