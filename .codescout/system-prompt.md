@@ -30,7 +30,7 @@
 2. Know only the concept → `semantic_search(query)`; exact string → `grep(pattern, glob=...)`
 3. Who calls it → `references(symbol, path)`, never `grep`
 4. Before any structural edit → `call_graph(symbol, path, direction="callers")` for blast radius; `direction="callees"` to trace flow
-5. Bug work → `codescout call doc '{"action":"find","kind":"bug","filter":{"status":{"in":["open","taken","investigating","zombie"]}}}'` before filing a new one
+5. Bug work → `codescout box bugs` (the open view and how to add one), then `codescout box bugs find "<words>"` before filing a new one. Bugs filed before 2026-11-22 are files in `docs/issues/`: `codescout call doc '{"action":"find","kind":"bug","filter":{"status":{"in":["open","taken","investigating","zombie"]}}}'` lists them and does not list the box
 6. Markdown → `read_file` (heading-addressed) / `edit_file` (heading+action); a librarian-managed tracker needs `codescout call doc` with `{"action":"update","id":…,"patch":{"body_edits":[…]}}` instead
 
 ## Project Rules

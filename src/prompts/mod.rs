@@ -2852,11 +2852,21 @@ mod tests {
     /// commit trims 136 bytes elsewhere and the file measures 5,969 bytes, so the slack is 31. The
     /// ratchet resumes from 6,000, and a trim should lower it.
     ///
+    /// **Raised 6,000 → 6,600 on 2026-11-22, by operator instruction and for a harness reason.**
+    /// The operator wrote: "hai sa il facem cum trebuie, daca mai are nevoie de spatiu sa ii
+    /// dam" (let us make it right, and give it space if it needs it). Two of the additions are
+    /// rules that no trigger reaches before a session needs them (README § *Caps follow the
+    /// harness*, condition 1): where a bug goes now that `docs/issues/` takes no new ones, and
+    /// that a box verb is maintained code, with the two helpers that repoint the citations of
+    /// moved documents. The edit also corrects a line that named a retired skill. The file
+    /// measures 6,383 bytes, so the slack is 217. The ratchet resumes from 6,600, and a trim
+    /// should lower it.
+    ///
     /// The decision lives in [`claude_md_budget_verdict`] so the boundary and the refusal text are
     /// tested against sizes chosen to discriminate, not only against a file that is within budget
     /// today.
     // cap-class: NOT_A_CAP — test-only ratchet asserting a document's size; it bounds no runtime path
-    const CLAUDE_MD_BYTE_BUDGET: usize = 6_000;
+    const CLAUDE_MD_BYTE_BUDGET: usize = 6_600;
 
     /// Whether the `CLAUDE.md` at `path` is within `budget` bytes, and what to do when it is not.
     /// It measures the file itself, so the live test and the synthetic ones share one measurement

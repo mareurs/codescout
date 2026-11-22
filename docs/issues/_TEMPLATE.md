@@ -11,6 +11,9 @@ kind: bug
 ---
 
 <!--
+NEW BUGS GO TO THE BUGS BOX, NOT HERE: run `codescout box bugs` (its readme shows how to add one).
+This template is for the legacy files of docs/issues/ only.
+
 BUG TRACKER TEMPLATE — do not edit content; copy this file.
 
 To open a bug:

@@ -57,7 +57,13 @@ The bugs of this repository. One entry per bug. An entry ends as `fixed`, `mitig
 
 ## How to add
 
-Run `codescout box <key> add --title "..."` and leave the body empty: the entry takes the skeleton below. Then fill the sections in the entry file.
+Run this from the repository root, and leave the body out: the entry takes the skeleton below. Then fill the sections in the entry file.
+
+```
+codescout call doc '{"action":"create","collection":"bugs","kind":"bug","title":"...","extra":{"severity":"low"}}'
+```
+
+Search first: `codescout box bugs find "<words>"`. The core verb `codescout box bugs add --title "..."` takes the place of the command above when box core part 2 is merged; until then the command above is the way. Bugs filed before 2026-11-22 are files in `docs/issues/`; `codescout doc find --kind bug` lists them, and it does not list entries of this box.
 
 ## How an entry ends
 
