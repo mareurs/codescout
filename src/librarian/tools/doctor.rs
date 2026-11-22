@@ -7619,8 +7619,13 @@ fn fix_anchor_remedy(gap: FixAnchorGap) -> &'static str {
 /// 2026-11-03. Measured that day: 95 of 165 `fixed`/`mitigated` closings since 2026-10-17 carried
 /// no anchor, and every archived bug carried one because the archive guard refuses the rest.
 /// docs/issues/2026-10-16-tracker-conventions-write-sections-are-declared-but-unreachable.md
-pub(crate) fn closing_advisory(kind: &str, new_status: &str, content: &str) -> Option<String> {
-    if kind != "bug" || !matches!(new_status, "fixed" | "mitigated") {
+pub(crate) fn closing_advisory(
+    kind: &str,
+    abs_path: &Path,
+    new_status: &str,
+    content: &str,
+) -> Option<String> {
+    if !is_bug_record(kind, content) || !matches!(new_status, "fixed" | "mitigated") {
         return None;
     }
     let gap = fix_anchor_gap(content)?;
@@ -7633,8 +7638,15 @@ pub(crate) fn closing_advisory(kind: &str, new_status: &str, content: &str) -> O
              the next rebase. Archiving it will be refused until it does."
         ),
     };
+    // A `kind: bug` file points at the repository's template; a box entry points at the readme of
+    // its box, because a repository that makes the box from the built-in template has no such file.
+    let pointer = if kind == "bug" {
+        CLOSING_SECTION.to_string()
+    } else {
+        box_readme_pointer(abs_path)
+    };
     Some(format!(
-        "{headline} {} See {CLOSING_SECTION}.",
+        "{headline} {} See {pointer}.",
         fix_anchor_remedy(gap)
     ))
 }
@@ -7644,6 +7656,44 @@ pub(crate) fn closing_advisory(kind: &str, new_status: &str, content: &str) -> O
 pub(crate) fn in_archive_dir(path: &Path) -> bool {
     path.components()
         .any(|c| c.as_os_str() == std::ffi::OsStr::new("archive"))
+}
+/// Whether the record is a bug the fix-anchor checks cover: a `kind: bug` file, or a box entry
+/// (catalog kind `entry`) whose frontmatter says `entry_kind: bug`. The match is exact: `Bug` and
+/// `bug ` are other entry kinds. A file with no frontmatter, or frontmatter that does not parse, is
+/// not a bug record. The catalog has no `entry_kind` column, so the entry kind is read from the
+/// file, which both callers (`update`, `move`) already hold.
+pub(crate) fn is_bug_record(kind: &str, content: &str) -> bool {
+    match kind {
+        "bug" => true,
+        "entry" => crate::librarian::frontmatter::parse(content)
+            .ok()
+            .and_then(|(fm, _)| fm)
+            .and_then(|fm| {
+                fm.extra
+                    .get("entry_kind")
+                    .and_then(|v| v.as_str())
+                    .map(|s| s == "bug")
+            })
+            .unwrap_or(false),
+        _ => false,
+    }
+}
+
+/// The key of the box that holds the file at `abs_path`: the collection folder under
+/// `docs/trackers/<lifetime>/`. `None` when the path is in no box.
+fn box_key_of(abs_path: &Path) -> Option<String> {
+    let text = abs_path.to_string_lossy().replace('\\', "/");
+    let at = text.rfind("docs/trackers/")?;
+    match crate::librarian::lifecycle::layout::place(&text[at..])? {
+        Ok(placement) => Some(placement.collection.as_str().to_string()),
+        Err(_) => None,
+    }
+}
+
+/// Where a box entry's closing advisory points: the readme of its box.
+fn box_readme_pointer(abs_path: &Path) -> String {
+    let key = box_key_of(abs_path).unwrap_or_else(|| "<key>".to_string());
+    format!("the readme of its box (codescout box {key})")
 }
 
 /// Refuse to take a `fixed`/`mitigated` bug out of `terminal_status_without_fix_anchor`'s and
@@ -7669,7 +7719,10 @@ pub(crate) fn refuse_unanchored_archive(
     content: &str,
     surface: &str,
 ) -> Result<()> {
-    if kind != "bug" || !matches!(status, "fixed" | "mitigated") || declares_fix_pair(content) {
+    if !is_bug_record(kind, content)
+        || !matches!(status, "fixed" | "mitigated")
+        || declares_fix_pair(content)
+    {
         return Ok(());
     }
     // Two states reach here and they owe different edits, so they get different text: a record
@@ -24928,7 +24981,13 @@ body
 
     #[test]
     fn closing_advisory_names_what_is_missing_and_the_section() {
-        let none = closing_advisory("bug", "fixed", "## Summary\n\nFixed.\n").expect("fires");
+        let none = closing_advisory(
+            "bug",
+            std::path::Path::new("docs/issues/2026-11-22-x.md"),
+            "fixed",
+            "## Summary\n\nFixed.\n",
+        )
+        .expect("fires");
         assert!(none.contains("no fix anchor"), "{none}");
         assert!(
             none.contains("## Fix provenance") && none.contains("no_fix_commit"),
@@ -24941,7 +25000,13 @@ body
         assert!(none.contains("Archiving it will be refused"), "{none}");
 
         let sha_only = "## Fix provenance\n\n- **SHA:** `5a72304c` (`experiments`)\n";
-        let pid = closing_advisory("bug", "mitigated", sha_only).expect("fires");
+        let pid = closing_advisory(
+            "bug",
+            std::path::Path::new("docs/issues/2026-11-22-x.md"),
+            "mitigated",
+            sha_only,
+        )
+        .expect("fires");
         assert!(
             pid.contains("no patch-id") && pid.contains("orphans"),
             "{pid}"
@@ -24960,16 +25025,40 @@ body
     fn closing_advisory_is_silent_when_anchored_or_out_of_scope() {
         let pair = "## Fix provenance\n\n- **SHA:** `5a72304c` (`experiments`)\n- **patch-id:** `e9f8df63b911`\n";
         assert_eq!(fix_anchor_gap(pair), None);
-        assert!(closing_advisory("bug", "fixed", pair).is_none());
+        assert!(closing_advisory(
+            "bug",
+            std::path::Path::new("docs/issues/2026-11-22-x.md"),
+            "fixed",
+            pair,
+        )
+        .is_none());
         let nfc = "---\nkind: bug\nstatus: fixed\nno_fix_commit: doc note only\n---\n\nBody.\n";
-        assert!(closing_advisory("bug", "fixed", nfc).is_none());
+        assert!(closing_advisory(
+            "bug",
+            std::path::Path::new("docs/issues/2026-11-22-x.md"),
+            "fixed",
+            nfc,
+        )
+        .is_none());
         for status in ["wontfix", "active", "open", "archived"] {
             assert!(
-                closing_advisory("bug", status, "Body.\n").is_none(),
+                closing_advisory(
+                    "bug",
+                    std::path::Path::new("docs/issues/2026-11-22-x.md"),
+                    status,
+                    "Body.\n",
+                )
+                .is_none(),
                 "{status}"
             );
         }
-        assert!(closing_advisory("tracker", "fixed", "Body.\n").is_none());
+        assert!(closing_advisory(
+            "tracker",
+            std::path::Path::new("docs/issues/2026-11-22-x.md"),
+            "fixed",
+            "Body.\n",
+        )
+        .is_none());
     }
 
     #[test]
@@ -24979,6 +25068,110 @@ body
         let template = include_str!("../../../docs/issues/_TEMPLATE.md");
         assert!(CLOSING_SECTION.contains("docs/issues/_TEMPLATE.md"));
         assert!(template.contains("## Fix provenance"));
+    }
+    const BOX_ENTRY_PATH: &str = "/r/docs/trackers/ledgers/bugs/2026-11-22-x.md";
+
+    /// A box entry's file as the lifecycle writes it: `kind: entry` and an `entry_kind`.
+    fn box_entry(entry_kind: &str, status: &str, extra: &str) -> String {
+        format!(
+            "---\nkind: entry\nentry_kind: {entry_kind}\nstatus: {status}\n{extra}---\n\nBody.\n"
+        )
+    }
+
+    #[test]
+    fn a_box_entry_closed_fixed_without_the_pair_gets_the_advisory() {
+        let content = box_entry("bug", "fixed", "");
+        let adv = closing_advisory(
+            "entry",
+            std::path::Path::new(BOX_ENTRY_PATH),
+            "fixed",
+            &content,
+        )
+        .expect("fires");
+        assert!(adv.contains("no fix anchor"), "{adv}");
+        assert!(
+            adv.contains("## Fix provenance") && adv.contains("no_fix_commit"),
+            "{adv}"
+        );
+        assert!(adv.contains("codescout box bugs"), "{adv}");
+        assert!(!adv.contains("docs/issues/_TEMPLATE.md"), "{adv}");
+    }
+
+    #[test]
+    fn the_advisory_names_a_key_placeholder_when_the_path_is_in_no_box() {
+        let content = box_entry("bug", "fixed", "");
+        let adv = closing_advisory(
+            "entry",
+            std::path::Path::new("/r/docs/other/x.md"),
+            "mitigated",
+            &content,
+        )
+        .expect("fires");
+        assert!(adv.contains("codescout box <key>"), "{adv}");
+    }
+
+    #[test]
+    fn a_box_entry_of_another_kind_or_status_gets_no_advisory_and_no_refusal() {
+        let path = std::path::Path::new(BOX_ENTRY_PATH);
+        for (entry_kind, status) in [
+            ("friction", "fixed"),
+            ("friction", "mitigated"),
+            ("bug", "wontfix"),
+            ("bug", "superseded"),
+            ("bug", "open"),
+            ("bug", "zombie"),
+        ] {
+            let content = box_entry(entry_kind, status, "");
+            assert!(
+                closing_advisory("entry", path, status, &content).is_none(),
+                "{entry_kind} {status}"
+            );
+            assert!(
+                refuse_unanchored_archive("entry", status, &content, "move").is_ok(),
+                "{entry_kind} {status}"
+            );
+        }
+    }
+
+    #[test]
+    fn is_bug_record_is_exact_and_total() {
+        assert!(is_bug_record("bug", "anything at all"));
+        assert!(is_bug_record("entry", &box_entry("bug", "fixed", "")));
+        for (kind, content) in [
+            ("tracker", box_entry("bug", "fixed", "")),
+            ("entry", box_entry("Bug", "fixed", "")),
+            ("entry", box_entry("\"bug \"", "fixed", "")),
+            ("entry", "no frontmatter at all".to_string()),
+            ("entry", "---\nkind: entry\n---\n".to_string()),
+            ("entry", "---\nentry_kind: [unclosed\n---\n".to_string()),
+        ] {
+            assert!(!is_bug_record(kind, &content), "{kind}: {content}");
+        }
+    }
+
+    #[test]
+    fn a_box_entry_archive_is_refused_without_the_pair_and_passes_with_it() {
+        let none = box_entry("bug", "fixed", "");
+        let err = refuse_unanchored_archive("entry", "fixed", &none, "move").unwrap_err();
+        assert!(format!("{err:#}").contains("no fix anchor"), "{err:#}");
+        let sha_only =
+            format!("{none}## Fix provenance\n\n- **SHA:** `5a72304c` (`experiments`)\n");
+        let err = refuse_unanchored_archive("entry", "fixed", &sha_only, "move").unwrap_err();
+        assert!(format!("{err:#}").contains("patch-id"), "{err:#}");
+        let pair = format!(
+            "{none}## Fix provenance\n\n- **SHA:** `5a72304c` (`experiments`)\n- **patch-id:** `e9f8df63b911`\n"
+        );
+        assert!(refuse_unanchored_archive("entry", "fixed", &pair, "move").is_ok());
+        let no_commit = box_entry("bug", "mitigated", "no_fix_commit: doc note only\n");
+        assert!(refuse_unanchored_archive("entry", "mitigated", &no_commit, "move").is_ok());
+    }
+
+    #[test]
+    fn the_archive_folder_of_a_box_is_an_archive_dir() {
+        assert!(in_archive_dir(std::path::Path::new(
+            "/r/docs/trackers/ledgers/bugs/archive/x.md"
+        )));
+        assert!(!in_archive_dir(std::path::Path::new(BOX_ENTRY_PATH)));
     }
 }
 /// The doctor reads `.codescout/cc_session_id` out of every unregistered `.worktrees/` entry, and

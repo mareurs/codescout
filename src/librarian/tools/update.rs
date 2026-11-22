@@ -876,7 +876,7 @@ pub async fn call(ctx: &ToolContext, args: Value) -> Result<Value> {
     let fix_anchor_advisory = patch
         .status
         .as_deref()
-        .and_then(|s| super::doctor::closing_advisory(&row.kind, s, &new_content));
+        .and_then(|s| super::doctor::closing_advisory(&row.kind, &row.abs_path, s, &new_content));
 
     // Validate the params patch against the stored schema BEFORE writing the
     // file or upserting the row. merge_params (below) re-validates and persists;
