@@ -1,5 +1,5 @@
 //! Qdrant backend of the derived vector store (E5a-R5): ONE collection per checkout root, named
-//! `{prefix}derived_{basename}_{hash}`, cosine, created lazily at the first upsert with that
+//! `{prefix}{basename}_{hash}` with `prefix` = `config.collection("derived_chunks_")`, cosine, created lazily at the first upsert with that
 //! batch's dimension. Constructing the store neither connects nor creates anything.
 
 use anyhow::Context;
@@ -12,12 +12,13 @@ use super::derived_vectors::{DerivedVector, DerivedVectorStore};
 use crate::retrieval::artifact::artifact_point_id;
 use crate::retrieval::qdrant::QdrantWrap;
 
-/// `prefix` is `config.collection("artifact_chunks_")`; the collection of the checkout at
-/// `project_root` is that, `derived_`, the sanitized basename and [`artifact_id_from_abs`] of the root.
+/// `prefix` is `config.collection("derived_chunks_")`, which must stay disjoint from
+/// `{cfg}artifact_chunks_` (the old fan-outs enumerate by that prefix); the collection of the
+/// checkout at `project_root` is that, the sanitized basename and [`artifact_id_from_abs`] of the root.
 ///
 /// [`artifact_id_from_abs`]: crate::librarian::ids::artifact_id_from_abs
 pub fn derived_collection_name(prefix: &str, project_root: &str) -> String {
-    artifact_collection_name(&format!("{prefix}derived_"), project_root)
+    artifact_collection_name(prefix, project_root)
 }
 
 /// The point of one chunk: id derived from the chunk id, payload `chunk_id`, `rel_path` and
@@ -157,21 +158,38 @@ mod tests {
     // mutation: drop the `derived_` segment, the hash, or the prefix.
     #[test]
     fn the_collection_name_is_per_checkout_and_starts_with_the_prefix() {
-        let a = derived_collection_name("pfx_artifact_chunks_", "/home/u/work/foo");
-        let b = derived_collection_name("pfx_artifact_chunks_", "/home/u/archive/foo");
+        let a = derived_collection_name("pfx_derived_chunks_", "/home/u/work/foo");
+        let b = derived_collection_name("pfx_derived_chunks_", "/home/u/archive/foo");
         assert_ne!(a, b, "same basename, different checkout");
-        assert!(a.starts_with("pfx_artifact_chunks_derived_foo_"), "{a}");
+        assert!(a.starts_with("pfx_derived_chunks_foo_"), "{a}");
         assert!(
             a.chars().all(|c| c.is_ascii_alphanumeric() || c == '_'),
             "{a}"
         );
         assert_eq!(
             a,
-            derived_collection_name("pfx_artifact_chunks_", "/home/u/work/foo")
+            derived_collection_name("pfx_derived_chunks_", "/home/u/work/foo")
         );
         let hash =
             crate::librarian::ids::artifact_id_from_abs(std::path::Path::new("/home/u/work/foo"));
         assert!(a.ends_with(&format!("_{hash}")), "{a}");
+    }
+
+    // mutation: build the derived prefix from `artifact_chunks_` again (the old fan-outs would
+    // enumerate these collections).
+    #[test]
+    fn a_derived_collection_never_starts_with_the_artifact_prefix() {
+        for cfg in ["", "bench7_"] {
+            let artifact_prefix = format!("{cfg}artifact_chunks_");
+            let derived_prefix = format!("{cfg}derived_chunks_");
+            for root in ["/home/u/work/foo", "/home/u/work/derived_data"] {
+                let name = derived_collection_name(&derived_prefix, root);
+                assert!(name.starts_with(&derived_prefix), "{name}");
+                assert!(!name.starts_with(&artifact_prefix), "{name}");
+            }
+        }
+        // The production prefix itself, as `for_checkout_with` builds it, with no config prefix.
+        assert!(!"derived_chunks_".starts_with("artifact_chunks_"));
     }
 
     // mutation: key the point on something other than the chunk id, or drop a payload key.
@@ -201,10 +219,10 @@ mod tests {
     // mutation: change the ids or the unbounded k.
     #[test]
     fn the_store_id_is_the_collection_and_knn_is_not_bounded() {
-        let store = QdrantDerivedStore::new("http://127.0.0.1:1", "pfx_artifact_chunks_", "/r");
+        let store = QdrantDerivedStore::new("http://127.0.0.1:1", "pfx_derived_chunks_", "/r");
         assert_eq!(
             store.store_id(),
-            derived_collection_name("pfx_artifact_chunks_", "/r")
+            derived_collection_name("pfx_derived_chunks_", "/r")
         );
         assert_eq!(store.max_knn_k(), usize::MAX);
     }

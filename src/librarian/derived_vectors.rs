@@ -68,7 +68,9 @@ impl ProductionDerivedVectors {
                 Ok(Arc::new(
                     super::derived_vectors_qdrant::QdrantDerivedStore::new(
                         &config.qdrant_url,
-                        &config.collection("artifact_chunks_"),
+                        // Must stay disjoint from `{cfg}artifact_chunks_`: the old cross-project
+                        // fan-outs enumerate collections by that prefix and would sweep these in.
+                        &config.collection("derived_chunks_"),
                         &root.to_string_lossy(),
                     ),
                 ))
@@ -182,14 +184,15 @@ impl DerivedVectorStore for SqliteVecDerivedStore {
             );
         }
         self.with_conn(|conn| {
-            let existing = table_dim(conn)?;
+            // Immediate, with the dimension read inside it: two stores over one checkout cannot
+            // both see no table and both create it, and the markers go in the same transaction as
+            // the drop, so no marker outlives the vectors it vouched for.
+            let tx = conn.transaction_with_behavior(rusqlite::TransactionBehavior::Immediate)?;
+            let existing = table_dim(&tx)?;
             if existing.is_some_and(|d| d != dim) {
-                // Markers first: a crash after this leaves vectors without markers (re-embedded
-                // later), never markers vouching for vectors that are gone.
-                vectors::forget_model(conn, SQLITE_STORE_ID)?;
-            }
-            let tx = conn.transaction()?;
-            if existing.is_some_and(|d| d != dim) {
+                // The same statement as `vectors::forget_model`, which needs a `&mut Connection`
+                // a transaction cannot lend.
+                tx.execute("DELETE FROM marker WHERE store_id = ?1", [SQLITE_STORE_ID])?;
                 tx.execute_batch(&format!("DROP TABLE {VEC_TABLE}"))?;
             }
             if existing != Some(dim) {
@@ -586,6 +589,42 @@ mod tests {
             .to_string();
         assert!(err.contains("does not ignore"), "{err}");
         assert!(!vectors::vectors_in(&root).exists());
+    }
+
+    // mutation: read the dimension before the write transaction, or create without checking.
+    #[tokio::test]
+    async fn two_stores_over_one_checkout_with_different_first_dimensions_do_not_collide() {
+        let (_tmp, root) = opted_in(&[("a.md", "# A\n")]);
+        let a = SqliteVecDerivedStore::new(&root);
+        let b = SqliteVecDerivedStore::new(&root);
+        // Both open the sidecar before either creates the table.
+        a.knn(&[1.0, 0.0], 1).await.unwrap();
+        b.knn(&[1.0, 0.0], 1).await.unwrap();
+        a.upsert(&[item("x", &[1.0, 0.0])]).await.unwrap();
+        b.upsert(&[item("y", &[1.0, 0.0, 0.0])]).await.unwrap();
+        assert_eq!(ids(&a.knn(&[1.0, 0.0, 0.0], 10).await.unwrap()), vec!["y"]);
+        // And concurrently.
+        let (c, d) = (
+            std::sync::Arc::new(SqliteVecDerivedStore::new(&root)),
+            std::sync::Arc::new(SqliteVecDerivedStore::new(&root)),
+        );
+        let (c2, d2) = (c.clone(), d.clone());
+        let t1 = tokio::task::spawn_blocking(move || {
+            for _ in 0..20 {
+                tokio::runtime::Handle::current()
+                    .block_on(c2.upsert(&[item("p", &[1.0, 0.0])]))
+                    .unwrap();
+            }
+        });
+        let t2 = tokio::task::spawn_blocking(move || {
+            for _ in 0..20 {
+                tokio::runtime::Handle::current()
+                    .block_on(d2.upsert(&[item("q", &[1.0, 0.0, 0.0, 0.0])]))
+                    .unwrap();
+            }
+        });
+        t1.await.unwrap();
+        t2.await.unwrap();
     }
 
     // mutation: drop the builder's field copy in `build`.
