@@ -1,0 +1,69 @@
+# Task 7b measurement: first derived reindex (E5a), 2026-11-22
+
+Binary: copy of release build, commit ae58d4c0c (`codescout version` git_dirty=false), worktree
+.worktrees/e5a-measure-20261122 (detached). Driven over MCP stdio (`codescout start -p <wt>`),
+because `codescout call` only exposes `doc`, not `librarian reindex`. Raw logs in the session scratchpad
+(run-sqlite-reindex.txt, run-sqlite-find.txt, run-qdrant.txt).
+
+## Build
+- sqlite-vec binary: `cargo build --release` via scripts/with-slot.sh (slot-3), 119 s wall.
+- NOTE: the default release build LACKS the `server-stack` feature: with `CODESCOUT_ARTIFACT_BACKEND=qdrant`
+  it warns "artifact vector backend is qdrant but this build lacks the server-stack feature", reindex
+  returns no derived_embed (5.9 s) and doc find errors "backend unavailable". Qdrant run used a second build,
+  `cargo build --release --features server-stack`, 157 s wall (RAM slot-1).
+
+## cutover build (needed in a fresh checkout)
+- Old catalog was live (-wal present), so: sqlite3 `.backup` copy of ~/.local/share/librarian/catalog.db into scratchpad,
+  abs_path of rows under the main checkout rewritten (in the COPY) to the worktree path, `--old-db <copy>`.
+  `--old-root` was refused (root lies above git root, worktree nests under main checkout).
+- `cutover export` (34.6 s) wrote 459 files; committed in the throwaway worktree (bcf2507cc), as `build` requires.
+- `cutover build`: 34.4 s. documents 2962, entries 2314, edges 7034, chunks 50998 (derived.db table chunk), skipped 223,
+  problems 39. derived.db 191,160,320 bytes.
+- reindex `derived_embed.chunks` = 48925 (differs from 50998 chunk rows; not investigated).
+
+## Reindex (scope=project). Old phase: added/updated/removed 0, embed_errors 0 (skipped: linked worktree, files indexed via main checkout)
+| backend | run | wall | derived_embed | VmHWM |
+|---|---|---|---|---|
+| sqlite-vec | 1 | 348.26 s | chunks 48925, embedded 19100, from_cache 29825, up_to_date 0, removed 0, error_count 0 | 427 MB |
+| sqlite-vec | 2 | 6.15 s | embedded 0, from_cache 0, up_to_date 48925, removed 0, error_count 0 | 551 MB |
+| qdrant | 1 | 55.72 s | embedded 1, from_cache 48924, up_to_date 0, error_count 0 | 588 MB |
+| qdrant | 2 | 4.72 s | embedded 0, from_cache 0, up_to_date 48925, error_count 0 | 727 MB |
+CONFOUND: the sqlite-vec run came first against the shared machine cache (C3); 29825 of 48925 chunks were already cached, 19100 went
+to the embedder. The Qdrant run ran after it, so it was cache-warm (48924 hits). The 348 s is the realistic first run; 55.7 s is
+the cost with a warm cache. (An earlier sqlite-vec run was killed midway by a tool disconnect; sidecar deleted, rerun from scratch,
+which means part of that 19100 may have been cached by the killed run: the 348 s run found 29825 cached incl. any from the killed run.)
+
+## doc find semantic (limit 5, scope project; separate server process after reindex; cold = first call)
+Queries 2,3,5,7,8,10 carry filter {"kind":{"eq":...}} (spec, plan, tracker, spec, issue, adr): 6 filtered, 4 unfiltered. The filter form works.
+Query 8 (kind=issue) returned 0 items (no such kind value likely; not checked) with coverage still reported.
+| # | kind filter | sqlite-vec s | qdrant s |
+|---|---|---|---|
+| 1 (cold) | none | 1.933 | 0.459 |
+| 2 | spec | 0.319 | 0.424 |
+| 3 | plan | 0.301 | 0.369 |
+| 4 | none | 0.296 | 0.341 |
+| 5 | tracker | 0.295 | 0.371 |
+| 6 | none | 0.315 | 0.371 |
+| 7 | spec | 0.310 | 0.371 |
+| 8 | issue (0 hits) | 1.366 | 1.604 |
+| 9 | none | 0.441 | 0.405 |
+| 10 | adr | 0.636 | 0.670 |
+p50: sqlite-vec 0.317 s, qdrant 0.388 s. Max: sqlite-vec 1.933 s (the cold call), qdrant 1.604 s (the 0-hit filter call).
+semantic_coverage on every call that parsed: {embedded 48925, chunks 48925} (sqlite-vec call 1 not parsed by the script, shape equal on calls 2-10).
+Server VmHWM after finds: sqlite-vec 161 MB (fresh process), qdrant 727 MB (same process as reindex).
+
+## Storage
+- sqlite-vec sidecar .codescout/derived.db.vectors: 169,099,264 bytes after run 1 (stable through run 2 and the finds).
+- Qdrant collection derived_chunks_e5a_measure_20261122_b594cef382fda505: points_count 48925, indexed_vectors 47168, status green.
+  A 12,091,392-byte .codescout/derived.db.vectors also existed beside it (not investigated).
+- Qdrant cleanup: collection deleted; before/after listings equal (73 collections), no other collection touched.
+
+## Controller notes (not measured, to check later)
+
+- The 2,073-row gap between 50,998 chunk rows and derived_embed.chunks 48,925 is not explained. Blank chunks are skipped by the embed pass; no count of blank rows was taken.
+
+- The kind=issue filter returned 0 items and took 1.4-1.6 s on both backends against about 0.3 s for the other calls. A filter that matches nothing may widen the k loop up to its cap. This was not traced.
+
+- The Qdrant first-run time is a warm-cache time. Only the sqlite-vec 348 s run is a first-run cost.
+
+- Each backend ran once. These are single runs, not distributions.
