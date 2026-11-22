@@ -277,13 +277,30 @@ pub fn findings(root: &Path, key: &str) -> Result<Findings> {
     })
 }
 
-/// The report as text: the scope line, then each finding, or that there is none.
-fn render_text(f: &Findings) -> String {
+/// What the root check adds to the findings of the ledger `runtime`: more lists of findings, notes
+/// that are no finding (the candidates), and the keys of the `--json` object.
+#[derive(Debug, Clone, PartialEq)]
+pub struct Addendum {
+    /// `(label, items)`: each non-empty list is a finding, printed after those of the ledger.
+    pub lists: Vec<(&'static str, Vec<String>)>,
+    /// Text printed after the findings, whole lines: it never makes the check exit 1.
+    pub notes: String,
+    /// Keys of the JSON object, beside `findings` (the ledger's own report).
+    pub json: serde_json::Map<String, serde_json::Value>,
+}
+
+impl Addendum {
+    fn has_findings(&self) -> bool {
+        self.lists.iter().any(|(_, items)| !items.is_empty())
+    }
+}
+
+/// The report as text: the scope line, then each finding, or that there is none, then the notes
+/// of the findings and those of the addendum.
+fn render_text(f: &Findings, extra: Option<&Addendum>) -> String {
     let mut text = format!("{}\n", f.scope);
-    if f.is_empty() {
+    if f.is_empty() && !extra.is_some_and(Addendum::has_findings) {
         text.push_str("no findings.\n");
-        push_list(&mut text, "notes", &f.notes);
-        return text;
     }
     let shadowed: Vec<String> = f
         .shadowed
@@ -333,7 +350,7 @@ fn render_text(f: &Findings) -> String {
             )
         })
         .collect();
-    for (label, list) in [
+    let own = [
         ("problems", &f.problems),
         ("log disagreements", &f.log_disagreements),
         ("unread files", &unread),
@@ -344,10 +361,18 @@ fn render_text(f: &Findings) -> String {
         ("reserved key", &reserved),
         ("tag drift", &f.tag_drift),
         ("promoted without a target", &promoted),
-    ] {
+    ];
+    let more = extra.map_or(&[][..], |e| &e.lists[..]);
+    let lists = own
+        .into_iter()
+        .chain(more.iter().map(|(label, items)| (*label, items)));
+    for (label, list) in lists {
         push_list(&mut text, label, list);
     }
     push_list(&mut text, "notes", &f.notes);
+    if let Some(e) = extra {
+        text.push_str(&e.notes);
+    }
     text
 }
 
@@ -375,6 +400,21 @@ pub fn check_box(
     args: &[String],
     out: &mut dyn Write,
 ) -> Result<Outcome> {
+    check_with(exe, root, key, json, args, out, None)
+}
+
+/// [`check_box`] with an `extra` that adds findings, notes and JSON keys after those of the box
+/// (the root check). Its findings count toward the exit code; with an `extra`, the JSON object
+/// is `{"shown": true, "findings": <the box's object>, …the extra's keys}`.
+pub(super) fn check_with(
+    exe: std::result::Result<&Path, &str>,
+    root: &Path,
+    key: &str,
+    json: bool,
+    args: &[String],
+    out: &mut dyn Write,
+    extra: Option<&Addendum>,
+) -> Result<Outcome> {
     let f = findings(root, key)?;
     let has_script = script(root, Some(key), "check").is_some();
     let exe = match (has_script, exe) {
@@ -385,7 +425,7 @@ pub fn check_box(
         (false, _) => None,
     };
     if !json {
-        let _ = out.write_all(render_text(&f).as_bytes());
+        let _ = out.write_all(render_text(&f, extra).as_bytes());
         let _ = out.flush();
     }
     let script_code = match exe {
@@ -404,35 +444,44 @@ pub fn check_box(
             }
         }
     };
+    let found = !f.is_empty() || extra.is_some_and(Addendum::has_findings);
     let code = match script_code {
         Some(c) if c != 0 => c,
-        _ if !f.is_empty() => 1,
+        _ if found => 1,
         _ => 0,
     };
     let stdout = if json {
-        format!(
-            "{}\n",
-            json!({
-                "shown": true,
-                "scope": f.scope,
-                "problems": f.problems,
-                "log_disagreements": f.log_disagreements,
-                "shadowed": f.shadowed,
-                "unread": unread_json(&f.unread),
-                "supersedes_target_live": f.supersedes_target_live,
-                "suspect": f.suspect,
-                "readme_over_budget": f.readme_over_budget.map(|bytes| json!({
-                    "path": f.readme_path,
-                    "bytes": bytes,
-                    "limit": README_BODY_BUDGET,
-                })),
-                "reserved_key": f.reserved_key,
-                "tag_drift": f.tag_drift,
-                "promoted_without_target": f.promoted_without_target,
-                "notes": f.notes,
-                "box_check": {"code": script_code, "ran": script_code.is_some()},
-            })
-        )
+        let own = json!({
+            "shown": true,
+            "scope": f.scope,
+            "problems": f.problems,
+            "log_disagreements": f.log_disagreements,
+            "shadowed": f.shadowed,
+            "unread": unread_json(&f.unread),
+            "supersedes_target_live": f.supersedes_target_live,
+            "suspect": f.suspect,
+            "readme_over_budget": f.readme_over_budget.map(|bytes| json!({
+                "path": f.readme_path,
+                "bytes": bytes,
+                "limit": README_BODY_BUDGET,
+            })),
+            "reserved_key": f.reserved_key,
+            "tag_drift": f.tag_drift,
+            "promoted_without_target": f.promoted_without_target,
+            "notes": f.notes,
+            "box_check": {"code": script_code, "ran": script_code.is_some()},
+        });
+        let object = match extra {
+            None => own,
+            Some(e) => {
+                let mut object = serde_json::Map::new();
+                object.insert("shown".to_string(), json!(true));
+                object.insert("findings".to_string(), own);
+                object.extend(e.json.clone());
+                serde_json::Value::Object(object)
+            }
+        };
+        format!("{object}\n")
     } else {
         String::new()
     };
@@ -1046,7 +1095,7 @@ mod tests {
         let f = findings(r.0.path(), "l").unwrap();
         assert_eq!(f.shadowed, [".codescout/scripts/l/find.py".to_string()]);
         assert!(!f.is_empty(), "a shadowed script alone is a finding");
-        let text = render_text(&f);
+        let text = render_text(&f, None);
         assert!(
             text.contains(
                 "- .codescout/scripts/l/find.py: a script with the name of a core verb is never run; give it another name\n"

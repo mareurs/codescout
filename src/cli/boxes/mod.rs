@@ -249,6 +249,11 @@ fn run_a_verb(
     // exception is `check.py`, which runs after the findings of the core `check`. `check` is the
     // box's own command: it reports first, and never commits.
     match verb {
+        // The key-less `check` adds the candidates and the root checks to the ledger's findings;
+        // `codescout box runtime check` is the ledger's own.
+        "check" if args.root_form => {
+            return root::check_root(exe, root, json, &args.args, &mut std::io::stdout())
+        }
         "check" => {
             return check::check_box(exe, root, key, json, &args.args, &mut std::io::stdout())
         }

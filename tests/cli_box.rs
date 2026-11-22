@@ -6385,3 +6385,83 @@ fn keyless_flags_after_the_first_argument_are_taken_by_box() {
     assert_eq!(out.status.code(), Some(0), "{stdout}");
     assert_eq!(stdout, "Say hi.\n");
 }
+
+// The root `check` reports the ledger's findings, then the four root findings and the box
+// candidates. `codescout box runtime check` keeps the ledger's own findings only.
+#[test]
+fn root_check_reports_findings_and_candidates() {
+    let fx = fixture();
+    runtime_box(&fx, &[("frictions", "print('f')\n")]);
+    let ledger = fx.root.join("docs/trackers/ledgers/runtime");
+    let entry = |name: &str, extra: &str| {
+        std::fs::write(
+            ledger.join(format!("2026-11-10-{name}.md")),
+            format!("---\nentry_kind: note\ntitle: t\nstatus: open\nstatus_since: 2026-11-10\ncreated: 2026-11-10\n{extra}---\n"),
+        )
+        .unwrap();
+    };
+    entry("bare", "");
+    for i in 1..=5 {
+        entry(&format!("g{i}"), "topics: [gate]\n");
+    }
+    // A folder of scripts under the root ledger's name, a root script a box shadows, and a live
+    // collection that a reserved word names.
+    let scripts = fx.root.join(".codescout/scripts");
+    std::fs::create_dir_all(scripts.join("runtime")).unwrap();
+    std::fs::write(scripts.join("runtime/x.py"), "print('x')\n").unwrap();
+    let out = boxed(&fx, &["new", "worklog", "frictions", "--title", "F"]);
+    assert_eq!(out.status.code(), Some(0), "{}", text(&out.stdout));
+    let list = fx.root.join("docs/trackers/ledgers/list");
+    std::fs::create_dir_all(&list).unwrap();
+    std::fs::write(list.join("readme.md"), "---\ntitle: L\n---\n").unwrap();
+
+    let out = boxed(&fx, &["check", "--json"]);
+    let stdout = text(&out.stdout);
+    assert_eq!(
+        out.status.code(),
+        Some(1),
+        "{stdout}\n{}",
+        text(&out.stderr)
+    );
+    let v: serde_json::Value = serde_json::from_str(&stdout).expect(&stdout);
+    assert_eq!(v["no_topic"], serde_json::json!(["2026-11-10-bare"]), "{v}");
+    let problems: Vec<&str> = v["root_problems"]
+        .as_array()
+        .expect(&stdout)
+        .iter()
+        .map(|p| p.as_str().unwrap())
+        .collect();
+    assert_eq!(problems.len(), 3, "{v}");
+    for needle in [
+        ".codescout/scripts/runtime/",
+        ".codescout/scripts/frictions.py",
+        "the box list",
+    ] {
+        assert!(
+            problems.iter().any(|p| p.contains(needle)),
+            "{needle:?} in {problems:?}"
+        );
+    }
+    let candidates = v["candidates"].as_array().expect(&stdout);
+    assert_eq!(candidates.len(), 1, "{v}");
+    assert_eq!(candidates[0]["topic"], "gate");
+    assert_eq!(candidates[0]["open"], 5);
+    assert_eq!(candidates[0]["entries"].as_array().unwrap().len(), 5);
+    assert_eq!(v["findings"]["problems"], serde_json::json!([]), "{v}");
+
+    // The text report names them too, scope line first.
+    let out = boxed(&fx, &["check"]);
+    let shown = text(&out.stdout);
+    assert_eq!(out.status.code(), Some(1), "{shown}");
+    assert!(shown.starts_with("check: runtime ("), "{shown}");
+    for needle in ["entries with no topic (1)", "root problems (3)", "gate"] {
+        assert!(shown.contains(needle), "{needle:?} in\n{shown}");
+    }
+
+    // The keyed form reports the ledger's own findings only: here there are none.
+    let out = boxed(&fx, &["runtime", "check"]);
+    let shown = text(&out.stdout);
+    assert_eq!(out.status.code(), Some(0), "{shown}");
+    assert!(shown.contains("no findings."), "{shown}");
+    assert!(!shown.contains("candidates"), "{shown}");
+}

@@ -9,7 +9,7 @@
 use std::path::{Path, PathBuf};
 
 use super::core;
-use super::root::ROOT_LEDGER;
+use super::new::ROOT_LEDGER;
 use crate::librarian::lifecycle::collection::is_live_collection;
 
 /// Where verbs live, repo-relative.

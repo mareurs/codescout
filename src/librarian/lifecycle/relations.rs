@@ -36,7 +36,7 @@ pub struct Relation {
 /// citation under one of these is provenance: the cited document closing later changes nothing
 /// for this entry, so `cited_target_closed` ignores it. Any other label counts as forward.
 // cap-class: NOT_A_CAP — a closed vocabulary of relation labels, not a limit on any result
-pub const BACKWARD_LABELS: [&str; 2] = ["Promoted from", "Supersedes"];
+pub const BACKWARD_LABELS: [&str; 3] = ["Promoted from", "Supersedes", "Grown from"];
 
 /// Whether `label` is one of the `BACKWARD_LABELS`, ignoring ASCII case.
 pub fn is_backward(label: &str) -> bool {
@@ -170,12 +170,17 @@ mod tests {
     }
 
     #[test]
-    fn backward_labels_are_exactly_promoted_from_and_supersedes() {
+    fn backward_labels_are_promoted_from_supersedes_and_grown_from() {
         assert!(is_backward("Promoted from"));
         assert!(is_backward("supersedes"));
         assert!(!is_backward("Rests on"));
         assert!(!is_backward("Promoted to"));
         assert!(!is_backward("Blocks"));
+    }
+    #[test]
+    fn grown_from_is_backward() {
+        assert!(is_backward("Grown from"));
+        assert!(is_backward("grown FROM"));
     }
 
     #[test]
