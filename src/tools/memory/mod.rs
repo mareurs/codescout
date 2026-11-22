@@ -1395,6 +1395,11 @@ impl Tool for Memory {
                         .await?;
                 } else {
                     let dirs = resolve_memory_dirs(&input, ctx).await?;
+                    // A topic only the project's other layout holds: answering "ok" would be
+                    // false (the file and the listing stay) and the semantic copy below would go.
+                    if let Some(refusal) = intent::held_only_by_the_other_layout(&dirs, topic)? {
+                        return Err(refusal);
+                    }
                     let holder = dirs.inherited_holder(topic)?;
                     if let Some(main_dir) = holder.as_ref() {
                         if !dirs.primary_holds(topic)? {

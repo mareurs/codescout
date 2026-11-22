@@ -596,6 +596,67 @@ async fn a_read_with_a_query_and_limit_zero_that_has_more_carries_no_zero_hit_no
     assert!(read.get("hint").is_none(), "{read}");
 }
 
+/// The bug the section verbs were fixed for, on `delete`: a topic only the member's own layout
+/// holds was answered `"ok"` with the file and the listing unchanged (and its semantic copy
+/// deleted). It is refused now, naming the layout and the file, with nothing removed; the hint's
+/// remedy, a call pinned to the member's root, then removes the file.
+#[tokio::test]
+async fn delete_of_a_topic_only_the_other_layout_holds_is_refused_and_removes_nothing() {
+    let (_dir, root, ctx) = workspace_ctx_with_sub_project().await;
+    let own = local_layout_dir(&root);
+    seed(&own, "only-local", "# L\n\n## S\n\nx\n");
+
+    let err = Memory
+        .call(
+            json!({ "action": "delete", "topic": "only-local", "project_id": "svc" }),
+            &ctx,
+        )
+        .await
+        .expect_err("a delete that removes nothing must not answer ok");
+    let r = refusal(&err);
+    assert!(
+        r.message.contains(&crate::util::fs::to_forward_slash(&own)),
+        "names the layout that holds the topic: {r}"
+    );
+    assert!(r.message.contains("only-local.md"), "names the file: {r}");
+    assert!(
+        own.join("only-local.md").exists(),
+        "the refused delete removed nothing"
+    );
+    let listed = Memory
+        .call(json!({ "action": "list", "project_id": "svc" }), &ctx)
+        .await
+        .unwrap();
+    assert!(
+        listed.to_string().contains("only-local"),
+        "the topic is still listed: {listed}"
+    );
+
+    // The remedy the hint names: the same delete, pinned to the member's root, without project_id.
+    let member = root.join("svc");
+    let pinned = ToolContext {
+        agent: ctx.agent.clone(),
+        lsp: ctx.lsp.clone(),
+        output_buffer: ctx.output_buffer.clone(),
+        progress: None,
+        peer: None,
+        section_coverage: ctx.section_coverage.clone(),
+        guide_hints_emitted: ctx.guide_hints_emitted.clone(),
+        workspace_override: Some(member),
+    };
+    Memory
+        .call(
+            json!({ "action": "delete", "topic": "only-local" }),
+            &pinned,
+        )
+        .await
+        .unwrap_or_else(|e| panic!("the pinned delete reaches the member's layout: {e:#}"));
+    assert!(
+        !own.join("only-local.md").exists(),
+        "the pinned delete removed the member's file"
+    );
+}
+
 /// A workspace member reached by id reads its own layout (`<member>/.codescout/memories`) beside
 /// the write target (`<workspace>/.codescout/projects/<id>/memories`). A section verb on a topic
 /// only the member's own layout holds is refused, naming that layout and the file, and never

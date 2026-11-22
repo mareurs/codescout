@@ -204,7 +204,7 @@ async fn topic_verb(action: &str, input: &Value, ctx: &ToolContext) -> anyhow::R
 /// root makes that root its workspace, whose root project's store is `<member>/.codescout/memories`
 /// (`member_memory_dir` for relative root `.`), so the same verb runs there with its anchor step.
 /// Pinned by `a_section_verb_on_a_topic_only_the_other_layout_holds_is_refused_without_a_write_hint`.
-fn held_only_by_the_other_layout(
+pub(super) fn held_only_by_the_other_layout(
     dirs: &super::MemoryReadDirs,
     topic: &str,
 ) -> anyhow::Result<Option<anyhow::Error>> {
