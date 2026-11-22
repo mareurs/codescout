@@ -222,10 +222,8 @@ fn a_two_record_tracker_plans_two_entries_and_a_readme() {
     assert_eq!(f1.title.as_deref(), Some("First thing"));
     assert_eq!(f1.extra["created"], json!("2026-08-01"));
     assert_eq!(f1.extra["entry_kind"], json!("finding"));
-    assert_eq!(
-        p.deletes,
-        set(&[X, "docs/augmentations/docs-trackers-x.yaml"])
-    );
+    // TRACKER declares no sidecar, so only the source goes.
+    assert_eq!(p.deletes, set(&[X]));
     assert_eq!(p.defined, set(&["F-1", "F-2"]));
     assert_eq!((p.old_key.as_str(), p.new_key.as_str()), ("x", "x"));
     assert_eq!(
@@ -645,12 +643,44 @@ fn a_files_source_keeps_its_lowercase_stem() {
             },
         }]
     );
-    assert_eq!(
-        p.deletes,
-        set(&[
-            "docs/trackers/ic/IC-10.md",
-            "docs/augmentations/docs-trackers-ic-IC-10.yaml"
-        ])
+    // The text declares no sidecar, so only the source goes.
+    assert_eq!(p.deletes, set(&["docs/trackers/ic/IC-10.md"]));
+}
+/// `sidecar = retire` deletes the sidecar that the source declares in its own frontmatter and no
+/// other. The name that the path gives is not proof of ownership: `rel_path_for` is not
+/// injective, so `docs/trackers/a/b.md` gives the name of the sidecar of `docs/trackers/a-b.md`.
+/// Breaks if the plan deletes the derived path of a source that does not declare it.
+#[test]
+fn retire_deletes_only_the_sidecar_the_source_declares() {
+    let m = mapping();
+    let shared = "docs/augmentations/docs-trackers-a-b.yaml";
+    let p = plan_with(
+        &m,
+        vec![source("docs/trackers/a/b.md", TRACKER)],
+        &BTreeMap::new(),
+        &BTreeMap::new(),
+        None,
+    );
+    assert!(
+        !p.deletes.contains(shared),
+        "a source that declares no sidecar must not delete the one its name gives: {:?}",
+        p.deletes
+    );
+
+    let declared = format!(
+        "---\nexpects_augmentation: {shared}\n---\n## IC-10 — Cluster ten\n\n**Status:** open\nBody.\n"
+    );
+    let p = plan_with(
+        &m,
+        vec![source("docs/trackers/a-b.md", &declared)],
+        &BTreeMap::new(),
+        &BTreeMap::new(),
+        None,
+    );
+    assert!(
+        p.deletes.contains(shared),
+        "the source that declares the sidecar deletes it: {:?}",
+        p.deletes
     );
 }
 

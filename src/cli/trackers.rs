@@ -51,7 +51,8 @@ use crate::librarian::tracker_migration::mapping::{
     mapping_problems, parse_mapping, Mapping, MentionClass, SidecarSpec, StatusSource,
 };
 use crate::librarian::tracker_migration::plan::{
-    plan_migration, ExistingEntry, MigrationInput, MigrationPlan, Review, SourceText,
+    plan_migration, retired_sidecar, ExistingEntry, MigrationInput, MigrationPlan, Review,
+    SourceText,
 };
 use crate::librarian::tracker_migration::records::{heading_token, SourceKind};
 use crate::librarian::util::{
@@ -1800,7 +1801,7 @@ fn left_on_disk(git_root: &Path, m: &Mapping, head: &HeadView) -> BTreeSet<Strin
     for s in &head.sources {
         let mut paths = vec![s.path.clone()];
         if retire {
-            paths.push(rel_path_for(Path::new(""), Path::new(&s.path)));
+            paths.extend(retired_sidecar(&s.path, &s.text));
         }
         for p in paths {
             if std::fs::symlink_metadata(git_root.join(&p)).is_ok() {

@@ -34,6 +34,7 @@ use super::records::{
 };
 use super::rewrite::rewrite_record_citations;
 use crate::librarian::augmentation_sidecar::rel_path_for;
+use crate::librarian::cutover::sidecars::declared_sidecar;
 use crate::librarian::frontmatter;
 use crate::librarian::identity::grammar::{extract, Reference};
 use crate::librarian::lifecycle::collection::collection_readme;
@@ -137,6 +138,16 @@ pub struct MigrationPlan {
     pub new_key: String,
     pub review: Review,
     pub problems: Vec<String>,
+}
+
+/// The sidecar that `sidecar = retire` deletes for the source at `path` whose text is `text`.
+///
+/// The name that the path gives is not proof of ownership: `rel_path_for` is not injective, so a
+/// source that declares no sidecar may map to the sidecar of another document. Only the sidecar
+/// that the source declares in its own frontmatter, at that name, is its own to delete.
+pub(crate) fn retired_sidecar(path: &str, text: &str) -> Option<String> {
+    let own = rel_path_for(Path::new(""), Path::new(path));
+    (declared_sidecar(text).as_deref() == Some(own.as_str())).then_some(own)
 }
 
 /// Plan a migration. See the module documentation; the steps are those of plan L-E1 Task 8.
@@ -497,7 +508,7 @@ pub fn plan_migration(input: &MigrationInput) -> MigrationPlan {
     let mut deletes: BTreeSet<String> = sources.iter().map(|s| s.path.clone()).collect();
     if matches!(m.sidecar, Some(SidecarSpec::Retire)) {
         for s in sources {
-            deletes.insert(rel_path_for(Path::new(""), Path::new(&s.path)));
+            deletes.extend(retired_sidecar(&s.path, &s.text));
         }
     }
     ranges.sort_by(|(i, a), (j, b)| {

@@ -404,7 +404,7 @@ const MAPPING: &str = ".codescout/m.toml";
 /// frontmatter; 4-12 preamble and index (rows F-1 at 10, F-2 at 11); F-1 13-17; F-2 18-22.
 const X_TRACKER: &str = "\
 ---
-title: X log
+{title: X log, expects_augmentation: docs/augmentations/docs-trackers-x.yaml}
 ---
 # X log
 
@@ -1022,6 +1022,7 @@ async fn a_fact_the_cutover_cannot_home_is_listed_as_dropped() {
     assert_eq!(
         json_of(&out)["review"]["dropped"],
         json!([
+            "docs/trackers/x.md frontmatter expects_augmentation: \"docs/augmentations/docs-trackers-x.yaml\"",
             "docs/trackers/x.md frontmatter title: \"X log\"",
             "a note event on docs/trackers/x.md is not carried (no committed home yet: not a \
              single-writer document)"
@@ -1034,7 +1035,10 @@ async fn a_fact_the_cutover_cannot_home_is_listed_as_dropped() {
     assert_eq!(out.code, 0, "{}", out.stdout);
     assert_eq!(
         json_of(&out)["review"]["dropped"],
-        json!(["docs/trackers/x.md frontmatter title: \"X log\""])
+        json!([
+            "docs/trackers/x.md frontmatter expects_augmentation: \"docs/augmentations/docs-trackers-x.yaml\"",
+            "docs/trackers/x.md frontmatter title: \"X log\""
+        ])
     );
 }
 
@@ -1115,7 +1119,10 @@ async fn apply_output_lists_exact_paths() {
             "already_applied": [],
             "review": {
                 "derived_dates": ["F-1: status_since", "F-2: status_since"],
-                "dropped": ["docs/trackers/x.md frontmatter title: \"X log\""],
+                "dropped": [
+                    "docs/trackers/x.md frontmatter expects_augmentation: \"docs/augmentations/docs-trackers-x.yaml\"",
+                    "docs/trackers/x.md frontmatter title: \"X log\""
+                ],
                 "skipped_rewrites": [
                     "F-1: 1 rewritten, skipped 1 in link text, 0 in URLs, 0 next to ( or !"
                 ],
@@ -1139,9 +1146,11 @@ async fn apply_output_lists_exact_paths() {
             "Written: 3 files: {F1_PATH}, {F2_PATH}, {README}.\n\
              Deleted: 2 files: {SIDECAR}, {X}.\n\
              Already applied: 0 files.\n\
-             Review: 2 derived dates, 1 dropped item, 1 record with skipped rewrites, \
+             Review: 2 derived dates, 2 dropped items, 1 record with skipped rewrites, \
              0 row-only records, 0 records with no index row, 0 status disagreements.\n\
-             Dropped: docs/trackers/x.md frontmatter title: \"X log\".\n"
+             Dropped: docs/trackers/x.md frontmatter expects_augmentation: \
+             \"docs/augmentations/docs-trackers-x.yaml\"; \
+             docs/trackers/x.md frontmatter title: \"X log\".\n"
         )
     );
 }
