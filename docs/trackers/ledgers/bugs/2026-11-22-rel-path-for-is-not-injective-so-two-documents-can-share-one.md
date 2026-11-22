@@ -45,7 +45,7 @@ Partly done in a44d54602: `doctor(export_augmentations)` gives a sidecar path to
 Do not keep two documents whose paths differ only in `-` versus `/` at the same position.
 
 ## Resume
-Decide the mapping change (moves every existing sidecar, needs a migration) or an owner field in the sidecar (then the export can refuse a file that another document holds). The cutover planner and the doctor export now both refuse the collision inside one run.
+Decide the mapping change (moves every existing sidecar, needs a migration) or an owner field in the sidecar (then the export can refuse a file that another document holds). The cutover planner and the doctor export now both refuse the collision inside one run. Callers read 2026-11-22: `tools/augment.rs:1339` is a test helper, not a writer. `cli/trackers.rs:311` stops when two sources both have a sidecar, but one source with no sidecar of its own reads the prompt of another document that maps to the same name. `tracker_migration/plan.rs:500` adds the derived sidecar path of every source to `deletes` under `sidecar = retire`, and `cli/trackers.rs:1436` deletes any such path that exists on disk, so a source with no sidecar can delete the sidecar of `docs/a-b.md`. Not reproduced; read only. The plan has the source text, and `cutover::sidecars::declared_sidecar` reads the declared path from it, so a delete guarded by the source own declaration is possible; the fixtures of the plan tests do not declare it and would change.
 
 ## References
 - `docs/superpowers/plans/2026-11-14-artifact-identity-plan-d-cutover-tool.md` (Task 6, D-R24)
