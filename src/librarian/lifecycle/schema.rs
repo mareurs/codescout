@@ -98,7 +98,7 @@ pub struct CollectionSchema {
     /// Whether a write that creates an entry is committed (`commit: new-entries`).
     pub commit_new_entries: bool,
     /// The name of the template the box was made from; `None` when the readme has no `template` key.
-    pub template: Option<String>,
+    pub template_name: Option<String>,
 }
 
 /// One problem in a collection schema.
@@ -483,7 +483,7 @@ pub fn parse_schema(
     let hot_cap = parse_hot_cap(fm, &mut errs);
     let stale_after_days = parse_days(fm, KEY_STALE_AFTER, &mut errs);
     let commit_new_entries = parse_commit(fm, &mut errs);
-    let template = parse_template_key(fm, &mut errs);
+    let template_name = parse_template_key(fm, &mut errs);
 
     // A malformed `exit_when` still counts as declared; it is reported as malformed above.
     let exit_declared = present(fm, KEY_EXIT_WHEN).is_some();
@@ -511,7 +511,7 @@ pub fn parse_schema(
                 hot_cap,
                 stale_after_days,
                 commit_new_entries,
-                template,
+                template_name,
             })
         }
         _ => Err(errs),
@@ -605,9 +605,9 @@ mod tests {
     fn template_is_read_as_a_name_and_absent_is_none() {
         let text = format!("{LEDGER}template: worklog\n");
         let s = parse_schema(Lifecycle::Ledger, &fm(&text)).unwrap();
-        assert_eq!(s.template.as_deref(), Some("worklog"));
+        assert_eq!(s.template_name.as_deref(), Some("worklog"));
         let s = parse_schema(Lifecycle::Ledger, &fm(LEDGER)).unwrap();
-        assert_eq!(s.template, None);
+        assert_eq!(s.template_name, None);
     }
 
     #[test]

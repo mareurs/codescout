@@ -7,13 +7,19 @@ use std::path::Path;
 
 use serde_json::{json, Value};
 
-use super::core::RESERVED_KEYS;
 use super::templates::{self, Lifetime, Origin, Template, TEMPLATES_DIR};
 use super::{not_done, wants_json, BoxArgs};
 use crate::cli::hot_view::Outcome;
 use crate::librarian::identity::key_space::KEY_SPACE_FILE_REL;
 use crate::librarian::lifecycle::layout::TRACKERS_DIR;
 use crate::librarian::lifecycle::schema::KEY_TEMPLATE;
+
+/// Words that are not box keys at the key position: `codescout box help` and `codescout box new`
+/// are the binary's own commands, and `scratch` is the folder scratch boxes live under. A box
+/// cannot be made under one of them. It lives here, beside the one function that refuses them
+/// ([`door_input`]), so `core.rs` (which prints [`NEW_USAGE`]) and this file do not import each
+/// other.
+pub const RESERVED_KEYS: &[&str] = &["help", "new", "scratch"];
 
 /// The usage of `codescout box new`, the answer of every spelling of its help.
 pub const NEW_USAGE: &str = concat!(
