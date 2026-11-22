@@ -12,6 +12,10 @@ use crate::librarian::catalog::{artifact, events};
 pub(crate) struct ReplayedState {
     pub(crate) status: Value,
     pub(crate) frontmatter: Map<String, Value>,
+    /// The fields of `frontmatter` that no event up to the cutoff set. Their value is the one the
+    /// artifact row holds now, so it says nothing about the cutoff: a change after the cutoff, or a
+    /// change that no event recorded, is not undone in it.
+    pub(crate) seeded_from_current_row: Vec<String>,
     pub(crate) freshness_at_as_of: crate::librarian::freshness::Freshness,
     pub(crate) latest_event_summary: Option<Value>,
     pub(crate) supersession_chain: Vec<String>,
@@ -86,6 +90,8 @@ pub(crate) fn replay_state_at(
     let mut latest_reviewed_at: Option<i64> = None;
     let mut superseded = false;
     let mut superseded_by: Option<String> = None;
+    // The fields an event up to the cutoff set; every other field is still the row's value.
+    let mut replayed: std::collections::HashSet<String> = std::collections::HashSet::new();
 
     for ev in filtered {
         let p: Value = serde_json::from_str(&ev.payload).unwrap_or(Value::Null);
@@ -93,6 +99,7 @@ pub(crate) fn replay_state_at(
             "status_change" => {
                 if let Some(s) = p.get("to").and_then(|v| v.as_str()) {
                     frontmatter.insert("status".into(), Value::String(s.into()));
+                    replayed.insert("status".into());
                 }
             }
             "field_patch" => {
@@ -101,6 +108,7 @@ pub(crate) fn replay_state_at(
                     p.get("to").cloned(),
                 ) {
                     frontmatter.insert(field.into(), to);
+                    replayed.insert(field.into());
                 }
             }
             "reviewed" => {
@@ -143,6 +151,11 @@ pub(crate) fn replay_state_at(
 
     Ok(ReplayedState {
         status: status_now,
+        seeded_from_current_row: frontmatter
+            .keys()
+            .filter(|k| !replayed.contains(*k))
+            .cloned()
+            .collect(),
         frontmatter,
         freshness_at_as_of,
         latest_event_summary,
@@ -226,6 +239,10 @@ pub async fn call(ctx: &ToolContext, args: Value) -> Result<Value> {
             state.frontmatter.remove(*k);
         }
         state.status = Value::Null;
+        let kept = &state.frontmatter;
+        state
+            .seeded_from_current_row
+            .retain(|k| kept.contains_key(k));
         format!("{why:#}")
     });
 
@@ -233,6 +250,7 @@ pub async fn call(ctx: &ToolContext, args: Value) -> Result<Value> {
         "as_of": cutoff_ts,
         "status_at_as_of": state.status,
         "frontmatter": Value::Object(state.frontmatter),
+        "seeded_from_current_row": state.seeded_from_current_row,
         "freshness_at_as_of": state.freshness_at_as_of,
         "freshness_now": freshness_now,
         "freshness_changed": state.freshness_at_as_of != freshness_now,
@@ -310,6 +328,70 @@ mod tests {
             result["status_at_as_of"], "active",
             "at ts=5 status should be active"
         );
+    }
+    /// The row is as the event left it, `done`; the cutoff is before the event. Nothing says what
+    /// the status was then, so the result names it as the row's value of today.
+    #[tokio::test]
+    async fn a_status_changed_only_after_the_cutoff_is_named_as_taken_from_the_current_row() {
+        let tmp = TempDir::new().unwrap();
+        let ctx = mk_ctx(tmp.path().to_path_buf());
+        {
+            let cat = ctx.catalog.lock();
+            let row = TestArtifactRowBuilder::new("c1")
+                .with_status("done")
+                .build();
+            art_insert(&cat, &row).unwrap();
+            ev_insert(&cat, &ev("c1", "status_change", json!({"to": "done"}), 10)).unwrap();
+        }
+
+        let before = call(&ctx, json!({"artifact_id": "c1", "timestamp": 5}))
+            .await
+            .unwrap();
+        let seeded = before["seeded_from_current_row"].as_array().unwrap();
+        assert!(seeded.contains(&json!("status")), "{before}");
+
+        let after = call(&ctx, json!({"artifact_id": "c1", "timestamp": 20}))
+            .await
+            .unwrap();
+        let seeded = after["seeded_from_current_row"].as_array().unwrap();
+        assert!(!seeded.contains(&json!("status")), "{after}");
+        assert_eq!(after["status_at_as_of"], "done", "{after}");
+    }
+
+    /// A field an event patched by the cutoff is replayed, so it is not named; the fields no event
+    /// touched are, and the field a later event patches is named at a cutoff before it.
+    #[tokio::test]
+    async fn only_the_fields_no_event_set_by_the_cutoff_are_named_as_seeded() {
+        let tmp = TempDir::new().unwrap();
+        let ctx = mk_ctx(tmp.path().to_path_buf());
+        {
+            let cat = ctx.catalog.lock();
+            let row = TestArtifactRowBuilder::new("c2").with_title("Now").build();
+            art_insert(&cat, &row).unwrap();
+            let patch = json!({"field": "title", "to": "Now"});
+            ev_insert(&cat, &ev("c2", "field_patch", patch, 10)).unwrap();
+        }
+
+        let after = call(&ctx, json!({"artifact_id": "c2", "timestamp": 20}))
+            .await
+            .unwrap();
+        let seeded: Vec<&str> = after["seeded_from_current_row"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .filter_map(|v| v.as_str())
+            .collect();
+        assert!(!seeded.contains(&"title"), "{after}");
+        assert!(
+            seeded.contains(&"status") && seeded.contains(&"kind"),
+            "{after}"
+        );
+
+        let before = call(&ctx, json!({"artifact_id": "c2", "timestamp": 5}))
+            .await
+            .unwrap();
+        let seeded = before["seeded_from_current_row"].as_array().unwrap();
+        assert!(seeded.contains(&json!("title")), "{before}");
     }
 
     #[tokio::test]
