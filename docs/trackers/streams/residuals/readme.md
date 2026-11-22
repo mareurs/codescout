@@ -33,42 +33,31 @@ statuses:
 
 # Residuals
 
-The working record of the ledger refactoring: what is still open after each step, what we measured, what we found, the scripts that did the measuring, and the calls we made. Four directions run in it and converge, so every entry names the one it belongs to. The record exists so the evaluation of the whole refactoring has data and a place to put it, and so no step ends with a list that lives only in a chat.
+The working record of the ledger refactoring: what is open after each step, what we measured, what we found, the scripts that measured, and the calls made. It gives the evaluation of the whole refactoring its data, so no step ends with a list that lives only in a chat.
 
 ## Directions
 
-The `direction` field of an entry is one of:
-
-- `collections`: lifecycle collections, the hot view, the tracker migration.
-- `box`: boxes and the harness (`codescout box`, the verbs, the commit of new entries).
-- `code-mode`: `codescout py` and the door `codescout call doc`.
-- `memory-and-surface`: the memory system for ledgers, and project 2 (taking `doc` actions out of the MCP surface).
+Every entry names its `direction` and its `source`; both go inside `fields` of the `add` JSON. The directions: `collections` (lifecycle collections, the hot view, the tracker migration), `box` (boxes and the harness), `code-mode` (`codescout py`, `codescout call doc`), `memory-and-surface` (the memory system for ledgers, and project 2: taking `doc` actions out of the MCP surface).
 
 ## What goes in an entry
 
-One entry per fact. The entry kind says what it is:
+One entry per fact.
 
-- **residual**: something left open by a finished step. Say what is open, where it came from (`source`) and what would close it.
-- **measurement**: a number. Give the method, the command that produced it, the window, the instrument and what the instrument cannot see (`docs/PROBES.md` lists the instruments we already know). A number without its instrument's blind spot is not filed.
-- **finding**: something we learned that changes what we do. Write it so the next person does not repeat the mistake.
-- **script**: a script that helped, with its path and what it does. A script of this box is a verb in `.codescout/scripts/residuals/`.
-- **decision**: a call that someone could reverse, with the reason.
+- **residual**: something left open by a finished step. Say what is open, where it came from and what would close it.
+- **measurement**: a number. Give the method, the command, the window, the instrument and what it cannot see (`docs/PROBES.md` lists the instruments we know). A number without its blind spot is not filed.
+- **finding**: something learned that changes what we do. Write it so the next person does not repeat the mistake.
+- **script**: a script that helped, with its path and what it does.
+- **decision**: a call someone could reverse, with the reason.
 
 ## Statuses
 
-- `open`: not dealt with. Open entries show in the session-start hot view.
-- `blocked`: waiting on something the entry names. Needs a `revisit_by` date.
-- `done`: dealt with. Terminal.
-- `wontfix`: decided against. The entry says why. Terminal.
+`blocked` waits on something the entry names and needs a `revisit_by` date. `wontfix` says why.
 
 ## Verbs
 
-- `add`: a core verb. It files one entry, commits it as `commit: new-entries` says, and refuses a live entry with the same title. The entry is one JSON object with the keys `entry_kind`, `title`, `body`, `status` and `fields` (`direction` and `source` go inside `fields`): `codescout box residuals add < entry.json`.
 - `measure-usage`: counts, in this checkout's `usage.db`, the `doc` actions called through MCP and the runs of `codescout py`, `codescout call doc` and `codescout box`, and files the result as a measurement. `--dry-run` prints it and files nothing.
 
 ## Rules
 
-- Write in English.
-- File with `codescout box residuals add`, so the new entry is committed by the box and nothing else is.
-- A bug in codescout also gets a file in `docs/issues/`; link it from the entry.
+- Write in English. A bug in codescout also gets a file in `docs/issues/`; link it from the entry.
 - This collection ends when its `exit_when` holds.
