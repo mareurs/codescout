@@ -2,12 +2,15 @@
 kind: entry
 status: open
 title: Project 2 goes in steps, and the door records usage first
+anchors:
+- src/librarian/advertised.rs sha256:d41ac31c316f30af8883718f2c9e67fbfcbab72a2180cbbc2735a1703f5c08df
 created: 2026-11-18
 entry_kind: decision
 log:
 - '2026-11-18 open created codescout:65d9443f-3f79-48a6-b3a9-0aaf1d44c2d2'
+- '2026-11-22 open confirmed codescout:c49182f2-8453-42a6-ac0e-5ec4bc58f43a'
 source: operator, 2026-11-18, session 65d9443f
-status_since: 2026-11-18
+status_since: 2026-11-22
 when: now
 ---
 
@@ -45,6 +48,6 @@ Step 1 gives no new room, and steps 3 to 5 do not depend on step 2, so step 2 ma
 
 **Step 2 follow-up B is landed (2026-11-20, `experiments` at `b137b16f5`; patch-id `0cef649da339710f12246b3b7c6fcf47880cc384` over `git diff fb9ee207b b137b16f5`, 4 files).** It takes the deferred minors of the step-2 reviews that were defects of wording or test strength (residual `6257cea9ae6dd39a`, now done, with the four it left on purpose and why). Gate green on the rebased head `b137b16f5` on the second full run; the first run on `6b179324b` failed one LEAN test that passed on every rerun (bug `8043f7c74a0777cd`, status zombie, cause unknown). The work also found bug `05500cbbe1cf030a`: `doc(get)` blames `id` for a wrongly typed parameter.
 
-**That bug is fixed (2026-11-20, `experiments` at `31f141181`, two commits `a517969d4` and `31f141181`; patch-id of the combined diff `f5b64a6745d5c8189ed0354ffc262d5956c51098` over `git diff 903949aef 31f141181`, 14 files).** `deser_error` tells a missing field from every other serde refusal, and ten sites that wrote their own lead moved onto it. An Opus review approved with fixes; the fixes are in the second commit. Gate: green in every lane on the pre-rebase head `d8bfad5bb`; on the landed head FMT, CLIPPY and LEAN were green and DEFAULT failed one unrelated test (bug `52ec8ffb99737c54`, zombie, a race in a test helper, not reproduced in 300 idle runs). Two items left out are in residual `2026-11-20-a-non-string-id-on-augment-and-event-create-and-create-s`.
+**That bug is fixed (2026-11-20, `experiments` at `31f141181`, two commits `a517969d4` and `31f141181`; patch-id of the combined diff `f5b64a6745d5c8189ed0354ffc262d5956c51098` over `git diff 903949aef 31f141181`, 14 files).** `deser_error` tells a missing field from every other serde refusal, and ten sites that wrote their own lead moved onto it. An Opus review approved with fixes; the fixes are in the second commit. Gate: green in every lane on the pre-rebase head `d8bfad5bb`; on the landed head FMT, CLIPPY and LEAN were green and DEFAULT failed one unrelated test (bug `0585c26d3694654c`, zombie, a race in a test helper, not reproduced in 300 idle runs). Two items left out are in residual `2026-11-20-a-non-string-id-on-augment-and-event-create-and-create-s`.
 
 **Revisit when:** step 1 shows that the door cannot record without a change that touches the tool call path of the MCP server, or the measurement of step 5 shows that agents that did not build the runner do not use it.

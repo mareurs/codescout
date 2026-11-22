@@ -2,12 +2,15 @@
 kind: entry
 status: open
 title: 'Project 2, step 6: an action leaves the MCP list when it had at most 3 calls in 14 days from root sessions that did not build the path'
+anchors:
+- src/librarian/advertised.rs sha256:d41ac31c316f30af8883718f2c9e67fbfcbab72a2180cbbc2735a1703f5c08df
 created: 2026-11-21
 entry_kind: decision
 log:
 - '2026-11-21 open created codescout:305b2f32-c048-42f9-a16d-0fdd4ef56073'
+- '2026-11-22 open confirmed codescout:c49182f2-8453-42a6-ac0e-5ec4bc58f43a'
 source: 'operator, 2026-11-21, session 305b2f32: answer ''ok'' to the group B proposal of the residuals stream'
-status_since: 2026-11-21
+status_since: 2026-11-22
 when: next
 ---
 

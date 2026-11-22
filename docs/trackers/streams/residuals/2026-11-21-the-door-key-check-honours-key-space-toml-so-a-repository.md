@@ -2,14 +2,17 @@
 kind: entry
 status: done
 title: The door key check honours key-space.toml, so a repository singleton template can make its box
+anchors:
+- '.codescout/key-space.toml sha256:766658a19761afdfe641eacc92a84bdb83d8de14e3479b1645071e74b2f59b84'
 closed: 2026-11-21
 created: 2026-11-21
 direction: box
 entry_kind: decision
 log:
 - '2026-11-21 done created codescout:150acfa9-7af0-461a-b307-7948c276939a'
+- '2026-11-22 done confirmed codescout:c49182f2-8453-42a6-ac0e-5ec4bc58f43a'
 source: docs/issues/2026-11-21-singleton-repo-template-collides-with-its-own-key.md
-status_since: 2026-11-21
+status_since: 2026-11-22
 ---
 
 **Decision.** `check_key` in `src/librarian/tools/create_lifecycle.rs` skips a checkout path for which `KeySpace::is_outside` is true, reading `.codescout/key-space.toml` the way the commit key gate and the derived index do. A repository that uses templates lists `.codescout/templates` under `exclude` (this repository does). Fix commit `efa0b9e0b`, patch-id `bdc2563c83f4`.
