@@ -30,8 +30,8 @@ use super::door::LibrarianDoor;
 use super::read::{resolve, rows};
 use super::record::commit_line;
 use super::write::{
-    context_of, lands_elsewhere, project_flag, refusal_of, refused, text_arg, worktree_refusal,
-    Refusal,
+    context_of, lands_elsewhere, project_flag, refusal_of, refused, text_arg, unknown_box,
+    worktree_refusal, Refusal,
 };
 use crate::cli::hot_view::Outcome;
 use crate::cli::text_fields::read_source;
@@ -178,6 +178,9 @@ pub async fn promote(
 ) -> Result<Outcome> {
     if let Some(wt) = linked_worktree(root) {
         return Ok(refused(json, &worktree_refusal(key, "promote", &wt)));
+    }
+    if let Some(r) = unknown_box(root, key) {
+        return Ok(refused(json, &r));
     }
     let parsed = match parse(args, stdin) {
         Ok(parsed) => parsed,
@@ -963,6 +966,27 @@ mod tests {
         assert_eq!(text_of(&r, SRC), before);
         assert_eq!(files_of(&r, "s").len(), 2);
         assert_eq!(door.actions(), Vec::<String>::new());
+    }
+
+    // mutation: look the box up after the arguments are parsed, as the verb did.
+    #[tokio::test]
+    async fn promote_on_an_unknown_box_names_the_box_before_it_reads_the_arguments() {
+        let r = boxes();
+        // No `--to` and no entry: bad arguments that a box that is there would refuse in other words.
+        let out = promote(r.path(), "nosuch", &strings(&[]), false, &mut "".as_bytes())
+            .await
+            .unwrap();
+        assert_eq!(out.code, 2, "{out:?}");
+        assert!(
+            out.stdout
+                .starts_with("NOT DONE — no collection \"nosuch\" has a readme"),
+            "{out:?}"
+        );
+        let out = promote(r.path(), "s", &strings(&[]), false, &mut "".as_bytes())
+            .await
+            .unwrap();
+        assert_eq!(out.code, 2, "{out:?}");
+        assert!(!out.stdout.contains("no collection"), "{out:?}");
     }
 
     #[tokio::test]

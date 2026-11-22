@@ -417,6 +417,22 @@ fn parse(args: &[String], stdin: &mut dyn Read) -> Result<AddEntry, Refusal> {
     Ok(entry)
 }
 
+/// The refusal of a write on a box that cannot be found: a key that is no key, a key no folder holds
+/// a readme for, or one that two folders hold. It is the first refusal of every write verb, before
+/// the input is read, so the caller learns what is wrong with the box first and not that the body of
+/// an entry for a box that is not there is missing. A box that exists but cannot be read whole is
+/// left to the box functions, which refuse it in their own words.
+pub(super) fn unknown_box(root: &Path, key: &str) -> Option<Refusal> {
+    use crate::librarian::lifecycle::collection::CollectionLoadError as E;
+    match load_collection_lenient(root, key) {
+        Err(e @ (E::BadKey(_) | E::NotFound(_) | E::Ambiguous { .. })) => Some(Refusal {
+            reason: e.to_string(),
+            hint: Some("`codescout box` lists the boxes".to_string()),
+        }),
+        _ => None,
+    }
+}
+
 /// The refusal of a box write whose checkout is a linked worktree, naming the main checkout.
 pub(super) fn worktree_refusal(key: &str, verb: &str, wt: &LinkedWorktree) -> Refusal {
     let slash = crate::util::fs::to_forward_slash;
@@ -481,6 +497,9 @@ pub async fn add(
 ) -> Result<Outcome> {
     if let Some(wt) = linked_worktree(root) {
         return Ok(refused(json, &worktree_refusal(key, "add", &wt)));
+    }
+    if let Some(r) = unknown_box(root, key) {
+        return Ok(refused(json, &r));
     }
     let entry = match parse(args, stdin) {
         Ok(entry) => entry,
@@ -1127,6 +1146,9 @@ async fn rewrite_run(
     if let Some(wt) = linked_worktree(root) {
         return Ok(refused(json, &worktree_refusal(key, name, &wt)));
     }
+    if let Some(r) = unknown_box(root, key) {
+        return Ok(refused(json, &r));
+    }
     let (entry, change) = match rewrite_args(verb, args, stdin) {
         Ok(parsed) => parsed,
         Err(r) => return Ok(refused(json, &r)),
@@ -1353,6 +1375,9 @@ pub async fn supersede(
     if let Some(wt) = linked_worktree(root) {
         return Ok(refused(json, &worktree_refusal(key, "supersede", &wt)));
     }
+    if let Some(r) = unknown_box(root, key) {
+        return Ok(refused(json, &r));
+    }
     let parsed = decision_args(true, args)
         .map_err(Refusal::from)
         .and_then(|a| {
@@ -1431,6 +1456,9 @@ pub async fn reaffirm(
 ) -> Result<Outcome> {
     if let Some(wt) = linked_worktree(root) {
         return Ok(refused(json, &worktree_refusal(key, "reaffirm", &wt)));
+    }
+    if let Some(r) = unknown_box(root, key) {
+        return Ok(refused(json, &r));
     }
     let parsed = decision_args(false, args)
         .map_err(Refusal::from)
@@ -1806,6 +1834,119 @@ mod tests {
         );
         // A `--text` source is raw: its tab and CR reach the door as they are.
         assert_eq!(door.calls()[1]["body"], "raw\ttab\r\n");
+    }
+    // mutation: look the box up after the input is read, as the verbs did.
+    #[tokio::test]
+    async fn a_write_on_an_unknown_box_names_the_box_before_it_reads_the_input() {
+        let r = box_k(&["finding"], false);
+        let rec = Recorder::none();
+        let none = || -> &'static [u8] { b"" };
+        let mut reason = String::new();
+        // Each call also has a bad input: no body, no text, no `--old`, no status.
+        let outs = [
+            add(
+                r.path(),
+                "nosuch",
+                &strings(&["--title", "x"]),
+                false,
+                &mut none(),
+                &mut reason,
+                &rec,
+            )
+            .await
+            .unwrap(),
+            now(
+                r.path(),
+                "nosuch",
+                &strings(&["x"]),
+                false,
+                &mut none(),
+                &mut reason,
+                &rec,
+            )
+            .await
+            .unwrap(),
+            edit(
+                r.path(),
+                "nosuch",
+                &strings(&["x"]),
+                false,
+                &mut none(),
+                &mut reason,
+                &rec,
+            )
+            .await
+            .unwrap(),
+            close(
+                r.path(),
+                "nosuch",
+                &strings(&["x"]),
+                false,
+                &mut none(),
+                &mut reason,
+                &rec,
+            )
+            .await
+            .unwrap(),
+            supersede(
+                r.path(),
+                "nosuch",
+                &strings(&["x"]),
+                false,
+                &mut none(),
+                &mut reason,
+            )
+            .await
+            .unwrap(),
+            reaffirm(
+                r.path(),
+                "nosuch",
+                &strings(&["x"]),
+                false,
+                &mut none(),
+                &mut reason,
+            )
+            .await
+            .unwrap(),
+        ];
+        for (verb, out) in ["add", "now", "edit", "close", "supersede", "reaffirm"]
+            .iter()
+            .zip(&outs)
+        {
+            assert_eq!(out.code, 2, "{verb}: {out:?}");
+            assert!(
+                out.stdout
+                    .starts_with("NOT DONE — no collection \"nosuch\" has a readme"),
+                "{verb}: the box is named first: {out:?}"
+            );
+        }
+        // A box that exists keeps the input refusals: the check is about the box only.
+        let out = add(
+            r.path(),
+            "k",
+            &strings(&["--title", "x"]),
+            false,
+            &mut none(),
+            &mut reason,
+            &rec,
+        )
+        .await
+        .unwrap();
+        assert_eq!(out.code, 2, "{out:?}");
+        assert!(!out.stdout.contains("no collection"), "{out:?}");
+        // The key is checked as the readers check it: a key that is no key is named too.
+        let out = add(
+            r.path(),
+            "No Such",
+            &strings(&["--title", "x"]),
+            false,
+            &mut none(),
+            &mut reason,
+            &rec,
+        )
+        .await
+        .unwrap();
+        assert!(out.stdout.contains("is not a collection key"), "{out:?}");
     }
 
     #[tokio::test]
