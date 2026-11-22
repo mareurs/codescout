@@ -2505,7 +2505,11 @@ mod tests {
         // Two live entries of one title: the title is a tie, and the refusal names the other one.
         let out = rewrite_through(&door, "close", &["2026-11-05-cache-a", "done"], "", false).await;
         assert_eq!(out.code, 2, "{out:?}");
-        assert!(out.stdout.contains("2026-11-04-cache-b"), "{out:?}");
+        assert!(
+            out.stdout
+                .contains("the entry 2026-11-05-cache-a has the title \"Cache policy\", which 2026-11-04-cache-b also has"),
+            "{out:?}"
+        );
         // A fragment that fits two entries lists them and writes nothing.
         let out = rewrite_through(&door, "close", &["cache", "done"], "", false).await;
         assert_eq!(out.code, 2, "{out:?}");
@@ -2516,7 +2520,10 @@ mod tests {
         // An archived entry cannot be closed.
         let out = rewrite_through(&door, "close", &["2026-09-01-gone", "done"], "", false).await;
         assert_eq!(out.code, 2, "{out:?}");
-        assert!(out.stdout.contains("is archived"), "{out:?}");
+        assert!(
+            out.stdout.contains("the entry 2026-09-01-gone is archived"),
+            "{out:?}"
+        );
         assert_eq!(files(&r), before, "nothing was written");
         assert_eq!(door.calls(), Vec::<Value>::new(), "the door was not asked");
         // A live entry whose title a closed one holds too is the one that is closed, and the
