@@ -916,13 +916,13 @@ pub async fn supersede(
     .await)
 }
 
-/// What a decision verb reads before it writes, for each box it will write into that says
-/// `commit: batched`: the box folder and schema, and the blob each existing file holds now.
+/// What a decision verb reads before it writes: for each box it will write into that says
+/// `commit: batched`, the box folder and schema; and the blob each file it may change holds now.
 #[derive(Default)]
 struct Reach {
     /// Batched boxes by key: their folder and schema.
     plans: BTreeMap<String, (String, CollectionSchema)>,
-    /// The blob of each file that exists, by repo-relative path, or why it could not be read.
+    /// The blob of each file that exists, in any box, by repo-relative path, or why it could not be read.
     pre: BTreeMap<String, Result<Blob, String>>,
 }
 
@@ -949,12 +949,16 @@ impl Reach {
             }
         }
         for (b, rel) in files {
-            if reach.plans.contains_key(b) {
-                reach.pre.insert(
-                    rel.clone(),
-                    batch::blob_of(root, rel).map_err(|e| format!("{e:#}")),
-                );
-            }
+            // A batched box keeps the pre-image in the object store, for the record; any other only
+            // compares it with what the file holds after a failed call.
+            let read = if reach.plans.contains_key(b) {
+                batch::blob_of
+            } else {
+                batch::blob_read
+            };
+            reach
+                .pre
+                .insert(rel.clone(), read(root, rel).map_err(|e| format!("{e:#}")));
         }
         reach
     }
@@ -1038,32 +1042,79 @@ fn stem_of(rel: &str) -> String {
         .unwrap_or_default()
 }
 
-/// The refusal `r` of a decision verb that failed after it wrote files. `left` holds the written
-/// files that no record took (see [`land_decision`]); the hint ends with the line that commits
-/// them, so a file the refusal left unsaid is not lost. Without any, it is [`refused`].
+/// The refusal `r` of a decision verb that failed after it wrote files. `written` holds every file the
+/// call wrote and `left` those that no record took (see [`land_decision`]): the hint names the
+/// recorded ones, for `codescout box flush`, and ends with the line that commits the rest, so a file
+/// the refusal left unsaid is not lost. Without any written file, it is [`refused`].
 fn refused_after_writes(
     json: bool,
     key: &str,
     verb: &str,
     entry_key: &str,
+    written: &[&str],
     left: &[String],
     mut r: Refusal,
 ) -> Outcome {
+    let recorded: Vec<&str> = written
+        .iter()
+        .copied()
+        .filter(|rel| !left.iter().any(|l| l == rel))
+        .collect();
+    let mut lines: Vec<String> = Vec::new();
+    if !recorded.is_empty() {
+        lines.push(format!(
+            "written and recorded for `codescout box flush`: {}",
+            recorded.join(", ")
+        ));
+    }
     if !left.is_empty() {
         let rels: Vec<&str> = left.iter().map(String::as_str).collect();
-        let tail = match commit_line(key, verb, entry_key, &rels) {
+        lines.push(match commit_line(key, verb, entry_key, &rels) {
             Ok(line) => format!("written and not committed: {line}"),
             Err(why) => format!(
                 "written and not committed: {}; no commit line: {why}",
                 rels.join(", ")
             ),
-        };
+        });
+    }
+    if !lines.is_empty() {
+        let tail = lines.join("\n");
         r.hint = Some(match r.hint.take() {
             Some(hint) => format!("{hint}\n{tail}"),
             None => tail,
         });
     }
     refused(json, &r)
+}
+
+/// The files a decision verb changed, for a call that failed: the ones `written` lists, then each of
+/// `candidates` (a box key and a path, the files the verb may change) that `written` does not list
+/// and whose blob now differs from the one [`Reach::pre`] holds. A door can write a file and fail
+/// afterwards (`write_anchors` on the catalog row, `doc(update)` on its catalog commit), so a file it
+/// wrote is not always listed. The verb holds the write lock of the project, so a blob that differs is
+/// this call's write. A candidate whose pre-image or blob cannot be read is not picked up.
+fn changed_after_failure(
+    root: &Path,
+    reach: &Reach,
+    written: &Written,
+    candidates: &[(String, String)],
+) -> Vec<(String, String)> {
+    let listed = |rel: &str| {
+        written.changed.iter().any(|(_, r)| r == rel)
+            || written.new.as_ref().is_some_and(|(_, r)| r == rel)
+    };
+    let mut changed = written.changed.clone();
+    for (b, rel) in candidates {
+        if listed(rel) {
+            continue;
+        }
+        if let (Some(Ok(pre)), Ok(now)) = (reach.pre.get(rel), batch::blob_read(root, rel)) {
+            if *pre != now {
+                changed.push((b.clone(), rel.clone()));
+            }
+        }
+    }
+    changed
 }
 
 /// `supersede` through `door` ([`box_supersede_tracked`]). A box that does not say `commit: batched` is not
@@ -1093,7 +1144,7 @@ async fn supersede_through(
     };
     let olds: Vec<&str> = olds.iter().map(String::as_str).collect();
     let root = door.root();
-    // Read before the write; a refusal here is `box_supersede`'s own, in its words, and it follows.
+    // Read before the write; a refusal here is `box_supersede_tracked`'s own, in its words, and it follows.
     let reach_files = supersede_reach(door, key, &olds).await.unwrap_or_default();
     let reach = Reach::of(root, key, &reach_files);
     let mut written = Written::default();
@@ -1104,8 +1155,11 @@ async fn supersede_through(
         .new
         .as_ref()
         .map(|(b, rel)| (b.as_str(), rel.as_str()));
-    let closed_files: Vec<(&str, &str)> = written
-        .changed
+    let touched = match &result {
+        Ok(_) => written.changed.clone(),
+        Err(_) => changed_after_failure(root, &reach, &written, &reach_files),
+    };
+    let closed_files: Vec<(&str, &str)> = touched
         .iter()
         .map(|(b, rel)| (b.as_str(), rel.as_str()))
         .collect();
@@ -1114,7 +1168,20 @@ async fn supersede_through(
         Ok(done) => done,
         Err(e) => {
             let entry_key = new.map(|(_, rel)| stem_of(rel)).unwrap_or_default();
-            return refused_after_writes(json, key, "supersede", &entry_key, &left, refusal_of(e));
+            let all: Vec<&str> = new
+                .into_iter()
+                .chain(closed_files.iter().copied())
+                .map(|(_, rel)| rel)
+                .collect();
+            return refused_after_writes(
+                json,
+                key,
+                "supersede",
+                &entry_key,
+                &all,
+                &left,
+                refusal_of(e),
+            );
         }
     };
     let new_key = done["key"].as_str().unwrap_or_default();
@@ -1266,8 +1333,11 @@ async fn reaffirm_through(
         box_reaffirm_tracked(door, key, &subject, Some(anchors), reason, &mut written).await;
     // The anchors may be written although the status was not: that file lands whether the call went
     // through or failed, with the pre-image read before the call, so the repeat chains onto it.
-    let changed_files: Vec<(&str, &str)> = written
-        .changed
+    let touched = match &result {
+        Ok(_) => written.changed.clone(),
+        Err(_) => changed_after_failure(root, &reach, &written, &files),
+    };
+    let changed_files: Vec<(&str, &str)> = touched
         .iter()
         .map(|(b, rel)| (b.as_str(), rel.as_str()))
         .collect();
@@ -1279,7 +1349,16 @@ async fn reaffirm_through(
                 .first()
                 .map(|(_, rel)| stem_of(rel))
                 .unwrap_or_default();
-            return refused_after_writes(json, key, "reaffirm", &entry_key, &left, refusal_of(e));
+            let all: Vec<&str> = changed_files.iter().map(|(_, rel)| *rel).collect();
+            return refused_after_writes(
+                json,
+                key,
+                "reaffirm",
+                &entry_key,
+                &all,
+                &left,
+                refusal_of(e),
+            );
         }
     };
     let entry_key = done["key"].as_str().unwrap_or_default();
@@ -1314,6 +1393,8 @@ mod tests {
         archives: bool,
         /// The path (a suffix of the file's path) whose `update` is refused, if any.
         fail_update_of: Option<String>,
+        /// Whether that refusal comes after the write, as a catalog failure of the real door does.
+        fails_after_write: bool,
     }
     impl FakeDoor {
         pub(super) fn new(r: &Repo) -> FakeDoor {
@@ -1323,6 +1404,7 @@ mod tests {
                 anchors: Mutex::new(Vec::new()),
                 archives: false,
                 fail_update_of: None,
+                fails_after_write: false,
             }
         }
         /// A door that refuses every `update` of the file `rel` (a path under the root) and does what
@@ -1331,6 +1413,15 @@ mod tests {
             FakeDoor {
                 fail_update_of: Some(rel.to_string()),
                 ..FakeDoor::new(r)
+            }
+        }
+        /// A door that writes the `update` of the file `rel` (a path under the root) and then refuses
+        /// it: the real door writes the file first and can fail on the catalog row after. It does
+        /// what [`FakeDoor::new`] does for the rest.
+        pub(super) fn failing_after_update_of(r: &Repo, rel: &str) -> FakeDoor {
+            FakeDoor {
+                fails_after_write: true,
+                ..FakeDoor::failing_update_of(r, rel)
             }
         }
 
@@ -1394,11 +1485,11 @@ mod tests {
         fn update(&self, input: &Value) -> Result<Value> {
             let id = input["id"].as_str().unwrap();
             let path = self.file_of(id).expect("an update of a known entry");
-            if self
+            let refused = self
                 .fail_update_of
                 .as_deref()
-                .is_some_and(|rel| path.ends_with(rel))
-            {
+                .is_some_and(|rel| path.ends_with(rel));
+            if refused && !self.fails_after_write {
                 return Err(RecoverableError::new("the catalog is read-only today").into());
             }
             let text = std::fs::read_to_string(&path).unwrap();
@@ -1421,6 +1512,9 @@ mod tests {
                 let to = self.root.join("docs/trackers/ledgers/k/archive");
                 std::fs::create_dir_all(&to).unwrap();
                 std::fs::rename(&path, to.join(path.file_name().unwrap())).unwrap();
+            }
+            if refused {
+                return Err(RecoverableError::new("the catalog is read-only today").into());
             }
             Ok(json!({"id": id}))
         }
@@ -3418,6 +3512,12 @@ mod tests {
             recs.iter().all(|x| x.path != b_rel),
             "the old that was not closed has no record: {recs:?}"
         );
+        assert!(
+            out.stdout.contains(&format!(
+                "written and recorded for `codescout box flush`: {new_rel}, {a_rel}\n"
+            )),
+            "the refusal names the files that are recorded: {out:?}"
+        );
         assert_eq!(git(r.path(), &["rev-parse", "HEAD"]), head, "no commit");
     }
 
@@ -3461,8 +3561,141 @@ mod tests {
             "the old one that was not closed is not on the line: {out:?}"
         );
         assert!(
-            out.stdout.contains("close"),
+            out.stdout
+                .contains("codescout box k close 2026-11-01-old-b superseded"),
             "the repair command stays in the refusal: {out:?}"
+        );
+        assert!(
+            !out.stdout.contains("written and recorded"),
+            "a box that is not batched records nothing: {out:?}"
+        );
+    }
+
+    // mutation: the failure path lands only what the door call returned Ok for, so a file the door
+    // wrote and then refused is on no record.
+    #[tokio::test]
+    async fn a_batched_supersede_whose_second_old_is_written_and_then_refused_records_that_old_too()
+    {
+        let r = batched_decision_box();
+        let (a, b) = ("2026-11-01-old-a", "2026-11-01-old-b");
+        let a_rel = decision_entry(&r, a, "Old a", "", "We chose a.\n");
+        let b_rel = decision_entry(&r, b, "Old b", "", "We chose b.\n");
+        committed(&r);
+        let a_before = head_blob_of(&r, &a_rel);
+        let b_before = head_blob_of(&r, &b_rel);
+        let head = git(r.path(), &["rev-parse", "HEAD"]);
+        let door = FakeDoor::failing_after_update_of(&r, &b_rel);
+
+        let (out, notes) = supersede_as(
+            &door,
+            &rec("s1"),
+            "k",
+            &[a.to_string(), b.to_string()],
+            &[],
+            &new_choice(),
+            false,
+        )
+        .await;
+
+        assert_eq!(out.code, 2, "{out:?} {notes}");
+        assert!(
+            out.stdout.starts_with("NOT DONE — the new decision "),
+            "{out:?}"
+        );
+        assert!(
+            !out.stdout.contains("git add"),
+            "recorded files need no commit line: {out:?}"
+        );
+        let new_rel = format!("docs/trackers/ledgers/k/{}", new_choice_file(&r));
+        let recs = records(&door);
+        assert_eq!(recs.len(), 3, "the new decision and both olds: {recs:?}");
+        let created = record_of(&recs, &new_rel);
+        assert_eq!(created.pre, Blob::Absent);
+        assert_eq!(created.post, blob(&r, &new_rel));
+        let first = record_of(&recs, &a_rel);
+        assert_eq!(first.pre, a_before);
+        assert_eq!(first.post, blob(&r, &a_rel));
+        let second = record_of(&recs, &b_rel);
+        assert_eq!(second.pre, b_before, "the pre-image is HEAD's");
+        assert_eq!(second.post, blob(&r, &b_rel));
+        assert_ne!(second.pre, second.post, "the door wrote the file");
+        assert!(
+            out.stdout.contains(&format!(
+                "written and recorded for `codescout box flush`: {new_rel}, {a_rel}, {b_rel}\n"
+            )),
+            "the refusal names the files that are recorded: {out:?}"
+        );
+        assert_eq!(git(r.path(), &["rev-parse", "HEAD"]), head, "no commit");
+    }
+
+    // mutation: the failure path lands only what the door call returned Ok for, so a file the door
+    // wrote and then refused is on no commit line.
+    #[tokio::test]
+    async fn a_supersede_whose_second_old_is_written_and_then_refused_prints_the_line_for_that_old_too(
+    ) {
+        let r = decision_box();
+        let (a, b) = ("2026-11-01-old-a", "2026-11-01-old-b");
+        let a_rel = decision_entry(&r, a, "Old a", "", "We chose a.\n");
+        let b_rel = decision_entry(&r, b, "Old b", "", "We chose b.\n");
+        committed(&r);
+        let door = FakeDoor::failing_after_update_of(&r, &b_rel);
+
+        let out = supersede_with(
+            &door,
+            "k",
+            &[a.to_string(), b.to_string()],
+            &[],
+            &new_choice(),
+            false,
+        )
+        .await;
+
+        assert_eq!(out.code, 2, "{out:?}");
+        let new_file = new_choice_file(&r);
+        let new_rel = format!("docs/trackers/ledgers/k/{new_file}");
+        let new_key = new_file.trim_end_matches(".md");
+        let line = format!(
+            "written and not committed: git add -- {new_rel} {a_rel} {b_rel} && git commit -m 'docs(trackers): k: supersede {new_key}' -- {new_rel} {a_rel} {b_rel}"
+        );
+        assert!(
+            out.stdout.contains(&line),
+            "the line names the new decision and both olds: {out:?}"
+        );
+        assert!(
+            !out.stdout.contains("written and recorded"),
+            "a box that is not batched records nothing: {out:?}"
+        );
+    }
+
+    // mutation: the refusal of a failed `supersede` under `--json` carries no commit line.
+    #[tokio::test]
+    async fn a_supersede_that_fails_after_its_first_write_says_so_under_json_too() {
+        let r = decision_box();
+        let (a, b) = ("2026-11-01-old-a", "2026-11-01-old-b");
+        decision_entry(&r, a, "Old a", "", "We chose a.\n");
+        let b_rel = decision_entry(&r, b, "Old b", "", "We chose b.\n");
+        committed(&r);
+        let door = FakeDoor::failing_update_of(&r, &b_rel);
+
+        let out = supersede_with(
+            &door,
+            "k",
+            &[a.to_string(), b.to_string()],
+            &[],
+            &new_choice(),
+            true,
+        )
+        .await;
+
+        assert_eq!(out.code, 2, "{out:?}");
+        let v: Value = serde_json::from_str(&out.stdout).expect("one JSON object");
+        assert_eq!(v["done"], false, "{v}");
+        assert!(v["not_done"].is_string(), "{v}");
+        assert!(
+            v["hint"]
+                .as_str()
+                .is_some_and(|h| h.contains("written and not committed: git add -- ")),
+            "{v}"
         );
     }
 
@@ -3569,6 +3802,65 @@ mod tests {
         .await;
         assert_eq!(out.code, 0, "{out:?}");
         let recs = records(&door.inner);
+        assert_eq!(recs.len(), 2, "{recs:?}");
+        let first = recs
+            .iter()
+            .find(|x| x.pre == before)
+            .expect("a record at HEAD");
+        let second = recs
+            .iter()
+            .find(|x| x.pre != before)
+            .expect("a repeat record");
+        assert_eq!(second.pre, first.post, "the chain links pre to post");
+        assert_eq!(second.post, blob(&r, &rel));
+        assert_eq!(git(r.path(), &["rev-parse", "HEAD"]), head, "no commit");
+    }
+
+    // mutation: the failure path lands only what the door call returned Ok for, so a status write that
+    // the door made and then refused is on no record, and the repeat reads its pre-image after it.
+    #[tokio::test]
+    async fn a_batched_reaffirm_whose_status_write_lands_and_is_then_refused_records_it_and_the_repeat_chains(
+    ) {
+        let r = batched_decision_box();
+        let rel = decision_entry(&r, "2026-11-01-keep-a", "Keep a", "", "We keep a.\n");
+        committed(&r);
+        let before = head_blob_of(&r, &rel);
+        let head = git(r.path(), &["rev-parse", "HEAD"]);
+        let failing = FakeDoor::failing_after_update_of(&r, &rel);
+
+        let (out, notes) = reaffirm_as(
+            &failing,
+            &rec("s1"),
+            "k",
+            "keep-a",
+            &[],
+            Some("measured again\n"),
+            false,
+        )
+        .await;
+
+        assert_eq!(out.code, 2, "{out:?} {notes}");
+        assert!(!out.stdout.contains("git add"), "{out:?}");
+        let recs = records(&failing);
+        assert_eq!(recs.len(), 1, "the status write is recorded: {recs:?}");
+        assert_eq!(recs[0].pre, before, "the pre-image is HEAD's");
+        assert_eq!(recs[0].post, blob(&r, &rel));
+        assert_ne!(recs[0].pre, recs[0].post, "the door wrote the file");
+
+        // The repeat succeeds, and its record chains onto the first.
+        let door = FakeDoor::new(&r);
+        let (out, notes) = reaffirm_as(
+            &door,
+            &rec("s1"),
+            "k",
+            "keep-a",
+            &[],
+            Some("measured once more\n"),
+            false,
+        )
+        .await;
+        assert_eq!(out.code, 0, "{out:?} {notes}");
+        let recs = records(&door);
         assert_eq!(recs.len(), 2, "{recs:?}");
         let first = recs
             .iter()

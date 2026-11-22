@@ -271,7 +271,7 @@ fn close_commands(olds: &[&Old]) -> String {
 
 /// The box and the repo-relative path of each of `olds` that [`box_supersede_tracked`] would close, read
 /// before it writes, so that a caller can take the blob each file holds now. Reads only. An error is
-/// the one `box_supersede` gives for the same input.
+/// the one `box_supersede_tracked` gives for the same input.
 pub(crate) async fn supersede_reach(
     door: &dyn DocDoor,
     box_key: &str,
@@ -287,8 +287,10 @@ pub(crate) async fn supersede_reach(
 
 /// The files a decision verb ([`box_supersede_tracked`], [`box_reaffirm_tracked`]) has written, as a
 /// box key and a repo-relative path, kept up to date as the verb goes, so that a caller still reads
-/// them when the verb fails after its first write. A file counts once its write returned: a write
-/// that fails half-way is not listed.
+/// them when the verb fails after its first write. A file counts once its door call returned: a call
+/// that fails is not listed, so a caller that must not miss a file a door wrote before it failed (the
+/// real doors write the file and can then fail on the catalog) also compares each file it may change
+/// with its pre-image, and picks up the ones that differ.
 #[derive(Debug, Default, Clone, PartialEq, Eq)]
 pub(crate) struct Written {
     /// The decision the verb filed: a file that did not exist before.
