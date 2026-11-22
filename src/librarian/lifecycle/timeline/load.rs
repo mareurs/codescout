@@ -39,7 +39,7 @@ use crate::librarian::read_door::{self, ReadDoor, ReadError};
 const DECISION_KIND: &str = "decision";
 /// The label of the line that names the document that replaced this one (compared without case,
 /// as `relations::is_backward` compares labels).
-const SUPERSEDED_BY: &str = "Superseded by";
+pub(super) const SUPERSEDED_BY: &str = "Superseded by";
 
 /// What a key names in the index.
 #[derive(Clone, Debug, PartialEq, Eq)]
