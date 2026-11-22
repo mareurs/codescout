@@ -2153,12 +2153,15 @@ impl OutputBuffer {
                     .into());
                 }
                 let log_path = self.get_background_log(base_id).ok_or_else(|| {
+                    // Jobs of a server that is gone: the handle is dead, the job may not be.
+                    let orphans = crate::tools::job_record::orphaned_running_jobs(
+                        &self.record_dir,
+                        base_id,
+                        pid_alive,
+                    );
                     RecoverableError::with_hint(
                         format!("background job ref not found: {}", token),
-                        mention_escape_hint(
-                            token,
-                            "Buffer refs expire when the session resets. Re-run the original command to get a fresh handle.",
-                        ),
+                        mention_escape_hint(token, &expired_background_hint(&orphans)),
                     )
                 })?;
                 // Substitute the LIVE log file directly, not a point-in-time
@@ -2317,6 +2320,45 @@ impl OutputBuffer {
         }
         !shell_words(command).iter().any(|w| is_path_like(w))
     }
+}
+
+/// The re-acquire half of the hint for an expired `@bg_` handle.
+///
+/// The handle table dies with the session, but a background job does not stop with it. When the
+/// record directory names a job of this handle whose server is gone and which still runs
+/// (`job_record::orphaned_running_jobs`), the hint lists it, so a caller does not start a second
+/// copy of a long job beside the first. With no such job it is the plain re-run advice. At most
+/// three jobs are listed. A record's text reaches the caller, so a command is cut to 100
+/// characters, with its newlines and backticks replaced, and a log path is shown as one line.
+fn expired_background_hint(orphans: &[crate::tools::job_record::JobRecord]) -> String {
+    const PLAIN: &str = "Buffer refs expire when the session resets. Re-run the original command to get a fresh handle.";
+    if orphans.is_empty() {
+        return PLAIN.to_string();
+    }
+    let one_line = |s: &str| s.replace(['\n', '\r', '`'], " ");
+    let mut hint = String::from(
+        "Buffer refs expire when the session resets, but a background job does not stop with it. \
+         A job under this handle may still run:",
+    );
+    for r in orphans.iter().take(3) {
+        let command: String = one_line(&r.command).chars().take(100).collect();
+        let log = r.log_path.as_deref().map_or_else(
+            || "no log recorded".to_string(),
+            |p| format!("log {}", one_line(p)),
+        );
+        hint.push_str(&format!(
+            "\n- pid {} · started {} · {} · command `{}`",
+            r.job_pid.unwrap_or_default(),
+            one_line(&r.started_at),
+            log,
+            command
+        ));
+    }
+    hint.push_str(
+        "\nWait for the job (its log holds the output) or stop it before you re-run the command, \
+         or a second copy starts beside it.",
+    );
+    hint
 }
 
 /// The escape clause carried by every "handle-shaped token did not resolve" refusal.
@@ -4153,6 +4195,87 @@ mod tests {
             rec.hint().unwrap_or("").contains("session resets"),
             "hint should mention session resets"
         );
+    }
+    /// FR "an expired `@bg_` handle says re-run": after a restart the handle table is empty but a
+    /// job the old server started may still run, and the hint says so, with what a caller needs
+    /// to find it. A record of a live server (another session's, here this process) is not listed.
+    #[cfg(unix)]
+    #[test]
+    fn an_expired_background_handle_names_the_job_of_a_dead_server_that_still_runs() {
+        use crate::tools::job_record::{record_path, write_record, JobRecord};
+        use std::os::unix::fs::PermissionsExt;
+        let dir = tempfile::tempdir().unwrap();
+        std::fs::set_permissions(dir.path(), std::fs::Permissions::from_mode(0o700)).unwrap();
+        let me = std::process::id();
+        let dead_server = i32::MAX as u32;
+        let handle = "@bg_00000053";
+
+        // The orphan: a dead server, a job that lives (this process stands in for it).
+        let mut orphan = JobRecord::running(handle, "cargo test --workspace", Some(me))
+            .with_log_path(std::path::Path::new("/tmp/codescout-bg-orphan.log"));
+        orphan.server_pid = dead_server;
+        write_record(&record_path(dir.path(), "aaaaaaaa", handle), &orphan).unwrap();
+        // Another live session's job under the same handle number: not listed.
+        let mut other = JobRecord::running(handle, "sleep 999", Some(me));
+        other.server_pid = me;
+        write_record(&record_path(dir.path(), "bbbbbbbb", handle), &other).unwrap();
+
+        let buf = OutputBuffer::new(10).with_record_dir(dir.path().to_path_buf());
+        let err = buf.resolve_refs("tail -1 @bg_00000053").unwrap_err();
+        let hint = err
+            .downcast_ref::<crate::tools::RecoverableError>()
+            .expect("a RecoverableError")
+            .hint()
+            .unwrap_or("")
+            .to_string();
+        assert!(hint.contains("may still run"), "{hint}");
+        assert!(hint.contains(&format!("pid {me}")), "{hint}");
+        assert!(hint.contains("/tmp/codescout-bg-orphan.log"), "{hint}");
+        assert!(hint.contains("cargo test --workspace"), "{hint}");
+        assert!(
+            !hint.contains("sleep 999"),
+            "another session's job was listed: {hint}"
+        );
+    }
+
+    /// With no job to name, the hint stays the plain re-run advice, so the new text never claims
+    /// a job that is not there.
+    #[test]
+    fn an_expired_background_handle_with_no_orphan_keeps_the_plain_hint() {
+        let dir = tempfile::tempdir().unwrap();
+        let buf = OutputBuffer::new(10).with_record_dir(dir.path().to_path_buf());
+        let err = buf.resolve_refs("tail -1 @bg_00000053").unwrap_err();
+        let hint = err
+            .downcast_ref::<crate::tools::RecoverableError>()
+            .expect("a RecoverableError")
+            .hint()
+            .unwrap_or("")
+            .to_string();
+        assert!(hint.contains("Re-run the original command"), "{hint}");
+        assert!(!hint.contains("may still run"), "{hint}");
+    }
+
+    /// A record's text reaches the caller, so the hint lists at most three jobs, cuts a command
+    /// to 100 characters, and keeps each job on one line with no backtick of its own.
+    #[test]
+    fn the_expired_handle_hint_bounds_and_flattens_what_a_record_says() {
+        use crate::tools::job_record::JobRecord;
+        let long = format!("echo `x`\nrm -rf /{}", "y".repeat(300));
+        let records: Vec<JobRecord> = (0..5)
+            .map(|i| {
+                let mut r = JobRecord::running("@bg_00000053", &long, Some(100 + i));
+                r.log_path = Some("/tmp/a\nb.log".to_string());
+                r
+            })
+            .collect();
+        let hint = expired_background_hint(&records);
+        assert_eq!(hint.matches("\n- pid ").count(), 3, "{hint}");
+        for line in hint.lines().filter(|l| l.starts_with("- pid ")) {
+            // The command sits between one pair of backticks and holds none of its own.
+            assert_eq!(line.matches('`').count(), 2, "{line}");
+            assert!(line.chars().count() < 260, "{line}");
+        }
+        assert!(!hint.contains("a\nb.log"), "{hint}");
     }
 
     #[test]
