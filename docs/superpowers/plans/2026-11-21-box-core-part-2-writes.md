@@ -112,7 +112,7 @@ Input classes the spec implies and no single task would think of. The task that 
   - `now_and_edit_name_the_candidates_when_the_entry_fits_two_live_entries` (the `read::resolve` tie text passes through).
   - `now_in_a_linked_worktree_is_refused`. (Review Focus 1)
 - [ ] **Step 2: Run to see FAIL.** `scripts/with-slot.sh cargo test --lib -- cli::boxes::write::` — FAIL.
-- [ ] **Step 3: Implement `now` and `edit`** over `resolve` and `box_now`/`box_edit`. The commit line is one line, `git add -- <path> && git commit -m <msg> -- <path>`, built by `commit_line` in `write.rs`; `promote.py` prints the same two commands on two lines (`git add -- {path}` and `git commit -m "..." -- {path}`), so the guards see the same form from both.
+- [ ] **Step 3: Implement `now` and `edit`** over `resolve` and `box_now`/`box_edit`. The commit line is one line, `git add -- <path> && git commit -m <msg> -- <path>`, built by `commit_line` in `write.rs`; `.codescout/scripts/frictions/admit.py` (named `promote.py` until `experiments` `8f9748106`) prints the same two commands on two lines (`git add -- {path}` and `git commit -m "..." -- {path}`), so the guards see the same form from both.
 - [ ] **Step 4: Add both to `CORE`; add their lines to `CARD`.** 800-byte test stays green.
 - [ ] **Step 5: Run, then commit** `feat(box): core now and edit`.
 

@@ -37,7 +37,7 @@ def test_the_readme_declares_the_inbox_tier():
 
 
 def test_the_template_names_the_four_evidence_labels():
-    # The template is in a tracker beside the ledger; the readme links it from its `promote` line.
+    # The template is in a tracker beside the ledger; the readme links it from its `admit` line.
     assert "entry-template.md" in README.read_text(encoding="utf-8")
     text = TEMPLATE.read_text(encoding="utf-8")
     template = text.split("## Template for new entries", 1)[1]
