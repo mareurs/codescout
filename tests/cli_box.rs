@@ -4560,3 +4560,46 @@ fn the_open_view_flags_a_suspect_decision_and_lists_a_suspect_done_decision() {
         "a done decision that is not suspect is not hot: {shown}"
     );
 }
+
+/// The `statuses:` block of the front matter of a readme of this repository, one `name: class`
+/// pair per line.
+fn repository_statuses(readme: &str) -> Vec<String> {
+    let path = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join(readme);
+    let body = std::fs::read_to_string(&path).unwrap_or_else(|e| panic!("{}: {e}", path.display()));
+    let front = body
+        .strip_prefix("---\n")
+        .and_then(|rest| rest.split_once("\n---\n"))
+        .unwrap_or_else(|| panic!("{readme}: no front matter"))
+        .0;
+    front
+        .lines()
+        .skip_while(|l| *l != "statuses:")
+        .skip(1)
+        .take_while(|l| l.starts_with("  "))
+        .map(|l| l.trim().to_string())
+        .collect()
+}
+
+/// `supersede` closes an old decision as `superseded`, and it refuses a box whose readme does not
+/// declare that status terminal. A box of this repository that holds decisions must declare it.
+#[test]
+fn the_decision_boxes_of_this_repository_declare_superseded() {
+    for readme in [
+        "docs/trackers/ledgers/horizon/readme.md",
+        "docs/trackers/streams/residuals/readme.md",
+        "docs/trackers/streams/context-migration/readme.md",
+    ] {
+        let statuses = repository_statuses(readme);
+        assert!(
+            statuses.iter().any(|s| s == "superseded: terminal"),
+            "{readme} declares no `superseded: terminal`: {statuses:?}"
+        );
+        let body =
+            std::fs::read_to_string(std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join(readme))
+                .unwrap();
+        assert!(
+            body.lines().any(|l| l == "- decision"),
+            "{readme} does not declare the kind decision"
+        );
+    }
+}

@@ -275,6 +275,36 @@ mod tests {
     }
 
     #[test]
+    fn the_harness_and_the_system_prompt_name_every_core_verb_and_the_count() {
+        let root = Path::new(env!("CARGO_MANIFEST_DIR"));
+        let harness = std::fs::read_to_string(root.join(".codescout/harness.md")).unwrap();
+        let prompt = std::fs::read_to_string(root.join(".codescout/system-prompt.md")).unwrap();
+        let names: Vec<&str> = CORE.iter().map(|v| v.name).collect();
+        assert_eq!(
+            names.len(),
+            13,
+            "harness.md says `thirteen`: update it with CORE"
+        );
+        assert!(
+            prompt.contains(&format!("`{}`", names.join("|"))),
+            "system-prompt.md lists the core verbs as `{}`, in CORE order",
+            names.join("|")
+        );
+        let section = harness
+            .split("## The core verbs")
+            .nth(1)
+            .and_then(|s| s.split("\n## ").next())
+            .expect("harness.md has a section `The core verbs`");
+        assert!(section.contains("thirteen verbs"), "{section}");
+        for name in &names {
+            assert!(
+                section.contains(&format!("`{name}`")),
+                "harness.md § The core verbs does not name `{name}`"
+            );
+        }
+    }
+
+    #[test]
     fn the_card_is_at_most_800_bytes_and_names_every_core_verb() {
         assert!(CARD.len() <= 800, "the card is {} bytes", CARD.len());
         // A verb is named in the head of an indented card line: the words before the first double

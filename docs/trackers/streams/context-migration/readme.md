@@ -14,6 +14,7 @@ statuses:
   open: open
   blocked: blocked
   done: terminal
+  superseded: terminal
 ---
 
 # Context migration
