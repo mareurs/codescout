@@ -28,6 +28,7 @@ statuses:
   parked: deferred
   adopted: terminal
   dropped: terminal
+  superseded: terminal
 ---
 
 # Horizon
@@ -44,7 +45,7 @@ The direction of the box and ledger system: ideas not started, the experiments t
 
 ## Relations
 
-`**Rests on:** [[key]]` names a dependency; when the target closes, the dependent gets a new look. A changed direction is a new entry with `**Supersedes:** [[old-key]]`; the old claim stays. An idea that becomes a spec or plan is `adopted` with `**Promoted to:** [[key]]`.
+`**Rests on:** [[key]]` names a dependency; when the target closes, the dependent gets a new look. `codescout box <key> supersede <old>` files a changed direction and closes the old decision as `superseded`. An idea that becomes a spec or plan is `adopted` with `**Promoted to:** [[key]]`.
 
 ## Fields and statuses
 

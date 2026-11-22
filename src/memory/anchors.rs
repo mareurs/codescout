@@ -120,7 +120,7 @@ pub fn extract_paths(content: &str) -> Vec<String> {
 /// declaration of what does not travel, so it states the invariant instead of
 /// enumerating today's instances of it. Most of `.codescout/` is tracked —
 /// `memories/*.md`, `system-prompt.md`, `librarian.toml` — and stays anchorable.
-fn machine_local(ignore: Option<&ignore::gitignore::Gitignore>, rel_path: &str) -> bool {
+pub(crate) fn machine_local(ignore: Option<&ignore::gitignore::Gitignore>, rel_path: &str) -> bool {
     crate::util::gitignore::is_machine_local(ignore, rel_path)
 }
 

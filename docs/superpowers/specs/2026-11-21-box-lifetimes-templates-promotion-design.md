@@ -148,7 +148,7 @@ Instrument: `codescout trackers inventory --json` over every file `docs/trackers
 - `promoted`: the content went to a box that lasts, or to a file; the entry carries a `**Promoted to:**` line.
 - `dropped`: nobody will act on it; the entry carries a reason of one line.
 
-`validated` is not a status. A win that was confirmed is still `open` until someone promotes or drops it.
+`validated` is not a status. A win that was confirmed is still `open` until someone promotes or drops it. An entry of kind `decision` may also end as `superseded`.
 
 **Context:** 324 wins stopped at `validated`, which read as finished. 130 records have no status.
 **Alternatives considered:** each template names its own terminal statuses (rejected: the end of a box would then need to know each template; today's logs have at least 14 status words); a `promoted` status without a required target (rejected: it is what `promoted-to-permanent-docs` is today, a word with no link).

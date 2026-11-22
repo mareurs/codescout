@@ -11,6 +11,7 @@ use std::collections::BTreeMap;
 use chrono::NaiveDate;
 use serde_json::Value;
 
+use super::anchor::{Anchor, KEY_ANCHORS};
 use super::log::{LogItem, KEY_LOG};
 use super::schema::{CollectionSchema, FieldType, StatusClass};
 use crate::librarian::frontmatter::Frontmatter;
@@ -18,7 +19,7 @@ use crate::librarian::statements::{parse_validity, Validity};
 
 /// Frontmatter keys `parse_entry` reads itself; every other `extra` key is a declared-field
 /// candidate and lands in `EntryMeta::fields`.
-pub(crate) const RESERVED: [&str; 7] = [
+pub(crate) const RESERVED: [&str; 8] = [
     "entry_kind",
     "status_since",
     "created",
@@ -26,6 +27,7 @@ pub(crate) const RESERVED: [&str; 7] = [
     "revisit_by",
     "valid",
     KEY_LOG,
+    KEY_ANCHORS,
 ];
 
 /// An ISO `YYYY-MM-DD` date: the shape AND a real calendar day. `chrono`'s `%Y-%m-%d` alone
@@ -60,6 +62,9 @@ pub struct EntryMeta {
     pub tags: Vec<String>,
     /// The entry's `log` items, oldest first; empty when the key is absent or null.
     pub log: Vec<LogItem>,
+    /// The entry's `anchors`, in the order written; empty when the key is absent or null. Only
+    /// the lifecycle write path writes the key (`write::set_anchors`).
+    pub anchors: Vec<Anchor>,
     /// Every `extra` key that is not one of the reserved entry keys, declared in the schema or
     /// not. A null value is kept as `Value::Null`; `validate_entry` skips null values.
     pub fields: BTreeMap<String, Value>,
@@ -77,6 +82,20 @@ pub enum EntryError {
     BadValidity(String),
     #[error("{0}")]
     BadLog(String),
+    /// `anchors` does not read as a list of anchor items: the number is the 1-based position of
+    /// the first bad item, or 0 when the value is not a list at all.
+    #[error("{}", bad_anchor_text(*.0))]
+    BadAnchor(usize),
+}
+
+/// The text of `EntryError::BadAnchor`.
+fn bad_anchor_text(item: usize) -> String {
+    match item {
+        0 => "`anchors` is not a list of anchor items".to_string(),
+        n => format!(
+            "`anchors` item {n} does not read as an anchor (`<target> sha256:<64 hex digits>`)"
+        ),
+    }
 }
 
 /// The value under `key`; a YAML null counts as absent.
@@ -212,6 +231,25 @@ pub fn parse_entry(fm: &Frontmatter) -> Result<EntryMeta, Vec<EntryError>> {
         }
     };
 
+    let anchors = match present(fm, KEY_ANCHORS) {
+        None => Vec::new(),
+        Some(Value::Array(items)) => {
+            let parsed: Result<Vec<Anchor>, usize> = items
+                .iter()
+                .enumerate()
+                .map(|(i, item)| item.as_str().and_then(Anchor::parse).ok_or(i + 1))
+                .collect();
+            parsed.unwrap_or_else(|first_bad| {
+                errs.push(EntryError::BadAnchor(first_bad));
+                Vec::new()
+            })
+        }
+        Some(_) => {
+            errs.push(EntryError::BadAnchor(0));
+            Vec::new()
+        }
+    };
+
     match (entry_kind, title, status, status_since, created) {
         (Some(entry_kind), Some(title), Some(status), Some(status_since), Some(created))
             if errs.is_empty() =>
@@ -227,6 +265,7 @@ pub fn parse_entry(fm: &Frontmatter) -> Result<EntryMeta, Vec<EntryError>> {
                 valid,
                 tags: fm.tags.clone(),
                 log,
+                anchors,
                 fields: fm
                     .extra
                     .iter()
@@ -608,6 +647,55 @@ mod tests {
                 "`log` item 2 does not read as a log item: not an item".into()
             )]
         );
+    }
+    #[test]
+    fn an_entry_without_anchors_has_an_empty_list() {
+        let e = parse_entry(&fm(&format!("{BASE}status: open\n"))).unwrap();
+        assert!(e.anchors.is_empty());
+        let null = parse_entry(&fm(&format!("{BASE}status: open\nanchors:\n"))).unwrap();
+        assert!(null.anchors.is_empty());
+    }
+
+    #[test]
+    fn anchors_are_parsed_in_order_and_kept_out_of_fields() {
+        let h = "a".repeat(64);
+        let e = parse_entry(&fm(&format!(
+            "{BASE}status: open\nanchors:\n- 'src/a.rs#f sha256:{h}'\n- 'scripts/g.sh sha256:{h}'\n"
+        )))
+        .unwrap();
+        assert_eq!(e.anchors.len(), 2);
+        assert_eq!(e.anchors[0].target.path(), "src/a.rs");
+        assert_eq!(e.anchors[1].target.path(), "scripts/g.sh");
+        assert!(!e.fields.contains_key("anchors"));
+        assert!(validate_entry(&schema(), &e)
+            .iter()
+            .all(|p| !matches!(p, EntryProblem::FieldUndeclared(_))));
+    }
+
+    #[test]
+    fn a_bad_anchor_item_is_numbered_from_one() {
+        let errs = parse_entry(&fm(&format!(
+            "{BASE}status: open\nanchors:\n- 'src/a.rs sha256:{}'\n- 'nonsense'\n",
+            "a".repeat(64)
+        )))
+        .unwrap_err();
+        assert!(
+            errs.iter().any(|e| matches!(e, EntryError::BadAnchor(2))),
+            "{errs:?}"
+        );
+    }
+
+    #[test]
+    fn an_anchors_value_that_is_not_a_list_of_anchor_texts_is_an_error_that_names_anchors() {
+        for bad in ["anchors: text\n", "anchors: {a: 1}\n", "anchors:\n- 7\n"] {
+            let errs = parse_entry(&fm(&format!("{BASE}status: open\n{bad}"))).unwrap_err();
+            assert!(
+                errs.iter()
+                    .any(|e| matches!(e, EntryError::BadAnchor(_))
+                        && e.to_string().contains("anchors")),
+                "{bad:?}: {errs:?}"
+            );
+        }
     }
 
     #[test]

@@ -3,8 +3,11 @@
 //! `text` holds the pure section functions (string in, string out) that the topic and box
 //! paths both build on. `topic` applies one verb to one section of a topic under its write lease.
 //! `boxes` applies the box verbs to the entries of a box through the `doc` tool.
+//! `decisions` holds the box verbs of the decision timeline (`supersede`, `reaffirm`, and `add`
+//! with anchors), which write through the same door and only on the command line.
 
 pub mod boxes;
+pub mod decisions;
 pub mod text;
 pub mod topic;
 

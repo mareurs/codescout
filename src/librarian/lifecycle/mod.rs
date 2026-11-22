@@ -2,6 +2,7 @@
 //! `docs/trackers/<lifecycle>/`, parses them and checks their status rules, plus `scan`, the one
 //! impure entry point (git to list the files, the read door to read them) that feeds the core.
 
+pub mod anchor;
 pub mod checks;
 pub mod collection;
 pub mod entry;
@@ -15,5 +16,6 @@ pub mod schema;
 pub mod table;
 #[cfg(test)]
 pub(crate) mod testkit;
+pub mod timeline;
 pub mod tree;
 pub mod write;

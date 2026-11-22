@@ -222,13 +222,15 @@ enum Commands {
     /// root verbs, the number of memory topics and the folders whose box is gone. Exit 0 shown;
     /// exit 2 with a `NOT SHOWN — <reason>` line (or `NOT DONE — <reason>`) not.
     ///
-    /// `codescout box <key> <verb> [args]`: the binary answers the nine core verbs itself, in every
-    /// box, with no Python: `add`, `check`, `close`, `edit`, `find`, `help`, `list`, `now` and
-    /// `show`, except that `check` then runs the box's `check.py` when it has one. A script named
-    /// after one of the other eight (`add.py`, `close.py`, ...) never runs. `add` files one entry
-    /// through the `doc` door and prints its key, and commits it when the readme says
-    /// `commit: new-entries`; `now`, `edit` and `close` change one entry, commit nothing and print
-    /// the one `git commit` line to run. A box write is refused in a linked git worktree.
+    /// `codescout box <key> <verb> [args]`: the binary answers the thirteen core verbs itself, in
+    /// every box, with no Python: `add`, `check`, `close`, `decisions`, `edit`, `find`, `help`,
+    /// `list`, `now`, `reaffirm`, `show`, `supersede` and `timeline`, except that `check` then runs
+    /// the box's `check.py` when it has one. A script named after one of the other twelve
+    /// (`add.py`, `close.py`, ...) never runs. `add` files one entry through the `doc` door and
+    /// prints its key, and commits it when the readme says `commit: new-entries`; `now`, `edit`,
+    /// `close`, `supersede` and `reaffirm` change entries, commit nothing and print the one
+    /// `git commit` line to run. `decisions` and `timeline` also run with no key, over every box.
+    /// A box write is refused in a linked git worktree.
     /// `codescout box help` prints the card; `codescout box <key> help check` adds the first
     /// docstring line of `check.py`. A verb that is not a core verb runs the script
     /// `.codescout/scripts/<key>/<verb>.py` through `codescout py`; its exit code passes through,

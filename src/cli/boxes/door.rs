@@ -10,6 +10,10 @@
 //! waits for the first and is refused at the timeout (`write_lock::take_at` opens its own file
 //! description), so the door does not go through `cli::call::run_recorded`, whose `run_tool` takes
 //! the lock for each write call.
+//!
+//! The door also implements [`DocDoor::set_anchors`], the one seam that writes a decision's
+//! reserved `anchors` key: it calls the in-crate writer of
+//! [`crate::librarian::tools::lifecycle_anchors`], which takes no lock either.
 
 use std::path::{Path, PathBuf};
 use std::sync::Arc;
@@ -18,6 +22,8 @@ use anyhow::{anyhow, Result};
 use serde_json::Value;
 
 use crate::librarian::adapter::bridge_recoverable_error;
+use crate::librarian::lifecycle::anchor::Anchor;
+use crate::librarian::tools::lifecycle_anchors::write_anchors;
 use crate::librarian::tools::{all_tools, Tool, ToolContext};
 use crate::memory::intent::boxes::DocDoor;
 
@@ -63,6 +69,13 @@ impl DocDoor for LibrarianDoor<'_> {
 
     fn root(&self) -> &Path {
         &self.root
+    }
+    /// The in-crate writer of the anchors ([`write_anchors`]) on this door's context. Its refusal
+    /// is bridged to the host `RecoverableError`, as [`DocDoor::call`] bridges `doc`'s.
+    async fn set_anchors(&self, id: &str, anchors: &[Anchor]) -> Result<Value> {
+        write_anchors(self.ctx, id, anchors)
+            .await
+            .map_err(bridge_recoverable_error)
     }
 }
 
@@ -151,6 +164,50 @@ mod tests {
                 .contains("(box `probe` declares entry_kinds: finding, question)"),
             "{refusal:?}"
         );
+    }
+
+    /// The anchor seam on the command-line door: a decision of a box takes the list, and an entry of
+    /// another kind is refused with the host `RecoverableError` the memory route's refusals use.
+    #[tokio::test]
+    async fn the_librarian_door_writes_anchors_on_a_decision_and_bridges_its_refusal() {
+        let (_tmp, root, ctx) = checkout_with_a_box();
+        let dir = root.join("docs/trackers/ledgers/log");
+        std::fs::create_dir_all(&dir).unwrap();
+        std::fs::write(
+            dir.join("readme.md"),
+            "---\nkind: collection\ntitle: Log\nentry_kinds: [decision, finding]\n\
+             statuses: {open: open, done: terminal}\ninitial_status: open\n---\nA box.\n",
+        )
+        .unwrap();
+        let door = LibrarianDoor::new(&ctx).unwrap();
+        let decision = box_add(&door, "log", "decision", "Pick X", "Body.\n", None)
+            .await
+            .unwrap_or_else(|e| panic!("add a decision: {e:#}"));
+        let finding = box_add(&door, "log", "finding", "Saw Y", "Body.\n", None)
+            .await
+            .unwrap_or_else(|e| panic!("add a finding: {e:#}"));
+        let anchor = Anchor::parse(&format!("src/a.rs#f sha256:{}", "c".repeat(64))).unwrap();
+
+        let id = decision["entry"]["id"].as_str().unwrap();
+        let done = door
+            .set_anchors(id, std::slice::from_ref(&anchor))
+            .await
+            .unwrap();
+        assert_eq!(done["anchors"], json!(1), "{done}");
+        let path = decision["entry"]["path"].as_str().unwrap();
+        let text = std::fs::read_to_string(path).unwrap();
+        assert!(
+            text.contains(&format!("- {}", anchor.render()))
+                || text.contains(&format!("- '{}'", anchor.render())),
+            "{text}"
+        );
+
+        let id = finding["entry"]["id"].as_str().unwrap();
+        let err = door.set_anchors(id, &[anchor]).await.unwrap_err();
+        let refusal = err
+            .downcast_ref::<RecoverableError>()
+            .unwrap_or_else(|| panic!("a refusal the agent can correct, not a failure: {err:#}"));
+        assert!(refusal.message.contains("decision"), "{refusal:?}");
     }
 
     #[test]

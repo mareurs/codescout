@@ -143,7 +143,7 @@ fn parent_dir(rel_path: &str) -> String {
 }
 
 /// The `closed:` date of a document, when it declares a real ISO date.
-fn closed_of(fm: &Frontmatter) -> Option<NaiveDate> {
+pub(super) fn closed_of(fm: &Frontmatter) -> Option<NaiveDate> {
     fm.extra
         .get("closed")
         .and_then(|v| v.as_str())

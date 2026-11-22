@@ -906,7 +906,8 @@ fn names_that_are_not_plain_are_not_done_through_the_binary() {
 }
 
 const CARD_START: &str = "box core: the verbs every box has";
-const CORE_LINE: &str = "core: add check close edit find help list now show (codescout box help)\n";
+const CORE_LINE: &str =
+    "core: add check close decisions edit find help list now reaffirm show supersede timeline (codescout box help)\n";
 
 #[test]
 fn the_card_is_printed_at_the_first_box_call_of_a_session_through_the_binary() {
@@ -1723,15 +1724,15 @@ fn new_refuses_on_one_line_and_writes_nothing() {
         ),
         (
             &["new", "worklog", "new", "--title", "T"][..],
-            "the key \"new\" is reserved (help, new, scratch)",
+            "the key \"new\" is reserved (help, new, scratch, decisions, timeline)",
         ),
         (
             &["new", "worklog", "help", "--title", "T"][..],
-            "the key \"help\" is reserved (help, new, scratch)",
+            "the key \"help\" is reserved (help, new, scratch, decisions, timeline)",
         ),
         (
             &["new", "worklog", "scratch", "--title", "T"][..],
-            "the key \"scratch\" is reserved (help, new, scratch)",
+            "the key \"scratch\" is reserved (help, new, scratch, decisions, timeline)",
         ),
         (
             &["new", "worklog", "Bad_Key", "--title", "T"][..],
@@ -2324,7 +2325,7 @@ fn a_refusal_under_json_is_one_not_done_object() {
     assert_eq!(v["done"], false);
     assert_eq!(
         v["not_done"].as_str().unwrap(),
-        "the key \"new\" is reserved (help, new, scratch); give another key",
+        "the key \"new\" is reserved (help, new, scratch, decisions, timeline); give another key",
         "{v}"
     );
 }
@@ -2536,6 +2537,596 @@ fn a_file_that_is_not_utf8_does_not_close_the_box_to_readers_and_writers_stay_st
         .collect();
     files_after.sort();
     assert_eq!(files_after, files_before, "nothing was written");
+}
+
+// ---- `decisions` and `timeline` ----------------------------------------------------------------
+
+use codescout::librarian::lifecycle::anchor::{hash_text, parse_target, target_text};
+
+/// A box that holds decisions: a decision ends as `superseded` or `dropped`, or is carried out as `done`.
+const DECISION_BOX: &str = "---\ntitle: D\nentry_kinds: [decision]\nstatuses: {open: open, done: terminal, superseded: terminal, dropped: terminal}\ninitial_status: open\n---\nBody.\n";
+
+const LIB_RS: &str = "pub fn alpha() -> u32 {\n    1\n}\n\npub fn beta() -> u32 {\n    2\n}\n";
+
+fn put(fx: &Fixture, rel: &str, text: &str) {
+    let path = fx.root.join(rel);
+    std::fs::create_dir_all(path.parent().unwrap()).unwrap();
+    std::fs::write(path, text).unwrap();
+}
+
+/// A decision file: `extra` is more frontmatter lines (newline-terminated).
+fn decision_file(title: &str, status: &str, created: &str, extra: &str, body: &str) -> String {
+    format!(
+        "---\nentry_kind: decision\ntitle: {title}\nstatus: {status}\nstatus_since: {created}\ncreated: {created}\n{extra}---\n{body}\n"
+    )
+}
+
+/// The frontmatter block that anchors `target` of `source` as it is.
+fn anchors_of(source: &str, target: &str) -> String {
+    let hash = hash_text(&target_text(source, &parse_target(target).unwrap()).unwrap());
+    format!("anchors:\n  - \"{target} sha256:{hash}\"\n")
+}
+
+/// The frontmatter of a decision superseded on `on`, created on `created`.
+fn superseded_on(created: &str, on: &str) -> String {
+    format!(
+        "closed: {on}\nlog:\n  - \"{created} open created me\"\n  - \"{on} open -> superseded me\"\n"
+    )
+}
+
+fn commit_all(fx: &Fixture) {
+    git(&fx.root, &["add", "-A"]);
+    git(&fx.root, &["commit", "-q", "-m", "state"]);
+}
+
+/// The box `l` with three decisions, committed: one fresh (anchored on `alpha`), one anchored on
+/// `beta`, and one superseded on 2026-11-10 (created 2026-11-03).
+fn decisions_repo() -> Fixture {
+    let fx = repo_fixture();
+    put(&fx, "src/lib.rs", LIB_RS);
+    put(&fx, "docs/trackers/ledgers/l/readme.md", DECISION_BOX);
+    put(
+        &fx,
+        "docs/trackers/ledgers/l/2026-11-01-fresh.md",
+        &decision_file(
+            "Fresh one",
+            "open",
+            "2026-11-01",
+            &anchors_of(LIB_RS, "src/lib.rs#alpha"),
+            "",
+        ),
+    );
+    put(
+        &fx,
+        "docs/trackers/ledgers/l/2026-11-02-moved.md",
+        &decision_file(
+            "Moved one",
+            "open",
+            "2026-11-02",
+            &anchors_of(LIB_RS, "src/lib.rs#beta"),
+            "",
+        ),
+    );
+    put(
+        &fx,
+        "docs/trackers/ledgers/l/2026-11-03-old.md",
+        &decision_file(
+            "Old one",
+            "superseded",
+            "2026-11-03",
+            &superseded_on("2026-11-03", "2026-11-10"),
+            "",
+        ),
+    );
+    commit_all(&fx);
+    fx
+}
+
+#[test]
+fn a_decision_whose_key_is_also_a_plan_file_stem_is_still_judged_suspect() {
+    let fx = decisions_repo();
+    // A plan whose file stem is the key of the decision `2026-11-02-moved`: the key names two files.
+    put(
+        &fx,
+        "docs/plans/2026-11-02-moved.md",
+        "---\ntitle: The plan\n---\nA plan.\n",
+    );
+    commit_all(&fx);
+    put(&fx, "src/lib.rs", &LIB_RS.replace("    2\n", "    3\n"));
+    let out = boxed(&fx, &["l", "decisions"]);
+    let shown = text(&out.stdout);
+    assert_eq!(out.status.code(), Some(0), "{shown}{}", text(&out.stderr));
+    assert!(
+        shown.contains("- [[2026-11-02-moved]] open since 2026-11-02, suspect: Moved one\n")
+            && shown.contains("    anchor src/lib.rs#beta changed\n"),
+        "{shown}"
+    );
+}
+
+#[test]
+fn decisions_lists_the_decisions_in_force_with_their_state() {
+    let fx = decisions_repo();
+    // The code under the second decision changes after the commit: the working tree is what is read.
+    put(&fx, "src/lib.rs", &LIB_RS.replace("    2\n", "    3\n"));
+    let out = boxed(&fx, &["l", "decisions"]);
+    let shown = text(&out.stdout);
+    assert_eq!(out.status.code(), Some(0), "{shown}{}", text(&out.stderr));
+    assert_eq!(
+        shown,
+        "decisions: l (docs/trackers/ledgers/l): 2 in force, 1 suspect, 1 hidden (superseded or dropped)\n\
+         - [[2026-11-02-moved]] open since 2026-11-02, suspect: Moved one\n\
+         \x20   anchor src/lib.rs#beta changed\n\
+         - [[2026-11-01-fresh]] open since 2026-11-01, fresh: Fresh one\n"
+    );
+    // `--json` carries the same facts.
+    let out = boxed(&fx, &["l", "decisions", "--json"]);
+    let v: serde_json::Value = serde_json::from_str(&text(&out.stdout)).expect("one JSON object");
+    let b = &v["boxes"][0];
+    assert_eq!(
+        (
+            b["in_force"].as_u64(),
+            b["suspect"].as_u64(),
+            b["hidden"].as_u64()
+        ),
+        (Some(2), Some(1), Some(1)),
+        "{v}"
+    );
+    assert_eq!(b["decisions"][0]["state"], "suspect", "{v}");
+    assert_eq!(
+        b["decisions"][0]["reasons"][0]["kind"], "anchor_changed",
+        "{v}"
+    );
+    assert_eq!(b["decisions"][1]["state"], "fresh", "{v}");
+    // A box with no decision still answers.
+    put(&fx, "docs/trackers/ledgers/e/readme.md", DECISION_BOX);
+    let out = boxed(&fx, &["e", "decisions"]);
+    assert_eq!(
+        text(&out.stdout),
+        "decisions: e (docs/trackers/ledgers/e): 0 in force, 0 suspect, 0 hidden (superseded or dropped)\n"
+    );
+}
+
+#[test]
+fn decisions_at_a_date_lists_what_was_in_force_then() {
+    let fx = decisions_repo();
+    // 2026-11-03 old (created) .. 2026-11-10 (left force); fresh and moved are created earlier.
+    let at = |date: &str| text(&boxed(&fx, &["l", "decisions", "--at", date]).stdout);
+    let nov5 = at("2026-11-05");
+    assert!(
+        nov5.starts_with("decisions: l (docs/trackers/ledgers/l) on 2026-11-05: 3 in force\n"),
+        "{nov5}"
+    );
+    assert!(
+        nov5.contains("- [[2026-11-03-old]] created 2026-11-03: Old one\n"),
+        "{nov5}"
+    );
+    let nov10 = at("2026-11-10");
+    assert!(
+        nov10.contains(": 2 in force\n") && !nov10.contains("2026-11-03-old"),
+        "left force that day: {nov10}"
+    );
+    let nov1 = at("2026-11-01");
+    assert!(
+        nov1.contains(": 1 in force\n") && nov1.contains("[[2026-11-01-fresh]]"),
+        "{nov1}"
+    );
+    assert!(
+        !nov5.contains("fresh,") && !nov5.contains("suspect"),
+        "no state in the past: {nov5}"
+    );
+    // The date is a flag of the verb at the root too, and `--json` may follow it.
+    let out = boxed(&fx, &["decisions", "--at", "2026-11-05", "--json"]);
+    let v: serde_json::Value = serde_json::from_str(&text(&out.stdout)).expect("one JSON object");
+    assert_eq!(v["at"], "2026-11-05", "{v}");
+    assert_eq!(v["boxes"][0]["in_force"], 3, "{v}");
+}
+
+/// Two boxes: `a` holds a decision superseded on 2026-11-10 by one of `b`, and `b` another.
+fn chain_repo() -> Fixture {
+    let fx = repo_fixture();
+    put(&fx, "docs/trackers/ledgers/a/readme.md", DECISION_BOX);
+    put(&fx, "docs/trackers/ledgers/b/readme.md", DECISION_BOX);
+    put(
+        &fx,
+        "docs/trackers/ledgers/a/2026-11-01-old.md",
+        &decision_file(
+            "Old",
+            "superseded",
+            "2026-11-01",
+            &superseded_on("2026-11-01", "2026-11-10"),
+            "**Superseded by:** [[2026-11-10-new]]",
+        ),
+    );
+    put(
+        &fx,
+        "docs/trackers/ledgers/b/2026-11-10-new.md",
+        &decision_file(
+            "New",
+            "open",
+            "2026-11-10",
+            "",
+            "**Supersedes:** [[2026-11-01-old]]",
+        ),
+    );
+    put(
+        &fx,
+        "docs/trackers/ledgers/b/2026-11-02-other.md",
+        &decision_file("Other", "open", "2026-11-02", "", ""),
+    );
+    commit_all(&fx);
+    fx
+}
+
+#[test]
+fn timeline_entry_follows_a_chain_across_two_boxes() {
+    let fx = chain_repo();
+    let out = boxed(&fx, &["a", "timeline", "--entry", "old"]);
+    let shown = text(&out.stdout);
+    assert_eq!(out.status.code(), Some(0), "{shown}{}", text(&out.stderr));
+    assert_eq!(
+        shown,
+        "timeline: chain [[2026-11-01-old]] -> [[2026-11-10-new]]: 4 items\n\
+         2026-11-01 [[2026-11-01-old]] (a) created open\n\
+         2026-11-10 [[2026-11-01-old]] (a) open -> superseded\n\
+         2026-11-10 [[2026-11-01-old]] (a) superseded by [[2026-11-10-new]] (b)\n\
+         2026-11-10 [[2026-11-10-new]] (b) created open\n",
+        "the unrelated decision of b is not on the chain"
+    );
+    // The same chain from the other end, and a date that cuts the history.
+    let out = boxed(
+        &fx,
+        &[
+            "b",
+            "timeline",
+            "--entry",
+            "2026-11-10-new",
+            "--since",
+            "2026-11-10",
+        ],
+    );
+    let shown = text(&out.stdout);
+    assert!(
+        shown.starts_with(
+            "timeline: chain [[2026-11-01-old]] -> [[2026-11-10-new]] since 2026-11-10: 3 items\n"
+        ),
+        "{shown}"
+    );
+    assert!(
+        !shown.contains("created open\n2026-11-10 [[2026-11-01-old]]"),
+        "{shown}"
+    );
+    // The box's own timeline lists its decisions only, oldest first.
+    let out = boxed(&fx, &["b", "timeline"]);
+    let shown = text(&out.stdout);
+    assert_eq!(
+        shown,
+        "timeline: b (docs/trackers/ledgers/b): 2 items\n\
+         2026-11-02 [[2026-11-02-other]] (b) created open\n\
+         2026-11-10 [[2026-11-10-new]] (b) created open\n"
+    );
+    // A fragment that fits no decision of the box is refused, not guessed.
+    let out = boxed(&fx, &["b", "timeline", "--entry", "zzz"]);
+    assert_eq!(out.status.code(), Some(2));
+    assert!(
+        text(&out.stdout).starts_with("NOT SHOWN — no decision matches \"zzz\""),
+        "{}",
+        text(&out.stdout)
+    );
+}
+
+#[test]
+fn the_root_decisions_and_timeline_cover_every_box_and_an_archived_stream() {
+    let fx = repo_fixture();
+    put(&fx, "docs/trackers/ledgers/a/readme.md", DECISION_BOX);
+    put(
+        &fx,
+        "docs/trackers/ledgers/a/2026-11-01-live.md",
+        &decision_file("Live one", "open", "2026-11-01", "", ""),
+    );
+    put(
+        &fx,
+        "docs/trackers/streams/archive/z/readme.md",
+        DECISION_BOX,
+    );
+    put(
+        &fx,
+        "docs/trackers/streams/archive/z/2026-11-02-kept.md",
+        &decision_file("Kept one", "done", "2026-11-02", "", ""),
+    );
+    commit_all(&fx);
+    let out = boxed(&fx, &["decisions"]);
+    let shown = text(&out.stdout);
+    assert_eq!(out.status.code(), Some(0), "{shown}{}", text(&out.stderr));
+    assert!(
+        shown.contains("decisions: a (docs/trackers/ledgers/a): 1 in force, 0 suspect, 0 hidden")
+            && shown
+                .contains("- [[2026-11-01-live]] open since 2026-11-01, unanchored: Live one\n"),
+        "{shown}"
+    );
+    assert!(
+        shown.contains("decisions: z (docs/trackers/streams/archive/z): 1 in force")
+            && shown
+                .contains("- [[2026-11-02-kept]] done since 2026-11-02, unanchored: Kept one\n"),
+        "a decision in force in an archived stream stays in force: {shown}"
+    );
+    let out = boxed(&fx, &["timeline"]);
+    let shown = text(&out.stdout);
+    assert_eq!(
+        shown,
+        "timeline: every box: 2 items\n\
+         2026-11-01 [[2026-11-01-live]] (a) created open\n\
+         2026-11-02 [[2026-11-02-kept]] (z) created done\n"
+    );
+    // The root views answer to their own names: `decisions` is no box key.
+    assert!(!shown.contains("NOT SHOWN"), "{shown}");
+}
+
+/// Every file under `dir` but the repository's own `.git`, by path, with its bytes.
+fn snapshot(dir: &std::path::Path) -> std::collections::BTreeMap<String, Vec<u8>> {
+    fn walk(
+        base: &std::path::Path,
+        dir: &std::path::Path,
+        out: &mut std::collections::BTreeMap<String, Vec<u8>>,
+    ) {
+        for entry in std::fs::read_dir(dir).unwrap() {
+            let path = entry.unwrap().path();
+            if path.file_name().is_some_and(|n| n == ".git") {
+                continue;
+            }
+            if path.is_dir() {
+                walk(base, &path, out);
+            } else {
+                let rel = path
+                    .strip_prefix(base)
+                    .unwrap()
+                    .to_string_lossy()
+                    .into_owned();
+                out.insert(rel, std::fs::read(&path).unwrap());
+            }
+        }
+    }
+    let mut out = std::collections::BTreeMap::new();
+    walk(dir, dir, &mut out);
+    out
+}
+
+#[test]
+fn a_read_changes_no_file_and_two_runs_give_the_same_json() {
+    let fx = chain_repo();
+    put(&fx, "src/lib.rs", LIB_RS);
+    put(
+        &fx,
+        "docs/trackers/ledgers/b/2026-11-03-anchored.md",
+        &decision_file(
+            "Anchored",
+            "open",
+            "2026-11-03",
+            &anchors_of(LIB_RS, "src/lib.rs#alpha"),
+            "**Rests on:** [[2026-11-01-old]]",
+        ),
+    );
+    commit_all(&fx);
+    let before = snapshot(&fx.root);
+    let status_before = git(&fx.root, &["status", "--porcelain"]);
+    let runs: [&[&str]; 8] = [
+        &["b", "decisions", "--json"],
+        &["b", "timeline", "--json"],
+        &["decisions", "--json"],
+        &["timeline", "--json"],
+        &["decisions", "--at", "2026-11-05", "--json"],
+        &["a", "timeline", "--entry", "old", "--json"],
+        &["b", "decisions"],
+        &["timeline"],
+    ];
+    for args in runs {
+        let first = boxed(&fx, args);
+        let second = boxed(&fx, args);
+        assert_eq!(
+            first.status.code(),
+            Some(0),
+            "{args:?}: {}",
+            text(&first.stdout)
+        );
+        assert_eq!(
+            first.stdout, second.stdout,
+            "{args:?}: the same bytes twice"
+        );
+        let shown = text(&first.stdout);
+        assert!(
+            !shown.contains(fx.root.to_str().unwrap()),
+            "{args:?}: no absolute path in the output: {shown}"
+        );
+        if args.contains(&"--json") {
+            serde_json::from_str::<serde_json::Value>(&shown).expect("one JSON object");
+        }
+    }
+    assert_eq!(snapshot(&fx.root), before, "a read changes no file");
+    assert_eq!(git(&fx.root, &["status", "--porcelain"]), status_before);
+}
+
+#[test]
+fn a_box_named_decisions_or_timeline_is_refused_by_box_new() {
+    let fx = repo_fixture();
+    for key in ["decisions", "timeline"] {
+        let out = boxed(&fx, &["new", "worklog", key, "--title", "T"]);
+        let shown = text(&out.stdout);
+        assert_eq!(out.status.code(), Some(2), "{key}: {shown}");
+        assert!(
+            shown.starts_with(&format!(
+                "NOT DONE — the key \"{key}\" is reserved (help, new, scratch, decisions, timeline)"
+            )),
+            "{shown}"
+        );
+    }
+    assert!(
+        !fx.root.join("docs/trackers").exists(),
+        "nothing was written"
+    );
+}
+
+#[test]
+fn the_open_view_counts_decisions_only_in_a_box_that_holds_one() {
+    let fx = decisions_repo();
+    // A box that declares no decision kind, and one that declares it and holds none.
+    put(&fx, "docs/trackers/ledgers/p/readme.md", LEDGER);
+    put(&fx, "docs/trackers/ledgers/q/readme.md", DECISION_BOX);
+    commit_all(&fx);
+    put(&fx, "src/lib.rs", &LIB_RS.replace("    2\n", "    3\n"));
+    let out = boxed(&fx, &["l"]);
+    let shown = text(&out.stdout);
+    assert_eq!(out.status.code(), Some(0), "{shown}");
+    assert!(
+        shown.contains("\ndecisions: 2 in force, 1 suspect (codescout box l decisions)\n"),
+        "{shown}"
+    );
+    for key in ["p", "q"] {
+        let shown = text(&boxed(&fx, &[key]).stdout);
+        assert!(!shown.contains("decisions:"), "{key}: {shown}");
+    }
+    let v: serde_json::Value =
+        serde_json::from_str(&text(&boxed(&fx, &["l", "--json"]).stdout)).unwrap();
+    assert_eq!(
+        v["decisions"],
+        serde_json::json!({"in_force": 2, "suspect": 1}),
+        "{v}"
+    );
+    let v: serde_json::Value =
+        serde_json::from_str(&text(&boxed(&fx, &["p", "--json"]).stdout)).unwrap();
+    assert!(v.get("decisions").is_none(), "{v}");
+}
+
+#[test]
+fn decisions_and_timeline_refuse_a_bad_date_with_not_shown_and_exit_2() {
+    let fx = decisions_repo();
+    for args in [
+        &["l", "decisions", "--at", "2026-13-01"][..],
+        &["l", "decisions", "--at", "yesterday"],
+        &["l", "decisions", "--at", "2026-11-5"],
+        &["l", "decisions", "--at"],
+        &["l", "timeline", "--since", "11/05/2026"],
+        &["l", "timeline", "--since", "2026-11-05T10:00"],
+        &["decisions", "--at", "nope"],
+        &["timeline", "--since", "nope"],
+    ] {
+        let out = boxed(&fx, args);
+        let shown = text(&out.stdout);
+        assert_eq!(out.status.code(), Some(2), "{args:?}: {shown}");
+        assert!(shown.starts_with("NOT SHOWN — "), "{args:?}: {shown}");
+        assert_eq!(shown.lines().count(), 1, "{args:?}: {shown}");
+        assert!(
+            shown.contains("usage: codescout box [<key>] "),
+            "{args:?}: {shown}"
+        );
+    }
+    let out = boxed(&fx, &["l", "decisions", "--at", "nope", "--json"]);
+    let v: serde_json::Value = serde_json::from_str(&text(&out.stdout)).expect("one JSON object");
+    assert!(
+        v["not_shown"].as_str().unwrap().contains("YYYY-MM-DD"),
+        "{v}"
+    );
+}
+
+#[test]
+fn decisions_and_timeline_leave_a_call_box_row_like_the_other_core_reads() {
+    let fx = decisions_repo();
+    with_usage_db(&fx);
+    for args in [
+        &["l", "decisions", "--at", "2026-11-05", "--json"][..],
+        &["l", "timeline"],
+        &["decisions"],
+        &["timeline", "--since", "2026-11-01", "--json"],
+        &["l", "decisions", "--at", "nope"],
+        &["decisions", "--help"],
+        &["l", "timeline", "--help"],
+    ] {
+        boxed_in(&fx, Some("sess-tl"), args);
+    }
+    let rows = box_rows(&fx);
+    let seen: Vec<(String, String, String, serde_json::Value)> = rows
+        .iter()
+        .map(|r| {
+            (
+                r.input["key"].to_string(),
+                r.input["verb"].as_str().unwrap().to_string(),
+                r.outcome.clone(),
+                r.input["args"].clone(),
+            )
+        })
+        .collect();
+    let want = |key: &str, verb: &str, outcome: &str, args: serde_json::Value| {
+        (key.to_string(), verb.to_string(), outcome.to_string(), args)
+    };
+    assert_eq!(
+        seen,
+        vec![
+            want(
+                "\"l\"",
+                "decisions",
+                "success",
+                serde_json::json!(["--at", "2026-11-05"])
+            ),
+            want("\"l\"", "timeline", "success", serde_json::json!([])),
+            want("null", "decisions", "success", serde_json::json!([])),
+            want(
+                "null",
+                "timeline",
+                "success",
+                serde_json::json!(["--since", "2026-11-01"])
+            ),
+            want(
+                "\"l\"",
+                "decisions",
+                "error",
+                serde_json::json!(["--at", "nope"])
+            ),
+            want("null", "help", "success", serde_json::json!(["decisions"])),
+            want("\"l\"", "help", "success", serde_json::json!(["timeline"])),
+        ],
+        "{rows:?}"
+    );
+    assert!(
+        rows[4]
+            .error_msg
+            .as_deref()
+            .is_some_and(|m| m.contains("YYYY-MM-DD")),
+        "{:?}",
+        rows[4]
+    );
+    assert!(rows
+        .iter()
+        .all(|r| r.cc_session_id.as_deref() == Some("sess-tl")));
+}
+
+#[test]
+fn the_help_of_decisions_and_timeline_is_their_usage_at_the_root_and_in_a_box() {
+    let fx = decisions_repo();
+    for (args, usage) in [
+        (
+            &["decisions", "--help"][..],
+            "codescout box [<key>] decisions [--at YYYY-MM-DD] [--json]",
+        ),
+        (
+            &["l", "decisions", "--help"],
+            "codescout box [<key>] decisions [--at YYYY-MM-DD] [--json]",
+        ),
+        (&["help", "decisions"], "codescout box [<key>] decisions"),
+        (
+            &["timeline", "-h"],
+            "codescout box [<key>] timeline [--since YYYY-MM-DD] [--entry <entry>] [--json]",
+        ),
+        (&["l", "help", "timeline"], "codescout box [<key>] timeline"),
+    ] {
+        let out = boxed(&fx, args);
+        let shown = text(&out.stdout);
+        assert_eq!(out.status.code(), Some(0), "{args:?}: {shown}");
+        assert!(shown.starts_with(usage), "{args:?}: {shown}");
+    }
+    // The text names the history of a log-less entry.
+    let shown = text(&boxed(&fx, &["help", "timeline"]).stdout);
+    assert!(
+        shown.contains("an entry with no log shows one `created <status>` line"),
+        "{shown}"
+    );
 }
 
 // ---- the core `add` ------------------------------------------------------------------------------
@@ -3716,4 +4307,526 @@ fn find_meaning_in_a_linked_worktree_refuses_and_names_the_scope_while_find_text
     assert_eq!(out.status.code(), Some(2), "{stdout}");
     assert!(stdout.contains("no semantic index answered"), "{stdout}");
     assert!(!stdout.contains("linked worktree"), "{stdout}");
+}
+
+// ---- `supersede`, `reaffirm` and `add --anchor` ------------------------------------------------
+
+/// A repository with the boxes `a` and `b` (both hold decisions), `n` (no `superseded` status) and
+/// `f` (findings only), `src/lib.rs`, a local identity and no hooks, all committed.
+fn decision_repo() -> Fixture {
+    let fx = repo_fixture();
+    for (k, v) in [
+        ("user.name", "t"),
+        ("user.email", "t@example.com"),
+        ("commit.gpgsign", "false"),
+    ] {
+        git(&fx.root, &["config", k, v]);
+    }
+    let hooks = fx.root.join(".git/no-hooks");
+    std::fs::create_dir_all(&hooks).unwrap();
+    git(
+        &fx.root,
+        &["config", "core.hooksPath", hooks.to_str().unwrap()],
+    );
+    put(&fx, "src/lib.rs", LIB_RS);
+    for key in ["a", "b"] {
+        put(
+            &fx,
+            &format!("docs/trackers/ledgers/{key}/readme.md"),
+            DECISION_BOX,
+        );
+    }
+    put(
+        &fx,
+        "docs/trackers/ledgers/n/readme.md",
+        "---\ntitle: N\nentry_kinds: [decision]\nstatuses: {open: open, done: terminal}\ninitial_status: open\n---\nBody.\n",
+    );
+    put(
+        &fx,
+        "docs/trackers/ledgers/f/readme.md",
+        "---\ntitle: F\nentry_kinds: [finding]\nstatuses: {open: open, done: terminal}\ninitial_status: open\n---\nBody.\n",
+    );
+    commit_all(&fx);
+    fx
+}
+
+/// Files a decision in box `key` with `args` after `add` and returns its key.
+fn add_a_decision(fx: &Fixture, key: &str, title: &str, extra: &[&str]) -> String {
+    let mut args = vec![
+        key, "add", "--kind", "decision", "--title", title, "--text", "body", "-",
+    ];
+    args.extend_from_slice(extra);
+    let out = boxed_stdin(fx, &args, "We decided.\n");
+    let shown = text(&out.stdout);
+    assert_eq!(out.status.code(), Some(0), "{shown}{}", text(&out.stderr));
+    shown.lines().next().unwrap().to_string()
+}
+
+/// The files under `docs/` and `src/`, by path, with their bytes (`.codescout/` holds the usage
+/// database, which every run changes).
+fn tracked_snapshot(fx: &Fixture) -> std::collections::BTreeMap<String, Vec<u8>> {
+    let mut all = snapshot(&fx.root.join("docs"));
+    all.extend(
+        snapshot(&fx.root.join("src"))
+            .into_iter()
+            .map(|(k, v)| (format!("src/{k}"), v)),
+    );
+    all
+}
+
+fn entry_text(fx: &Fixture, box_key: &str, key: &str) -> String {
+    std::fs::read_to_string(
+        fx.root
+            .join(format!("docs/trackers/ledgers/{box_key}/{key}.md")),
+    )
+    .unwrap()
+}
+
+#[test]
+fn core_supersede_across_two_boxes_writes_both_files_and_prints_one_commit_line() {
+    let fx = decision_repo();
+    let old = add_a_decision(&fx, "a", "Old cache", &[]);
+    commit_all(&fx);
+    let head = git(&fx.root, &["rev-parse", "HEAD"]);
+
+    let out = boxed_stdin(
+        &fx,
+        &[
+            "b",
+            "supersede",
+            &old,
+            "--title",
+            "New cache",
+            "--text",
+            "body",
+            "-",
+            "--anchor",
+            "src/lib.rs#alpha",
+        ],
+        "It is faster.\n",
+    );
+
+    let shown = text(&out.stdout);
+    assert_eq!(out.status.code(), Some(0), "{shown}{}", text(&out.stderr));
+    let lines: Vec<&str> = shown.lines().collect();
+    assert_eq!(lines.len(), 2, "{shown}");
+    let new = lines[0];
+    let (new_rel, old_rel) = (
+        format!("docs/trackers/ledgers/b/{new}.md"),
+        format!("docs/trackers/ledgers/a/{old}.md"),
+    );
+    assert_eq!(
+        lines[1],
+        format!(
+            "git add -- {new_rel} {old_rel} && git commit -m 'docs(trackers): b: supersede {new}' -- {new_rel} {old_rel}"
+        ),
+        "{shown}"
+    );
+    // The new decision, the closed old one, and nothing committed.
+    let new_text = entry_text(&fx, "b", new);
+    assert!(
+        new_text.contains(&format!("\n**Supersedes:** [[{old}]]\n")),
+        "{new_text}"
+    );
+    assert!(new_text.contains("src/lib.rs#alpha sha256:"), "{new_text}");
+    let old_text = entry_text(&fx, "a", &old);
+    assert!(old_text.contains("\nstatus: superseded\n"), "{old_text}");
+    assert!(
+        old_text.contains(&format!("## Closed\n\n**Superseded by:** [[{new}]]\n")),
+        "{old_text}"
+    );
+    assert!(old_text.contains("-> superseded"), "{old_text}");
+    assert_eq!(git(&fx.root, &["rev-parse", "HEAD"]), head, "no commit");
+    assert_eq!(git(&fx.root, &["diff", "--cached", "--name-only"]), "");
+    // The printed line is runnable and commits the two files alone.
+    let done = run_printed_commit(&fx, lines[1]);
+    assert!(done.status.success(), "{}", text(&done.stderr));
+    assert_eq!(
+        git(&fx.root, &["show", "--name-only", "--format=%s", "HEAD"]),
+        format!("docs(trackers): b: supersede {new}\n\n{old_rel}\n{new_rel}")
+    );
+    // The views follow: `a` hides the old decision, and the chain crosses the boxes.
+    let hidden = text(&boxed(&fx, &["a", "decisions"]).stdout);
+    assert!(hidden.contains("1 hidden"), "{hidden}");
+    let chain = text(&boxed(&fx, &["a", "timeline", "--entry", &old]).stdout);
+    assert!(
+        chain.contains(&format!("[[{old}]] (a) superseded by [[{new}]] (b)")),
+        "{chain}"
+    );
+}
+
+#[test]
+fn core_supersede_refuses_with_nothing_written_and_exits_2() {
+    let fx = decision_repo();
+    let live = add_a_decision(&fx, "a", "Live one", &[]);
+    let in_n = add_a_decision(&fx, "n", "In a box without superseded", &[]);
+    commit_all(&fx);
+    // An anchored file that differs from HEAD.
+    put(&fx, "src/lib.rs", &LIB_RS.replace("1", "11"));
+    let cases: [(&str, &[&str], &str); 4] = [
+        (
+            "no entry has the key",
+            &["b", "supersede", "2026-01-01-nothing", "--title", "T"],
+            "NOT DONE — no entry of this repository has the key `2026-01-01-nothing`",
+        ),
+        (
+            "a box that does not declare superseded",
+            &["b", "supersede", &in_n, "--title", "T"],
+            "NOT DONE — `{in_n}` cannot be superseded: box `n` does not declare the status `superseded`",
+        ),
+        (
+            "an anchor that differs from HEAD",
+            &["b", "supersede", &live, "--title", "T", "--anchor", "src/lib.rs#alpha"],
+            "NOT DONE — anchor `src/lib.rs#alpha`: the file differs from HEAD",
+        ),
+        (
+            "a box without superseded as the new box",
+            &["n", "supersede", &live, "--title", "T"],
+            "NOT DONE — `supersede` cannot file a decision in box `n`",
+        ),
+    ];
+    for (name, args, says) in cases {
+        let before = tracked_snapshot(&fx);
+        let status = git(&fx.root, &["status", "--porcelain", "--", "docs"]);
+        let out = boxed_stdin(&fx, args, "");
+        let shown = text(&out.stdout);
+        assert_eq!(out.status.code(), Some(2), "{name}: {shown}");
+        assert!(
+            shown.starts_with(&says.replace("{in_n}", &in_n)),
+            "{name}: {shown}"
+        );
+        assert!(
+            !shown.contains(fx.root.to_str().unwrap()),
+            "{name}: {shown}"
+        );
+        assert_eq!(tracked_snapshot(&fx), before, "{name}: nothing was written");
+        assert_eq!(
+            git(&fx.root, &["status", "--porcelain", "--", "docs"]),
+            status,
+            "{name}"
+        );
+    }
+    // The readme line to add is named.
+    let out = boxed_stdin(&fx, &["b", "supersede", &in_n, "--title", "T"], "");
+    assert!(
+        text(&out.stdout).contains("docs/trackers/ledgers/n/readme.md"),
+        "{}",
+        text(&out.stdout)
+    );
+}
+
+#[test]
+fn core_reaffirm_rehashes_and_a_second_run_on_the_same_day_succeeds() {
+    let fx = decision_repo();
+    let key = add_a_decision(&fx, "a", "Rely on alpha", &["--anchor", "src/lib.rs#alpha"]);
+    commit_all(&fx);
+    // `alpha` changes and is committed: the decision is suspect.
+    put(&fx, "src/lib.rs", &LIB_RS.replace("    1\n", "    100\n"));
+    commit_all(&fx);
+    let before = text(&boxed(&fx, &["a", "decisions"]).stdout);
+    assert!(
+        before.contains("suspect") && before.contains("anchor src/lib.rs#alpha changed"),
+        "{before}"
+    );
+    let head = git(&fx.root, &["rev-parse", "HEAD"]);
+
+    let out = boxed_stdin(
+        &fx,
+        &["a", "reaffirm", &key, "--text", "reason", "-"],
+        "alpha still returns a number.\n",
+    );
+
+    let shown = text(&out.stdout);
+    assert_eq!(out.status.code(), Some(0), "{shown}{}", text(&out.stderr));
+    let rel = format!("docs/trackers/ledgers/a/{key}.md");
+    assert_eq!(
+        shown.lines().collect::<Vec<_>>(),
+        [
+            key.as_str(),
+            format!(
+                "git add -- {rel} && git commit -m 'docs(trackers): a: reaffirm {key}' -- {rel}"
+            )
+            .as_str()
+        ],
+        "{shown}"
+    );
+    let entry = entry_text(&fx, "a", &key);
+    assert!(entry.contains("open confirmed"), "{entry}");
+    assert!(entry.contains("## Reaffirmed\n\n"), "{entry}");
+    assert!(entry.contains("alpha still returns a number."), "{entry}");
+    assert_eq!(git(&fx.root, &["rev-parse", "HEAD"]), head, "no commit");
+    let after = text(&boxed(&fx, &["a", "decisions"]).stdout);
+    assert!(
+        after.contains("1 in force, 0 suspect") && after.contains(", fresh:"),
+        "{after}"
+    );
+
+    // The same day again: the status step adds nothing, the anchors changed, and the run succeeds.
+    put(&fx, "src/lib.rs", &LIB_RS.replace("    1\n", "    200\n"));
+    commit_all(&fx);
+    let again = boxed(&fx, &["a", "reaffirm", &key]);
+    assert_eq!(
+        again.status.code(),
+        Some(0),
+        "{}{}",
+        text(&again.stdout),
+        text(&again.stderr)
+    );
+    let entry = entry_text(&fx, "a", &key);
+    assert_eq!(entry.matches("open confirmed").count(), 1, "{entry}");
+    let fresh = text(&boxed(&fx, &["a", "decisions"]).stdout);
+    assert!(fresh.contains("fresh"), "{fresh}");
+
+    // A decision that left force is refused, with nothing written.
+    let old = add_a_decision(&fx, "a", "Soon replaced", &[]);
+    let done = boxed_stdin(
+        &fx,
+        &["a", "supersede", &old, "--title", "Its successor"],
+        "",
+    );
+    assert_eq!(done.status.code(), Some(0), "{}", text(&done.stdout));
+    let before = tracked_snapshot(&fx);
+    let out = boxed(&fx, &["a", "reaffirm", &old]);
+    let shown = text(&out.stdout);
+    assert_eq!(out.status.code(), Some(2), "{shown}");
+    assert!(
+        shown.starts_with(&format!(
+            "NOT DONE — `{old}` has left force: its status is `superseded`"
+        )),
+        "{shown}"
+    );
+    assert_eq!(tracked_snapshot(&fx), before);
+}
+
+#[test]
+fn core_reaffirm_names_the_repair_for_a_stored_target_it_cannot_hash() {
+    let fx = decision_repo();
+    let key = add_a_decision(&fx, "a", "Rely on alpha", &["--anchor", "src/lib.rs#alpha"]);
+    commit_all(&fx);
+    put(&fx, "src/lib.rs", &LIB_RS.replace("    1\n", "    100\n"));
+    let before = tracked_snapshot(&fx);
+
+    let out = boxed(&fx, &["a", "reaffirm", &key]);
+
+    let shown = text(&out.stdout);
+    assert_eq!(out.status.code(), Some(2), "{shown}");
+    assert!(
+        shown.starts_with("NOT DONE — anchor `src/lib.rs#alpha`: the file differs from HEAD"),
+        "{shown}"
+    );
+    assert!(
+        shown.contains(&format!("codescout box a reaffirm {key} --anchor <target>")),
+        "{shown}"
+    );
+    assert_eq!(tracked_snapshot(&fx), before);
+}
+
+#[test]
+fn core_add_with_an_anchor_is_refused_for_a_kind_other_than_decision() {
+    let fx = decision_repo();
+    let before = tracked_snapshot(&fx);
+
+    let out = boxed_stdin(
+        &fx,
+        &[
+            "f",
+            "add",
+            "--title",
+            "Seen",
+            "--text",
+            "body",
+            "-",
+            "--anchor",
+            "src/lib.rs",
+        ],
+        "Seen it.\n",
+    );
+
+    let shown = text(&out.stdout);
+    assert_eq!(out.status.code(), Some(2), "{shown}");
+    assert!(
+        shown.starts_with("NOT DONE — `--anchor` is only for an entry of kind `decision`, and this entry is of kind `finding`"),
+        "{shown}"
+    );
+    assert_eq!(tracked_snapshot(&fx), before, "nothing was written");
+    // A decision takes the anchor, and `help` teaches the verbs.
+    let key = add_a_decision(&fx, "a", "Pick", &["--anchor", "src/lib.rs"]);
+    assert!(entry_text(&fx, "a", &key).contains("src/lib.rs sha256:"));
+    let help = text(&boxed(&fx, &["help", "supersede"]).stdout);
+    assert!(
+        help.contains("codescout box <key> supersede <old>..."),
+        "{help}"
+    );
+    let help = text(&boxed(&fx, &["help", "reaffirm"]).stdout);
+    assert!(
+        help.contains("codescout box <key> reaffirm <entry>"),
+        "{help}"
+    );
+}
+
+// ---- `check` and the hot view report suspect decisions --------------------------------------------
+
+#[test]
+fn check_reports_a_suspect_decision_in_its_own_box_only() {
+    let fx = repo_fixture();
+    put(&fx, "docs/trackers/ledgers/l/readme.md", DECISION_BOX);
+    put(&fx, "docs/trackers/ledgers/s/readme.md", DECISION_BOX);
+    // `a` of box `l` rests on `b` of box `s`, which left force after `a` was set.
+    put(
+        &fx,
+        "docs/trackers/ledgers/l/2026-11-01-a.md",
+        &decision_file(
+            "A",
+            "open",
+            "2026-11-01",
+            "",
+            "**Rests on:** [[2026-11-02-b]]",
+        ),
+    );
+    put(
+        &fx,
+        "docs/trackers/ledgers/s/2026-11-02-b.md",
+        &decision_file(
+            "B",
+            "superseded",
+            "2026-11-02",
+            &superseded_on("2026-11-02", "2026-11-10"),
+            "",
+        ),
+    );
+    // `c` of box `s` names `a` as where it came from (a backward label), so `a` is loaded into
+    // the check of `s` and must still not be a finding of `s`.
+    put(
+        &fx,
+        "docs/trackers/ledgers/s/2026-11-03-c.md",
+        &decision_file(
+            "C",
+            "open",
+            "2026-11-03",
+            "",
+            "**Promoted from:** [[2026-11-01-a]]",
+        ),
+    );
+    commit_all(&fx);
+
+    let out = boxed(&fx, &["l", "check"]);
+    let shown = text(&out.stdout);
+    assert_eq!(out.status.code(), Some(1), "{shown}{}", text(&out.stderr));
+    assert!(
+        shown.contains("- docs/trackers/ledgers/l/2026-11-01-a.md: suspect: rests on [[2026-11-02-b]], which was superseded\n"),
+        "{shown}"
+    );
+    let out = boxed(&fx, &["s", "check"]);
+    let shown = text(&out.stdout);
+    assert_eq!(out.status.code(), Some(0), "{shown}{}", text(&out.stderr));
+    assert!(shown.contains("no findings."), "{shown}");
+    // The same finding in `--json`, as an array of strings.
+    let out = boxed(&fx, &["l", "check", "--json"]);
+    let v: serde_json::Value = serde_json::from_slice(&out.stdout).unwrap();
+    assert_eq!(v["suspect"].as_array().unwrap().len(), 1, "{v}");
+    assert!(v["suspect"][0].is_string(), "{v}");
+    assert_eq!(v["supersedes_target_live"], serde_json::json!([]), "{v}");
+}
+
+#[test]
+fn the_open_view_flags_a_suspect_decision_and_lists_a_suspect_done_decision() {
+    let fx = repo_fixture();
+    put(&fx, "src/lib.rs", LIB_RS);
+    put(&fx, "docs/trackers/ledgers/l/readme.md", DECISION_BOX);
+    put(
+        &fx,
+        "docs/trackers/ledgers/l/2026-11-01-live.md",
+        &decision_file(
+            "Live",
+            "open",
+            "2026-11-01",
+            &anchors_of(LIB_RS, "src/lib.rs#alpha"),
+            "",
+        ),
+    );
+    put(
+        &fx,
+        "docs/trackers/ledgers/l/2026-11-02-carried.md",
+        &decision_file(
+            "Carried",
+            "done",
+            "2026-11-02",
+            &format!(
+                "closed: 2026-11-03\n{}",
+                anchors_of(LIB_RS, "src/lib.rs#beta")
+            ),
+            "",
+        ),
+    );
+    put(
+        &fx,
+        "docs/trackers/ledgers/l/2026-11-03-steady.md",
+        &decision_file("Steady", "done", "2026-11-03", "closed: 2026-11-03\n", ""),
+    );
+    commit_all(&fx);
+    // Both anchored functions change after the commit.
+    put(
+        &fx,
+        "src/lib.rs",
+        &LIB_RS.replace("1\n", "10\n").replace("2\n", "20\n"),
+    );
+
+    let out = boxed(&fx, &["l"]);
+    let shown = text(&out.stdout);
+    assert_eq!(out.status.code(), Some(0), "{shown}{}", text(&out.stderr));
+    assert!(
+        shown.contains("- [[2026-11-01-live]] Live: open since 2026-11-01, SUSPECT: anchor src/lib.rs#alpha changed\n"),
+        "{shown}"
+    );
+    assert!(
+        shown.contains("- [[2026-11-02-carried]] Carried: done since 2026-11-02, SUSPECT: anchor src/lib.rs#beta changed\n"),
+        "a suspect done decision is hot: {shown}"
+    );
+    assert!(
+        !shown.contains("steady"),
+        "a done decision that is not suspect is not hot: {shown}"
+    );
+}
+
+/// The `statuses:` block of the front matter of a readme of this repository, one `name: class`
+/// pair per line.
+fn repository_statuses(readme: &str) -> Vec<String> {
+    let path = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join(readme);
+    let body = std::fs::read_to_string(&path).unwrap_or_else(|e| panic!("{}: {e}", path.display()));
+    let front = body
+        .strip_prefix("---\n")
+        .and_then(|rest| rest.split_once("\n---\n"))
+        .unwrap_or_else(|| panic!("{readme}: no front matter"))
+        .0;
+    front
+        .lines()
+        .skip_while(|l| *l != "statuses:")
+        .skip(1)
+        .take_while(|l| l.starts_with("  "))
+        .map(|l| l.trim().to_string())
+        .collect()
+}
+
+/// `supersede` closes an old decision as `superseded`, and it refuses a box whose readme does not
+/// declare that status terminal. A box of this repository that holds decisions must declare it.
+#[test]
+fn the_decision_boxes_of_this_repository_declare_superseded() {
+    for readme in [
+        "docs/trackers/ledgers/horizon/readme.md",
+        "docs/trackers/streams/residuals/readme.md",
+        "docs/trackers/streams/context-migration/readme.md",
+    ] {
+        let statuses = repository_statuses(readme);
+        assert!(
+            statuses.iter().any(|s| s == "superseded: terminal"),
+            "{readme} declares no `superseded: terminal`: {statuses:?}"
+        );
+        let body =
+            std::fs::read_to_string(std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join(readme))
+                .unwrap();
+        assert!(
+            body.lines().any(|l| l == "- decision"),
+            "{readme} does not declare the kind decision"
+        );
+    }
 }
