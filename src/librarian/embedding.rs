@@ -242,6 +242,16 @@ impl EmbeddingService {
             .ok_or_else(|| anyhow::anyhow!("embedder returned an empty batch for one input"))
     }
 
+    /// The width of the vectors this service makes. A remote embedder reports 0 until its first
+    /// response, so then `probe` is embedded and its length is the answer; the probe vector is
+    /// compatibility information only, never stored. `Ok(0)` when even the probe came back empty.
+    pub async fn probe_dimensions(&self, probe: &str) -> Result<usize> {
+        match self.embedder.dimensions() {
+            0 => Ok(self.embed_artifact(None, probe).await?.len()),
+            known => Ok(known),
+        }
+    }
+
     /// Embed an artifact, segmenting and mean-pooling when it exceeds the budget.
     ///
     /// Below the budget this is exactly one call — the common case is untouched. Above it,

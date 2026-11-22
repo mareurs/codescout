@@ -220,8 +220,9 @@ async fn flush_batch(
 /// markers in the sidecar FIRST, then [`recreate`](DerivedVectorStore::recreate) it. A crash
 /// between the two leaves vectors without markers, which re-embed: the safe direction.
 ///
-/// Nothing happens when the embedder does not know its width yet (0), when the store holds
-/// nothing (`None`), or when they agree. A probe that fails is named in `report.errors` and the
+/// The embedder's width is learned by a probe embed when it does not report one yet. Nothing
+/// happens when the width stays unknown, when the store holds nothing (`None`), or when they
+/// agree. A probe that fails is named in `report.errors` and the
 /// phase goes on: the upsert then decides, and the dimension stop in the loop caps the cost at one
 /// batch. An `Err` means the mismatch was found and the store could not be brought to the
 /// embedder's size.
@@ -232,10 +233,21 @@ async fn recover_dimension(
     svc: &EmbeddingService,
     report: &mut DerivedEmbedReport,
 ) -> anyhow::Result<()> {
-    let want = svc.embedder.dimensions();
-    if want == 0 {
-        return Ok(());
-    }
+    // A remote embedder knows its width only after its first response: learn it by a probe, as
+    // the backfill does, so the check runs in a process that has embedded nothing yet.
+    let want = match svc
+        .probe_dimensions("codescout derived dimension probe")
+        .await
+    {
+        Ok(0) => return Ok(()),
+        Ok(want) => want,
+        Err(e) => {
+            report.errors.push(format!(
+                "the embedder's vector size could not be learned, so the store's was not checked: {e}"
+            ));
+            return Ok(());
+        }
+    };
     let have = match store.dimension().await {
         Ok(have) => have,
         Err(e) => {
@@ -275,7 +287,8 @@ async fn recover_dimension(
 /// extent of the embed loop.
 ///
 /// An `Err` means the phase could not start (no store, an unreadable derived index, a store or a
-/// sidecar that does not open). Once it has started, an embedder, store or sidecar failure is
+/// sidecar that does not open, or a store whose vector size differs from the embedder's and could
+/// not be brought to it). Once it has started, an embedder, store or sidecar failure is
 /// named in `errors` and the phase goes on.
 ///
 /// A service without a vector cache has no model key; its markers are kept under the empty key, as
@@ -403,12 +416,16 @@ pub async fn run(
         }
     }
     if stopped_on_dimension {
-        report.errors.push(format!(
+        // First, so the sample of `errors` the output carries (the first few) holds it.
+        report.errors.insert(
+            0,
+            format!(
             "the store refused a batch for its vector size (the embedder makes {}-wide vectors): \
              stopped after one batch, so no marker was recorded for the rest; rerun reindex to \
              recreate the store at the embedder's size",
             svc.embedder.dimensions()
-        ));
+        ),
+        );
     }
     // The last, partial batch (empty after a stop).
     let _ = flush_batch(
@@ -1461,9 +1478,16 @@ mod tests {
     }
 
     fn dim_fx(store: Arc<dyn DerivedVectorStore>, dim: usize, entries: usize) -> DimFx {
+        dim_fx_emb(store, CountingEmbedder::new(dim), entries)
+    }
+
+    fn dim_fx_emb(
+        store: Arc<dyn DerivedVectorStore>,
+        emb: Arc<CountingEmbedder>,
+        entries: usize,
+    ) -> DimFx {
         let ledger = ledger(entries);
         let (tmp, root) = opted_in(&[("docs/notes.md", NOTES), ("docs/ledger.md", &ledger)]);
-        let emb = CountingEmbedder::new(dim);
         let cache = Arc::new(VectorCache::in_memory());
         let ctx = ctx_for(
             plain(&root),
@@ -1644,6 +1668,10 @@ mod tests {
         );
         let errs = errors(&d);
         assert!(
+            errs.iter().any(|e| e.contains("stopped after one batch")),
+            "the summary line says the loop stopped: {d}"
+        );
+        assert!(
             errs.iter().any(|e| e.to_lowercase().contains("dimension")),
             "the errors name the dimension: {d}"
         );
@@ -1652,6 +1680,24 @@ mod tests {
             "no marker for a batch that did not land"
         );
         assert_eq!(n(&d, "embedded"), 0, "{d}");
+    }
+
+    // mutation: skip the probe when the embedder's width is 0 (a remote embedder before its
+    // first embed), or probe with a string the embedder is not asked to embed.
+    #[tokio::test]
+    async fn a_remote_embedder_that_learns_its_width_late_still_gets_the_store_recreated() {
+        let store = Arc::new(InMemoryDerivedStore::new().with_dimension(4));
+        let emb = CountingEmbedder::learning(8);
+        assert_eq!(
+            codescout_embed::Embedder::dimensions(&*emb),
+            0,
+            "precondition: the width is not known yet"
+        );
+        let fx = dim_fx_emb(store.clone(), emb, 2);
+        let d = fx.run().await;
+        assert_eq!(store.recreated(), vec![8], "{d}");
+        assert!(errors(&d).is_empty(), "{d}");
+        assert_eq!(n(&d, "embedded"), n(&d, "chunks"), "{d}");
     }
 
     // mutation: recreate whenever the store reports a size.

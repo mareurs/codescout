@@ -1783,13 +1783,9 @@ async fn backfill_chunk_vectors_with(
     // Remote embedders learn their dimensions from their first response.
     // Probe outside the catalog lock and before any catalog write; the probe
     // is compatibility information, never a persisted or reported vector.
-    let expected_dim = match svc.embedder.dimensions() {
-        0 => svc
-            .embed_artifact(None, "codescout backfill dimension probe")
-            .await?
-            .len(),
-        known => known,
-    };
+    let expected_dim = svc
+        .probe_dimensions("codescout backfill dimension probe")
+        .await?;
     if expected_dim == 0 {
         anyhow::bail!("embedding dim is 0 — configure an embedder before backfilling");
     }
