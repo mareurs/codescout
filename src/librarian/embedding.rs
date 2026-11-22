@@ -1177,9 +1177,9 @@ mod tests {
     /// calls `embed_artifact_cached`.
     ///
     /// The bare calls are exactly the seam's two (the pass-through of a service without a cache,
-    /// and the miss path) and the probe. The cached calls are the reindex tool's drain and the
-    /// two sites of the indexer (the backfill and `index_repo`), so a site that loses its call
-    /// cannot pass: the absence check on bare calls alone is monotone under removal.
+    /// and the miss path) and the probe. The cached calls are the reindex tool's drain, its
+    /// derived phase and the two sites of the indexer (the backfill and `index_repo`), so a site
+    /// that loses its call cannot pass: the absence check on bare calls alone is monotone under removal.
     ///
     /// Named blind spots:
     /// - Production code that sits after an inline `mod tests {` is not scanned. The behavioural
@@ -1255,12 +1255,13 @@ mod tests {
         let want_cached: BTreeMap<String, usize> = [
             ("src/librarian/indexer.rs".to_string(), 2),
             ("src/librarian/tools/reindex.rs".to_string(), 1),
+            ("src/librarian/tools/reindex_derived.rs".to_string(), 1),
         ]
         .into();
         assert_eq!(
             cached, want_cached,
-            "the three embed sites that go through the vector cache: the reindex drain, the \
-             backfill and `index_repo`. A site that loses its call embeds around the cache"
+            "the four embed sites that go through the vector cache: the reindex drain, the \
+             derived reindex phase, the backfill and `index_repo`. A site that loses its call embeds around the cache"
         );
     }
 }
