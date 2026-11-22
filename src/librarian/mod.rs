@@ -23,6 +23,7 @@ pub mod augmentation_sidecar;
 
 pub mod artifact_store;
 pub mod derived;
+pub mod embed_text;
 pub mod embedding;
 pub mod entry_token;
 pub mod freshness;

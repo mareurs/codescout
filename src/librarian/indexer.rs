@@ -323,18 +323,14 @@ fn embed_queue_from_chunks(
             // that could not work — only the chunk physically containing the
             // heading was findable by a query about the entry. Costs one line and
             // a re-embed.
-            let text = match &r.entry_token {
-                Some(tok) if !r.content.trim_start().starts_with('#') => {
-                    match titles.get(tok) {
-                        Some(title) => format!("{tok} — {title}\n\n{}", r.content),
-                        // No title means the token came from scope rather than
-                        // from a heading in this body — keep the old bare-token
-                        // form rather than inventing one.
-                        None => format!("{tok}\n\n{}", r.content),
-                    }
-                }
-                _ => r.content,
-            };
+            let text = crate::librarian::embed_text::compose(
+                r.entry_token.as_deref(),
+                r.entry_token
+                    .as_deref()
+                    .and_then(|tok| titles.get(tok))
+                    .map(String::as_str),
+                &r.content,
+            );
             let input_hash =
                 crate::librarian::catalog::chunk::embed_input_hash(title.as_deref(), &text);
             EmbedQueueItem {
@@ -2578,6 +2574,97 @@ kind = "memory"
             )
             .unwrap();
         assert_eq!(n, 1, "the chunk rows were replaced, not appended to");
+    }
+    /// The derived index's chunk rows compose to the SAME `input_hash`es the old catalog's
+    /// embed queue computes for the same file, so a vector filled from either is reusable by
+    /// the other. Both chunkers call `build_chunks` at 2,048 characters; this pins that they
+    /// still agree, and that `compose` is the one rule over both.
+    ///
+    /// LOAD-BEARING: the second entry is longer than the chunk budget, so it has a
+    /// continuation chunk that takes the prefix arm of `compose`. A fixture of short entries
+    /// would pass with `compose` returning the content unchanged.
+    #[test]
+    fn derived_chunks_compose_to_the_old_input_hashes() {
+        use crate::librarian::catalog::chunk::embed_input_hash;
+        use crate::librarian::derived::testkit::build_files;
+        use crate::librarian::embed_text::compose;
+        use crate::librarian::entry_token::entry_titles_by_token;
+        use std::collections::BTreeSet;
+
+        let line = "aaaa bbbb cccc dddd eeee\n";
+        let doc = format!(
+            "---\ntitle: Parity Ledger\n---\n\n## F-1 — short entry\n\nalpha\n\n\
+             ## F-2 — long entry\n\n{}",
+            line.repeat(120)
+        );
+        let title = "Parity Ledger";
+
+        // Old path.
+        let cat = Catalog::open_in_memory().unwrap();
+        artifact::upsert(
+            &cat,
+            &crate::librarian::catalog::artifact::TestArtifactRowBuilder::new("a")
+                .with_kind("tracker")
+                .with_status("active")
+                .build(),
+        )
+        .unwrap();
+        let old =
+            embed_queue_items(&cat, "a", Some(title.to_string()), &doc, ChunkGrain::Chunk).unwrap();
+        assert!(
+            old.len() >= 3,
+            "fixture needs a continuation chunk; got {}",
+            old.len()
+        );
+        let old_hashes: BTreeSet<String> = old.iter().map(|i| i.input_hash.clone()).collect();
+
+        // Derived path.
+        let built = build_files(&[("docs/ledger.md", &doc)]);
+        let derived_title: Option<String> = built
+            .conn
+            .query_row(
+                "SELECT title FROM document WHERE rel_path = 'docs/ledger.md'",
+                [],
+                |r| r.get(0),
+            )
+            .unwrap();
+        assert_eq!(derived_title.as_deref(), Some(title));
+        let (_, body) = crate::librarian::frontmatter::parse(&doc).unwrap();
+        let titles = entry_titles_by_token(body);
+        let mut stmt = built
+            .conn
+            .prepare(
+                "SELECT entry_token, content FROM chunk \
+                 WHERE rel_path = 'docs/ledger.md' ORDER BY chunk_ix",
+            )
+            .unwrap();
+        let rows: Vec<(Option<String>, String)> = stmt
+            .query_map([], |r| Ok((r.get(0)?, r.get(1)?)))
+            .unwrap()
+            .collect::<Result<_, _>>()
+            .unwrap();
+        let derived_hashes: BTreeSet<String> = rows
+            .iter()
+            .filter(|(_, content)| !content.trim().is_empty())
+            .map(|(tok, content)| {
+                let text = compose(
+                    tok.as_deref(),
+                    tok.as_deref()
+                        .and_then(|t| titles.get(t))
+                        .map(String::as_str),
+                    content,
+                );
+                embed_input_hash(derived_title.as_deref(), &text)
+            })
+            .collect();
+
+        assert_eq!(
+            derived_hashes,
+            old_hashes,
+            "derived chunks ({}) and old chunks ({}) must compose to the same hashes",
+            rows.len(),
+            old.len()
+        );
     }
 
     /// A mid-entry chunk embeds with its entry's TITLE, not just its token.
