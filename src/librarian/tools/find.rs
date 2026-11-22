@@ -696,6 +696,23 @@ fn unresolved_hint_text(unresolved: usize) -> String {
     )
 }
 
+/// The text of `semantic_exhausted_hint`, for a semantic page that came back short.
+///
+/// `capped` is `SemanticPage::candidates_capped`: the search stopped at its candidate budget, so
+/// farther matches may exist and the page is not the whole answer. Without it the corpus itself ran
+/// out, and the page is every artifact that matches. The two must not share a sentence: the first
+/// used to claim completeness for both.
+fn exhausted_hint(capped: bool) -> &'static str {
+    if capped {
+        "the KNN candidate cap was reached before the page filled -- this page is short, but \
+         farther matches may exist that it does not show. Narrow the semantic query, or list \
+         with the same filter without `semantic`."
+    } else {
+        "the search ran out of candidates before the page filled -- this is every matching \
+         ARTIFACT that exists, not a truncated page."
+    }
+}
+
 pub async fn call(ctx: &ToolContext, args: Value) -> Result<Value> {
     let mut a: Args = serde_json::from_value(args)?;
     // Repair-and-continue: fix the deterministic inverted-leaf filter mistake
@@ -977,7 +994,7 @@ pub async fn call(ctx: &ToolContext, args: Value) -> Result<Value> {
         // correct while this caller passed `max_per_artifact = 1`; see `PageItem`.
         let (semantic_items, starvation, cap_suppressed, unresolved) = match semantic_page {
             Some(page) => {
-                let starvation = (page.widenings, page.exhausted);
+                let starvation = (page.widenings, page.exhausted, page.candidates_capped);
                 let cap_suppressed = page.cap_suppressed;
                 let unresolved = page.unresolved;
                 let items: Vec<PageItem> = page
@@ -1192,7 +1209,7 @@ pub async fn call(ctx: &ToolContext, args: Value) -> Result<Value> {
         // BUG docs/issues/archive/2026-08-27-semantic-find-fills-the-page-past-relevance-with-no-score.md
         let hints = if a.semantic.is_some() {
             let mut h = serde_json::Map::new();
-            if let Some((widenings, exhausted)) = starvation {
+            if let Some((widenings, exhausted, capped)) = starvation {
                 if widenings > 0 {
                     h.insert("semantic_starved".into(), json!(widenings));
                     h.insert(
@@ -1210,11 +1227,11 @@ pub async fn call(ctx: &ToolContext, args: Value) -> Result<Value> {
                     h.insert("semantic_exhausted".into(), json!(true));
                     h.insert(
                         "semantic_exhausted_hint".into(),
-                        json!(
-                            "the KNN cap was reached before the page filled -- this is every \
-                               matching ARTIFACT that exists, not a truncated page."
-                        ),
+                        json!(exhausted_hint(capped)),
                     );
+                    if capped {
+                        h.insert("semantic_candidates_capped".into(), json!(true));
+                    }
                 }
             }
             // Silent at zero, and that silence is the point: on a corpus where
@@ -3067,6 +3084,70 @@ mod tests {
                 .contains("without the filter"),
             "the hint must name the recovery action, not just the condition: {}",
             v["hints"]
+        );
+    }
+
+    /// The KNN candidate cap is a limit of the search, not of the corpus. A selective filter over
+    /// more candidates than the cap holds leaves a short page, and the hint used to say "this is
+    /// every matching ARTIFACT that exists", although two trackers existed that the page did not
+    /// show. The page may be short for that reason; it must not claim to be complete.
+    ///
+    /// The fixture has more notes than the sqlite-vec cap (`max_knn_k` 4096) so the cap is reached
+    /// before the filter finds a tracker.
+    // mutation: pass `false` for the capped state at the call; leave the capped hint as the
+    // exhausted one.
+    #[tokio::test]
+    async fn a_page_short_because_the_candidate_cap_was_reached_does_not_claim_to_be_complete() {
+        let cat = Catalog::open_in_memory().unwrap();
+        for i in 0..4100 {
+            let id = format!("note-{i}");
+            let mut row = sample_row(&id, "Auth Note");
+            row.kind = "note".into();
+            artifact::upsert(&cat, &row).unwrap();
+            seed_vec(&cat, &id, 0);
+        }
+        for i in 0..2 {
+            let id = format!("tracker-{i}");
+            let mut row = sample_row(&id, "Unrelated Tracker");
+            row.kind = "tracker".into();
+            artifact::upsert(&cat, &row).unwrap();
+            seed_vec(&cat, &id, 1);
+        }
+
+        let svc = Arc::new(EmbeddingService::new(Arc::new(MockEmbedder)));
+        let ctx = mk_ctx_with_embedder(cat, svc);
+        let v = call(
+            &ctx,
+            json!({"semantic": "auth login flow", "kind": "tracker", "limit": 2, "scope": "all"}),
+        )
+        .await
+        .unwrap();
+
+        let hints = &v["hints"];
+        assert_eq!(hints["semantic_candidates_capped"], json!(true), "{hints}");
+        let text = hints["semantic_exhausted_hint"]
+            .as_str()
+            .unwrap_or_default();
+        assert!(
+            !text.contains("every matching"),
+            "a capped search cannot claim to have seen every artifact: {text}"
+        );
+    }
+
+    // mutation: return the same text for both states; claim completeness in the capped one.
+    #[test]
+    fn the_exhausted_hint_claims_completeness_only_when_the_corpus_ran_out() {
+        let ran_out = exhausted_hint(false);
+        assert!(
+            ran_out.contains("every matching ARTIFACT that exists"),
+            "{ran_out}"
+        );
+        let capped = exhausted_hint(true);
+        assert!(!capped.contains("every matching"), "{capped}");
+        assert!(capped.contains("farther matches may exist"), "{capped}");
+        assert!(
+            capped.contains("without `semantic`"),
+            "names the recovery: {capped}"
         );
     }
 
