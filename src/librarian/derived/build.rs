@@ -931,6 +931,16 @@ fn relation_rels(text: &str, spans: &[EventSpan]) -> BTreeMap<u32, String> {
         .map(|(line, label)| (line, rel_of_label(&label)))
         .collect()
 }
+/// [`relation_rels`] of `text` over its own event sections: the `rel` the index gives each line of
+/// a relation paragraph. For a reader that judges a line of a document's text as the build does
+/// (the derived `link_scan`'s dead ids on a `**Rests on:**` paragraph, E4d t4m11).
+pub(crate) fn line_rels(text: &str) -> BTreeMap<u32, String> {
+    let spans: Vec<EventSpan> = parse_event_sections_spanned(text)
+        .iter()
+        .map(|(_, span)| *span)
+        .collect();
+    relation_rels(text, &spans)
+}
 
 /// The row of one event section. The source and the payload are stored as `serde_json::to_string`
 /// of the parsed values (key order as written, `preserve_order`), the `mutates` forms as a list

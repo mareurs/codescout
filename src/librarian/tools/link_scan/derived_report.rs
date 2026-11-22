@@ -12,8 +12,12 @@
 //! markdown link to a document of the index, a `<stem>:TOKEN`, and a double-qualified
 //! `<a>:<b>:TOKEN`, found by the old scanner's own extractor (`extract::citation_spans`, kept by
 //! E4d-R5) in the working-tree file of each document. A hit inside a grammar `[[...]]` is not a
-//! legacy form. A bare token that names another document's entry is not counted: the index keeps
-//! no row for it and most such words are prose.
+//! legacy form, nor is a hit in code: the grammar parses no code (spec § grammar "Escape"), so on
+//! this path all code is literal. A bare token that names another document's entry is not
+//! counted: the index keeps no row for it and most such words are prose. A path link's item names
+//! the grammar form to use (`cite_as`) as the `[[key]]` of the document it resolves to, and a
+//! `<stem>:TOKEN`'s as the `[[key:TOKEN]]` of the one document with that file stem; `cite_as` is
+//! null where that key is shared or several documents have the stem.
 //!
 //! A 16-hex id takes the verdict `audit_doc_refs` gives it (`legacy_id_verdict`, E4d-R7, P1),
 //! against the same machine-wide set of the old catalog's ids: the document's own id is skipped
@@ -22,7 +26,8 @@
 //! index gives that document a key no other document holds); an id a non-empty catalog does not
 //! hold is a `dead_id`, counted in `counts.dangling` as the old scanner counted it
 //! (`Outcome::Dangling`) and named apart there by `counts.dangling_dead_ids`, and in
-//! `counts.rests_on_unresolvable` when it is written on a `**Rests on:**` line. An empty or
+//! `counts.rests_on_unresolvable` when it is written in a `**Rests on:**` paragraph, by the rule
+//! the index gives an edge its `rel` (`derived::build::line_rels`). An empty or
 //! unreadable catalog calls no id dead, as `audit_doc_refs` does not.
 
 use std::collections::{BTreeSet, HashMap, HashSet};
@@ -56,10 +61,12 @@ pub(super) const SCOPE_REFUSAL: &str = "link_scan on this checkout reads its der
 
 const HINT: &str = "report of this checkout's derived index: citation edges come from the files \
      on every read, so there is nothing to write. Fix a dangling, ambiguous or malformed citation \
-     by editing its file; cite a legacy form as [[key]] or [[key:TOKEN]]. A 16-hex id is split as \
-     audit_doc_refs judges it: one the old catalog holds is a hex_id, cited as its cite_as where \
-     the index names its document; one a non-empty old catalog does not hold is a dead_id, also \
-     counted in dangling (dangling_dead_ids). An empty or unreadable old catalog calls no id dead.";
+     by editing its file; cite a hex_id, path_link or stem_token as its cite_as, the [[key]] or \
+     [[key:TOKEN]] of the document it names; a null cite_as means the key is shared, the stem is \
+     not unique, or the form names no keyed document of the index. A 16-hex id is split as \
+     audit_doc_refs judges it: one the old catalog holds is a hex_id; one a non-empty old catalog \
+     does not hold is a dead_id, also counted in dangling (dangling_dead_ids). An empty or \
+     unreadable old catalog calls no id dead. Code is literal: no form in code is counted.";
 
 /// The report's arms, each the `edge.kind`s it reads.
 const DANGLING: [&str; 2] = ["unknown_key", "undefined_token"];
@@ -201,9 +208,11 @@ fn build(
         Ok(Value::Object(obj))
     })?;
 
-    // The grammar form of each live id: the `[[key]]` of its document, where the old catalog
-    // places it in this checkout (or, in a linked-worktree session, at the same path of the main
-    // checkout) and the index gives that path a key no other document holds.
+    // The grammar form of each legacy form that names a document (`CITED_AS`), where the index
+    // gives that document a key no other document holds: a live id's `[[key]]`, where the old
+    // catalog places the id in this checkout (or, in a linked-worktree session, at the same path
+    // of the main checkout); a path link's `[[key]]`, of the document it resolves to; a
+    // `<stem>:TOKEN`'s `[[key:TOKEN]]`, of the one document with that file stem.
     let live_ids: BTreeSet<&str> = legacy
         .iter()
         .filter(|h| h.form == HEX_ID)
@@ -224,9 +233,20 @@ fn build(
         .filter_map(|(rel, k)| Some((rel.as_str(), k.as_deref()?)))
         .filter(|(_, k)| holders.get(k) == Some(&1))
         .collect();
-    let cite_as = |raw: &str| -> Option<String> {
-        let key = key_at.get(rel_of.get(raw)?.as_str())?;
-        Some(format!("[[{key}]]"))
+    let cite_as = |hit: &LegacyHit| -> Option<String> {
+        match hit.form {
+            HEX_ID => {
+                let key = key_at.get(rel_of.get(&hit.raw)?.as_str())?;
+                Some(format!("[[{key}]]"))
+            }
+            "path_link" => Some(format!("[[{}]]", key_at.get(hit.target.as_deref()?)?)),
+            "stem_token" => {
+                let key = key_at.get(hit.target.as_deref()?)?;
+                let (_, token) = hit.raw.rsplit_once(':')?;
+                Some(format!("[[{key}:{token}]]"))
+            }
+            _ => None,
+        }
     };
 
     let mut per_form: Map<String, Value> = FORMS.iter().map(|f| ((*f).into(), json!(0))).collect();
@@ -239,8 +259,8 @@ fn build(
         obj.insert("line".into(), json!(hit.line));
         obj.insert("form".into(), json!(hit.form));
         obj.insert("raw".into(), json!(hit.raw));
-        if hit.form == HEX_ID {
-            obj.insert("cite_as".into(), json!(cite_as(&hit.raw)));
+        if CITED_AS.contains(&hit.form) {
+            obj.insert("cite_as".into(), json!(cite_as(hit)));
         }
         Ok(Value::Object(obj))
     })?;
@@ -330,6 +350,10 @@ fn cited(c: &CitationEdge) -> String {
 /// The form of a 16-hex id the old catalog holds, and of one a non-empty catalog does not.
 const HEX_ID: &str = "hex_id";
 const DEAD_ID: &str = "dead_id";
+/// The legacy forms whose item carries `cite_as`: the grammar form to use, or null where the
+/// document's key is shared or (for a `<stem>:TOKEN`) several documents have the stem. A dead id
+/// names no document, and a double-qualified token has no grammar form.
+const CITED_AS: [&str; 3] = [HEX_ID, "path_link", "stem_token"];
 
 /// One legacy form in a document.
 struct LegacyHit {
@@ -337,7 +361,11 @@ struct LegacyHit {
     line: u32,
     form: &'static str,
     raw: String,
-    /// The hit is written on a `**Rests on:**` line.
+    /// The document of the index the form names, for its grammar form (`cite_as`): for a path
+    /// link the document it resolves to, for a `<stem>:TOKEN` the one document with that file stem
+    /// (`None` when several have it). A 16-hex id is named through the old catalog instead.
+    target: Option<String>,
+    /// The hit is written on a line of a `**Rests on:**` paragraph.
     rests_on: bool,
 }
 
@@ -358,7 +386,9 @@ impl Dangling<'_> {
 }
 
 /// The legacy forms of every document, by path (byte order), then line, form and text; and the
-/// number of documents whose file could not be read.
+/// number of documents whose file could not be read. A hit in code is none: with a derived index
+/// all code is literal (spec § grammar "Escape"), and `citation_spans` already skips fenced and
+/// indented code, so a hit it marks `in_code` (inline code) is dropped here.
 fn legacy_forms(
     documents: &[(String, Option<String>)],
     git_root: &Path,
@@ -367,6 +397,14 @@ fn legacy_forms(
     live: Option<&HashSet<String>>,
 ) -> (Vec<LegacyHit>, usize) {
     let paths: BTreeSet<&str> = documents.iter().map(|(p, _)| p.as_str()).collect();
+    // File stem -> the documents with that stem: a `<stem>:TOKEN` names a document only where its
+    // stem is one document's (the old scanner's `by_stem`, read over the index's documents).
+    let mut by_stem: HashMap<&str, Vec<&str>> = HashMap::new();
+    for rel in paths.iter().copied() {
+        if let Some(stem) = Path::new(rel).file_stem().and_then(|s| s.to_str()) {
+            by_stem.entry(stem).or_default().push(rel);
+        }
+    }
     let mut hits = Vec::new();
     let mut unreadable = 0usize;
     for (rel_path, _) in documents {
@@ -380,8 +418,14 @@ fn legacy_forms(
             .filter(|r| text.get(r.clone()).is_some_and(|t| t.starts_with("[[")))
             .collect();
         let own_id = ids.id_for(rel_path);
+        // The `rel` the index gives each line of a relation paragraph, read once per document and
+        // only when a dead id needs it.
+        let mut rels: Option<std::collections::BTreeMap<u32, String>> = None;
         let mut here: Vec<LegacyHit> = Vec::new();
         for span in extract::citation_spans(&text) {
+            if span.in_code {
+                continue;
+            }
             let Some(mut form) = form_of(span.kind) else {
                 continue;
             };
@@ -392,6 +436,7 @@ fn legacy_forms(
             if in_grammar {
                 continue;
             }
+            let mut target = None;
             let counted = match span.kind {
                 CitationKind::ArtifactId => match legacy_id_verdict(&span.raw, &own_id, live) {
                     Verdict::Resolved => false,
@@ -401,22 +446,35 @@ fn legacy_forms(
                     }
                     _ => true,
                 },
-                CitationKind::RelPathLink => link_names_a_document(rel_path, &span.raw, &paths),
+                CitationKind::RelPathLink => {
+                    target = linked_document(rel_path, &span.raw, &paths);
+                    target.is_some()
+                }
+                CitationKind::CrossRepoToken => {
+                    target = span.raw.rsplit_once(':').and_then(|(stem, _)| {
+                        match by_stem.get(stem).map(Vec::as_slice) {
+                            Some([only]) => Some((*only).to_owned()),
+                            _ => None,
+                        }
+                    });
+                    true
+                }
                 _ => true,
             };
             if counted {
-                // Only a dead id needs it, for `rests_on_unresolvable`.
+                // Only a dead id needs it, for `rests_on_unresolvable`: the index's own rule for
+                // the line (`derived::build::line_rels`).
                 let rests_on = form == DEAD_ID
-                    && span
-                        .line
-                        .checked_sub(1)
-                        .and_then(|i| text.lines().nth(i as usize))
-                        .is_some_and(|l| l.contains("**Rests on:**"));
+                    && rels
+                        .get_or_insert_with(|| crate::librarian::derived::build::line_rels(&text))
+                        .get(&span.line)
+                        .is_some_and(|rel| rel == "rests_on");
                 here.push(LegacyHit {
                     rel_path: rel_path.clone(),
                     line: span.line,
                     form,
                     raw: span.raw,
+                    target,
                     rests_on,
                 });
             }
@@ -427,15 +485,15 @@ fn legacy_forms(
     (hits, unreadable)
 }
 
-/// Whether a markdown link target written in the document at `src_rel` names a document of the
-/// index: read from the repository root first (the house style), then from the citing file's
-/// directory, as the old scanner reads it.
-fn link_names_a_document(src_rel: &str, target: &str, paths: &BTreeSet<&str>) -> bool {
+/// The document of the index a markdown link target written in the document at `src_rel` names:
+/// read from the repository root first (the house style), then from the citing file's directory,
+/// as the old scanner reads it; `None` when it names none.
+fn linked_document(src_rel: &str, target: &str, paths: &BTreeSet<&str>) -> Option<String> {
     let dir = src_rel.rsplit_once('/').map_or("", |(dir, _)| dir);
     ["", dir]
         .iter()
         .filter_map(|base| joined(base, target))
-        .any(|candidate| paths.contains(candidate.as_str()))
+        .find(|candidate| paths.contains(candidate.as_str()))
 }
 
 /// `base` (a repository-relative directory, `""` for the root) joined with `rel`, its `.` and `..`

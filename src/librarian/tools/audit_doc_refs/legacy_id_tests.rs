@@ -307,3 +307,57 @@ async fn a_patch_id_span_is_skipped_while_an_unlabelled_control_token_is_reporte
         "the labelled patch-id is no citation, the control is a legacy id: {answer}"
     );
 }
+/// Final review I1 (t4m13), the `audit_doc_refs` half: the note names a document's `[[key]]` only
+/// where no other document holds that key, as `link_scan`'s `cite_as` does for the same input
+/// (`derived_report_tests::link_scan_gives_no_cite_as_for_the_hex_id_of_a_document_whose_key_is_shared`).
+/// A hex id of a document whose key is shared keeps the plain remedy; the control, the id of a
+/// document whose key is its own, is told that key.
+// mutation: drop the shared-key skip in `name_legacy_ids`.
+#[tokio::test]
+async fn a_hex_id_of_a_document_whose_key_is_shared_gets_no_key_advice() {
+    let (_tmp, root) = opted_in(&[
+        ("docs/plan.md", PLAN),
+        ("docs/dup/same.md", PLAN),
+        ("docs/other/same.md", PLAN),
+    ]);
+    let plan = id_at(&root, "docs/plan.md");
+    let same = id_at(&root, "docs/dup/same.md");
+    write(
+        &root,
+        "docs/notes.md",
+        &format!("Shared `{same}`.\n\nUnique `{plan}`.\n"),
+    );
+    let ctx = derived_ctx(
+        plain(&root),
+        &[row(&root, "docs/plan.md"), row(&root, "docs/dup/same.md")],
+    );
+
+    let answer = audit(&ctx, &["docs/notes.md"], "high").await;
+    let notes: Vec<(String, String, String)> = id_findings(&answer)
+        .iter()
+        .map(|f| {
+            (
+                f["raw_ref"].as_str().unwrap_or_default().to_owned(),
+                f["verdict"].as_str().unwrap_or_default().to_owned(),
+                f["notes"].as_str().unwrap_or_default().to_owned(),
+            )
+        })
+        .collect();
+
+    assert_eq!(
+        notes,
+        vec![
+            (
+                same.clone(),
+                "legacy_id".to_owned(),
+                super::resolver::LEGACY_ID_REMEDY.to_owned()
+            ),
+            (
+                plan.clone(),
+                "legacy_id".to_owned(),
+                super::resolver::legacy_id_note("plan")
+            ),
+        ],
+        "{answer}"
+    );
+}

@@ -864,7 +864,8 @@ async fn call_with_index_cap(
 /// names its key. Both reads are skipped unless some finding needs them: a `LegacyId` finding
 /// whose id the catalog does not hold (an empty or unreadable catalog, CI's case) has no document
 /// to name, so a run with none of the other kind opens neither the catalog's row nor the index.
-/// A document outside this checkout, or one the index gives no key, keeps the plain remedy.
+/// A document outside this checkout, one the index gives no key, or one whose key another document
+/// also holds keeps the plain remedy.
 ///
 /// Best effort, and that is the contract: the finding is already `LegacyId`, `Low`, and resolved,
 /// and a failed index read must not fail the audit over a hint. The cause is logged at `warn`.
@@ -905,10 +906,14 @@ async fn name_legacy_ids(
         .cloned()
         .collect();
     let keys = super::get_derived::read_fresh(project, move |fresh| {
+        // A key another document also holds names neither document alone: such a document keeps
+        // the plain remedy, as `link_scan` gives it no `cite_as` and `NodeNames` no key.
+        let shared = crate::librarian::derived::query::shared_keys(&fresh.conn)?;
         let mut keys: HashMap<String, String> = HashMap::new();
         for rel in rels {
             if let Some(key) = crate::librarian::derived::query::document_at(&fresh.conn, &rel)?
                 .and_then(|d| d.key)
+                .filter(|key| !shared.contains(key))
             {
                 keys.insert(rel, key);
             }

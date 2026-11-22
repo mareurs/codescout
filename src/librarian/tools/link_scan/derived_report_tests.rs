@@ -147,7 +147,7 @@ async fn link_scan_write_is_refused_on_the_derived_path_with_the_remedy_and_writ
 const CITING: &str = "# A\n\n## L-1 — local\n\nSee [[target]] and L-1.\nUnknown [[nokey]].\n\
      Undefined [[target:Z-9]].\nShared [[same]].\nAmbiguous [[logs:F-1]].\n\
      Elsewhere [[other-repo/target]].\nMalformed [[Bad Key!]].\n\
-     Legacy `0123456789abcdef`, [t](target.md), [m](missing.md) and target:F-1, grammar [[target:F-1]].\n";
+     Legacy 0123456789abcdef, [t](target.md), [m](missing.md) and target:F-1, grammar [[target:F-1]].\n";
 
 fn citing_fixture() -> (tempfile::TempDir, std::path::PathBuf) {
     opted_in(&[
@@ -224,14 +224,19 @@ async fn link_scan_report_on_the_derived_path_counts_dangling_from_edge_kinds() 
     // known document to name (E4d-R7, Fix round 1).
     let mut hex = legacy("hex_id", "0123456789abcdef");
     hex["cite_as"] = Value::Null;
+    // Final review I2: a path link and a `<stem>:TOKEN` name their grammar form too.
+    let mut link = legacy("path_link", "target.md");
+    link["cite_as"] = json!("[[target]]");
+    let mut stem = legacy("stem_token", "target:F-1");
+    stem["cite_as"] = json!("[[target:F-1]]");
     assert_eq!(
         out["legacy_forms"],
         json!({
             "hex_id": 1, "dead_id": 0, "path_link": 1, "stem_token": 1, "double_qualified": 0,
             "items": [
                 hex,
-                legacy("path_link", "target.md"),
-                legacy("stem_token", "target:F-1"),
+                link,
+                stem,
             ],
         }),
         "{out:#}"
@@ -250,8 +255,8 @@ async fn link_scan_report_on_the_derived_path_counts_dangling_from_edge_kinds() 
 /// A document quoting a live 16-hex id (the old catalog's row of `docs/target.md`), two dead ones
 /// (one on a `**Rests on:**` line), its own id, and an unknown key. `{T}` and `{A}` are filled
 /// with the ids of `docs/target.md` and `docs/a.md`.
-const HEX_CITING: &str = "# A\n\nLive `{T}` and dead `0123456789abcdef`, own `{A}`.\n\
-     Unknown [[nokey]].\n\n**Rests on:** `fedcba9876543210`\n";
+const HEX_CITING: &str = "# A\n\nLive {T} and dead 0123456789abcdef, own {A}.\n\
+     Unknown [[nokey]].\n\n**Rests on:** fedcba9876543210\n";
 
 /// The hex fixture: `docs/a.md` ([`HEX_CITING`]) and `docs/target.md`. The text needs the root,
 /// so the files are written after `opted_in` commits the `.gitignore`; the index reads the
@@ -359,7 +364,7 @@ async fn link_scan_in_a_linked_worktree_names_the_key_of_a_main_checkout_id() {
     let (_tmp, main, wt, project) =
         crate::librarian::derived::testkit::linked_worktree(&[("docs/target.md", "# Target\n")]);
     let id = id_at(&main, "docs/target.md");
-    std::fs::write(wt.join("docs/a.md"), format!("# A\n\nSee `{id}`.\n")).unwrap();
+    std::fs::write(wt.join("docs/a.md"), format!("# A\n\nSee {id}.\n")).unwrap();
     let ctx = derived_ctx(project, &[row(&main, "docs/target.md")]);
 
     let out = super::call(&ctx, json!({})).await.unwrap();
@@ -634,4 +639,155 @@ async fn a_bare_token_naming_another_documents_entry_makes_no_edge_and_the_guide
             "the text `{sel}` is delivered says `{CLAUSE}`:\n{text}"
         );
     }
+}
+/// One legacy-form item of `docs/a.md` (key `a`), with its `cite_as` where the form carries one.
+fn item_of_a(line: u32, form: &str, raw: &str, cite_as: Option<Value>) -> Value {
+    let mut item = json!({"key": "a", "rel_path": "docs/a.md", "line": line, "form": form,
+                          "raw": raw});
+    if let Some(cite_as) = cite_as {
+        item["cite_as"] = cite_as;
+    }
+    item
+}
+
+/// Final review I1 (t4m13), the `link_scan` half: a 16-hex id of a document whose key another
+/// document also holds gets `cite_as: null` (that key names neither holder alone), and the id of a
+/// document whose key is its own gets that `[[key]]`. `audit_doc_refs` gives the same answer for the
+/// same input (`legacy_id_tests::a_hex_id_of_a_document_whose_key_is_shared_gets_no_key_advice`).
+// mutation: give `cite_as` the key whatever its holder count (drop the `holders == 1` filter).
+#[tokio::test]
+async fn link_scan_gives_no_cite_as_for_the_hex_id_of_a_document_whose_key_is_shared() {
+    let (_tmp, root) = opted_in(&[
+        ("docs/plan.md", "# Plan\n"),
+        ("docs/dup/same.md", "# one\n"),
+        ("docs/other/same.md", "# two\n"),
+    ]);
+    let plan = id_at(&root, "docs/plan.md");
+    let same = id_at(&root, "docs/dup/same.md");
+    std::fs::write(
+        root.join("docs/a.md"),
+        format!("# A\n\nShared {same}.\nUnique {plan}.\n"),
+    )
+    .unwrap();
+    let ctx = derived_ctx(
+        plain(&root),
+        &[row(&root, "docs/plan.md"), row(&root, "docs/dup/same.md")],
+    );
+
+    let out = super::call(&ctx, json!({})).await.unwrap();
+
+    assert_eq!(
+        out["legacy_forms"]["items"],
+        json!([
+            item_of_a(3, "hex_id", &same, Some(Value::Null)),
+            item_of_a(4, "hex_id", &plan, Some(json!("[[plan]]"))),
+        ]),
+        "{out:#}"
+    );
+}
+
+/// Final review I2 (spec § grammar: "`link_scan` reports them as lint with the grammar form to
+/// use"): a markdown link to a document of the index takes that document's `[[key]]`, and a
+/// `<stem>:TOKEN` takes `[[key:TOKEN]]` of the one document whose file stem is `<stem>`. `cite_as`
+/// is null where the key is shared or several documents have the stem, and the hint says so.
+// mutation: give a path link no `cite_as`; give a shared key's document its key; give a stem that
+// several documents have the key of the first.
+#[tokio::test]
+async fn link_scan_gives_path_links_and_stem_tokens_the_grammar_form_to_use() {
+    let (_tmp, root) = opted_in(&[
+        (
+            "docs/a.md",
+            "# A\n\nLinks [p](plan.md) and [s](dup/same.md).\nTokens plan:F-1 and same:F-2.\n",
+        ),
+        ("docs/plan.md", "# Plan\n\n## F-1 — one\n"),
+        ("docs/dup/same.md", "# one\n\n## F-2 — two\n"),
+        ("docs/other/same.md", "# two\n"),
+    ]);
+    let ctx = derived_ctx(plain(&root), &[]);
+
+    let out = super::call(&ctx, json!({})).await.unwrap();
+
+    assert_eq!(
+        out["legacy_forms"]["items"],
+        json!([
+            item_of_a(3, "path_link", "dup/same.md", Some(Value::Null)),
+            item_of_a(3, "path_link", "plan.md", Some(json!("[[plan]]"))),
+            item_of_a(4, "stem_token", "plan:F-1", Some(json!("[[plan:F-1]]"))),
+            item_of_a(4, "stem_token", "same:F-2", Some(Value::Null)),
+        ]),
+        "{out:#}"
+    );
+    let hint = out["hint"].as_str().unwrap_or_default();
+    assert!(
+        hint.contains("a null cite_as") && hint.contains("shared") && hint.contains("not unique"),
+        "the hint says what a null cite_as means: {hint}"
+    );
+}
+
+/// Final review I3 (t4m6): with a derived index all code is literal (the grammar parses no code,
+/// spec § grammar "Escape"), so a legacy form in inline code or in a fenced block is no lint item,
+/// and a dead id there is not dangling. The same forms in prose are.
+// mutation: keep the inline-code hits (drop the `in_code` skip in `legacy_forms`).
+#[tokio::test]
+async fn link_scan_counts_no_legacy_form_written_in_code() {
+    let text = "# A\n\nExample `[[target:F-1]]` and `0123456789abcdef`.\n\n```\n\
+                target:F-1 and fedcba9876543210\n```\n\nReal target:F-1 and fedcba9876543210.\n";
+    let (_tmp, root) = opted_in(&[
+        ("docs/a.md", text),
+        ("docs/target.md", "# Target\n\n## F-1 — entry\n"),
+    ]);
+    let ctx = derived_ctx(plain(&root), &[row(&root, "docs/target.md")]);
+
+    let out = super::call(&ctx, json!({})).await.unwrap();
+
+    assert_eq!(
+        out["legacy_forms"]["items"],
+        json!([
+            item_of_a(9, "dead_id", "fedcba9876543210", None),
+            item_of_a(9, "stem_token", "target:F-1", Some(json!("[[target:F-1]]"))),
+        ]),
+        "{out:#}"
+    );
+    let counts = &out["counts"];
+    assert_eq!(
+        (
+            &counts["dangling"],
+            &counts["dangling_dead_ids"],
+            &counts["legacy_forms"],
+        ),
+        (&json!(1), &json!(1), &json!(2)),
+        "{out:#}"
+    );
+}
+
+/// t4m11: a dead id counts in `rests_on_unresolvable` by the rule the index gives an edge its
+/// `rests_on` rel (`relation_labels` and `rel_of_label`, through `derived::build::line_rels`): a
+/// continuation line of a wrapped `**Rests on:**` paragraph is part of it; a list item, a quote and
+/// a prose line that only contain the text are not.
+// mutation: judge the line by `contains("**Rests on:**")` again.
+#[tokio::test]
+async fn a_dead_id_rests_on_by_the_rule_the_index_builds_rests_on_edges_with() {
+    let text = "# A\n\n**Rests on:** [[target]] and\nfedcba9876543210\n\n\
+                - **Rests on:** 0123456789abcdef\n\n> **Rests on:** 1111111111111111\n\n\
+                Prose **Rests on:** 2222222222222222\n";
+    let (_tmp, root) = opted_in(&[("docs/a.md", text), ("docs/target.md", "# Target\n")]);
+    let ctx = derived_ctx(plain(&root), &[row(&root, "docs/target.md")]);
+
+    let out = super::call(&ctx, json!({})).await.unwrap();
+
+    let dead = |line: u32, raw: &str, rel: &str| {
+        json!({"key": "a", "rel_path": "docs/a.md", "line": line, "kind": "dead_id",
+               "cited": raw, "rel": rel})
+    };
+    assert_eq!(
+        out["dangling"],
+        json!([
+            dead(4, "fedcba9876543210", "rests_on"),
+            dead(6, "0123456789abcdef", "cites"),
+            dead(8, "1111111111111111", "cites"),
+            dead(10, "2222222222222222", "cites"),
+        ]),
+        "{out:#}"
+    );
+    assert_eq!(out["counts"]["rests_on_unresolvable"], json!(1), "{out:#}");
 }
