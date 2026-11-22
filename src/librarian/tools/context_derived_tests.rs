@@ -85,12 +85,22 @@ struct Fx {
 /// No old artifact store: a call that fell to the old semantic path is refused for the missing
 /// backend, so an answer is the derived path's.
 async fn fx(files: &[(&str, &str)], old: &[&str], staged: &[(&str, f32)]) -> Fx {
+    fx_with(files, old, staged, InMemoryDerivedStore::new()).await
+}
+
+/// [`fx`] over a given derived store (one with a small `max_knn_k`, say).
+async fn fx_with(
+    files: &[(&str, &str)],
+    old: &[&str],
+    staged: &[(&str, f32)],
+    store: InMemoryDerivedStore,
+) -> Fx {
     let (tmp, root) = opted_in(files);
     let cat = Catalog::open_in_memory().unwrap();
     for rel in old {
         artifact::upsert(&cat, &old_row(&root, rel)).unwrap();
     }
-    let store = Arc::new(InMemoryDerivedStore::new());
+    let store = Arc::new(store);
     for (rel, d) in staged {
         let ids = chunk_ids(&root, rel);
         assert!(!ids.is_empty(), "precondition: {rel} has chunks");
@@ -167,8 +177,9 @@ async fn topic_candidates_come_from_the_derived_vectors_when_opted_in() {
 
 /// A derived hit the old catalog holds no row for is dropped and counted, and the rest of the pack
 /// is as it would be.
-// mutation: keep the hit in the pack (it has no row to pack: `candidates` would count it); drop it
-// without counting it; count every hit.
+// mutation: keep the hit in the pack (it has no row to pack: the rows_map filter drops it, so
+// `candidates` stays 2 and only the counter assertion catches this); drop it without counting it;
+// count every hit.
 #[tokio::test]
 async fn a_derived_hit_with_no_old_id_is_dropped_and_counted() {
     let doc = |t: &str| md("spec", "active", t, "");
@@ -194,6 +205,59 @@ async fn a_derived_hit_with_no_old_id_is_dropped_and_counted() {
     );
     assert_eq!(v["derived_candidates_without_old_id"], json!(1), "{v}");
     assert_eq!(v["overflow"]["candidates"], json!(2), "{v}");
+}
+/// A derived page that stopped at the KNN's budget before finding 51 documents says so: the pack
+/// reports that candidate discovery hit its cap, as the old path does.
+// mutation: drop the `|| page.candidates_capped` (the page holds one hit, far from 51).
+#[tokio::test]
+async fn a_derived_page_that_hit_the_knn_budget_reports_candidates_capped() {
+    let doc = |t: &str| md("spec", "active", t, "");
+    let fx = fx_with(
+        &[("docs/a.md", &doc("A")), ("docs/b.md", &doc("B"))],
+        &["docs/a.md", "docs/b.md"],
+        &[("docs/a.md", 0.1), ("docs/b.md", 0.2)],
+        // The KNN can ask for one candidate only: the page is short because of the budget.
+        InMemoryDerivedStore::new().with_max_knn_k(1),
+    )
+    .await;
+
+    let v = call(&fx.ctx, json!({"topic": TOPIC, "max_tokens": 5000}))
+        .await
+        .unwrap();
+    assert_eq!(included(&v), [id_at(&fx.root, "docs/a.md")], "{v}");
+    assert_eq!(v["overflow"]["candidates_capped"], json!(true), "{v}");
+}
+
+/// 51 hits of which one has no old row: the drop frees a slot, so 50 candidates remain, the drop is
+/// counted, and with no more than 50 left (and a page that was not short) discovery is not capped.
+// mutation: truncate to 50 before dropping (49 candidates remain); read `candidates_capped` before
+// the drop (51 > 50 reports capped).
+#[tokio::test]
+async fn a_dropped_hit_frees_its_slot_of_the_fifty() {
+    let docs: Vec<(String, String)> = (0..52)
+        .map(|i| {
+            (
+                format!("docs/d{i:02}.md"),
+                md("spec", "active", &format!("D{i}"), ""),
+            )
+        })
+        .collect();
+    let files: Vec<(&str, &str)> = docs.iter().map(|(p, t)| (p.as_str(), t.as_str())).collect();
+    // d00, the nearest, has no old row; d51, the farthest, is past the 51 the page holds.
+    let old: Vec<&str> = docs.iter().skip(1).map(|(p, _)| p.as_str()).collect();
+    let staged: Vec<(&str, f32)> = docs
+        .iter()
+        .enumerate()
+        .map(|(i, (p, _))| (p.as_str(), 0.001 * (i + 1) as f32))
+        .collect();
+    let fx = fx(&files, &old, &staged).await;
+
+    let v = call(&fx.ctx, json!({"topic": TOPIC, "max_tokens": 100000}))
+        .await
+        .unwrap();
+    assert_eq!(v["derived_candidates_without_old_id"], json!(1), "{v}");
+    assert_eq!(v["overflow"]["candidates"], json!(50), "{v}");
+    assert_eq!(v["overflow"]["candidates_capped"], json!(false), "{v}");
 }
 
 /// The old-path context over `files`, with the old artifact store holding one chunk per file at

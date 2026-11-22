@@ -585,7 +585,11 @@ fn pack_entry_anchor(
     Ok(Some(out))
 }
 
-/// Which of `ids` name a row of the old catalog.
+/// Which of `ids` name a row of the old catalog. It deliberately skips the old catalog's
+/// visibility predicate (`gc::visibility_sql`, the `missing_since` grace): the document exists in
+/// the checkout's derived index, which is why it is a hit, so a row the old catalog still holds
+/// (hidden or not) is enough to pack; the old catalog's own visibility rules apply to the old
+/// catalog's candidates, not to the index's.
 fn existing_ids(
     cat: &crate::librarian::catalog::Catalog,
     ids: &[String],
@@ -708,10 +712,10 @@ pub async fn call(ctx: &ToolContext, args: Value) -> Result<Value> {
                     )
                     .await?;
                     let mut ids: Vec<String> = page.items.into_iter().map(|i| i.row.id).collect();
-                    candidates_capped = ids.len() > 50;
-                    ids.truncate(50);
                     // A hit whose old id names no row of the old catalog has nothing to pack: it
                     // is dropped and counted, so the pack does not hide that the index holds more.
+                    // Dropped before the cap is read, as the old path's `semantic_find` drops
+                    // inside its loop: a dropped hit frees its slot of the 50.
                     let known = {
                         let cat = ctx.catalog.lock();
                         existing_ids(&cat, &ids)?
@@ -719,6 +723,8 @@ pub async fn call(ctx: &ToolContext, args: Value) -> Result<Value> {
                     let before = ids.len();
                     ids.retain(|id| known.contains(id));
                     derived_without_old_id = Some(before - ids.len());
+                    candidates_capped = ids.len() > 50 || page.candidates_capped;
+                    ids.truncate(50);
                     Some(ids)
                 }
                 None => None,

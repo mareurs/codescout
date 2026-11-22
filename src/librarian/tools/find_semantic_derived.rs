@@ -36,12 +36,8 @@ pub(super) struct DerivedSemanticPage {
     /// The page is short: the store, or the KNN's budget, ran out (`semantic_exhausted`).
     pub exhausted: bool,
     /// The KNN reached its budget with a short page; farther candidates may exist. Kept beside
-    /// `exhausted` as the old path's `SemanticPage` keeps it; `find` reads neither.
-    #[expect(
-        dead_code,
-        reason = "`find` does not read `candidates_capped` on either semantic path: bug \
-                  2026-11-22-doc-find-with-semantic-tells-the-caller-that-a-short-page-is"
-    )]
+    /// `exhausted` as the old path's `SemanticPage` keeps it; `context` reads it (`find` does not:
+    /// bug 2026-11-22-doc-find-with-semantic-tells-the-caller-that-a-short-page-is).
     pub candidates_capped: bool,
     /// Chunks of matched documents dropped by `max_per_doc` (`cap_suppressed`).
     pub cap_suppressed: usize,
