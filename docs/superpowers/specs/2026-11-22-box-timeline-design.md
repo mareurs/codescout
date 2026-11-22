@@ -142,7 +142,9 @@ anchors:
 
 - `anchors` becomes the eighth `RESERVED` name. The door refuses it as a field (`render_entry`, `apply_fields`), and it stays refused there: the `doc` tool and `codescout call doc` get no `anchors` parameter. Only the core verbs `supersede`, `reaffirm` and `add` (for kind `decision`, with `--anchor`) write it, through `DocDoor::set_anchors`, a trait method whose default refuses; only the command-line door (`LibrarianDoor`) implements it, in-crate, from targets whose hashes the binary computes. Box functions reach a file only through the `DocDoor` (box core part 2), and its JSON `call` refuses reserved names, so the method is the one seam that adds no public parameter. The MCP memory route keeps the default refusal; the timeline verbs are command-line verbs. *(Writer's call, revised in the plan scout, session log `F-2`.)*
 - One item is one line, `<target> sha256:<hex>`, so the list stays readable in a diff and needs no nested YAML.
-- The hash is SHA-256 of the target text with line ends normalised to LF and trailing whitespace removed from each line, so a CRLF checkout and a whitespace-only change do not mark a decision suspect.
+- The hash is SHA-256 of the target text with line ends normalised to LF and trailing whitespace removed from each line, so a CRLF checkout and a whitespace-only change do not mark a decision suspect. The normaliser also drops trailing blank lines. *(Task 1 ruling.)*
+- **What a symbol target covers.** The text of a Rust symbol is the range `extract_symbols` gives (`start_line..=end_line`). A doc comment or an attribute above the symbol lies outside that range, so an edit to it does not mark a decision suspect. *(Task 1 ruling; answers the first "Not verified" item on `end_line`.)*
+- **A target has one separator.** `path#name` splits at the first `#`. It has no escape for a path that holds `#`, and no way to tell apart two headings with the same text; such a file can be anchored only as a whole file. *(Task 1 ruling, a known limit; see `docs/conventions/parsers-over-a-namespace.md`.)*
 - **At write time the target must be committed as it is:** a write verb refuses an anchor whose file differs from `HEAD` (staged or unstaged), so a committed hash always matches committed code. *(Writer's call.)*
 - **At read time the hash is taken from the working tree**, so an agent sees at once that its own uncommitted edit touches a decision. Two machines with the same commit and a clean tree give the same answer. *(Writer's call.)*
 - `path#name_path` on a file with no tree-sitter grammar is refused at write time and names the whole-file form. A path that `.gitignore` names is refused (the reason of `machine_local`). A path outside the repository is refused.
@@ -160,7 +162,7 @@ A decision in force is **suspect** when at least one reason holds. Each reason i
 
 Resolving a citation across boxes. *(Writer's call.)*
 
-- The reader builds a key index from the file names of the tracked markdown (`git ls-files '*.md'`, or a walk of the same set when git is absent): key to repository path. It parses only the files that the decisions cite, and for reason 3 the files those cited decisions cite. It never parses the 3152 files.
+- The reader builds a key index from the file names of the markdown that git lists, tracked and untracked-but-not-ignored (`git ls-files --cached --others --exclude-standard`; every project has git): key to repository path. Untracked files count because `supersede` under `commit: new-entries` commits nothing, so a new decision stays untracked until the operator commits (box spec §7: the file is the record, a commit is transport). A tracked file that is gone from the disk names no document. It parses only the files that the decisions cite, and for reason 3 the files those cited decisions cite. It never parses the 3152 files.
 - Only a citation whose key maps to exactly one file counts. A key that maps to two or more files is shown as `rests on [[k]], which names 2 documents` and makes the decision suspect, because the reader cannot tell which one it rests on. A key that maps to no file is shown as `rests on [[k]], which names no document` and makes the decision suspect too: a deleted or renamed decision is a change under it. *(Writer's call.)*
 - Nothing is written when an agent reads.
 
@@ -228,7 +230,7 @@ The timeline module takes the documents and a function that hashes an anchor tar
 ## Build order (proposal)
 
 1. Land box core part 2 (outside this design).
-2. Measure: the key index over `git ls-files '*.md'` and the parse of the cited files, on this repository, release build; compare with the 3000 ms hot-view budget.
+2. Measure: the key index over the listed markdown and the parse of the cited files, on this repository, release build; compare with the 3000 ms hot-view budget. *(Measured in Task 3, 3154 markdown files: the listing and index 122 ms cold, `load_all_decision_boxes` 76 ms, 155 documents parsed. Both are far under 3000 ms, so the hot view keeps cross-box reasons.)*
 3. The anchor hasher: parse a target, hash a symbol, a heading section or a file; normalisation; refusals. Pure, with fixtures.
 4. `anchors` as a reserved name: `parse_entry` reads it, `validate_entry` checks the item grammar, the lifecycle write function writes it.
 5. The timeline module: in force, left-force date, suspect reasons, chains, items, `--at`. Pure, over parsed documents.
@@ -248,8 +250,7 @@ The timeline module takes the documents and a function that hashes an anchor tar
 ## Not verified
 
 - Whether the open view and the hot view have room for one more line within their byte budgets (the box core part 1 memory records `box frictions` over the inline budget).
-- Whether `extract_symbols` gives a stable `name_path` for every grammar listed (for example a Rust `impl Trait for Type` method) and whether `end_line` covers attached doc comments.
-- The cost of the key index and of the cited-file parse (build step 2).
+- Whether `extract_symbols` gives a stable `name_path` for every grammar listed (for example a Rust `impl Trait for Type` method). `end_line` does not cover attached doc comments (see D3).
 - Whether `commit: batched` records a file outside the box folder (the second file of a cross-box `supersede`); read the batched-commits branch before build step 7.
 
 ## Builder check (2026-11-22)
