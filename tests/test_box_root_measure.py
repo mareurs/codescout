@@ -194,8 +194,6 @@ def test_navigation_share_of_root_first_sessions(world):
             box_row("s3", None, "list", days_ago=2),
             box_row("s3", None, "open", days_ago=1),
             box_row("s4", None, "open", days_ago=2),
-            # A subagent row is not a session of its own.
-            box_row("s1/a1", None, "open", days_ago=5),
             # Outside the 30-day window.
             box_row("s9", None, "open", days_ago=60),
             box_row("s1", "nope", "open", days_ago=1, error='exit code 2: no collection "nope" has a readme'),
@@ -284,3 +282,77 @@ def test_navigation_share_of_two_sessions_one_root_first(world):
         [box_row("s1", None, "open", days_ago=2), box_row("s2", "frictions", "open", days_ago=2)],
     )
     assert "root-first sessions: 1 of 2" in file_it(world, db=db)
+
+
+def test_a_session_is_root_first_by_the_earlier_of_its_own_box_rows(world):
+    # A subagent shares its parent's session id, so its box calls are rows of the same session: the
+    # earlier row decides, whoever made the call.
+    db = make_db(
+        world.root / "usage.db",
+        [
+            box_row("early-open", None, "open", days_ago=3),
+            box_row("early-open", "frictions", "open", days_ago=1),
+            box_row("late-open", "frictions", "open", days_ago=3),
+            box_row("late-open", None, "open", days_ago=1),
+        ],
+    )
+    assert "root-first sessions: 1 of 2" in file_it(world, db=db)
+
+
+def test_the_navigation_text_says_a_subagent_counts_under_the_session_it_shares(world):
+    body = file_it(world)
+    nav = body.split("## Navigation", 1)[1]
+    assert "a subagent shares its parent's session id" in nav
+    assert "first `call:box` row" in nav
+    assert "subagent row is left out" not in nav
+    assert "no `/`" not in nav
+
+
+def git(*args, cwd):
+    import subprocess
+
+    subprocess.run(
+        ["git", "-c", "user.name=t", "-c", "user.email=t@t", *args],
+        cwd=cwd,
+        check=True,
+        capture_output=True,
+    )
+
+
+def test_a_linked_worktree_reads_the_usage_database_of_its_main_checkout(world, monkeypatch):
+    main = world.root / "main"
+    main.mkdir()
+    git("init", "-q", cwd=main)
+    git("commit", "-q", "--allow-empty", "-m", "init", cwd=main)
+    worktree = world.root / "wt"
+    git("worktree", "add", "-q", str(worktree), cwd=main)
+    (main / ".codescout").mkdir()
+    make_db(
+        main / ".codescout" / "usage.db",
+        [box_row("s1", None, "open"), box_row("s2", "frictions", "open"), box_row("s3", None, "open")],
+    )
+    # The worktree's own file is a decoy: the door never writes it.
+    (worktree / ".codescout").mkdir()
+    make_db(worktree / ".codescout" / "usage.db", [box_row("d1", "frictions", "open")])
+    (worktree / LEDGER).mkdir(parents=True)
+    monkeypatch.setenv("CODESCOUT_PROJECT", str(worktree))
+    code = world.verb.run([], now=NOW)
+    assert code == 0
+    body = world.creates[0]["body"]
+    assert "root-first sessions: 2 of 3" in body
+    assert ".codescout/usage.db" in body
+
+
+def test_a_plain_checkout_reads_its_own_usage_database(world):
+    git("init", "-q", cwd=world.root)
+    (world.root / ".codescout").mkdir()
+    make_db(world.root / ".codescout" / "usage.db", [box_row("s1", None, "open")])
+    assert world.verb.run([], now=NOW) == 0
+    assert "root-first sessions: 1 of 1" in world.creates[0]["body"]
+
+
+def test_the_blind_spot_says_linked_worktrees_are_in_the_database(world):
+    nav = file_it(world).split("## Navigation", 1)[1]
+    assert "a worktree has its own `usage.db`" not in nav
+    assert "linked worktrees" in nav
+    assert "other clones" in nav

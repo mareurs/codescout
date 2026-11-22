@@ -13,8 +13,8 @@ the method, the window and the blind spot of each number:
 
 Usage: codescout box measure [--days N] [--dry-run] [--db PATH]
 
-`--days` is the window, 30 by default. `--db` names another usage.db; the default is
-`.codescout/usage.db` of this checkout. `--dry-run` prints the entry and files nothing.
+`--days` is the window, 30 by default. `--db` names another usage.db; the default is the `.codescout/usage.db`
+of this checkout, or of its main checkout when this is a linked worktree. `--dry-run` prints the entry and files nothing.
 
 The ledger files and the database are opened read-only. The entry is created through
 `codescout.doc.create`, the one write door; this verb opens no file for writing.
@@ -245,7 +245,7 @@ def navigation(conn, since):
     first = {}
     rows = conn.execute(
         "select cc_session_id, input_json from tool_calls where tool_name = 'call:box' and called_at >= ? "
-        "and cc_session_id is not null and instr(cc_session_id, '/') = 0 order by called_at, id",
+        "and cc_session_id is not null order by called_at, id",
         (since,),
     ).fetchall()
     for session, input_json in rows:
@@ -274,9 +274,55 @@ def navigation(conn, since):
     }
 
 
+def linked_main_root(git_root):
+    """The main checkout a linked worktree at `git_root` names, or `None`.
+
+    Reads the `gitdir:` line of the `.git` file, which has the shape `<main>/.git/worktrees/<name>`; a
+    relative pointer is resolved against `git_root`. This is the file-system rule of
+    `worktree_main_root` in `src/util/path_security.rs`.
+    """
+    dot_git = git_root / ".git"
+    if not dot_git.is_file():
+        return None
+    try:
+        text = dot_git.read_text(encoding="utf-8")
+    except (OSError, UnicodeDecodeError):
+        return None
+    for line in text.splitlines():
+        if line.startswith("gitdir:"):
+            gitdir = pathlib.Path(os.path.normpath(git_root / line[len("gitdir:"):].strip()))
+            admin = gitdir.parent
+            if admin.name == "worktrees" and admin.parent.name == ".git":
+                return admin.parent.parent
+            return None
+    return None
+
+
+def usage_root(root):
+    """The folder whose `.codescout/usage.db` the door writes the rows of a project at `root` to.
+
+    The door's rule (`record_call` in `src/usage/door.rs`): the lock root is the nearest folder from
+    `root` up to the git root (the nearest ancestor with a `.git`, else `root`) that holds
+    `.codescout/project.toml`, else the git root; a lock root that is the git root of a linked worktree
+    is replaced by the main checkout.
+    """
+    root = pathlib.Path(os.path.abspath(root))
+    git_root = next((d for d in (root, *root.parents) if (d / ".git").exists()), root)
+    lock_root = git_root
+    for directory in (root, *root.parents):
+        if (directory / ".codescout" / "project.toml").is_file():
+            lock_root = directory
+            break
+        if directory == git_root:
+            break
+    if lock_root == git_root:
+        return linked_main_root(git_root) or lock_root
+    return lock_root
+
+
 def open_db(args):
     root = os.environ.get("CODESCOUT_PROJECT", "")
-    path = pathlib.Path(args.db) if args.db else pathlib.Path(root) / DEFAULT_DB
+    path = pathlib.Path(args.db) if args.db else usage_root(root) / DEFAULT_DB
     label = args.db if args.db else DEFAULT_DB
     if not path.is_file():
         return None, label, f"no usage database at {path}"
@@ -347,9 +393,10 @@ def render(numbers, since, today, days, label, command_line):
         "",
         "## Navigation",
         "",
-        f"Method: read `{label}`, table `tool_calls`, of this checkout. A session is a root session (a "
-        "`cc_session_id` with no `/`; a subagent row is left out) with at least one `call:box` row in the "
-        "window; it is root-first when its first such row has `key` null and verb `open`. A refusal is a "
+        f"Method: read `{label}`, table `tool_calls`, of this checkout. A session is a "
+        "`cc_session_id` with at least one `call:box` row in the window; a subagent shares its parent's "
+        "session id, so its box calls count under the root session. A session is root-first when its first "
+        "such row has `key` null and verb `open`. A refusal is a "
         "`call:box` row whose `error_msg` holds `no collection`. A memory write is a `memory` row whose "
         "input has `box` equal to `runtime`.",
         f"Window: {window}, by `called_at`.",
@@ -365,9 +412,11 @@ def render(numbers, since, today, days, label, command_line):
         ]
     lines += [
         "",
-        "Blind spot: `usage.db` of THIS checkout only; a worktree has its own `usage.db`, so the sessions "
-        "that ran there are not here. A session that began before the window counts from its first row in "
-        "the window. A row with no `cc_session_id` is left out. A `call:box` row exists only for a call "
+        "Blind spot: the `usage.db` of the main checkout of this repository: the rows of its linked "
+        "worktrees are in it, and the rows of other clones of the repository and of other machines are "
+        "not. A subagent's call can be the first `call:box` row of its session, so a session whose "
+        "subagent opened the root view first counts as root-first. A session that began before the "
+        "window counts from its first row in the window. A row with no `cc_session_id` is left out. A `call:box` row exists only for a call "
         "made through the binary with `usage.db` present. The transcript count of \"where should this go\" "
         "is a manual probe and is not here.",
     ]
