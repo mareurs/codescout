@@ -85,7 +85,7 @@ Input classes the spec implies and no single task would think of. The task that 
   - `add_refuses_a_live_entry_with_the_same_normalised_title_and_names_it` — `  cache   POLICY` against `Cache policy!`; no door call; stdout starts `NOT DONE — `; exit 2.
   - `add_files_a_title_that_only_an_archived_or_terminal_entry_has`. (Review Focus 3)
   - `add_without_a_kind_in_a_box_with_two_kinds_lists_them`; `add_without_a_kind_in_a_box_with_one_kind_uses_it`.
-  - `add_refuses_a_control_character_in_a_text_source_and_writes_nothing`. (Review Focus 6)
+  - `add_refuses_a_mis_escaped_json_object_and_a_non_utf8_text_source_and_writes_nothing`. (Review Focus 6)
   - `add_in_a_linked_worktree_is_refused_naming_the_main_checkout`. (Review Focus 1)
   - `add_commits_the_new_entry_when_the_readme_says_commit_new_entries_and_only_then`.
   - `a_core_write_is_recorded_as_a_call_box_row_with_its_verb` — through the dispatcher (`record_box_run`): the row's `input.verb` is `add`, the key is the box's, and a refusal puts its reason in the row. Task 3 and 4 add the same assertion for `now`, `edit` and `close`.
@@ -211,7 +211,7 @@ Input classes the spec implies and no single task would think of. The task that 
 | `test_a_failure_of_the_door_is_a_refusal_not_a_traceback` (`CodescoutError` becomes `NOT DONE — codescout failed: …`) | NEW `add_words_a_refusal_of_the_door_as_not_done_and_files_nothing` (`write.rs`: a refusal with message and hint, and a plain failure, text and `--json`); `core_add_refuses_what_the_box_does_not_declare_and_writes_nothing` and `core_add_names_the_closed_entry_that_holds_the_key_of_the_new_one` (`cli_box.rs`, the real `doc`) | NEW; intentional difference (c): the core prints the message of `doc` and its hint, with no `codescout failed: ` prefix, and names what the box declares |
 | `test_an_answer_without_a_key_is_a_refusal` | NEW `add_prints_the_key_of_the_new_file_when_the_answer_of_the_door_names_none` (`write.rs`) | NEW; intentional difference (d): the core prints the key of the new file's name and exits 0, because the entry exists (the script printed `NOT DONE` for an entry it had created) |
 | `test_..._takes_the_body_raw_from_stdin_with_text` (head JSON as the argument, `--text body -`; tab, backslash and CRLF stay) | `add_takes_the_json_that_the_residuals_add_script_takes` (head plus `--text body -` with `C:\temp`); `add_files_one_entry_and_prints_its_key` (tab, CR and LF reach the door as written) | covered |
-| `test_..._refuses_a_mis_escaped_body` (`C:\temp\new` written by hand in JSON) | `add_refuses_a_control_character_in_a_text_source_and_writes_nothing` (first argument and stdin; the `/body` path and `--text body -` in the answer; `--encoded` lets it through) | covered |
+| `test_..._refuses_a_mis_escaped_body` (`C:\temp\new` written by hand in JSON) | `add_refuses_a_mis_escaped_json_object_and_a_non_utf8_text_source_and_writes_nothing` (first argument and stdin; the `/body` path and `--text body -` in the answer; `--encoded` lets it through) | covered |
 | `test_..._refuses_an_unexpected_argument` (`--encode`) | the `payload, --encode` row of the refusal list in `add_takes_the_json_that_the_residuals_add_script_takes` | covered |
 
 Core behaviour with no Python case, pinned now: `add_refuses_a_key_the_entry_does_not_have_and_names_the_keys_it_has` (`write.rs`) and the `source` row of `core_add_refuses_what_the_box_does_not_declare_and_writes_nothing` (`cli_box.rs`).

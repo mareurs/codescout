@@ -2687,8 +2687,7 @@ fn core_add_refuses_what_the_box_does_not_declare_and_writes_nothing() {
     let dir = fx.root.join("docs/trackers/ledgers/residuals");
     let head = git(&fx.root, &["rev-parse", "HEAD"]);
     // Each input breaks one rule that the real `doc` or the grammar of `add` holds; the answer is
-    // one `NOT DONE` line that names what the box declares, as the `add` script of `residuals` did
-    // for the rules it had.
+    // one `NOT DONE` line that names what the box declares.
     for (input, wants) in [
         (
             r#"{"entry_kind":"bogus","title":"T","body":"b"}"#,
@@ -3557,11 +3556,13 @@ fn a_plain_find_needs_no_librarian_context_and_find_meaning_in_the_same_setup_do
     );
     let stdout = text(&out.stdout);
     assert_eq!(out.status.code(), Some(2), "{stdout}{}", text(&out.stderr));
+    assert!(stdout.starts_with("NOT SHOWN — "), "{stdout}");
     assert!(
-        stdout.starts_with("NOT SHOWN — ") || stdout.starts_with("NOT DONE — "),
+        stdout.contains("opening librarian tool context"),
         "{stdout}"
     );
 }
+
 // mutation: remove the refusal of `--meaning=` and `--limit` from `read::find_args`; both are then
 // searched as text, and exit 0 with "no entry" for a text no one asked for.
 #[test]

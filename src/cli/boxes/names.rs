@@ -113,8 +113,8 @@ pub fn shadowed(root: &Path, key: &str) -> Vec<String> {
 }
 
 /// The script `name` of `box_key` (`None`: the root box) that can run: `None` for a name that
-/// never runs a script ([`core::never_runs_a_script`]: `add`, `find`, `help`, `list`, `show`), even when
-/// the file exists. `check` finds `check.py` through it, because `check.py` runs after the core
+/// never runs a script ([`core::never_runs_a_script`]: every core verb but `check`: `add`, `close`,
+/// `edit`, `find`, `help`, `list`, `now`, `show`), even when the file exists. `check` finds `check.py` through it, because `check.py` runs after the core
 /// `check`. [`shadowed`] reads the files that never run.
 pub fn script(root: &Path, box_key: Option<&str>, name: &str) -> Option<Verb> {
     if core::never_runs_a_script(name) {

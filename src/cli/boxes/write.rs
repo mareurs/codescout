@@ -322,8 +322,8 @@ struct AddEntry {
     fields: Option<Value>,
 }
 
-/// The entry of `obj`, or the refusal of what breaks the contract of `add`: the texts are those
-/// of the `add` verb of `residuals`, where they still apply.
+/// The entry of `obj`, or the refusal of what breaks the contract of `add`: a key that is not one of
+/// the entry's keys, and a field that is missing, empty or not a string.
 fn entry_of(obj: &Map<String, Value>) -> Result<AddEntry, Refusal> {
     if let Some(other) = obj.keys().find(|k| {
         !matches!(
@@ -519,8 +519,8 @@ async fn file(
     Outcome { code, stdout }
 }
 
-/// A refusal of [`file_entry`] as the command line words it: a live duplicate with the remedy of the
-/// `add` verb of `residuals`, a refusal of `doc` with its message and hint, any other failure on one
+/// A refusal of [`file_entry`] as the command line words it: a live duplicate with the remedy to
+/// update that entry instead, a refusal of `doc` with its message and hint, any other failure on one
 /// line.
 fn refusal_of(e: anyhow::Error) -> Refusal {
     if let Some(dup) = e.downcast_ref::<LiveDuplicate>() {
@@ -1412,7 +1412,7 @@ mod tests {
     }
 
     #[tokio::test]
-    async fn add_refuses_a_control_character_in_a_text_source_and_writes_nothing() {
+    async fn add_refuses_a_mis_escaped_json_object_and_a_non_utf8_text_source_and_writes_nothing() {
         let r = box_k(&["finding"], false);
         // A JSON object whose body holds `\t` from `C:\temp` written by hand, as the first argument
         // and on stdin: the guard of `text_fields` refuses it and names the `--text` form.
@@ -1572,9 +1572,8 @@ mod tests {
 
     #[tokio::test]
     async fn add_refuses_a_key_the_entry_does_not_have_and_names_the_keys_it_has() {
-        // The `add` script of `residuals` ignored a key it did not know; the core refuses it, so a
-        // misspelt key (`source` at the top level, which belongs in `fields`) is not dropped
-        // without a word.
+        // A key the entry does not have is refused, so a misspelt key (`source` at the top level,
+        // which belongs in `fields`) is not dropped without a word.
         let r = box_k(&["finding"], false);
         let door = FakeDoor::new(&r);
         let (out, _) = add_through(

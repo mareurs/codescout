@@ -820,9 +820,10 @@ def test_an_answer_that_names_no_key_raises(module, in_box, stdout):
         module.box.now("e-1", "t")
 
 
-def test_a_helper_returns_the_key_and_never_runs_the_commit_line(module, in_box, tmp_path):
+def test_a_helper_returns_the_key_alone_and_calls_the_binary_once_for_a_commit_line(module, in_box):
     """The answer of `now` carries the one `git add … && git commit …` line. The helper returns
-    the key alone and runs nothing: the binary is called once, and no `git` runs."""
+    the key alone, and the only call it makes is the one to the binary that answered (the test
+    records codescout calls only, so it does not see a `git` process)."""
     in_box.reply(_written("e-1", commit=COMMIT))
     result = module.box.now("e-1", "t")
     assert result == "e-1" and isinstance(result, str)
