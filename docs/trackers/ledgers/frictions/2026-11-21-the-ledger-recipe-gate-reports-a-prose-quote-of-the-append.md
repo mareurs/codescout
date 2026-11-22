@@ -1,15 +1,17 @@
 ---
 kind: entry
-status: inbox
+status: fixed-verified
 title: The ledger recipe gate reports a prose quote of the append_entry call shape as a call with no id_prefix, and no pre-commit check runs it for a docs-only commit
+closed: 2026-11-22
 created: 2026-11-21
 entry_kind: friction
 friction_kind: misleading-output
 log:
 - '2026-11-21 inbox created codescout:22ef6ed8-d5d2-4938-8111-544470afeb9a'
+- '2026-11-22 inbox -> fixed-verified codescout:5443bcbc-7b96-44df-a06c-1956269648bb'
 session: 22ef6ed8-d5d2-4938-8111-544470afeb9a
 severity: med
-status_since: 2026-11-21
+status_since: 2026-11-22
 tool: doc
 ---
 
@@ -29,3 +31,7 @@ tool: doc
 - or have the scanner skip the shape when the text is not a call site (not decided; the scanner cannot tell a quoted shape from a call by itself).
 
 **Workaround kept in the resume memory:** name the recipe in words, and run the `taxonomy_recipes` tests before committing a tracker or TAXONOMY edit.
+
+## Closed
+
+Fixed by 6c3aa4b86 (patch-id 55f56a3137a8ac88f643a4ef50d1cc5cad7a35d2), on experiments, not pushed. The no-id_prefix finding now names a quoted call shape in prose as a possible cause. A test pins the new text.
