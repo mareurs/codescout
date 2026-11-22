@@ -2,6 +2,7 @@ pub(crate) mod attribution_outcome;
 pub mod db;
 pub(crate) mod deliveries;
 pub(crate) mod door;
+pub(crate) mod job_ends;
 pub(crate) mod observed;
 
 /// What every `tool_calls` reader must say beside a count or a zero.
@@ -445,6 +446,12 @@ impl UsageRecorder {
                 client_name: self.client_name.as_deref(),
             },
         )?;
+        // A background start: the job ends later, so its row cannot hold the exit now. Hand the
+        // row to `job_ends`, which writes the exit when the supervisor reports it, or now when
+        // the job has already ended.
+        if let Some(key) = &facts.command_job {
+            job_ends::row_written(&conn, key, &db_root, conn.last_insert_rowid());
+        }
         Ok(())
     }
 }
@@ -551,6 +558,9 @@ struct ResultFacts {
     command_exit: Option<i64>,
     command_timed_out: Option<bool>,
     command_held: Option<bool>,
+    /// The key of a background job this call started (its `record` path), when the result names
+    /// one. The supervisor reports the job's exit under the same key (`job_ends`).
+    command_job: Option<String>,
 }
 
 /// The size of the text the caller received, and, for `run_command`, the `exit_code` and
@@ -586,6 +596,15 @@ fn result_facts(tool_name: &str, result: &Result<Vec<Content>>) -> ResultFacts {
             // A held command ran nothing: say so, so a reader can tell it from a background start.
             if v.get("pending_ack").is_some() {
                 facts.command_held = Some(true);
+            }
+            // A background start: the job's end is reported later under the key its record
+            // path gives. Only a start whose record was written has one.
+            let is_start = v
+                .get("output_id")
+                .and_then(Value::as_str)
+                .is_some_and(|h| h.starts_with("@bg_"));
+            if is_start {
+                facts.command_job = v.get("record").and_then(Value::as_str).map(str::to_string);
             }
         }
     }
@@ -933,6 +952,7 @@ mod content_tests {
                 command_exit: Some(101),
                 command_timed_out: None,
                 command_held: None,
+                command_job: None,
             }
         );
 
@@ -991,6 +1011,32 @@ mod content_tests {
 
         // Another tool's `pending_ack` (a write outside the project) is not a command hold.
         assert_eq!(result_facts("create_file", &text(held)).command_held, None);
+    }
+
+    /// A background start names its job by the `record` path; a start with no record, a command
+    /// that ran and another tool's `output_id` name none.
+    #[test]
+    fn result_facts_names_the_job_a_background_start_began() {
+        let text = |s: &str| Ok(vec![Content::text(s.to_string())]);
+
+        let start = r#"{"output_id":"@bg_00000003","record":"/tmp/x/1-ab-bg_00000003.json"}"#;
+        assert_eq!(
+            result_facts("run_command", &text(start))
+                .command_job
+                .as_deref(),
+            Some("/tmp/x/1-ab-bg_00000003.json")
+        );
+        let no_record = r#"{"output_id":"@bg_00000003"}"#;
+        assert_eq!(
+            result_facts("run_command", &text(no_record)).command_job,
+            None
+        );
+        let buffered = r#"{"output_id":"@cmd_00000003","record":"/tmp/x"}"#;
+        assert_eq!(
+            result_facts("run_command", &text(buffered)).command_job,
+            None
+        );
+        assert_eq!(result_facts("grep", &text(start)).command_job, None);
     }
 
     /// The control for the test above: the command fields are read only from `run_command`.
@@ -2205,6 +2251,63 @@ mod content_tests {
             .collect::<rusqlite::Result<_>>()
             .unwrap();
         assert_eq!(held, vec![None, None, Some(1)]);
+    }
+    /// FR-2, gap (1): a background start's row gets the job's exit in either order. The supervisor
+    /// reports the end through `job_ends::job_ended`; a job such as `exit 7` can end before the
+    /// recorder has written the row, so the end must wait for it, and a slow job's end must find
+    /// the row already there.
+    #[tokio::test]
+    async fn a_background_starts_row_gets_the_exit_whichever_comes_first() {
+        use serde_json::json;
+        let dir = tempfile::tempdir().unwrap();
+        std::fs::create_dir_all(dir.path().join(".codescout")).unwrap();
+        let agent = crate::agent::Agent::new(Some(dir.path().to_path_buf()))
+            .await
+            .unwrap();
+        let recorder = UsageRecorder::new(
+            agent,
+            false,
+            "test-session".to_string(),
+            "cc-test".to_string(),
+            None,
+            None,
+        );
+        let start = |key: &str| format!(r#"{{"output_id":"@bg_00000001","record":"{key}"}}"#);
+        let (ends_after, ends_before) = ("test-job-row-then-end", "test-job-end-then-row");
+
+        // Row first, end later.
+        let body = start(ends_after);
+        let _ = recorder
+            .record_content(
+                "run_command",
+                &json!({"command": "sleep 1"}),
+                None,
+                || async { Ok(vec![Content::text(body)]) },
+            )
+            .await;
+        job_ends::job_ended(ends_after, Some(7));
+
+        // End first, row later.
+        job_ends::job_ended(ends_before, Some(3));
+        let body = start(ends_before);
+        let _ = recorder
+            .record_content(
+                "run_command",
+                &json!({"command": "exit 3"}),
+                None,
+                || async { Ok(vec![Content::text(body)]) },
+            )
+            .await;
+
+        let conn = crate::usage::db::open_db(dir.path()).unwrap();
+        let exits: Vec<Option<i64>> = conn
+            .prepare("SELECT command_exit FROM tool_calls ORDER BY id")
+            .unwrap()
+            .query_map([], |r| r.get(0))
+            .unwrap()
+            .collect::<rusqlite::Result<_>>()
+            .unwrap();
+        assert_eq!(exits, vec![Some(7), Some(3)]);
     }
 
     /// The other half of the same wiring: a client that sent no `claudecode/toolUseId`

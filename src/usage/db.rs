@@ -304,8 +304,10 @@ pub fn open_db(project_root: &Path) -> Result<Connection> {
     //   of an answer, or the length of the error text. NULL only on a row written before this
     //   migration or by an older build.
     // - `command_exit` is the `exit_code` of a `run_command` result. NULL for every other tool,
-    //   for a `run_command` answer that carries none (a background start, a refusal) and for a
-    //   command killed by a signal, whose result says `exit_code: null`.
+    //   for a `run_command` answer that carries none (a refusal) and for a
+    //   command killed by a signal, whose result says `exit_code: null`. A background start
+    //   carries none either, but its row gets the JOB's exit later (`usage::job_ends`), when the
+    //   job ends while the server still runs; a job that ends after that stays NULL.
     // - `command_timed_out` is the `timed_out` of a `run_command` result: 1 or 0 when the result
     //   has the key, NULL when it has none.
     // - `command_held` is 1 on a `run_command` row whose answer was a `pending_ack`: the

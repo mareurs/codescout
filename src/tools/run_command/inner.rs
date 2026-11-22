@@ -188,6 +188,11 @@ async fn spawn_background_command(
     let buffer = ctx.output_buffer.clone();
     let supervised_id = ref_id.clone();
     let supervised_record = record_file.clone();
+    // The key under which the usage recorder and this supervisor meet (`usage::job_ends`): the
+    // record path the start result names. A start whose record was not written has none.
+    let job_key = first_write
+        .is_ok()
+        .then(|| record_file.display().to_string());
     tokio::spawn(async move {
         let state = match child.wait().await {
             Ok(status) => JobState::Exited {
@@ -196,6 +201,11 @@ async fn spawn_background_command(
             Err(e) => JobState::Failed {
                 error: e.to_string(),
             },
+        };
+        // `None` for a job killed by a signal or one that could not be waited on: no exit to record.
+        let exit_code = match &state {
+            JobState::Exited { code } => code.map(i64::from),
+            _ => None,
         };
         // The record is written here, before `set_job_state` and never through it:
         // `set_job_state` silently does nothing once the handle has been evicted,
@@ -209,6 +219,11 @@ async fn spawn_background_command(
             );
         }
         buffer.set_job_state(&supervised_id, state);
+        // The job's exit goes to the usage row of the call that started it. After the state is
+        // set, so the waiter's wake never waits for a database write.
+        if let Some(key) = job_key {
+            crate::usage::job_ends::job_ended(&key, exit_code);
+        }
     });
 
     // No `exit_code` key: the job has just started and no status exists to
