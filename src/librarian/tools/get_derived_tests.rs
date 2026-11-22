@@ -838,6 +838,9 @@ async fn get_links_carry_a_note_that_names_the_unexported_forms() {
         "markdown path link",
         "<stem>:TOKEN",
         "cutover",
+        // Final review m4: `doc(link)` writes a relation line, which the index shows; the note
+        // names the links the catalog alone holds.
+        "recorded in the catalog alone",
     ] {
         assert!(note.contains(named), "the note names {named:?}: {note}");
     }

@@ -72,7 +72,8 @@ pub(super) struct DerivedLinks {
 /// is not a link here until the cutover writes it into the files.
 pub(super) const LINKS_NOTE: &str = "links come from this checkout's derived index: the \
      citations its files write ([[key]], [[key:TOKEN]], a bare token of the document, a relation \
-     line). Not shown until the cutover writes them into files: catalog-only links (doc(link): \
+     line). Not shown until the cutover writes them into files: links recorded in the catalog \
+     alone (by doc(link) before it wrote relation lines, or where it skipped the line: \
      supersedes, implements, relates, related, peer_of, worktree_of), entry cites written by \
      append_entry, and citations by a 16-hex id, a markdown path link or <stem>:TOKEN";
 

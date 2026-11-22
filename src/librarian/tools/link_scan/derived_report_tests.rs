@@ -791,3 +791,84 @@ async fn a_dead_id_rests_on_by_the_rule_the_index_builds_rests_on_edges_with() {
     );
     assert_eq!(out["counts"]["rests_on_unresolvable"], json!(1), "{out:#}");
 }
+/// t5m11 and O3: on a derived-index checkout a `<stem>:TOKEN` naming a file that lacks the entry
+/// is a `stem_token` lint item and never dangling, and an undefined bare token is no finding; only
+/// an undefined `[[key:TOKEN]]` is dangling. The guide text a tracker `doc(update_entry)` and a
+/// tracker `doc(append_entry)` are delivered says "dangling" of the other two shapes only for a
+/// checkout without a derived index.
+// mutation: drop the "Without a derived index" routing from either sentence.
+#[tokio::test]
+async fn the_guides_say_dangling_of_a_stem_token_and_a_bare_token_only_without_a_derived_index() {
+    use crate::prompts::guide_index::GUIDE_INDEX;
+
+    let (_tmp, root) = opted_in(&[
+        (
+            "docs/a.md",
+            "# A\n\nStem target:F-9, bare Z-9, grammar [[target:F-8]].\n",
+        ),
+        ("docs/target.md", "# Target\n\n## F-1 — entry\n"),
+    ]);
+    let ctx = derived_ctx(plain(&root), &[]);
+
+    let out = super::call(&ctx, json!({})).await.unwrap();
+
+    assert_eq!(
+        out["dangling"],
+        json!([finding(3, "undefined_token", "[[target:F-8]]")]),
+        "{out:#}"
+    );
+    assert_eq!(
+        out["legacy_forms"]["items"],
+        json!([item_of_a(
+            3,
+            "stem_token",
+            "target:F-9",
+            Some(json!("[[target:F-9]]"))
+        )]),
+        "{out:#}"
+    );
+
+    let tracker = json!({"abs_path": "docs/trackers/x.md"});
+    let delivered = |sel: &str| -> String {
+        GUIDE_INDEX
+            .match_sections("tracker-conventions", Some(sel), &tracker)
+            .iter()
+            .map(|s| s.body)
+            .collect::<String>()
+            .split_whitespace()
+            .collect::<Vec<_>>()
+            .join(" ")
+    };
+    for (sel, old_path_claim, derived_claim) in [
+        (
+            "doc.update_entry",
+            "lacking the entry is **dangling**",
+            "`<stem>:TOKEN` is lint, not dangling",
+        ),
+        (
+            "doc.append_entry",
+            "undefined-but-cited id is **dangling**",
+            "an undefined bare token is no finding",
+        ),
+    ] {
+        let text = delivered(sel);
+        let claims: Vec<&str> = text
+            .split(". ")
+            .filter(|s| s.contains(old_path_claim))
+            .collect();
+        assert!(
+            !claims.is_empty(),
+            "`{sel}` is delivered {old_path_claim:?}:\n{text}"
+        );
+        for claim in claims {
+            assert!(
+                claim.contains("Without a derived index"),
+                "`{sel}`: {old_path_claim:?} is said without its path: {claim}"
+            );
+        }
+        assert!(
+            text.contains(derived_claim),
+            "`{sel}` is delivered {derived_claim:?}:\n{text}"
+        );
+    }
+}

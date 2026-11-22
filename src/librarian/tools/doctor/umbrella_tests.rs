@@ -804,6 +804,12 @@ async fn the_zero_cross_root_cites_hint_names_the_derived_edges_on_the_derived_p
         zero.contains("cross_repo") && zero.contains("[[repo/key]]"),
         "{zero}"
     );
+    // Final review t5m4: at `scope=umbrella` every member is inside the scope, so the remedy names
+    // a checkout outside it. mutation: say "another member checkout" again.
+    assert!(
+        zero.contains("a checkout outside this scope") && zero.contains("an umbrella sibling"),
+        "{zero}"
+    );
     assert!(
         !zero.contains("artifact_link") && !zero.contains("write=true"),
         "{zero}"

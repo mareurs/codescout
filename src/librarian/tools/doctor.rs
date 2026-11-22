@@ -1729,8 +1729,9 @@ pub async fn call(ctx: &ToolContext, args: Value) -> Result<Value> {
             hint_parts.push(
                 "0 cross_root_cites_edges: no derived cross_repo edge crosses this scope's root \
                  boundary, so DoctorScope::admit's relevance exemption has nothing to admit right \
-                 now — inert, not broken. To create one, cite a document of another member \
-                 checkout from a document inside this scope as [[repo/key]], using that \
+                 now — inert, not broken. To create one, cite a document of a checkout outside \
+                 this scope (at `scope=project`, an umbrella sibling) from one inside it as \
+                 [[repo/key]], using that \
                  repository's committed name (.codescout/repo.toml) and a key exactly one of its \
                  documents holds; the derived index reads the citation from the file."
                     .to_string(),

@@ -236,7 +236,8 @@ An entry is defined by a heading of exactly this shape:
 | `### A-9 Addendum` (no dash) | **no** |
 | `\| R-91 \| … \|` (table row) | **no** — rows never define |
 
-An undefined-but-cited id is **dangling**.
+Without a derived index, an undefined-but-cited id is **dangling**. With one, only an undefined
+`[[key:TOKEN]]` is; an undefined bare token is no finding.
 
 ### Entry headings — a prefix with no definer, or owned outside markdown
 
@@ -262,18 +263,19 @@ bug-fix-session-log:F-33 → that log's F-33
 F-33 → several definers: Ambiguous, unresolved
 ```
 
-A qualifier naming no file here is cross-repo (`codescout:A-11`): reported, never an edge; one
-naming a file lacking the entry is **dangling**. On a derived-index
-checkout a bare token cites only an entry of its own document: cite another's as
-`[[<key>:F-33]]` (`[[<repo>/<key>:F-33]]` across repos); a bare one is no edge, no finding.
+Without a derived index, a qualifier naming no file here is cross-repo (`codescout:A-11`):
+reported, no edge; one naming a file lacking the entry is **dangling**. With one,
+`<stem>:TOKEN` is lint, not dangling; a bare token cites only an entry of its own document:
+cite another's as `[[<key>:F-33]]` (`[[<repo>/<key>:F-33]]` across repos); a bare one is no
+edge, no finding.
 
 ### Citing an entry — a third shape, and mentioning without citing
 <!-- serves: doc.update_entry(path~docs/trackers/) -->
 
-`<repo>:<file-stem>:<TOKEN>` has no grammar: it is reported, never resolved.
+`<repo>:<file-stem>:<TOKEN>` has no grammar: reported, never resolved.
 **Mentioning an id without citing it:** without a derived index, `link_scan` derives a `cites`
 edge from any entry token in prose, inline code included; only a fenced block is literal.
-With one, all code is literal and `<stem>:TOKEN` is lint.
+With one, all code is literal.
 
 ### One entry format, never two
 
