@@ -135,6 +135,187 @@ fn citations_with_dated_flag(
             .collect(),
     )
 }
+/// What the KEY half of a move did, for the response. A key is the lowercase file stem, or the
+/// folder name for a `README.md` ([`crate::librarian::identity::key::key_of`]), so a move that changes
+/// it strands every `[[oldkey]]` and `[[oldkey:TOKEN]]` in the corpus.
+///
+/// Reported field by field rather than as one verdict, because the four outcomes want different
+/// reactions from the caller: nothing owed (`changed` false), done (`rewritten`), done but for
+/// some files (`failed`), and not attempted (`skipped`, with the reason).
+#[derive(Debug, Default)]
+struct KeyRewrite {
+    old_key: Option<String>,
+    new_key: Option<String>,
+    /// The two keys differ. False when either path has no key, or both have the same one.
+    changed: bool,
+    /// Repo-relative path and the number of citations rewritten in it, in path order.
+    rewritten: Vec<(String, usize)>,
+    /// Repo-relative path and why the write door or the read refused it. The move itself stands.
+    failed: Vec<(String, String)>,
+    /// Why nothing was attempted although the key changed; `None` when the rewrite ran.
+    skipped: Option<String>,
+}
+
+/// Repo-relative paths of every file `git` lists in `root`, tracked or not and not ignored, that
+/// exists on disk. `None` when `git` could not run.
+///
+/// The list is filtered by existence because `--cached` still names a file this move just
+/// renamed away until the caller stages the move. Same environment as [`files_mentioning`]: the
+/// answer is about the repository at `root` (bug 08ee16941a0b5db2).
+fn repo_files(root: &std::path::Path) -> Option<Vec<String>> {
+    let mut cmd = std::process::Command::new("git");
+    cmd.arg("-C").arg(root).args([
+        "ls-files",
+        "-z",
+        "--cached",
+        "--others",
+        "--exclude-standard",
+    ]);
+    for var in crate::util::git_env::GIT_REDIRECTING_ENV {
+        cmd.env_remove(var);
+    }
+    let out = cmd.output().ok()?;
+    if !out.status.success() {
+        return None;
+    }
+    let mut files: Vec<String> = String::from_utf8_lossy(&out.stdout)
+        .split('\0')
+        .filter(|p| !p.is_empty() && root.join(p).exists())
+        .map(str::to_string)
+        .collect();
+    files.sort();
+    files.dedup();
+    Some(files)
+}
+
+/// Re-point the `[[oldkey]]` and `[[oldkey:TOKEN]]` citations of every markdown file in `root`
+/// after a move that changed the document's key.
+///
+/// Runs AFTER the rename and the catalog re-key, so nothing here may undo or abort the move: a
+/// file that cannot be read or written is listed in [`KeyRewrite::failed`] and the rest go on.
+///
+/// **A key is not unique** (`rel_path_for` is not injective). The rewrite is withheld, with the
+/// reason, when another document still holds the old key (its citers name THAT document and are
+/// right as they stand) or already holds the new one (every converted citation would become
+/// ambiguous). The two paths of the move itself are not "another document".
+///
+/// The moved file is a candidate: it cites its own entries by key (`[[oldkey:F-1]]`). The path scan
+/// excludes it because a former slug in a note is not work; this scan must not.
+///
+/// The edit is `rewrite_record_citations` with an empty `defined` set: only an `Entry` or `File`
+/// citation of exactly the old key changes, a label stays, and a code span is no citation.
+fn rewrite_key_citations(
+    roots: &[std::path::PathBuf],
+    root: &std::path::Path,
+    old_rel: &str,
+    new_rel: &str,
+    new_full: &std::path::Path,
+) -> KeyRewrite {
+    use crate::librarian::identity::key::key_of;
+
+    let old_key = key_of(old_rel).ok();
+    let new_key = key_of(new_rel);
+    let mut out = KeyRewrite {
+        old_key: old_key.as_ref().map(|k| k.as_str().to_string()),
+        new_key: new_key.as_ref().ok().map(|k| k.as_str().to_string()),
+        ..KeyRewrite::default()
+    };
+    // No old key: nothing could cite it. The same key on both sides: nothing moved.
+    let Some(old) = out.old_key.clone() else {
+        return out;
+    };
+    let new = match &new_key {
+        Ok(k) => k.as_str().to_string(),
+        Err(e) => {
+            out.changed = true;
+            out.skipped = Some(format!(
+                "the destination has no key ({e}), so `[[{old}]]` citations have nothing to be \
+                 re-pointed to"
+            ));
+            return out;
+        }
+    };
+    if old == new {
+        return out;
+    }
+    out.changed = true;
+
+    let Some(files) = repo_files(root) else {
+        out.skipped = Some(
+            "git could not list the repository's files, so the holders of the keys are unknown"
+                .to_string(),
+        );
+        return out;
+    };
+    let moved = new_full.canonicalize().ok();
+    for path in &files {
+        if path == old_rel
+            || path == new_rel
+            || (moved.is_some() && root.join(path).canonicalize().ok() == moved)
+        {
+            continue;
+        }
+        match key_of(path) {
+            Ok(k) if k.as_str() == old => {
+                out.skipped = Some(format!(
+                    "the old key `{old}` still names `{path}`, so `[[{old}]]` citations resolve \
+                     there and none was rewritten"
+                ));
+                return out;
+            }
+            Ok(k) if k.as_str() == new => {
+                out.skipped = Some(format!(
+                    "the new key `{new}` already names `{path}`, so a citation re-pointed to it \
+                     would be ambiguous and none was rewritten"
+                ));
+                return out;
+            }
+            _ => {}
+        }
+    }
+
+    let Some(citing) = files_mentioning(root, &old, "") else {
+        out.skipped =
+            Some("the citation scan could not run, so no citing file is known".to_string());
+        return out;
+    };
+    let door = crate::librarian::read_door::ReadDoor::new(roots.to_vec());
+    let said = |e: anyhow::Error| match e.downcast_ref::<super::LibrarianRecoverableError>() {
+        Some(refusal) => refusal.message.clone(),
+        None => format!("{e:#}"),
+    };
+    for path in citing {
+        if key_of(&path).is_err() {
+            continue; // not a markdown file: `git grep` lists every file that mentions the key
+        }
+        let full = root.join(&path);
+        let text = match door
+            .text_for_write(&full)
+            .map_err(crate::librarian::read_door::ReadError::into_anyhow)
+        {
+            Ok(t) => t,
+            Err(e) => {
+                out.failed.push((path, said(e)));
+                continue;
+            }
+        };
+        let (rewritten, counts) =
+            crate::librarian::tracker_migration::rewrite::rewrite_record_citations(
+                &text,
+                &std::collections::BTreeSet::new(),
+                &old,
+                &new,
+            );
+        if counts.rewritten == 0 {
+            continue; // the file mentions the key only where no citation is
+        }
+        match crate::librarian::util::write_catalogued_file(roots, &full, &rewritten) {
+            Ok(()) => out.rewritten.push((path, counts.rewritten)),
+            Err(e) => out.failed.push((path, said(e))),
+        }
+    }
+    out
+}
 
 /// How many citing files to name before switching to a count alone.
 const CITATION_SAMPLE: usize = 20;
@@ -599,6 +780,25 @@ pub async fn call(ctx: &ToolContext, args: Value) -> Result<Value> {
     // the new path here would hide the one hit that is always genuine.
     let citing_ids = files_mentioning(&root_path, &a.id, "");
 
+    // THE KEY HALF of the same obligation: a key is the file stem (the folder, for a `README.md`), so
+    // a move that changes it strands every `[[oldkey]]` citation in the corpus. Run AFTER the
+    // rename, the re-key and the graft, so that nothing in it can undo or abort the move: a file the
+    // write door refuses is reported in `key_citations_failed` and the rest are still rewritten.
+    // A path outside the managed root has no repo-relative spelling, so it has no key to rewrite.
+    let key_rewrite = match (
+        old_full.strip_prefix(&root_path),
+        new_full.strip_prefix(&root_path),
+    ) {
+        (Ok(old_rel), Ok(new_rel)) => rewrite_key_citations(
+            &super::managed_roots(ctx),
+            &root_path,
+            &to_forward_slash(old_rel),
+            &to_forward_slash(new_rel),
+            &new_full,
+        ),
+        _ => KeyRewrite::default(),
+    };
+
     Ok(json!({
         "id": new_id,
         // The id is derived from the path, so a move mints a new one. Reported
@@ -610,6 +810,26 @@ pub async fn call(ctx: &ToolContext, args: Value) -> Result<Value> {
         // when the repair did NOT happen after the rename (its write failed, or the file is a
         // link and is never written through). The move itself stands.
         "id_repair_error": id_repair_error,
+        // The key half of the move (`rewrite_key_citations`). `old_key` and `new_key` are `null`
+        // when that side's path has no key (a name outside `^[a-z0-9]+(-[a-z0-9]+)*$`).
+        // `key_rewrite_skipped` is `null` when the rewrite ran and a reason when it was withheld,
+        // so an empty `key_citations_rewritten` never has to be read as "checked, found none".
+        // Every path in `key_citations_rewritten` was edited on disk and goes in the same commit
+        // as the move.
+        "old_key": key_rewrite.old_key,
+        "new_key": key_rewrite.new_key,
+        "key_changed": key_rewrite.changed,
+        "key_citations_rewritten": key_rewrite
+            .rewritten
+            .iter()
+            .map(|(path, count)| json!({ "path": path, "count": count }))
+            .collect::<Vec<_>>(),
+        "key_citations_failed": key_rewrite
+            .failed
+            .iter()
+            .map(|(path, error)| json!({ "path": path, "error": error }))
+            .collect::<Vec<_>>(),
+        "key_rewrite_skipped": key_rewrite.skipped,
         "id_changed": grafted.is_some(),
         "history_grafted": grafted.map(|r| json!({
             "events": r.events_repointed,
@@ -1278,12 +1498,28 @@ mod tests {
     /// the test that makes it.
     #[cfg(test)]
     async fn cleared_fixture() -> (tempfile::TempDir, super::ToolContext) {
+        fixture_at(
+            "docs/issues/2026-09-13-example-bug.md",
+            "aabbccdd11223399",
+            "# Example Bug\n",
+        )
+        .await
+    }
+
+    /// The setup `cleared_fixture` documents, for any artifact path and id: one catalogued
+    /// artifact with a frontmatter `id:` in a real git repo. `body` follows the frontmatter.
+    #[cfg(test)]
+    async fn fixture_at(
+        rel: &str,
+        id: &str,
+        body: &str,
+    ) -> (tempfile::TempDir, super::ToolContext) {
         let tmp = tempfile::tempdir().unwrap();
         let cat = Catalog::open_in_memory().unwrap();
 
         let row = ArtifactRow {
-            id: "aabbccdd11223399".into(),
-            abs_path: tmp.path().join("docs/issues/2026-09-13-example-bug.md"),
+            id: id.into(),
+            abs_path: tmp.path().join(rel),
             kind: "bug".into(),
             status: "open".into(),
             title: Some("Example Bug".into()),
@@ -1300,13 +1536,9 @@ mod tests {
         };
         artifact::upsert(&cat, &row).unwrap();
 
-        let src = tmp.path().join("docs/issues/2026-09-13-example-bug.md");
+        let src = tmp.path().join(rel);
         std::fs::create_dir_all(src.parent().unwrap()).unwrap();
-        std::fs::write(
-            &src,
-            "---\nid: aabbccdd11223399\nkind: bug\n---\n# Example Bug\n",
-        )
-        .unwrap();
+        std::fs::write(&src, format!("---\nid: {id}\nkind: bug\n---\n{body}")).unwrap();
 
         let ctx = TestToolContextBuilder::new(cat)
             .with_root(Root {
@@ -1492,6 +1724,244 @@ mod tests {
                 .iter()
                 .any(|p| p.ends_with("ic-example.md")),
             "the citer is still reported as work — only the CLEARING is withheld"
+        );
+    }
+    #[cfg(test)]
+    async fn move_to(ctx: &super::ToolContext, id: &str, new_rel: &str) -> serde_json::Value {
+        mv::call(
+            ctx,
+            serde_json::json!({ "action": "move", "id": id, "new_rel_path": new_rel }),
+        )
+        .await
+        .unwrap()
+    }
+
+    #[cfg(test)]
+    fn read_rel(tmp: &tempfile::TempDir, rel: &str) -> String {
+        std::fs::read_to_string(tmp.path().join(rel)).unwrap()
+    }
+
+    /// THE BUG THIS BLOCK EXISTS FOR: a key is the lowercase file stem, so a move that renames the
+    /// stem changes the key, and every `[[oldkey]]` in another document stopped naming a file.
+    /// `move` reported the citing files and rewrote none of them.
+    ///
+    /// Asserted on the BYTES of the citing file, not on a count: a response that says
+    /// `rewritten: 2` over an unchanged file is the failure this test must not accept. The code
+    /// span holds the old key on purpose, because a citation inside code is no citation
+    /// (`extract_spanned`), and a rewrite that touched it would damage a document that cites nothing.
+    #[tokio::test]
+    async fn a_move_that_changes_the_key_rewrites_the_key_citations_of_other_documents() {
+        let (tmp, ctx) = cleared_fixture().await;
+        write_citer(
+            &tmp,
+            "docs/a.md",
+            "See [[2026-09-13-example-bug]] and [[2026-09-13-example-bug:F-1|the first]].\n\n\
+             In code: `[[2026-09-13-example-bug]]`.\n",
+        );
+
+        let result = move_to(
+            &ctx,
+            "aabbccdd11223399",
+            "docs/issues/archive/2026-09-13-renamed-bug.md",
+        )
+        .await;
+
+        assert_eq!(
+            read_rel(&tmp, "docs/a.md"),
+            "See [[2026-09-13-renamed-bug]] and [[2026-09-13-renamed-bug:F-1|the first]].\n\n\
+             In code: `[[2026-09-13-example-bug]]`.\n",
+            "both citations take the new key, the label stays, the code span is left alone"
+        );
+        assert_eq!(result["key_changed"], true);
+        assert_eq!(result["old_key"], "2026-09-13-example-bug");
+        assert_eq!(result["new_key"], "2026-09-13-renamed-bug");
+        assert_eq!(
+            result["key_citations_rewritten"],
+            serde_json::json!([{ "path": "docs/a.md", "count": 2 }]),
+        );
+        assert_eq!(result["key_citations_failed"], serde_json::json!([]));
+        assert!(
+            result["key_rewrite_skipped"].is_null(),
+            "nothing was withheld: {}",
+            result["key_rewrite_skipped"]
+        );
+    }
+
+    /// A move that keeps the key owes no rewrite, and touches no other file.
+    #[tokio::test]
+    async fn a_move_that_keeps_the_key_rewrites_nothing() {
+        let (tmp, ctx) = cleared_fixture().await;
+        let text = "See [[2026-09-13-example-bug]].\n";
+        write_citer(&tmp, "docs/a.md", text);
+
+        let result = move_to(
+            &ctx,
+            "aabbccdd11223399",
+            "docs/issues/archive/2026-09-13-example-bug.md",
+        )
+        .await;
+
+        assert_eq!(result["key_changed"], false);
+        assert_eq!(read_rel(&tmp, "docs/a.md"), text);
+        assert_eq!(result["key_citations_rewritten"], serde_json::json!([]));
+    }
+
+    /// The moved file cites its OWN entries by key (`[[key:F-1]]`), so the rename strands those too.
+    /// The existing path scan excludes the moved file, because a former slug in a note is not work;
+    /// this scan must not, because here the citation is of the file's own key.
+    #[tokio::test]
+    async fn the_moved_file_s_own_key_citations_are_rewritten() {
+        let (tmp, ctx) = fixture_at(
+            "docs/issues/2026-09-13-example-bug.md",
+            "aabbccdd11223399",
+            "# Example Bug\n\nSee [[2026-09-13-example-bug:F-1]] below.\n",
+        )
+        .await;
+
+        let result = move_to(
+            &ctx,
+            "aabbccdd11223399",
+            "docs/issues/archive/2026-09-13-renamed-bug.md",
+        )
+        .await;
+
+        let moved = read_rel(&tmp, "docs/issues/archive/2026-09-13-renamed-bug.md");
+        assert!(
+            moved.contains("See [[2026-09-13-renamed-bug:F-1]] below."),
+            "the moved file must cite itself by its new key: {moved}"
+        );
+        assert!(
+            moved.contains("id: ") && moved.contains("kind: bug"),
+            "the frontmatter the move repaired must survive the rewrite: {moved}"
+        );
+        assert_eq!(
+            result["key_citations_rewritten"],
+            serde_json::json!([{
+                "path": "docs/issues/archive/2026-09-13-renamed-bug.md",
+                "count": 1
+            }]),
+        );
+    }
+
+    /// Keys are not unique (`rel_path_for` is not injective). When another document still holds the
+    /// old key, `[[oldkey]]` names THAT document and the citers are right as they stand, so a
+    /// rewrite would redirect them to the wrong file. The move says why it withheld the rewrite.
+    #[tokio::test]
+    async fn a_key_another_document_still_holds_is_not_rewritten() {
+        let (tmp, ctx) = cleared_fixture().await;
+        write_citer(&tmp, "docs/other/2026-09-13-example-bug.md", "# Other\n");
+        let text = "See [[2026-09-13-example-bug]].\n";
+        write_citer(&tmp, "docs/a.md", text);
+
+        let result = move_to(
+            &ctx,
+            "aabbccdd11223399",
+            "docs/issues/archive/2026-09-13-renamed-bug.md",
+        )
+        .await;
+
+        assert_eq!(result["key_changed"], true);
+        assert_eq!(
+            read_rel(&tmp, "docs/a.md"),
+            text,
+            "the old key still names another document, so its citers are not ours to redirect"
+        );
+        assert_eq!(result["key_citations_rewritten"], serde_json::json!([]));
+        let why = result["key_rewrite_skipped"]
+            .as_str()
+            .unwrap_or_else(|| panic!("a withheld rewrite must say why: {result}"));
+        assert!(
+            why.contains("2026-09-13-example-bug") && why.contains("docs/other/"),
+            "the reason must name the key and the document that holds it: {why}"
+        );
+    }
+
+    /// The destination's key may already name another document. Rewriting `[[oldkey]]` to it would
+    /// make every converted citation ambiguous, so nothing is rewritten and the move says why.
+    #[tokio::test]
+    async fn a_destination_key_that_another_document_holds_is_not_rewritten_to() {
+        let (tmp, ctx) = cleared_fixture().await;
+        write_citer(&tmp, "docs/other/2026-09-13-renamed-bug.md", "# Other\n");
+        let text = "See [[2026-09-13-example-bug]].\n";
+        write_citer(&tmp, "docs/a.md", text);
+
+        let result = move_to(
+            &ctx,
+            "aabbccdd11223399",
+            "docs/issues/archive/2026-09-13-renamed-bug.md",
+        )
+        .await;
+
+        assert_eq!(read_rel(&tmp, "docs/a.md"), text);
+        let why = result["key_rewrite_skipped"]
+            .as_str()
+            .unwrap_or_else(|| panic!("a withheld rewrite must say why: {result}"));
+        assert!(
+            why.contains("2026-09-13-renamed-bug") && why.contains("docs/other/"),
+            "the reason must name the new key and its other holder: {why}"
+        );
+    }
+
+    /// A folder index (`README.md`) takes its FOLDER's name as its key (`key_of`), so a move that
+    /// keeps the stem `readme` still changes the key. A rewrite keyed on "the stem changed" would
+    /// have missed this move, which is why the trigger is the two keys differing, not the two
+    /// stems.
+    #[tokio::test]
+    async fn moving_a_folder_index_to_another_folder_changes_its_key() {
+        let (tmp, ctx) = fixture_at("docs/alpha/README.md", "aabbccdd11223388", "# Alpha\n").await;
+        write_citer(&tmp, "docs/a.md", "See [[alpha]] and [[alpha:F-1]].\n");
+
+        let result = move_to(&ctx, "aabbccdd11223388", "docs/beta/README.md").await;
+
+        assert_eq!(
+            result["citation_stem_preserved"], true,
+            "the stem is `readme` before and after: this is the case the stem cannot see"
+        );
+        assert_eq!(result["old_key"], "alpha");
+        assert_eq!(result["new_key"], "beta");
+        assert_eq!(result["key_changed"], true);
+        assert_eq!(
+            read_rel(&tmp, "docs/a.md"),
+            "See [[beta]] and [[beta:F-1]].\n"
+        );
+    }
+
+    /// The move has already happened when the rewrite runs, so a citing file the write door refuses
+    /// must be REPORTED and must not undo or abort anything: the other citing file is still
+    /// rewritten and `moved` is still true.
+    #[cfg(unix)]
+    #[tokio::test]
+    async fn a_citing_file_that_cannot_be_written_is_reported_and_the_rest_are_rewritten() {
+        use std::os::unix::fs::PermissionsExt;
+        let (tmp, ctx) = cleared_fixture().await;
+        let text = "See [[2026-09-13-example-bug]].\n";
+        write_citer(&tmp, "docs/locked.md", text);
+        write_citer(&tmp, "docs/open.md", text);
+        std::fs::set_permissions(
+            tmp.path().join("docs/locked.md"),
+            std::fs::Permissions::from_mode(0o444),
+        )
+        .unwrap();
+
+        let result = move_to(
+            &ctx,
+            "aabbccdd11223399",
+            "docs/issues/archive/2026-09-13-renamed-bug.md",
+        )
+        .await;
+
+        assert_eq!(result["moved"], true);
+        assert_eq!(
+            read_rel(&tmp, "docs/open.md"),
+            "See [[2026-09-13-renamed-bug]].\n"
+        );
+        assert_eq!(read_rel(&tmp, "docs/locked.md"), text);
+        let failed = result["key_citations_failed"].as_array().unwrap();
+        assert_eq!(failed.len(), 1, "{failed:?}");
+        assert_eq!(failed[0]["path"], "docs/locked.md");
+        assert!(
+            failed[0]["error"].as_str().is_some_and(|e| !e.is_empty()),
+            "a failure carries its reason: {failed:?}"
         );
     }
 

@@ -60,6 +60,16 @@ owed there. An entry **not** cleared may hold a dead path citation or a survivin
 look at those. `citation_stem_preserved: false` clears nothing: the empty list then means
 "not checked".
 
+### Key citations — the move rewrites them
+
+When a move changes the document's key (the file stem, or the folder name for a `README.md`),
+`doc(action="move")` rewrites the `[[oldkey]]` and `[[oldkey:TOKEN]]` citations itself. It edits
+every markdown file that cites the old key, the moved file and files under `archive/` included,
+and lists them in `key_citations_rewritten`. Stage those files with the move. The move rewrites
+nothing when `key_changed` is false, or when `key_rewrite_skipped` holds a reason (another
+document holds the old key or the new one). `key_citations_failed` lists files that the write
+door refused: edit those by hand. Path and id citations still follow the rules above.
+
 ### Citing an archive path — where the file is, not where it will go
 
 **Cite where the file IS, never where the archive flow will put it.** Archiving is a later,
