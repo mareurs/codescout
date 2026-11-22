@@ -1,11 +1,13 @@
 ---
 kind: entry
-status: open
+status: fixed
 title: a key in event.also_mutates or in a superseded_by target_artifact_id fails as a non-recoverable foreign-key error
+closed: 2026-11-22
 created: 2026-11-22
 entry_kind: bug
 log:
 - '2026-11-22 open created codescout:5443bcbc-7b96-44df-a06c-1956269648bb'
+- '2026-11-22 open -> fixed codescout:e15cfd75-25a3-45d1-a567-17b50775b833'
 status_since: 2026-11-22
 ---
 
@@ -27,7 +29,7 @@ Branch `feat/e3-key-addressing-20261117` at `28503a5a5`; any session.
 
 ## Root cause
 
-Unknown — under investigation. Hypothesis: `resolve_doc_refs` (`src/librarian/tools/doc_ref.rs`) resolves only the top-level arguments that `key_fields(action)` lists, so ids nested in the `event` object are outside it.
+`key_fields("event_create")` (`src/librarian/tools/doc_ref.rs`) listed only the top-level `id`, so `resolve_doc_refs` never read the document ids inside the `event` object. `resolve_doc_refs` runs at the door (`src/librarian/tools/artifact.rs`, before `flatten_event_args`), so the key went on to the `event_edges` foreign key (`schema.sql:118`) and failed there. Measured 2026-11-22 at `ae9549968`: the two reproducing tests failed with `FOREIGN KEY constraint failed: Error code 787`.
 
 ## Evidence
 
@@ -40,11 +42,14 @@ None.
 
 ## Fix
 
-Open. Two options: resolve those nested fields in `resolve_doc_refs` with the same rules as `id`, or refuse a non-hex value there with a recoverable error that names the field. The first is consistent with the schema text; the second is smaller.
+`resolve_doc_refs` now also resolves, by the rule it applies to `id`, each entry of `event.also_mutates` and, for a `superseded_by` event, `event.payload.target_artifact_id` (`nested_key_fields`, `src/librarian/tools/doc_ref.rs`). The first option of the earlier plan: resolve, not refuse. A hex id passes with no catalog read. A key that names no document is refused as a recoverable error led by the field (`event.also_mutates[1]`), and the refused call records nothing.
 
 ## Tests added
 
-N/A — not fixed.
+`src/librarian/tools/doc_ref.rs`, module `tests`:
+- `an_also_mutates_key_writes_the_same_edge_as_its_hex_id` (`[[dst]]`, `dst` and the hex id give the same `mutates` edge). Red before the fix.
+- `a_superseded_by_target_key_writes_the_same_link_as_its_hex_id`. Red before the fix.
+- `an_unknown_nested_key_is_refused_by_field_name_and_records_nothing`.
 
 ## Workarounds
 
@@ -52,7 +57,12 @@ Pass the 16-hex id of the document in those two fields; `doc(find, rel_path=...)
 
 ## Resume
 
-Reproduce with a tool call first, then choose the fix. The `artifact_id` side doors (the `state_at` alias and the `event_list` `or_insert`) are related and unadvertised; check them in the same pass.
+None for the two fields of this entry. Not checked, and not covered by the fix: the `artifact_id` alias of `state_at` and the `or_insert` of `event_list`, which the entry named as related. Check them if either takes a document id that `resolve_doc_refs` does not read.
+
+## Fix provenance
+
+- **SHA:** fcf56da08 (experiments)
+- **patch-id:** c9c2703dd2062ef24aba22fd774ec33637aacf2d
 
 ## References
 
