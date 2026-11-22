@@ -23,7 +23,7 @@ use super::boxes::{
     box_declarations, entry_section, file_entry, locate_entry, refuse, rewrite_entry,
     without_a_catalog_row, Declared, DocDoor, LiveDuplicate, NewBoxEntry,
 };
-use super::text::{append_to_section, replace_section};
+use super::text::append_to_section;
 use crate::librarian::frontmatter;
 use crate::librarian::identity::key::Key;
 use crate::librarian::lifecycle::anchor::{prepare, Anchor};
@@ -276,8 +276,9 @@ fn close_commands(olds: &[&Old]) -> String {
 /// ([`resolve_olds`]), the box `box_key` must declare the kind `decision` and `superseded:
 /// terminal`, and `anchors` (targets, as `--anchor` gives them) are hashed at `HEAD`
 /// ([`prepare`]). Then the entry is filed with one `**Supersedes:** [[<old>]]` line per old above
-/// its body, its anchors are written, and each old gets the status `superseded` and the section
-/// `## Closed` with `**Superseded by:** [[<new>]]`. Nothing is committed.
+/// its body, its anchors are written, and each old gets the status `superseded` and the line
+/// `**Superseded by:** [[<new>]]` at the end of its section `## Closed` (created when missing; a
+/// reason already there stays). Nothing is committed.
 ///
 /// A failure after the entry is filed leaves a decision whose target may still be in force: the
 /// error names the new key, what was closed and the command that closes the rest. Answers
@@ -369,7 +370,9 @@ pub(crate) async fn box_supersede(
             )
         })?;
     }
-    let reason = format!("**Superseded by:** [[{new_key}]]\n");
+    // The label goes at the end of the old decision's `## Closed` section (the section is created
+    // when it is missing), so a reason that `close` wrote there stays.
+    let label = format!("**Superseded by:** [[{new_key}]]");
     let mut closed = Vec::new();
     for (i, old) in resolved.iter().enumerate() {
         let done = rewrite_entry(
@@ -378,7 +381,7 @@ pub(crate) async fn box_supersede(
             &old.id,
             &old.rel_path,
             Some(SUPERSEDED),
-            |body| Ok(replace_section(body, &entry_section(body, "Closed"), &reason)?.content),
+            |body| Ok(append_to_section(body, &entry_section(body, "Closed"), &label)?.content),
         )
         .await;
         if let Err(e) = done {
@@ -922,7 +925,7 @@ mod tests {
         assert_eq!(git(&c.root, &["diff", "--cached", "--name-only"]), "");
         let set = load_all_decision_boxes(&c.root).unwrap();
         let key = Key::parse(new).unwrap();
-        assert!(supersedes_target_live(&set, &key).is_empty());
+        assert!(supersedes_target_live(&set, set.doc_of(&key).unwrap()).is_empty());
         let old_doc = set.doc_of(&Key::parse(&old).unwrap()).unwrap();
         assert!(!in_force(old_doc.meta.as_ref().unwrap()));
         assert_eq!(
@@ -994,6 +997,55 @@ mod tests {
                 done["key"].as_str().unwrap()
             )),
             "{text}"
+        );
+    }
+
+    #[tokio::test]
+    async fn supersede_of_a_closed_decision_keeps_its_closed_text_and_the_sections_after_it() {
+        let c = checkout();
+        // A decision closed `done` with a reason, and a `## Notes` section after `## Closed`.
+        put(
+            &c.root,
+            "docs/trackers/ledgers/a/2026-11-01-shipped.md",
+            "---\nentry_kind: decision\ntitle: Shipped\nstatus: done\nstatus_since: 2026-11-05\ncreated: 2026-11-01\nclosed: 2026-11-05\nlog:\n  - \"2026-11-01 open created me\"\n  - \"2026-11-05 open -> done me\"\n---\nWe chose it.\n\n## Closed\n\nShipped in the November release.\n\n## Notes\n\nKeep this note.\n",
+        );
+        reindex(&c);
+        let door = LibrarianDoor::new(&c.ctx).unwrap();
+
+        let done = box_supersede(
+            &door,
+            "a",
+            &["2026-11-01-shipped"],
+            &new_entry("Ship it again", "Because.\n"),
+            &[],
+        )
+        .await
+        .unwrap_or_else(|e| panic!("supersede of a done decision: {e:#}"));
+
+        let new = done["key"].as_str().unwrap();
+        let text = read(&c.root, "docs/trackers/ledgers/a/2026-11-01-shipped.md");
+        assert!(
+            frontmatter_of(&text).contains("\nstatus: superseded\n"),
+            "{text}"
+        );
+        assert!(
+            body_of(&text).contains(&format!(
+                "## Closed\n\nShipped in the November release.\n\n**Superseded by:** [[{new}]]\n\n## Notes\n\nKeep this note.\n"
+            )),
+            "the reason stays, the label follows it, `## Notes` stays: {text}"
+        );
+        assert!(
+            body_of(&text).starts_with("We chose it.\n\n## Closed"),
+            "the rest of the body is unchanged: {text}"
+        );
+        // The label is at column 0, so the relation parser reads it.
+        let set = load_all_decision_boxes(&c.root).unwrap();
+        let old_doc = set
+            .doc_of(&Key::parse("2026-11-01-shipped").unwrap())
+            .unwrap();
+        assert_eq!(
+            crate::librarian::lifecycle::timeline::successor(old_doc),
+            Some(Key::parse(new).unwrap())
         );
     }
 
@@ -1287,7 +1339,7 @@ mod tests {
 
     fn state_of(c: &Checkout, key: &str) -> State {
         let set = load_all_decision_boxes(&c.root).unwrap();
-        assess(&set, &Key::parse(key).unwrap(), &|t| {
+        assess(&set, set.doc_of(&Key::parse(key).unwrap()).unwrap(), &|t| {
             hash_in_worktree(&c.root, t)
         })
     }

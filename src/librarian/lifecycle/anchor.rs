@@ -14,8 +14,7 @@ use super::scan::git;
 use crate::librarian::preview::headings;
 use crate::librarian::read_door;
 use crate::lsp::symbols::SymbolInfo;
-use crate::memory::anchors::machine_local;
-use crate::util::gitignore::build_root_gitignore;
+use crate::util::gitignore::{build_root_gitignore, is_machine_local};
 
 /// The frontmatter key that holds a decision's anchor items.
 pub const KEY_ANCHORS: &str = "anchors";
@@ -397,7 +396,7 @@ fn prepare_one(
             })
         }
     }
-    if machine_local(ignore, path) {
+    if is_machine_local(ignore, path) {
         return Err(PrepareError::Ignored {
             target: target_string(),
         });

@@ -1332,10 +1332,17 @@ fn reaffirm_subject(root: &Path, key: &str, entry: &str) -> Result<String, Refus
     }
     let all = rows(&loaded);
     match resolve(&all, entry, key) {
-        Ok(row) if row.node.archived => Err(Refusal::new(format!(
-            "the entry {} is archived; a write changes the entries that are not in archive/",
-            row.node.key
-        ))),
+        Ok(row) if row.node.archived => Err(Refusal {
+            reason: format!(
+                "the entry {} is archived; a write changes the entries that are not in archive/",
+                row.node.key
+            ),
+            hint: Some(format!(
+                "an archived decision is replaced, not reaffirmed: codescout box {key} supersede {} \
+                 --title <title> --text body -",
+                row.node.key
+            )),
+        }),
         Ok(row) => Ok(row.node.key.to_string()),
         Err(why) => {
             let wanted = entry.trim().to_lowercase();
@@ -3548,6 +3555,40 @@ mod tests {
             out.stdout.starts_with("NOT DONE — no entry matches"),
             "{out:?}"
         );
+    }
+    #[tokio::test]
+    async fn reaffirm_of_an_archived_decision_is_refused_and_names_supersede() {
+        let r = decision_box();
+        r.write(
+            "docs/trackers/ledgers/k/archive/2026-09-01-gone.md",
+            "---\nentry_kind: decision\ntitle: Gone\nstatus: open\nstatus_since: 2026-09-01\ncreated: 2026-09-01\n---\nWe kept it.\n",
+        );
+        committed(&r);
+        let door = FakeDoor::new(&r);
+
+        let out = reaffirm_through(&door, "k", "2026-09-01-gone", &[], None, false).await;
+
+        assert_eq!(out.code, 2, "{out:?}");
+        assert!(
+            out.stdout
+                .starts_with("NOT DONE — the entry 2026-09-01-gone is archived"),
+            "{out:?}"
+        );
+        assert!(
+            out.stdout
+                .contains("codescout box k supersede 2026-09-01-gone --title"),
+            "the refusal names the verb that reaches an archived decision: {out:?}"
+        );
+        // Under --json the hint travels in its own field.
+        let out = reaffirm_through(&door, "k", "2026-09-01-gone", &[], None, true).await;
+        let v: serde_json::Value = serde_json::from_str(&out.stdout).unwrap();
+        assert!(
+            v["hint"]
+                .as_str()
+                .is_some_and(|h| h.contains("supersede 2026-09-01-gone --title")),
+            "{v}"
+        );
+        assert_eq!(files_of_box_k(&r), vec!["archive", "readme.md"]);
     }
 
     #[test]

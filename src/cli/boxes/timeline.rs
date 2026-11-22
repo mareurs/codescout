@@ -274,8 +274,8 @@ fn reports(
                     created: h.meta.created,
                     status_since: h.meta.status_since,
                     path: h.doc.rel_path.clone(),
-                    state: judge::assess(set, &h.doc.key, hash),
-                    notes: judge::supersedes_target_live(set, &h.doc.key)
+                    state: judge::assess(set, h.doc, hash),
+                    notes: judge::supersedes_target_live(set, h.doc)
                         .iter()
                         .map(|old| format!("supersedes [[{old}]], which is still in force"))
                         .collect(),
@@ -320,9 +320,10 @@ fn decisions_text(boxes: &[BoxReport]) -> String {
         ));
         for line in &b.in_force {
             out.push_str(&format!(
-                "- [[{}]] {}, {}: {}\n",
+                "- [[{}]] {} since {}, {}: {}\n",
                 line.key,
                 line.status,
+                line.status_since,
                 state_word(&line.state),
                 clipped(&line.title)
             ));
@@ -623,11 +624,11 @@ fn judge_box_with(
         .map(|h| Judged {
             key: h.doc.key.clone(),
             rel_path: h.doc.rel_path.clone(),
-            reasons: match judge::assess(&set, &h.doc.key, hash) {
+            reasons: match judge::assess(&set, h.doc, hash) {
                 State::Suspect(reasons) => reasons.iter().map(ToString::to_string).collect(),
                 State::Fresh | State::Unanchored => Vec::new(),
             },
-            live_targets: judge::supersedes_target_live(&set, &h.doc.key)
+            live_targets: judge::supersedes_target_live(&set, h.doc)
                 .into_iter()
                 .filter_map(|target| {
                     let holder = set
@@ -1199,11 +1200,11 @@ mod tests {
         assert_eq!(
             decisions_text(&boxes),
             "decisions: s (docs/trackers/streams/s): 4 in force, 1 suspect, 1 hidden (superseded or dropped)\n\
-             - [[2026-11-05-new]] open, unanchored: New one\n\
-             - [[2026-11-03-plain]] open, unanchored: Plain one\n\
-             - [[2026-11-02-moved]] done, suspect: Moved one\n\
+             - [[2026-11-05-new]] open since 2026-11-05, unanchored: New one\n\
+             - [[2026-11-03-plain]] open since 2026-11-03, unanchored: Plain one\n\
+             - [[2026-11-02-moved]] done since 2026-11-02, suspect: Moved one\n\
              \x20   anchor src/b.rs#g changed\n\
-             - [[2026-11-01-fresh]] open, fresh: Fresh one\n"
+             - [[2026-11-01-fresh]] open since 2026-11-01, fresh: Fresh one\n"
         );
     }
 
@@ -1299,7 +1300,7 @@ mod tests {
         let text = decisions_text(&boxes);
         assert!(
             text.contains(
-                "- [[2026-11-02-new]] open, unanchored: New\n    supersedes [[2026-11-01-old]], which is still in force\n"
+                "- [[2026-11-02-new]] open since 2026-11-02, unanchored: New\n    supersedes [[2026-11-01-old]], which is still in force\n"
             ),
             "{text}"
         );

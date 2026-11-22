@@ -2490,6 +2490,27 @@ fn decisions_repo() -> Fixture {
 }
 
 #[test]
+fn a_decision_whose_key_is_also_a_plan_file_stem_is_still_judged_suspect() {
+    let fx = decisions_repo();
+    // A plan whose file stem is the key of the decision `2026-11-02-moved`: the key names two files.
+    put(
+        &fx,
+        "docs/plans/2026-11-02-moved.md",
+        "---\ntitle: The plan\n---\nA plan.\n",
+    );
+    commit_all(&fx);
+    put(&fx, "src/lib.rs", &LIB_RS.replace("    2\n", "    3\n"));
+    let out = boxed(&fx, &["l", "decisions"]);
+    let shown = text(&out.stdout);
+    assert_eq!(out.status.code(), Some(0), "{shown}{}", text(&out.stderr));
+    assert!(
+        shown.contains("- [[2026-11-02-moved]] open since 2026-11-02, suspect: Moved one\n")
+            && shown.contains("    anchor src/lib.rs#beta changed\n"),
+        "{shown}"
+    );
+}
+
+#[test]
 fn decisions_lists_the_decisions_in_force_with_their_state() {
     let fx = decisions_repo();
     // The code under the second decision changes after the commit: the working tree is what is read.
@@ -2500,9 +2521,9 @@ fn decisions_lists_the_decisions_in_force_with_their_state() {
     assert_eq!(
         shown,
         "decisions: l (docs/trackers/ledgers/l): 2 in force, 1 suspect, 1 hidden (superseded or dropped)\n\
-         - [[2026-11-02-moved]] open, suspect: Moved one\n\
+         - [[2026-11-02-moved]] open since 2026-11-02, suspect: Moved one\n\
          \x20   anchor src/lib.rs#beta changed\n\
-         - [[2026-11-01-fresh]] open, fresh: Fresh one\n"
+         - [[2026-11-01-fresh]] open since 2026-11-01, fresh: Fresh one\n"
     );
     // `--json` carries the same facts.
     let out = boxed(&fx, &["l", "decisions", "--json"]);
@@ -2685,12 +2706,14 @@ fn the_root_decisions_and_timeline_cover_every_box_and_an_archived_stream() {
     assert_eq!(out.status.code(), Some(0), "{shown}{}", text(&out.stderr));
     assert!(
         shown.contains("decisions: a (docs/trackers/ledgers/a): 1 in force, 0 suspect, 0 hidden")
-            && shown.contains("- [[2026-11-01-live]] open, unanchored: Live one\n"),
+            && shown
+                .contains("- [[2026-11-01-live]] open since 2026-11-01, unanchored: Live one\n"),
         "{shown}"
     );
     assert!(
         shown.contains("decisions: z (docs/trackers/streams/archive/z): 1 in force")
-            && shown.contains("- [[2026-11-02-kept]] done, unanchored: Kept one\n"),
+            && shown
+                .contains("- [[2026-11-02-kept]] done since 2026-11-02, unanchored: Kept one\n"),
         "a decision in force in an archived stream stays in force: {shown}"
     );
     let out = boxed(&fx, &["timeline"]);
@@ -4330,7 +4353,7 @@ fn core_reaffirm_rehashes_and_a_second_run_on_the_same_day_succeeds() {
     assert_eq!(git(&fx.root, &["rev-parse", "HEAD"]), head, "no commit");
     let after = text(&boxed(&fx, &["a", "decisions"]).stdout);
     assert!(
-        after.contains("1 in force, 0 suspect") && after.contains("open, fresh:"),
+        after.contains("1 in force, 0 suspect") && after.contains(", fresh:"),
         "{after}"
     );
 

@@ -229,8 +229,10 @@ fn own_reasons(
     reasons
 }
 
-/// Judge the decision `key`, which must name a decision in force of `set` (any other key gives
-/// [`State::Unanchored`], with no reason: the caller has no decision to judge).
+/// Judge the decision `doc`, which must be a decision of `set` (any other document gives
+/// [`State::Unanchored`], with no reason: the caller has no decision to judge). The caller hands over
+/// the document it holds, so a key that another file shares (a decision and a plan with one stem)
+/// does not stop the judgement.
 ///
 /// The reasons come in this order: anchors that changed or are gone, then each forward citation
 /// that ended after the decision's `status_since`, names two or more documents, names none or
@@ -238,10 +240,7 @@ fn own_reasons(
 /// Reason 3 judges the cited decision without its own reason 3, so it goes one level and a cycle
 /// of citations cannot loop. `hash` gives the state of each anchor target in the working tree; it
 /// is the only thing that makes this function learn about files.
-pub fn assess(set: &DocSet, key: &Key, hash: &dyn Fn(&AnchorTarget) -> AnchorState) -> State {
-    let Ok(doc) = set.doc_of(key) else {
-        return State::Unanchored;
-    };
+pub fn assess(set: &DocSet, doc: &Doc, hash: &dyn Fn(&AnchorTarget) -> AnchorState) -> State {
     let Some(meta) = doc.meta.as_ref().filter(|_| DocSet::is_decision(doc)) else {
         return State::Unanchored;
     };
@@ -357,8 +356,9 @@ fn decisions<'a>(
 }
 
 /// The history items of the decisions in `boxes` (every box when `None`), from `since` on
-/// (inclusive; every date when `None`): every `log` item as written (an entry with no log gets one
-/// `Created` item from its `created` date and its status), and for a superseded decision that
+/// (inclusive; every date when `None`): every `log` item as written (a decision whose log holds no
+/// creation item gets one `Created` item from its `created` date and the first status its log
+/// shows, or its status when the log is empty), and for a superseded decision that
 /// names its successor one `SupersededBy` item on the date it left force. Ordered by date, then
 /// decision key; one decision's items on one date keep their order of writing.
 pub fn items(set: &DocSet, boxes: Option<&[Key]>, since: Option<NaiveDate>) -> Vec<Item> {
@@ -370,13 +370,21 @@ pub fn items(set: &DocSet, boxes: Option<&[Key]>, since: Option<NaiveDate>) -> V
             collection: place.collection.clone(),
             kind,
         };
-        if meta.log.is_empty() {
-            out.push(item(
-                meta.created,
-                ItemKind::Created {
-                    status: meta.status.clone(),
-                },
-            ));
+        // A log may hold no creation item (a box that writes none, or a decision that predates
+        // its log), so the creation is read from `created` and the first status the log shows.
+        if !meta
+            .log
+            .iter()
+            .any(|l| matches!(l.event, LogEvent::Created { .. }))
+        {
+            let first = match meta.log.first().map(|l| &l.event) {
+                Some(LogEvent::Changed { from, .. }) => from.clone(),
+                Some(LogEvent::Confirmed { status }) | Some(LogEvent::Created { status }) => {
+                    status.clone()
+                }
+                None => meta.status.clone(),
+            };
+            out.push(item(meta.created, ItemKind::Created { status: first }));
         }
         for logged in &meta.log {
             let kind = match &logged.event {
@@ -421,10 +429,7 @@ pub fn in_force_at(set: &DocSet, boxes: Option<&[Key]>, date: NaiveDate) -> Vec<
 /// The targets of the decision's `**Supersedes:**` lines that are decisions still in force: the
 /// supersession was written but the old decision was not closed. A target that names no single
 /// loaded decision is not named. Each target once, in the order written.
-pub fn supersedes_target_live(set: &DocSet, key: &Key) -> Vec<Key> {
-    let Ok(doc) = set.doc_of(key) else {
-        return Vec::new();
-    };
+pub fn supersedes_target_live(set: &DocSet, doc: &Doc) -> Vec<Key> {
     let mut seen = BTreeSet::new();
     labelled_targets(doc, SUPERSEDES)
         .filter(|target| seen.insert(*target))

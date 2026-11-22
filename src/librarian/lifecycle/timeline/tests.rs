@@ -76,6 +76,11 @@ fn tree(fixed: &[(&str, AnchorState)]) -> impl Fn(&AnchorTarget) -> AnchorState 
     }
 }
 
+/// The document the key `key` names, which must name exactly one.
+fn doc_of<'a>(set: &'a DocSet, key: &str) -> &'a Doc {
+    set.doc_of(&k(key)).expect("one document in the set")
+}
+
 fn meta_of<'a>(set: &'a DocSet, key: &str) -> &'a EntryMeta {
     set.doc_of(&k(key))
         .expect("document in the set")
@@ -110,7 +115,7 @@ fn a_done_decision_is_in_force_and_one_cited_after_its_close_does_not_make_the_c
     // `closed` of a done decision is not the date it left force.
     assert_eq!(left_force_on(meta_of(&docs, "2026-11-01-d")), None);
     assert_eq!(
-        assess(&docs, &k("2026-11-02-a"), &tree(&[])),
+        assess(&docs, doc_of(&docs, "2026-11-02-a"), &tree(&[])),
         State::Unanchored
     );
 }
@@ -140,7 +145,7 @@ fn a_cited_decision_superseded_after_status_since_makes_the_citer_suspect_and_na
     let b = meta_of(&docs, "2026-11-01-b");
     assert!(!in_force(b));
     assert_eq!(left_force_on(b), Some(d("2026-11-20")));
-    let state = assess(&docs, &k("2026-11-02-a"), &tree(&[]));
+    let state = assess(&docs, doc_of(&docs, "2026-11-02-a"), &tree(&[]));
     assert_eq!(
         state,
         State::Suspect(vec![Reason::RestsOnEnded {
@@ -176,7 +181,7 @@ fn a_reconfirmed_status_since_after_the_supersession_clears_reason_2() {
             ),
         ]);
         assert_eq!(
-            assess(&docs, &k("2026-11-02-a"), &tree(&[])),
+            assess(&docs, doc_of(&docs, "2026-11-02-a"), &tree(&[])),
             State::Unanchored,
             "status_since {since}"
         );
@@ -206,7 +211,7 @@ fn a_dropped_decision_names_how_it_ended() {
             &dec("open", "2026-11-10", "", "**Rests on:** [[2026-11-01-b]]"),
         ),
     ]);
-    let State::Suspect(reasons) = assess(&docs, &k("2026-11-02-a"), &tree(&[])) else {
+    let State::Suspect(reasons) = assess(&docs, doc_of(&docs, "2026-11-02-a"), &tree(&[])) else {
         panic!("a dropped decision under a citer makes it suspect")
     };
     assert_eq!(
@@ -243,7 +248,7 @@ fn a_non_decision_target_counts_by_its_closed_date() {
             ),
         ),
     ]);
-    let State::Suspect(reasons) = assess(&docs, &k("2026-11-02-a"), &tree(&[])) else {
+    let State::Suspect(reasons) = assess(&docs, doc_of(&docs, "2026-11-02-a"), &tree(&[])) else {
         panic!("a bug closed after status_since makes the citer suspect")
     };
     assert_eq!(
@@ -259,7 +264,7 @@ fn a_non_decision_target_counts_by_its_closed_date() {
     );
     // Closed before status_since: not a reason.
     assert_eq!(
-        assess(&docs, &k("2026-11-03-c"), &tree(&[])),
+        assess(&docs, doc_of(&docs, "2026-11-03-c"), &tree(&[])),
         State::Unanchored
     );
 }
@@ -289,11 +294,11 @@ fn only_a_forward_label_naming_this_repository_counts() {
         ),
     ]);
     assert_eq!(
-        assess(&docs, &k("2026-11-02-a"), &tree(&[])),
+        assess(&docs, doc_of(&docs, "2026-11-02-a"), &tree(&[])),
         State::Unanchored
     );
     assert_eq!(
-        assess(&docs, &k("2026-11-03-c"), &tree(&[])),
+        assess(&docs, doc_of(&docs, "2026-11-03-c"), &tree(&[])),
         State::Unanchored
     );
 }
@@ -309,11 +314,10 @@ fn an_anchor_change_and_a_gone_anchor_are_reasons_and_a_match_is_fresh() {
             "",
         ),
     )]);
-    let a = k("2026-11-02-a");
     assert_eq!(
         assess(
             &docs,
-            &a,
+            doc_of(&docs, "2026-11-02-a"),
             &tree(&[
                 ("src/a.rs#f", hash_of('a')),
                 ("src/b.rs#g", hash_of('b')),
@@ -324,7 +328,7 @@ fn an_anchor_change_and_a_gone_anchor_are_reasons_and_a_match_is_fresh() {
     );
     let State::Suspect(reasons) = assess(
         &docs,
-        &a,
+        doc_of(&docs, "2026-11-02-a"),
         &tree(&[
             ("src/a.rs#f", hash_of('a')),
             ("src/b.rs#g", hash_of('d')),
@@ -371,12 +375,12 @@ fn suspicion_goes_one_level() {
     ]);
     let t = tree(&[("src/b.rs#g", hash_of('x'))]);
     assert_eq!(
-        assess(&docs, &k("2026-11-01-b"), &t),
+        assess(&docs, doc_of(&docs, "2026-11-01-b"), &t),
         State::Suspect(vec![Reason::AnchorChanged {
             target: "src/b.rs#g".into()
         }])
     );
-    let State::Suspect(reasons) = assess(&docs, &k("2026-11-02-a"), &t) else {
+    let State::Suspect(reasons) = assess(&docs, doc_of(&docs, "2026-11-02-a"), &t) else {
         panic!("A rests on a suspect decision")
     };
     assert_eq!(
@@ -389,7 +393,10 @@ fn suspicion_goes_one_level() {
         reasons[0].to_string(),
         "rests on [[2026-11-01-b]], which is suspect"
     );
-    assert_eq!(assess(&docs, &k("2026-11-03-c"), &t), State::Unanchored);
+    assert_eq!(
+        assess(&docs, doc_of(&docs, "2026-11-03-c"), &t),
+        State::Unanchored
+    );
 }
 
 #[test]
@@ -413,7 +420,7 @@ fn an_ambiguous_and_a_missing_citation_are_reasons() {
             ),
         ),
     ]);
-    let State::Suspect(reasons) = assess(&docs, &k("2026-11-02-a"), &tree(&[])) else {
+    let State::Suspect(reasons) = assess(&docs, doc_of(&docs, "2026-11-02-a"), &tree(&[])) else {
         panic!("an ambiguous and a missing citation make the decision suspect")
     };
     assert_eq!(
@@ -467,7 +474,7 @@ fn an_unreadable_or_unloaded_citation_is_a_reason() {
         "docs/specs/2026-11-01-spec.md".to_string(),
         "file is not valid UTF-8".to_string(),
     );
-    let State::Suspect(reasons) = assess(&docs, &k("2026-11-02-a"), &tree(&[])) else {
+    let State::Suspect(reasons) = assess(&docs, doc_of(&docs, "2026-11-02-a"), &tree(&[])) else {
         panic!("a citation that cannot be read makes the decision suspect")
     };
     assert_eq!(
@@ -507,7 +514,7 @@ fn a_supersession_cycle_and_a_self_citation_terminate() {
         vec![k("2026-11-02-b"), k("2026-11-01-a")]
     );
     assert_eq!(
-        assess(&docs, &k("2026-11-01-a"), &tree(&[])),
+        assess(&docs, doc_of(&docs, "2026-11-01-a"), &tree(&[])),
         State::Unanchored
     );
 
@@ -539,20 +546,20 @@ fn a_supersession_cycle_and_a_self_citation_terminate() {
     ]);
     let t = tree(&[("src/s.rs#f", hash_of('z')), ("src/y.rs#f", hash_of('z'))]);
     assert_eq!(
-        assess(&docs, &k("2026-11-03-s"), &t),
+        assess(&docs, doc_of(&docs, "2026-11-03-s"), &t),
         State::Suspect(vec![Reason::AnchorChanged {
             target: "src/s.rs#f".into()
         }])
     );
     // X is suspect through Y. Y is not suspect through X: X has no reason of its own.
     assert_eq!(
-        assess(&docs, &k("2026-11-04-x"), &t),
+        assess(&docs, doc_of(&docs, "2026-11-04-x"), &t),
         State::Suspect(vec![Reason::RestsOnSuspect {
             key: k("2026-11-05-y")
         }])
     );
     assert_eq!(
-        assess(&docs, &k("2026-11-05-y"), &t),
+        assess(&docs, doc_of(&docs, "2026-11-05-y"), &t),
         State::Suspect(vec![Reason::AnchorChanged {
             target: "src/y.rs#f".into()
         }])
@@ -761,7 +768,7 @@ fn an_archived_decision_in_force_stays_in_force() {
         vec![k("2026-11-01-old"), k("2026-11-02-a")]
     );
     assert_eq!(
-        assess(&docs, &k("2026-11-02-a"), &tree(&[])),
+        assess(&docs, doc_of(&docs, "2026-11-02-a"), &tree(&[])),
         State::Unanchored
     );
 }
@@ -790,8 +797,158 @@ fn supersedes_target_live_names_a_target_still_in_force() {
         ),
     ]);
     assert_eq!(
-        supersedes_target_live(&docs, &k("2026-11-15-n")),
+        supersedes_target_live(&docs, doc_of(&docs, "2026-11-15-n")),
         vec![k("2026-11-02-old2")]
     );
-    assert!(supersedes_target_live(&docs, &k("2026-11-02-old2")).is_empty());
+    assert!(supersedes_target_live(&docs, doc_of(&docs, "2026-11-02-old2")).is_empty());
+}
+
+#[test]
+fn a_decision_whose_key_is_also_another_files_stem_is_still_judged() {
+    // The decision `2026-11-02-a` and a plan share the stem, so the key names two documents.
+    let docs = set(&[
+        (
+            &p("2026-11-02-a"),
+            &dec("open", "2026-11-10", &anchors(&[("src/a.rs#f", 'a')]), ""),
+        ),
+        (
+            "docs/plans/2026-11-02-a.md",
+            "---\ntitle: plan\n---\nthe plan\n",
+        ),
+    ]);
+    assert!(
+        matches!(docs.index.resolve(&k("2026-11-02-a")), Resolution::Many(_)),
+        "the setup: the key is ambiguous"
+    );
+    let doc = docs.docs.get(&p("2026-11-02-a")).expect("the decision");
+    assert_eq!(
+        assess(&docs, doc, &tree(&[("src/a.rs#f", hash_of('z'))])),
+        State::Suspect(vec![Reason::AnchorChanged {
+            target: "src/a.rs#f".into()
+        }])
+    );
+
+    // The same decision supersedes a decision still in force: the live target is named.
+    let docs = set(&[
+        (&p("2026-11-02-old"), &dec("open", "2026-11-02", "", "")),
+        (
+            &p("2026-11-15-n"),
+            &dec(
+                "open",
+                "2026-11-15",
+                "",
+                "**Supersedes:** [[2026-11-02-old]]",
+            ),
+        ),
+        (
+            "docs/plans/2026-11-15-n.md",
+            "---\ntitle: plan\n---\nplan\n",
+        ),
+    ]);
+    assert_eq!(
+        supersedes_target_live(
+            &docs,
+            docs.docs.get(&p("2026-11-15-n")).expect("the decision")
+        ),
+        vec![k("2026-11-02-old")]
+    );
+}
+
+#[test]
+fn a_decision_ended_with_no_log_and_no_closed_date_ends_on_its_status_since() {
+    // Superseded, with no log item and no `closed`: `status_since` stands in for the ending.
+    let docs = set(&[
+        (
+            &p("2026-11-05-x"),
+            &dec_on("2026-11-05", "superseded", "2026-11-20", "", ""),
+        ),
+        (
+            &p("2026-11-06-c"),
+            &dec_on(
+                "2026-11-06",
+                "open",
+                "2026-11-10",
+                "",
+                "**Rests on:** [[2026-11-05-x]]",
+            ),
+        ),
+    ]);
+    let x = meta_of(&docs, "2026-11-05-x");
+    assert_eq!(left_force_on(x), None, "no dated ending of its own");
+    let State::Suspect(reasons) = assess(&docs, doc_of(&docs, "2026-11-06-c"), &tree(&[])) else {
+        panic!("a citation that ended after `status_since` makes the citer suspect")
+    };
+    assert_eq!(
+        reasons,
+        vec![Reason::RestsOnEnded {
+            key: k("2026-11-05-x"),
+            how: Ended::SupersededBy(None)
+        }]
+    );
+    let at = |date: &str| in_force_at(&docs, None, d(date));
+    assert_eq!(at("2026-11-19"), vec![k("2026-11-05-x"), k("2026-11-06-c")]);
+    assert_eq!(at("2026-11-20"), vec![k("2026-11-06-c")]);
+}
+
+#[test]
+fn a_log_with_no_creation_item_still_gives_the_created_item_first() {
+    // Two decisions from a box that writes no `created` log line: one reaffirmed, one superseded.
+    let docs = set(&[
+        (
+            &pb("s1", "2026-11-02-r"),
+            &dec_on(
+                "2026-11-02",
+                "open",
+                "2026-11-10",
+                &log(&["2026-11-10 open confirmed me"]),
+                "",
+            ),
+        ),
+        (
+            &pb("s1", "2026-11-03-q"),
+            &dec_on(
+                "2026-11-03",
+                "superseded",
+                "2026-11-20",
+                &format!(
+                    "closed: 2026-11-20\n{}",
+                    log(&["2026-11-20 open -> superseded me"])
+                ),
+                "",
+            ),
+        ),
+    ]);
+    let open = || "open".to_string();
+    assert_eq!(
+        items(&docs, None, None),
+        vec![
+            item(
+                "2026-11-02",
+                "2026-11-02-r",
+                "s1",
+                ItemKind::Created { status: open() }
+            ),
+            item(
+                "2026-11-03",
+                "2026-11-03-q",
+                "s1",
+                ItemKind::Created { status: open() }
+            ),
+            item(
+                "2026-11-10",
+                "2026-11-02-r",
+                "s1",
+                ItemKind::Confirmed { status: open() }
+            ),
+            item(
+                "2026-11-20",
+                "2026-11-03-q",
+                "s1",
+                ItemKind::Changed {
+                    from: open(),
+                    to: "superseded".into()
+                }
+            ),
+        ]
+    );
 }
