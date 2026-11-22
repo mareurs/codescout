@@ -288,6 +288,29 @@ def test_the_frictions_boxs_own_refusals_are_not_evidence(world, monkeypatch, ca
     assert evidence_tools(world.creates[0]["body"]) == ["call:box horizon/add"]
     assert "evidence: 1 rows" in out
 
+# `note` creates its entry through the door, which writes a `call:doc` row naming the collection. A
+# create that fails there is the box's own failure, so it is not evidence either; a failed `doc`
+# call that names another collection (or none) is.
+def test_a_failed_create_into_the_frictions_collection_is_not_evidence(
+    world, monkeypatch, capsys, tmp_path
+):
+    own = json.dumps({"action": "create", "collection": "frictions", "kind": "friction"})
+    other = json.dumps({"action": "create", "collection": "bugs", "kind": "bug"})
+    no_collection = json.dumps({"action": "find", "scope": "project"})
+    db = make_db(
+        tmp_path / "usage.db",
+        [
+            {"id": 1, "tool_name": "call:doc", "input_json": own},
+            {"id": 2, "tool_name": "call:doc", "input_json": other},
+            {"id": 3, "tool_name": "call:doc", "input_json": no_collection},
+            {"id": 4, "tool_name": "call:doc"},
+        ],
+    )
+    code, out = run(world, monkeypatch, capsys, base_argv(**{"--no-evidence": False, "--db": db}))
+    assert code == 0, out
+    assert evidence_tools(world.creates[0]["body"]) == ["call:doc"] * 3
+    assert "evidence: 3 rows" in out
+
 
 def test_a_row_with_no_input_json_keeps_its_tool_name(world, monkeypatch, capsys, tmp_path):
     db = make_db(

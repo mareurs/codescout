@@ -49,8 +49,12 @@ WIDTH = 200
 REFUSAL = "NOT DONE — "
 # The calls of this box's own verbs. A refusal of `note` (a duplicate title) is the box teaching, and
 # attached to the next `note` it would be a loop, so these rows are neither evidence nor part of a run.
+# `note` also creates its entry through the door, which writes a `call:doc` row that names the
+# collection: a create that fails there is the box's own failure, so the second clause leaves it out.
 OWN_BOX_ROWS = (
     "NOT (tool_name = 'call:box' AND COALESCE(json_extract(input_json, '$.key'), '') = 'frictions')"
+    " AND NOT (tool_name = 'call:doc'"
+    " AND COALESCE(json_extract(input_json, '$.collection'), '') = 'frictions')"
 )
 
 # A path that belongs to someone's machine: a home or temp directory, or a Windows drive path.
