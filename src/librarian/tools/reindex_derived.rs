@@ -475,6 +475,75 @@ pub async fn run(
     }
     Ok(report)
 }
+/// The derived phase of one umbrella member: the member's name and what [`run`] did there.
+/// Serialised flat, so an entry reads as `{"checkout": <name>, "chunks": …, "errors": …}`.
+#[derive(Debug, Clone, PartialEq, serde::Serialize)]
+pub struct MemberEmbedReport {
+    pub checkout: String,
+    #[serde(flatten)]
+    pub report: DerivedEmbedReport,
+}
+
+/// What the derived phase did at scope `umbrella` (E5c-R4): one entry per opted-in member, in
+/// member order, and the names of the members that have not opted in (they are not embedded).
+/// `errors` is empty except when the members could not be listed at all (an opt-in that git
+/// cannot read); it is then the only content, and absent from the output otherwise.
+#[derive(Debug, Default, Clone, PartialEq, serde::Serialize)]
+pub struct UmbrellaEmbedReport {
+    pub members: Vec<MemberEmbedReport>,
+    pub not_opted_in: Vec<String>,
+    #[serde(skip_serializing_if = "Vec::is_empty")]
+    pub errors: Vec<String>,
+}
+
+/// The derived phase over every opted-in member of the session's umbrella, one after another (the
+/// embedder is the bottleneck, so there is nothing to win by overlapping them).
+///
+/// `None` when the call does not read derived or no member has opted in: the output is then the
+/// old phase's alone. A member whose phase cannot start is its entry's `errors`; the others still
+/// run. Each member is run as a project of its own, rooted at its git root: a linked-worktree
+/// session's own checkout is already the member ([`derived_members`](super::scope::derived_members)).
+/// No catalog lock is held here or across a member's run.
+pub async fn run_umbrella(
+    ctx: &ToolContext,
+    svc: &EmbeddingService,
+    reembed: bool,
+) -> Option<UmbrellaEmbedReport> {
+    let members = match super::scope::derived_members(ctx, super::scope::Scope::Umbrella) {
+        Ok(Some(members)) => members,
+        Ok(None) => return None,
+        Err(e) => {
+            return Some(UmbrellaEmbedReport {
+                errors: vec![format!("the derived embed did not run: {e}")],
+                ..UmbrellaEmbedReport::default()
+            })
+        }
+    };
+    let current = ctx.current_project.as_deref()?;
+    if members.checkouts.is_empty() {
+        return None;
+    }
+    let mut out = UmbrellaEmbedReport {
+        not_opted_in: members.not_opted_in,
+        ..UmbrellaEmbedReport::default()
+    };
+    for member in members.checkouts {
+        let project = CurrentProject {
+            abs_path: member.git_root.clone(),
+            git_root: member.git_root.clone(),
+            main_root: None,
+            umbrella: current.umbrella.clone(),
+        };
+        let report = run(ctx, &project, svc, reembed)
+            .await
+            .unwrap_or_else(|e| DerivedEmbedReport::did_not_run(&e));
+        out.members.push(MemberEmbedReport {
+            checkout: crate::librarian::derived::fanout::checkout_name(&member.git_root),
+            report,
+        });
+    }
+    Some(out)
+}
 
 #[cfg(test)]
 mod tests {
