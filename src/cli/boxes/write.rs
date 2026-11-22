@@ -2,8 +2,8 @@
 //!
 //! A write goes through the `doc` door ([`DocDoor`]) and runs the box function that the memory route
 //! runs too ([`file_entry`], [`box_now`], [`box_edit`], [`box_close_with`]), so both routes write one
-//! way, except that `close` refuses an entry that is closed already while `memory(action="close")`
-//! closes it again. The dispatcher runs a write in the async path of `run`
+//! way (`close` of an entry that is closed already is refused by [`box_close_with`], on both
+//! routes). The dispatcher runs a write in the async path of `run`
 //! (`src/cli/boxes/mod.rs`); each verb
 //! takes the project write lock once for every door call of the verb, and refuses a root inside a
 //! linked git worktree before it opens anything ([`linked_worktree`]).
@@ -843,8 +843,8 @@ fn lands_elsewhere(all: &[Row<'_>], row: &Row<'_>) -> Option<Refusal> {
 /// `now`, `edit` or `close` (`change`) on the entry of the box `key` that `entry` names, through
 /// `door`. The entry is named as `show` names it ([`resolve`]: a key, a fragment of a key or a
 /// title), and the box function ([`box_now`], [`box_edit`], [`box_close_with`]) is given its title.
-/// `close` moves a live entry only: one that is closed already is refused, naming its status. A box
-/// that cannot be read whole is left to the box function, which refuses it in its own words.
+/// `close` of an entry that is closed already is refused by [`box_close_with`], naming its status.
+/// A box that cannot be read whole is left to the box function, which refuses it in its own words.
 /// Nothing is committed: the answer is the key of the entry and the one `git add … && git commit …`
 /// line to run ([`commit_line`]).
 async fn rewrite(
@@ -864,9 +864,6 @@ async fn rewrite(
             };
             if let Some(r) = lands_elsewhere(&all, row) {
                 return refused(json, &r);
-            }
-            if matches!(change, Change::Close { .. }) && !row.live {
-                return refused(json, &already_closed(key, row));
             }
             (
                 row.node.meta.title.clone(),
@@ -890,20 +887,6 @@ async fn rewrite(
     // read whole, so an answer without a resolved entry is not expected; its path is the fallback.
     let (entry_key, rel) = located.unwrap_or_else(|| located_by(root, &answer));
     changed(json, key, change.verb().name(), &entry_key, &rel)
-}
-
-/// The refusal of a `close` on the entry `row`, which is in a terminal status already.
-fn already_closed(box_key: &str, row: &Row<'_>) -> Refusal {
-    let (key, status) = (row.node.key.as_str(), &row.node.meta.status);
-    Refusal {
-        reason: format!(
-            "the entry {key} is closed already: its status is `{status}`; `close` moves an entry \
-             that is not closed"
-        ),
-        hint: Some(format!(
-            "change what a closed entry says with: codescout box {box_key} edit {key} --old T --new T"
-        )),
-    }
 }
 
 /// The key and the repo-relative path of the entry that a box function's `answer` names.
@@ -2581,11 +2564,14 @@ mod tests {
             );
             assert!(
                 out.stdout
-                    .contains("codescout box k edit 2026-10-01-old-draft"),
-                "the hint names the verb that still works: {out:?}"
+                    .contains("`edit` changes what a closed entry says")
+                    && out.stdout.contains("doc(action=\"update\""),
+                "the hint names what works instead: {out:?}"
             );
             assert_eq!(file_text(&r, file), before, "{status}: nothing was written");
         }
+        // The refusal is the box function's, raised before the entry is read for a write: the door
+        // is not asked at all, so it saw no `get` and no `update`.
         assert_eq!(door.calls(), Vec::<Value>::new(), "the door was not asked");
     }
 

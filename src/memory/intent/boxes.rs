@@ -5,8 +5,9 @@
 //! `statuses` and `initial_status`. Every write here goes through `doc`, the one write door of the
 //! collection, so each guard `doc` has applies unchanged; a `kind`, field or status the readme does
 //! not declare is refused by `doc`, and the refusal passes through with the declared values added
-//! to its message ([`naming_the_declared`]). One check is this module's own: `close` takes only a
-//! status the readme declares terminal, which `doc(update)` does not check.
+//! to its message ([`naming_the_declared`]). Two checks are this module's own: `close` takes only a
+//! status the readme declares terminal, which `doc(update)` does not check, and only an entry that
+//! is not closed (an entry in a terminal status is refused, on both routes: [`box_close_with`]).
 //!
 //! Two routes run these functions, and each reaches `doc` through its own [`DocDoor`]: the
 //! `memory(box=…)` route through the registered `doc` tool and the call's context
@@ -618,7 +619,7 @@ pub(crate) fn entry_section_heading(body: &str, name: &str) -> Option<HeadingInf
 /// one that is there, at the level the entry has it: [`entry_section`]) and sets `status` in the
 /// same `doc(update)`. `status` must be a terminal
 /// status the box's readme declares. `doc(update)` accepts a declared non-terminal status (`open`),
-/// so this check is ours.
+/// so this check is ours. An entry in a terminal status already is refused ([`already_closed`]).
 pub(crate) async fn box_close(
     door: &dyn DocDoor,
     box_key: &str,
@@ -660,6 +661,9 @@ pub(crate) async fn box_close_with(
         return Err(refuse(message, hint));
     }
     let entry = find_entry(&bx, subject)?;
+    if terminal.contains(&entry.status.as_str()) {
+        return Err(already_closed(&entry));
+    }
     rewrite(door, &bx, &entry, Some(status), |body| match content {
         Some(content) => {
             Ok(replace_section(body, &entry_section(body, "Closed"), content)?.content)
@@ -670,6 +674,29 @@ pub(crate) async fn box_close_with(
     let mut answer = written(&bx, &entry);
     answer["status"] = json!(status);
     Ok(answer)
+}
+
+/// The refusal of a `close` on `entry`, which is in a terminal status already: `close` moves an
+/// entry that is not closed, so a second close would only rewrite its `## Closed` section, which
+/// `edit` does on both routes. It is raised before anything is read for a write. The entry is
+/// named by its file stem, as the command line's other verbs name it.
+fn already_closed(entry: &Entry) -> anyhow::Error {
+    let key = Path::new(&entry.path)
+        .file_stem()
+        .and_then(|s| s.to_str())
+        .unwrap_or(&entry.path);
+    refuse(
+        format!(
+            "the entry {key} is closed already: its status is `{}`; `close` moves an entry that \
+             is not closed",
+            entry.status
+        ),
+        format!(
+            "`edit` changes what a closed entry says; a status change of a closed entry is \
+             doc(action=\"update\", id=\"{}\", patch={{status: …}})",
+            entry.id
+        ),
+    )
 }
 
 /// Lists the live entries of the box: title, status, path and id of each. The answer always carries
@@ -801,8 +828,8 @@ fn rows_asked(limit: usize) -> usize {
 
 /// The entry of the box folder whose normalised title equals the normalised `subject`, among the
 /// entries that are not archived. A live match wins over terminal ones, as it does in
-/// `cli::boxes::read::resolve`, so a closed entry can still be closed again or have its `Now`
-/// replaced while no live entry has its title. No match is refused with the nearest live titles and
+/// `cli::boxes::read::resolve`, so a closed entry is still found (`close` refuses it, naming its
+/// status, and `now` replaces its `Now`) while no live entry has its title. No match is refused with the nearest live titles and
 /// the box; two matches of the same liveness are refused naming both paths.
 fn find_entry(bx: &BoxInfo, subject: &str) -> Result<Entry> {
     let wanted = normalise(subject);
@@ -1426,19 +1453,90 @@ mod tests {
         );
         assert_eq!(answer["status"], json!("done"), "{answer}");
 
-        // Closing again replaces the section, it does not stack a second one.
-        box_close(
-            &door(&fx).await,
-            "notes",
-            "Cache policy",
-            "dropped",
-            "no longer",
-        )
-        .await
-        .unwrap_or_else(|e| panic!("a second close: {e:#}"));
-        let again = read(&path);
-        assert_eq!(again.matches("## Closed").count(), 1, "{again}");
-        assert!(again.contains("no longer") && !again.contains("shipped in 1.2"));
+        // A second close is refused: the entry is closed, and its `## Closed` section stays.
+        let err = err_text(
+            box_close(
+                &door(&fx).await,
+                "notes",
+                "Cache policy",
+                "dropped",
+                "changed my mind",
+            )
+            .await,
+        );
+        assert!(
+            err.contains("closed already") && err.contains("`done`"),
+            "the refusal names the entry's status: {err}"
+        );
+        assert_eq!(read(&path), after, "a refused second close writes nothing");
+        assert_eq!(after.matches("## Closed").count(), 1, "{after}");
+        assert!(after.contains("shipped in 1.2") && !after.contains("changed my mind"));
+    }
+
+    #[tokio::test]
+    async fn a_closed_entry_is_refused_a_second_close_for_every_terminal_status() {
+        let fx = fixture().await;
+        make_box(&fx, "notes").await;
+        for (title, first) in [("Shipped one", "done"), ("Dropped one", "dropped")] {
+            let path = path_of(&add(&fx, "notes", title, SECTIONS).await);
+            // An entry that is not closed is closed, with and without a reason.
+            box_close_with(&door(&fx).await, "notes", title, first, None)
+                .await
+                .unwrap_or_else(|e| panic!("closing {title}: {e:#}"));
+            let closed = read(&path);
+            assert!(closed.contains(&format!("status: {first}")), "{closed}");
+            for again in ["done", "dropped"] {
+                for reason in [None, Some("a second reason")] {
+                    let err = err_text(
+                        box_close_with(&door(&fx).await, "notes", title, again, reason).await,
+                    );
+                    let stem = Path::new(&path).file_stem().unwrap().to_string_lossy();
+                    assert!(
+                        err.contains(&format!("the entry {stem} is closed already"))
+                            && err.contains(&format!("its status is `{first}`")),
+                        "{title} closed `{first}`, closed again with `{again}`: {err}"
+                    );
+                    assert!(
+                        err.contains("`edit`") && err.contains("doc(action=\"update\""),
+                        "the refusal says what to do instead: {err}"
+                    );
+                    assert_eq!(
+                        read(&path),
+                        closed,
+                        "{title} closed `{first}`, closed again with `{again}`: nothing is written"
+                    );
+                }
+            }
+        }
+    }
+
+    #[tokio::test]
+    async fn a_blocked_entry_is_closed_and_a_closed_entry_meets_the_status_check_first() {
+        let fx = fixture().await;
+        make_box(&fx, "notes").await;
+        let parked = add(&fx, "notes", "Parked one", SECTIONS).await;
+        fx.doc
+            .call(
+                json!({"action": "update", "id": parked["entry"]["id"],
+                       "patch": {"status": "parked"}, "extra": {"revisit_by": "2099-01-01"}}),
+                &fx.ctx,
+            )
+            .await
+            .unwrap_or_else(|e| panic!("parking: {e:#}"));
+        let path = path_of(&parked);
+        assert!(read(&path).contains("status: parked"), "{}", read(&path));
+
+        box_close(&door(&fx).await, "notes", "Parked one", "done", "settled")
+            .await
+            .unwrap_or_else(|e| panic!("a blocked entry is not closed, so it closes: {e:#}"));
+
+        let closed = read(&path);
+        assert!(closed.contains("status: done"), "{closed}");
+        // A status that is not terminal is refused as such, whether the entry is closed or not.
+        let err =
+            err_text(box_close(&door(&fx).await, "notes", "Parked one", "open", "reopen").await);
+        assert!(err.contains("not a terminal one"), "{err}");
+        assert_eq!(read(&path), closed);
     }
     #[tokio::test]
     async fn box_close_without_a_reason_sets_the_status_and_keeps_the_body_as_it_is() {
@@ -2088,9 +2186,20 @@ mod tests {
         make_box(&fx, "notes").await;
         add(&fx, "notes", "Open one", "a\n").await;
         add(&fx, "notes", "Closed one", "b\n").await;
+        let closed_path = path_of(&add(&fx, "notes", "Closed two", "c\n").await);
         box_close(&door(&fx).await, "notes", "Closed one", "done", "shipped")
             .await
             .unwrap();
+        box_close(
+            &door(&fx).await,
+            "notes",
+            "Closed two",
+            "dropped",
+            "shelved",
+        )
+        .await
+        .unwrap();
+        let closed = read(&closed_path);
 
         let answer = box_list(&door(&fx).await, "notes").await.unwrap();
 
@@ -2099,15 +2208,19 @@ mod tests {
             ["Open one"],
             "a terminal entry is not live, as `codescout box <key> list` has it: {answer}"
         );
-        box_close(
-            &door(&fx).await,
-            "notes",
-            "Closed one",
-            "dropped",
-            "no longer",
-        )
-        .await
-        .unwrap_or_else(|e| panic!("a closed entry can be closed again: {e:#}"));
+        // `close` still finds a closed entry (no live entry has its title), so it can refuse it
+        // naming its status, instead of saying that the box has no such entry.
+        let err =
+            err_text(box_close(&door(&fx).await, "notes", "Closed two", "done", "no longer").await);
+        assert!(
+            err.contains("closed already") && err.contains("its status is `dropped`"),
+            "{err}"
+        );
+        assert!(
+            !err.contains("no live entry"),
+            "the closed entry is found, not missed: {err}"
+        );
+        assert_eq!(read(&closed_path), closed, "a refused close writes nothing");
     }
 
     #[tokio::test]

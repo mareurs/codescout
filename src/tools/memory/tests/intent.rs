@@ -968,6 +968,57 @@ mod with_a_doc_tool {
             .unwrap()
             .contains("## Closed\n\nmeasured"));
     }
+    /// `close` of an entry that is closed already is refused by the box function, as it is on the
+    /// command line: a refusal naming the entry and its status, and nothing is written.
+    #[tokio::test]
+    async fn close_of_an_entry_that_is_closed_already_is_a_refusal_and_writes_nothing() {
+        let (_tmp, _root, ctx) = fixture().await;
+        let added = Memory
+            .call(
+                json!({
+                    "action": "add", "box": "notes", "kind": "finding",
+                    "subject": "Lock wait", "content": "The lock waits five seconds.\n"
+                }),
+                &ctx,
+            )
+            .await
+            .unwrap_or_else(|e| panic!("add: {e:#}"));
+        let path = added["entry"]["path"].as_str().unwrap().to_string();
+        let close = |reason: &str| {
+            json!({
+                "action": "close", "box": "notes", "subject": "Lock wait",
+                "status": "done", "content": reason
+            })
+        };
+        Memory
+            .call(close("measured"), &ctx)
+            .await
+            .unwrap_or_else(|e| panic!("the first close: {e:#}"));
+        let closed = std::fs::read_to_string(&path).unwrap();
+
+        let err = Memory
+            .call(close("measured again"), &ctx)
+            .await
+            .unwrap_err();
+
+        let r = refusal(&err);
+        assert!(
+            r.message.contains("closed already") && r.message.contains("its status is `done`"),
+            "{r}"
+        );
+        assert!(
+            r.guidance
+                .as_ref()
+                .is_some_and(|g| g.text().contains("`edit`")),
+            "the refusal says what to do instead: {r}"
+        );
+        assert_eq!(
+            std::fs::read_to_string(&path).unwrap(),
+            closed,
+            "a refused close writes nothing"
+        );
+    }
+
     /// `list` with `box` leaves out the closed entry and says how many: `not_listed` in the answer.
     #[tokio::test]
     async fn list_with_a_box_counts_the_closed_entries_it_leaves_out() {

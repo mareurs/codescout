@@ -3096,7 +3096,7 @@ fn core_close_waits_for_the_write_lock_and_names_its_holder() {
 
 // mutation: leave `close` out of the dispatch of `write` in `src/cli/boxes/mod.rs`; drop the
 // terminal-status check from `box_close_with`; drop the `git add -- <path> &&` of the commit line;
-// drop the already-closed refusal of `write::rewrite`.
+// drop the already-closed refusal of `box_close_with`.
 #[test]
 fn core_close_moves_an_entry_to_a_terminal_status_and_prints_a_commit_line_that_commits_it() {
     let fx = fixture();
@@ -3204,6 +3204,52 @@ fn core_close_moves_an_entry_to_a_terminal_status_and_prints_a_commit_line_that_
     let body_of = |text: &str| text[text[3..].find("\n---\n").unwrap() + 8..].to_string();
     assert!(entry.contains("\nstatus: done\n"), "{entry}");
     assert_eq!(body_of(&entry), body_of(&before), "the body is as it was");
+}
+// mutation: drop the already-closed refusal of `box_close_with` (`src/memory/intent/boxes.rs`); the
+// second close then exits 0 and writes the entry again.
+#[test]
+fn core_close_twice_the_second_is_refused_names_the_status_and_leaves_the_entry_alone() {
+    let fx = fixture();
+    residuals_box(&fx);
+    let key = residual_with_body(&fx, "Cache policy", SECTIONS);
+    let rel = entry_rel(&key);
+    let first = boxed_stdin(
+        &fx,
+        &["residuals", "close", &key, "done", "--text", "reason", "-"],
+        "shipped in 1.2\n",
+    );
+    assert_eq!(
+        first.status.code(),
+        Some(0),
+        "{}{}",
+        text(&first.stdout),
+        text(&first.stderr)
+    );
+    let closed = std::fs::read(fx.root.join(&rel)).unwrap();
+
+    let second = boxed_stdin(
+        &fx,
+        &["residuals", "close", &key, "done", "--text", "reason", "-"],
+        "a second reason\n",
+    );
+
+    let stdout = text(&second.stdout);
+    assert_eq!(second.status.code(), Some(2), "{stdout}");
+    assert!(
+        stdout.starts_with(&format!(
+            "NOT DONE — the entry {key} is closed already: its status is `done`"
+        )),
+        "{stdout}"
+    );
+    assert!(
+        stdout.contains("`edit` changes what a closed entry says"),
+        "the refusal says what to do instead: {stdout}"
+    );
+    assert_eq!(
+        std::fs::read(fx.root.join(&rel)).unwrap(),
+        closed,
+        "the entry is byte-identical"
+    );
 }
 
 // mutation: remove the `write_lock::take` call from `write::add`; the verb then exits 0.

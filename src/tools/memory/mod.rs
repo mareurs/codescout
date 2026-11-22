@@ -1085,7 +1085,8 @@ impl Tool for Memory {
              - `now`: box only. Replaces the `## Now` section of the entry `subject` with \
              `content`, adding it when missing.\n\
              - `close`: box only. Sets the terminal `status` of the entry `subject` and writes \
-             `content`, the reason, as its `## Closed` section.\n\
+             `content`, the reason, as its `## Closed` section. An entry that is closed already \
+             is refused.\n\
              - `drop`: topic only. Removes the section `subject` with its subsections.\n\
              - `write`: writes a whole topic. It REPLACES the topic, so a write keeping less than \
              half of it is refused unless `force=true`; add or edit change one section.\n\
