@@ -1,9 +1,11 @@
 //! A document key where `doc` takes a document id.
 //!
 //! `id`, `src_id` and `dst_id`, where the action reads them ([`key_fields`]), take a 16-hex id, a
-//! bare key (`conventions`) or a key in the citation grammar (`[[conventions]]`). So do the two
-//! document ids inside an `event_create` event ([`nested_key_fields`]): each entry of
-//! `event.also_mutates` and, for a `superseded_by` event, `event.payload.target_artifact_id`.
+//! bare key (`conventions`) or a key in the citation grammar (`[[conventions]]`). So do the
+//! document ids that the schema does not advertise ([`other_key_fields`]): each entry of
+//! `event.also_mutates` and, for a `superseded_by` event, `event.payload.target_artifact_id`, in
+//! an `event_create` event; and `artifact_id`, the internal spelling of `id`, for `event_list` and
+//! `state_at`.
 //! [`resolve_doc_refs`] turns the second and third into the id before any verb runs, so a verb only ever sees an id and a hex id is read exactly as it
 //! was. The key is resolved in the repository of the session's current project, from the old
 //! catalog's rows (`cite_text::document_id_of`); nothing here reads the derived index.
@@ -63,7 +65,7 @@ pub(crate) fn resolve_doc_refs(ctx: &ToolContext, args: &mut Value) -> Result<()
     let named = key_fields(&action)
         .iter()
         .map(|field| (format!("/{field}"), (*field).to_string()))
-        .chain(nested_key_fields(&action, args));
+        .chain(other_key_fields(&action, args));
     for (pointer, name) in named {
         let Some(text) = args.pointer(&pointer).and_then(Value::as_str) else {
             continue;
@@ -81,29 +83,40 @@ pub(crate) fn resolve_doc_refs(ctx: &ToolContext, args: &mut Value) -> Result<()
     Ok(())
 }
 
-/// The fields of `action` that name a document and sit inside an object argument, as
+/// The fields of `action` that name a document and are not in [`key_fields`], as
 /// `(JSON Pointer, name for a refusal)`, for the ones that are present as strings or as array
-/// entries. `event_create` has two: `event.also_mutates` (every entry) and, for a `superseded_by`
-/// event, `event.payload.target_artifact_id`. Both end in a foreign key of the catalog, so a key
-/// left in them failed there as a raw database error that named no field.
-fn nested_key_fields(action: &str, args: &Value) -> Vec<(String, String)> {
-    if action != "event_create" {
-        return Vec::new();
-    }
+/// entries. They are fields the schema's `id` description does not advertise, and each one ends
+/// in a lookup that fails or misleads on a key:
+///
+/// - `event_create` has two inside the `event` object: `event.also_mutates` (every entry) and,
+///   for a `superseded_by` event, `event.payload.target_artifact_id`. A key there failed at the
+///   `event_edges` foreign key as a raw database error that named no field.
+/// - `event_list` and `state_at` read `artifact_id`, the internal spelling of `id` (the door
+///   copies `id` into it, and `state_at::Args` takes `id` as an alias of it). A key there was read
+///   as a raw id: `event_list` answered an empty page and `state_at` "artifact not found".
+fn other_key_fields(action: &str, args: &Value) -> Vec<(String, String)> {
     let mut fields = Vec::new();
-    if let Some(Value::Array(targets)) = args.pointer("/event/also_mutates") {
-        for index in 0..targets.len() {
-            fields.push((
-                format!("/event/also_mutates/{index}"),
-                format!("event.also_mutates[{index}]"),
-            ));
+    match action {
+        "event_create" => {
+            if let Some(Value::Array(targets)) = args.pointer("/event/also_mutates") {
+                for index in 0..targets.len() {
+                    fields.push((
+                        format!("/event/also_mutates/{index}"),
+                        format!("event.also_mutates[{index}]"),
+                    ));
+                }
+            }
+            if args.pointer("/event/kind").and_then(Value::as_str) == Some("superseded_by") {
+                fields.push((
+                    "/event/payload/target_artifact_id".to_string(),
+                    "event.payload.target_artifact_id".to_string(),
+                ));
+            }
         }
-    }
-    if args.pointer("/event/kind").and_then(Value::as_str) == Some("superseded_by") {
-        fields.push((
-            "/event/payload/target_artifact_id".to_string(),
-            "event.payload.target_artifact_id".to_string(),
-        ));
+        "event_list" | "state_at" => {
+            fields.push(("/artifact_id".to_string(), "artifact_id".to_string()));
+        }
+        _ => {}
     }
     fields
 }
@@ -926,6 +939,62 @@ mod tests {
             events_before, events_after,
             "a refused call records nothing"
         );
+    }
+    /// `artifact_id` is the internal spelling of `id` for `event_list` and `state_at` (`timeline`
+    /// and `state_at` read it; the door copies `id` into it). A key there takes the rule `id` has:
+    /// before this, `event_list` answered an empty page and `state_at` answered "artifact not
+    /// found" for a key that names a document with events.
+    #[tokio::test]
+    async fn a_key_in_artifact_id_answers_like_the_hex_id_for_event_list_and_state_at() {
+        let (_tmp, _root, ctx) = fixture();
+        let id = make(&ctx, "probe.md", "## Probe\n\noriginal\n").await;
+        Artifact
+            .call(
+                &ctx,
+                json!({"action": "event_create", "id": id,
+                       "event": {"kind": "note", "payload": {"text": "by-alias-marker"}}}),
+            )
+            .await
+            .unwrap();
+
+        for action in ["event_list", "state_at"] {
+            let args = |field: &str, value: &str| json!({"action": action, field: value, "timestamp": i64::MAX});
+            let by_hex = Artifact.call(&ctx, args("id", &id)).await.unwrap();
+            for value in ["probe", "[[probe]]"] {
+                let by_key = Artifact
+                    .call(&ctx, args("artifact_id", value))
+                    .await
+                    .unwrap_or_else(|e| {
+                        panic!("{action} artifact_id={value:?} was refused: {e:#}")
+                    });
+                assert_eq!(by_key.to_string(), by_hex.to_string(), "{action} {value}");
+            }
+        }
+        let listed = Artifact
+            .call(
+                &ctx,
+                json!({"action": "event_list", "artifact_id": "probe"}),
+            )
+            .await
+            .unwrap();
+        assert!(listed.to_string().contains("by-alias-marker"), "{listed}");
+    }
+
+    /// A key that names no document in `artifact_id` is refused by that field, as `id` is.
+    #[tokio::test]
+    async fn an_unknown_key_in_artifact_id_is_refused_by_field_name() {
+        let (_tmp, _root, ctx) = fixture();
+        for action in ["event_list", "state_at"] {
+            let refusal = Artifact
+                .call(
+                    &ctx,
+                    json!({"action": action, "artifact_id": "no-such-key", "timestamp": 1}),
+                )
+                .await
+                .expect_err("an unknown key must be refused")
+                .to_string();
+            assert!(refusal.contains("`artifact_id`"), "{action}: {refusal}");
+        }
     }
 
     /// Everything a refused write must leave alone: the file, the artifact rows, the audit rows
