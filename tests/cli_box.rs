@@ -6717,6 +6717,11 @@ fn root_check_reports_findings_and_candidates() {
     let list = fx.root.join("docs/trackers/ledgers/list");
     std::fs::create_dir_all(&list).unwrap();
     std::fs::write(list.join("readme.md"), "---\ntitle: L\n---\n").unwrap();
+    // `help` is in `RESERVED_KEYS`, not a core verb: the binary answers `codescout box help`
+    // before it looks for a box, so a box made by a raw `doc create` under that key is unreachable.
+    let help = fx.root.join("docs/trackers/ledgers/help");
+    std::fs::create_dir_all(&help).unwrap();
+    std::fs::write(help.join("readme.md"), "---\ntitle: H\n---\n").unwrap();
 
     let out = boxed(&fx, &["check", "--json"]);
     let stdout = text(&out.stdout);
@@ -6734,11 +6739,12 @@ fn root_check_reports_findings_and_candidates() {
         .iter()
         .map(|p| p.as_str().unwrap())
         .collect();
-    assert_eq!(problems.len(), 3, "{v}");
+    assert_eq!(problems.len(), 4, "{v}");
     for needle in [
         ".codescout/scripts/runtime/",
         ".codescout/scripts/frictions.py",
         "the box list",
+        "the box help is unreachable",
     ] {
         assert!(
             problems.iter().any(|p| p.contains(needle)),
@@ -6785,7 +6791,7 @@ fn root_check_reports_findings_and_candidates() {
     );
     for needle in [
         "entries with no topic (1)",
-        "root problems (3)",
+        "root problems (4)",
         "box candidates (1):\n- gate: 5 open entries",
     ] {
         assert!(shown.contains(needle), "{needle:?} in\n{shown}");
