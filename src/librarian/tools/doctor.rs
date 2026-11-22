@@ -2042,6 +2042,10 @@ fn export_augmentation_sidecars(
     let mut exported: Vec<Value> = Vec::new();
     let mut failed: Vec<Value> = Vec::new();
     let mut skipped: Vec<Value> = Vec::new();
+    // The document that holds each sidecar path in this run. `rel_path_for` joins the components
+    // of a path with `-`, so `docs/a-b.md` and `docs/a/b.md` name one sidecar; the first document
+    // by path owns it and a later one is refused, because both writes would land in one file.
+    let mut claimed: std::collections::HashMap<String, String> = std::collections::HashMap::new();
 
     for (id, abs_path) in rows {
         let art = std::path::Path::new(&abs_path);
@@ -2078,6 +2082,10 @@ fn export_augmentation_sidecars(
             .is_some_and(|v| {
                 matches!(parse_declaration(&v), Declaration::Declared { sidecar: Some(s) } if s == sidecar_rel)
             });
+        let owner = claimed
+            .entry(sidecar_rel.clone())
+            .or_insert_with(|| abs_path.clone())
+            .clone();
         if declared_already && sidecar_abs.is_file() {
             skipped.push(json!({
                 "path": abs_path,
@@ -2085,6 +2093,17 @@ fn export_augmentation_sidecars(
                 "reason": "already exported and declared — this fix CREATES sidecars and \
                            never refreshes them. To republish a shape this catalog owns, \
                            delete the sidecar and re-run.",
+            }));
+            continue;
+        }
+        if owner != abs_path {
+            failed.push(json!({
+                "path": abs_path,
+                "error": format!(
+                    "its sidecar path {sidecar_rel} is already the sidecar path of {owner}: \
+                         the name joins the components of a path with `-`, so the two documents \
+                         share one file; nothing was written or stamped for this one"
+                ),
             }));
             continue;
         }
@@ -23427,6 +23446,45 @@ root = "work/elsewhere/ghost"
             Some(true),
             "and it must name WHICH artifact it declined to touch, or the reader \
                  cannot tell whether their artifact was the one skipped: {second:#?}"
+        );
+    }
+
+    /// `docs/a-b.md` and `docs/a/b.md` map to one sidecar name, because `rel_path_for` joins path
+    /// components with `-`. Writing both would leave the shape of whichever came last in a file two
+    /// documents declare. The export gives the path to the first document (by path) and refuses the
+    /// second by name, in a dry run too, and writes and stamps nothing for it.
+    #[tokio::test]
+    async fn export_augmentations_refuses_a_second_document_that_maps_to_the_same_sidecar() {
+        let tmp = tempfile::tempdir().unwrap();
+        let root = tmp.path();
+        std::fs::create_dir_all(root.join(".git")).unwrap();
+        let cat = Catalog::open_in_memory().unwrap();
+        seed_declared(&cat, root, "a-b", None, true);
+        seed_declared(&cat, root, "a/b", None, true);
+        let ctx = TestToolContextBuilder::new(cat).build();
+        let args = json!({ "fix": "export_augmentations", "root": root.to_string_lossy() });
+
+        let dry = call(&ctx, args.clone()).await.unwrap();
+        assert_eq!(dry["totals"]["exported"], json!(1), "{dry:#?}");
+        assert_eq!(dry["totals"]["failed"], json!(1), "{dry:#?}");
+
+        let mut applied = args;
+        applied["confirm"] = json!(true);
+        let out = call(&ctx, applied).await.unwrap();
+        assert_eq!(out["totals"]["exported"], json!(1), "{out:#?}");
+        assert_eq!(out["totals"]["failed"], json!(1), "{out:#?}");
+        let failed = out["failed"].to_string();
+        assert!(
+            failed.contains("a/b.md") && failed.contains("docs/augmentations/a-b.yaml"),
+            "the refusal names the document and the shared sidecar: {failed}"
+        );
+
+        let first = std::fs::read_to_string(root.join("a-b.md")).unwrap();
+        let second = std::fs::read_to_string(root.join("a/b.md")).unwrap();
+        assert!(first.contains("expects_augmentation: docs/augmentations/a-b.yaml"));
+        assert!(
+            !second.contains("expects_augmentation"),
+            "the refused document is not stamped with a sidecar it does not own: {second}"
         );
     }
 
