@@ -1811,6 +1811,21 @@ mod tests {
         assert!(clipped.ends_with('…'), "{clipped:?}");
         assert_eq!(first_paragraph("short", 600), "short");
     }
+    #[test]
+    fn the_first_paragraph_of_this_repositorys_harness_index_fits_the_root_view_whole() {
+        // The root view prints it, clipped at `INDEX_HEAD_BYTES`; a clipped teaching line is lost.
+        let path = concat!(env!("CARGO_MANIFEST_DIR"), "/", ".codescout/harness.md");
+        let body = std::fs::read_to_string(path).expect("the harness index is committed");
+        let first = first_paragraph(&body, usize::MAX);
+        assert!(
+            first.len() <= INDEX_HEAD_BYTES,
+            "{} bytes pass {INDEX_HEAD_BYTES}: {first}",
+            first.len()
+        );
+        assert!(first.contains("`codescout box`"), "{first}");
+        assert!(first.contains("`codescout box add`"), "{first}");
+        assert!(first.contains("runtime"), "{first}");
+    }
 
     #[test]
     fn first_sentence_follows_the_frontmatter_and_the_heading() {

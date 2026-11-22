@@ -163,6 +163,11 @@ pub const ROOT_HELP: &str = concat!(
     "  codescout box new    make a box from a template (codescout box help new)\n",
     "  codescout box decisions | timeline   the same views over every box (codescout box help decisions)\n",
     "  codescout box flush  commit this session's batched entries (codescout box flush --help)\n",
+    "  codescout box add|list|show|now|close ...  act on the root ledger runtime\n",
+    "  codescout box runtime ...  the same ledger, as a normal box view\n",
+    "  codescout box find <text>  search every live box\n",
+    "  codescout box check  the ledger's findings and the box candidates\n",
+    "Note: flags of `box` itself (`--project`, `--json`, `--help`) go before the verb; after a key-less verb's first argument they belong to `box`.\n",
 );
 
 /// The names of the core verbs, space separated, in table order.
@@ -438,6 +443,27 @@ mod tests {
             format!("{CARD}{ROOT_HELP}")
         );
         assert!(ROOT_HELP.contains("codescout box new"));
+    }
+    #[test]
+    fn root_help_teaches_the_keyless_form() {
+        assert!(ROOT_HELP.contains("codescout box add"), "{ROOT_HELP}");
+        assert!(ROOT_HELP.contains("codescout box runtime"), "{ROOT_HELP}");
+        assert!(ROOT_HELP.contains("codescout box check"), "{ROOT_HELP}");
+        assert!(ROOT_HELP.contains("codescout box new"), "{ROOT_HELP}");
+        assert!(
+            ROOT_HELP.contains(
+                "flags of `box` itself (`--project`, `--json`, `--help`) go before the verb; \
+             after a key-less verb's first argument they belong to `box`."
+            ),
+            "{ROOT_HELP}"
+        );
+        // The ledger the lines act on is the root ledger the code names.
+        assert!(
+            ROOT_HELP.contains(super::super::root::ROOT_LEDGER),
+            "{ROOT_HELP}"
+        );
+        // The card stays within its own budget, whatever the root adds after it.
+        assert!(CARD.len() <= 800);
     }
 
     #[test]

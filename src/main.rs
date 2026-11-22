@@ -216,11 +216,20 @@ enum Commands {
     /// Open a box: the repository's root box, or the box of one collection. A view starts with the
     /// core line of the verbs every box has (the card, at the first call of a Claude Code session),
     /// then what the box declares, its own verbs (`.codescout/scripts/<key>/<verb>.py`, listed from
-    /// the file names and the first docstring line), the hot view and the readme. The root view
-    /// has instead the index, the state of the checkout (branch, head, dirty paths, codescout
-    /// version, Python environment, OS), the collections with their lifecycle and hot count, the
-    /// root verbs, the number of memory topics and the folders whose box is gone. Exit 0 shown;
+    /// the file names and the first docstring line), the hot view and the readme. The root view is
+    /// short and routes: the head of the index, the hot view of the root ledger `runtime`, one line
+    /// per box, the box candidates, the root verbs, the templates and one line of state. It is
+    /// capped at 4,000 bytes, and `codescout box --json` is the full view. Exit 0 shown;
     /// exit 2 with a `NOT SHOWN — <reason>` line (or `NOT DONE — <reason>`) not.
+    ///
+    /// Without a key, `codescout box <verb> [args]` acts on the root ledger `runtime` for a core
+    /// verb (`add`, `list`, `show`, `now`, `close`, `edit`, `find`, `check`); `codescout box runtime
+    /// <verb>` is the same ledger as a normal box. The key-less `find` searches every live box, and
+    /// the key-less `check` also reports the box candidates. A root script
+    /// `.codescout/scripts/<verb>.py` runs as `codescout box <verb>` as a root verb (no ledger
+    /// needed, nothing is committed); `codescout box runtime <verb>` runs it as a verb of the root
+    /// ledger, which commits the entries it creates. Flags of `box` itself (`--project`, `--json`,
+    /// `--help`) go before the verb.
     ///
     /// `codescout box <key> <verb> [args]`: the binary answers the thirteen core verbs itself, in
     /// every box, with no Python: `add`, `check`, `close`, `decisions`, `edit`, `find`, `help`,
