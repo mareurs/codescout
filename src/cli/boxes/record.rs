@@ -296,7 +296,12 @@ pub(super) fn say_not_recorded(
 /// guard then refuses the commit; and `GIT_LITERAL_PATHSPECS=1` in front of `git commit` reaches the
 /// hooks, where `pre-commit-dead-artifact-ids.sh` and `pre-commit-orphaned-citations.sh` list the
 /// staged files with the glob `-- '*.md'` and find none.
-pub(super) fn commit_line(key: &str, verb: &str, entry: &str, rels: &[&str]) -> Result<String, String> {
+pub(super) fn commit_line(
+    key: &str,
+    verb: &str,
+    entry: &str,
+    rels: &[&str],
+) -> Result<String, String> {
     let quoted = |what: &str, text: &str| {
         shell_quote(text).ok_or_else(|| {
             format!("the {what} holds a line break, a carriage return or a NUL, which no one-line command can carry; commit the entry by hand")

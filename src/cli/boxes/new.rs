@@ -786,7 +786,15 @@ mod tests {
         // The list is sorted, and every word the dispatcher answers itself is in it.
         assert_eq!(
             RESERVED_KEYS,
-            ["batched", "decisions", "flush", "help", "new", "scratch", "timeline"]
+            [
+                "batched",
+                "decisions",
+                "flush",
+                "help",
+                "new",
+                "scratch",
+                "timeline"
+            ]
         );
         for &reserved in RESERVED_KEYS {
             let err = door_input(&stream, &args_of(Some(reserved), "T")).unwrap_err();
