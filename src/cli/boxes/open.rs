@@ -123,6 +123,13 @@ pub fn open_box(root: &Path, key: &str, today: NaiveDate, json: bool) -> Result<
     let list = own_verbs(root, key);
     let shadowed = shadowed(root, key);
     let fields: Vec<&str> = schema.fields.keys().map(String::as_str).collect();
+    // Only a box whose readme declares the kind reads the repository's files for the line.
+    let decisions = schema
+        .entry_kinds
+        .iter()
+        .any(|kind| kind == "decision")
+        .then(|| super::timeline::box_decision_counts(root, &loaded.dir))
+        .flatten();
     let stdout = if json {
         let hot: Value = serde_json::from_str(&hot.stdout)?;
         let statuses: serde_json::Map<String, Value> = schema
@@ -130,7 +137,7 @@ pub fn open_box(root: &Path, key: &str, today: NaiveDate, json: bool) -> Result<
             .iter()
             .map(|(name, class)| (name.clone(), json!(class_word(*class))))
             .collect();
-        let value = json!({
+        let mut value = json!({
             "shown": true,
             "key": key,
             "schema": {
@@ -152,6 +159,9 @@ pub fn open_box(root: &Path, key: &str, today: NaiveDate, json: bool) -> Result<
             "hot_view": hot,
             "readme": readme,
         });
+        if let Some((in_force, suspect)) = decisions {
+            value["decisions"] = json!({"in_force": in_force, "suspect": suspect});
+        }
         format!("{value}\n")
     } else {
         let mut text = format!(
@@ -176,6 +186,12 @@ pub fn open_box(root: &Path, key: &str, today: NaiveDate, json: bool) -> Result<
             statuses.join(", "),
             schema.initial_status
         );
+        if let Some((in_force, suspect)) = decisions {
+            let _ = writeln!(
+                text,
+                "decisions: {in_force} in force, {suspect} suspect (codescout box {key} decisions)"
+            );
+        }
         if !loaded.unread.is_empty() {
             let paths: Vec<String> = loaded
                 .unread

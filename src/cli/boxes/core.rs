@@ -1,9 +1,9 @@
 //! The core of every box: the verbs the binary answers itself, before it looks for a script.
 //!
-//! `check`, `find`, `help`, `list` and `show` are reserved names in every box: a script
-//! `.codescout/scripts/<key>/<name>.py` with one of them is never run as a verb. The one exception
-//! is `check.py`, which runs after the findings of the core `check`. This module holds the table
-//! of the five, the card that teaches them and the text of `help`. `run_a_verb`
+//! `check`, `decisions`, `find`, `help`, `list`, `show` and `timeline` are reserved names in every
+//! box: a script `.codescout/scripts/<key>/<name>.py` with one of them is never run as a verb. The
+//! one exception is `check.py`, which runs after the findings of the core `check`. This module
+//! holds the table of the seven, the card that teaches them and the text of `help`. `run_a_verb`
 //! (`src/cli/boxes/mod.rs`) asks it first.
 
 use std::path::{Path, PathBuf};
@@ -33,6 +33,11 @@ pub const CORE: &[CoreVerb] = &[
         summary: "the findings of the box, then the box's check.py when it has one; exit 1 on findings",
     },
     CoreVerb {
+        name: "decisions",
+        usage: "codescout box [<key>] decisions [--at YYYY-MM-DD] [--json]",
+        summary: "decisions in force, each fresh, suspect (with reasons) or unanchored; --at: in force on that date",
+    },
+    CoreVerb {
         name: "find",
         usage: "codescout box <key> find <text> [--all]",
         summary: "entries whose title or body holds the text",
@@ -52,6 +57,11 @@ pub const CORE: &[CoreVerb] = &[
         usage: "codescout box <key> show <entry> [--full] [--section H]",
         summary: "status and the Now section of one entry; <entry> is a key, or a fragment of a key or a title that fits one entry",
     },
+    CoreVerb {
+        name: "timeline",
+        usage: "codescout box [<key>] timeline [--since YYYY-MM-DD] [--entry <entry>] [--json]",
+        summary: "decision history, oldest first; --entry follows one chain across boxes; an entry with no log shows one `created <status>` line with its current status",
+    },
 ];
 
 /// Whether `name` is a core verb, and so never a script.
@@ -67,21 +77,23 @@ pub fn never_runs_a_script(name: &str) -> bool {
 
 /// The card that teaches the core. At most 800 bytes (a test holds the number).
 pub const CARD: &str = concat!(
-    "box core: the verbs every box has (shown once per session; `codescout box help` shows it again)\n",
-    "  codescout box <key>                open: what the box adds, its verbs, the hot view, its rules\n",
+    "box core: the verbs every box has (once per session; `codescout box help` repeats it)\n",
+    "  codescout box <key>                open: the box, its verbs, the hot view, its rules\n",
     "  codescout box <key> list           live entries: key, status, title   [--status S] [--all]\n",
     "  codescout box <key> show <entry>   status and the Now section         [--full] [--section H]\n",
     "  codescout box <key> find <text>    entries whose title or body holds the text   [--all]\n",
     "  codescout box <key> check          the findings of the box\n",
     "  codescout box <key> help [verb]    this card, or one verb\n",
+    "  decisions timeline (codescout box help decisions)\n",
     "<entry>: a key, or a fragment of a key or a title that fits one entry.\n",
-    "Exit 2 with `NOT DONE — <reason>` or `NOT SHOWN — <reason>` is a refusal. --json gives one JSON object.\n",
+    "Exit 2: `NOT DONE — <reason>` or `NOT SHOWN — <reason>` is a refusal. --json gives one JSON object.\n",
 );
 
 /// What `codescout box help` adds to the card at the root: the commands that need no box key.
 pub const ROOT_HELP: &str = concat!(
     "Without a key:\n",
     "  codescout box new    make a box from a template (codescout box help new)\n",
+    "  codescout box decisions | timeline   the same views over every box (codescout box help decisions)\n",
 );
 
 /// The names of the core verbs, space separated, in table order.
@@ -224,9 +236,20 @@ mod tests {
     }
 
     #[test]
-    fn the_core_is_exactly_five_verbs_sorted() {
+    fn the_core_is_exactly_seven_verbs_sorted() {
         let names: Vec<&str> = CORE.iter().map(|v| v.name).collect();
-        assert_eq!(names, ["check", "find", "help", "list", "show"]);
+        assert_eq!(
+            names,
+            [
+                "check",
+                "decisions",
+                "find",
+                "help",
+                "list",
+                "show",
+                "timeline"
+            ]
+        );
         assert!(is_core("list") && !is_core("add"));
     }
 
@@ -234,7 +257,7 @@ mod tests {
     fn the_one_line_core_is_built_from_the_table() {
         assert_eq!(
             core_line(),
-            "core: check find help list show (codescout box help)\n"
+            "core: check decisions find help list show timeline (codescout box help)\n"
         );
     }
 
