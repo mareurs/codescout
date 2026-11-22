@@ -99,12 +99,12 @@ def patterns(paths, keys, ids):
 
 
 def split(text):
-    """The frontmatter and the body of a document; no frontmatter gives an empty first part."""
+    """The frontmatter and the body of a document; `None` for the frontmatter when there is none."""
     if text.startswith("---\n"):
         parts = text.split("---\n", 2)
         if len(parts) == 3:
             return parts[1], parts[2]
-    return "", text
+    return None, text
 
 
 def run():
@@ -125,8 +125,12 @@ def run():
             unreadable.append(abs_path)
             continue
         front, body = split(text)
+        if front is None:
+            if rewrite.search(body) or (leftover and leftover.search(body)):
+                flagged.append((abs_path, ["has no frontmatter: the door would add one, so it is not rewritten"]))
+            continue
         notes = []
-        if front and rewrite.search(front):
+        if rewrite.search(front):
             notes.append("names an old path, key or id in its frontmatter (not rewritten)")
         new_body, count = rewrite.subn(lambda m: table[m.group(0)], body)
         if leftover and leftover.search(new_body):

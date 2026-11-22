@@ -138,6 +138,15 @@ def test_skip_must_be_a_list_of_strings(world, monkeypatch, capsys):
     assert code == 2 and out.startswith(REFUSAL)
 
 
+def test_a_document_without_frontmatter_is_reported_and_never_sent_to_the_door(world, monkeypatch, capsys):
+    path = world.dir / "bare.md"
+    path.write_text(f"No frontmatter. See {OLD}\n", encoding="utf-8")
+    world.rows.append({"id": "id-bare", "abs_path": str(path)})
+    code, out = run(world, monkeypatch, capsys, {"moves": MOVES, "apply": True})
+    assert code == 0 and world.updates == []
+    assert "no frontmatter" in out and "bare.md" in out
+
+
 def test_a_document_that_cites_nothing_is_not_touched(world, monkeypatch, capsys):
     doc(world, "plan.md", "Nothing moved is named here.\n")
     code, out = run(world, monkeypatch, capsys, {"moves": MOVES, "apply": True})
