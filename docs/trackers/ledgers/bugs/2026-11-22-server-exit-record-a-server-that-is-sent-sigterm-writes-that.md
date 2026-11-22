@@ -26,7 +26,8 @@ In the same run the slowest tests took 21 s to 60 s, so the host was loaded (`Su
 **Reproduction:** seen once, on 2026-11-22, tree `220fe113a` (branch `experiments`), command `scripts/with-slot.sh cargo nextest run --workspace --no-default-features --no-fail-fast`. Not reproduced since:
 
 - the same test alone (`cargo nextest run --no-default-features --test server_exit_record`): `PASS [0.329s]`, 4 of 4 tests pass;
-- the default lane (`cargo nextest run --workspace`) afterwards: 12418 of 12418 pass.
+- the default lane (`cargo nextest run --workspace`) afterwards: 12418 of 12418 pass;
+- a full `./scripts/gate.sh` at tree `6a5e189e4`, later the same day: `LEAN=0 DEFAULT=0`, the lean lane 12325 of 12325 and the default lane 12423 of 12423 pass. So one failure in three full runs of the lean lane.
 
 The gate run before it had `LEAN=100 DEFAULT=100`. Only the lean failure was read. Which test failed in the default lane of that gate run was not recorded, so it is not known to be this one.
 
