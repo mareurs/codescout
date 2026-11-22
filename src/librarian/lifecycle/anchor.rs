@@ -170,11 +170,17 @@ impl Anchor {
     }
 }
 
-/// The text a hash is taken over: line endings become `\n`, trailing whitespace on each line is
-/// dropped, and trailing blank lines are dropped.
+/// The text a hash is taken over: line ends are unified (see [`unify_line_ends`]), trailing
+/// whitespace on each line is dropped, and trailing blank lines are dropped.
 pub fn normalise(text: &str) -> String {
-    let lines: Vec<&str> = text.lines().map(str::trim_end).collect();
+    let unified = unify_line_ends(text);
+    let lines: Vec<&str> = unified.split('\n').map(str::trim_end).collect();
     lines.join("\n").trim_end().to_string()
+}
+
+/// `\r\n` and a lone `\r` both become `\n`, so the cut and the hash see one line model.
+fn unify_line_ends(text: &str) -> String {
+    text.replace("\r\n", "\n").replace('\r', "\n")
 }
 
 /// Lowercase hex SHA-256 of `normalise(text)`.
@@ -182,12 +188,15 @@ pub fn hash_text(text: &str) -> String {
     hex::encode(Sha256::digest(normalise(text).as_bytes()))
 }
 
-/// The text of `target` inside `source`, which is the text of the target's file.
+/// The text of `target` inside `source`, which is the text of the target's file. The line ends of
+/// `source` are unified first, so symbol and heading cuts, and the hash of what they return, see
+/// one line model whatever the file's line ends are. The text returned has `\n` line ends.
 pub fn target_text(source: &str, target: &AnchorTarget) -> Result<String, AnchorError> {
+    let source = unify_line_ends(source);
     match target {
-        AnchorTarget::File { .. } => Ok(source.to_string()),
-        AnchorTarget::Symbol { path, name_path } => symbol_text(source, path, name_path),
-        AnchorTarget::Heading { heading, .. } => heading_text(source, heading),
+        AnchorTarget::File { .. } => Ok(source),
+        AnchorTarget::Symbol { path, name_path } => symbol_text(&source, path, name_path),
+        AnchorTarget::Heading { heading, .. } => heading_text(&source, heading),
     }
 }
 
@@ -431,6 +440,39 @@ mod tests {
         assert_eq!(
             hash_text("abc\r\n\r\n"),
             "ba7816bf8f01cfea414140de5dae2223b00361a396177a9cb410ff61f20015ad"
+        );
+    }
+    #[test]
+    fn a_lone_cr_is_a_line_end_like_lf_and_crlf() {
+        assert_eq!(normalise("a\rb\r"), "a\nb");
+        assert_eq!(hash_text("a\rb\r"), hash_text("a\nb\n"));
+        assert_eq!(hash_text("a\r\nb\r\n"), hash_text("a\nb\n"));
+        assert_eq!(hash_text("a\r\rb"), hash_text("a\n\nb"));
+    }
+
+    #[test]
+    fn a_lone_cr_source_is_cut_and_hashed_like_its_lf_version() {
+        let cr = RS.replace('\n', "\r");
+        for frag in ["src/x.rs#alpha", "src/x.rs#S/new"] {
+            let t = parse_target(frag).unwrap();
+            assert_eq!(
+                hash_text(&target_text(&cr, &t).unwrap()),
+                hash_text(&target_text(RS, &t).unwrap()),
+                "{frag}"
+            );
+        }
+        let md = "# T\r\r## A\r\ra\r\r### A1\r\rx\r\r## B\r\rb\r";
+        let t = parse_target("d/x.md#A").unwrap();
+        let s = target_text(md, &t).unwrap();
+        assert!(s.contains("A1") && s.contains('x') && !s.contains("## B"));
+        assert_eq!(
+            hash_text(&s),
+            hash_text(&target_text(&md.replace('\r', "\n"), &t).unwrap())
+        );
+        let f = parse_target("a.txt").unwrap();
+        assert_eq!(
+            hash_text(&target_text("one\rtwo\r", &f).unwrap()),
+            hash_text("one\ntwo\n")
         );
     }
 }
