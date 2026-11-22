@@ -539,7 +539,14 @@ async fn live_entries(
             });
         }
     }
-    Ok((entries, items.len() >= room))
+    Ok((entries, page_full(&page, room)))
+}
+/// Whether `doc(find)` filled the page of `room` rows, so rows past it were not seen. Rows it
+/// dropped after filling the page (`hints.dropped_after_page`) were on the page, so they count.
+fn page_full(page: &Value, room: usize) -> bool {
+    let kept = page["items"].as_array().map_or(0, Vec::len);
+    let dropped = page["hints"]["dropped_after_page"].as_u64().unwrap_or(0) as usize;
+    kept + dropped >= room
 }
 
 /// Replaces `old_string` by `new_string` in the body of the live entry titled `subject`. `old_string`
@@ -2015,6 +2022,30 @@ mod tests {
             "nothing was held back: {answer}"
         );
         assert!(answer.get("more_hint").is_none(), "{answer}");
+    }
+    /// `doc(find)` drops rows after it fills a page (a main twin in a worktree session, a row the
+    /// read door refuses) and says how many in `hints.dropped_after_page`. Those rows were on the
+    /// page the query asked for, so the page was full although fewer rows came back: reading a
+    /// short page as the last one would answer `has_more: false` while more entries match.
+    #[test]
+    fn a_page_that_lost_rows_after_it_was_filled_counts_as_full() {
+        let lost_one = json!({"items": [{}, {}, {}], "hints": {"dropped_after_page": 1}});
+        assert!(
+            page_full(&lost_one, 4),
+            "3 rows and 1 dropped fill a page of 4"
+        );
+
+        let short = json!({"items": [{}, {}, {}], "hints": {}});
+        assert!(
+            !page_full(&short, 4),
+            "nothing dropped: a short page is the last one"
+        );
+
+        let full = json!({"items": [{}, {}, {}, {}]});
+        assert!(
+            page_full(&full, 4),
+            "a full page is full, with no hints at all"
+        );
     }
 
     /// The second half of the marker: rows of the box folder that are not entries (here, readmes of

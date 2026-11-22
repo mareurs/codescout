@@ -1068,6 +1068,10 @@ pub async fn call(ctx: &ToolContext, args: Value) -> Result<Value> {
         // this query and its find results are unaffected. `shadow_main_pairs`
         // (shared with get.rs) wildcard-escapes the worktree-root LIKE pattern.
         let mut rows = rows;
+        // What the page held when it was filled; the two filters below drop rows from it, and the
+        // caller is told how many (`dropped_after_page`), because a page shorter than its `limit`
+        // otherwise reads as the last one.
+        let page_len = rows.len();
         let mut overlay_ids: std::collections::HashSet<String> = Default::default();
         let mut deduped_main_ids: Vec<String> = Vec::new();
         if let Some(pairs) = worktree_pairs {
@@ -1090,6 +1094,7 @@ pub async fn call(ctx: &ToolContext, args: Value) -> Result<Value> {
         // about the outside file (review round 2, R2-3). A cleared row stays, with nothing to leak.
         let door = crate::librarian::read_door::ReadDoor::new(super::managed_roots(ctx));
         rows.retain(|it| crate::librarian::read_door::listing_refusal(&door, &it.row).is_none());
+        let dropped_after_page = page_len - rows.len();
 
         // Batched, not per-row: a caller deciding "append_entry(entry_collection=…)
         // (rows) or append_entry(anchor_heading=…) (body sections)" needs this fact
@@ -1207,7 +1212,7 @@ pub async fn call(ctx: &ToolContext, args: Value) -> Result<Value> {
         // to say so. These two hints are KNN-native and carry no such comparison.
         //
         // BUG docs/issues/archive/2026-08-27-semantic-find-fills-the-page-past-relevance-with-no-score.md
-        let hints = if a.semantic.is_some() {
+        let mut hints = if a.semantic.is_some() {
             let mut h = serde_json::Map::new();
             if let Some((widenings, exhausted, capped)) = starvation {
                 if widenings > 0 {
@@ -1284,6 +1289,19 @@ pub async fn call(ctx: &ToolContext, args: Value) -> Result<Value> {
                 cutoff_ms,
             )?
         };
+
+        // Silent at zero: a page that dropped nothing is the common case, and a hint on every
+        // query would be ignored. Both paths drop rows after the page was cut (a row the read
+        // door refuses; on the semantic path also the main twin a worktree shadow replaces).
+        if dropped_after_page > 0 {
+            hints["dropped_after_page"] = json!(dropped_after_page);
+            hints["dropped_after_page_hint"] = json!(format!(
+                "{dropped_after_page} row(s) were dropped after this page was filled (a main \
+                 twin a worktree shadow replaces, or a row the read door refuses), so the page \
+                 may be shorter than `limit` without being the last one. Do not read a short \
+                 page as the end of the results: more rows may match."
+            ));
+        }
 
         (items, hints, catalog_value)
     };
@@ -2259,6 +2277,75 @@ mod tests {
             "spurious more_in_scope_hint after dedup: {:?}",
             out["hints"]
         );
+    }
+
+    /// A semantic page of a worktree session is filled by `semantic_find`, and the main twin its
+    /// shadow replaces is dropped after that. The page is then shorter than its `limit` for a
+    /// reason the caller cannot see, and a caller that reads a short page as the last one stops
+    /// early. The hint names the number of rows dropped after the page was filled.
+    #[tokio::test]
+    async fn a_semantic_page_that_dropped_a_row_after_it_was_filled_says_how_many() {
+        use crate::librarian::tools::worktree::test_support::{seed_main_tracker, wt_ctx};
+        let mut ctx = wt_ctx(Catalog::open_in_memory().unwrap());
+        let (main_id, shadow_id) = {
+            let mut c = ctx.catalog.lock();
+            let main_id = seed_main_tracker(&c);
+            let shadow_id =
+                crate::librarian::tools::worktree::resolve_write_target(&mut c, &ctx, &main_id)
+                    .unwrap();
+            // Both sit on the auth axis, so a query for auth ranks both.
+            seed_vec(&c, &main_id, 0);
+            seed_vec(&c, &shadow_id, 0);
+            (main_id, shadow_id)
+        };
+        ctx.embedding = Some(Arc::new(EmbeddingService::new(Arc::new(MockEmbedder))));
+        ctx.artifact_store = Some(Arc::new(
+            crate::librarian::artifact_store::SqliteVecArtifactStore::new(Arc::clone(&ctx.catalog)),
+        ));
+
+        let out = call(
+            &ctx,
+            json!({"semantic": "auth login flow", "limit": 2, "scope": "repo"}),
+        )
+        .await
+        .unwrap();
+
+        let ids: Vec<&str> = out["items"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .filter_map(|i| i["id"].as_str())
+            .collect();
+        assert_eq!(ids, [shadow_id.as_str()], "the main twin is dropped: {out}");
+        assert!(!ids.contains(&main_id.as_str()));
+        assert_eq!(out["hints"]["dropped_after_page"], json!(1), "{out}");
+        assert!(
+            out["hints"]["dropped_after_page_hint"]
+                .as_str()
+                .is_some_and(|h| h.contains("shorter than `limit`")),
+            "{out}"
+        );
+    }
+
+    /// Silent at zero: a page that dropped nothing carries no `dropped_after_page`, so the hint
+    /// is not noise on every query.
+    #[tokio::test]
+    async fn a_semantic_page_that_dropped_nothing_carries_no_dropped_after_page() {
+        let cat = Catalog::open_in_memory().unwrap();
+        artifact::upsert(&cat, &sample_row("auth-doc", "Authentication Guide")).unwrap();
+        seed_vec(&cat, "auth-doc", 0);
+        let svc = Arc::new(EmbeddingService::new(Arc::new(MockEmbedder)));
+        let ctx = mk_ctx_with_embedder(cat, svc);
+
+        let out = call(
+            &ctx,
+            json!({"semantic": "auth login flow", "limit": 5, "scope": "all"}),
+        )
+        .await
+        .unwrap();
+
+        assert_eq!(out["items"].as_array().unwrap().len(), 1, "{out}");
+        assert!(out["hints"].get("dropped_after_page").is_none(), "{out}");
     }
 
     /// A worktree session pages `find` with `offset`. The main twins its shadows replace sort
