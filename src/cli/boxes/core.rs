@@ -50,7 +50,7 @@ pub const CORE: &[CoreVerb] = &[
     CoreVerb {
         name: "find",
         usage: "codescout box <key> find <text> [--all], or codescout box <key> find --meaning \"<query>\" [--limit N]",
-        summary: "entries whose title or body holds the text; --meaning ranks the entries by meaning through the semantic index (closed ones included, archived ones not) and refuses, naming what it searched, when no index answers",
+        summary: "entries whose title or body holds the text; --meaning ranks the entries by meaning through the semantic index (closed ones included, archived ones not) and refuses (nothing was searched) when no index answers",
     },
     CoreVerb {
         name: "help",

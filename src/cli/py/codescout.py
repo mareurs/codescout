@@ -577,8 +577,8 @@ class _Box:
     `commit: new-entries`; `now`, `edit` and `close` leave the commit to the verb that called them.
     On success the helper prints what the core said about committing on its own stderr: the
     `git add … && git commit …` line that `now`, `edit` and `close` answer with, and the commit
-    notes of `add` ("committed <sha>", "not committed: <reason>"). Stdout and the return value
-    stay the key alone.
+    notes of `add` ("committed <sha>", "not committed: <reason>"). Nothing is written to stdout;
+    the return value is the key alone.
     """
 
     def key(self):

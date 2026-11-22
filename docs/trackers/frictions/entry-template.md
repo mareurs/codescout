@@ -17,9 +17,8 @@ This tracker holds the template of a friction entry and the vocabularies of its 
 `param-confusion` · `missing-capability` · `silent-failure` · `discoverability` ·
 `hint-ineffective` · `latency` · `other`.
 
-**Status:** `open` (measured, not yet fixed) · `fixing` (a fix is in flight, name the branch) ·
-`fixed-verified` (fix shipped and a re-measurement shows the flatline) · `wontfix` (decision
-recorded in the entry) · `not-a-friction` (re-measurement showed healthy recovery).
+**Status:** the statuses and what each means are in "Statuses and severity" of
+[the frictions ledger](../ledgers/frictions/readme.md).
 
 **Severity** (anchored on recovery cost, not on volume): `low` — recovers in one call;
 `med` — needs two or more calls, or routes around the tool; `high` — silent wrong result,

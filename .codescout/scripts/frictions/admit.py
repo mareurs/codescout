@@ -2,7 +2,7 @@
 
     codescout box frictions admit <key>
 
-The entry must be `inbox` and its body must hold the four evidence parts of the readme's template:
+The entry must be `inbox` and its body must hold the four evidence parts of the template in `docs/trackers/frictions/entry-template.md`:
 `**Query:**`, `**Window:**`, `**Corpus:**` and `**Recovery sample:**` with at least five `- ` lines
 under it. Otherwise the verb refuses and names every missing part.
 
