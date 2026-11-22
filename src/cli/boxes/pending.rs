@@ -457,8 +457,11 @@ mod tests {
     }
 
     // The guard: a checkout with no batched folder returns before the registry, git or the lock.
-    // `home` names a directory that does not exist and `root` is not a repository, so any use of
-    // either would fail loudly.
+    // Without the guard the result is the same on an empty checkout (the reader finds no folder and
+    // no record), so the guard is made observable: a plain FILE at the place of the folder is no
+    // batched folder, and a reader that tried to list it would fail, which a view shows as a
+    // `sweep:` line.
+    // mutation: drop the `is_dir` test of `read` or of `sweep_at`.
     #[tokio::test]
     async fn a_checkout_with_no_batched_folder_sweeps_nothing_and_touches_nothing() {
         let d = tempfile::tempdir().unwrap();
@@ -469,6 +472,16 @@ mod tests {
             std::fs::read_dir(d.path()).unwrap().count(),
             0,
             "nothing was created"
+        );
+        let file = d.path().join(BATCH_DIR);
+        std::fs::create_dir_all(file.parent().unwrap()).unwrap();
+        std::fs::write(&file, "not a folder\n").unwrap();
+        let lines = sweep_at(d.path(), Some(d.path().join("no-home")), later()).await;
+        assert!(lines.is_empty(), "the sweep did not look: {lines:?}");
+        assert!(
+            read(d.path()) == Pending::default(),
+            "the view did not look: {:?}",
+            read(d.path())
         );
     }
 
