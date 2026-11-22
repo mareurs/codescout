@@ -3,7 +3,7 @@
 //! each landed vector was made from.
 //!
 //! No catalog lock is held across a derived read, a sidecar access or a store call: the old
-//! catalog is touched only for the progress row, under a lock that ends inside each statement.
+//! catalog is not touched at all, the progress row lives in the sidecar (E5c-R2).
 
 use std::collections::{HashMap, HashSet};
 use std::path::Path;
@@ -18,9 +18,8 @@ use crate::librarian::derived::query::{self, ChunkForEmbed};
 use crate::librarian::derived::vectors;
 use crate::librarian::derived_vectors::{is_dimension_error, DerivedVector, DerivedVectorStore};
 use crate::librarian::embedding::{CachedEmbed, EmbeddingService};
-use crate::librarian::reindex_progress::{self, ReindexProgress};
+use crate::librarian::reindex_progress::{self, ReindexProgress, Table};
 
-use super::reindex::publish_progress;
 use super::ToolContext;
 
 /// The `scope` of the progress row the derived phase publishes (E5a-R8).
@@ -277,6 +276,14 @@ async fn recover_dimension(
     Ok(())
 }
 
+/// Best-effort write of the derived phase's progress row into the sidecar. Never propagates, as
+/// the old phase's `publish_progress`: a diagnostic must not fail the run it describes.
+fn publish_sidecar_progress(sidecar: &Connection, p: &ReindexProgress) {
+    if let Err(e) = reindex_progress::publish_in(sidecar, Table::Sidecar, p) {
+        tracing::warn!("publishing derived progress failed: {e}");
+    }
+}
+
 /// Embed the derived chunks of `project`'s checkout into its vector store.
 ///
 /// The order is the contract: read the derived index fresh, compose each chunk's input, open the
@@ -351,15 +358,12 @@ pub async fn run(
         total,
         scope: PROGRESS_SCOPE.to_string(),
     };
-    {
-        let cat = ctx.catalog.lock();
-        if let Err(e) = reindex_progress::prune_dead(&cat.conn) {
-            tracing::warn!("pruning dead reindex-progress rows failed: {e}");
-        }
+    if let Err(e) = reindex_progress::prune_dead_in(&sidecar, Table::Sidecar) {
+        tracing::warn!("pruning dead derived progress rows failed: {e}");
     }
     let mut done = u32::try_from(report.up_to_date).unwrap_or(u32::MAX);
     let mut last_published_ms = started_ms;
-    publish_progress(ctx, &progress_row(done, started_ms));
+    publish_sidecar_progress(&sidecar, &progress_row(done, started_ms));
 
     // Nothing from here to the clear below returns early, so the row never outlives the loop.
     let mut unwritten: Vec<(&Item, Vec<f32>, bool)> = Vec::new();
@@ -412,7 +416,7 @@ pub async fn run(
         let now = reindex_progress::now_ms();
         if reindex_progress::should_publish(last_published_ms, now) {
             last_published_ms = now;
-            publish_progress(ctx, &progress_row(done, now));
+            publish_sidecar_progress(&sidecar, &progress_row(done, now));
         }
     }
     if stopped_on_dimension {
@@ -466,11 +470,8 @@ pub async fn run(
         }
     }
 
-    {
-        let cat = ctx.catalog.lock();
-        if let Err(e) = reindex_progress::clear(&cat.conn, pid) {
-            tracing::warn!("clearing reindex progress row failed: {e}");
-        }
+    if let Err(e) = reindex_progress::clear_in(&sidecar, Table::Sidecar, pid) {
+        tracing::warn!("clearing derived progress row failed: {e}");
     }
     Ok(report)
 }
@@ -1367,11 +1368,14 @@ mod tests {
         );
     }
 
-    /// Wraps the store and, at each upsert, reads `status` over a separate catalog connection and
-    /// checks that the phase holds no catalog lock across the store call.
+    /// Wraps the store and, at each upsert, reads `status` over a separate catalog connection
+    /// (with the checkout's sidecar, as a derived-reading session sees it), counts the catalog's
+    /// own progress rows, and checks that the phase holds no catalog lock across the store call.
     struct Observing {
         inner: InMemoryDerivedStore,
         db: PathBuf,
+        root: PathBuf,
+        catalog_rows: parking_lot::Mutex<Vec<usize>>,
         catalog: std::sync::OnceLock<Arc<parking_lot::Mutex<Catalog>>>,
         seen: parking_lot::Mutex<Vec<Value>>,
         lock_free: parking_lot::Mutex<Vec<bool>>,
@@ -1389,7 +1393,13 @@ mod tests {
             if let Some(cat) = self.catalog.get() {
                 self.lock_free.lock().push(cat.try_lock().is_some());
             }
-            let reader = TestToolContextBuilder::new(Catalog::open(&self.db).unwrap()).build();
+            let cat = Catalog::open(&self.db).unwrap();
+            let rows = reindex_progress::read_all(&cat.conn).unwrap().runs.len();
+            self.catalog_rows.lock().push(rows);
+            let reader = TestToolContextBuilder::new(cat)
+                .with_current_project(Arc::new(plain(&self.root)))
+                .with_derived_reads()
+                .build();
             let status = super::super::status::call(&reader, json!({}))
                 .await
                 .unwrap();
@@ -1414,7 +1424,7 @@ mod tests {
     }
 
     #[tokio::test]
-    async fn the_derived_phase_publishes_a_progress_row_with_scope_derived() {
+    async fn the_derived_phase_publishes_into_the_sidecar_not_the_catalog() {
         let ledger = ledger(2);
         let (tmp, root) = opted_in(&[("docs/notes.md", NOTES), ("docs/ledger.md", &ledger)]);
         // On disk, beside the checkout, so a separate connection reads what the phase wrote.
@@ -1424,6 +1434,8 @@ mod tests {
         let store = Arc::new(Observing {
             inner: InMemoryDerivedStore::new(),
             db: db.clone(),
+            root: root.clone(),
+            catalog_rows: parking_lot::Mutex::new(Vec::new()),
             catalog: std::sync::OnceLock::new(),
             seen: parking_lot::Mutex::new(Vec::new()),
             lock_free: parking_lot::Mutex::new(Vec::new()),
@@ -1451,22 +1463,37 @@ mod tests {
             .collect();
         assert!(
             rows.iter().any(|r| r["scope"] == "derived"
+                && r["store"] == "derived"
                 && r["pid"] == std::process::id()
                 && n(r, "total") == chunks),
             "status shows the derived phase while it writes: {seen:?}"
+        );
+        assert!(
+            store.catalog_rows.lock().iter().all(|n| *n == 0),
+            "the catalog's progress rows stay empty: {:?}",
+            store.catalog_rows.lock()
         );
         assert!(
             store.lock_free.lock().iter().all(|free| *free),
             "no catalog lock is held across a store call"
         );
 
-        let reader = TestToolContextBuilder::new(Catalog::open(&db).unwrap()).build();
+        let reader = TestToolContextBuilder::new(Catalog::open(&db).unwrap())
+            .with_current_project(Arc::new(plain(&root)))
+            .with_derived_reads()
+            .build();
         let after = super::super::status::call(&reader, json!({}))
             .await
             .unwrap();
         assert!(
             after["running"].as_array().unwrap().is_empty(),
-            "the row is cleared when the phase ends: {after}"
+            "the sidecar row is cleared when the phase ends: {after}"
+        );
+        assert!(
+            reindex_progress::read_all(&Catalog::open(&db).unwrap().conn)
+                .unwrap()
+                .runs
+                .is_empty()
         );
     }
 

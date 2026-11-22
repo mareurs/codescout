@@ -46,8 +46,6 @@ use anyhow::Result;
 use rusqlite::Connection;
 use serde::{Deserialize, Serialize};
 
-use crate::librarian::catalog::gc;
-
 /// Key prefix in `catalog_meta`. **One row per running process**, never a
 /// single well-known key.
 ///
@@ -117,16 +115,52 @@ pub fn should_publish(last_published_ms: i64, now: i64) -> bool {
     now - last_published_ms >= HEARTBEAT_INTERVAL_MS
 }
 
+/// Where progress rows live: the old catalog's `catalog_meta`, or the `progress` table of a
+/// checkout's vectors sidecar (E5c-R2). Both are `(key, value)` tables, so one set of statements
+/// serves both; the table name is a closed enum, never a caller's string.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Table {
+    CatalogMeta,
+    Sidecar,
+}
+
+impl Table {
+    fn name(self) -> &'static str {
+        match self {
+            Table::CatalogMeta => "catalog_meta",
+            Table::Sidecar => "progress",
+        }
+    }
+}
+
 /// Write (or overwrite) this process's progress row.
 pub fn publish(conn: &Connection, p: &ReindexProgress) -> Result<()> {
-    gc::set_meta(conn, &key_for(p.pid), &serde_json::to_string(p)?)
+    publish_in(conn, Table::CatalogMeta, p)
+}
+
+/// [`publish`] into `table`.
+pub fn publish_in(conn: &Connection, table: Table, p: &ReindexProgress) -> Result<()> {
+    conn.execute(
+        &format!(
+            "INSERT INTO {}(key, value) VALUES (?1, ?2) \
+             ON CONFLICT(key) DO UPDATE SET value = excluded.value",
+            table.name()
+        ),
+        rusqlite::params![key_for(p.pid), serde_json::to_string(p)?],
+    )?;
+    Ok(())
 }
 
 /// Remove one process's progress row. Idempotent — clearing an absent row is
 /// success, which is what makes it safe on every exit path.
 pub fn clear(conn: &Connection, pid: u32) -> Result<()> {
+    clear_in(conn, Table::CatalogMeta, pid)
+}
+
+/// [`clear`] in `table`.
+pub fn clear_in(conn: &Connection, table: Table, pid: u32) -> Result<()> {
     conn.execute(
-        "DELETE FROM catalog_meta WHERE key = ?1",
+        &format!("DELETE FROM {} WHERE key = ?1", table.name()),
         rusqlite::params![key_for(pid)],
     )?;
     Ok(())
@@ -139,12 +173,19 @@ pub fn clear(conn: &Connection, pid: u32) -> Result<()> {
 /// match keys this module does not own.
 /// (`like_escape_idiom_is_not_inlined_outside_helper` pins the rule.)
 pub fn read_all(conn: &Connection) -> Result<Snapshot> {
+    read_all_in(conn, Table::CatalogMeta)
+}
+
+/// [`read_all`] from `table`.
+pub fn read_all_in(conn: &Connection, table: Table) -> Result<Snapshot> {
     let like = format!(
         "{}%",
         crate::librarian::util::escape_like_pattern(KEY_PREFIX)
     );
-    let mut stmt =
-        conn.prepare("SELECT key, value FROM catalog_meta WHERE key LIKE ?1 ESCAPE '\\'")?;
+    let mut stmt = conn.prepare(&format!(
+        "SELECT key, value FROM {} WHERE key LIKE ?1 ESCAPE '\\'",
+        table.name()
+    ))?;
     let rows: Vec<(String, String)> = stmt
         .query_map([like], |r| Ok((r.get(0)?, r.get(1)?)))?
         .collect::<std::result::Result<_, _>>()?;
@@ -181,10 +222,15 @@ pub fn is_alive(p: &ReindexProgress) -> bool {
 /// diagnostic — and would need the write lock to do it, which is the one thing
 /// an observer of a running reindex must not take.
 pub fn prune_dead(conn: &Connection) -> Result<usize> {
-    let snap = read_all(conn)?;
+    prune_dead_in(conn, Table::CatalogMeta)
+}
+
+/// [`prune_dead`] in `table`.
+pub fn prune_dead_in(conn: &Connection, table: Table) -> Result<usize> {
+    let snap = read_all_in(conn, table)?;
     let mut removed = 0usize;
     for p in snap.runs.iter().filter(|p| !is_alive(p)) {
-        clear(conn, p.pid)?;
+        clear_in(conn, table, p.pid)?;
         removed += 1;
     }
     Ok(removed)
@@ -193,6 +239,7 @@ pub fn prune_dead(conn: &Connection) -> Result<usize> {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::librarian::catalog::gc;
     use crate::librarian::catalog::Catalog;
 
     fn sample(pid: u32, done: u32) -> ReindexProgress {
@@ -359,5 +406,45 @@ mod tests {
         assert!(!should_publish(1_000, 1_000));
         assert!(!should_publish(1_000, 1_000 + HEARTBEAT_INTERVAL_MS - 1));
         assert!(should_publish(1_000, 1_000 + HEARTBEAT_INTERVAL_MS));
+    }
+    // mutation: let `Table::Sidecar` address `catalog_meta`, or `read_all` ignore its table.
+    #[test]
+    fn sidecar_rows_round_trip_and_stay_out_of_catalog_meta() {
+        let dir = tempfile::tempdir().unwrap();
+        let sidecar = crate::librarian::derived::vectors::open(&dir.path().join("v")).unwrap();
+        let cat = Catalog::open_in_memory().unwrap();
+        publish_in(&sidecar, Table::Sidecar, &sample(11, 3)).unwrap();
+        publish_in(&sidecar, Table::Sidecar, &sample(11, 9)).unwrap();
+        publish_in(&sidecar, Table::Sidecar, &sample(12, 1)).unwrap();
+
+        let snap = read_all_in(&sidecar, Table::Sidecar).unwrap();
+        assert_eq!(snap.runs.len(), 2, "{snap:?}");
+        assert_eq!(snap.runs.iter().find(|p| p.pid == 11).unwrap().done, 9);
+        assert!(
+            read_all(&cat.conn).unwrap().runs.is_empty(),
+            "a sidecar row must not reach the catalog"
+        );
+
+        publish(&cat.conn, &sample(13, 1)).unwrap();
+        let again = read_all_in(&sidecar, Table::Sidecar).unwrap();
+        assert!(again.runs.iter().all(|p| p.pid != 13), "{again:?}");
+
+        clear_in(&sidecar, Table::Sidecar, 11).unwrap();
+        clear_in(&sidecar, Table::Sidecar, 999).unwrap();
+        let after = read_all_in(&sidecar, Table::Sidecar).unwrap();
+        assert_eq!(after.runs.len(), 1);
+        assert_eq!(after.runs[0].pid, 12);
+    }
+
+    #[test]
+    fn prune_dead_in_the_sidecar_keeps_the_live_writer() {
+        let dir = tempfile::tempdir().unwrap();
+        let sidecar = crate::librarian::derived::vectors::open(&dir.path().join("v")).unwrap();
+        publish_in(&sidecar, Table::Sidecar, &sample(std::process::id(), 1)).unwrap();
+        publish_in(&sidecar, Table::Sidecar, &sample(a_reaped_pid(), 1)).unwrap();
+        assert_eq!(prune_dead_in(&sidecar, Table::Sidecar).unwrap(), 1);
+        let snap = read_all_in(&sidecar, Table::Sidecar).unwrap();
+        assert_eq!(snap.runs.len(), 1);
+        assert_eq!(snap.runs[0].pid, std::process::id());
     }
 }

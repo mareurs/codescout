@@ -21,6 +21,12 @@ const CREATE_MARKER: &str = "CREATE TABLE IF NOT EXISTS marker (chunk_id TEXT NO
      store_id TEXT NOT NULL, model_key TEXT NOT NULL, input_hash TEXT NOT NULL, \
      PRIMARY KEY (chunk_id, store_id)) WITHOUT ROWID";
 
+/// The progress rows of a running derived phase (E5c-R2): the shape of `catalog_meta`, so
+/// `reindex_progress` serves both. Added on every `open`, with no version bump: an E5a sidecar
+/// keeps its markers, and an older binary still opens a file that holds the extra table.
+const CREATE_PROGRESS: &str = "CREATE TABLE IF NOT EXISTS progress (key TEXT PRIMARY KEY, \
+     value TEXT NOT NULL) WITHOUT ROWID";
+
 fn read_version(conn: &Connection) -> rusqlite::Result<i64> {
     conn.pragma_query_value(None, "user_version", |r| r.get(0))
 }
@@ -70,6 +76,7 @@ pub fn open(path: &Path) -> anyhow::Result<Connection> {
         tx.execute_batch(CREATE_MARKER)?;
         tx.pragma_update(None, "user_version", FORMAT_VERSION)?;
     }
+    tx.execute_batch(CREATE_PROGRESS)?;
     tx.commit()?;
     Ok(conn)
 }
@@ -151,6 +158,53 @@ pub fn forget_model(conn: &mut Connection, store_id: &str) -> anyhow::Result<u64
     Ok(n as u64)
 }
 
+/// How long [`read_progress`] waits on a locked file. Short: the reader is a diagnostic and a
+/// WAL reader is not blocked by a writer, so a wait means something unusual.
+const READ_PROGRESS_BUSY_MS: u64 = 500;
+
+/// The derived-phase progress rows of the checkout at `git_root`, read-only (E5c-R3).
+///
+/// Opens the sidecar `SQLITE_OPEN_READ_ONLY`, so it takes no write lock and creates neither the
+/// file, its directory nor the table: `Ok(None)` when there is no sidecar, an empty snapshot when
+/// the file has no `progress` table (an E5a sidecar no derived phase has run on since). A sidecar
+/// that is not a regular file is refused. Errors name no path.
+pub fn read_progress(
+    git_root: &Path,
+) -> anyhow::Result<Option<crate::librarian::reindex_progress::Snapshot>> {
+    use crate::librarian::reindex_progress::{read_all_in, Snapshot, Table};
+    use anyhow::Context;
+    use rusqlite::OpenFlags;
+
+    let path = vectors_in(git_root);
+    let meta = match std::fs::symlink_metadata(&path) {
+        Ok(meta) => meta,
+        Err(e) if e.kind() == std::io::ErrorKind::NotFound => return Ok(None),
+        Err(_) => anyhow::bail!("the vectors sidecar cannot be inspected"),
+    };
+    if !meta.is_file() {
+        anyhow::bail!("the vectors sidecar is not a regular file");
+    }
+    let conn = Connection::open_with_flags(
+        &path,
+        OpenFlags::SQLITE_OPEN_READ_ONLY | OpenFlags::SQLITE_OPEN_NO_MUTEX,
+    )
+    .context("the vectors sidecar cannot be opened for reading")?;
+    conn.busy_timeout(std::time::Duration::from_millis(READ_PROGRESS_BUSY_MS))?;
+    let has_table: i64 = conn
+        .query_row(
+            "SELECT count(*) FROM sqlite_master WHERE type = 'table' AND name = 'progress'",
+            [],
+            |r| r.get(0),
+        )
+        .context("the vectors sidecar is not readable as a database")?;
+    if has_table == 0 {
+        return Ok(Some(Snapshot::default()));
+    }
+    Ok(Some(read_all_in(&conn, Table::Sidecar).context(
+        "the vectors sidecar progress rows cannot be read",
+    )?))
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -167,6 +221,104 @@ mod tests {
 
     fn row(a: &str, b: &str) -> (String, String) {
         (a.to_string(), b.to_string())
+    }
+
+    // mutation: bump FORMAT_VERSION for the new table (the markers would be dropped), or create
+    // `progress` only on a fresh file.
+    #[test]
+    fn an_e5a_sidecar_keeps_its_markers_and_gains_the_progress_table() {
+        let dir = tempfile::tempdir().unwrap();
+        let path = dir.path().join("v");
+        {
+            // As E5a's `open` made it: version 1, the marker table only, one row.
+            let conn = Connection::open(&path).unwrap();
+            conn.execute_batch(CREATE_MARKER).unwrap();
+            conn.execute(
+                "INSERT INTO marker (chunk_id, store_id, model_key, input_hash) \
+                 VALUES ('c1', 's', 'm', 'h1')",
+                [],
+            )
+            .unwrap();
+            conn.pragma_update(None, "user_version", 1).unwrap();
+            let has: i64 = conn
+                .query_row(
+                    "SELECT count(*) FROM sqlite_master WHERE name = 'progress'",
+                    [],
+                    |r| r.get(0),
+                )
+                .unwrap();
+            assert_eq!(has, 0, "precondition: an E5a sidecar has no progress table");
+        }
+        let conn = open(&path).unwrap();
+        let got = markers(&conn, "s", "m").unwrap();
+        assert_eq!(got.get("c1").map(String::as_str), Some("h1"));
+        let has: i64 = conn
+            .query_row(
+                "SELECT count(*) FROM sqlite_master WHERE name = 'progress'",
+                [],
+                |r| r.get(0),
+            )
+            .unwrap();
+        assert_eq!(has, 1);
+        assert_eq!(read_version(&conn).unwrap(), 1);
+    }
+
+    #[test]
+    fn read_progress_creates_nothing_and_answers_none_without_a_file() {
+        let dir = tempfile::tempdir().unwrap();
+        assert!(read_progress(dir.path()).unwrap().is_none());
+        assert!(
+            !dir.path().join(".codescout").exists(),
+            "a read must create no directory"
+        );
+        // A sidecar that predates the table: no rows, and still no table afterwards.
+        let path = vectors_in(dir.path());
+        std::fs::create_dir_all(path.parent().unwrap()).unwrap();
+        {
+            let conn = Connection::open(&path).unwrap();
+            conn.execute_batch(CREATE_MARKER).unwrap();
+            conn.pragma_update(None, "user_version", 1).unwrap();
+        }
+        let snap = read_progress(dir.path()).unwrap().unwrap();
+        assert!(snap.runs.is_empty() && snap.unparseable.is_empty());
+        let conn = Connection::open(&path).unwrap();
+        let has: i64 = conn
+            .query_row(
+                "SELECT count(*) FROM sqlite_master WHERE name = 'progress'",
+                [],
+                |r| r.get(0),
+            )
+            .unwrap();
+        assert_eq!(has, 0, "the reader must not add the table");
+    }
+
+    // mutation: open the reader read-write, or take an immediate transaction.
+    #[test]
+    fn read_progress_reads_while_a_writer_holds_the_write_lock() {
+        let dir = tempfile::tempdir().unwrap();
+        let path = vectors_in(dir.path());
+        std::fs::create_dir_all(path.parent().unwrap()).unwrap();
+        let writer = open(&path).unwrap();
+        crate::librarian::reindex_progress::publish_in(
+            &writer,
+            crate::librarian::reindex_progress::Table::Sidecar,
+            &crate::librarian::reindex_progress::ReindexProgress {
+                pid: 7,
+                started_ms: 1,
+                heartbeat_ms: 2,
+                done: 3,
+                total: 4,
+                scope: "derived".into(),
+            },
+        )
+        .unwrap();
+        writer.execute_batch("BEGIN IMMEDIATE").unwrap();
+        let started = std::time::Instant::now();
+        let snap = read_progress(dir.path()).unwrap().unwrap();
+        assert!(started.elapsed() < std::time::Duration::from_secs(1));
+        assert_eq!(snap.runs.len(), 1);
+        assert_eq!(snap.runs[0].done, 3);
+        writer.execute_batch("ROLLBACK").unwrap();
     }
 
     // mutation: create the table on every open without IF NOT EXISTS, or drop rows on reopen.
