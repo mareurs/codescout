@@ -1,0 +1,136 @@
+# E7 re-scout (2026-11-22)
+
+Trees: INT = `.worktrees/e5a-derived-vectors-20261122` at db5a0b044 (checked at bytes, working tree clean).
+EXP = `experiments`, read as `git show/grep experiments:<path>` (checked at committed bytes, not the dirty tree).
+Every claim below is "checked" unless marked "inferred".
+
+## Bottom line
+E7 is as large as the re-scout said, with three changes: (1) the rename half of E7a already exists on EXP, written inside `mv.rs` and independent of `cutover/`; (2) a linked-worktree refusal now exists in EXP code, but only for box verbs; (3) `refile` still has its one production caller in `mv.rs`, so it still moves to E7. The guard and the overlay are byte-identical on both trees (no EXP change since the merge base).
+
+## Q1. `resolve_write_target` non-test callers
+Defined `src/librarian/tools/worktree.rs:239`. Non-test call SITES, identical on INT and EXP (EXP line numbers equal INT for these files):
+- `append_entry.rs:350`, `:473` (2)
+- `augment.rs:386`
+- `event_create.rs:463`
+- `link.rs:169`, `:182` (2)
+- `rekey_prefix.rs:64` on INT, `:61` on EXP (a shift of 3 lines only)
+- `update.rs:580`
+- `update_entry.rs:75`
+= 9 call sites in 8 files. The re-scout said "8 non-test callers" and its own list sums to 9: count is sites, not functions; the list is right. No new callers on EXP. Other hits are doc comments (`artifact.rs`, `adapter.rs`) or tests (`find.rs`, `get.rs`, `merge_worktree.rs`, `append_entry.rs` tests).
+`git diff --stat 55ebb2afd experiments` touches `update.rs` (+116) and `rekey_prefix`? No: `rekey_prefix.rs` is not in the stat; the 3-line shift is from the E-series on INT. `worktree.rs` and `merge_worktree.rs` are unchanged on EXP (853 and 1,879 lines on both).
+
+## Q2. `mv.rs` on EXP since 55ebb2afd
+Size: 3,426 lines (INT) -> 4,332 (EXP). Diff 1,005 lines, four commits:
+`dac695397`, `3ac102560`, `d2e586523`, `e45248910` (all "fix(doc move)"). All of it is ONE feature plus tests:
+- `rewrite_key_citations` (new, EXP `mv.rs` ~l.141-340) plus `KeyRewrite`: after the rename, re-key and graft, a move that changes the key (file stem, or folder for README) rewrites every `[[oldkey]]` / `[[oldkey:TOKEN]]` in every markdown file of the checkout, via `list_checkout_paths`, `key_space::load`, `ReadDoor`, `tracker_migration::rewrite::rewrite_record_citations` and `util::write_catalogued_file` (a plain atomic file write: no catalog). It withholds the rewrite with a reason when another document holds the old or new key. New response fields: `old_key`, `new_key`, `key_changed`, `key_citations_rewritten`, `key_citations_failed`, `key_rewrite_skipped`, `stage_also`.
+- `files_mentioning` now uses `git grep -z`.
+- Tests: `fixture_at`, `fixture_in` helpers; about 580 + 50 test lines.
+New old-catalog dependence: NONE. The new code reads no catalog row, no shadow row, no `refile`, no graft. It runs AFTER the catalog part and nothing in it can undo the move.
+Old-catalog parts of `mv.rs` still present, same logic, shifted lines on EXP: worktree fork gate (`is_main_checkout_artifact`, INT :210, EXP :415), `artifact::upsert` (INT :476, EXP :681), `store.refile` (INT :517, EXP :722), `graft_rows` (INT :543, EXP :748), `crate::util::librarian_guard::is_librarian_id` id-repair (INT :801).
+Consequence for E7a: the "rename rewrites every `[[old-key...]]`" requirement (spec "Moves and renames", plan E7 scope) is already met on EXP by a function that does NOT use `cutover/rename.rs` or `cutover/rewrite.rs`. So the plan's "move cutover's rename.rs/rewrite.rs out of `cutover/`" is not needed for E7a. `cutover/rename.rs` (875) and `rewrite.rs` (1,910) have one importer, `cutover/plan.rs:21,24` (checked by grep over `src`). Their fate belongs to E8b.
+
+Callers of `mv::call`: only `src/cli/doc.rs:742` (`codescout doc move`, takes the write lock); the MCP `doc` tool reaches it through `tools/librarian.rs` dispatch (inferred, same pattern as `merge_worktree` at `librarian.rs:178`); `src/cli/py/codescout.py:675` wraps it. Box code does NOT call `mv`, `graft` or `rehome`:
+- `src/cli/boxes/end.rs` moves the stream folder with filesystem renames, commits nothing, and PRINTS a catalog step (`CATALOG_STEP`, l.~510): "reindex first, then graft each old row into its new one with doc(action=graft, from_id, into_id)". It also reads the old catalog to count rows (`counts`, an `Option`; on read failure it prints `CATALOG_UNREADABLE`). This text and the count would have to change when `graft` goes (E7a).
+- `src/cli/boxes/promote.rs` closes the source with `box_close_with` (a `doc update`); it moves nothing.
+- `.codescout/scripts/repoint.py` (the `codescout box repoint` verb): calls `codescout.doc.find_iter()` and `codescout.doc.update(id=row["id"], patch={"body": ...})`, takes `ids: {old id: new id}` as input. It depends on hex ids and the old catalog through the door; it does not call `mv` or `graft`. Sibling `scripts/repoint_files.py` is file-based.
+- `doctor --fix=rehome` (`src/cli/doctor.rs:57,61,345`, `catalog/gc.rs:plan_rehome/apply_rehome`) is user-driven.
+- Scripts that only name `move`/`graft` as action strings: `scripts/write_targets.py:42,313`, `scripts/measure/sampler.py:31`, `scripts/file-provenance.py:527`, `scripts/post-index-change-stage-log.sh:509`, `scripts/pre-commit-*.sh`. E7a must update these strings and the hooks that rely on `inbound_path_citations` and on the MINTS-A-NEW-ID behavior (`pre-commit-orphaned-citations.sh:27`).
+
+## Q3. Overlay machinery (sizes on INT; EXP identical except where noted)
+- `tools/worktree.rs` 853 lines (`resolve_write_target`, `is_main_checkout_artifact`, `is_worktree_shadow`, `has_fork_record`). Unchanged on EXP.
+- `tools/merge_worktree.rs` 1,879 lines. Caller: `tools/librarian.rs:178` only (plus tests). Unchanged on EXP.
+- `catalog/worktree.rs` 182 lines (`worktree_registration`); other users: `tools/create.rs` (3), `tools/doctor.rs` (4), `catalog/audit/{mod,shard}.rs` (6), tests.
+- `reseat_worktree`: `tools/doctor.rs:2667` (26 hits in `doctor.rs`, mostly tests), plus `merge_worktree.rs`, `librarian.rs`, `adapter.rs`. `fix=reseat_worktree` enum value in the tool surface.
+- Doctor worktree checks on INT: `worktree_scoped_row` (`doctor.rs:468`, `scan_worktree_scoped` :3837), `scan_unregistered_worktree_dirs` (:3504), `registered_worktree_roots`, `worktree_residue_sessions`, `worktree_twin_id`, `main_path_for`, `merge_worktree_remedy` (:2015). `doctor.rs` is 25,598 lines on INT, 25,341 on EXP (the difference is INT's own E-series work); the worktree functions exist in both.
+- `append_entry` refusal: `refuse_allocation_off_the_main_ledger` (`append_entry.rs:~100`, called at :311 before `resolve_write_target`), with four regression tests (:1469, :1669, :2484). Unchanged on EXP.
+- Indexer refusal: `indexer.rs:401` on INT (and EXP: same text). Spec says removed; still present.
+- `tools/graft.rs` 182 lines, `catalog/graft.rs` 1,508 lines, unchanged.
+Adjacent users that the overlay touches and that the plan's "Touches" list omits: `adapter.rs:668` (derives `main_root` for a linked worktree), `current_project.rs`, `catalog/cite_text.rs:313`, `identity/repo_name.rs:200`. Those are NOT overlay: they handle repo name / main root and likely stay.
+
+## Q4. The guard
+`util/librarian_guard.rs` 1,474 lines and `util/librarian_sync.rs` 193 lines. Neither tree changed them since the merge base (`git diff --stat 55ebb2afd experiments -- src/util` shows only `librarian_response.rs` +1 -1).
+Three signals, decided together at `librarian_guard.rs:139-142`: `augmented` (oracle, `AugmentedArtifactOracle::is_augmented`), `ledger` (`declared_entry_prefixes(text)` non-empty), `stamped` (a frontmatter `id:` that `is_librarian_id`). Guard refuses when any is true and tells which.
+- The oracle is the old catalog: `adapter.rs:49-75`, `CatalogAugmentationOracle` computes `artifact_id_from_abs(canonical path)` and calls `catalog::augmentation::get`. Installed by `install_augmentation_guard_oracle`.
+- `librarian_sync` has one production caller: `tools/markdown/edit_markdown.rs:1703` (`sync_after_frontmatter_write`); its implementation is installed by `adapter.rs:89,168` (`CatalogFrontmatterSyncer`). Both trees.
+- Guard callers: `edit_file/mod.rs:894`, `markdown/edit_markdown.rs:1560`, `markdown/read_markdown.rs:891`, `read_file.rs:200`.
+- Other users of `librarian_guard` helpers that survive: `declared_entry_prefixes` (`augmentation.rs`, `link_scan/extract.rs:490`, `doctor.rs:5166`), `is_citable_entry_prefix` (`append_entry.rs:154`), `is_librarian_id` (`mv.rs:801`, `doctor.rs:4104`).
+Spec says the guard keeps only `entry_prefix`. Dropping `stamped` is safe only after the `id:` stamp is gone from the corpus or ignored (`repair_frontmatter_id`, `mv.rs` id repair, the id-mismatch doctor check all key on it); dropping `augmented` needs `augment` to be a sidecar write (E6a) first. Guard order after E6a/E6b matters: E7b cannot precede them.
+
+## Q5. The linked-worktree rule
+EXP code: `memory::intent::boxes::linked_worktree(root)` (`src/memory/intent/boxes.rs:85`) returns `Some(LinkedWorktree{checkout, main})` when the root's git top is a linked worktree whose `.git` pointer names a main checkout (not for submodules, plain folders, or an unresolved pointer). Its doc comment gives the reason: "`doc` resolves a box key to the main checkout's readme and an entry to the main checkout's file, so an entry written from a worktree is not reachable from the next call".
+Where it refuses (EXP only; not on INT): `cli/boxes/write.rs:482` (add), `:1127`, `:1353` (close), `:1432` (supersede/reaffirm), `end.rs:236`, `promote.rs:179`, `flush.rs:775`, `run_verb.rs:374` (script verbs of a batched box), `pending.rs:239` (no flush or sweep in a worktree), `read.rs:1230` (semantic `find meaning` only; plain `find` works). Each has a test naming "linked worktree" and the main checkout path.
+Not refused: plain box reads (`list`, `show`, `find`); every non-box write: `doc(update/create/link/augment/event_create/append_entry/update_entry)` through MCP or `codescout doc`. Those still fork shadow rows through `resolve_write_target` in a worktree session. The refusal is a box-level avoidance of the overlay, not part of it.
+It is a workaround for key resolution through the OLD catalog (inferred from the comment plus Q1: `doc update` goes through `resolve_write_target` and resolves keys against catalog rows). When E6a makes the door resolve keys over the per-checkout derived index, the reason goes away, but nothing in EXP depends on the refusal being removed. Nothing in E7 needs it kept; whether to lift it is a box-team decision (decision D5).
+Does the spec's E7 overlay design still make sense? Yes for what the spec removes: the overlay is still live for every non-box write on INT and on EXP. The overlay can only be deleted after ALL writers stop taking `resolve_write_target` (the 9 sites), which is E6's job (spec: file-only writes). The box refusal does not shrink E7 by one line. It does remove one reason for urgency: boxes do not use the overlay at all, so the box-critical path (E6a) does not need E7.
+Derived index in a linked worktree today (INT, checked): per-checkout file `<checkout>/.codescout/derived.db` (`derived/schema.rs:17 derived_catalog_in`), built from that checkout's HEAD plus the working-tree layer (`derived/worktree.rs`, table `worktree_layer`), and a new linked worktree's index is SEEDED by an online backup of the main checkout's index (`derived/seed.rs`, 1,245 lines, `reader.rs:101 seed_from_main`). `derived/guard.rs` refuses unsafe catalog paths (link, tracked, unignored). So the worktree's reads are already "built from its own files"; the old-catalog overlay is irrelevant to derived reads. The old-catalog diff code skips `.worktrees/` rows (`derived/old_catalog.rs:47`, `diff.rs` `ignored_worktrees`).
+
+## Q6. The re-scout's E7 bullets
+1. "`resolve_write_target` has 8 non-test callers" -> STILL TRUE as a list; count is 9 sites. No change on EXP.
+2. "Shadow rows, `worktree_registration`, `merge_worktree.rs` (1,879), `reseat_worktree`, the append_entry refusal, doctor worktree checks and the indexer refusal (`indexer.rs:401`) all exist" -> STILL TRUE, all unchanged on EXP.
+3. "`mv.rs` (3,426), `doc(graft)`, `fix=rehome`, `fix=prune_missing` exist" -> CHANGED: `mv.rs` is 4,332 lines on EXP (+906 net in the file; +930 in the diff stat) because of a new key-citation rewrite that needs no catalog. `graft`, `rehome`, `prune_missing` unchanged. (`fix=prune_missing` not re-grepped by name; `catalog/gc.rs` rehome/prune unchanged on EXP, inferred from the empty diff of `catalog/` except `events.rs` +9.)
+4. "`cutover/rename.rs` (875) and `rewrite.rs` (1,910) used only by `cutover/plan.rs`; `tracker_migration/` has its own `rewrite.rs`" -> STILL TRUE, and now more important: EXP's `mv.rs` uses `tracker_migration::rewrite::rewrite_record_citations`, not the cutover files.
+5. "Guard: three signals; `librarian_sync.rs` has one caller (`edit_markdown.rs:1703`)" -> STILL TRUE on both trees.
+6. "The box write verbs refuse a linked worktree: only in specs; no such refusal is in code on either tree" -> GONE/CHANGED: on EXP it exists in code (Q5), for box verbs only; still absent on INT.
+7. (Plan E7 "Before it: E6") -> unchanged and still binding: no E6 landed on INT (`artifact-identity-state` memory says writes still resolve keys over the old catalog until E6; INT head is E5a).
+8. (Re-scout "E5's deletions are not independent: `refile` has one production caller `mv.rs:517`") -> STILL TRUE (INT `mv.rs:517`; EXP `mv.rs:722`). Other `refile` references are the trait, its test doubles (`reindex.rs`, `doctor.rs`, `indexer.rs`, `artifact_store.rs`) and `retrieval/artifact.rs:218 artifact_refile`.
+
+## Not verified
+- Whether the MCP `doc` tool's `move` action reaches `mv::call` exactly as `merge_worktree` does (`librarian.rs` dispatch of `move` not read).
+- Counts of `move`/`graft` calls in the November audit log (not measured).
+- `fix=prune_missing` location and callers.
+- Whether `doctor` has a check that depends on `worktree_registration` rows besides `worktree_scoped_row` (grep shows 4 hits in `doctor.rs`, not read).
+- Which of the 3,426 `mv.rs` lines are tests on INT (`mod tests` starts at :842 INT, so about 2,580 lines are tests: the production part is about 840 lines on INT, about 1,040 + the +205 new on EXP).
+- The tool-surface byte budget effect (not measured; plan says lower the constant).
+- Whether the memory (MCP) box route also refuses a worktree: `linked_worktree` has no caller in `src/tools/memory` or `src/memory` other than its definition (checked by grep), so the doc comment saying "both routes" may be stale, or the route refuses through a path I did not find. Marked inferred.
+
+## Q7. Decisions the operator must make before E7 can be planned
+
+D1. Split E7, and where to cut.
+- (a) One E7 as the plan has it. Cost: one very large change (about 7 kLOC to delete plus tests in `worktree`, `merge_worktree`, `graft`, doctor, guard, indexer) mixing a user-visible tool change (move) with an overlay removal; hard to review, hard to bisect.
+- (b) E7a move (graft, `refile`, the mint-a-new-id text, id repair in `mv`, `end.rs` CATALOG_STEP text, hooks/scripts naming `graft`) then E7b overlay + guard. Cost: two plans; E7a is independent of E6 only if move can stop writing catalog rows, which it cannot while the old catalog is read (see D2).
+- (c) Three: E7a move, E7b overlay (after E6), E7c guard (after E6 and E8a, since the oracle and sync are catalog adapters).
+- Pick: (c). Guard signals depend on `augment` becoming a sidecar and on the `id:` stamp being retired, which are E6/E8 facts; the overlay depends only on E6's 9 sites; move is the one piece that can land first.
+
+D2. Can E7a (move) land BEFORE E6? (Q: what does `move` do to the old catalog in the interim?)
+- (a) Yes, keep move writing catalog rows until E8a; E7a then only adds the key rewrite (done on EXP) and drops `refile`. But then `refile` and `graft_rows` are not deleted in E7a and the E7 "deletes graft" claim is false until E6/E8.
+- (b) After E6a: move is a pure file rename plus the key rewrite; `graft`, `refile`, `fix=rehome`, the `MINTS A NEW ID` text, `is_main_checkout_artifact` gate all go with it. Cost: E7a waits for E6a.
+- (c) Interim: land the EXP key rewrite on INT as-is (E7a-0, small) and do the deletion at (b).
+- Pick: (c) then (b). The EXP rewrite is already built, tested and reviewed by Opus (commit message of `3ac102560`); it merges now, and deletion follows E6a.
+
+D3. Where `refile` goes (its one caller is `mv.rs`; trait `ArtifactVectorStore::refile` has 8+ implementers and doubles; `retrieval/artifact.rs:218 artifact_refile`).
+- (a) Delete it in E7a together with the `mv` call (the re-scout's proposal). Cost: touches `artifact_store.rs`, `reindex.rs`, `doctor.rs`, `indexer.rs` doubles, Qdrant `artifact_refile`; sits with E8a's vector-store removal.
+- (b) Leave the trait until E8a (the old vector stores die as a whole there); in E7a only delete the call in `mv.rs`. Cost: dead trait method for a while, a test that exercises it stays (`artifact_store.rs:1174-1245`).
+- (c) Delete the call and the trait method in E7a, keep `artifact_refile` (Qdrant) for E8a.
+- Pick: (b). The old vector stores are E8a's whole-file deletion; deleting one method early churns 8 doubles for no gain, and the call removal is what makes the old path inert.
+
+D4. Is the overlay still needed at all? (Box verbs refuse worktrees on EXP.)
+- (a) Yes until E6: 9 non-box write sites still call `resolve_write_target`. Remove it in E7b right after E6 (the plan).
+- (b) Remove earlier, by refusing ALL write actions of `doc` in a linked worktree (like the box rule), then delete the overlay in E7b without waiting for E6. Cost: breaks worktree sessions that write docs today (the repository's own practice: many subagents run in linked worktrees; `merge_worktree` has 47 recorded merges in the corpus per the spec table). High risk, no operator signal that this is wanted.
+- (c) Keep the overlay permanently and drop from the spec. Cost: contradicts the design; keeps 3,000+ lines.
+- Pick: (a). The box refusal covers boxes only; the other writers stay on the overlay until E6, and then it protects nothing (spec rationale).
+
+D5. The EXP box worktree refusal after E6a.
+- (a) Keep: boxes stay main-checkout-only, a deliberate rule independent of the overlay (the entry is unreachable from a worktree by design of the box lifecycle?).
+- (b) Lift it in the E6a plan when keys resolve over the per-checkout derived index; add tests that a box write in a worktree lands in the worktree's file and merges by git.
+- (c) Lift it at E7b.
+- Pick: (b). The refusal's own doc comment names old-catalog key resolution as the reason; E6a removes the reason, and E7b should not carry a box concern.
+
+D6. `append_entry` worktree refusal and the 50 flat trackers (belongs to E6b/E7b boundary).
+- (a) Delete the refusal in E7b with the overlay, given per-entry files or a trivial git merge (spec "Contract with ledger formats").
+- (b) Keep until the last flat ledger with `entry_prefix` has become a box (the re-scout's question 3): flat ledgers do not merge trivially.
+- Pick: (b), because the spec's precondition (a ledger format that merges cleanly) is not met by the 50 flat trackers; revisit after the count the re-scout asked for.
+
+D7. Guard end state and ordering.
+- (a) Spec: keep only `entry_prefix`; delete oracle (`adapter.rs:49-75`), `librarian_sync` and its adapter (`adapter.rs:89-170`, `edit_markdown.rs:1703`), the stamp signal.
+- (b) Keep `stamped` until the `id:` stamp is dropped by E8 (it is a hint of old-catalog state, and `mv.rs:801` and `doctor.rs:4104` still read `is_librarian_id`).
+- Pick: (a) in E7c, ordered after E6 and E8a's `id:` retirement; before that, do only the doc-only prep.
+
+D8. The cutover's `rename.rs`/`rewrite.rs`: do they move at all in E7?
+- (a) Move out of `cutover/` as the 2026-11-15 plan says. Cost: 2,785 lines relocated for no user.
+- (b) Do not; E7a's rename is the EXP `rewrite_key_citations`. Leave the files to E8b.
+- Pick: (b). Their only importer is `cutover/plan.rs`; EXP made them unnecessary for move.
+
+D9. Merge order of EXP into INT before E7a-0.
+- (a) Merge `experiments` into INT first (conflict zone: `mv.rs` is touched by both: INT changed lines near :476-543? check diff; plus `doctor.rs`, `update.rs`).
+- (b) Cherry-pick the four `doc move` commits.
+- Pick: (a). The earlier proposal already said merge first; `mv.rs` conflicts would multiply later.

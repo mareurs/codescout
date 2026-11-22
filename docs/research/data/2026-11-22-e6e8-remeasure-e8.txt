@@ -1,0 +1,97 @@
+# E8 re-scout and merge cost, 2026-11-22
+Trees: INT = /home/marius/work/claude/codescout/.worktrees/e5a-derived-vectors-20261122 (db5a0b044, clean).
+EXP = branch `experiments`, committed bytes. NOTE: experiments HEAD is now d79b4248a, not 63ca4b24e.
+Since merge base 55ebb2afd: experiments +269 commits, 92 changed paths under src/; integration +153 commits.
+(The re-scout's "29 commits" for experiments is stale by an order of magnitude.)
+Tags: [bytes] = run against the tree; [inferred] = reasoning only.
+
+## 1. Sizes on INT [bytes: wc -l]
+| item | now | re-scout |
+| src/librarian/catalog/ (all .rs) | 30,485 | 30,482 (+3) |
+| catalog/ without audit/ | 25,857 (audit/ = 4,628) | 25,854 (+3) |
+| catalog/gc.rs | 1,331 | 1,331 |
+| catalog/migrate_v6.rs | 907 | 907 |
+| librarian/ids.rs | 46 | 46 |
+| derived/diff.rs | 2,477 | 2,477 |
+| derived/old_catalog.rs | 394 | 394 |
+| librarian/tools/audit_log.rs (not librarian/audit_log.rs) | 876 | 876 |
+| librarian/cutover/ | 12,447 | 12,447 |
+| cli/cutover.rs | 2,402 | 2,402 |
+| tests/cli_cutover.rs | 604 | 604 |
+Also: tracker_migration/ 9,220 (earlier scout said 7,927), cli/trackers.rs 1,931, cli/trackers/tests.rs 1,577.
+The +3 in catalog/ is unexplained (no file named); immaterial.
+On EXP the cutover and catalog files are unchanged except catalog/events.rs (+9 lines, has_kind) [bytes: git diff 55ebb2afd experiments].
+
+## 2. New old-catalog dependence on EXP since 55ebb2afd [bytes: git show experiments:<path>]
+Changed src files that reference the catalog more than at base (count of catalog refs base -> exp):
+Production code (these grow E8/E6):
+- src/cli/boxes/end.rs (NEW file): `use librarian::catalog::{artifact, events, Catalog}` :38; `catalog_counts` :466 reads `artifact::get` :474 and `events::latest_for_artifact` :479; `end_in(.., Some(&*ctx.catalog))` :244. A reader of the old catalog rows for moved files.
+- src/librarian/tools/lifecycle_anchors.rs (NEW): `artifact::get` :41, `artifact::upsert_and_mint_slug` :101 under `ctx.catalog.lock()` :40. A WRITER of old rows (the `DocDoor::set_anchors` body). Must move to the derived/file door in E6.
+- src/librarian/catalog/events.rs:95 `has_kind` (new fn), called from get.rs:436, state_at.rs:206, workspace_state_at.rs:180. New reader of `events` rows. In get.rs it sits inside a merge-conflict hunk with INT's derived_events path (see 4).
+- src/memory/intent/boxes.rs and decisions.rs: `without_a_catalog_row` (boxes.rs ~:1025, used decisions.rs:234 and boxes.rs ~:982): not a reader; maps a door error, but it encodes "the old catalog has no row" and goes when the door stops needing rows.
+- src/librarian/tools/doc_ref.rs: test-only `event_edges::outgoing` :849 (EXP side). INT has its own fix of the same bug.
+- find.rs (EXP): `candidates_capped` / `exhausted_hint` added to the OLD sqlite-vec semantic page. New code on the path E8/E5c deletes.
+Test-only additions (no production dependence): door.rs, read.rs (`InMemoryArtifactStore`, `with_artifact_store`, read.rs ~:3619-3661 EXP diff), decisions.rs:774, find.rs:3090, update.rs:3089/3118, state_at/workspace_state_at tests. These tests get rewritten when the old fixtures go.
+Counter-trend [bytes]: EXP's box code reads files, not the catalog ("the box folder, not the catalog, answers which entries a box holds", a031f15d0; box reads on DocDoor). So boxes add little NEW catalog dependence except `end` and `set_anchors`.
+No new use of shadow rows, `derive-shadow`, `migrate_v6`, `gc`, `cutover` in any EXP src change [bytes: grep of added lines].
+src/cli/trackers.rs on EXP differs from base by 1 line, no cutover/catalog content.
+
+## 3. Cutover live users (INT) [bytes]
+- cli/trackers.rs:23 `cli::cutover::{load_and_plan, CommonArgs}` (used :1233, :1239); :27 `cutover::code_refs::{CodeRefs, AUDIT_DIR, DATA_EXTENSIONS, LINK_MODE}` (CodeRefs::load :295); :28 `cutover::plan::{Class, Status}` (used :1266-1284).
+- NEW to the list (the re-scout E8 section does not name them): trackers.rs:30 `derived::diff::NoOldRowsUnderRoot` (:1242) and :31 `derived::old_catalog::resolve_old_catalog` (:1228). So `derived/diff.rs` and `derived/old_catalog.rs`, listed under E8a deletion, are still imported by `trackers apply`.
+- tracker_migration/inventory.rs:22 `cutover::code_refs::paths_named_in`; cli/trackers/tests.rs:2 uses `cutover::testkit`; cutover/entries.rs:1220 uses tracker_migration::records (cross-link).
+- Skill migrating-trackers SKILL.md:26 (step 3 "Catalog facts") sends the agent to `codescout cutover plan`/`export` when `apply` refuses, and to `--no-old-catalog` otherwise.
+- Gate test tests/inline_gates.rs:696-737 `only_the_reader_and_the_cutover_use_the_checkouts_catalog_path` names src/cli/cutover.rs: moves with E8b.
+- `scope_of`/`Scope` (diff.rs:145 re-export from old_catalog) importers: catalog/augmentation.rs:7, catalog/cite_text.rs:11, tools/doc_ref.rs:27 (three, as stated).
+Tracker migration progress on EXP [bytes: git ls-tree/git show]:
+- 83 flat `docs/trackers/*.md` (same as re-scout). 54 contain the text `entry_prefix` (a text match over the whole file, not a front-matter parse [inferred as "declares"]).
+- `codescout box` lists 7 boxes: albert-feedback (3 hot), bugs (49), context-migration (4), frictions (62), horizon (16), residuals (33), work-streams (4); `runtime` not made. Folders under docs/trackers/: albert-feedback, archive, bistriceanu, ecc-integration, effort-steering, frictions, issue-clusters, ledgers, mechanisms, streams, temp.
+- Conclusion: the migration is not near done; E8b (cutover deletion) is gated on it unless trackers apply is retired or rewritten.
+
+## 4. The 9 merge conflicts [bytes: merge-tree tree 039cd3c5b; git diff 55ebb2afd <side>]
+merge-base is still 55ebb2afd.
+1. .codescout/scripts/horizon/add.py and 2. residuals/add.py: modify/delete. INT (3 commits) added `path_of(row)` = rel_path else abs_path (+7/-2). EXP (35c9a699a) DELETED the file (111 lines; the core `codescout box <key> add` replaces it). Resolution: needs judgment (small). Take the deletion, then port INT's rel_path/key tolerance into the core add (src/cli/boxes/write.rs, src/cli/py/codescout.py both still have abs_path) and rerun Python tests.
+3. tests/test_box_horizon_add.py and 4. test_box_residuals_add.py: modify/delete. INT added 26 lines (2 tests: rel_path/key find, null key). EXP deleted the 195-line file. Resolution: take the deletion; re-home the two tests against the core add (needs a test run).
+5. docs/trackers/ledgers/bugs/2026-11-22-a-key-in-event-also-mutates-...md: both modified, 5 markers. The SAME bug was fixed twice: INT bc6f36511 (E4c-2 Task 6, `resolve_event_refs`) and EXP fcf56da08 (also c4fb71ba5 for the `artifact_id` spelling). Trivial to merge as text (keep one status/log, cite both SHAs); the real work is #6.
+6. src/librarian/tools/doc_ref.rs: both modified, 4 markers. INT: 14 commits, +1744/-135 (derived resolution, KeyUse, resolve_event_refs). EXP: 2 commits, +210/-8 (nested key fields; `other_key_fields`, `name_the_field`). Duplicate fix of one bug. Resolution: needs judgment + test run. Keep INT's `resolve_event_refs`; drop EXP's duplicate; check that EXP's `artifact_id` resolution for event_list/state_at (c4fb71ba5) is preserved or already covered by INT's key_fields; keep the EXP tests that still hold.
+7. src/librarian/tools/find.rs: both modified, 2 markers. INT +352/-67 (derived semantic page, `derived_unresolved_hint_text`, PageItem.derived). EXP +87/-6 (`exhausted_hint(capped)`, `candidates_capped` in the starvation tuple of the OLD vector page). Resolution: needs judgment + test run; the two merge by threading `candidates_capped` into INT's 3-way match (derived page has no such field; decide its value). The EXP code is on the path E8/E5c deletes.
+8. src/librarian/tools/get.rs: both modified, 1 marker (L500). INT replaced the latest-event/reviewed reads with `derived_events` (Some -> derived, None -> old catalog); EXP added `has_kind(.., "superseded_by")` over the whole history (note written after a supersession must not hide it). Resolution: needs judgment: put `superseded` into the `None` (old-catalog) arm and give the derived arm the same rule; test run. state_at.rs / workspace_state_at.rs took EXP's has_kind without conflict (re-check: those files have INT derived paths too).
+9. src/memory/intent/boxes.rs: both modified, 10 hunks, ~1,287 lines of conflict markers. EXP: 22 commits, +1409/-301 (box functions on one DocDoor, open_box reads the readme file, box folder answers entries, core add/close/supersede/reaffirm, timeline). INT: 8 commits, +421/-34 (abs_path -> id-else-key / rel_path naming, E4c). Resolution: the hardest; needs judgment and the full gate (nextest boxes, memory::intent, cli::boxes, plus Python). Estimate: hours, not minutes. INT still has 35 `abs_path` mentions in this file; EXP 8.
+Non-conflicting but semantic risk [inferred]: EXP new code with abs_path (cli/boxes/door.rs, promote.rs, read.rs, write.rs, decisions.rs) merges clean textually but will not follow INT's rename to rel_path/key; compile and tests will show.
+Summary: trivial = #5 (text); needs judgment = #1-#4, #6, #7, #8; needs full test run = #6-#9. Merge also needs the whole gate (`./scripts/gate.sh`) once.
+
+## 5. Re-scout E8 bullets
+- "catalog/ 30,482 lines, 25,854 without audit/": CHANGED by +3 (30,485 / 25,857). Other sizes: unchanged. [bytes]
+- "cutover has live users: trackers.rs lines 23, 27, 28; inventory.rs; tests; skill": STILL TRUE [bytes]. EXTENDED: trackers.rs:30-31 import `NoOldRowsUnderRoot` (diff.rs) and `resolve_old_catalog` (old_catalog.rs); tests/inline_gates.rs names cli/cutover.rs.
+- "code_refs.rs needs a new home": STILL TRUE; plus `Class`/`Status`, `load_and_plan`/`CommonArgs`, `NoOldRowsUnderRoot`, `resolve_old_catalog`, `testkit` need homes (a bigger list than the re-scout's).
+- "83 flat trackers remain": STILL TRUE (83 on EXP d79b4248a).
+- "scope_of/Scope has a third importer doc_ref.rs:27": STILL TRUE; and doc_ref.rs is a conflict file.
+- Sequence step 1 "merge is small, 29 commits, conflicts doctor.rs and update.rs": GONE. 269 commits, 9 conflicts, none is doctor.rs/update.rs (those now merge clean per merge-tree; update.rs/doctor.rs are in the changed list but not in conflicts).
+- Sequence step 7 E8a deletes diff.rs/old_catalog.rs: CHANGED: they stay until trackers.rs stops importing them (E8b or a tracker-side rewrite).
+- Sequence step 8 "E8b only after the tracker migration ends": STILL TRUE and now more blocking (7 boxes, 83 flat, context-migration stream has 4 hot).
+- E5a facts from the operator: old sqlite-vec + Qdrant fan-out serve umbrella/all [bytes: find_semantic_derived.rs:7 and :116], `status` reads old-catalog progress rows [bytes: tools/status.rs:48, reindex_derived.rs:6 publishes a progress row with scope="derived" into the old catalog]. So the catalog cannot be deleted while status and umbrella/all vectors stay.
+- NEW since re-scout: EXP added readers/writers (end.rs, lifecycle_anchors.rs, has_kind) and old-vector-path code (find.rs candidates_capped).
+
+## 6. Decisions for the operator
+D1. When to merge experiments.
+  a) Now, before E6 (cost: ~9 conflicts, boxes.rs 10 hunks, one full gate; benefit: conflict growth stops; E6 builds on the box core add). b) After E6a (the door), (conflicts in boxes/find/get grow, but E6a may delete part of them). c) Never merge, rebase integration onto experiments in slices (rewrites 153 commits; no).
+  Pick: a) now; experiments grows ~60 commits/day-ish (269 in the window) and boxes.rs is already 1,287 conflict lines.
+D2. Keep the E8a/E8b split.
+  a) Keep (E8a catalog tail; E8b cutover after tracker migration). b) One E8 after the tracker migration ends. c) Split three ways: E8a catalog, E8b relocate trackers' cutover dependencies into tracker_migration/ (CodeRefs, Class/Status, load_and_plan, NoOldRowsUnderRoot, resolve_old_catalog, testkit), E8c delete cutover.
+  Pick: c) because the relocation is its own ~5-symbol-family change and unblocks diff.rs/old_catalog.rs deletion in E8a.
+D3. When old vectors and the umbrella/all scope move to derived.
+  a) E5b/E5c before E6 (fan-out in the derived layer; delete artifact_vec_v2 and artifact_chunks_* use in E8a). b) In E8a itself, as a replacement then deletion. c) Keep old vectors until the ship day and seed the C3 cache from them (E5b).
+  Pick: a) as a small E5c: `find_semantic_derived.rs:116` already names umbrella/all as the gap, and EXP is adding code to the old page (candidates_capped) that is wasted effort.
+D4. Where `status` moves.
+  a) E6 (with the indexer stop and progress rows). b) E8a. c) E5c (it reads the derived progress already published by reindex_derived with scope=derived).
+  Pick: c)/a) before E8: status reads `reindex_progress` rows in the old catalog; moving it with the reindex change avoids a dangling dependency in E8a.
+D5. What happens to the tracker CLI (trackers apply|inventory|check) and its skill.
+  a) Finish the migration of the 83 flat trackers first, then retire. b) Freeze: move its cutover deps (D2c) and keep it until done. c) Drop the old-catalog precondition (a) of `apply` now (use derived + files only), deleting the cutover link early.
+  Pick: b) lowest risk; c) is attractive only if no repository still needs `cutover export`.
+D6. The EXP-side writers: end.rs `catalog_counts` and `lifecycle_anchors::write_anchors` (old-row writer).
+  a) Allow them until E6 and port then. b) Ask the box session to move them to the file door now. c) Block the merge on them.
+  Pick: a) with a note in E6 scope; they are small (one function each).
+D7. Resolution policy for the duplicate bug fix (doc_ref.rs, bug entry).
+  a) INT version wins, EXP tests re-run. b) EXP wins. c) Hand merge.
+  Pick: a) INT's covers derived resolution and has 5 mutation-tested tests; keep EXP's artifact_id coverage if INT lacks it.
+D8. Hex id acceptance between E3 and E8 (plan Q7) and `catalog.db` retirement (plan Q6) remain open: unchanged; decide at E8 planning.
