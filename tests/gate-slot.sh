@@ -1953,7 +1953,9 @@ echo "AB. a red test lane names what failed, next to GATE EXITS (the wake says o
 # keeps each test lane's output and prints a GATE FAILURES block before GATE SECONDS, so the names sit
 # inside that tail. The stub prints the lines a red nextest, a build error and a red doctest print.
 rm -rf "$POOL"
-AB_LEAN='        FAIL [   0.120s] codescout::lib tools::foo::tests::lean_one\n        FAIL [   0.200s] codescout::lib tools::foo::tests::lean_one\n        TIMEOUT [  60.001s] codescout::lib tools::bar::tests::slow'
+# The shape nextest printed in the gate run of 2026-11-23: a time in brackets, then a progress counter in
+# parentheses, which differs between the two lines a failing test gets (the counter is not part of the name).
+AB_LEAN='        FAIL [   0.120s] (  851/13007) codescout::lib tools::foo::tests::lean_one\n        FAIL [   0.200s] ( 13007/13007) codescout::lib tools::foo::tests::lean_one\n        TIMEOUT [  60.001s] (  900/13007) codescout::lib tools::bar::tests::slow'
 AB_DEFAULT='error[E0432]: unresolved import `x`\nerror: could not compile `codescout` (lib test) due to 1 previous error'
 AB_DOC='test src/lib.rs - widget::make (line 12) ... FAILED\ntest src/lib.rs - widget::ok (line 30) ... ok'
 run_gate ab1 sid-ab1 GATE_TEST_EXIT=101 GATE_TEST_NEXTEST_LEAN_OUT="$AB_LEAN" GATE_TEST_NEXTEST_DEFAULT_OUT="$AB_DEFAULT" GATE_TEST_DOC_OUT="$AB_DOC"; rc=$?

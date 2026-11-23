@@ -125,7 +125,7 @@ gate_failure_digest() {
         lines=$(
             {
                 grep -E '^[[:space:]]+(FAIL|TIMEOUT|SIGABRT|SIGSEGV|SIGKILL|SIGBUS|SIGILL|SIGTERM|EXECFAIL|LEAK-FAIL) +\[' "$file" 2>/dev/null \
-                    | sed -E 's/^[[:space:]]+//; s/ +\[[^]]*\] */ /'
+                    | sed -E 's/^[[:space:]]+//; s/ +\[[^]]*\] */ /; s/ *\( *[0-9]+\/[0-9]+\) */ /'
                 grep -E '^error(\[E[0-9]+\])?: ' "$file" 2>/dev/null | grep -v -E '^error: (test run|doctest) failed'
                 grep -E '^test .* \.\.\. FAILED$' "$file" 2>/dev/null
             } | awk '!seen[$0]++'
