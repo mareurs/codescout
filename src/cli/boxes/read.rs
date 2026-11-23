@@ -670,8 +670,8 @@ struct FindArgs {
 /// with one space. Text that is empty or only white space is refused. An argument that is the
 /// misspelling of the semantic search is refused too, and nothing is searched: `--meaning=<query>`
 /// (the query is the next argument of `--meaning`) and `--limit` or `--limit=N` (it belongs to
-/// `--meaning`). There is no way to look for such a text, since every other argument is text and
-/// there is no escape; each refusal names the right spelling.
+/// `--meaning`). A text that starts with a space is never one of these, so `" --limit"` looks for
+/// that text; each refusal names the right spelling and that way out.
 fn find_args(args: &[String]) -> Result<FindArgs, String> {
     for arg in args {
         let why = if arg.starts_with("--meaning=") {
@@ -690,7 +690,8 @@ fn find_args(args: &[String]) -> Result<FindArgs, String> {
             continue;
         };
         return Err(format!(
-            "nothing was searched: {why}; usage: {}",
+            "nothing was searched: {why}; to look for that text itself, start it with a space; \
+             usage: {}",
             usage("find")
         ));
     }
@@ -2705,8 +2706,17 @@ mod tests {
                 out.stdout.contains("`--meaning \"<query>\"`"),
                 "{rest:?}: {out:?}"
             );
+            assert!(
+                out.stdout.contains("start it with a space"),
+                "{rest:?}: {out:?}"
+            );
         }
-        // `--json` is the same refusal.
+        // The way out the refusal names: a leading space makes the text a search, not a flag.
+        for text in [" --limit", " --meaning=retries", " --limit=3"] {
+            let out = find_of(&r, &[text]);
+            assert_eq!(out.code, 0, "{text:?}: {out:?}");
+            assert!(out.stdout.contains("hold"), "{text:?}: {out:?}");
+        }
         let out = call(
             &r,
             Some("k"),
