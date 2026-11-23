@@ -96,10 +96,11 @@ new_repo() {
     echo "same content" > "$p/old.txt"
     for f in pre-commit-foreign-index.sh pre-commit-unreviewed-content.sh \
              pre-commit-ledger-counts.py post-index-change-stage-log.sh \
-             commit-sequence-tail.txt commit-mine.sh publish-identity.sh publish-identity.py \
-             session_context.py; do
+             commit-sequence-tail.txt commit-mine.sh publish-identity.sh publish-identity.py; do
         [ -f "$SELF_ROOT/scripts/$f" ] && cp "$SELF_ROOT/scripts/$f" "$p/scripts/"
     done
+    mkdir -p "$p/bundled"
+    cp "$SELF_ROOT/bundled/session_context.py" "$p/bundled/"
     git -C "$p" add -A >/dev/null
     git -C "$p" commit -qm corpus
     # The three guards that judge a commit's INDEX, in scripts/pre-commit-run.sh's order, and

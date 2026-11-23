@@ -3115,14 +3115,17 @@ mod tests {
         r.write("first.txt", "1\n");
         git(root, &["add", "first.txt"]);
         git(root, &["commit", "-q", "-m", "first"]);
-        // The scripts and what they source, behind the two hooks, as `install-hooks.sh` wires them.
-        let copy = std::process::Command::new("cp")
-            .arg("-r")
-            .arg(&scripts)
-            .arg(root.join("scripts"))
-            .status()
-            .unwrap();
-        assert!(copy.success(), "cp -r scripts");
+        // The scripts and what they source, behind the two hooks, as `install-hooks.sh` wires them;
+        // `bundled/` holds `session_context.py`, which `scripts/publish-identity.py` imports.
+        for dir in ["scripts", "bundled"] {
+            let copy = std::process::Command::new("cp")
+                .arg("-r")
+                .arg(Path::new(env!("CARGO_MANIFEST_DIR")).join(dir))
+                .arg(root.join(dir))
+                .status()
+                .unwrap();
+            assert!(copy.success(), "cp -r {dir}");
+        }
         for (hook, script) in [
             ("post-index-change", "post-index-change-stage-log.sh"),
             ("pre-commit", "pre-commit-foreign-index.sh"),

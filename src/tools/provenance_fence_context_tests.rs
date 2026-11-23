@@ -282,21 +282,37 @@ async fn native_formatter_keeps_its_sanitized_path_without_the_codescout_link_di
 }
 
 #[test]
+fn only_the_bundled_formatter_command_is_the_foreground_formatter() {
+    for cmd in ["bash bundled/fmt-mine.sh", "./bundled/fmt-mine.sh"] {
+        assert!(
+            is_foreground_formatter("run_command", &json!({"command": cmd})),
+            "{cmd}"
+        );
+    }
+    for cmd in ["bash scripts/fmt-mine.sh", "./scripts/fmt-mine.sh"] {
+        assert!(
+            !is_foreground_formatter("run_command", &json!({"command": cmd})),
+            "{cmd}"
+        );
+    }
+}
+
+#[test]
 fn formatter_capability_rejects_background_interactive_and_string_booleans() {
     for flag in ["run_in_background", "interactive"] {
         for value in [json!(true), json!("true"), json!(1), json!(null)] {
-            let mut input = json!({"command":"bash scripts/fmt-mine.sh"});
+            let mut input = json!({"command":"bash bundled/fmt-mine.sh"});
             input[flag] = value;
             assert!(!is_foreground_formatter("run_command", &input));
         }
     }
     assert!(is_foreground_formatter(
         "run_command",
-        &json!({"command":"bash scripts/fmt-mine.sh"})
+        &json!({"command":"bash bundled/fmt-mine.sh"})
     ));
     assert!(!is_foreground_formatter(
         "run_command",
-        &json!({"command":"bash scripts/fmt-mine.sh; echo altered"})
+        &json!({"command":"bash bundled/fmt-mine.sh; echo altered"})
     ));
 }
 async fn quiescent_formatter_call<F, Fut>(
@@ -315,7 +331,7 @@ where
             root,
             true,
             "run_command",
-            &json!({"command":"bash scripts/fmt-mine.sh"}),
+            &json!({"command":"bash bundled/fmt-mine.sh"}),
             meta.as_object(),
             Some(client),
             future(),
@@ -400,7 +416,7 @@ async fn certificate_binds_native_root_thread_call_and_fence_before_effect() {
 #[tokio::test]
 async fn strong_formatter_checks_the_actual_helper_closure_before_its_body() {
     let dir = checkout();
-    std::fs::write(dir.path().join("scripts/fmt_paths.py"), "alternate helper").unwrap();
+    std::fs::write(dir.path().join("bundled/fmt_paths.py"), "alternate helper").unwrap();
     let domain = crate::tools::native_provenance_fence::coordination_root().unwrap();
     let generation = quiescent_generation(&domain).await;
     let client = ClientIdentity {
@@ -428,7 +444,7 @@ async fn strong_formatter_checks_the_actual_helper_closure_before_its_body() {
         .contains("trusted formatter closure"));
 }
 
-/// Metadata that makes `bash scripts/fmt-mine.sh` a trusted native formatter for `root`: bound to
+/// Metadata that makes `bash bundled/fmt-mine.sh` a trusted native formatter for `root`: bound to
 /// the current generations of `root` and of this test's coordination domain.
 async fn native_formatter_meta(root: &Path) -> (Value, ClientIdentity) {
     let domain = crate::tools::native_provenance_fence::coordination_root().unwrap();
@@ -497,7 +513,7 @@ async fn ordinary_edits_coexist_with_commands_but_native_formatting_requires_qui
         dir.path(),
         false,
         "run_command",
-        &json!({"command":"bash scripts/fmt-mine.sh"}),
+        &json!({"command":"bash bundled/fmt-mine.sh"}),
         meta.as_object(),
         Some(&client),
         async {
@@ -530,7 +546,7 @@ async fn a_formatter_without_a_native_proof_shares_the_leases() {
         dir.path(),
         false,
         "run_command",
-        &json!({"command":"bash scripts/fmt-mine.sh"}),
+        &json!({"command":"bash bundled/fmt-mine.sh"}),
         None,
         None,
         async {
@@ -602,7 +618,7 @@ async fn only_the_codex_client_with_the_fence_capability_takes_the_leases_exclus
             dir.path(),
             false,
             "run_command",
-            &json!({"command":"bash scripts/fmt-mine.sh"}),
+            &json!({"command":"bash bundled/fmt-mine.sh"}),
             meta.as_object(),
             client,
             async {

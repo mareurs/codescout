@@ -157,7 +157,7 @@ else
     CONTEXT_ARGS=()
     [ -z "$CONTEXT" ] || CONTEXT_ARGS=(--context "$CONTEXT")
     RESOLVE_RC=0
-    RESOLUTION=$(python3 "$SCRIPT_DIR/session_context.py" --workspace "$ROOT" "${CONTEXT_ARGS[@]}") || RESOLVE_RC=$?
+    RESOLUTION=$(python3 "$SCRIPT_DIR/../bundled/session_context.py" --workspace "$ROOT" "${CONTEXT_ARGS[@]}") || RESOLVE_RC=$?
     STATE=$(printf '%s' "$RESOLUTION" | python3 -c 'import json,sys; print(json.load(sys.stdin)["state"])') || STATE=unsupported
     if [ "$RESOLVE_RC" -eq 0 ] && [ "$STATE" = available ]; then
         CONTEXT_SNAPSHOT=$(mktemp /tmp/codescout-gate-context.XXXXXX) || exit 2
@@ -313,7 +313,7 @@ if [ "$CONTEXT_BLOCKED" -eq 1 ]; then
     FMT=2
     FMT_STATE=context-blocked
 else
-    ./scripts/fmt-mine.sh "${FMT_ARGS[@]}"
+    ./bundled/fmt-mine.sh "${FMT_ARGS[@]}"
     FMT=$?
     if [ "$FMT" -eq 0 ]; then FMT_STATE=passed
     elif [ "$FMT" -eq 1 ] && [ "$CHECK_ONLY" -eq 1 ]; then FMT_STATE=differences

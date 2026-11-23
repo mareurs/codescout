@@ -30,7 +30,7 @@
 set -u
 unset CODEX_SESSION_ID CODEX_THREAD_ID CODESCOUT_CONTEXT_FILE
 
-SRC="$(cd "$(dirname "$0")/../scripts" && pwd)"
+SRC="$(cd "$(dirname "$0")/../bundled" && pwd)"
 TOOL="$SRC/fmt-mine.sh"
 PASS=0
 FAIL=0

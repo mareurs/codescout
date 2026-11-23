@@ -94,7 +94,7 @@ fi
 # corpus -- same escape `fmt-mine.sh` gives itself via FMT_MINE_PROVENANCE, and
 # for the same reason: a suite that can only run against this machine's real
 # profiles is a suite that runs nowhere else.
-PROVENANCE="${GIT_SAFE_RESET_PROVENANCE:-$ROOT/scripts/file-provenance.py}"
+PROVENANCE="${GIT_SAFE_RESET_PROVENANCE:-$ROOT/bundled/file-provenance.py}"
 
 MODE="--soft"
 ARGS=()

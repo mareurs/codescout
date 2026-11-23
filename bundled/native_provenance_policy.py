@@ -90,7 +90,7 @@ def certify_execution(prefix, history_rows):
     actual = mcp[prefix.call_id]
     args = actual["arguments"]
     _require(actual["tool"] == "run_command" and args.get("command") in
-             {"bash scripts/fmt-mine.sh", "./scripts/fmt-mine.sh"} and
+             {"bash bundled/fmt-mine.sh", "./bundled/fmt-mine.sh"} and
              all(key not in args or args[key] is False for key in ("run_in_background","interactive")),
              "only the exact foreground formatter may remain pending")
     source = current["source"]

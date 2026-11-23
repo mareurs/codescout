@@ -19,7 +19,7 @@ fn repository_toolchain_selection_requires_a_managed_toolchain_name() {
             assert_eq!(
                 verify(
                     dir.path(),
-                    &serde_json::json!({"command":"bash scripts/fmt-mine.sh"})
+                    &serde_json::json!({"command":"bash bundled/fmt-mine.sh"})
                 )
                 .is_ok(),
                 channel != "custom-toolchain",
@@ -31,7 +31,7 @@ fn repository_toolchain_selection_requires_a_managed_toolchain_name() {
 
 #[test]
 fn helper_packages_and_cached_bytecode_cannot_replace_verified_sources() {
-    for directory in ["", "scripts"] {
+    for directory in ["", "bundled"] {
         for variant in ["package", "cache", "bytecode", "extension"] {
             let dir = fixture();
             let directory = dir.path().join(directory);
@@ -64,7 +64,7 @@ fn helper_packages_and_cached_bytecode_cannot_replace_verified_sources() {
             assert!(
                 verify(
                     dir.path(),
-                    &serde_json::json!({"command":"bash scripts/fmt-mine.sh"})
+                    &serde_json::json!({"command":"bash bundled/fmt-mine.sh"})
                 )
                 .is_err(),
                 "accepted {variant} in {}",
@@ -79,13 +79,13 @@ fn exact_shipped_formatter_and_helpers_are_required() {
     let dir = fixture();
     verify(
         dir.path(),
-        &serde_json::json!({"command":"bash scripts/fmt-mine.sh"}),
+        &serde_json::json!({"command":"bash bundled/fmt-mine.sh"}),
     )
     .unwrap();
-    std::fs::write(dir.path().join("scripts/fmt_paths.py"), "alternate helper").unwrap();
+    std::fs::write(dir.path().join("bundled/fmt_paths.py"), "alternate helper").unwrap();
     assert!(verify(
         dir.path(),
-        &serde_json::json!({"command":"bash scripts/fmt-mine.sh"})
+        &serde_json::json!({"command":"bash bundled/fmt-mine.sh"})
     )
     .is_err());
 }
@@ -102,7 +102,7 @@ fn alternate_entrypoint_cwd_and_shadowed_imports_are_not_exempt() {
         "rustup-config",
     ] {
         let dir = fixture();
-        let mut input = serde_json::json!({"command":"bash scripts/fmt-mine.sh"});
+        let mut input = serde_json::json!({"command":"bash bundled/fmt-mine.sh"});
         match variant {
             "rustup-config" => {
                 std::fs::write(
@@ -112,7 +112,7 @@ fn alternate_entrypoint_cwd_and_shadowed_imports_are_not_exempt() {
                 .unwrap();
             }
             "entry" => {
-                std::fs::write(dir.path().join("scripts/fmt-mine.sh"), "alternate entry").unwrap()
+                std::fs::write(dir.path().join("bundled/fmt-mine.sh"), "alternate entry").unwrap()
             }
             "cwd" => {
                 input["cwd"] = serde_json::json!(dir.path());
@@ -121,10 +121,10 @@ fn alternate_entrypoint_cwd_and_shadowed_imports_are_not_exempt() {
                 std::fs::write(dir.path().join("json.py"), "alternate import").unwrap()
             }
             "sibling-import" => {
-                std::fs::write(dir.path().join("scripts/pathlib.py"), "alternate import").unwrap()
+                std::fs::write(dir.path().join("bundled/pathlib.py"), "alternate import").unwrap()
             }
             "cached-import" => std::fs::write(
-                dir.path().join("scripts/hashlib.pyc"),
+                dir.path().join("bundled/hashlib.pyc"),
                 "alternate cached import",
             )
             .unwrap(),

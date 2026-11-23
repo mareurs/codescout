@@ -120,112 +120,112 @@ const EMBEDDED_SCRIPTS: [(&str, &str); 16] = [
         "attribute-red.py",
         include_str!(concat!(
             env!("CARGO_MANIFEST_DIR"),
-            "/scripts/attribute-red.py"
+            "/bundled/attribute-red.py"
         )),
     ),
     (
         "file-provenance.py",
         include_str!(concat!(
             env!("CARGO_MANIFEST_DIR"),
-            "/scripts/file-provenance.py"
+            "/bundled/file-provenance.py"
         )),
     ),
     (
         "claude_history.py",
         include_str!(concat!(
             env!("CARGO_MANIFEST_DIR"),
-            "/scripts/claude_history.py"
+            "/bundled/claude_history.py"
         )),
     ),
     (
         "codex_history.py",
         include_str!(concat!(
             env!("CARGO_MANIFEST_DIR"),
-            "/scripts/codex_history.py"
+            "/bundled/codex_history.py"
         )),
     ),
     (
         "provenance_records.py",
         include_str!(concat!(
             env!("CARGO_MANIFEST_DIR"),
-            "/scripts/provenance_records.py"
+            "/bundled/provenance_records.py"
         )),
     ),
     (
         "session_context.py",
         include_str!(concat!(
             env!("CARGO_MANIFEST_DIR"),
-            "/scripts/session_context.py"
+            "/bundled/session_context.py"
         )),
     ),
     (
         "history_cache.py",
         include_str!(concat!(
             env!("CARGO_MANIFEST_DIR"),
-            "/scripts/history_cache.py"
+            "/bundled/history_cache.py"
         )),
     ),
     (
         "write_targets.py",
         include_str!(concat!(
             env!("CARGO_MANIFEST_DIR"),
-            "/scripts/write_targets.py"
+            "/bundled/write_targets.py"
         )),
     ),
     (
         "native_provenance.py",
         include_str!(concat!(
             env!("CARGO_MANIFEST_DIR"),
-            "/scripts/native_provenance.py"
+            "/bundled/native_provenance.py"
         )),
     ),
     (
         "native_provenance_policy.py",
         include_str!(concat!(
             env!("CARGO_MANIFEST_DIR"),
-            "/scripts/native_provenance_policy.py"
+            "/bundled/native_provenance_policy.py"
         )),
     ),
     (
         "native_provenance_fence.py",
         include_str!(concat!(
             env!("CARGO_MANIFEST_DIR"),
-            "/scripts/native_provenance_fence.py"
+            "/bundled/native_provenance_fence.py"
         )),
     ),
     (
         "native_provenance_history.py",
         include_str!(concat!(
             env!("CARGO_MANIFEST_DIR"),
-            "/scripts/native_provenance_history.py"
+            "/bundled/native_provenance_history.py"
         )),
     ),
     (
         "observation_contract.py",
         include_str!(concat!(
             env!("CARGO_MANIFEST_DIR"),
-            "/scripts/observation_contract.py"
+            "/bundled/observation_contract.py"
         )),
     ),
     (
         "observation_store.py",
         include_str!(concat!(
             env!("CARGO_MANIFEST_DIR"),
-            "/scripts/observation_store.py"
+            "/bundled/observation_store.py"
         )),
     ),
     (
         "operation_observations.py",
         include_str!(concat!(
             env!("CARGO_MANIFEST_DIR"),
-            "/scripts/operation_observations.py"
+            "/bundled/operation_observations.py"
         )),
     ),
     (
         "inspect-observations.py",
         include_str!(concat!(
             env!("CARGO_MANIFEST_DIR"),
-            "/scripts/inspect-observations.py"
+            "/bundled/inspect-observations.py"
         )),
     ),
 ];
@@ -811,7 +811,7 @@ mod tests {
     fn embedded_scripts_are_the_repo_copies() {
         let root = Path::new(env!("CARGO_MANIFEST_DIR"));
         for (name, embedded) in EMBEDDED_SCRIPTS {
-            let rel = format!("scripts/{name}");
+            let rel = format!("bundled/{name}");
             let disk = std::fs::read_to_string(root.join(&rel))
                 .unwrap_or_else(|e| panic!("{rel} must exist: {e}"));
             assert_eq!(disk, embedded, "{rel} embedded copy diverged from disk");
@@ -1528,7 +1528,7 @@ mod tests {
         let base = tempfile::tempdir().expect("tmp");
         let entry = materialize_into(base.path()).expect("materialization must succeed");
         let dir = entry.parent().expect("entry has a parent");
-        let repo_scripts = Path::new(env!("CARGO_MANIFEST_DIR")).join("scripts");
+        let repo_scripts = Path::new(env!("CARGO_MANIFEST_DIR")).join("bundled");
 
         let mut missing = Vec::new();
         for file in std::fs::read_dir(dir)
@@ -1931,11 +1931,11 @@ mod tests {
     fn the_engine_script_still_opens_its_failure_notice_with_the_shared_prefix() {
         let script = include_str!(concat!(
             env!("CARGO_MANIFEST_DIR"),
-            "/scripts/attribute-red.py"
+            "/bundled/attribute-red.py"
         ));
         assert!(
             script.contains(ENGINE_UNAVAILABLE_PREFIX),
-            "scripts/attribute-red.py no longer contains {ENGINE_UNAVAILABLE_PREFIX:?}: update the \
+            "bundled/attribute-red.py no longer contains {ENGINE_UNAVAILABLE_PREFIX:?}: update the \
              constant and `finished_outcome` together"
         );
     }
@@ -2147,7 +2147,7 @@ mod tests {
     fn engine_pattern_count() -> usize {
         let src = std::fs::read_to_string(concat!(
             env!("CARGO_MANIFEST_DIR"),
-            "/scripts/attribute-red.py"
+            "/bundled/attribute-red.py"
         ))
         .unwrap_or_default();
         let Some(start) = src.find("DIAGNOSTIC_PATH = [") else {

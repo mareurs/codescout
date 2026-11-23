@@ -13,87 +13,87 @@ use std::path::{Path, PathBuf};
 const SCRIPTS: &[(&str, &str)] = &[
     (
         "fmt-mine.sh",
-        include_str!(concat!(env!("CARGO_MANIFEST_DIR"), "/scripts/fmt-mine.sh")),
+        include_str!(concat!(env!("CARGO_MANIFEST_DIR"), "/bundled/fmt-mine.sh")),
     ),
     (
         "fmt_paths.py",
-        include_str!(concat!(env!("CARGO_MANIFEST_DIR"), "/scripts/fmt_paths.py")),
+        include_str!(concat!(env!("CARGO_MANIFEST_DIR"), "/bundled/fmt_paths.py")),
     ),
     (
         "session_context.py",
         include_str!(concat!(
             env!("CARGO_MANIFEST_DIR"),
-            "/scripts/session_context.py"
+            "/bundled/session_context.py"
         )),
     ),
     (
         "file-provenance.py",
         include_str!(concat!(
             env!("CARGO_MANIFEST_DIR"),
-            "/scripts/file-provenance.py"
+            "/bundled/file-provenance.py"
         )),
     ),
     (
         "claude_history.py",
         include_str!(concat!(
             env!("CARGO_MANIFEST_DIR"),
-            "/scripts/claude_history.py"
+            "/bundled/claude_history.py"
         )),
     ),
     (
         "codex_history.py",
         include_str!(concat!(
             env!("CARGO_MANIFEST_DIR"),
-            "/scripts/codex_history.py"
+            "/bundled/codex_history.py"
         )),
     ),
     (
         "provenance_records.py",
         include_str!(concat!(
             env!("CARGO_MANIFEST_DIR"),
-            "/scripts/provenance_records.py"
+            "/bundled/provenance_records.py"
         )),
     ),
     (
         "history_cache.py",
         include_str!(concat!(
             env!("CARGO_MANIFEST_DIR"),
-            "/scripts/history_cache.py"
+            "/bundled/history_cache.py"
         )),
     ),
     (
         "write_targets.py",
         include_str!(concat!(
             env!("CARGO_MANIFEST_DIR"),
-            "/scripts/write_targets.py"
+            "/bundled/write_targets.py"
         )),
     ),
     (
         "native_provenance.py",
         include_str!(concat!(
             env!("CARGO_MANIFEST_DIR"),
-            "/scripts/native_provenance.py"
+            "/bundled/native_provenance.py"
         )),
     ),
     (
         "native_provenance_policy.py",
         include_str!(concat!(
             env!("CARGO_MANIFEST_DIR"),
-            "/scripts/native_provenance_policy.py"
+            "/bundled/native_provenance_policy.py"
         )),
     ),
     (
         "native_provenance_fence.py",
         include_str!(concat!(
             env!("CARGO_MANIFEST_DIR"),
-            "/scripts/native_provenance_fence.py"
+            "/bundled/native_provenance_fence.py"
         )),
     ),
     (
         "native_provenance_history.py",
         include_str!(concat!(
             env!("CARGO_MANIFEST_DIR"),
-            "/scripts/native_provenance_history.py"
+            "/bundled/native_provenance_history.py"
         )),
     ),
 ];
@@ -119,7 +119,7 @@ pub(crate) fn verify(root: &Path, input: &Value) -> anyhow::Result<()> {
         "formatter request has unsupported parameters"
     );
     for (name, body) in SCRIPTS {
-        let path = root.join("scripts").join(name);
+        let path = root.join("bundled").join(name);
         ensure!(
             path.canonicalize()?.starts_with(root),
             "formatter helper leaves the checkout: {name}"
@@ -235,7 +235,7 @@ pub(crate) fn verify(root: &Path, input: &Value) -> anyhow::Result<()> {
         "cannot inspect trusted Python import names"
     );
     let names: Vec<String> = serde_json::from_slice(&output.stdout)?;
-    for directory in [root.to_path_buf(), root.join("scripts")] {
+    for directory in [root.to_path_buf(), root.join("bundled")] {
         for entry in std::fs::read_dir(&directory)? {
             let entry = entry?;
             let path = entry.path();
@@ -251,7 +251,7 @@ pub(crate) fn verify(root: &Path, input: &Value) -> anyhow::Result<()> {
                 .any(|(name, _)| name.strip_suffix(".py") == Some(module))
             {
                 ensure!(
-                    directory == root.join("scripts")
+                    directory == root.join("bundled")
                         && SCRIPTS.iter().any(|(name, _)| *name == text),
                     "repository entry can replace a verified Python helper: {}",
                     path.display()
@@ -308,9 +308,9 @@ pub(crate) fn apply_environment(command: &mut std::process::Command) {
 
 #[cfg(test)]
 pub(crate) fn materialize_fixture(root: &Path) {
-    std::fs::create_dir_all(root.join("scripts")).unwrap();
+    std::fs::create_dir_all(root.join("bundled")).unwrap();
     for (name, body) in SCRIPTS {
-        std::fs::write(root.join("scripts").join(name), body).unwrap();
+        std::fs::write(root.join("bundled").join(name), body).unwrap();
     }
 }
 

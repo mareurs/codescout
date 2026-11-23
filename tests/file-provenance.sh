@@ -31,7 +31,7 @@ set -u
 export FILE_PROVENANCE_CODEX_ROOTS_JSON='[]'
 unset CODEX_SESSION_ID CODEX_THREAD_ID CODESCOUT_CONTEXT_FILE
 
-SRC="$(cd "$(dirname "$0")/../scripts" && pwd)"
+SRC="$(cd "$(dirname "$0")/../bundled" && pwd)"
 TOOL="$SRC/file-provenance.py"
 PASS=0
 FAIL=0

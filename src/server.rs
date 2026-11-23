@@ -7320,11 +7320,11 @@ mod tests {
 
         const PROBE_PY: &str = include_str!(concat!(
             env!("CARGO_MANIFEST_DIR"),
-            "/scripts/file-provenance.py"
+            "/bundled/file-provenance.py"
         ));
         const WRITE_TARGETS_PY: &str = include_str!(concat!(
             env!("CARGO_MANIFEST_DIR"),
-            "/scripts/write_targets.py"
+            "/bundled/write_targets.py"
         ));
         const PROBE_SH: &str = include_str!(concat!(
             env!("CARGO_MANIFEST_DIR"),
@@ -7333,8 +7333,8 @@ mod tests {
         // `write_targets.py` holds the write-tool names since CIW-10 moved the pure extraction
         // out of `file-provenance.py`, so the positive check below reads the UNION of the two.
         let surfaces: &[(&str, &str)] = &[
-            ("scripts/file-provenance.py", PROBE_PY),
-            ("scripts/write_targets.py", WRITE_TARGETS_PY),
+            ("bundled/file-provenance.py", PROBE_PY),
+            ("bundled/write_targets.py", WRITE_TARGETS_PY),
             ("tests/file-provenance.sh", PROBE_SH),
         ];
 
@@ -7373,7 +7373,7 @@ mod tests {
                 && !WRITE_TARGETS_PY.contains(&format!("mcp__codescout__{tool}"))
             {
                 problems.push(format!(
-                    "scripts/file-provenance.py and scripts/write_targets.py never name \
+                    "bundled/file-provenance.py and bundled/write_targets.py never name \
                      `mcp__codescout__{tool}`, a \
                      write-capable tool — so every write through it is invisible to the \
                      instrument built to attribute writes. This is the shape of the \
@@ -7416,8 +7416,8 @@ mod tests {
             }
         }
 
-        // BARE-NAME FORM — every module-level `*_TOOLS` constant under scripts/.
-        let scripts_dir = concat!(env!("CARGO_MANIFEST_DIR"), "/scripts");
+        // BARE-NAME FORM — every module-level `*_TOOLS` constant under scripts/ and bundled/.
+        let probe_dirs = ["scripts", "bundled"];
         let decl = regex::Regex::new(r"^[A-Z][A-Z_0-9]*_TOOLS\s*=").unwrap();
         let lit = regex::Regex::new("\"([A-Za-z][A-Za-z_0-9]*)\"").unwrap();
         let (mut blocks, mut names) = (0usize, 0usize);
@@ -7427,19 +7427,25 @@ mod tests {
         let mut successors_required: Vec<(String, usize, String)> = Vec::new();
         let mut live_in_block: Vec<(String, usize, String)> = Vec::new();
 
-        let mut entries: Vec<_> = std::fs::read_dir(scripts_dir)
-            .expect("scripts/ must exist — this gate is defined over it")
-            .filter_map(Result::ok)
-            .map(|e| e.path())
-            .filter(|p| p.extension().is_some_and(|x| x == "py"))
+        let mut entries: Vec<_> = probe_dirs
+            .iter()
+            .flat_map(|dir| {
+                std::fs::read_dir(std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join(dir))
+                    .unwrap_or_else(|e| {
+                        panic!("{dir}/ must exist — this gate is defined over it: {e}")
+                    })
+                    .filter_map(Result::ok)
+                    .map(move |e| (*dir, e.path()))
+            })
+            .filter(|(_, p)| p.extension().is_some_and(|x| x == "py"))
             .collect();
         entries.sort();
 
-        for path in entries {
+        for (dir, path) in entries {
             let Ok(body) = std::fs::read_to_string(&path) else {
                 continue;
             };
-            let file = path.file_name().unwrap().to_string_lossy().into_owned();
+            let file = format!("{dir}/{}", path.file_name().unwrap().to_string_lossy());
             let mut depth = 0i32;
             for line in body.lines() {
                 let opening = depth == 0 && decl.is_match(line);
@@ -7491,7 +7497,7 @@ mod tests {
                             names += 1;
                             if !real.contains(ident) {
                                 problems.push(format!(
-                                    "scripts/{file}: a `*_TOOLS` constant names `{ident}`, \
+                                    "{file}: a `*_TOOLS` constant names `{ident}`, \
                                      which is not a registered tool. Point it at the live \
                                      name, or mark that line `legacy -> <successor>:` if \
                                      the corpus it reads still contains the retired one."
@@ -7509,7 +7515,7 @@ mod tests {
 
         assert!(
             blocks > 0 && names > 0,
-            "scanned {blocks} `*_TOOLS` blocks and {names} bare names under scripts/ — \
+            "scanned {blocks} `*_TOOLS` blocks and {names} bare names under scripts/ and bundled/ — \
              the extraction is broken and the bare-form half would pass on nothing"
         );
 
@@ -7523,7 +7529,7 @@ mod tests {
                 .any(|(f, b, n)| f == file && b == block && n == succ);
             if !present {
                 problems.push(format!(
-                    "scripts/{file}: a `*_TOOLS` constant marks a name `legacy -> {succ}` \
+                    "{file}: a `*_TOOLS` constant marks a name `legacy -> {succ}` \
                      but never lists `{succ}` itself. The retired name is matched and its \
                      live successor is not, so every call through the current tool is \
                      invisible to this probe — which is the 2026-09-02 rename defect \
@@ -7532,14 +7538,14 @@ mod tests {
             }
             if !real.contains(succ.as_str()) {
                 problems.push(format!(
-                    "scripts/{file}: `legacy -> {succ}` names a successor that is not a \
+                    "{file}: `legacy -> {succ}` names a successor that is not a \
                      registered tool — the marker itself has gone stale."
                 ));
             }
         }
         assert!(
             !successors_required.is_empty(),
-            "no `legacy -> <successor>` marker found under scripts/ — the positive half \
+            "no `legacy -> <successor>` marker found under scripts/ or bundled/ — the positive half \
              has nothing to check and would pass on any amount of drift"
         );
 

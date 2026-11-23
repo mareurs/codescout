@@ -6,6 +6,7 @@ import re
 import subprocess
 import sys
 
+sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "bundled"))
 from session_context import principal_key, resolve_context
 
 
