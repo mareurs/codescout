@@ -1815,7 +1815,7 @@ fn new_refuses_on_one_line_and_writes_nothing() {
             &["new", "nope", "k", "--title", "T"][..],
             "no template named \"nope\"; the templates are: issues, runtime, worklog",
         ),
-        (&["new", "worklog", "k"][..], "--title is required"),
+        (&["new", "worklog", "--owner", "me"][..], "--title is required"),
         (
             &["new", "worklog", "--title", "T"][..],
             "the template worklog needs a key",
@@ -3255,7 +3255,6 @@ fn decisions_and_timeline_refuse_a_bad_date_with_not_shown_and_exit_2() {
         &["l", "decisions", "--at", "2026-13-01"][..],
         &["l", "decisions", "--at", "yesterday"],
         &["l", "decisions", "--at", "2026-11-5"],
-        &["l", "decisions", "--at"],
         &["l", "timeline", "--since", "11/05/2026"],
         &["l", "timeline", "--since", "2026-11-05T10:00"],
         &["decisions", "--at", "nope"],
@@ -3276,6 +3275,14 @@ fn decisions_and_timeline_refuse_a_bad_date_with_not_shown_and_exit_2() {
     assert!(
         v["not_shown"].as_str().unwrap().contains("YYYY-MM-DD"),
         "{v}"
+    );
+    // A flag with no value is not a date to refuse: it is ignored, and the note says so.
+    let out = boxed(&fx, &["l", "decisions", "--at"]);
+    let shown = text(&out.stdout);
+    assert_eq!(out.status.code(), Some(0), "{shown}");
+    assert!(
+        shown.contains("note: `--at` had no value; ignored"),
+        "{shown}"
     );
 }
 
