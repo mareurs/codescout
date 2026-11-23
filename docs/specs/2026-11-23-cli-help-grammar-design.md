@@ -1,13 +1,13 @@
 ---
 id: c60eb46a0dad14a6
 kind: spec
-status: draft
+status: approved
 title: 'CLI help grammar: one help form on every codescout command'
 ---
 
 # CLI help grammar: one help form on every codescout command
 
-**Status:** draft, waiting for approval. Part A of A+C (C: valid values in every field refusal, a later spec).
+**Status:** approved 2026-11-23. Part A of A+C (C: valid values in every field refusal, a later spec).
 
 ## Intent
 
@@ -22,7 +22,7 @@ Agents learn the `codescout` CLI by asking it. The help forms that work are used
 ## Goals
 
 1. `codescout <path> help [<name>]` and `codescout <path> [<name>] --help` print the same text on every command.
-2. `codescout call doc help` lists the `doc` actions, one line each. `codescout call doc help <action>` lists that action's parameters with their descriptions and enum values.
+2. `codescout call help` gives the `call` help (the rewrite). `codescout call doc help` lists the `doc` actions, one line each. `codescout call doc help <action>` lists that action's parameters with their descriptions and enum values.
 3. Every refusal of `codescout call` names the help command that answers it.
 
 ## Non-goals
@@ -42,13 +42,17 @@ Agents learn the `codescout` CLI by asking it. The help forms that work are used
 - **A (chosen): one grammar, one central place.** An argv rewrite before `Cli::parse()` for clap leaf commands, plus a text help in `call.rs` built from the callable schema.
 - B: only `call doc help [action]`. Leaves the leaf-command and `hot-view` gaps open.
 - Per-command `help` arguments in each clap struct: spreads one rule over 19 commands.
+- A name list of exempt commands in `main.rs`: a second source of truth that drifts from the declarations; rejected for the `disable_help_flag` signal (architecture review, 2026-11-23).
 
 ## Design
 
-1. **Leaf-command rewrite** (`src/main.rs`, a pure function with tests). Walk argv through `Cli::command()` while each token names a subcommand. If the walk ends on a command with no subcommands, the next token is `help`, and it is the last token, replace it with `--help`. `box` and `call` are skipped (they own `help`). A `--` before `help` stops the rewrite, so `codescout hot-view -- help` still reads a collection named `help` (the escape the namespace rule owes).
-2. **`codescout call help`** lists the callable tools and the form `codescout call <tool> help [<action>]`.
-3. **`codescout call <tool> help [<action>]`**: when INPUT is the bare word `help`, `call.rs` prints a text help and exits 0, with no project needed (like `--schema`). The action list comes from the schema's `action` enum; each action's parameters come from the `a/b/c:` labels in the property descriptions, read by a small `pub(crate)` label parser that `advertised.rs::strip_label` also uses (today the parse is two inline lines there). An unknown action exits 2 and lists the actions. JSON `{"action":"help","topic":X}` gets the same answer.
-4. **`see:` line**: every refusal of `codescout call` (unknown action, not valid JSON, unknown field) carries the hint `see: codescout call <tool> help [<action>]`, naming the action when the input names one.
+1. **Leaf-command rewrite** in `src/cli/help_grammar.rs`: a pure function over `&clap::Command` and the argv, called from `src/main.rs` before parsing (`Cli::parse_from(rewrite(&Cli::command(), args))`). Walk argv through `find_subcommand` while each token names a subcommand. If the walk ends on a command with no subcommands whose help flag is enabled (`!is_disable_help_flag_set()`), and the last token is `help`, replace it with `--help`. No rewrite when a `--` comes before `help`, or when the token before `help` is an option that takes a value (`--project help`).
+   - The exemption is structural, not a name list: a command that disabled clap's help flag owns its `help` word. Today that is `box` only (`src/cli/boxes/mod.rs:82`), whose `box help` prints the core card, not `box --help`.
+   - `call` is a leaf with the help flag on, so `codescout call help` becomes `codescout call --help`, which names the callable tools and gives an example. No special case.
+   - Escapes for a real argument named `help`: `codescout hot-view -- help`, `codescout py ./help`.
+2. **`codescout call <tool> help [<action>]`**: when INPUT is the bare word `help`, `call.rs` prints a text help and exits 0, with no project needed (like `--schema`). The action list is the schema's `action` enum; each action's parameters come from the `a/b/c:` labels of the property descriptions, with enum values. Required parameters are not marked (session log F-1). An unknown action exits 2 and lists the actions. JSON `{"action":"help","topic":X}` gets the same answer.
+   - The label parser moves next to the schema's producer, in `librarian::tools`, as a `pub(crate)` function that `advertised.rs::strip_label` and the help both call (two consumers).
+3. **`see` key**: every refusal of the `call` door carries `"see": "codescout call <tool> help [<action>]"`, naming the action when the input names one. It is added once, on the `Outcome` that `outcome_of` returns, as its own key: the tool's own `hint` (rendered by `failure_of` through `RecoverableError::to_body`) is never overwritten.
 
 ## Left to the builder
 
