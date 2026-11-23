@@ -796,7 +796,8 @@ fn already_closed(entry: &Entry) -> anyhow::Error {
         ),
         format!(
             "`edit` changes what a closed entry says; a status change of a closed entry is \
-             doc(action=\"update\", id=\"{}\", patch={{status: …}})",
+             doc(action=\"update\", id=\"{}\", patch={{status: …}}), and a blocked status also \
+             takes extra={{revisit_by: \"YYYY-MM-DD\"}}",
             entry.id
         ),
     )
@@ -1798,6 +1799,10 @@ mod tests {
                     assert!(
                         err.contains("`edit`") && err.contains("doc(action=\"update\""),
                         "the refusal says what to do instead: {err}"
+                    );
+                    assert!(
+                        err.contains("extra={revisit_by"),
+                        "the hint names the date a blocked status needs: {err}"
                     );
                     assert_eq!(
                         read(&path),
