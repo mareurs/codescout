@@ -170,7 +170,7 @@ fn refuse_dry_run(action: &str, args: &Value) -> Result<()> {
 ///
 /// Why a result needs to say it: `LibrarianAdapter::relevant_guide_topic` chooses the guide
 /// from the RESULT, and chooses `tracker-conventions` only when the result names a path under
-/// `docs/issues/` or `docs/trackers/`. `append_entry`, `update_entry`, `augment` and `link`
+/// `docs/trackers/`. `append_entry`, `update_entry`, `augment` and `link`
 /// answer `{id, ...}` or the bare `"ok"` and nothing else, so a write to a tracker never
 /// reached the guide section written for it (`serves: doc.append_entry(path~docs/trackers/)`
 /// and its kin could not be chosen). `move` is not here: it already returns

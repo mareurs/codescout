@@ -130,7 +130,7 @@ use population::{read_derived_checks, DerivedChecks, DerivedDoc, DocSource, Scan
 ///
 /// **The wire string is pinned beside its variant on purpose, never derived
 /// from the variant name.** These strings are this tool's public vocabulary:
-/// `docs/issues/`, the guides and `get_guide("tracker-conventions")` name
+/// `docs/issues/`, `docs/PROBES.md` and the augmentation sidecars name
 /// checks like `augmentation_declared_but_absent` in prose, and readers match
 /// on them in `doctor`'s JSON. Deriving the string from the identifier would
 /// make a variant rename a silent breaking change to that vocabulary —
@@ -4638,7 +4638,8 @@ fn citing_sources_clause(corpus: &CorpusTokens, broken: &[String]) -> String {
 /// missed, statuses were `fixed 352 · closed 59 · draft 17 · unknown 12 · wontfix 11 ·
 /// mitigated 10 · active 3 · done 1` — NONE said `archived`. This repo archives a file
 /// by MOVING it into `docs/issues/archive/` or `docs/trackers/archive/` (per
-/// `get_guide("tracker-conventions")`) while `status:` keeps meaning the bug/tracker
+/// `get_guide("librarian")` § *Archiving / Moving Trackers*) while `status:` keeps
+/// meaning the bug/tracker
 /// OUTCOME, not archival state. So archived-ness is encoded by location for roughly
 /// 70% of this corpus's archived rows, and a status-only filter reads all of them as
 /// live.
@@ -4919,7 +4920,7 @@ fn entry_indegree_over(
         let mut it = defs.iter();
         match (it.next(), it.next()) {
             // Exactly one definer resolves even when archived — archived is not
-            // nonexistent (`get_guide("tracker-conventions")`).
+            // nonexistent (`link_scan::resolve::resolve` applies the same rule).
             (Some(only), None) => Some(only.clone()),
             (Some(_), Some(_)) => {
                 let mut act = defs.iter().filter(|p| active_paths.contains(*p));
@@ -6574,8 +6575,9 @@ fn cited_archive_basenames(text: &str) -> std::collections::BTreeSet<String> {
 /// **Why nothing else reports it.** `audit_doc_refs` does find these as missing paths, but
 /// `cap_code_comment` forces High→Med for a source comment, on purpose, so `--fail-on high`
 /// stays silent (`severity.rs`). `ArchiveDrop` does not apply either: it keys on whether the
-/// *citing* document is archived, not the target. And the archive sweep in
-/// `get_guide("tracker-conventions")` is triggered BY an archive move, so a citation written
+/// *citing* document is archived, not the target. And the citation re-point step
+/// (`get_guide("librarian")` § *Archiving / Moving Trackers*) runs only on an archive
+/// move, so a citation written
 /// before one schedules no repair at all — no event fires, no sweep runs, no procedure owns
 /// the fix. See `bug-fix-session-log:F-69` and `claim-decay:DC-2`.
 ///
@@ -8303,10 +8305,10 @@ fn commit_like_hashes(content: &str) -> Vec<String> {
 ///
 /// **Live files only, and that is a measurement rather than a preference.** Of 355 archived
 /// bug files, 58 carry the structured pointer and 297 do not; reporting those would be 297
-/// findings against records `get_guide("tracker-conventions")` explicitly calls *"stale
-/// instructions, not open debt"*. Of 14 live terminal files, 4 are anchored and 10 are not.
-/// The check fires where the remedy is still cheap and still owed: the guide requires the
-/// anchor **at archive time**, so a live terminal record is exactly the one about to need it.
+/// findings against archived records, which are stale instructions, not open debt.
+/// Of 14 live terminal files, 4 are anchored and 10 are not. The check fires where the
+/// remedy is still cheap and still owed: `docs/issues/_TEMPLATE.md` requires the anchor
+/// **before archiving**, so a live terminal record is exactly the one about to need it.
 ///
 /// **`wontfix` is excluded** — nothing was fixed, so no commit exists to point at. `fixed`
 /// and `mitigated` both imply a change landed.
@@ -16023,8 +16025,8 @@ mod tests {
     /// file-stem qualifier and a cross-repo qualifier are **one syntactic shape**, so
     /// `link_scan` emits both as `CrossRepoToken` and leaves resolution to decide. Matching
     /// only bare `EntryToken`s would therefore read a qualified citation as no citation at
-    /// all — and `get_guide("tracker-conventions")` tells authors to qualify precisely when
-    /// several ledgers share a prefix, which is when ambiguity makes it most necessary.
+    /// all — and the bare `<stem>:TOKEN` qualifier is the form the existing ledgers use when
+    /// several of them share a prefix, which is when ambiguity makes it most necessary.
     #[test]
     fn undefined_entries_counts_a_stem_qualified_citation() {
         let tmp = tempfile::tempdir().unwrap();
@@ -21719,8 +21721,8 @@ root = "work/elsewhere/ghost"
             &b,
             "## F-1 — stream B's first finding\n\nprose\n",
         );
-        // Qualified by file STEM — the form `get_guide("tracker-conventions")`
-        // prescribes whenever several ledgers share a prefix.
+        // Qualified by file STEM — the form the existing ledgers use whenever several of
+        // them share a prefix.
         seed_ledger(&cat, "c", &c, "see stream-a-log:F-1 for why\n");
 
         let deg = entry_indegree(
@@ -21932,8 +21934,8 @@ root = "work/elsewhere/ghost"
         let citer = tmp.path().join("citer.md");
 
         // Two RAW definers for the same token: one archived, one active. Per
-        // `get_guide("tracker-conventions")` and `link_scan::resolve::resolve`'s own
-        // tie-break (`resolve.rs:306-315`), the sole ACTIVE definer wins and the token is
+        // `link_scan::resolve::resolve`'s tie-break (`resolve.rs:306-315`), the sole ACTIVE
+        // definer wins and the token is
         // NOT ambiguous — an archived co-definer never creates ambiguity. This is
         // mutation MR-5's target: the OLD rule ("ambiguous whenever raw definer count > 1")
         // would drop this token; the current rule must not.
@@ -21978,8 +21980,8 @@ root = "work/elsewhere/ghost"
         seed_ledger(&cat, "b", &active_citer, "see R-1\n");
 
         // This repo archives files by MOVING them under an `archive/` directory while
-        // leaving `status:` at the bug's OUTCOME (e.g. `fixed`), per
-        // `get_guide("tracker-conventions")`. A status-only archived filter reads this row
+        // leaving `status:` at the bug's OUTCOME (e.g. `fixed`), as `get_guide("librarian")`
+        // § *Archiving / Moving Trackers* describes. A status-only archived filter reads this row
         // as live; it must not count toward exposure.
         std::fs::create_dir_all(&archive_dir).unwrap();
         std::fs::write(&located_citer, "also see R-1\n").unwrap();

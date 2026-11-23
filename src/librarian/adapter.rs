@@ -623,7 +623,7 @@ impl crate::tools::Tool for LibrarianAdapter {
         // already had its record stripped by `clip_prebuffered_envelope`.
         //
         // A response naming a path under `docs/trackers/` is a tracker operation, and
-        // `tracker-conventions` (the ledger rules, entry ids, archive-through-the-catalog) is
+        // `tracker-conventions` (what a box is, the citation grammar, the two entry lines) is
         // what the caller is about to need. A bug file's own procedure is not here: it lives in
         // the repo's bug template, so a path under `docs/issues/` routes nowhere on its own and
         // a bug file's move is `librarian`'s. Nothing fired this before 2026-08-16 — it was

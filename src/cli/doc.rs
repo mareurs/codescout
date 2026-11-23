@@ -1419,10 +1419,9 @@ mod tests {
     // could not set either field and got no signal that they were unreachable.
     //
     // These matter more than their surface suggests: `extra` is where
-    // `unverified:`, `opened:`, `closed:` and `entry_prefix` live, and
-    // `get_guide("tracker-conventions")` builds its whole queryability argument
-    // on those being reachable. A write path that drops them defeats the
-    // convention at the moment of writing.
+    // `unverified:`, `opened:`, `closed:` and `entry_prefix` live, and the
+    // queries over those fields need them reachable. A write path that drops them
+    // defeats the convention at the moment of writing.
 
     #[test]
     fn update_parser_accepts_time_scope_and_extra() {

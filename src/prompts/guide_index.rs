@@ -1294,8 +1294,8 @@ Body Mu.
     ///   `.` and a trailing ` below` / ` above` are dropped. A heading containing one of those must
     ///   be cited emphasised.
     /// - Lines inside a fenced block are skipped, as in [`citations`], and so are lines indented
-    ///   four or more spaces — an indented code block: `tracker-conventions.md` quotes a `## Resume`
-    ///   banner that way, and its `§ *Integration*` names a section of the quoted tracker, not of
+    ///   four or more spaces — an indented code block: a guide that quotes a tracker's `## Resume`
+    ///   banner that way names a section of the quoted tracker, not of
     ///   the guide. The cost is the same as for fences: a real citation placed there is unchecked.
     fn bare_citations(body: &str) -> Vec<String> {
         let mut prose: Vec<&str> = Vec::new();
