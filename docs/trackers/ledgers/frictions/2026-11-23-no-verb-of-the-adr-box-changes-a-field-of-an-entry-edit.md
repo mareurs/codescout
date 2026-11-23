@@ -10,7 +10,7 @@ log:
 session: 8ad21061-c9f3-4a3a-8d6a-8f7d4017da16
 severity: low
 status_since: 2026-11-23
-tool: box adr edit
+tool: box edit
 ---
 
 Same request as [[2026-11-22-box-edit-changes-the-body-only-so-a-wrong-field-of-an-entry]] and [[2026-11-22-no-box-verb-can-discharge-a-frontmatter-field-such-as]]; this entry is the one that carries the full text, the other two close with it.
