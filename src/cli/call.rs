@@ -599,7 +599,7 @@ fn help_outcome(tool: &str, action: Option<&str>) -> Outcome {
     }
 }
 
-async fn outcome_of(args: &CallArgs) -> Outcome {
+async fn outcome_inner(args: &CallArgs) -> Outcome {
     if args.schema {
         return schema_outcome(&args.tool);
     }
@@ -670,6 +670,72 @@ fn write_answer(out: &mut impl std::io::Write, answer: &str) -> std::io::Result<
         Err(e) if e.kind() == std::io::ErrorKind::BrokenPipe => Ok(()),
         other => other,
     }
+}
+
+/// The door's answer to `args`, with the `see` key on a refusal (see [`with_see`]). `--schema` prints
+/// the schema as it is.
+///
+/// The action named in `see` is read from an inline JSON input only: an `@<file>` or `-` input is
+/// consumed inside [`outcome_inner`], so such a refusal names the tool's help without an action.
+async fn outcome_of(args: &CallArgs) -> Outcome {
+    let out = outcome_inner(args).await;
+    if args.schema {
+        return out;
+    }
+    let action = args
+        .input
+        .as_deref()
+        .and_then(|raw| serde_json::from_str::<Value>(raw).ok())
+        .and_then(|v| v.get("action").and_then(Value::as_str).map(str::to_string));
+    with_see(out, &args.tool, action.as_deref())
+}
+
+/// Add the `see` key to a refusal: the help command that answers it, `codescout call <tool> help
+/// <action>` when `action` is one of the tool's actions, `codescout call <tool> help` otherwise, and
+/// `codescout call --help` for a tool the door does not run. Success, a body that is not a JSON
+/// object (the help text) and a body that already has a `see` come back as they are. The tool's own
+/// `hint` is never touched.
+fn with_see(out: Outcome, tool: &str, action: Option<&str>) -> Outcome {
+    if out.code == 0 {
+        return out;
+    }
+    let Ok(Value::Object(mut body)) = serde_json::from_str::<Value>(&out.stdout) else {
+        return out;
+    };
+    if body.contains_key("see") {
+        return out;
+    }
+    let see = if !CALLABLE_TOOLS.contains(&tool) {
+        "codescout call --help".to_string()
+    } else {
+        match action.filter(|a| tool_actions(tool).iter().any(|k| k == a)) {
+            Some(a) => format!("codescout call {tool} help {a}"),
+            None => format!("codescout call {tool} help"),
+        }
+    };
+    body.insert("see".into(), Value::String(see));
+    Outcome {
+        code: out.code,
+        stdout: Value::Object(body).to_string(),
+    }
+}
+
+/// The actions of `tool`: the schema's `action` enum; empty for a tool that is not registered.
+fn tool_actions(tool: &str) -> Vec<String> {
+    all_tools()
+        .into_iter()
+        .find(|t| t.name() == tool)
+        .and_then(|t| {
+            t.input_schema()["properties"]["action"]["enum"]
+                .as_array()
+                .map(|a| {
+                    a.iter()
+                        .filter_map(Value::as_str)
+                        .map(String::from)
+                        .collect()
+                })
+        })
+        .unwrap_or_default()
 }
 
 /// Print the outcome and exit with its code when it is not `0`.
@@ -879,6 +945,80 @@ mod help_route_tests {
         assert!(out.stdout.contains("help"), "{}", out.stdout);
     }
 }
+#[cfg(test)]
+mod see_tests {
+    use super::*;
+
+    fn see_of(out: &Outcome) -> Option<String> {
+        let v: Value = serde_json::from_str(&out.stdout).ok()?;
+        v.get("see")?.as_str().map(str::to_string)
+    }
+
+    #[test]
+    fn a_refusal_gets_see_with_the_action() {
+        let out = with_see(failure("e", None), "doc", Some("update"));
+        assert_eq!(out.code, 1);
+        assert_eq!(
+            see_of(&out).as_deref(),
+            Some("codescout call doc help update")
+        );
+    }
+
+    #[test]
+    fn an_unknown_action_gets_see_without_it() {
+        let out = with_see(failure("e", None), "doc", Some("frob"));
+        assert_eq!(see_of(&out).as_deref(), Some("codescout call doc help"));
+        let out = with_see(failure("e", None), "doc", None);
+        assert_eq!(see_of(&out).as_deref(), Some("codescout call doc help"));
+    }
+
+    #[test]
+    fn an_uncallable_tool_points_at_the_call_help() {
+        let out = with_see(failure("e", None), "nope", None);
+        assert_eq!(see_of(&out).as_deref(), Some("codescout call --help"));
+    }
+
+    #[test]
+    fn see_never_replaces_the_tool_hint() {
+        let out = with_see(failure("e", Some("h".into())), "doc", Some("get"));
+        let v: Value = serde_json::from_str(&out.stdout).unwrap();
+        assert_eq!(v["hint"], "h", "{v}");
+        assert!(v.get("see").is_some(), "{v}");
+        assert_eq!(v["error"], "e");
+        assert_eq!(v["ok"], false);
+    }
+
+    #[test]
+    fn a_see_the_tool_already_set_is_kept() {
+        let stdout = json!({"ok": false, "error": "e", "see": "mine"}).to_string();
+        let out = with_see(Outcome { code: 1, stdout }, "doc", Some("get"));
+        assert_eq!(see_of(&out).as_deref(), Some("mine"));
+    }
+
+    #[test]
+    fn success_and_help_text_are_unchanged() {
+        let ok = json!({"count": 0}).to_string();
+        let out = with_see(
+            Outcome {
+                code: 0,
+                stdout: ok.clone(),
+            },
+            "doc",
+            Some("find"),
+        );
+        assert_eq!((out.code, out.stdout), (0, ok));
+        let text = "unknown action 'frob' — expected one of: find, get\n".to_string();
+        let out = with_see(
+            Outcome {
+                code: 2,
+                stdout: text.clone(),
+            },
+            "doc",
+            Some("frob"),
+        );
+        assert_eq!((out.code, out.stdout), (2, text));
+    }
+}
 
 #[cfg(test)]
 mod uncallable_tool_tests {
@@ -948,5 +1088,25 @@ mod uncallable_tool_tests {
         assert_eq!(out.code, 0, "{}", out.stdout);
         assert!(out.stdout.starts_with("get: parameters"), "{}", out.stdout);
         assert_eq!(rows(&dir), 0, "a help answer leaves no usage row");
+    }
+    /// A refusal that reaches the door's answer carries the `see` key, named after the action of an inline
+    /// input; the tool's own refusal text stays as it was.
+    #[tokio::test]
+    async fn a_refused_call_names_the_help_that_answers_it() {
+        let (dir, _ctx) = project_with_usage_db();
+        let args = CallArgs {
+            tool: "doc".into(),
+            input: Some(r#"{"action":"update"}"#.into()),
+            topic: None,
+            schema: false,
+            project: Some(dir.path().to_path_buf()),
+            text: vec![],
+            encoded: false,
+        };
+        let out = outcome_of(&args).await;
+        assert_eq!(out.code, 1, "{}", out.stdout);
+        let v: Value = serde_json::from_str(&out.stdout).unwrap();
+        assert_eq!(v["see"], "codescout call doc help update", "{v}");
+        assert!(v["error"].as_str().is_some_and(|e| !e.is_empty()), "{v}");
     }
 }
