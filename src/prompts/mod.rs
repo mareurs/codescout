@@ -3165,7 +3165,7 @@ mod tests {
             "docs/manual/src",
             "docs/architecture",
             "docs/conventions",
-            "docs/adrs",
+            "docs/trackers/ledgers/adr",
             "src/prompts/guides",
             // The memory store, added 2026-09-03 — see the "read frequency" note above.
             // One root covers all three tiers: `.codescout/memories/` (42 tracked files),
