@@ -18,7 +18,7 @@ status_since: 2026-11-23
 
 **Decision:** A write response names the path it wrote: `annotate_write_path` in `call_content` adds `abs_path` (an absolute path) or `rel_path` (otherwise) to the answer of every non-exempt write, promoting a bare `"ok"` to `{"status":"ok", …}`; this is a bounded widening of the no-echo convention, not its repeal, and the written content is never echoed.
 
-**Scope:** The answers of the MCP write tools that take their target from `input["path"]`, and, by a second mechanism, five `doc` writes that name their target by id (`append_entry`, `update_entry`, `augment`, `link`, and `move`, which answers `old_abs_path`/`new_abs_path`). Not covered: `doc(update)`, which keeps answering without a path; any second widening of no-echo by analogy; the content of a write.
+**Scope:** The answers of the MCP write tools that take their target from `input["path"]`, the four `doc` writes that name their target by id (`append_entry`, `update_entry`, `augment`, `link`), named by a second mechanism, and `doc(move)`, which answers `old_abs_path`/`new_abs_path` of its own. Not covered: `doc(update)`, which keeps answering without a path; any second widening of no-echo by analogy; the content of a write.
 
 **Context:** Decided 2026-08-31. Write tools answer `json!("ok")` under the no-echo convention, whose purpose is that a write does not echo the content it wrote. Operator rule `OP-4` declares `**Serves:** edit_file(path~/.claude), create_file(path~/.claude)`, and its predicate `names_path_containing` scans the response. The only path-shaped field a write response carried was `wrote_to`, the project root, so OP-4 could never fire (`docs/issues/archive/2026-08-28-op-4-path-predicate-can-never-fire.md`). The path is captured from `&input` before `self.call` consumes it, cloning one string; it is keyed by absoluteness because the matcher scans both keys and a relative path under `abs_path` would be a lie the matcher does not notice; it is gated on `is_write` and the annotation exemption list, not on whether the call was pinned; it never overwrites a path the tool set itself.
 
@@ -34,7 +34,7 @@ status_since: 2026-11-23
 **Evidence:** As of 2026-11-23:
 - `src/tools/core/types.rs:675-691` (`annotate_write_path`): promotes a string, keys by `Path::is_absolute`, `entry(key).or_insert_with`; called from `call_content` at `:2045-2047`.
 - `src/tools/core/types.rs:631-634` (`annotate_write_root`): returns at once when `list_git_worktrees(root)` is empty, so `wrote_to` exists only where linked worktrees exist.
-- `src/librarian/tools/artifact.rs:204-221` (`write_target_id`): `append_entry`, `update_entry`, `augment` by `id`; `link` by `dst_id` for a `supersedes` link and `src_id` otherwise; no other action.
+- `src/librarian/tools/artifact.rs:204-221` (`write_target_id`): `append_entry`, `update_entry`, `augment` by `id`; `link` by `dst_id` when its `rel` is superseding (`link_text::is_superseding`) and by `src_id` otherwise; no other action.
 - `src/librarian/tools/artifact.rs:238-270` (`name_the_target`): resolves the id through `peek_write_target`, names the landed row's `abs_path` unless the result names a path, adds `requested_id` when the landed id differs.
 - `src/util/librarian_response.rs:35-57` (`names_path_containing`): scans `abs_path`, `rel_path`, `old_abs_path`, `new_abs_path`; a result that carries a `collection` string (a box entry) matches no path.
 - `src/librarian/tools/link.rs:169,181-182`: `resolve_write_target` for the source and, for `supersedes`, for the destination.
@@ -47,4 +47,4 @@ status_since: 2026-11-23
 
 **2026-10-24: a `supersedes` destination goes through the overlay, and is named through it.** `link::call` now resolves a `supersedes` destination with `resolve_write_target` before it writes, as it does the source, so from a worktree session `status: superseded` goes to the destination's shadow and the main checkout's file is untouched until `merge_worktree`; the result names the shadow path. The link edge, the `superseded_by` event and `superseded.id` still carry the `dst_id` the caller passed. This corrects item 5 of the 2026-10-17 amendment, which named the destination as passed.
 
-**Confidence basis:** High on the mechanism, asserted end to end: `op_4_routes_on_a_write_response_the_pipeline_produced` feeds `route()` a response that came out of `call_content`, with a negative control for a path outside `~/.claude`.
+**Confidence basis:** High on the mechanism, asserted end to end: `op_4_routes_on_a_write_response_the_pipeline_produced` feeds `route()` a response that came out of `call_content`, with a negative control for a path outside `~/.claude` (`src/tools/core/tests.rs:3204`).
