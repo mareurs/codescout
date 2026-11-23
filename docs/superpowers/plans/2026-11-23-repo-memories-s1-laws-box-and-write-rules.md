@@ -45,6 +45,16 @@ The line counts are `git diff --numstat $(git merge-base experiments feat/e6a-de
 - Targeted tests: `scripts/with-slot.sh cargo test --lib -- <filter>`. Before the final commit: `./scripts/gate.sh`.
 - Commit by pathspec, as `docs/conventions/shared-checkout-commit-sequence.md` step 4 says: `git add <paths>`, `git diff --cached --name-only`, `git commit -m "…" -- <paths>`.
 
+## Surface costs (CLAUDE.md IRON LAW "build for the agent")
+
+| Surface | Costs | Why it is worth it |
+|---|---|---|
+| readme keys `entry_cap`, `anchored_kinds` | Simplicity: 2 more keys (16 in all) | S1 and S2 cannot work without a cap and without anchors on a law; both are opt-in, so no existing box changes |
+| one `write:` line in the open view, `schema.write` in JSON, `contract` in `memory(box, list)` | Token economy: one line | Printed only in a box whose readme sets a key. It saves the call an agent would spend to learn the cap after a refusal |
+| `distinct_from` on `add` | Simplicity: one optional input | The only exit from a false refusal. It rides inside `fields` on the MCP route, so the tool schema does not grow |
+| the split of an `add` over the cap | Natural for an agent: an `add` can file 1 + n entries | The tool does the split, so the agent needs no second call. The answer says what it filed |
+| a refusal of `edit` or `now` that grows past the cap | Few turns: one refused call | The refusal names the route (add a part entry and link it), so the retry is one call |
+
 ## Review Focus
 
 1. An entry already over its cap gets a small edit that does not grow it: the edit must pass (a cap blocks growth, not repair). Test in Task B3.
@@ -57,7 +67,7 @@ The line counts are `git diff --numstat $(git merge-base experiments feat/e6a-de
 
 ## Phase A — now, on `experiments`
 
-### Task A1: Readme keys `entry_cap` and `anchored_kinds`, and the write contract
+### Task A1: Readme keys `entry_cap` and `anchored_kinds`, and the write contract — DONE `8eb670617`
 
 **Files:**
 - Modify: `src/librarian/lifecycle/schema.rs` (constants near `:176-189`, `SCHEMA_KEYS` at `:192`, `CollectionSchema` at `:93-117`, `parse_schema` at `:461`, parsers beside `parse_hot_cap` at `:400`)
@@ -66,21 +76,23 @@ The line counts are `git diff --numstat $(git merge-base experiments feat/e6a-de
 **Interfaces:**
 - Produces: `pub const KEY_ENTRY_CAP: &str = "entry_cap";`, `pub const KEY_ANCHORED_KINDS: &str = "anchored_kinds";`, `SCHEMA_KEYS: [&str; 16]` (the two new keys last), `CollectionSchema.entry_cap: Option<u32>` (bytes), `CollectionSchema.anchored_kinds: Vec<String>` (empty when the key is absent), and on `impl CollectionSchema`:
   - `pub fn holds_anchors(&self, kind: &str) -> bool`: true for `decision` when `anchored_kinds` is empty, else true when the list holds `kind`.
-  - `pub fn write_contract(&self) -> String`: `write: <kind> (<class of initial_status>[, anchored]), …` and, when set, `; entry_cap <n> B`. Example: `write: law (open, anchored), gotcha (open); entry_cap 8192 B`.
+  - `pub fn write_contract(&self) -> Option<String>`: `None` when the readme sets neither key, else one line with only what is set, parts joined by `; `. Example: `write: entry_cap 8192 B; anchors on law, gotcha`. (Changed from the first draft, which printed every kind and its class: the open view already prints `kinds:` and "a new entry starts as …", so repeating them would grow every box's view.)
 
 - [ ] **Step 1: Write the failing tests** in `schema.rs` tests, in the style of `hot_view_keys_parse` (`:583`):
   - `entry_cap_parses_as_bytes`: `{LEDGER}entry_cap: 8192\n` gives `Some(8192)`; no key gives `None`.
   - `a_bad_entry_cap_is_malformed_naming_the_key`: `entry_cap: 0`, `entry_cap: 8KB`, `entry_cap: -1` each give an error whose text contains `entry_cap`.
   - `anchored_kinds_must_be_declared_kinds`: `entry_kinds: [law, gotcha]` with `anchored_kinds: [law, gotcha]` parses; `anchored_kinds: [rule]` is an error naming `rule` and the declared kinds.
   - `holds_anchors_defaults_to_decision`: no key → `holds_anchors("decision")` true, `holds_anchors("law")` false; `anchored_kinds: [law]` → `holds_anchors("law")` true, `holds_anchors("decision")` false.
-  - `write_contract_names_kinds_classes_anchors_and_the_cap`: the example above; and a schema without the two keys gives `write: <kind> (open)` with no `entry_cap` part.
+  - `the_write_contract_is_absent_for_a_box_that_sets_neither_key` and `the_write_contract_names_only_what_the_readme_sets` (the example above, a cap alone, anchors alone).
   - `a_readme_with_the_new_keys_keeps_them` in `readme_extra_key_tests.rs`: `doc(create)` of a collection with `extra: {"entry_cap": 8192, "anchored_kinds": ["law"]}` writes both keys, and `parse_schema` of the written readme returns them (guards the silent drop of an unknown key, design note of 2026-11-15 § Decision 1).
 - [ ] **Step 2: Run** `scripts/with-slot.sh cargo test --lib -- lifecycle::schema readme_extra_key`. Expected: FAIL (unknown constants and fields).
 - [ ] **Step 3: Implement** the constants, the two `SCHEMA_KEYS` entries, the fields, `parse_entry_cap` (through `parse_count`, as `parse_hot_cap`), `parse_anchored_kinds` (a list of strings, each one of `entry_kinds`), `holds_anchors` and `write_contract`. Fix every `CollectionSchema { … }` literal the compiler names (check that none of them is in a file E6a changes; if one is, note it for the phase-B rebase).
 - [ ] **Step 4: Run** the same filter. Expected: PASS.
 - [ ] **Step 5: Commit** `feat(lifecycle): readme keys entry_cap (bytes) and anchored_kinds, and the write contract of a schema; absent, a box keeps no cap and anchors decisions only`.
 
-### Task A2: The contract line in the open view
+### Task A2: The contract line in the open view — DONE `3bbbdc4f3`
+
+Built: one `write:` line right after the `statuses:` line, in the text form and as `schema.write` in the `--json` form; a box that sets neither key prints nothing new.
 
 **Files:**
 - Modify: `src/cli/boxes/open.rs:200-215` (after the `kinds:` line)
@@ -89,13 +101,15 @@ The line counts are `git diff --numstat $(git merge-base experiments feat/e6a-de
 **Interfaces:**
 - Consumes: `CollectionSchema::write_contract` (Task A1).
 
-- [ ] **Step 1: Write the failing tests:** `the_open_view_prints_the_write_contract` (a box with kinds `law, gotcha`, `anchored_kinds: [law]`, `entry_cap: 8192`, initial status of class open → the text contains `write: law (open, anchored), gotcha (open); entry_cap 8192 B` on the line after `kinds:`); `a_box_without_the_keys_prints_the_contract_without_a_cap`.
+- [ ] **Step 1: Write the failing tests:** `the_open_view_prints_what_the_readme_limits_on_the_line_after_the_statuses`, `a_box_that_sets_neither_limit_prints_no_write_line_in_text_or_json`, `the_json_open_view_carries_the_write_line_in_its_schema` (as built).
 - [ ] **Step 2: Run** `scripts/with-slot.sh cargo test --lib -- cli::boxes::tests`. Expected: FAIL.
 - [ ] **Step 3: Implement** one `writeln!` of `schema.write_contract()`.
 - [ ] **Step 4: Run** the same filter. Expected: PASS.
 - [ ] **Step 5: Commit** `feat(box): the open view prints the write contract: kinds, their class, which hold anchors, and the entry cap`.
 
-### Task A3: Calibrate the duplicate thresholds
+### Task A3: Calibrate the duplicate thresholds — ON HOLD (`memory-architecture-session-log:F-6`)
+
+**On hold:** Step 1 below asks the semantic index, and the index lacks every entry filed since its last refresh (F-6), so the likeliest duplicates are invisible to it. The operator decides first whether layer 3 of Task B6 becomes a check by words over the folder (the change F-6 proposes). If it does, this task changes: collect the pairs by reading the folders and compare the normalised title tokens (no index, no embedder), and the two numbers become a token-overlap threshold and a related threshold, not distances.
 
 **Files:**
 - Create: `docs/trackers/ledgers/debug/<key>.md` (recipe, through `codescout box debug add`)
@@ -192,7 +206,7 @@ The cap on `edit` and `now`: in `rewrite_entry`, when `status` is `None` (so not
 
 **Interfaces:**
 - Consumes: `CollectionSchema::write_contract` (Task A1).
-- Produces: `listing` gains `"contract": "<write_contract()>"`.
+- Produces: `listing` gains `"contract": "<write_contract()>"`, only when it is `Some`, as the CLI open view does.
 
 - [ ] **Step 1: Write the failing test** `box_list_carries_the_write_contract`.
 - [ ] **Step 2: Run** `scripts/with-slot.sh cargo test --lib -- memory::intent::boxes::tests::box_list`. Expected: FAIL.
