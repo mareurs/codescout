@@ -1,7 +1,7 @@
 ---
 kind: collection
 title: Residuals
-commit: new-entries
+commit: batched
 entry_kinds:
 - residual
 - measurement
