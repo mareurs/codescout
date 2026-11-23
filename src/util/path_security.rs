@@ -8013,7 +8013,7 @@ EOF"#;
     }
 
     #[test]
-    fn il3_allows_the_patch_id_workflow_tracker_conventions_mandates() {
+    fn il3_allows_the_patch_id_workflow_the_bug_template_mandates() {
         // The reported case, end to end. `docs/issues/_TEMPLATE.md`
         // requires recording a patch-id beside a fix SHA; the guard blocked the
         // command and its error text then recommended an @cmd_* buffer, which
