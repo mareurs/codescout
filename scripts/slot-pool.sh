@@ -668,6 +668,54 @@ lease_ram_target() {
     GATE_POOL="$RAM_POOL"; GATE_TIER=ram
 }
 
+# gate_rustflags_once — print the rustflags that this checkout's own .cargo/config.toml sets for the host
+# target, joined by the unit separator (0x1f) as CARGO_ENCODED_RUSTFLAGS wants them. It prints nothing when
+# there are none, when the file has a second source of rustflags ([build] or a cfg() table: then one list
+# is not the whole answer), or when python3, rustc or the file is missing.
+#
+# WHY. Cargo joins the rustflags arrays of every .cargo/config.toml on the way up from the working
+# directory. A checkout under another one (<repo>/.worktrees/x) meets its own copy and the parent's, so
+# `-C link-arg=-fuse-ld=mold` is on the rustc line twice, and rustflags are part of every unit's hash:
+# the main checkout and a nested one share no artifact (experiments E14 to E14d, 2026-11-23; the box
+# `adr` entry "The gate sets RUSTFLAGS once ..."). An environment value REPLACES the files' lists. The
+# target-specific variable CARGO_TARGET_<TRIPLE>_RUSTFLAGS does not: it adds to them (E14e).
+gate_rustflags_once() {
+    command -v python3 >/dev/null 2>&1 || return 0
+    local top host
+    top="$(git rev-parse --show-toplevel 2>/dev/null)" || top="$PWD"
+    [ -f "$top/.cargo/config.toml" ] || return 0
+    host="$(cd "$top" && rustc -vV 2>/dev/null | sed -n 's/^host: //p')"
+    [ -n "$host" ] || return 0
+    python3 -I -c '
+import sys, tomllib
+cfg = tomllib.load(open(sys.argv[1], "rb"))
+if cfg.get("build", {}).get("rustflags") is not None:
+    sys.exit(0)
+tgt = cfg.get("target", {})
+if any(k.startswith("cfg(") and isinstance(v, dict) and "rustflags" in v for k, v in tgt.items()):
+    sys.exit(0)
+fl = tgt.get(sys.argv[2], {}).get("rustflags")
+if isinstance(fl, str):
+    fl = fl.split()
+if isinstance(fl, list) and all(isinstance(x, str) for x in fl):
+    sys.stdout.write("\x1f".join(fl))
+' "$top/.cargo/config.toml" "$host" 2>/dev/null || return 0
+}
+
+# gate_rustflags_apply <who> — export CARGO_ENCODED_RUSTFLAGS from gate_rustflags_once, and the marker
+# CODESCOUT_GATE_RUSTFLAGS_SET (scripts/build-windows.sh drops both: the flags are for the Linux host).
+# The caller's own RUSTFLAGS or CARGO_ENCODED_RUSTFLAGS wins, even an empty one.
+# CODESCOUT_GATE_RUSTFLAGS=off keeps the config files' own merge.
+gate_rustflags_apply() {
+    local who="$1" flags
+    [ "${CODESCOUT_GATE_RUSTFLAGS:-}" != off ] || return 0
+    [ -z "${RUSTFLAGS+x}${CARGO_ENCODED_RUSTFLAGS+x}" ] || return 0
+    flags="$(gate_rustflags_once)"
+    [ -n "$flags" ] || return 0
+    export CARGO_ENCODED_RUSTFLAGS="$flags" CODESCOUT_GATE_RUSTFLAGS_SET=1
+    echo "$who: CARGO_ENCODED_RUSTFLAGS is set once from .cargo/config.toml, so a checkout under another one builds the same artifact hashes as the main checkout (CODESCOUT_GATE_RUSTFLAGS=off keeps the merge of the config files)" >&2
+}
+
 # lease_gate_target <who> [slot] — lease a cargo target dir and export CARGO_TARGET_DIR. Sets
 # GATE_POOL and GATE_TIER (ram|disk). <slot> is:
 #   (none)   the lowest free RAM slot when the opt-in RAM tier is configured and admitted,
@@ -759,6 +807,7 @@ lease_gate_target() {
         [ -n "${CARGO_PROFILE_DEV_DEBUG+x}" ] || export CARGO_PROFILE_DEV_DEBUG=line-tables-only
         [ -n "${CARGO_INCREMENTAL+x}" ] || export CARGO_INCREMENTAL=0
     fi
+    gate_rustflags_apply "$who"
     export CARGO_TARGET_DIR="$SLOT_DIR"
     gate_pool_watch "$who"
 }

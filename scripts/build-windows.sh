@@ -72,6 +72,10 @@ cd "$PROJECT_ROOT"
 # MinGW linker for the gnu target, supplied as a CARGO_TARGET_* override (see header).
 export CARGO_TARGET_X86_64_PC_WINDOWS_GNU_LINKER="x86_64-w64-mingw32-gcc"
 
+# A lease (scripts/slot-pool.sh, gate_rustflags_apply) exports CARGO_ENCODED_RUSTFLAGS for the Linux host:
+# its linker flag is not for this target, so a build run under with-slot.sh drops it.
+if [ -n "${CODESCOUT_GATE_RUSTFLAGS_SET:-}" ]; then unset CARGO_ENCODED_RUSTFLAGS CODESCOUT_GATE_RUSTFLAGS_SET; fi
+
 require() {
   command -v "$1" >/dev/null 2>&1 || { echo "error: '$1' not found — $2" >&2; exit 1; }
 }

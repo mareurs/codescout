@@ -911,6 +911,64 @@ POOL="$WORK/pool-r5g"; fixture_p "$POOL/slot-0"; mk_inc "$POOL/slot-0"
 run_gate r5g sid-r5g CODESCOUT_SLOT_GC=off
 eq "R5 through a lease with CODESCOUT_SLOT_GC=off nothing is removed" "$(inc_p)$(state "$POOL/slot-0/debug/.cli_doc-pin-111")" "keptkept"
 
+echo "R6. a lease sets CARGO_ENCODED_RUSTFLAGS once from the checkout's own config, so a nested checkout and the main one build the same hashes"
+# The probe prints "<flags with 0x1f shown as ,>|<marker>"; `<unset>` marks a name that is not in the environment.
+RF_HOST="$(rustc -vV 2>/dev/null | sed -n 's/^host: //p')"
+RF_PROBE='printf "%s|%s" "$(printf %s "${CARGO_ENCODED_RUSTFLAGS-<unset>}" | tr "\037" ",")" "${CODESCOUT_GATE_RUSTFLAGS_SET-<unset>}" > "$1"'
+RF_CLEAN=(env -u RUSTFLAGS -u CARGO_ENCODED_RUSTFLAGS -u CODESCOUT_GATE_RUSTFLAGS -u CODESCOUT_GATE_RUSTFLAGS_SET)
+# run_with gives the command a fake HOME, and the rustup shim of `rustc` finds its toolchains under HOME.
+RF_RUSTUP="RUSTUP_HOME=${RUSTUP_HOME:-$HOME/.rustup}"
+rf_cfg() { # rf_cfg <dir> <config body>: a checkout directory with a .cargo/config.toml
+    rm -rf "$1"; mkdir -p "$1/.cargo"; printf '%s\n' "$2" > "$1/.cargo/config.toml"; }
+rf_run() { # rf_run <tag> <checkout dir> [VAR=value ...]: the probe's output, one with-slot.sh run
+    local tag="$1" dir="$2"; shift 2
+    POOL="$WORK/pool-r6-$tag"; rm -f "$WORK/rfseen-$tag"
+    WITH_CWD="$dir" run_with "r6$tag" "${RF_CLEAN[@]}" "$RF_RUSTUP" "$@" bash "$WITH" sh -c "$RF_PROBE" _ "$WORK/rfseen-$tag"
+    cat "$WORK/rfseen-$tag" 2>/dev/null
+}
+RF_ONE="[target.$RF_HOST]
+rustflags = [\"-C\", \"link-arg=-fuse-ld=mold\"]"
+if [ -z "$RF_HOST" ]; then
+    echo "  SKIP  R6: rustc is not on PATH"
+else
+    rf_cfg "$WORK/rf-co" "$RF_ONE"
+    eq "R6 a lease sets the flags of the host target, joined for CARGO_ENCODED_RUSTFLAGS, and the marker" "$(rf_run a "$WORK/rf-co")" "-C,link-arg=-fuse-ld=mold|1"
+    eq "R6 and says so in one line" "$(grep -c 'CARGO_ENCODED_RUSTFLAGS is set once from .cargo/config.toml' "$WORK/out-r6a")" "1"
+    rf_cfg "$WORK/rf-parent" "$RF_ONE"; rf_cfg "$WORK/rf-parent/.worktrees/x" "$RF_ONE"
+    eq "R6 a checkout under another one that has the same config gets the one list, not two" "$(rf_run b "$WORK/rf-parent/.worktrees/x")" "-C,link-arg=-fuse-ld=mold|1"
+    eq "R6 a caller's RUSTFLAGS wins, and nothing is exported" "$(rf_run c "$WORK/rf-co" RUSTFLAGS='-C debuginfo=0')" "<unset>|<unset>"
+    eq "R6 and the lease says nothing about it" "$(grep -c 'CARGO_ENCODED_RUSTFLAGS is set once' "$WORK/out-r6c")" "0"
+    eq "R6 a caller's CARGO_ENCODED_RUSTFLAGS stays" "$(rf_run d "$WORK/rf-co" CARGO_ENCODED_RUSTFLAGS=keep)" "keep|<unset>"
+    eq "R6 even an empty one stays" "$(rf_run e "$WORK/rf-co" CARGO_ENCODED_RUSTFLAGS=)" "|<unset>"
+    eq "R6 CODESCOUT_GATE_RUSTFLAGS=off keeps the merge of the config files" "$(rf_run f "$WORK/rf-co" CODESCOUT_GATE_RUSTFLAGS=off)" "<unset>|<unset>"
+    rf_cfg "$WORK/rf-none" "[alias]
+x = \"check\""
+    eq "R6 a config with no rustflags exports nothing" "$(rf_run g "$WORK/rf-none")" "<unset>|<unset>"
+    rf_cfg "$WORK/rf-build" "$RF_ONE
+[build]
+rustflags = [\"-C\", \"debuginfo=0\"]"
+    eq "R6 a config with a second source of rustflags ([build]) exports nothing" "$(rf_run h "$WORK/rf-build")" "<unset>|<unset>"
+    rf_cfg "$WORK/rf-cfg" "$RF_ONE
+[target.'cfg(unix)']
+rustflags = [\"-C\", \"debuginfo=0\"]"
+    eq "R6 so does a cfg() table with rustflags" "$(rf_run i "$WORK/rf-cfg")" "<unset>|<unset>"
+    rf_cfg "$WORK/rf-str" "[target.$RF_HOST]
+rustflags = \"-C link-arg=-fuse-ld=mold\""
+    eq "R6 the string form of rustflags is split on spaces" "$(rf_run j "$WORK/rf-str")" "-C,link-arg=-fuse-ld=mold|1"
+    rm -rf "$WORK/rf-noconf"; mkdir -p "$WORK/rf-noconf"
+    eq "R6 a checkout with no .cargo/config.toml exports nothing" "$(rf_run k "$WORK/rf-noconf")" "<unset>|<unset>"
+    # scripts/build-windows.sh drops the flags of a lease: they are for the Linux host. The stubs stand in for the
+    # cross toolchain; the cargo stub prints what it sees and exits.
+    BW="$(cd "$POOLDIR/.." && pwd)/scripts/build-windows.sh"
+    RFB="$WORK/rf-bin"; rm -rf "$RFB"; mkdir -p "$RFB"
+    printf '#!/bin/sh\necho "${CARGO_ENCODED_RUSTFLAGS-<unset>}|${CODESCOUT_GATE_RUSTFLAGS_SET-<unset>}"\n' > "$RFB/cargo"
+    printf '#!/bin/sh\necho x86_64-pc-windows-gnu\n' > "$RFB/rustup"
+    printf '#!/bin/sh\nexit 0\n' > "$RFB/x86_64-w64-mingw32-gcc"
+    chmod +x "$RFB/cargo" "$RFB/rustup" "$RFB/x86_64-w64-mingw32-gcc"
+    eq "R6 build-windows.sh drops the flags of a lease" "$(env CARGO_ENCODED_RUSTFLAGS=x CODESCOUT_GATE_RUSTFLAGS_SET=1 PATH="$RFB:$PATH" bash "$BW" check 2>/dev/null | tail -n 1)" "<unset>|<unset>"
+    eq "R6 and keeps a caller's own CARGO_ENCODED_RUSTFLAGS" "$(env -u CODESCOUT_GATE_RUSTFLAGS_SET CARGO_ENCODED_RUSTFLAGS=x PATH="$RFB:$PATH" bash "$BW" check 2>/dev/null | tail -n 1)" "x|<unset>"
+fi
+
 echo "S. the opt-in RAM tier: a config is parsed, and a mount is admitted only if it is a capped zram"
 # Admission is observed through what `lease_gate_target` says on stderr (case T pins the lease
 # itself, and its order against the disk pool). Every fixture
