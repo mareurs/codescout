@@ -6,8 +6,8 @@
 //! not batched stays on the commit line.
 //!
 //! A write goes through the `doc` door ([`DocDoor`]) and runs the box function that the memory route
-//! runs too ([`file_entry`], [`box_now`], [`box_edit`], [`box_close_with`]; the frontmatter form of
-//! `edit`, [`box_set`], is only on the command line), so both routes write one
+//! runs too ([`file_entry`], [`box_now`], [`box_edit`], [`box_set`], [`box_close_with`]), so both
+//! routes write one
 //! way (`close` of an entry that is closed already is refused by [`box_close_with`], on both
 //! routes). The dispatcher runs a write in the async path of `run`
 //! (`src/cli/boxes/mod.rs`); each verb

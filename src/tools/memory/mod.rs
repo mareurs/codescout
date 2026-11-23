@@ -1081,7 +1081,9 @@ impl Tool for Memory {
              `content` as its body and `fields` as its declared fields; refused when a live entry \
              has the same title.\n\
              - `edit`: replaces `old_string`, which must occur once, by `new_string` inside the \
-             section `subject` (topic) or the entry `subject` (box).\n\
+             section `subject` (topic) or the entry `subject` (box). In a box, `new_title` and \
+             `fields` instead set the entry's title and its declared fields (`null` deletes one); \
+             one kind of change per call.\n\
              - `now`: box only. Replaces the `## Now` section of the entry `subject` with \
              `content`, adding it when missing.\n\
              - `close`: box only. Sets the terminal `status` of the entry `subject` and writes \
@@ -1129,7 +1131,8 @@ impl Tool for Memory {
                 "old_string": { "type": "string", "description": "For edit: text occurring once in the section or entry." },
                 "new_string": { "type": "string", "description": "For edit." },
                 "status": { "type": "string", "description": "For close: a terminal status of the box." },
-                "fields": { "type": "object", "description": "For add to a box: its declared fields." },
+                "fields": { "type": "object", "description": "For add to a box: its declared fields. For edit of a box entry: the declared fields to set (null deletes one)." },
+                "new_title": { "type": "string", "description": "For edit of a box entry: its new title, in place of old_string and new_string." },
                 "query": { "type": "string", "description": "For read: search by meaning, in topics or the box." },
                 "limit": { "type": "integer", "description": "For read with query (default 5)." },
                 "sections": {

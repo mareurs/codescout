@@ -386,14 +386,50 @@ async fn box_verb(action: &str, input: &Value, ctx: &ToolContext) -> anyhow::Res
             .await
         }
         "edit" => {
-            boxes::box_edit(
-                door,
-                key,
-                subject,
-                require_str_param(input, "old_string")?,
-                require_str_param(input, "new_string")?,
-            )
-            .await
+            // Two kinds of change, one per call: the body (`old_string` and `new_string`), or
+            // the title and the declared fields (`new_title` and `fields`), as `codescout box <key>
+            // edit` takes them (`title` and `fields`).
+            let title = input.get("new_title").filter(|v| !v.is_null());
+            let fields = input.get("fields").filter(|v| !v.is_null());
+            if title.is_none() && fields.is_none() {
+                return boxes::box_edit(
+                    door,
+                    key,
+                    subject,
+                    require_str_param(input, "old_string")?,
+                    require_str_param(input, "new_string")?,
+                )
+                .await;
+            }
+            if given(input, "old_string") || given(input, "new_string") {
+                return Err(refuse(
+                    "memory(action=\"edit\") got `old_string` or `new_string` with `new_title` or \
+                     `fields`: give one kind of change per call",
+                    "`old_string` and `new_string` change the body; `new_title` and `fields` change \
+                     the frontmatter. Send them in two calls",
+                ));
+            }
+            let title = match title {
+                None => None,
+                Some(Value::String(t)) => Some(t.as_str()),
+                Some(_) => {
+                    return Err(refuse(
+                        "`new_title` must be a string",
+                        "pass the new title of the entry, one line",
+                    ))
+                }
+            };
+            let fields =
+                match fields {
+                    None => serde_json::Map::new(),
+                    Some(Value::Object(map)) => map.clone(),
+                    Some(_) => return Err(refuse(
+                        "`fields` must be a JSON object",
+                        "pass the declared fields to set, e.g. {\"revisit_by\": \"2026-12-14\"}; \
+                         `null` deletes one",
+                    )),
+                };
+            boxes::box_set(door, key, subject, title, &fields).await
         }
         "now" => boxes::box_now(door, key, subject, require_str_param(input, "content")?).await,
         "close" => {

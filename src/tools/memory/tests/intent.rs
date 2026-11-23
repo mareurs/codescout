@@ -56,6 +56,7 @@ fn the_schema_advertises_the_ten_intent_actions_in_order() {
         "content",
         "old_string",
         "new_string",
+        "new_title",
         "status",
         "fields",
         "query",
@@ -952,6 +953,80 @@ mod with_a_doc_tool {
         let ctx = call_ctx(agent, None);
         make_notes_box(&ctx).await;
         (tmp, root, ctx)
+    }
+
+    #[tokio::test]
+    async fn box_edit_sets_the_title_through_the_memory_route_and_refuses_what_it_cannot() {
+        let (_tmp, _root, ctx) = fixture().await;
+        let added = Memory
+            .call(
+                json!({
+                    "action": "add", "box": "notes", "kind": "finding",
+                    "subject": "Lock wait", "content": "The lock waits five seconds.\n"
+                }),
+                &ctx,
+            )
+            .await
+            .unwrap_or_else(|e| panic!("add: {e:#}"));
+        let path = added["entry"]["path"].as_str().unwrap().to_string();
+        let before = std::fs::read_to_string(&path).unwrap();
+
+        // Nothing is written by a refusal: a mix of the two kinds, a `fields` that is no object, an
+        // undeclared field, and a set that changes nothing.
+        for (input, says) in [
+            (
+                json!({
+                    "action": "edit", "box": "notes", "subject": "Lock wait",
+                    "new_title": "Lock timing", "old_string": "five", "new_string": "5"
+                }),
+                "one kind of change per call",
+            ),
+            (
+                json!({ "action": "edit", "box": "notes", "subject": "Lock wait", "fields": [1] }),
+                "`fields` must be a JSON object",
+            ),
+            (
+                json!({
+                    "action": "edit", "box": "notes", "subject": "Lock wait",
+                    "new_title": "Lock timing", "fields": { "bogus": 1 }
+                }),
+                "bogus",
+            ),
+            (
+                json!({ "action": "edit", "box": "notes", "subject": "Lock wait", "fields": {} }),
+                "nothing to change",
+            ),
+        ] {
+            let err = Memory
+                .call(input.clone(), &ctx)
+                .await
+                .expect_err(&format!("{input}"));
+            let text = format!("{err:#}");
+            assert!(text.contains(says), "{input}: {text}");
+            assert_eq!(std::fs::read_to_string(&path).unwrap(), before, "{input}");
+        }
+
+        // The title alone: the entry is found by its new title, and the body is the same.
+        Memory
+            .call(
+                json!({
+                    "action": "edit", "box": "notes", "subject": "Lock wait", "new_title": "Lock timing"
+                }),
+                &ctx,
+            )
+            .await
+            .unwrap_or_else(|e| panic!("edit title: {e:#}"));
+        let listed = Memory
+            .call(json!({ "action": "list", "box": "notes" }), &ctx)
+            .await
+            .unwrap();
+        assert_eq!(
+            listed["entries"][0]["title"],
+            json!("Lock timing"),
+            "{listed}"
+        );
+        let after = std::fs::read_to_string(&path).unwrap();
+        assert!(after.contains("The lock waits five seconds."), "{after}");
     }
 
     #[tokio::test]
