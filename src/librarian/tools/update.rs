@@ -584,325 +584,28 @@ pub async fn call(ctx: &ToolContext, args: Value) -> Result<Value> {
     let row =
         artifact::get(&cat, &a.id)?.ok_or_else(|| anyhow::anyhow!("unknown id `{}`", a.id))?;
 
+    let facts = DocFacts::from_row(&row);
     let full = row.abs_path.clone();
-    // The write door's refusal comes BEFORE the read (`ReadDoor::text_for_write`): an error built
-    // from the content (a parse error, the nested-heading list below) would otherwise reach the
-    // caller for a file the write would refuse anyway, such as a link out of the repository.
-    let original = crate::librarian::read_door::ReadDoor::new(super::managed_roots(ctx))
-        .text_for_write(&full)
-        .map_err(crate::librarian::read_door::ReadError::into_anyhow)?;
-    // A lifecycle entry's status change is taken by `update_entry` below and cleared from the
-    // patch, so the closing advisory reads the status the caller asked for, saved here.
-    let requested_status = a.patch.status.clone();
-    // A lifecycle entry (`layout::place` gives `Role::Entry`; the frontmatter `kind` is not read)
-    // takes its frontmatter change from `update_entry`, which validates the result. From here on
-    // the generic code reads the changed text as `original` and a patch without `status`, `title`,
-    // `tags` and `extra`, so its file-writing branches add only the body change and the bug
-    // `closed` stamp below never reaches an entry; the row takes the status, title and tags the
-    // file now holds. `None`: every other document, and an entry patch that changes no
-    // frontmatter, take the generic path unchanged.
-    let entry = match super::root_and_rel_path(&super::managed_roots(ctx), &full)? {
-        Some((root, rel_path)) => super::lifecycle_update::entry_update(
-            &root,
-            &rel_path,
-            &original,
-            &a.patch,
-            chrono::Utc::now().date_naive(),
-            &crate::librarian::catalog::audit::resolve_actor(),
-        )?,
-        None => None,
-    };
-    let original = match &entry {
-        Some(entry) => {
-            // The one guard on `extra` below that `entry_update` does not run, run before `extra`
-            // is cleared.
-            if let Some(extra) = &a.patch.extra {
-                crate::librarian::catalog::augmentation::refuse_taken_prefixes(
-                    &cat.conn,
-                    &full,
-                    &crate::librarian::catalog::augmentation::claimed_prefixes(extra),
-                )?;
-            }
-            a.patch.status = None;
-            a.patch.title = None;
-            a.patch.tags = None;
-            a.patch.extra = None;
-            entry.text.clone()
-        }
-        None => original,
-    };
-    // A bug that becomes `fixed`, `mitigated` or `wontfix` must carry the day it closed:
-    // `tests/issue_frontmatter.rs` refuses `status: fixed` without `closed: YYYY-MM-DD`, and the
-    // bug template asks for it on all three. The server knows the date, so it writes it rather
-    // than leave the gate to refuse the file in whichever session next runs it (the stamp
-    // `create` writes for `opened`). A `closed` the call carries, or the file already has, is the
-    // caller's own fact and is kept; an empty one counts as absent, as it does for the gate.
-    if row.kind == "bug"
-        && matches!(
-            a.patch.status.as_deref(),
-            Some("fixed" | "mitigated" | "wontfix")
-        )
-    {
-        let has_date = |v: &Value| !v.is_null() && v.as_str().is_none_or(|s| !s.trim().is_empty());
-        let in_patch = a
-            .patch
-            .extra
-            .as_ref()
-            .and_then(|e| e.get("closed"))
-            .is_some_and(has_date);
-        let in_file = crate::librarian::frontmatter::parse(&original)
-            .ok()
-            .and_then(|(fm, _)| fm)
-            .is_some_and(|fm| fm.extra.get("closed").is_some_and(has_date));
-        if !in_patch && !in_file {
-            a.patch.extra.get_or_insert_with(Default::default).insert(
-                "closed".to_string(),
-                Value::String(chrono::Utc::now().format("%Y-%m-%d").to_string()),
-            );
-        }
-    }
-    // A file with no frontmatter block would be re-serialized from a default frontmatter when the
-    // patch writes a field: an empty block while the row keeps the id and kind, so doctor's id
-    // check flags it and `doc(get)` disagrees with the file. Seed the block with the identity the
-    // catalog row already holds; the patch applies on top of it. Seeded for a file with no text (a
-    // zero-byte leftover of a failed create) and for a patch that writes a field. NOT for a body
-    // patch on a file that holds text: such a file is its body, and a block of `id` and
-    // `kind` would be written around a file nobody asked to change that way.
-    // Placed after the `closed` stamp above, which writes a field into the patch.
-    let original = if crate::librarian::frontmatter::parse(&original)?.0.is_none()
-        && (original.trim().is_empty() || patch_changes_frontmatter(&a.patch))
-    {
-        let seed = crate::librarian::frontmatter::Frontmatter {
-            id: Some(row.id.clone()),
-            kind: Some(row.kind.clone()),
-            ..Default::default()
-        };
-        crate::librarian::frontmatter::write(&seed, &original)
-    } else {
-        original
-    };
+    let FileEdit {
+        original,
+        new_content,
+        entry,
+        fix_anchor_advisory,
+        consumed_subsections,
+        untouched_rows,
+        body_changing,
+    } = prepare_file_edit(
+        ctx,
+        &facts,
+        &full.display().to_string(),
+        Some(CatalogProbe {
+            cat: &cat,
+            id: &a.id,
+        }),
+        &mut a.patch,
+        a.force,
+    )?;
     let patch = &a.patch;
-
-    if patch.body.is_some() && patch.body_edits.is_some() {
-        return Err(super::LibrarianRecoverableError::with_hint(
-            "patch fields `body` and `body_edits` are mutually exclusive",
-            "Use `body_edits` for surgical per-section edits, or `body` for full-document overwrite (pair with `force=true` if it would shrink the file by >50%).",
-        ));
-    }
-
-    // The same defect `create` carries, at the other write surface: a full-body
-    // replacement whose first line is `---` lands a SECOND frontmatter block below the
-    // catalog's, which parses fine and is therefore silent. Measured by probe
-    // 2026-09-01 — `update` reproduced it identically after `create` was fixed, which is
-    // why the guard is shared rather than reimplemented here.
-    //
-    // `body_edits` deliberately NOT guarded: those splice content at a heading inside an
-    // existing document, so a fragment opening with `---` is a horizontal rule mid-body,
-    // not a second block at position 0. Guarding it would refuse legitimate content.
-    if let Some(new_body) = patch.body.as_deref() {
-        super::create::reject_body_leading_frontmatter(new_body)?;
-    }
-
-    // Checked once here rather than inside `apply_frontmatter_patch`, which all three
-    // frontmatter-touching branches below call and which is infallible by design.
-    //
-    // Rejected whatever the value, including `null`. A null would be an RFC-7396 delete,
-    // which is a no-op for these keys — parsing routes them to typed fields, so `extra`
-    // never holds one to delete — and answering a mistaken repair attempt with an error
-    // that names the right parameter beats answering it with silence.
-    if let Some(extra) = &patch.extra {
-        super::create::reject_reserved_extra_keys(extra, super::create::ExtraKeySurface::Update)?;
-        // One owner per prefix per repository. `cat` is already held here — the catalog
-        // mutex is parking_lot's, not reentrant, so re-locking would deadlock. The artifact's
-        // own path is excluded inside, so re-sending its own declaration is not a conflict.
-        crate::librarian::catalog::augmentation::refuse_taken_prefixes(
-            &cat.conn,
-            &full,
-            &crate::librarian::catalog::augmentation::claimed_prefixes(extra),
-        )?;
-        // The rule `create` applies to a bug's `opened` (see `create::is_iso_date`): the gate
-        // refuses anything but a `YYYY-MM-DD` date, and `merge_extra` upserts whatever it is
-        // given. A `null` is refused too, since it would delete the key the gate requires.
-        // Checked here, before any write, so a refusal leaves the file byte-identical.
-        if row.kind == "bug" {
-            if let Some(opened) = extra.get("opened") {
-                if !super::create::is_iso_date(opened) {
-                    return Err(super::LibrarianRecoverableError::with_hint(
-                        format!(
-                            "doc(action=\"update\") kind=bug: extra.opened {opened} is not a YYYY-MM-DD date"
-                        ),
-                        "Pass patch={\"extra\": {\"opened\": \"YYYY-MM-DD\"}}. A bug must keep a valid `opened`, so it cannot be removed with null.",
-                    ));
-                }
-            }
-        }
-    }
-
-    let body_changing = patch.body.is_some() || patch.body_edits.is_some();
-    // Headings destroyed by an opted-in `replace` + `include_subsections: true`.
-    // Surfaced in the response and the `field_patch` payload so a section-level
-    // loss is visible even when the whole-file write grew.
-    let mut consumed_subsections: Vec<String> = Vec::new();
-    // Entry ids whose section a body_edit reached while their Index row stayed byte-identical.
-    let mut untouched_rows: Vec<String> = Vec::new();
-
-    let new_content = if let Some(new_body) = &patch.body {
-        let (fm_opt, old_body) = crate::librarian::frontmatter::parse(&original)?;
-        let has_block = fm_opt.is_some();
-        let mut fm = fm_opt.unwrap_or_default();
-        apply_frontmatter_patch(&mut fm, patch);
-        let actual_body = match crate::librarian::catalog::augmentation::get(&cat, &a.id)? {
-            Some(aug) if aug.append_mode => {
-                let date = chrono::Utc::now().format("%Y-%m-%d").to_string();
-                let mut appended = format!("## {date}\n\n{new_body}\n\n{}", old_body.trim_start());
-                if let Some(cap) = aug.history_cap {
-                    appended = trim_history(&appended, cap as usize);
-                }
-                appended
-            }
-            _ => new_body.clone(),
-        };
-        let rendered_body = crate::librarian::frontmatter::render_body(&actual_body);
-        // A body overwrite has no business re-emitting the frontmatter, and a
-        // field patch alongside it usually splices. Fall back to `write` only
-        // when a splice cannot express the change — an absent key, a sequence
-        // field, or a document with no frontmatter block to preserve. BL-36.
-        let preserved_head = if patch_changes_frontmatter(patch) {
-            try_preserving_frontmatter_patch(&original, patch)
-        } else {
-            Some(original.clone())
-        };
-        // A document with no frontmatter block is its body (as `rekey` treats it). A patch that
-        // sets no field has nothing to put in a block, so writing one would invent `id` and
-        // `kind: unknown` around a file nobody asked to change that way.
-        if !has_block && !patch_changes_frontmatter(patch) {
-            rendered_body.trim_start_matches('\n').to_string()
-        } else {
-            preserved_head
-                .and_then(|head| crate::librarian::frontmatter::replace_body(&head, &rendered_body))
-                .unwrap_or_else(|| crate::librarian::frontmatter::write(&fm, &rendered_body))
-        }
-    } else if let Some(edits) = &patch.body_edits {
-        let mut working = original.clone();
-        if patch_changes_frontmatter(patch) {
-            working = match try_preserving_frontmatter_patch(&working, patch) {
-                Some(preserved) => preserved,
-                None => crate::librarian::frontmatter::rewrite_frontmatter_normalizing(
-                    &working,
-                    |fm| {
-                        apply_frontmatter_patch(fm, patch);
-                    },
-                )?,
-            };
-        }
-        let edited = apply_body_edits(&working, edits, &mut consumed_subsections).map_err(|e| {
-            // Extract nudge inputs in a scoped block so the borrow of `e` ends
-            // before we either rebuild or return it.
-            let rebuilt = {
-                let is_augmented = crate::librarian::catalog::augmentation::get(&cat, &a.id)
-                    .ok()
-                    .flatten()
-                    .is_some();
-                if is_augmented {
-                    e.downcast_ref::<crate::tools::RecoverableError>().and_then(|rec| {
-                        if rec.extra.get("scoped_miss_tier").and_then(|v| v.as_str())
-                            == Some("visible_drift")
-                        {
-                            Some((
-                                rec.message.clone(),
-                                rec.hint().unwrap_or("").to_string(),
-                                (*rec.extra).clone(),
-                            ))
-                        } else {
-                            None
-                        }
-                    })
-                } else {
-                    None
-                }
-            };
-            match rebuilt {
-                Some((msg, base_hint, extra)) => {
-                    let mut r = crate::tools::RecoverableError::with_hint(
-                        msg,
-                        format!(
-                            "{base_hint} This artifact is augmented — a drifted value usually means the body is a render of `params`; update patch={{params:{{…}}}} and re-render rather than hand-editing the rendered text."
-                        ),
-                    );
-                    for (k, v) in extra {
-                        r = r.with_extra(k, v);
-                    }
-                    r.into()
-                }
-                None => e,
-            }
-        })?;
-        untouched_rows = untouched_index_rows(&working, &edited, edits);
-        edited
-    } else if entry.is_some() {
-        // The entry's frontmatter change is already in `original`.
-        original.clone()
-    } else {
-        match try_preserving_frontmatter_patch(&original, patch) {
-            Some(preserved) => preserved,
-            None => {
-                crate::librarian::frontmatter::rewrite_frontmatter_normalizing(&original, |fm| {
-                    apply_frontmatter_patch(fm, patch);
-                })?
-            }
-        }
-    };
-
-    // The report is computed first so the augmentation lookup below only runs
-    // on a write that already looks destructive — the common, safe case pays
-    // nothing for the guard beyond two length counts.
-    if body_changing && !a.force {
-        if let Some(report) = crate::util::shrink_guard::check(&original, &new_content) {
-            let allow_history_trim = matches!(
-                crate::librarian::catalog::augmentation::get(&cat, &a.id)?,
-                Some(aug) if aug.append_mode && aug.history_cap.is_some()
-            );
-            if !allow_history_trim {
-                return Err(super::LibrarianRecoverableError::with_hint(
-                    format!(
-                        "body-shrink guard: write to {} {}",
-                        full.display(),
-                        report.describe()
-                    ),
-                    "Use patch={body_edits:[{heading, action, content?|old_string+new_string?, ...}]} for surgical per-section edits (mirrors edit_file's heading-addressed batch shape). \
-                     A write that loses LINES while keeping bytes is usually a truncated read fed back in — rebuild the body from the file or from git, never from a `get` response, whose body is capped at 500 lines. \
-                     If the shrinkage is intentional (e.g. archiving stale sections, full rewrite), re-call with force=true.",
-                ));
-            }
-        }
-    }
-
-    // A `fixed`/`mitigated` bug's flip to `archived` is where doctor's
-    // `terminal_status_without_fix_anchor` stops looking, so it is the last moment the guide's
-    // "record the pair AT archive time" can be enforced. Checked against `new_content`, the file
-    // as it will be written, so adding the section and archiving in one call passes.
-    // docs/issues/archive/2026-09-28-archived-without-fix-provenance-is-unchecked.md
-    if patch.status.as_deref() == Some("archived") {
-        super::doctor::refuse_unanchored_archive(&row.kind, &row.status, &new_content, "update")?;
-    }
-
-    // A call that CLOSES a bug without leaving the recoverable fix pair is told so in the
-    // response. It informs and never refuses: the write below always happens. Same predicate as
-    // the archive guard above (`doctor::fix_anchor_gap`), checked against the file as written. It
-    // reads `requested_status`, not `patch.status`: for a box entry the patch no longer holds it.
-    // docs/trackers/ledgers/bugs/2026-11-22-tracker-conventions-sections-that-a-write-needs-are-declared.md
-    let fix_anchor_advisory = requested_status
-        .as_deref()
-        .and_then(|s| super::doctor::closing_advisory(&row.kind, &row.abs_path, s, &new_content));
-
-    // Validate the params patch against the stored schema BEFORE writing the
-    // file or upserting the row. merge_params (below) re-validates and persists;
-    // pre-checking here keeps the update atomic — a schema violation must abort
-    // before any mutation, never after the body has already been written.
-    // docs/issues/archive/2026-06-13-artifact-update-body-applies-before-params-validation.md
-    if let Some(params_patch) = &patch.params {
-        crate::librarian::catalog::augmentation::validate_params_patch(&cat, &a.id, params_patch)?;
-    }
 
     // A catalogued row can be an in-root link to a file outside the root, and `fs::write`
     // follows a link. Measured 2026-10-17: the outside file was rewritten and the call said
@@ -925,24 +628,24 @@ pub async fn call(ctx: &ToolContext, args: Value) -> Result<Value> {
 
     let updated_row = crate::librarian::catalog::artifact::ArtifactRow {
         id: row.id.clone(),
-        abs_path: row.abs_path.clone(),
-        kind: row.kind.clone(),
+        abs_path: facts.abs_path.clone(),
+        kind: facts.kind.clone(),
         status: entry
             .as_ref()
             .map(|e| e.status.clone())
             .or_else(|| patch.status.clone())
-            .unwrap_or(row.status),
+            .unwrap_or(facts.status),
         title: entry
             .as_ref()
             .map(|e| e.title.clone())
             .or_else(|| patch.title.clone())
-            .or(row.title),
-        owners: patch.owners.clone().unwrap_or(row.owners),
+            .or(facts.title),
+        owners: patch.owners.clone().unwrap_or(facts.owners),
         tags: entry
             .as_ref()
             .map(|e| e.tags.clone())
             .or_else(|| patch.tags.clone())
-            .unwrap_or(row.tags),
+            .unwrap_or(facts.tags),
         topic: patch.topic.clone().or(row.topic),
         time_scope: patch.time_scope.clone().or(row.time_scope),
         source: row.source,
@@ -1056,16 +759,43 @@ pub async fn call(ctx: &ToolContext, args: Value) -> Result<Value> {
         out["requested_id"] = json!(requested_id);
         out["abs_path"] = json!(full.to_string_lossy());
     }
-    if let Some(t) = fix_anchor_advisory {
+    add_report(
+        &mut out,
+        Report {
+            fix_anchor_advisory,
+            committed,
+            params_merge,
+            corrections,
+            consumed_subsections,
+            untouched_rows,
+        },
+    );
+    Ok(out)
+}
+
+/// What a call reports beside the names of the document, once the write is done.
+struct Report {
+    fix_anchor_advisory: Option<String>,
+    /// `Some` when `commit_refresh` was asked: whether the refresh was recorded.
+    committed: Option<bool>,
+    params_merge: Option<crate::librarian::catalog::augmentation::ParamsMergeOutcome>,
+    corrections: Vec<String>,
+    consumed_subsections: Vec<String>,
+    untouched_rows: Vec<String>,
+}
+
+/// Add `r` to the answer `out` of a landed update.
+fn add_report(out: &mut Value, r: Report) {
+    if let Some(t) = r.fix_anchor_advisory {
         out["fix_anchor_advisory"] = json!(t);
     }
-    if let Some(c) = committed {
+    if let Some(c) = r.committed {
         out["committed"] = json!(c);
     }
     // Report what the params write did to the entry collection, always — not only
     // when it shrank. A count that appears solely on loss is a count nobody learns
     // to read.
-    if let Some(m) = &params_merge {
+    if let Some(m) = &r.params_merge {
         if let (Some(before), Some(after)) = (m.entries_before, m.entries_after) {
             out["entries_before"] = json!(before);
             out["entries_after"] = json!(after);
@@ -1081,18 +811,18 @@ pub async fn call(ctx: &ToolContext, args: Value) -> Result<Value> {
             }
         }
     }
-    if !corrections.is_empty() {
-        out["corrections"] = json!(corrections);
+    if !r.corrections.is_empty() {
+        out["corrections"] = json!(r.corrections);
     }
-    if !consumed_subsections.is_empty() {
-        out["replaced_subsections"] = json!(consumed_subsections);
+    if !r.consumed_subsections.is_empty() {
+        out["replaced_subsections"] = json!(r.consumed_subsections);
     }
-    if !untouched_rows.is_empty() {
+    if !r.untouched_rows.is_empty() {
         let note = format!(
             "{}. An entry is two surfaces — its section and its `| ID | … |` Index row — and \
              body_edits addressed the section only. If the row quotes what you changed, amend it \
              with a second body_edit addressed to the Index heading.",
-            untouched_rows
+            r.untouched_rows
                 .iter()
                 .map(|id| format!("Index row for {id} exists and was not touched"))
                 .collect::<Vec<_>>()
@@ -1103,9 +833,433 @@ pub async fn call(ctx: &ToolContext, args: Value) -> Result<Value> {
             Some(existing) => json!(format!("{existing} {note}")),
             None => json!(note),
         };
-        out["untouched_index_rows"] = json!(untouched_rows);
+        out["untouched_index_rows"] = json!(r.untouched_rows);
     }
-    Ok(out)
+}
+
+/// What the file-edit body of `update` ([`prepare_file_edit`]) reads about the document it edits,
+/// and no more: the body never reads a catalog row's fields. Built from the document's catalog row
+/// ([`DocFacts::from_row`]).
+#[derive(Debug, Clone)]
+pub(crate) struct DocFacts {
+    /// The file the edit reads and writes.
+    pub abs_path: std::path::PathBuf,
+    pub kind: String,
+    /// The status before the edit.
+    pub status: String,
+    pub title: Option<String>,
+    pub owners: Vec<String>,
+    pub tags: Vec<String>,
+    /// The id a file with no frontmatter block is seeded with; `None` seeds none.
+    pub frontmatter_id: Option<String>,
+}
+
+impl DocFacts {
+    /// The facts of the old arm: the row's, and the row's id as the seed of a missing block.
+    fn from_row(row: &artifact::ArtifactRow) -> Self {
+        Self {
+            abs_path: row.abs_path.clone(),
+            kind: row.kind.clone(),
+            status: row.status.clone(),
+            title: row.title.clone(),
+            owners: row.owners.clone(),
+            tags: row.tags.clone(),
+            frontmatter_id: Some(row.id.clone()),
+        }
+    }
+}
+
+/// The catalog and the id of the row whose augmentation the file-edit body reads (append mode,
+/// history cap, the params schema) and whose repository the entry-prefix claims are checked in.
+#[derive(Clone, Copy)]
+struct CatalogProbe<'a> {
+    cat: &'a crate::librarian::catalog::Catalog,
+    id: &'a str,
+}
+
+/// What [`prepare_file_edit`] decided: the file's text before and after, and the facts of the
+/// edit the rest of the call reports.
+struct FileEdit {
+    original: String,
+    new_content: String,
+    /// `Some` for a lifecycle entry, whose frontmatter change `update_entry` made.
+    entry: Option<super::lifecycle_update::EntryUpdate>,
+    fix_anchor_advisory: Option<String>,
+    consumed_subsections: Vec<String>,
+    untouched_rows: Vec<String>,
+    body_changing: bool,
+}
+
+/// The augmentation of the row `probe` names; `None` without a row or an augmentation.
+fn augmentation_of(
+    probe: Option<CatalogProbe<'_>>,
+) -> Result<Option<crate::librarian::catalog::augmentation::AugmentationRow>> {
+    match probe {
+        Some(probe) => crate::librarian::catalog::augmentation::get(probe.cat, probe.id),
+        None => Ok(None),
+    }
+}
+
+/// One owner per prefix per repository: the claims `extra` makes, checked against the catalog
+/// `probe` names. The artifact's own path is excluded inside, so re-sending its own declaration is
+/// not a conflict. Without a row there is no catalog to check against; the derived arm refuses a
+/// claim before it reaches here.
+fn refuse_taken_prefixes_of(
+    probe: Option<CatalogProbe<'_>>,
+    full: &std::path::Path,
+    extra: &std::collections::BTreeMap<String, Value>,
+) -> Result<()> {
+    let Some(probe) = probe else {
+        return Ok(());
+    };
+    crate::librarian::catalog::augmentation::refuse_taken_prefixes(
+        &probe.cat.conn,
+        full,
+        &crate::librarian::catalog::augmentation::claimed_prefixes(extra),
+    )
+}
+
+/// The file-edit body of `update`: everything up to the write. Reads the file of `facts`, applies
+/// `patch` to its text and runs every refusal that must come before a write, so a refusal leaves
+/// the file byte-identical. `patch` is changed as the body clears the fields an entry update took
+/// and adds the `closed` stamp of a closed bug. `shown_path` names the file in a refusal.
+/// `probe` is the catalog row the body consults, `None` when the document has none.
+fn prepare_file_edit(
+    ctx: &ToolContext,
+    facts: &DocFacts,
+    shown_path: &str,
+    probe: Option<CatalogProbe<'_>>,
+    patch: &mut UpdatePatch,
+    force: bool,
+) -> Result<FileEdit> {
+    let full = facts.abs_path.clone();
+    // The write door's refusal comes BEFORE the read (`ReadDoor::text_for_write`): an error built
+    // from the content (a parse error, the nested-heading list below) would otherwise reach the
+    // caller for a file the write would refuse anyway, such as a link out of the repository.
+    let original = crate::librarian::read_door::ReadDoor::new(super::managed_roots(ctx))
+        .text_for_write(&full)
+        .map_err(crate::librarian::read_door::ReadError::into_anyhow)?;
+    // A lifecycle entry's status change is taken by `update_entry` below and cleared from the
+    // patch, so the closing advisory reads the status the caller asked for, saved here.
+    let requested_status = patch.status.clone();
+    // A lifecycle entry (`layout::place` gives `Role::Entry`; the frontmatter `kind` is not read)
+    // takes its frontmatter change from `update_entry`, which validates the result. From here on
+    // the generic code reads the changed text as `original` and a patch without `status`, `title`,
+    // `tags` and `extra`, so its file-writing branches add only the body change and the bug
+    // `closed` stamp below never reaches an entry; the row takes the status, title and tags the
+    // file now holds. `None`: every other document, and an entry patch that changes no
+    // frontmatter, take the generic path unchanged.
+    let entry = match super::root_and_rel_path(&super::managed_roots(ctx), &full)? {
+        Some((root, rel_path)) => super::lifecycle_update::entry_update(
+            &root,
+            &rel_path,
+            &original,
+            patch,
+            chrono::Utc::now().date_naive(),
+            &crate::librarian::catalog::audit::resolve_actor(),
+        )?,
+        None => None,
+    };
+    let original = match &entry {
+        Some(entry) => {
+            // The one guard on `extra` below that `entry_update` does not run, run before `extra`
+            // is cleared.
+            if let Some(extra) = &patch.extra {
+                refuse_taken_prefixes_of(probe, &full, extra)?;
+            }
+            patch.status = None;
+            patch.title = None;
+            patch.tags = None;
+            patch.extra = None;
+            entry.text.clone()
+        }
+        None => original,
+    };
+    // A bug that becomes `fixed`, `mitigated` or `wontfix` must carry the day it closed:
+    // `tests/issue_frontmatter.rs` refuses `status: fixed` without `closed: YYYY-MM-DD`, and the
+    // bug template asks for it on all three. The server knows the date, so it writes it rather
+    // than leave the gate to refuse the file in whichever session next runs it (the stamp
+    // `create` writes for `opened`). A `closed` the call carries, or the file already has, is the
+    // caller's own fact and is kept; an empty one counts as absent, as it does for the gate.
+    if facts.kind == "bug"
+        && matches!(
+            patch.status.as_deref(),
+            Some("fixed" | "mitigated" | "wontfix")
+        )
+    {
+        let has_date = |v: &Value| !v.is_null() && v.as_str().is_none_or(|s| !s.trim().is_empty());
+        let in_patch = patch
+            .extra
+            .as_ref()
+            .and_then(|e| e.get("closed"))
+            .is_some_and(has_date);
+        let in_file = crate::librarian::frontmatter::parse(&original)
+            .ok()
+            .and_then(|(fm, _)| fm)
+            .is_some_and(|fm| fm.extra.get("closed").is_some_and(has_date));
+        if !in_patch && !in_file {
+            patch.extra.get_or_insert_with(Default::default).insert(
+                "closed".to_string(),
+                Value::String(chrono::Utc::now().format("%Y-%m-%d").to_string()),
+            );
+        }
+    }
+    // A file with no frontmatter block would be re-serialized from a default frontmatter when the
+    // patch writes a field: an empty block while the row keeps the id and kind, so doctor's id
+    // check flags it and `doc(get)` disagrees with the file. Seed the block with the identity the
+    // catalog row already holds; the patch applies on top of it. Seeded for a file with no text (a
+    // zero-byte leftover of a failed create) and for a patch that writes a field. NOT for a body
+    // patch on a file that holds text: such a file is its body, and a block of `id` and
+    // `kind` would be written around a file nobody asked to change that way.
+    // Placed after the `closed` stamp above, which writes a field into the patch.
+    let original = if crate::librarian::frontmatter::parse(&original)?.0.is_none()
+        && (original.trim().is_empty() || patch_changes_frontmatter(patch))
+    {
+        let seed = crate::librarian::frontmatter::Frontmatter {
+            id: facts.frontmatter_id.clone(),
+            kind: Some(facts.kind.clone()),
+            ..Default::default()
+        };
+        crate::librarian::frontmatter::write(&seed, &original)
+    } else {
+        original
+    };
+    let patch = &*patch;
+
+    if patch.body.is_some() && patch.body_edits.is_some() {
+        return Err(super::LibrarianRecoverableError::with_hint(
+            "patch fields `body` and `body_edits` are mutually exclusive",
+            "Use `body_edits` for surgical per-section edits, or `body` for full-document overwrite (pair with `force=true` if it would shrink the file by >50%).",
+        ));
+    }
+
+    // The same defect `create` carries, at the other write surface: a full-body
+    // replacement whose first line is `---` lands a SECOND frontmatter block below the
+    // catalog's, which parses fine and is therefore silent. Measured by probe
+    // 2026-09-01 — `update` reproduced it identically after `create` was fixed, which is
+    // why the guard is shared rather than reimplemented here.
+    //
+    // `body_edits` deliberately NOT guarded: those splice content at a heading inside an
+    // existing document, so a fragment opening with `---` is a horizontal rule mid-body,
+    // not a second block at position 0. Guarding it would refuse legitimate content.
+    if let Some(new_body) = patch.body.as_deref() {
+        super::create::reject_body_leading_frontmatter(new_body)?;
+    }
+
+    // Checked once here rather than inside `apply_frontmatter_patch`, which all three
+    // frontmatter-touching branches below call and which is infallible by design.
+    //
+    // Rejected whatever the value, including `null`. A null would be an RFC-7396 delete,
+    // which is a no-op for these keys — parsing routes them to typed fields, so `extra`
+    // never holds one to delete — and answering a mistaken repair attempt with an error
+    // that names the right parameter beats answering it with silence.
+    if let Some(extra) = &patch.extra {
+        super::create::reject_reserved_extra_keys(extra, super::create::ExtraKeySurface::Update)?;
+        // One owner per prefix per repository. `cat` is already held here — the catalog
+        // mutex is parking_lot's, not reentrant, so re-locking would deadlock. The artifact's
+        // own path is excluded inside, so re-sending its own declaration is not a conflict.
+        refuse_taken_prefixes_of(probe, &full, extra)?;
+        // The rule `create` applies to a bug's `opened` (see `create::is_iso_date`): the gate
+        // refuses anything but a `YYYY-MM-DD` date, and `merge_extra` upserts whatever it is
+        // given. A `null` is refused too, since it would delete the key the gate requires.
+        // Checked here, before any write, so a refusal leaves the file byte-identical.
+        if facts.kind == "bug" {
+            if let Some(opened) = extra.get("opened") {
+                if !super::create::is_iso_date(opened) {
+                    return Err(super::LibrarianRecoverableError::with_hint(
+                        format!(
+                            "doc(action=\"update\") kind=bug: extra.opened {opened} is not a YYYY-MM-DD date"
+                        ),
+                        "Pass patch={\"extra\": {\"opened\": \"YYYY-MM-DD\"}}. A bug must keep a valid `opened`, so it cannot be removed with null.",
+                    ));
+                }
+            }
+        }
+    }
+
+    let body_changing = patch.body.is_some() || patch.body_edits.is_some();
+    // Headings destroyed by an opted-in `replace` + `include_subsections: true`.
+    // Surfaced in the response and the `field_patch` payload so a section-level
+    // loss is visible even when the whole-file write grew.
+    let mut consumed_subsections: Vec<String> = Vec::new();
+    // Entry ids whose section a body_edit reached while their Index row stayed byte-identical.
+    let mut untouched_rows: Vec<String> = Vec::new();
+
+    let new_content = if let Some(new_body) = &patch.body {
+        let (fm_opt, old_body) = crate::librarian::frontmatter::parse(&original)?;
+        let has_block = fm_opt.is_some();
+        let mut fm = fm_opt.unwrap_or_default();
+        apply_frontmatter_patch(&mut fm, patch);
+        let actual_body = match augmentation_of(probe)? {
+            Some(aug) if aug.append_mode => {
+                let date = chrono::Utc::now().format("%Y-%m-%d").to_string();
+                let mut appended = format!("## {date}\n\n{new_body}\n\n{}", old_body.trim_start());
+                if let Some(cap) = aug.history_cap {
+                    appended = trim_history(&appended, cap as usize);
+                }
+                appended
+            }
+            _ => new_body.clone(),
+        };
+        let rendered_body = crate::librarian::frontmatter::render_body(&actual_body);
+        // A body overwrite has no business re-emitting the frontmatter, and a
+        // field patch alongside it usually splices. Fall back to `write` only
+        // when a splice cannot express the change — an absent key, a sequence
+        // field, or a document with no frontmatter block to preserve. BL-36.
+        let preserved_head = if patch_changes_frontmatter(patch) {
+            try_preserving_frontmatter_patch(&original, patch)
+        } else {
+            Some(original.clone())
+        };
+        // A document with no frontmatter block is its body (as `rekey` treats it). A patch that
+        // sets no field has nothing to put in a block, so writing one would invent `id` and
+        // `kind: unknown` around a file nobody asked to change that way.
+        if !has_block && !patch_changes_frontmatter(patch) {
+            rendered_body.trim_start_matches('\n').to_string()
+        } else {
+            preserved_head
+                .and_then(|head| crate::librarian::frontmatter::replace_body(&head, &rendered_body))
+                .unwrap_or_else(|| crate::librarian::frontmatter::write(&fm, &rendered_body))
+        }
+    } else if let Some(edits) = &patch.body_edits {
+        let mut working = original.clone();
+        if patch_changes_frontmatter(patch) {
+            working = match try_preserving_frontmatter_patch(&working, patch) {
+                Some(preserved) => preserved,
+                None => crate::librarian::frontmatter::rewrite_frontmatter_normalizing(
+                    &working,
+                    |fm| {
+                        apply_frontmatter_patch(fm, patch);
+                    },
+                )?,
+            };
+        }
+        let edited = apply_body_edits(&working, edits, &mut consumed_subsections).map_err(|e| {
+            // Extract nudge inputs in a scoped block so the borrow of `e` ends
+            // before we either rebuild or return it.
+            let rebuilt = {
+                let is_augmented = augmentation_of(probe).ok().flatten().is_some();
+                if is_augmented {
+                    e.downcast_ref::<crate::tools::RecoverableError>().and_then(|rec| {
+                        if rec.extra.get("scoped_miss_tier").and_then(|v| v.as_str())
+                            == Some("visible_drift")
+                        {
+                            Some((
+                                rec.message.clone(),
+                                rec.hint().unwrap_or("").to_string(),
+                                (*rec.extra).clone(),
+                            ))
+                        } else {
+                            None
+                        }
+                    })
+                } else {
+                    None
+                }
+            };
+            match rebuilt {
+                Some((msg, base_hint, extra)) => {
+                    let mut r = crate::tools::RecoverableError::with_hint(
+                        msg,
+                        format!(
+                            "{base_hint} This artifact is augmented — a drifted value usually means the body is a render of `params`; update patch={{params:{{…}}}} and re-render rather than hand-editing the rendered text."
+                        ),
+                    );
+                    for (k, v) in extra {
+                        r = r.with_extra(k, v);
+                    }
+                    r.into()
+                }
+                None => e,
+            }
+        })?;
+        untouched_rows = untouched_index_rows(&working, &edited, edits);
+        edited
+    } else if entry.is_some() {
+        // The entry's frontmatter change is already in `original`.
+        original.clone()
+    } else {
+        match try_preserving_frontmatter_patch(&original, patch) {
+            Some(preserved) => preserved,
+            None => {
+                crate::librarian::frontmatter::rewrite_frontmatter_normalizing(&original, |fm| {
+                    apply_frontmatter_patch(fm, patch);
+                })?
+            }
+        }
+    };
+
+    // The report is computed first so the augmentation lookup below only runs
+    // on a write that already looks destructive — the common, safe case pays
+    // nothing for the guard beyond two length counts.
+    if body_changing && !force {
+        if let Some(report) = crate::util::shrink_guard::check(&original, &new_content) {
+            let allow_history_trim = matches!(
+                augmentation_of(probe)?,
+                Some(aug) if aug.append_mode && aug.history_cap.is_some()
+            );
+            if !allow_history_trim {
+                return Err(super::LibrarianRecoverableError::with_hint(
+                    format!(
+                        "body-shrink guard: write to {} {}",
+                        shown_path,
+                        report.describe()
+                    ),
+                    "Use patch={body_edits:[{heading, action, content?|old_string+new_string?, ...}]} for surgical per-section edits (mirrors edit_file's heading-addressed batch shape). \
+                     A write that loses LINES while keeping bytes is usually a truncated read fed back in — rebuild the body from the file or from git, never from a `get` response, whose body is capped at 500 lines. \
+                     If the shrinkage is intentional (e.g. archiving stale sections, full rewrite), re-call with force=true.",
+                ));
+            }
+        }
+    }
+
+    // A `fixed`/`mitigated` bug's flip to `archived` is where doctor's
+    // `terminal_status_without_fix_anchor` stops looking, so it is the last moment the guide's
+    // "record the pair AT archive time" can be enforced. Checked against `new_content`, the file
+    // as it will be written, so adding the section and archiving in one call passes.
+    // docs/issues/archive/2026-09-28-archived-without-fix-provenance-is-unchecked.md
+    if patch.status.as_deref() == Some("archived") {
+        super::doctor::refuse_unanchored_archive(
+            &facts.kind,
+            &facts.status,
+            &new_content,
+            "update",
+        )?;
+    }
+
+    // A call that CLOSES a bug without leaving the recoverable fix pair is told so in the
+    // response. It informs and never refuses: the write below always happens. Same predicate as
+    // the archive guard above (`doctor::fix_anchor_gap`), checked against the file as written. It
+    // reads `requested_status`, not `patch.status`: for a box entry the patch no longer holds it.
+    // docs/trackers/ledgers/bugs/2026-11-22-tracker-conventions-sections-that-a-write-needs-are-declared.md
+    let fix_anchor_advisory = requested_status.as_deref().and_then(|s| {
+        super::doctor::closing_advisory(&facts.kind, &facts.abs_path, s, &new_content)
+    });
+
+    // Validate the params patch against the stored schema BEFORE writing the
+    // file or upserting the row. merge_params (below) re-validates and persists;
+    // pre-checking here keeps the update atomic — a schema violation must abort
+    // before any mutation, never after the body has already been written.
+    // docs/issues/archive/2026-06-13-artifact-update-body-applies-before-params-validation.md
+    if let Some(params_patch) = &patch.params {
+        if let Some(probe) = probe {
+            crate::librarian::catalog::augmentation::validate_params_patch(
+                probe.cat,
+                probe.id,
+                params_patch,
+            )?;
+        }
+    }
+
+    Ok(FileEdit {
+        original,
+        new_content,
+        entry,
+        fix_anchor_advisory,
+        consumed_subsections,
+        untouched_rows,
+        body_changing,
+    })
 }
 
 /// Write a single named frontmatter field to the artifact's file on disk.
