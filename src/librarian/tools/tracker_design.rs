@@ -553,7 +553,7 @@ Set `entry_collection` to the params key holding your array of entry objects (e.
 ## Step 6 — Sketch the body skeleton
 
 - Each archetype has a `body_skeleton`. Use it.
-- **A `PREFIX-N` namespace means every entry needs its own `## <ID> — <title>` section** — the only shape a citation binds to. A params row, a `## T-4` missing the dash-and-title, and the `render_template` table (which renders into `librarian(context)`, never the file) all define nothing, so entries written that way can never be cited. `doctor` reports the gap; `get_guide("tracker-conventions")` has the measurements.
+- **A `PREFIX-N` namespace means every entry needs its own `## <ID> — <title>` section** — the only shape a citation binds to. A params row, a `## T-4` missing the dash-and-title, and the `render_template` table (which renders into `librarian(context)`, never the file) all define nothing, so entries written that way can never be cited. `doctor` reports the gap.
 - Body sections are written by humans (or AI in `doc(action="gather")` synthesis), edited rarely.
 - Always include a **History** section for dated session blocks (`### YYYY-MM-DD — <event>`). This is the universal cross-project pattern.
 
@@ -790,7 +790,9 @@ mod tests {
         // headings took the response to 10,096 and broke this test; the bullet was cut
         // to its essential rule (the measurements moved to
         // `get_guide("tracker-conventions")`, which is where overflow belongs) and it
-        // now measures **9,898 bytes — about 102 bytes of headroom.**
+        // now measures **9,898 bytes — about 102 bytes of headroom.** (The prompt
+        // clause pointing at the guide for those measurements has since been
+        // dropped, which freed about 55 bytes; that figure is not re-measured.)
         //
         // Treat 102 bytes as zero. The next addition of any size to SYSTEM_PROMPT has
         // to pay for itself by cutting elsewhere, and the cut has to be argued rather

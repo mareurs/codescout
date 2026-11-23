@@ -133,9 +133,8 @@ Check where a SHA lives with:
 Archive via doc(action="move", id=..., new_rel_path="docs/issues/archive/...")
 — never a bare git mv, which orphans the catalog row. Then stage both halves
 (`git add -- <old> <new>`) and re-point every citation of the old path and id
-in the same commit: get_guide("tracker-conventions") § Archive — re-point the
-citations. That guide holds the mechanics every repo shares; a bug file's own
-procedure is this template's.
+in the same commit; the move response's `inbound_id_citations` and
+`inbound_path_citations` name them.
 
 Write the SHA and patch-id as a `## Fix provenance` section. doctor's
 terminal_status_without_fix_anchor reads the SHAPE and refuses a `fixed` or

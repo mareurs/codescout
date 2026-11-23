@@ -703,8 +703,9 @@ n body
         // never consulted. That is the exact failure mode section-grain delivery
         // exists to prevent, so it must not be reintroducible one level up.
         //
-        // Guards the day a second topic declares: the only pairs this test tolerates
-        // are the path-qualified narrowings `ambiguous_across_topics` documents. See
+        // Live, not vacuous: `progressive-disclosure.md` already declares `serves:`,
+        // and any second declaring topic is checked against it. The only pairs this
+        // test tolerates are the path-qualified narrowings `ambiguous_across_topics` documents. See
         // `docs/issues/archive/2026-08-31-a-served-section-can-be-unreachable-via-topic-routing.md`.
         let idx = GuideIndex::try_build().unwrap();
         let mut seen: Vec<(&str, &Shape)> = Vec::new();
@@ -1029,6 +1030,8 @@ Body Mu.
             "[[key:TOKEN]]",
             "**Valid:**",
             "**Rests on:**",
+            "directly under `docs/trackers/` is not a box",
+            "`doc` tool",
         ] {
             assert!(body.contains(must), "missing {must}");
         }

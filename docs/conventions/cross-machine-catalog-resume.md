@@ -497,7 +497,7 @@ and the **catalog**. Both bit during the 2026-08-28 pass.
 
 ## Related
 
-- `get_guide("tracker-conventions")` — augmentation declaration, `entry_prefix`, entry shape
+- `get_guide("tracker-conventions")` — trackers are boxes, the citation grammar, the two entry lines (`**Valid:**`, `**Rests on:**`)
 - `get_guide("librarian")` — augmentation lifecycle, `merge` semantics, `params_path`
 - `docs/conventions/retrofitting-trackers-for-filtering.md` — Tier-A mechanics
 - `docs/issues/archive/2026-07-02-tool-usage-patterns-augmentation-lost.md` — the precedent restore
