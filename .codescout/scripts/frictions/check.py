@@ -1,4 +1,4 @@
-"""Check the frictions collection: an FR-N held twice, an fr that disagrees with its heading, a verified status with no FR-N.
+"""Check the frictions collection: an FR-N held twice, an fr that disagrees with its heading, an open or fixing entry with no FR-N.
 
 `codescout box frictions check` reports the findings of the collection, then runs this script. It
 prints one line per finding and exits 1 when there is one, 0 when there is none (it prints nothing
@@ -7,11 +7,12 @@ then). Read-only: it writes nothing.
 Findings (entry tags that differ only in spelling are reported by the core `check`, before this script):
   - one `FR-N` held by two entries, in the `fr` field or the first `## FR-N — ` heading;
   - an entry whose `fr` field and first-heading token differ;
-  - an entry with status `open`, `fixing` or `fixed-verified` and no `FR-N` in either place;
+  - an entry with status `open` or `fixing` and no `FR-N` in either place (`admit` gives it one);
   - a tag used by one entry that `## Known tags` does not list, and tags that differ only in
     spelling when one of them is listed there (both skipped when the template or its section is
     missing).
-An `inbox`, `wontfix`, `not-a-friction` or `duplicate` entry may have no `FR-N`.
+An `inbox`, `fixed-verified`, `wontfix`, `not-a-friction` or `duplicate` entry may have no `FR-N`:
+an inbox entry that a fix closes at once never passes `admit`.
 """
 import importlib.util
 import os
@@ -29,7 +30,7 @@ admit = importlib.util.module_from_spec(_spec)
 _spec.loader.exec_module(admit)
 
 REFUSAL = admit.REFUSAL
-NEEDS_FR = {"open", "fixing", "fixed-verified"}
+NEEDS_FR = {"open", "fixing"}
 
 
 def field_of(doc):

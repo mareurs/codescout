@@ -124,8 +124,8 @@ def test_an_fr_field_that_disagrees_with_the_heading_is_a_finding(world, monkeyp
     assert "2026-11-10-a" in out and "FR-3" in out and "FR-5" in out
 
 
-@pytest.mark.parametrize("status", ["open", "fixing", "fixed-verified"])
-def test_a_verified_status_without_fr_is_a_finding(world, monkeypatch, capsys, status):
+@pytest.mark.parametrize("status", ["open", "fixing"])
+def test_an_admitted_status_without_fr_is_a_finding(world, monkeypatch, capsys, status):
     world.add("2026-11-10-a", status=status)
     code, out = run(world, monkeypatch, capsys)
     assert code == 1
@@ -137,6 +137,7 @@ def test_an_inbox_entry_without_fr_is_clean(world, monkeypatch, capsys):
     world.add("2026-11-21-b", status="wontfix")
     world.add("2026-11-21-c", status="not-a-friction")
     world.add("2026-11-21-d", status="duplicate")
+    world.add("2026-11-21-e", status="fixed-verified")
     code, out = run(world, monkeypatch, capsys)
     assert (code, out) == (0, "")
 
@@ -152,7 +153,7 @@ def test_the_module_docstring_first_line_is_the_description(world):
     first = world.verb.__doc__.splitlines()[0]
     assert first == (
         "Check the frictions collection: an FR-N held twice, an fr that disagrees with its heading,"
-        " a verified status with no FR-N."
+        " an open or fixing entry with no FR-N."
     )
 
 

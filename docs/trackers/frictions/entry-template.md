@@ -21,7 +21,7 @@ This tracker holds the template of a friction entry and the vocabularies of its 
 and its "Statuses and severity" section says what most of them mean. `fixed-verified` is a terminal
 status declared only in the frontmatter: a fix shipped and a re-measurement by
 `scripts/friction-probe.py` shows it, with the commit SHA (rule 4 of "Rules for entries" in the
-readme). The ledger's `check` requires an `FR-N` on an entry with that status.
+readme). An entry that a fix closes straight from `inbox` has no `FR-N`, and `check` does not ask for one; it asks for one on `open` and `fixing`.
 
 **Severity** (anchored on recovery cost, not on volume): `low` — recovers in one call;
 `med` — needs two or more calls, or routes around the tool; `high` — silent wrong result,
@@ -37,6 +37,8 @@ A tag needs no registration: `note --tag <t>` files an entry with any tag of the
 - `harness-script` — a script this repository ships, such as `scripts/gate.sh`, `scripts/with-slot.sh` or `scripts/fmt-mine.sh`
 - `os-package` — a missing or wrong OS package
 - `python-env` — the Python interpreter or its packages
+- `edit-tools` — the edit tools: `edit_file`, `edit_code` and the shell routes agents take around them
+- `usage-db` — the usage database and the skills or agents that read it
 
 ## Template for new entries
 
