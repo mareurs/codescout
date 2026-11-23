@@ -96,3 +96,6 @@ Not built: task A3 (the thresholds of a meaning layer wait for title pairs that 
 
 
 **2026-11-23, task A3 round 4, held out (F-12).** The thresholds of the previous amendment did not hold on 77 new pairs: at a cosine of 0.62 or more, 2 of 38 pairs are `same` and 11 of 38 are `same` or `related`. The 0.67 precision of the previous amendment was tuned on 12 positives. So the rule stands, and it is now final for A3: the words hint never refuses, and no similarity threshold, word or embedding, refuses or edits an add. An embedding signal finds neighbours to read (29% at 0.62), not duplicates (5%), and would need the llama-server at add time.
+
+
+**2026-11-23, the S1 reach gap goes inside S2 (operator decision).** S1 measured (F-10) that 20 of the 44 missed pairs reach no entry, because 8 of the 15 edited paths map to no entry: `CLAUDE.md`, `Cargo.toml`, `.codescout/system-prompt.md`, `src/lsp/client.rs`, `src/memory/anchors.rs`, `src/tools/mod.rs`, `src/util/path_security.rs`, `src/librarian/catalog/audit/mod.rs`. The operator decided that S2 handles this gap, together with its ruling on this ADR, and that it is not a separate step before S2. S2 must therefore state, for each of these paths, which law, gotcha or other entry it reaches, or that it reaches none on purpose.
