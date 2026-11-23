@@ -351,8 +351,8 @@ pub(crate) async fn call_tool(
             ),
         );
     }
-    if input.get("action").and_then(Value::as_str) == Some("help") {
-        return help_outcome(tool, input.get("topic").and_then(Value::as_str));
+    if let Some(answer) = json_help(tool, &input) {
+        return answer;
     }
     // What a refused row records under `_door.text`: every field the call asked for, as a pointer
     // (the raw string when it is not a valid field), whether or not its source was reached.
@@ -599,7 +599,49 @@ fn help_outcome(tool: &str, action: Option<&str>) -> Outcome {
     }
 }
 
-async fn outcome_inner(args: &CallArgs) -> Outcome {
+/// The answer to the input `{"action":"help", "topic": <action>}`, or `None` for any other action.
+///
+/// Only `topic`, a string, may stand beside `action`. Any other field would be ignored, and an
+/// ignored field reads as one that took effect, so the door refuses it.
+fn json_help(tool: &str, input: &Value) -> Option<Outcome> {
+    if input.get("action").and_then(Value::as_str) != Some("help") {
+        return None;
+    }
+    let object = input.as_object()?;
+    let hint = || Some(format!("codescout call {tool} help [<action>]"));
+    let extra: Vec<&str> = object
+        .keys()
+        .map(String::as_str)
+        .filter(|key| !matches!(*key, "action" | "topic"))
+        .collect();
+    if !extra.is_empty() {
+        return Some(failure(
+            format!("`help` reads only `topic`; remove: {}", extra.join(", ")),
+            hint(),
+        ));
+    }
+    let topic = match object.get("topic") {
+        None => None,
+        Some(Value::String(action)) => Some(action.as_str()),
+        Some(_) => {
+            return Some(failure(
+                "`topic` must be a string: the name of an action",
+                hint(),
+            ))
+        }
+    };
+    Some(help_outcome(tool, topic))
+}
+
+/// The `action` of an inline or file input, when it parses as JSON and names one.
+fn action_of(raw: &str) -> Option<String> {
+    let value = serde_json::from_str::<Value>(raw).ok()?;
+    value.get("action")?.as_str().map(str::to_string)
+}
+
+/// `action` receives the action the input names: an inline input is read at once, and an `@<file>` or
+/// `-` input is read once its text is in hand, so [`outcome_of`] can name the action in `see`.
+async fn outcome_inner(args: &CallArgs, action: &mut Option<String>) -> Outcome {
     if args.schema {
         return schema_outcome(&args.tool);
     }
@@ -607,6 +649,12 @@ async fn outcome_inner(args: &CallArgs) -> Outcome {
         return refusal;
     }
     if args.input.as_deref() == Some("help") {
+        if !args.text.is_empty() {
+            return failure(
+                "`help` reads no `--text`: it would be ignored",
+                Some(format!("codescout call {} help [<action>]", args.tool)),
+            );
+        }
         return help_outcome(&args.tool, args.topic.as_deref());
     }
     if args.topic.is_some() {
@@ -642,6 +690,7 @@ async fn outcome_inner(args: &CallArgs) -> Outcome {
         Ok(s) => s,
         Err(e) => return failure(format!("{e:#}"), None),
     };
+    *action = action_of(&raw);
     let opts = CommonOpts {
         project: args.project.clone(),
         json: true,
@@ -674,19 +723,14 @@ fn write_answer(out: &mut impl std::io::Write, answer: &str) -> std::io::Result<
 
 /// The door's answer to `args`, with the `see` key on a refusal (see [`with_see`]). `--schema` prints
 /// the schema as it is.
-///
-/// The action named in `see` is read from an inline JSON input only: an `@<file>` or `-` input is
-/// consumed inside [`outcome_inner`], so such a refusal names the tool's help without an action.
 async fn outcome_of(args: &CallArgs) -> Outcome {
-    let out = outcome_inner(args).await;
+    // An inline input names its action before anything runs; a file or stdin input names it once
+    // `outcome_inner` has read it.
+    let mut action = args.input.as_deref().and_then(action_of);
+    let out = outcome_inner(args, &mut action).await;
     if args.schema {
         return out;
     }
-    let action = args
-        .input
-        .as_deref()
-        .and_then(|raw| serde_json::from_str::<Value>(raw).ok())
-        .and_then(|v| v.get("action").and_then(Value::as_str).map(str::to_string));
     with_see(out, &args.tool, action.as_deref())
 }
 
@@ -943,6 +987,46 @@ mod help_route_tests {
         let out = outcome_of(&args(Some(r#"{"action":"find"}"#), Some("get"), None)).await;
         assert_eq!(out.code, 1, "{}", out.stdout);
         assert!(out.stdout.contains("help"), "{}", out.stdout);
+    }
+
+    #[tokio::test]
+    async fn json_help_needs_no_project() {
+        let missing = PathBuf::from("/nonexistent-help-project");
+        let out = outcome_of(&args(Some(r#"{"action":"help"}"#), None, Some(missing))).await;
+        assert_eq!(out.code, 0, "{}", out.stdout);
+        assert!(
+            out.stdout.starts_with("codescout call doc:"),
+            "{}",
+            out.stdout
+        );
+    }
+
+    #[tokio::test]
+    async fn a_file_input_names_its_action_in_see() {
+        let dir = tempfile::tempdir().unwrap();
+        let file = dir.path().join("in.json");
+        std::fs::write(&file, r#"{"action":"update"}"#).unwrap();
+        let input = format!("@{}", file.display());
+        let out = outcome_of(&args(Some(&input), None, Some(dir.path().to_path_buf()))).await;
+        assert_eq!(out.code, 1, "{}", out.stdout);
+        let v: Value = serde_json::from_str(&out.stdout).unwrap();
+        assert_eq!(v["see"], "codescout call doc help update", "{v}");
+    }
+
+    #[tokio::test]
+    async fn help_refuses_what_it_would_ignore() {
+        for input in [
+            r#"{"action":"help","topic":5}"#,
+            r#"{"action":"help","kind":"bug"}"#,
+        ] {
+            let out = outcome_of(&args(Some(input), None, None)).await;
+            assert_eq!(out.code, 1, "{input}: {}", out.stdout);
+            assert!(out.stdout.contains("help"), "{input}: {}", out.stdout);
+        }
+        let mut with_text = args(Some("help"), None, None);
+        with_text.text = vec!["body".into(), "-".into()];
+        let out = outcome_of(&with_text).await;
+        assert_eq!(out.code, 1, "{}", out.stdout);
     }
 }
 #[cfg(test)]
