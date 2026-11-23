@@ -68,6 +68,14 @@ file first, then re-index. **The file + frontmatter is the source of
 truth; the catalog is a derived index.** Reindex regenerates the
 catalog from disk — never the other way around.
 
+On an opted-in checkout (root `.gitignore` commits `/.codescout/derived.db*`) `update`, `delete`
+and box writes resolve their key over the derived index and edit files in the session's own
+checkout (a linked worktree edits its own file and forks nothing; box writes there only for an
+unbatched box). Their only catalog write keeps an existing old row at that path in step, and a
+body write records no `field_patch` event. `create`, typed events, params, link rows and the
+typed actions still use the old catalog. `CODESCOUT_DERIVED_WRITES=0`, read once at server
+start (once per CLI process), sends `update`, `delete` and box writes back to the old arm.
+
 ## Augmentation runtime details
 
 **Gather sources** (used by `doc(action="gather")`

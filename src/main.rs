@@ -240,7 +240,7 @@ enum Commands {
     /// prints its key, and commits it when the readme says `commit: new-entries`; `now`, `edit`,
     /// `close`, `supersede` and `reaffirm` change entries, commit nothing and print the one
     /// `git commit` line to run. `decisions` and `timeline` also run with no key, over every box.
-    /// A box write is refused in a linked git worktree.
+    /// A box write is refused in a linked git worktree, unless the checkout opted in to the derived index and the box is not batched.
     /// `codescout box help` prints the card; `codescout box <key> help check` adds the first
     /// docstring line of `check.py`. A verb that is not a core verb runs the script
     /// `.codescout/scripts/<key>/<verb>.py` through `codescout py`; its exit code passes through,

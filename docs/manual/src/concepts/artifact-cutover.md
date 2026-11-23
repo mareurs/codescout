@@ -639,6 +639,30 @@ shown until the cutover writes them into the files: for example links made with
 `doc(link)`, entry citations written by `append_entry`, and citations by a 16-hex id, a
 Markdown path link or `<stem>:TOKEN`. `links_note` in the answer says so.
 
+## Writing through the derived index
+
+In a repository that has opted in, `doc(update)`, `doc(delete)` and the box writes resolve
+their key over the derived index, as the reads do, and edit files in the session's own
+checkout. From a linked worktree that is the worktree's file: nothing forks, so no shadow
+row, `worktree_fork` event or `worktree_of` link appears. A key the index does not hold is
+refused with a message that names the key and no absolute path; a 16-hex id that only the old
+catalog holds still goes to the old arm. `delete` refuses an id whose file is gone.
+
+The only write to the old catalog is the existing row whose path is the file's: `update`
+refreshes its status, title, owners, tags, hash and times, and `delete` removes it with its
+events, links and vectors. Neither creates a row, and in a worktree neither touches the main
+checkout's row. A body write records no `field_patch` event. `create` (so a box `add`), typed
+events, `params`, link rows and the typed actions still write the old catalog. From a worktree,
+`params`, `commit_refresh` and an entry-prefix claim of `update` are refused; the main checkout
+applies them to the document's existing row and refuses when it has none.
+
+A box write from a linked worktree runs there, in the worktree's own folder, for a box that is
+not batched. A batched box is written only from the main checkout. An unbatched
+`commit: new-entries` add made in a worktree commits on the worktree's branch.
+
+`CODESCOUT_DERIVED_WRITES=0` in the environment of the server, read once when it starts (once
+per CLI process), sends `update`, `delete` and the box writes back to the old arm.
+
 ## The CLI and `rel_path`
 
 `codescout doc <verb>` and `codescout call doc` both send the verb through the dispatcher
@@ -786,8 +810,10 @@ hint lists, the items of `librarian(workspace_state_at)`, `doc(state_at)`, `doc(
 - A `mutates` form, in `event_list`'s `mutates_artifacts` and in `graph`'s `mutates`
   edges, shows the bare key when exactly one document holds it, else the form's own text.
 - `state_at` names its subject by `key`, and by `id` by the rule; it has no `rel_path`.
-- `update` answers `{key, updated}`, with `id` by the rule. In a linked worktree a write to
-  a main-checkout id keeps the hex `requested_id` it was given.
+- `update` answers `{key, updated}`, with `id` by the rule. With the write gate closed (a
+  checkout that has not opted in, or `CODESCOUT_DERIVED_WRITES=0`), a write to a main-checkout
+  id from a linked worktree keeps the hex `requested_id` it was given; so does a `link` or
+  `augment` there.
 - `link` and `augment` answer `{status, key, rel_path}`, with `id` by the rule. A
   `supersedes` link names the destination the same way, at the top level and in
   `superseded`.
@@ -797,7 +823,9 @@ hint lists, the items of `librarian(workspace_state_at)`, `doc(state_at)`, `doc(
 - `get` by a 16-hex id adds `id_note`, which names the key to pass instead, when the key
   addresses the document.
 
-Every `id` field also takes a key or `[[key]]` as input. A write (every action that takes
+Every `id` field also takes a key or `[[key]]` as input. `update` and `delete` resolve a key over
+the derived index (see [Writing through the derived index](#writing-through-the-derived-index)).
+Every other write (every action that takes
 a key except `get`, `graph`, `state_at`, `event_list` and `gather`, and the keys in
 `event_create`'s `event`) resolves a key over the old catalog, on the derived path too. It
 is refused, with a remedy that names `reindex` and the 16-hex id, when the old catalog
@@ -823,7 +851,7 @@ that removes it:
 | `doc(find)` with `semantic`, and `matched.retrieve` | E5 |
 | `librarian(context)` and its `anchor_id` | E5 |
 | `doc(get)` `links` (`src_id`, `dst_id`) and the hex echo in `id_note` | E6 |
-| `artifact_id` in `gather`, `refresh` and `list_stale`; `delete` results; `goal_aggregation` | E6 |
+| `artifact_id` in `gather`, `refresh` and `list_stale`; `delete` results of an id only the old catalog holds; `goal_aggregation` | E6 |
 | `move`, `graft` and `rekey_prefix` results; `requested_id`; `shadow_id` | E7 |
 | `doctor` and `audit_log` ids | E8 |
 | `tracker_id` in `constitution-check` | no plan names it |

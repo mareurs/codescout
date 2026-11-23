@@ -41,9 +41,13 @@ pub(crate) fn preflight(args: &Value) -> Result<()> {
 /// observations, and events — so no orphaned catalog rows remain (closes
 /// metadata-filtering F-6, which noted that `rm` + `reindex` left the
 /// catalog-only augmentation behind). The artifact must live under a managed
-/// workspace root; out-of-tree paths are refused. A missing file is not fatal —
-/// the catalog row is still dropped, so `delete` also repairs a stale entry for
-/// an already-removed file.
+/// workspace root; out-of-tree paths are refused. On the old arm (a checkout that has
+/// not opted in, the rollback switch, or a 16-hex id only the old catalog holds) a missing
+/// file is not fatal — the catalog row is still dropped, so `delete` also repairs a
+/// stale entry for an already-removed file. On an opted-in checkout the derived arm
+/// resolves the target over the index first and refuses an id whose file is gone, so it
+/// repairs no stale row: a file that vanishes between that resolution and the removal is
+/// tolerated, and the row at the target's path is dropped.
 ///
 /// **The vectors need an explicit delete, and only on Qdrant.** This comment
 /// claimed until 2026-09-04 that "the `artifact_vec` trigger drops its embedding

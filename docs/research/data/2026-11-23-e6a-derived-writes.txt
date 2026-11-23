@@ -1,0 +1,361 @@
+# E6a Task 6 measurement: `update`, `delete` and box writes on an opted-in checkout, derived arm against old arm, 2026-11-23
+
+Question: what does a write cost on an opted-in checkout now that `update`, `delete` and the box writes resolve over the
+derived index (E6a Tasks 1 to 5), against the old arm (`CODESCOUT_DERIVED_WRITES=0` on the same checkout); and does the
+derived arm grow the old catalog? This file records method, commands, numbers and what they cannot show. It is a
+measurement of this machine at that moment, not a benchmark.
+
+## Instrument
+
+Each timed figure is one fresh `codescout` process, timed from spawn to exit with `time.perf_counter()` around
+`subprocess.run` in a Python driver (`python3 -I`). The wall time includes process start, config and classifier loading,
+the derived read (`read_fresh`: it may refresh the index), the file write, the old-row refresh and the answer. The derived
+arm opens the index on every call; there is no resident server in these runs, so no warm handle is shared between calls.
+p50 is the median of 10 runs; p90 is the nearest-rank value, the 9th of 10 sorted runs, so it drops only the largest.
+
+The old catalog is a scratch file: `LIBRARIAN_DB=/dev/shm/e6a-measure/w/cat.db` (the knob `LibrarianEnv::from_env` reads;
+`src/librarian/mod.rs`). Nothing in this run touched `~/.local/share/librarian/catalog.db`. Row counts are
+`select count(*)` over that file after each write, read through a second, read-only connection.
+
+## Binary and machine
+
+- Release build, `cargo build --release` through `scripts/with-slot.sh` in the worktree `e6a-derived-writes-20261123`
+  (1 m 43 s), copied to `/dev/shm/e6a-measure/codescout` (sha256 prefix 3162e75ad61a77f1).
+- Source: commit `de71f9dce` (E6a Task 5, fix round 1) plus uncommitted TEXT-ONLY edits made in Task 6 before the build or
+  after it: the two guides (`include_str!`), the `end` help summary, comments, manual pages. `codescout version` printed
+  `git_dirty: true`. No code path differs from `de71f9dce`.
+- AMD Ryzen Threadripper PRO 3975WX, 64 threads, Linux 7.2.15-zen1, `/dev/shm` (tmpfs, 62 GiB free).
+
+## Scratch checkout (opted in)
+
+`bash e6a_setup.sh <worktree>` (source below) clones the worktree at `de71f9dce` into `/dev/shm/e6a-measure/w/tip`: 11,327
+commits, 7,160 tracked files, root `.gitignore` line `/.codescout/derived.db*` (the opt-in; the script asserts it). It
+builds the derived index (cold, one `doc find`), creates four documents with `doc create` (`e6a-0` to `e6a-3`, each also
+gets an old-catalog row at its path), makes a stream box `e6abox` from the template `worklog` (`commit: new-entries`, not
+batched), commits the box readme, adds a linked worktree `../wt` on branch `wtb` and files one entry there.
+
+Environment of every run, set by the driver: `TMPDIR`, `LIBRARIAN_DB`, `LIBRARIAN_WORKSPACE` (an empty `ws.toml`),
+`CODESCOUT_ENV_FILE` (a file that does not exist), `CODESCOUT_QDRANT_URL=http://127.0.0.1:1` (a closed port); no embedder.
+Old arm: the same plus `CODESCOUT_DERIVED_WRITES=0`.
+
+## Commands
+
+```
+bash e6a_setup.sh <the worktree e6a-derived-writes-20261123, at de71f9dce>
+python3 -I e6a_measure.py
+```
+
+The timed commands (cwd is `tip` unless a worktree is named):
+
+- `codescout doc update <key> --title <T> --json` (derived arm, and old arm with `CODESCOUT_DERIVED_WRITES=0`)
+- `codescout doc update <key> --body <text> --json` (row-count rows)
+- `codescout call doc '{"action":"delete","id":"<key>","force":true}'` (the CLI has no `doc delete`)
+- `codescout box e6abox add --title <T> --kind friction --text body -` and `codescout box e6abox now <entry> --text body -`
+
+## Results
+
+All times are milliseconds per process. Each row is n=10.
+
+### `doc update <key> --title T`, two passes, each arm in a block of 10 (key `e6a-0` old arm, `e6a-1` derived arm)
+
+| pass | arm | min | p50 | p90 | max |
+|---|---|---|---|---|---|
+| 1 (old block, then derived block) | old | 72.0 | 73.5 | 74.2 | 74.5 |
+| 1 | derived | 116.8 | 213.6 | 221.0 | 223.0 |
+| 2 (derived block, then old block) | old | 72.8 | 73.9 | 75.3 | 75.5 |
+| 2 | derived | 114.6 | 213.5 | 215.4 | 216.0 |
+
+**The derived arm was slower: p50 213.5 to 213.6 ms against 73.5 to 73.9 ms, about 2.9 times, 140 ms per call.** The two
+passes agree. An earlier run of the same driver on an earlier scratch checkout (before the index-current block was added) gave old
+74.2 / 76.2 and 74.1 / 74.8, derived 216.4 / 222.3 and 213.4 / 215.4 (p50 / p90): the same shape.
+
+Inside each derived block the first call is fast (116.8 and 114.6 ms) and the nine after it sit at 209 to 223 ms. Before a
+block the driver runs one untimed `doc find`, so the first call meets a current index; every later call follows the
+previous call's own file edit.
+
+### `doc update <key> --title T`, an untimed `doc find` right before each timed call
+
+| arm | min | p50 | p90 | max |
+|---|---|---|---|---|
+| old | 73.0 | 73.9 | 76.7 | 76.9 |
+| derived | 111.2 | 113.1 | 114.7 | 115.1 |
+
+With the index current when the call starts, the derived arm is about 39 ms (1.5 times) slower than the old arm. The
+two tables together say that a derived `update` that follows another write on the same checkout costs about 100 ms more
+than one that follows a current index. They do not say which step of the call spends it (the read before the write, a
+second read for the old-row refresh, or something else): nothing here was profiled.
+
+### Old-catalog row counts around one write (scratch catalog; `artifact` is the row table)
+
+| write | `artifact` | `events` | `field_patch` events | `catalog_audit` |
+|---|---|---|---|---|
+| derived `update --body` | 6 to 6 | 0 to 0 | 0 to 0 | +1 |
+| old-arm `update --body` | 6 to 6 | 0 to 1 | 0 to 1 | +2 |
+| derived `update --title` | 6 to 6 | 1 to 1 | 1 to 1 | +1 |
+| old-arm `update --title` | 6 to 6 | 1 to 1 | 1 to 1 | +1 |
+| derived `delete`, a row at the path | 8 to 7 | 1 to 1 | 1 to 1 | +1 |
+| old-arm `delete` | 7 to 6 | 1 to 1 | 1 to 1 | +1 |
+| derived `delete`, a committed file with no old row | 6 to 6 | 1 to 1 | 1 to 1 | 0 |
+
+(The rows are in the order the driver ran them, so the `events` column starts at 0 and carries the old arm's one event
+afterwards.) `artifact_link`, `artifact_augmentation` and `artifact_observation` stayed 0
+throughout. **The row table did not grow on the derived arm for an update or a delete; a delete removed the one row at
+the file's own path and nothing else.** A body write on the derived arm recorded no `field_patch`, the same write on the
+old arm recorded one. `catalog_audit` grows by one for each write to an existing row (the refresh of the row fires the
+audit trigger); the derived arm does write that row, as the guide says.
+
+### The linked worktree
+
+- Derived `update release --title ...` run from `../wt` (key of the committed `docs/RELEASE.md`, 113 ms after a `find`):
+  answer `{updated: true, key: "release"}`; `git diff --stat` shows 4 inserted lines in the worktree's file and nothing in
+  the main checkout's; `artifact`, `events`, `artifact_link`, `artifact_augmentation` and `field_patch` counts unchanged
+  (6, 1, 0, 0, 1). No shadow row, `worktree_fork` event or `worktree_of` link was written.
+- Box `add` from `../wt` (1,562 ms; it commits): answer `2026-11-23-second-entry`; the worktree's HEAD moved, the main
+  checkout's did not (the commit is on `wtb`); `artifact` went 7 to 8: **`add` writes an old-catalog row at the worktree
+  path**, so a box write from a worktree is not free of old-catalog writes.
+- Box `now first-entry --text body -` from `../wt`, 10 runs: min 228.9, p50 233.3, p90 239.5, max 265.8 ms (first run
+  266 ms). `artifact` 8 to 8, `events` 1 to 1, `catalog_audit` +10 (one per run). The same verb in the main checkout on
+  `main-entry`: min 268.9, p50 274.0, p90 281.8, max 315.1 ms. The two are not an arm comparison: different entries,
+  different index states, and the first run of each carries the larger figure. The answer printed the `git add` and
+  `git commit` lines to run and committed nothing; `git status` showed only the entry file modified, in the worktree
+  folder for the worktree run and in the main folder for the main run.
+
+## What the numbers show
+
+- On this checkout and this machine a derived `update` costs 213 ms where the old arm costs 74 ms when it follows an edit
+  on the same checkout, and 113 ms against 74 ms when the index is current. The derived arm is slower in both.
+- The old-catalog row table did not grow on an update or a delete on the derived arm, and a worktree update forked nothing.
+- A derived write records no `field_patch`; a box `add` from a worktree writes one old-catalog row.
+
+## What they cannot show
+
+- n=10 per row: a p90 of 10 runs is the 9th value. It cannot show a tail rarer than about 1 in 10, and two machine states
+  (page cache, a concurrent build) would move all ten runs together. The p50 / p90 spread inside a pass is 1 to 8 ms; the
+  difference between arms is 40 to 140 ms. The spread across the two passes of one arm is under 1 ms at p50.
+- The derived arm opens the index in every call, as the CLI does. A long-lived MCP server holds its context and may refresh
+  less often or more often; none of these runs went through the MCP route, so the server's per-call cost is not measured.
+- Where the extra 100 ms goes was not profiled. The 0.13 s that `docs/manual/src/concepts/artifact-cutover.md` gives for a
+  read after one uncommitted edit (E4c-1, 2026-11-19) is the same order of magnitude, which suggests the refresh, but this
+  run does not test that.
+- Warm cache and an otherwise idle machine; a `/dev/shm` tmpfs (no disk latency for `derived.db`, the scratch catalog or the
+  files); one small file edited; four old-catalog rows, not the thousands a long-lived machine catalog holds (an old-arm
+  read's cost depends little on that, but this run does not show it); Qdrant pointed at a closed port and no embedder, so
+  what `vectors_deleted: true` in the delete answers deleted was not checked.
+- The cold build (5.6 s on the first `doc find`) is not part of any timed row. The old arm never builds the index.
+- Box `now` was run once per checkout shape (10 repeats, one entry each); `edit`, `close`, `supersede`, `reaffirm`,
+  `promote` and `end` from a worktree were not timed, and no MCP-route box write was timed.
+- Not measured: a batched box from a worktree (refused; covered by tests), `delete` timing, the old arm in a worktree (its
+  key resolution needs an old-catalog row; the scratch catalog had none for `release`).
+
+## Appendix: `e6a_setup.sh`
+
+```bash
+#!/usr/bin/env bash
+# E6a Task 6 scratch setup: an opted-in clone, a scratch old catalog, four documents, a box and a linked worktree.
+# Usage: bash e6a_setup.sh <repo to clone> ; the binary is /dev/shm/e6a-measure/codescout
+set -eu
+SRC="$1"
+M=/dev/shm/e6a-measure
+W=$M/w
+B=$M/codescout
+rm -rf "$W"; mkdir -p "$W"; : > "$W/ws.toml"
+export TMPDIR=$M
+export LIBRARIAN_DB=$W/cat.db
+export LIBRARIAN_WORKSPACE=$W/ws.toml
+export CODESCOUT_ENV_FILE=$W/none.env
+export CODESCOUT_QDRANT_URL=http://127.0.0.1:1
+unset CODESCOUT_EMBED_MODEL LIBRARIAN_EMBED_MODEL CODESCOUT_DERIVED_WRITES
+git clone --quiet "$SRC" "$W/tip"
+cd "$W/tip"
+git config user.name T; git config user.email t@example.invalid; git config commit.gpgsign false
+grep -qx '/.codescout/derived.db\*' .gitignore            # the opt-in line
+"$B" doc find --limit 1 --json >/dev/null 2>&1             # builds the derived index (cold)
+for i in 0 1 2 3; do
+  "$B" doc create --kind note --title "t-$i" --rel-path "docs/timing/e6a-$i.md" --body b --json >/dev/null 2>&1
+done
+"$B" box new worklog e6abox --title "e6a measure" >/dev/null 2>&1
+git add docs/trackers/streams/e6abox/readme.md
+git commit -q -m "box e6abox" -- docs/trackers/streams/e6abox/readme.md
+git worktree add -q ../wt -b wtb
+cd ../wt
+echo "an entry body" | "$B" box e6abox add --title "first entry" --kind friction --text body - >/dev/null 2>&1
+echo setup done: $(git -C "$W/tip" rev-parse --short HEAD) $(git rev-parse --short HEAD)
+```
+
+## Appendix: `e6a_measure.py`
+
+A scratch driver, not committed as a probe (`docs/PROBES.md` § Adding a probe: it is tied to this scratch layout).
+
+```python
+#!/usr/bin/env python3
+"""E6a Task 6 measurement driver (scratch; its source is reproduced in the data file).
+
+Run with: python3 -I e6a_measure.py
+Everything happens under /dev/shm/e6a-measure; the old catalog is the scratch file
+LIBRARIAN_DB=/dev/shm/e6a-measure/w/cat.db, never ~/.local/share/librarian/catalog.db.
+"""
+import json
+import math
+import os
+import sqlite3
+import statistics
+import subprocess
+import sys
+import time
+
+B = "/dev/shm/e6a-measure/codescout"
+W = "/dev/shm/e6a-measure/w"
+TIP, WT = f"{W}/tip", f"{W}/wt"
+CAT = f"{W}/cat.db"
+ENV = {k: v for k, v in os.environ.items() if not k.startswith(("CODESCOUT_", "LIBRARIAN_"))}
+ENV.update(
+    TMPDIR="/dev/shm/e6a-measure",
+    LIBRARIAN_DB=CAT,
+    LIBRARIAN_WORKSPACE=f"{W}/ws.toml",
+    CODESCOUT_ENV_FILE=f"{W}/none.env",
+    CODESCOUT_QDRANT_URL="http://127.0.0.1:1",
+)
+OLD = {"CODESCOUT_DERIVED_WRITES": "0"}
+TABLES = ("artifact", "events", "artifact_link", "artifact_augmentation", "artifact_observation", "catalog_audit")
+
+
+def run(args, cwd, extra=None, stdin=None, ok=True):
+    env = dict(ENV)
+    env.update(extra or {})
+    t = time.perf_counter()
+    p = subprocess.run([B, *args], cwd=cwd, env=env, input=stdin, capture_output=True, text=True)
+    dt = time.perf_counter() - t
+    if ok and p.returncode != 0:
+        sys.exit(f"FAILED rc={p.returncode}: {args} in {cwd}\n{p.stdout}\n{p.stderr[-600:]}")
+    return dt, p
+
+
+def counts():
+    c = sqlite3.connect(f"file:{CAT}?mode=ro", uri=True)
+    out = {t: c.execute(f"select count(*) from {t}").fetchone()[0] for t in TABLES}
+    out["field_patch_events"] = c.execute("select count(*) from events where kind='field_patch'").fetchone()[0]
+    c.close()
+    return out
+
+
+def show(label, xs):
+    xs = sorted(xs)
+    n = len(xs)
+    p50 = statistics.median(xs)
+    p90 = xs[math.ceil(0.9 * n) - 1]  # nearest rank: the ceil(0.9 n)-th smallest
+    print(f"{label:46s} n={n:2d} min={xs[0]*1000:7.1f} p50={p50*1000:7.1f} p90={p90*1000:7.1f} max={xs[-1]*1000:7.1f} ms")
+    print(f"{'':46s} all(ms)={[round(x*1000, 1) for x in xs]}")
+
+
+def update_block(key, arm, n, tag):
+    xs = []
+    for i in range(n):
+        dt, p = run(["doc", "update", key, "--title", f"{tag}-{arm}-{i}", "--json"], TIP, extra=OLD if arm == "old" else None)
+        assert json.loads(p.stdout).get("updated") is True, p.stdout
+        xs.append(dt)
+    return xs
+
+
+def main():
+    print("== setup state")
+    run(["doc", "find", "--limit", "1", "--json"], TIP)  # index current
+    print("counts at start:", counts())
+
+    print("\n== timing: `codescout doc update <key> --title T --json`, fresh process each, spawn to exit")
+    # key e6a-0 is edited by the old arm, e6a-1 by the derived arm; each pass runs its blocks in the order shown
+    for label, order in (("run 1 (old block, then derived block)", ("old", "derived")), ("run 2 (derived block, then old block)", ("derived", "old"))):
+        print(f"-- {label}")
+        res = {}
+        for arm in order:
+            run(["doc", "find", "--limit", "1", "--json"], TIP)  # make the index current before the block
+            res[arm] = update_block("e6a-0" if arm == "old" else "e6a-1", arm, 10, label[:5].replace(" ", ""))
+        for arm in ("old", "derived"):
+            show(f"update by key, {arm} arm", res[arm])
+
+    print("\n== timing with the index made current (untimed `doc find`) right before each timed update")
+    for arm in ("old", "derived"):
+        xs = []
+        for i in range(10):
+            run(["doc", "find", "--limit", "1", "--json"], TIP)
+            dt, p = run(["doc", "update", "e6a-0" if arm == "old" else "e6a-1", "--title", f"cur-{arm}-{i}", "--json"], TIP, extra=OLD if arm == "old" else None)
+            assert json.loads(p.stdout).get("updated") is True, p.stdout
+            xs.append(dt)
+        show(f"update by key after a find, {arm} arm", xs)
+
+    print("\n== old-catalog row counts around one write")
+    before = counts()
+    run(["doc", "update", "e6a-2", "--body", "derived body", "--json"], TIP)
+    after = counts()
+    print("derived update --body  before:", before, "\n                       after: ", after)
+    before = counts()
+    run(["doc", "update", "e6a-3", "--body", "old body", "--json"], TIP, extra=OLD)
+    after = counts()
+    print("old-arm update --body  before:", before, "\n                       after: ", after)
+    before = counts()
+    run(["doc", "update", "e6a-2", "--title", "count-derived", "--json"], TIP)
+    after = counts()
+    print("derived update  before:", before, "\n                after: ", after)
+    before = counts()
+    run(["doc", "update", "e6a-3", "--title", "count-old", "--json"], TIP, extra=OLD)
+    after = counts()
+    print("old-arm update  before:", before, "\n                after: ", after)
+
+    for k in ("e6a-4", "e6a-5"):
+        run(["doc", "create", "--kind", "note", "--title", k, "--rel-path", f"docs/timing/{k}.md", "--body", "b", "--json"], TIP)
+    before = counts()
+    _, p = run(["call", "doc", json.dumps({"action": "delete", "id": "e6a-4", "force": True})], TIP)
+    after = counts()
+    print("derived delete (a row at the path)\n   answer:", p.stdout.strip().replace("\n", " ")[:170], "\n   before:", before, "\n   after: ", after)
+    print("   file gone:", not os.path.exists(f"{TIP}/docs/timing/e6a-4.md"))
+    before = counts()
+    _, p = run(["call", "doc", json.dumps({"action": "delete", "id": "e6a-5", "force": True})], TIP, extra=OLD)
+    after = counts()
+    print("old-arm delete\n   answer:", p.stdout.strip().replace("\n", " ")[:170], "\n   before:", before, "\n   after: ", after)
+    before = counts()
+    _, p = run(["call", "doc", json.dumps({"action": "delete", "id": "probes", "force": True})], TIP)
+    after = counts()
+    print("derived delete of a committed file with no old row (key probes)\n   answer:", p.stdout.strip().replace("\n", " ")[:170], "\n   before:", before, "\n   after: ", after)
+    print("   file gone:", not os.path.exists(f"{TIP}/docs/PROBES.md"))
+
+    print("\n== derived update from the linked worktree (key release, a committed document)")
+    run(["doc", "find", "--limit", "1", "--json"], WT)
+    before = counts()
+    dt, p = run(["doc", "update", "release", "--title", "worktree title", "--json"], WT)
+    after = counts()
+    print("answer:", p.stdout.strip().replace("\n", " ")[:170], f"({dt*1000:.0f} ms, on an index made current by the `find` just before)")
+    print("before:", before, "\nafter: ", after)
+    g = subprocess.run(["git", "diff", "--stat", "--", "docs/RELEASE.md"], cwd=WT, capture_output=True, text=True).stdout.strip()
+    h = subprocess.run(["git", "diff", "--stat", "--", "docs/RELEASE.md"], cwd=TIP, capture_output=True, text=True).stdout.strip()
+    print("worktree git diff --stat:", g or "(none)")
+    print("main git diff --stat:    ", h or "(none)")
+
+    print("\n== box writes")
+    _, _ = run(["box", "e6abox", "add", "--title", "main entry", "--kind", "friction", "--text", "body", "-"], TIP, stdin="body\n")
+    before = counts()
+    wt_head0 = subprocess.run(["git", "rev-parse", "HEAD"], cwd=WT, capture_output=True, text=True).stdout.strip()
+    main_head0 = subprocess.run(["git", "rev-parse", "HEAD"], cwd=TIP, capture_output=True, text=True).stdout.strip()
+    dt, p = run(["box", "e6abox", "add", "--title", "second entry", "--kind", "friction", "--text", "body", "-"], WT, stdin="body\n")
+    after = counts()
+    wt_head1 = subprocess.run(["git", "rev-parse", "HEAD"], cwd=WT, capture_output=True, text=True).stdout.strip()
+    main_head1 = subprocess.run(["git", "rev-parse", "HEAD"], cwd=TIP, capture_output=True, text=True).stdout.strip()
+    print(f"box add from the worktree ({dt*1000:.0f} ms): {p.stdout.strip()!r}")
+    print("   worktree HEAD moved:", wt_head0 != wt_head1, " main HEAD moved:", main_head0 != main_head1)
+    print("   before:", before, "\n   after: ", after)
+    for label, cwd, entry in (("worktree", WT, "first-entry"), ("main checkout", TIP, "main-entry")):
+        before = counts()
+        xs = []
+        for i in range(10):
+            dt, p = run(["box", "e6abox", "now", entry, "--text", "body", "-"], cwd, stdin=f"state {i}\n")
+            xs.append(dt)
+        after = counts()
+        show(f"box now, {label} (first run {xs[0]*1000:.0f} ms)", xs)
+        print("   last answer:", p.stdout.strip().replace("\n", " | "))
+        print("   before:", before, "\n   after: ", after)
+    g = subprocess.run(["git", "status", "--short", "--", "docs/trackers/streams/e6abox"], cwd=WT, capture_output=True, text=True).stdout.strip()
+    h = subprocess.run(["git", "status", "--short", "--", "docs/trackers/streams/e6abox"], cwd=TIP, capture_output=True, text=True).stdout.strip()
+    print("worktree status of the box folder:", g)
+    print("main status of the box folder:    ", h)
+
+
+main()
+```

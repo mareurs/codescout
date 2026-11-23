@@ -428,11 +428,22 @@ main checkout's catalog instead of a wholesale fork:
 ### Opted-in checkout
 <!-- serves: librarian.merge_worktree -->
 
-`update` takes `id` as a key and edits the file in the session's own checkout: from a linked
-worktree it edits the worktree's file and forks nothing, with no shadow row, `worktree_fork`
-event or `worktree_of` link. `params`, `commit_refresh` and an entry-prefix claim live in the
-old catalog, so the main checkout applies them to the document's existing row and refuses when
-it has none, and a worktree refuses them (run them in the main checkout).
+On an opted-in checkout `update` and `delete` take `id` as a key and resolve it over the derived
+index. They edit the file in the session's own checkout: from a linked worktree that is the
+worktree's file, and nothing forks (no shadow row, `worktree_fork` event or `worktree_of`
+link). Their only catalog write keeps an existing old row at that path in step (`delete` drops
+it with its cascade), and they record no `field_patch`. `create` (so a box `add`), typed
+events, `params`, link rows and the typed actions still use the old catalog: `params`,
+`commit_refresh` and an entry-prefix claim apply in the main checkout to the document's existing
+row and are refused when it has none, and a worktree refuses them (run them in the main
+checkout). `delete` refuses an id whose file is gone.
+`CODESCOUT_DERIVED_WRITES=0`, read once at server start (once per CLI process), sends all of
+this back to the old arm.
+
+Box writes (`add`, `now`, `edit`, `close`, `supersede`, `reaffirm`, `promote`, `end`) also run
+from a linked worktree there, in the worktree's own folder, for an unbatched box only. A batched
+box is written only from the main checkout. An unbatched `commit: new-entries` add made in a
+worktree commits on the worktree's branch.
 
 ## Archiving / Moving Trackers
 <!-- serves: doc.move, doc.delete -->
@@ -472,9 +483,9 @@ the next `reindex` mints a fresh id for the new one — with no graft, so the ev
 with the old row.
 
 To remove an artifact entirely, `doc(action="delete", id=...)` deletes the file **and**
-the catalog row in one step, cascading (FK `ON DELETE CASCADE`) to its augmentation,
+the catalog row, cascading (FK `ON DELETE CASCADE`) to its augmentation,
 links, observations and events — no orphaned rows. The artifact must live under a managed
-workspace root; a missing file is tolerated (the row is still dropped). Prefer `move` for relocation — `delete` is irreversible.
+workspace root; a missing file is tolerated (row dropped) unless the checkout opted in. Prefer `move` for relocation — `delete` is irreversible.
 ## Common Mistakes
 
 | Mistake | Fix |
