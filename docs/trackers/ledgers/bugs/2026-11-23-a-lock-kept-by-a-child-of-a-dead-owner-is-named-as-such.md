@@ -20,7 +20,7 @@ unverified: that the walk of /proc took more than 400 ms in the failing gate run
 
 **Evidence:** The gate output above, lean lane, run of 2026-11-23 about 11:00 UTC. The gate ran with 6 sessions on one machine, in the RAM tier.
 
-**Fix:** In part, `f1a36444c` (patch-id 60343f8bd216b5abb744487094495cb2ff8e5716). `render` now says a search that the time limit cut and that found nothing "stopped early and found none", and the test accepts that statement in place of the child, so a cut no longer reads as a complete answer and no longer fails the test. A miss with no such statement still fails it. The time limit and the ascending pid order stay as they were. With the limit at 1 ms (a local edit, reverted) the test failed before the change and passes after it. The first full gate run after the change was green on all four lanes (`LEAN=0`).
+**Fix:** In part, `f1a36444c` (patch-id 60343f8bd216b5abb744487094495cb2ff8e5716). `render` now says a search that the time limit cut and that found nothing "stopped early and found none", and the test accepts that statement in place of the child, so a cut no longer reads as a complete answer and no longer fails the test. A miss with no such statement still fails it. The time limit and the ascending pid order stay as they were. With the limit at 1 ms (a local edit, reverted) the test failed before the change and passes after it. The first full gate run after the change was green on all four lanes (`LEAN=0`). Full gate runs since, all with `LEAN=0` and the test green: 3 (2026-11-23, after `f1a36444c`, `1275927fd` and `b43813292`). Before the change the test failed in 2 of 4 full gate runs.
 
 **Tests added:** None.
 
