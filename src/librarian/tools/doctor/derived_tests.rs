@@ -800,6 +800,9 @@ fn rooted(text: &str, root: &std::path::Path) -> String {
 /// `<N>d old` (it moves with the clock); every other byte of the serialized rows is pinned by
 /// its SHA-256, and each row's check, id and path are spelled out so a failure says which
 /// row moved.
+///
+/// Re-pinned when the doctor remedies stopped citing `tracker-conventions` sections: a row whose
+/// remedy cited one carries the new remedy text. The doctor code changed in those strings only.
 #[tokio::test]
 async fn the_old_doctor_report_is_byte_identical_when_not_opted_in() {
     use sha2::{Digest, Sha256};
@@ -959,7 +962,7 @@ async fn the_old_doctor_report_is_byte_identical_when_not_opted_in() {
         .into_owned();
     let digest = format!("{:x}", Sha256::digest(normalized.as_bytes()));
     assert_eq!(
-        digest, "382f226bcd5eaf9152f58a2730a49e9ba1d55e3266385d9462fd38f423e2f97c",
+        digest, "0127b2b72868e80f2349409006c1b0303305e9f1f8a0c7d695ca47d3caff80ed",
         "the old path's serialized rows changed; they now read:\n{normalized}"
     );
 }
