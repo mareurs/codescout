@@ -604,6 +604,80 @@ fn chain_runs_oldest_first_through_both_labels() {
     assert_eq!(successor(docs.doc_of(&k("2026-11-09-n")).unwrap()), None);
 }
 
+// mutation: `chain` resolves a key with `doc_of`, which refuses a key that other files share.
+#[test]
+fn chain_follows_decisions_whose_keys_are_also_a_plan_files_stem() {
+    // m supersedes o1; n supersedes m. A plan file shares the stem of each of the three decisions,
+    // so each key names two documents.
+    let docs = set(&[
+        (
+            &p("2026-11-01-o1"),
+            &dec(
+                "superseded",
+                "2026-11-05",
+                "closed: 2026-11-05\n",
+                "**Superseded by:** [[2026-11-05-m]]",
+            ),
+        ),
+        (
+            &p("2026-11-05-m"),
+            &dec(
+                "superseded",
+                "2026-11-09",
+                "closed: 2026-11-09\n",
+                "**Supersedes:** [[2026-11-01-o1]]\n\n**Superseded by:** [[2026-11-09-n]]",
+            ),
+        ),
+        (
+            &p("2026-11-09-n"),
+            &dec("open", "2026-11-09", "", "**Supersedes:** [[2026-11-05-m]]"),
+        ),
+        (
+            "docs/plans/2026-11-01-o1.md",
+            "---\ntitle: plan\n---\nthe plan\n",
+        ),
+        (
+            "docs/plans/2026-11-05-m.md",
+            "---\ntitle: plan\n---\nthe plan\n",
+        ),
+        (
+            "docs/plans/2026-11-09-n.md",
+            "---\ntitle: plan\n---\nthe plan\n",
+        ),
+    ]);
+    for key in ["2026-11-01-o1", "2026-11-05-m", "2026-11-09-n"] {
+        assert!(
+            matches!(docs.index.resolve(&k(key)), Resolution::Many(_)),
+            "the setup: {key} is ambiguous"
+        );
+    }
+    let want = vec![k("2026-11-01-o1"), k("2026-11-05-m"), k("2026-11-09-n")];
+    for from in ["2026-11-01-o1", "2026-11-05-m", "2026-11-09-n"] {
+        assert_eq!(chain(&docs, &k(from)), want, "from {from}");
+    }
+}
+
+// mutation: `decision_of` picks a document that is not a decision, or one of two decisions.
+#[test]
+fn chain_stops_at_a_key_that_names_two_decisions() {
+    // `2026-11-05-m` exists in two boxes: the walk cannot tell which one n replaced.
+    let docs = set(&[
+        (
+            "docs/trackers/streams/a/2026-11-05-m.md",
+            &dec("open", "2026-11-05", "", ""),
+        ),
+        (
+            "docs/trackers/streams/b/2026-11-05-m.md",
+            &dec("open", "2026-11-05", "", ""),
+        ),
+        (
+            &p("2026-11-09-n"),
+            &dec("open", "2026-11-09", "", "**Supersedes:** [[2026-11-05-m]]"),
+        ),
+    ]);
+    assert_eq!(chain(&docs, &k("2026-11-09-n")), vec![k("2026-11-09-n")]);
+}
+
 fn history_docs() -> DocSet {
     let bug = "---\ntitle: bug\nclosed: 2026-11-20\n---\nbody\n";
     set(&[
