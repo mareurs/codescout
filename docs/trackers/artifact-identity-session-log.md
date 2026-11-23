@@ -10,7 +10,7 @@ entry_prefix:
 - F
 - W
 entry_high_water_F: 39
-entry_high_water_W: 19
+entry_high_water_W: 20
 ---
 
 # Session Log — Artifact Identity (internal uid, portable key)
@@ -164,6 +164,7 @@ entry_high_water_W: 19
 | W-17 | 2026-11-18 | high | a reviewer asks for the test of a documented guarantee | a non-derived v3 file seeded as a derived index; a stale skip reason kept as Current | validated |
 | W-18 | 2026-11-20 | high | re-scout at the real base before planning the contract half | `id` removal that would strand 71 documents, every cross-repo item and every non-opted-in repo; a peer file reading `id` with no fallback | validated |
 | W-19 | 2026-11-20 | high | independent Opus plan review before any task, claims re-verified against the code | a producer-first task order that ends Task 1 red and breaks production memory boxes; a uniqueness check placed where the connection is closed; a dead condition | validated |
+| W-20 | 2026-11-23 | high | re-scout at the tree the previous slice left, before rewriting outline tasks | a derived create that drops rows R11 keeps; an ensure_old_row that cannot serve create; foreign-key failures for mutates edges and link destinations; an indexer stop aimed at a test-only call | validated |
 
 ---
 
@@ -1531,6 +1532,16 @@ Also seen: the doc comment of `ToolContext::current_project` (`src/librarian/too
 **Counterfactual:** Executed as written, Task 1 would have ended red on the DEFAULT gate lane and left production memory boxes broken for four tasks, and the cost would have surfaced at the whole-branch review or later.
 
 **Applied:** Plan E4c-2 (`9b51aa3e874a52f5`) was reordered consumers-first (Tasks 1-2), `find_derived.rs` and the `current` map carry the uniqueness facts, and the dead condition was removed.
+
+## W-20 — A re-scout of the tree E6a left found that four E6b outlines would fail on rows, foreign keys or a test-only call site
+
+**Valid:** dated 2026-11-23
+
+**Observed:** Plan E6 (`af5196ac4c191ac3`) wrote Tasks 7 to 14 as outlines against tree `47cbdba84` and required a fresh scout before E6b. Two read-only Opus scouts at `080908d9c` (the tree E6a left) found about 30 drift items; the controller re-checked the four that block a task. Task 7 lets a derived `create` stop writing its row, which R11 and Task 12 forbid until the whole umbrella reads derived, and which breaks the E6a test `a_typed_write_after_a_create_and_a_derived_update_still_resolves`. `ensure_old_row(ctx, &WriteTarget)` cannot serve `create` (a new file is not in the index), must hash the session path rather than `WriteTarget.old_id`, and must mint a slug (`entry_cite` references `artifact(slug)`). The door skips only `field == "id"` (`doc_ref.rs:124`), so `link`'s `src_id`/`dst_id` and `event_create`'s nested refs still resolve through rows; `artifact_link` and `event_edges.dst_artifact_id` need a row at every end (`schema.sql:34-35`, `:118`). Only one production old-indexer call exists (`tools/reindex.rs:489`; the plan's second site is `#[cfg(test)]`). `scope::derived_members` covers only the session's first umbrella, and doctor's `not_run` covers only the two key checks. Five E6b files changed on experiments after `080908d9c`.
+
+**Counterfactual:** Dispatched as written, Task 7 would end red on an E6a test, Task 9 and Task 10 would hit foreign-key failures for `mutates` edges and link destinations, and Task 12 would target a test-only call site; each would surface as a failed implementer round or at the whole-branch review.
+
+**Applied:** Findings in `docs/research/data/2026-11-23-e6b-seams-after-e6a.md`; the E6b tasks are rewritten from them before the first dispatch.
 
 ## Template for new entries
 
