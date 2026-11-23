@@ -35,13 +35,41 @@ class Refusal(Exception):
     """The verb refuses to write; the message is the reason."""
 
 
-def provenance_section(pairs, branch):
-    """The section text for `pairs` of `(sha, patch_id)`, with no final newline."""
+def provenance_section(pairs, branch, kept=None):
+    """The section text for `pairs` of `(sha, patch_id)`, with no final newline.
+
+    `kept` maps a SHA to the `(sha line, patch-id line, patch-id)` already in the entry. A commit
+    that stays keeps its SHA line as a person wrote it (the branch and any note after it), and its
+    patch-id line when the id is the same; a changed id gets a fresh line.
+    """
+    kept = kept or {}
     lines = [HEADING, ""]
     for sha, patch_id in pairs:
-        lines.append(f"{SHA_PREFIX} `{sha}` (`{branch}`)")
-        lines.append(f"{PATCH_PREFIX} `{patch_id}`")
+        old_sha, old_patch, old_id = kept.get(sha, (None, None, None))
+        lines.append(old_sha or f"{SHA_PREFIX} `{sha}` (`{branch}`)")
+        if old_patch and old_id == patch_id:
+            lines.append(old_patch)
+        else:
+            lines.append(f"{PATCH_PREFIX} `{patch_id}`")
     return "\n".join(lines)
+def backticked(line):
+    """The text of the first backtick pair in `line`, else None."""
+    parts = line.split("`")
+    return parts[1] if len(parts) >= 3 else None
+
+
+def kept_bullets(lines):
+    """`{sha: (sha line, patch-id line, patch-id)}` for each pair of bullets in `lines`."""
+    kept = {}
+    for i, line in enumerate(lines):
+        if line.lstrip().startswith(SHA_PREFIX):
+            sha = backticked(line)
+            following = lines[i + 1] if i + 1 < len(lines) else ""
+            if sha and following.lstrip().startswith(PATCH_PREFIX):
+                kept[sha] = (line, following, backticked(following))
+    return kept
+
+
 
 
 def fence_run(text):
@@ -71,12 +99,13 @@ def fence_flags(lines):
     return flags
 
 
-def plan_edit(body, section):
-    """The `(old, new)` for `codescout.box.edit` that puts `section` in `body`.
+def plan_edit(body, pairs, branch):
+    """The `(old, new)` for `codescout.box.edit` that puts the provenance of `pairs` in `body`.
 
     With a `## Fix provenance` heading outside a fence, `old` is that heading and the pair bullets
-    under it, and the lines after them stay. Without one, `old` is the shortest run of trailing
-    lines that occurs once in `body`, and `new` is that run, one blank line, then the section.
+    under it, and the lines after them stay; a commit that is already there keeps its bullets
+    (see `provenance_section`). Without a heading, `old` is the shortest run of trailing lines
+    that occurs once in `body`, and `new` is that run, one blank line, then the section.
     """
     if not body.strip():
         raise Refusal("the entry body is empty; write its sections first")
@@ -93,13 +122,14 @@ def plan_edit(body, section):
         ):
             i += 1
             end = i
-        return "\n".join(lines[start:end]), section
+        region = lines[start:end]
+        return "\n".join(region), provenance_section(pairs, branch, kept_bullets(region))
     tail = body.rstrip("\n").split("\n")
     for n in range(1, len(tail) + 1):
         old = "\n".join(tail[-n:])
         if body.count(old) == 1:
             break
-    return old, old + "\n\n" + section
+    return old, old + "\n\n" + provenance_section(pairs, branch)
 
 
 def parse(argv):
@@ -166,7 +196,7 @@ def write_provenance(argv):
             branch = codescout.git.branch()
         except codescout.CodescoutError:
             raise Refusal("HEAD is detached, so the branch is unknown: pass --branch B")
-    old, new = plan_edit(entry.get("body") or "", provenance_section(pairs, branch))
+    old, new = plan_edit(entry.get("body") or "", pairs, branch)
     codescout.box.edit(key, old, new)
     print(key)
 

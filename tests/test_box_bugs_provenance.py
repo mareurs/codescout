@@ -21,6 +21,7 @@ KEY = "2026-11-23-a-bug"
 REFUSAL = "NOT DONE — "
 SHA_A, PID_A = "a" * 40, "1" * 40
 SHA_B, PID_B = "b" * 40, "2" * 40
+SHA_C, PID_C = "c" * 40, "3" * 40
 BODY = "**Summary:** s\n\n**Fix:** f\n"
 
 
@@ -45,7 +46,12 @@ class FakeCodescout(types.ModuleType):
         self.rows = [{"id": "e1", "abs_path": f"/repo/{BOX_DIR}/{KEY}.md", "title": "a bug"}]
         self.finds = []
         self.edits = []
-        self.patch_ids = {"a1": (SHA_A, PID_A), "b2": (SHA_B, PID_B), "a1x": (SHA_A, PID_A)}
+        self.patch_ids = {
+            "a1": (SHA_A, PID_A),
+            "b2": (SHA_B, PID_B),
+            "a1x": (SHA_A, PID_A),
+            "c3": (SHA_C, PID_C),
+        }
         self.current_branch = "experiments"
 
         class Doc:
@@ -253,3 +259,36 @@ def test_a_refusal_of_the_core_edit_is_relayed_as_not_done(world, monkeypatch, c
     code, out = run(world, monkeypatch, capsys, KEY, "a1")
     assert code == 2
     assert out.startswith(REFUSAL) and "entry is read-only here" in out
+
+
+ANNOTATED = (
+    "**Summary:** s\n\n## Fix provenance\n\n"
+    f"- **SHA:** `{SHA_A}` (`experiments`) (part 1, the line numbers)\n"
+    f"- **patch-id:** `{PID_A}`\n"
+    f"- **SHA:** `{SHA_C}` (`experiments`) (part 2)\n"
+    f"- **patch-id:** `{PID_C}`\n\n## References\n"
+)
+
+
+def test_a_rerun_with_the_same_commits_changes_nothing(world, monkeypatch, capsys):
+    world.body = ANNOTATED
+    code, _ = run(world, monkeypatch, capsys, KEY, "a1", "c3")
+    assert code == 0
+    assert world.body == ANNOTATED
+
+
+def test_a_commit_that_stays_keeps_what_a_person_wrote_on_its_bullet(world, monkeypatch, capsys):
+    world.body = ANNOTATED
+    run(world, monkeypatch, capsys, KEY, "a1", "b2")
+    assert f"- **SHA:** `{SHA_A}` (`experiments`) (part 1, the line numbers)\n" in world.body
+    assert f"- **SHA:** `{SHA_B}` (`experiments`)\n- **patch-id:** `{PID_B}`\n" in world.body
+    assert SHA_C not in world.body
+    assert world.body.endswith("\n## References\n")
+
+
+def test_a_wrong_recorded_patch_id_is_corrected_and_the_annotation_stays(
+    world, monkeypatch, capsys
+):
+    world.body = ANNOTATED.replace(PID_A, "0" * 40)
+    run(world, monkeypatch, capsys, KEY, "a1", "c3")
+    assert world.body == ANNOTATED
