@@ -47,6 +47,7 @@ Occurrences seen by the artifact-identity session (2026-11-22), all in ./scripts
 
 - E5a gate run 3 or 4 on integration db5a0b044 (load average above 100), 10.653 s.
 - Merge gate on c6f9596d0 (experiments 399f8f209 into integration/identity-e4-e8-20261117), DEFAULT lane only (LEAN passed it), 10.705 s, while a subagent ran cargo in the same worktree.
+- 2026-11-23, gate on a clean detached worktree at experiments 5654565d2, DEFAULT lane only (LEAN passed), second run of that gate on that tree (the first died at link time with the RAM tier full). Seen only as the name in the GATE FAILURES block, so no duration is known; the Python lane ran beside the Rust lanes and another session ran a gate at the same time. Alone afterwards the test passed 11 of 11 (0.45 s to 0.47 s), on a quiet host, which a racy test also does.
 
 So the failure is not tied to one tree; both runs were under heavy parallel load. The companion test worktree_remove_script::the_worktree_remove_suite_passes failed once in the same E5a gate series (44.067 s).
 
