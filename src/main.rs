@@ -461,6 +461,15 @@ enum Commands {
     },
 }
 
+/// Parse the command line after the one help grammar is applied: a final `help` on a leaf command
+/// asks for that command's help (see `codescout::cli::help_grammar`).
+fn cli_from(args: Vec<std::ffi::OsString>) -> Result<Cli, clap::Error> {
+    Cli::try_parse_from(codescout::cli::help_grammar::rewrite_trailing_help(
+        &Cli::command(),
+        args,
+    ))
+}
+
 // `--env` is only parsed by the cfg(unix) `Mux` subcommand; dead on Windows.
 #[cfg_attr(not(unix), allow(dead_code))]
 fn parse_env_kv(s: &str) -> Result<(String, String), String> {
@@ -504,7 +513,7 @@ async fn run_main() -> Result<()> {
     // Load a startup dotenv (opt-in) so the MCP launcher needs no env injection.
     codescout::config::load_startup_env();
 
-    let cli = Cli::parse();
+    let cli = cli_from(std::env::args_os().collect()).unwrap_or_else(|e| e.exit());
 
     match cli.command {
         Commands::Start {
@@ -859,4 +868,38 @@ async fn run_main() -> Result<()> {
     }
 
     Ok(())
+}
+#[cfg(test)]
+mod tests {
+    use super::cli_from;
+    use clap::error::ErrorKind;
+
+    fn kind(args: &[&str]) -> Option<ErrorKind> {
+        cli_from(args.iter().map(std::ffi::OsString::from).collect())
+            .err()
+            .map(|e| e.kind())
+    }
+
+    #[test]
+    fn real_cli_rewrites_leaves_and_spares_box() {
+        // A leaf command prints its help for a final `help`.
+        for leaf in ["index", "hot-view", "call"] {
+            assert_eq!(
+                kind(&["codescout", leaf, "help"]),
+                Some(ErrorKind::DisplayHelp),
+                "`codescout {leaf} help` must print the help of `{leaf}`"
+            );
+        }
+        // `box` owns its `help` word: it parses as a box call, not as clap's help.
+        assert_eq!(kind(&["codescout", "box", "help"]), None);
+        assert_eq!(
+            kind(&["codescout", "box", "frictions", "help", "note"]),
+            None
+        );
+        // A group is answered by clap itself, as before.
+        assert_eq!(
+            kind(&["codescout", "doc", "help", "find"]),
+            Some(ErrorKind::DisplayHelp)
+        );
+    }
 }
