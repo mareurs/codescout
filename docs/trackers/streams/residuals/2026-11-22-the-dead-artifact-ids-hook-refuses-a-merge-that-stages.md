@@ -16,3 +16,23 @@ status_since: 2026-11-22
 What worked: commit the same resolved tree with `experiments` as the first parent (`git checkout -b integ <experiments-sha>`, `git merge --no-ff --no-commit <feature>`, `git read-tree --reset -u <resolved-tree>`, `git commit`); the staged set is then the feature's own files and the hook passes. Fast-forward `experiments` afterwards: a fast-forward stages nothing in the shared index.
 
 Open: repoint the 42 citations (`codescout box repoint`, `scripts/repoint_files.py`) so the next merge in the other direction does not hit the same refusal.
+
+**Measured 2026-11-23** (`codescout audit-doc-refs --no-emit-tracker --fail-on never --json --project .` over the default globs, filtered as the hook filters: `ref_kind` artifact_id, verdict `artifact_missing`, severity high; 27 s). The whole repository holds 31 dead citations of 13 distinct ids in 23 files, not 42 of 9 (that count was for the files one merge changed). One id (the first row of the list below) is cited 11 times (plans, specs and the lifecycle-line tracker of 2026-11-01 to 2026-11-22); the others once to four times. All 13 are bug ids. 11 of the 13 are the sha256 of `/home/marius/work/claude/codescout/docs/issues/<old file>.md` (recovered by hashing every path of `git log --all`); 2 (the rows marked UNTRACED below) match no historic path under that root and have not been traced. None of the 11 old file names exists in the tree today under the same name or the same slug, and the bugs-box entries carry no record of where they came from: the migration retitled them (the old `2026-10-31-eight-lib-tests-fail-under-16-to-1-cpu-...` is `2026-11-22-eight-lib-tests-fail-when-the-suite-runs-on-cores`, which a plan already cites by path). Only 1 of the 11 (the worktree-remove suite) matches by slug prefix. So the repoint is a title match plus a read of each pair, not a mechanical rewrite, and the citing files are other sessions' plans and research notes. The refusal applies only to a commit that stages one of those files, and the merge-into-a-feature-branch case has the workaround above.
+
+The 13 ids, the number of citations of each, and the old file each one hashes to (a fenced block, so the hook reads it as a deliberate mention):
+
+```
+20927ccfe293c34e 11  docs/issues/2026-10-31-eight-lib-tests-fail-under-16-to-1-cpu-oversubscription-through-wall-clock-windows.md
+b9eec23561e3299b  3  docs/issues/2026-10-16-tracker-conventions-write-sections-are-declared-but-unreachable.md
+7579b32b1cd2362f  3  docs/issues/2026-08-27-guide-topics-are-atomic-nodes-in-an-unmodelled-graph.md
+5fb6548e80e7ad81  2  docs/issues/2026-11-17-cutover-held-field-rule-counts-a-field-held-when-its-key-and-value-occur-anywhere-in-one-line.md
+75cf05ec401150d3  2  docs/issues/2026-11-17-event-also-mutates-and-superseded-by-take-only-hex-ids-and-fail-as-a-foreign-key-error.md
+67d5983be664de6a  2  docs/issues/2026-11-14-doc-move-that-renames-a-stem-rewrites-no-oldkey-citation.md
+9cc05c1207754967  2  UNTRACED
+20227b72a01125b4  1  UNTRACED
+c77c2a6e63c3fe86  1  docs/issues/2026-08-14-atomic-write-rename-not-detected-by-file-watchers.md
+4e7ec7bfc047ac7b  1  docs/issues/2026-11-10-symbols-stale-ranges-after-source-formatting.md
+3c919d925fa383fe  1  docs/issues/2026-11-12-worktree-remove-suite-failed-once-in-the-gate-with-exit-2-before-any-signal.md
+24f1f923d02614a6  1  docs/issues/2026-11-14-nested-worktree-routing-fix-for-entry-update-probably-does-not-apply-on-windows-path-spellings.md
+47e51f455165c4ed  1  docs/issues/2026-11-18-a-linked-worktrees-language-server-answers-first-after-23-s-and-compiles-the-workspace-into-a-fresh-target.md
+```
