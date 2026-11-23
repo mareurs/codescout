@@ -36,6 +36,6 @@ status_since: 2026-11-23
 **Evidence:** As of 2026-11-23:
 - `src/legibility/mod.rs:10-19`: `enum Defect { OverBudgetBody, UnMappableFile }`, with the doc line that `NameCollision` was retired on 2026-06-13.
 - `src/legibility/mod.rs:231-238` (`index_lane`): `over_budget_bodies` and `un_mappable_files` only.
-- `src/legibility/mod.rs:242`: `CODE_FAMILIES` still lists `'ambiguous_name_path'` for the recorder lane's score; `score_and_rank` (`:281`) builds candidates from structural defects only.
+- `src/legibility/mod.rs:242`: `CODE_FAMILIES` still lists `'ambiguous_name_path'` for the recorder lane's score; `score_and_rank` (`:290`) builds candidates from structural defects only.
 - `src/legibility/mod.rs:494-515`: the guard test `index_lane_does_not_flag_name_collisions` (a `Debug` and a `Display` `fmt` on one type give zero defects).
 - `src/symbol/query.rs:805`: `find_unique_symbol_by_name_path`, the resolver behind `edit_code`.
