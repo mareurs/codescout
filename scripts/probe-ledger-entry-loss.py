@@ -25,7 +25,7 @@ nor a reservation row into frontmatter.
 So this probe is **structurally blind to params-backed ledgers** — which is the
 population anyone reaching for a loss probe will care about. The proof that it is blind
 rather than merely weak is the incident that motivated the ADR this was built to test
-(`d66562ed420391a8`): `tool-usage-patterns`' T ledger went from 19 rows to 1 on
+(`docs/adrs/2026-09-21-tracker-state-splits-by-recoverability-not-by-shape.md (deleted; git log --all -- docs/adrs/2026-09-21-tracker-state-splits-by-recoverability-not-by-shape.md finds it)`): `tool-usage-patterns`' T ledger went from 19 rows to 1 on
 2026-08-16, and here it computes as a **negative** gap. A negative gap is reported as
 `mark-below-live`, i.e. as a stale instrument — never as loss. The probe reports that
 ledger clean.
@@ -733,7 +733,8 @@ def render(tree: Tree, pairs, unenumerable, meta, selfcheck, show_all: bool) -> 
     print("    augmentation.rs:1507), reached only from append_entry.rs:183's PROSE branch. The")
     print("    params allocator (augmentation.rs:770-771) writes no mark. This probe is")
     print("    STRUCTURALLY BLIND to params-backed ledgers. The incident that motivated ADR")
-    print("    d66562ed420391a8 — tool-usage-patterns' T ledger dropping 19 rows to 1 on")
+    print("    docs/adrs/2026-09-21-tracker-state-splits-by-recoverability-not-by-shape.md (deleted; git log --all -- docs/adrs/2026-09-21-tracker-state-splits-by-recoverability-not-by-shape.md finds it)")
+    print("    — tool-usage-patterns' T ledger dropping 19 rows to 1 on")
     print("    2026-08-16 — computes here as a NEGATIVE gap and is reported clean. An all-zero")
     print("    gap column is evidence about the prose half only.")
     print()

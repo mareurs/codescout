@@ -1306,7 +1306,7 @@ pub struct PendingIndexRow {
 ///
 /// **Both variants name an EXPLICIT target; neither infers one.** That distinction is
 /// the whole reason this is an enum rather than `Option<String>`:
-/// `docs/trackers/ledgers/adr/2026-11-23-a-tool-repairs-an-input-with-one-correct-reading-runs-it-and.md` § *The boundary*
+/// `docs/adrs/2026-07-10-repair-and-continue-input-handling.md (deleted; git log --all -- docs/adrs/2026-07-10-repair-and-continue-input-handling.md finds it)` § *The boundary* (the decision is now `docs/trackers/ledgers/adr/2026-11-23-a-tool-repairs-an-input-with-one-correct-reading-runs-it-and.md`)
 /// permits accepting an explicit write target and forbids guessing one, and
 /// `None` would have re-admitted exactly the state [`PendingIndexRow`]'s own doc
 /// says must stay unrepresentable — a row with no anchor at all.
@@ -1689,8 +1689,8 @@ fn free_prefix_suggestions(
 ///
 /// **Declared, never derived, and that is the whole point.** Locating the block by
 /// matching `render_template`'s static header instead would be auto-*guessing* a
-/// write target, which `docs/trackers/ledgers/adr/2026-11-23-a-tool-repairs-an-input-with-one-correct-reading-runs-it-and.md`
-/// § *The boundary* forbids: an absent `index_after_line` is absent input, not
+/// write target, which `docs/adrs/2026-07-10-repair-and-continue-input-handling.md (deleted; git log --all -- docs/adrs/2026-07-10-repair-and-continue-input-handling.md finds it)`
+/// § *The boundary* forbids (the decision is now `docs/trackers/ledgers/adr/2026-11-23-a-tool-repairs-an-input-with-one-correct-reading-runs-it-and.md`): an absent `index_after_line` is absent input, not
 /// malformed input, and that ADR reserves the teaching error for absent. The
 /// derivation is also only safe because the header happens to be unique in today's
 /// bodies — a property of the corpus rather than of the scheme, and the very
@@ -5702,7 +5702,7 @@ mod tests {
     /// worse, not better, by reading one frontmatter block two ways. What is NOT
     /// acceptable is holding the agreement in a doc comment — this project has paid
     /// for prose-enforced co-change contracts before
-    /// (`docs/trackers/ledgers/adr/2026-11-23-codescout-embed-owns-the-remote-dense-embedding-transport.md`, where a duplicated
+    /// (`docs/adrs/2026-07-25-embedding-transport-boundary.md (deleted; git log --all -- docs/adrs/2026-07-25-embedding-transport-boundary.md finds it)`, where a duplicated
     /// `reqwest` client carried "Mirrors the codescout-embed RemoteEmbedder guard" and
     /// cost 48 needlessly-compiled crates). This test is the mechanism that comment
     /// stood in for.

@@ -114,7 +114,7 @@ pub fn open_db(project_root: &Path) -> Result<Connection> {
 
     // Migration: the principal's second axis, and the call's START instant (v0.12).
     //
-    // `agent_id` — the ADR `docs/trackers/ledgers/adr/2026-11-23-a-subagent-is-a-principal-its-identity-is-the-session-id.md` decides
+    // `agent_id` — the ADR `docs/adrs/2026-09-14-a-subagent-is-a-principal.md (deleted; git log --all -- docs/adrs/2026-09-14-a-subagent-is-a-principal.md finds it)` (now `docs/trackers/ledgers/adr/2026-11-23-a-subagent-is-a-principal-its-identity-is-the-session-id.md`) decides
     // that "a principal is `(session_id, agent_id)`", and this table recorded only the
     // first axis. NULL here is deliberately AMBIGUOUS between two real states and must
     // not be read as either alone: "recorded before this column existed", and "no agent
