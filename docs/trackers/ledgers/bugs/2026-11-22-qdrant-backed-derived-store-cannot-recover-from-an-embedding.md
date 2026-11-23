@@ -1,12 +1,14 @@
 ---
 kind: entry
-status: open
+status: fixed
 title: Qdrant-backed derived store cannot recover from an embedding-dimension change
+closed: 2026-11-23
 created: 2026-11-22
 entry_kind: bug
 log:
 - '2026-11-22 open created codescout:71d13fb6-69a1-4c81-a031-75bc3b531573'
-status_since: 2026-11-22
+- '2026-11-23 open -> fixed codescout:71d13fb6-69a1-4c81-a031-75bc3b531573'
+status_since: 2026-11-23
 ---
 
 **Summary:** On a checkout whose derived vector store is Qdrant (the per-checkout collection `{cfg}derived_chunks_<basename>_<hash>`), an embedding model change that changes the vector dimension leaves the store unusable until someone deletes the collection by hand. Every derived upsert is refused, the markers of the old model stay, and every `reindex` embeds the whole derived corpus again. Who is affected: any opted-in checkout on the Qdrant backend that swaps to a model of another dimension. It is not a regression: the old Qdrant artifact store (`src/librarian/artifact_store.rs`, `QdrantArtifactStore::ensure`, ~399) has the same limit. It is loud: `doc(find, semantic)` returns a recoverable refusal that names the collection. The sqlite-vec backend recovers by itself (`SqliteVecDerivedStore::upsert` recreates the table and forgets the markers on a new dimension).
@@ -24,3 +26,7 @@ status_since: 2026-11-22
 **Tests added:** none yet. The fix needs: a store double that reports dimension N, a service of dimension M, and an assertion that the reindex forgets the markers, recreates the store, and then lands every chunk; a mutation that recreates before forgetting must fail an ordering test; plus an ignored live-Qdrant test beside `derived_vectors_qdrant.rs`'s existing one.
 
 **Resume:** implement the two trait methods and the pre-embed probe in `reindex_derived::run`, test first.
+
+## Closed
+
+Fixed by E5c Task 1 on integration/identity-e4-e8-20261117: 3dfbca5c3 (patch-id 0721fe1423d6) and 39837be24 (patch-id 7ba0f4530ccd), merged as fast-forward to 47cbdba84. reindex_derived::run probes the store dimension (embedding a probe string when the embedder has not learned its width), forgets the markers, then recreates the store; the loop stops after the first batch with a dimension error. Verified: unit tests with an in-memory store double and the real sqlite-vec store, full gate green on 47cbdba84, clippy with server-stack clean. NOT verified: the live-Qdrant test (ignored, no server on this machine), and the Qdrant error wording was read from the qdrant-client 1.17 source, not from a running server. Tracked in the local box identity-e5-e8 residuals.
