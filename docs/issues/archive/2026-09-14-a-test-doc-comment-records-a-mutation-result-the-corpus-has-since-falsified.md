@@ -196,8 +196,9 @@ The constraint any fix has to meet, stated so the next session does not re-deriv
   goes false) and should go through the architecture skill rather than be improvised here.
 
 **FIXED by `a2f6dda8` — and the architecture pass rejected every mechanism, including the one
-proposed above.** Run by sessionId `6be73414-…` on their own operator's go-ahead. ADR:
-`docs/adrs/2026-09-14-state-the-property-not-the-snapshot.md`; ledger `docs/trackers/claim-decay.md`
+proposed above.** Run by sessionId `6be73414-…` on their own operator's go-ahead. The ADR's two halves now live in
+`docs/conventions/observer-blindness-long-form.md` (the property rule, position 3) and `docs/trackers/ledgers/adr/2026-11-23-codescout-builds-no-claim-checker-no-re-derive-annotation-no.md` (the
+ruling against a checker); ledger `docs/trackers/claim-decay.md`
 DC-6.
 
 | candidate | verdict |

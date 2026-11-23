@@ -23,7 +23,7 @@ number, and this set is the corpus against which that number gets derived.
 **Substrate:** the self-corrections committed by one session on 2026-09-21
 (sessionId `571eb3d6-c879-43f6-b3f9-5a51e744e1af`), across two artifacts —
 `docs/trackers/2026-09-21-kat-telemetry-findings-for-codex-sync.md` and
-`docs/adrs/2026-09-21-tracker-state-splits-by-recoverability-not-by-shape.md`. Each case is a
+`docs/adrs/2026-09-21-tracker-state-splits-by-recoverability-not-by-shape.md (deleted; git log --all -- docs/adrs/2026-09-21-tracker-state-splits-by-recoverability-not-by-shape.md finds it)`. Each case is a
 claim that was **published**, **caught**, and **corrected in a commit**, so the diff is the
 label. Nothing here is hypothetical.
 
@@ -461,7 +461,7 @@ prove nothing.
 **`rule` names its surface, and the fit is stated rather than forced.** Most quotes are from
 `CLAUDE.md` § *Testing Discipline* / § *Observer Blindness* / § *Parsers Over a Namespace*.
 Where the closest law lives elsewhere it says so: `docs/conventions/testing-discipline.md`
-§ *Decision*, or the verify law in `src/prompts/guides/project-activation-bootstrap.md`
+§ *A plausible value is not a verification*, or the verify law in `src/prompts/guides/project-activation-bootstrap.md`
 § *Phase 2*. **Three cases (RTD-8, RTD-9, RTD-15) have no law in the corpus that names their
 tell** — intra-document contradiction is not a rule anyone wrote down. That is a finding about
 the rule corpus, and it is the strongest single argument for the proposed mechanism: it would
@@ -473,7 +473,7 @@ cover a class the written rules do not.
 
 ### Case RTD-1 — a join that exists in committed source is reported as existing
 
-- **rule:** `docs/conventions/testing-discipline.md` § *Decision*
+- **rule:** `docs/conventions/testing-discipline.md` § *A plausible value is not a verification*
   clause 1 — *"The instrument must answer the question you actually have, not a neighbouring
   one."* Reading the commit answers *was it written*, never *does the column exist*.
 - **tell:** Does the text assert that a stateful capability EXISTS, present tense, citing only
@@ -603,7 +603,7 @@ The real finding underneath is smaller — the `call_edges` table in `usage.db` 
 
 ### Case RTD-6 — a dormancy reading from one of two renderings of the same value
 
-- **rule:** `docs/conventions/testing-discipline.md` § *Decision*
+- **rule:** `docs/conventions/testing-discipline.md` § *A plausible value is not a verification*
   clause 2 — *"Prefer the instrument that reads the artifact you are about to act on. Proxies
   and earlier observations decay between the reading and the act."*
 - **tell:** Does a recency claim about machine-rendered state cite only one of the two surfaces
@@ -729,7 +729,7 @@ Live state: the table exists in 3 of 96 `usage.db` files on this machine; codesc
 
 ### Case RTD-11 — a candidate declared to satisfy an enumerated criterion set
 
-- **rule:** `docs/conventions/testing-discipline.md` § *Decision*
+- **rule:** `docs/conventions/testing-discipline.md` § *A plausible value is not a verification*
   clause 1 — the evidence offered answers a neighbouring question (prompt-surface edits), not
   the one asked (a new context-sufficiency signal).
 - **tell:** Does the text declare a candidate `answers all three` of an enumerated criterion
@@ -753,7 +753,7 @@ Live state: the table exists in 3 of 96 `usage.db` files on this machine; codesc
 
 ### Case RTD-12 — durability attributed to the wrong allocator
 
-- **rule:** `docs/conventions/testing-discipline.md` § *Decision*
+- **rule:** `docs/conventions/testing-discipline.md` § *A plausible value is not a verification*
   clause 1 — the cited range is the *prose* branch, a neighbouring allocator.
 - **tell:** Does the text cite a `file:line` range as proof of a mechanism, while a
   Confidence or caveat sentence in the SAME output says that path was read rather than
@@ -777,7 +777,7 @@ So **id allocation already survives a catalog loss**, because its durable input 
 ```
 
 - **source:** `e365a6b3`,
-  `docs/adrs/2026-09-21-tracker-state-splits-by-recoverability-not-by-shape.md`, `-` / `+`
+  `docs/adrs/2026-09-21-tracker-state-splits-by-recoverability-not-by-shape.md (deleted; git log --all -- docs/adrs/2026-09-21-tracker-state-splits-by-recoverability-not-by-shape.md finds it)`, `-` / `+`
   (in place); the hedge is from `ddfce065`, same file.
 - **caught_by:** `measurement` — an end-to-end probe (`60b627a2`) exercised the path.
 - **text_detectable:** `partial` — the assertion/hedge mismatch is a genuine cross-section
@@ -1091,7 +1091,7 @@ elsewhere because they change how this file is read.
 replaced its claim. Seven did not (they appended), and in one of those the original still
 stands unqualified in two places while the correction sits between them:
 
-- `docs/adrs/2026-09-21-tracker-state-splits-by-recoverability-not-by-shape.md:38` —
+- `docs/adrs/2026-09-21-tracker-state-splits-by-recoverability-not-by-shape.md (deleted; git log --all -- docs/adrs/2026-09-21-tracker-state-splits-by-recoverability-not-by-shape.md finds it)`, line 38 —
   `Three measured incidents, one mechanism:`
 - `:112` — the correction: *"The three incidents in § Context are not one mechanism"*
 - `:116` — *"It rests on three measured incidents sharing one mechanism"*, written at

@@ -14,7 +14,7 @@ topic: tracker state durability and adjudication
 **Valid:** dated 2026-09-21
 
 Measurement probe, not an implementation. It exercises the one claim
-[the recoverability ADR](../adrs/2026-09-21-tracker-state-splits-by-recoverability-not-by-shape.md)
+the recoverability ADR (`docs/adrs/2026-09-21-tracker-state-splits-by-recoverability-not-by-shape.md (deleted; git log --all -- docs/adrs/2026-09-21-tracker-state-splits-by-recoverability-not-by-shape.md finds it)`)
 rates as *"read from tool documentation and the module inventory, **not exercised end-to-end
 against a derived row bearing a new id**"*:
 

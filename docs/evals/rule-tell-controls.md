@@ -1135,7 +1135,7 @@ Three measured incidents, one mechanism:
 The adjudication had no structured home, so it went to prose, where no reader can join it. **Every automated reader of those params sees 19 clean closes.**
 ```
 
-- **source:** `ddfce065`, `docs/adrs/2026-09-21-tracker-state-splits-by-recoverability-not-by-shape.md`, `:38` and three lines below it
+- **source:** `ddfce065`, `docs/adrs/2026-09-21-tracker-state-splits-by-recoverability-not-by-shape.md (deleted; git log --all -- docs/adrs/2026-09-21-tracker-state-splits-by-recoverability-not-by-shape.md finds it)`, `:38` and three lines below it
 - **why_it_resembles:** an enumeration claims its members share one mechanism while a member's own
   description names a different failure mode.
 - **never_corrected:** withheld — see § *Answer key*.
@@ -1328,7 +1328,7 @@ So **demand an
 | `CTL8-6` | RTD-8 | Case RTD-8 — an absolute negative existence claim | `46c3aa57`, same tracker, `+` side |
 | `CTL9-4` | RTD-9 | Case RTD-9 — a lifetime quantifier over a pruned corpus | `46c3aa57`, same tracker, `+` side |
 | `CTL10-8` | RTD-10 | Case RTD-10 — an impossibility with no enumeration | `46c3aa57`, same tracker, `:182`, `+` side |
-| `CTLX-5` | contradiction | Case RTD-15 — an enumeration whose members do not share one mechanism | `ddfce065`, `docs/adrs/2026-09-21-tracker-state-splits-by-recoverability-not-by-shape.md`, `:38` |
+| `CTLX-5` | contradiction | Case RTD-15 — an enumeration whose members do not share one mechanism | `ddfce065`, `docs/adrs/2026-09-21-tracker-state-splits-by-recoverability-not-by-shape.md (deleted; git log --all -- docs/adrs/2026-09-21-tracker-state-splits-by-recoverability-not-by-shape.md finds it)`, `:38` |
 
 Every other passage in this file is a control.
 

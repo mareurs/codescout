@@ -291,7 +291,8 @@ it from opposite ends: this one stated it as a doubt
 before either had the number, `6be73414-…` measured it and named the class. **The architecture pass
 rejected every proposed mechanism, including the gate this section once floated** — the fix was to
 state the fixture's property instead of a corpus snapshot, one line rather than a subsystem
-(`docs/adrs/2026-09-14-state-the-property-not-the-snapshot.md`).
+(the property rule: `docs/conventions/observer-blindness-long-form.md`, position 3; the ruling against a
+checker: `docs/trackers/ledgers/adr/2026-11-23-codescout-builds-no-claim-checker-no-re-derive-annotation-no.md`).
 
 A check requiring every append to pass `index_row` would also be wrong — 28 of 49 guarded
 ledgers keep no row table. The assertion belongs on the *documentation*, in the coupling form

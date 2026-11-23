@@ -63,7 +63,7 @@ Spread across three ADRs:
 ```
 8  docs/trackers/ledgers/adr/2026-11-23-the-legibility-scan-measures-only-language-agnostic-defects.md
 5  docs/trackers/ledgers/adr/2026-11-23-the-mux-is-the-single-owner-of-a-workspace-s-language-server.md
-5  docs/adrs/2026-06-11-kotlin-lsp-upgrade-decoupled-from-sharing.md
+5  docs/adrs/2026-06-11-kotlin-lsp-upgrade-decoupled-from-sharing.md (deleted; git log --all -- docs/adrs/2026-06-11-kotlin-lsp-upgrade-decoupled-from-sharing.md finds it)
 ```
 
 A scoped run over the human-facing surfaces surfaces the same class from

@@ -4494,8 +4494,8 @@ owed; the clause it confirms is already shipped.
 
 **Rests on:** the six cache paths enumerated under
 `~/.claude*/plugins/cache/sdd-misc-plugins/codescout-companion/{1.19.7,1.19.8}/`, and
-`docs/conventions/testing-discipline.md`, whose Decision clause 1
-this violates verbatim.
+`docs/conventions/testing-discipline.md` (§ *A plausible value is not a verification*), whose first
+clause this violates verbatim.
 
 ## R-128 — Enumerate the call sites of a must-call function and look for the absentee — it finds what a pairwise diff cannot
 
