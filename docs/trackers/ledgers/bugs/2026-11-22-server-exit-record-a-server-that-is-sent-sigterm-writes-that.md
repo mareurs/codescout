@@ -51,3 +51,5 @@ Occurrences seen by the artifact-identity session (2026-11-22), all in ./scripts
 So the failure is not tied to one tree; both runs were under heavy parallel load. The companion test worktree_remove_script::the_worktree_remove_suite_passes failed once in the same E5a gate series (44.067 s).
 
 Another occurrence, 2026-11-23, session 5443bcbc: `./scripts/gate.sh` at tree `970827aa6` (experiments), lean lane only, 10.402 s; the default lane passed 13040 of 13040 and the lean lane failed this one test of 12942. The commit changes `src/cli/trackers.rs`, `src/librarian/tracker_migration/plan.rs` and their tests, none on the path of this test (`git diff --name-only`). Alone, in the lean flags, three times in a row: 4 of 4 pass in about 2.7 s. The other slow tests of that lane took 15 s to 52 s.
+
+Another occurrence, 2026-11-23: ./scripts/gate.sh at E5c head fcd818e0f (branch feat/e5c-umbrella-status-20261122), lean and default lanes both, 10.38 s, panic at tests/server_exit_record.rs:142, under load from other sessions on this machine. The gate rerun on 47cbdba84 passed both lanes (13519 and 13617 tests), so the failure did not recur.
