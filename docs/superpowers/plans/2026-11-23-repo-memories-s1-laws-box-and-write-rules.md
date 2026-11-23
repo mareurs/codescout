@@ -127,7 +127,7 @@ Built: one `write:` line right after the `statuses:` line, in the text form and 
 
 ## Phase B — after E6a is on `experiments` (see the order section first)
 
-### Task B1: Close the cycle between the box domain module and the CLI
+### Task B1: Close the cycle between the box domain module and the CLI — DONE `b6a756136`
 
 **Files:**
 - Create: `src/librarian/lifecycle/listing.rs`
@@ -145,7 +145,7 @@ Built: one `write:` line right after the `statuses:` line, in the text form and 
 - [ ] **Step 4: Run** `scripts/with-slot.sh cargo test --lib -- listing:: boxes:: memory::intent`. Expected: PASS, the guard included.
 - [ ] **Step 5: Close the residual.** First file points 2 and 3 of the residual (`linked_worktree` re-derives `CurrentProject`; `DocDoor.root()` differs between routes; check first whether E6a's `box_root` change closed point 3) as one new residual with `codescout box residuals add --kind residual`. Then `codescout box residuals close box-domain-module-memory-intent done --text reason -` with one paragraph: point 1 is fixed by this commit; the rest moved to the new residual (name its key). Commit the code and the residual files: `refactor(box): rows and the liveness rule move to librarian::lifecycle::listing, so memory::intent no longer imports the CLI`.
 
-### Task B2: Anchors on every kind a box declares in `anchored_kinds`
+### Task B2: Anchors on every kind a box declares in `anchored_kinds` — DONE `642463daf`
 
 **Files:**
 - Modify: `src/librarian/tools/lifecycle_anchors.rs` (`write_anchors`, as E6a left it: replace the `meta.entry_kind != DECISION` gate with the schema's `holds_anchors`; load the schema of the entry's collection with the loader `places_as_entry` already uses)
@@ -167,7 +167,7 @@ Built: one `write:` line right after the `statuses:` line, in the text form and 
 - [ ] **Step 4: Run** the same filter. Expected: PASS.
 - [ ] **Step 5: Commit** `feat(box): an entry of any kind the readme lists in anchored_kinds takes anchors; decision stays the default`.
 
-### Task B3: The entry cap: split on add, refuse growth on edit and now, report bytes
+### Task B3: The entry cap: split on add, refuse growth on edit and now, report bytes — DONE `638af9741`
 
 **Files:**
 - Modify: `src/memory/intent/boxes.rs` (`file_entry`, `rewrite_entry`, `written`, `BoxInfo`)
@@ -198,7 +198,7 @@ The cap on `edit` and `now`: in `rewrite_entry`, when `status` is `None` (so not
 - [ ] **Step 4: Run** the same filter, then `scripts/with-slot.sh cargo test --lib -- cli::boxes`. Expected: PASS.
 - [ ] **Step 5: Commit** `feat(box): entry_cap splits an add by its sections into an index and child entries, refuses an edit or now that grows past it, and every write answer names its bytes`.
 
-### Task B4: The contract in `memory(box=…, action="list")`
+### Task B4: The contract in `memory(box=…, action="list")` — DONE `7d1181fd1`
 
 **Files:**
 - Modify: `src/memory/intent/boxes.rs` (`listing`; carry the schema's contract into `BoxInfo` when `open_box` builds it)
@@ -214,7 +214,7 @@ The cap on `edit` and `now`: in `rewrite_entry`, when `status` is `None` (so not
 - [ ] **Step 4: Run** the same filter. Expected: PASS.
 - [ ] **Step 5: Commit** `feat(box): memory(box=…, list) carries the write contract`.
 
-### Task B5: S1 — the `laws` box and the split of `gotchas`
+### Task B5: S1 — the `laws` box and the split of `gotchas` — DONE `62b4853f9`, `46fb958d3`
 
 **Files:**
 - Create: `docs/trackers/ledgers/laws/readme.md` (through `doc(create)`, collection mode)
@@ -232,7 +232,7 @@ The cap on `edit` and `now`: in `rewrite_entry`, when `status` is `None` (so not
 - [ ] **Step 4: Measure the pass rule of S1.** Write a recipe in the `debug` box (`codescout box debug add --kind recipe`, fields `question`, `run`, `blind_spot`) with a Python script that reuses the anchor join of `memory-architecture-session-log:F-3` and, for each anchor path of the 44 missed `(pair, gotchas)` combinations, counts the `laws` entries whose `anchors` hold that path (parse the frontmatter list; an anchor renders as `path[#symbol] sha256:…`). Pass: no path maps to more than 3 entries.
 - [ ] **Step 5: Record** the result as an entry of `memory-architecture-session-log` (`codescout call doc '{"action":"append_entry","id":"b16df8e5e53a7a60","id_prefix":"F" or "W",…}'`, the shape of F-3), and a dated paragraph under `## Amendments` of the proposal: "S1 ran on <date>: <result>". Commit the box, the stub, the recipe and the log by pathspec.
 
-### Task B6: The duplicate check by anchor and by meaning, with `distinct_from`
+### Task B6: The duplicate check by anchor and by meaning, with `distinct_from` — DONE `71c08608e` (the words layer only; see the ADR amendment of 2026-11-23)
 
 **Files:**
 - Modify: `src/memory/intent/boxes.rs` (`NewBoxEntry`, `file_entry`, `Entry`, `live_entries`, two constants)
@@ -261,7 +261,7 @@ The check, in `file_entry`, after the exact-title check and before `doc(create)`
 - [ ] **Step 4: Run** the same filter. Expected: PASS.
 - [ ] **Step 5: Commit** `feat(box): add refuses a near-duplicate by anchor or by meaning, names it, and takes distinct_from; related entries come back with the answer`.
 
-### Task B7: Gate, record and hand over to phase C
+### Task B7: Gate, record and hand over to phase C — DONE `2fc35a965`
 
 - [ ] **Step 1:** `./scripts/gate.sh` with `run_in_background=true`; wait for the wake. Expected: green. A red that is not this plan's goes to `codescout box bugs` (search first).
 - [ ] **Step 2:** Add a dated paragraph under `## Amendments` of the proposal: what S1 and S1.5 built and the commits (SHA and patch-id). Do **not** run `reaffirm`: the entry is a proposal, and it stays `proposed` until S2 decides it.
