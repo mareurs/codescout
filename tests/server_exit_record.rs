@@ -49,8 +49,9 @@ struct Server {
 }
 
 /// A real server on `project`, its state redirected into `state` so nothing here touches the
-/// developer's live slots, ledgers or catalog (see tests/cross_process_write_lock.rs).
-async fn start_server(project: &Path, state: &Path) -> Server {
+/// developer's live slots, ledgers or catalog (see tests/cross_process_write_lock.rs). Nothing has
+/// been sent to it yet.
+fn spawn_server(project: &Path, state: &Path) -> Server {
     let librarian_ws = state.join("workspace.toml");
     std::fs::write(&librarian_ws, "").unwrap();
     let mut child = Command::new(binary_path())
@@ -64,25 +65,8 @@ async fn start_server(project: &Path, state: &Path) -> Server {
         .stderr(std::process::Stdio::null())
         .spawn()
         .expect("spawn codescout");
-    let mut stdin = child.stdin.take().unwrap();
-    let mut stdout = BufReader::new(child.stdout.take().unwrap());
-    send(
-        &mut stdin,
-        &serde_json::json!({
-            "jsonrpc": "2.0", "id": 1, "method": "initialize",
-            "params": {"protocolVersion": "2024-11-05", "capabilities": {},
-                       "clientInfo": {"name": "test", "version": "0.1"}}
-        }),
-    )
-    .await;
-    tokio::time::timeout(Duration::from_secs(30), recv_id(&mut stdout, 1))
-        .await
-        .expect("no initialize response within 30 s");
-    send(
-        &mut stdin,
-        &serde_json::json!({"jsonrpc": "2.0", "method": "notifications/initialized", "params": {}}),
-    )
-    .await;
+    let stdin = child.stdin.take().unwrap();
+    let stdout = BufReader::new(child.stdout.take().unwrap());
     let pid = child.id().expect("a running child has a pid");
     Server {
         child,
@@ -90,6 +74,30 @@ async fn start_server(project: &Path, state: &Path) -> Server {
         _stdout: stdout,
         pid,
     }
+}
+
+/// A server from `spawn_server` that has finished the MCP handshake.
+async fn start_server(project: &Path, state: &Path) -> Server {
+    let mut server = spawn_server(project, state);
+    let stdin = server.stdin.as_mut().unwrap();
+    send(
+        stdin,
+        &serde_json::json!({
+            "jsonrpc": "2.0", "id": 1, "method": "initialize",
+            "params": {"protocolVersion": "2024-11-05", "capabilities": {},
+                       "clientInfo": {"name": "test", "version": "0.1"}}
+        }),
+    )
+    .await;
+    tokio::time::timeout(Duration::from_secs(30), recv_id(&mut server._stdout, 1))
+        .await
+        .expect("no initialize response within 30 s");
+    send(
+        stdin,
+        &serde_json::json!({"jsonrpc": "2.0", "method": "notifications/initialized", "params": {}}),
+    )
+    .await;
+    server
 }
 
 fn servers_dir(state: &Path) -> std::path::PathBuf {
@@ -175,6 +183,50 @@ async fn a_server_sent_sigterm_exits_while_its_client_still_holds_stdin_open() {
         server.stdin.is_some(),
         "the client's end of stdin was still open the whole time"
     );
+}
+/// A SIGTERM that reaches the server before its client has sent anything is handled like one after
+/// the handshake: the reason is written into the slot, and the process ends by itself although the
+/// client still holds stdin open. Without a handler the signal's default action ends the process
+/// with no exit on record.
+#[tokio::test]
+async fn a_sigterm_before_the_client_speaks_is_recorded_and_the_server_exits() {
+    let project = tempfile::tempdir().unwrap();
+    let state = tempfile::tempdir().unwrap();
+    let mut server = spawn_server(project.path(), state.path());
+    // The slot is published while the server is built, after its shutdown signals are registered,
+    // so a slot on disk means a SIGTERM is handled from then on.
+    let slot_path = servers_dir(state.path()).join(format!("{}.json", server.pid));
+    let mut published = false;
+    for _ in 0..300 {
+        if slot_path.exists() {
+            published = true;
+            break;
+        }
+        tokio::time::sleep(Duration::from_millis(100)).await;
+    }
+    if !published {
+        signal(server.pid, "KILL").await;
+        ended(&mut server).await;
+        panic!("the server published no slot within 30 s");
+    }
+    signal(server.pid, "TERM").await;
+    let status = match tokio::time::timeout(Duration::from_secs(30), server.child.wait()).await {
+        Ok(status) => status.unwrap(),
+        Err(_) => {
+            signal(server.pid, "KILL").await;
+            ended(&mut server).await;
+            panic!("the server did not exit within 30 s of SIGTERM while stdin was open");
+        }
+    };
+    let slot_after = slot(state.path(), server.pid);
+    assert!(
+        status.success(),
+        "a handled SIGTERM is a clean exit: {status:?}, slot {slot_after}"
+    );
+    assert_eq!(slot_after["exit"], "SIGTERM", "{slot_after}");
+    assert!(slot_after["exit_at"].is_string(), "{slot_after}");
+    // `server` still owns the client's end of stdin here, so it was open the whole time.
+    drop(server);
 }
 
 #[tokio::test]
