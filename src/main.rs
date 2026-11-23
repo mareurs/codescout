@@ -902,4 +902,15 @@ mod tests {
             Some(ErrorKind::DisplayHelp)
         );
     }
+    #[test]
+    fn call_keeps_a_help_that_names_a_tool() {
+        // `call <tool> help` is the door's own help word: clap must parse it, not print `call --help`.
+        for args in [
+            &["codescout", "call", "doc", "help"][..],
+            &["codescout", "call", "--project", ".", "doc", "help"][..],
+            &["codescout", "call", "nope", "help"][..],
+        ] {
+            assert_eq!(kind(args), None, "{args:?} must reach the call door");
+        }
+    }
 }

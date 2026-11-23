@@ -18,7 +18,10 @@ use std::ffi::OsString;
 ///   `help` word, and `box help` prints its own card;
 /// - `help` is the last argument and not the leaf's own name;
 /// - no `--` stands between the leaf and `help`, so `hot-view -- help` still names a collection;
-/// - the argument before `help` is not an option that takes a value (`--project help`).
+/// - the argument before `help` is not an option that takes a value (`--project help`);
+/// - nothing between the leaf and `help` is a positional word: in `call doc help` the `help` is
+///   the second word of a command that reads positionals (`call <tool> help`), and a script run
+///   by `py` reads its own arguments, so neither may lose that word to clap's help flag.
 pub fn rewrite_trailing_help(root: &Command, mut args: Vec<OsString>) -> Vec<OsString> {
     let n = args.len();
     if n < 3 || args[n - 1] != "help" {
@@ -44,12 +47,17 @@ pub fn rewrite_trailing_help(root: &Command, mut args: Vec<OsString>) -> Vec<OsS
     if leaf_at == 0 || leaf_at >= n - 1 || cmd.has_subcommands() || cmd.is_disable_help_flag_set() {
         return args;
     }
-    let between = &args[leaf_at + 1..n - 1];
-    if between.iter().any(|a| a == "--") {
-        return args;
-    }
-    if let Some(prev) = between.last().and_then(|a| a.to_str()) {
-        if takes_a_value_next(cmd, prev) {
+    let mut between = args[leaf_at + 1..n - 1].iter();
+    while let Some(a) = between.next() {
+        let Some(word) = a.to_str() else {
+            return args;
+        };
+        // `--`, `-` and any word that is not an option are positionals of the leaf.
+        if word == "--" || !word.starts_with('-') || word == "-" {
+            return args;
+        }
+        if takes_a_value_next(cmd, word) && between.next().is_none() {
+            // The option's value is the final `help` itself (`--project help`).
             return args;
         }
     }
@@ -142,6 +150,17 @@ mod tests {
     #[test]
     fn double_dash_keeps_help_as_a_value() {
         same(&["t", "leaf", "--", "help"]);
+    }
+    #[test]
+    fn a_positional_before_help_is_not_rewritten() {
+        same(&["t", "leaf", "doc", "help"]);
+        same(&["t", "leaf", "--json", "doc", "help"]);
+        // A script read from stdin (`py - help`) keeps its `help` argument.
+        same(&["t", "leaf", "-", "help"]);
+        assert_eq!(
+            run(&["t", "leaf", "--project", ".", "help"]),
+            ["t", "leaf", "--project", ".", "--help"]
+        );
     }
 
     #[test]
