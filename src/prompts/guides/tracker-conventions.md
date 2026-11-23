@@ -6,8 +6,8 @@ A tracker file directly under `docs/trackers/` is not a box, nor is one in its `
 
 ## Citing
 
-- `[[key]]` cites a document; cite one of its entries as `[[key:TOKEN]]`: a bare token can be ambiguous. `[[repo/key]]` and `[[repo/key:TOKEN]]` cite across repositories.
-- A key is a file stem in lowercase; a `readme.md` takes its folder's name.
+- `[[key]]` cites a document, `[[key:TOKEN]]` one of its entries. A bare token is safe only inside its own document. `[[repo/key]]` and `[[repo/key:TOKEN]]` cite across repos.
+- A key is a lowercase file stem; `readme.md` takes its folder's name.
 
 ## Two entry lines the server reads
 

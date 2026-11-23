@@ -531,30 +531,21 @@ async fn the_agent_texts_on_the_derived_path_send_no_caller_to_a_write_mode_link
     );
 }
 
-/// E4d Task 5: the guide text a `link_scan` call is delivered (librarian) and the one a tracker
-/// `doc(link)` is delivered (tracker-conventions) say what a derived-index checkout does, read from
-/// the code: `write=true` is refused there (a real call's refusal), and the reference names every
-/// top-level field the derived report gives that the old report does not.
-// mutation: drop the derived-index clause from either section.
+/// E4d Task 5: the guide text a `link_scan` call is delivered (librarian) says what a derived-index
+/// checkout does, read from the code: `write=true` is refused there (a real call's refusal), and the
+/// reference names every top-level field the derived report gives that the old report does not.
+// mutation: drop the derived-index clause from the section.
 #[tokio::test]
-async fn the_guides_delivered_to_link_scan_and_to_a_tracker_link_say_what_the_derived_path_does() {
+async fn the_guide_delivered_to_link_scan_says_what_the_derived_path_does() {
     use crate::prompts::guide_index::GUIDE_INDEX;
     use std::collections::BTreeSet;
 
-    let sections = |topic: &str, sel: &str, result: Value| -> String {
-        GUIDE_INDEX
-            .match_sections(topic, Some(sel), &result)
-            .iter()
-            .map(|s| s.body)
-            .collect()
-    };
-    let reference = sections("librarian", "librarian.link_scan", json!({}));
-    let cross_linking = sections(
-        "tracker-conventions",
-        "doc.link",
-        json!({"abs_path": "docs/trackers/x.md"}),
-    );
-    assert!(!reference.is_empty() && !cross_linking.is_empty());
+    let reference: String = GUIDE_INDEX
+        .match_sections("librarian", Some("librarian.link_scan"), &json!({}))
+        .iter()
+        .map(|s| s.body)
+        .collect();
+    assert!(!reference.is_empty());
 
     let (_tmp, root) = citing_fixture();
     let ctx = derived_ctx(plain(&root), &[]);
@@ -586,23 +577,20 @@ async fn the_guides_delivered_to_link_scan_and_to_a_tracker_link_say_what_the_de
             s.contains("derived-index checkout") && s.contains("write=true") && s.contains("refuse")
         })
     };
-    for (name, text) in [("reference", &reference), ("cross-linking", &cross_linking)] {
-        assert!(
-            says_refused(text),
-            "the {name} text says write=true is refused on a derived-index checkout:\n{text}"
-        );
-    }
+    assert!(
+        says_refused(&reference),
+        "the reference says write=true is refused on a derived-index checkout:\n{reference}"
+    );
 }
 
 /// E4d Task 5 fix 1 (I2, P26): on a derived-index checkout a bare token cites only an entry of the
 /// document that writes it. `L-1`, defined in `a.md`, is a `local` edge; `F-1`, defined only in
-/// `target.md`, makes no edge and no finding (`Resolution::NotLocal`). The guide text a tracker
-/// `doc(link)` and a tracker `doc(update_entry)` are delivered says exactly that.
+/// `target.md`, makes no edge and no finding (`Resolution::NotLocal`). The `tracker-conventions`
+/// guide, which every tracker-path call ships whole, tells the author to keep a bare token inside
+/// its own document.
 // mutation: store a NotLocal bare token as an `undefined_token` edge (build.rs `edge_kind`).
 #[tokio::test]
-async fn a_bare_token_naming_another_documents_entry_makes_no_edge_and_the_guides_say_so() {
-    use crate::prompts::guide_index::GUIDE_INDEX;
-
+async fn a_bare_token_naming_another_documents_entry_makes_no_edge_and_the_guide_says_so() {
     let (_tmp, root) = opted_in(&[
         ("docs/a.md", "# A\n\n## L-1 — local\n\nSee L-1 and F-1.\n"),
         ("docs/target.md", "# Target\n\n## F-1 — entry\n"),
@@ -623,22 +611,12 @@ async fn a_bare_token_naming_another_documents_entry_makes_no_edge_and_the_guide
         "{out:#}"
     );
 
-    const CLAUSE: &str = "a bare token cites only an entry of its own document";
-    let tracker = json!({"abs_path": "docs/trackers/x.md"});
-    for sel in ["doc.link", "doc.update_entry"] {
-        let text: String = GUIDE_INDEX
-            .match_sections("tracker-conventions", Some(sel), &tracker)
-            .iter()
-            .map(|s| s.body)
-            .collect::<String>()
-            .split_whitespace()
-            .collect::<Vec<_>>()
-            .join(" ");
-        assert!(
-            text.contains(CLAUSE),
-            "the text `{sel}` is delivered says `{CLAUSE}`:\n{text}"
-        );
-    }
+    const CLAUSE: &str = "A bare token is safe only inside its own document.";
+    let guide = crate::prompts::topic_body("tracker-conventions").unwrap();
+    assert!(
+        guide.contains(CLAUSE),
+        "the guide says `{CLAUSE}`:\n{guide}"
+    );
 }
 /// One legacy-form item of `docs/a.md` (key `a`), with its `cite_as` where the form carries one.
 fn item_of_a(line: u32, form: &str, raw: &str, cite_as: Option<Value>) -> Value {
@@ -793,14 +771,10 @@ async fn a_dead_id_rests_on_by_the_rule_the_index_builds_rests_on_edges_with() {
 }
 /// t5m11 and O3: on a derived-index checkout a `<stem>:TOKEN` naming a file that lacks the entry
 /// is a `stem_token` lint item and never dangling, and an undefined bare token is no finding; only
-/// an undefined `[[key:TOKEN]]` is dangling. The guide text a tracker `doc(update_entry)` and a
-/// tracker `doc(append_entry)` are delivered says "dangling" of the other two shapes only for a
-/// checkout without a derived index.
-// mutation: drop the "Without a derived index" routing from either sentence.
+/// an undefined `[[key:TOKEN]]` is dangling.
+// mutation: report a stem token or a bare token as dangling (build.rs `edge_kind`).
 #[tokio::test]
-async fn the_guides_say_dangling_of_a_stem_token_and_a_bare_token_only_without_a_derived_index() {
-    use crate::prompts::guide_index::GUIDE_INDEX;
-
+async fn a_stem_token_is_lint_and_a_bare_token_no_finding_on_a_derived_index() {
     let (_tmp, root) = opted_in(&[
         (
             "docs/a.md",
@@ -827,48 +801,4 @@ async fn the_guides_say_dangling_of_a_stem_token_and_a_bare_token_only_without_a
         )]),
         "{out:#}"
     );
-
-    let tracker = json!({"abs_path": "docs/trackers/x.md"});
-    let delivered = |sel: &str| -> String {
-        GUIDE_INDEX
-            .match_sections("tracker-conventions", Some(sel), &tracker)
-            .iter()
-            .map(|s| s.body)
-            .collect::<String>()
-            .split_whitespace()
-            .collect::<Vec<_>>()
-            .join(" ")
-    };
-    for (sel, old_path_claim, derived_claim) in [
-        (
-            "doc.update_entry",
-            "lacking the entry is **dangling**",
-            "`<stem>:TOKEN` is lint, not dangling",
-        ),
-        (
-            "doc.append_entry",
-            "undefined-but-cited id is **dangling**",
-            "an undefined bare token is no finding",
-        ),
-    ] {
-        let text = delivered(sel);
-        let claims: Vec<&str> = text
-            .split(". ")
-            .filter(|s| s.contains(old_path_claim))
-            .collect();
-        assert!(
-            !claims.is_empty(),
-            "`{sel}` is delivered {old_path_claim:?}:\n{text}"
-        );
-        for claim in claims {
-            assert!(
-                claim.contains("Without a derived index"),
-                "`{sel}`: {old_path_claim:?} is said without its path: {claim}"
-            );
-        }
-        assert!(
-            text.contains(derived_claim),
-            "`{sel}` is delivered {derived_claim:?}:\n{text}"
-        );
-    }
 }

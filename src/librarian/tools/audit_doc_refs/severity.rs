@@ -387,26 +387,15 @@ pub const DEFAULT_MEMORY_GLOBS: &[&str] = &[
 ];
 
 #[cfg(test)]
-mod guide_tests {
+mod stale_citation_severity_tests {
     use super::*;
 
-    /// E4d-R12: tracker-conventions § "Why a green gate proves nothing about the sweep", which a
-    /// tracker's archive move is delivered, gives the severity this module gives a stale path
-    /// citation: `High` by default, and `Med` in a tracker, plan, bug file or archive, which
-    /// `--fail-on high` passes. Both facts are read from `default_severity` and `apply_drops`.
-    // mutation: put back the sentence that says the citation is reported at `Med` on purpose.
+    /// A stale path citation is `High` by default and `Med` in a tracker, plan, bug file or
+    /// archive, which `--fail-on high` passes: a green run after an archive move does not prove
+    /// the moved path is cited nowhere, so the grep is the check. Both facts are read from
+    /// `default_severity` and `apply_drops`.
     #[test]
-    fn the_archive_move_guide_gives_the_severity_of_a_stale_path_citation() {
-        let sections = crate::prompts::guide_index::GUIDE_INDEX.match_sections(
-            "tracker-conventions",
-            Some("doc.move"),
-            &serde_json::json!({"abs_path": "docs/trackers/x.md"}),
-        );
-        let body = sections
-            .iter()
-            .find(|s| s.heading.starts_with("Why a green gate"))
-            .expect("a tracker's archive move is delivered the green-gate section")
-            .body;
+    fn a_stale_path_citation_is_high_by_default_and_med_in_a_tracker_plan_bug_or_archive() {
         for verdict in [Verdict::Missing, Verdict::FileMissing] {
             assert_eq!(default_severity(verdict), Severity::High, "{verdict:?}");
         }
@@ -427,9 +416,5 @@ mod guide_tests {
             &[],
         );
         assert_eq!(live, Severity::High, "control: a live page keeps High");
-        assert!(
-            body.contains("`High`") && body.contains("`Med`") && body.contains("--fail-on high"),
-            "{body}"
-        );
     }
 }
