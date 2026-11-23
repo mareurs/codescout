@@ -457,6 +457,8 @@ mod tests {
                 fields: None,
             },
             &["src/a.rs".to_string()],
+            // `Pick X` anchors `src/a.rs#f`, which overlaps this whole-file anchor: declared different.
+            std::slice::from_ref(&key),
         )
         .await
         .unwrap_or_else(|e| panic!("add --anchor on an opted-in checkout: {e:#}"));

@@ -208,7 +208,7 @@ pub(crate) async fn box_add(
              git like any other file, by this repository's commit rule"
         ),
     });
-    for field in ["bytes", "entry_cap", "children", "split"] {
+    for field in ["bytes", "entry_cap", "children", "split", "related"] {
         if !created[field].is_null() {
             answer[field] = created[field].clone();
         }
@@ -270,6 +270,21 @@ pub(crate) async fn file_entry(
     box_key: &str,
     entry: &NewBoxEntry<'_>,
 ) -> Result<Value> {
+    file_entry_in(door, box_key, entry, &AddContext::default()).await
+}
+
+/// [`file_entry`] for an add that says more than the entry: the files its anchors point at and the
+/// keys of the live entries it declares different from itself ([`AddContext`]). After the exact-title
+/// check it refuses an anchor that a live entry already holds, with a [`NearDuplicate`] that names the
+/// entry and the file; then it files the entry. The answer lists the live entries a person might
+/// want to merge with as `related` (`{key, title, why}`, at most [`RELATED_SHOWN`]): an anchor match
+/// declared distinct, or a title that shares words with the new one.
+pub(crate) async fn file_entry_in(
+    door: &dyn DocDoor,
+    box_key: &str,
+    entry: &NewBoxEntry<'_>,
+    ctx: &AddContext<'_>,
+) -> Result<Value> {
     let bx = open_box(door, box_key, Opening::Write).await?;
     let kind = match (entry.kind, bx.entry_kinds.as_slice()) {
         (Some(kind), _) => kind.to_string(),
@@ -294,17 +309,168 @@ pub(crate) async fn file_entry(
         }
         .into());
     }
-    if let Some(cap) = bx.entry_cap {
-        if entry.body.len() > cap as usize {
-            return file_split(door, &bx, &kind, entry, cap, &live).await;
-        }
+    let (clashes, related) = near_entries(&bx, entry, ctx);
+    if !clashes.is_empty() {
+        return Err(NearDuplicate { matches: clashes }.into());
     }
-    let mut created = create_entry(door, &bx, &kind, entry.title, entry.body, entry).await?;
-    created["bytes"] = json!(entry.body.len());
-    if let Some(cap) = bx.entry_cap {
-        created["entry_cap"] = json!(cap);
+    let mut created = match bx.entry_cap {
+        Some(cap) if entry.body.len() > cap as usize => {
+            file_split(door, &bx, &kind, entry, cap, &live).await?
+        }
+        _ => {
+            let mut created =
+                create_entry(door, &bx, &kind, entry.title, entry.body, entry).await?;
+            created["bytes"] = json!(entry.body.len());
+            if let Some(cap) = bx.entry_cap {
+                created["entry_cap"] = json!(cap);
+            }
+            created
+        }
+    };
+    if !related.is_empty() {
+        created["related"] = json!(related);
     }
     Ok(created)
+}
+
+/// What an add says besides the entry itself.
+#[derive(Default)]
+pub(crate) struct AddContext<'a> {
+    /// The anchors of the new entry, as `--anchor` gives them (`path`, `path#symbol` or
+    /// `doc.md#heading`). A live entry that holds an anchor on the same file and the same fragment,
+    /// or one of them on the whole file, is a near-duplicate ([`anchors_overlap`]).
+    pub(crate) anchors: &'a [String],
+    /// The keys of live entries the caller declares different from the new one: an anchor that one of
+    /// them holds is not a duplicate.
+    pub(crate) distinct_from: &'a [String],
+}
+
+/// A live entry that holds an anchor of the new entry: its key, its title and the anchors it holds
+/// that overlap the new ones.
+#[derive(Debug)]
+pub(crate) struct NearMatch {
+    pub(crate) key: String,
+    pub(crate) title: String,
+    pub(crate) anchors: Vec<String>,
+}
+
+/// The refusal of [`file_entry_in`] for a new entry whose anchors a live entry already holds. Each
+/// route words it with its own remedy, as it words [`LiveDuplicate`].
+#[derive(Debug)]
+pub(crate) struct NearDuplicate {
+    pub(crate) matches: Vec<NearMatch>,
+}
+
+impl std::fmt::Display for NearDuplicate {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        let parts: Vec<String> = self
+            .matches
+            .iter()
+            .map(|m| {
+                format!(
+                    "`{}` (`{}`) already anchors {}",
+                    m.key,
+                    m.title,
+                    m.anchors.join(", ")
+                )
+            })
+            .collect();
+        write!(
+            f,
+            "a live entry holds the same anchor: {}",
+            parts.join("; ")
+        )
+    }
+}
+
+impl std::error::Error for NearDuplicate {}
+
+/// The most `related` entries an add answers with.
+const RELATED_SHOWN: usize = 3;
+
+/// Words that tell nothing about what a title is about.
+const TITLE_STOP_WORDS: &[&str] = &[
+    "the", "and", "for", "with", "that", "this", "from", "are", "not", "but", "its", "has", "have",
+    "was", "were", "into", "when", "than", "then", "them", "your", "can", "may", "all", "any",
+];
+
+/// The words of a title that carry meaning: lowercase, at least three letters, no stop word.
+fn title_words(title: &str) -> std::collections::BTreeSet<String> {
+    title
+        .split(|c: char| !c.is_alphanumeric())
+        .map(str::to_lowercase)
+        .filter(|w| w.chars().count() >= 3 && !TITLE_STOP_WORDS.contains(&w.as_str()))
+        .collect()
+}
+
+/// How many words two titles share, and whether that is enough to name one as related to the other:
+/// at least two words, and at least half of the words of the shorter title. Not calibrated against
+/// labelled pairs (task A3 of the plan waits for them), so it only ever feeds a hint, never a refusal.
+fn related_by_words(new_title: &str, other_title: &str) -> Option<usize> {
+    let (a, b) = (title_words(new_title), title_words(other_title));
+    let shared = a.intersection(&b).count();
+    (shared >= 2 && shared * 2 >= a.len().min(b.len())).then_some(shared)
+}
+
+/// The key of the entry file at `path`: its stem.
+fn entry_key_of(path: &str) -> String {
+    let name = path.rsplit('/').next().unwrap_or(path);
+    name.strip_suffix(".md").unwrap_or(name).to_string()
+}
+
+/// The live entries of the box that the new entry is near: those that hold an anchor of it and are
+/// not declared distinct (the refusals), and the `related` list for the answer (an anchor match that
+/// is declared distinct, then entries that share words with the title, best first).
+fn near_entries(
+    bx: &BoxInfo,
+    entry: &NewBoxEntry<'_>,
+    ctx: &AddContext<'_>,
+) -> (Vec<NearMatch>, Vec<Value>) {
+    let mut clashes = Vec::new();
+    let mut declared = Vec::new();
+    let mut by_words: Vec<(usize, Value)> = Vec::new();
+    for e in bx.entries.iter().filter(|e| e.live) {
+        let key = entry_key_of(&e.path);
+        let mut shared: Vec<String> = e
+            .anchor_targets
+            .iter()
+            .filter(|held| ctx.anchors.iter().any(|new| anchors_overlap(new, held)))
+            .cloned()
+            .collect();
+        shared.dedup();
+        if !shared.is_empty() {
+            if ctx.distinct_from.contains(&key) {
+                declared.push(json!({"key": key, "title": e.title, "why": "anchor"}));
+            } else {
+                clashes.push(NearMatch {
+                    key,
+                    title: e.title.clone(),
+                    anchors: shared,
+                });
+            }
+        } else if let Some(words) = related_by_words(entry.title, &e.title) {
+            by_words.push((words, json!({"key": key, "title": e.title, "why": "words"})));
+        }
+    }
+    by_words.sort_by_key(|a| std::cmp::Reverse(a.0));
+    let related = declared
+        .into_iter()
+        .chain(by_words.into_iter().map(|(_, v)| v))
+        .take(RELATED_SHOWN)
+        .collect();
+    (clashes, related)
+}
+
+/// Whether two anchor targets (`path`, `path#symbol`, `doc.md#heading`) name overlapping text: the
+/// same file, and the same fragment or one of them on the whole file. Two decisions that anchor
+/// different symbols of one file do not overlap.
+fn anchors_overlap(a: &str, b: &str) -> bool {
+    let split = |t: &str| match t.split_once('#') {
+        Some((path, fragment)) => (path.to_string(), Some(fragment.to_string())),
+        None => (t.to_string(), None),
+    };
+    let ((pa, fa), (pb, fb)) = (split(a), split(b));
+    pa == pb && (fa.is_none() || fb.is_none() || fa == fb)
 }
 
 /// One `doc(create)` in the box: `title` and `body` are the entry's own, `like` gives the status and
@@ -612,6 +778,9 @@ struct Entry {
     /// Live as `lifecycle::listing::rows` has it: not archived, and its status class is not
     /// `terminal`.
     live: bool,
+    /// The anchors of the entry, as its file lists them (`path`, `path#symbol` or `doc.md#heading`);
+    /// empty for an entry that `doc(find)` lists, which does not carry them.
+    anchor_targets: Vec<String>,
 }
 
 /// The files of a box folder that are not entries.
@@ -702,6 +871,13 @@ async fn open_box(door: &dyn DocDoor, key: &str, opening: Opening) -> Result<Box
                 status: row.node.meta.status.clone(),
                 path: crate::util::fs::to_forward_slash(&abs),
                 live: row.live,
+                anchor_targets: row
+                    .node
+                    .meta
+                    .anchors
+                    .iter()
+                    .map(|a| a.target.to_string())
+                    .collect(),
             }
         })
         .collect();
@@ -902,6 +1078,7 @@ async fn live_entries(
                     .statuses
                     .get(item["status"].as_str().unwrap_or_default())
                     .is_none_or(|class| class != "terminal"),
+                anchor_targets: Vec::new(),
             });
         }
     }
@@ -1336,6 +1513,7 @@ pub(crate) fn title_lands_on(entries: &[(&str, &str, bool)], subject: &str) -> R
                 status: String::new(),
                 path: (*path).to_string(),
                 live: *live,
+                anchor_targets: Vec::new(),
             })
             .collect(),
         archived: 0,
@@ -2333,6 +2511,205 @@ mod tests {
         assert!(
             plain.get("contract").is_none(),
             "a box that sets neither key says nothing new: {plain}"
+        );
+    }
+
+    /// An entry file of kind `finding` with `anchors` (targets) in its frontmatter, written by hand.
+    /// Returns its key.
+    fn write_anchored_entry(
+        fx: &Fixture,
+        key: &str,
+        stem: &str,
+        title: &str,
+        anchors: &[&str],
+    ) -> String {
+        let list: String = anchors
+            .iter()
+            .map(|a| format!("- {a} sha256:{}\n", "a".repeat(64)))
+            .collect();
+        std::fs::write(
+            format!("{}/{stem}.md", box_dir(fx, key)),
+            format!(
+                "---\nentry_kind: finding\ntitle: {title}\nstatus: open\nstatus_since: 2026-11-20\n\
+                 created: 2026-11-20\nanchors:\n{list}---\n## Now\n\nby hand\n"
+            ),
+        )
+        .unwrap();
+        stem.to_string()
+    }
+
+    /// `file_entry_in` for a `finding` titled `title`, with `anchors` and `distinct_from`.
+    async fn add_near(
+        fx: &Fixture,
+        title: &str,
+        anchors: &[&str],
+        distinct_from: &[&str],
+    ) -> Result<Value> {
+        let anchors: Vec<String> = anchors.iter().map(|s| s.to_string()).collect();
+        let distinct_from: Vec<String> = distinct_from.iter().map(|s| s.to_string()).collect();
+        let entry = NewBoxEntry {
+            kind: Some("finding"),
+            title,
+            body: "body\n",
+            status: None,
+            fields: None,
+        };
+        let ctx = AddContext {
+            anchors: &anchors,
+            distinct_from: &distinct_from,
+        };
+        file_entry_in(&door(fx).await, "notes", &entry, &ctx).await
+    }
+
+    #[tokio::test]
+    async fn an_add_whose_anchor_a_live_entry_holds_is_refused_naming_it_and_writes_nothing() {
+        let fx = fixture().await;
+        make_box(&fx, "notes").await;
+        let held = write_anchored_entry(
+            &fx,
+            "notes",
+            "2026-11-20-held",
+            "Held finding",
+            &["src/a.rs#f"],
+        );
+        let before = files_in(&fx, "notes");
+
+        let err = add_near(&fx, "A different title", &["src/a.rs#f"], &[])
+            .await
+            .unwrap_err();
+
+        let near = err
+            .downcast_ref::<NearDuplicate>()
+            .unwrap_or_else(|| panic!("a near-duplicate refusal: {err:#}"));
+        assert_eq!(near.matches.len(), 1, "{near}");
+        assert_eq!(near.matches[0].key, held);
+        assert!(near.to_string().contains("src/a.rs#f"), "{near}");
+        assert_eq!(files_in(&fx, "notes"), before, "nothing was written");
+    }
+
+    #[tokio::test]
+    async fn anchors_on_other_symbols_of_one_file_do_not_clash_but_the_whole_file_does() {
+        let fx = fixture().await;
+        make_box(&fx, "notes").await;
+        write_anchored_entry(
+            &fx,
+            "notes",
+            "2026-11-20-held",
+            "Held finding",
+            &["src/a.rs#f"],
+        );
+
+        // Another symbol of the same file is another subject.
+        add_near(&fx, "About g", &["src/a.rs#g"], &[])
+            .await
+            .unwrap();
+        // The whole file overlaps every symbol of it.
+        let err = add_near(&fx, "About the whole file", &["src/a.rs"], &[])
+            .await
+            .unwrap_err();
+        assert!(err.downcast_ref::<NearDuplicate>().is_some(), "{err:#}");
+    }
+
+    #[tokio::test]
+    async fn an_add_that_names_the_held_entry_in_distinct_from_is_filed_and_lists_it_as_related() {
+        let fx = fixture().await;
+        make_box(&fx, "notes").await;
+        let held = write_anchored_entry(
+            &fx,
+            "notes",
+            "2026-11-20-held",
+            "Held finding",
+            &["src/a.rs#f"],
+        );
+
+        let answer = add_near(&fx, "A different title", &["src/a.rs#f"], &[&held])
+            .await
+            .unwrap();
+
+        assert_eq!(
+            answer["related"],
+            json!([{"key": held, "title": "Held finding", "why": "anchor"}]),
+            "{answer}"
+        );
+    }
+
+    #[tokio::test]
+    async fn distinct_from_that_misses_a_holder_still_refuses_for_it() {
+        let fx = fixture().await;
+        make_box(&fx, "notes").await;
+        let one =
+            write_anchored_entry(&fx, "notes", "2026-11-20-one", "Entry one", &["src/a.rs#f"]);
+        let two =
+            write_anchored_entry(&fx, "notes", "2026-11-20-two", "Entry two", &["src/a.rs#f"]);
+
+        let err = add_near(&fx, "A different title", &["src/a.rs#f"], &[&one])
+            .await
+            .unwrap_err();
+
+        let near = err
+            .downcast_ref::<NearDuplicate>()
+            .expect("a near-duplicate refusal");
+        let keys: Vec<&str> = near.matches.iter().map(|m| m.key.as_str()).collect();
+        assert_eq!(
+            keys,
+            [two.as_str()],
+            "only the holder that was not declared: {near}"
+        );
+    }
+
+    #[tokio::test]
+    async fn an_add_whose_title_shares_words_with_a_live_entry_lists_it_as_related() {
+        let fx = fixture().await;
+        make_box(&fx, "notes").await;
+        add(&fx, "notes", "Cache policy for the retry budget", "one\n").await;
+        add(&fx, "notes", "Unrelated release checklist", "two\n").await;
+
+        let answer = add(&fx, "notes", "Retry budget cache policy", "three\n").await;
+
+        let related = answer["related"].as_array().expect("a related list");
+        assert_eq!(related.len(), 1, "{answer}");
+        assert_eq!(related[0]["why"], json!("words"), "{answer}");
+        assert_eq!(
+            related[0]["title"],
+            json!("Cache policy for the retry budget")
+        );
+    }
+
+    #[tokio::test]
+    async fn an_add_that_shares_no_words_with_a_live_entry_answers_no_related_list() {
+        let fx = fixture().await;
+        make_box(&fx, "notes").await;
+        add(&fx, "notes", "Cache policy for the retry budget", "one\n").await;
+
+        let answer = add(&fx, "notes", "Release checklist", "two\n").await;
+
+        assert!(answer.get("related").is_none(), "{answer}");
+    }
+
+    #[test]
+    fn two_titles_are_related_when_they_share_two_words_and_half_of_the_shorter_one() {
+        assert_eq!(
+            related_by_words("Retry budget cache", "Cache policy for the retry budget"),
+            Some(3)
+        );
+        // One shared word is not enough, however short the titles are.
+        assert_eq!(related_by_words("Cache", "Cache policy"), None);
+        // Stop words and short words count for nothing: only `dog` is shared here.
+        assert_eq!(
+            related_by_words("The cat and the dog", "The dog and the bird"),
+            None
+        );
+        // Two shared words out of a long title: under half of the shorter one.
+        assert_eq!(
+            related_by_words("alpha beta gamma delta", "alpha beta epsilon zeta"),
+            Some(2)
+        );
+        assert_eq!(
+            related_by_words(
+                "alpha beta gamma delta epsilon",
+                "alpha beta zeta eta theta"
+            ),
+            None
         );
     }
 

@@ -698,7 +698,8 @@ pub(crate) async fn box_reaffirm(
 /// Files the decision `entry` in the box `box_key` with `anchors` (targets, as `--anchor` gives
 /// them), the `add` of a decision. Refused, with nothing written: an entry of a kind the box does
 /// not anchor (`anchored_kinds` of its readme, else `decision`; the kind a box that declares one
-/// entry kind gives is the one it declares), and an
+/// entry kind gives is the one it declares), an anchor that a live entry of the box already holds
+/// (unless that entry's key is in `distinct_from`: [`NearDuplicate`](super::boxes::NearDuplicate)), and an
 /// anchor that cannot be hashed at `HEAD`. Answers what [`file_entry`] answers, with the count of
 /// anchors written under `"anchors"`. The entry is not committed.
 ///
@@ -709,6 +710,7 @@ pub(crate) async fn file_decision(
     box_key: &str,
     entry: &NewBoxEntry<'_>,
     anchors: &[String],
+    distinct_from: &[String],
 ) -> Result<Value> {
     let declared = box_declarations(door, box_key).await?;
     let kind = match (entry.kind, declared.entry_kinds.as_slice()) {
@@ -741,7 +743,11 @@ pub(crate) async fn file_decision(
         ));
     }
     let hashed = prepared(door.root(), anchors, COMMIT_THE_TARGET)?;
-    let mut created = file_entry(door, box_key, entry).await?;
+    let ctx = super::boxes::AddContext {
+        anchors,
+        distinct_from,
+    };
+    let mut created = super::boxes::file_entry_in(door, box_key, entry, &ctx).await?;
     if !hashed.is_empty() {
         // The key (or the id of a keyless document) where the door addresses by key; else the old
         // catalog's id: the derived path may leave `id` out (E4c-2).
@@ -1458,6 +1464,7 @@ mod tests {
                 ..new_entry(title, "We rely on alpha.\n")
             },
             &[ALPHA_TARGET.to_string()],
+            &[],
         )
         .await
         .unwrap_or_else(|e| panic!("file {title}: {e:#}"));
@@ -1889,7 +1896,7 @@ mod tests {
                 kind,
                 ..new_entry("A finding with an anchor", "Seen.\n")
             };
-            let err = file_decision(&door, box_key, &entry, &[ALPHA_TARGET.to_string()])
+            let err = file_decision(&door, box_key, &entry, &[ALPHA_TARGET.to_string()], &[])
                 .await
                 .expect_err("an anchor is for a decision");
             let text = refusal_text(&err);
@@ -1905,6 +1912,7 @@ mod tests {
             "a",
             &new_entry("No kind", "x\n"),
             &[ALPHA_TARGET.to_string()],
+            &[],
         )
         .await
         .unwrap_err();
@@ -1932,7 +1940,7 @@ mod tests {
             kind: Some("law"),
             ..new_entry("A law with an anchor", "Never.\n")
         };
-        let filed = file_decision(&door, "l", &law, &[ALPHA_TARGET.to_string()])
+        let filed = file_decision(&door, "l", &law, &[ALPHA_TARGET.to_string()], &[])
             .await
             .unwrap();
         assert_eq!(filed["anchors"], json!(1), "{filed}");
@@ -1949,7 +1957,7 @@ mod tests {
             kind: Some("decision"),
             ..new_entry("A decision with an anchor", "We chose.\n")
         };
-        let err = file_decision(&door, "l", &decision, &[ALPHA_TARGET.to_string()])
+        let err = file_decision(&door, "l", &decision, &[ALPHA_TARGET.to_string()], &[])
             .await
             .unwrap_err();
         let text = refusal_text(&err);
@@ -1958,5 +1966,40 @@ mod tests {
             "{text}"
         );
         assert_eq!(snapshot(&c.root), before, "nothing was written");
+    }
+
+    #[tokio::test]
+    async fn add_with_an_anchor_a_live_decision_holds_is_refused_and_distinct_from_lets_it_through()
+    {
+        let c = checkout();
+        let door = LibrarianDoor::new(&c.ctx).unwrap();
+        let (first, _) = anchored(&door, "a", "Rely on alpha").await;
+        let before = snapshot(&c.root);
+        let second = NewBoxEntry {
+            kind: Some("decision"),
+            ..new_entry("Lean on alpha too", "Also alpha.\n")
+        };
+
+        let err = file_decision(&door, "a", &second, &[ALPHA_TARGET.to_string()], &[])
+            .await
+            .unwrap_err();
+        let near = err
+            .downcast_ref::<crate::memory::intent::boxes::NearDuplicate>()
+            .unwrap_or_else(|| panic!("a near-duplicate refusal: {err:#}"));
+        assert_eq!(near.matches[0].key, first, "{near}");
+        assert_eq!(snapshot(&c.root), before, "nothing was written");
+
+        let filed = file_decision(
+            &door,
+            "a",
+            &second,
+            &[ALPHA_TARGET.to_string()],
+            std::slice::from_ref(&first),
+        )
+        .await
+        .unwrap();
+        assert_eq!(filed["related"][0]["key"], json!(first), "{filed}");
+        assert_eq!(filed["related"][0]["why"], json!("anchor"), "{filed}");
+        assert_eq!(filed["anchors"], json!(1), "{filed}");
     }
 }

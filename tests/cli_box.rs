@@ -3630,7 +3630,7 @@ fn core_add_refuses_what_the_box_does_not_declare_and_writes_nothing() {
         ),
         (
             r#"{"entry_kind":"residual","title":"T","body":"b","source":"docs/x.md"}"#,
-            "NOT DONE — `source` is not a key of an entry; the keys are: entry_kind (or kind), title, body, status, fields",
+            "NOT DONE — `source` is not a key of an entry; the keys are: entry_kind (or kind), title, body, status, fields, distinct_from",
         ),
         (
             r#"{"title":"T","body":"b"}"#,

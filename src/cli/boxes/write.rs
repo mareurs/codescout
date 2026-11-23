@@ -67,8 +67,8 @@ use crate::cli::text_fields::{
 use crate::librarian::lifecycle::collection::{load_collection, load_collection_lenient};
 use crate::librarian::lifecycle::schema::{CollectionSchema, CommitMode};
 use crate::memory::intent::boxes::{
-    box_write_runs_in_a_worktree, file_entry, linked_worktree, DocDoor, LinkedWorktree,
-    LiveDuplicate, NewBoxEntry,
+    box_write_runs_in_a_worktree, file_entry_in, linked_worktree, AddContext, DocDoor,
+    LinkedWorktree, LiveDuplicate, NearDuplicate, NewBoxEntry,
 };
 use crate::memory::intent::decisions::{
     box_reaffirm_tracked, box_supersede_tracked, file_decision, supersede_reach, Written,
@@ -417,7 +417,7 @@ fn input_of(src: &Source<'_>, stdin: &mut dyn Read) -> Result<Map<String, Value>
 }
 
 /// The keys an entry object of `add` may hold.
-const ENTRY_KEYS: &str = "entry_kind (or kind), title, body, status, fields";
+const ENTRY_KEYS: &str = "entry_kind (or kind), title, body, status, fields, distinct_from";
 
 /// The entry `add` files, as its input gave it.
 #[derive(Debug, Clone, PartialEq)]
@@ -429,6 +429,8 @@ struct AddEntry {
     fields: Option<Value>,
     /// The `--anchor` targets; only a decision takes them.
     anchors: Vec<String>,
+    /// The keys of live entries this one is declared different from (`distinct_from` of the JSON).
+    distinct_from: Vec<String>,
 }
 
 /// The entry of `obj`, or the refusal of what breaks the contract of `add`: a key that is not one of
@@ -437,7 +439,7 @@ fn entry_of(obj: &Map<String, Value>) -> Result<AddEntry, Refusal> {
     if let Some(other) = obj.keys().find(|k| {
         !matches!(
             k.as_str(),
-            "entry_kind" | "kind" | "title" | "body" | "status" | "fields"
+            "entry_kind" | "kind" | "title" | "body" | "status" | "fields" | "distinct_from"
         )
     }) {
         return Err(Refusal::new(format!(
@@ -480,6 +482,17 @@ fn entry_of(obj: &Map<String, Value>) -> Result<AddEntry, Refusal> {
             ))
         }
     };
+    let distinct_from = match obj.get("distinct_from") {
+        None | Some(Value::Null) => Vec::new(),
+        Some(Value::Array(items)) => items
+            .iter()
+            .map(|v| v.as_str().map(str::to_string))
+            .collect::<Option<Vec<String>>>()
+            .ok_or_else(|| Refusal::new("`distinct_from` must be an array of entry keys"))?,
+        Some(_) => return Err(Refusal::new(
+            "`distinct_from` must be an array of entry keys, such as [\"2026-11-01-the-other\"]",
+        )),
+    };
     Ok(AddEntry {
         kind,
         title: title.trim().to_string(),
@@ -487,6 +500,7 @@ fn entry_of(obj: &Map<String, Value>) -> Result<AddEntry, Refusal> {
         status,
         fields,
         anchors: Vec::new(),
+        distinct_from,
     })
 }
 
@@ -709,9 +723,13 @@ async fn file(
         fields: entry.fields.as_ref(),
     };
     let filed = if entry.anchors.is_empty() {
-        file_entry(door, key, &new).await
+        let ctx = AddContext {
+            anchors: &[],
+            distinct_from: &entry.distinct_from,
+        };
+        file_entry_in(door, key, &new, &ctx).await
     } else {
-        file_decision(door, key, &new, &entry.anchors).await
+        file_decision(door, key, &new, &entry.anchors, &entry.distinct_from).await
     };
     let created = match filed {
         Ok(created) => created,
@@ -804,6 +822,9 @@ async fn file(
             .map(|(k, p)| json!({"key": k, "path": p}))
             .collect::<Vec<_>>());
     }
+    if !created["related"].is_null() {
+        done["related"] = created["related"].clone();
+    }
     let stdout = if json {
         format!("{done}\n")
     } else {
@@ -811,6 +832,22 @@ async fn file(
         if let Some(split) = created["split"].as_str() {
             let keys: Vec<&str> = children.iter().map(|(k, _)| k.as_str()).collect();
             text.push_str(&format!("split: {split}: {}\n", keys.join(", ")));
+        }
+        if let Some(related) = created["related"].as_array() {
+            let named: Vec<String> = related
+                .iter()
+                .map(|r| {
+                    format!(
+                        "{} [{}]",
+                        r["key"].as_str().unwrap_or_default(),
+                        r["why"].as_str().unwrap_or_default()
+                    )
+                })
+                .collect();
+            text.push_str(&format!(
+                "related: {}; read them before you leave this entry as a second one\n",
+                named.join(", ")
+            ));
         }
         if pending {
             text.push_str(&format!("{PENDING}\n"));
@@ -828,6 +865,20 @@ pub(super) fn refusal_of(e: anyhow::Error) -> Refusal {
         return Refusal::new(format!(
             "{dup}; do not file it again, update that entry instead"
         ));
+    }
+    if let Some(near) = e.downcast_ref::<NearDuplicate>() {
+        let keys: Vec<String> = near
+            .matches
+            .iter()
+            .map(|m| format!("\"{}\"", m.key))
+            .collect();
+        return Refusal {
+            reason: near.to_string(),
+            hint: Some(format!(
+                "update that entry with `codescout box <key> edit`, or, if this one is different, send the add again with {{\"distinct_from\": [{}]}} in its JSON",
+                keys.join(", ")
+            )),
+        };
     }
     if let Some(r) = e.downcast_ref::<RecoverableError>() {
         return Refusal {
@@ -2408,7 +2459,7 @@ mod tests {
         assert_eq!(out.code, 2, "{out:?}");
         assert_eq!(
             out.stdout,
-            "NOT DONE — `source` is not a key of an entry; the keys are: entry_kind (or kind), title, body, status, fields\n"
+            "NOT DONE — `source` is not a key of an entry; the keys are: entry_kind (or kind), title, body, status, fields, distinct_from\n"
         );
         assert!(door.calls().is_empty(), "nothing is filed");
     }
@@ -3330,6 +3381,95 @@ mod tests {
             "{anchors:?}"
         );
         assert!(files_of_box_k(&r).iter().any(|n| n.ends_with("pick-a.md")));
+    }
+
+    #[tokio::test]
+    async fn add_with_an_anchor_a_live_entry_holds_is_refused_naming_it_and_files_nothing() {
+        let r = decision_box();
+        let anchors = format!("anchors:\n- src/a.rs sha256:{}\n", "a".repeat(64));
+        decision_entry(&r, "2026-11-01-pick-a", "Pick a", &anchors, "We pick a.\n");
+        committed(&r);
+        let door = FakeDoor::new(&r);
+        let before = files_of_box_k(&r);
+
+        let (out, _) = add_through(
+            &door,
+            &[
+                "--title",
+                "Another choice",
+                "--kind",
+                "decision",
+                "--text",
+                "body",
+                "-",
+                "--anchor",
+                "src/a.rs",
+            ],
+            "x\n",
+            false,
+        )
+        .await;
+
+        assert_eq!(out.code, 2, "{out:?}");
+        assert!(
+            out.stdout.starts_with(
+                "NOT DONE — a live entry holds the same anchor: `2026-11-01-pick-a` (`Pick a`) already anchors src/a.rs"
+            ),
+            "{out:?}"
+        );
+        assert!(
+            out.stdout
+                .contains(r#"{"distinct_from": ["2026-11-01-pick-a"]}"#),
+            "the hint names the way through: {out:?}"
+        );
+        assert_eq!(files_of_box_k(&r), before, "nothing was filed");
+    }
+
+    #[tokio::test]
+    async fn add_with_distinct_from_files_the_entry_and_names_the_held_entry_as_related() {
+        let r = decision_box();
+        let anchors = format!("anchors:\n- src/a.rs sha256:{}\n", "a".repeat(64));
+        decision_entry(&r, "2026-11-01-pick-a", "Pick a", &anchors, "We pick a.\n");
+        committed(&r);
+        let door = FakeDoor::new(&r);
+        let json_arg = r#"{"title":"Another choice","distinct_from":["2026-11-01-pick-a"]}"#;
+
+        let (out, _) = add_through(
+            &door,
+            &[
+                "--kind", "decision", "--text", "body", "-", "--anchor", "src/a.rs", json_arg,
+            ],
+            "x\n",
+            false,
+        )
+        .await;
+
+        assert_eq!(out.code, 0, "{out:?}");
+        let lines: Vec<&str> = out.stdout.lines().collect();
+        assert!(lines[0].ends_with("another-choice"), "{out:?}");
+        assert!(
+            lines[1].starts_with("related: 2026-11-01-pick-a [anchor];"),
+            "{out:?}"
+        );
+    }
+
+    #[tokio::test]
+    async fn add_takes_distinct_from_as_an_array_of_keys_only() {
+        let r = box_k(&["finding"], false);
+        let door = FakeDoor::new(&r);
+        let (out, _) = add_through(
+            &door,
+            &[r#"{"title":"T","body":"b","distinct_from":"one"}"#],
+            "",
+            false,
+        )
+        .await;
+        assert_eq!(out.code, 2, "{out:?}");
+        assert!(
+            out.stdout
+                .contains("`distinct_from` must be an array of entry keys"),
+            "{out:?}"
+        );
     }
 
     /// On an opted-in checkout `doc(create)` answers with `key` and `rel_path` only (E4c-2): the
