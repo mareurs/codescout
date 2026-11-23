@@ -25,4 +25,6 @@ status_since: 2026-11-23
 - Removing `incremental/` only when the lessee's directory no longer exists (the first form of this proposal): E12 shows the first build of a new lessee does not use the old state, so waiting for the directory to go buys nothing and leaves the 9 GB to 13 GB in place meanwhile.
 - Removing `incremental/` in a constant-path slot: the next lessee uses that state there (31.0 s against 140.7 s, E4 and E5), so those slots are left alone.
 
+**Built:** 4a2c57503 (`scripts/slot-pool.sh`, `scripts/in-canon-ns.sh`, `tests/gate-slot.sh` cases R5, 18 checks). Four mutations of the code each make a case fail (no marker check 1, no pin removal 3, removal at every lease 2, no `.fingerprint` check 2). The full gate was green in a worktree (631 s), and in it the lease removed 33 pin links and one incremental directory of a RAM slot; on a disk slot of 18.6 GB the lease took 3.8 s with the eviction. The rebase onto 8 newer commits of `experiments` touched none of the three files and was not gated again. Status stays proposed until the operator adopts it.
+
 **Revisit when:** a measurement shows the first build of a new lessee slower without the old `incremental/` (E12 did not, in two rounds); a lessee comes back to a path and builds slower than before; the plain mode is no longer used.
