@@ -3,11 +3,11 @@
 
 [[anchors]]
 path = "src/retrieval/code_store.rs"
-hash = "dc39ad1fcd2bd0db7cbe5447d2aee940192f3982cdcee4d20cf8ba355f83378f"
+hash = "957939d2d0332718e4d784ed531653965653e44ba162fa6d1f8c8f890dbfe353"
 
 [[anchors]]
 path = "docs/PROBES.md"
-hash = "03e972227edbfc54f14f5796438034691852c62e17b3988acf3b3ba72a3ad53b"
+hash = "816a07e95bd43aadd86701fd059b4f3e74b97a77d634109c8420905fcd8feca8"
 
 [[anchors]]
 path = "docs/issues/archive/2026-04-24-find-symbol-kotlin-multi-session.md"
@@ -23,11 +23,11 @@ hash = "41ec4ba4df12bd2e3692aa4224417834a45e0f7dbc629661b011ca8935df6742"
 
 [[anchors]]
 path = "src/librarian/freshness.rs"
-hash = "b1814030247b69cb39bcea375dbccc4865f717af98fdd8c66809a6822b245550"
+hash = "a428cf2185d3cb86e2939eb38315bb230136a5cb8f4bee994b7d461d3e1a0fdf"
 
 [[anchors]]
 path = "src/librarian/tools/context.rs"
-hash = "3d36ffaa3e96622f8537282cee4ec6caf30b99d9b7d4b28a3ea801969cda6133"
+hash = "2a8f2a91789983c5b995cabd73c7746524c03c008bef6f8b8dc4aa81e5c58b54"
 
 [[anchors]]
 path = "docs/trackers/artifact-augmentation-followups.md"
@@ -39,7 +39,7 @@ hash = "ff4a1127bc944d8b02c016e5e0ecd8a31f451ab31410da3ea038ac376cada085"
 
 [[anchors]]
 path = "src/librarian/tools/create.rs"
-hash = "8d49c5d0a76f418f859949a117d1cb4479c88bb74cb31b68baa8352748e7d766"
+hash = "311c064add36945ffb77daa6263b3dbdff8f57f1d1147fbbc06b568014d5c7e5"
 
 [[anchors]]
 path = "src/config/global.rs"
@@ -51,11 +51,11 @@ hash = "d199ca03b5ec09be56a37f24f6dcbdf5efed72102697d36aaf93e56139f8586b"
 
 [[anchors]]
 path = "src/tools/memory/tests.rs"
-hash = "7371202250ccc116e94ee893c07cdf5f76f79db94d3e537c20d728e82b86c411"
+hash = "0743bc9b9639c7a1db7db61f44535ec362176b6d678fb3258506fc8473115609"
 
 [[anchors]]
 path = "CLAUDE.md"
-hash = "ef867cacb720539fb6491e5cd4fe9475b06c8e151756b94639ff1ba8c187eee0"
+hash = "fbad97c399d1731dfa1d301cba02c91bde8d8689c822fa8177de8419947026c2"
 
 [[anchors]]
 path = "docs/issues/archive/2026-08-26-zombie-servers-on-deleted-binaries-stamp-stale-config-into-shared-state.md"
@@ -67,7 +67,7 @@ hash = "9ff489c4b06459e7fdbf069383889eaa81818f85c875e8ff66b1b9010cbe29fd"
 
 [[anchors]]
 path = "docs/trackers/tool-usage-patterns.md"
-hash = "008200f2f1f1ec406dbb6e736975f4b1c5721b55d71b1ed68d1b984f62be0757"
+hash = "09a3be82cd9bf9f1a2a398ddcdd6dc91eb5f133c27d894692af1f80a9c01fdfe"
 
 [[anchors]]
 path = "docs/conventions/cross-machine-catalog-resume.md"
@@ -83,11 +83,11 @@ hash = "11ab2b4754bab3f66e0cb57572b0f5ea5991fb1bd9ec6acb50a8b40d12077710"
 
 [[anchors]]
 path = "src/util/path_security.rs"
-hash = "ce25a57d863908219930d64dd83b2275f4199c883882589fe907b3ced0f139dd"
+hash = "cd1ae5bec5f4cd630bd91e44f857a2c22d308a13ad3f47ba7acd12853ff77294"
 
 [[anchors]]
 path = "src/memory/anchors.rs"
-hash = "6a1c0eb7859505b84df49c599d4baa4cbbba70aea01658fc4dc19631bce52768"
+hash = "1682b3c1289dec7d13d660885b1f83b8a13029a83adc1dd7345c5039ec48954d"
 
 [[anchors]]
 path = "src/tools/mod.rs"
@@ -95,8 +95,8 @@ hash = "2c72e8689ea7c7e2b33933f9bf37e416ee0dd7a8308fe2b65c368551638e11be"
 
 [[anchors]]
 path = "Cargo.toml"
-hash = "e7dd79a8adc030e72a71f97c34b21d2aa7b63ce611ee8391fb8656952a523e87"
+hash = "72529f4c3f6675806edf90ace5980bff21c17bd67e9d8d49f1b033aeab6f6795"
 
 [[anchors]]
 path = ".codescout/system-prompt.md"
-hash = "050fe821876eb06a6a0c0005e9737cb046bb657d2a2504e1357819d5832f9f2c"
+hash = "8cd93ecc8ba3836078ef0a4c06b329b66f735187a72e2eb8b2d8ec84fc9f5d0e"
