@@ -1171,7 +1171,17 @@ fn land_decision(
                 say_not_recorded(notes, b, verb, why, &[rel.to_string()]);
                 left.push(rel.to_string());
             }
-            _ => left.push(rel.to_string()),
+            // A batched box whose file was not read before the write: the commit line names it
+            // (nothing is lost), and the note says why it is there and not recorded.
+            (true, None) => {
+                let why = format!(
+                    "no pre-image of {rel} was read before the write, so its change cannot be recorded"
+                );
+                say_not_recorded(notes, b, verb, &why, &[rel.to_string()]);
+                left.push(rel.to_string());
+            }
+            // A box that does not say `commit: batched` records nothing: the commit line is the way.
+            (false, _) => left.push(rel.to_string()),
         }
     }
     for (b, items) in groups {
@@ -2726,6 +2736,34 @@ mod tests {
         assert!(!door.root().join(batch::BATCH_DIR).exists(), "no record");
     }
 
+    // mutation: the arm for a batched file with no pre-image goes back to naming it with no note.
+    #[test]
+    fn a_changed_file_of_a_batched_box_with_no_pre_image_is_said_not_recorded_and_stays_on_the_line(
+    ) {
+        let r = batched_box_with_cache(GOAL_AND_NOW);
+        // The plan of `k` is there (it is batched); no file was read before the write.
+        let reach = Reach::of(r.path(), "k", &[]);
+        assert!(reach.plans.contains_key("k") && reach.pre.is_empty());
+        let mut notes: Vec<u8> = Vec::new();
+        let left = land_decision(
+            r.path(),
+            "supersede",
+            &rec("s1"),
+            &mut notes,
+            &reach,
+            None,
+            &[("k", CACHE)],
+        );
+        // The commit line still names the file, so nothing is lost; the note says why it is there.
+        assert_eq!(left, vec![CACHE.to_string()]);
+        let notes = String::from_utf8(notes).unwrap();
+        assert!(
+            notes.starts_with("not recorded: no pre-image of ") && notes.contains(CACHE),
+            "{notes}"
+        );
+        assert!(!r.path().join(batch::BATCH_DIR).exists(), "no record");
+    }
+
     // mutation: a failed record turns a written entry into a refusal or an error exit.
     #[tokio::test]
     async fn a_failed_record_is_said_on_stderr_and_the_written_entry_stays_a_success() {
@@ -3829,6 +3867,54 @@ mod tests {
             )),
             "{out:?}"
         );
+        assert!(!door.root().join(batch::BATCH_DIR).exists(), "no record");
+    }
+
+    // mutation: a decision verb of a batched box records although `codescout.boxCommit` is false.
+    #[tokio::test]
+    async fn the_box_commit_veto_puts_every_file_of_a_decision_verb_on_the_line_and_records_nothing(
+    ) {
+        let r = batched_decision_box();
+        let old = "2026-11-01-old-choice";
+        let old_rel = decision_entry(&r, old, "Old choice", "", "We chose old.\n");
+        let keep_rel = decision_entry(&r, "2026-11-01-keep-a", "Keep a", "", "We keep a.\n");
+        committed(&r);
+        git(r.path(), &["config", "codescout.boxCommit", "false"]);
+        let door = FakeDoor::new(&r);
+
+        let (out, notes) = supersede_as(
+            &door,
+            &rec("s1"),
+            "k",
+            &[old.to_string()],
+            &[],
+            &new_choice(),
+            false,
+        )
+        .await;
+        assert_eq!(out.code, 0, "{out:?}");
+        let lines: Vec<&str> = out.stdout.lines().collect();
+        assert_eq!(lines.len(), 2, "{out:?}");
+        let new_rel = format!("docs/trackers/ledgers/k/{}.md", lines[0]);
+        assert_eq!(
+            lines[1],
+            format!(
+                "git add -- {new_rel} {old_rel} && git commit -m 'docs(trackers): k: supersede {}' -- {new_rel} {old_rel}",
+                lines[0]
+            ),
+            "every file the verb wrote is on the line"
+        );
+        // As `now` under the veto: the commit line is the whole answer, and stderr stays silent.
+        assert_eq!(notes, "");
+
+        let (out, notes) = reaffirm_as(&door, &rec("s1"), "k", "keep-a", &[], None, false).await;
+        assert!(
+            out.stdout.contains(&format!(
+                "git commit -m 'docs(trackers): k: reaffirm 2026-11-01-keep-a' -- {keep_rel}"
+            )),
+            "{out:?}"
+        );
+        assert_eq!(notes, "");
         assert!(!door.root().join(batch::BATCH_DIR).exists(), "no record");
     }
 
