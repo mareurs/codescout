@@ -19,7 +19,7 @@ claude-plugins handoff (design only, edit in that repo, never from here):
 - The reconnaissance skill appends frictions and wins to a flat session-log with `append_entry`. A flat file is not a box: file them with `codescout box add` into a stream box.
 
 Open decisions for the operator:
-1. The reasons behind the prefix rules (one owner per prefix, at most 3 letters, never suffix an id, `external_prefix`) live only in git history now: `git log --follow -p -- src/prompts/guides/tracker-conventions.md`. Keep them in `docs/conventions/`?
+1. Done (010cf1c2d): the reasons behind the four prefix rules are in `docs/conventions/tracker-conventions-derivations.md` § Why the prefix rules exist.
 2. Keep the 1 KB guide, or delete the topic and put its two grammar lines in `codescout box help`?
 3. Two facts the E4d work had put in the old guide are held by code and tests only: a green `audit_doc_refs` run proves nothing about an archive move (the finding is `Med` in a tracker, so `--fail-on high` passes), and on a derived-index checkout `<stem>:TOKEN` is lint, not dangling. Restore the first one in `librarian.md` § Archiving / Moving Trackers (about 150 B; the p50 emission budget has almost no slack)?
 
