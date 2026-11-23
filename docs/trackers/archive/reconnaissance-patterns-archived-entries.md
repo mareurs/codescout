@@ -390,7 +390,7 @@ is four and belongs in `SKILL.md` rather than here.
 
 **Pattern.** When a structural feature appears to *block* a tool, test the tool's documented alternate addressing form before refactoring code around it — read `find_unique_symbol_by_name_path`/`symbol_name_matches` but never tried the qualified `impl Trait for Type/method` form the not-found hint itself *documents*, so concluded `edit_code` was blocked and relocated 11 trait impls for a non-block. Reading the resolver ≠ testing the escape hatch.
 
-**Evidence:** dzo-legibility F-9; ADR docs/adrs/2026-06-13-drop-name-collision-defect.md; kin R-26/R-27 (read ≠ verified)
+**Evidence:** dzo-legibility F-9; ADR docs/trackers/ledgers/adr/2026-11-23-the-legibility-scan-measures-only-language-agnostic-defects.md; kin R-26/R-27 (read ≠ verified)
 
 **Status:** archived 2026-08-17 — compacted from the index row of `docs/trackers/reconnaissance-patterns.md`. No body section was ever written for this entry; this section exists so that citations of R-30 resolve (HY-9 / proposed D12).
 

@@ -31,7 +31,7 @@ Already done by part 1, so not in this plan: the shadowed-verb finding of `check
 - Each core verb run writes one `call:box` row (`usage_input` in `src/cli/boxes/mod.rs`) with the box key, the verb, the outcome and the error text of a refusal.
 - `<entry>` is a key, a fragment of a key, or a title that fits exactly one live entry (`read::resolve`).
 - Agent-facing text states the current situation only: no "no longer", "formerly", "was" (`src/prompts/README.md` rule 9).
-- A negative result names its scope (`docs/adrs/2026-08-27-negative-results-name-their-scope.md`).
+- A negative result names its scope (`docs/trackers/ledgers/adr/2026-11-23-a-negative-result-names-the-scope-it-examined-and-stays.md`).
 - Run in a linked worktree `feat/box-core-part-2-<date>`: targeted tests per commit (`scripts/with-slot.sh cargo test <filter>`), the gate once at integration on the branch rebased onto `experiments` (`docs/RELEASE.md`). Nothing is pushed.
 
 ## Review Focus

@@ -15,7 +15,7 @@ owner: marius
 related:
 - docs/issues/archive/2026-10-05-run-command-json-stdout-overflow-has-no-working-json-path-recovery.md
 - docs/issues/archive/2026-10-05-run-command-test-envelope-failures-field-has-no-byte-bound.md
-- docs/adrs/2026-10-05-a-result-keeps-the-one-handle-its-tool-gave-it.md
+- docs/trackers/ledgers/adr/2026-11-23-a-result-keeps-the-one-handle-its-tool-gave-it-an-oversized.md
 severity: medium
 unverified: 'Not fixed, and not all reached by a probe through a real tool (section Still open): the interactive run_command arm is ungated; a huge custom dangerous pattern echoed in the pending-ack reason can still reach @tool_*; buffer_truncated is shed, not bounded; JobState::Failed text is unclipped; the Text render of a memory read is never measured; the memory path-clip step is reached only by a direct test; the reserved _cut_fields key would strip a tool''s own field of that name; a real file path in next longer than about 4 KB; a jobs race in run_command::call. The per-fix mutation counts in Evidence were reported by the fixing agents; the first memory ones were also run by the owner session. The libtest compaction boundary is a standing design limit. Gate green on 5a7a54ec, lean re-run on the landed tip 2ee8514c; nothing is pushed by this session.'
 ---

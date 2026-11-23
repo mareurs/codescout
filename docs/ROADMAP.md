@@ -757,7 +757,7 @@ Open questions before this becomes a real proposal: what "video" means in practi
 narrated slide-style walkthrough generated from text + TTS vs. an actual screen capture of
 a live session), where the output lives (checked into `docs/`, or generated on demand),
 and how staleness is detected/flagged given the existing provenance/freshness machinery
-(`docs/adrs/2026-08-27-negative-results-name-their-scope.md`,
+(`docs/trackers/ledgers/adr/2026-11-23-a-negative-result-names-the-scope-it-examined-and-stays.md`,
 `refreshed_at_commit`/`commits_behind_head`). Candidate next step: write this up as a
 `CAP-N` entry in [`docs/trackers/capability-proposals.md`](trackers/capability-proposals.md)
 alongside CAP-10, since both are about surfacing codescout's existing knowledge at the

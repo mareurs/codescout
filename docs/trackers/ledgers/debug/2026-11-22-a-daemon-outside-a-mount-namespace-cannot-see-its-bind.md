@@ -9,7 +9,7 @@ log:
 - '2026-11-22 current created codescout:8ad21061-c9f3-4a3a-8d6a-8f7d4017da16'
 question: Why does cargo with sccache fail with Failed to write dep-info once the build runs in a private mount namespace?
 run: export SCCACHE_SERVER_PORT=<free port> inside the namespace; sccache --stop-server before leaving it
-source: docs/adrs/2026-11-23-the-gate-build-cache-is-limited-by-the-checkout.md
+source: docs/trackers/ledgers/adr/2026-11-23-the-gate-builds-at-one-constant-path-in-nested-namespaces-so.md
 status_since: 2026-11-22
 verified_at: '2026-11-23: the failure and the fix both ran (E2 first run, then E5 to E5e)'
 ---

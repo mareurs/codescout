@@ -24,7 +24,7 @@ The spec says triggers read `COALESCE((SELECT actor FROM audit_ctx), 'unknown')`
 - All new code lives under `src/librarian/` (feature-gated `librarian`); it must not be reachable from lean builds. Tests live in the same gated modules.
 - **Shared checkout: every commit uses the pathspec composition** — `git add <paths>` then `git commit -m "..." -- <same paths>`. Never a bare `git commit` (a bare commit sweeps peers' staged work; it happened tonight — `3a422b31`).
 - Errors: input-driven failures use `crate::librarian::tools::RecoverableError::new/with_hint` (`src/librarian/tools/mod.rs:69`); real failures use `anyhow`.
-- Zero results name their scope (`docs/adrs/2026-08-27-negative-results-name-their-scope.md`).
+- Zero results name their scope (`docs/trackers/ledgers/adr/2026-11-23-a-negative-result-names-the-scope-it-examined-and-stays.md`).
 - No FK, no `REFERENCES`, on `catalog_audit` — audit rows must survive their subjects.
 - `seq` is `INTEGER PRIMARY KEY AUTOINCREMENT` (never-reused; a gap is a tamper signal). `catalog_meta` key `audit_exported_through_seq` is reserved for phase 2 (SRI-7) — do not use it here.
 - Timestamps are epoch-**ms** UTC; label the unit in any output (memory `catalog-sql-hazards`).

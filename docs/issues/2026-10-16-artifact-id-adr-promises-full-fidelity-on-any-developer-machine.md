@@ -14,7 +14,7 @@ closed: 2026-10-16
 opened: 2026-10-16
 owner: marius
 related:
-- docs/adrs/2026-09-14-an-id-keyed-on-an-absolute-path-cannot-be-checked-off-the-machine.md
+- docs/trackers/ledgers/adr/2026-11-23-a-dead-artifact-id-citation-is-refused-at-commit-time-on-the.md
 severity: low
 unverified: The audit still cannot tell a checkout at another absolute path from one at the authors' path; the ADR now says so but no code detects it. The 8-versus-9 count was left unreconciled, not re-measured.
 ---

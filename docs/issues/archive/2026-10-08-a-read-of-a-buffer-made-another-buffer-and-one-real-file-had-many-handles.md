@@ -13,8 +13,8 @@ closed: 2026-10-08
 opened: 2026-10-07
 owner: marius
 related:
-- docs/adrs/2026-10-08-a-read-keeps-the-handle-it-reads-and-one-real-file-has-one-handle.md
-- docs/adrs/2026-10-05-a-result-keeps-the-one-handle-its-tool-gave-it.md
+- docs/trackers/ledgers/adr/2026-11-23-a-read-keeps-the-handle-it-reads-and-one-real-file-has-one.md
+- docs/trackers/ledgers/adr/2026-11-23-a-result-keeps-the-one-handle-its-tool-gave-it-an-oversized.md
 - docs/issues/archive/2026-10-06-sibling-sweep-the-byte-bound-defect-recurred-across-tools.md
 severity: medium
 unverified: 'CLEARED 2026-10-08. Was: not landed on experiments and not probed on a rebuilt binary. Landed as a fast-forward to a2871af0 and probed live on the rebuilt binary the same day (section Fix provenance). What the live probe did not reach is listed there and in Still open.'

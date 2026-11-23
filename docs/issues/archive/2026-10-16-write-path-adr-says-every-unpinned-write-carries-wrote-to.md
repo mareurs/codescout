@@ -14,7 +14,7 @@ closed: 2026-10-16
 opened: 2026-10-16
 owner: marius
 related:
-- docs/adrs/2026-08-31-write-responses-name-the-path-they-wrote.md
+- docs/trackers/ledgers/adr/2026-11-23-a-write-response-names-the-path-it-wrote.md
 severity: low
 ---
 

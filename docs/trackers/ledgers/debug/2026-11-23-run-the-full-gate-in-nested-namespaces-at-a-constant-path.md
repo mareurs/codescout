@@ -10,7 +10,7 @@ log:
 needs: two free disk slots, three linked worktrees (.worktrees/e8-A, e8-X, e8-C), unprivileged user namespaces, about 30 minutes
 question: Is the full gate green and faster when every cargo command runs at a constant path, against the same gate without it?
 run: NS_SLOT=2 CTL_SLOT=1 bash e8c.sh  (from a shell with the three worktrees ready)
-source: docs/adrs/2026-11-23-the-gate-build-cache-is-limited-by-the-checkout.md
+source: docs/trackers/ledgers/adr/2026-11-23-the-gate-builds-at-one-constant-path-in-nested-namespaces-so.md
 status_since: 2026-11-23
 verified_at: '2026-11-23, e1706ede3 and efe4ddfe3, ripper: ran as filed'
 ---

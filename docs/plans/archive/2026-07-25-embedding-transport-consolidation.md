@@ -375,7 +375,7 @@ degenerate results (`docs/trackers/archive/dependency-review-session-log-2026-08
 
 ## References
 
-- [ADR: embedding transport boundary](../adrs/2026-07-25-embedding-transport-boundary.md)
+- [ADR: embedding transport boundary](../../trackers/ledgers/adr/2026-11-23-codescout-embed-owns-the-remote-dense-embedding-transport.md)
   (`74c1aa5018287728`) — the decision
 - [Dependency review session log](../trackers/archive/dependency-review-session-log-2026-08-25.md)
   (`228a7a2f4dc2378d`) — F-1, F-2, W-1, and the pre-dispatch reconnaissance

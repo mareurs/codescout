@@ -70,7 +70,7 @@ call arrived." This removes order-dependence at the root and is **deterministic*
 — no reordering, no chained-rename ambiguity.
 
 This aligns with codescout's cross-cutting **repair-and-continue input law** (ADR
-`2026-07-10-repair-and-continue-input-handling`): when intent is deterministically
+`2026-11-23-a-tool-repairs-an-input-with-one-correct-reading-runs-it-and`): when intent is deterministically
 inferable, the tool proceeds silently; it errors only on genuine ambiguity.
 Snapshot resolution *is* that deterministic inference for batch edits.
 

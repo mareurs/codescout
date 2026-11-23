@@ -9,7 +9,7 @@ closed: 2026-09-24
 opened: 2026-09-24
 owner: marius
 related:
-- docs/adrs/2026-09-14-a-subagent-is-a-principal.md
+- docs/trackers/ledgers/adr/2026-11-23-a-subagent-is-a-principal-its-identity-is-the-session-id.md
 severity: low
 ---
 

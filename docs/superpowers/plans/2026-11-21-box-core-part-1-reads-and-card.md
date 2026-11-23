@@ -16,7 +16,7 @@
 - A read verb reads the folder through `load_collection(root, key)` and the entry files. It makes no `doc` call, opens no catalog and starts no Python.
 - Refusals keep the forms of `src/cli/boxes/mod.rs`: `NOT DONE — <reason>` (the verb refused) and `NOT SHOWN — <reason>` (the box cannot be shown), exit 2, one line. With `--json`: `{"done":false,"not_done":…}` and the `not_shown` shape of `cli::hot_view`. Exit 0 means shown.
 - Every verb takes `--json` and then prints one JSON object and a newline.
-- A negative result names its scope (`docs/adrs/2026-08-27-negative-results-name-their-scope.md`): what was searched, how many entries, what was left out and the flag that adds it.
+- A negative result names its scope (`docs/trackers/ledgers/adr/2026-11-23-a-negative-result-names-the-scope-it-examined-and-stays.md`): what was searched, how many entries, what was left out and the flag that adds it.
 - The core card is at most 800 bytes. A test holds the number. The card of this part teaches no input form, because no core verb of this part takes a body; part 2 adds its lines inside the same 800 bytes.
 - Agent-facing text states the current situation only: no "no longer", "formerly", "was" (`src/prompts/README.md` rule 9).
 - `codescout hot-view` and its output do not change. The companion hook reads it.

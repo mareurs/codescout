@@ -44,7 +44,7 @@ The rule and its corollary for recorded history → [`docs/conventions/parsers-o
 
 ## Design Principles
 
-Conventions and architecture → memories `conventions` and `architecture`. Before adding or modifying a tool, read [`docs/PROGRESSIVE_DISCOVERABILITY.md`](docs/PROGRESSIVE_DISCOVERABILITY.md), and for one that can return a negative result, [`docs/adrs/2026-08-27-negative-results-name-their-scope.md`](docs/adrs/2026-08-27-negative-results-name-their-scope.md). Test isolation → [`docs/conventions/test-env-isolation.md`](docs/conventions/test-env-isolation.md).
+Conventions and architecture → memories `conventions` and `architecture`. Before adding or modifying a tool, read [`docs/PROGRESSIVE_DISCOVERABILITY.md`](docs/PROGRESSIVE_DISCOVERABILITY.md), and for one that can return a negative result, [`docs/trackers/ledgers/adr/2026-11-23-a-negative-result-names-the-scope-it-examined-and-stays.md`](docs/trackers/ledgers/adr/2026-11-23-a-negative-result-names-the-scope-it-examined-and-stays.md). Test isolation → [`docs/conventions/test-env-isolation.md`](docs/conventions/test-env-isolation.md).
 
 ## Prompt Surface Consistency
 

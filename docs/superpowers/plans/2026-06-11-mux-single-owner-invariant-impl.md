@@ -4,7 +4,7 @@
 
 **Goal:** Enforce the mux single-owner invariant — "at most one process holds a workspace's RocksDB index, and it is the live mux" — by closing the three leak seams (S1/S2/S3).
 
-**Architecture:** Keep the per-workspace socket mux as the single owner. Add three causal enforcements: (M3) remove the silent direct-LSP fallback for mux languages; (M2) reap an orphaned index-lock holder before spawning a fresh mux — winning the ownership `flock` proves the holder is an orphan; (M1) put the mux's LSP child in its own process group and kill the group on signalled exit. See ADR [[2026-06-11-mux-single-owner-invariant]] and spec `docs/superpowers/specs/2026-06-11-mux-single-owner-invariant-design.md`.
+**Architecture:** Keep the per-workspace socket mux as the single owner. Add three causal enforcements: (M3) remove the silent direct-LSP fallback for mux languages; (M2) reap an orphaned index-lock holder before spawning a fresh mux — winning the ownership `flock` proves the holder is an orphan; (M1) put the mux's LSP child in its own process group and kill the group on signalled exit. See ADR [[2026-11-23-the-mux-is-the-single-owner-of-a-workspace-s-language-server]] and spec `docs/superpowers/specs/2026-06-11-mux-single-owner-invariant-design.md`.
 
 **Tech Stack:** Rust, tokio, `libc` (fcntl/killpg), `walkdir`, `nix`-free (raw `libc`), existing helpers `posix_write_lock_is_held` / `kotlin_index_lock_held` (`src/lsp/manager.rs`).
 

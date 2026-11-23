@@ -9,7 +9,7 @@ log:
 - '2026-11-23 current created codescout:8ad21061-c9f3-4a3a-8d6a-8f7d4017da16'
 question: Why do tests fail only when the gate runs in unshare -Urm, and how do I keep the mounts and the real uid?
 run: unshare -Urm ... exec unshare --user --map-user=$HOST_UID --map-group=$HOST_GID <command>
-source: docs/adrs/2026-11-23-the-gate-build-cache-is-limited-by-the-checkout.md
+source: docs/trackers/ledgers/adr/2026-11-23-the-gate-builds-at-one-constant-path-in-nested-namespaces-so.md
 status_since: 2026-11-23
 verified_at: '2026-11-23: the failures (E8 first attempt) and the nested fix (smoke test, then E8-2) both ran'
 ---

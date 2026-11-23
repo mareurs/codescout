@@ -10,7 +10,7 @@ log:
 needs: unprivileged user namespaces (kernel.unprivileged_userns_clone=1), a disk slot or a scratch target dir, scripts/slot-pool.sh for the eviction functions, about 3 minutes
 question: Does a constant source path let incremental state survive a change of checkout, and what does the first build in a new checkout then cost?
 run: bash e5e.sh  (paths and commits fixed inside the script; edit SC, X, A and the ports)
-source: docs/adrs/2026-11-23-the-gate-build-cache-is-limited-by-the-checkout.md
+source: docs/trackers/ledgers/adr/2026-11-23-the-gate-builds-at-one-constant-path-in-nested-namespaces-so.md
 status_since: 2026-11-22
 verified_at: '2026-11-23, e1706ede3, ripper: ran as filed (E5e)'
 ---

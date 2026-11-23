@@ -363,7 +363,7 @@ guard must keep working under --no-default-features."
 
 Task 1 creates a **second reader** of `entry_prefix`. The librarian already has one — `allocate_entry_id` parses it out of `fm.extra` via `serde_yml` (`src/librarian/catalog/augmentation.rs:798-802`). Task 1's `declared_entry_prefixes` hand-parses the same key from raw text, because it must compile under `--no-default-features` where `serde_yml` is absent.
 
-Two readers, one contract. That duplication is **unavoidable** — see Alternatives below — but the way Task 1 states it is not acceptable: its doc comment says *"Accepts all three YAML forms `allocate_entry_id` honours (…:798-802)"*, which is a co-change contract enforced by **prose**. A comment that says "mirrors X" or "kept in sync with X" is strictly worse than compiler-visible duplication: it proves someone knew and supplies no mechanism. This project has already paid for that exact shape four times (`docs/adrs/2026-07-25-embedding-transport-boundary.md`, where a root `reqwest` copy carried the comment *"Mirrors the codescout-embed RemoteEmbedder guard"* and cost 48 needlessly-compiled crates).
+Two readers, one contract. That duplication is **unavoidable** — see Alternatives below — but the way Task 1 states it is not acceptable: its doc comment says *"Accepts all three YAML forms `allocate_entry_id` honours (…:798-802)"*, which is a co-change contract enforced by **prose**. A comment that says "mirrors X" or "kept in sync with X" is strictly worse than compiler-visible duplication: it proves someone knew and supplies no mechanism. This project has already paid for that exact shape four times (`docs/trackers/ledgers/adr/2026-11-23-codescout-embed-owns-the-remote-dense-embedding-transport.md`, where a root `reqwest` copy carried the comment *"Mirrors the codescout-embed RemoteEmbedder guard"* and cost 48 needlessly-compiled crates).
 
 This task supplies the mechanism: one corpus, both readers, asserted equal.
 
@@ -397,7 +397,7 @@ Add to `mod tests` in `src/librarian/catalog/augmentation.rs`:
     /// worse, not better, by reading one frontmatter block two ways. What is NOT
     /// acceptable is holding the agreement in a doc comment — this project has paid
     /// for prose-enforced co-change contracts before
-    /// (`docs/adrs/2026-07-25-embedding-transport-boundary.md`). This test is the
+    /// (`docs/trackers/ledgers/adr/2026-11-23-codescout-embed-owns-the-remote-dense-embedding-transport.md`). This test is the
     /// mechanism that comment stood in for.
     #[test]
     fn both_entry_prefix_readers_agree_on_every_yaml_form() {
@@ -595,7 +595,7 @@ a new inconsistency rather than a removed one.
 What was not acceptable was holding the agreement in a doc comment. A
 mirrors-X comment is a co-change contract enforced by prose -- it proves
 someone knew and supplies no mechanism, which this project has already paid
-for (2026-07-25-embedding-transport-boundary.md). One corpus, both readers,
+for (2026-11-23-codescout-embed-owns-the-remote-dense-embedding-transport.md). One corpus, both readers,
 asserted equal; mutation-verified by blinding the guard to block sequences and
 watching the parity test name that form.
 

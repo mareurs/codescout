@@ -1,6 +1,6 @@
 # Mux Single-Owner Invariant — Design Spec
 
-**ADR:** [[2026-06-11-mux-single-owner-invariant]] (architectural decision +
+**ADR:** [[2026-11-23-the-mux-is-the-single-owner-of-a-workspace-s-language-server]] (architectural decision +
 rationale). This spec elaborates that decision into an implementable design.
 
 **Status:** Draft — 2026-06-11, `experiments`.
@@ -34,7 +34,7 @@ keep the mux as the single-owner boundary.
 
 **Non-goals (explicit):**
 - Upgrading kotlin-lsp / dropping the faketime hack — separate work-stream,
-  [[2026-06-11-kotlin-lsp-upgrade-decoupled-from-sharing]].
+  `docs/adrs/2026-06-11-kotlin-lsp-upgrade-decoupled-from-sharing.md (deleted; git log --all -- docs/adrs/2026-06-11-kotlin-lsp-upgrade-decoupled-from-sharing.md finds it)`.
 - A per-user LSP daemon — rejected in the ADR (rule-of-three).
 - Changing the rust mux path beyond what M1/M3 touch generically (rust-analyzer
   has no RocksDB index; M2 is kotlin-specific by guard).

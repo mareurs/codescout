@@ -19,7 +19,7 @@ entry_prefix: ET
 
 # Resume queue — Embedding Transport Consolidation Stages 1–3 (ET-N)
 
-**ADR:** `docs/adrs/2026-07-25-embedding-transport-boundary.md`
+**ADR:** `docs/trackers/ledgers/adr/2026-11-23-codescout-embed-owns-the-remote-dense-embedding-transport.md`
 **Plan:** `docs/plans/archive/2026-07-25-embedding-transport-consolidation.md` (`0191b17a0cbf8487`) — archived 2026-09-07
 
 **Goal.** `codescout-embed` owns remote embedding transport. `src/retrieval`
@@ -30,7 +30,7 @@ Root drops `reqwest`, `rustls`, and `install_default_crypto_provider`.
 
 **Stage 0 is DONE.** Its gate was "all three contracts written into the ADR's
 *Consequences* section" — confirmed present at
-`docs/adrs/2026-07-25-embedding-transport-boundary.md:149+`, all three
+`docs/trackers/ledgers/adr/2026-11-23-codescout-embed-owns-the-remote-dense-embedding-transport.md:149+`, all three
 (connect-error marker, dimension contract, query prefix). The `.env` profile
 field-note fix also landed: all four active profiles now have
 `CODESCOUT_QUERY_PREFIX` commented out with the benchmark citation.

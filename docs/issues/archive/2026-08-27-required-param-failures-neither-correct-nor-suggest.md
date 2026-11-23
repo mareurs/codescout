@@ -13,7 +13,7 @@ closed: 2026-08-27
 opened: 2026-08-27
 owner: marius
 related:
-- docs/adrs/2026-08-27-negative-results-name-their-scope.md
+- docs/trackers/ledgers/adr/2026-11-23-a-negative-result-names-the-scope-it-examined-and-stays.md
 severity: medium
 ---
 

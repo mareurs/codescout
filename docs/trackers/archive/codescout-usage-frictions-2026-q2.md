@@ -528,7 +528,7 @@ The 1 remaining hi-sev finding is a cross-repo reference to the sibling `claude-
 | `docs/agents/copilot.md` | 25 | 20 | `path/to/` filter dropped 5 placeholder FPs |
 | `docs/agents/claude-code.md` | 14 | 14 | no `path/to/` refs; reader-side `.github/...` paths still FP |
 | `docs/agents/cursor.md` | 0 | 3 | reader-side `.cursor/mcp.json`, `.cursor/rules/` surfaced (4th affected file) |
-| `docs/adrs/2026-05-13-semantic-anchors-qdrant-payload.md` | 1 | 1 | historical ADR drift (`src/embed/index.rs` renamed/moved) |
+| `docs/trackers/ledgers/adr/2026-11-23-semantic-anchors-are-a-field-on-the-memory-record.md` | 1 | 1 | historical ADR drift (`src/embed/index.rs` renamed/moved) |
 | **Total** | **40** | **38** | net −2 (placeholder −5, cursor.md visibility +3) |
 
 The cursor.md delta is run-state, not code-state: pre-fix audit ran with `emit_tracker=true` (merger applies lifecycle dedup), post-fix audit ran with `emit_tracker=false` (raw findings). The 3 cursor.md refs were likely suppressed by merger logic in the first run and surfaced in the second.
