@@ -2845,6 +2845,15 @@ mod tests {
             for var in crate::util::git_env::GIT_REDIRECTING_ENV {
                 cmd.env_remove(var);
             }
+            // A Codex session or an exported context file makes `session_context.py` answer
+            // "conflicting": both sessions then get the owner `-` and the guard exits 0 untested.
+            for var in [
+                "CODEX_SESSION_ID",
+                "CODESCOUT_CONTEXT_FILE",
+                "CODESCOUT_USAGE_DB",
+            ] {
+                cmd.env_remove(var);
+            }
             cmd.output().unwrap()
         };
         for rel in rels {
@@ -2867,6 +2876,15 @@ mod tests {
             rels.join("\n")
         );
         assert_eq!(git(root, &["diff", "--cached", "--name-only"]), "peer.txt");
+        // The recorder ran and named the peer: a test that ran no guard, or one that read two
+        // sessions as "conflicting", has no `sid-peer` row for the file the commit left staged.
+        let log = std::fs::read_to_string(root.join(".git/session-stage-log"))
+            .expect("the recorder wrote a stage log");
+        assert!(
+            log.lines()
+                .any(|l| l.starts_with("sid-peer\t") && l.contains("\tpeer.txt\t")),
+            "{log:?}"
+        );
     }
 
     #[test]
@@ -2908,6 +2926,26 @@ mod tests {
                 "{why}"
             );
         }
+    }
+
+    // mutation: `commit_line` prints a line for a path with a glob character; `git add -- 'e[x].md'`
+    // also stages `ex.md` (measured with git 2026-11-23), and the same goes for `*`, `?` and a backslash.
+    #[test]
+    fn a_path_with_a_glob_character_gives_no_commit_line_and_says_why() {
+        for rel in [
+            "docs/k/e[x].md",
+            "docs/k/e*.md",
+            "docs/k/e?.md",
+            "docs/k/e\\x.md",
+        ] {
+            let why = commit_line("k", "now", "e", &[rel]).unwrap_err();
+            assert!(
+                why.contains("glob character") && why.contains("by hand") && why.contains(rel),
+                "{rel}: {why}"
+            );
+        }
+        // A path without one still gets its line, whatever else it holds.
+        assert!(commit_line("k", "now", "e", &["docs/k/a b-c_d.md"]).is_ok());
     }
 
     // ---- `supersede`, `reaffirm` and `add --anchor` -----------------------------------------------

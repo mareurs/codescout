@@ -18,6 +18,7 @@ use anyhow::{Context, Result};
 use super::batch::Blob;
 use super::run_verb::VerbRun;
 use crate::librarian::lifecycle::schema::{CollectionSchema, CommitMode};
+use crate::util::git_env::GIT_REDIRECTING_ENV;
 
 /// What the commit step did.
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -112,6 +113,12 @@ impl Git<'_> {
         }
         let mut cmd = Command::new("git");
         cmd.arg("-C").arg(self.root).args(args);
+        // A hook exports `GIT_INDEX_FILE` and a submodule command `GIT_DIR`: with one of them set
+        // `git -C <root>` acts on another index or repository than the box's. Removed first, so a
+        // test's `set` and the `index` of a step still apply.
+        for var in GIT_REDIRECTING_ENV {
+            cmd.env_remove(var);
+        }
         for (k, v) in &self.set {
             cmd.env(k, v);
         }
@@ -1005,6 +1012,35 @@ pub(super) mod tests {
     use std::os::unix::fs::PermissionsExt;
 
     const DIR: &str = "docs/trackers/ledgers/l";
+
+    /// The process environment is not touched: a test that sets `GIT_INDEX_FILE` is global and racy,
+    /// so the one builder is inspected, as `open::git_command` is.
+    // mutation: `command` removes none of `GIT_REDIRECTING_ENV`, or removes them after it sets the
+    // index of a step.
+    #[test]
+    fn the_git_command_removes_the_variables_that_redirect_git_and_keeps_the_index_of_a_step() {
+        let git = Git::new(Path::new("."));
+        let cmd = git.command(&["status"], None);
+        for var in GIT_REDIRECTING_ENV {
+            let entry = cmd
+                .get_envs()
+                .find(|(k, _)| *k == std::ffi::OsStr::new(var));
+            assert_eq!(entry, Some((std::ffi::OsStr::new(var), None)), "{var}");
+        }
+        let index = Path::new("/an/index");
+        let cmd = git.command(&["status"], Some(index));
+        let entry = cmd
+            .get_envs()
+            .find(|(k, _)| *k == std::ffi::OsStr::new("GIT_INDEX_FILE"));
+        assert_eq!(
+            entry,
+            Some((
+                std::ffi::OsStr::new("GIT_INDEX_FILE"),
+                Some(index.as_os_str())
+            )),
+            "the index of a step is set after the removal"
+        );
+    }
 
     fn readme(commit: bool) -> String {
         readme_line(if commit { "commit: new-entries\n" } else { "" })

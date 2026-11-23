@@ -287,10 +287,11 @@ pub(super) fn say_not_recorded(
 /// `[A-Za-z0-9_@%+=:,./-]`; a text that cannot be one shell word on one line (a line break, a
 /// carriage return, a NUL) gives the reason there is no line.
 ///
-/// Each path is a pathspec as git reads it: a file name with glob characters (`e[x].md`) also
-/// matches the files the glob names. An entry key is a slug (`^[a-z0-9]+(-[a-z0-9]+)*$`), so the file
-/// of an entry made by a verb holds none; a file named by hand with glob characters is committed by
-/// hand. The line stays the plain form because the repository's own commit guards read it as typed:
+/// Each path is a pathspec as git reads it: a file name with a glob character (`*`, `?`, `[` or a
+/// backslash) also matches the files the pattern names, as measured with `git add -- 'e[x].md'`,
+/// which stages `ex.md` too. An entry key is a slug (`^[a-z0-9]+(-[a-z0-9]+)*$`), so the file
+/// of an entry made by a verb holds none; a path with one gives the reason there is no line, and the
+/// file named by hand is committed by hand. The line stays the plain form because the repository's own commit guards read it as typed:
 /// `scripts/post-index-change-stage-log.sh` compares the paths of the `git add` command line with the
 /// staged path as strings, so a `:(literal)` prefix leaves the staged path with no owner, and the
 /// guard then refuses the commit; and `GIT_LITERAL_PATHSPECS=1` in front of `git commit` reaches the
@@ -316,6 +317,11 @@ pub(super) fn commit_line(
         .map(|rel| quoted("path of the entry", rel))
         .collect::<Result<Vec<_>, _>>()?
         .join(" ");
+    if let Some(rel) = rels.iter().find(|rel| rel.contains(['*', '?', '[', '\\'])) {
+        return Err(format!(
+            "the path {rel} holds a glob character (`*`, `?`, `[` or `\\`), which git reads as a pattern, so the line would also stage and commit the files that pattern matches; commit the entry by hand"
+        ));
+    }
     Ok(format!(
         "git add -- {paths} && git commit -m {message} -- {paths}"
     ))
