@@ -428,7 +428,7 @@ fn file_deleted_but_row_kept(e: anyhow::Error, rel: &str, id: Option<&str>) -> a
         "doc(action=\"delete\") removed the file but not its catalog row",
         format!(
             "`{rel}` is deleted. {row} and the vectors are untouched, because the catalog write \
-             failed. Delete again is refused: the file is gone. `doc(action=\"reindex\")` drops the \
+             failed. Delete again is refused: the file is gone. `librarian(action=\"reindex\")` drops the \
              row of a vanished file (one that holds events or an augmentation stays, emptied); \
              {finish}. Underlying error: {e}"
         ),
@@ -1487,7 +1487,7 @@ mod tests {
             "`docs/trackers/doomed.md` is deleted",
             &format!("The catalog row `{ID}` is still there"),
             "Delete again is refused",
-            "reindex",
+            "`librarian(action=\"reindex\")` drops the row of a vanished file",
             &format!("id=\"{ID}\", force=true"),
             "CODESCOUT_DERIVED_WRITES=0",
             "database is locked",
