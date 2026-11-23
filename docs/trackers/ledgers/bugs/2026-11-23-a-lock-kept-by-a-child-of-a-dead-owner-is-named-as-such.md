@@ -1,0 +1,27 @@
+---
+kind: entry
+status: open
+title: a_lock_kept_by_a_child_of_a_dead_owner_is_named_as_such failed once in the lean lane of the gate and passes alone
+created: 2026-11-23
+entry_kind: bug
+log:
+- '2026-11-23 open created codescout:bdaf3063-bde1-42ae-a2a6-feea17ba84c3'
+status_since: 2026-11-23
+unverified: 'the cause: a race in the test or in the lookup of the child that holds the lock; one failure in about 4 full runs, not reproduced'
+---
+
+**Summary:** The test `tools::native_provenance_fence::tests::a_lock_kept_by_a_child_of_a_dead_owner_is_named_as_such` (`src/tools/native_provenance_fence/tests.rs:200`) failed once in a full `./scripts/gate.sh` run. It passes alone and in every other run seen. It reds the gate for the session that meets it.
+
+**Symptom:** Lean lane, 2026-11-23, `GATE EXITS -> FMT=0 CLIPPY=0 LEAN=100 DEFAULT=0`. The assertion at `tests.rs:200` failed with: `the child that kept the lock must be named: lock acquisition failed because the operation would block (the kernel records the lock as held by pid 4096551 (not running), shared; a process started inside a fenced call keeps the lock after the call ends)`. The message names a pid that is not running and does not contain `pid <child>`.
+
+**Reproduction:** Not reproduced. Same tree: the test alone (`scripts/with-slot.sh cargo nextest run --no-default-features -E 'test(a_lock_kept_by_a_child_of_a_dead_owner_is_named_as_such)'`) passed 1 of 1; the whole lean lane again (`cargo nextest run --workspace --no-default-features`) passed 13011 of 13011; the default lane of the same gate run passed; an earlier gate run the same day passed. HEAD at the failure: 8028e4bf9 plus an uncommitted change to `src/memory/intent/boxes.rs` that does not touch this module.
+
+**Root cause:** Not established. The test starts `flock -s <lock> sh -c 'sleep 30 ... & echo $!'`, reads the child pid from stdout, then calls `Fence::try_acquire`, which must name the child. The failing message names another pid and marks it not running, so the lookup of the child that holds the descriptor did not find it in that run. Whether the cause is the test (a read of the child before it holds the lock, or a pid reuse) or the lookup is not known.
+
+**Evidence:** The gate output above, lean lane, run of 2026-11-23 about 11:00 UTC. The gate ran with 6 sessions on one machine, in the RAM tier.
+
+**Fix:** None.
+
+**Tests added:** None.
+
+**Resume:** Read the code that names the lock holder (`Fence::try_acquire` and the scan it calls) and decide whether the child can be missed while it starts. Then run the test in a loop under load, for example `cargo nextest run --stress-count` or four copies at once, to get a failure to read.
