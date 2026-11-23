@@ -32,27 +32,33 @@ def box_input(key, verb, *args):
 class DoorDb:
     """A `tool_calls` table with the columns the door view reads, and a helper to add rows."""
 
-    def __init__(self, directory):
+    def __init__(self, directory, exit_column=True):
         self.path = Path(directory) / "usage.db"
         self.next_id = 1
+        self.exit_column = exit_column
         conn = sqlite3.connect(self.path)
-        conn.execute("""CREATE TABLE tool_calls (
+        conn.execute(f"""CREATE TABLE tool_calls (
             id INTEGER PRIMARY KEY, tool_name TEXT, called_at TEXT, started_at TEXT, outcome TEXT,
             err_family TEXT, error_msg TEXT, input_json TEXT, session_id TEXT, cc_session_id TEXT,
-            codescout_sha TEXT, codescout_dirty INTEGER)""")
+            codescout_sha TEXT, codescout_dirty INTEGER{", command_exit INTEGER, client_name TEXT, output_json TEXT" if exit_column else ""})""")
         conn.commit()
         conn.close()
 
     def add(self, tool="call:box", outcome="success", msg=None, input_json=None, *,
             called="2026-11-23 10:00:01.000", started=None, cc=CONV, session=None, family=None,
-            sha="build", dirty=0):
+            sha="build", dirty=0, exit_code=None, client=None):
         row_id = self.next_id
         self.next_id += 1
         with sqlite3.connect(self.path) as conn:
-            conn.execute(
-                "INSERT INTO tool_calls VALUES (?,?,?,?,?,?,?,?,?,?,?,?)",
-                (row_id, tool, called, started, outcome, family, msg, input_json,
-                 session or f"door-{row_id}", cc, sha, dirty))
+            columns = ("id, tool_name, called_at, started_at, outcome, err_family, error_msg, "
+                       "input_json, session_id, cc_session_id, codescout_sha, codescout_dirty")
+            values = [row_id, tool, called, started, outcome, family, msg, input_json,
+                      session or f"door-{row_id}", cc, sha, dirty]
+            if self.exit_column:
+                columns += ", command_exit, client_name"
+                values += [exit_code, client]
+            conn.execute(f"INSERT INTO tool_calls ({columns}) VALUES ({','.join('?' * len(values))})",
+                         values)
         return row_id
 
 
@@ -680,6 +686,61 @@ class ReviewFixTests(unittest.TestCase):
                box_input("bugs", "close"))
         rows = self.probe.load_rows(db.path, None, "sid", rows="door")
         self.assertEqual(rows[0]["error_msg"], "no file <project>/docs/x.md")
+
+class ExitColumnTests(unittest.TestCase):
+    """The class comes from `command_exit` when a row has one, else from the stored text."""
+
+    @classmethod
+    def setUpClass(cls):
+        cls.probe = load_probe()
+
+    def setUp(self):
+        self.tmp = tempfile.TemporaryDirectory()
+        self.addCleanup(self.tmp.cleanup)
+
+    def test_door_class_prefers_the_exit_and_falls_back_to_the_text(self):
+        door_class = self.probe.door_class
+        self.assertEqual(door_class("error", "no prefix", 2), "refusal")
+        self.assertEqual(door_class("error", "exit code 2: x", 1), "failure")  # the column wins
+        self.assertEqual(door_class("error", "exit code 2: x", None), "refusal")  # text fallback
+        self.assertEqual(door_class("error", "x", 20), "failure")
+        self.assertEqual(door_class("success", None, 0), "ok")
+        self.assertEqual(door_class("error", "x", 0), "failure")  # the outcome wins over the exit
+        self.assertEqual(door_class("pending_ack", None, 0), "other")
+
+    def test_the_class_comes_from_command_exit_when_the_row_has_one(self):
+        db = DoorDb(self.tmp.name)
+        db.add("call:box", "error", "boom", box_input("bugs", "close"), exit_code=2)
+        db.add("call:box", "error", "boom", box_input("bugs", "close"), exit_code=1,
+               called="2026-11-23 10:00:02.000")
+        rows = self.probe.load_rows(db.path, None, "sid", rows="door")
+        self.assertEqual([r["cls"] for r in rows], ["refusal", "failure"])
+
+    def test_a_row_before_the_column_still_reads_the_text(self):
+        db = DoorDb(self.tmp.name, exit_column=False)
+        db.add("call:box", "error", "exit code 2: x", box_input("bugs", "close"))
+        rows = self.probe.load_rows(db.path, None, "sid", rows="door")
+        self.assertEqual([r["cls"] for r in rows], ["refusal"])
+
+    def test_door_rows_do_not_enter_the_mcp_only_sections(self):
+        def sections(with_door):
+            db_dir = Path(self.tmp.name) / ("a" if with_door else "b")
+            db_dir.mkdir()
+            db = DoorDb(db_dir)
+            db.add("run_command", "success", called="2026-11-23 10:00:05.000",
+                   exit_code=1, client="claude-code")
+            if with_door:
+                db.add("call:box", "error", "exit code 1: x", box_input("bugs", "close"),
+                       exit_code=1, client="door")
+            result = subprocess.run(
+                [sys.executable, "-I", str(PROBE), "--db", str(db.path), "--json"],
+                capture_output=True, text=True, timeout=30)
+            self.assertEqual(result.returncode, 0, result.stderr)
+            report = json.loads(result.stdout)
+            return (report["run_command_failures_recorded_as_success"], report["by_client"])
+        self.assertEqual(sections(True), sections(False))
+
+
 
 
 if __name__ == "__main__":

@@ -67,7 +67,7 @@ from pathlib import Path
 ERROR_OUTCOMES = ("error", "recoverable_error")
 
 # `codescout call` (the door) writes its rows under `call:<tool>`, with a session_id of its own
-# per process (`door-<pid>`), no `client_name`, and the CLI's build in `codescout_sha`. This probe
+# per process (`door-<pid>`), `client_name = 'door'` (older builds: none), and the CLI's build in `codescout_sha`. This probe
 # measures MCP server friction, so those rows stay out of every population below: counted in, a
 # door call would be a session of one (no repeat, no run), a `<null>` client, and a build/process
 # of its own. A door-only view is a different question.
@@ -119,21 +119,26 @@ def door_unit(tool_name: str, input_json: str | None) -> str:
     return tool_name
 
 
-def door_class(outcome: str, error_msg: str | None) -> str:
+def door_class(outcome: str, error_msg: str | None, exit: int | None = None) -> str:
     """`ok`, `refusal`, `failure` or `other` for a door row.
 
-    The class comes from the exit code the recorder stored as text (`exit code N: ...`), never
-    from `NOT DONE`: the box contract says exit 2 means "refused, nothing written", and most
-    refusals carry no `NOT DONE` in the stored text (13 of 82 on 2026-11-23). Any other exit, or
-    an error with no prefix, is a failure. An outcome that is neither success nor an error
-    (`pending_ack`) is `other`.
+    The class comes from the process exit the recorder stored in `command_exit`, when the row has
+    one (a build from 2026-11-23 on writes it for `codescout box` and `codescout py` runs): 2 is a
+    refusal (the box contract: refused, nothing written), any other value is a failure. A row with
+    no exit (an older build, or a `codescout call` error, which has none) takes the exit from the
+    text the recorder stored, `exit code N`, with or without a colon. `NOT DONE` is never a marker:
+    most refusals carry no `NOT DONE` in the stored text (13 of 82 on 2026-11-23). An error with no
+    exit anywhere is a failure. An outcome that is neither success nor an error (`pending_ack`) is
+    `other`, and the outcome wins over the exit: an error row with exit 0 is a failure.
     """
     if outcome == "success":
         return "ok"
     if outcome not in ERROR_OUTCOMES:
         return "other"
-    found = re.match(r"exit code (\d+)(?::|$)", error_msg or "")
-    return "refusal" if found and found.group(1) == "2" else "failure"
+    if exit is None:
+        found = re.match(r"exit code (\d+)(?::|$)", error_msg or "")
+        exit = int(found.group(1)) if found else None
+    return "refusal" if exit == 2 else "failure"
 
 
 def door_message(error_msg: str | None, root: str | None) -> str:
@@ -220,7 +225,8 @@ def _load_door_rows(db: Path, days: int | None, include_nested: bool, unit: str 
     try:
         have = {r[1] for r in conn.execute("PRAGMA table_info(tool_calls)")}
         optional = [c if c in have else f"NULL AS {c}"
-                    for c in ("started_at", "input_json", "cc_session_id", "codescout_sha", "codescout_dirty")]
+                    for c in ("started_at", "input_json", "cc_session_id", "codescout_sha", "codescout_dirty",
+                              "command_exit")]
         where = f"WHERE {DOOR_ROWS}"
         params: list = []
         if days is not None:
@@ -239,7 +245,7 @@ def _load_door_rows(db: Path, days: int | None, include_nested: bool, unit: str 
         out.append({
             "id": r["id"], "tool_name": name, "unit": name, "called_at": r["called_at"],
             "started_at": r["started_at"], "outcome": r["outcome"], "err_family": r["err_family"],
-            "cls": door_class(r["outcome"], r["error_msg"]),
+            "cls": door_class(r["outcome"], r["error_msg"], r["command_exit"]),
             "error_msg": door_message(r["error_msg"], root),
             "skey": r["cc_session_id"] or r["session_id"], "no_conv": r["cc_session_id"] is None,
             "sha": r["codescout_sha"], "dirty": bool(r["codescout_dirty"]), "process": r["session_id"],
