@@ -20,6 +20,10 @@ Failure text, read from the lean lane of ./scripts/gate.sh on 2026-11-23 (pid 11
     tests/server_exit_record.rs:222: a handled SIGTERM is a clean exit:
     ExitStatus(unix_wait_status(15)), slot {"pid":1106089,...,"session":null,"hook_at":null}
 
-Status 15 means the server died of the signal, so no handler was installed when SIGTERM arrived. The test sends SIGTERM as soon as the slot file exists and assumes that the slot is published after the shutdown signals are registered (comment at lines 195-196). In this run that assumption did not hold. Run alone the test passes in 2.3 s, so the gap shows only under the load of the parallel gate lanes.
+Status 15 means the process died of the signal. The slot has no `exit` field, so `mark_exit_for_this_server` never ran.
 
-Not yet checked: the order of slot publication and signal registration in the server start path. Verify that order before changing the test or the server.
+Read, not run: in `server::run` (src/server.rs) the stdio arm calls `ShutdownSignals::install()` (line 3725) before `CodeScoutServer::from_parts` (3731), and `from_parts_with_env` is the only non-test caller of `Rendezvous::publish` (528). So a slot on disk does imply an installed handler, and the premise of the test comment holds. Nothing in the stop path signals the server itself (`killpg` is used only on child process groups).
+
+Run alone the test passes in 2.3-2.5 s. Under a busy loop on every core (nproc processes), 100 of 100 runs passed (`cargo nextest ... --stress-count 100`), each in 2.3-2.5 s. The failing run took 0.32 s, so it did not behave like any passing run. Not reproduced.
+
+Open: why the failing run was 8 times faster, and whether the slot it saw was written by this server. Next step: have the test record the time to the slot and read `SigCgt` of /proc/<pid>/status just before SIGTERM, so the next red names the cause.
