@@ -20,8 +20,8 @@ unverified: that the walk of /proc took more than 400 ms in the failing gate run
 
 **Evidence:** The gate output above, lean lane, run of 2026-11-23 about 11:00 UTC. The gate ran with 6 sessions on one machine, in the RAM tier.
 
-**Fix:** None.
+**Fix:** In part, `f1a36444c` (patch-id 60343f8bd216b5abb744487094495cb2ff8e5716). `render` now says a search that the time limit cut and that found nothing "stopped early and found none", and the test accepts that statement in place of the child, so a cut no longer reads as a complete answer and no longer fails the test. A miss with no such statement still fails it. The time limit and the ascending pid order stay as they were. With the limit at 1 ms (a local edit, reverted) the test failed before the change and passes after it. The first full gate run after the change was green on all four lanes (`LEAN=0`).
 
 **Tests added:** None.
 
-**Resume:** Read the code that names the lock holder (`Fence::try_acquire` and the scan it calls) and decide whether the child can be missed while it starts. Then run the test in a loop under load, for example `cargo nextest run --stress-count` or four copies at once, to get a failure to read.
+**Resume:** Count the next gate runs: if the test stays green in about 10 full runs, close this entry as `mitigated` (the cut can still hide the child) or `fixed`, with `codescout box bugs provenance`. If the walk of `/proc` took more than 400 ms in a failing run, say so here. Earlier text: read the code that names the lock holder (`Fence::try_acquire` and the scan it calls) and decide whether the child can be missed while it starts. Then run the test in a loop under load, for example `cargo nextest run --stress-count` or four copies at once, to get a failure to read.
