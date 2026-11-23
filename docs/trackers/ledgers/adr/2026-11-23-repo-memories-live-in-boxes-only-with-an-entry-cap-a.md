@@ -68,3 +68,19 @@ status_since: 2026-11-23
 
 
 **2026-11-23 — S1 ran** (tasks B1 to B5 of the plan; evidence: [[memory-architecture-session-log]] F-10 and the recipe `2026-11-23-count-the-laws-entries-that-an-edit-of-an-anchored-file` of the `debug` box). The box `laws` holds the 19 sections of `gotchas`. The operator ordered them compressed, and a check against the repository corrected 9 stale facts: the text went from 40957 B to 20132 B, and the largest entry is 3482 B (the cap is 8192 B). The pass rule holds: no edited path maps to more than 1 entry (the limit is 3), and a pair that missed the topic reaches at most 4 entries and 8193 B, against 40957 B for the whole topic. The pass is weak. 44 of the 56 pairs that edited an anchored file missed the topic, and 20 of those 44 reach no entry: 8 of the 15 edited paths (`CLAUDE.md`, `Cargo.toml`, `.codescout/system-prompt.md` and five source files) are named by no section, because the old topic anchored broad files that no single gotcha is about. For S2: a delivery at the edit reaches 24 of the 44 missed pairs, so the rest need another route, such as a short name list for the files that no entry anchors.
+
+
+**2026-11-23 — what S1 and S1.5 built** (branch `experiments`; SHA and the first 12 characters of the stable patch-id):
+
+- A1, the readme keys `entry_cap` and `anchored_kinds`: `8eb670617` (`146b456f70a4`).
+- A2, the contract line in the box open view: `3bbbdc4f3` (`7a3517c00531`).
+- B1, `lifecycle::listing`; the box module no longer imports the CLI: `b6a756136` (`2214c03b6e37`).
+- B2, anchors on any kind of `anchored_kinds`: `642463daf` (`912000fd6951`).
+- B3, the entry cap: a split on add, growth refused on edit and `now`, bytes in every answer: `638af9741` (`c4041393eb2a`).
+- B4, the contract in `memory(box, list)`: `7d1181fd1` (`62b444c0fe77`).
+- B5, the box `laws`: `62b4853f9` (`e20d88459e52`) and 19 commits of its entries; the stub of `gotchas` and the S1 result: `46fb958d3` (`4526b18e35ee`).
+- B6, the refusal of an anchor a live entry holds, `distinct_from`, and `related` in every add answer: `71c08608e` (`6009a4153538`).
+
+The gate on this state (`./scripts/gate.sh`, 2026-11-23): Python, fmt and clippy exit 0, the lean lane 13759 of 13759 tests, the default lane 13857 of 13857. An earlier run of the same gate, before B6, failed one test of another area (`cli_box a_ctrl_c_to_the_whole_group_…`, exit 130 for 3); it passed alone eight times and in this run, and the bug is open in the `bugs` box.
+
+Not built: task A3 (the thresholds of a meaning layer wait for title pairs that the operator labels), the meaning layer itself (the semantic index lacks entries filed since its last refresh, F-6), and `distinct_from` on `memory(box, add)`. The words layer of the duplicate check lists `related` entries and refuses nothing; its rule is not calibrated. The live `codescout` binary was built before B2, so B2 to B4 and B6 are not live until the next `./scripts/rb.sh` and `/mcp`. The entry stays `proposed`; S2 decides it.
