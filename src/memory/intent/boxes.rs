@@ -53,8 +53,10 @@ pub trait DocDoor: Send + Sync {
     /// a main checkout (or a checkout with no worktrees).
     fn root(&self) -> &Path;
 
-    /// Writes the `anchors` of the decision whose catalog row is `id`, replacing the list the
-    /// file holds, and answers `{"id", "rel_path", "anchors": <count>}`. The one seam that writes
+    /// Writes the `anchors` of the decision `id` names, replacing the list the file holds, and
+    /// answers `{"id" | "key", "rel_path", "anchors": <count>}`. `id` is the old catalog's id of
+    /// the entry's row, or, where [`DocDoor::anchors_by_key`] is `true`, the entry's key (or the
+    /// hex id the `create` answer gives a document no key addresses). The one seam that writes
     /// the reserved frontmatter key `anchors`: the JSON of [`DocDoor::call`] refuses it as a
     /// field, and no public parameter is added for it. The default refuses, so a route that does
     /// not implement it (the memory route) cannot write anchors; only the command-line door does,
@@ -67,6 +69,15 @@ pub trait DocDoor: Send + Sync {
             "use `codescout box <key> supersede`, `reaffirm`, or `add --anchor` from a shell",
         )
         .into())
+    }
+
+    /// Whether [`DocDoor::set_anchors`] takes the key `create` names (or the `id` its answer gives
+    /// a document no key addresses) in place of an old catalog id: `true` on a checkout whose
+    /// write gate is open (E6a-R1), where the derived index resolves the key and no row is
+    /// needed. Where it is `false` the id is the old catalog's ([`created_old_id`]). The default is
+    /// `false`: the memory route writes no anchors.
+    fn anchors_by_key(&self) -> bool {
+        false
     }
 }
 /// A linked git worktree and the main checkout it belongs to, as [`linked_worktree`] finds them.
@@ -282,6 +293,19 @@ pub(crate) fn created_old_id(root: &Path, created: &Value) -> String {
         return String::new();
     }
     crate::librarian::ids::artifact_id_from_abs(Path::new(&path))
+}
+
+/// The handle by which `door` writes the anchors of the document a `doc(create)` answer names:
+/// where the door addresses by key ([`DocDoor::anchors_by_key`]) the answer's `id` when it has one
+/// (a document no key addresses), else its `key`; otherwise [`created_old_id`]. Empty when the
+/// answer names no document the door can address.
+pub(crate) fn created_anchor_handle(door: &dyn DocDoor, created: &Value) -> String {
+    if door.anchors_by_key() {
+        if let Some(handle) = reference_of(created) {
+            return handle;
+        }
+    }
+    created_old_id(door.root(), created)
 }
 
 /// What a box is: its key, its folder (absolute, no trailing separator), what its readme

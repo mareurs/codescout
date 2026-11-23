@@ -24,7 +24,7 @@ use serde_json::Value;
 use crate::librarian::adapter::bridge_recoverable_error;
 use crate::librarian::lifecycle::anchor::Anchor;
 use crate::librarian::tools::lifecycle_anchors::write_anchors;
-use crate::librarian::tools::{all_tools, Tool, ToolContext};
+use crate::librarian::tools::{all_tools, derived_writes_open, Tool, ToolContext};
 use crate::memory::intent::boxes::DocDoor;
 
 /// The librarian `doc` tool on a command-line context, as a [`DocDoor`].
@@ -71,11 +71,18 @@ impl DocDoor for LibrarianDoor<'_> {
         &self.root
     }
     /// The in-crate writer of the anchors ([`write_anchors`]) on this door's context. Its refusal
-    /// is bridged to the host `RecoverableError`, as [`DocDoor::call`] bridges `doc`'s.
+    /// is bridged to the host `RecoverableError`, as [`DocDoor::call`] bridges `doc`'s. `id` is a
+    /// key (or a hex id) where [`DocDoor::anchors_by_key`], else an old catalog id.
     async fn set_anchors(&self, id: &str, anchors: &[Anchor]) -> Result<Value> {
         write_anchors(self.ctx, id, anchors)
             .await
             .map_err(bridge_recoverable_error)
+    }
+
+    /// `true` while the write gate of the door's context is open: the checkout has opted in to the
+    /// derived index and the rollback switch is not set ([`derived_writes_open`]).
+    fn anchors_by_key(&self) -> bool {
+        derived_writes_open(self.ctx).is_ok_and(|open| open.is_some())
     }
 }
 
@@ -256,6 +263,160 @@ mod tests {
             .set_anchors(&created_old_id(door.root(), &created), &[anchor])
             .await
             .unwrap_or_else(|e| panic!("anchors by the old id of a derived answer: {e:#}"));
+        assert_eq!(done["anchors"], json!(1), "{done}");
+    }
+    /// An opted-in checkout with the decision box `log` and the committed file `src/a.rs` (an
+    /// anchor target), and a librarian context that reads its derived index; `writes_off` sets the
+    /// rollback switch, which closes the write gate.
+    fn anchor_checkout(writes_off: bool) -> (TempDir, PathBuf, ToolContext) {
+        let (tmp, root) = crate::librarian::derived::testkit::opted_in(&[
+            (
+                "docs/trackers/ledgers/log/readme.md",
+                "---\nkind: collection\ntitle: Log\nentry_kinds: [decision, finding]\n\
+                 statuses: {open: open, done: terminal}\ninitial_status: open\n---\nA box.\n",
+            ),
+            ("src/a.rs", "fn f() {}\n"),
+        ]);
+        let project = current_project::resolve(&root, &WorkspaceConfig::default()).unwrap();
+        let mut builder = TestToolContextBuilder::new(Catalog::open_in_memory().unwrap())
+            .with_root(Root {
+                name: "r".into(),
+                path: root.clone(),
+            })
+            .with_current_project(Arc::new(project))
+            .with_derived_reads();
+        if writes_off {
+            builder = builder.with_derived_writes_off();
+        }
+        let ctx = builder.build();
+        assert_eq!(
+            crate::librarian::tools::derived_writes_open(&ctx)
+                .unwrap()
+                .is_some(),
+            !writes_off,
+            "precondition: the write gate"
+        );
+        (tmp, root, ctx)
+    }
+
+    fn row_count(ctx: &ToolContext) -> i64 {
+        ctx.catalog
+            .lock()
+            .conn
+            .query_row("SELECT count(*) FROM artifact", [], |r| r.get(0))
+            .unwrap()
+    }
+
+    /// E6a-R4 through the real door: on an opted-in checkout the box verbs that write anchors
+    /// address the entry by the key `create` names, the file takes the anchors, and the anchor
+    /// write inserts no catalog row. `add --anchor` files the decision (its handle is the key
+    /// because the derived answer has no `id`); `reaffirm` re-writes the list by the key `find`
+    /// lists.
+    // mutation: `created_anchor_handle` returns `created_old_id` whatever the door says.
+    #[tokio::test]
+    async fn the_door_writes_anchors_by_key_on_an_opted_in_checkout() {
+        use crate::memory::intent::boxes::{created_anchor_handle, file_entry, NewBoxEntry};
+        use crate::memory::intent::decisions::{box_reaffirm, file_decision};
+        let (_tmp, root, ctx) = anchor_checkout(false);
+        let door = LibrarianDoor::new(&ctx).unwrap();
+        assert!(door.anchors_by_key(), "an open write gate addresses by key");
+
+        // The handle `add --anchor` and `supersede` write by: the key, since the answer has no id.
+        let created = file_entry(
+            &door,
+            "log",
+            &NewBoxEntry {
+                kind: Some("decision"),
+                title: "Pick X",
+                body: "Body.\n",
+                status: None,
+                fields: None,
+            },
+        )
+        .await
+        .unwrap();
+        assert!(created.get("id").is_none(), "precondition: {created}");
+        let key = created["key"].as_str().unwrap().to_string();
+        assert_eq!(created_anchor_handle(&door, &created), key);
+        let rows = row_count(&ctx);
+        let anchor = Anchor::parse(&format!("src/a.rs#f sha256:{}", "c".repeat(64))).unwrap();
+        let done = door
+            .set_anchors(&created_anchor_handle(&door, &created), &[anchor])
+            .await
+            .unwrap_or_else(|e| panic!("anchors by the key of a derived answer: {e:#}"));
+        assert_eq!(
+            done,
+            json!({"key": key, "rel_path": created["rel_path"], "anchors": 1}),
+            "the answer names the entry by key and rel_path"
+        );
+        assert_eq!(row_count(&ctx), rows, "the anchor write inserted no row");
+
+        // The verbs: file a second decision with an anchor, then reaffirm it with another one.
+        let filed = file_decision(
+            &door,
+            "log",
+            &NewBoxEntry {
+                kind: Some("decision"),
+                title: "Pick Y",
+                body: "Body.\n",
+                status: None,
+                fields: None,
+            },
+            &["src/a.rs".to_string()],
+        )
+        .await
+        .unwrap_or_else(|e| panic!("add --anchor on an opted-in checkout: {e:#}"));
+        assert_eq!(filed["anchors"], json!(1), "{filed}");
+        let file = root.join(filed["rel_path"].as_str().unwrap());
+        let text = std::fs::read_to_string(&file).unwrap();
+        assert!(text.contains("src/a.rs"), "{text}");
+
+        let rows = row_count(&ctx);
+        box_reaffirm(
+            &door,
+            "log",
+            "Pick Y",
+            Some(&["src/a.rs".to_string()]),
+            None,
+        )
+        .await
+        .unwrap_or_else(|e| panic!("reaffirm on an opted-in checkout: {e:#}"));
+        assert_eq!(
+            row_count(&ctx),
+            rows,
+            "reaffirm's anchor write inserted no row"
+        );
+    }
+
+    /// The twin with the write gate closed (the rollback switch): the door still addresses the
+    /// entry by the old catalog's id, as before E6a.
+    #[tokio::test]
+    async fn the_door_writes_anchors_by_the_old_id_while_the_write_gate_is_closed() {
+        use crate::memory::intent::boxes::{
+            created_anchor_handle, created_old_id, file_entry, NewBoxEntry,
+        };
+        let (_tmp, _root, ctx) = anchor_checkout(true);
+        let door = LibrarianDoor::new(&ctx).unwrap();
+        assert!(!door.anchors_by_key());
+
+        let created = file_entry(
+            &door,
+            "log",
+            &NewBoxEntry {
+                kind: Some("decision"),
+                title: "Pick X",
+                body: "Body.\n",
+                status: None,
+                fields: None,
+            },
+        )
+        .await
+        .unwrap();
+        let handle = created_anchor_handle(&door, &created);
+        assert_eq!(handle, created_old_id(door.root(), &created));
+        let anchor = Anchor::parse(&format!("src/a.rs#f sha256:{}", "c".repeat(64))).unwrap();
+        let done = door.set_anchors(&handle, &[anchor]).await.unwrap();
+        assert_eq!(done["id"], json!(handle), "the old answer: {done}");
         assert_eq!(done["anchors"], json!(1), "{done}");
     }
 
