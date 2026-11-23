@@ -483,6 +483,23 @@ fn corrupt_list(box_key: &str, key: &str) -> anyhow::Error {
     )
 }
 
+/// The refusal of a `reaffirm` whose status step failed. The anchors are written before the status,
+/// so they are re-hashed only when the entry had some to write; the reason of the status step says
+/// what to fix, because a repeat of the same call fails the same way until that is fixed.
+fn status_unconfirmed(box_key: &str, key: &str, rehashed: bool, why: &str) -> anyhow::Error {
+    let what = if rehashed {
+        format!("the anchors of `{key}` are re-hashed, but its status was not confirmed")
+    } else {
+        format!("the status of `{key}` was not confirmed")
+    };
+    refuse(
+        format!("{what}: {why}"),
+        format!(
+            "fix what that names, then repeat the call: codescout box {box_key} reaffirm {key}"
+        ),
+    )
+}
+
 /// Records that the decision `subject` of the box `box_key` still holds. `subject` is the key of
 /// an entry, or its title. Refused, with nothing written: an entry that is not a decision, a
 /// decision that has left force, a blocked or deferred decision whose `revisit_by` has passed, a
@@ -634,19 +651,7 @@ pub(crate) async fn box_reaffirm_tracked(
         },
     )
     .await
-    .map_err(|e| {
-        refuse(
-            format!(
-                "the anchors of `{}` are re-hashed, but its status was not confirmed: {}",
-                at.key,
-                reason_of(&e)
-            ),
-            format!(
-                "repeat the call: codescout box {box_key} reaffirm {}",
-                at.key
-            ),
-        )
-    })?;
+    .map_err(|e| status_unconfirmed(box_key, &at.key, !hashed.is_empty(), &reason_of(&e)))?;
     if written.changed.is_empty() {
         written
             .changed
@@ -1579,6 +1584,41 @@ mod tests {
             .unwrap_or_else(|e| panic!("a third reaffirm that changes nothing: {e:#}"));
         assert_eq!(read(&c.root, &rel), before);
     }
+
+    // mutation: `status_unconfirmed` says "re-hashed" for an entry that had no anchor to write, or
+    // advises the same call again with no word on what to fix.
+    #[test]
+    fn a_failed_status_step_says_the_anchors_are_rehashed_only_when_there_were_some() {
+        let with = refusal_text(&status_unconfirmed(
+            "a",
+            "2026-11-01-x",
+            true,
+            "the catalog is read-only",
+        ));
+        assert!(
+            with.contains("the anchors of `2026-11-01-x` are re-hashed, but its status was not confirmed: the catalog is read-only"),
+            "{with}"
+        );
+        let without = refusal_text(&status_unconfirmed(
+            "a",
+            "2026-11-01-x",
+            false,
+            "the catalog is read-only",
+        ));
+        assert!(
+            without.contains(
+                "the status of `2026-11-01-x` was not confirmed: the catalog is read-only"
+            ) && !without.contains("re-hashed"),
+            "{without}"
+        );
+        for text in [&with, &without] {
+            assert!(
+                text.contains("fix what that names, then repeat the call: codescout box a reaffirm 2026-11-01-x"),
+                "{text}"
+            );
+        }
+    }
+
     // Probe of the residual `reaffirm-of-a-blocked-or-deferred-decision-past-its-revisit`: a
     // blocked decision whose `revisit_by` has passed re-hashes its anchors, then fails at the status
     // step, and the repeat fails the same way.

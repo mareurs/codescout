@@ -1512,7 +1512,9 @@ mod tests {
             assert!(
                 out.stdout
                     .contains("`edit` changes what a closed entry says")
-                    && out.stdout.contains("doc(action=\"update\""),
+                    && out
+                        .stdout
+                        .contains("codescout call doc '{\"action\":\"update\""),
                 "the hint names what works instead: {out:?}"
             );
             assert_eq!(file_text(&r, file), before, "{status}: nothing was written");

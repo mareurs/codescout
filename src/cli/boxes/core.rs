@@ -154,7 +154,7 @@ pub const CARD: &str = concat!(
     "<entry>: key or fragment of key/title.\n",
     "Input: JSON arg, @file (a file that holds the JSON) or stdin; --text FIELD SOURCE (raw, - = stdin), --encoded (program JSON).\n",
     "now, edit, close, promote, end print the git line to run and commit nothing. A linked worktree refuses writes.\n",
-    "Exit 2: refused, nothing written (NOT DONE/NOT SHOWN). --json: one object.\n",
+    "Exit 2: refused, nothing written (NOT DONE/NOT SHOWN). Exit 1: failed after a write, the files written are named. --json: one object.\n",
 );
 
 /// What `codescout box help` adds to the card at the root: the commands that need no box key.

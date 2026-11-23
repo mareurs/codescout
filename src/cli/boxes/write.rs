@@ -139,7 +139,7 @@ impl Landed {
 
 /// [`refused`], with the files the failed call wrote when `landed` is given: the JSON object then
 /// gains the fields of [`Landed::fields`]. `commit` and `commit_not_printed` appear only when a file
-/// is left for a commit line.
+/// is left for a commit line. Exit 2 when nothing was written, exit 1 when `landed` is given.
 fn refused_with(json: bool, r: &Refusal, landed: Option<&Landed>) -> Outcome {
     let reason = r
         .reason
@@ -165,7 +165,10 @@ fn refused_with(json: bool, r: &Refusal, landed: Option<&Landed>) -> Outcome {
             None => format!("NOT DONE — {reason}\n"),
         }
     };
-    Outcome { code: 2, stdout }
+    // Exit 2 says nothing was written. A call that failed after it wrote files exits 1, as a failed
+    // commit step does, and names the files in the text.
+    let code = if landed.is_some() { 1 } else { 2 };
+    Outcome { code, stdout }
 }
 
 /// The arguments of `add`, before any input is read.
@@ -3664,7 +3667,7 @@ mod tests {
         )
         .await;
 
-        assert_eq!(out.code, 2, "{out:?} {notes}");
+        assert_eq!(out.code, 1, "{out:?} {notes}");
         assert!(
             out.stdout.starts_with("NOT DONE — the new decision "),
             "{out:?}"
@@ -3720,7 +3723,7 @@ mod tests {
         )
         .await;
 
-        assert_eq!(out.code, 2, "{out:?}");
+        assert_eq!(out.code, 1, "{out:?}");
         assert!(
             out.stdout.starts_with("NOT DONE — the new decision "),
             "{out:?}"
@@ -3776,7 +3779,7 @@ mod tests {
         )
         .await;
 
-        assert_eq!(out.code, 2, "{out:?} {notes}");
+        assert_eq!(out.code, 1, "{out:?} {notes}");
         assert!(
             out.stdout.starts_with("NOT DONE — the new decision "),
             "{out:?}"
@@ -3829,7 +3832,7 @@ mod tests {
         )
         .await;
 
-        assert_eq!(out.code, 2, "{out:?}");
+        assert_eq!(out.code, 1, "{out:?}");
         let new_file = new_choice_file(&r);
         let new_rel = format!("docs/trackers/ledgers/k/{new_file}");
         let new_key = new_file.trim_end_matches(".md");
@@ -3866,7 +3869,7 @@ mod tests {
         )
         .await;
 
-        assert_eq!(out.code, 2, "{out:?}");
+        assert_eq!(out.code, 1, "{out:?}");
         let v: Value = serde_json::from_str(&out.stdout).expect("one JSON object");
         assert_eq!(v["done"], false, "{v}");
         assert!(v["not_done"].is_string(), "{v}");
@@ -3899,7 +3902,7 @@ mod tests {
         )
         .await;
 
-        assert_eq!(out.code, 2, "{out:?}");
+        assert_eq!(out.code, 1, "{out:?}");
         let v: Value = serde_json::from_str(&out.stdout).expect("one JSON object");
         let new_file = new_choice_file(&r);
         let new_rel = format!("docs/trackers/ledgers/k/{new_file}");
@@ -3944,7 +3947,7 @@ mod tests {
         )
         .await;
 
-        assert_eq!(out.code, 2, "{out:?} {notes}");
+        assert_eq!(out.code, 1, "{out:?} {notes}");
         let v: Value = serde_json::from_str(&out.stdout).expect("one JSON object");
         let new_rel = format!("docs/trackers/ledgers/k/{}", new_choice_file(&r));
         assert_eq!(v["written"], json!([new_rel, a_rel, b_rel]), "{v}");
@@ -4061,7 +4064,7 @@ mod tests {
         )
         .await;
 
-        assert_eq!(out.code, 2, "{out:?}");
+        assert_eq!(out.code, 1, "{out:?}");
         assert!(
             out.stdout
                 .starts_with("NOT DONE — the anchors of `2026-11-01-keep-a` are re-hashed"),
@@ -4131,7 +4134,7 @@ mod tests {
         )
         .await;
 
-        assert_eq!(out.code, 2, "{out:?} {notes}");
+        assert_eq!(out.code, 1, "{out:?} {notes}");
         assert!(!out.stdout.contains("git add"), "{out:?}");
         let recs = records(&failing);
         assert_eq!(recs.len(), 1, "the status write is recorded: {recs:?}");
@@ -4229,7 +4232,7 @@ mod tests {
         )
         .await;
 
-        assert_eq!(out.code, 2, "{out:?}");
+        assert_eq!(out.code, 1, "{out:?}");
         assert!(
             out.stdout.contains("the catalog row could not be updated"),
             "{out:?}"
@@ -4267,7 +4270,7 @@ mod tests {
         )
         .await;
 
-        assert_eq!(out.code, 2, "{out:?} {notes}");
+        assert_eq!(out.code, 1, "{out:?} {notes}");
         let new_rel = format!("docs/trackers/ledgers/k/{}", new_choice_file(&r));
         let recs = records(&door);
         assert_eq!(recs.len(), 2, "the new decision and the old one: {recs:?}");
