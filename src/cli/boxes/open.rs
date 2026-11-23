@@ -191,6 +191,9 @@ pub fn open_box(root: &Path, key: &str, today: NaiveDate, json: bool) -> Result<
         if let Some((in_force, suspect)) = decisions {
             value["decisions"] = json!({"in_force": in_force, "suspect": suspect});
         }
+        if let Some(write) = schema.write_contract() {
+            value["schema"]["write"] = json!(write);
+        }
         pend.box_json(&loaded.dir, &mut value);
         format!("{value}\n")
     } else {
@@ -216,6 +219,9 @@ pub fn open_box(root: &Path, key: &str, today: NaiveDate, json: bool) -> Result<
             statuses.join(", "),
             schema.initial_status
         );
+        if let Some(write) = schema.write_contract() {
+            let _ = writeln!(text, "{write}");
+        }
         if let Some((in_force, suspect)) = decisions {
             let _ = writeln!(
                 text,

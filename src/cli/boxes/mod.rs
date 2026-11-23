@@ -1811,6 +1811,61 @@ mod tests {
         assert!(t.ends_with("The readme body.\n"), "{t}");
     }
 
+    /// A box of two kinds that sets `entry_cap` and `anchored_kinds`, the shape of the `laws` box.
+    fn write_limits_box(r: &Repo) {
+        r.write(
+            "docs/trackers/ledgers/laws/readme.md",
+            "---\ntitle: Laws\nentry_kinds: [law, gotcha]\nstatuses: {new: open, gone: terminal}\ninitial_status: new\nentry_cap: 8192\nanchored_kinds: [law]\n---\nThe readme body.\n",
+        );
+    }
+
+    #[test]
+    fn the_open_view_prints_what_the_readme_limits_on_the_line_after_the_statuses() {
+        let r = Repo::new();
+        write_limits_box(&r);
+        let out = r.run(Some("laws"), false);
+        assert_eq!(out.code, 0, "{out:?}");
+        let t = &out.stdout;
+        let statuses = t
+            .find("\nstatuses: ")
+            .unwrap_or_else(|| panic!("no statuses line: {t}"));
+        let write = t
+            .find("\nwrite: entry_cap 8192 B; anchors on law\n")
+            .unwrap_or_else(|| panic!("no write line: {t}"));
+        let line_after_statuses = t[statuses + 1..]
+            .find('\n')
+            .map(|n| statuses + 1 + n)
+            .unwrap();
+        assert_eq!(
+            write, line_after_statuses,
+            "the write line comes right after the statuses line: {t}"
+        );
+    }
+
+    #[test]
+    fn a_box_that_sets_neither_limit_prints_no_write_line_in_text_or_json() {
+        let r = Repo::new();
+        r.ledger("l");
+        let text = r.run(Some("l"), false);
+        assert!(!text.stdout.contains("write:"), "{text:?}");
+        let json = parse(&r.run(Some("l"), true));
+        assert!(
+            json["schema"].get("write").is_none(),
+            "no write key in the schema: {json}"
+        );
+    }
+
+    #[test]
+    fn the_json_open_view_carries_the_write_line_in_its_schema() {
+        let r = Repo::new();
+        write_limits_box(&r);
+        let json = parse(&r.run(Some("laws"), true));
+        assert_eq!(
+            json["schema"]["write"], "write: entry_cap 8192 B; anchors on law",
+            "{json}"
+        );
+    }
+
     #[test]
     fn a_script_with_a_core_name_is_listed_as_shadowed_and_check_reports_it() {
         let r = Repo::new();
