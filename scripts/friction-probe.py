@@ -132,15 +132,20 @@ def door_class(outcome: str, error_msg: str | None) -> str:
         return "ok"
     if outcome not in ERROR_OUTCOMES:
         return "other"
-    found = re.match(r"exit code (\d+):", error_msg or "")
+    found = re.match(r"exit code (\d+)(?::|$)", error_msg or "")
     return "refusal" if found and found.group(1) == "2" else "failure"
 
 
 def door_message(error_msg: str | None, root: str | None) -> str:
     """The error text without its `exit code N: ` prefix and with the project path as `<project>`,
     so that two refusals of one cause have one signature."""
-    text = re.sub(r"^exit code \d+: ?", "", error_msg or "")
+    text = re.sub(r"^exit code \d+(?:: ?|$)", "", error_msg or "")
     return text.replace(root, "<project>") if root else text
+def door_group(row) -> str:
+    """The group of the door view's repeat and recovery tables: the unit and the class of the
+    error. Door errors carry no `err_family`, so without this every one would fold into one row.
+    """
+    return f"{row['unit']} [{row['cls']}]"
 
 
 def mark_nested(rows: list[dict]) -> int:
@@ -152,8 +157,9 @@ def mark_nested(rows: list[dict]) -> int:
     same conversation (`skey`). A row with no `started_at` has an unknown interval: it is never
     nested and never a parent. Identical intervals are not nested.
 
-    KNOWN FALSE POSITIVE: a sibling call of the same conversation that lies strictly inside a
-    longer door call (two parallel `codescout` commands) is marked nested too.
+    KNOWN FALSE POSITIVE: a sibling call of the same conversation that lies inside a longer door
+    call (two parallel `codescout` commands) is marked nested too. A shared endpoint counts as
+    inside; only identical intervals do not.
     """
     for row in rows:
         row["nested"] = False
@@ -235,7 +241,7 @@ def _load_door_rows(db: Path, days: int | None, include_nested: bool, unit: str 
             "started_at": r["started_at"], "outcome": r["outcome"], "err_family": r["err_family"],
             "cls": door_class(r["outcome"], r["error_msg"]),
             "error_msg": door_message(r["error_msg"], root),
-            "skey": r["cc_session_id"] or r["session_id"],
+            "skey": r["cc_session_id"] or r["session_id"], "no_conv": r["cc_session_id"] is None,
             "sha": r["codescout_sha"], "dirty": bool(r["codescout_dirty"]), "process": r["session_id"],
         })
     mark_nested(out)
@@ -280,12 +286,16 @@ def sequence_by_session(rows):
     return per
 
 
-def immediate_repeat(rows):
+def immediate_repeat(rows, group=None):
     """For each error, is the NEXT call in the same session an error with the same signature?
 
     This is TU-7's "immediate repeat". It deliberately looks at the very next call, not at
     any later one: the question is whether the error text corrected the caller on its first
     reading, which a later recurrence does not answer.
+
+    `group` names the row's group (default: its `err_family`). The door view passes a function
+    that gives `<unit> [<class>]`, because door errors have no `err_family`. The "next call" is
+    then the next DOOR call of the conversation: MCP calls between are not in the sequence.
     """
     per = sequence_by_session(rows)
     fam = defaultdict(lambda: {"errs": 0, "repeats": 0, "proxy": 0})
@@ -294,7 +304,7 @@ def immediate_repeat(rows):
             if r["outcome"] not in ERROR_OUTCOMES:
                 continue
             sig, proxy = signature(r)
-            key = r["err_family"] or "<unclassified>"
+            key = group(r) if group else r["err_family"] or "<unclassified>"
             f = fam[key]
             f["errs"] += 1
             if proxy:
@@ -317,7 +327,7 @@ def immediate_repeat(rows):
     return sorted(out, key=lambda d: (-d["repeat_rate"], -d["errors"]))
 
 
-def calls_to_recovery(rows, cap: int = 25):
+def calls_to_recovery(rows, cap: int = 25, group=None):
     """Per family: how many calls after an error until the next SUCCESS in that session?
 
     This is a DIFFERENT question from immediate_repeat, and the two genuinely disagree —
@@ -346,7 +356,7 @@ def calls_to_recovery(rows, cap: int = 25):
         for i, r in enumerate(seq):
             if r["outcome"] not in ERROR_OUTCOMES:
                 continue
-            key = r["err_family"] or "<unclassified>"
+            key = group(r) if group else r["err_family"] or "<unclassified>"
             dist = None
             for j in range(i + 1, min(i + 1 + cap, len(seq))):
                 if seq[j]["outcome"] == "success":
@@ -772,8 +782,16 @@ def _door_split(db: Path, cut: str, clean_only: bool, unit: str | None, include_
     def usable(arm):
         return [r for r in arm if not (clean_only and r["dirty"])]
 
-    return split_stats(counts(usable(arms["before"])), counts(usable(arms["after"])),
-                       blend(arms["before"]), blend(arms["after"]), cut, clean_only)
+    result = split_stats(counts(usable(arms["before"])), counts(usable(arms["after"])),
+                         blend(arms["before"]), blend(arms["after"]), cut, clean_only)
+    if "error" not in result:
+        # `errors` above is refusal + failure. A fix that turns crashes into refusals leaves it
+        # unchanged, so the classes are reported apart.
+        result["class_split"] = {
+            side: {cls: sum(1 for r in usable(arms[side]) if r["cls"] == cls)
+                   for cls in ("ok", "refusal", "failure", "other")}
+            for side in ("before", "after")}
+    return result
 
 
 def class_table(rows) -> list[dict]:
@@ -800,6 +818,8 @@ def print_door_header(r) -> None:
               f"{t['other']:>7}")
     print(f"  nested rows left out: {r['nested_excluded']} "
           "(a verb's helper call inside its own run; --include-nested keeps them)")
+    print(f"  {r['no_conversation_calls']} of {r['calls']} calls have no cc_session_id (a hook or "
+          "a test run): each one is a conversation of its own in the repeat and recovery tables.")
     print(f"  NOTE: {r['session_key_note']}\n")
 
 
@@ -818,26 +838,31 @@ def adoption(rows, exclude: set[str] | None = None, since: str | None = None) ->
         if r["skey"] in exclude or (since is not None and r["called_at"] < since):
             continue
         a = agg.setdefault(r["unit"], {"unit": r["unit"], "calls": 0, "ok": 0, "refusal": 0,
-                                       "failure": 0, "other": 0, "first": r["called_at"],
-                                       "last": r["called_at"], "_seen": set()})
+                                       "failure": 0, "other": 0, "no_conversation": 0,
+                                       "first": r["called_at"], "last": r["called_at"],
+                                       "_seen": set()})
         a["calls"] += 1
         a[r["cls"]] += 1
-        a["_seen"].add(r["skey"])
+        if r["no_conv"]:
+            a["no_conversation"] += 1
+        else:
+            a["_seen"].add(r["skey"])
         a["first"] = min(a["first"], r["called_at"])
         a["last"] = max(a["last"], r["called_at"])
     out = []
     for a in sorted(agg.values(), key=lambda x: (-x["calls"], x["unit"])):
         seen = a.pop("_seen")
         out.append({"unit": a["unit"], "calls": a["calls"], "sessions": len(seen),
-                    **{k: a[k] for k in ("ok", "refusal", "failure", "other", "first", "last")}})
+                    **{k: a[k] for k in ("ok", "refusal", "failure", "other", "no_conversation",
+                                         "first", "last")}})
     return out
 
 
 def print_adoption(table: list[dict]) -> None:
-    print(f"{'unit':<44}{'calls':>6}{'conversations':>15}{'ok':>6}{'refusal':>9}{'failure':>9}  first .. last")
+    print(f"{'unit':<44}{'calls':>6}{'conversations':>15}{'no conv':>9}{'ok':>6}{'refusal':>9}{'failure':>9}  first .. last")
     for t in table:
-        print(f"{t['unit']:<44}{t['calls']:>6}{t['sessions']:>15}{t['ok']:>6}{t['refusal']:>9}"
-              f"{t['failure']:>9}  {t['first']} .. {t['last']}")
+        print(f"{t['unit']:<44}{t['calls']:>6}{t['sessions']:>15}{t['no_conversation']:>9}{t['ok']:>6}"
+              f"{t['refusal']:>9}{t['failure']:>9}  {t['first']} .. {t['last']}")
     if not table:
         print("  no door call left after --exclude-session and --since")
 
@@ -919,6 +944,10 @@ def main() -> int:
     door = args.rows == "door"
     if args.adoption and not door:
         ap.error("--adoption needs --rows door")
+    if not args.adoption and (args.since or args.exclude_session):
+        ap.error("--since and --exclude-session need --adoption")
+    if not door and (args.unit or args.include_nested):
+        ap.error("--unit and --include-nested need --rows door")
 
     if args.split_at:
         cmp = compare_split(args.db, args.split_at, args.clean_only, args.rows, args.unit,
@@ -946,6 +975,12 @@ def main() -> int:
         a = cmp["after"]
         print(f"\n  after, mix-adjusted to the BEFORE tool mix: {a['rate_mix_adjusted']}% "
               f"(coverage {a['mix_coverage']}%)")
+        if "class_split" in cmp:
+            print("  door rows: the rate above counts refusals and failures together; by class:")
+            for side in ("before", "after"):
+                cs = cmp["class_split"][side]
+                print(f"    {side:<7} ok {cs['ok']}   refusal {cs['refusal']}   "
+                      f"failure {cs['failure']}   other {cs['other']}")
         print(f"  effect: {cmp['effect_pp']}pp   Poisson noise: +/-{cmp['poisson_noise_pp']}pp"
               f"   => {cmp['sigma']} sigma")
         if cmp["calls_needed_per_arm_80pct"]:
@@ -1002,14 +1037,15 @@ def main() -> int:
         "error_pct": round(100.0 * len(errs) / len(rows), 2),
         "unclassified": sum(1 for r in errs if r["err_family"] is None),
         "coverage_by_tool": coverage_by_tool(rows),
-        "immediate_repeat": immediate_repeat(rows),
-        "calls_to_recovery": calls_to_recovery(rows),
+        "immediate_repeat": immediate_repeat(rows, door_group if door else None),
+        "calls_to_recovery": calls_to_recovery(rows, group=door_group if door else None),
         "error_runs": error_runs(rows),
     }
     if door:
         report["rows"] = "door"
         report["nested_excluded"] = nested_excluded
         report["class_table"] = class_table(rows)
+        report["no_conversation_calls"] = sum(1 for r in rows if r["no_conv"])
         report["session_key_note"] = DOOR_SESSION_NOTE
     else:
         report["run_command_failures_recorded_as_success"] = command_failures(args.db, args.days)

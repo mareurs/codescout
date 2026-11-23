@@ -11,6 +11,7 @@ import subprocess
 import sys
 import tempfile
 import unittest
+from datetime import datetime, timedelta, timezone
 from pathlib import Path
 
 PROBE = Path(os.environ.get("FRICTION_PROBE", Path(__file__).resolve().parents[1] / "scripts/friction-probe.py"))
@@ -271,8 +272,8 @@ class DoorReportTests(unittest.TestCase):
             self.db.add("call:box", "error", "exit code 2: `fields` is not a key of `edit`",
                         edit, called=f"2026-11-23 10:00:{second}.000")
         rows = {x["err_family"]: x for x in self.report("--rows", "door")["immediate_repeat"]}
-        self.assertEqual(rows["<unclassified>"], {
-            "err_family": "<unclassified>", "errors": 2, "immediate_repeats": 1,
+        self.assertEqual(rows["call:box/adr/edit [refusal]"], {
+            "err_family": "call:box/adr/edit [refusal]", "errors": 2, "immediate_repeats": 1,
             "repeat_rate": 0.5, "via_msg_proxy": 2})
 
     def test_calls_to_recovery_runs_on_door_rows(self):
@@ -280,7 +281,8 @@ class DoorReportTests(unittest.TestCase):
         self.db.add("call:box", "error", "exit code 2: refused", close, called="2026-11-23 10:00:01.000")
         self.db.add("call:box", "success", input_json=close, called="2026-11-23 10:00:02.000")
         rows = {x["err_family"]: x for x in self.report("--rows", "door")["calls_to_recovery"]}
-        self.assertEqual((rows["<unclassified>"]["errors"], rows["<unclassified>"]["recovered"]), (1, 1))
+        row = rows["call:box/bugs/close [refusal]"]
+        self.assertEqual((row["errors"], row["recovered"]), (1, 1))
 
     def test_the_door_report_has_no_mcp_only_sections_and_states_the_key_caveat(self):
         self.close_rows()
@@ -502,7 +504,8 @@ class AdoptionTests(unittest.TestCase):
         table = self.adoption()
         self.assertEqual(table["call:box/bugs/close"], {
             "unit": "call:box/bugs/close", "calls": 4, "sessions": 2, "ok": 2, "refusal": 1,
-            "failure": 1, "other": 0, "first": "2026-11-23 10:00:01.000", "last": "2026-11-23 10:00:04.000"})
+            "failure": 1, "other": 0, "no_conversation": 0,
+            "first": "2026-11-23 10:00:01.000", "last": "2026-11-23 10:00:04.000"})
         self.assertEqual((table["call:box/adr/edit"]["calls"], table["call:box/adr/edit"]["sessions"]), (1, 1))
 
     def test_exclude_session_removes_the_builders_rows(self):
@@ -551,6 +554,132 @@ class AdoptionTests(unittest.TestCase):
         self.assertEqual(result.returncode, 0, result.stderr)
         self.assertIn("call:box/bugs/close", result.stdout)
         self.assertIn("conversations", result.stdout)
+def utc_stamp(days_ago=0):
+    moment = datetime.now(timezone.utc) - timedelta(days=days_ago)
+    return moment.strftime("%Y-%m-%d %H:%M:%S.000")
+
+
+class ReviewFixTests(unittest.TestCase):
+    """Findings of the whole-branch review: each test names the wrong number it prevents."""
+
+    @classmethod
+    def setUpClass(cls):
+        cls.probe = load_probe()
+
+    def setUp(self):
+        self.tmp = tempfile.TemporaryDirectory()
+        self.addCleanup(self.tmp.cleanup)
+        self.db = DoorDb(self.tmp.name)
+
+    def run_probe(self, *args):
+        return subprocess.run(
+            [sys.executable, "-I", str(PROBE), "--db", str(self.db.path), *args],
+            capture_output=True, text=True, timeout=30)
+
+    def json_of(self, *args):
+        result = self.run_probe("--json", *args)
+        self.assertEqual(result.returncode, 0, result.stderr)
+        return json.loads(result.stdout)
+
+    # Important 1: a call with no cc_session_id is not a conversation.
+    def test_a_call_with_no_conversation_is_not_counted_as_a_conversation(self):
+        find = json.dumps({"action": "find"})
+        for second in ("01", "02", "03"):
+            self.db.add("call:doc", "success", input_json=find, cc=None,
+                        called=f"2026-11-23 10:00:{second}.000")
+        self.db.add("call:doc", "success", input_json=find, cc="real",
+                    called="2026-11-23 10:00:04.000")
+        row = {x["unit"]: x for x in self.json_of("--rows", "door", "--adoption")["adoption"]}["call:doc/find"]
+        self.assertEqual((row["calls"], row["sessions"], row["no_conversation"]), (4, 1, 3))
+
+    def test_the_door_report_and_its_text_say_how_many_calls_have_no_conversation(self):
+        find = json.dumps({"action": "find"})
+        self.db.add("call:doc", "success", input_json=find, cc=None)
+        self.assertEqual(self.json_of("--rows", "door")["no_conversation_calls"], 1)
+        text = self.run_probe("--rows", "door").stdout
+        self.assertIn("no cc_session_id", text)
+
+    # Minor 1, graded Important: the recorder stores a bare `exit code 2` when the message is empty.
+    def test_a_bare_exit_code_2_is_a_refusal_and_has_no_message(self):
+        self.assertEqual(self.probe.door_class("error", "exit code 2"), "refusal")
+        self.assertEqual(self.probe.door_class("error", "exit code 20"), "failure")
+        self.assertEqual(self.probe.door_message("exit code 2", None), "")
+
+    # Important 3: repeats and recovery are per unit and class, not one `<unclassified>` row.
+    def test_repeat_and_recovery_tables_are_per_unit_and_class(self):
+        edit, close = box_input("adr", "edit"), box_input("bugs", "close")
+        self.db.add("call:box", "error", "exit code 2: same", edit, called="2026-11-23 10:00:01.000")
+        self.db.add("call:box", "error", "exit code 2: same", edit, called="2026-11-23 10:00:02.000")
+        self.db.add("call:box", "error", "exit code 1: crash", close, called="2026-11-23 10:00:03.000")
+        report = self.json_of("--rows", "door")
+        self.assertEqual({x["err_family"] for x in report["immediate_repeat"]},
+                         {"call:box/adr/edit [refusal]", "call:box/bugs/close [failure]"})
+        self.assertEqual({x["err_family"] for x in report["calls_to_recovery"]},
+                         {"call:box/adr/edit [refusal]", "call:box/bugs/close [failure]"})
+
+    # Important 4: a fix that turns crashes into refusals must show in the split.
+    def test_door_split_reports_refusals_and_failures_apart(self):
+        close = box_input("bugs", "close")
+        for i in range(30):
+            crash = i < 3
+            self.db.add("call:box", "error" if crash else "success",
+                        "exit code 1: crash" if crash else None, close,
+                        called=f"2026-11-22 10:{i:02d}:00.000")
+        for i in range(30):
+            refused = i < 3
+            self.db.add("call:box", "error" if refused else "success",
+                        "exit code 2: refused" if refused else None, close,
+                        called=f"2026-11-23 10:{i:02d}:00.000")
+        r = self.json_of("--rows", "door", "--split-at", "2026-11-23 00:00:00")
+        self.assertEqual(r["class_split"]["before"],
+                         {"ok": 27, "refusal": 0, "failure": 3, "other": 0})
+        self.assertEqual(r["class_split"]["after"],
+                         {"ok": 27, "refusal": 3, "failure": 0, "other": 0})
+
+    def test_mcp_split_has_no_class_split(self):
+        split_fixture(self.db)
+        self.assertNotIn("class_split", self.json_of("--split-at", "2026-11-23 00:00:00"))
+
+    # Minor 3, graded Important: a filter that is ignored must say so, not return all rows.
+    def test_door_only_flags_without_their_mode_are_refused(self):
+        for flags in (["--since", "2026-11-23 10:00:00"], ["--exclude-session", "x"]):
+            result = self.run_probe("--rows", "door", *flags)
+            self.assertNotEqual(result.returncode, 0, flags)
+            self.assertIn("--adoption", result.stderr)
+        for flags in (["--unit", "call:box/"], ["--include-nested"]):
+            result = self.run_probe(*flags)
+            self.assertNotEqual(result.returncode, 0, flags)
+            self.assertIn("--rows door", result.stderr)
+
+    # Mutation survivors of the review (M7, M12, M5, M2).
+    def test_the_unit_filter_applies_after_nesting_is_decided(self):
+        self.db.add("call:doc", "success", input_json=json.dumps({"action": "get"}),
+                    started="2026-11-23 10:00:01.000", called="2026-11-23 10:00:02.000")
+        self.db.add("call:box", "success", input_json=box_input("bugs", "provenance"),
+                    started="2026-11-23 10:00:00.000", called="2026-11-23 10:00:03.000")
+        rows = self.probe.load_rows(self.db.path, None, "sid", rows="door", unit="call:doc/")
+        self.assertEqual(rows, [])
+
+    def test_days_limits_door_rows(self):
+        self.db.add("call:box", "success", input_json=box_input("bugs", "close"), called=utc_stamp(10))
+        self.db.add("call:box", "success", input_json=box_input("bugs", "close"), called=utc_stamp(0))
+        rows = self.probe.load_rows(self.db.path, 1, "sid", rows="door")
+        self.assertEqual(len(rows), 1)
+
+    def test_a_row_with_no_cc_session_id_keys_on_its_process(self):
+        self.db.add("call:doc", "success", input_json=json.dumps({"action": "find"}), cc=None,
+                    session="door-4242")
+        rows = self.probe.load_rows(self.db.path, None, "sid", rows="door")
+        self.assertEqual([r["skey"] for r in rows], ["door-4242"])
+
+    def test_the_project_path_becomes_project_when_the_db_is_in_a_codescout_dir(self):
+        root = Path(self.tmp.name).resolve()
+        (root / ".codescout").mkdir()
+        db = DoorDb(root / ".codescout")
+        db.add("call:box", "error", f"exit code 1: no file {root}/docs/x.md",
+               box_input("bugs", "close"))
+        rows = self.probe.load_rows(db.path, None, "sid", rows="door")
+        self.assertEqual(rows[0]["error_msg"], "no file <project>/docs/x.md")
 
 
 if __name__ == "__main__":
