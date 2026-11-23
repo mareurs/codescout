@@ -1549,9 +1549,12 @@ fn a_codescout_or_venvs_directory_that_is_a_link_is_refused() {
 // mutation: make `codescout`, `venvs` and the container first and check the chain afterwards.
 #[test]
 fn a_state_directory_owned_by_another_user_is_refused_before_anything_is_made_in_it() {
+    // The owner of `/` is read from the file: inside a user namespace the real root shows as
+    // uid 65534, so `uid 0` is not a constant of the test.
+    let root_owner = std::os::unix::fs::MetadataExt::uid(&std::fs::metadata("/").unwrap());
     // SAFETY: geteuid has no preconditions and cannot fail.
-    if unsafe { libc::geteuid() } == 0 {
-        eprintln!("skipped: run as root, `/` is this user's own directory");
+    if unsafe { libc::geteuid() } == root_owner {
+        eprintln!("skipped: `/` is this user's own directory");
         return;
     }
     let fx = fixture();
@@ -1564,7 +1567,7 @@ fn a_state_directory_owned_by_another_user_is_refused_before_anything_is_made_in
     assert_eq!(out.status.code(), Some(70), "{stderr}");
     assert!(stderr.starts_with("codescout py:"), "{stderr}");
     assert!(
-        stderr.contains("owned by uid 0"),
+        stderr.contains(&format!("owned by uid {root_owner}")),
         "the refusal, not a failed create: {stderr}"
     );
     assert!(!std::path::Path::new("/codescout").exists());
