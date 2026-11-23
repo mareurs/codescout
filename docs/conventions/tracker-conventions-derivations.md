@@ -1,7 +1,7 @@
 # tracker-conventions — what the guide is, and where the old wording went
 
 `src/prompts/guides/tracker-conventions.md` is one small topic with no `serves:` section: it
-ships whole, once, on the first tracker call. It says that a tracker is a box
+ships whole, once, on the first tracker call. It says what a box is
 (`codescout box`, `codescout box <key>`), the citation grammar (`[[key]]`, `[[key:TOKEN]]`,
 cross-repo `[[repo/key]]`), and the two entry lines the server reads (`**Valid:**`,
 `**Rests on:**`). Design and the numbers behind the cut:
@@ -37,10 +37,28 @@ git log --follow -p -- docs/conventions/tracker-conventions-derivations.md   # t
 git log --follow -p -- src/prompts/guides/tracker-conventions.md             # the old guide itself
 ```
 
+## Why the prefix rules exist
+
+The code enforces four rules of a flat ledger's id namespace. Its refusals name the rule and the
+remedy at the moment an agent breaks it. The reasons below are the ones the pre-cut guide gave.
+
+- **One owner per prefix in a repository.** Two ledgers that own one prefix bind each other's
+  citations silently. `doc(create)`, `doc(update)` and `rekey_prefix` refuse and name the owner.
+  `entry_prefix` and `external_prefix` both own a prefix, and an archived ledger keeps its prefix.
+  `F` and `W` are the one shared family, and a citation of them is qualified by file stem. A
+  hand-edited frontmatter bypasses the refusal, so `doctor` reports `entry_prefix_declared_twice`.
+- **At most three letters.** The token grammar is `[A-Z]{1,3}-\d+`, so a longer prefix is never a
+  token.
+- **Never suffix an id.** `R-72b` can never be defined or cited. A clash gets a fresh id, and the
+  `entry_defined_twice` remedy says so.
+- **`external_prefix`.** A prefix that is owned outside markdown (a benchmark suite, a JSON
+  fixture) takes neither ledger remedy. The ledger declares it with `external_prefix: {TC: <path>}`.
+  `cited_prefix_with_no_definer` stays silent only while that file exists and holds a `TC-<n>` id.
+
 ## Size measurement that still holds
 
 The harness threshold for a result saved to disk is not one number across tools and Claude Code
 versions: 29,942 B returned inline from a direct `get_guide` call on a rebuilt server
 (2026-11-11), and 56.6 KB was saved to disk
 (`docs/issues/archive/2026-09-24-a-guide-in-a-result-the-harness-saves-to-disk-is-marked-delivered-unread.md`).
-The guide is 975 B, far under both.
+The guide is 1,021 B, far under both.
