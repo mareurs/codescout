@@ -33,7 +33,7 @@ status_since: 2026-11-23
 
 **Change scenarios absorbed:** Two sessions file bugs in one class. A class grows to hundreds of members. A member is retagged or archived: the reasoning travels with the file. Another project requires a section on another artifact kind: a policy file, no code change.
 
-**Revisit-when:** Readers need a per-class overview (then generate it from the `## Class fit` sections by a tag query). The sections turn out empty or placeholder in practice. The hook cannot read the staged bug blob reliably. A second project adopts `.codescout/requirements.toml` and wants a commit-time check (then build the `--staged` command, failing open). Bugs move entirely into the `bugs` box: then this requirement guards a population that no longer grows, and the question of class fit for box entries is open.
+**Revisit-when:** Readers need a per-class overview (then generate it from the `## Class fit` sections by a tag query). The sections turn out empty or placeholder in practice. The hook cannot read the staged bug blob reliably. A second project adopts `.codescout/requirements.toml` and wants a commit-time check (then build the `--staged` command, failing open). Bugs move entirely into the `bugs` box: then this requirement guards a population that no longer grows, and the question of class fit for box entries is open. The bug [[2026-11-23-the-class-fit-requirement-never-applies-to-bugs-box-entries]] tracks that gap: since 2026-11-22 bugs are filed in the box, and the requirement does not reach a bug filed there.
 
 **Evidence:** As of 2026-11-23:
 - `.codescout/requirements.toml:16-26`: `kind = "bug"`, `tag_prefix = "cluster/"`, `sections = ["Class fit"]`, `min_section_chars = 40`, and the `section_hint`.
