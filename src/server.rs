@@ -8582,7 +8582,7 @@ mod tests {
     /// `docs/superpowers/plans/2026-08-27-get-guide-section-grain.md` Task 9).
     ///
     /// Scoped to topics that have opted into section grain via
-    /// `GUIDE_INDEX.declares(topic)` — `librarian` and `tracker-conventions` today — so it is
+    /// `GUIDE_INDEX.declares(topic)` — `librarian` today — so it is
     /// meaningful in Phase 1 and widens automatically as later phases land
     /// declarations on other topics.
     ///
@@ -8670,15 +8670,10 @@ mod tests {
          `serves:` declaration in that topic, or a SECTION_WAIVERS entry naming the shape and \
          saying why. An undeclared shape gets only the preamble."
         );
-        // The loop above is evidence only for the (tool, topic) pairs it judged. Name the four
+        // The loop above is evidence only for the (tool, topic) pairs it judged. Name the two
         // this gate exists for, so a router or registry change that leaves one unjudged fails
         // here instead of narrowing the gate silently.
-        for (tool, topic) in [
-            ("doc", "librarian"),
-            ("doc", "tracker-conventions"),
-            ("librarian", "librarian"),
-            ("librarian", "tracker-conventions"),
-        ] {
+        for (tool, topic) in [("doc", "librarian"), ("librarian", "librarian")] {
             assert!(
                 judged
                     .get(&(tool.to_string(), topic.to_string()))
@@ -9062,64 +9057,40 @@ mod tests {
         };
 
         // Served, not waived: accepted on the section alone.
-        assert!(served_by("tracker-conventions", "doc.get", &tracker));
-        assert!(!crate::prompts::shape_is_waived(
-            "tracker-conventions",
-            "doc.get"
-        ));
+        assert!(served_by("librarian", "doc.find", &tracker));
+        assert!(!crate::prompts::shape_is_waived("librarian", "doc.find"));
         assert!(
-            shape_is_served_or_waived("tracker-conventions", "doc.get", &tracker),
+            shape_is_served_or_waived("librarian", "doc.find", &tracker),
             "a shape a section serves needs no waiver"
-        );
-        // The same shape on a result that names no path is not served (`path~` reads the probe).
-        assert!(!served_by(
-            "tracker-conventions",
-            "doc.get",
-            &serde_json::json!({})
-        ));
-        assert!(
-            !shape_is_served_or_waived("tracker-conventions", "doc.get", &serde_json::json!({})),
-            "coverage must read the probe, not only the shape"
         );
 
         // Waived, not served: accepted on the waiver alone.
-        assert!(!served_by("tracker-conventions", "doc.graph", &tracker));
+        assert!(!served_by("librarian", "librarian.find", &tracker));
         assert!(crate::prompts::shape_is_waived(
-            "tracker-conventions",
-            "doc.graph"
+            "librarian",
+            "librarian.find"
         ));
         assert!(
-            shape_is_served_or_waived("tracker-conventions", "doc.graph", &tracker),
+            shape_is_served_or_waived("librarian", "librarian.find", &tracker),
             "a shape a waiver names needs no section"
         );
 
-        // Neither: REFUSED, on both declaring topics. This is the case that fails when the decision
-        // is forced to accept.
-        for topic in ["librarian", "tracker-conventions"] {
-            assert!(!served_by(topic, "doc.no_such_action", &tracker));
-            assert!(!crate::prompts::shape_is_waived(
-                topic,
-                "doc.no_such_action"
-            ));
-            assert!(
-                !shape_is_served_or_waived(topic, "doc.no_such_action", &tracker),
-                "a shape nothing serves and no waiver names must be refused on `{topic}`"
-            );
-        }
-
-        // A waiver naming a LONGER shape does not waive a prefix of it: `tracker-conventions` names
-        // `doc.update_entry`, and `doc.update_ent` is a substring of that.
-        assert!(crate::prompts::shape_is_waived(
-            "tracker-conventions",
-            "doc.update_entry"
-        ));
-        assert!(!served_by(
-            "tracker-conventions",
-            "doc.update_ent",
-            &tracker
+        // Neither: REFUSED. This is the case that fails when the decision is forced to accept.
+        assert!(!served_by("librarian", "doc.no_such_action", &tracker));
+        assert!(!crate::prompts::shape_is_waived(
+            "librarian",
+            "doc.no_such_action"
         ));
         assert!(
-            !shape_is_served_or_waived("tracker-conventions", "doc.update_ent", &tracker),
+            !shape_is_served_or_waived("librarian", "doc.no_such_action", &tracker),
+            "a shape nothing serves and no waiver names must be refused"
+        );
+
+        // A waiver naming a LONGER shape does not waive a prefix of it: `librarian` names
+        // `librarian.find`, and `librarian.fin` is a substring of that.
+        assert!(!served_by("librarian", "librarian.fin", &tracker));
+        assert!(
+            !shape_is_served_or_waived("librarian", "librarian.fin", &tracker),
             "a waiver that merely contains the shape as a substring must not waive it"
         );
     }
@@ -9135,17 +9106,17 @@ mod tests {
 
         judge_shape(
             "doc",
-            "tracker-conventions",
-            "doc.get",
+            "librarian",
+            "doc.find",
             &tracker,
             &mut judged,
             &mut uncovered,
         );
         assert!(uncovered.is_empty(), "served: {uncovered:?}");
         judge_shape(
-            "doc",
-            "tracker-conventions",
-            "doc.graph",
+            "librarian",
+            "librarian",
+            "librarian.find",
             &tracker,
             &mut judged,
             &mut uncovered,
@@ -9153,7 +9124,7 @@ mod tests {
         assert!(uncovered.is_empty(), "waived: {uncovered:?}");
         judge_shape(
             "doc",
-            "tracker-conventions",
+            "librarian",
             "doc.no_such_action",
             &tracker,
             &mut judged,
@@ -9165,12 +9136,17 @@ mod tests {
             "the gap must be recorded: {uncovered:?}"
         );
         assert!(
-            uncovered[0].starts_with("`doc.no_such_action` -> `tracker-conventions`"),
+            uncovered[0].starts_with("`doc.no_such_action` -> `librarian`"),
             "{uncovered:?}"
         );
         assert_eq!(
-            judged.get(&("doc".to_string(), "tracker-conventions".to_string())),
-            Some(&3),
+            judged.get(&("doc".to_string(), "librarian".to_string())),
+            Some(&2),
+            "every pair is counted, gap or not: {judged:?}"
+        );
+        assert_eq!(
+            judged.get(&("librarian".to_string(), "librarian".to_string())),
+            Some(&1),
             "every pair is counted, gap or not: {judged:?}"
         );
     }
@@ -17840,7 +17816,7 @@ mod guide_hint_tests {
     /// stayed green (Gate 7 needs one live route, Gate 2 reads a frozen census).
     ///
     /// `doc` and `librarian` route here on overflow through the adapter, and are the two this
-    /// topic must NOT declare: `librarian` and `tracker-conventions` own every `doc.*` and
+    /// topic must NOT declare: `librarian` owns every `doc.*` and
     /// `librarian.*` shape, and `no_two_topics_declare_an_overlapping_shape` enforces it. Their
     /// overflow gets the preamble, or the librarian section first
     /// (`a_doc_overflow_ships_its_librarian_section_before_the_overflow_preamble`).
@@ -18076,24 +18052,11 @@ mod guide_hint_tests {
     ///
     /// The two topic sources disagree for any librarian call touching
     /// `docs/trackers/` or `docs/issues/`: `names_tracker_path` sends it to
-    /// `tracker-conventions` (which declares `path~`-qualified sections for the shapes
-    /// that route to it, and before it declared any took the whole-topic path: a
-    /// one-line pointer, its body being over `MAX_AUTO_INJECT_GUIDE_BYTES`), while
+    /// `tracker-conventions` (which declares no section, so it ships whole, once), while
     /// the call's shape is declared by a `librarian.md` section. Before the
     /// fallthrough only the first source was ever consulted, so once
     /// `tracker-conventions` was spent such calls delivered **nothing at all**
     /// and their sections were unreachable for the rest of the session.
-    ///
-    /// **Spent means every section it has for THIS shape, not the topic.** With
-    /// section grain `get` on a tracker is served `tracker-conventions` § Resume and
-    /// § Querying the first time, so the fallthrough is reached on the SECOND `get`,
-    /// which is why half 2 calls it twice.
-    ///
-    /// That is not a hypothetical: two tests above route around it explicitly,
-    /// putting their fixtures under `docs/specs/` with the comment *"a
-    /// docs/trackers/ path here would route to `tracker-conventions` ... and
-    /// starve both calls of a section-grain hint"*. This test walks into it on
-    /// purpose.
     ///
     /// Both halves are asserted together because each is monotone in a
     /// direction the other is blind to. Dropping the fallthrough leaves half 1
@@ -18109,12 +18072,8 @@ mod guide_hint_tests {
         let (_dir, server) = make_server().await;
 
         // 1 — a create under docs/trackers/ must still route to the tracker guide
-        //     first. What arrives is a SECTION of it (the topic is 59 KB, over the
-        //     auto-inject bound the harness may save to disk unread), but the
-        //     result-based topic still goes first and still claims the call. This is
-        //     the behaviour `32736ca0` bought and
-        //     `an_artifact_call_naming_a_tracker_path_delivers_the_tracker_guide`
-        //     protects; the fallthrough must not cost it.
+        //     first: the result-based topic goes first and claims the call, shipping its
+        //     whole body (`**Rests on:**` is in it, and in no librarian section).
         let created = call_tool(
             &server,
             "doc",
@@ -18128,12 +18087,10 @@ mod guide_hint_tests {
         )
         .await;
         assert!(
-            guide_blocks(&created)
-                .join("")
-                .contains("Trackers are living state"),
+            content_carries_guide_body(&created, "tracker-conventions")
+                && guide_blocks(&created).join("").contains("**Rests on:**"),
             "the result-based topic must still go first and still claim the call, with its \
-             § Tracker artifacts BODY (not a marker, which an empty section would satisfy), \
-             got: {}",
+             BODY, got: {}",
             guide_blocks(&created)
                 .join("")
                 .chars()
@@ -18146,23 +18103,10 @@ mod guide_hint_tests {
             .expect("create returns an id")
             .to_string();
 
-        // 2 — a `get` on that same tracker. The first one is claimed by the
-        //     result-based topic, which has sections for `get` on a tracker that
-        //     `create` did not spend. The SECOND finds them spent, so this call used
-        //     to deliver nothing. `artifact.get` is declared by librarian.md §
-        //     Artifact Model, which should now arrive.
-        let first_get = call_tool(&server, "doc", json!({"action": "get", "id": id})).await;
-        assert!(
-            guide_blocks(&first_get)
-                .join("")
-                .contains("A tracker that accumulates review passes by *appending*"),
-            "the first `get` of a tracker is claimed by tracker-conventions § Resume, got: {}",
-            guide_blocks(&first_get)
-                .join("")
-                .chars()
-                .take(300)
-                .collect::<String>()
-        );
+        // 2 — a `get` on that same tracker. Its result names a tracker path, so the
+        //     result-based topic is tried first and finds itself spent by the create;
+        //     this call used to deliver nothing. `artifact.get` is declared by librarian.md §
+        //     Artifact Model, which must now arrive.
         let out = call_tool(&server, "doc", json!({"action": "get", "id": id})).await;
         let guide = guide_blocks(&out).join("");
         assert!(
@@ -18179,25 +18123,14 @@ mod guide_hint_tests {
             "one topic per call — the spent pointer must not ride along again"
         );
     }
-    /// Every write the guide has sections for, and that can be routed safely, reaches its
-    /// section from a REAL `doc` call, and names the file the write landed on.
+    /// Every write to a tracker names the file it landed on, and ships the librarian's section.
     ///
-    /// The declaration half is `guide_index::tests::tracker_write_shapes_ship_their_sections_and_only_theirs`
-    /// (`match_sections` on a hand-built result); this is the half that table cannot see —
-    /// whether the result a call really returns names the path the router reads. Until
-    /// 2026-10-17 it did not: `append_entry`, `update_entry`, `augment` and `link` answered
-    /// `{id, ...}` or the bare `"ok"`, so a `path~` declaration for them could never be chosen.
-    ///
-    /// Each step asserts text unique to the section it expects (a section is spent once per
-    /// session, so a step proves its OWN section arrived). After the first call of a shape the
-    /// topic is spent for it, and the NEXT call falls through to the librarian's section for
-    /// the same shape: the second `append_entry` pins that fallthrough (it works because
-    /// `topic_declaring` finds the librarian's unqualified declaration; see
-    /// `the_fallback_for_every_routed_write_is_the_librarians_declaration`).
-    ///
-    /// The delivered bytes of the first `append_entry` are measured here too: 16,344 B before
-    /// the sections that do not inform it were moved off, 12,928 B after (12,936 B re-measured
-    /// 2026-10-18), bounded by `MAX_AUTO_INJECT_GUIDE_BYTES` (wrapper included).
+    /// The result a write returns must name the path the router reads: until 2026-10-17
+    /// `append_entry`, `update_entry`, `augment` and `link` answered `{id, ...}` or the bare
+    /// `"ok"`, so a result-based topic could never be chosen for them. The create that makes the
+    /// tracker has already shipped the whole `tracker-conventions` guide, so each write below
+    /// finds that topic spent and falls through to the librarian's declaration for its shape
+    /// (see `the_fallback_for_every_routed_write_is_the_librarians_declaration`).
     ///
     /// Mutations that must kill this: `write_target_id` returning `None` for an action (that
     /// step dies); `name_the_target` not resolving.
@@ -18210,7 +18143,8 @@ mod guide_hint_tests {
         };
         let tracker = create_tracker(&server, "docs/trackers/write-routing-probe.md").await;
 
-        // append_entry -> the entry law, from tracker-conventions and not the librarian.
+        // append_entry -> names the tracker; the topic is spent, so the librarian's section
+        // for the shape arrives.
         let out = call_tool(
             &server,
             "doc",
@@ -18223,54 +18157,16 @@ mod guide_hint_tests {
             "append_entry must name the tracker it wrote, got {:?}",
             primary(&out)
         );
-        let guide = guide_blocks(&out).join("");
-        assert!(
-            guide.contains("**Never suffix an id.**"),
-            "append_entry on a tracker must ship \u{a7} Entry ids, got {} B: {}",
-            guide.len(),
-            guide.chars().take(300).collect::<String>()
-        );
-        assert!(
-            content_carries_guide_body(&out, "tracker-conventions"),
-            "and from tracker-conventions, not the librarian"
-        );
-        assert!(
-            !guide.contains("Cite by **bare token**"),
-            "the entry law must not drag \u{a7} Citing an entry (an update_entry section) with it"
-        );
-        assert!(
-            !guide.contains("The ladder is **live body"),
-            "\u{a7} Compaction informs body edits, not append_entry"
-        );
-        let delivered: usize = guide_blocks(&out).iter().map(String::len).sum();
-        assert!(
-            delivered <= crate::tools::guide_emit::MAX_AUTO_INJECT_GUIDE_BYTES,
-            "the first append_entry delivers {delivered} B, over the auto-inject bound"
-        );
-        assert!(
-            delivered <= crate::prompts::guide_index::WRITE_CEILING_APPEND_ENTRY,
-            "the first append_entry delivers {delivered} B; measured 12,928 B on 2026-10-17, 12,936 B on 2026-10-18"
-        );
-
-        // The second append_entry: tracker-conventions is spent for this shape, so the
-        // librarian's section for the same shape arrives (the fallthrough).
-        let out = call_tool(
-            &server,
-            "doc",
-            json!({"action": "append_entry", "id": tracker, "id_prefix": "T"}),
-        )
-        .await;
         assert!(
             guide_blocks(&out)
                 .join("")
                 .contains("don't hand-maintain the table")
                 && !content_carries_guide_body(&out, "tracker-conventions"),
-            "the second append_entry falls through to librarian \u{a7} Reach for augmentation, got: {}",
+            "the first append_entry after the create falls through to the librarian, got: {}",
             render_content(&out)
         );
 
-        // augment -> the sidecar sections. It answered the bare "ok"; it now answers an object
-        // naming the tracker (ADR 2026-08-31, as every other write does).
+        // augment -> names the tracker (ADR 2026-08-31, as every other write does).
         let out = call_tool(
             &server,
             "doc",
@@ -18290,33 +18186,9 @@ mod guide_hint_tests {
             "augment must name the tracker it wrote, got {:?}",
             primary(&out)
         );
-        let guide = guide_blocks(&out).join("");
-        assert!(
-            guide.contains("If an artifact is meant to carry an augmentation"),
-            "augment on a tracker must ship \u{a7} Declaring an augmentation, got {} B: {}",
-            guide.len(),
-            guide.chars().take(300).collect::<String>()
-        );
-        // The FIRST augment of a tracker is claimed by tracker-conventions, so the librarian's
-        // § Augmentation Lifecycle (the only other place `merge=true` replacing a params array
-        // is explained) arrives on the SECOND. The warning therefore has to be in the section
-        // this call does ship, or routing has delayed an anti-wipe warning: asserted here, and
-        // sized by `WRITE_CEILING_AUGMENT`.
-        assert!(
-            guide.contains("**Before you augment:")
-                && guide.contains("replaces the WHOLE collection"),
-            "the first augment of a tracker must carry the merge=true wipe warning, got {} B: {}",
-            guide.len(),
-            guide.chars().take(400).collect::<String>()
-        );
-        let augment_delivered: usize = guide_blocks(&out).iter().map(String::len).sum();
-        assert!(
-            augment_delivered <= crate::prompts::guide_index::WRITE_CEILING_AUGMENT,
-            "the first augment delivers {augment_delivered} B, over its measured ceiling"
-        );
+        assert!(!content_carries_guide_body(&out, "tracker-conventions"));
 
-        // update_entry -> citing. The entry law was spent by the first append_entry, so what is
-        // left to ship on this call is the section only update_entry carries.
+        // update_entry -> names the tracker.
         let out = call_tool(
             &server,
             "doc",
@@ -18353,15 +18225,9 @@ mod guide_hint_tests {
             "update_entry must name the tracker it wrote, got {:?}",
             primary(&out)
         );
-        let guide = guide_blocks(&out).join("");
-        assert!(
-            guide.contains("Cite by **bare token**"),
-            "update_entry on a tracker must ship \u{a7} Citing an entry, got {} B: {}",
-            guide.len(),
-            guide.chars().take(300).collect::<String>()
-        );
+        assert!(!content_carries_guide_body(&out, "tracker-conventions"));
 
-        // link -> cross-linking, and the path named is the SOURCE the link was written on.
+        // link -> the path named is the SOURCE the link was written on.
         let other = primary(
             &call_tool(
                 &server,
@@ -18393,13 +18259,7 @@ mod guide_hint_tests {
             "link must name the artifact it wrote on, got {:?}",
             primary(&out)
         );
-        let guide = guide_blocks(&out).join("");
-        assert!(
-            guide.contains("**Cite by ID in prose.**"),
-            "link from a tracker must ship \u{a7} Cross-linking, got {} B: {}",
-            guide.len(),
-            guide.chars().take(300).collect::<String>()
-        );
+        assert!(!content_carries_guide_body(&out, "tracker-conventions"));
 
         // Control: the same link written FROM a spec names the spec and is not claimed.
         let out = call_tool(
@@ -18424,9 +18284,8 @@ mod guide_hint_tests {
     /// `emit_guide_sections` tries the result's topic first and, when that ships nothing (spent),
     /// the topic `GuideIndex::topic_declaring` names for the call's selector. That function takes
     /// the FIRST declaring topic in `BTreeMap` order, so "the fallback is the librarian" holds
-    /// because `librarian` sorts before `tracker-conventions` and no other topic declares these
-    /// shapes unqualified — an accident of two names. Renaming either topic would flip it and
-    /// nothing else would notice. Pinned per shape, for the anti-wipe shape too (`doc.update`).
+    /// because `librarian` is the only topic that declares these shapes. Pinned per shape, for
+    /// the anti-wipe shape too (`doc.update`).
     #[test]
     fn the_fallback_for_every_routed_write_is_the_librarians_declaration() {
         use crate::prompts::guide_index::GUIDE_INDEX;
@@ -18444,10 +18303,6 @@ mod guide_hint_tests {
                  would now be served another topic's section"
             );
         }
-        assert!(
-            "librarian" < "tracker-conventions",
-            "topic_declaring resolves by BTreeMap order; the librarian must sort first"
-        );
     }
 
     /// A status-changing `update` keeps routing to the librarian, so its anti-wipe sections
@@ -18704,61 +18559,44 @@ mod guide_hint_tests {
         );
     }
 
-    /// The first call of each shape that routes to `tracker-conventions` ships a
-    /// section of it, with the section's BODY, and never the pointer the whole-topic
-    /// path sent while the guide was over the auto-inject bound.
+    /// The first tracker-path call of a session ships the whole `tracker-conventions` guide, once.
     ///
-    /// This is the residual of the parent bug
-    /// (`docs/issues/archive/2026-08-31-a-served-section-can-be-unreachable-via-topic-routing.md`):
-    /// a session's first tracker-path call used to ship the whole guide, then a pointer.
-    /// Driven through real `doc` calls, because what routes to the topic is the
-    /// RESULT's content and a `match_sections` probe bypasses exactly that gate.
-    ///
-    /// Each step asserts body text unique to the section it expects, and the three
-    /// steps are chosen so every one finds the previous steps' sections spent — so a
-    /// step that passes proves its OWN section arrived, not a repeat:
-    ///   1. `create` under `docs/trackers/` → Tracker artifacts, Declaring a ledger, Make the
-    ///      tracker guarded
-    ///   2. `get` of that tracker            → A `## Resume` states its own currency, Querying
-    ///   3. `find` of trackers               → nothing new (Querying was spent by the get)
-    ///
-    /// A bug file's create, get and find are not among the shapes: its procedure is the
-    /// repo's bug template, so those calls route to `librarian`
-    /// (`a_bug_file_is_not_routed_to_tracker_conventions` below).
+    /// The guide declares no section and is far under the auto-inject bound, so the call whose
+    /// result names a `docs/trackers/` path ships its whole body in one block, never a pointer
+    /// and never a slice. Driven through real `doc` calls, because what routes to the topic is the
+    /// RESULT's content and a `match_sections` probe bypasses exactly that gate. The next call on
+    /// the same tracker finds the topic spent and falls through to the librarian's section for
+    /// its shape. A ledger that an older build stamped with a section key of this topic is
+    /// not "spent": the bare topic is what retires it.
     #[tokio::test]
-    async fn the_first_call_of_each_routed_shape_ships_a_tracker_conventions_section() {
-        let (_dir, server) = make_server().await;
-        let pointer = "NOT auto-injected";
+    async fn the_first_tracker_path_call_ships_the_whole_small_guide_once() {
+        let whole = crate::prompts::topic_body("tracker-conventions").unwrap();
+        let create = json!({
+            "action": "create",
+            "rel_path": "docs/trackers/whole-guide-probe.md",
+            "kind": "tracker",
+            "title": "whole guide probe",
+            "body": "probe body"
+        });
 
-        let created = call_tool(
-            &server,
-            "doc",
-            json!({
-                "action": "create",
-                "rel_path": "docs/trackers/section-grain-probe.md",
-                "kind": "tracker",
-                "title": "section grain probe",
-                "body": "probe body"
-            }),
-        )
-        .await;
+        let (_dir, server) = make_server().await;
+        let created = call_tool(&server, "doc", create.clone()).await;
         let guide = guide_blocks(&created).join("");
-        for want in [
-            "Trackers are living state",
-            "A **ledger** owns an id namespace",
-            "**Declare `entry_prefix`.**",
-        ] {
-            assert!(
-                guide.contains(want),
-                "create under docs/trackers/ must ship `{want}`, got {} B: {}",
-                guide.len(),
-                guide.chars().take(300).collect::<String>()
-            );
-        }
-        assert!(!guide.contains(pointer), "a section set is not a pointer");
         assert!(
-            !guide.contains("Never suffix an id"),
-            "the whole guide must not ship on a create"
+            content_carries_guide_body(&created, "tracker-conventions"),
+            "the first tracker-path call must carry the guide block, got {} B: {}",
+            guide.len(),
+            guide.chars().take(300).collect::<String>()
+        );
+        assert!(
+            guide.contains(whole.trim()),
+            "and the whole body, got {} B of a {} B guide",
+            guide.len(),
+            whole.len()
+        );
+        assert!(
+            !guide.contains("NOT auto-injected"),
+            "a body is not a pointer"
         );
         let id = serde_json::from_str::<Value>(&created[0].as_text().unwrap().text)
             .expect("primary block is JSON")["id"]
@@ -18768,51 +18606,50 @@ mod guide_hint_tests {
 
         let got = call_tool(&server, "doc", json!({"action": "get", "id": id})).await;
         let guide = guide_blocks(&got).join("");
-        for want in [
-            "A tracker that accumulates review passes by *appending*",
-            "The canonical",
-        ] {
-            assert!(
-                guide.contains(want),
-                "get of a tracker must ship `{want}`, got {} B: {}",
-                guide.len(),
-                guide.chars().take(300).collect::<String>()
-            );
-        }
         assert!(
-            !guide.contains("Trackers are living state"),
-            "\u{a7} Tracker artifacts was spent by the create and must not ship again"
+            !guide.contains("tracker-conventions"),
+            "the spent topic must not ship again, got {} B: {}",
+            guide.len(),
+            guide.chars().take(300).collect::<String>()
+        );
+        assert!(
+            content_carries_guide_body(&got, "librarian")
+                && guide.contains("Every artifact is a markdown file with YAML frontmatter"),
+            "and the librarian's § Artifact Model arrives instead, got {} B: {}",
+            guide.len(),
+            guide.chars().take(300).collect::<String>()
         );
 
-        // `get` of a tracker served § Querying too (it declares both `doc.get` and `doc.find`
-        // on a tracker), so the `find` finds it spent and ships it no more.
-        let found = call_tool(&server, "doc", json!({"action": "find", "kind": "tracker"})).await;
-        let guide = guide_blocks(&found).join("");
+        // A stamp of a section key (an older build's ledger) does not retire the topic.
+        let (_dir, seeded) = make_server().await;
+        seeded
+            .live_ledger()
+            .lock()
+            .insert("tracker-conventions#Entry ids".to_string());
+        let created = call_tool(&seeded, "doc", create).await;
         assert!(
-            !guide.contains("The canonical"),
-            "\u{a7} Querying was spent by the get and must not ship again"
+            content_carries_guide_body(&created, "tracker-conventions")
+                && guide_blocks(&created).join("").contains(whole.trim()),
+            "a ledger stamped `tracker-conventions#Entry ids` must still deliver the whole topic, \
+             got: {}",
+            guide_blocks(&created)
+                .join("")
+                .chars()
+                .take(300)
+                .collect::<String>()
         );
-        assert!(!guide.contains(pointer));
     }
-    /// Archiving through `doc(action="move")` ships the `tracker-conventions` sections that
-    /// describe that flow, for a tracker. A bug file's move ships none of them: its procedure
-    /// is the repo's bug template, which points at the guide for the sweep.
-    ///
-    /// `move` answers `old_abs_path`/`new_abs_path` and no `abs_path`, so before the router
-    /// scanned those keys the call routed to `librarian` and these sections -- stage both
-    /// halves, re-point the citations -- were declared nowhere and reached nobody.
-    /// Driven through real `doc` calls because what routes is the RESULT's content, which a
-    /// `match_sections` probe bypasses.
-    ///
-    /// Two deliveries are asserted separately, because they come from different topics at
-    /// different times: the FIRST destructive `doc.move` of a session is held BEFORE it runs
-    /// and served `librarian` § Archiving / Moving Trackers (input-derivable, so the gate
-    /// cannot see the result); the identical re-issue executes and ships the
-    /// `tracker-conventions` sections the result's paths select. Each tracker case gets a
-    /// fresh server, since sections already spent in a session are not served again.
-    /// docs/trackers/ledgers/bugs/2026-11-22-tracker-conventions-sections-that-a-write-needs-are-declared.md
+    /// Archiving through `doc(action="move")`: the first destructive move of a session is held
+    /// BEFORE it runs and served `librarian` § Archiving / Moving Trackers (input-derivable, so
+    /// the gate cannot see the result); the identical re-issue executes. A tracker's executed
+    /// move ships no more than the whole `tracker-conventions` guide, which its create already
+    /// shipped, and a bug file's three calls ship none of it: its procedure is the repo's bug
+    /// template. Driven through real `doc` calls because what routes is the RESULT's content.
     #[tokio::test]
-    async fn moving_a_tracker_ships_the_archive_sections_and_a_bug_file_ships_none() {
+    async fn moving_a_tracker_ships_at_most_the_whole_guide_and_a_bug_file_none() {
+        let whole = crate::prompts::topic_body("tracker-conventions").unwrap();
+        let guide_marker = "<!-- auto-injected get_guide('tracker-conventions')";
+
         /// `(guide text served with the hold, guide text served after the executed move,
         /// text of the create call's guide)`.
         async fn create_then_move(kind: &str, from: &str, to: &str) -> (String, String, String) {
@@ -18859,28 +18696,8 @@ mod guide_hint_tests {
             )
         }
 
-        fn assert_ships(guide: &str, what: &str, wants: &[&str]) {
-            for want in wants {
-                assert!(
-                    guide.contains(want),
-                    "{what} must ship `{want}`, got {} B: {}",
-                    guide.len(),
-                    guide.chars().take(300).collect::<String>()
-                );
-            }
-            assert!(
-                !guide.contains("NOT auto-injected"),
-                "{what}: a section set is not a pointer"
-            );
-            assert!(
-                !guide.contains("Never suffix an id"),
-                "{what}: the whole guide must not ship"
-            );
-        }
-
-        // The hold serves `librarian`, never a tracker-conventions section.
+        // The hold serves `librarian`, never `tracker-conventions`.
         let librarian_hold = "**Stage both halves: `git add -- <old> <new>`";
-        let tracker_stage = "**And stage BOTH halves of the move together";
 
         let (held, after, created) = create_then_move(
             "bug",
@@ -18888,50 +18705,50 @@ mod guide_hint_tests {
             "docs/issues/archive/2026-10-16-archive-probe.md",
         )
         .await;
-        assert_ships(&held, "the hold of a bug move", &[librarian_hold]);
+        assert!(
+            held.contains(librarian_hold),
+            "the hold of a bug move must ship the librarian's staging rule, got {} B: {}",
+            held.len(),
+            held.chars().take(300).collect::<String>()
+        );
         // A bug file's procedure is the repo's bug template: neither its create nor its move
-        // routes to `tracker-conventions`, so no section of it ships on any of the three calls.
+        // routes to `tracker-conventions`, so none of it ships on any of the three calls.
         for (what, text) in [
             ("create", &created),
             ("hold", &held),
             ("executed move", &after),
         ] {
-            for marker in [tracker_stage, "Trackers are living state"] {
-                assert!(
-                    !text.contains(marker),
-                    "a bug file's {what} must not ship `{marker}`"
-                );
-            }
+            assert!(
+                !text.contains(guide_marker),
+                "a bug file's {what} must not ship tracker-conventions"
+            );
         }
 
-        let (held, after, _) = create_then_move(
+        let (held, after, created) = create_then_move(
             "tracker",
             "docs/trackers/archive-probe.md",
             "docs/trackers/archive/archive-probe.md",
         )
         .await;
-        assert_ships(&held, "the hold of a tracker move", &[librarian_hold]);
-        assert_ships(
-            &after,
-            "the executed move of a tracker",
-            &[
-                // one distinctive sentence per section, in document order
-                "Archive through the catalog",
-                tracker_stage,
-                "**Then re-point the citations, in the same commit as the move",
-                "**Verifying the sweep afterward needs a different pattern",
-                "sees BOTH forms, and tells you which is",
-                "Be precise about *why* a green run proves nothing here",
-            ],
+        assert!(
+            created.contains(guide_marker),
+            "a tracker's create ships the guide"
         );
         assert!(
-            !after.contains(librarian_hold),
-            "the librarian section was spent at the hold and must not repeat"
+            held.contains(librarian_hold) && !held.contains(guide_marker),
+            "the hold of a tracker move serves the librarian, got {} B: {}",
+            held.len(),
+            held.chars().take(300).collect::<String>()
         );
-        // Its lead instruction is `doc.update`, the call that needs it; it stays pull-only.
         assert!(
-            !after.contains("preferred path is in-place archival"),
-            "\u{a7} Archiving a tracker is waived and must not ship after a move"
+            after.len() <= whole.len(),
+            "the executed move of a tracker ships {} B, more than the whole {} B guide",
+            after.len(),
+            whole.len()
+        );
+        assert!(
+            !after.contains(librarian_hold) && !after.contains(guide_marker),
+            "the librarian section was spent at the hold and the guide at the create"
         );
     }
     /// A bug file's create, get and find ship nothing from `tracker-conventions`. The guide holds
@@ -18961,141 +18778,16 @@ mod guide_hint_tests {
         let got = call_tool(&server, "doc", json!({"action": "get", "id": id})).await;
         let found = call_tool(&server, "doc", json!({"action": "find", "kind": "bug"})).await;
         for (what, blocks) in [("create", &created), ("get", &got), ("find", &found)] {
-            let guide = guide_blocks(blocks).join("");
-            for marker in [
-                "Trackers are living state",
-                "A **ledger** owns an id namespace",
-                "The canonical",
-            ] {
-                assert!(
-                    !guide.contains(marker),
-                    "a bug file's {what} must not ship tracker-conventions text `{marker}`, got {} B: {}",
-                    guide.len(),
-                    guide.chars().take(300).collect::<String>()
-                );
-            }
-        }
-    }
-
-    /// The WORST-CASE `doc.move` delivery has its own byte budget, separate from the p50
-    /// session's.
-    ///
-    /// Archiving a tracker is the largest real draw of any single `doc` call: the hold
-    /// serves `librarian` § Archiving / Moving Trackers before the move runs, and the
-    /// re-issue then ships six `tracker-conventions` sections selected by the result's
-    /// paths. (A bug file's move ships none of them: see
-    /// `moving_a_tracker_ships_the_archive_sections_and_a_bug_file_ships_none`.) The p50
-    /// fixture cannot carry it: its `move` goes `docs/specs/` to
-    /// `docs/specs/`, which names no tracked path, and a p50 session does not archive trackers,
-    /// so folding a rare worst case into it would either raise its derived ceiling (a spec
-    /// amendment, and these budgets only move down) or hide a regression in the common
-    /// case behind the slack the rare one needs. Two populations, two ceilings.
-    ///
-    /// Counts every block after the primary on BOTH `move` calls (the hold and the
-    /// executed re-issue), in an identified session, which is the one that pays both. The
-    /// create that makes the target file is not counted: its sections are another shape's
-    /// and are disjoint from these (the move test above asserts they do not repeat).
-    ///
-    /// Same discipline as the p50 ceiling: the number is MEASURED, set a fixed margin
-    /// above, and raising it is a decision, not a fix; when it fires, shrink or split a
-    /// section. The fixture root must not reach the counted bytes (asserted), so the total
-    /// is a property of the guides and not of this machine's temp path.
-    /// docs/issues/2026-10-17-p50-emission-budget-fixture-never-archives-a-bug-file-so-the-largest-doc-move-delivery-is-unbudgeted.md
-    #[tokio::test]
-    async fn a_tracker_archive_move_stays_under_its_own_emission_byte_ceiling() {
-        // MEASURED 2026-10-17: 13,758 B (hold 2,271 B + executed 11,487 B), read from this
-        // test's own failure message at ceiling 0, plus the same 128 B margin the p50
-        // ceiling carries over its measurement. Not derived from section sizes: the six
-        // sections sum to about 9.6 KB and the rest is block wrappers and the librarian
-        // hold, which is why it is read off a run. Never raise it to fit.
-        //
-        // RE-MEASURED 2026-10-18 (throwaway `eprintln!`): 13,783 B (hold 2,290 B + executed
-        // 11,493 B), margin 103 B against the 13,886 B ceiling below. 25 B over the figure
-        // above: 18 B drifted before the block-seam fix, 7 B from it (`trailing_block`;
-        // with the prefix reverted the same run read 13,776 B = hold 2,289 + executed
-        // 11,487). The ceiling is unchanged.
-        // RE-MEASURED 2026-11-11, after the bug-file sections left `tracker-conventions` and a
-        // bug file's move stopped routing to it. The test now archives a TRACKER, the move that
-        // still ships the six sweep sections: 7,060 B (hold 2,336 B + executed 4,724 B), read
-        // from this test's own failure message at ceiling 0, plus the same 128 B margin. Down
-        // from 13,886 B: the sections are shorter and a bug file's move ships none of them.
-        const CEILING: usize = 7_188;
-
-        let (dir, server) = make_server().await;
-        let created = call_tool(
-            &server,
-            "doc",
-            json!({
-                "action": "create",
-                "rel_path": "docs/trackers/2026-10-17-budget-probe.md",
-                "kind": "tracker",
-                "title": "archive budget probe",
-                "body": "probe body"
-            }),
-        )
-        .await;
-        let id = serde_json::from_str::<Value>(&created[0].as_text().unwrap().text)
-            .expect("primary block is JSON")["id"]
-            .as_str()
-            .expect("create returns an id")
-            .to_string();
-        let move_call = json!({
-            "action": "move", "id": id,
-            "new_rel_path": "docs/trackers/archive/2026-10-17-budget-probe.md"
-        });
-
-        let held = call_tool(&server, "doc", move_call.clone()).await;
-        let first: Value =
-            serde_json::from_str(&held[0].as_text().unwrap().text).expect("primary is JSON");
-        assert_eq!(
-            first.get("executed"),
-            Some(&json!(false)),
-            "premise: the first destructive doc.move is held, got {first}"
-        );
-        let moved = call_tool_checked(&server, "doc", move_call, "move").await;
-
-        let (held_blocks, moved_blocks) = (guide_blocks(&held), guide_blocks(&moved));
-        let (held_bytes, moved_bytes): (usize, usize) = (
-            held_blocks.iter().map(String::len).sum(),
-            moved_blocks.iter().map(String::len).sum(),
-        );
-        let total = held_bytes + moved_bytes;
-
-        let root = dir.path().to_string_lossy().into_owned();
-        for b in held_blocks.iter().chain(&moved_blocks) {
             assert!(
-                !b.contains(&root),
-                "a counted block carries the fixture root, so the total would measure this \
-                 machine's temp path: {}",
-                b.chars().take(200).collect::<String>()
+                !content_carries_guide_body(blocks, "tracker-conventions"),
+                "a bug file's {what} must not ship tracker-conventions, got: {}",
+                guide_blocks(blocks)
+                    .join("")
+                    .chars()
+                    .take(300)
+                    .collect::<String>()
             );
         }
-        // Non-vacuity, in the payload: a vanished section lowers the total, so a byte
-        // count alone moves the safe way when content disappears.
-        let all = held_blocks
-            .iter()
-            .chain(&moved_blocks)
-            .cloned()
-            .collect::<String>();
-        for want in [
-            "**Stage both halves: `git add -- <old> <new>`",
-            "**And stage BOTH halves of the move together",
-            "**Then re-point the citations, in the same commit as the move",
-            "**Verifying the sweep afterward needs a different pattern",
-            "sees BOTH forms, and tells you which is",
-            "Be precise about *why* a green run proves nothing here",
-        ] {
-            assert!(all.contains(want), "the worst case must ship `{want}`");
-        }
-
-        assert!(
-            total <= CEILING,
-            "a tracker-archive move emitted {total} B after the primary (hold {held_bytes} B + \
-             executed {moved_bytes} B), ceiling {CEILING} B, margin {} B. Raising CEILING is \
-             a decision, not a fix: shrink or split a `doc.move` section in \
-             tracker-conventions or librarian, or narrow a `serves:` declaration.",
-            CEILING.saturating_sub(total)
-        );
     }
 
     /// A real `doc(action="list_stale")` against an augmented tracker is served the
@@ -19177,97 +18869,6 @@ mod guide_hint_tests {
                 .take(200)
                 .collect::<String>()
         );
-    }
-
-    /// A guide too large to auto-inject is delivered by SECTION, never whole, and the
-    /// bare topic is stamped only by a deliberate explicit fetch.
-    ///
-    /// The harness may save an oversized tool result to disk and show the model
-    /// only a ~2 KB preview of block 0; the guide is always a later block, so a
-    /// 59 KB `tracker-conventions` shipped whole could be marked delivered while
-    /// the model never saw a byte of it
-    /// (`docs/issues/archive/2026-09-24-a-guide-in-a-result-the-harness-saves-to-disk-is-marked-delivered-unread.md`).
-    /// Until `tracker-conventions` declared `serves:` sections this was the pointer
-    /// path end to end; that path now has no live guide to run on and is pinned by
-    /// `guide_emit::tests::an_oversize_whole_topic_guide_ships_a_pointer_and_does_not_stamp_the_topic`
-    /// with a small bound.
-    ///
-    /// Asserted on the LEDGER as well as the blocks: a response-shape check alone
-    /// is satisfied by a block that is stamped and then dropped by the client.
-    /// The explicit fetch is asserted too: `get_guide` must still return the full
-    /// body, and stamping on that deliberate read is what retires the topic.
-    ///
-    /// Positive twin (a small whole-topic guide still ships whole and stamps):
-    /// `guide_emit::tests::a_non_declaring_topic_ships_whole_and_stamps_the_bare_topic`.
-    #[tokio::test]
-    async fn an_oversize_guide_ships_sections_not_its_body_and_only_an_explicit_fetch_stamps_the_topic(
-    ) {
-        let (_dir, server) = make_server().await;
-        let ledger = server.live_ledger();
-
-        let created = call_tool(
-            &server,
-            "doc",
-            json!({
-                "action": "create",
-                "rel_path": "docs/trackers/oversize-pointer-probe.md",
-                "kind": "tracker",
-                "title": "oversize pointer probe",
-                "body": "probe body"
-            }),
-        )
-        .await;
-
-        // The corpus has no oversize NON-declaring topic left, so the pointer path
-        // itself is pinned in `guide_emit::tests`, driven with a small bound. What
-        // this asserts is the half only a live server can: the 59 KB guide is not
-        // shipped whole, and shipping its sections does not stamp the bare topic.
-        let guide = guide_blocks(&created).join("");
-        assert!(
-            guide.len() < crate::tools::guide_emit::MAX_AUTO_INJECT_GUIDE_BYTES,
-            "a section set must stay under the auto-inject bound, got {} B",
-            guide.len()
-        );
-        assert!(
-            !guide.contains("Never suffix an id"),
-            "a create must not ship the guide's whole body (§ Entry ids is in it)"
-        );
-        let hint = extract_hint(&created).unwrap_or_default();
-        assert!(
-            hint.contains("Section(s) of 'tracker-conventions'")
-                && !hint.contains("do not re-call"),
-            "the _guide_hint must say a slice shipped, not the full guide, got: {hint}"
-        );
-        assert!(
-            !ledger.lock().contains("tracker-conventions"),
-            "a section delivery must not stamp the BARE topic — that stamp means the model \
-             has the whole guide and is what suppresses the rest of it for the session"
-        );
-        assert!(
-            ledger
-                .lock()
-                .contains("tracker-conventions#Tracker artifacts (docs/trackers/)"),
-            "each delivered section is stamped under its own key"
-        );
-
-        // An explicit fetch returns the whole body, and that deliberate read is what
-        // stamps the topic.
-        let fetched = call_tool(
-            &server,
-            "get_guide",
-            json!({"topic": "tracker-conventions"}),
-        )
-        .await;
-        let fetched_len: usize = fetched
-            .iter()
-            .filter_map(|c| c.as_text())
-            .map(|t| t.text.len())
-            .sum();
-        assert!(
-            fetched_len > crate::tools::guide_emit::MAX_AUTO_INJECT_GUIDE_BYTES,
-            "an explicit get_guide must still return the full body, got {fetched_len} B"
-        );
-        assert!(ledger.lock().contains("tracker-conventions"));
     }
 
     /// A call that delivers nothing must not refresh the stamps it did not use.

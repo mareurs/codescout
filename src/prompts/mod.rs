@@ -515,8 +515,7 @@ pub const PULL_ONLY_GUIDE_TOPICS: &[(&str, &str)] = &[
         "Operational reference no single call shape owns (caps, scope hints, SQL \
          semantics, classifier overrides). Section grain cannot serve it: its natural \
          shapes (`doc.gather`, `librarian.reindex`) are declared by `librarian`, and two \
-         topics may not declare one shape. `librarian` § Runtime tips and \
-         `tracker-conventions` name it.",
+         topics may not declare one shape. `librarian` § Runtime tips names it.",
     ),
     (
         "error-handling",
@@ -668,219 +667,7 @@ pub const SECTION_WAIVERS: &[(&str, &str, &str)] = &[
          scope for Phase 1) into smaller declaring sub-sections, which is the fix \
          that would make it reachable without raising the ceiling.",
     ),
-    (
-        "tracker-conventions",
-        "Citing an archive path — where the file is, not where it will go",
-        TRACKER_SECTION_NEEDS_A_WRITE,
-    ),
-    (
-        "tracker-conventions",
-        "Archiving a tracker",
-        TRACKER_SECTION_NEEDS_A_STATUS_UPDATE,
-    ),
-    (
-        "tracker-conventions",
-        "One entry format, never two",
-        TRACKER_SECTION_INFORMS_BODY_EDITS,
-    ),
-    (
-        "tracker-conventions",
-        "Compaction and archival",
-        TRACKER_SECTION_INFORMS_BODY_EDITS,
-    ),
-    (
-        "tracker-conventions",
-        "Key citations — the move rewrites them",
-        TRACKER_SECTION_DESCRIBES_A_MOVE_RESPONSE,
-    ),
-    (
-        "tracker-conventions",
-        "Entry ids — when two hosts allocate anyway",
-        TRACKER_SECTION_IS_A_DOCTOR_REMEDY,
-    ),
-    (
-        "tracker-conventions",
-        "Entry headings — a prefix with no definer, or owned outside markdown",
-        TRACKER_SECTION_IS_A_DOCTOR_REMEDY,
-    ),
-    (
-        "tracker-conventions",
-        "(librarian call shapes)",
-        TRACKER_LIBRARIAN_SHAPES_UNSERVED,
-    ),
-    (
-        "tracker-conventions",
-        "(doc call shapes)",
-        TRACKER_DOC_SHAPES_UNSERVED,
-    ),
 ];
-
-/// Why `Citing an archive path` carries no `serves:` declaration: it informs a write made
-/// BEFORE the move, and nothing that write returns carries the destination.
-///
-/// The section says to cite a file where it IS, never where the archive flow will put it, so
-/// the call that needs it is the body write (`doc.update`, `doc.append_entry`) that cites an
-/// archive path. Those results do not name the destination, and the move that does is the
-/// call AFTER the citing is done: serving it there is the late, wrong-call delivery the
-/// section exists to prevent. Left pull-only via `get_guide("tracker-conventions")`.
-/// docs/trackers/ledgers/bugs/2026-11-22-tracker-conventions-sections-that-a-write-needs-are-declared.md
-const TRACKER_SECTION_NEEDS_A_WRITE: &str =
-    "Unreachable by auto-injection, not unimportant: the call that needs this section is the \
-     body write (an update or an append_entry) that cites an archive path, made BEFORE the \
-     move; neither result carries the destination, and the move that does comes after the \
-     citing is done, so serving it from there would be the late, wrong-call delivery the \
-     section exists to prevent. Pull-only via get_guide(\"tracker-conventions\"). See \
-     docs/trackers/ledgers/bugs/2026-11-22-tracker-conventions-sections-that-a-write-needs-are-declared.md.";
-
-/// Why two `tracker-conventions` sections carry no `serves:` declaration: what each explains
-/// is a `doctor` finding, and no write can name which finding it is.
-///
-/// `Entry ids — when two hosts allocate anyway` explains `entry_defined_twice`, and
-/// `Entry headings — a prefix with no definer, or owned outside markdown` explains
-/// `cited_prefix_with_no_definer`. Each is remedied by reading that report, not by any one
-/// write. Serving them per violation class needs a `check~<name>` predicate in `Shape`, a
-/// grammar amendment that `guide_index::Shape` says needs the spec amended; serving them from
-/// `doc.append_entry` instead would ship 3.5 KB to a call that neither creates nor reads the
-/// state. Until then they are pull-only via `get_guide("tracker-conventions")`.
-/// docs/trackers/ledgers/bugs/2026-11-22-tracker-conventions-sections-that-a-write-needs-are-declared.md
-const TRACKER_SECTION_IS_A_DOCTOR_REMEDY: &str =
-    "Unreachable by auto-injection, not unimportant: this section explains a \
-     librarian(action=\"doctor\") finding and is remedied by reading that report, not by any \
-     one write. Serving it per violation class needs a check~<name> predicate in Shape, a \
-     grammar amendment (see guide_index::Shape); serving it from a write instead would ship it \
-     to a call that neither creates nor reads the state. Until then it is pull-only via \
-     get_guide(\"tracker-conventions\"). See \
-     docs/trackers/ledgers/bugs/2026-11-22-tracker-conventions-sections-that-a-write-needs-are-declared.md.";
-
-/// Why one `tracker-conventions` section carries no `serves:` declaration: the call that needs
-/// it is a `doc.update` that changes `status`, and routing that call here delays the anti-wipe
-/// warnings.
-///
-/// `Archiving a tracker` is written at the moment a tracker is archived, which is an `update`
-/// with a `status`. (Two more sections shared this reason until 2026-11-11, when the bug-file
-/// sections, `Settled caveats` and `Closing a bug`, moved to the repo's bug template.) Naming
-/// such an update's result (it was, in the first cut) sends it to this topic,
-/// and the engine ships ONE topic per call and stops at the first that ships something
-/// (`emit_guide_sections`), so `librarian` § *Choosing a mode* and § *The shrink guard* arrived
-/// only after the call that needed them had run. Measured 2026-10-17: bug close -> tracker
-/// archive -> body edit delivered them after the THIRD call; in the anonymous tier a forced
-/// status update ran unheld and shipped 9,048 B of this topic, and the next call, a forced
-/// wholesale `patch.body`, ran with no warning. Safety outranks reachability: `doc.update`
-/// keeps routing to `librarian`. The fix that would serve these is multi-topic emission (one
-/// call shipping the anti-wipe sections AND these), an engine change.
-/// docs/trackers/ledgers/bugs/2026-11-22-tracker-conventions-sections-that-a-write-needs-are-declared.md
-const TRACKER_SECTION_NEEDS_A_STATUS_UPDATE: &str =
-    "Unreachable by auto-injection, not unimportant: the call that needs this section is an \
-     update that changes status (archiving a tracker), and routing that call \
-     to this topic delays librarian's anti-wipe sections (Choosing a mode, The shrink guard) \
-     until after it has run: measured 2026-10-17, the warning arrived after the THIRD call of a \
-     close, archive, body-edit sequence, and in the anonymous tier a forced wholesale body \
-     patch ran with no warning at all. Safety outranks reachability. Needs multi-topic \
-     emission, an engine change. Until then it is pull-only via get_guide(\"tracker-conventions\"). \
-     See docs/trackers/ledgers/bugs/2026-11-22-tracker-conventions-sections-that-a-write-needs-are-declared.md.";
-
-/// Why the `tracker-conventions` section on key citations carries no `serves:` declaration: it
-/// describes fields that the `doc(move)` response already carries (`key_citations_rewritten`,
-/// `key_citations_failed`, `key_rewrite_skipped`, `stage_also`). Serving it from `doc.move` put a
-/// tracker-archive move at 7,938 B after the primary against a ceiling of 7,188 B
-/// (`a_tracker_archive_move_stays_under_its_own_emission_byte_ceiling`, measured 2026-11-22).
-const TRACKER_SECTION_DESCRIBES_A_MOVE_RESPONSE: &str =
-    "Unreachable by auto-injection, not unimportant: this section describes fields that the \
-     doc move response already carries, and serving it from the move call put a tracker-archive \
-     move 750 B over its emission ceiling (7,938 B against 7,188 B). Pull-only via \
-     get_guide(\"tracker-conventions\").";
-
-/// Why two `tracker-conventions` sections carry no `serves:` declaration: they inform body and
-/// index maintenance, not `append_entry`.
-///
-/// `One entry format, never two` (do not hand-maintain an index table beside body sections) and
-/// `Compaction and archival` (never reduce an entry to a bare row; archive into the ledger's
-/// existing archive artifact) are about editing a ledger's body, which is a `doc.update` with
-/// `body_edits`. They were first declared on `doc.append_entry`; that call's delivery measured
-/// 16,344 B against the 16,384 B auto-inject bound (the bound counts the wrapper, the test
-/// summed bodies), and these two do not inform it. Moved off, not deleted; naming `doc.update`
-/// for them is the update-routing decision above.
-/// docs/trackers/ledgers/bugs/2026-11-22-tracker-conventions-sections-that-a-write-needs-are-declared.md
-const TRACKER_SECTION_INFORMS_BODY_EDITS: &str =
-    "Unreachable by auto-injection, not unimportant: this section informs body and index \
-     maintenance (a body_edits update), not append_entry, which first carried it and then \
-     measured 16,344 B delivered against the 16,384 B auto-inject bound. An update stays on \
-     librarian so its anti-wipe sections are not delayed (see \
-     TRACKER_SECTION_NEEDS_A_STATUS_UPDATE). Pull-only via get_guide(\"tracker-conventions\"). \
-     See docs/trackers/ledgers/bugs/2026-11-22-tracker-conventions-sections-that-a-write-needs-are-declared.md.";
-
-/// The `librarian.*` census shapes `every_observed_shape_of_a_declaring_topic_has_a_section`
-/// pairs with `tracker-conventions` (a result naming a tracker path routes there), none of
-/// which has a section: this reason names each one, which is how that gate resolves a
-/// shape-level waiver.
-///
-/// `librarian.doctor` is the one with a real argument. Its result routes here
-/// (`violations[].path`), but the checks it reports are remediated by different sections,
-/// and `Shape` can only qualify on a path, not on the violation class: serving every
-/// section that names a doctor check would ship them all to a call whose report names
-/// one or two. Each check's home is one section, but the home of
-/// `terminal_status_without_fix_anchor` is now the repo's bug template, not this guide (it was
-/// the `Closing a bug` section, about 5.5 KB, until 2026-11-11); the largest section that
-/// names a check is `Entry ids` (about 6.5 KB). A
-/// `check~<name>` predicate is a grammar amendment ("widening it requires amending the
-/// spec", `guide_index::Shape`), so it is left to a decision rather than made here.
-const TRACKER_LIBRARIAN_SHAPES_UNSERVED: &str = "These librarian.* call shapes route to \
-     tracker-conventions when their result names a tracker path, and none has a \
-     section here: librarian.doctor (its violations are remediated by different sections and \
-     Shape cannot qualify on the violation class — serving every check-named section would \
-     ship them all, the largest being 6.5 KB), librarian.link_scan, librarian.reindex, \
-     librarian.audit_doc_refs, librarian.tracker_design, librarian.context, \
-     librarian.legibility_scan, librarian.merge_worktree, librarian.find (not an action; a \
-     mistyped doc(action=\"find\")). Those that librarian.md declares are served from it on \
-     the fallthrough once the tracker-conventions preamble is spent.";
-
-/// The `doc.*` census shapes `every_observed_shape_of_a_declaring_topic_has_a_section`
-/// pairs with `tracker-conventions`, none of which has a section here.
-///
-/// Until 2026-10-17 that gate never saw them: the census spelled the document tool
-/// `artifact`, the registry says `doc`, and the gate `continue`d past every row whose tool
-/// resolved to nothing, so it verified only the `librarian.*` rows (about 830 calls against
-/// about 10,100 `artifact.*` ones). With the rows mapped to today's name it asks about each
-/// `doc.*` shape, and this reason answers for the ones no `tracker-conventions` section
-/// serves, naming each as a whole word, which is how [`waiver_reason_names_shape`] resolves it.
-///
-/// What this records, measured by making the real calls against an augmented
-/// `docs/trackers/` artifact (the gate's probes are synthetic results naming a tracker path,
-/// so they route every shape below here whether or not a real call would):
-///
-/// - `doc.append_entry`, `doc.update_entry`, `doc.augment`: served on a result naming
-///   `docs/trackers/` (since 2026-10-17 their results name the tracker they LANDED ON,
-///   `name_the_target` in `src/librarian/tools/artifact.rs`), and NOT on one naming
-///   `docs/issues/` (a bug file carries no ledger and no augmentation; since 2026-11-11 such a
-///   result does not route here at all), which a shape-level
-///   waiver cannot say: the per-shape table
-///   `guide_index::tests::tracker_write_shapes_ship_their_sections_and_only_theirs` holds that
-///   half, so the waiver does not hide a lost tracker declaration. `doc.link` is served on a
-///   tracker only.
-/// - `doc.update`: not routed on purpose, see `TRACKER_SECTION_NEEDS_A_STATUS_UPDATE`.
-/// - `doc.delete`: the real result names no path the router reads (2026-10-16).
-/// - `doc.event_create`, `doc.event_list`, `doc.gather`, `doc.graph`: also measured, 2026-10-16
-///   (`event_*`, `src/librarian/adapter.rs` `names_tracker_path`) and again 2026-10-17
-///   (`gather`, `graph`); their results name no tracker path, and a real call reaches
-///   `librarian`.
-/// - `doc.list_stale`: was the one that routed here (its result carries `items[].abs_path`)
-///   and was served only the preamble. Fixed 2026-10-17: a result carrying `threshold_hours`
-///   routes to `librarian` (`names_tracker_path`), so it is no longer waived here, and Gate 2
-///   probes it with that key (`probe_as_the_shape_returns`, `src/server.rs`). Ledger entry:
-///   `docs/issues/2026-10-17-doc-list-stale-on-an-augmented-tracker-routes-to-tracker-conventions-and-gets-only-the-preamble.md`.
-/// - `doc` (bare, no action): the census row for a call missing the required `action`.
-const TRACKER_DOC_SHAPES_UNSERVED: &str = "These doc.* call shapes route to \
-     tracker-conventions in the gate's probes (a result naming a tracker or bug path), and no \
-     section here serves them. Real calls that never reach this topic (their results name no \
-     tracker path, measured 2026-10-16 and 2026-10-17): doc.delete, doc.update, \
-     doc.event_create, doc.event_list, doc.gather, doc.graph, and doc (the bare tool key, a \
-     call missing its action). doc.append_entry, doc.update_entry and doc.augment reach it on a \
-     result naming docs/trackers/ and are served there; the gate's synthetic docs/issues/ probe \
-     has no section for them, which is correct (guide_index::tests::tracker_write_shapes_ship_their_sections_and_only_theirs \
-     holds the tracker half). The write ones are tracked in \
-     docs/trackers/ledgers/bugs/2026-11-22-tracker-conventions-sections-that-a-write-needs-are-declared.md. \
-     Surfaced 2026-10-17 when the gate began reading census rows renamed from artifact.* to \
-     doc.*.";
 
 /// Whether a `SECTION_WAIVERS` reason names `shape` as a whole word.
 ///
@@ -2568,26 +2355,19 @@ mod tests {
         assert!(!names("see docs/issues/x.md for doc.* shapes", "doc"));
     }
 
-    /// The two real consequences of whole-word matching on the shipped table: the bare `doc`
-    /// shape is named explicitly in the waivers of both declaring topics (so it is not "covered"
-    /// by incidental prose), and a shape no waiver carries is not waived.
+    /// The real consequences of whole-word matching on the shipped table: the bare `doc` shape
+    /// is named explicitly in a `librarian` waiver (so it is not "covered" by incidental
+    /// prose), and a shape no waiver carries is not waived. `tracker-conventions` declares no
+    /// section, so no waiver of its own exists.
     #[test]
     fn shape_is_waived_resolves_the_bare_doc_shape_on_an_explicit_mention() {
         use crate::prompts::shape_is_waived;
-        for topic in ["librarian", "tracker-conventions"] {
-            assert!(
-                shape_is_waived(topic, "doc"),
-                "the bare `doc` shape must be named as a whole word in a `{topic}` waiver"
-            );
-        }
-        // `doc.list_stale` is no longer waived: it routes to `librarian` (its result carries
-        // `threshold_hours`) and a section there serves it. `doc.gather` still is.
-        assert!(!shape_is_waived("tracker-conventions", "doc.list_stale"));
-        assert!(shape_is_waived("tracker-conventions", "doc.gather"));
-        // `doc.move` is served by the archive sections (its result names old_abs_path /
-        // new_abs_path, which the router reads); a waiver naming it would claim otherwise.
-        assert!(!shape_is_waived("tracker-conventions", "doc.move"));
+        assert!(
+            shape_is_waived("librarian", "doc"),
+            "the bare `doc` shape must be named as a whole word in a `librarian` waiver"
+        );
         assert!(!shape_is_waived("librarian", "doc.no_such_action"));
+        assert!(!shape_is_waived("tracker-conventions", "doc"));
     }
 
     #[test]
