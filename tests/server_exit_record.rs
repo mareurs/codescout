@@ -197,6 +197,7 @@ async fn a_sigterm_before_the_client_speaks_is_recorded_and_the_server_exits() {
     // so a slot on disk means a SIGTERM is handled from then on.
     let slot_path = servers_dir(state.path()).join(format!("{}.json", server.pid));
     let mut published = false;
+    let waited = std::time::Instant::now();
     for _ in 0..300 {
         if slot_path.exists() {
             published = true;
@@ -209,6 +210,19 @@ async fn a_sigterm_before_the_client_speaks_is_recorded_and_the_server_exits() {
         ended(&mut server).await;
         panic!("the server published no slot within 30 s");
     }
+    // Evidence for a red run, read before the signal: how long the slot took, and which signals
+    // the process catches. `SigCgt` is a bit mask in /proc, bit N-1 for signal N, so SIGTERM (15)
+    // is bit 14 (0x4000). A red run that says "caught" points at the exit path; one that says
+    // "not caught" points at the order of registration and publication.
+    let slot_after_ms = waited.elapsed().as_millis();
+    let sig_cgt = std::fs::read_to_string(format!("/proc/{}/status", server.pid))
+        .ok()
+        .and_then(|s| {
+            s.lines()
+                .find_map(|l| l.strip_prefix("SigCgt:").map(|v| v.trim().to_string()))
+        })
+        .unwrap_or_else(|| "unreadable".to_string());
+    let term_caught = u64::from_str_radix(&sig_cgt, 16).map(|m| m & 0x4000 != 0);
     signal(server.pid, "TERM").await;
     let status = match tokio::time::timeout(Duration::from_secs(30), server.child.wait()).await {
         Ok(status) => status.unwrap(),
@@ -221,7 +235,8 @@ async fn a_sigterm_before_the_client_speaks_is_recorded_and_the_server_exits() {
     let slot_after = slot(state.path(), server.pid);
     assert!(
         status.success(),
-        "a handled SIGTERM is a clean exit: {status:?}, slot {slot_after}"
+        "a handled SIGTERM is a clean exit: {status:?}, slot {slot_after}; before the signal: \
+         slot seen after {slot_after_ms} ms, SigCgt {sig_cgt}, SIGTERM caught: {term_caught:?}"
     );
     assert_eq!(slot_after["exit"], "SIGTERM", "{slot_after}");
     assert!(slot_after["exit_at"].is_string(), "{slot_after}");
