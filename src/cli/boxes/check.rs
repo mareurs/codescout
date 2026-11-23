@@ -1089,6 +1089,32 @@ mod tests {
         assert_eq!(o.code, 0, "{text}");
         assert!(text.contains("no findings."), "{text}");
     }
+    // mutation: the live target is found with `doc_of`, which refuses a key that a plan shares.
+    #[test]
+    fn a_live_target_whose_key_is_also_a_plan_stem_is_still_a_finding_naming_its_box() {
+        let r = Repo::new();
+        r.write("docs/trackers/ledgers/l/readme.md", DECISION_README);
+        r.write("docs/trackers/ledgers/s/readme.md", DECISION_README);
+        r.decision("s", "2026-11-02-far", "open", "2026-11-02", "", "");
+        r.write(
+            "docs/plans/2026-11-02-far.md",
+            "---\ntitle: plan\n---\nthe plan\n",
+        );
+        r.decision(
+            "l",
+            "2026-11-06-newer",
+            "open",
+            "2026-11-06",
+            "",
+            "**Supersedes:** [[2026-11-02-far]]",
+        );
+        let (text, o) = r.check_of("l", false);
+        assert_eq!(o.code, 1, "{text}");
+        assert!(
+            text.contains("2026-11-06-newer.md: supersedes [[2026-11-02-far]], which is still in force; run `codescout box s close 2026-11-02-far superseded`"),
+            "{text}"
+        );
+    }
 
     #[test]
     fn a_box_with_no_decision_is_judged_without_listing_the_repository() {

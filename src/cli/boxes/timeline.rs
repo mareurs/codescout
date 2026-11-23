@@ -632,8 +632,7 @@ fn judge_box_with(
                 .into_iter()
                 .filter_map(|target| {
                     let holder = set
-                        .doc_of(&target)
-                        .ok()?
+                        .decision_of(&target)?
                         .placement
                         .as_ref()?
                         .collection
@@ -1027,6 +1026,35 @@ mod tests {
         let (target, holder) = &judged[0].live_targets[0];
         assert_eq!((target.as_str(), holder.as_str()), ("2026-11-01-far", "o"));
     }
+    // mutation: the holder of a live target is found with `doc_of`, which refuses a key that a plan
+    // shares, so the target is dropped from `check`.
+    #[test]
+    fn the_box_of_a_live_target_is_named_when_its_key_is_also_a_plan_stem() {
+        let mine = decision(
+            "Mine",
+            "open",
+            "2026-11-05",
+            "",
+            "**Supersedes:** [[2026-11-01-far]]",
+        );
+        let far = decision("Far", "open", "2026-11-01", "", "");
+        let (_dir, loaded) = loaded_box(BOX_README, &[("2026-11-05-mine", mine.clone())]);
+        let docs = set(&[
+            (
+                "docs/trackers/ledgers/s/2026-11-05-mine.md".to_string(),
+                mine,
+            ),
+            ("docs/trackers/ledgers/o/2026-11-01-far.md".to_string(), far),
+            (
+                "docs/plans/2026-11-01-far.md".to_string(),
+                "---\ntitle: plan\n---\nthe plan\n".to_string(),
+            ),
+        ]);
+        let judged = judge_box_with(&loaded, || Ok(docs), &|_| hash_of('2')).unwrap();
+        assert_eq!(judged.len(), 1, "only the decisions of this box");
+        let (target, holder) = &judged[0].live_targets[0];
+        assert_eq!((target.as_str(), holder.as_str()), ("2026-11-01-far", "o"));
+    }
 
     // ---- arguments ----
 
@@ -1304,6 +1332,45 @@ mod tests {
             "{text}"
         );
         assert_eq!(boxes[0].suspect(), 0);
+    }
+    // mutation: `supersedes_target_live` finds the old decision with `doc_of`, which refuses a key
+    // that a plan shares.
+    #[test]
+    fn a_supersession_whose_target_is_also_a_plan_stem_is_still_a_note() {
+        let docs = set(&[
+            (
+                path("s", "2026-11-01-old"),
+                decision("Old", "open", "2026-11-01", "", ""),
+            ),
+            (
+                "docs/plans/2026-11-01-old.md".to_string(),
+                "---\ntitle: plan\n---\nthe plan\n".to_string(),
+            ),
+            (
+                path("s", "2026-11-02-new"),
+                decision(
+                    "New",
+                    "open",
+                    "2026-11-02",
+                    "",
+                    "**Supersedes:** [[2026-11-01-old]]",
+                ),
+            ),
+        ]);
+        let old = Key::parse("2026-11-01-old").unwrap();
+        assert!(
+            docs.doc_of(&old).is_err(),
+            "the setup: the old key names two files"
+        );
+        let o = only("s");
+        let boxes = reports(&docs, &box_views(&docs, Some(&o)), &tree);
+        let text = decisions_text(&boxes);
+        assert!(
+            text.contains(
+                "- [[2026-11-02-new]] open since 2026-11-02, unanchored: New\n    supersedes [[2026-11-01-old]], which is still in force\n"
+            ),
+            "{text}"
+        );
     }
 
     #[test]

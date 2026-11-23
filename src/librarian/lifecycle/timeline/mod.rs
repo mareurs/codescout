@@ -430,13 +430,14 @@ pub fn in_force_at(set: &DocSet, boxes: Option<&[Key]>, date: NaiveDate) -> Vec<
 
 /// The targets of the decision's `**Supersedes:**` lines that are decisions still in force: the
 /// supersession was written but the old decision was not closed. A target that names no single
-/// loaded decision is not named. Each target once, in the order written.
+/// loaded decision (see [`DocSet::decision_of`]; a plan or a spec that shares the key's stem does
+/// not hide the decision) is not named. Each target once, in the order written.
 pub fn supersedes_target_live(set: &DocSet, doc: &Doc) -> Vec<Key> {
     let mut seen = BTreeSet::new();
     labelled_targets(doc, SUPERSEDES)
         .filter(|target| seen.insert(*target))
         .filter(|target| {
-            set.doc_of(target).is_ok_and(|old| {
+            set.decision_of(target).is_some_and(|old| {
                 DocSet::is_decision(old) && old.meta.as_ref().is_some_and(in_force)
             })
         })

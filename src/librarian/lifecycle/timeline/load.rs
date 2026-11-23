@@ -255,23 +255,30 @@ fn parse_doc(rel_path: &str, text: &str) -> Option<Doc> {
     })
 }
 
-/// The paths a document's relations cite that name exactly one file. Only a citation with no repo
-/// qualifier is followed (`checks::local_target`): another repository's document is not in this
-/// checkout.
+/// The paths a document's relations cite that name exactly one file, and every file of a key
+/// that a `**Supersedes:**` line names (the decision it replaces may share its stem with a plan;
+/// the reader of the line picks the decision, [`DocSet::decision_of`]). Only a citation with no
+/// repo qualifier is followed (`checks::local_target`): another repository's document is not in
+/// this checkout.
 fn cited_paths<'a>(doc: &Doc, index: &'a KeyIndex) -> Vec<&'a str> {
-    unique_paths(doc.relations.iter(), index)
+    followed_paths(doc.relations.iter(), index, |r| {
+        r.label.eq_ignore_ascii_case(super::SUPERSEDES)
+    })
 }
 
-/// The paths `relations` cite whose key names exactly one file.
-fn unique_paths<'a, 'r>(
+/// The paths `relations` cite whose key names exactly one file; for a relation `takes_all` accepts,
+/// every file of a key that several files share.
+fn followed_paths<'a, 'r>(
     relations: impl Iterator<Item = &'r Relation>,
     index: &'a KeyIndex,
+    takes_all: impl Fn(&Relation) -> bool,
 ) -> Vec<&'a str> {
     relations
-        .filter_map(local_target)
-        .filter_map(|key| match index.resolve(key) {
-            Resolution::One(path) => Some(path),
-            _ => None,
+        .filter_map(|r| Some((r, local_target(r)?)))
+        .flat_map(|(r, key)| match index.resolve(key) {
+            Resolution::One(path) => vec![path],
+            Resolution::Many(paths) if takes_all(r) => paths,
+            Resolution::Many(_) | Resolution::None => Vec::new(),
         })
         .collect()
 }
@@ -280,16 +287,13 @@ fn unique_paths<'a, 'r>(
 /// decision and a plan with one stem) names all of them: the reader of the chain picks the
 /// decision among them ([`DocSet::decision_of`]), so every one is loaded.
 fn successor_paths<'a>(doc: &Doc, index: &'a KeyIndex) -> Vec<&'a str> {
-    doc.relations
-        .iter()
-        .filter(|r| r.label.eq_ignore_ascii_case(SUPERSEDED_BY))
-        .filter_map(local_target)
-        .flat_map(|key| match index.resolve(key) {
-            Resolution::One(path) => vec![path],
-            Resolution::Many(paths) => paths,
-            Resolution::None => Vec::new(),
-        })
-        .collect()
+    followed_paths(
+        doc.relations
+            .iter()
+            .filter(|r| r.label.eq_ignore_ascii_case(SUPERSEDED_BY)),
+        index,
+        |_| true,
+    )
 }
 
 /// Reads and parses files one batch at a time, and remembers what became of each path.
@@ -371,7 +375,8 @@ fn is_under(path: &str, dir: &str) -> bool {
 /// then every document those cite, then every document the cited decisions cite (one level
 /// further), then the successor each loaded document's `**Superseded by:**` line names. Only a
 /// citation with no repo qualifier is followed, and a cited key that names two files or none adds
-/// no document (a successor key that names several files loads every one of them); the returned
+/// no document (a successor key, and a key a `**Supersedes:**` line names, loads every file that
+/// shares it); the returned
 /// index holds every listed path whose file exists, so a reader can say why a key did not resolve.
 /// Only the files named above are parsed.
 pub fn load_for_box(root: &Path, box_dirs: &[String]) -> anyhow::Result<DocSet> {
@@ -695,6 +700,26 @@ mod tests {
         assert_eq!(
             held.map(|d| d.rel_path.as_str()),
             Some("docs/trackers/ledgers/m/new.md"),
+            "{:?}",
+            paths(&set)
+        );
+    }
+    #[test]
+    fn a_superseded_decision_whose_key_is_also_a_plan_stem_is_loaded() {
+        let r = Repo::new();
+        r.track("docs/trackers/ledgers/l/readme.md", README);
+        r.track(
+            "docs/trackers/ledgers/l/new.md",
+            &decision("", "**Supersedes:** [[far]]\n"),
+        );
+        // The decision it replaces sits in another box and a plan file shares its stem.
+        r.track("docs/trackers/ledgers/m/readme.md", README);
+        r.track("docs/trackers/ledgers/m/far.md", &decision("", ""));
+        r.track("docs/plans/far.md", "# a plan\n");
+        let set = load_for_box(r.root(), &["docs/trackers/ledgers/l".to_string()]).unwrap();
+        assert_eq!(
+            set.decision_of(&k("far")).map(|d| d.rel_path.as_str()),
+            Some("docs/trackers/ledgers/m/far.md"),
             "{:?}",
             paths(&set)
         );

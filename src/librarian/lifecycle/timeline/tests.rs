@@ -961,6 +961,72 @@ fn a_decision_whose_key_is_also_another_files_stem_is_still_judged() {
         vec![k("2026-11-02-old")]
     );
 }
+#[test]
+fn supersedes_target_live_names_a_target_whose_key_is_also_a_plan_stem() {
+    // The old decision is still in force and a plan shares its stem: the key names two documents.
+    let docs = set(&[
+        (&p("2026-11-02-old"), &dec("open", "2026-11-02", "", "")),
+        (
+            "docs/plans/2026-11-02-old.md",
+            "---\ntitle: plan\n---\nplan\n",
+        ),
+        (
+            &p("2026-11-15-n"),
+            &dec(
+                "open",
+                "2026-11-15",
+                "",
+                "**Supersedes:** [[2026-11-02-old]]",
+            ),
+        ),
+    ]);
+    assert!(
+        matches!(
+            docs.index.resolve(&k("2026-11-02-old")),
+            Resolution::Many(_)
+        ),
+        "the setup: the old key is ambiguous"
+    );
+    assert_eq!(
+        supersedes_target_live(&docs, doc_of(&docs, "2026-11-15-n")),
+        vec![k("2026-11-02-old")]
+    );
+}
+
+#[test]
+fn supersedes_target_live_does_not_name_a_shared_key_that_is_no_single_decision() {
+    // Two decisions share the target's key, or the only decision is closed: none is named.
+    let new = dec(
+        "open",
+        "2026-11-15",
+        "",
+        "**Supersedes:** [[2026-11-02-old]]",
+    );
+    let two = set(&[
+        (
+            &pb("a", "2026-11-02-old"),
+            &dec("open", "2026-11-02", "", ""),
+        ),
+        (
+            &pb("b", "2026-11-02-old"),
+            &dec("open", "2026-11-02", "", ""),
+        ),
+        (&p("2026-11-15-n"), &new),
+    ]);
+    assert!(supersedes_target_live(&two, doc_of(&two, "2026-11-15-n")).is_empty());
+    let closed = set(&[
+        (
+            &p("2026-11-02-old"),
+            &dec("superseded", "2026-11-20", &superseded_extra(), ""),
+        ),
+        (
+            "docs/plans/2026-11-02-old.md",
+            "---\ntitle: plan\n---\nplan\n",
+        ),
+        (&p("2026-11-15-n"), &new),
+    ]);
+    assert!(supersedes_target_live(&closed, doc_of(&closed, "2026-11-15-n")).is_empty());
+}
 
 #[test]
 fn a_decision_ended_with_no_log_and_no_closed_date_ends_on_its_status_since() {
