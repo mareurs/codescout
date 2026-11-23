@@ -2044,7 +2044,11 @@ mod tests {
             gitignore: None,
         };
         let r = resolve_ref(
-            &cand("docling_reader.py", "docs/adr/0006.md", RefKind::FilePath),
+            &cand(
+                "docling_reader.py",
+                "docs/decisions/0006.md",
+                RefKind::FilePath,
+            ),
             &ctx,
         );
         assert_eq!(r.verdict, Verdict::ResolvedBasename);
@@ -2085,7 +2089,11 @@ mod tests {
         };
 
         let r = resolve_ref(
-            &cand("process.rs:66-135", "docs/adrs/mux.md", RefKind::FileLine),
+            &cand(
+                "process.rs:66-135",
+                "docs/decisions/mux.md",
+                RefKind::FileLine,
+            ),
             &ctx,
         );
         assert_eq!(r.verdict, Verdict::Resolved, "notes: {:?}", r.notes);
@@ -2602,9 +2610,9 @@ mod tests {
     #[test]
     fn resolver_structural_missing_ref_stays_high() {
         let tmp = TempDir::new().unwrap();
-        std::fs::create_dir_all(tmp.path().join("docs/adrs")).unwrap();
+        std::fs::create_dir_all(tmp.path().join("docs/decisions")).unwrap();
         let r = resolve_ref(
-            &cand("docs/adrs/gone.md", "docs/spec.md", RefKind::FilePath),
+            &cand("docs/decisions/gone.md", "docs/spec.md", RefKind::FilePath),
             &ctx(tmp.path(), &[]),
         );
         assert_eq!(r.verdict, Verdict::Missing);
@@ -2621,7 +2629,11 @@ mod tests {
         let tmp = TempDir::new().unwrap();
         std::fs::create_dir_all(tmp.path().join("src/librarian")).unwrap();
         let r = resolve_ref(
-            &cand("librarian/catalog.db", "docs/adrs/x.md", RefKind::FilePath),
+            &cand(
+                "librarian/catalog.db",
+                "docs/decisions/x.md",
+                RefKind::FilePath,
+            ),
             &ctx(tmp.path(), &[]),
         );
         assert_eq!(r.verdict, Verdict::Missing);

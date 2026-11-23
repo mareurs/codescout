@@ -2916,7 +2916,7 @@ mod tests {
         let files = [
             ("docs/research/a.md", "# A\n"),
             ("docs/scratch/b.md", "# B\n"),
-            ("docs/adrs/c.md", "# C\n"),
+            ("docs/runbooks/c.md", "# C\n"),
         ];
         // A committed rule changes a kind, and shadows the default for the same path.
         let mut with_rules = vec![(
@@ -2931,7 +2931,7 @@ mod tests {
         assert_eq!(doc_cell(&conn, "docs/research/a.md", "status"), t("open"));
         assert_eq!(doc_cell(&conn, "docs/scratch/b.md", "kind"), t("scratch"));
         // The built-in defaults follow the committed rules.
-        assert_eq!(doc_cell(&conn, "docs/adrs/c.md", "kind"), t("adr"));
+        assert_eq!(doc_cell(&conn, "docs/runbooks/c.md", "kind"), t("runbook"));
         let commit = open_commit(&committed, "HEAD").unwrap();
         let defaults = crate::librarian::classify::default_rules().unwrap().len();
         assert_eq!(
@@ -2944,7 +2944,7 @@ mod tests {
         let (conn, _) = built(&plain);
         assert_eq!(doc_cell(&conn, "docs/research/a.md", "kind"), t("memory"));
         assert_eq!(doc_cell(&conn, "docs/scratch/b.md", "kind"), t("unknown"));
-        assert_eq!(doc_cell(&conn, "docs/adrs/c.md", "kind"), t("adr"));
+        assert_eq!(doc_cell(&conn, "docs/runbooks/c.md", "kind"), t("runbook"));
         let commit = open_commit(&plain, "HEAD").unwrap();
         assert_eq!(rules_from_commit(&plain, &commit).unwrap().len(), defaults);
 

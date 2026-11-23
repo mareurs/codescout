@@ -4,6 +4,15 @@ All notable changes to codescout are documented here.
 
 ## [Unreleased]
 
+### Changed — the built-in classifier no longer maps `docs/adrs/*.md` to `adr`
+
+- **The default rule `**/docs/adrs/*.md` → kind `adr` is removed**, from the compiled-in defaults
+  and from the rules `import_codescout` writes (8 rules, not 9). This repository keeps its
+  decisions in the `adr` box and no longer has the directory. A project that still keeps ADRs
+  under `docs/adrs/` gets them as `unknown` until it adds the rule to its own
+  `.codescout/librarian.toml` or gives each file `kind: adr` in its frontmatter. The kind `adr`
+  itself stays valid.
+
 ### Changed — `local-embed` is opt-in again
 
 - **`local-embed` leaves the default Cargo features.** It joined `default` on 2026-09-17 and

@@ -605,7 +605,7 @@ pub(crate) fn import_codescout(
         .collect();
     let n = roots.len();
 
-    // --- default classification rules (9) ---
+    // --- default classification rules (8) ---
     let rules = vec![
         classify::Rule {
             glob: "**/docs/superpowers/specs/*.md".into(),
@@ -646,13 +646,6 @@ pub(crate) fn import_codescout(
             glob: "**/docs/runbooks/*.md".into(),
             kind: "runbook".into(),
             status: None,
-            time_scope: None,
-            tags: vec![],
-        },
-        classify::Rule {
-            glob: "**/docs/adrs/*.md".into(),
-            kind: "adr".into(),
-            status: Some("active".into()),
             time_scope: None,
             tags: vec![],
         },
@@ -879,7 +872,7 @@ path = "/tmp/proj-b"
         import_codescout(&registry, &ws_path).unwrap();
         let cfg = workspace::load(&ws_path).unwrap();
         assert_eq!(cfg.roots.len(), 2);
-        assert_eq!(cfg.rules.len(), 9);
+        assert_eq!(cfg.rules.len(), 8);
         // Second call must refuse (file already exists).
         assert!(import_codescout(&registry, &ws_path).is_err());
     }

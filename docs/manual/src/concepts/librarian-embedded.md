@@ -182,7 +182,7 @@ Built-in defaults already cover common patterns: `CHANGELOG.md`,
 `docs/review-*.md` (memory, dated), `docs/research/*.md` (memory, dated),
 `docs/superpowers/specs/*.md` (spec), `docs/superpowers/plans/*.md` (plan),
 `docs/audits/*.md` (audit), `docs/handoffs/*.md` (handoff),
-`docs/runbooks/*.md` (runbook), `docs/adrs/*.md` (adr), `ROADMAP.md`
+`docs/runbooks/*.md` (runbook), `ROADMAP.md`
 (roadmap), `**/prompts/*.md`, `src/**/prompts/*.md`,
 `crates/**/prompts/*.md`. A file's own frontmatter `kind:` outranks every
 rule. The override file is for project-specific

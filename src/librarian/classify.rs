@@ -168,11 +168,6 @@ glob = "**/docs/runbooks/*.md"
 kind = "runbook"
 
 [[rule]]
-glob = "**/docs/adrs/*.md"
-kind = "adr"
-status = "active"
-
-[[rule]]
 glob = "**/ROADMAP.md"
 kind = "roadmap"
 
@@ -397,7 +392,6 @@ kind = "spec"
             ("docs/audits/d.md", "audit", None, None),
             ("docs/handoffs/e.md", "handoff", None, None),
             ("docs/runbooks/f.md", "runbook", None, None),
-            ("docs/adrs/g.md", "adr", Some("active"), None),
             ("ROADMAP.md", "roadmap", None, None),
             ("docs/manual/sub/h.md", "doc", None, None),
             ("docs/trackers/sub/t.md", "tracker", Some("active"), None),
