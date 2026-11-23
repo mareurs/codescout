@@ -3,7 +3,7 @@ kind: entry
 status: accepted
 title: A tool repairs an input with one correct reading, runs it, and notes the correction
 anchors:
-- src/tools/core/types.rs#Tool/call_content sha256:afb17ac6f6d540007236306ae8d77bacff03804cebf4a5916227b5692cc683a9
+- src/tools/core/types.rs#Tool/call_content sha256:80e314af8a1aba4d7ec7b4d39a0aff733b6fba3276facb0e204eeea6ac1c1e3f
 - src/tools/core/param_alias.rs sha256:49e542df51defdb46ec239eb2c10d5e6fac6e265cbffb0a261591bc473a9d5d2
 - src/librarian/filter.rs#repair_inverted_leaves sha256:de33f532d587d9198249e8af826c7f9b42033f2e2174ef6e3e592e0ae823cddf
 - src/fs/mod.rs#PATH_PARAM_ALIASES sha256:f1824372524cbc2d1e344c842435f6a37048a28a000de69cf825be1dd5b81a78
@@ -53,3 +53,5 @@ status_since: 2026-11-23
 ## Reaffirmed
 
 2026-11-23: The anchored code changed only in a comment or a message that cited a moved `docs/adrs/` path; commit 595199368 repointed that citation to the adr box. The decision, and the code it rests on, are unchanged; the anchors are re-hashed.
+
+2026-11-23: 2026-11-23: The anchored `Tool::call_content` changed because the worktree read notice left the composition of the workspace notice (commits e5fff6f47 and 6de0a537c, a peer's work). The code this decision names is unchanged: alias normalisation is still the first statement, `corrections` and the correction notice are still built from it, and the refusal of two aliases racing for one canonical parameter stays. The entry does not mention the worktree notice. The decision holds; the anchors are re-hashed.
