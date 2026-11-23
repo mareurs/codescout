@@ -6,7 +6,7 @@ anchors:
 - src/lsp/manager.rs#reap_orphan_index_holder sha256:d2f0f62a336851f43b00c3dfa93e70244878e0ea78c2d862670c804136176a0c
 - src/lsp/mux/process.rs#run sha256:cd555ad9d24649ef36784b6cebcf9db697f40c514f1c7daa3f0657e701bd62d7
 - src/lsp/mux/process.rs#kill_process_group sha256:0cf660f7a3faa4468e7bb32c0bde19b7e2e7c830259934c47e647f8d748ebdb9
-- src/lsp/manager.rs#LspManager/get_or_start sha256:3d93196513f34f7eba72a8e81e2125280a58f150dc06b65bf291c28821ac9f54
+- src/lsp/manager.rs#LspManager/get_or_start sha256:55cf3e55c29a49165cf92be31ce96171a89bc04b7469251d1af3e1d156169ed4
 confidence: high
 created: 2026-11-23
 entry_kind: decision
@@ -42,3 +42,7 @@ status_since: 2026-11-23
 - S1: `src/lsp/manager.rs:1301-1313`, `reap_orphan_index_holder` called before the mux spawn when the ownership lock was free; `:377-400` walks the analyzer home for `LOCK` files; `reap_holders_of_lock` (`:344-372`) SIGTERMs, waits 2 s, and SIGKILLs only the PIDs still holding the lock.
 - S3: `src/lsp/manager.rs:1040-1081` in `LspManager::get_or_start`: a held kotlin index lock returns a `RecoverableError` naming `fuser`; otherwise, outside a test runner (`is_test_runner_exe`, failing closed), the start failure is returned and the direct fallback is refused; only a test runner sets `config.mux = false`.
 - `src/lsp/mux/mod.rs:167,178`: `socket_path_for_workspace` and `lock_path_for_workspace` under the per-user runtime directory.
+
+## Reaffirmed
+
+2026-11-23: The anchored code changed only in a comment or a message that cited a moved `docs/adrs/` path; commit 595199368 repointed that citation to the adr box. The decision, and the code it rests on, are unchanged; the anchors are re-hashed.

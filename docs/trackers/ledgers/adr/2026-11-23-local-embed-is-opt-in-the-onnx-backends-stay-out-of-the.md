@@ -3,7 +3,7 @@ kind: entry
 status: accepted
 title: 'local-embed is opt-in: the ONNX backends stay out of the default feature set'
 anchors:
-- tests/feature_lanes.rs#the_onnx_backends_are_opt_in_not_default sha256:cda86c8a21b24d0b527c20bf6e87698a7f6cc4206f942553f251985a094e1ea3
+- tests/feature_lanes.rs#the_onnx_backends_are_opt_in_not_default sha256:569a62a79547b32287629d89701abaa126ec3c912d5053f69887dcfefac57c6f
 - src/config/project.rs#default_embed_model sha256:0f2fe7045a988e2d53a400275a2904b763f51c895b0242246db36417f8469e6e
 - src/retrieval/client.rs#RetrievalClient/build_embedder sha256:9a4f37ee11bbc17cfdcd801804dba55b863a9e5b4f3ec16235f71ef9b232e363
 confidence: high
@@ -11,6 +11,7 @@ created: 2026-11-23
 entry_kind: decision
 log:
 - '2026-11-23 accepted created codescout:85b4e250-2773-4d70-a678-6ed309250f04'
+- '2026-11-23 accepted confirmed codescout:85b4e250-2773-4d70-a678-6ed309250f04'
 source: migrated from docs/adrs/2026-11-08-local-embed-is-opt-in.md on 2026-11-23
 status_since: 2026-11-23
 ---
@@ -42,3 +43,7 @@ status_since: 2026-11-23
 - `scripts/gate.sh:167-171`: the skip export is gone, with its history; `scripts/build-windows.sh:88` and `:111`: cargo's default plus `--features "local-embed-dynamic"`.
 
 **Confidence basis:** High: the size difference was measured on stripped release binaries, the failure was reproduced end to end with a lean binary in a clean environment, and both halves are pinned by tests.
+
+## Reaffirmed
+
+2026-11-23: The anchored code changed only in a comment or a message that cited a moved `docs/adrs/` path; commit 595199368 repointed that citation to the adr box. The decision, and the code it rests on, are unchanged; the anchors are re-hashed.

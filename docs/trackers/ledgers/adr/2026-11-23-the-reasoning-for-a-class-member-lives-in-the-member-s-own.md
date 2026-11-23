@@ -4,13 +4,14 @@ status: accepted
 title: The reasoning for a class member lives in the member's own bug file, as a Class fit section
 anchors:
 - src/librarian/requirements.rs#enforce_on_create sha256:a7a46592f2ed330b39a28e1ea00681cf7b02a1731361e3a73d77b0883e534b05
-- '.codescout/requirements.toml sha256:db6e318be337889a52f596a541560d590a7860dc5cf7bc331b7857b0ba76e15c'
+- '.codescout/requirements.toml sha256:5ba10e8bc9c68ecf3f63921c02f9ba8cdfc8e8b48f222a9d600147fb9ecd332c'
 - scripts/pre-commit-ledger-counts.py#bug_files sha256:bad9068a58a61731df95deea95e246126a8e5a70ee77c0ff38fcf48a46bbfb3b
 confidence: medium
 created: 2026-11-23
 entry_kind: decision
 log:
 - '2026-11-23 accepted created codescout:85b4e250-2773-4d70-a678-6ed309250f04'
+- '2026-11-23 accepted confirmed codescout:85b4e250-2773-4d70-a678-6ed309250f04'
 source: migrated from docs/adrs/2026-10-16-the-reasoning-for-a-class-member-lives-in-the-members-own-bug-file.md on 2026-11-23
 status_since: 2026-11-23
 ---
@@ -42,3 +43,7 @@ status_since: 2026-11-23
 - `src/librarian/requirements.rs:729` (`the_commit_hook_and_the_requirements_file_agree_on_the_class_fit_policy`) and `:845` (`every_bug_filed_since_the_class_fit_rule_carries_one`, over bug files dated from `2026-10-17`, `:767`, under `docs/issues` and `docs/issues/archive`).
 
 **Confidence basis:** Medium-high for moving the check off the shared line, on the measured contention and growth. Medium for the content requirement. Not established: whether writers who read per-class files study sibling entries, and whether written sections are useful; the grounding measurement was a vocabulary-overlap proxy on one class.
+
+## Reaffirmed
+
+2026-11-23: The anchored code changed only in a comment or a message that cited a moved `docs/adrs/` path; commit 595199368 repointed that citation to the adr box. The decision, and the code it rests on, are unchanged; the anchors are re-hashed.

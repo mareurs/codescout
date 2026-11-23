@@ -3,7 +3,7 @@ kind: entry
 status: accepted
 title: A dead artifact-id citation is refused at commit time on the machine that minted the id; CI makes no claim about ids
 anchors:
-- scripts/pre-commit-dead-artifact-ids.sh sha256:0fafa01b993156727cc883e90ddb5cd7bcfdf5d3218a9f32e5c817eee7c60a4d
+- scripts/pre-commit-dead-artifact-ids.sh sha256:b205bba59291962a7a985453a0d17c5026f52ceae8e2679e6377a41d2cf794b1
 - src/librarian/tools/audit_doc_refs/mod.rs#live_ids_or_disabled sha256:87f3577001d567aac14564d77c1bf9fa0a41bad372e1334ec0df46d5fdaa965f
 - src/librarian/tools/audit_doc_refs/severity.rs#default_severity sha256:78de72c2d7a0ea9cf0d102c96ca9f58404fc3e96ede2acf87903254a6afef47a
 - src/librarian/ids.rs#artifact_id_from_abs sha256:e227c2bf1e18e602de457a8e242fa24c89653d7411f2ad7a04293fe4771a5da0
@@ -12,6 +12,7 @@ created: 2026-11-23
 entry_kind: decision
 log:
 - '2026-11-23 accepted created codescout:85b4e250-2773-4d70-a678-6ed309250f04'
+- '2026-11-23 accepted confirmed codescout:85b4e250-2773-4d70-a678-6ed309250f04'
 source: migrated from docs/adrs/2026-09-14-an-event-time-guard-cannot-own-a-state-invariant.md and docs/adrs/2026-09-14-an-id-keyed-on-an-absolute-path-cannot-be-checked-off-the-machine.md on 2026-11-23
 status_since: 2026-11-23
 ---
@@ -52,3 +53,7 @@ status_since: 2026-11-23
 ## Amendments
 
 **2026-10-16: the frame is the minting path, not "a developer machine".** The 2026-09-14 text said the check keeps full fidelity "on a developer machine". `live_ids_or_disabled` switches the check off only for an empty catalog. A developer whose checkout sits at another absolute path has a populated catalog, so the check runs, and every id minted at the other path misses: the 50-finding row of the clone measurement. Fidelity is a property of the machine and the path at which the citing ids were minted. The hook is only as trustworthy as that frame, and nothing in the code detects a checkout at another path; the id alone cannot tell. The decision (no CI placement, no `--reindex`) is unchanged. Trigger: `docs/issues/2026-10-16-artifact-id-adr-promises-full-fidelity-on-any-developer-machine.md` (fixed 2026-10-16).
+
+## Reaffirmed
+
+2026-11-23: The anchored code changed only in a comment or a message that cited a moved `docs/adrs/` path; commit 595199368 repointed that citation to the adr box. The decision, and the code it rests on, are unchanged; the anchors are re-hashed.

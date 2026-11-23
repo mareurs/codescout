@@ -3,7 +3,7 @@ kind: entry
 status: accepted
 title: A tool repairs an input with one correct reading, runs it, and notes the correction
 anchors:
-- src/tools/core/types.rs#Tool/call_content sha256:167fecf281e05fb3864bc32b8e7562ca2468ec543d30a659b5c82b41c84cb286
+- src/tools/core/types.rs#Tool/call_content sha256:afb17ac6f6d540007236306ae8d77bacff03804cebf4a5916227b5692cc683a9
 - src/tools/core/param_alias.rs sha256:49e542df51defdb46ec239eb2c10d5e6fac6e265cbffb0a261591bc473a9d5d2
 - src/librarian/filter.rs#repair_inverted_leaves sha256:de33f532d587d9198249e8af826c7f9b42033f2e2174ef6e3e592e0ae823cddf
 - src/fs/mod.rs#PATH_PARAM_ALIASES sha256:f1824372524cbc2d1e344c842435f6a37048a28a000de69cf825be1dd5b81a78
@@ -12,6 +12,7 @@ created: 2026-11-23
 entry_kind: decision
 log:
 - '2026-11-23 accepted created codescout:85b4e250-2773-4d70-a678-6ed309250f04'
+- '2026-11-23 accepted confirmed codescout:85b4e250-2773-4d70-a678-6ed309250f04'
 source: migrated from docs/adrs/2026-07-10-repair-and-continue-input-handling.md on 2026-11-23
 status_since: 2026-11-23
 ---
@@ -48,3 +49,7 @@ status_since: 2026-11-23
 **2026-09-10: the path family notes its repairs at the chokepoint, and the aliases are no longer advertised.** The path helpers (`get_path_param`, `require_path_param`, `require_str_param_or_hint`) return `&str`, so they could repair but never report a correction: the law was half built. Alias repair moved to `Tool::call_content`, ahead of everything that reads the input, and emits `corrections` there; the per-call helpers keep their alias fallback as a second layer. The field is `corrections`, the shape `find.rs` already used, not a new `warning` field: one concept, one field name. Second, a synonym is accepted but not advertised in the schema: one name per concept, so that `required: ["path"]` is true. Twenty-three alias properties across 8 tools had pushed schemas into a top-level `anyOf`, which the Anthropic Messages API rejects, and seven tools were dropped by the client for eight days (`docs/issues/archive/2026-09-10-seven-tools-carried-an-api-illegal-top-level-anyof-and-were-dropped-client-side.md`). The same day, the advisory was nested at `corrections.param_aliases` on every object-shaped path, unconditionally: when the tool wrote its own `corrections`, an object gets a `param_aliases` key and any other shape is promoted to `{"tool": <original>, "param_aliases": <advisory>}`. The `json!("ok")` write tools that declare aliases (`create_file`, `edit_file`) do carry the note, because `annotate_write_path` already promotes their answer to an object for another reason; other `json!("ok")` tools still repair silently. Scope of the second half: the path family only; `librarian`'s `root`/`old_root` and `read_file`'s `offset`/`limit` (a second calling convention, not a rename) stay as they are.
 
 **2026-09-11: the symbols synonyms were collapsed, and the render paths were counted again.** The amendment of 2026-09-10 left `symbols`' `name`/`query` and `name_path`/`symbol` alone. A separate change collapsed them: the four keys fed a precedence chain for the pattern, while the exact-or-substring mode came from a key-presence test, so a key that lost the race still flipped the mode (`symbols(query="Tool|Doc", symbol="x")` gave 0 matches). `query` and `name_path` became declared aliases, rewritten before `call()`; as of 2026-11-23 `symbol` is one too, so `name` is the only name key `call()` sees (`src/tools/symbol/symbols.rs:190-204`). So "no measurable ambiguity cost" alone is not a durable reason to keep a synonym. The render paths were counted again from the code: four paths, and the error path holds three outcomes of `route_tool_error` in two shapes (an object body with `corrections.param_aliases`, plain text with a `⚠` prefix). Both earlier holes were at a site the count of the time did not contain.
+
+## Reaffirmed
+
+2026-11-23: The anchored code changed only in a comment or a message that cited a moved `docs/adrs/` path; commit 595199368 repointed that citation to the adr box. The decision, and the code it rests on, are unchanged; the anchors are re-hashed.

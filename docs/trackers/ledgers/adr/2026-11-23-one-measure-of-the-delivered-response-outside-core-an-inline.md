@@ -3,7 +3,7 @@ kind: entry
 status: accepted
 title: 'One measure of the delivered response: outside core, an inline gate measures the response as it is delivered'
 anchors:
-- src/tools/core/response_fit.rs sha256:d7cb251604428c2dcb63c3b876c2cee1324d7e7a8a426ac3cd5c3991fcee5355
+- src/tools/core/response_fit.rs sha256:e96c6aaf2644a7a28f5c4f0a429a4672e2e9185b3b17313f7d6694c45b944ca7
 - src/tools/core/types.rs#delivered_len sha256:d495210b71c444312e853bdb50fc845fe927988b710dcffe7e8b6d3b9877c714
 - tests/inline_gates.rs#every_length_gate_outside_core_names_its_unit sha256:b39b2ddab52b670b680ba1df10d4439cff208352bf1fbac563ced2fc0633d661
 confidence: high
@@ -11,6 +11,7 @@ created: 2026-11-23
 entry_kind: decision
 log:
 - '2026-11-23 accepted created codescout:85b4e250-2773-4d70-a678-6ed309250f04'
+- '2026-11-23 accepted confirmed codescout:85b4e250-2773-4d70-a678-6ed309250f04'
 source: migrated from docs/adrs/2026-10-07-one-measure-of-the-delivered-response.md on 2026-11-23
 status_since: 2026-11-23
 ---
@@ -46,3 +47,7 @@ status_since: 2026-11-23
 ## Amendments
 
 **2026-10-07: Phase C decided against; the late-key survey and its rule.** A survey of 22 sites in the tools that return their own handle (`read_file`, its markdown arms, `memory`, `run_command`) and in `call_content` found 9 counted by the gate, 13 uncounted and harmless (they overshoot the limit without minting a handle), and 3 uncounted and dangerous: `memory`'s `missing` list in the `file_id` fallback arm, `run_command`'s pending-ack and timeout shapes with an unbounded `jobs` list, and `memory`'s `extra` keys re-applied to the fallback arm. All three were fixed the same day (the `memory` fallback is built with every key and measured; `jobs` is bounded at 8 jobs and 300 escaped bytes a command). The rule that replaces a unified carrier: every arm that can be returned either passes `response_fits` or has a statically bounded shape.
+
+## Reaffirmed
+
+2026-11-23: The anchored code changed only in a comment or a message that cited a moved `docs/adrs/` path; commit 595199368 repointed that citation to the adr box. The decision, and the code it rests on, are unchanged; the anchors are re-hashed.
