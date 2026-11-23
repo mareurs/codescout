@@ -92,10 +92,12 @@ fn assert_names_no_path(texts: &[String], paths: &[&Path]) {
     for msg in texts {
         assert!(!msg.contains("reindex"), "{msg}");
         for path in paths {
-            assert!(
-                !msg.contains(&path.display().to_string()),
-                "names a path: {msg}"
-            );
+            for spelled in [
+                path.display().to_string(),
+                crate::util::fs::to_forward_slash(path),
+            ] {
+                assert!(!msg.contains(&spelled), "names a path: {msg}");
+            }
         }
         assert!(!msg.contains("/tmp") && !msg.contains("/dev/shm"), "{msg}");
     }
@@ -494,18 +496,15 @@ async fn a_monorepo_subproject_create_rows_its_path_below_the_git_root() {
 }
 
 /// E4a-R10: no refusal of the derived create names an absolute path or `reindex`, whichever it is.
+/// The cases that need a symbolic link or a directory mode are in
+/// [`refusals_through_links_and_modes_name_no_absolute_path`] (unix only).
 #[tokio::test]
 async fn refusals_name_no_absolute_path() {
-    use std::os::unix::fs::PermissionsExt;
     let (tmp, root) = opted_in(&[
         (ALPHA, ALPHA_TEXT),
         (LEDGER_README, LEDGER),
         (OWNER, OWNER_TEXT),
     ]);
-    let outside = tmp.path().join("outside");
-    std::fs::create_dir_all(&outside).unwrap();
-    std::os::unix::fs::symlink(outside.join("missing.md"), root.join("docs/link.md")).unwrap();
-    std::os::unix::fs::symlink(&outside, root.join("docs/esc")).unwrap();
     let ctx = derived_ctx(plain(&root), &[]);
     let mut texts = Vec::new();
 
@@ -523,11 +522,6 @@ async fn refusals_name_no_absolute_path() {
         assert!(msg.contains(&format!("path exists: {PICK_X}")), "{msg}");
         texts.push(msg);
     }
-    // A symbolic link, and a parent that leaves the repository.
-    texts.push(refusal(create(&ctx, plain_args("docs/link.md", "L")).await));
-    texts.push(refusal(
-        create(&ctx, plain_args("docs/esc/new.md", "E")).await,
-    ));
     // A taken prefix.
     texts.push(refusal(
         create(
@@ -536,6 +530,41 @@ async fn refusals_name_no_absolute_path() {
                    "extra": {"entry_prefix": "R"}}),
         )
         .await,
+    ));
+    // A failed transaction after the publish.
+    trip_augmentation_inserts(&ctx);
+    texts.push(refusal(
+        create(
+            &ctx,
+            json!({"rel_path": "docs/aug.md", "kind": "tracker", "title": "A", "body": "b",
+                   "augment": {"prompt": "p"}}),
+        )
+        .await,
+    ));
+
+    assert_eq!(texts.len(), 4);
+    assert_names_no_path(&texts, &[tmp.path(), &root]);
+}
+
+/// [`refusals_name_no_absolute_path`] for the cases a unix file system sets up: a symbolic link at
+/// the path, a parent that leaves the repository through a link, and a parent this user cannot
+/// write to.
+#[cfg(unix)]
+#[tokio::test]
+async fn refusals_through_links_and_modes_name_no_absolute_path() {
+    use std::os::unix::fs::PermissionsExt;
+    let (tmp, root) = opted_in(&[(ALPHA, ALPHA_TEXT)]);
+    let outside = tmp.path().join("outside");
+    std::fs::create_dir_all(&outside).unwrap();
+    std::os::unix::fs::symlink(outside.join("missing.md"), root.join("docs/link.md")).unwrap();
+    std::os::unix::fs::symlink(&outside, root.join("docs/esc")).unwrap();
+    let ctx = derived_ctx(plain(&root), &[]);
+    let mut texts = Vec::new();
+
+    // A symbolic link, and a parent that leaves the repository.
+    texts.push(refusal(create(&ctx, plain_args("docs/link.md", "L")).await));
+    texts.push(refusal(
+        create(&ctx, plain_args("docs/esc/new.md", "E")).await,
     ));
     // An unwritable parent.
     let ro = root.join("docs/ro");
@@ -553,18 +582,8 @@ async fn refusals_name_no_absolute_path() {
         texts.push(msg);
     }
     std::fs::set_permissions(&ro, std::fs::Permissions::from_mode(0o755)).unwrap();
-    // A failed transaction after the publish.
-    trip_augmentation_inserts(&ctx);
-    texts.push(refusal(
-        create(
-            &ctx,
-            json!({"rel_path": "docs/aug.md", "kind": "tracker", "title": "A", "body": "b",
-                   "augment": {"prompt": "p"}}),
-        )
-        .await,
-    ));
 
-    assert_eq!(texts.len(), if probe { 6 } else { 7 });
+    assert_eq!(texts.len(), if probe { 2 } else { 3 });
     assert_names_no_path(&texts, &[tmp.path(), &root, &outside]);
 }
 
@@ -603,7 +622,7 @@ async fn a_checkout_that_has_not_opted_in_writes_exactly_as_before() {
             } else {
                 json!({
                     "id": id_at(root, rel),
-                    "abs_path": root.join(rel).display().to_string(),
+                    "abs_path": crate::util::fs::to_forward_slash(&root.join(rel)),
                     "key": key,
                     "rel_path": rel,
                 })
