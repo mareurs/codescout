@@ -1,12 +1,14 @@
 ---
 kind: entry
-status: open
+status: done
 title: 'Three edges of the box write verbs stay open after the reaffirm and close-hint fixes: the card''s exit-2 promise, the reaffirm repair text, and the pasteable form of a status change'
+closed: 2026-11-23
 created: 2026-11-23
 direction: box
 entry_kind: residual
 log:
 - '2026-11-23 open created codescout:bdaf3063-bde1-42ae-a2a6-feea17ba84c3'
+- '2026-11-23 open -> done codescout:bdaf3063-bde1-42ae-a2a6-feea17ba84c3'
 source: closing of two residuals of the write verbs, 2026-11-23 (fixes 8028e4bf9 and 1fde7e562)
 status_since: 2026-11-23
 ---
@@ -18,3 +20,16 @@ status_since: 2026-11-23
 - On the command line the hint of the closed-entry refusal (`already_closed`, `src/memory/intent/boxes.rs`) is MCP syntax. It gives no pasteable form. The source entry asked for `codescout box <key> edit <entry> --old T --new T`, but `edit` changes the text, not the status. The pasteable form of a status change is the `codescout call doc` JSON; decide whether the hint names it.
 
 What would close it: each of the three is fixed, or filed as `wontfix` with its reason.
+
+## Closed
+
+All three edges are done.
+
+- **Exit contract.** A decision verb that fails after it wrote files now exits 1 and names the files; exit 2 stays "refused, nothing written". The card says both (`CARD` is 1084 bytes of 1150, measured with `codescout box <key> help | wc -c`: see the test `the_card_is_at_most_1150_bytes_and_names_every_core_verb`). `scripts/friction-probe.py` counts any exit other than 2 as a failure, so a partial write is no longer a refusal there. Eleven tests of the after-write paths changed from exit 2 to exit 1.
+- **Reaffirm repair text.** `status_unconfirmed` (`src/memory/intent/decisions.rs`) says the anchors are re-hashed only when the entry had some, and tells the caller to fix what the reason names before the repeat (test `a_failed_status_step_says_the_anchors_are_rehashed_only_when_there_were_some`).
+- **Pasteable form.** The hint of the closed-entry refusal gives `codescout call doc '{"action":"update","id":"…","patch":{"status":"…"}}'` and, for a blocked status, `"extra":{"revisit_by":"YYYY-MM-DD"}` in that object. The operator chose this form over a form that depends on the route.
+
+- **SHA:** 1275927fd (experiments)
+- **patch-id:** de65ef6fe882b1c59fccfd47a05ccd20ac2ccaa3
+
+Not done: two other hints still give the MCP form `doc(action="update", …)`, in `src/memory/intent/boxes.rs` (the hint of a status that is not terminal, and the hint of an entry longer than one `doc` read). They are the same defect and were not in this entry.
