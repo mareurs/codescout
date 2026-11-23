@@ -1,7 +1,7 @@
 ---
 kind: collection
 title: frictions
-commit: new-entries
+commit: batched
 entry_kinds:
 - friction
 fields:
