@@ -96,7 +96,12 @@ trap 'exit 130' INT TERM HUP
 export GIT_CEILING_DIRECTORIES="$T"
 
 ok()   { echo "  PASS  $1"; PASS=$((PASS + 1)); }
-bad()  { echo "  FAIL  $1"; echo "          want=[$2] got=[$3]"; FAIL=$((FAIL + 1)); }
+bad()  {
+    echo "  FAIL  $1"; echo "          want=[$2] got=[$3]"; FAIL=$((FAIL + 1))
+    # The script's own words for what it did in its last run (the last 12 lines of its stderr): a case that
+    # failed once in twelve gate runs under load (2026-11-23) printed only want and got, and said nothing of why.
+    [ -z "${ERR:-}" ] || printf '%s\n' "$ERR" | tail -n 12 | sed 's/^/          stderr of the last run: /'
+}
 eq()   { [ "$2" = "$3" ] && ok "$1" || bad "$1" "$2" "$3"; }
 contains() {
     case "$3" in *"$2"*) ok "$1" ;; *) bad "$1" "contains [$2]" "$3" ;; esac
