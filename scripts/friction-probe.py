@@ -34,8 +34,11 @@ WHAT THE PREDICATES LITERALLY COUNT (read before quoting a number):
                    time; `started_at` does, and is NULL before that migration.
   * the corpus   = whatever survives the 30-day retention sweep in `write_record`. Any
                    count here is a floor on all-time, never a total.
-  * the rows     = MCP server rows. `call:<tool>` rows (`codescout call`, the door) are left out
-                   of every count here: see MCP_ROWS.
+  * the rows     = MCP server rows by default. `call:<tool>` rows (`codescout call`, the door) are
+                   left out of those counts: see MCP_ROWS. `--rows door` reads them on their own
+                   terms, per unit (`call:box/<key>/<verb>`), with a class from the exit code, nested
+                   helper calls left out and the conversation as the key: see DOOR_ROWS and
+                   `tests/test_friction_probe_door.py`. `--adoption` lists who uses each unit.
 
 CALIBRATION: `--calibrate` compares this probe's immediate-repeat rates against the
 figures TU-7 published on 2026-08-15 for the families it measured. A ratio near 1 on the
@@ -46,6 +49,8 @@ not expected — the check is for order-of-magnitude agreement and correct ORDER
 Usage:
     python3 scripts/friction-probe.py [--db PATH] [--days N] [--session-key sid|cc]
                                       [--calibrate] [--null-detail] [--json]
+                                      [--rows mcp|door] [--unit PREFIX] [--include-nested]
+                                      [--split-at TS] [--adoption [--exclude-session ID] [--since TS]]
 """
 
 from __future__ import annotations
