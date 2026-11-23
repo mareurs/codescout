@@ -1199,6 +1199,9 @@ fn land_decision(
         match record_or_commit(&landing, Writes::Changed(&items)) {
             Step::Pending => {}
             Step::NotRecorded(why) => {
+                // The reason names the files it covers: the stdout commit line also holds files
+                // of boxes that are not batched, so it cannot say which ones this failure hit.
+                let why = format!("{why} ({})", rels.join(", "));
                 say_not_recorded(notes, &b, verb, &why, &[]);
                 left.extend(rels);
             }
@@ -1472,21 +1475,26 @@ fn reaffirm_subject(root: &Path, key: &str, entry: &str) -> Result<String, Refus
 }
 
 /// The repo-relative path of the entry `subject` (as [`reaffirm_subject`] gives it) of the box `key`,
-/// found in the order in which `locate_entry` finds the file that the write changes: the entry whose
-/// key is `subject`, else the file of that stem whose `anchors` list does not read, else the row
+/// found in the order in which `locate_entry` finds the file that the write changes: the entry that
+/// is not archived and whose file stem is `subject`, else the file of that stem whose `anchors` list
+/// does not read, else the row
 /// `show` would name by a fragment. A full stem that is also a fragment of another key (a corrupt
 /// `2026-11-01-corrupt` beside `2026-11-01-corrupt-x`) must name its own file: the pre-image is read
 /// for this path and the write goes to that file.
 fn subject_rel(root: &Path, key: &str, subject: &str) -> Option<String> {
     let loaded = load_collection_lenient(root, key).ok()?;
     let all = rows(&loaded);
-    if let Some(row) = all.iter().find(|row| row.node.key.to_string() == subject) {
-        return Some(row.node.rel_path.clone());
-    }
     let stem_of = |p: &str| {
         let name = p.rsplit('/').next().unwrap_or(p);
         name.strip_suffix(".md").unwrap_or(name).to_string()
     };
+    // `locate_entry` searches the entries that are not archived, by the stem of the file.
+    if let Some(row) = all
+        .iter()
+        .find(|row| !row.node.archived && stem_of(&row.node.rel_path) == subject)
+    {
+        return Some(row.node.rel_path.clone());
+    }
     if let Some(p) = super::read::unparsed_only(&loaded)
         .into_iter()
         .find(|p| !p.contains("/archive/") && stem_of(p) == subject)
@@ -4805,6 +4813,75 @@ mod tests {
         let recs = records(&door);
         assert_eq!(recs.len(), 1, "{recs:?}");
         assert_eq!(recs[0].path, rel);
+    }
+
+    // mutation: `subject_rel` takes the archived twin of a live key, so the pre-image is read for
+    // another file than the one `locate_entry` writes.
+    #[tokio::test]
+    async fn reaffirm_of_a_live_decision_with_an_archived_twin_records_the_live_file() {
+        let r = batched_decision_box();
+        let rel = decision_entry(&r, "2026-11-01-a", "A", "", "We keep a.\n");
+        // Created later, so it sorts before the live file in the rows of the box.
+        r.write(
+            "docs/trackers/ledgers/k/archive/2026-11-01-a.md",
+            "---\nentry_kind: decision\ntitle: A\nstatus: superseded\nstatus_since: 2026-11-02\ncreated: 2026-11-02\n---\nOld.\n",
+        );
+        committed(&r);
+        let door = FakeDoor::new(&r);
+
+        let (out, notes) = reaffirm_as(
+            &door,
+            &rec("s1"),
+            "k",
+            "2026-11-01-a",
+            &["src/a.rs".to_string()],
+            None,
+            false,
+        )
+        .await;
+        assert_eq!(out.code, 0, "{out:?} {notes}");
+        assert_eq!(notes, "");
+        let recs = records(&door);
+        assert_eq!(recs.len(), 1, "{recs:?}");
+        assert_eq!(recs[0].path, rel);
+    }
+
+    // mutation: a failed record of a decision verb is said without the files it covers.
+    #[tokio::test]
+    async fn a_failed_record_of_a_decision_verb_names_its_files_on_stderr() {
+        let r = batched_decision_box();
+        let old = "2026-11-01-old-choice";
+        let old_rel = decision_entry(&r, old, "Old choice", "", "We chose old.\n");
+        committed(&r);
+        // A file where the record folder's parent should be: the record cannot be written.
+        r.write(".codescout/state", "not a folder\n");
+        let door = FakeDoor::new(&r);
+
+        let (out, notes) = supersede_as(
+            &door,
+            &rec("s1"),
+            "k",
+            &[old.to_string()],
+            &[],
+            &new_choice(),
+            false,
+        )
+        .await;
+        assert_eq!(out.code, 0, "{out:?} {notes}");
+        let lines: Vec<&str> = out.stdout.lines().collect();
+        assert_eq!(lines.len(), 2, "{out:?}");
+        let new_rel = format!("docs/trackers/ledgers/k/{}.md", lines[0]);
+        // The reason names the files it covers; the commit line on stdout is the only command.
+        assert!(notes.starts_with("not recorded: "), "{notes}");
+        assert!(
+            notes.contains(&new_rel) && notes.contains(&old_rel),
+            "{notes}"
+        );
+        assert!(!notes.contains("commit by hand"), "{notes}");
+        assert!(
+            lines[1].contains(&new_rel) && lines[1].contains(&old_rel),
+            "{out:?}"
+        );
     }
 
     #[tokio::test]
