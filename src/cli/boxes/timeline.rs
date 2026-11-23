@@ -77,8 +77,8 @@ struct Opts {
 }
 
 /// The value of a flag: the text after `=`, or the next word. The next word is a value only when it
-/// is not itself a flag (a decision key and a date never start with `--`); the `=` form takes
-/// whatever follows the sign, so it is the escape for a value that does.
+/// does not start with `--` (a decision key and a date never do), so a flag that lacks its value is
+/// refused as that, and not read as the value of the flag before it.
 fn flag_value<'a>(
     verb: Verb,
     flag: &str,
@@ -1232,9 +1232,12 @@ mod tests {
                 "{args:?}: {why}"
             );
         }
-        // The `=` form is the escape: its value is whatever follows the sign.
+        // The `=` form takes whatever follows the sign.
         let t = parse_args(Verb::Timeline, &s(&["--entry=--x"])).unwrap();
         assert_eq!(t.entry.as_deref(), Some("--x"));
+        // One dash is no flag of these verbs: a fragment of a key may start with it, and is taken.
+        let t = parse_args(Verb::Timeline, &s(&["--entry", "-cache"])).unwrap();
+        assert_eq!(t.entry.as_deref(), Some("-cache"));
     }
 
     // ---- hashing ----

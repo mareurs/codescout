@@ -1157,7 +1157,7 @@ fn land_decision(
             Some((dir, _)) => match new_file_refusal(root, dir, rel, &BTreeSet::new()) {
                 None => take(b, rel, Blob::Absent),
                 Some(why) => {
-                    say_not_recorded(notes, b, verb, &why, &[rel.to_string()]);
+                    say_not_recorded(notes, b, verb, &why, &[]);
                     left.push(rel.to_string());
                 }
             },
@@ -1168,16 +1168,14 @@ fn land_decision(
         match (reach.plans.contains_key(*b), reach.pre.get(*rel)) {
             (true, Some(Ok(pre))) => take(b, rel, pre.clone()),
             (true, Some(Err(why))) => {
-                say_not_recorded(notes, b, verb, why, &[rel.to_string()]);
+                say_not_recorded(notes, b, verb, why, &[]);
                 left.push(rel.to_string());
             }
             // A batched box whose file was not read before the write: the commit line names it
             // (nothing is lost), and the note says why it is there and not recorded.
             (true, None) => {
-                let why = format!(
-                    "no pre-image of {rel} was read before the write, so its change cannot be recorded"
-                );
-                say_not_recorded(notes, b, verb, &why, &[rel.to_string()]);
+                let why = format!("{rel} was not read before the write");
+                say_not_recorded(notes, b, verb, &why, &[]);
                 left.push(rel.to_string());
             }
             // A box that does not say `commit: batched` records nothing: the commit line is the way.
@@ -1201,7 +1199,7 @@ fn land_decision(
         match record_or_commit(&landing, Writes::Changed(&items)) {
             Step::Pending => {}
             Step::NotRecorded(why) => {
-                say_not_recorded(notes, &b, verb, &why, &rels);
+                say_not_recorded(notes, &b, verb, &why, &[]);
                 left.extend(rels);
             }
             Step::Line | Step::Commit(_) => left.extend(rels),
@@ -1473,21 +1471,31 @@ fn reaffirm_subject(root: &Path, key: &str, entry: &str) -> Result<String, Refus
     }
 }
 
-/// The repo-relative path of the entry `subject` (as [`reaffirm_subject`] gives it) of the box `key`:
-/// the row `show` would name, or else the file of that name whose `anchors` list does not read.
+/// The repo-relative path of the entry `subject` (as [`reaffirm_subject`] gives it) of the box `key`,
+/// found in the order in which `locate_entry` finds the file that the write changes: the entry whose
+/// key is `subject`, else the file of that stem whose `anchors` list does not read, else the row
+/// `show` would name by a fragment. A full stem that is also a fragment of another key (a corrupt
+/// `2026-11-01-corrupt` beside `2026-11-01-corrupt-x`) must name its own file: the pre-image is read
+/// for this path and the write goes to that file.
 fn subject_rel(root: &Path, key: &str, subject: &str) -> Option<String> {
     let loaded = load_collection_lenient(root, key).ok()?;
     let all = rows(&loaded);
-    if let Ok(row) = resolve(&all, subject, key) {
+    if let Some(row) = all.iter().find(|row| row.node.key.to_string() == subject) {
         return Some(row.node.rel_path.clone());
     }
-    super::read::unparsed_only(&loaded)
+    let stem_of = |p: &str| {
+        let name = p.rsplit('/').next().unwrap_or(p);
+        name.strip_suffix(".md").unwrap_or(name).to_string()
+    };
+    if let Some(p) = super::read::unparsed_only(&loaded)
         .into_iter()
-        .find(|p| {
-            let name = p.rsplit('/').next().unwrap_or(p);
-            name.strip_suffix(".md").unwrap_or(name) == subject
-        })
-        .map(|p| p.to_string())
+        .find(|p| !p.contains("/archive/") && stem_of(p) == subject)
+    {
+        return Some(p.to_string());
+    }
+    resolve(&all, subject, key)
+        .ok()
+        .map(|row| row.node.rel_path.clone())
 }
 
 /// `reaffirm` through `door` ([`box_reaffirm_tracked`]). A box that does not say `commit: batched` is not
@@ -2757,9 +2765,9 @@ mod tests {
         // The commit line still names the file, so nothing is lost; the note says why it is there.
         assert_eq!(left, vec![CACHE.to_string()]);
         let notes = String::from_utf8(notes).unwrap();
-        assert!(
-            notes.starts_with("not recorded: no pre-image of ") && notes.contains(CACHE),
-            "{notes}"
+        assert_eq!(
+            notes,
+            format!("not recorded: {CACHE} was not read before the write\n")
         );
         assert!(!r.path().join(batch::BATCH_DIR).exists(), "no record");
     }
@@ -3961,6 +3969,8 @@ mod tests {
             ),
             "the file of the box that is not batched stays on the line"
         );
+        // Nothing went wrong, so stderr is silent: a box that is not batched is no failure to say.
+        assert_eq!(notes, "");
     }
     /// The file name of the one entry of the box `k` whose name ends with `-new-choice.md`.
     fn new_choice_file(r: &Repo) -> String {
@@ -4758,6 +4768,43 @@ mod tests {
             anchors[0].1[0].starts_with("src/a.rs sha256:"),
             "{anchors:?}"
         );
+    }
+
+    // mutation: `subject_rel` resolves the full stem of an unparsed file by fragment, so the pre-image
+    // is read for another file than the one `locate_entry` writes.
+    #[tokio::test]
+    async fn reaffirm_of_a_corrupt_decision_named_by_a_fragment_that_ties_records_that_file() {
+        let r = batched_decision_box();
+        let corrupt = "anchors: [\"not an anchor\"]\n";
+        let rel = decision_entry(
+            &r,
+            "2026-11-01-corrupt",
+            "Corrupt",
+            corrupt,
+            "We keep it.\n",
+        );
+        decision_entry(&r, "2026-11-01-corrupt-x", "Corrupt x", "", "We keep x.\n");
+        decision_entry(&r, "2026-11-02-corrupt-y", "Corrupt y", "", "We keep y.\n");
+        committed(&r);
+        let door = FakeDoor::new(&r);
+
+        // "corrupt" fits both parsed decisions, so `resolve` ties and the unparsed file is the subject;
+        // the full stem of that file is also a fragment of `2026-11-01-corrupt-x`.
+        let (out, notes) = reaffirm_as(
+            &door,
+            &rec("s1"),
+            "k",
+            "corrupt",
+            &["src/a.rs".to_string()],
+            None,
+            false,
+        )
+        .await;
+        assert_eq!(out.code, 0, "{out:?}");
+        assert_eq!(notes, "");
+        let recs = records(&door);
+        assert_eq!(recs.len(), 1, "{recs:?}");
+        assert_eq!(recs[0].path, rel);
     }
 
     #[tokio::test]
