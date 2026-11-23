@@ -1726,6 +1726,18 @@ pub trait Tool: Send + Sync {
         false
     }
 
+    /// Whether a write that this tool makes for the call context `ctx` takes the derived arm: the
+    /// write gate of the librarian `doc` tool is open for the session's checkout (E6a-R1), so the
+    /// checkout has opted in to its derived index and the rollback switch
+    /// (`CODESCOUT_DERIVED_WRITES=0`) is not set. The switch is resolved once at server start into
+    /// the tool's own context, which is why the question goes to the tool.
+    ///
+    /// Defaults to `false`; only the librarian adapter overrides it. The `memory(box=…)` route asks
+    /// the `doc` tool it calls, to decide whether a box write in a linked worktree runs (E6a-R7).
+    async fn derived_writes_open(&self, _ctx: &ToolContext) -> bool {
+        false
+    }
+
     /// Returns true if this call is the DOCUMENTED WAY OUT of a write block, so the
     /// read-only gate must let it through even though [`Tool::is_write`] is `true`.
     ///

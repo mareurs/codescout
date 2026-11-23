@@ -50,6 +50,16 @@ pub mod tracker_migration;
 
 use anyhow::Result;
 
+/// [`derived_writes_off_from`] over the process environment: whether this process's environment
+/// sets the rollback switch of the derived write arm (`CODESCOUT_DERIVED_WRITES=0`, E6a-R1). The
+/// command line is one call per process, and [`LibrarianEnv::from_env`] reads the same variable
+/// into the context that call builds, so this answers what the context's
+/// [`tools::ToolContext::derived_writes_off`] will say. For a decision that is taken before the
+/// context is opened (a box write in a linked worktree, which must not open one to be refused).
+pub(crate) fn derived_writes_off_in_env() -> bool {
+    derived_writes_off_from(|name| std::env::var(name).ok())
+}
+
 /// The environment-derived inputs to [`build_tool_context`], captured as data.
 ///
 /// Exists so tests can *inject* these instead of calling `std::env::set_var`. Mutating

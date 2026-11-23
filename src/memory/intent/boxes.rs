@@ -31,6 +31,7 @@ use crate::librarian::lifecycle::anchor::Anchor;
 use crate::librarian::lifecycle::collection::{
     load_collection, load_collection_lenient, CollectionLoadError, Unread,
 };
+use crate::librarian::lifecycle::schema::CommitMode;
 use crate::librarian::tools::derived_read::reference_of;
 use crate::memory::intent::in_scope;
 use crate::memory::intent::text::replace_section;
@@ -46,16 +47,18 @@ pub trait DocDoor: Send + Sync {
 
     /// The checkout whose `docs/trackers/` holds the boxes: absolute and canonical, the root
     /// `doc` resolves a box key against, so a folder under it is spelled as the catalog spells
-    /// paths. A box write never runs with a root inside a linked git worktree
-    /// ([`linked_worktree`]): the memory route refuses it before it builds its door, and its
-    /// door's root is the main checkout; the command line refuses it before it opens its context,
-    /// so the root of its door is the project root `cli::open_ctx` resolved, which for a write is
-    /// a main checkout (or a checkout with no worktrees).
+    /// paths. The root is the session's own checkout, which may be a linked git worktree
+    /// ([`linked_worktree`]) only where the write gate is open ([`DocDoor::addresses_by_key`]) and
+    /// the box is not batched: there `doc` resolves the key and the entry in the worktree's own
+    /// index and writes the worktree's own file. A closed gate or a batched box refuses a box
+    /// write in a worktree before a door is built (the memory route) or before the context is
+    /// opened (the command line); a box read on the memory route in a worktree with a closed gate
+    /// has the main checkout's root.
     fn root(&self) -> &Path;
 
     /// Writes the `anchors` of the decision `id` names, replacing the list the file holds, and
     /// answers `{"id" | "key", "rel_path", "anchors": <count>}`. `id` is the old catalog's id of
-    /// the entry's row, or, where [`DocDoor::anchors_by_key`] is `true`, the entry's key (or the
+    /// the entry's row, or, where [`DocDoor::addresses_by_key`] is `true`, the entry's key (or the
     /// hex id the `create` answer gives a document no key addresses). The one seam that writes
     /// the reserved frontmatter key `anchors`: the JSON of [`DocDoor::call`] refuses it as a
     /// field, and no public parameter is added for it. The default refuses, so a route that does
@@ -71,13 +74,18 @@ pub trait DocDoor: Send + Sync {
         .into())
     }
 
-    /// Whether [`DocDoor::set_anchors`] takes the key `create` names (or the `id` its answer gives
-    /// a document no key addresses) in place of an old catalog id: `true` on a checkout whose
-    /// write gate is open (E6a-R1), where the derived index resolves the key and no row is
-    /// needed. Where it is `false` the id is the old catalog's ([`created_old_id`]). The default is
-    /// `false`: the memory route writes no anchors. Forward this when you forward `set_anchors`: a
-    /// door that wraps another and forwards only `set_anchors` makes the callers pick the old id.
-    fn anchors_by_key(&self) -> bool {
+    /// Whether the door addresses a document by its key where it has one: `true` on a checkout whose
+    /// write gate is open (E6a-R1), where the derived index resolves the key and no row is needed.
+    /// Two things follow. [`DocDoor::set_anchors`] takes the key `create` names (or the `id` its
+    /// answer gives a document no key addresses) in place of an old catalog id; where this is
+    /// `false` the id is the old catalog's ([`created_old_id`]). And in a linked worktree an entry
+    /// is named to `doc` by its key, not by the hash of its path under the door's root (see
+    /// [`entry_handle`]): the old id a derived read gives such a document is the hash of its path in
+    /// the main checkout, unless the old catalog holds a row at the worktree's path, so the hash of
+    /// the worktree's path does not name it. The default is `false`. Forward this when you forward
+    /// `set_anchors`: a door that wraps another and forwards only `set_anchors` makes the callers
+    /// pick the old id.
+    fn addresses_by_key(&self) -> bool {
         false
     }
 }
@@ -92,9 +100,11 @@ pub(crate) struct LinkedWorktree {
 
 /// The linked git worktree `root` lies in, with its main checkout, or `None` for a main checkout,
 /// a submodule, a folder outside git, or a worktree whose main checkout the `.git` pointer does
-/// not name. The one worktree test of a box write, which both routes ask: `doc` resolves a box key
-/// to the main checkout's readme and an entry to the main checkout's file, so an entry written
-/// from a worktree is not reachable from the next call, and every box write refuses such a root.
+/// not name. The one worktree test of a box write, which both routes ask. A write in such a root
+/// runs only where [`box_write_runs_in_a_worktree`] says so (the write gate is open and the box is
+/// not batched); otherwise it is refused, naming the main checkout: with the gate closed `doc`
+/// resolves a box key to the main checkout's readme and an entry to the main checkout's file, so an
+/// entry written from a worktree is not reachable from the next call.
 pub(crate) fn linked_worktree(root: &Path) -> Option<LinkedWorktree> {
     use crate::util::path_security::{is_linked_worktree, worktree_main_root};
     let root = std::fs::canonicalize(root).unwrap_or_else(|_| root.to_path_buf());
@@ -106,6 +116,34 @@ pub(crate) fn linked_worktree(root: &Path) -> Option<LinkedWorktree> {
     let main = worktree_main_root(&checkout)?;
     let main = std::fs::canonicalize(&main).unwrap_or(main);
     Some(LinkedWorktree { checkout, main })
+}
+
+/// Whether the box `key` of the checkout `root` commits through pending records
+/// (`commit: batched`). `false` for a box that cannot be loaded: such a box takes no write, and the
+/// write that follows refuses in its own words.
+///
+/// A batched box keeps its pending records in the state directory of the checkout that wrote them
+/// (`<root>/.codescout/state/batched/`), and only the main checkout flushes them, so a batched
+/// write in a linked worktree stays refused.
+pub(crate) fn box_is_batched(root: &Path, key: &str) -> bool {
+    let Ok(loaded) = load_collection(root, key) else {
+        return false;
+    };
+    loaded
+        .tree
+        .collections
+        .iter()
+        .find(|c| c.dir == loaded.dir)
+        .is_some_and(|node| node.schema.commit == CommitMode::Batched)
+}
+
+/// Whether a box write in the linked worktree `root` runs (E6a-R7): the write gate is open (the
+/// checkout has opted in to the derived index and the rollback switch is not set), so `doc`
+/// resolves in the worktree's own index and writes the worktree's own files, and the box `key` is
+/// not batched ([`box_is_batched`]). An unbatched `commit: new-entries` add made there commits on
+/// the worktree's own branch.
+pub(crate) fn box_write_runs_in_a_worktree(gate_open: bool, root: &Path, key: &str) -> bool {
+    gate_open && !box_is_batched(root, key)
 }
 
 /// Files a new entry of `kind` titled `subject` in the box `box_key`, with `content` as its body and
@@ -283,8 +321,10 @@ pub(crate) fn created_path(root: &Path, created: &Value) -> String {
 
 /// The old catalog's id of the document a `doc(create)` answer names: its `id`, else the id the
 /// old catalog keys the file's row by, `sha256` of [`created_path`] (the derived path leaves out
-/// `id` where the key addresses the document, E4c-2; a box write never runs in a linked worktree,
-/// [`linked_worktree`], so the file's path is the main checkout's). Empty when it names no file.
+/// `id` where the key addresses the document, E4c-2). Where the write gate is open the door
+/// addresses by key ([`DocDoor::addresses_by_key`], [`created_anchor_handle`]) and this id is not
+/// used; where it is closed a box write never runs in a linked worktree ([`linked_worktree`]), so
+/// the file's path is the main checkout's. Empty when it names no file.
 pub(crate) fn created_old_id(root: &Path, created: &Value) -> String {
     if let Some(id) = created["id"].as_str().filter(|id| !id.is_empty()) {
         return id.to_string();
@@ -297,11 +337,11 @@ pub(crate) fn created_old_id(root: &Path, created: &Value) -> String {
 }
 
 /// The handle by which `door` writes the anchors of the document a `doc(create)` answer names:
-/// where the door addresses by key ([`DocDoor::anchors_by_key`]) the answer's `id` when it has one
+/// where the door addresses by key ([`DocDoor::addresses_by_key`]) the answer's `id` when it has one
 /// (a document no key addresses), else its `key`; otherwise [`created_old_id`]. Empty when the
 /// answer names no document the door can address.
 pub(crate) fn created_anchor_handle(door: &dyn DocDoor, created: &Value) -> String {
-    if door.anchors_by_key() {
+    if door.addresses_by_key() {
         if let Some(handle) = reference_of(created) {
             return handle;
         }
@@ -393,6 +433,27 @@ pub(crate) fn normalise(title: &str) -> String {
         .join(" ")
 }
 
+/// Whether the entries of a box are named to `doc` by key: the door addresses by key
+/// ([`DocDoor::addresses_by_key`]) and its root is a linked worktree ([`linked_worktree`]), where
+/// the hash of an entry's path under the root is no id the derived reads give (they give the hash of
+/// the path in the main checkout, or the id of a row at the worktree's path). Anywhere else the
+/// entry is named by the hash of its path ([`entry_handle`]).
+pub(super) fn names_entries_by_key(door: &dyn DocDoor) -> bool {
+    door.addresses_by_key() && linked_worktree(door.root()).is_some()
+}
+
+/// The name by which `doc` is handed the entry file `abs`: its key, the file's stem (`create` names
+/// an entry by it), where `by_key` ([`names_entries_by_key`]), else the old catalog's id of the
+/// file, `sha256` of its path ([`artifact_id_from_abs`](crate::librarian::ids::artifact_id_from_abs)).
+pub(super) fn entry_handle(by_key: bool, abs: &Path) -> String {
+    if by_key {
+        if let Some(stem) = abs.file_stem().and_then(|s| s.to_str()) {
+            return stem.to_string();
+        }
+    }
+    crate::librarian::ids::artifact_id_from_abs(abs)
+}
+
 /// Reads the box `key` from its folder under the door's root: the box folder, the entry kinds,
 /// fields and status words (with their classes) the readme declares, and the entries the folder
 /// holds. The catalog is not asked, so a readme or an entry file it has no row for is seen.
@@ -420,13 +481,14 @@ async fn open_box(door: &dyn DocDoor, key: &str, opening: Opening) -> Result<Box
         .unwrap_or_else(|_| crate::util::fs::to_forward_slash(Path::new(&loaded.dir)));
     let rows = crate::cli::boxes::read::rows(&loaded);
     let archived = rows.iter().filter(|row| row.node.archived).count();
+    let by_key = names_entries_by_key(door);
     let entries = rows
         .into_iter()
         .filter(|row| !row.node.archived)
         .map(|row| {
             let abs = door.root().join(&row.node.rel_path);
             Entry {
-                id: crate::librarian::ids::artifact_id_from_abs(&abs),
+                id: entry_handle(by_key, &abs),
                 title: row.node.meta.title.clone(),
                 status: row.node.meta.status.clone(),
                 path: crate::util::fs::to_forward_slash(&abs),
@@ -1206,7 +1268,7 @@ pub(super) async fn locate_entry(
         .find(|p| !p.contains("/archive/") && stem_of(p) == subject)
     {
         return Ok(EntryRef {
-            id: crate::librarian::ids::artifact_id_from_abs(&root.join(rel)),
+            id: entry_handle(names_entries_by_key(door), &root.join(rel)),
             key: stem_of(rel),
             rel_path: rel.clone(),
         });

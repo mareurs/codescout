@@ -6781,3 +6781,181 @@ fn root_check_with_candidates_only_exits_0() {
         "{shown}"
     );
 }
+
+// ---- box writes from a linked worktree (E6a-R7) ------------------------------------------------
+
+/// A repository that has opted in to the derived index (a committed root `.gitignore` with the
+/// catalog's ignore line) with the box `l` (`commit` is its `commit:` line, or empty) and the entry
+/// "Retries end late", all committed, and its linked worktree `wt` made by `git worktree add`.
+/// Returns the fixture and the worktree.
+fn opted_in_worktree(commit: &str) -> (Fixture, std::path::PathBuf) {
+    let fx = repo_fixture();
+    for (k, v) in [
+        ("user.name", "t"),
+        ("user.email", "t@example.com"),
+        ("commit.gpgsign", "false"),
+    ] {
+        git(&fx.root, &["config", k, v]);
+    }
+    std::fs::write(
+        fx.root.join(".gitignore"),
+        "/.codescout/derived.db*\n.codescout/\n",
+    )
+    .unwrap();
+    let dir = fx.root.join("docs/trackers/ledgers/l");
+    std::fs::create_dir_all(&dir).unwrap();
+    std::fs::write(
+        dir.join("readme.md"),
+        format!(
+            "---\nkind: collection\ntitle: L\nentry_kinds: [f]\nstatuses: {{open: open, fixed: terminal}}\ninitial_status: open\n{commit}---\nBody.\n"
+        ),
+    )
+    .unwrap();
+    std::fs::write(
+        dir.join("2026-11-05-retries.md"),
+        "---\nentry_kind: f\ntitle: Retries end late\nstatus: open\nstatus_since: 2026-11-05\ncreated: 2026-11-05\n---\nThe retry budget runs out.\n",
+    )
+    .unwrap();
+    git(&fx.root, &["add", "-A"]);
+    git(&fx.root, &["commit", "-q", "-m", "a box"]);
+    let wt = fx.state.path().join("wt");
+    git(&fx.root, &["worktree", "add", "-q", wt.to_str().unwrap()]);
+    (fx, wt)
+}
+
+/// The names of the files of the box `l` under `root`, sorted.
+fn box_l_files(root: &std::path::Path) -> Vec<String> {
+    let mut names: Vec<String> = std::fs::read_dir(root.join("docs/trackers/ledgers/l"))
+        .unwrap()
+        .flatten()
+        .map(|e| e.file_name().to_string_lossy().into_owned())
+        .collect();
+    names.sort();
+    names
+}
+
+// mutation: leave `write::worktree_write_refusal` refusing every linked worktree; the three writes
+// then exit 2 with the refusal that names the main checkout.
+#[test]
+fn box_writes_in_a_linked_worktree_of_an_opted_in_checkout_write_the_worktree_and_list_it_there() {
+    let (fx, wt) = opted_in_worktree("");
+    let main_before = box_l_files(&fx.root);
+    let main_entry = std::fs::read(
+        fx.root
+            .join("docs/trackers/ledgers/l/2026-11-05-retries.md"),
+    )
+    .unwrap();
+
+    let out = boxed_at(
+        &fx,
+        &wt,
+        None,
+        &[
+            "l",
+            "add",
+            r#"{"title": "Born here", "kind": "f", "body": "x\n"}"#,
+        ],
+    );
+    let stdout = text(&out.stdout);
+    assert_eq!(
+        out.status.code(),
+        Some(0),
+        "add: {stdout}{}",
+        text(&out.stderr)
+    );
+    let born = stdout.lines().next().unwrap().to_string();
+    assert!(wt
+        .join(format!("docs/trackers/ledgers/l/{born}.md"))
+        .is_file());
+
+    let out = boxed_at(
+        &fx,
+        &wt,
+        None,
+        &["l", "now", "retries", r#"{"text": "measuring"}"#],
+    );
+    let stdout = text(&out.stdout);
+    assert_eq!(
+        out.status.code(),
+        Some(0),
+        "now: {stdout}{}",
+        text(&out.stderr)
+    );
+    let entry =
+        std::fs::read_to_string(wt.join("docs/trackers/ledgers/l/2026-11-05-retries.md")).unwrap();
+    assert!(entry.contains("## Now\n\nmeasuring"), "{entry}");
+
+    let out = boxed_at(&fx, &wt, None, &["l", "close", "retries", "fixed"]);
+    let stdout = text(&out.stdout);
+    assert_eq!(
+        out.status.code(),
+        Some(0),
+        "close: {stdout}{}",
+        text(&out.stderr)
+    );
+
+    let out = boxed_at(&fx, &wt, None, &["l", "list"]);
+    let stdout = text(&out.stdout);
+    assert_eq!(
+        out.status.code(),
+        Some(0),
+        "list: {stdout}{}",
+        text(&out.stderr)
+    );
+    assert!(
+        stdout.contains(&born),
+        "the list in the worktree shows the new entry: {stdout}"
+    );
+
+    assert_eq!(
+        box_l_files(&fx.root),
+        main_before,
+        "main's folder is as it was"
+    );
+    assert_eq!(
+        std::fs::read(
+            fx.root
+                .join("docs/trackers/ledgers/l/2026-11-05-retries.md")
+        )
+        .unwrap(),
+        main_entry,
+        "main's entry is as it was"
+    );
+}
+
+#[test]
+fn a_batched_box_in_a_linked_worktree_of_an_opted_in_checkout_is_still_refused_through_the_binary()
+{
+    let (fx, wt) = opted_in_worktree("commit: batched\n");
+    let main_before = box_l_files(&fx.root);
+    let main = std::fs::canonicalize(&fx.root).unwrap();
+    let main = main.to_str().unwrap();
+
+    let out = boxed_at(
+        &fx,
+        &wt,
+        None,
+        &[
+            "l",
+            "add",
+            r#"{"title": "Born here", "kind": "f", "body": "x\n"}"#,
+        ],
+    );
+    let stdout = text(&out.stdout);
+    assert_eq!(out.status.code(), Some(2), "{stdout}{}", text(&out.stderr));
+    assert!(
+        stdout.starts_with("NOT DONE — `codescout box l add` writes a box entry")
+            && stdout.contains(&format!("linked worktree of the main checkout {main}:")),
+        "{stdout}"
+    );
+    assert_eq!(
+        box_l_files(&wt),
+        main_before,
+        "nothing was written in the worktree"
+    );
+    assert_eq!(
+        box_l_files(&fx.root),
+        main_before,
+        "nothing was written in main"
+    );
+}

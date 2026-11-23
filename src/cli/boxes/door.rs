@@ -72,7 +72,7 @@ impl DocDoor for LibrarianDoor<'_> {
     }
     /// The in-crate writer of the anchors ([`write_anchors`]) on this door's context. Its refusal
     /// is bridged to the host `RecoverableError`, as [`DocDoor::call`] bridges `doc`'s. `id` is a
-    /// key (or a hex id) where [`DocDoor::anchors_by_key`], else an old catalog id.
+    /// key (or a hex id) where [`DocDoor::addresses_by_key`], else an old catalog id.
     async fn set_anchors(&self, id: &str, anchors: &[Anchor]) -> Result<Value> {
         write_anchors(self.ctx, id, anchors)
             .await
@@ -81,8 +81,99 @@ impl DocDoor for LibrarianDoor<'_> {
 
     /// `true` while the write gate of the door's context is open: the checkout has opted in to the
     /// derived index and the rollback switch is not set ([`derived_writes_open`]).
-    fn anchors_by_key(&self) -> bool {
+    fn addresses_by_key(&self) -> bool {
         derived_writes_open(self.ctx).is_ok_and(|open| open.is_some())
+    }
+}
+
+/// Fixtures of the box verbs' tests in a linked worktree (E6a-R7): an opted-in checkout with the box
+/// `k`, a linked worktree of it, and a librarian context whose session is in the worktree and
+/// reads its derived index, as `open_ctx` builds one there.
+#[cfg(test)]
+pub(super) mod worktree_testkit {
+    use std::collections::BTreeMap;
+    use std::path::{Path, PathBuf};
+
+    use crate::librarian::tools::testfixture::derived_ctx;
+    use crate::librarian::tools::ToolContext;
+
+    /// The readme of the box `k`.
+    pub(in crate::cli::boxes) const README: &str = "docs/trackers/ledgers/k/readme.md";
+    /// The entry "Lock wait" of the box `k`, a finding.
+    pub(in crate::cli::boxes) const LOCK_WAIT: &str =
+        "docs/trackers/ledgers/k/2026-11-01-lock-wait.md";
+
+    /// The text of [`LOCK_WAIT`].
+    pub(in crate::cli::boxes) const LOCK_WAIT_TEXT: &str =
+        "---\nentry_kind: finding\ntitle: Lock wait\nstatus: open\nstatus_since: 2026-11-01\n\
+         created: 2026-11-01\n---\nmain body\n";
+
+    /// A decision of the box `k`, anchored to `src/a.rs`.
+    pub(in crate::cli::boxes) fn decision(title: &str) -> String {
+        let hash = crate::librarian::lifecycle::anchor::hash_text("pub fn a() {}\n");
+        format!(
+            "---\nentry_kind: decision\ntitle: {title}\nstatus: open\nstatus_since: 2026-11-01\n\
+             created: 2026-11-01\nanchors:\n- \"src/a.rs sha256:{hash}\"\n---\nWe chose it.\n"
+        )
+    }
+
+    /// The readme of the box `key` (`kinds` entry kinds), with `commit: <commit>` when given.
+    pub(in crate::cli::boxes) fn readme(key: &str, kinds: &str, commit: Option<&str>) -> String {
+        format!(
+            "---\nkind: collection\ntitle: {key}\nentry_kinds: [{kinds}]\n\
+             statuses: {{open: open, done: terminal, superseded: terminal, promoted: terminal}}\n\
+             initial_status: open\n{}---\nThe readme body.\n",
+            commit.map(|c| format!("commit: {c}\n")).unwrap_or_default()
+        )
+    }
+
+    pub(in crate::cli::boxes) struct Session {
+        pub(in crate::cli::boxes) _tmp: tempfile::TempDir,
+        pub(in crate::cli::boxes) main: PathBuf,
+        pub(in crate::cli::boxes) wt: PathBuf,
+        pub(in crate::cli::boxes) ctx: ToolContext,
+    }
+
+    /// An opted-in checkout that commits the box `k` (kinds `finding` and `decision`, `commit:
+    /// <commit>` when given), the anchor target `src/a.rs` and `files`, its linked worktree `feat`
+    /// (which holds the same files) and the worktree session's context.
+    pub(in crate::cli::boxes) fn session(commit: Option<&str>, files: &[(&str, &str)]) -> Session {
+        let readme = readme("k", "finding, decision", commit);
+        let mut all = vec![(README, readme.as_str()), ("src/a.rs", "pub fn a() {}\n")];
+        all.extend_from_slice(files);
+        let (tmp, main, wt, project) = crate::librarian::derived::testkit::linked_worktree(&all);
+        Session {
+            _tmp: tmp,
+            main,
+            wt,
+            ctx: derived_ctx(project, &[]),
+        }
+    }
+
+    /// Every file under `root` but the git folder, `.codescout` and `.worktrees`, by relative path:
+    /// what a checkout holds, to compare before and after a write.
+    pub(in crate::cli::boxes) fn snapshot(root: &Path) -> BTreeMap<String, Vec<u8>> {
+        fn walk(root: &Path, dir: &Path, out: &mut BTreeMap<String, Vec<u8>>) {
+            for e in std::fs::read_dir(dir).unwrap().flatten() {
+                let path = e.path();
+                let rel = path
+                    .strip_prefix(root)
+                    .unwrap()
+                    .to_string_lossy()
+                    .into_owned();
+                if [".git", ".codescout", ".worktrees"].contains(&rel.as_str()) {
+                    continue;
+                }
+                if path.is_dir() {
+                    walk(root, &path, out);
+                } else {
+                    out.insert(rel, std::fs::read(&path).unwrap());
+                }
+            }
+        }
+        let mut out = BTreeMap::new();
+        walk(root, root, &mut out);
+        out
     }
 }
 
@@ -319,7 +410,10 @@ mod tests {
         use crate::memory::intent::decisions::{box_reaffirm, file_decision};
         let (_tmp, root, ctx) = anchor_checkout(false);
         let door = LibrarianDoor::new(&ctx).unwrap();
-        assert!(door.anchors_by_key(), "an open write gate addresses by key");
+        assert!(
+            door.addresses_by_key(),
+            "an open write gate addresses by key"
+        );
 
         // The handle `add --anchor` and `supersede` write by: the key, since the answer has no id.
         let created = file_entry(
@@ -397,7 +491,7 @@ mod tests {
         };
         let (_tmp, _root, ctx) = anchor_checkout(true);
         let door = LibrarianDoor::new(&ctx).unwrap();
-        assert!(!door.anchors_by_key());
+        assert!(!door.addresses_by_key());
 
         let created = file_entry(
             &door,

@@ -30,15 +30,15 @@ use super::door::LibrarianDoor;
 use super::read::{resolve, rows};
 use super::record::commit_line;
 use super::write::{
-    context_of, lands_elsewhere, project_flag, refusal_of, refused, text_arg, worktree_refusal,
-    Refusal,
+    context_of, lands_elsewhere, project_flag, refusal_of, refused, text_arg,
+    worktree_write_refusal, Refusal,
 };
 use crate::cli::hot_view::Outcome;
 use crate::cli::text_fields::read_source;
 use crate::librarian::lifecycle::collection::load_collection_lenient;
 use crate::librarian::lifecycle::schema::StatusClass;
 use crate::memory::intent::boxes::{
-    box_close_with, file_entry, linked_worktree, DocDoor, LiveDuplicate, NewBoxEntry,
+    box_close_with, file_entry, DocDoor, LiveDuplicate, NewBoxEntry,
 };
 use crate::util::text::shell_quote;
 
@@ -166,9 +166,9 @@ fn parse(args: &[String], stdin: &mut dyn Read) -> Result<PromoteArgs, Refusal> 
     })
 }
 
-/// `codescout box <key> promote <args>` in the checkout `root`: refuse a linked worktree, read the
-/// input, open the context, take the project write lock once for both writes and promote
-/// ([`promote_in`]).
+/// `codescout box <key> promote <args>` in the checkout `root`: refuse a linked worktree where the
+/// write cannot run there ([`worktree_write_refusal`]), read the input, open the context, take the
+/// project write lock once for both writes and promote ([`promote_in`]).
 pub async fn promote(
     root: &Path,
     key: &str,
@@ -176,8 +176,8 @@ pub async fn promote(
     json: bool,
     stdin: &mut dyn Read,
 ) -> Result<Outcome> {
-    if let Some(wt) = linked_worktree(root) {
-        return Ok(refused(json, &worktree_refusal(key, "promote", &wt)));
+    if let Some(r) = worktree_write_refusal(root, key, "promote") {
+        return Ok(refused(json, &r));
     }
     let parsed = match parse(args, stdin) {
         Ok(parsed) => parsed,
@@ -1377,5 +1377,56 @@ mod tests {
                 "{spell}: the path is the repo-relative one, not the one typed: {source}"
             );
         }
+    }
+
+    /// E6a-R7: `promote` in a linked worktree of an opted-in checkout files the lesson in the
+    /// worktree's target box and closes the source there; the main checkout's files stay as they
+    /// were.
+    #[tokio::test]
+    async fn promote_in_a_linked_worktree_writes_the_worktree_files() {
+        use super::super::door::worktree_testkit::{
+            readme, session, snapshot, LOCK_WAIT, LOCK_WAIT_TEXT,
+        };
+        let lessons = readme("lessons", "lesson", None);
+        let s = session(
+            None,
+            &[
+                (LOCK_WAIT, LOCK_WAIT_TEXT),
+                ("docs/trackers/ledgers/lessons/readme.md", lessons.as_str()),
+            ],
+        );
+        let door = LibrarianDoor::new(&s.ctx).unwrap();
+        let main_before = snapshot(&s.main);
+
+        let out = promote_in(
+            &door,
+            "k",
+            &PromoteArgs {
+                entry: "Lock wait".to_string(),
+                target: Target::Box("lessons".to_string()),
+                kind: None,
+                title: None,
+                body: None,
+            },
+            false,
+        )
+        .await;
+
+        assert_eq!(out.code, 0, "{out:?}");
+        let source = std::fs::read_to_string(s.wt.join(LOCK_WAIT)).unwrap();
+        assert!(source.contains("status: promoted"), "{source}");
+        let lessons_dir = s.wt.join("docs/trackers/ledgers/lessons");
+        let filed: Vec<String> = std::fs::read_dir(&lessons_dir)
+            .unwrap()
+            .flatten()
+            .map(|e| e.file_name().to_string_lossy().into_owned())
+            .filter(|n| n != "readme.md")
+            .collect();
+        assert_eq!(filed.len(), 1, "one lesson in the worktree: {filed:?}");
+        assert_eq!(
+            snapshot(&s.main),
+            main_before,
+            "the main checkout is as it was"
+        );
     }
 }

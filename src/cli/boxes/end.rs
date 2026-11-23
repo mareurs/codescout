@@ -6,7 +6,9 @@
 //! terminal (a status the readme does not declare counts as not terminal), an entry file that does
 //! not parse, a file that cannot be read, a nested readme or a second readme each refuse it, and the
 //! refusal names the file. An empty stream ends. A ledger and a scratch box are not ended here, a
-//! folder already at the archive path is never replaced, and a linked worktree is refused.
+//! folder already at the archive path is never replaced, and a linked worktree is refused where the
+//! write gate is closed or the box is batched ([`worktree_write_refusal`]); on a checkout whose gate
+//! is open the stream moves in the worktree's own folder.
 //!
 //! A `fixed` or `mitigated` bug entry that declares no fix pair refuses too: the door's `move` and
 //! `update` refuse to archive it (`refuse_unanchored_archive`), and the archive path takes it out of
@@ -28,7 +30,9 @@
 //! row, so the answer has no row count and no reindex step. Typed events stay keyed by the hash of
 //! the old path until events have a file home, so the answer keeps one count: the moved files
 //! whose old id holds typed events ([`typed_event_files`]), each listed with its old and new id and
-//! the sentence that they stay under the old id. It offers no `graft` step: `doc(graft)` needs a
+//! the sentence that they stay under the old id. In a linked worktree the old id of a file is the one
+//! a derived read gives it: the id of the worktree's own row where the old catalog holds one at the
+//! worktree's path, else the hash of the path under the main checkout. It offers no `graft` step: `doc(graft)` needs a
 //! row at the new id, which nothing creates on this checkout (a test runs it and pins the
 //! refusal). A move with no such file says nothing about the catalog.
 //!
@@ -44,7 +48,7 @@ use chrono::NaiveDate;
 use serde_json::json;
 
 use super::promote::quoted;
-use super::write::{context_of, project_flag, refused, worktree_refusal, Refusal};
+use super::write::{context_of, project_flag, refused, worktree_write_refusal, Refusal};
 use crate::cli::hot_view::Outcome;
 use crate::librarian::catalog::{artifact, events, Catalog};
 use crate::librarian::ids::artifact_id_from_abs;
@@ -55,9 +59,9 @@ use crate::librarian::lifecycle::entry::class_of;
 use crate::librarian::lifecycle::layout::{Lifecycle, ARCHIVE_DIR, TRACKERS_DIR};
 use crate::librarian::lifecycle::schema::StatusClass;
 use crate::librarian::lifecycle::tree::TreeProblem;
+use crate::librarian::tools::doc_ref::{old_ids, OldIds};
 use crate::librarian::tools::doctor::refuse_unanchored_archive;
 use crate::librarian::tools::LibrarianRecoverableError;
-use crate::memory::intent::boxes::linked_worktree;
 
 /// How many names a refusal lists before it counts the rest.
 const NAMED: usize = 3;
@@ -241,11 +245,12 @@ fn parse(args: &[String]) -> Result<(), Refusal> {
     }
 }
 
-/// `codescout box <key> end` in the checkout `root`: refuse a linked worktree and an argument, take
-/// the project write lock and end the stream ([`end_in`]).
+/// `codescout box <key> end` in the checkout `root`: refuse a linked worktree where the write
+/// cannot run there ([`worktree_write_refusal`]) and an argument, take the project write lock and
+/// end the stream ([`end_in`]).
 pub async fn end(root: &Path, key: &str, args: &[String], json: bool) -> Result<Outcome> {
-    if let Some(wt) = linked_worktree(root) {
-        return Ok(refused(json, &worktree_refusal(key, "end", &wt)));
+    if let Some(r) = worktree_write_refusal(root, key, "end") {
+        return Ok(refused(json, &r));
     }
     if let Err(r) = parse(args) {
         return Ok(refused(json, &r));
@@ -265,7 +270,7 @@ enum CatalogAsk<'a> {
     /// row count, the reindex step and the graft step go. Typed events stay keyed by the hash of
     /// the old path until events have a file home, so the one question is which moved files hold
     /// them ([`typed_event_files`]); the answer lists them and says they stay under the old id.
-    TypedEvents(&'a parking_lot::Mutex<Catalog>),
+    TypedEvents(&'a parking_lot::Mutex<Catalog>, Result<OldIds, String>),
 }
 
 /// The question `end` asks of `ctx`'s catalog: [`CatalogAsk::TypedEvents`] when the write gate is
@@ -273,7 +278,10 @@ enum CatalogAsk<'a> {
 /// [`CatalogAsk::Rows`].
 fn catalog_ask(ctx: &crate::librarian::tools::ToolContext) -> CatalogAsk<'_> {
     match crate::librarian::tools::derived_writes_open(ctx) {
-        Ok(Some(_)) => CatalogAsk::TypedEvents(&ctx.catalog),
+        Ok(Some(project)) => CatalogAsk::TypedEvents(
+            &ctx.catalog,
+            old_ids(ctx, project).map_err(|e| format!("{e:#}")),
+        ),
         _ => CatalogAsk::Rows(&ctx.catalog),
     }
 }
@@ -284,8 +292,8 @@ fn catalog_ask(ctx: &crate::librarian::tools::ToolContext) -> CatalogAsk<'_> {
 fn end_in(root: &Path, key: &str, json: bool, catalog: Option<CatalogAsk<'_>>) -> Outcome {
     match ended(root, key) {
         Ok(moved) => match catalog {
-            Some(CatalogAsk::TypedEvents(c)) => {
-                let kept = typed_event_files(&c.lock(), root, &moved);
+            Some(CatalogAsk::TypedEvents(c, ids)) => {
+                let kept = ids.and_then(|ids| typed_event_files(&c.lock(), &ids, &moved));
                 derived_answer(json, key, &moved, &kept)
             }
             Some(CatalogAsk::Rows(c)) => {
@@ -531,12 +539,14 @@ fn catalog_counts(cat: &Catalog, root: &Path, moved: &Moved) -> Result<CatalogCo
 type KeptFile = (String, String, String);
 
 /// Which moved files hold typed events under their old id, as `(path, old id, new id)` (E6a-R8):
-/// the old id is the hash of the old path ([`artifact_id_from_abs`]; the move does not change the
-/// catalog).
+/// the old id is the one `ids` gives the old path ([`OldIds::id_for`]; the move does not change the
+/// catalog), and the new id is the one it gives the new path.
 ///
-/// Precondition: the old id is hashed from `root.join(rel)`, the path in `root`'s own checkout. It
-/// is the id of the old path only while `end` refuses a linked worktree (`end` above), where `root`
-/// is the main checkout. Task 5 lifts that refusal and must hash the main checkout's path there.
+/// `ids` is the session's: in a linked worktree (an unbatched box on a checkout whose write gate is
+/// open) an old path has the id of the worktree's own row where the old catalog holds one at the
+/// worktree's path, else the hash of the path under the main checkout (E4a-R8), the id a derived
+/// read gives the same document; elsewhere the hash of the path under the git root. So the count of
+/// files with typed events is the one a read of those files would see.
 ///
 /// A file holds typed events when the catalog has at least one for that id
 /// ([`events::latest_for_artifact`]). A file with no event is not listed, whether or not the
@@ -544,20 +554,16 @@ type KeptFile = (String, String, String);
 ///
 /// A read error of the catalog is an error of the whole call: an event it could not read is not an
 /// event that is not there.
-fn typed_event_files(cat: &Catalog, root: &Path, moved: &Moved) -> Result<Vec<KeptFile>, String> {
+fn typed_event_files(cat: &Catalog, ids: &OldIds, moved: &Moved) -> Result<Vec<KeptFile>, String> {
     let mut kept = Vec::new();
     for rel in &moved.files {
-        let old_id = artifact_id_from_abs(&root.join(rel));
+        let old_id = ids.id_for(rel);
         let event = events::latest_for_artifact(cat, &old_id).map_err(|e| e.to_string())?;
         if event.is_none() {
             continue;
         }
         let new_rel = format!("{}{}", moved.new, &rel[moved.old.len()..]);
-        kept.push((
-            rel.clone(),
-            old_id,
-            artifact_id_from_abs(&root.join(new_rel)),
-        ));
+        kept.push((rel.clone(), old_id, ids.id_for(&new_rel)));
     }
     Ok(kept)
 }
@@ -1881,5 +1887,94 @@ mod tests {
             "an empty archive folder that existed stays"
         );
         assert!(from.join("readme.md").is_file());
+    }
+
+    /// E6a-R7 and R8: `end` in a linked worktree of an opted-in checkout moves the worktree's
+    /// folder and leaves the main checkout's as it was, and counts the typed events by the old ids
+    /// a derived read gives (E4a-R8): events under the id of the path in the main checkout are
+    /// counted for a file the worktree holds no row for, events under the id of a row at the
+    /// worktree's own path for a file it does; the new id of both is the main checkout's path.
+    // mutation: hash the old ids from `root.join(rel)` (the worktree's path) in `typed_event_files`.
+    #[test]
+    fn end_in_a_linked_worktree_moves_the_worktrees_folder_and_counts_typed_events_by_the_derived_old_ids(
+    ) {
+        use super::super::door::worktree_testkit::snapshot;
+        use crate::librarian::catalog::artifact::{upsert, TestArtifactRowBuilder};
+        use crate::librarian::catalog::events::{insert, EventRow};
+        use crate::librarian::tools::testfixture::derived_ctx;
+
+        let readme = readme_text("");
+        let (one, two) = (done_entry(ONE), done_entry(TWO));
+        let (readme_path, one_path, two_path) = (
+            format!("{}/readme.md", stream_dir("s")),
+            format!("{}/{ONE}.md", stream_dir("s")),
+            format!("{}/{TWO}.md", stream_dir("s")),
+        );
+        let (_tmp, main, wt, project) = crate::librarian::derived::testkit::linked_worktree(&[
+            (readme_path.as_str(), readme.as_str()),
+            (one_path.as_str(), one.as_str()),
+            (two_path.as_str(), two.as_str()),
+        ]);
+        let ctx = derived_ctx(project, &[]);
+        let event = |id: &str, artifact: String| EventRow {
+            id: id.into(),
+            artifact_id: artifact,
+            kind: "note".into(),
+            payload: "{}".into(),
+            anchor_commit: None,
+            head_commit: None,
+            author: None,
+            created_at: 1,
+        };
+        {
+            let cat = ctx.catalog.lock();
+            // ONE: its events sit under the id of the main checkout's path (the row there is the
+            // main checkout's), with no row at the worktree's path.
+            let one_id = artifact_id_from_abs(&main.join(&one_path));
+            upsert(
+                &cat,
+                &TestArtifactRowBuilder::new(&one_id)
+                    .with_abs_path(main.join(&one_path))
+                    .build(),
+            )
+            .unwrap();
+            insert(&cat, &event("01A", one_id)).unwrap();
+            // TWO: the worktree holds a row at its own path, and the events sit under that id.
+            let two_id = artifact_id_from_abs(&wt.join(&two_path));
+            upsert(
+                &cat,
+                &TestArtifactRowBuilder::new(&two_id)
+                    .with_abs_path(wt.join(&two_path))
+                    .build(),
+            )
+            .unwrap();
+            insert(&cat, &event("01B", two_id)).unwrap();
+        }
+        let main_before = snapshot(&main);
+
+        let out = end_in(&wt, "s", true, Some(catalog_ask(&ctx)));
+
+        assert_eq!(out.code, 0, "{out:?}");
+        assert!(wt.join(archive_dir("s")).is_dir() && !wt.join(stream_dir("s")).exists());
+        assert_eq!(
+            snapshot(&main),
+            main_before,
+            "the main checkout is as it was"
+        );
+        let v: Value = serde_json::from_str(&out.stdout).unwrap();
+        let new_of = |name: &str| {
+            artifact_id_from_abs(&main.join(format!("{}/{name}.md", archive_dir("s"))))
+        };
+        assert_eq!(v["typed_events"], 2, "{v}");
+        assert_eq!(
+            v["kept_under_old_id"],
+            json!([
+                {"path": one_path, "old_id": artifact_id_from_abs(&main.join(&one_path)),
+                 "new_id": new_of(ONE)},
+                {"path": two_path, "old_id": artifact_id_from_abs(&wt.join(&two_path)),
+                 "new_id": new_of(TWO)},
+            ]),
+            "{v}"
+        );
     }
 }

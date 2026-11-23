@@ -512,18 +512,7 @@ impl crate::tools::Tool for LibrarianAdapter {
         // the session project and returned the wrong repo's rows (fails
         // silent-wrong). An unresolvable pin surfaces loudly instead of falling
         // back. See docs/issues/archive/2026-07-17-artifact-find-ignores-workspace-pin.md.
-        let active_root: Option<std::path::PathBuf> =
-            if let Some(pin) = ctx.workspace_override.as_deref() {
-                Some(
-                    ctx.agent
-                        .require_project_root_for(Some(pin))
-                        .await
-                        .map_err(bridge_recoverable_error)?,
-                )
-            } else {
-                let inner = ctx.agent.inner.read().await;
-                inner.active_project().map(|p| p.root.clone())
-            };
+        let active_root = self.active_root(ctx).await?;
         let lib_ctx = self.derive_ctx(
             active_root.as_deref(),
             ctx.progress.clone(),
@@ -544,6 +533,24 @@ impl crate::tools::Tool for LibrarianAdapter {
             .call(&lib_ctx, input)
             .await
             .map_err(bridge_recoverable_error)
+    }
+
+    /// The write gate of this tool's context for the call `ctx` makes ([`derived_writes_open`]):
+    /// the context [`LibrarianAdapter::derive_ctx`] builds for a call, over the root the call
+    /// resolves to. `false` when the root cannot be resolved (no project, an unresolvable pin): the
+    /// caller then keeps the refusal it has for a closed gate.
+    ///
+    /// [`derived_writes_open`]: crate::librarian::tools::derived_writes_open
+    async fn derived_writes_open(&self, ctx: &crate::tools::ToolContext) -> bool {
+        let Ok(active_root) = self.active_root(ctx).await else {
+            return false;
+        };
+        let lib_ctx = self.derive_ctx(
+            active_root.as_deref(),
+            None,
+            crate::config::project::DEFAULT_TOOL_TIMEOUT_SECS,
+        );
+        crate::librarian::tools::derived_writes_open(&lib_ctx).is_ok_and(|open| open.is_some())
     }
 
     fn is_write(&self, input: &Value) -> bool {
@@ -670,6 +677,25 @@ impl crate::tools::Tool for LibrarianAdapter {
 }
 
 impl LibrarianAdapter {
+    /// The root a call of this tool resolves against: the call's `workspace` pin (resolved the way
+    /// every pinnable tool resolves it, so an unresolvable pin is a refusal and never a fall back to
+    /// the session's project), else the active project's root, else `None`.
+    async fn active_root(
+        &self,
+        ctx: &crate::tools::ToolContext,
+    ) -> Result<Option<std::path::PathBuf>> {
+        if let Some(pin) = ctx.workspace_override.as_deref() {
+            return Ok(Some(
+                ctx.agent
+                    .require_project_root_for(Some(pin))
+                    .await
+                    .map_err(bridge_recoverable_error)?,
+            ));
+        }
+        let inner = ctx.agent.inner.read().await;
+        Ok(inner.active_project().map(|p| p.root.clone()))
+    }
+
     /// Build a fresh `LibToolContext` for a single tool call, using the
     /// host's currently-active project to derive `current_project`. The
     /// catalog/workspace/rules/embedding stay shared with the boot-time ctx; `tool_timeout_secs` is

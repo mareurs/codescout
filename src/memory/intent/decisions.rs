@@ -228,7 +228,8 @@ async fn resolve_olds(door: &dyn DocDoor, olds: &[&str], new_dir: &str) -> Resul
                 "a box that holds decisions declares `superseded: terminal`",
             ));
         }
-        let id = crate::librarian::ids::artifact_id_from_abs(&root.join(&path));
+        let id =
+            super::boxes::entry_handle(super::boxes::names_entries_by_key(door), &root.join(&path));
         door.call(json!({ "action": "get", "id": id }))
             .await
             .map_err(|e| without_a_catalog_row(placement.collection.as_str(), &path, e))?;
