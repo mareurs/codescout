@@ -49,6 +49,8 @@ class FakeCodescout(types.ModuleType):
                 raise AssertionError("heal must not create")
 
             def update(self, **args):
+                # A status or extra in the patch would close or edit the entry: only the body is allowed.
+                assert set(args["patch"]) == {"body"}, f"heal patched more than the body: {args['patch']}"
                 fake.updates.append(args)
                 fake.docs[args["id"]]["body"] = args["patch"]["body"]
                 return {"ok": True}
@@ -62,12 +64,6 @@ class FakeCodescout(types.ModuleType):
 
             def close(self, *a, **k):
                 raise AssertionError("heal must not close")
-
-            def reaffirm(self, *a, **k):
-                raise AssertionError("heal must not reaffirm")
-
-            def supersede(self, *a, **k):
-                raise AssertionError("heal must not supersede")
 
         def run(*a, **k):
             raise AssertionError("heal must not run a command")
@@ -161,7 +157,7 @@ def test_a_moved_anchor_prints_the_reaffirm_command_and_writes_nothing(verb, cap
     assert code == 0
     assert verb.fake.updates == []
     assert out.startswith("not healed pick: anchor old/a.rs moved to new/a.rs;")
-    assert "codescout box adr reaffirm pick --anchor new/a.rs --anchor src/keep.rs#f" in out
+    assert "codescout box adr reaffirm pick --anchor new/a.rs --anchor 'src/keep.rs#f'" in out
     assert "old/a.rs --anchor" not in out
 
 
@@ -207,5 +203,67 @@ def test_a_codescout_error_refuses_with_exit_2(verb, capsys):
 
     verb.fake.doc.update = boom
     code, out = run(verb, [], capsys)
+    assert code == 2
+    assert out.startswith("NOT DONE — ")
+
+
+def test_the_body_written_keeps_the_original_text_as_a_prefix(verb, capsys):
+    old, news = superseded_pair()
+    old["body"] = "**Scope:** x.\n\n## Decision\nWe pick Y.\n"
+    original = old["body"]
+    plant(verb, old, *news)
+    run(verb, [], capsys)
+    assert verb.fake.updates[0]["patch"]["body"].startswith(original)
+
+
+def moved_entry(verb, paths=("a", "b"), extra=()):
+    texts = {p: f"fn {p}() {{}}\n" for p in paths}
+    anchors = [f"old/{p}.rs sha256:{sha(texts[p].rstrip())}" for p in paths] + list(extra)
+    plant(verb, doc("pick", anchors=anchors))
+    verb.tracked = [f"new/{p}.rs" for p in paths]
+    verb.files = {f"{ROOT}/new/{p}.rs": texts[p] for p in paths}
+
+
+def test_two_moved_anchors_give_one_command_naming_both_new_paths(verb, capsys):
+    moved_entry(verb)
+    code, out = run(verb, [], capsys)
+    assert code == 0 and verb.fake.updates == []
+    commands = [l for l in out.splitlines() if "codescout box adr reaffirm" in l]
+    assert len(commands) == 1
+    assert commands[0].endswith("reaffirm pick --anchor new/a.rs --anchor new/b.rs")
+    assert "--anchor old/" not in out
+
+
+def test_a_moved_and_a_by_hand_anchor_give_no_command(verb, capsys):
+    moved_entry(verb, paths=("a",), extra=["gone/x.rs#f sha256:" + "0" * 64])
+    code, out = run(verb, [], capsys)
+    assert code == 0 and verb.fake.updates == []
+    assert out.startswith("not healed pick:")
+    assert "reaffirm pick" not in out
+    assert "re-anchor gone/x.rs#f by hand" in out
+
+
+def test_a_hash_matching_two_files_is_by_hand_and_not_healed(verb, capsys):
+    text = "fn a() {}\n"
+    plant(verb, doc("pick", anchors=[f"old/a.rs sha256:{sha(text.rstrip())}"]))
+    verb.tracked = ["x/a.rs", "y/a.rs"]
+    verb.files = {f"{ROOT}/x/a.rs": text, f"{ROOT}/y/a.rs": text}
+    code, out = run(verb, [], capsys)
+    assert code == 0 and verb.fake.updates == []
+    assert "reaffirm pick" not in out
+    assert out.startswith("not healed pick:") and "re-anchor old/a.rs by hand" in out
+
+
+def test_the_printed_command_quotes_the_key_and_targets(verb, capsys):
+    text = "fn a() {}\n"
+    plant(verb, doc("pick", anchors=[f"old/a b.rs sha256:{sha(text.rstrip())}"]))
+    verb.tracked = ["new/a b.rs"]
+    verb.files = {f"{ROOT}/new/a b.rs": text}
+    code, out = run(verb, [], capsys)
+    assert "--anchor 'new/a b.rs'" in out
+
+
+def test_an_unknown_argument_refuses_with_exit_2(verb, capsys):
+    code, out = run(verb, ["--bogus"], capsys)
     assert code == 2
     assert out.startswith("NOT DONE — ")

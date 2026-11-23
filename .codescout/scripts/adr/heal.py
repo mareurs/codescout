@@ -9,7 +9,8 @@ Repaired (one line, `healed <entry>: Superseded by [[<successor>]]`):
 
 Printed, never written (`not healed <entry>: ...`):
   - F6  a whole-file anchor whose file moved to exactly one other tracked path: heal prints the
-        `codescout box adr reaffirm <entry> --anchor ...` command with the moved anchor replaced.
+        command with the moved anchors replaced, one command per entry. When an anchor of the entry
+        cannot be resolved (no single moved path), heal prints `re-anchor <path> by hand` and no command.
         The door cannot rewrite the `anchors` list, and a reaffirm is a judgment that the decision
         still holds at the new path, so a person runs the command after reading the decision.
 
@@ -20,6 +21,7 @@ git index or codescout cannot be read, or the door refuses a write.
 import importlib.util
 import os
 import re
+import shlex
 import sys
 from pathlib import Path
 
@@ -31,32 +33,51 @@ check = importlib.util.module_from_spec(_spec)
 _spec.loader.exec_module(check)
 
 MOVED = re.compile(r"^the anchor (.+) is not tracked; moved to (.+): re-set the anchor")
+BY_HAND = re.compile(r"^the anchor (.+) is not tracked: re-anchor by hand")
 
 
-def _reaffirm_line(doc, old, new):
-    targets = []
-    for target, _digest in check._anchors(doc):
-        targets.append(new if target == old else target)
-    flags = " ".join(f"--anchor {t}" for t in targets)
+def _reaffirm_line(doc, moves, by_hand):
+    """One line for an entry: the reaffirm command with every move replaced, or, when some anchor
+    cannot be resolved, the by-hand text and no command (a command would name an untracked path)."""
     key = check.key_of(doc)
+    moved = ", ".join(f"{old} moved to {new}" for old, new in moves.items())
+    if by_hand:
+        hand = ", ".join(f"re-anchor {t} by hand" for t in by_hand)
+        return (
+            f"not healed {key}: {hand}"
+            + (f" ({moved})" if moved else "")
+            + "; the door cannot rewrite anchors, so reaffirm only after every anchor is re-set"
+        )
+    targets = [moves.get(target, target) for target, _digest in check._anchors(doc)]
+    flags = " ".join(f"--anchor {shlex.quote(t)}" for t in targets)
     return (
-        f"not healed {key}: anchor {old} moved to {new}; the door cannot rewrite anchors. "
-        f"After you judge the decision, run: codescout box adr reaffirm {key} {flags}"
+        f"not healed {key}: anchor {moved}; the door cannot rewrite anchors. "
+        f"After you judge the decision, run: codescout box adr reaffirm {shlex.quote(key)} {flags}"
     )
 
 
 def plan(docs, found):
-    """The actions for `found`: ('heal', doc, successor) and ('print', line)."""
+    """The actions for `found`: ('heal', doc, successor) and ('print', line); one print per entry."""
     by_key = {check.key_of(d): d for d in docs}
-    actions = []
+    actions, anchors = [], {}
     for f in found:
         if f.code == "F7" and f.repair and f.entry in by_key:
             actions.append(("heal", by_key[f.entry], f.repair["successor"]))
         elif f.code == "F6" and f.entry in by_key:
+            if f.entry not in anchors:
+                anchors[f.entry] = ({}, [])
+                actions.append(("anchors", f.entry))
+            moves, by_hand = anchors[f.entry]
             match = MOVED.match(f.text)
             if match:
-                actions.append(("print", _reaffirm_line(by_key[f.entry], match.group(1), match.group(2))))
-    return actions
+                moves[match.group(1)] = match.group(2)
+            else:
+                hand = BY_HAND.match(f.text)
+                by_hand.append(hand.group(1) if hand else f.text)
+    return [
+        ("print", _reaffirm_line(by_key[a[1]], *anchors[a[1]])) if a[0] == "anchors" else a
+        for a in actions
+    ]
 
 
 def main(argv=None, read=None):
