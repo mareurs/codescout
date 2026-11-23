@@ -13,6 +13,7 @@ pub mod find;
 pub mod gather;
 pub mod get;
 pub mod graph;
+pub mod schema_labels;
 pub mod scope;
 
 /// Statuses hidden by default from `find` and `context` listings.
