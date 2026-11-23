@@ -8,7 +8,7 @@
 
 **Tech Stack:** Rust (codescout server, tests under `cargo test --lib`), Markdown guide, Python (no change).
 
-**Spec:** `docs/superpowers/specs/2026-11-09-progressive-disclosure-split-by-tool-design.md` (commit `25017f806`). Bug: `7579b32b1cd2362f`. Recon of this plan: seams read 2026-11-09 (this plan's Global Constraints and Review Focus carry the findings).
+**Spec:** `docs/superpowers/specs/2026-11-09-progressive-disclosure-split-by-tool-design.md` (commit `25017f806`). Bug: `614836bd53aac4c7`. Recon of this plan: seams read 2026-11-09 (this plan's Global Constraints and Review Focus carry the findings).
 
 ## Global Constraints
 

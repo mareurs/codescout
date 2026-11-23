@@ -22,7 +22,7 @@ done_evidence: '2026-11-04 audit (context-injection-session-log:F-19): Tasks 1-4
 - Outcome column values are exactly `hinted`, `silent`, `timed_out`, `tooling_failure`, `spawn_failed`. NULL means the engine did not start. No state may share a value with NULL.
 - Column names: `attribution_outcome TEXT`, `attribution_ms INTEGER`. Both are nullable and added by the probe-and-`ALTER` pattern in `open_db`.
 - Both columns are record-only. Nothing reads them back into behavior.
-- Commit style: Conventional Commits, `(20927ccfe293c34e)` in the subject, trailer `Session-Id: 48d211eb-3bd8-4247-975b-631a73b1a87a`. Use the shared-checkout sequence in `docs/conventions/shared-checkout-commit-sequence.md`, in separate calls, `git commit -F <file> -- <pathspec>`, `timeout_secs=300`.
+- Commit style: Conventional Commits, `(c8c8040d3735ae4c)` in the subject, trailer `Session-Id: 48d211eb-3bd8-4247-975b-631a73b1a87a`. Use the shared-checkout sequence in `docs/conventions/shared-checkout-commit-sequence.md`, in separate calls, `git commit -F <file> -- <pathspec>`, `timeout_secs=300`.
 - Run `./scripts/gate.sh` in a clean worktree before the code commit. Targeted tests: `scripts/with-slot.sh cargo test …`.
 - Nothing is pushed. Peers' staged and unstaged files stay untouched.
 
@@ -114,15 +114,15 @@ done_evidence: '2026-11-04 audit (context-injection-session-log:F-19): Tasks 1-4
   - Delete the `record(TimedOut, …)` call: `a_timed_out_scan_records_timed_out_and_still_says_nothing` fails.
   - Swap `Hinted` and `Silent` in `finished_outcome`: its test and `an_engine_that_answers_records_hinted` fail.
   - Return the `warn!` text in the response: `the_response_is_the_same_in_and_out_of_a_scope` fails.
-- [ ] **Step 6: Gate and commit.** Run `./scripts/gate.sh` in a clean worktree (`git worktree add --detach … HEAD`, apply the diff, never `--force` on removal). Every lane must exit 0. Commit Tasks 1 to 3 in one commit: `feat(usage): record the red-attribution outcome and its time in usage.db, never in the response (20927ccfe293c34e)`.
+- [ ] **Step 6: Gate and commit.** Run `./scripts/gate.sh` in a clean worktree (`git worktree add --detach … HEAD`, apply the diff, never `--force` on removal). Every lane must exit 0. Commit Tasks 1 to 3 in one commit: `feat(usage): record the red-attribution outcome and its time in usage.db, never in the response (c8c8040d3735ae4c)`.
 
 ### Task 4: Record it in the bug file
 
 **Files:**
 - Modify: `docs/trackers/ledgers/bugs/2026-11-22-eight-lib-tests-fail-when-the-suite-runs-on-cores.md`
 
-- [ ] **Step 1:** With `doc(action="update", id="20927ccfe293c34e", patch={body_edits:[…]})`, add what was measured this session and what this change adds: the warm phase table (12.8 s; shell `write_targets` 5.81 s), the whole-call timings (2.8 to 5.4 s with a floor, 13.5 to 14.7 s without), the end-to-end sample (18.5 s on `a3c21e540`), the `usage.db` finding (0 hints since 2026-10-20 against 138 red runs with a diagnostic text, and why it cannot be read), and the commit SHA and patch-id of Task 3's commit. State what is not shown: the daily distribution, until the columns have data.
-- [ ] **Step 2:** Commit with the shared-checkout sequence: `docs(issues): 20927ccfe293c34e records the attribution outcome columns and the measurements behind them`.
+- [ ] **Step 1:** With `doc(action="update", id="c8c8040d3735ae4c", patch={body_edits:[…]})`, add what was measured this session and what this change adds: the warm phase table (12.8 s; shell `write_targets` 5.81 s), the whole-call timings (2.8 to 5.4 s with a floor, 13.5 to 14.7 s without), the end-to-end sample (18.5 s on `a3c21e540`), the `usage.db` finding (0 hints since 2026-10-20 against 138 red runs with a diagnostic text, and why it cannot be read), and the commit SHA and patch-id of Task 3's commit. State what is not shown: the daily distribution, until the columns have data.
+- [ ] **Step 2:** Commit with the shared-checkout sequence: `docs(issues): c8c8040d3735ae4c records the attribution outcome columns and the measurements behind them`.
 
 ## After the plan (operator steps, not tasks)
 

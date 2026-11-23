@@ -43,7 +43,7 @@ Q4 check: the branch changes nothing under `src/librarian/derived/` or `src/cli/
 - The Python `_KEY_FIELDS_BY_ACTION` is a hand copy of the Rust `key_fields`; no test ties them. No gate ties `key_fields` to the verbs' `Args`.
 - Unfixed Minor findings from the task reviews: hex-passthrough test does not prove the lock is never taken; plain-spelling tie-break untested; `root.display()` where `root_text` is meant; uppercase stem and nested worktree untested; unscoped "Input also takes a key" in `librarian.md`; no surface says what a key is.
 - The live MCP adapter was exercised once by hand after a release build and `/mcp` (see "What landed on the branch"); no automated test drives a key through `LibrarianAdapter::call`.
-- Bug `75cf05ec401150d3`: a key in `event.also_mutates` or a `superseded_by` `target_artifact_id` fails as a non-recoverable foreign-key error (older behaviour, now more reachable).
+- Bug `ba582a0491048f1d`: a key in `event.also_mutates` or a `superseded_by` `target_artifact_id` fails as a non-recoverable foreign-key error (older behaviour, now more reachable).
 
 ## Duties for E4 and E7
 

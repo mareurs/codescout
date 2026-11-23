@@ -1,6 +1,6 @@
 # Record the red-attribution outcome in `usage.db`, never in the response
 
-Date: 2026-11-01. Size: a small change. Bug: `20927ccfe293c34e`.
+Date: 2026-11-01. Size: a small change. Bug: `c8c8040d3735ae4c`.
 
 ## Intent and why
 

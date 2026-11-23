@@ -133,7 +133,7 @@ The plan `docs/superpowers/plans/2026-11-17-cutover-fields-into-existing-section
 
 ## Held rule: whole token for every key, measured 2026-11-17
 
-Bug `5fb6548e80e7ad81` showed that an exact-case key held a text value when the value was a substring of the line (`highest` held `high`). Commit `325a5844c` makes the rule a whole-token rule for every key. Plan P-3 had kept the substring rule on purpose, so the change was measured first.
+Bug `ac28a5ffd0da4bdc` showed that an exact-case key held a text value when the value was a substring of the line (`highest` held `high`). Commit `325a5844c` makes the rule a whole-token rule for every key. Plan P-3 had kept the substring rule on purpose, so the change was measured first.
 
 **Method.** A fresh `.backup` copy of the live catalog (converted out of WAL mode). Two release binaries, one from `3cf62ee44` (before) and one from `325a5844c` (after). Both ran at the same `HEAD`, `a66ee6aec`, which was unchanged before, between and after the runs. First `cutover plan`, then `cutover export` in two scratch worktrees at `a66ee6aec` (`--old-root` the main checkout).
 

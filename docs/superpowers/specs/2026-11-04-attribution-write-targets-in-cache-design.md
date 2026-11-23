@@ -11,7 +11,7 @@ tags:
 
 # Store each operation's write targets in the history cache, output kept identical
 
-Date: 2026-11-04. Size: a small change. Bug: `20927ccfe293c34e`. Queue entry:
+Date: 2026-11-04. Size: a small change. Bug: `c8c8040d3735ae4c`. Queue entry:
 `resume-context-injection-remaining-work:CIW-10`. Predecessor:
 [`2026-11-01-policy-loop-speedup-design.md`](2026-11-01-policy-loop-speedup-design.md), which listed this as
 approach 2 and deferred it.

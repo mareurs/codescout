@@ -1,6 +1,6 @@
 # Speed up the provenance scan's policy loop, output kept identical
 
-Date: 2026-11-01. Size: a small change. Bug: `20927ccfe293c34e`. Tracker entry: `bug-fix-session-log` F-206.
+Date: 2026-11-01. Size: a small change. Bug: `c8c8040d3735ae4c`. Tracker entry: `bug-fix-session-log` F-206.
 
 ## Intent and why
 

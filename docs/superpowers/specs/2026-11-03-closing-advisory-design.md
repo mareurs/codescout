@@ -1,6 +1,6 @@
 # Closing advisory: `doc update` tells the caller when a closed bug lacks its fix anchor
 
-Date: 2026-11-03. Bug: `b9eec23561e3299b`
+Date: 2026-11-03. Bug: `dac13505b8e6cb5e`
 (`docs/trackers/ledgers/bugs/2026-11-22-tracker-conventions-sections-that-a-write-needs-are-declared.md`).
 Size: a small change.
 

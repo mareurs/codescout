@@ -52,7 +52,7 @@ The immutable initial candidate `1fa4600c` has all seven expected graph multiset
 
 Final executable `45206b13fc56143003cfe1092cbe1aad3af67db4bd56225a65b0899dab54708e`, copied/hashed under the same source-bound lease as compilation. [Final ten-file source](../evidence/2026-11-10-bfs-identity-dogfood/final-source.json), [source gate](../evidence/2026-11-10-bfs-identity-dogfood/final-gate-result.json), [exact integrated-tree gate](../evidence/2026-11-10-bfs-identity-dogfood/integrated-gate-result.json) all retain byte/tree binding. [Final mutations](../evidence/2026-11-10-bfs-identity-dogfood/final-mutations/summary.json):15killed/0survived/0inconclusive. Both native drivers and both extra native jobs exited0. Primary7-case graph/scorer5controls; extended4graph/2warningcontrols; lexical4wrong-target-removal-and-warning/3controls. These are distinct measured populations.
 
-The [lexical native predicate](../evidence/2026-11-10-bfs-identity-dogfood/final-lexical-native-summary.json) does not certify the whole graph: nested-function fixture retains an extra depth1 collector edge, separately open as `0f9e7f9b87799265`. Navigation mismatch `4e7ec7bfc047ac7b` and count instrument `e4b663a4f2145663` remain open. Initial review/candidate data remain historical and unchanged.
+The [lexical native predicate](../evidence/2026-11-10-bfs-identity-dogfood/final-lexical-native-summary.json) does not certify the whole graph: nested-function fixture retains an extra depth1 collector edge, separately open as `0f9e7f9b87799265`. Navigation mismatch `47383f0c6580a0e4` and count instrument `e4b663a4f2145663` remain open. Initial review/candidate data remain historical and unchanged.
 
 ## Integration and closure
 

@@ -100,4 +100,4 @@ Update 2026-11-14 (after `01a93680a`): the diagnostics are in place. On the next
 
 - `src/server/exit_rows_tests.rs`: `rows_for`, `assert_one_row`
 - `src/server/native_context_tests.rs`: `native_recorded_session`
-- `20927ccfe293c34e` (the same class: tests with a wall-clock window under load)
+- `c8c8040d3735ae4c` (the same class: tests with a wall-clock window under load)

@@ -19,7 +19,7 @@ tags:
 
 **Tech Stack:** Python 3 (stdlib only, run as `python3 -I`), pytest; Rust for the embed list and one probe test.
 
-**Spec:** `docs/superpowers/specs/2026-11-04-attribution-write-targets-in-cache-design.md` (approved 2026-11-04). Bug `20927ccfe293c34e`; queue entry `resume-context-injection-remaining-work:CIW-10`; recon `bug-fix-session-log:W-157`.
+**Spec:** `docs/superpowers/specs/2026-11-04-attribution-write-targets-in-cache-design.md` (approved 2026-11-04). Bug `c8c8040d3735ae4c`; queue entry `resume-context-injection-remaining-work:CIW-10`; recon `bug-fix-session-log:W-157`.
 
 ## Global Constraints
 

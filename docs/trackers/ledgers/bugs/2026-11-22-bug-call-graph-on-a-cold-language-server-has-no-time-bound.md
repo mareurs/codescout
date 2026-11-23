@@ -125,6 +125,6 @@ A second live run on a binary with the per-hop debug lines (`3924d249a`) named t
 
 ## References
 
-- `47e51f455165c4ed`: the cost of the language server of a linked worktree (this bug is a symptom of the same cold start; its Fix section holds the first two runs).
+- `83450f3ddefa7387`: the cost of the language server of a linked worktree (this bug is a symptom of the same cold start; its Fix section holds the first two runs).
 - `d7072ed21959aca1` (archived, `mitigated`): the first navigation call after a post-compact flush pays the cold start. Its caveat says the 60 s timeout was never reproduced with the mux confirmed down. Here the mux was started by the call itself, so this is the same symptom under another trigger.
 - `scripts/probe-mcp-call.py`, `docs/PROBES.md`.
