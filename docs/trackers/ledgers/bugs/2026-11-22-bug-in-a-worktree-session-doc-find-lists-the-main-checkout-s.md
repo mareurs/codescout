@@ -64,6 +64,9 @@ Done in `16db23d52` (code, unit-tested; verified live 2026-11-19): the dispatche
 
 Open: (1) `rekey_prefix` and `event_create` also resolve through `resolve_write_target` and are not in `write_target_id`, so they carry neither field (`rekey_prefix` answers `artifact_id` with the shadow id); adding them changes guide routing, which `write_target_id`'s tests pin, so it needs its own decision; (2) the listing still shows main-checkout ids in a worktree session; (3) the tool description and the manual do not name `requested_id`; (4) `update_entry` was unit-tested only, not run live. The bug stays open until (1) and (2) are settled.
 
+Decision 2026-11-23 (operator): no more work on the overlay for (1) to (4). Spec v5 (`docs/superpowers/specs/2026-11-11-repo-relative-artifact-key-design.md` § Worktrees and machines) removes the overlay: a worktree builds its catalog view from its own files, the key is the filename stem, and git merges the writes, so no write changes an id. `resolve_write_target`, the shadow rows and `merge_worktree` go in Plan E7 (overlay and guard), which is not started (`docs/research/2026-11-22-artifact-identity-e5-e8-rescout.md` § E7; proposed order E5a, E5b, E6a, E6b, E7, E8a, E8b). Next action: close this entry as `superseded` when E7 lands. Reopen the work here only if E7 is deferred far past E6, or if a worktree write lands in an unexpected file with no `requested_id` in the answer.
+
+
 ## References
 
 - Found while updating the albert-feedback trackers on 2026-11-17 (ledger `albert-feedback`).
