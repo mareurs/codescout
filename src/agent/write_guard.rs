@@ -200,7 +200,48 @@ fn why_no_holder_record(path: &Path) -> &'static str {
 /// costs nothing on Unix.
 /// See `docs/issues/archive/2026-09-08-the-write-guard-holder-tests-fail-on-every-windows-lane.md`.
 pub fn holder_record_path(root: &Path) -> PathBuf {
-    root.join(".codescout").join("write.lock.holder")
+    holder_record_path_named(root, LockFile::Write)
+}
+
+/// Which lock file of a root a guard takes: its file and holder record under `.codescout/`, and the
+/// texts its refusals give.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum LockFile {
+    /// `write.lock`: the project write lock the write-tool gate (MCP) and the CLI's write commands
+    /// hold for a whole write call.
+    Write,
+    /// `checkout.lock`: the checkout write lock, held at a git root for the length of one
+    /// document write on a checkout that has opted in to the derived index (E6b-R22, R27). Taken
+    /// after the route's project lock.
+    Checkout,
+}
+
+/// The hint of every refusal of the checkout lock: who holds it and for how long.
+const CHECKOUT_LOCK_HINT: &str = "Another codescout process is writing a document of this \
+     checkout; it holds this lock for the length of one doc write. Retry.";
+
+/// The refusal of a checkout lock not taken in time, when no holder can be named.
+const CHECKOUT_LOCK_TIMEOUT: &str = "timed out waiting for the checkout lock";
+
+impl LockFile {
+    fn file_name(self) -> &'static str {
+        match self {
+            Self::Write => "write.lock",
+            Self::Checkout => "checkout.lock",
+        }
+    }
+
+    fn holder_name(self) -> &'static str {
+        match self {
+            Self::Write => "write.lock.holder",
+            Self::Checkout => "checkout.lock.holder",
+        }
+    }
+}
+
+/// [`holder_record_path`] for the lock file `which`: `.codescout/<file>.holder` under `root`.
+pub fn holder_record_path_named(root: &Path, which: LockFile) -> PathBuf {
+    root.join(".codescout").join(which.holder_name())
 }
 
 /// `12m10s` rather than `730s` — the measured hold in the bug this closes was
@@ -233,26 +274,58 @@ pub async fn acquire(
     timeout: Duration,
     holder: &str,
 ) -> Result<WriteGuard, RecoverableError> {
+    acquire_named(
+        LockFile::Write,
+        async_mutex,
+        file,
+        holder_path,
+        timeout,
+        holder,
+    )
+    .await
+}
+
+/// [`acquire`] for the lock file `which`, whose refusals give that lock's texts: the project write
+/// lock's name its holder's elapsed hold and what may legitimately hold it; the checkout lock's
+/// name the checkout lock and never `reindex`.
+async fn acquire_named(
+    which: LockFile,
+    async_mutex: Arc<AsyncMutex<()>>,
+    file: Arc<File>,
+    holder_path: PathBuf,
+    timeout: Duration,
+    holder: &str,
+) -> Result<WriteGuard, RecoverableError> {
     let start = Instant::now();
 
     // Phase 1: in-process async mutex, bounded by the total budget.
     let async_guard = match tokio::time::timeout(timeout, async_mutex.lock_owned()).await {
         Ok(g) => g,
         Err(_) => {
-            return Err(RecoverableError::with_hint(
-                "timed out waiting for in-process write lock",
-                "Another tool call is holding the project's write lock. Retry shortly.",
-            ));
+            return Err(match which {
+                LockFile::Write => RecoverableError::with_hint(
+                    "timed out waiting for in-process write lock",
+                    "Another tool call is holding the project's write lock. Retry shortly.",
+                ),
+                LockFile::Checkout => {
+                    RecoverableError::with_hint(CHECKOUT_LOCK_TIMEOUT, CHECKOUT_LOCK_HINT)
+                }
+            });
         }
     };
 
     // Phase 2: cross-process flock, bounded by whatever remains of the budget.
     let remaining = timeout.saturating_sub(start.elapsed());
     if remaining.is_zero() {
-        return Err(RecoverableError::with_hint(
-            "timed out before checking cross-process write lock",
-            "In-process queue exhausted the write-lock budget. Retry shortly.",
-        ));
+        return Err(match which {
+            LockFile::Write => RecoverableError::with_hint(
+                "timed out before checking cross-process write lock",
+                "In-process queue exhausted the write-lock budget. Retry shortly.",
+            ),
+            LockFile::Checkout => {
+                RecoverableError::with_hint(CHECKOUT_LOCK_TIMEOUT, CHECKOUT_LOCK_HINT)
+            }
+        });
     }
 
     let file_clone = file.clone();
@@ -275,8 +348,8 @@ pub async fn acquire(
     .unwrap_or(false);
 
     if !acquired {
-        return Err(match read_holder_record(&holder_path) {
-            Some((since_ms, held_by)) => RecoverableError::with_hint(
+        return Err(match (which, read_holder_record(&holder_path)) {
+            (LockFile::Write, Some((since_ms, held_by))) => RecoverableError::with_hint(
                 format!("write lock held by {held_by}"),
                 format!(
                     "Held for {}. Message the holder rather than retrying — a \
@@ -287,10 +360,17 @@ pub async fn acquire(
                     human_elapsed(since_ms)
                 ),
             ),
-            None => RecoverableError::with_hint(
+            (LockFile::Write, None) => RecoverableError::with_hint(
                 "another codescout instance is writing to this project",
                 why_no_holder_record(&holder_path),
             ),
+            (LockFile::Checkout, Some((_, held_by))) => RecoverableError::with_hint(
+                format!("checkout lock held by {held_by}"),
+                CHECKOUT_LOCK_HINT,
+            ),
+            (LockFile::Checkout, None) => {
+                RecoverableError::with_hint(CHECKOUT_LOCK_TIMEOUT, CHECKOUT_LOCK_HINT)
+            }
         });
     }
 
@@ -305,6 +385,37 @@ pub async fn acquire(
         holder_path,
         _async_guard: async_guard,
     })
+}
+
+/// Take the checkout write lock of the checkout at `git_root` (E6b-R22): `.codescout/checkout.lock`
+/// there, waiting up to `timeout`, which the caller takes from the project's
+/// `security.write_lock_timeout_secs` (R27). The in-process mutex is fresh: the flock is the
+/// exclusion, and a second open of the lock file in this process waits on the first as another
+/// process does. The guard releases the lock when dropped.
+pub(crate) async fn acquire_checkout_lock(
+    git_root: &Path,
+    timeout: Duration,
+    holder: &str,
+) -> Result<WriteGuard, RecoverableError> {
+    let file = open_lock_file_named(git_root, LockFile::Checkout).map_err(|e| {
+        RecoverableError::with_hint(
+            format!(
+                "the checkout lock `.codescout/checkout.lock` cannot be opened ({:?})",
+                e.kind()
+            ),
+            "Nothing has been written. `.codescout/checkout.lock` must be a regular file \
+             codescout can create and lock; a link there is refused.",
+        )
+    })?;
+    acquire_named(
+        LockFile::Checkout,
+        Arc::new(AsyncMutex::new(())),
+        file,
+        holder_record_path_named(git_root, LockFile::Checkout),
+        timeout,
+        holder,
+    )
+    .await
 }
 
 /// Open (or create) the lock file at `.codescout/write.lock` under `root`.
@@ -328,9 +439,14 @@ pub async fn acquire(
 /// the LEAF is checked: a link in a parent directory (`.codescout` itself) is still followed.
 /// docs/issues/2026-10-20-the-write-lock-holder-record-is-written-through-a-link.md
 pub fn open_lock_file(root: &Path) -> std::io::Result<Arc<File>> {
+    open_lock_file_named(root, LockFile::Write)
+}
+
+/// [`open_lock_file`] for the lock file `which` under `root`'s `.codescout/`, by the same rules.
+pub fn open_lock_file_named(root: &Path, which: LockFile) -> std::io::Result<Arc<File>> {
     let dir = root.join(".codescout");
     std::fs::create_dir_all(&dir)?;
-    let path = dir.join("write.lock");
+    let path = dir.join(which.file_name());
     let mut options = std::fs::OpenOptions::new();
     options.read(true).write(true).create(true).truncate(false);
     #[cfg(unix)]
@@ -695,6 +811,96 @@ mod tests {
             "must not report a lost race when no record was ever written — that is \
              the fix applied in the wrong direction: {rendered}"
         );
+    }
+
+    /// The checkout lock (E6b-R22) is its own file with its own holder record: holding the
+    /// project write lock does not hold it, and the reverse.
+    #[tokio::test]
+    async fn the_checkout_lock_and_the_write_lock_are_different_files() {
+        let dir = tempdir().unwrap();
+        let root = dir.path();
+        assert_ne!(
+            holder_record_path_named(root, LockFile::Write),
+            holder_record_path_named(root, LockFile::Checkout)
+        );
+        assert_eq!(
+            holder_record_path_named(root, LockFile::Write),
+            holder_record_path(root),
+            "the old function is the Write case"
+        );
+        assert_eq!(
+            holder_record_path_named(root, LockFile::Checkout),
+            root.join(".codescout/checkout.lock.holder")
+        );
+
+        let _write = acquire(
+            Arc::new(AsyncMutex::new(())),
+            open_lock_file(root).unwrap(),
+            holder_record_path(root),
+            Duration::from_secs(1),
+            "codescout:sid-w edit_file",
+        )
+        .await
+        .unwrap();
+        assert!(root.join(".codescout/write.lock").is_file());
+        let checkout = acquire_checkout_lock(root, Duration::from_millis(200), "codescout:sid-c")
+            .await
+            .unwrap_or_else(|e| panic!("the checkout lock is free: {}", e.message));
+        assert!(root.join(".codescout/checkout.lock").is_file());
+        // And the write lock is still held by the first guard: a second open contends.
+        let contended = acquire(
+            Arc::new(AsyncMutex::new(())),
+            open_lock_file_named(root, LockFile::Write).unwrap(),
+            holder_record_path(root),
+            Duration::from_millis(200),
+            "codescout:sid-x",
+        )
+        .await;
+        assert!(contended.is_err(), "the write lock is held");
+        drop(checkout);
+    }
+
+    /// A held checkout lock refuses with its own text: it names the holder and the checkout
+    /// lock, and never `reindex` (the write lock's hint does).
+    #[tokio::test]
+    async fn a_held_checkout_lock_refuses_with_its_own_text() {
+        let dir = tempdir().unwrap();
+        let root = dir.path();
+        let _held =
+            acquire_checkout_lock(root, Duration::from_secs(1), "codescout:sid-a doc.update")
+                .await
+                .unwrap_or_else(|e| panic!("uncontended: {}", e.message));
+
+        let err = match acquire_checkout_lock(root, Duration::from_millis(200), "codescout:sid-b")
+            .await
+        {
+            Ok(_) => panic!("a second open-file-description must contend"),
+            Err(e) => e,
+        };
+
+        assert_eq!(
+            err.message,
+            "checkout lock held by codescout:sid-a doc.update"
+        );
+        assert_eq!(
+            err.hint(),
+            Some(
+                "Another codescout process is writing a document of this checkout; it holds \
+                 this lock for the length of one doc write. Retry."
+            )
+        );
+        assert!(!format!("{} {:?}", err.message, err.guidance).contains("reindex"));
+
+        // With no holder record, the timeout text.
+        std::fs::write(holder_record_path_named(root, LockFile::Checkout), "").unwrap();
+        let err = match acquire_checkout_lock(root, Duration::from_millis(100), "codescout:sid-b")
+            .await
+        {
+            Ok(_) => panic!("still held"),
+            Err(e) => e,
+        };
+        assert_eq!(err.message, "timed out waiting for the checkout lock");
+        assert!(!format!("{} {:?}", err.message, err.guidance).contains("reindex"));
     }
 }
 /// `.codescout/write.lock.holder` is written by this process, but the path is inside the repository

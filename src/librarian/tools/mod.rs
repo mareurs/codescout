@@ -144,6 +144,12 @@ pub struct ToolContext {
     /// half of it (E4b2-R10, `derived::fanout::fanout_budget`). The adapter sets it per call from
     /// the project the server reads its timeout from; the default where none resolves.
     pub tool_timeout_secs: u64,
+    /// The `security.write_lock_timeout_secs` of the project this call resolves to: how long a
+    /// `doc` write on an opted-in checkout waits for the checkout write lock (E6b-R27), the wait of
+    /// the route's own project lock, so the librarian never reads a lock root itself. The MCP
+    /// adapter sets it per call (`derive_ctx`), the CLI where it builds its context
+    /// (`cli::open_ctx_with`); the default where none resolves.
+    pub write_lock_timeout_secs: u64,
     /// The rollback switch of the derived write arm (E6a-R1): `true` closes [`derived_writes_open`]
     /// for every call of this context, so a write takes the old arm. Resolved once from
     /// `CODESCOUT_DERIVED_WRITES` where the production context is built
@@ -262,6 +268,7 @@ pub(crate) struct TestToolContextBuilder {
     temp_guard: Option<crate::librarian::tools::temp_write_guard::TempGuardEnv>,
     derived: DerivedSource,
     tool_timeout_secs: u64,
+    write_lock_timeout_secs: u64,
     derived_writes_off: bool,
 }
 
@@ -280,6 +287,7 @@ impl TestToolContextBuilder {
             temp_guard: None,
             derived: DerivedSource::Absent,
             tool_timeout_secs: crate::config::project::DEFAULT_TOOL_TIMEOUT_SECS,
+            write_lock_timeout_secs: crate::config::project::DEFAULT_WRITE_LOCK_TIMEOUT_SECS,
             derived_writes_off: false,
         }
     }
@@ -345,6 +353,13 @@ impl TestToolContextBuilder {
         self
     }
 
+    /// The project's `security.write_lock_timeout_secs` instead of the default: a `doc` write on an
+    /// opted-in checkout waits that long for the checkout lock.
+    pub(crate) fn with_write_lock_timeout_secs(mut self, secs: u64) -> Self {
+        self.write_lock_timeout_secs = secs;
+        self
+    }
+
     /// The fields existed from the start; only these setters were missing, which is
     /// why `reindex`'s embedding paths had no coverage at this layer — its own test
     /// says so: *"`TestToolContextBuilder` has no `with_embedding` setter today"*.
@@ -404,6 +419,7 @@ impl TestToolContextBuilder {
             progress: None,
             derived: self.derived,
             tool_timeout_secs: self.tool_timeout_secs,
+            write_lock_timeout_secs: self.write_lock_timeout_secs,
             derived_writes_off: self.derived_writes_off,
         }
     }

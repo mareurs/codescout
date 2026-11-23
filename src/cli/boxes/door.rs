@@ -13,7 +13,8 @@
 //!
 //! The door also implements [`DocDoor::set_anchors`], the one seam that writes a decision's
 //! reserved `anchors` key: it calls the in-crate writer of
-//! [`crate::librarian::tools::lifecycle_anchors`], which takes no lock either.
+//! [`crate::librarian::tools::lifecycle_anchors`] under the checkout write lock of an opted-in
+//! checkout, the lock every `doc` write takes (E6b-R27).
 
 use std::path::{Path, PathBuf};
 use std::sync::Arc;
@@ -72,8 +73,21 @@ impl DocDoor for LibrarianDoor<'_> {
     }
     /// The in-crate writer of the anchors ([`write_anchors`]) on this door's context. Its refusal
     /// is bridged to the host `RecoverableError`, as [`DocDoor::call`] bridges `doc`'s. `id` is a
-    /// key (or a hex id) where [`DocDoor::addresses_by_key`], else an old catalog id.
+    /// key (or a hex id) where [`DocDoor::addresses_by_key`], else an old catalog id. On an
+    /// opted-in checkout the write holds the checkout write lock of the session's git root, as
+    /// every `doc` write does (E6b-R27).
     async fn set_anchors(&self, id: &str, anchors: &[Anchor]) -> Result<Value> {
+        let _checkout = match crate::librarian::tools::derived_checkout(self.ctx) {
+            Ok(Some(project)) => Some(
+                crate::agent::acquire_checkout_lock(
+                    &project.git_root,
+                    std::time::Duration::from_secs(self.ctx.write_lock_timeout_secs),
+                    "box.set_anchors",
+                )
+                .await?,
+            ),
+            _ => None,
+        };
         write_anchors(self.ctx, id, anchors)
             .await
             .map_err(bridge_recoverable_error)

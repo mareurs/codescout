@@ -83,6 +83,8 @@ crates/*/.codescout/usage-lock-holds.log
 crates/*/.codescout/workspace.toml
 crates/*/.codescout/write.lock
 crates/*/.codescout/write.lock.holder
+crates/*/.codescout/checkout.lock
+crates/*/.codescout/checkout.lock.holder
 /.codescout/debug.log*
 /.codescout/diagnostic-*.log
 # the derived catalog of this checkout: built by `codescout cutover build`, derivable from git
@@ -140,6 +142,10 @@ docs/**/.codescout/
 # rule above is an exact match, not a prefix, so `write.lock.holder` slips past it
 # and would otherwise be committed.
 .codescout/write.lock.holder
+# The checkout write lock a document write of an opted-in checkout holds at its git root, and its
+# holder record (separate for the same reason).
+.codescout/checkout.lock
+.codescout/checkout.lock.holder
 /.codescout/call_edges.db
 # Runtime / session files
 .codescout/cc_session_id

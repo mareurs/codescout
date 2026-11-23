@@ -196,6 +196,19 @@ async fn call_tool_timeout_secs(ctx: &crate::tools::ToolContext) -> u64 {
         .unwrap_or(crate::config::project::DEFAULT_TOOL_TIMEOUT_SECS)
 }
 
+/// The `security.write_lock_timeout_secs` of the project a librarian call resolves to (its
+/// `workspace=` pin, else the active project), the value the server's project lock of the call
+/// waits (`server.rs`, `with_project_at` on the same pin): a `doc` write's checkout lock waits it
+/// too (E6b-R27). The default where no project resolves.
+async fn call_write_lock_timeout_secs(ctx: &crate::tools::ToolContext) -> u64 {
+    ctx.agent
+        .with_project_at(ctx.workspace_override.as_deref(), |p| {
+            Ok(p.config.security.write_lock_timeout_secs)
+        })
+        .await
+        .unwrap_or(crate::config::project::DEFAULT_WRITE_LOCK_TIMEOUT_SECS)
+}
+
 /// `Some("$.body")` when a buffered librarian result is a **scoped** read, `None` to leave
 /// the general heuristic in place.
 ///
@@ -517,6 +530,7 @@ impl crate::tools::Tool for LibrarianAdapter {
             active_root.as_deref(),
             ctx.progress.clone(),
             call_tool_timeout_secs(ctx).await,
+            call_write_lock_timeout_secs(ctx).await,
         );
         // Best-effort, throttled (24h) catalog GC reconcile — piggybacks on the
         // first librarian call per session/interval rather than the literal
@@ -549,6 +563,7 @@ impl crate::tools::Tool for LibrarianAdapter {
             active_root.as_deref(),
             None,
             crate::config::project::DEFAULT_TOOL_TIMEOUT_SECS,
+            crate::config::project::DEFAULT_WRITE_LOCK_TIMEOUT_SECS,
         );
         crate::librarian::tools::derived_writes_open(&lib_ctx).is_ok_and(|open| open.is_some())
     }
@@ -698,14 +713,16 @@ impl LibrarianAdapter {
 
     /// Build a fresh `LibToolContext` for a single tool call, using the
     /// host's currently-active project to derive `current_project`. The
-    /// catalog/workspace/rules/embedding stay shared with the boot-time ctx; `tool_timeout_secs` is
-    /// the call's own bound ([`call_tool_timeout_secs`] in `call`), a parameter so no caller can
-    /// leave the boot context's in place.
+    /// catalog/workspace/rules/embedding stay shared with the boot-time ctx; `tool_timeout_secs` and
+    /// `write_lock_timeout_secs` are the call's own ([`call_tool_timeout_secs`] and
+    /// [`call_write_lock_timeout_secs`] in `call`), parameters so no caller can leave the boot
+    /// context's in place.
     fn derive_ctx(
         &self,
         active: Option<&std::path::Path>,
         progress: Option<Arc<crate::tools::progress::ProgressReporter>>,
         tool_timeout_secs: u64,
+        write_lock_timeout_secs: u64,
     ) -> LibToolContext {
         let current_project = active.and_then(|p| match std::fs::canonicalize(p) {
             Ok(abs_path) => {
@@ -764,6 +781,7 @@ impl LibrarianAdapter {
             // the old catalog on every MCP call while every test of the constructor passed.
             derived: self.ctx.derived,
             tool_timeout_secs,
+            write_lock_timeout_secs,
             // Carried over like `derived`: the switch is resolved once at startup, never per call.
             derived_writes_off: self.ctx.derived_writes_off,
         }
@@ -1365,7 +1383,7 @@ pub(crate) fn bridge_recoverable_error(e: anyhow::Error) -> anyhow::Error {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::config::project::DEFAULT_TOOL_TIMEOUT_SECS;
+    use crate::config::project::{DEFAULT_TOOL_TIMEOUT_SECS, DEFAULT_WRITE_LOCK_TIMEOUT_SECS};
     use crate::tools::Tool as _;
     use serde_json::json;
 
@@ -2884,7 +2902,12 @@ mod tests {
             ctx,
         };
 
-        let derived = adapter.derive_ctx(Some(&wt), None, DEFAULT_TOOL_TIMEOUT_SECS);
+        let derived = adapter.derive_ctx(
+            Some(&wt),
+            None,
+            DEFAULT_TOOL_TIMEOUT_SECS,
+            DEFAULT_WRITE_LOCK_TIMEOUT_SECS,
+        );
         let cp = derived
             .current_project
             .as_deref()
@@ -2915,7 +2938,12 @@ mod tests {
             ctx,
         };
 
-        let derived = adapter.derive_ctx(Some(tmp.path()), None, DEFAULT_TOOL_TIMEOUT_SECS);
+        let derived = adapter.derive_ctx(
+            Some(tmp.path()),
+            None,
+            DEFAULT_TOOL_TIMEOUT_SECS,
+            DEFAULT_WRITE_LOCK_TIMEOUT_SECS,
+        );
         let cp = derived
             .current_project
             .as_deref()
@@ -2959,14 +2987,24 @@ mod tests {
             assert_eq!(adapter.ctx.derived, expected);
             assert_eq!(
                 adapter
-                    .derive_ctx(Some(tmp.path()), None, DEFAULT_TOOL_TIMEOUT_SECS)
+                    .derive_ctx(
+                        Some(tmp.path()),
+                        None,
+                        DEFAULT_TOOL_TIMEOUT_SECS,
+                        DEFAULT_WRITE_LOCK_TIMEOUT_SECS
+                    )
                     .derived,
                 expected,
                 "the per-call context carries the boot context's source"
             );
             assert_eq!(
                 adapter
-                    .derive_ctx(None, None, DEFAULT_TOOL_TIMEOUT_SECS)
+                    .derive_ctx(
+                        None,
+                        None,
+                        DEFAULT_TOOL_TIMEOUT_SECS,
+                        DEFAULT_WRITE_LOCK_TIMEOUT_SECS
+                    )
                     .derived,
                 expected
             );
@@ -2998,14 +3036,24 @@ mod tests {
             assert_eq!(adapter.ctx.derived_writes_off, expected);
             assert_eq!(
                 adapter
-                    .derive_ctx(Some(tmp.path()), None, DEFAULT_TOOL_TIMEOUT_SECS)
+                    .derive_ctx(
+                        Some(tmp.path()),
+                        None,
+                        DEFAULT_TOOL_TIMEOUT_SECS,
+                        DEFAULT_WRITE_LOCK_TIMEOUT_SECS
+                    )
                     .derived_writes_off,
                 expected,
                 "the per-call context carries the boot context's switch"
             );
             assert_eq!(
                 adapter
-                    .derive_ctx(None, None, DEFAULT_TOOL_TIMEOUT_SECS)
+                    .derive_ctx(
+                        None,
+                        None,
+                        DEFAULT_TOOL_TIMEOUT_SECS,
+                        DEFAULT_WRITE_LOCK_TIMEOUT_SECS
+                    )
                     .derived_writes_off,
                 expected
             );
@@ -3051,7 +3099,12 @@ mod tests {
             ctx,
         };
 
-        let derived = adapter.derive_ctx(Some(&wt), None, DEFAULT_TOOL_TIMEOUT_SECS);
+        let derived = adapter.derive_ctx(
+            Some(&wt),
+            None,
+            DEFAULT_TOOL_TIMEOUT_SECS,
+            DEFAULT_WRITE_LOCK_TIMEOUT_SECS,
+        );
         let cp = derived
             .current_project
             .as_deref()
@@ -3090,7 +3143,12 @@ mod tests {
         std::fs::write(&workspace, "").unwrap();
 
         let adapter = adapter_for_test();
-        let server = adapter.derive_ctx(Some(&root), None, DEFAULT_TOOL_TIMEOUT_SECS);
+        let server = adapter.derive_ctx(
+            Some(&root),
+            None,
+            DEFAULT_TOOL_TIMEOUT_SECS,
+            DEFAULT_WRITE_LOCK_TIMEOUT_SECS,
+        );
         assert_eq!(
             server
                 .current_project
@@ -3168,8 +3226,12 @@ mod tests {
             Arc::new(NullSink),
             rmcp::model::NumberOrString::Number(7),
         );
-        let derived =
-            adapter.derive_ctx(Some(tmp.path()), Some(reporter), DEFAULT_TOOL_TIMEOUT_SECS);
+        let derived = adapter.derive_ctx(
+            Some(tmp.path()),
+            Some(reporter),
+            DEFAULT_TOOL_TIMEOUT_SECS,
+            DEFAULT_WRITE_LOCK_TIMEOUT_SECS,
+        );
         assert!(
             derived.progress.is_some(),
             "derive_ctx must carry the caller's progress reporter onto the librarian \
@@ -3181,7 +3243,12 @@ mod tests {
         // notification, which crashed Claude Code 2.x. `None` in must stay `None` out —
         // never synthesized from the request id.
         // docs/issues/archive/2026-06-14-progress-notifications-unsolicited-token.md
-        let derived_none = adapter.derive_ctx(Some(tmp.path()), None, DEFAULT_TOOL_TIMEOUT_SECS);
+        let derived_none = adapter.derive_ctx(
+            Some(tmp.path()),
+            None,
+            DEFAULT_TOOL_TIMEOUT_SECS,
+            DEFAULT_WRITE_LOCK_TIMEOUT_SECS,
+        );
         assert!(
             derived_none.progress.is_none(),
             "a caller that sent no progress token must yield no reporter"
@@ -3325,6 +3392,46 @@ mod tests {
         .unwrap();
         let ctx = core_ctx_for_guard(&root).await;
         assert_eq!(call_tool_timeout_secs(&ctx).await, 7);
+    }
+
+    /// E6b-R27: the per-call context carries the `security.write_lock_timeout_secs` of the project
+    /// the call resolves to, the value the server's project lock waits, so the checkout lock of a
+    /// `doc` write waits the same; the default where the project sets none.
+    // mutation: return the default whatever the project says, or drop the value in `derive_ctx`.
+    #[tokio::test]
+    async fn the_per_call_context_carries_the_projects_write_lock_timeout() {
+        let tmp = tempfile::tempdir().unwrap();
+        let root = tmp.path().join("p");
+        std::fs::create_dir_all(root.join(".codescout")).unwrap();
+        std::fs::write(
+            root.join(".codescout/project.toml"),
+            "[project]\nname = \"p\"\n\n[security]\nwrite_lock_timeout_secs = 3\n",
+        )
+        .unwrap();
+        let ctx = core_ctx_for_guard(&root).await;
+        let secs = call_write_lock_timeout_secs(&ctx).await;
+        assert_eq!(secs, 3);
+        let adapter = adapter_for_test();
+        assert_eq!(
+            adapter
+                .derive_ctx(Some(&root), None, DEFAULT_TOOL_TIMEOUT_SECS, secs)
+                .write_lock_timeout_secs,
+            3,
+            "derive_ctx carries the call's value"
+        );
+
+        let plain = tmp.path().join("q");
+        std::fs::create_dir_all(plain.join(".codescout")).unwrap();
+        std::fs::write(
+            plain.join(".codescout/project.toml"),
+            "[project]\nname = \"q\"\n",
+        )
+        .unwrap();
+        let ctx = core_ctx_for_guard(&plain).await;
+        assert_eq!(
+            call_write_lock_timeout_secs(&ctx).await,
+            crate::config::project::DEFAULT_WRITE_LOCK_TIMEOUT_SECS
+        );
     }
 
     /// E4b2-R10 through `call`: the fan-out of an umbrella `find` waits half of the project's

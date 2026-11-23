@@ -3981,6 +3981,7 @@ mod tests {
             progress: None,
             derived: crate::librarian::tools::DerivedSource::Absent,
             tool_timeout_secs: crate::config::project::DEFAULT_TOOL_TIMEOUT_SECS,
+            write_lock_timeout_secs: crate::config::project::DEFAULT_WRITE_LOCK_TIMEOUT_SECS,
             derived_writes_off: false,
             embedding: None,
             artifact_store: None,

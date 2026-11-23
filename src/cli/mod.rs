@@ -86,17 +86,31 @@ pub async fn open_ctx(opts: &CommonOpts) -> Result<crate::librarian::tools::Tool
 
 /// The CLI's context for `env`: the shared bootstrap's, as the MCP server builds it, so the CLI
 /// reads a checkout's derived index in a repository that has opted in (E4c1-R7) and the old catalog
-/// elsewhere. Two things differ from a server call and are the CLI's own: `current_project` is
+/// elsewhere. Three things differ from a server call and are the CLI's own: `current_project` is
 /// resolved from the process's canonicalised `cwd` (or `--project`) rather than the host's active
 /// project, with umbrellas from the global registry only (the server also reads the project's own
-/// `.codescout/workspace.toml`), and `tool_timeout_secs` is the default.
+/// `.codescout/workspace.toml`); `tool_timeout_secs` is the default; and `write_lock_timeout_secs`
+/// is the `security.write_lock_timeout_secs` of the project whose lock the CLI's write commands take
+/// (`write_lock::lock_root`), so a `doc` write's checkout lock waits what its project lock waits
+/// (E6b-R27). A project file that does not load leaves the default; `write_lock::take` refuses
+/// the write on it.
 pub(crate) async fn open_ctx_with(
     env: &crate::librarian::LibrarianEnv,
 ) -> Result<crate::librarian::tools::ToolContext> {
     let lsp = crate::lsp::LspManager::new_arc();
-    crate::librarian::build_tool_context_with(lsp, env)
+    let mut ctx = crate::librarian::build_tool_context_with(lsp, env)
         .await
-        .context("opening librarian tool context")
+        .context("opening librarian tool context")?;
+    if let Some(cp) = ctx.current_project.as_deref() {
+        let root = write_lock::lock_root(cp);
+        match crate::config::project::ProjectConfig::load_or_default(&root) {
+            Ok(config) => ctx.write_lock_timeout_secs = config.security.write_lock_timeout_secs,
+            Err(e) => {
+                tracing::warn!("the project's write-lock timeout could not be read: {e:#}")
+            }
+        }
+    }
+    Ok(ctx)
 }
 
 /// Resolve a CLI string that may be `@<path>`, `-` (stdin), or a literal value.

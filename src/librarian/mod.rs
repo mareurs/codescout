@@ -605,6 +605,9 @@ pub async fn build_tool_context_with(
         derived: tools::DerivedSource::Checkout,
         // The boot context answers no call; `derive_ctx` sets each call's from its project.
         tool_timeout_secs: crate::config::project::DEFAULT_TOOL_TIMEOUT_SECS,
+        // Likewise: `derive_ctx` sets each MCP call's, and the CLI sets its own from the project
+        // (`cli::open_ctx_with`).
+        write_lock_timeout_secs: crate::config::project::DEFAULT_WRITE_LOCK_TIMEOUT_SECS,
         // The rollback switch of the derived write arm, as `from_env` read it; `derive_ctx`
         // carries it into each call's context.
         derived_writes_off: env.derived_writes_off,

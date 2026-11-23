@@ -1989,3 +1989,65 @@ fn doc_link_and_augment_print_ok_in_human_mode_in_an_opted_in_repository() {
         "{augmented}"
     );
 }
+
+/// E6b-R27: two CLI processes whose project write locks are different files (a project at the
+/// repository root and one at `sub/`, whose own `.codescout/project.toml` makes it its lock root)
+/// still write one document of their opted-in checkout one at a time: each takes the checkout lock
+/// of the git root. Two streams of ten `call doc` updates, each adding its own line, keep all twenty.
+#[test]
+fn two_processes_with_different_project_locks_never_lose_an_update() {
+    let tmp = TempDir::new().unwrap();
+    let project_toml = "[project]\nname = \"t\"\n\n[security]\nwrite_lock_timeout_secs = 60\n";
+    let root = opted_in_repo(
+        &tmp,
+        &[
+            (
+                "docs/log.md",
+                "---\nkind: note\ntitle: Log\nstatus: active\n---\n# Log\n\n## Entries\n\n- start\n",
+            ),
+            (".codescout/project.toml", project_toml),
+            ("sub/.codescout/project.toml", project_toml),
+        ],
+    );
+    let sub = root.join("sub");
+
+    let stream = |name: &str, project: &std::path::Path| {
+        for i in 0..10 {
+            let input = serde_json::json!({
+                "action": "update", "id": "log",
+                "patch": {"body_edits": [{
+                    "heading": "## Entries", "action": "insert_after",
+                    "content": format!("- {name}-{i}\n"),
+                }]},
+            });
+            let out = run_cmd(&tmp)
+                .current_dir(project)
+                .env("LIBRARIAN_CWD", project)
+                .args(["call", "doc", &input.to_string()])
+                .output()
+                .expect("run codescout");
+            let stdout = String::from_utf8_lossy(&out.stdout);
+            assert!(
+                out.status.success() && !stdout.contains("\"error\""),
+                "{name}-{i}: {stdout}{}",
+                String::from_utf8_lossy(&out.stderr)
+            );
+        }
+    };
+    std::thread::scope(|s| {
+        s.spawn(|| stream("a", &root));
+        s.spawn(|| stream("b", &sub));
+    });
+
+    let text = std::fs::read_to_string(root.join("docs/log.md")).unwrap();
+    let mut lost = Vec::new();
+    for name in ["a", "b"] {
+        for i in 0..10 {
+            let line = format!("- {name}-{i}\n");
+            if !text.contains(&line) {
+                lost.push(line);
+            }
+        }
+    }
+    assert!(lost.is_empty(), "lost updates {lost:?} in:\n{text}");
+}

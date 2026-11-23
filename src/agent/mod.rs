@@ -8,7 +8,8 @@ mod existing_root_tests;
 mod write_guard;
 #[allow(unused_imports)]
 pub(crate) use write_guard::{
-    acquire as acquire_write_guard, holder_record_path, open_lock_file, WriteGuard,
+    acquire as acquire_write_guard, acquire_checkout_lock, holder_record_path,
+    holder_record_path_named, open_lock_file, open_lock_file_named, LockFile, WriteGuard,
 };
 
 use anyhow::{Context, Result};

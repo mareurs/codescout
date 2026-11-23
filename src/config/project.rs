@@ -300,7 +300,7 @@ impl Default for SecuritySection {
             file_write_enabled: true,
             indexing_enabled: true,
             shell_dangerous_patterns: Vec::new(),
-            write_lock_timeout_secs: 5,
+            write_lock_timeout_secs: DEFAULT_WRITE_LOCK_TIMEOUT_SECS,
             max_index_bytes: default_max_index_bytes(),
         }
     }
@@ -314,8 +314,12 @@ fn default_true() -> bool {
     true
 }
 
+/// The default wait for a write lock (`SecuritySection::write_lock_timeout_secs`).
+// cap-class: NOT_A_CAP — default wall-clock bound on waiting for a lock; picks when a write is refused, never what a result contains
+pub const DEFAULT_WRITE_LOCK_TIMEOUT_SECS: u64 = 5;
+
 fn default_write_lock_timeout() -> u64 {
-    5
+    DEFAULT_WRITE_LOCK_TIMEOUT_SECS
 }
 
 fn default_max_index_bytes() -> u64 {
