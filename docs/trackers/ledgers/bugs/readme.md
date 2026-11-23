@@ -61,7 +61,7 @@ Search first: `codescout box bugs find "<words>"`. Then `codescout box bugs add 
 
 ## How an entry ends
 
-A `fixed` or `mitigated` entry needs a `## Fix provenance` section with two bullets: `- **SHA:** <sha> (<branch>)` and `- **patch-id:** <id>` (`git show <sha> | git patch-id --stable`). With no commit at all, set `no_fix_commit` to the reason. Set `unverified` to what is not established; discharge it with CLEARED, REFUTED, RESOLVED or WITHDRAWN as its first word.
+A `fixed` or `mitigated` entry needs a `## Fix provenance` section with two bullets: `- **SHA:** <sha> (<branch>)` and `- **patch-id:** <id>` (`codescout box bugs provenance <entry> <sha>` writes both). With no commit at all, set `no_fix_commit` to the reason. Set `unverified` to what is not established; discharge it with CLEARED, REFUTED, RESOLVED or WITHDRAWN as its first word.
 
 ## Entry template
 
