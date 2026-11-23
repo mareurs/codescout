@@ -1,0 +1,24 @@
+---
+kind: entry
+status: inbox
+title: 'no verb of the adr box changes a field of an entry: edit takes only old and new, so revisit_by, confidence, source and title are fixed once filed'
+created: 2026-11-23
+entry_kind: friction
+friction_kind: other
+log:
+- '2026-11-23 inbox created codescout:8ad21061-c9f3-4a3a-8d6a-8f7d4017da16'
+session: 8ad21061-c9f3-4a3a-8d6a-8f7d4017da16
+severity: low
+status_since: 2026-11-23
+tool: box adr edit
+---
+
+Seen 2026-11-23 while closing the gate build-cache proposal. `codescout box adr edit <entry> {"fields":{"confidence":"medium"}}` and `... {"fields":{"revisit_by":"2026-12-14"}}` both end in `NOT DONE — `fields` is not a key of `edit`; the keys are: old, new`, and `--text confidence -` ends in the same refusal with `confidence`. The body of a decision in force can be edited (old/new worked), and `close` and `reaffirm` change status and anchors, but no verb changes a frontmatter field. Cases that need it in the adr box: a proposal whose revisit date must move (the date is only given at filing, and `close` drops it); a wrong `confidence` or `source` after filing; a `title` with a typo. Today the only way is a hand edit of the file, which skips the log line the verbs write. Same class as the general friction d71dc2b92470 (no box verb can discharge a frontmatter field such as unverified); this one adds the adr fields and that `add` does not take the JSON as @file either (`NOT DONE — unexpected argument(s): @<path>`). Wanted: an `edit` form that sets one declared field of the readme and writes the log line, or a `set <entry> <field> <value>` verb.
+
+## Evidence (auto)
+
+- row 423216 · call:box · - · 2026-11-23 07:25:30.134 · exit code 2: no verb "note" in the root box; core verbs: add check close decisions edit end find help list now promote reaffirm show supersede timeline; verbs of the box: measure repoint
+- row 423213 · call:box adr/edit · - · 2026-11-23 07:25:25.009 · exit code 2: `fields` is not a key of `edit`; the keys are: old, new
+- row 423212 · call:box adr/edit · - · 2026-11-23 07:25:24.973 · exit code 2: `confidence` is not a key of `edit`; the keys are: old, new
+- row 423211 · call:box adr/edit · - · 2026-11-23 07:25:24.937 · exit code 2: `fields` is not a key of `edit`; the keys are: old, new
+- row 423186 · run_command · - · 2026-11-23 07:07:03.620 · the heredoc `<<PY` is unquoted, so the shell runs backticks and expands `$` in its body before codescout reads it — hint: Put the body after the command with a quoted delimiter, and keep the JSON in s
