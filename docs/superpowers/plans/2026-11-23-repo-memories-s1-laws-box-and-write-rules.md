@@ -1,0 +1,208 @@
+# Repo memories S1 and S1.5 (laws box, entry cap, anchors, duplicate check) Implementation Plan
+
+> **For agentic workers:** REQUIRED SUB-SKILL: Use superpowers:subagent-driven-development (recommended) or superpowers:executing-plans to implement this plan task-by-task. Steps use checkbox (`- [ ]`) syntax for tracking.
+
+**Goal:** Make box entries a usable home for repo memory: a readme can cap the size of an entry and declare which kinds hold anchors, a write states its contract and catches near-duplicates, and the topic `gotchas` becomes a `laws` box of anchored entries.
+
+**Architecture:** Every rule goes into the one implementation that both routes (CLI `codescout box` and MCP `memory(box=…)`) already share: `file_entry` and `rewrite_entry` in `src/memory/intent/boxes.rs`, the readme parser in `src/librarian/lifecycle/schema.rs`, and the anchor writer in `src/librarian/tools/lifecycle_anchors.rs`. The layering cycle between `src/memory/intent/boxes.rs` and `src/cli/boxes/read.rs` is closed first, because the new rules add reads in that module.
+
+**Tech Stack:** Rust (tokio, serde_json), the librarian catalog and `doc` door, Python 3 (`-I`) for the measurement scripts.
+
+**Spec:** the proposal `docs/trackers/ledgers/adr/2026-11-23-repo-memories-live-in-boxes-only-with-an-entry-cap-a.md` (steps S1 and S1.5). Evidence and code facts: `docs/trackers/memory-architecture-session-log.md` (F-1 to F-4). Read both before Task 1.
+
+**Out of scope:** S2 (delivery at the edit), S3 to S5 (moving other topics), and box writes from a linked worktree (`docs/trackers/temp/box-writes-from-a-linked-worktree.md`, explored in another session). Run every write task in the main checkout.
+
+## Global Constraints
+
+- Every text of the repository is in English (CLAUDE.md).
+- An expected failure is a `RecoverableError` (here through `refuse(message, hint)` in `boxes.rs`); a bug is `anyhow::bail!`.
+- A refusal writes nothing. A refusal names what the box declares and the route that works.
+- The cap counts UTF-8 **bytes** of the entry body (frontmatter excluded), not characters.
+- A readme without `entry_cap` has no cap. A readme without `anchored_kinds` anchors `decision` only. Existing boxes keep their behaviour.
+- No new parameter in the `memory` tool schema: every schema byte counts against `TOOL_SURFACE_CHAR_BUDGET` (`src/server.rs`, test `tool_surface_under_budget`). So `distinct_from` travels inside `fields` on the MCP route and as a top-level JSON key on the CLI route, and `file_entry` removes it before `doc(create)`.
+- Targeted tests: `scripts/with-slot.sh cargo test --lib -- <filter>`. Before the final commit: `./scripts/gate.sh`.
+- Commit by pathspec, as `docs/conventions/shared-checkout-commit-sequence.md` step 4 says: `git add <paths>`, `git diff --cached --name-only`, `git commit -m "…" -- <paths>`.
+
+## Review Focus
+
+1. An entry already over its cap gets a small edit that does not grow it: the edit must pass (a cap blocks growth, not repair). Test in Task 4.
+2. A split on `add` whose child title equals a live entry's title, or whose one section alone is over the cap: nothing is written, and the refusal names the section. Tests in Task 4.
+3. No embedder: the meaning layer is skipped, the write goes through, and the answer says why the layer was skipped. Test in Task 7.
+4. `distinct_from` names a key that is not among the high matches: the write is still refused for the high match it does not name. Test in Task 7.
+5. A body of multi-byte text near the cap: the cap counts bytes. Test in Task 4.
+
+---
+
+### Task 1: Close the cycle between the box domain module and the CLI
+
+**Files:**
+- Create: `src/librarian/lifecycle/listing.rs`
+- Modify: `src/librarian/lifecycle/mod.rs` (add `pub mod listing;`)
+- Modify: `src/cli/boxes/read.rs:48-76,119-134` (remove `Row`, `rows`, `unparsed_only`, `unread_json`; import them from `listing`)
+- Modify: `src/memory/intent/boxes.rs:334,366,858` (call `crate::librarian::lifecycle::listing::…` in place of `crate::cli::boxes::read::…`)
+- Test: `src/librarian/lifecycle/listing.rs` (moved tests), `tests/` none
+
+**Interfaces:**
+- Produces: `pub struct Row<'a> { pub node: &'a EntryNode, pub live: bool }` (same fields as today's `read::Row`; take the entry node type from the current definition at `read.rs:48-52`), `pub fn rows(loaded: &LoadedCollection) -> Vec<Row<'_>>`, `pub fn unparsed_only(loaded: &LoadedCollection) -> Vec<&String>`, `pub fn unread_json(unread: &[Unread]) -> Vec<serde_json::Value>`. Bodies move unchanged.
+
+- [ ] **Step 1: Write the failing guard test** `memory_intent_imports_nothing_from_the_cli` in `src/memory/intent/boxes.rs` tests: read every `*.rs` under `src/memory/` with `std::fs::read_to_string` (walk with `walkdir`, already a dependency) and assert no file contains `crate::cli::`. The assertion message names the file and says "move the shared piece into `librarian::lifecycle`".
+- [ ] **Step 2: Run it:** `scripts/with-slot.sh cargo test --lib -- memory_intent_imports_nothing_from_the_cli`. Expected: FAIL naming `src/memory/intent/boxes.rs`.
+- [ ] **Step 3: Move** the four items and the test `rows_run_newest_created_first_and_key_breaks_a_tie` (`read.rs:1510-1522`) into `listing.rs`; point the three call sites and `read.rs` at it.
+- [ ] **Step 4: Run** `scripts/with-slot.sh cargo test --lib -- listing:: boxes:: memory::intent` . Expected: PASS, the guard included.
+- [ ] **Step 5: Close the residual.** First file points 2 and 3 of the residual (`linked_worktree` re-derives `CurrentProject`; `DocDoor.root()` differs between routes) as one new residual with `codescout box residuals add --kind residual`. Then `codescout box residuals close box-domain-module-memory-intent done --text reason -` with one paragraph: point 1 is fixed by this commit; points 2 and 3 moved to the new residual (name its key). Then commit `src/librarian/lifecycle/listing.rs src/librarian/lifecycle/mod.rs src/cli/boxes/read.rs src/memory/intent/boxes.rs` and the residual files with `refactor(box): rows and the liveness rule move to librarian::lifecycle::listing, so memory::intent no longer imports the CLI`.
+
+### Task 2: Readme keys `entry_cap` and `anchored_kinds`
+
+**Files:**
+- Modify: `src/librarian/lifecycle/schema.rs` (constants near `:176-189`, `SCHEMA_KEYS` at `:192`, `CollectionSchema` at `:93-117`, `parse_schema` at `:461`, parsers beside `parse_hot_cap` at `:400`)
+- Test: `src/librarian/lifecycle/schema.rs` tests; `src/librarian/tools/readme_extra_key_tests.rs`
+
+**Interfaces:**
+- Produces: `pub const KEY_ENTRY_CAP: &str = "entry_cap";`, `pub const KEY_ANCHORED_KINDS: &str = "anchored_kinds";`, `SCHEMA_KEYS: [&str; 16]` (the two new keys last), `CollectionSchema.entry_cap: Option<u32>` (bytes), `CollectionSchema.anchored_kinds: Vec<String>` (empty when the key is absent), and `impl CollectionSchema { pub fn holds_anchors(&self, kind: &str) -> bool }` (true for `decision` when `anchored_kinds` is empty, else true when the list holds `kind`).
+
+- [ ] **Step 1: Write the failing tests** in `schema.rs` tests, in the style of `hot_view_keys_parse` (`:583`):
+  - `entry_cap_parses_as_bytes`: `{LEDGER}entry_cap: 8192\n` gives `Some(8192)`; no key gives `None`.
+  - `a_bad_entry_cap_is_malformed_naming_the_key`: `entry_cap: 0`, `entry_cap: 8KB`, `entry_cap: -1` each give an error whose text contains `entry_cap`.
+  - `anchored_kinds_must_be_declared_kinds`: `entry_kinds: [law, gotcha]` with `anchored_kinds: [law, gotcha]` parses; `anchored_kinds: [rule]` is an error naming `rule` and the declared kinds.
+  - `holds_anchors_defaults_to_decision`: no key → `holds_anchors("decision")` true, `holds_anchors("law")` false; `anchored_kinds: [law]` → `holds_anchors("law")` true, `holds_anchors("decision")` false.
+  - `a_readme_with_the_new_keys_keeps_them` in `readme_extra_key_tests.rs`: `doc(create)` of a collection with `extra: {"entry_cap": 8192, "anchored_kinds": ["law"]}` writes both keys, and `parse_schema` of the written readme returns them (guards the silent drop of an unknown key, design note of 2026-11-15 § Decision 1).
+- [ ] **Step 2: Run** `scripts/with-slot.sh cargo test --lib -- lifecycle::schema readme_extra_key`. Expected: FAIL (unknown constants and fields).
+- [ ] **Step 3: Implement** the constants, the two `SCHEMA_KEYS` entries, the fields, `parse_entry_cap` (through `parse_count`, as `parse_hot_cap`), `parse_anchored_kinds` (a list of strings, each one of `entry_kinds`), and `holds_anchors`. Fix every `CollectionSchema { … }` literal the compiler names.
+- [ ] **Step 4: Run** the same filter. Expected: PASS.
+- [ ] **Step 5: Commit** `feat(lifecycle): readme keys entry_cap (bytes) and anchored_kinds; absent, a box keeps no cap and anchors decisions only`.
+
+### Task 3: Anchors on every kind a box declares in `anchored_kinds`
+
+**Files:**
+- Modify: `src/librarian/tools/lifecycle_anchors.rs:39-108` (`write_anchors`: replace the `meta.entry_kind != DECISION` gate with the schema's `holds_anchors`; load the schema of the entry's collection with the loader `places_as_entry` already uses)
+- Modify: `src/memory/intent/decisions.rs:692-738` (`file_decision`: the same gate, from `open_box`'s schema; the refusal names the kinds the box anchors)
+- Modify: `src/cli/boxes/core.rs:34` (card text: "for a kind the box anchors (`anchored_kinds`, else decision)")
+- Test: `src/librarian/tools/lifecycle_anchors.rs` tests, `src/cli/boxes/write.rs` tests
+
+**Interfaces:**
+- Consumes: `CollectionSchema::holds_anchors` (Task 2).
+- Produces: `file_decision` keeps its signature; its refusal text becomes "`--anchor` is only for a kind this box anchors (<list>), and this entry is of kind `<kind>`".
+
+- [ ] **Step 1: Write the failing tests:**
+  - `write_anchors_sets_the_list_on_a_kind_the_box_anchors`: a box with `entry_kinds: [law]`, `anchored_kinds: [law]`; `write_anchors` on a `law` entry returns `{"anchors": 1}` and the file holds the anchor.
+  - Update `write_anchors_sets_the_list_on_a_decision_and_refuses_another_kind` (`:197`): unchanged behaviour for a box without the key.
+  - Update `add_with_an_anchor_is_refused_for_a_kind_other_than_decision_and_writes_nothing` (`write.rs:3077`): the stdout now starts with "NOT DONE — `--anchor` is only for a kind this box anchors (decision)".
+  - `add_with_an_anchor_on_an_anchored_law_files_and_anchors_it` (`write.rs` tests, the `FakeDoor` fixture): one `set_anchors` call with the rendered anchor.
+- [ ] **Step 2: Run** `scripts/with-slot.sh cargo test --lib -- lifecycle_anchors cli::boxes::write`. Expected: the new tests FAIL, the updated one FAILS on its text.
+- [ ] **Step 3: Implement** the two gates and the card text.
+- [ ] **Step 4: Run** the same filter. Expected: PASS.
+- [ ] **Step 5: Commit** `feat(box): an entry of any kind the readme lists in anchored_kinds takes anchors; decision stays the default`.
+
+### Task 4: The entry cap: split on add, refuse growth on edit and now, report bytes
+
+**Files:**
+- Modify: `src/memory/intent/boxes.rs` (`file_entry` `:191-241`, `rewrite_entry` `:1067-1116`, `written` `:1216-1223`, `BoxInfo` `:246-262`)
+- Test: `src/memory/intent/boxes.rs` tests (the `fixture()`, `make_box`, `add` helpers)
+
+**Interfaces:**
+- Consumes: `CollectionSchema.entry_cap` (Task 2), read where `open_box` builds `BoxInfo`.
+- Produces: `BoxInfo.entry_cap: Option<u32>`; `fn split_by_sections(body: &str) -> Option<(String, Vec<(String, String)>)>` (the text before the first `## ` heading, then `(heading text, section body)` for each `## ` section; `None` when the body has fewer than two `## ` headings); every write answer (`file_entry`'s and `written`'s) gains `"bytes": <body bytes>` and, when the box has a cap, `"entry_cap": <cap>`; a split `add` answers `{"index": <doc(create) answer of the index entry>, "children": [<answers>], "split": "<n> sections over the cap of <cap> B became child entries"}`.
+
+The split on `add` (only when `body.len() > cap`):
+1. `split_by_sections` gives `None` → refuse: message "the body is <n> B and box `<key>` caps an entry at <cap> B", hint "split it: file each part with add and link them from one index entry, or add `## ` headings so add splits it".
+2. Any section over the cap, or any section heading whose normalised title equals a live entry's title or another section's → refuse before any write, naming the section.
+3. Else create each child (title = heading text, body = section body, same kind, status and fields as the request), then the index entry: the original title, body = the intro text, then `## Parts`, then one line `- [[<child key>]] <child title>` per child, in order. Each child gets a `**Part of:** [[<index key>]]` line through one `rewrite_entry` after the index exists.
+4. A failure after the first write names every key written so far.
+
+The cap on `edit` and `now`: in `rewrite_entry`, when `status` is `None` (so not `close`) and the box has a cap, refuse when `new_body.len() > cap && new_body.len() > body.len()`. Hint: "move a section to a new entry with add, and link it from this one".
+
+- [ ] **Step 1: Write the failing tests:**
+  - `an_add_over_the_cap_with_sections_files_an_index_and_one_child_per_section`: cap 200, body of intro + 3 sections of 120 B → 4 files; the index body holds `## Parts` and 3 `[[…]]` lines in order; each child holds `**Part of:** [[<index key>]]`.
+  - `an_add_over_the_cap_without_sections_is_refused_and_writes_nothing`.
+  - `a_split_with_one_section_over_the_cap_is_refused_naming_it_and_writes_nothing`.
+  - `a_split_whose_section_title_a_live_entry_has_is_refused_and_writes_nothing`.
+  - `an_edit_that_grows_an_entry_past_the_cap_is_refused`, `an_edit_of_an_entry_over_the_cap_that_does_not_grow_it_passes` (Review Focus 1), `close_of_an_entry_over_the_cap_passes`.
+  - `the_cap_counts_bytes_not_chars`: cap 10, body `"ééééé\n"` (11 B, 6 chars) is over the cap.
+  - `a_write_answer_names_its_bytes_and_the_cap`: `add` under the cap answers `bytes` equal to the body length and `entry_cap` 200; a box without the key answers `bytes` and no `entry_cap`.
+- [ ] **Step 2: Run** `scripts/with-slot.sh cargo test --lib -- memory::intent::boxes`. Expected: the new tests FAIL.
+- [ ] **Step 3: Implement** `BoxInfo.entry_cap`, `split_by_sections`, the split branch in `file_entry`, the growth check in `rewrite_entry`, and the two answer fields.
+- [ ] **Step 4: Run** the same filter, then `scripts/with-slot.sh cargo test --lib -- cli::boxes`. Expected: PASS.
+- [ ] **Step 5: Commit** `feat(box): entry_cap splits an add by its sections into an index and child entries, refuses an edit or now that grows past it, and every write answer names its bytes`.
+
+### Task 5: The contract line in the open view and in `memory(box=…, action="list")`
+
+**Files:**
+- Modify: `src/cli/boxes/open.rs:200-215` (after the `kinds:` line)
+- Modify: `src/memory/intent/boxes.rs` (`listing` `:841-861`)
+- Test: `src/cli/boxes/mod.rs` tests (the open-view test near `:1805`), `src/memory/intent/boxes.rs` tests
+
+**Interfaces:**
+- Consumes: `CollectionSchema.entry_cap`, `CollectionSchema::holds_anchors` and the `statuses` map.
+- Produces: one line `write: <kind> (<class of initial_status>[, anchored]), …; entry_cap <n> B` (the `entry_cap` part only when set); `listing` gains `"contract": "<the same line>"`.
+
+- [ ] **Step 1: Write the failing tests:** `the_open_view_prints_the_write_contract` (a box with kinds `law, gotcha`, `anchored_kinds: [law]`, `entry_cap: 8192`, initial status of class open → the text contains `write: law (open, anchored), gotcha (open); entry_cap 8192 B`); `box_list_carries_the_write_contract`; `a_box_without_the_keys_prints_the_contract_without_a_cap`.
+- [ ] **Step 2: Run** `scripts/with-slot.sh cargo test --lib -- cli::boxes::mod memory::intent::boxes::tests::box_list`. Expected: FAIL.
+- [ ] **Step 3: Implement** one function `pub(crate) fn write_contract(schema: &CollectionSchema) -> String` in `src/librarian/lifecycle/listing.rs` (Task 1's module, so both routes read one renderer) and call it from `open.rs` and `listing`.
+- [ ] **Step 4: Run** the same filter. Expected: PASS.
+- [ ] **Step 5: Commit** `feat(box): the open view and memory(box=…, list) print the write contract: kinds, their class, which hold anchors, and the entry cap`.
+
+### Task 6: S1 — the `laws` box and the split of `gotchas`
+
+**Files:**
+- Create: `docs/trackers/ledgers/laws/readme.md` (through `doc(create)`, collection mode)
+- Create: 19 entries under `docs/trackers/ledgers/laws/` (one per `##` section of `.codescout/memories/gotchas.md`)
+- Modify: `.codescout/memories/gotchas.md` (becomes a stub)
+- Create: `docs/trackers/ledgers/debug/<key>.md` (the measurement recipe, through `codescout box debug add`)
+
+**Interfaces:**
+- Consumes: Tasks 2 to 5.
+- Produces: the box `laws`; its entry keys are what S2 delivers.
+
+- [ ] **Step 1: Make the box.** `codescout call doc '{"action":"create","kind":"collection","collection":"laws","rel_path":"docs/trackers/ledgers/laws/readme.md","title":"Laws","extra":{"entry_kinds":["law","gotcha"],"statuses":{"new":"open","in-force":"deferred","superseded":"terminal","dropped":"terminal"},"initial_status":"new","key_style":"name","commit":"new-entries","hot_cap":12,"entry_cap":8192,"anchored_kinds":["law","gotcha"],"owner":"every session"}}' --text body -` with a readme body that says: what the box takes (repo-wide rules and traps that apply whatever the work stream); a new entry is `new` (hot) until someone confirms it `in-force` with a `revisit_by` date, about 90 days out; anchor each entry at the files it is about; an entry over 8192 B is split. If `doc(create)` refuses a key, fix the JSON from its message, do not hand-write the readme. Check: `codescout box laws` prints the contract line of Task 5.
+- [ ] **Step 2: File one entry per section.** For each of the 19 `##` sections of `gotchas.md` (`grep '^## ' .codescout/memories/gotchas.md`): `codescout box laws add --kind gotcha --status in-force --title "<heading>" --anchor <path>… --text body - '{"fields":{"revisit_by":"2027-02-21"}}'`, with each anchor a path the section names that `.codescout/memories/gotchas.anchors.toml` also lists (26 paths). A section with no such path gets no anchor. Keep the section text as it is; fix only a path that no longer exists (`git ls-files <path>`).
+- [ ] **Step 3: Stub the topic.** Replace `.codescout/memories/gotchas.md` with `memory(action="write", topic="gotchas", force=true)`: a title, one paragraph "The gotchas moved to the box `laws` on <date>: `codescout box laws` lists them, `codescout box laws show <key>` reads one, `memory(action="read", box="laws", query=…)` searches them.", and the list of the 19 keys. Repoint nothing yet (S3 does that).
+- [ ] **Step 4: Measure the pass rule of S1.** Write a recipe in the `debug` box (`codescout box debug add --kind recipe`, fields `question`, `run`, `blind_spot`) with a Python script that reuses the anchor join of `memory-architecture-session-log:F-3` and, for each anchor path of the 44 missed `(pair, gotchas)` combinations, counts the `laws` entries whose `anchors` hold that path (parse the frontmatter list; an anchor renders as `path[#symbol] sha256:…`). Pass: no path maps to more than 3 entries.
+- [ ] **Step 5: Record** the result as an entry of `memory-architecture-session-log` (`codescout call doc '{"action":"append_entry","id":"b16df8e5e53a7a60","id_prefix":"F" or "W",…}'`, the shape of F-3), and add a dated paragraph under `## Amendments` of the proposal: "S1 ran on <date>: <result>". Commit the box, the stub, the recipe and the log by pathspec.
+
+### Task 7: Calibrate the duplicate thresholds
+
+**Files:**
+- Create: `docs/trackers/ledgers/debug/<key>.md` (recipe, through `codescout box debug add`)
+- Create (scratch, not committed): the pair list for the operator
+
+**Interfaces:**
+- Produces: two numbers, `DUPLICATE_MAX_DISTANCE` and `RELATED_MAX_DISTANCE`, the `distance` values of `doc(find, semantic=…)` (`src/librarian/tools/find.rs:1142`, lower is nearer), recorded in the recipe and in the session log.
+
+- [ ] **Step 1: Collect pairs.** A Python script calls `codescout box <key> find --meaning "<title>" --json` for every live entry of every box (340 on 2026-11-23) and keeps, per entry, the nearest other entry and its `distance`. Output: a TSV `distance, key_a, title_a, key_b, title_b`, sorted by distance.
+- [ ] **Step 2: Sample.** Take the 30 nearest pairs and 10 pairs around the median. **The operator labels each pair `same` or `distinct`.** Stop here and ask; do not label.
+- [ ] **Step 3: Fix the thresholds** from the labels: `DUPLICATE_MAX_DISTANCE` = the largest distance below which every labelled pair is `same`, minus 0.01; if a `distinct` pair lies below every `same` pair, the meaning layer is not reliable enough to refuse, so set it to 0.0 (no refusal) and keep only the related list. `RELATED_MAX_DISTANCE` = the median distance of the sample.
+- [ ] **Step 4: Record** the recipe (question, run, blind spot: "titles only; a body that repeats another body under a new title is not seen") and one session-log entry with the two numbers and the labels. Commit by pathspec.
+
+### Task 8: The duplicate check by anchor and by meaning, with `distinct_from`
+
+**Files:**
+- Modify: `src/memory/intent/boxes.rs` (`NewBoxEntry` `:154-160`, `file_entry`, `Entry` `:277-287`, `live_entries` `:485-543`, two constants)
+- Modify: `src/memory/intent/decisions.rs` and `src/cli/boxes/write.rs` (every `NewBoxEntry { … }` literal the compiler names; the CLI reads a top-level `distinct_from` array from the JSON argument)
+- Modify: `src/tools/memory/intent.rs` (`box_add` route: move `fields.distinct_from` into `NewBoxEntry.distinct_from` and out of `fields`)
+- Test: `src/memory/intent/boxes.rs` tests, `src/cli/boxes/write.rs` tests
+
+**Interfaces:**
+- Consumes: Task 7's numbers; `Entry` anchors from the entry frontmatter (the list Task 3 writes).
+- Produces: `NewBoxEntry.distinct_from: &'a [String]` and `NewBoxEntry.anchors: &'a [String]` (paths only, used for the check); `Entry.distance: Option<f64>` (filled from `item["distance"]` in `live_entries`); `const DUPLICATE_MAX_DISTANCE: f64` and `const RELATED_MAX_DISTANCE: f64`; a refusal type `NearDuplicate { matches: Vec<(String /*key*/, String /*title*/, &'static str /*"anchor" | "meaning"*/)> }`, worded by each route as `LiveDuplicate` is; on success, the answer gains `"related": [{"key", "title", "why"}]` when any related match exists, and `"meaning_check": "skipped: <reason>"` when the semantic call failed.
+
+The check, in `file_entry`, after the exact-title check and before `doc(create)`:
+1. **Anchor:** live entries whose anchor paths share a path with `entry.anchors` → `why: "anchor"`.
+2. **Meaning:** `live_entries(door, &bx, Some((entry.title, 3)))`; an entry with `distance <= DUPLICATE_MAX_DISTANCE` is a high match (`why: "meaning"`), one with `distance <= RELATED_MAX_DISTANCE` is related. An error of the semantic call skips this layer and sets `meaning_check`.
+3. Anchor matches and high meaning matches whose key is not in `distinct_from` → refuse with `NearDuplicate`; hint: "`edit <key>` to add to it, or send the add again with distinct_from: [<keys>]". Otherwise write and list the rest as `related`.
+
+- [ ] **Step 1: Write the failing tests** (the `fixture()` with `embed_all`):
+  - `an_add_whose_title_is_near_a_live_entry_is_refused_naming_it`.
+  - `an_add_that_names_the_near_entry_in_distinct_from_is_filed_and_lists_it_as_related`.
+  - `distinct_from_that_misses_a_high_match_still_refuses_for_it` (Review Focus 4).
+  - `an_add_anchored_at_a_path_a_live_entry_anchors_is_refused_naming_the_path` (no embedder needed).
+  - `without_an_embedder_the_meaning_layer_is_skipped_and_the_add_is_filed` (Review Focus 3): the answer has `meaning_check` starting with `skipped:`.
+  - `memory_box_add_takes_distinct_from_inside_fields_and_writes_no_such_frontmatter_key` (through `crate::tools::memory::Memory.call`).
+- [ ] **Step 2: Run** `scripts/with-slot.sh cargo test --lib -- memory::intent cli::boxes::write`. Expected: FAIL.
+- [ ] **Step 3: Implement** the fields, the distance, the two constants from Task 7, the check and the two route changes.
+- [ ] **Step 4: Run** the same filter. Expected: PASS.
+- [ ] **Step 5: Commit** `feat(box): add refuses a near-duplicate by anchor or by meaning, names it, and takes distinct_from; related entries come back with the answer`.
+
+### Task 9: Gate and record
+
+- [ ] **Step 1:** `./scripts/gate.sh` with `run_in_background=true`; wait for the wake. Expected: green. A red that is not this plan's goes to `codescout box bugs` (search first).
+- [ ] **Step 2:** Add a dated paragraph under `## Amendments` of the proposal: what S1 and S1.5 built, the commits (SHA and patch-id), and the three changes this plan made to the proposal: (1) the automatic split runs on `add` only; `edit` and `now` refuse growth past the cap and do not split, because a split of an existing entry changes what its citations point to; (2) the `laws` box starts an entry as `new` (class open), because `initial_status` must be of class open (`InitialNotOpen`, `src/librarian/lifecycle/schema.rs`), and the split files its entries directly as `in-force`; (3) a readme without `entry_cap` has no cap, so the existing boxes (96 entries over 4 KB, max 91 KB) keep working. Do **not** run `reaffirm`: the entry is a proposal, and it stays `proposed` until S2 decides it.
