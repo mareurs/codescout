@@ -778,6 +778,49 @@ pub fn open_root(
     today: NaiveDate,
     json: bool,
 ) -> Result<Outcome> {
+    let facts = gather_root(root, exe, today);
+    let stdout = if json {
+        root_json(&facts)
+    } else {
+        root_text(&facts, root)
+    };
+    Ok(Outcome { code: 0, stdout })
+}
+
+/// What the root view shows, read once. The JSON view and the text view are two renderings of it,
+/// so a new line of the view reads its facts here and names them in each rendering.
+struct RootFacts {
+    index: Option<String>,
+    repository: String,
+    branch: String,
+    head: String,
+    dirty: Option<usize>,
+    python: String,
+    os: String,
+    version: &'static str,
+    cols: Vec<CollectionLine>,
+    stalled: Vec<Stalled>,
+    root_verbs: Vec<Verb>,
+    topics: usize,
+    missing: Vec<String>,
+    pend: super::pending::Pending,
+    runtime: Runtime,
+}
+
+impl RootFacts {
+    /// The keys of the streams that can end now.
+    fn can_end(&self) -> Vec<&str> {
+        self.cols
+            .iter()
+            .filter(|c| c.stream.as_ref().is_some_and(|s| s.can_end))
+            .map(|c| c.key.as_str())
+            .collect()
+    }
+}
+
+/// Read every fact of the root view: the index, the state of the repository, the boxes, the root
+/// ledger and the batched paths that wait.
+fn gather_root(root: &Path, exe: std::result::Result<&Path, &str>, today: NaiveDate) -> RootFacts {
     let index = std::fs::read_to_string(root.join(ROOT_INDEX)).ok();
     let repository = repo_name::read(root)
         .ok()
@@ -792,249 +835,282 @@ pub fn open_root(
         Err(reason) => format!("python environment: unknown ({reason})"),
     };
     let os = format!("{} {}", std::env::consts::OS, std::env::consts::ARCH);
-    let version = env!("CARGO_PKG_VERSION");
     let cols = collections(root, today);
-    let can_end: Vec<&str> = cols
-        .iter()
-        .filter(|c| c.stream.as_ref().is_some_and(|s| s.can_end))
-        .map(|c| c.key.as_str())
-        .collect();
     let stalled = stalled_streams(root, today, &cols);
     let live: BTreeSet<&str> = cols.iter().map(|c| c.key.as_str()).collect();
-    let root_verbs = verbs(root, Some(ROOT_LEDGER));
-    let topics = memory_topics(root);
     let missing = missing_boxes(root, &live);
-    let pend = super::pending::read(root);
-    let runtime = runtime(root, today);
+    RootFacts {
+        index,
+        repository,
+        branch,
+        head,
+        dirty,
+        python,
+        os,
+        version: env!("CARGO_PKG_VERSION"),
+        cols,
+        stalled,
+        root_verbs: verbs(root, Some(ROOT_LEDGER)),
+        topics: memory_topics(root),
+        missing,
+        pend: super::pending::read(root),
+        runtime: runtime(root, today),
+    }
+}
 
-    let stdout = if json {
-        let (runtime_hot, found) = match &runtime {
-            Runtime::Loaded {
-                hot,
-                entries,
-                candidates,
-                ..
-            } => (
-                json!({
-                    "hot": hot,
-                    "entries": entries.iter().map(|e| json!({
-                        "key": e.key,
-                        "kind": e.kind,
-                        "status": e.status,
-                        "title": e.title,
-                    })).collect::<Vec<_>>(),
-                }),
-                candidates
-                    .iter()
-                    .map(|c| json!({"topic": c.topic, "open": c.open, "entries": c.entries}))
-                    .collect::<Vec<_>>(),
-            ),
-            Runtime::Missing => (Value::Null, Vec::new()),
-            Runtime::Broken(why) => (json!({"problem": why}), Vec::new()),
-        };
-        let mut value = json!({
-            "shown": true,
-            "index": index,
-            "repository": repository,
-            "branch": branch,
-            "head": head,
-            "dirty_paths": dirty,
-            "version": version,
-            "python_environment": python.strip_prefix("python environment: ").unwrap_or(&python),
-            "os": os,
-            "collections": cols.iter().map(|c| json!({
-                "key": c.key,
-                "lifecycle": c.lifecycle,
-                "hot": c.hot,
-                "problem": c.problem,
-                "unread": c.unread,
-                "summary": c.summary,
-            })).collect::<Vec<_>>(),
-            "can_end": can_end,
-            "stalled": stalled.iter().map(|s| json!({"key": s.key, "open": s.open, "days": s.days})).collect::<Vec<_>>(),
-            "root_verbs": root_verbs.iter().map(verb_json).collect::<Vec<_>>(),
-            "memory_topics": topics,
-            "missing_boxes": missing,
-            "runtime_hot": runtime_hot,
-            "candidates": found,
-        });
-        pend.root_json(&mut value);
-        format!("{value}\n")
-    } else {
-        // The part before the box lines: the head of the index and the root ledger.
-        let mut head_text = String::new();
-        match &index {
-            Some(body) => {
-                let first = first_paragraph(body, INDEX_HEAD_BYTES);
-                if !first.is_empty() {
-                    head_text.push_str(&first);
-                    head_text.push('\n');
-                }
-                let _ = writeln!(head_text, "(the rest: {ROOT_INDEX})");
+/// The JSON view: every key the view has, uncapped.
+fn root_json(f: &RootFacts) -> String {
+    let (runtime_hot, found) = match &f.runtime {
+        Runtime::Loaded {
+            hot,
+            entries,
+            candidates,
+            ..
+        } => (
+            json!({
+                "hot": hot,
+                "entries": entries.iter().map(|e| json!({
+                    "key": e.key,
+                    "kind": e.kind,
+                    "status": e.status,
+                    "title": e.title,
+                })).collect::<Vec<_>>(),
+            }),
+            candidates
+                .iter()
+                .map(|c| json!({"topic": c.topic, "open": c.open, "entries": c.entries}))
+                .collect::<Vec<_>>(),
+        ),
+        Runtime::Missing => (Value::Null, Vec::new()),
+        Runtime::Broken(why) => (json!({"problem": why}), Vec::new()),
+    };
+    let mut value = json!({
+        "shown": true,
+        "index": f.index,
+        "repository": f.repository,
+        "branch": f.branch,
+        "head": f.head,
+        "dirty_paths": f.dirty,
+        "version": f.version,
+        "python_environment": f.python.strip_prefix("python environment: ").unwrap_or(&f.python),
+        "os": f.os,
+        "collections": f.cols.iter().map(|c| json!({
+            "key": c.key,
+            "lifecycle": c.lifecycle,
+            "hot": c.hot,
+            "problem": c.problem,
+            "unread": c.unread,
+            "summary": c.summary,
+        })).collect::<Vec<_>>(),
+        "can_end": f.can_end(),
+        "stalled": f.stalled.iter().map(|s| json!({"key": s.key, "open": s.open, "days": s.days})).collect::<Vec<_>>(),
+        "root_verbs": f.root_verbs.iter().map(verb_json).collect::<Vec<_>>(),
+        "memory_topics": f.topics,
+        "missing_boxes": f.missing,
+        "runtime_hot": runtime_hot,
+        "candidates": found,
+    });
+    f.pend.root_json(&mut value);
+    format!("{value}\n")
+}
+
+/// The part of the text view before the box lines: the head of the index and the root ledger.
+fn root_head(f: &RootFacts) -> String {
+    let mut head_text = String::new();
+    match &f.index {
+        Some(body) => {
+            let first = first_paragraph(body, INDEX_HEAD_BYTES);
+            if !first.is_empty() {
+                head_text.push_str(&first);
+                head_text.push('\n');
             }
-            None => {
-                let _ = writeln!(head_text, "The root index {ROOT_INDEX} is missing.");
-            }
+            let _ = writeln!(head_text, "(the rest: {ROOT_INDEX})");
         }
-        match &runtime {
-            Runtime::Loaded {
-                lifecycle,
-                hot,
-                entries,
-                ..
-            } => {
-                let shown = entries.len().min(ROOT_HOT_LINES);
-                let _ = writeln!(
-                    head_text,
-                    "{ROOT_LEDGER} ({lifecycle}): {shown} of {hot} hot"
-                );
-                for e in entries.iter().take(ROOT_HOT_LINES) {
-                    let line = format!(
-                        "  - [{}] {}",
-                        one_line_bytes(&e.kind, KIND_BYTES),
-                        one_line_bytes(&e.title, HOT_TITLE_BYTES)
-                    );
-                    let _ = writeln!(head_text, "{}", clip_bytes(&line, HOT_LINE_BYTES));
-                }
-            }
-            Runtime::Missing => {
-                let _ = writeln!(
-                    head_text,
-                    "{ROOT_LEDGER}: none; make it with: codescout box new {ROOT_LEDGER} --title Runtime"
-                );
-            }
-            Runtime::Broken(why) => {
-                let _ = writeln!(
-                    head_text,
-                    "{ROOT_LEDGER} (cannot be loaded): {}",
-                    one_line_bytes(why, PROBLEM_BYTES)
-                );
-            }
+        None => {
+            let _ = writeln!(head_text, "The root index {ROOT_INDEX} is missing.");
         }
-        // The box lines, then the folders without a box.
-        let lines: Vec<(String, bool)> = cols
-            .iter()
-            .filter(|c| c.key != ROOT_LEDGER)
-            .map(box_line)
-            .collect();
-        let mut warnings = String::new();
-        for m in missing.iter().take(MISSING_SHOWN) {
+    }
+    match &f.runtime {
+        Runtime::Loaded {
+            lifecycle,
+            hot,
+            entries,
+            ..
+        } => {
+            let shown = entries.len().min(ROOT_HOT_LINES);
             let _ = writeln!(
-                warnings,
-                "box missing: {} (no collection with that key has a readme)",
-                one_line_bytes(m, MISSING_PATH_BYTES)
+                head_text,
+                "{ROOT_LEDGER} ({lifecycle}): {shown} of {hot} hot"
+            );
+            for e in entries.iter().take(ROOT_HOT_LINES) {
+                let line = format!(
+                    "  - [{}] {}",
+                    one_line_bytes(&e.kind, KIND_BYTES),
+                    one_line_bytes(&e.title, HOT_TITLE_BYTES)
+                );
+                let _ = writeln!(head_text, "{}", clip_bytes(&line, HOT_LINE_BYTES));
+            }
+        }
+        Runtime::Missing => {
+            let _ = writeln!(
+                head_text,
+                "{ROOT_LEDGER}: none; make it with: codescout box new {ROOT_LEDGER} --title Runtime"
             );
         }
-        if let Some(more) = missing.len().checked_sub(MISSING_SHOWN).filter(|n| *n > 0) {
-            let _ = writeln!(warnings, "box missing: and {more} more folders");
+        Runtime::Broken(why) => {
+            let _ = writeln!(
+                head_text,
+                "{ROOT_LEDGER} (cannot be loaded): {}",
+                one_line_bytes(why, PROBLEM_BYTES)
+            );
         }
-        // The part after: candidates, verbs, templates and the state.
-        let mut tail = candidates_line(&runtime).unwrap_or_default();
-        let core: Vec<&str> = CORE.iter().map(|v| v.name).collect();
-        let scripts: Vec<&str> = root_verbs.iter().map(|v| v.name.as_str()).collect();
+    }
+    head_text
+}
+
+/// The `box missing:` lines: the folders without a box, at most [`MISSING_SHOWN`] of them.
+fn missing_lines(missing: &[String]) -> String {
+    let mut warnings = String::new();
+    for m in missing.iter().take(MISSING_SHOWN) {
         let _ = writeln!(
-            tail,
-            "verbs: {} | root scripts: {}",
-            core.join(" "),
-            if scripts.is_empty() {
-                "none".to_string()
-            } else {
-                names_with_more(&scripts, SCRIPTS_SHOWN)
-            }
+            warnings,
+            "box missing: {} (no collection with that key has a readme)",
+            one_line_bytes(m, MISSING_PATH_BYTES)
         );
-        let templates = super::templates::load(root);
-        let names: Vec<&str> = templates
-            .templates
-            .iter()
-            .map(|t| t.name.as_str())
-            .collect();
+    }
+    if let Some(more) = missing.len().checked_sub(MISSING_SHOWN).filter(|n| *n > 0) {
+        let _ = writeln!(warnings, "box missing: and {more} more folders");
+    }
+    warnings
+}
+
+/// The part of the text view after the box lines: the candidates, the verbs, the templates and the
+/// state.
+fn root_tail(f: &RootFacts, root: &Path) -> String {
+    let mut tail = candidates_line(&f.runtime).unwrap_or_default();
+    let core: Vec<&str> = CORE.iter().map(|v| v.name).collect();
+    let scripts: Vec<&str> = f.root_verbs.iter().map(|v| v.name.as_str()).collect();
+    let _ = writeln!(
+        tail,
+        "verbs: {} | root scripts: {}",
+        core.join(" "),
+        if scripts.is_empty() {
+            "none".to_string()
+        } else {
+            names_with_more(&scripts, SCRIPTS_SHOWN)
+        }
+    );
+    let templates = super::templates::load(root);
+    let names: Vec<&str> = templates
+        .templates
+        .iter()
+        .map(|t| t.name.as_str())
+        .collect();
+    let _ = write!(
+        tail,
+        "templates: {}",
+        names_with_more(&names, TEMPLATES_SHOWN)
+    );
+    if !templates.broken.is_empty() {
         let _ = write!(
             tail,
-            "templates: {}",
-            names_with_more(&names, TEMPLATES_SHOWN)
+            " ({} broken: codescout box new)",
+            templates.broken.len()
         );
-        if !templates.broken.is_empty() {
-            let _ = write!(
-                tail,
-                " ({} broken: codescout box new)",
-                templates.broken.len()
+    }
+    tail.push('\n');
+    let dirty = f.dirty.map_or("unknown".to_string(), |n| n.to_string());
+    tail.push_str(&state_line(
+        &f.repository,
+        &f.branch,
+        &f.head,
+        &dirty,
+        f.version,
+        &f.python,
+        &f.os,
+        f.topics,
+    ));
+    tail
+}
+
+/// The text view, bounded by [`ROOT_VIEW_CAP`].
+fn root_text(f: &RootFacts, root: &Path) -> String {
+    let head_text = root_head(f);
+    // The box lines, then the folders without a box.
+    let lines: Vec<(String, bool)> = f
+        .cols
+        .iter()
+        .filter(|c| c.key != ROOT_LEDGER)
+        .map(box_line)
+        .collect();
+    let warnings = missing_lines(&f.missing);
+    let tail = root_tail(f, root);
+    let droppable = lines.iter().filter(|(_, warning)| !warning).count();
+    // The batched paths that wait: the bounded lines, or, when they do not fit, one line.
+    // The streams that can end or stall come first in that part; they give way the same way.
+    let can_end = f.can_end();
+    let pending_full = format!(
+        "{}{}",
+        streams_text(&can_end, &f.stalled),
+        f.pend.root_text()
+    );
+    let pending_one = format!(
+        "{}{}",
+        streams_summary(&can_end, &f.stalled),
+        f.pend.root_summary()
+    );
+    // The text with the first `kept` droppable box lines; a warning is always kept.
+    let render = |kept: usize, pending: &str| -> String {
+        let mut t = head_text.clone();
+        if lines.is_empty() {
+            let _ = writeln!(
+                t,
+                "boxes: none (no collection besides {ROOT_LEDGER} has a readme)"
             );
+        } else {
+            t.push_str("boxes:\n");
         }
-        tail.push('\n');
-        let dirty = dirty.map_or("unknown".to_string(), |n| n.to_string());
-        tail.push_str(&state_line(
-            &repository,
-            &branch,
-            &head,
-            &dirty,
-            version,
-            &python,
-            &os,
-            topics,
-        ));
-        let droppable = lines.iter().filter(|(_, warning)| !warning).count();
-        // The batched paths that wait: the bounded lines, or, when they do not fit, one line.
-        // The streams that can end or stall come first in that part; they give way the same way.
-        let pending_full = format!("{}{}", streams_text(&can_end, &stalled), pend.root_text());
-        let pending_one = format!(
-            "{}{}",
-            streams_summary(&can_end, &stalled),
-            pend.root_summary()
-        );
-        // The text with the first `kept` droppable box lines; a warning is always kept.
-        let render = |kept: usize, pending: &str| -> String {
-            let mut t = head_text.clone();
-            if lines.is_empty() {
-                let _ = writeln!(
-                    t,
-                    "boxes: none (no collection besides {ROOT_LEDGER} has a readme)"
-                );
-            } else {
-                t.push_str("boxes:\n");
-            }
-            let mut seen = 0;
-            let mut warned = 0;
-            for (line, warning) in &lines {
-                if *warning {
-                    if warned < WARNINGS_SHOWN {
-                        t.push_str(line);
-                    }
-                    warned += 1;
-                } else if seen < kept {
-                    seen += 1;
+        let mut seen = 0;
+        let mut warned = 0;
+        for (line, warning) in &lines {
+            if *warning {
+                if warned < WARNINGS_SHOWN {
                     t.push_str(line);
                 }
+                warned += 1;
+            } else if seen < kept {
+                seen += 1;
+                t.push_str(line);
             }
-            if let Some(more) = warned.checked_sub(WARNINGS_SHOWN).filter(|n| *n > 0) {
-                let _ = writeln!(
-                    t,
-                    "… {more} more boxes with a warning (codescout box --json)"
-                );
-            }
-            if kept < droppable {
-                let _ = writeln!(
-                    t,
-                    "… {} more boxes (codescout box --json)",
-                    droppable - kept
-                );
-            }
-            t.push_str(&warnings);
-            t.push_str(&tail);
-            t.push_str(pending);
-            t
-        };
-        // The most box lines the cap leaves room for. Box lines drop first; when not even none fits
-        // beside the full pending lines, those give way to their one-line summary. The text is cut
-        // to the cap at the end when even the bare view passes it.
-        let text = [pending_full.as_str(), pending_one.as_str()]
-            .iter()
-            .flat_map(|pending| (0..=droppable).rev().map(move |kept| (kept, *pending)))
-            .map(|(kept, pending)| render(kept, pending))
-            .find(|t| t.len() <= ROOT_VIEW_CAP)
-            .unwrap_or_else(|| render(0, &pending_one));
-        fit_to_cap(text, ROOT_VIEW_CAP)
+        }
+        if let Some(more) = warned.checked_sub(WARNINGS_SHOWN).filter(|n| *n > 0) {
+            let _ = writeln!(
+                t,
+                "… {more} more boxes with a warning (codescout box --json)"
+            );
+        }
+        if kept < droppable {
+            let _ = writeln!(
+                t,
+                "… {} more boxes (codescout box --json)",
+                droppable - kept
+            );
+        }
+        t.push_str(&warnings);
+        t.push_str(&tail);
+        t.push_str(pending);
+        t
     };
-    Ok(Outcome { code: 0, stdout })
+    // The most box lines the cap leaves room for. Box lines drop first; when not even none fits
+    // beside the full pending lines, those give way to their one-line summary. The text is cut
+    // to the cap at the end when even the bare view passes it.
+    let text = [pending_full.as_str(), pending_one.as_str()]
+        .iter()
+        .flat_map(|pending| (0..=droppable).rev().map(move |kept| (kept, *pending)))
+        .map(|(kept, pending)| render(kept, pending))
+        .find(|t| t.len() <= ROOT_VIEW_CAP)
+        .unwrap_or_else(|| render(0, &pending_one));
+    fit_to_cap(text, ROOT_VIEW_CAP)
 }
 
 #[cfg(test)]
