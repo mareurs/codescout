@@ -84,3 +84,6 @@ status_since: 2026-11-23
 The gate on this state (`./scripts/gate.sh`, 2026-11-23): Python, fmt and clippy exit 0, the lean lane 13759 of 13759 tests, the default lane 13857 of 13857. An earlier run of the same gate, before B6, failed one test of another area (`cli_box a_ctrl_c_to_the_whole_group_…`, exit 130 for 3); it passed alone eight times and in this run, and the bug is open in the `bugs` box.
 
 Not built: task A3 (the thresholds of a meaning layer wait for title pairs that the operator labels), the meaning layer itself (the semantic index lacks entries filed since its last refresh, F-6), and `distinct_from` on `memory(box, add)`. The words layer of the duplicate check lists `related` entries and refuses nothing; its rule is not calibrated. The live `codescout` binary was built before B2, so B2 to B4 and B6 are not live until the next `./scripts/rb.sh` and `/mcp`. The entry stays `proposed`; S2 decides it.
+
+
+**2026-11-23, after 22:16 — the live binary caught up.** `target/release/codescout` was rebuilt at 22:16, after B6 (22:01), and the MCP server reconnected. Verified: `codescout box help add` names `distinct_from`. So B2 to B6 are live, and the sentence above that they are not live until the next build no longer holds.
