@@ -114,8 +114,7 @@ pub fn is_https_or_loopback(url: &str) -> bool {
 ///
 /// Decided 2026-08-30 (`resume-embedding-transport-stages-1-3:ET-9` D1),
 /// upholding `docs/adrs/2026-07-25-embedding-transport-boundary.md (deleted; git log --all -- docs/adrs/2026-07-25-embedding-transport-boundary.md finds it)`
-/// § *The three contracts* (the decision is now `docs/trackers/ledgers/adr/2026-11-23-codescout-embed-owns-the-remote-dense-embedding-transport.md`):
-/// an unset `CODESCOUT_QUERY_PREFIX` maps to
+/// § *The three contracts* (the decision is now `docs/trackers/ledgers/adr/2026-11-23-codescout-embed-owns-the-remote-dense-embedding-transport.md`): an unset `CODESCOUT_QUERY_PREFIX` maps to
 /// [`QueryPrefix::Suppressed`], never to [`QueryPrefix::Derive`]. Deriving there
 /// would silently cost ~3 benchmark points on the default deployment.
 #[derive(Debug, Clone, PartialEq, Eq, Default)]
