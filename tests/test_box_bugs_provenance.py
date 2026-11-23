@@ -74,7 +74,7 @@ class FakeCodescout(types.ModuleType):
                     [
                         r
                         for r in fake.rows
-                        if (r.get("abs_path") or r.get("rel_path") or "").endswith(tail)
+                        if tail in (r.get("abs_path") or r.get("rel_path") or "")
                     ]
                 )
 
@@ -99,7 +99,9 @@ class FakeCodescout(types.ModuleType):
 
         class Git:
             def patch_id(self, sha):
-                found = fake.patch_ids[sha]
+                found = fake.patch_ids.get(sha)
+                if found is None:
+                    raise fake.CodescoutError(f"{sha} does not name a commit")
                 if isinstance(found, Exception):
                     raise found
                 return found
@@ -191,6 +193,52 @@ def test_a_bare_pair_and_a_new_commit_give_both_pairs_and_the_bare_one_stays_as_
     assert f"- **SHA:** {SHA_A[:9]} (experiments)\n- **patch-id:** {PID_A}" in world.body
     assert f"- **SHA:** `{SHA_B}` (`experiments`)\n- **patch-id:** `{PID_B}`" in world.body
     assert world.body.count("## Fix provenance") == 1
+
+@pytest.mark.parametrize(
+    "lines",
+    [
+        # The state the doctor reports as a missing patch-id: a SHA bullet and nothing after it.
+        [f"- **SHA:** `{SHA_A}` (`experiments`)"],
+        # A blank line between the two bullets of one pair.
+        [f"- **SHA:** `{SHA_A}` (`experiments`)", "", f"- **patch-id:** `{PID_A}`"],
+        # The patch-id before its SHA.
+        [f"- **patch-id:** `{PID_A}`", f"- **SHA:** `{SHA_A}` (`experiments`)"],
+    ],
+    ids=["no-patch-id", "blank-between", "patch-id-first"],
+)
+def test_a_recorded_commit_that_the_run_does_not_name_is_refused_whatever_the_shape_of_its_bullets(
+    world, monkeypatch, capsys, lines
+):
+    world.body = BODY + "\n## Fix provenance\n\n" + "\n".join(lines) + "\n"
+    before = world.body
+    code, out = run(world, monkeypatch, capsys, KEY, "b2")
+    assert code == 2 and out.startswith(REFUSAL) and SHA_A[:9] in out, out
+    assert world.body == before and world.edits == []
+
+
+@pytest.mark.parametrize(
+    "sha_line",
+    [
+        f"- **SHA:** {SHA_A[:9]}, experiments",
+        f"- **SHA:** **{SHA_A[:9]}** (experiments)",
+        f"- **SHA:** [{SHA_A[:9]}](https://example.test/c) (experiments)",
+        f"- **SHA:** commit {SHA_A[:9]}",
+        f"- **SHA:** `{SHA_A[:9]}`(`experiments`)",
+    ],
+    ids=["comma", "bold", "link", "word", "no-space"],
+)
+def test_the_sha_of_a_bullet_is_the_first_run_of_hex_whatever_surrounds_it(
+    world, monkeypatch, capsys, sha_line
+):
+    world.body = BODY + "\n## Fix provenance\n\n" + sha_line + f"\n- **patch-id:** {PID_A}\n"
+    before = world.body
+    code, out = run(world, monkeypatch, capsys, KEY, "a1")
+    # The same commit again is no refusal ("records aaaaaaaaa,, which you did not name"), and the
+    # bullets stay as the person wrote them.
+    assert code == 0, out
+    assert world.body == before
+
+
 
 
 

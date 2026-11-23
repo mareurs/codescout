@@ -35,6 +35,7 @@ REFUSAL = "NOT DONE — "
 HEADING = "## Fix provenance"
 SHA_PREFIX = "- **SHA:**"
 PATCH_PREFIX = "- **patch-id:**"
+HEX_RUN = re.compile(r"[0-9a-fA-F]{7,}")
 
 
 class Refusal(Exception):
@@ -72,10 +73,10 @@ def provenance_section(pairs, branch, kept=None):
 
 
 def bullet_value(line, prefix):
-    """The value a pair bullet records: the first word after `prefix`, backticks stripped (the readme
-    writes it bare, the verb writes it in backticks), else None."""
-    words = line.lstrip()[len(prefix):].split()
-    return words[0].strip("`") if words else None
+    """The commit or patch-id that a pair bullet records: the first run of 7 or more hex digits
+    after `prefix`, whatever surrounds it (backticks, bold, a link, a note), else None."""
+    found = HEX_RUN.search(line.lstrip()[len(prefix):])
+    return found.group(0) if found else None
 
 
 def kept_bullets(lines):
@@ -160,7 +161,10 @@ def plan_edit(body, pairs, branch, replace=False):
                 )
         region = lines[start:end]
         kept = kept_bullets(region)
-        dropped = [r for r in kept if not any(is_same_commit(r, full) for full, _ in pairs)]
+        # Every SHA bullet of the section records a commit, whether or not a patch-id bullet follows it
+        # at once: a recorded commit that the run leaves out is never dropped without a word.
+        recorded = [bullet_value(l, SHA_PREFIX) for l in region if l.lstrip().startswith(SHA_PREFIX)]
+        dropped = [r for r in recorded if r and not any(is_same_commit(r, full) for full, _ in pairs)]
         if dropped and not replace:
             raise Refusal(
                 f"the entry records {', '.join(r[:9] for r in dropped)}, which you did not name; "
