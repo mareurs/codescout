@@ -23,7 +23,7 @@ BOX_DIR = "docs/trackers/ledgers/adr"
 def row_of(d):
     """What a project-scope `doc find` returns for the document `d`: a key, a kind, a path relative to
     the checkout, a status, a title and a time. No `id` and no `abs_path` (the derived read)."""
-    return {
+    row = {
         "key": d["key"],
         "kind": d.get("kind", "entry"),
         "rel_path": d["rel_path"],
@@ -31,11 +31,14 @@ def row_of(d):
         "title": d["title"],
         "updated_at": 1,
     }
+    if "id" in d:  # the derived read gives an `id` only where the key cannot name the document alone
+        row["id"] = d["id"]
+    return row
 
 
 README = {
-    "key": "readme",
-    "kind": "readme",
+    "key": "adr",
+    "kind": "collection",
     "rel_path": f"{BOX_DIR}/readme.md",
     "status": "active",
     "title": "adr",
@@ -50,6 +53,8 @@ class FakeCodescout(types.ModuleType):
     def __init__(self):
         super().__init__("codescout")
         self.docs = {}
+        self.gets = []
+        self.ambiguous = set()
         fake = self
 
         class Doc:
@@ -60,9 +65,12 @@ class FakeCodescout(types.ModuleType):
                 return iter(rows)
 
             def get(self, **args):
-                if args["id"] == "readme":
+                if args["id"] == "adr":
                     raise AssertionError("the readme is not an entry")
                 assert args.get("full") is True
+                fake.gets.append(args)
+                if args["id"] in fake.ambiguous:
+                    raise fake.CodescoutError(f"the key {args['id']} does not name one document")
                 return fake.docs[args["id"]]
 
             def create(self, **args):
@@ -653,17 +661,33 @@ def test_entries_leave_out_a_copy_of_the_box_under_a_worktree(verb):
     assert [verb.key_of(d) for d in verb.entries(ROOT)] == ["2026-11-01-a"]
 
 def test_entries_read_the_row_of_a_project_scope_find_by_its_key_and_rel_path(verb):
-    # The shape the real helper returns: no `id`, no `abs_path`. A fake that answered with both let
-    # `codescout box adr check` die of a KeyError on every call and stay green.
+    # The shape the real helper returns for a row that its key names alone: no `id`, no `abs_path`.
+    # A fake that answered with both let `codescout box adr check` die of a KeyError on every call
+    # and stay green. What the script fetches is what this test pins.
     d = doc("2026-11-01-a")
     verb.fake.docs[d["key"]] = d
-    row = row_of(d)
-    assert "id" not in row and "abs_path" not in row
-    found = verb.entries(ROOT)
-    assert [verb.key_of(x) for x in found] == ["2026-11-01-a"]
+    assert [verb.key_of(x) for x in verb.entries(ROOT)] == ["2026-11-01-a"]
+    assert verb.fake.gets == [{"id": "2026-11-01-a", "full": True}]
 
 
-def test_entries_still_read_a_row_with_an_id_and_an_abs_path(verb):
+def test_a_row_that_carries_an_id_is_fetched_by_the_id_and_not_by_the_key(verb):
+    # The derived read gives an `id` only where the key cannot name the document alone, and a get by
+    # that key is refused: 17 rows have no key and 52 share one in this checkout (2026-11-23).
+    d = doc("2026-11-01-a")
+    d["id"] = "id-a"
+    verb.fake.docs["id-a"] = d
+    verb.fake.ambiguous.add("2026-11-01-a")
+    assert [verb.key_of(x) for x in verb.entries(ROOT)] == ["2026-11-01-a"]
+    assert verb.fake.gets == [{"id": "id-a", "full": True}]
+
+
+def test_the_key_of_a_document_with_no_key_is_the_stem_of_its_rel_path(verb):
+    d = doc("2026-11-01-a")
+    d["key"] = None
+    assert verb.key_of(d) == "2026-11-01-a"
+
+
+def test_entries_still_read_a_row_of_the_old_catalog_with_an_id_and_an_abs_path(verb):
     legacy = doc("2026-11-01-a")
     legacy["id"] = "id-a"
     legacy["abs_path"] = f"{ROOT}/{BOX_DIR}/2026-11-01-a.md"

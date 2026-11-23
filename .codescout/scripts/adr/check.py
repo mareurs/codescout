@@ -215,7 +215,8 @@ def key_of(doc):
     key = doc.get("key")
     if key:
         return key
-    return os.path.splitext(os.path.basename(doc["abs_path"]))[0]
+    path = doc.get("rel_path") or doc["abs_path"]
+    return os.path.splitext(os.path.basename(path))[0]
 
 
 def _relative(abs_path, root):
@@ -225,8 +226,8 @@ def _relative(abs_path, root):
 
 
 def _row_path(row, root):
-    """The path of a find row relative to `root`, `/`-separated: its `rel_path` (a project-scope find
-    carries only that), else its `abs_path` made relative."""
+    """The path of a find row relative to `root`, `/`-separated: its `rel_path` (the derived read
+    carries only that), else its `abs_path` made relative (the old catalog)."""
     rel = row.get("rel_path")
     if rel:
         return rel.replace(os.sep, "/")
@@ -238,7 +239,9 @@ def entries(root):
 
     The door's `rel_path` filter is a substring match, so it also finds copies of the box under
     `.worktrees/`; only a path that starts with the box folder, relative to `root`, is kept. A row is
-    named in the next call by its `id`, else by its `key` (the derived read drops `id`)."""
+    named in the next call by its `id` when it has one, else by its `key`: the derived read gives an
+    `id` only where the key cannot name the document alone (two documents share it), and the old
+    catalog always gives one."""
     box = _box_dir() + "/"
     rows = codescout.doc.find_iter(filter={"rel_path": {"contains": box}})
     docs = []
