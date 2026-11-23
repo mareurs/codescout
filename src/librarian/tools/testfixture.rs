@@ -226,7 +226,8 @@ const SNAPSHOT_TABLES: [&str; 7] = [
 /// Every row of the tables a document write can touch, one line per row, sorted per table, so two
 /// checkouts' catalogs compare as text: `root` is `<root>`, a row id is `<id:path>` with the row's
 /// path (root replaced), a ULID is `<ulid>`, and a time column (`*_at`, `*_ms`, `*_since`,
-/// `file_mtime`) is `<t>`.
+/// `file_mtime`) is `<t>`, whether it stores a number or text (`artifact_augmentation`'s times are
+/// ISO text).
 pub(crate) fn catalog_snapshot(ctx: &super::ToolContext, root: &std::path::Path) -> String {
     let cat = ctx.catalog.lock();
     let root_s = root.display().to_string();
@@ -270,7 +271,9 @@ pub(crate) fn catalog_snapshot(ctx: &super::ToolContext, root: &std::path::Path)
                     use rusqlite::types::ValueRef;
                     let value = match r.get_ref(i)? {
                         ValueRef::Null => "null".to_string(),
-                        ValueRef::Integer(_) | ValueRef::Real(_) if is_time(name) => {
+                        ValueRef::Integer(_) | ValueRef::Real(_) | ValueRef::Text(_)
+                            if is_time(name) =>
+                        {
                             "<t>".to_string()
                         }
                         ValueRef::Integer(n) => n.to_string(),
@@ -353,4 +356,46 @@ fn repo_with_worktree_gives_a_worktree_git_has_registered() {
         worktree.join("a.txt").is_file(),
         "the worktree is checked out"
     );
+}
+
+#[test]
+fn catalog_snapshot_masks_a_time_column_stored_as_text() {
+    use crate::librarian::catalog::augmentation::{self, AugmentationRow};
+    use crate::librarian::catalog::{artifact, Catalog};
+
+    let root = std::path::Path::new("/checkout");
+    let snapshot_with = |created_at: &str| {
+        let cat = Catalog::open_in_memory().unwrap();
+        let row = artifact::TestArtifactRowBuilder::new(&id_at(root, "docs/t.md"))
+            .with_abs_path(root.join("docs/t.md"))
+            .build();
+        artifact::upsert(&cat, &row).unwrap();
+        augmentation::upsert(
+            &cat,
+            &AugmentationRow {
+                artifact_id: row.id.clone(),
+                prompt: "p".into(),
+                params: "{}".into(),
+                last_refreshed_at: None,
+                refresh_count: 0,
+                created_at: created_at.into(),
+                updated_at: "2026-01-01T00:00:00.000Z".into(),
+                render_template: None,
+                params_schema: None,
+                append_mode: false,
+                history_cap: None,
+                entry_collection: None,
+                refreshed_at_commit: None,
+            },
+        )
+        .unwrap();
+        let ctx = super::TestToolContextBuilder::new(cat).build();
+        catalog_snapshot(&ctx, root)
+    };
+
+    let first = snapshot_with("2026-01-01T00:00:00.000Z");
+    let second = snapshot_with("2026-11-23T12:34:56.789Z");
+
+    assert!(first.contains("created_at=<t>"), "{first}");
+    assert_eq!(first, second);
 }
