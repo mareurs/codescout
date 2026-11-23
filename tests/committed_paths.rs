@@ -347,3 +347,22 @@ fn the_tracked_population_is_not_vacuous() {
          matches nothing and empties the population"
     );
 }
+
+/// `offenders_in` keys files by the prefix it is given. Every other test passes `scripts`,
+/// so a hardcoded `scripts/` would pass them; this one proves the key follows the prefix.
+#[test]
+fn the_tracked_key_follows_the_prefix_for_bundled() {
+    let dir = tempfile::tempdir().unwrap();
+    let offending = "CODESCOUT = \"/home/someone/work/codescout\"\n";
+    std::fs::write(dir.path().join("tracked.py"), offending).unwrap();
+    std::fs::write(dir.path().join("untracked.py"), offending).unwrap();
+
+    let tracked: BTreeSet<String> = ["bundled/tracked.py".to_string()].into_iter().collect();
+    let found = offenders_in(dir.path(), "bundled", &tracked);
+
+    assert_eq!(found.len(), 1, "got {found:?}");
+    assert!(
+        found[0].starts_with("bundled/tracked.py:1"),
+        "got {found:?}"
+    );
+}

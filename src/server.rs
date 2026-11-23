@@ -7518,6 +7518,15 @@ mod tests {
             "scanned {blocks} `*_TOOLS` blocks and {names} bare names under scripts/ and bundled/ — \
              the extraction is broken and the bare-form half would pass on nothing"
         );
+        // The counts above sum both directories, so dropping `bundled` from `probe_dirs`
+        // would leave them green. `bundled/write_targets.py` holds `CS_WRITE_TOOLS`.
+        assert!(
+            live_in_block
+                .iter()
+                .any(|(f, _, _)| f == "bundled/write_targets.py"),
+            "no `*_TOOLS` name came from bundled/write_targets.py — the scan has stopped \
+             reading bundled/"
+        );
 
         // THE POSITIVE HALF, and the one that reds on a rename. A retired name whose
         // successor is missing from its own block is the exact shape that blinded three

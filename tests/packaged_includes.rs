@@ -108,6 +108,10 @@ fn include_str_literals(src: &str) -> Vec<(usize, IncludeTarget)> {
         }
         let open_at = after.len() - open.len();
         let Some(close) = matching_paren(open) else {
+            // No closer: record the rest of the file as unreadable and stop, so the gate
+            // reds instead of silently dropping every later `include_str!`.
+            let line = src[..at].bytes().filter(|b| *b == b'\n').count() + 1;
+            out.push((line, IncludeTarget::Unreadable(open.trim().to_string())));
             break;
         };
         let arg = open[..close].trim();
@@ -351,10 +355,11 @@ fn every_escaping_include_str_survives_cargo_package() {
         missing.is_empty(),
         "these `include_str!` targets escape `src/` and are NOT in the published package:\n  \
          {}\n\nThey compile here because the working tree has them; the tarball will not, so \
-         `cargo publish` fails to build. Fix by re-including each file in `Cargo.toml`'s \
-         `exclude` list with a leading `!` (the `\"!docs/PROGRESSIVE_DISCOVERABILITY.md\"` \
-         pattern), immediately after the entry that strips its directory. Then confirm with \
-         `cargo package --list --allow-dirty | grep '^docs/'`.",
+         `cargo publish` fails to build. Fix by the kind of file. A runtime script (`.py` or \
+         `.sh`): put it under `bundled/`, which ships. Any other asset: add a `!path` \
+         exception to `Cargo.toml`'s `exclude` list (the \
+         `\"!docs/PROGRESSIVE_DISCOVERABILITY.md\"` pattern), immediately after the entry that \
+         strips its directory. Then confirm with `cargo package --list --allow-dirty`.",
         missing.join("\n  ")
     );
 }
@@ -469,4 +474,145 @@ fn a_build_generated_out_dir_include_is_not_a_package_file() {
         "concat!(env!(\"CARGO_MANIFEST_DIR\"), \"/x\")"
     ));
     assert!(!is_build_generated("SOME_CONST"));
+}
+
+/// Package-relative targets of every `include_str!` in the root package that escapes `src/`.
+fn embedded_targets() -> BTreeSet<String> {
+    escaping_sites()
+        .into_iter()
+        .filter(|(_, pkg, _)| pkg == "codescout")
+        .map(|(_, _, target)| target)
+        .collect()
+}
+
+/// Files git tracks under `prefix` (repo-relative, `/`-separated). An untracked file such as
+/// `bundled/__pycache__/x.pyc` is not one.
+fn tracked(prefix: &str) -> BTreeSet<String> {
+    let out = Command::new("git")
+        .args(["ls-files", "--", prefix])
+        .current_dir(repo_root())
+        .output()
+        .expect("failed to spawn git");
+    assert!(
+        out.status.success(),
+        "git ls-files {prefix} failed: {}",
+        String::from_utf8_lossy(&out.stderr)
+    );
+    String::from_utf8_lossy(&out.stdout)
+        .lines()
+        .map(|l| l.trim().replace('\\', "/"))
+        .filter(|l| !l.is_empty())
+        .collect()
+}
+
+/// The `!docs/…` entries of `Cargo.toml`'s `exclude`, without the `!`: the files the package
+/// re-includes from a stripped directory. Read from `Cargo.toml` so the two cannot drift.
+fn shipped_exceptions() -> Vec<String> {
+    let text = std::fs::read_to_string(repo_root().join("Cargo.toml")).expect("read Cargo.toml");
+    let doc: toml::Table = text.parse().expect("parse Cargo.toml");
+    let exclude = doc["package"]["exclude"]
+        .as_array()
+        .expect("package.exclude is an array");
+    let out: Vec<String> = exclude
+        .iter()
+        .filter_map(|v| v.as_str()?.strip_prefix("!docs/"))
+        .map(|rest| format!("docs/{rest}"))
+        .collect();
+    assert!(
+        !out.is_empty(),
+        "no `!docs/` entries in Cargo.toml exclude: the reading is broken"
+    );
+    out
+}
+
+/// The membership rule, in both directions; each returned line names one violation.
+///
+/// 1. Every file of `bundled/` is embedded (no narrowing).
+/// 2. Every escaping embed of a runtime script is under `bundled/`. This direction is
+///    NARROWED on purpose: it applies only to targets ending in `.py` or `.sh` that are not
+///    under `tests/`. Other escaping embeds are legitimate (`Cargo.toml`, `Cargo.lock`,
+///    `.gitignore`, `tests/` fixtures such as `tests/file-provenance.sh`, and the `!docs/…`
+///    shipped exceptions); those stay covered only by
+///    `every_escaping_include_str_survives_cargo_package`.
+fn membership_violations(
+    embedded: &BTreeSet<String>,
+    bundled: &BTreeSet<String>,
+    shipped_exceptions: &[&str],
+) -> Vec<String> {
+    let mut out = Vec::new();
+    for f in bundled.difference(embedded) {
+        out.push(format!(
+            "{f} is in bundled/ but nothing embeds it: delete it, or embed it"
+        ));
+    }
+    for t in embedded {
+        let script = t.ends_with(".py") || t.ends_with(".sh");
+        if script
+            && !t.starts_with("tests/")
+            && !t.starts_with("bundled/")
+            && !shipped_exceptions.contains(&t.as_str())
+        {
+            out.push(format!(
+                "{t} is embedded from outside bundled/: move it under bundled/"
+            ));
+        }
+    }
+    out
+}
+
+fn set<const N: usize>(items: [&str; N]) -> BTreeSet<String> {
+    items.iter().map(|s| s.to_string()).collect()
+}
+
+#[test]
+fn membership_flags_both_directions() {
+    let embedded = set([
+        "bundled/a.py",
+        "scripts/b.py",
+        "docs/PROGRESSIVE_DISCOVERABILITY.md",
+    ]);
+    let bundled = set(["bundled/a.py", "bundled/orphan.py"]);
+    let got = membership_violations(
+        &embedded,
+        &bundled,
+        &["docs/PROGRESSIVE_DISCOVERABILITY.md"],
+    );
+    assert_eq!(got.len(), 2, "{got:?}");
+    assert!(
+        got.iter().any(|l| l.contains("bundled/orphan.py")),
+        "{got:?}"
+    );
+    assert!(got.iter().any(|l| l.contains("scripts/b.py")), "{got:?}");
+}
+
+#[test]
+fn membership_leaves_non_script_and_test_embeds_to_the_survival_gate() {
+    let embedded = set([
+        "bundled/a.py",
+        "Cargo.toml",
+        ".gitignore",
+        "tests/file-provenance.sh",
+        "tests/fixtures/x.py",
+    ]);
+    let bundled = set(["bundled/a.py"]);
+    let got = membership_violations(&embedded, &bundled, &[]);
+    assert!(got.is_empty(), "{got:?}");
+}
+
+#[test]
+fn an_include_str_whose_paren_never_closes_is_unreadable_not_dropped() {
+    let got = include_str_literals("const A: &str = include_str!(\"../docs/x.md\"");
+    assert!(
+        matches!(got.as_slice(), [(1, IncludeTarget::Unreadable(_))]),
+        "{got:?}"
+    );
+}
+
+#[test]
+fn every_bundled_file_is_embedded_and_every_escaping_script_embed_is_bundled() {
+    // `bundled` comes from `git ls-files bundled/`, so an untracked __pycache__ does not count.
+    let exceptions = shipped_exceptions();
+    let exceptions: Vec<&str> = exceptions.iter().map(String::as_str).collect();
+    let got = membership_violations(&embedded_targets(), &tracked("bundled/"), &exceptions);
+    assert!(got.is_empty(), "{}", got.join("\n"));
 }
