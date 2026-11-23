@@ -1998,6 +1998,13 @@ impl EditCode {
 
         let mut new_lines = Vec::new();
         new_lines.extend_from_slice(&lines[..insert_at]);
+        if crate::symbol::edit::blank_precedes_insert(
+            position,
+            &code_lines,
+            insert_at.checked_sub(1).and_then(|i| lines.get(i)).copied(),
+        ) {
+            new_lines.push("");
+        }
         new_lines.extend(code_lines.iter().copied());
         if crate::symbol::edit::blank_follows_insert(
             position,
@@ -2024,6 +2031,13 @@ impl EditCode {
             let decoded_lines: Vec<&str> = reindented.lines().collect();
             let mut rl: Vec<&str> = Vec::new();
             rl.extend_from_slice(&lines[..insert_at]);
+            if crate::symbol::edit::blank_precedes_insert(
+                position,
+                &decoded_lines,
+                insert_at.checked_sub(1).and_then(|i| lines.get(i)).copied(),
+            ) {
+                rl.push("");
+            }
             rl.extend(decoded_lines.iter().copied());
             if crate::symbol::edit::blank_follows_insert(
                 position,

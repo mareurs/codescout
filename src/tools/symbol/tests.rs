@@ -3481,6 +3481,32 @@ fn after_gets_a_blank_line_only_when_the_next_line_holds_text() {
     ));
 }
 
+// mutation: ask for the blank line on `before` too; ignore an opening delimiter; ignore a body that
+// already opens with a blank line; ask for one when there is no previous line.
+#[test]
+fn after_gets_a_blank_line_before_the_new_code_only_when_the_previous_line_holds_text() {
+    use crate::symbol::edit::blank_precedes_insert;
+    let body = ["fn extra() {}"];
+    assert!(blank_precedes_insert("after", &body, Some("    }")));
+    assert!(!blank_precedes_insert("after", &body, Some("   ")));
+    assert!(!blank_precedes_insert("after", &body, None));
+    // An opening delimiter starts the container: the new code is its first member.
+    for opener in ["impl Point {", "fn f(", "let v = ["] {
+        assert!(
+            !blank_precedes_insert("after", &body, Some(opener)),
+            "no blank line after {opener:?}"
+        );
+    }
+    // A body that opens with a blank line already has its separator.
+    assert!(!blank_precedes_insert(
+        "after",
+        &["", "fn extra() {}"],
+        Some("}")
+    ));
+    // `before` is the other rule's case.
+    assert!(!blank_precedes_insert("before", &body, Some("}")));
+}
+
 #[test]
 fn editing_start_line_uses_range_start_line_when_present() {
     let sym = crate::lsp::SymbolInfo {
@@ -11772,6 +11798,28 @@ async fn edit_code_insert_after_the_last_member_leaves_no_blank_before_the_close
     assert!(
         content.ends_with("    fn helper() {}\n}\n"),
         "the new member must sit directly above the closing brace:\n{content}"
+    );
+}
+
+/// An insert AFTER a member puts a blank line between that member and the new code, as it does
+/// between the new code and a following item: the two items are siblings, not one block.
+#[tokio::test]
+async fn edit_code_insert_after_a_member_leaves_a_blank_line_before_the_new_code() {
+    let (_dir, ctx, file) = reindent_fixture().await;
+    EditCode
+        .call(
+            json!({
+                "action": "insert", "symbol": "Point/a", "path": "src/lib.rs",
+                "body": "fn helper() {}", "position": "after",
+            }),
+            &ctx,
+        )
+        .await
+        .expect("insert after a member must succeed");
+    let content = std::fs::read_to_string(&file).unwrap();
+    assert!(
+        content.ends_with("    }\n\n    fn helper() {}\n}\n"),
+        "a blank line must separate the member from the new code:\n{content}"
     );
 }
 

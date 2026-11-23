@@ -674,6 +674,22 @@ pub fn blank_follows_insert(position: &str, code: &[&str], next: Option<&str>) -
     !(first.is_some_and(attached) && text.all(attached))
 }
 
+/// Whether a blank line goes between the line before an insert and the new code.
+///
+/// Only `after` asks for one: the new code is a sibling of the symbol above it, so the two are
+/// separated as the new code and a following item are (see [`blank_follows_insert`]). No blank
+/// line goes after an opening delimiter (`{`, `(` or `[`), where the new code is the first member
+/// of its container, nor when the body already opens with a blank line.
+pub fn blank_precedes_insert(position: &str, code: &[&str], prev: Option<&str>) -> bool {
+    if position != "after" || code.first().is_none_or(|l| l.trim().is_empty()) {
+        return false;
+    }
+    prev.is_some_and(|l| {
+        let l = l.trim_end();
+        !l.trim_start().is_empty() && !l.ends_with(['{', '(', '['])
+    })
+}
+
 /// Walk backwards from `symbol_start` past attributes, decorators, and doc comments.
 ///
 /// This is the **fallback** heuristic used when the LSP doesn't provide a separate
