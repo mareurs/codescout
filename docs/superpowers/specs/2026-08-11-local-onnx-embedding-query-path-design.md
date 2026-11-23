@@ -27,7 +27,7 @@ on `experiments`; they are written without code spans deliberately, because
 code-spanned branch-only path as a stale link. That work is partially salvaged;
 see § What survives from PR #13.
 
-**Related ADR:** `docs/adrs/2026-07-25-embedding-transport-boundary.md`
+**Related ADR:** `docs/trackers/ledgers/adr/2026-11-23-codescout-embed-owns-the-remote-dense-embedding-transport.md`
 (`codescout-embed` owns remote embedding transport). This design honours its
 boundary for *selection* and explicitly defers its *transport* migration.
 
@@ -354,7 +354,7 @@ rather than the lesson being recorded elsewhere.
 
 ## References
 
-- ADR: `docs/adrs/2026-07-25-embedding-transport-boundary.md`
+- ADR: `docs/trackers/ledgers/adr/2026-11-23-codescout-embed-owns-the-remote-dense-embedding-transport.md`
 - Session log: `docs/trackers/archive/pr-review-session-log.md` F-5, F-6, W-4
 - Recon ledger: `docs/trackers/reconnaissance-patterns.md` R-70, R-71, R-72
 - Bug files carried from PR #13 — branch-resident, absent from `experiments`,

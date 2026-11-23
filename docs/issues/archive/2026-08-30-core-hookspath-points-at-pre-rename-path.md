@@ -151,7 +151,7 @@ removal buys two things instead — the config no longer names a corpse, and
 - **No SHA and no patch-id.** `.git/config` is untracked, so the fix is not a commit and
   there is nothing for the citation rule to cite. Writing a SHA here would be a plausible
   value in a field that means something else — the failure mode
-  `docs/adrs/2026-08-30-a-plausible-value-is-not-a-verification.md` is about. The field is
+  `docs/conventions/testing-discipline.md` is about. The field is
   left empty deliberately.
 - **No regression test, and none is possible.** Untracked local git config is unreachable
   from the suite. A test asserting `core.hooksPath` is unset would pass vacuously on every

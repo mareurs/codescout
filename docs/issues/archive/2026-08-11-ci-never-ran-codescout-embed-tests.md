@@ -68,7 +68,7 @@ Linux, Rust 1.97.1 pinned via `rust-toolchain.toml`; GitHub Actions `test` matri
 is the root package, not all members — so `--workspace` (or `-p <member>`) is required to
 reach any sibling crate. Measured above via `cargo metadata --no-deps`.
 
-The crate was extracted on 2026-07-25 (ADR `docs/adrs/2026-07-25-embedding-transport-boundary.md`);
+The crate was extracted on 2026-07-25 (ADR `docs/trackers/ledgers/adr/2026-11-23-codescout-embed-owns-the-remote-dense-embedding-transport.md`);
 the CI commands were never updated to follow it. Nothing fails when a crate silently leaves
 the tested set, which is why it survived from extraction until now.
 
@@ -157,6 +157,6 @@ which has the same gap — worth correcting there too.
 N/A — fixed and verified on `experiments`; archived 2026-08-14.
 ## References
 
-- `docs/adrs/2026-07-25-embedding-transport-boundary.md` — the extraction that created the crate
+- `docs/trackers/ledgers/adr/2026-11-23-codescout-embed-owns-the-remote-dense-embedding-transport.md` — the extraction that created the crate
 - `docs/trackers/reconnaissance-patterns.md` R-70 (tests no lane compiles), R-72 (module no lane compiles)
 - Buddy memory `tests-that-cannot-fail` — mechanism 3, "compiled by no lane"

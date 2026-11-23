@@ -73,7 +73,7 @@ Run `scripts/with-slot.sh cargo nextest run --workspace --no-default-features -E
 - `src/memory/guarded.rs`, `src/memory/write_transaction.rs`
 - `.superpowers/sdd/2026-11-19-memory-intent-core-step-1/final-fix-wave-report.md` (git-ignored; the measurement)
 - `docs/issues/2026-11-19-the-memory-tool-cannot-append-to-or-edit-a-topic-every-change-resends-the-whole-file.md` (the branch that found it)
-- `docs/adrs/2026-08-27-negative-results-name-their-scope.md`
+- `docs/trackers/ledgers/adr/2026-11-23-a-negative-result-names-the-scope-it-examined-and-stays.md`
 
 ## Closed
 

@@ -308,7 +308,7 @@ to reuse the existing entry point rather than adding a second one. Then add the
 - `src/retrieval/index_state.rs:282-293` — the correct predicate and its documented shape
 - `docs/conventions/cross-machine-catalog-resume.md` — the sequence whose step 4 this
   report can cause a session to skip
-- `docs/adrs/2026-08-30-a-plausible-value-is-not-a-verification.md` — the class this
+- `docs/conventions/testing-discipline.md` — the class this
   belongs to: a plausible value standing in for a check that never ran
 - `docs/issues/archive/` — `74e1309bf8a4d0ba` is the inverse defect on the same field
   (`workspace(activate)` reporting `not_indexed` for a fully indexed project, fixed)

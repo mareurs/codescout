@@ -333,7 +333,7 @@ earlier deferral was waiting on).
 "still open" only ever meant *unverified*, not *unfixed*.** Current `get_or_start` gates the
 fallback behind three guards before it can run: `mux_failure_is_index_contention`, the
 `kotlin_index_lock_held` lock-probe (Fix 4 / `c5fb3979`), and the single-owner invariant
-(ADR `2026-06-11-mux-single-owner-invariant`) which **refuses the direct fallback outright in
+(ADR `2026-11-23-the-mux-is-the-single-owner-of-a-workspace-s-language-server`) which **refuses the direct fallback outright in
 production** (`!exe_is_test`; the silent `config.mux=false` fallback runs only inside a test
 runner). The generic-`LSP server disconnected`-from-a-colliding-fallback path can no longer
 execute outside a test binary — no code change needed for #3.

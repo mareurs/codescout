@@ -94,7 +94,7 @@ catching it required knowing the cap existed.
 
 ### It violates this repo's own ADR, in the repo's own tooling
 
-`docs/adrs/2026-08-27-negative-results-name-their-scope.md` requires a tool to **name
+`docs/trackers/ledgers/adr/2026-11-23-a-negative-result-names-the-scope-it-examined-and-stays.md` requires a tool to **name
 the scope it examined when a zero is suspicious**. `codescout`'s own `grep` already does
 this well — its zero-match response volunteers *"this zero describes what was searched,
 not the pattern"* and lists the excluded paths. `link_scan` does not, in a case where
@@ -196,7 +196,7 @@ figures and the `truncated` map are from my own run, not relayed.
 
 ## References
 
-- `docs/adrs/2026-08-27-negative-results-name-their-scope.md` — the contract this breaks.
+- `docs/trackers/ledgers/adr/2026-11-23-a-negative-result-names-the-scope-it-examined-and-stays.md` — the contract this breaks.
 - `get_guide("tracker-conventions")` — documents the `counts.truncated` flag, which is
   where its existence is recorded and is not where it is needed.
 - `docs/PROBES.md` rule 3 (*a zero is evidence about the search*) and rule 6

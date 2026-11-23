@@ -111,5 +111,5 @@ Fixed in `21229c864`. Seen live on 2026-11-01 after `./scripts/rb.sh` and `/mcp`
 ## References
 
 - `docs/issues/archive/2026-08-07-grep-zero-match-silent-about-hidden-skip.md` — the zero-match half, fixed.
-- `docs/adrs/2026-08-27-negative-results-name-their-scope.md`.
+- `docs/trackers/ledgers/adr/2026-11-23-a-negative-result-names-the-scope-it-examined-and-stays.md`.
 - Found while planning `docs/superpowers/specs/2026-10-31-gate-ram-tier-design.md`.

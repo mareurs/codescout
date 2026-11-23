@@ -166,5 +166,5 @@ the exclusion rationale — this bug is one instance and the enumeration was nev
 - Found during the Opus task review of `f7b7ff33` (Task 6 of the tool-surface-collapse plan),
   2026-09-02, as review finding I3.
 - Siblings in the same class, different mechanisms: `e6ea7afb0a815564`, `6ed22167cef9d224`.
-- `docs/adrs/2026-08-27-negative-results-name-their-scope.md` — a gate that is silent about a
+- `docs/trackers/ledgers/adr/2026-11-23-a-negative-result-names-the-scope-it-examined-and-stays.md` — a gate that is silent about a
   directory it never walked is a negative result that does not name its scope.

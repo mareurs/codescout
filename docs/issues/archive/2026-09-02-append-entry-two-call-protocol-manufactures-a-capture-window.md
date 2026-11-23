@@ -135,7 +135,7 @@ doc(action="append_entry", id=…, id_prefix="F",
   same reason the heading is formatted server-side rather than by the caller.
 - **`after_line` is explicit and matches the FIRST such line.** A separator is not unique across
   a ledger with several tables, and filling every one silently is worse than refusing. Same law
-  as `anchor_heading` (`docs/adrs/2026-07-10-repair-and-continue-input-handling.md`).
+  as `anchor_heading` (`docs/trackers/ledgers/adr/2026-11-23-a-tool-repairs-an-input-with-one-correct-reading-runs-it-and.md`).
 - **One struct, not two `Option`s**, so "a row with no anchor" is unrepresentable rather than
   refused at runtime.
 - **A missing anchor writes nothing and allocates nothing.**

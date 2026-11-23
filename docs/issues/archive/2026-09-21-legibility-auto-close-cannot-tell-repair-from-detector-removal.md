@@ -161,7 +161,7 @@ separate cause 2 from cause 1. Widening the sample does not help; the refuting o
 recorded anywhere.
 
 Measured 2026-09-21: `919dbe5c` (*"feat(legibility): remove name_collision defect (language-agnostic
-by subtraction)"*, ADR `docs/adrs/2026-06-13-drop-name-collision-defect.md`) retired the detector.
+by subtraction)"*, ADR `docs/trackers/ledgers/adr/2026-11-23-the-legibility-scan-measures-only-language-agnostic-defects.md`) retired the detector.
 `src/legibility/mod.rs:15-18` now declares exactly two `Defect` variants — `OverBudgetBody`,
 `UnMappableFile` — and `src/legibility/mod.rs:495-514` carries a test literally named
 `index_lane_does_not_flag_name_collisions`.
@@ -212,7 +212,7 @@ substitution.
 ### The tracker's own verdict, `docs/trackers/legibility-backlog.md:77`
 
 > **2026-06-13 — `name_collision` retired as a defect class.** (ADR
-> `docs/adrs/2026-06-13-drop-name-collision-defect.md`, commit `919dbe5c`.) The 7 open
+> `docs/trackers/ledgers/adr/2026-11-23-the-legibility-scan-measures-only-language-agnostic-defects.md`, commit `919dbe5c`.) The 7 open
 > `name_collision` rows that closed on this scan closed because the **detector was removed, not
 > because the code was refactored** — their before→after deltas are not meaningful (they render as
 > "structural").
@@ -354,7 +354,7 @@ Remaining, housekeeping only: re-attach the new template to artifact `cd886c414f
 - `src/librarian/tools/legibility_scan/render_template.j2`
 - `src/legibility/mod.rs:15-18`, `:129-148`, `:495-514`
 - `docs/trackers/legibility-backlog.md:68-70`, `:77` (artifact `cd886c414f6751b4`)
-- `docs/adrs/2026-06-13-drop-name-collision-defect.md`, commit `919dbe5c`
+- `docs/trackers/ledgers/adr/2026-11-23-the-legibility-scan-measures-only-language-agnostic-defects.md`, commit `919dbe5c`
 - `docs/trackers/2026-09-21-kat-telemetry-findings-for-codex-sync.md:174` — the prose statement this
   file converts into a record
 - Class: `docs/trackers/issue-clusters/IC-2-gate-keyed-on-unobservable-event.md`

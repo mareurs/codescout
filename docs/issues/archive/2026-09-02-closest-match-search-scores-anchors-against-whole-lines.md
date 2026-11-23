@@ -14,7 +14,6 @@ related: []
 severity: medium
 ---
 
-
 # BUG: edit_markdown's closest-match diagnostic scores anchors against whole lines, so it goes silent exactly when the anchor is short
 
 ## Summary
@@ -187,5 +186,5 @@ Read `diagnose_scoped_miss` (`src/tools/markdown/edit_markdown.rs:1100-1207`) an
 - `src/tools/markdown/edit_markdown.rs:972-974` (`similarity`), `:1074-1077` (constants), `:1100-1207` (`diagnose_scoped_miss`)
 - `src/tools/markdown/tests.rs:3239-3365` — the existing tier tests, including `diagnose_giant_old_string_bails_to_no_close_cheaply`, which pins one of the *other* bail-outs
 - `src/librarian/tools/update.rs:531` — the one consumer that routes on a tier value
-- `docs/adrs/2026-08-27-negative-results-name-their-scope.md` — the standing rule this violates: name the scope you examined when the zero is suspicious
+- `docs/trackers/ledgers/adr/2026-11-23-a-negative-result-names-the-scope-it-examined-and-stays.md` — the standing rule this violates: name the scope you examined when the zero is suspicious
 - `docs/trackers/issue-clusters.md` `IC-19` — the class. `IC-13` (`capped-result-presented-as-complete`) was considered and rejected: its widened clause deliberately excludes a marker the caller *can* see, and this message does name its own 0.5 cap.

@@ -290,7 +290,7 @@ sign. Filed as `docs/issues/2026-09-04-contains-binds-percent-and-underscore-as-
 - `src/librarian/tools/find.rs:463-481` (`rel_path_hint`), `:483-490` (`scan_unindexed_md`)
 - `src/prompts/guides/librarian.md:77` — the served example that matches nothing
 - `src/librarian/tools/artifact.rs:95`, `src/librarian/prompts/companion_hint.md:51`
-- `docs/adrs/2026-08-27-negative-results-name-their-scope.md` — the ADR this zero violates
+- `docs/trackers/ledgers/adr/2026-11-23-a-negative-result-names-the-scope-it-examined-and-stays.md` — the ADR this zero violates
 - `CLAUDE.md` § *Testing Discipline* — the two laws the existing guard test trips
 - Cluster: `IC-18` `selector-narrower-than-its-population`. Adjudication: the claim
   fits — a well-formed answer over a population the selector could never reach, where

@@ -378,5 +378,5 @@ Each unit gets its own plan and its own review.
 - `src/librarian/augmentation_sidecar.rs` — the shape sidecar this extends
 - `src/librarian/tools/doctor.rs` — `sidecar_shape_drift`, `params_behind_body`,
   `params_status_drift`
-- `docs/adrs/2026-08-30-a-plausible-value-is-not-a-verification.md` — the class the
+- `docs/conventions/testing-discipline.md` — the class the
   "longer field is newer" heuristic would have fallen into

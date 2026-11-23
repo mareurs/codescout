@@ -261,7 +261,7 @@ That makes the companion compression-reminder load-bearing as the **post-compact
 - **warn ship:** 3 documented `audit_doc_refs` findings of severity≥med in repo doc surfaces across two months.
 - **warn → deny promotion:** zero warn-stage CI false positives across one month.
 
-**Status:** **shipped (enforcing) — 2026-05-24.** CLI subcommand `codescout audit-doc-refs` landed at `src/cli/audit_doc_refs.rs` (wired into `Commands::AuditDocRefs` in `src/main.rs`). CI job `audit-doc-refs` added to `.github/workflows/ci.yml` running on every PR + push to `master`/`experiments`. Gate is now **`--fail-on high`**: any new hi-severity drift fails the build. The previously-blocking historical drift (`docs/adrs/2026-05-13-semantic-anchors-qdrant-payload.md` citing the since-refactored `src/embed/index.rs`) was reconciled by dropping the specific path from the smoke-test verification narrative while preserving the verification claim. Full-tree audit at master HEAD: 0 high-severity findings. F-9 captured a separate drift between docs and code: `fail_on` accepts `med`/`low` in docs but the engine only honors `high`/`any`/`never`; CLI surface restricted to verified values for this session.
+**Status:** **shipped (enforcing) — 2026-05-24.** CLI subcommand `codescout audit-doc-refs` landed at `src/cli/audit_doc_refs.rs` (wired into `Commands::AuditDocRefs` in `src/main.rs`). CI job `audit-doc-refs` added to `.github/workflows/ci.yml` running on every PR + push to `master`/`experiments`. Gate is now **`--fail-on high`**: any new hi-severity drift fails the build. The previously-blocking historical drift (`docs/trackers/ledgers/adr/2026-11-23-semantic-anchors-are-a-field-on-the-memory-record.md` citing the since-refactored `src/embed/index.rs`) was reconciled by dropping the specific path from the smoke-test verification narrative while preserving the verification claim. Full-tree audit at master HEAD: 0 high-severity findings. F-9 captured a separate drift between docs and code: `fail_on` accepts `med`/`low` in docs but the engine only honors `high`/`any`/`never`; CLI surface restricted to verified values for this session.
 
 **Notes:**
 - The audit tool already classifies findings as `verdict ∈ {missing, ambiguous_basename, resolved_basename}`. CI should only fail on `verdict=missing severity≥med`; `ambiguous_basename` is informational (could be a basename collision; not necessarily wrong); `resolved_basename` is OK.
@@ -572,7 +572,7 @@ because an ad-hoc grep typed into a shell has no output surface on which to anno
 scope. **A PostToolUse hook is that surface**, which is the contribution here; the class was
 already named.
 
-**Why it does not fire on every zero.** `docs/adrs/2026-08-27-negative-results-name-their-scope.md`
+**Why it does not fire on every zero.** `docs/trackers/ledgers/adr/2026-11-23-a-negative-result-names-the-scope-it-examined-and-stays.md`
 clause 2 — *"a warning on every zero is equivalent to no warning"* — and its Alternative 3
 pre-rejects a blanket every-zero rule because no mechanical check can decide which negatives are
 trustworthy. So this does not try. It fires only where the **selector itself** carries a

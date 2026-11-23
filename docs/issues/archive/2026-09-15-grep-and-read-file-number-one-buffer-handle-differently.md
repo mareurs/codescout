@@ -120,7 +120,7 @@ kept rather than tidied because it is a rejected approach a reader would otherwi
    the one that makes the citation work.
 2. **An out-of-range buffer read must not return `0 lines`.** It should say the buffer has
    N lines and the requested range starts past it. This is
-   `docs/adrs/2026-08-27-negative-results-name-their-scope.md` exactly: the zero is
+   `docs/trackers/ledgers/adr/2026-11-23-a-negative-result-names-the-scope-it-examined-and-stays.md` exactly: the zero is
    suspicious, so it owes its scope. This half is cheap and is what converts the failure
    from silent to self-explaining.
 

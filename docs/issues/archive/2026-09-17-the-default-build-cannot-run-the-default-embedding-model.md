@@ -15,7 +15,7 @@ claimed_by: 458a8a26-c380-4f5b-b967-2181f592917e
 ## Summary
 
 > **Superseded 2026-11-08.** The fix recorded below, putting `local-embed` into `default`,
-> was reversed on purpose: `docs/adrs/2026-11-08-local-embed-is-opt-in.md`. A default build
+> was reversed on purpose: `docs/trackers/ledgers/adr/2026-11-23-local-embed-is-opt-in-the-onnx-backends-stay-out-of-the.md`. A default build
 > again cannot construct the default model, and now fails with a hint that names both ways
 > out. The reasoning below is the history of that decision, not the current state.
 

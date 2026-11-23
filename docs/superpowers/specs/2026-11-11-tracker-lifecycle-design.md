@@ -281,7 +281,7 @@ Relations are labelled grammar lines in the body, never frontmatter values, beca
 `rests_on: [[foo]]` in YAML is a nested list, not text:
 
 ```markdown
-**Rests on:** [[2026-08-27-negative-results-name-their-scope]]
+**Rests on:** [[2026-11-23-a-negative-result-names-the-scope-it-examined-and-stays]]
 **Promote when:** the same refusal appears in a second tool
 **Promoted to:** [[declared-not-wired]]
 ```

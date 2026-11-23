@@ -20,7 +20,6 @@ related:
 severity: medium
 ---
 
-
 # BUG: `run_command` passes the command to `sh -c` verbatim, so backticks in a quoted commit message are substituted — and the diagnostic names the wrong cause
 
 ## Summary
@@ -140,7 +139,7 @@ chosen against a way this could have gone wrong:
   commit body for no benefit.
 
 No repair is attempted, per the bug's own reasoning and
-`docs/adrs/2026-07-10-repair-and-continue-input-handling.md` — a commit is a write, and a
+`docs/trackers/ledgers/adr/2026-11-23-a-tool-repairs-an-input-with-one-correct-reading-runs-it-and.md` — a commit is a write, and a
 write never has its target guessed.
 
 **Attached so it actually arrives.** The value rides on `result["shell_cause"]`, computed
@@ -176,7 +175,7 @@ The refusal is a `RecoverableError` naming the offending text and pointing at th
 convention (quoted heredoc + `git commit -F`), which 97% of this repo's backtick-bearing
 commits already use. `acknowledge_risk=true` bypasses it, as with every sibling gate. No
 repair is attempted — a commit is a write, and a write never has its target guessed
-(`docs/adrs/2026-07-10-repair-and-continue-input-handling.md`).
+(`docs/trackers/ledgers/adr/2026-11-23-a-tool-repairs-an-input-with-one-correct-reading-runs-it-and.md`).
 
 **Status `fixed`.** The silent half is closed: a message whose backticks *parse* is now
 refused before `git` runs instead of being mangled with no signal. Substitution itself is
@@ -298,7 +297,7 @@ Two notes for whoever takes it:
 - `src/platform/unix.rs:65` — the `sh -c "$cmd"` wrapper
 - `src/util/path_security.rs` — `shell_tokens`, `is_unbounded_lhs`
 - `docs/issues/archive/2026-05-19-run-command-eval-backtick-eof.md` — deferred hypothesis #4
-- `docs/adrs/2026-07-10-repair-and-continue-input-handling.md` — why not auto-repair
+- `docs/trackers/ledgers/adr/2026-11-23-a-tool-repairs-an-input-with-one-correct-reading-runs-it-and.md` — why not auto-repair
 - `docs/trackers/2026-08-16-iron-law-gate-firing-audit.md` — the sibling audit of `run_command` gate shape
 
 ## Fix provenance

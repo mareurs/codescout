@@ -39,7 +39,7 @@ codescout `experiments`; librarian filter compiler; any MCP client.
 inversion — it treats `contains` as a mistyped field rather than a misplaced op.
 
 ## Fix
-Repair-and-continue (ADR `docs/adrs/2026-07-10-repair-and-continue-input-handling.md`).
+Repair-and-continue (ADR `docs/trackers/ledgers/adr/2026-11-23-a-tool-repairs-an-input-with-one-correct-reading-runs-it-and.md`).
 `filter::repair_inverted_leaves` rewrites `{op:{field,value}}` → `{field:{op:value}}`
 at the `find` handler boundary (`src/librarian/tools/find.rs`), runs the query,
 and returns a `corrections` note teaching the canonical shape. `compile` stays
@@ -59,5 +59,5 @@ Use the canonical leaf shape `{field: {op: value}}` (now auto-corrected anyway).
 N/A — fixed and verified live.
 
 ## References
-- ADR: `docs/adrs/2026-07-10-repair-and-continue-input-handling.md`
+- ADR: `docs/trackers/ledgers/adr/2026-11-23-a-tool-repairs-an-input-with-one-correct-reading-runs-it-and.md`
 - Fix: `experiments` `19fb6b88`

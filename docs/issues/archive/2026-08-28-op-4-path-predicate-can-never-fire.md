@@ -153,7 +153,7 @@ one's `workspace_override` gate exists because a pinned call already named its c
 which says nothing about which file it wrote.
 
 Rationale, the rejected alternative and its measurement, and the scope of the no-echo
-exception are in `docs/adrs/2026-08-31-write-responses-name-the-path-they-wrote.md`.
+exception are in `docs/trackers/ledgers/adr/2026-11-23-a-write-response-names-the-path-it-wrote.md`.
 No tool's `call` return changed, so none of the 44 `json!("ok")` assertions moved.
 
 **The pin could not fire, which is the finding this file should carry forward.**

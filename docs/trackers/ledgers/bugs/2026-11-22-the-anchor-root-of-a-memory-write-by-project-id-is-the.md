@@ -64,4 +64,4 @@ Write the reproduction under Reproduction as a test in `src/tools/memory/tests.r
 
 - `src/tools/memory/intent.rs`, `src/tools/memory/mod.rs`, `src/agent/mod.rs`, `src/memory/guarded.rs`
 - `docs/issues/2026-11-19-the-memory-tool-cannot-append-to-or-edit-a-topic-every-change-resends-the-whole-file.md` (the branch that found it)
-- `docs/adrs/2026-08-27-negative-results-name-their-scope.md`
+- `docs/trackers/ledgers/adr/2026-11-23-a-negative-result-names-the-scope-it-examined-and-stays.md`

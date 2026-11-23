@@ -28,7 +28,7 @@ unverified: 'CLEARED 2026-10-08. Was: not landed on experiments and not probed o
 handle. The same happened to a `json_path` value. A real file read twice got two handles. The operator's
 rule is that the one handle holding the whole buffer is the one every call refers to. Fixed in 18
 commits; the rule and its limits are in
-`docs/adrs/2026-10-08-a-read-keeps-the-handle-it-reads-and-one-real-file-has-one-handle.md`.
+`docs/trackers/ledgers/adr/2026-11-23-a-read-keeps-the-handle-it-reads-and-one-real-file-has-one.md`.
 
 ## Symptom (Effect)
 
@@ -172,8 +172,8 @@ related `run_command` hint bug is filed separately
 
 ## References
 
-- `docs/adrs/2026-10-08-a-read-keeps-the-handle-it-reads-and-one-real-file-has-one-handle.md`
-- `docs/adrs/2026-10-05-a-result-keeps-the-one-handle-its-tool-gave-it.md`
-- `docs/adrs/2026-10-07-one-measure-of-the-delivered-response.md`
+- `docs/trackers/ledgers/adr/2026-11-23-a-read-keeps-the-handle-it-reads-and-one-real-file-has-one.md`
+- `docs/trackers/ledgers/adr/2026-11-23-a-result-keeps-the-one-handle-its-tool-gave-it-an-oversized.md`
+- `docs/trackers/ledgers/adr/2026-11-23-one-measure-of-the-delivered-response-outside-core-an-inline.md`
 - `docs/issues/archive/2026-10-06-sibling-sweep-the-byte-bound-defect-recurred-across-tools.md`
 - `docs/issues/archive/2026-08-25-file-slice-handle-refreshes-to-whole-file.md` (why excerpts were snapshots)

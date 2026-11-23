@@ -75,4 +75,4 @@ echo DONE
 | the same content in a new checkout, no eviction (E5) | 31.0 s |
 | E4: eviction, real path | 140.7 s |
 
-Read with the ADR `docs/adrs/2026-11-23-the-gate-build-cache-is-limited-by-the-checkout.md`.
+Read with the ADR `docs/trackers/ledgers/adr/2026-11-23-the-gate-builds-at-one-constant-path-in-nested-namespaces-so.md`.

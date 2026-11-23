@@ -161,7 +161,7 @@ would also have returned 0. A bare row count could not discriminate them — the
 
 - `get_guide("librarian")` § *Filter Syntax* — the contract, and the source of the
   example this file called misleading. Correct by construction since `9e4e2d36`.
-- `docs/adrs/2026-08-27-negative-results-name-their-scope.md` — the standing rule that a
+- `docs/trackers/ledgers/adr/2026-11-23-a-negative-result-names-the-scope-it-examined-and-stays.md` — the standing rule that a
   suspicious zero must name what it examined; this was a zero that named nothing.
 - `open-issue-work-queue:BL-47` and `bug-fix-session-log:W-73` — where the fixing session
   logged this.

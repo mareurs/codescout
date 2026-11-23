@@ -224,6 +224,6 @@ correct fix costs a lookup or a second pass.
 - `src/librarian/tools/link_scan/extract.rs:319-322` — `def_re`, the shared definition shape
 - `docs/issues/archive/2026-08-19-entry-without-definition-asserts-omission-without-checking-citations.md`
   — the same check's earlier overreach, fixed; this is a second, distinct one
-- `docs/adrs/2026-08-27-negative-results-name-their-scope.md`
+- `docs/trackers/ledgers/adr/2026-11-23-a-negative-result-names-the-scope-it-examined-and-stays.md`
 - Introduced-by (not caused-by): `9ac9e6d5` / patch-id
   `513492b57e477e9a92fce31d586f17ed35255b4b`, which created the legitimate sibling definer

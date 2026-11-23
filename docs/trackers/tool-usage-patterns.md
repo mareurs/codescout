@@ -13,8 +13,6 @@ entry_prefix: T
 expects_augmentation: docs/augmentations/docs-trackers-tool-usage-patterns.yaml
 ---
 
-
-
 # Tool Usage Patterns
 
 Our internal instrumentation for codescout tool decisions — analogous to Langfuse but for
@@ -992,7 +990,7 @@ observations. They were resolved by **repair-and-continue** (auto-correct the
 deterministic mistake + attach an advisory note) rather than a
 `server_instructions` edit, because the correction note is self-describing at
 the moment of the mistake. See ADR
-`docs/adrs/2026-07-10-repair-and-continue-input-handling.md`. Rule of thumb: a
+`docs/trackers/ledgers/adr/2026-11-23-a-tool-repairs-an-input-with-one-correct-reading-runs-it-and.md`. Rule of thumb: a
 *deterministic* input mistake is a repair candidate; only a genuine
 tool-*selection* gap is a prompt candidate.
 

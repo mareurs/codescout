@@ -35,7 +35,7 @@ In all 12 cases the callers were in the definition file, or absent. The "other f
 - The LSP answer was right. The explanation was wrong.
 - The warning tells the agent to re-run or to grep. Both cost calls and teach the agent to distrust `references`.
 - This bears on the visibility question: an agent that gets this warning once has a reason to avoid `references` afterwards. That link is a hypothesis; no data shows it.
-- ADR `docs/adrs/2026-08-27-negative-results-name-their-scope.md`, clause 3: claim only what is proven, offer the rest as a thing to check. "May still be warming" names a cause that nothing checked.
+- ADR `docs/trackers/ledgers/adr/2026-11-23-a-negative-result-names-the-scope-it-examined-and-stays.md`, clause 3: claim only what is proven, offer the rest as a thing to check. "May still be warming" names a cause that nothing checked.
 
 ## Live reproduction (2026-11-11, this session)
 

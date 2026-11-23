@@ -489,7 +489,7 @@ wait loops by week {1: (827, 209841), 2: (357, 101350), 3: (513, 79217), 4: (247
    194127 10-17 06:01 679 succ gap 445 | {"end_line":8230,"force":true,"path":"src/librarian/tools/doctor.rs","start_line":8060,"workspace":"/home/marius/work/claude/codescout/.claude/worktre
    216077 10-24 03:32 659 reco gap 3740 | {"heading":"## Main taxonomy","path":"docs/TAXONOMY.md"}
    217992 10-24 08:44 570 succ gap 174 | {"path":"docs/issues/2026-10-24-onboarding-preferences-section-reads-the-default-projects-memory-store-not-the-pinned-one.md","force":true,"workspace"
-   194880 10-17 07:00 563 succ gap 81 | {"path":"docs/adrs/2026-10-16-the-reasoning-for-a-class-member-lives-in-the-members-own-bug-file.md","workspace":"/home/marius/work/claude/codescout",
+   194880 10-17 07:00 563 succ gap 81 | {"path":"docs/trackers/ledgers/adr/2026-11-23-the-reasoning-for-a-class-member-lives-in-the-member-s-own.md","workspace":"/home/marius/work/claude/codescout",
    225428 10-28 16:07 415 succ gap 831 | 
 
 === edit_file: n=8485, tail size 84, threshold>= 364 ms; tail time 66s = 22% of tool time

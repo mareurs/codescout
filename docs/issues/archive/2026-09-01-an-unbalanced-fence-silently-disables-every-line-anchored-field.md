@@ -177,4 +177,4 @@ other work streams, and the check now makes them visible, which was the point.
 - `src/librarian/tools/doctor.rs:4535-4579` — `structured_fix_pointers`, the fence toggle
 - `docs/issues/2026-08-30-shared-target-dir-feature-clobber-reds-the-cli-tests.md` — the
   file this was found on
-- `docs/adrs/2026-08-27-negative-results-name-their-scope.md` — a zero must name its scope
+- `docs/trackers/ledgers/adr/2026-11-23-a-negative-result-names-the-scope-it-examined-and-stays.md` — a zero must name its scope

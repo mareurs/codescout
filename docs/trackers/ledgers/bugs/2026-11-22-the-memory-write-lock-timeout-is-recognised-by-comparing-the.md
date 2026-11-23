@@ -75,4 +75,4 @@ None. Fixed. Related and still open: `2026-11-22-section-write-reads-and-writes-
 
 - `src/memory/write_transaction.rs`, `src/memory/guarded.rs`, `src/tools/memory/intent.rs`
 - `docs/issues/2026-11-19-the-memory-tool-cannot-append-to-or-edit-a-topic-every-change-resends-the-whole-file.md` (the branch that found it)
-- `docs/adrs/2026-08-27-negative-results-name-their-scope.md`
+- `docs/trackers/ledgers/adr/2026-11-23-a-negative-result-names-the-scope-it-examined-and-stays.md`

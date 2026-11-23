@@ -42,7 +42,7 @@ topic: embedding transport boundary
 > the cross-crate connect-error contract), `9c03b32f` (ET-3's empty-`dense_model_name`
 > residual).
 
-Implements `docs/adrs/2026-07-25-embedding-transport-boundary.md`.
+Implements `docs/trackers/ledgers/adr/2026-11-23-codescout-embed-owns-the-remote-dense-embedding-transport.md`.
 
 **Goal.** `codescout-embed` owns remote embedding transport. `src/retrieval`
 keeps the domain vocabulary and a `server-stack`-only sparse + rerank client.

@@ -132,7 +132,7 @@ the flag already implies and what the `vectorless` counter it exists to empty al
 
 Minimum viable alternative if the whole-catalog walk is wanted by design: say so in `--help` and
 carry a `scope` field in `BackfillReport` so the JSON names its own population, per
-`docs/adrs/2026-08-27-negative-results-name-their-scope.md`.
+`docs/trackers/ledgers/adr/2026-11-23-a-negative-result-names-the-scope-it-examined-and-stays.md`.
 
 - **SHA (experiments):** `45eac50e`
 - **patch-id:** `0f70f33bbc19f0a95ecb08a1966592e63a9b05d0`
@@ -150,7 +150,7 @@ this only bites when a run is interrupted — which is the case the cursor exist
 where a shared key fails silently.
 
 **The report names its own population** (`scope: {kind, abs_path_like}`), per
-`docs/adrs/2026-08-27-negative-results-name-their-scope.md`. `10` and `2807` were both correct
+`docs/trackers/ledgers/adr/2026-11-23-a-negative-result-names-the-scope-it-examined-and-stays.md`. `10` and `2807` were both correct
 answers here and nothing in the output said which question was being answered.
 
 **Test:** two roots in one catalog — the minimum fixture that can express this. A single-root test
@@ -181,4 +181,4 @@ the `vectorless` query. Then add the two-root test in § *Tests added* and confi
 - `src/librarian/indexer.rs:1079` — signature and page query
 - `src/cli/backfill_chunks.rs` — the CLI wrapper and its `--project` flag
 - `docs/issues/archive/2026-09-07-vectorless-note-prescribes-a-reembed-that-cannot-reach-it.md` — the note that sends you here
-- `docs/adrs/2026-08-27-negative-results-name-their-scope.md`
+- `docs/trackers/ledgers/adr/2026-11-23-a-negative-result-names-the-scope-it-examined-and-stays.md`

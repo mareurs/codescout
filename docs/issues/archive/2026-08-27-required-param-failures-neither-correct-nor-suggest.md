@@ -260,7 +260,7 @@ reproduction said back:
 >    agree, it repairs silently, because agreement is not ambiguity.
 
 Clause 2 is the same principle as
-`docs/adrs/2026-08-27-negative-results-name-their-scope.md`, one level up — that ADR
+`docs/trackers/ledgers/adr/2026-11-23-a-negative-result-names-the-scope-it-examined-and-stays.md`, one level up — that ADR
 governs a tool's *results*, this governs its *errors*. A zero that does not name what it
 examined and a rejection that does not name what wanted the field are the same defect: a
 frame the caller cannot see, reported as a fact.
@@ -436,7 +436,7 @@ err_family='missing_required_param' GROUP BY 1,2 ORDER BY 3 DESC;"`
   defect rather than fixing it
 - `src/usage/db.rs` — `normalize_err_family`, which already classifies
   `missing_required_param`; this is why the census above was one query
-- `docs/adrs/2026-08-27-negative-results-name-their-scope.md` — the same principle applied
+- `docs/trackers/ledgers/adr/2026-11-23-a-negative-result-names-the-scope-it-examined-and-stays.md` — the same principle applied
   to results rather than errors
 - `docs/PROGRESSIVE_DISCOVERABILITY.md` — output sizing and agent-guidance patterns
 

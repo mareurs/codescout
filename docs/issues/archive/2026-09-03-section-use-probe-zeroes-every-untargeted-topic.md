@@ -110,7 +110,7 @@ and the ruled topic still runs (`--topic tracker-conventions` → exit 0).
 
 `topics_with_rules()` is **derived from the guides on disk**, never hand-listed — a hand-maintained list of "topics that have rules" would be this file's own defect class, in the same file that just demonstrated how such a list goes stale. It independently confirms this bug's central claim: it returns exactly `['tracker-conventions']`.
 
-**Secondary, also shipped:** per `docs/adrs/2026-08-27-negative-results-name-their-scope.md` the report now names the rule-set's scope on **every** run, not only when empty. That disclosed something previously unstated — **6 of 7** sections of `tracker-conventions` itself have rules, so one section's zero has always been a statement about the rules rather than about the sessions.
+**Secondary, also shipped:** per `docs/trackers/ledgers/adr/2026-11-23-a-negative-result-names-the-scope-it-examined-and-stays.md` the report now names the rule-set's scope on **every** run, not only when empty. That disclosed something previously unstated — **6 of 7** sections of `tracker-conventions` itself have rules, so one section's zero has always been a statement about the rules rather than about the sessions.
 
 The original plan below is preserved as written.
 
@@ -118,7 +118,7 @@ The original plan below is preserved as written.
 
 Plan (not yet implemented): **refuse rather than report.** When `--topic T` is passed and no `SECTION_SIGNATURES` key belongs to T's section set, exit non-zero naming the topics that do have rules. A probe that cannot measure the requested population must say so; today it answers an adjacent proposition faithfully and silently.
 
-Secondary: the report header should name the rule-set's scope on every run, per `docs/adrs/2026-08-27-negative-results-name-their-scope.md` — a zero that is suspicious must name the scope examined.
+Secondary: the report header should name the rule-set's scope on every run, per `docs/trackers/ledgers/adr/2026-11-23-a-negative-result-names-the-scope-it-examined-and-stays.md` — a zero that is suspicious must name the scope examined.
 
 Do **not** "fix" this by authoring `librarian` signatures as a first step. The guard is the fix; signatures are a separate enhancement, and shipping them without the guard leaves the next eight topics silently broken.
 
@@ -137,6 +137,6 @@ Add the guard in `scripts/probe_guide_section_use.py` at the point `--topic` is 
 
 - `scripts/probe_guide_section_use.py:86-95` (`TOPICS`), `:205-257` (`SECTION_SIGNATURES`), `:262` (`current_section_bytes`), `:501`/`:507` (the join)
 - `docs/PROBES.md` — the row for this probe documents several traps but not this one
-- `docs/adrs/2026-08-27-negative-results-name-their-scope.md`
+- `docs/trackers/ledgers/adr/2026-11-23-a-negative-result-names-the-scope-it-examined-and-stays.md`
 - `docs/trackers/issue-clusters.md` — IC-18, whose remedy column reads *"partial — nothing reaches an author-written selector"*
 - Sibling filed the same day: `docs/issues/2026-09-03-probe-mechanism-filter-omits-the-renamed-doc-tool.md`

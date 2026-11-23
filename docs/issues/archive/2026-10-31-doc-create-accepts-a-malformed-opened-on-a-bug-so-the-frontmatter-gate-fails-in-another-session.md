@@ -80,4 +80,4 @@ Closed. The `doc(update)` path has the same gap by code read; it is bug `3773f11
 
 - `f350eba20450a7f4`: the missing-`opened` bug this one follows.
 - `tests/issue_frontmatter.rs`: the gate that refuses the malformed value.
-- `docs/adrs/2026-10-16-a-rule-lives-where-the-agent-already-acts.md`: rule 4, the refusal text and the check are one thing.
+- `docs/conventions/changing-an-enforcement-gate.md`: rule 4, the refusal text and the check are one thing.

@@ -126,7 +126,7 @@ never occurred to verify it against):
   mechanism by which "untracked" as such could cause a false "file not
   found" — which is consistent with the failed reproduction.
 - A different, already-known mechanism produces the *same error string* for
-  a different reason: `docs/adrs/2026-08-27-negative-results-name-their-scope.md`
+  a different reason: `docs/trackers/ledgers/adr/2026-11-23-a-negative-result-names-the-scope-it-examined-and-stays.md`
   and `docs/trackers/bug-fix-session-log.md:7199` both cite a prior incident
   (fix `76e287f8`) where `read_file` → `file not found` because **a subagent
   had reassigned `default_workspace_root`**, so the tree actually searched
@@ -146,7 +146,7 @@ never occurred to verify it against):
   markdown route.
 - `src/util/path_security.rs:283-325` (`validate_read_path`) — read in full;
   no git-status/tracked-file check present.
-- `docs/adrs/2026-08-27-negative-results-name-their-scope.md:42` and
+- `docs/trackers/ledgers/adr/2026-11-23-a-negative-result-names-the-scope-it-examined-and-stays.md:42` and
   `docs/trackers/bug-fix-session-log.md:7199` — prior, confirmed, *different*
   mechanism (`default_workspace_root` reassignment by a subagent) producing
   the same error string.
@@ -229,7 +229,7 @@ If this bug recurs:
 - `src/tools/read_file.rs:573-594` (`read_file_text`)
 - `src/tools/markdown/read_markdown.rs:76` (`resolve_markdown_source`)
 - `src/util/path_security.rs:283-325` (`validate_read_path`)
-- `docs/adrs/2026-08-27-negative-results-name-their-scope.md` (row citing fix `76e287f8`)
+- `docs/trackers/ledgers/adr/2026-11-23-a-negative-result-names-the-scope-it-examined-and-stays.md` (row citing fix `76e287f8`)
 - `docs/trackers/bug-fix-session-log.md:7199`
 - Related, distinct bugs found via ledger search: `4a154d7effff259b` (open),
   `79b0a012716ff390` (archived, fixed)

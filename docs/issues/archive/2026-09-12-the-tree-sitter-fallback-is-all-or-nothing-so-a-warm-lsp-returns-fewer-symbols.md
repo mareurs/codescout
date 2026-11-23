@@ -370,7 +370,7 @@ shape and its defect is not visible from the code.
   which `workspace/symbol` does not expose.
 - **Declare the scope instead of widening it** — keep today's behaviour and have the
   response say which files were LSP-served vs walked, per
-  `docs/adrs/2026-08-27-negative-results-name-their-scope.md`. Cheapest and honest, but
+  `docs/trackers/ledgers/adr/2026-11-23-a-negative-result-names-the-scope-it-examined-and-stays.md`. Cheapest and honest, but
   leaves the result set LSP-state-dependent.
 
 - **Detect nested project roots during the walk you already do** — a directory under
@@ -489,6 +489,6 @@ each reproduced on the wire.
 ## References
 
 - `src/tools/symbol/symbols.rs` — `search_project_symbols`
-- `docs/adrs/2026-08-27-negative-results-name-their-scope.md`
+- `docs/trackers/ledgers/adr/2026-11-23-a-negative-result-names-the-scope-it-examined-and-stays.md`
 - Surfaced 2026-09-12 by a peer session's measurement during unrelated `symbols` work; the
   mechanism was read out of the source and confirmed against the manifests here.

@@ -70,7 +70,7 @@ and auto-apply does not exist at any trust level.
 
 **D10 findings (all approved → distill-then-archive):**
 - **codescout-lessons-2026-05-20** (36d) → archived. F-7/F-8/F-9/F-12 rehomed to the TMR redesign tracker `3e01d4fe6de9d69b` as TMR-5 evidence (status-enum drift + kind:unknown vocabulary gap were independently observed here before the multi-repo survey).
-- **dzo-legibility** (32d) → archived. W-4's promote-when was MET, but the lesson is **superseded by its own F-9 correction + ADR** `docs/adrs/2026-06-13-drop-name-collision-defect.md` ("the collision was never a real edit_code block") → NOT promoted, to avoid propagating a corrected-wrong rule. W-5 already promoted-to-ADR.
+- **dzo-legibility** (32d) → archived. W-4's promote-when was MET, but the lesson is **superseded by its own F-9 correction + ADR** `docs/trackers/ledgers/adr/2026-11-23-the-legibility-scan-measures-only-language-agnostic-defects.md` ("the collision was never a real edit_code block") → NOT promoted, to avoid propagating a corrected-wrong rule. W-5 already promoted-to-ADR.
 - **usage-analysis-improvements** (36d) → archived. Open frictions (I-2 redesign follow-up, Kotlin-LSP tracker) preserved in git body.
 - **vdi-reliability** (35d) → archived. W-5 (pure platform logic → `platform::mod`) promote-when MET but promotion **DECLINED** — low-impact convention; `language-patterns` memory is a curated top-5 list and a low-impact rule would bloat it. Criterion recorded here.
 
@@ -1521,7 +1521,7 @@ promoted) — nothing to rehome. Compacted body to an outcomes digest, archived 
 `docs/trackers/archive/dependency-review-session-log-2026-08-25.md`
 (id `4232733980fe92e9` → `228a7a2f4dc2378d`), and repointed the 3 live citations found by
 grep: `docs/plans/archive/2026-07-25-embedding-transport-consolidation.md` (2 sites),
-`docs/adrs/2026-07-25-embedding-transport-boundary.md` (1 site),
+`docs/trackers/ledgers/adr/2026-11-23-codescout-embed-owns-the-remote-dense-embedding-transport.md` (1 site),
 `docs/trackers/reconnaissance-patterns.md` R-44 (1 site). `docs/issues/archive/*` and
 `docs/trackers/archive/reconnaissance-patterns-archived-entries.md` citations left alone
 per policy (historical snapshots). Already `batch` mode; streak continues.

@@ -69,4 +69,4 @@ Decide whether the glob walk should enter a hidden directory named by the glob's
 ## References
 
 - `src/fs/mod.rs` `resolve_glob_for`; `src/tools/symbol/list_overview.rs` glob branch (`client_within_budget(…, &root, …)`).
-- `docs/adrs/2026-08-27-negative-results-name-their-scope.md`; bug `1e05f4a3bb804f98` and the worktree-routing fix `64105b3e1`, which left this branch out.
+- `docs/trackers/ledgers/adr/2026-11-23-a-negative-result-names-the-scope-it-examined-and-stays.md`; bug `1e05f4a3bb804f98` and the worktree-routing fix `64105b3e1`, which left this branch out.

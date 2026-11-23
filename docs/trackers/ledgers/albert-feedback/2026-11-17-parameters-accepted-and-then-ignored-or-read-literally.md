@@ -39,6 +39,6 @@ Source: Albert's batch `albert-feedback-2026-11-part2`, finding A-015, reported 
 
 **Cost:** Each case returns something that looks like an answer. The first two can make an agent conclude that a symbol does not exist.
 
-**Known?** Same class as `docs/trackers/issue-clusters/IC-15-accepted-parameter-silently-dropped.md`. Archived relative: `docs/issues/archive/2026-10-24-grep-silently-drops-native-grep-parameters-so-a-case-insensitive-search-runs-case-sensitive.md`. The zero results also fall under `docs/adrs/2026-08-27-negative-results-name-their-scope.md`. These specific calls are not filed.
+**Known?** Same class as `docs/trackers/issue-clusters/IC-15-accepted-parameter-silently-dropped.md`. Archived relative: `docs/issues/archive/2026-10-24-grep-silently-drops-native-grep-parameters-so-a-case-insensitive-search-runs-case-sensitive.md`. The zero results also fall under `docs/trackers/ledgers/adr/2026-11-23-a-negative-result-names-the-scope-it-examined-and-stays.md`. These specific calls are not filed.
 
 **Idea:** One shared validator per tool: enum parameters checked against their list, integer parameters checked for range, with the tool's existing "valid values" wording in the error.

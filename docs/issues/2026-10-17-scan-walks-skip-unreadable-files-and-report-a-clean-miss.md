@@ -113,4 +113,4 @@ N/A once fixed. Open for the human: design choice 4 (a refused no-parser walk st
 - `src/tools/symbol/call_graph/mod.rs` (`lookup_pos_via_ts_workspace`)
 - `docs/issues/2026-10-16-references-corroboration-scan-cap-yields-a-false-zero.md`
 - `docs/issues/2026-10-16-call-graph-workspace-scan-cap-returns-a-false-no-callers.md`
-- `docs/adrs/2026-08-27-negative-results-name-their-scope.md`
+- `docs/trackers/ledgers/adr/2026-11-23-a-negative-result-names-the-scope-it-examined-and-stays.md`

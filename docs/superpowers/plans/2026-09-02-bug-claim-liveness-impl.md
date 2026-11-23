@@ -1012,7 +1012,7 @@ Add to `src/librarian/tools/doctor.rs`, next to the other bug-record scans:
 /// separate check rather than a flavour of dead: it needs a different fix, and on any
 /// second machine EVERY foreign claim lands there, so reporting those as dead would be a
 /// confident wrong answer at scale. Per
-/// `docs/adrs/2026-08-27-negative-results-name-their-scope.md` it names the directories it
+/// `docs/trackers/ledgers/adr/2026-11-23-a-negative-result-names-the-scope-it-examined-and-stays.md` it names the directories it
 /// searched.
 ///
 /// Reports only; there is no `fix=`. Releasing a claim is a judgement about whether the

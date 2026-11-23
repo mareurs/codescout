@@ -363,4 +363,4 @@ than confirming it.
 - `get_guide("project-activation-bootstrap")` Phase 0
 - `CLAUDE.md` § *Querying active trackers*, § *Observer Blindness*, § *Reaching a Peer Session*
 - `src/librarian/tools/doctor.rs:508` (`scan_claim_liveness`), `src/librarian/tools/create.rs:91-95`
-- `docs/adrs/2026-08-27-negative-results-name-their-scope.md`
+- `docs/trackers/ledgers/adr/2026-11-23-a-negative-result-names-the-scope-it-examined-and-stays.md`

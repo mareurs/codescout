@@ -65,4 +65,4 @@ Read the grep walk code to see whether a deadline or an early stop exists; repro
 
 ## References
 
-- `docs/adrs/2026-08-27-negative-results-name-their-scope.md`
+- `docs/trackers/ledgers/adr/2026-11-23-a-negative-result-names-the-scope-it-examined-and-stays.md`

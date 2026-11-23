@@ -182,7 +182,7 @@ cannot return anything but 0 while `ArtifactMissing` sits at `med`, because no s
 can reach `high` to be counted. It agreed with a second derivation that had been scoped to
 3 files. Two instruments, one blind spot each, indistinguishable from corroboration. The
 only instrument that could fail was the release binary with the arm already moved. See
-`docs/adrs/2026-09-14-an-event-time-guard-cannot-own-a-state-invariant.md`.
+`docs/trackers/ledgers/adr/2026-11-23-a-dead-artifact-id-citation-is-refused-at-commit-time-on-the.md`.
 
 **Landing in `audit_doc_refs`, not in `link_scan` — this supersedes the two candidates
 this section carried when filed, and the reasoning below is why the preferred one was

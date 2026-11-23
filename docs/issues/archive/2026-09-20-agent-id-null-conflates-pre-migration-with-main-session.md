@@ -135,6 +135,6 @@ Nothing outstanding. If a future change wants to backfill `started_at` for histo
 ## References
 
 - Parent fix: `docs/issues/archive/2026-09-20-usage-db-records-session-id-but-never-agent-id.md` (`90d32f37ef2d8fc8`), which introduced the column
-- `docs/adrs/2026-09-14-a-subagent-is-a-principal.md` — defines a principal as `(session_id, agent_id)`
+- `docs/trackers/ledgers/adr/2026-11-23-a-subagent-is-a-principal-its-identity-is-the-session-id.md` — defines a principal as `(session_id, agent_id)`
 - `src/usage/db.rs:1328-1332` — the test whose comment states the distinction
 - Sibling conflation surfaced by the same fix and still open: `cc_session_id` holds both a plain session id and a `<session>/<agent>` composite

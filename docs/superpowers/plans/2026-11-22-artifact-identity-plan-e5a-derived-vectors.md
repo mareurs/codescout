@@ -222,7 +222,7 @@ Output: items as the derived non-semantic path renders them (`key`, `rel_path`, 
 
 - Names of private helpers, file-internal structure, and how tests share fixtures.
 - Qdrant test gating: follow the existing `QdrantArtifactStore` tests.
-- The exact wording of the hint in Task 5, within the negative-results ADR (`docs/adrs/2026-08-27-negative-results-name-their-scope.md`): name the scope and the counts.
+- The exact wording of the hint in Task 5, within the negative-results ADR (`docs/trackers/ledgers/adr/2026-11-23-a-negative-result-names-the-scope-it-examined-and-stays.md`): name the scope and the counts.
 
 ## Self-review notes
 

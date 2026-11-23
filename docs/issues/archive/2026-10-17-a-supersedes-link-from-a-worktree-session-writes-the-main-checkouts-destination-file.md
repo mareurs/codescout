@@ -111,4 +111,4 @@ shadow path and drop the `through_overlay: false` branch in `write_target_id`.
 ## References
 
 - `src/librarian/tools/link.rs`, `src/librarian/tools/worktree.rs`, `src/librarian/tools/update.rs`
-- `docs/adrs/2026-08-31-write-responses-name-the-path-they-wrote.md` (Amendment 2026-10-17)
+- `docs/trackers/ledgers/adr/2026-11-23-a-write-response-names-the-path-it-wrote.md` (Amendment 2026-10-17)

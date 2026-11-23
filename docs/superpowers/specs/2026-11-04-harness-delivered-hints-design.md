@@ -118,7 +118,7 @@ A fresh reader raised five questions. These are my answers; each can be overridd
 2. **`rename`.** Not relocated; its text stays in `hint`, unverified, and is fixed to name the new symbol.
 3. **Contract shape.** A separate `advice` field with a `verified` flag, one per result, kept in the result for hosts without the hook; the hook strips it only when it relocates. Not a class flag on `hint`, and not a field only a hook can surface. A list can come later if two advices ever need to share a result. The collision on `hint` is a real bug, filed separately (`b2eaa51eba0cec2a`).
 4. **Other hosts.** The hook acts only where the Claude Code signals are present. Elsewhere, and whenever the hook fails or is unsure, the advice stays in the result. The hook has no version signal to check, so relocation rests on the two measured versions and on the revisit trigger.
-5. **Real zero versus could-not-tell.** Only a completed check on a ready server may say "no callers"; everything else is "cannot tell" and yields `advice` with `verified: false`, following `docs/adrs/2026-08-27-negative-results-name-their-scope.md`.
+5. **Real zero versus could-not-tell.** Only a completed check on a ready server may say "no callers"; everything else is "cannot tell" and yields `advice` with `verified: false`, following `docs/trackers/ledgers/adr/2026-11-23-a-negative-result-names-the-scope-it-examined-and-stays.md`.
 
 **Changed while writing the server plan, from data (2026-11-04).**
 

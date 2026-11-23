@@ -79,7 +79,7 @@ none for the hint. `box_query` has_more on a capped page is the open entry named
 - `docs/trackers/issue-clusters/IC-13-capped-result-presented-as-complete.md`
 - `docs/issues/archive/2026-10-16-sqlite-artifact-knn-rejects-topic-context-widening.md`
 - `docs/issues/2026-11-19-the-memory-tool-cannot-append-to-or-edit-a-topic-every-change-resends-the-whole-file.md` (the branch that found it)
-- `docs/adrs/2026-08-27-negative-results-name-their-scope.md`
+- `docs/trackers/ledgers/adr/2026-11-23-a-negative-result-names-the-scope-it-examined-and-stays.md`
 
 ## Fix provenance
 

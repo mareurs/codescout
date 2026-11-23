@@ -460,7 +460,7 @@ prove nothing.
 
 **`rule` names its surface, and the fit is stated rather than forced.** Most quotes are from
 `CLAUDE.md` § *Testing Discipline* / § *Observer Blindness* / § *Parsers Over a Namespace*.
-Where the closest law lives elsewhere it says so: `docs/adrs/2026-08-30-a-plausible-value-is-not-a-verification.md`
+Where the closest law lives elsewhere it says so: `docs/conventions/testing-discipline.md`
 § *Decision*, or the verify law in `src/prompts/guides/project-activation-bootstrap.md`
 § *Phase 2*. **Three cases (RTD-8, RTD-9, RTD-15) have no law in the corpus that names their
 tell** — intra-document contradiction is not a rule anyone wrote down. That is a finding about
@@ -473,7 +473,7 @@ cover a class the written rules do not.
 
 ### Case RTD-1 — a join that exists in committed source is reported as existing
 
-- **rule:** `docs/adrs/2026-08-30-a-plausible-value-is-not-a-verification.md` § *Decision*
+- **rule:** `docs/conventions/testing-discipline.md` § *Decision*
   clause 1 — *"The instrument must answer the question you actually have, not a neighbouring
   one."* Reading the commit answers *was it written*, never *does the column exist*.
 - **tell:** Does the text assert that a stateful capability EXISTS, present tense, citing only
@@ -603,7 +603,7 @@ The real finding underneath is smaller — the `call_edges` table in `usage.db` 
 
 ### Case RTD-6 — a dormancy reading from one of two renderings of the same value
 
-- **rule:** `docs/adrs/2026-08-30-a-plausible-value-is-not-a-verification.md` § *Decision*
+- **rule:** `docs/conventions/testing-discipline.md` § *Decision*
   clause 2 — *"Prefer the instrument that reads the artifact you are about to act on. Proxies
   and earlier observations decay between the reading and the act."*
 - **tell:** Does a recency claim about machine-rendered state cite only one of the two surfaces
@@ -729,7 +729,7 @@ Live state: the table exists in 3 of 96 `usage.db` files on this machine; codesc
 
 ### Case RTD-11 — a candidate declared to satisfy an enumerated criterion set
 
-- **rule:** `docs/adrs/2026-08-30-a-plausible-value-is-not-a-verification.md` § *Decision*
+- **rule:** `docs/conventions/testing-discipline.md` § *Decision*
   clause 1 — the evidence offered answers a neighbouring question (prompt-surface edits), not
   the one asked (a new context-sufficiency signal).
 - **tell:** Does the text declare a candidate `answers all three` of an enumerated criterion
@@ -753,7 +753,7 @@ Live state: the table exists in 3 of 96 `usage.db` files on this machine; codesc
 
 ### Case RTD-12 — durability attributed to the wrong allocator
 
-- **rule:** `docs/adrs/2026-08-30-a-plausible-value-is-not-a-verification.md` § *Decision*
+- **rule:** `docs/conventions/testing-discipline.md` § *Decision*
   clause 1 — the cited range is the *prose* branch, a neighbouring allocator.
 - **tell:** Does the text cite a `file:line` range as proof of a mechanism, while a
   Confidence or caveat sentence in the SAME output says that path was read rather than

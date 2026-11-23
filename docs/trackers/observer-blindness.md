@@ -1059,7 +1059,7 @@ adjective is the whole finding.
   at `:3846` and invoked at `:957`, outside that block. Any enumeration must cover **both**
   sites or it will confidently report a live check as never-run — which would be this same
   class, produced by its own fix.
-- **Generalisable rule for any reporting tool:** report **coverage alongside findings**. A report that enumerates only what it found cannot distinguish a clean subject from an unexamined one, and `docs/adrs/2026-08-27-negative-results-name-their-scope.md` already states the principle for negative results — this is the same rule applied to a *summary object* rather than to a single zero.
+- **Generalisable rule for any reporting tool:** report **coverage alongside findings**. A report that enumerates only what it found cannot distinguish a clean subject from an unexamined one, and `docs/trackers/ledgers/adr/2026-11-23-a-negative-result-names-the-scope-it-examined-and-stays.md` already states the principle for negative results — this is the same rule applied to a *summary object* rather than to a single zero.
 
 **Instances — two, and the second is already closed:**
 

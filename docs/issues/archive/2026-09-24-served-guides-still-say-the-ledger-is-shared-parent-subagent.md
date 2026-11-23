@@ -17,7 +17,7 @@ severity: low
 
 ## Summary
 
-`docs/adrs/2026-09-14-a-subagent-is-a-principal.md` gave each stamped subagent its own guide ledger. Four surfaces served to agents as live instructions still state the pre-ADR model — that the ledger is shared, so a topic the parent triggered "will not auto-inject" for a subagent. Under the companion's principal stamp (Claude Code, the default here) that is false: the subagent receives each auto-inject on its own first touch.
+`docs/trackers/ledgers/adr/2026-11-23-a-subagent-is-a-principal-its-identity-is-the-session-id.md` gave each stamped subagent its own guide ledger. Four surfaces served to agents as live instructions still state the pre-ADR model — that the ledger is shared, so a topic the parent triggered "will not auto-inject" for a subagent. Under the companion's principal stamp (Claude Code, the default here) that is false: the subagent receives each auto-inject on its own first touch.
 
 ## Symptom (Effect)
 
@@ -82,5 +82,5 @@ N/A — fixed (`a126bf48`) and archived.
 
 ## References
 
-- `docs/adrs/2026-09-14-a-subagent-is-a-principal.md`
+- `docs/trackers/ledgers/adr/2026-11-23-a-subagent-is-a-principal-its-identity-is-the-session-id.md`
 - `docs/issues/archive/2026-09-24-guide-rearm-request-is-consumed-by-whichever-principal-calls-next.md` — found in the same verification

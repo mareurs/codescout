@@ -219,7 +219,7 @@ reused pid produces a *different* starttime.
 
 The third bucket is not padding. On any second machine, *every* claim made elsewhere is
 unresolvable, and folding those into "dead" would produce a confident wrong answer at
-scale. Per `docs/adrs/2026-08-27-negative-results-name-their-scope.md`, the finding names
+scale. Per `docs/trackers/ledgers/adr/2026-11-23-a-negative-result-names-the-scope-it-examined-and-stays.md`, the finding names
 the profile directories it searched rather than claiming a bare zero.
 
 ### The messaging affordance
@@ -329,5 +329,5 @@ Per `CLAUDE.md` § *Testing Discipline*:
 
 - `CLAUDE.md` § *Reaching a Peer Session*, § *Observer Blindness*
 - `get_guide("tracker-conventions")` § *Bug files*
-- `docs/adrs/2026-08-27-negative-results-name-their-scope.md`
+- `docs/trackers/ledgers/adr/2026-11-23-a-negative-result-names-the-scope-it-examined-and-stays.md`
 - `docs/trackers/issue-clusters.md` — `IC-3`, `IC-8`

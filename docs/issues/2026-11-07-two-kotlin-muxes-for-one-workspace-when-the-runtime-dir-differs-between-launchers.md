@@ -44,7 +44,7 @@ Read from source and from the processes, not from a controlled test.
 - `src/socket_discovery.rs` `runtime_dir_from`: when `XDG_RUNTIME_DIR` is set, absolute and existing, the socket directory is that path. Otherwise it is `<temp_dir>/codescout-<uid>`.
 - `workspace_hash` hashes only the workspace path (`src/socket_discovery.rs:10`). So the file name is equal for both muxes and only the directory differs.
 - Environment of the two muxes, read from `/proc/<pid>/environ`: pid 1206394 has `XDG_RUNTIME_DIR=/run/user/1000` and `TMPDIR=/home/marius/.cache/cc-tmp`. pid 2674203 has neither variable, so it used `/tmp/codescout-1000`.
-- `--system-path` and `GRADLE_USER_HOME` follow the temp directory, so the two JVMs use separate index directories. That is why the RocksDB lock in `docs/adrs/2026-06-11-mux-single-owner-invariant.md` did not collide.
+- `--system-path` and `GRADLE_USER_HOME` follow the temp directory, so the two JVMs use separate index directories. That is why the RocksDB lock in `docs/trackers/ledgers/adr/2026-11-23-the-mux-is-the-single-owner-of-a-workspace-s-language-server.md` did not collide.
 
 The ADR states that every codescout process for one user, workspace and language computes the same socket path. That holds only when their environments agree on the runtime directory.
 
@@ -100,5 +100,5 @@ Still open: which launcher omitted `XDG_RUNTIME_DIR` (`/home/marius/.cargo/bin/c
 ## References
 
 - `src/socket_discovery.rs` (`workspace_hash`, `per_user_runtime_dir`, `runtime_dir_from`)
-- `docs/adrs/2026-06-11-mux-single-owner-invariant.md`
+- `docs/trackers/ledgers/adr/2026-11-23-the-mux-is-the-single-owner-of-a-workspace-s-language-server.md`
 - `src/lsp/mux/mod.rs` (`socket_path_for_workspace`)

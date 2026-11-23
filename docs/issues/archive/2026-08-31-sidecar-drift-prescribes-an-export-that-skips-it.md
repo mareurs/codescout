@@ -280,5 +280,5 @@ Confirm the test fails before the fix.
   the same principle for the sibling check
 - `docs/conventions/cross-machine-catalog-resume.md` — why a stale committed sidecar matters:
   a fresh clone restores whatever it says and reports success
-- `docs/adrs/2026-08-30-a-plausible-value-is-not-a-verification.md` — the class this belongs
+- `docs/conventions/testing-discipline.md` — the class this belongs
   to: `exported: 0` is a plausible value standing in for a refusal that was never reported

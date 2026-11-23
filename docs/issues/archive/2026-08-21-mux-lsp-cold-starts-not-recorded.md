@@ -95,7 +95,7 @@ fall inside `get_or_start_via_mux`'s `881-1074` range.
 2026-06-11 (see the March 2026 circuit-breaker doc), but a same-day series of
 `fix(lsp)` commits on 2026-06-11 (`c5fb3979`, `5ea61fa8`, `96e25325`, `a538ff95`,
 `df4a1737`, `249a5c56`, `4e579fc1` — implementing
-`docs/adrs/2026-06-11-mux-single-owner-invariant.md`) made **rust** a strict mux
+`docs/trackers/ledgers/adr/2026-11-23-the-mux-is-the-single-owner-of-a-workspace-s-language-server.md`) made **rust** a strict mux
 language too, and removed the direct-LSP fallback that used to run when the mux was
 unavailable:
 
@@ -294,7 +294,7 @@ outside `cargo test`, not another hermetic simulation — see "Tests added" for 
 in-process attempts don't survive contact with `reap_orphan_index_holder`.
 ## References
 
-- `docs/adrs/2026-06-11-mux-single-owner-invariant.md`
+- `docs/trackers/ledgers/adr/2026-11-23-the-mux-is-the-single-owner-of-a-workspace-s-language-server.md`
 - `docs/issues/archive/2026-06-11-mux-failure-masks-rocksdb-lock-collision.md`
 - codescout memory `gotchas` § Kotlin LSP Circuit-Breaker
 - Latency Census artifact (this session) — the report that surfaced the gap

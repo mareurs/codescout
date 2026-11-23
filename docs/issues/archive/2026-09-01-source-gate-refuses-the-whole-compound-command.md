@@ -161,7 +161,7 @@ is derived from the offending *symbol* (`symbols(name='fn')` — it clearly pars
 of the grep) but not from the offending *clause*. So the information needed to name it is
 already in hand at refusal time.
 
-That is the interesting half: `docs/adrs/2026-08-27-negative-results-name-their-scope.md`
+That is the interesting half: `docs/trackers/ledgers/adr/2026-11-23-a-negative-result-names-the-scope-it-examined-and-stays.md`
 requires a negative result to name the scope it examined. A refusal is a negative result
 about permission, and this one names the rule while withholding the position.
 
@@ -274,7 +274,7 @@ inert quoted string in another clause), file it as its own bug rather than
 reopening this one — the mechanism and the fix shape both differ.
 ## References
 
-- `docs/adrs/2026-08-27-negative-results-name-their-scope.md` — a negative result names its
+- `docs/trackers/ledgers/adr/2026-11-23-a-negative-result-names-the-scope-it-examined-and-stays.md` — a negative result names its
   scope; this refusal does not name its position
 - CLAUDE.md § *Parsers Over a Namespace* — the four-shell-gate heredoc tell, and why the
   splitter should be shared rather than duplicated

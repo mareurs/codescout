@@ -362,7 +362,7 @@ convicts concurrency"* — and no other reading was available from that command.
 `journal_mode` is persistent and therefore answerable from outside the process.
 
 *(That is an instance of
-`docs/adrs/2026-08-30-a-plausible-value-is-not-a-verification.md`: an instrument that
+`docs/conventions/testing-discipline.md`: an instrument that
 answers a neighbouring question, consulted precisely because someone was being careful.)*
 
 **Hypothesis 4 — REJECTED, from the code rather than deferred.** `derive_dead_roots`

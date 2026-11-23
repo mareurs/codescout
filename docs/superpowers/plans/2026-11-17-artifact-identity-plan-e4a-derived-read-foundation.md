@@ -53,7 +53,7 @@ Each ruling names what it costs if it is wrong. The executor records further rul
 
 - The key is the lowercase filename stem matching `[a-z0-9]+(-[a-z0-9]+)*`; a folder index (`readme.md`, any case) takes its folder's name; a key of exactly 16 hex characters is refused. The derived `document.key` column already holds it: read it, never re-derive it.
 - A 16-hex input (`identity::repo_name::is_hex16`) is accepted (Q7, E3 to E8). `[[repo/key]]` resolves only when `repo` is this repository's committed name. Paths are not ids.
-- A refusal names its scope (`docs/adrs/2026-08-27-negative-results-name-their-scope.md`), never prints an absolute path or a row id, and is a recoverable error (`get_guide("error-handling")`), never `anyhow::bail!` for an input- or state-driven case.
+- A refusal names its scope (`docs/trackers/ledgers/adr/2026-11-23-a-negative-result-names-the-scope-it-examined-and-stays.md`), never prints an absolute path or a row id, and is a recoverable error (`get_guide("error-handling")`), never `anyhow::bail!` for an input- or state-driven case.
 - Q4 / E4a-R2: E4a lands on `integration/identity-e4-e8-20261117` only. Every E4a commit subject ends with `(E4a)` or `(E4a Task N)`.
 - After Task 3 the production files that name `derived_catalog_in` or `DERIVED_CATALOG_REL` are exactly `src/cli/cutover.rs`, `src/librarian/derived/schema.rs` and `src/librarian/derived/reader.rs`.
 - Writes do not change: every write verb still writes the file and the old catalog as today. Only `get` (with `DerivedSource::Checkout`) and `find` (E4a-R9) read the index.

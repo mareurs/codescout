@@ -23,7 +23,7 @@ unverified: Not run with an unreachable retrieval store and an existing index; o
 
 ## Class fit
 
-Unclassified. A negative result that does not name its scope: "not built" is asserted when the probe could not look. See `docs/adrs/2026-08-27-negative-results-name-their-scope.md`. No declared cluster names this shape. It is the mirror of the "ready" overclaim in bug `db67deedbae5a09e`, which asserted a working index from stored chunks alone.
+Unclassified. A negative result that does not name its scope: "not built" is asserted when the probe could not look. See `docs/trackers/ledgers/adr/2026-11-23-a-negative-result-names-the-scope-it-examined-and-stays.md`. No declared cluster names this shape. It is the mirror of the "ready" overclaim in bug `db67deedbae5a09e`, which asserted a working index from stored chunks alone.
 
 ## Symptom (Effect)
 
@@ -83,4 +83,4 @@ Fixed in code and committed, with the scope above. Open: a Phase 1 branch in `so
 ## References
 
 - Bug `db67deedbae5a09e`: the "ready" overclaim.
-- `docs/adrs/2026-08-27-negative-results-name-their-scope.md`.
+- `docs/trackers/ledgers/adr/2026-11-23-a-negative-result-names-the-scope-it-examined-and-stays.md`.

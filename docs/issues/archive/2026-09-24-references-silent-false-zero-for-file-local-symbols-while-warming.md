@@ -107,7 +107,7 @@ The boundary probe puts rust-analyzer's first correct `references` answer at ~10
 
 - `docs/issues/archive/2026-06-09-references-false-zero-stale-graph.md` (`74268cc1175dd4b0`): the guard this gap is in
 - `docs/issues/archive/2026-08-27-references-symbol-not-found-while-lsp-warms.md` (`7bdeb054a5ab2f46`): the live check that surfaced it
-- `docs/adrs/2026-08-27-negative-results-name-their-scope.md`: the rule a silent zero violates
+- `docs/trackers/ledgers/adr/2026-11-23-a-negative-result-names-the-scope-it-examined-and-stays.md`: the rule a silent zero violates
 
 ## Fix provenance
 

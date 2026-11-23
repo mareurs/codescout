@@ -56,7 +56,7 @@ wide-line remedy (`cut -c1-4000 <ref>`), in the `@tool_*` arm, and in the own-st
 ## Evidence
 
 Steps 1 to 3 above. The behaviour of making no new buffer for a command over a buffer is consistent with
-`docs/adrs/2026-10-08-a-read-keeps-the-handle-it-reads-and-one-real-file-has-one-handle.md`; only the hint
+`docs/trackers/ledgers/adr/2026-11-23-a-read-keeps-the-handle-it-reads-and-one-real-file-has-one.md`; only the hint
 is wrong.
 
 ## Hypotheses tried
@@ -86,7 +86,7 @@ buffer holds: the hint says the rest is stored nowhere and names a route that wo
 - **patch-id:** `a6efa912705b8d25cd2148659560248233029a80`
 
 That is the first commit of a series; the others and their patch-ids are in the ADR
-(`docs/adrs/2026-10-08-a-read-keeps-the-handle-it-reads-and-one-real-file-has-one-handle.md`, section Built).
+(`docs/trackers/ledgers/adr/2026-11-23-a-read-keeps-the-handle-it-reads-and-one-real-file-has-one.md`, section Built).
 Two independent reviews found three blockers in the first version (a list hidden by `$'`, `$(` or backtick
 quoting, a "step by 100" that skipped lines after a byte cut, a trailing newline) and a third review found two
 tests that fail under dash, the `/bin/sh` of Ubuntu CI. All are fixed.
@@ -125,5 +125,5 @@ Not covered: macOS and Windows (the hint tests ran under dash, 1,166 targeted te
 
 ## References
 
-- `docs/adrs/2026-10-08-a-read-keeps-the-handle-it-reads-and-one-real-file-has-one-handle.md`
+- `docs/trackers/ledgers/adr/2026-11-23-a-read-keeps-the-handle-it-reads-and-one-real-file-has-one.md`
 - `docs/issues/archive/2026-10-08-a-read-of-a-buffer-made-another-buffer-and-one-real-file-had-many-handles.md`

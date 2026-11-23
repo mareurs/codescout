@@ -24,7 +24,7 @@ This design is step one of that direction: deterministic repairs. No heuristic m
 
 ## The law this extends
 
-`docs/adrs/2026-07-10-repair-and-continue-input-handling.md` (accepted) already says it for the MCP tools: when a tool can deterministically infer the intended input, it repairs, executes and attaches a note under `corrections`; `RecoverableError` is kept for input that is missing or ambiguous; a write has a higher bar than a read ("auto-accepting an explicit write target is safe; auto-guessing a write target must still hard-error"). Its Amendment 2026-09-10 moved alias repair to the one chokepoint `Tool::call_content` (`src/tools/core/types.rs`) and fixed the field name: `corrections`, one vocabulary.
+`docs/trackers/ledgers/adr/2026-11-23-a-tool-repairs-an-input-with-one-correct-reading-runs-it-and.md` (accepted) already says it for the MCP tools: when a tool can deterministically infer the intended input, it repairs, executes and attaches a note under `corrections`; `RecoverableError` is kept for input that is missing or ambiguous; a write has a higher bar than a read ("auto-accepting an explicit write target is safe; auto-guessing a write target must still hard-error"). Its Amendment 2026-09-10 moved alias repair to the one chokepoint `Tool::call_content` (`src/tools/core/types.rs`) and fixed the field name: `corrections`, one vocabulary.
 
 What this design adds:
 

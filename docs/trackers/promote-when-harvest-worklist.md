@@ -68,7 +68,7 @@ trait forwarder shares the name_path and `edit_code` is blocked — relocate the
 first."* Its own `Status:` carries a CORRECTION two paragraphs down: `edit_code` resolves the
 qualified `impl Trait for Type/method` form, the body was editable in place, the collision was
 never a block, and the defect class was removed entirely (ADR
-`docs/adrs/2026-06-13-drop-name-collision-defect.md`). Rubber-stamping the fired criteria would
+`docs/trackers/ledgers/adr/2026-11-23-the-legibility-scan-measures-only-language-agnostic-defects.md`). Rubber-stamping the fired criteria would
 have shipped a false rule as standing guidance.
 
 **A fired `Promote-when` is a proposal, not a debt.** The harvest step is where it is judged.

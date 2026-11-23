@@ -97,7 +97,7 @@ Worktrees: [.../tool-collapse, /home/marius/work/claude/cs-wt-p50, .../entry-id-
 ```
 
 No equivalent exists on the read path, which silently uses the active project. Per
-`docs/adrs/2026-08-27-negative-results-name-their-scope.md`, a suspicious zero should name the
+`docs/trackers/ledgers/adr/2026-11-23-a-negative-result-names-the-scope-it-examined-and-stays.md`, a suspicious zero should name the
 scope examined — an unpinned worktree read is exactly that case and does not.
 
 **Two different slot states produce it, and they must not be merged.** Tier 2's slot held a *wrong*
@@ -181,7 +181,7 @@ needed, because it already fired for an unrelated reason. Gate it on the conditi
 novelty."* `codescout-0a` arrived at the same place from the other side — *"the discriminator
 is not in the result, it is in the CALL: was this a worktree-bearing checkout, and was the
 call unpinned"* — and supplied the argument this file adopts for why
-`docs/adrs/2026-08-27-negative-results-name-their-scope.md` does not transfer: a zero is
+`docs/trackers/ledgers/adr/2026-11-23-a-negative-result-names-the-scope-it-examined-and-stays.md` does not transfer: a zero is
 already a prompt to doubt and the scope line finishes the thought, while a populated answer
 supplies no such prompt, so there is nothing for the reader's judgement to act on. Both were
 asked about the design, neither was shown `types.rs`.
@@ -284,7 +284,7 @@ were confident and cheap to hold.**
 
 **Remaining, and it is a design question rather than an unknown:** whether the read path *should*
 have a silent default at all in a worktree-bearing checkout, or should refuse like the write path.
-Per `docs/adrs/2026-08-27-negative-results-name-their-scope.md` the minimum is that it name the
+Per `docs/trackers/ledgers/adr/2026-11-23-a-negative-result-names-the-scope-it-examined-and-stays.md` the minimum is that it name the
 tree it answered from — and Tier 3 above shows the dangerous case is a **populated** answer, which
 that ADR does not currently cover.
 
@@ -296,6 +296,6 @@ than as evidence.** Pin `cargo` to the worktree manifest too.
 - `codescout-0a` (sessionId `2cb44cd3`) — Tier 1, reported at subagent-observed strength at its own
   insistence.
 - `codescout-17` (sessionId `9716a130`) — Tier 2, and the wrong-slot/empty-slot correction.
-- `docs/adrs/2026-08-27-negative-results-name-their-scope.md` — the standing rule this violates.
+- `docs/trackers/ledgers/adr/2026-11-23-a-negative-result-names-the-scope-it-examined-and-stays.md` — the standing rule this violates.
 - Adjacent, filed separately by `codescout-17`: `git merge-base --is-ancestor` is refused by the
   worktree-ambiguity hook as a "git mutation" though it writes nothing; `git -C <path>` passes.

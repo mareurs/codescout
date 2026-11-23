@@ -25,7 +25,7 @@ which is exactly why all five survived.
 
 Five claims, each false against `a8e8a91a`:
 
-1. `docs/adrs/2026-07-10-repair-and-continue-input-handling.md` — *"it must be threaded through
+1. `docs/trackers/ledgers/adr/2026-11-23-a-tool-repairs-an-input-with-one-correct-reading-runs-it-and.md` — *"it must be threaded through
    **all three** of `call_content`'s render paths"*, and in Revisit-when, *"it means one of the
    three sites regressed"*. The plan's own Execution Record opens with
    *"'All three render paths' was wrong — there are four."*
@@ -195,7 +195,7 @@ depended on the prose.
 
 ## References
 
-- `docs/adrs/2026-07-10-repair-and-continue-input-handling.md` § Amendment 2026-09-10
+- `docs/trackers/ledgers/adr/2026-11-23-a-tool-repairs-an-input-with-one-correct-reading-runs-it-and.md` § Amendment 2026-09-10
 - `docs/superpowers/plans/2026-09-10-parameter-alias-collapse.md` § Execution Record
 - `src/server.rs` — `EXPECTED_ALIAS_PAIR_COUNTS_BY_TOOL`, `EXPECTED_ALIAS_PAIRS`
 - `src/librarian/adapter.rs` — `doc`'s alias map, the tenth tool

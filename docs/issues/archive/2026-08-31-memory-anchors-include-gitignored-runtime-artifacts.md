@@ -159,7 +159,7 @@ anyway. Most of `.codescout/` stays anchorable (`memories/*.md`, `system-prompt.
 - `refresh_hashes` now returns `Result<Vec<String>>` — the paths it dropped. `refresh_anchors`
   stays `json!("ok")` when that is empty and reports `dropped_machine_local` + a hint when it
   is not: silent when there is nothing to say, per
-  `docs/adrs/2026-08-27-negative-results-name-their-scope.md`.
+  `docs/trackers/ledgers/adr/2026-11-23-a-negative-result-names-the-scope-it-examined-and-stays.md`.
 
 **Not filtered at comparison time**, following the bug's own `## Resume`. `check_path_staleness`
 still evaluates whatever the sidecar holds, so a not-yet-repaired sidecar keeps producing its

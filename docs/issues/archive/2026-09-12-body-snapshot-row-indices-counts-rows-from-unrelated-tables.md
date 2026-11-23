@@ -153,7 +153,7 @@ direction, a smaller blast radius than the text here previously implied.
 **Deriving the anchor was considered and is FORBIDDEN, which is the part worth keeping.**
 The obvious third option — extract the template's static header and locate the block by
 matching it, no schema change — was written into a plan and rejected on review against
-`docs/adrs/2026-07-10-repair-and-continue-input-handling.md` § *The boundary*:
+`docs/trackers/ledgers/adr/2026-11-23-a-tool-repairs-an-input-with-one-correct-reading-runs-it-and.md` § *The boundary*:
 
 > **Asymmetry — writes get a higher bar than reads.** Auto-accepting an *explicit* write
 > target is safe; auto-*guessing* a write target must still hard-error.

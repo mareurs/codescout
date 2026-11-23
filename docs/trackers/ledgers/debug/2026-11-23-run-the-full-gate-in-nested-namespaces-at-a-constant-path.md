@@ -74,4 +74,4 @@ echo DONE
 | X plain, slot 1 (control) | 660 s | 206 | 229 | 219 | none |
 | X in the namespaces, after A, slot 2 | 455 s | 117 | 163 | 170 | `cli_py` uid 65534 |
 
-Read with `docs/adrs/2026-11-23-the-gate-build-cache-is-limited-by-the-checkout.md`.
+Read with `docs/trackers/ledgers/adr/2026-11-23-the-gate-builds-at-one-constant-path-in-nested-namespaces-so.md`.

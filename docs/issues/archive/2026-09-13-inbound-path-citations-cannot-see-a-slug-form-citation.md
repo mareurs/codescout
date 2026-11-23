@@ -150,14 +150,14 @@ applicable), sorts and dedups, and propagates `None` from either scan rather tha
 reporting only the half that succeeded.
 
 This is half of item 1 (**widen**, not report) from the original two-halves list below --
-the report-the-scope half (`docs/adrs/2026-08-27-negative-results-name-their-scope.md`) is
+the report-the-scope half (`docs/trackers/ledgers/adr/2026-11-23-a-negative-result-names-the-scope-it-examined-and-stays.md`) is
 not done and is not needed now that the actual population is covered. Item 2 (the
 ordering rule) stands as an independent mitigation and needed no change.
 
 Original two-halves list, superseded by the above:
 
 1. **Widen or report.** Either resolve slug-form citations too, or name the form that was
-   searched so `[]` carries its scope — `docs/adrs/2026-08-27-negative-results-name-their-scope.md`
+   searched so `[]` carries its scope — `docs/trackers/ledgers/adr/2026-11-23-a-negative-result-names-the-scope-it-examined-and-stays.md`
    is this repo's own ruling on exactly this, and the field predates or ignores it.
 2. **The ordering rule, which needs no code and is already recorded.** Move BEFORE writing
    the citation; a Members line written afterwards already names the new path. Contributed
@@ -223,6 +223,6 @@ under-match (`IC-18`). Same namespace ambiguity, two classes, by design.
 - `docs/issues/archive/2026-09-07-verifying-a-move-by-slug-cannot-distinguish-the-two-path-forms.md`
   — the mirror direction, and where the ordering rule lives.
 - `docs/trackers/issue-clusters/IC-18-selector-narrower-than-its-population.md` — the class.
-- `docs/adrs/2026-08-27-negative-results-name-their-scope.md` — the ruling half (1) above
+- `docs/trackers/ledgers/adr/2026-11-23-a-negative-result-names-the-scope-it-examined-and-stays.md` — the ruling half (1) above
   would satisfy.
 - `70e16d65` — the move that produced instance 1.
