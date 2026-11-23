@@ -258,7 +258,7 @@ enum Commands {
     /// `codescout box flush [--session <id>] [--json]` commits the entries this session wrote in
     /// batched boxes (`commit: batched`), in one commit, and the entries of sessions that are gone.
     /// The session is `CLAUDE_CODE_SESSION_ID`; `--session` must name the same id. Exit 0 flush
-    /// ran (stuck paths are printed, not errors); 1 the commit step failed; 2 `NOT DONE`.
+    /// ran (stuck paths are printed, not errors); 1 the commit step failed or a commit stands; 2 `NOT DONE`.
     ///
     /// A verb runs with your full rights. A permission rule that allows every `codescout box` call
     /// allows every script in the repository.

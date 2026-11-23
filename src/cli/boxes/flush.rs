@@ -150,6 +150,8 @@ fn flush_locked(
     held: &dyn Fn(&str) -> bool,
     now: SystemTime,
 ) -> Result<FlushReport> {
+    // A kept outcome whose session file was deleted by hand has nothing left to explain.
+    batch::drop_orphan_last(root);
     let set = batch::read_records(root)?;
     // The torn lines are named here, before any removal: a session file left with no record is
     // deleted with its torn lines.
@@ -475,7 +477,7 @@ pub const FLUSH_USAGE: &str = concat!(
     "  --project <root> goes before --session <id>: the words after --session belong to flush\n",
     "  the lines of the sweep of gone sessions start with `sweep: `\n",
     "  the dropped count adds the paths of both runs\n",
-    "  exit 0 flush ran (stuck paths are printed, not errors); 1 the commit step failed; 2 NOT DONE\n",
+    "  exit 0 flush ran (stuck paths are printed, not errors); 1 the commit step failed or a commit stands; 2 NOT DONE\n",
 );
 
 /// Whether the call is `codescout box flush`.
@@ -658,8 +660,9 @@ fn render(own: &FlushReport, swept: Option<&FlushReport>, sweep_error: Option<&s
 
 /// What the command prints and exits with, from the result of the flush and of the sweep, and the
 /// reason of a refusal or failure for the usage row. Exit 0: the flush ran (stuck paths and a
-/// moved `HEAD` are printed, not errors). Exit 1: the commit step failed, or the flush returned an
-/// error. Exit 2: the repository has no commit. The sweep's errors are a `sweep:` line.
+/// moved `HEAD` are printed, not errors). Exit 1: the commit step failed, a commit stands and needs
+/// a hand, or the flush returned an error. Exit 2: the repository has no commit. The sweep's errors
+/// are a `sweep:` line.
 pub(super) fn conclude(
     own: Result<FlushReport>,
     swept: Option<Result<FlushReport>>,
@@ -696,9 +699,10 @@ pub(super) fn conclude(
     let reason = own
         .failed
         .as_deref()
+        .or(own.stands.as_deref())
         .map(|f| f.split_whitespace().collect::<Vec<_>>().join(" "))
         .unwrap_or_default();
-    let code = i32::from(own.failed.is_some());
+    let code = i32::from(own.failed.is_some() || own.stands.is_some());
     (Outcome { code, stdout }, reason)
 }
 
@@ -1554,6 +1558,23 @@ mod tests {
         assert!(left.contains(B) && !left.contains(A), "{left}");
     }
 
+    // mutation: leave the kept outcome of a session file that was deleted by hand, or delete the
+    // outcome of a session that still has its file.
+    #[test]
+    fn a_flush_deletes_the_kept_outcome_of_a_session_file_removed_by_hand() {
+        let t = repo();
+        add(&t, "s1", A, "a\n", 1);
+        add(&t, "s2", B, "b\n", 2);
+        batch::write_last(t.repo.path(), "s1", "failed", "no commits today").unwrap();
+        batch::write_last(t.repo.path(), "s2", "failed", "no commits today").unwrap();
+        // The torn-line exit: the operator deletes the session file of s1.
+        std::fs::remove_file(t.repo.path().join(BATCH_DIR).join("s1.jsonl")).unwrap();
+        let _ = run_session(&t, "s3");
+        let dir = t.repo.path().join(BATCH_DIR);
+        assert!(!dir.join("s1.last").exists(), "s1 has no file left");
+        assert!(dir.join("s2.last").exists(), "s2 still has its records");
+    }
+
     // mutation: delete `report.failed = Some(reason)` for a NotCommitted.
     #[test]
     fn a_commit_step_refused_for_another_reason_reports_it_and_keeps_every_record() {
@@ -1928,7 +1949,7 @@ mod tests {
         assert_eq!(reason, "git commit refused: no commits today");
     }
 
-    // mutation: drop the stands text, or exit non-zero for it.
+    // mutation: drop the stands text, or exit 0 for it.
     #[test]
     fn a_commit_that_stands_prints_its_note_and_the_commit_line() {
         let report = FlushReport {
@@ -1939,7 +1960,7 @@ mod tests {
             ..FlushReport::default()
         };
         let (out, _) = conclude(Ok(report), None, false);
-        assert_eq!(out.code, 0);
+        assert_eq!(out.code, 1);
         assert!(
             out.stdout.contains("stands: git commit succeeded but"),
             "{}",

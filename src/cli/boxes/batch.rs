@@ -279,6 +279,26 @@ pub fn write_last(root: &Path, session: &str, kind: &str, reason: &str) -> Resul
         .with_context(|| format!("cannot write {}", file.display()))
 }
 
+/// Delete each kept outcome whose session file is gone (removed by hand, as the torn-line exit
+/// says): it says why records wait, and none wait. A file that cannot be deleted is left; the
+/// next flush tries again.
+pub fn drop_orphan_last(root: &Path) {
+    let Ok(entries) = std::fs::read_dir(root.join(BATCH_DIR)) else {
+        return;
+    };
+    for entry in entries.flatten() {
+        let name = entry.file_name().to_string_lossy().into_owned();
+        let Some(sid) = name.strip_suffix(".last") else {
+            continue;
+        };
+        let has_file =
+            session_file_name(sid).is_ok_and(|file| root.join(BATCH_DIR).join(file).is_file());
+        if !has_file {
+            let _ = std::fs::remove_file(entry.path());
+        }
+    }
+}
+
 /// Forget the outcome kept for `session`; none kept is no error.
 pub fn clear_last(root: &Path, session: &str) -> Result<()> {
     let file = last_path(root, session)?;
