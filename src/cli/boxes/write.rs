@@ -284,9 +284,40 @@ pub(super) fn is_json_arg(arg: &str) -> bool {
     t.starts_with('{') || t.starts_with('@')
 }
 
-/// Read the arguments of `add`. A flag given twice, a flag without its value, `--project` (a flag
-/// of `box`, which goes before the key) and any other argument are refused.
-fn add_args(args: &[String]) -> Result<AddArgs, String> {
+/// Store `value` as the value of `flag` in `slot`. A flag given twice keeps its last value, and
+/// `notes` says which one was used: the write is not refused for it (adr 4df52ae14).
+pub(super) fn take_last(
+    slot: &mut Option<String>,
+    flag: &str,
+    value: &str,
+    notes: &mut Vec<String>,
+) {
+    if let Some(first) = slot.replace(value.to_string()) {
+        notes.push(format!(
+            "`{flag}` was given twice; used the last, {}, and not {}",
+            super::read::clipped(value),
+            super::read::clipped(&first)
+        ));
+    }
+}
+
+/// The note for a flag that is the last argument and so has no value: it is ignored, and what the
+/// write then lacks is what its own refusal names.
+pub(super) fn no_value_note(flag: &str) -> String {
+    format!("`{flag}` had no value; ignored")
+}
+
+/// The note for arguments a verb has no use for: they are ignored, and `how` says where what they
+/// may have meant goes.
+pub(super) fn ignored_note(words: &[&str], how: &str) -> String {
+    format!("ignored {}: {how}", super::read::clipped(&words.join(" ")))
+}
+
+/// Read the arguments of `add`. A flag given twice keeps its last value, a flag without its value
+/// and any other argument are ignored; each says so in `notes`. `--project` (a flag of `box`,
+/// which goes before the key and is moved there when it names a directory), a `--text` without its
+/// field and source and an `--anchor` without its target are refused.
+fn add_args(args: &[String], notes: &mut Vec<String>) -> Result<AddArgs, String> {
     let mut a = AddArgs::default();
     let mut rest: Vec<&str> = Vec::new();
     let mut i = 0;
@@ -294,18 +325,15 @@ fn add_args(args: &[String]) -> Result<AddArgs, String> {
         let arg = args[i].as_str();
         match arg {
             "--title" | "--kind" | "--status" => {
-                let value = args
-                    .get(i + 1)
-                    .ok_or_else(|| format!("`{arg}` needs a value"))?;
                 let slot = match arg {
                     "--title" => &mut a.title,
                     "--kind" => &mut a.kind,
                     _ => &mut a.status,
                 };
-                if slot.is_some() {
-                    return Err(format!("`{arg}` is given twice; give it once"));
+                match args.get(i + 1) {
+                    Some(value) => take_last(slot, arg, value, notes),
+                    None => notes.push(no_value_note(arg)),
                 }
-                *slot = Some(value.clone());
                 i += 2;
             }
             "--text" => {
@@ -331,7 +359,10 @@ fn add_args(args: &[String]) -> Result<AddArgs, String> {
         a.json = Some(rest.remove(0).to_string());
     }
     if !rest.is_empty() {
-        return Err(format!("unexpected argument(s): {}", rest.join(" ")));
+        notes.push(ignored_note(
+            &rest,
+            "the title, kind and status are flags, and the body goes in the JSON or in `--text body -`",
+        ));
     }
     Ok(a)
 }
@@ -505,8 +536,12 @@ fn entry_of(obj: &Map<String, Value>) -> Result<AddEntry, Refusal> {
 }
 
 /// The entry `args` and `stdin` describe, or the refusal of the input.
-fn parse(args: &[String], stdin: &mut dyn Read) -> Result<AddEntry, Refusal> {
-    let a = add_args(args)?;
+fn parse(
+    args: &[String],
+    stdin: &mut dyn Read,
+    notes: &mut Vec<String>,
+) -> Result<AddEntry, Refusal> {
+    let a = add_args(args, notes)?;
     let mut entry = entry_of(&input_of(&a.source(), stdin)?)?;
     entry.anchors = a.anchors;
     Ok(entry)
@@ -664,14 +699,15 @@ pub async fn add(
     if let Some(r) = unknown_box(root, key) {
         return Ok(refused(json, &r));
     }
-    let entry = match parse(args, stdin) {
+    let mut parse_notes = Vec::new();
+    let entry = match parse(args, stdin, &mut parse_notes) {
         Ok(entry) => entry,
         Err(r) => return Ok(refused(json, &r)),
     };
     let ctx = context_of(root).await?;
     let _lock = crate::cli::write_lock::take(&ctx, &format!("box {key} add")).await?;
     let door = LibrarianDoor::new(&ctx)?;
-    Ok(file(
+    let out = file(
         &door,
         key,
         &entry,
@@ -680,7 +716,8 @@ pub async fn add(
         reason,
         rec,
     )
-    .await)
+    .await;
+    Ok(super::read::with_notes(out, &parse_notes, json))
 }
 
 /// File `entry` in the box `key` through `door` ([`file_entry`]), then commit it when the readme
@@ -942,9 +979,15 @@ struct DecisionArgs {
 
 /// Read the arguments of `supersede` (`supersede` is true) or `reaffirm`: the names, `--anchor`
 /// (repeatable), `--text`, `--encoded`, and for `supersede` also `--title` and one JSON object. A
-/// flag given twice, a flag without its value, a flag the verb does not have, `--project` and any
-/// other argument are refused.
-fn decision_args(supersede: bool, args: &[String]) -> Result<DecisionArgs, String> {
+/// flag given twice keeps its last value, a flag without its value, a flag the verb does not have
+/// and, for `reaffirm`, a second name are ignored; each says so in `notes`. `--project` (moved
+/// before the key when it names a directory), a `--text` without its field and source, an
+/// `--anchor` without its target and a call with no name are refused.
+fn decision_args(
+    supersede: bool,
+    args: &[String],
+    notes: &mut Vec<String>,
+) -> Result<DecisionArgs, String> {
     let name = if supersede { "supersede" } else { "reaffirm" };
     let mut a = DecisionArgs::default();
     let mut i = 0;
@@ -952,13 +995,14 @@ fn decision_args(supersede: bool, args: &[String]) -> Result<DecisionArgs, Strin
         let arg = args[i].as_str();
         match arg {
             "--title" if supersede => {
-                let value = args
-                    .get(i + 1)
-                    .ok_or_else(|| format!("`{arg}` needs a value"))?;
-                if a.title.is_some() {
-                    return Err(format!("`{arg}` is given twice; give it once"));
+                match args.get(i + 1) {
+                    Some(value) => {
+                        let mut slot = a.title.take();
+                        take_last(&mut slot, arg, value, notes);
+                        a.title = slot;
+                    }
+                    None => notes.push(no_value_note(arg)),
                 }
-                a.title = Some(value.clone());
                 i += 2;
             }
             "--text" => {
@@ -975,7 +1019,9 @@ fn decision_args(supersede: bool, args: &[String]) -> Result<DecisionArgs, Strin
             }
             "--project" => return Err(project_flag(name)),
             flag if flag.starts_with("--") => {
-                return Err(format!("`{flag}` is not a flag of `{name}`"));
+                return Err(format!(
+                    "`{flag}` is not a flag of `{name}`; a flag that follows is not guessed at, because its value would be read as text"
+                ));
             }
             _ if supersede && is_json_arg(arg) && a.json.is_none() => {
                 a.json = Some(arg.to_string());
@@ -999,10 +1045,12 @@ fn decision_args(supersede: bool, args: &[String]) -> Result<DecisionArgs, Strin
         });
     }
     if !supersede && a.names.len() > 1 {
-        return Err(format!(
-            "unexpected argument(s): {}",
-            a.names[1..].join(" ")
+        let extra: Vec<&str> = a.names[1..].iter().map(String::as_str).collect();
+        notes.push(ignored_note(
+            &extra,
+            "`reaffirm` takes one entry; ask for each of the others in its own call",
         ));
+        a.names.truncate(1);
     }
     Ok(a)
 }
@@ -1097,7 +1145,8 @@ pub async fn supersede(
     if let Some(r) = unknown_box(root, key) {
         return Ok(refused(json, &r));
     }
-    let parsed = decision_args(true, args)
+    let mut parse_notes = Vec::new();
+    let parsed = decision_args(true, args, &mut parse_notes)
         .map_err(Refusal::from)
         .and_then(|a| {
             let src = Source {
@@ -1120,7 +1169,7 @@ pub async fn supersede(
     let ctx = context_of(root).await?;
     let _lock = crate::cli::write_lock::take(&ctx, &format!("box {key} supersede")).await?;
     let door = LibrarianDoor::new(&ctx)?;
-    Ok(supersede_through(
+    let out = supersede_through(
         &door,
         key,
         &names,
@@ -1130,7 +1179,8 @@ pub async fn supersede(
         rec,
         &mut std::io::stderr(),
     )
-    .await)
+    .await;
+    Ok(super::read::with_notes(out, &parse_notes, json))
 }
 
 /// What a decision verb reads before it writes: for each box it will write into that says
@@ -1452,7 +1502,8 @@ pub async fn reaffirm(
     if let Some(r) = unknown_box(root, key) {
         return Ok(refused(json, &r));
     }
-    let parsed = decision_args(false, args)
+    let mut parse_notes = Vec::new();
+    let parsed = decision_args(false, args, &mut parse_notes)
         .map_err(Refusal::from)
         .and_then(|a| {
             let reason = reason_of_args(&a, stdin)?;
@@ -1465,7 +1516,7 @@ pub async fn reaffirm(
     let ctx = context_of(root).await?;
     let _lock = crate::cli::write_lock::take(&ctx, &format!("box {key} reaffirm")).await?;
     let door = LibrarianDoor::new(&ctx)?;
-    Ok(reaffirm_through(
+    let out = reaffirm_through(
         &door,
         key,
         &entry,
@@ -1475,7 +1526,8 @@ pub async fn reaffirm(
         rec,
         &mut std::io::stderr(),
     )
-    .await)
+    .await;
+    Ok(super::read::with_notes(out, &parse_notes, json))
 }
 
 /// The key that `reaffirm` hands the box function for `entry`: the entry as `show` names it
@@ -1898,7 +1950,7 @@ mod tests {
     ) -> (Outcome, String) {
         let mut notes = Vec::new();
         let mut reason = String::new();
-        let out = match parse(&strings(args), &mut stdin.as_bytes()) {
+        let out = match parse(&strings(args), &mut stdin.as_bytes(), &mut Vec::new()) {
             Ok(entry) => file(door, "k", &entry, json, &mut notes, &mut reason, rec).await,
             Err(r) => refused(json, &r),
         };
@@ -2138,7 +2190,7 @@ mod tests {
         assert_eq!(door.calls()[0]["body"], "C:\\temp\n");
         // The refusal texts of `residuals add` where they apply; nothing reaches the door.
         for (args, stdin, starts) in [
-            (vec!["not json"], "", "unexpected argument(s): not json"),
+            (vec!["not json"], "", "no entry was given"),
             (vec![], "not json", "the input on stdin is not JSON"),
             (vec![], "[1]", "the input must be one JSON object"),
             (
@@ -2160,11 +2212,6 @@ mod tests {
                 vec![r#"{"title": "t", "body": "b", "status": 5}"#],
                 "",
                 "`status` must be a string when given",
-            ),
-            (
-                vec![payload, "--encode"],
-                "",
-                "unexpected argument(s): --encode",
             ),
         ] {
             let door = FakeDoor::new(&r);
@@ -2948,7 +2995,7 @@ mod tests {
             .find(|v| v.name() == verb)
             .expect("a verb that changes an entry");
         let mut notes = Vec::new();
-        let out = match rewrite_args(verb, &strings(args), &mut stdin.as_bytes()) {
+        let out = match rewrite_args(verb, &strings(args), &mut stdin.as_bytes(), &mut Vec::new()) {
             Ok((entry, change)) => rewrite(door, "k", &entry, &change, json, rec, &mut notes).await,
             Err(r) => refused(json, &r),
         };
@@ -3303,18 +3350,21 @@ mod tests {
 
     #[test]
     fn add_takes_anchor_flags_in_order_and_refuses_one_with_no_target() {
-        let a = add_args(&strings(&[
-            "--title",
-            "T",
-            "--anchor",
-            "src/a.rs#f",
-            "--anchor",
-            "docs/x.md#Head",
-        ]))
+        let a = add_args(
+            &strings(&[
+                "--title",
+                "T",
+                "--anchor",
+                "src/a.rs#f",
+                "--anchor",
+                "docs/x.md#Head",
+            ]),
+            &mut Vec::new(),
+        )
         .unwrap();
         assert_eq!(a.anchors, ["src/a.rs#f", "docs/x.md#Head"]);
         for args in [&["--anchor"][..], &["--anchor", "--title", "T"][..]] {
-            let why = add_args(&strings(args)).unwrap_err();
+            let why = add_args(&strings(args), &mut Vec::new()).unwrap_err();
             assert!(why.contains("`--anchor` needs a target"), "{why}");
         }
         let entry = parse(
@@ -3322,9 +3372,34 @@ mod tests {
                 "--title", "T", "--text", "body", "-", "--anchor", "src/a.rs",
             ]),
             &mut "b\n".as_bytes(),
+            &mut Vec::new(),
         )
         .unwrap();
         assert_eq!(entry.anchors, ["src/a.rs"]);
+    }
+
+    #[test]
+    fn an_add_written_another_way_is_read_as_meant_and_says_so() {
+        let notes_of = |a: &[&str]| {
+            let mut notes = Vec::new();
+            let parsed = add_args(&strings(a), &mut notes).unwrap();
+            (parsed, notes)
+        };
+        let (a, n) = notes_of(&["--title", "A", "--title", "B", "--kind"]);
+        assert_eq!(a.title.as_deref(), Some("B"));
+        assert_eq!(
+            n,
+            [
+                "`--title` was given twice; used the last, B, and not A",
+                "`--kind` had no value; ignored"
+            ]
+        );
+        // Loose words and a flag that `add` has not are ignored: the body is only ever the JSON or
+        // a `--text body` source, so a call that lacks it is refused by its own words.
+        let (a, n) = notes_of(&["--title", "T", "--encode", "some", "words"]);
+        assert_eq!(a.title.as_deref(), Some("T"));
+        assert_eq!(n.len(), 1, "{n:?}");
+        assert!(n[0].starts_with("ignored --encode some words: "), "{n:?}");
     }
 
     #[tokio::test]
@@ -3526,6 +3601,7 @@ mod tests {
                 "src/a.rs",
             ]),
             &mut "We pick a.\n".as_bytes(),
+            &mut Vec::new(),
         )
         .unwrap();
 
@@ -3566,17 +3642,24 @@ mod tests {
             &strings(&[
                 "old-one", "old-two", "--title", "T", "--anchor", "src/a.rs", "--text", "body", "-",
             ]),
+            &mut Vec::new(),
         )
         .unwrap();
         assert_eq!(a.names, ["old-one", "old-two"]);
         assert_eq!(a.title.as_deref(), Some("T"));
         assert_eq!(a.anchors, ["src/a.rs"]);
-        let a = decision_args(true, &strings(&["old", "{\"title\": \"T\"}"])).unwrap();
+        let a = decision_args(
+            true,
+            &strings(&["old", "{\"title\": \"T\"}"]),
+            &mut Vec::new(),
+        )
+        .unwrap();
         assert_eq!(a.names, ["old"]);
         assert_eq!(a.json.as_deref(), Some("{\"title\": \"T\"}"));
         let a = decision_args(
             false,
             &strings(&["the-entry", "--anchor", "x", "--text", "reason", "-"]),
+            &mut Vec::new(),
         )
         .unwrap();
         assert_eq!(a.names, ["the-entry"]);
@@ -3584,7 +3667,6 @@ mod tests {
         for (supersede, args, says) in [
             (true, &[][..], "needs the key of the decision it replaces"),
             (false, &[][..], "needs an entry"),
-            (false, &["a", "b"][..], "unexpected argument(s): b"),
             (
                 false,
                 &["a", "--title", "T"][..],
@@ -3595,41 +3677,76 @@ mod tests {
                 &["a", "--old", "x"][..],
                 "`--old` is not a flag of `supersede`",
             ),
-            (true, &["a", "--title"][..], "`--title` needs a value"),
-            (
-                true,
-                &["a", "--title", "T", "--title", "U"][..],
-                "given twice",
-            ),
             (
                 false,
                 &["a", "--project", "p"][..],
                 "--project is not a flag of `reaffirm`",
             ),
         ] {
-            let why = decision_args(supersede, &strings(args)).unwrap_err();
+            let why = decision_args(supersede, &strings(args), &mut Vec::new()).unwrap_err();
             assert!(why.contains(says), "{args:?}: {why}");
+        }
+        // What is read as meant is not refused: each is noted, and the call goes on.
+        for (supersede, args, note) in [
+            (
+                false,
+                &["a", "b"][..],
+                "ignored b: `reaffirm` takes one entry",
+            ),
+            (
+                true,
+                &["a", "--title"][..],
+                "`--title` had no value; ignored",
+            ),
+            (
+                true,
+                &["a", "--title", "T", "--title", "U"][..],
+                "`--title` was given twice; used the last, U, and not T",
+            ),
+        ] {
+            let mut notes = Vec::new();
+            let a = decision_args(supersede, &strings(args), &mut notes).unwrap();
+            assert_eq!(a.names[0], "a", "{args:?}");
+            assert!(
+                notes.iter().any(|n| n.contains(note)),
+                "{args:?}: {note:?} not in {notes:?}"
+            );
         }
     }
 
     #[test]
     fn the_reason_of_reaffirm_is_the_one_text_field_reason() {
-        let a = decision_args(false, &strings(&["e", "--text", "reason", "-"])).unwrap();
+        let a = decision_args(
+            false,
+            &strings(&["e", "--text", "reason", "-"]),
+            &mut Vec::new(),
+        )
+        .unwrap();
         assert_eq!(
             reason_of_args(&a, &mut "still holds\n".as_bytes())
                 .unwrap()
                 .as_deref(),
             Some("still holds\n")
         );
-        let a = decision_args(false, &strings(&["e"])).unwrap();
+        let a = decision_args(false, &strings(&["e"]), &mut Vec::new()).unwrap();
         assert_eq!(reason_of_args(&a, &mut "".as_bytes()).unwrap(), None);
-        let a = decision_args(false, &strings(&["e", "--text", "why", "-"])).unwrap();
+        let a = decision_args(
+            false,
+            &strings(&["e", "--text", "why", "-"]),
+            &mut Vec::new(),
+        )
+        .unwrap();
         let r = reason_of_args(&a, &mut "x".as_bytes()).unwrap_err();
         assert!(
             r.reason.contains("`why` is not a field of `reaffirm`"),
             "{r:?}"
         );
-        let a = decision_args(false, &strings(&["e", "--text", "reason", "-"])).unwrap();
+        let a = decision_args(
+            false,
+            &strings(&["e", "--text", "reason", "-"]),
+            &mut Vec::new(),
+        )
+        .unwrap();
         let r = reason_of_args(&a, &mut "  \n".as_bytes()).unwrap_err();
         assert!(r.reason.contains("the reason is empty"), "{r:?}");
     }
@@ -5089,7 +5206,7 @@ mod tests {
         stdin: &str,
     ) -> Outcome {
         let mut notes = Vec::new();
-        match rewrite_args(verb, &strings(args), &mut stdin.as_bytes()) {
+        match rewrite_args(verb, &strings(args), &mut stdin.as_bytes(), &mut Vec::new()) {
             Ok((entry, change)) => {
                 rewrite(
                     door,

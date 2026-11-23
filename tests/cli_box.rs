@@ -2108,10 +2108,10 @@ fn the_printed_commit_line_names_the_repository_given_by_project() {
     assert_eq!(v["root"], root.to_str().unwrap(), "{v}");
 }
 
-/// `--project` after the template name is among the template's arguments: the refusal says to put
-/// it before the name.
+/// `--project` after the template name, naming a directory that exists, is the project of the call:
+/// it is read as if it had come before the name.
 #[test]
-fn project_after_the_template_name_is_refused_with_where_it_goes() {
+fn project_after_the_template_name_is_read_as_before_it_and_makes_the_box() {
     let fx = repo_fixture();
     let out = boxed(
         &fx,
@@ -2126,24 +2126,23 @@ fn project_after_the_template_name_is_refused_with_where_it_goes() {
         ],
     );
     let shown = text(&out.stdout);
-    assert_eq!(out.status.code(), Some(2), "{shown}");
+    assert_eq!(out.status.code(), Some(0), "{shown}");
     assert!(
-        shown.starts_with("NOT DONE — --project is not a flag of the template's arguments; give it before the template name: codescout box new --project <dir> <template>"),
+        shown.starts_with("created docs/trackers/streams/x/readme.md from template worklog"),
         "{shown}"
     );
-    assert_eq!(shown.lines().count(), 1, "{shown}");
-    assert!(!fx.root.join("docs/trackers").exists());
+    assert!(fx.root.join("docs/trackers/streams/x/readme.md").exists());
 }
 
-/// The placement refusal is the first check: it fires outside a repository and in a repository
-/// without the template too, where the project or the template lookup used to fail first. The
-/// `--project=<dir>` spelling gets it as well.
+/// The same in the `--project=<dir>` spelling and from a directory that is no repository.
 #[test]
-fn project_after_the_template_name_is_refused_before_the_project_and_the_template_are_looked_up() {
+fn project_after_the_template_name_is_read_as_before_it_in_each_spelling_and_from_outside() {
     let fx = repo_fixture();
     let outside = tempfile::tempdir().unwrap();
     let root = fx.root.to_str().unwrap();
     let equals = format!("--project={root}");
+    // The flag names a directory that exists, so it is the project in both spellings and from a
+    // directory that is no repository: the refusal is then the template lookup's, not the flag's.
     for (dir, args) in [
         (
             &fx.root,
@@ -2154,28 +2153,29 @@ fn project_after_the_template_name_is_refused_before_the_project_and_the_templat
             vec!["new", "nope", "k", "--title", "T", equals.as_str()],
         ),
         (
-            &fx.root,
-            vec!["new", "worklog", "k", "--title", "T", equals.as_str()],
-        ),
-        (
             &outside.path().to_path_buf(),
-            vec!["new", "worklog", "k", "--title", "T", "--project", root],
-        ),
-        (
-            &outside.path().to_path_buf(),
-            vec!["new", "worklog", "k", "--title", "T", equals.as_str()],
+            vec!["new", "nope", "k", "--title", "T", "--project", root],
         ),
     ] {
         let out = boxed_at(&fx, dir, None, &args);
         let shown = text(&out.stdout);
         assert_eq!(out.status.code(), Some(2), "{args:?}: {shown}");
         assert!(
-            shown.starts_with("NOT DONE — --project is not a flag of the template's arguments; give it before the template name: codescout box new --project <dir> <template>"),
+            shown.starts_with("NOT DONE — no template named \"nope\""),
             "{args:?}: {shown}"
         );
-        assert_eq!(shown.lines().count(), 1, "{args:?}: {shown}");
     }
     assert!(!fx.root.join("docs/trackers").exists());
+    // The same flag from outside the repository makes the box in the repository it names.
+    let out = boxed_at(
+        &fx,
+        &outside.path().to_path_buf(),
+        None,
+        &["new", "worklog", "k", "--title", "T", equals.as_str()],
+    );
+    let shown = text(&out.stdout);
+    assert_eq!(out.status.code(), Some(0), "{shown}");
+    assert!(fx.root.join("docs/trackers/streams/k/readme.md").exists());
 }
 
 /// A broken `worklog.md` replaces the built-in: the list names it as broken only, and the make
@@ -6243,7 +6243,7 @@ fn keyless_add_takes_a_leading_json_flag() {
 }
 
 #[test]
-fn the_project_flag_goes_before_the_keyless_verb() {
+fn the_project_flag_names_the_repository_before_and_after_the_keyless_verb() {
     let fx = fixture();
     runtime_box(&fx, &[]);
     let root = fx.root.to_str().unwrap();
@@ -6274,7 +6274,8 @@ fn the_project_flag_goes_before_the_keyless_verb() {
         text(&out.stderr)
     );
     assert_eq!(runtime_entries(&fx).len(), 1);
-    // After the verb's arguments it is among them, and `add` refuses it with where it goes.
+    // After the verb's arguments it is read as the flag of `box` when it names a directory, and the
+    // call writes, as it does before the verb.
     let out = boxed(
         &fx,
         &[
@@ -6291,10 +6292,12 @@ fn the_project_flag_goes_before_the_keyless_verb() {
         ],
     );
     let shown = text(&out.stdout);
-    assert_eq!(out.status.code(), Some(2), "{shown}");
-    assert!(shown.starts_with("NOT DONE — "), "{shown}");
-    assert!(shown.contains("codescout box --project <dir>"), "{shown}");
-    assert_eq!(runtime_entries(&fx).len(), 1, "nothing written");
+    assert_eq!(out.status.code(), Some(0), "{shown}{}", text(&out.stderr));
+    assert!(
+        !shown.contains("note:"),
+        "an exact reading needs no note: {shown}"
+    );
+    assert_eq!(runtime_entries(&fx).len(), 2, "the entry is filed");
     // Before the verb's first argument clap takes it as the flag of `box`, as it does in
     // `codescout box runtime add --project <dir> …`: the call names its repository and writes.
     let out = boxed_at(
@@ -6321,7 +6324,7 @@ fn the_project_flag_goes_before_the_keyless_verb() {
         text(&out.stdout),
         text(&out.stderr)
     );
-    assert_eq!(runtime_entries(&fx).len(), 2);
+    assert_eq!(runtime_entries(&fx).len(), 3);
 }
 
 #[test]
@@ -6856,11 +6859,10 @@ fn runtime_list_lists_the_ledger_when_a_box_is_named_list() {
     assert!(shown.contains("1 live of 1 entries"), "{shown}");
 }
 
-// The accepted boundary of the key-less form: clap fills the key slot with the verb, so the verb's
-// first argument sits in the verb slot, and a flag of `box` (`--project`, `--help`, `--json`) that
-// follows it is still taken by `box`, not handed to the verb. `codescout box runtime add '<json>'
-// --project D` refuses through `add`; the key-less `codescout box add '<json>' --project D` writes
-// into D. Argv order is not recovered.
+// The key-less form: clap fills the key slot with the verb, so the verb's first argument sits in
+// the verb slot, and a flag of `box` (`--project`, `--help`, `--json`) that follows it is taken by
+// `box`. `--project D` after the arguments of a verb, keyed or key-less, names the repository when
+// D is a directory: the call is read as if the flag had come before the key.
 #[test]
 fn keyless_flags_after_the_first_argument_are_taken_by_box() {
     let fx = fixture();
@@ -6869,23 +6871,20 @@ fn keyless_flags_after_the_first_argument_are_taken_by_box() {
         &[("hello", "\"\"\"Say hi.\"\"\"\nprint('the script ran')\n")],
     );
     let root = fx.root.to_str().unwrap();
-    // The keyed form: the verb slot is `add`, so the flag after the JSON is among `add`'s
-    // arguments, and `add` refuses it with where it goes. Nothing is written.
+    // The keyed form: the flag after the JSON names the repository, and the entry is filed.
     let out = boxed(
         &fx,
         &[
             "runtime",
             "add",
-            r#"{"title":"T","kind":"note","body":"b\n"}"#,
+            r#"{"title":"T0","kind":"note","body":"b\n"}"#,
             "--project",
             root,
         ],
     );
     let shown = text(&out.stdout);
-    assert_eq!(out.status.code(), Some(2), "{shown}{}", text(&out.stderr));
-    assert!(shown.starts_with("NOT DONE — "), "{shown}");
-    assert!(shown.contains("codescout box --project <dir>"), "{shown}");
-    assert_eq!(runtime_entries(&fx).len(), 0, "nothing written");
+    assert_eq!(out.status.code(), Some(0), "{shown}{}", text(&out.stderr));
+    assert_eq!(runtime_entries(&fx).len(), 1, "the entry is filed");
     let out = boxed_at(
         &fx,
         fx.state.path(),
@@ -6904,7 +6903,7 @@ fn keyless_flags_after_the_first_argument_are_taken_by_box() {
         text(&out.stdout),
         text(&out.stderr)
     );
-    assert_eq!(runtime_entries(&fx).len(), 1);
+    assert_eq!(runtime_entries(&fx).len(), 2);
     // A key-less root script: `--help` after its first argument prints its help, and it does not run.
     let out = boxed(&fx, &["hello", "x", "--help"]);
     let stdout = text(&out.stdout);

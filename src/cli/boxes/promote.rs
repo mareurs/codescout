@@ -30,8 +30,8 @@ use super::door::LibrarianDoor;
 use super::read::{resolve, rows};
 use super::record::commit_line;
 use super::write::{
-    context_of, lands_elsewhere, project_flag, refusal_of, refused, text_arg, unknown_box,
-    worktree_write_refusal, Refusal,
+    context_of, ignored_note, lands_elsewhere, no_value_note, project_flag, refusal_of, refused,
+    take_last, text_arg, unknown_box, worktree_write_refusal, Refusal,
 };
 use crate::cli::hot_view::Outcome;
 use crate::cli::text_fields::read_source;
@@ -65,13 +65,20 @@ struct PromoteArgs {
 }
 
 /// Read `args` (and the `--text body` source from `stdin`): the entry, one of `--to` and `--to-file`,
-/// and `--kind`, `--title` and `--text body SOURCE` for the new entry. A flag given twice, a flag
-/// without its value, the flags of the new entry with `--to-file` (no entry is made), `--project` and
-/// any other argument are refused.
-fn parse(args: &[String], stdin: &mut dyn Read) -> Result<PromoteArgs, Refusal> {
+/// and `--kind`, `--title` and `--text body SOURCE` for the new entry. A flag given twice keeps its
+/// last value, a flag without its value, a flag `promote` does not have, any other argument and the
+/// flags of the new entry with `--to-file` (no entry is made) are ignored; each says so in `notes`.
+/// `--project` (moved before the key when it names a directory), both targets, no entry and no
+/// target are refused.
+fn parse(
+    args: &[String],
+    stdin: &mut dyn Read,
+    notes: &mut Vec<String>,
+) -> Result<PromoteArgs, Refusal> {
     let (mut to, mut to_file, mut kind, mut title, mut body_source) =
         (None, None, None, None, None);
     let mut entry: Option<String> = None;
+    let mut extra: Vec<&str> = Vec::new();
     let mut i = 0;
     while i < args.len() {
         let arg = args[i].as_str();
@@ -83,15 +90,10 @@ fn parse(args: &[String], stdin: &mut dyn Read) -> Result<PromoteArgs, Refusal> 
             _ => None,
         };
         if let Some(slot) = slot {
-            let value = args
-                .get(i + 1)
-                .ok_or_else(|| Refusal::new(format!("`{arg}` needs a value")))?;
-            if slot.is_some() {
-                return Err(Refusal::new(format!(
-                    "`{arg}` is given twice; give it once"
-                )));
+            match args.get(i + 1) {
+                Some(value) => take_last(slot, arg, value, notes),
+                None => notes.push(no_value_note(arg)),
             }
-            *slot = Some(value.clone());
             i += 2;
             continue;
         }
@@ -99,27 +101,39 @@ fn parse(args: &[String], stdin: &mut dyn Read) -> Result<PromoteArgs, Refusal> 
             "--text" => {
                 let text = text_arg(args, i)?;
                 if text.field != "body" {
-                    return Err(Refusal::new(format!(
-                        "`--text {}` is not a field of `promote`: the only one is `body`",
-                        text.field
-                    )));
+                    notes.push(format!(
+                        "ignored `--text {}`: the only text of `promote` is `body`",
+                        super::read::clipped(&text.field)
+                    ));
+                } else {
+                    if body_source.is_some() {
+                        notes.push("`--text body` was given twice; used the last".to_string());
+                    }
+                    body_source = Some(text.source);
                 }
-                if body_source.is_some() {
-                    return Err(Refusal::new("`--text body` is given twice; give it once"));
-                }
-                body_source = Some(text.source);
                 i += 3;
             }
             "--project" => return Err(Refusal::new(project_flag("promote"))),
             flag if flag.starts_with("--") => {
-                return Err(Refusal::new(format!("`{flag}` is not a flag of `promote`")));
+                return Err(Refusal::new(format!(
+                    "`{flag}` is not a flag of `promote`; a flag that follows is not guessed at, because its value would be read as text"
+                )));
             }
             _ if entry.is_none() => {
                 entry = Some(arg.to_string());
                 i += 1;
             }
-            _ => return Err(Refusal::new(format!("unexpected argument: {arg}"))),
+            _ => {
+                extra.push(arg);
+                i += 1;
+            }
         }
+    }
+    if !extra.is_empty() {
+        notes.push(ignored_note(
+            &extra,
+            "`promote` takes one entry; ask for each of the others in its own call",
+        ));
     }
     let Some(entry) = entry else {
         return Err(Refusal::new(
@@ -136,10 +150,12 @@ fn parse(args: &[String], stdin: &mut dyn Read) -> Result<PromoteArgs, Refusal> 
         (Some(to), None) => Target::Box(to),
         (None, Some(path)) => {
             if kind.is_some() || title.is_some() || body_source.is_some() {
-                return Err(Refusal::new(
-                    "`--kind`, `--title` and `--text` describe the new entry of `--to <box>`; \
-                     `--to-file` writes no entry",
-                ));
+                notes.push(
+                    "ignored `--kind`, `--title` and `--text`: they describe the new entry of \
+                     `--to <box>`, and `--to-file` writes no entry"
+                        .to_string(),
+                );
+                (kind, title, body_source) = (None, None, None);
             }
             if path.contains(['\n', '\r', '\0']) {
                 return Err(Refusal::new(
@@ -182,14 +198,16 @@ pub async fn promote(
     if let Some(r) = unknown_box(root, key) {
         return Ok(refused(json, &r));
     }
-    let parsed = match parse(args, stdin) {
+    let mut parse_notes = Vec::new();
+    let parsed = match parse(args, stdin, &mut parse_notes) {
         Ok(parsed) => parsed,
         Err(r) => return Ok(refused(json, &r)),
     };
     let ctx = context_of(root).await?;
     let _lock = crate::cli::write_lock::take(&ctx, &format!("box {key} promote")).await?;
     let door = LibrarianDoor::new(&ctx)?;
-    Ok(promote_in(&door, key, &parsed, json).await)
+    let out = promote_in(&door, key, &parsed, json).await;
+    Ok(super::read::with_notes(out, &parse_notes, json))
 }
 
 /// Promote the entry of the box `key` that `args.entry` names, through `door`.
@@ -702,7 +720,7 @@ mod tests {
     }
 
     async fn run(door: &dyn DocDoor, key: &str, args: &[&str], stdin: &str, json: bool) -> Outcome {
-        match parse(&strings(args), &mut stdin.as_bytes()) {
+        match parse(&strings(args), &mut stdin.as_bytes(), &mut Vec::new()) {
             Ok(parsed) => promote_in(door, key, &parsed, json).await,
             Err(r) => refused(json, &r),
         }
@@ -1266,7 +1284,7 @@ mod tests {
 
     #[test]
     fn the_arguments_name_one_entry_and_one_target() {
-        let p = |a: &[&str]| parse(&strings(a), &mut "".as_bytes());
+        let p = |a: &[&str]| parse(&strings(a), &mut "".as_bytes(), &mut Vec::new());
         let says = |a: &[&str], what: &str| {
             let r = p(a).unwrap_err();
             assert!(r.reason.contains(what), "{a:?}: {r:?}");
@@ -1274,16 +1292,11 @@ mod tests {
         says(&[], "needs an entry");
         says(&["e"], "no target was given");
         says(&["e", "--to", "t", "--to-file", "f"], "both given");
-        says(&["e", "--to", "t", "--to", "u"], "`--to` is given twice");
-        says(&["e", "--to"], "`--to` needs a value");
-        says(&["e", "--to-file", "f", "--kind", "k"], "writes no entry");
-        says(
-            &["e", "--to", "t", "--text", "note", "-"],
-            "only one is `body`",
-        );
+        // A flag with no value is ignored, so what it left out is what is refused.
+        says(&["e", "--to"], "no target was given");
+        // A flag is not guessed at: the value after it would be read as text.
         says(&["e", "--to", "t", "--bogus"], "`--bogus` is not a flag");
         says(&["e", "--to", "t", "--project", "p"], "--project");
-        says(&["e", "x", "--to", "t"], "unexpected argument: x");
         assert_eq!(
             p(&["e", "--to", "t"]).unwrap(),
             PromoteArgs {
@@ -1293,6 +1306,38 @@ mod tests {
                 title: None,
                 body: None
             }
+        );
+    }
+
+    #[test]
+    fn a_promotion_written_another_way_is_read_as_meant_and_says_so() {
+        let notes_of = |a: &[&str]| {
+            let mut notes = Vec::new();
+            let parsed = parse(&strings(a), &mut "".as_bytes(), &mut notes).unwrap();
+            (parsed, notes)
+        };
+        let (p, n) = notes_of(&["e", "--to", "t", "--to", "u"]);
+        assert_eq!(p.target, Target::Box("u".into()));
+        assert_eq!(n, ["`--to` was given twice; used the last, u, and not t"]);
+        let (_, n) = notes_of(&["e", "--to", "t", "--kind"]);
+        assert_eq!(n, ["`--kind` had no value; ignored"]);
+        let (_, n) = notes_of(&["e", "x", "y", "--to", "t"]);
+        assert_eq!(
+            n,
+            ["ignored x y: `promote` takes one entry; ask for each of the others in its own call"]
+        );
+        let (_, n) = notes_of(&["e", "--to", "t", "--text", "note", "-"]);
+        assert_eq!(
+            n,
+            ["ignored `--text note`: the only text of `promote` is `body`"]
+        );
+        // The flags of the new entry mean nothing with `--to-file`: they are ignored.
+        let (p, n) = notes_of(&["e", "--to-file", "f", "--kind", "k"]);
+        assert_eq!(p.target, Target::File("f".into()));
+        assert_eq!(p.kind, None);
+        assert!(
+            n[0].starts_with("ignored `--kind`, `--title` and `--text`"),
+            "{n:?}"
         );
     }
 
