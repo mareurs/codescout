@@ -102,6 +102,49 @@ gate_remove_tmp() {
     case "$GATE_TMP" in */codescout-gate-tmp.*) rm -rf -- "$GATE_TMP" ;; esac
     return 0
 }
+# A test lane's output goes to the terminal AND to a file in $PY_DIR, because gate.sh reads it once the lanes
+# end: gate_failure_digest names what failed. The wake of a background gate says only "exited N" and tells
+# the reader to tail the job; the failing names sit far above the last 50 lines (a Python lane, the doctests
+# and the summary lines follow them). `2>&1` puts nextest's stderr in the same stream, in order. The exit code
+# is the command's own: PIPESTATUS, not tee's. Without a terminal, which is the case in a background job,
+# nextest and cargo print the same as before apart from colour.
+gate_lane() {
+    local out="$1"; shift
+    "$@" 2>&1 | tee "$out"
+    return "${PIPESTATUS[0]}"
+}
+# gate_failure_digest <exit> <label> <file> ... (triples). Prints one GATE FAILURES block when a lane is red:
+# the lines a red nextest run (FAIL, TIMEOUT, a signal), a build error and a red doctest print, deduplicated
+# (nextest prints each failure twice), at most 20 per lane. A red lane with no such line says so: silence
+# must never read as green. Names only; the full output is in the run above. Prints nothing for a green run.
+gate_failure_digest() {
+    local rc label file lines n any=0 out=""
+    while [ "$#" -ge 3 ]; do
+        rc="$1" label="$2" file="$3"; shift 3
+        [ "$rc" -ne 0 ] || continue
+        lines=$(
+            {
+                grep -E '^[[:space:]]+(FAIL|TIMEOUT|SIGABRT|SIGSEGV|SIGKILL|SIGBUS|SIGILL|SIGTERM|EXECFAIL|LEAK-FAIL) +\[' "$file" 2>/dev/null \
+                    | sed -E 's/^[[:space:]]+//; s/ +\[[^]]*\] */ /'
+                grep -E '^error(\[E[0-9]+\])?: ' "$file" 2>/dev/null | grep -v -E '^error: (test run|doctest) failed'
+                grep -E '^test .* \.\.\. FAILED$' "$file" 2>/dev/null
+            } | awk '!seen[$0]++'
+        )
+        any=1
+        if [ -z "$lines" ]; then
+            out+="$label: red (exit $rc), no FAIL or error line found in its output"$'\n'
+            continue
+        fi
+        n=$(printf '%s\n' "$lines" | wc -l | tr -d ' ')
+        out+=$(printf '%s\n' "$lines" | head -20 | sed "s/^/$label: /")$'\n'
+        [ "$n" -le 20 ] || out+="$label: ... $((n - 20)) more in the lane output above"$'\n'
+    done
+    [ "$any" -eq 1 ] || return 0
+    echo
+    echo "GATE FAILURES (names only; the lane output is above)"
+    printf '%s' "$out"
+    echo
+}
 CONTEXT_SNAPSHOT=""
 trap 'rm -f -- "${CONTEXT_SNAPSHOT:-}"; gate_stop_python; gate_remove_tmp' EXIT
 trap 'exit 130' INT
@@ -290,18 +333,20 @@ cargo clippy --workspace --all-targets --no-default-features -- -D warnings
 CLIPPY_LEAN=$?
 [ "$CLIPPY" -ne 0 ] || CLIPPY=$CLIPPY_LEAN
 T_CLIPPY=$((SECONDS - T_PREV)); T_PREV=$SECONDS
-${GATE_TMP_ENV[@]+"${GATE_TMP_ENV[@]}"} cargo nextest run --workspace --no-default-features --no-fail-fast
+gate_lane "$PY_DIR/lean.out" ${GATE_TMP_ENV[@]+"${GATE_TMP_ENV[@]}"} cargo nextest run --workspace --no-default-features --no-fail-fast
 LEAN=$?
+LEAN_NEXTEST=$LEAN
 # nextest does not run doctests, so each test lane has a second command. A lane is red when EITHER is:
 # the nextest exit wins when it is non-zero, else the doctest exit is the lane's. `;` and `||` only,
 # never `&&` (see the heredoc above): the doctest step must run even when the nextest step is red.
-cargo test --workspace --doc --no-default-features
+gate_lane "$PY_DIR/lean-doc.out" cargo test --workspace --doc --no-default-features
 LEAN_DOC=$?
 [ "$LEAN" -ne 0 ] || LEAN=$LEAN_DOC
 T_LEAN=$((SECONDS - T_PREV)); T_PREV=$SECONDS
-${GATE_TMP_ENV[@]+"${GATE_TMP_ENV[@]}"} cargo nextest run --workspace --no-fail-fast
+gate_lane "$PY_DIR/default.out" ${GATE_TMP_ENV[@]+"${GATE_TMP_ENV[@]}"} cargo nextest run --workspace --no-fail-fast
 DEFAULT=$?
-cargo test --workspace --doc
+DEFAULT_NEXTEST=$DEFAULT
+gate_lane "$PY_DIR/default-doc.out" cargo test --workspace --doc
 DEFAULT_DOC=$?
 [ "$DEFAULT" -ne 0 ] || DEFAULT=$DEFAULT_DOC
 T_DEFAULT=$((SECONDS - T_PREV))
@@ -326,6 +371,9 @@ if [ -n "${SLOT_FD:-}" ]; then
 fi
 # The RAM figures are how the revisit trigger (a ratio worse than 1/2.2) becomes visible.
 if [ "${GATE_TIER:-}" = ram ]; then ram_tier_report; fi
+# Before GATE SECONDS and GATE EXITS, so the names sit inside the last 50 lines a wake tells the reader to read.
+gate_failure_digest "$LEAN_NEXTEST" lean "$PY_DIR/lean.out" "$LEAN_DOC" lean-doc "$PY_DIR/lean-doc.out" \
+    "$DEFAULT_NEXTEST" default "$PY_DIR/default.out" "$DEFAULT_DOC" default-doc "$PY_DIR/default-doc.out"
 echo "GATE SECONDS -> TOTAL=$T_TOTAL PYTHON=$T_PYTHON FMT=$T_FMT CLIPPY=$T_CLIPPY LEAN=$T_LEAN DEFAULT=$T_DEFAULT"
 echo "gate.sh: PYTHON ran beside the Rust lanes, so TOTAL is not the sum of the lane times"
 echo "PYTHON LIGHT EXIT -> PYTHON_LIGHT=$PYTHON_LIGHT"

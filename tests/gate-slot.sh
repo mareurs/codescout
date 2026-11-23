@@ -109,6 +109,13 @@ if [ -e "$w/hold-$tag" ] && [ ! -e "$w/started-$tag" ] && { [ "${GATE_TEST_HOLD_
     : > "$w/started-$tag"
     for _ in $(seq 1 300); do [ -e "$w/hold-$tag" ] || break; sleep 0.1; done
 fi
+# Case AB: a lane prints what a red nextest or doctest run prints. The lean nextest call has
+# --no-default-features, the default one has none; the doctest text goes with the default doctest call.
+case "$*" in
+    "nextest run --workspace --no-default-features"*) [ -z "${GATE_TEST_NEXTEST_LEAN_OUT:-}" ] || printf '%b\n' "$GATE_TEST_NEXTEST_LEAN_OUT" ;;
+    "nextest run --workspace"*)                       [ -z "${GATE_TEST_NEXTEST_DEFAULT_OUT:-}" ] || printf '%b\n' "$GATE_TEST_NEXTEST_DEFAULT_OUT" ;;
+    "test --workspace --doc")                         [ -z "${GATE_TEST_DOC_OUT:-}" ] || printf '%b\n' "$GATE_TEST_DOC_OUT" ;;
+esac
 exit "${GATE_TEST_EXIT:-0}"
 EOF
 chmod +x "$WORK/bin/cargo"
@@ -1939,6 +1946,35 @@ eq "AA4 and keeps its contents although it is over the ceiling" "$(state "$RAM_U
 eq "AA5 the default ceiling is 20480 MiB" \
     "$( (unset XDG_CONFIG_HOME; HOME="$WORK/home"; . "$POOLDIR/slot-pool.sh"; CODESCOUT_GATE_RAM_POOL=/x ram_tier_load_config t >/dev/null 2>&1; echo "${RAM_CEILING_MB:-unset}") )" "20480"
 u_fresh
+
+echo "AB. a red test lane names what failed, next to GATE EXITS (the wake says only 'exited N', and a tail of the run holds only the summary)"
+# The wake hook reports the exit code and tells the reader to `tail -50` the job. The failing test names
+# are in the nextest and doctest output, far above the last 50 lines, and gate.sh read none of it. It now
+# keeps each test lane's output and prints a GATE FAILURES block before GATE SECONDS, so the names sit
+# inside that tail. The stub prints the lines a red nextest, a build error and a red doctest print.
+rm -rf "$POOL"
+AB_LEAN='        FAIL [   0.120s] codescout::lib tools::foo::tests::lean_one\n        FAIL [   0.200s] codescout::lib tools::foo::tests::lean_one\n        TIMEOUT [  60.001s] codescout::lib tools::bar::tests::slow'
+AB_DEFAULT='error[E0432]: unresolved import `x`\nerror: could not compile `codescout` (lib test) due to 1 previous error'
+AB_DOC='test src/lib.rs - widget::make (line 12) ... FAILED\ntest src/lib.rs - widget::ok (line 30) ... ok'
+run_gate ab1 sid-ab1 GATE_TEST_EXIT=101 GATE_TEST_NEXTEST_LEAN_OUT="$AB_LEAN" GATE_TEST_NEXTEST_DEFAULT_OUT="$AB_DEFAULT" GATE_TEST_DOC_OUT="$AB_DOC"; rc=$?
+eq "AB1 a red run still exits non-zero" "$([ "$rc" -ne 0 ] && echo nonzero || echo "$rc")" "nonzero"
+eq "AB1 one GATE FAILURES block is printed" "$(grep -c '^GATE FAILURES' "$WORK/out-ab1")" "1"
+eq "AB1 it comes before GATE EXITS" "$(awk '/^GATE FAILURES/{a=NR} /^GATE EXITS/{b=NR} END{print (a>0 && a<b) ? "before" : "after"}' "$WORK/out-ab1")" "before"
+eq "AB1 it names the failing lean test once, with no timing" "$(grep -c -x 'lean: FAIL codescout::lib tools::foo::tests::lean_one' "$WORK/out-ab1")" "1"
+eq "AB1 it names a test that timed out" "$(grep -c -x 'lean: TIMEOUT codescout::lib tools::bar::tests::slow' "$WORK/out-ab1")" "1"
+eq "AB1 it names the build error of the default lane" "$(grep -c -F 'default: error[E0432]: unresolved import `x`' "$WORK/out-ab1")" "1"
+eq "AB1 it names the failing doctest" "$(grep -c -F 'default-doc: test src/lib.rs - widget::make (line 12) ... FAILED' "$WORK/out-ab1")" "1"
+eq "AB1 the last 50 lines of the run hold the block" "$(tail -50 "$WORK/out-ab1" | grep -c '^GATE FAILURES')" "1"
+# A red lane with no line to name: say so, so a reader does not take silence for green.
+run_gate ab2 sid-ab2 GATE_TEST_EXIT=101; rc=$?
+eq "AB2 a red lane with no recognisable line says so" "$(grep -c -F 'lean: red (exit 101), no FAIL or error line found in its output' "$WORK/out-ab2")" "1"
+# A green run prints no block, whatever the lane printed.
+run_gate ab3 sid-ab3 GATE_TEST_NEXTEST_LEAN_OUT="$AB_LEAN"; rc=$?
+eq "AB3 a green run prints no GATE FAILURES block" "$(grep -c '^GATE FAILURES' "$WORK/out-ab3")" "0"
+eq "AB3 and exits 0" "$rc" "0"
+# The lane's exit code must survive the pipe that keeps its output.
+eq "AB4 GATE EXITS keeps the lane codes" "$(grep -c -F 'GATE EXITS -> FMT=0 CLIPPY=101 LEAN=101 DEFAULT=101' "$WORK/out-ab1")" "1"
+rm -rf "$POOL"
 
 echo
 echo "  $PASS passed, $FAIL failed"

@@ -309,6 +309,14 @@ The consequence is that a new file is invisible to those guards until it is trac
 
 **The count, from `1c5356876` on.** `gate.sh` appends one `result` line per finished run to the pool log (`~/.local/state/codescout/gate-pool.log`). `python3 -I scripts/gate_runs.py --kind linked` prints a row per run and counts the first runs of each (checkout, head) and how many were red. It cannot tell a red of the code from a red of the machine: a full disk gives exit 100 like a failing test, and one of the five reds in the ECC evidence of 2026-11-09 and 2026-11-10 was `Disk quota exceeded`. A person reads the gate output of each red. It counts finished runs on one machine, so it is a lower bound. The reasoning and the cost baseline for 2026-11-21 are in the residuals entry `2026-11-21-a-linked-worktree-gates-once-at-integration-no-baseline-of`.
 
+## Name what failed — the `GATE FAILURES` block
+
+**Why it exists (2026-11-23).** A background gate ends with a wake that says `exited N` and tells the reader to `tail -50` the job. The failing test names are in the nextest and doctest output. The Python lane, the doctests, the tree size and the summary lines print after them, so they sit above the last 50 lines. `gate.sh` did not read lane output (it says so near its RAM-tier line), and a session saw `LEAN=101 DEFAULT=100` with no name.
+
+**What `gate.sh` does now.** Each test lane runs through `gate_lane`, which keeps the lane's output in a file in the Python lane's temporary directory and passes the command's own exit code (`PIPESTATUS`, not `tee`'s). `gate_failure_digest` then prints one `GATE FAILURES` block before `GATE SECONDS`. For each red lane it lists, once each and at most 20, the nextest lines `FAIL`, `TIMEOUT` and the signal names, the `error` lines of a build, and the doctest lines that end `... FAILED`. A red lane with none of these says so. A green run prints no block. Case AB of `tests/gate-slot.sh` pins it.
+
+**Limits.** The block holds names, not messages: the reason of a failure is in the lane output above it. It matches the text of nextest and libtest, so a format change in either would turn it into the "no FAIL or error line found" line, not into silence. A lane's stderr is now merged into its stdout, in order. Run without a terminal, as a background job does, nextest prints as before.
+
 ## Related
 
 - The executable copy: [`CLAUDE.md`](../../CLAUDE.md) § *Development Commands*.
