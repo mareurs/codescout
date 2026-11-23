@@ -63,7 +63,7 @@ None of the three is a defect of the branch under test: two are a peer's defect 
 - `box-refusal-fields`: the delta was one test file, `tests/test_box_frictions_schema.py`; that file ran alone.
 - `box-timeline-collapse`: the first rebase took in four Rust files of peers (109 targeted tests ran); the second took in `scripts/gate.sh` and `tests/gate-slot.sh` with no test run.
 
-The log holds no rerun of those heads. This entry has not read a gate of `experiments` after those merges, so it does not say whether any of them hid a red.
+The log holds no rerun of those heads. A gate of `experiments` at `5654565d2`, run afterwards on a clean detached worktree (two runs on that tree), shows what they could have hidden: Python (2,672 tests), fmt, clippy and the lean lane were green in both runs. The default lane was red twice, for two different reasons: the first run died at the link step with the RAM tier at 100% (the linker text was not read, so the cause is likely the machine and not shown), and the second run failed `server_exit_record a_server_that_is_sent_sigterm_writes_that_into_its_slot`, an open flake of the bugs box that passed 11 of 11 alone. No deterministic red came from the three merges. Two runs on one tree do not prove they were harmless.
 
 **Still owed:** the cause of the red of `222873f7c`, and the decision at ten counted integrations or on 2026-12-21, whichever comes first. The count is 9 of 10.
 
