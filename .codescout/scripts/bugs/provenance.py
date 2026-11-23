@@ -1,12 +1,15 @@
 """Write the `## Fix provenance` section of a bug entry from one or more commits.
 
-    codescout box bugs provenance <entry-key> <sha>... [--branch B]
+    codescout box bugs provenance <entry-key> <sha>... [--branch B] [--replace]
 
 For each commit the verb asks the helper for the full SHA and the patch-id (`git show <sha> |
 git patch-id --stable`), then writes the section that the fix-anchor check reads (`- **SHA:**` and
 `- **patch-id:**`, one pair for each commit, in the order given) through `codescout.box.edit`. A
 first run appends the section after the last line of the entry. A later run replaces the heading
-and its pair bullets and keeps every other line. The same commit given twice makes one pair.
+and its pair bullets and keeps every other line. A commit that is already there keeps its bullets
+as a person wrote them (a SHA abbreviated to 7 or more characters, a note after the branch). A
+later run must name every commit the section records, or pass `--replace` to drop the ones it
+leaves out. The same commit given twice makes one pair.
 
 The verb does not close the entry: `codescout box bugs close <entry> fixed` does that.
 `<entry-key>` is the exact key that `codescout box bugs list` prints. The branch in each bullet is
@@ -19,8 +22,11 @@ A refusal prints `NOT DONE — <reason>` and exits 2, and writes nothing:
   - the key names no entry of this box, or an entry that is not a bug;
   - a SHA that is no commit, or a commit with no patch-id (a merge, an empty commit);
   - a detached HEAD and no `--branch`;
+  - the section records a commit that the run does not name (and no `--replace`), or holds a pair
+    bullet after other text, which a rewrite would duplicate;
   - an empty body, or a refusal of the core `edit` (for example, two copies of the old text).
 """
+import re
 import sys
 
 import codescout
@@ -35,23 +41,36 @@ class Refusal(Exception):
     """The verb refuses to write; the message is the reason."""
 
 
+def is_same_commit(recorded, full):
+    """Whether a SHA written in an entry (full, or abbreviated to 7 or more characters) is `full`."""
+    recorded = recorded.strip().lower()
+    return len(recorded) >= 7 and full.lower().startswith(recorded)
+
+
 def provenance_section(pairs, branch, kept=None):
     """The section text for `pairs` of `(sha, patch_id)`, with no final newline.
 
-    `kept` maps a SHA to the `(sha line, patch-id line, patch-id)` already in the entry. A commit
-    that stays keeps its SHA line as a person wrote it (the branch and any note after it), and its
-    patch-id line when the id is the same; a changed id gets a fresh line.
+    `kept` maps a SHA as an entry records it to the `(sha line, patch-id line, patch-id)` that
+    are already there. A commit that stays keeps its SHA line as a person wrote it (the branch
+    and any note after it) and its patch-id line when the id is the same; a changed id gets a
+    fresh line. An entry may record a SHA abbreviated to 7 or more characters, or a shortened
+    patch-id: a prefix of the full value is the same value.
     """
     kept = kept or {}
     lines = [HEADING, ""]
     for sha, patch_id in pairs:
-        old_sha, old_patch, old_id = kept.get(sha, (None, None, None))
+        old_sha, old_patch, old_id = next(
+            (v for recorded, v in kept.items() if is_same_commit(recorded, sha)),
+            (None, None, None),
+        )
         lines.append(old_sha or f"{SHA_PREFIX} `{sha}` (`{branch}`)")
-        if old_patch and old_id == patch_id:
+        if old_patch and old_id and len(old_id) >= 7 and patch_id.lower().startswith(old_id.lower()):
             lines.append(old_patch)
         else:
             lines.append(f"{PATCH_PREFIX} `{patch_id}`")
     return "\n".join(lines)
+
+
 def backticked(line):
     """The text of the first backtick pair in `line`, else None."""
     parts = line.split("`")
@@ -68,8 +87,6 @@ def kept_bullets(lines):
             if sha and following.lstrip().startswith(PATCH_PREFIX):
                 kept[sha] = (line, following, backticked(following))
     return kept
-
-
 
 
 def fence_run(text):
@@ -99,31 +116,55 @@ def fence_flags(lines):
     return flags
 
 
-def plan_edit(body, pairs, branch):
+def plan_edit(body, pairs, branch, replace=False):
     """The `(old, new)` for `codescout.box.edit` that puts the provenance of `pairs` in `body`.
 
     With a `## Fix provenance` heading outside a fence, `old` is that heading and the pair bullets
-    under it, and the lines after them stay; a commit that is already there keeps its bullets
-    (see `provenance_section`). Without a heading, `old` is the shortest run of trailing lines
-    that occurs once in `body`, and `new` is that run, one blank line, then the section.
+    under it (a blank line between two pairs is part of them), and the lines after them stay. A
+    commit that is already there keeps its bullets (see `provenance_section`). The verb refuses
+    when the section holds a pair bullet after other text, because a rewrite would leave two
+    sets of pairs, and when the section records a commit that `pairs` leaves out, unless
+    `replace` is true. Without a heading, `old` is the shortest run of trailing lines that occurs
+    once in `body`, and `new` is that run, one blank line, then the section.
     """
     if not body.strip():
         raise Refusal("the entry body is empty; write its sections first")
     lines = body.split("\n")
     flags = fence_flags(lines)
+    bullets = (SHA_PREFIX, PATCH_PREFIX)
+
+    def is_bullet(k):
+        return not flags[k] and lines[k].lstrip().startswith(bullets)
+
     start = next((i for i, l in enumerate(lines) if not flags[i] and l.rstrip() == HEADING), None)
     if start is not None:
-        end = start + 1
-        i = end
-        while i < len(lines) and not lines[i].strip():
-            i += 1
-        while i < len(lines) and not flags[i] and lines[i].lstrip().startswith(
-            (SHA_PREFIX, PATCH_PREFIX)
-        ):
-            i += 1
-            end = i
+        end = i = start + 1
+        while True:
+            j = i
+            while j < len(lines) and not lines[j].strip():
+                j += 1
+            if j < len(lines) and is_bullet(j):
+                end = i = j + 1
+            else:
+                break
+        for k in range(end, len(lines)):
+            if not flags[k] and re.match(r"#{1,2} ", lines[k]):
+                break
+            if is_bullet(k):
+                raise Refusal(
+                    f"line {k + 1} of the body is a SHA or patch-id bullet that follows other text "
+                    "in the section, so a rewrite would leave two sets of pairs; tidy the section "
+                    "by hand first"
+                )
         region = lines[start:end]
-        return "\n".join(region), provenance_section(pairs, branch, kept_bullets(region))
+        kept = kept_bullets(region)
+        dropped = [r for r in kept if not any(is_same_commit(r, full) for full, _ in pairs)]
+        if dropped and not replace:
+            raise Refusal(
+                f"the entry records {', '.join(r[:9] for r in dropped)}, which you did not name; "
+                "name every commit of the fix, or pass --replace to drop it"
+            )
+        return "\n".join(region), provenance_section(pairs, branch, kept)
     tail = body.rstrip("\n").split("\n")
     for n in range(1, len(tail) + 1):
         old = "\n".join(tail[-n:])
@@ -133,8 +174,8 @@ def plan_edit(body, pairs, branch):
 
 
 def parse(argv):
-    """`(entry key, shas, branch or None)` from the arguments of the verb."""
-    branch, words, i = None, [], 0
+    """`(entry key, shas, branch or None, replace)` from the arguments of the verb."""
+    branch, replace, words, i = None, False, [], 0
     while i < len(argv):
         arg = argv[i]
         if arg == "--branch":
@@ -143,19 +184,21 @@ def parse(argv):
             branch, i = argv[i + 1], i + 2
         elif arg.startswith("--branch="):
             branch, i = arg.split("=", 1)[1], i + 1
+        elif arg == "--replace":
+            replace, i = True, i + 1
         elif arg.startswith("--"):
-            raise Refusal(f"unknown option {arg}; the one option is --branch B")
+            raise Refusal(f"unknown option {arg}; the options are --branch B and --replace")
         else:
             words.append(arg)
             i += 1
     if not words:
         raise Refusal(
             "give an entry key and one or more commits: "
-            "codescout box bugs provenance <entry-key> <sha>... [--branch B]"
+            "codescout box bugs provenance <entry-key> <sha>... [--branch B] [--replace]"
         )
     if len(words) == 1:
         raise Refusal(f"give at least one commit after the entry key {words[0]}")
-    return words[0], words[1:], branch
+    return words[0], words[1:], branch, replace
 
 
 def find_entry(key):
@@ -185,7 +228,7 @@ def resolve(shas):
 
 
 def write_provenance(argv):
-    key, shas, branch = parse(argv)
+    key, shas, branch, replace = parse(argv)
     row = find_entry(key)
     entry = codescout.doc.get(id=row["id"], full=True)
     if (entry.get("extra") or {}).get("entry_kind") != "bug":
@@ -196,7 +239,7 @@ def write_provenance(argv):
             branch = codescout.git.branch()
         except codescout.CodescoutError:
             raise Refusal("HEAD is detached, so the branch is unknown: pass --branch B")
-    old, new = plan_edit(entry.get("body") or "", pairs, branch)
+    old, new = plan_edit(entry.get("body") or "", pairs, branch, replace)
     codescout.box.edit(key, old, new)
     print(key)
 

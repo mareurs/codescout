@@ -24,7 +24,10 @@ sets status and `## Closed`, and `edit --old/--new` changes prose.
 - `codescout box bugs provenance <entry> <sha>…` computes each patch-id and writes the section.
 - The section matches what `structured_fix_pointers` reads: `- **SHA:** `<sha>` (`<branch>`)` then
   `- **patch-id:** `<id>``, one pair per SHA, in the order given.
-- A second run replaces the section; it never doubles it.
+- A second run replaces the heading and its pair bullets; it never doubles them. A commit already in the
+  section keeps its bullets as a person wrote them (an abbreviated SHA, a note after the branch). A run
+  that leaves out a commit the section records is refused unless it passes `--replace`; a section whose
+  pair bullets follow other text is refused, because a rewrite would leave two sets of pairs.
 
 ## Non-goals
 
@@ -52,7 +55,10 @@ module `src/cli/py/codescout.py`, which already runs processes for the verbs. So
 - **Helper, read-only:** `codescout.git.patch_id(sha)` returns the full 40-hex patch-id and the full SHA
   of `git show <sha> | git patch-id --stable`; `codescout.git.branch()` returns the current branch name.
   Each raises `CodescoutError` with a reason for an unknown SHA or a failed git call. The helper writes
-  nothing. Both functions are tested in a temporary git repository.
+  nothing. `patch_id` runs `git show` without the user's and the system's git config, with the prefixes
+  pinned and no color, external diff or textconv, so the id does not depend on the machine (found in
+  review: `diff.noprefix` changed the id with no error, and `color.ui=always` made every commit read as
+  "no patch-id"). Both functions are tested in a temporary git repository.
 - **Verb:** `.codescout/scripts/bugs/provenance.py` takes an entry key and one or more SHAs, optionally
   `--branch B`. It refuses (`NOT DONE — …`, exit 2) when the entry is not a live bug entry, when a SHA does
   not resolve, or when no SHA is given. It writes through the door only (`codescout.box.edit` or

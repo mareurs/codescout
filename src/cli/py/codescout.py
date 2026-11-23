@@ -28,6 +28,14 @@ A verb of a box files and changes entries with the core's own writes, for the bo
     codescout.box.close(key, "done", "why")
 
 Each returns the key of the entry; a refusal raises `CodescoutError` with the reason.
+
+A verb may not import `subprocess`, so `git` answers come from here, read-only:
+
+    full_sha, patch_id = codescout.git.patch_id("HEAD~1")   # `git show <sha> | git patch-id --stable`
+    branch = codescout.git.branch()
+
+`patch_id` ignores the user's git config, so the id is the same on every machine. Both raise
+`CodescoutError` with the reason (an unknown revision, a merge or empty commit, a detached HEAD).
 """
 import json
 import os
@@ -772,6 +780,8 @@ class _Doc:
                     f"clamp; {more} more rows match: narrow the filter",
                     exit_code=-1,
                 )
+
+
 class _Git:
     """Read-only git answers for a verb, which may not import `subprocess` itself.
 
@@ -779,12 +789,16 @@ class _Git:
     with the reason when git refuses. Nothing here writes.
     """
 
-    def _run(self, *args, stdin=None):
+    def _run(self, *args, stdin=None, neutral=False):
         # Bytes in and out: a patch with a non-UTF-8 line must reach `git patch-id` unchanged, and
-        # the text-mode `_execute` would replace the byte and sum another patch.
+        # the text-mode `_execute` would replace the byte and sum another patch. `neutral` drops
+        # the user's and the system's git config (`GIT_CONFIG_GLOBAL`, `GIT_CONFIG_SYSTEM`).
         argv = ["git", "-C", _environment("CODESCOUT_PROJECT"), *args]
+        env = None
+        if neutral:
+            env = {**os.environ, "GIT_CONFIG_GLOBAL": os.devnull, "GIT_CONFIG_SYSTEM": os.devnull}
         try:
-            return subprocess.run(argv, input=stdin, capture_output=True)
+            return subprocess.run(argv, input=stdin, capture_output=True, env=env)
         except OSError as e:
             raise CodescoutError(f"cannot run git: {e}", exit_code=-1) from e
 
@@ -812,13 +826,26 @@ class _Git:
                 exit_code=-1,
                 stderr=self._text(resolved.stderr),
             )
-        shown = self._run("show", full)
+        # The user's diff and color settings must not change the sum: `diff.noprefix` gave another
+        # patch-id with no error, and `color.ui=always` turned every commit into "no patch-id".
+        # So `show` runs without the user's and the system's git config, with the prefixes pinned
+        # and no color, external diff or textconv.
+        shown = self._run(
+            "show",
+            "--no-color",
+            "--no-ext-diff",
+            "--no-textconv",
+            "--src-prefix=a/",
+            "--dst-prefix=b/",
+            full,
+            neutral=True,
+        )
         if shown.returncode != 0:
             reason = self._text(shown.stderr).strip()
             raise CodescoutError(
                 f"git show {full[:12]} failed: {reason}", exit_code=-1, stderr=reason
             )
-        summed = self._run("patch-id", "--stable", stdin=shown.stdout)
+        summed = self._run("patch-id", "--stable", stdin=shown.stdout, neutral=True)
         words = self._text(summed.stdout).split()
         if summed.returncode != 0 or not words:
             raise CodescoutError(

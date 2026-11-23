@@ -890,10 +890,10 @@ def _git(repo, *args, **env):
     return done.stdout.strip()
 
 
-def _oracle_patch_id(repo, sha):
+def _oracle_patch_id(repo, sha, *show_args):
     # Bytes in and out: a patch with a non-UTF-8 line must reach `git patch-id` unchanged.
     shown = subprocess.run(
-        ["git", "-C", str(repo), "show", sha], check=True, capture_output=True
+        ["git", "-C", str(repo), "show", *show_args, sha], check=True, capture_output=True
     ).stdout
     done = subprocess.run(
         ["git", "-C", str(repo), "patch-id", "--stable"],
@@ -994,3 +994,19 @@ def test_git_patch_id_of_a_commit_with_non_utf8_bytes_equals_gits(module, repo):
     _git(repo, "commit", "-q", "-m", "latin-1")
     sha = _git(repo, "rev-parse", "HEAD")
     assert module.git.patch_id(sha)[1] == _oracle_patch_id(repo, sha)
+
+
+def test_git_patch_id_ignores_the_diff_and_color_settings_of_the_user(
+    module, repo, tmp_path, monkeypatch
+):
+    sha = _git(repo, "rev-parse", "HEAD")
+    baseline = module.git.patch_id(sha)
+    # Without the guard, a diff setting changes the sum and nothing says so.
+    assert _oracle_patch_id(repo, sha, "--no-prefix") != baseline[1]
+    _git(repo, "config", "diff.noprefix", "true")
+    _git(repo, "config", "diff.mnemonicPrefix", "true")
+    _git(repo, "config", "color.ui", "always")
+    user_config = tmp_path / "gitconfig"
+    user_config.write_text("[diff]\n\tnoprefix = true\n[color]\n\tui = always\n")
+    monkeypatch.setenv("GIT_CONFIG_GLOBAL", str(user_config))
+    assert module.git.patch_id(sha) == baseline

@@ -135,7 +135,7 @@ def test_the_second_run_replaces_the_pair_and_keeps_the_prose_after_it(world, mo
     world.body = (
         "**Summary:** s\n\n" + section(("c" * 40, "3" * 40)) + "\n\n**Resume:** wait for the review.\n"
     )
-    code, _ = run(world, monkeypatch, capsys, KEY, "a1")
+    code, _ = run(world, monkeypatch, capsys, KEY, "a1", "--replace")
     assert code == 0
     assert world.body.count("## Fix provenance") == 1
     assert "c" * 40 not in world.body and "3" * 40 not in world.body
@@ -172,7 +172,7 @@ def test_a_quoted_section_inside_a_fence_is_left_alone(world, monkeypatch, capsy
 def test_a_fenced_quote_does_not_hide_a_real_section_below_it(world, monkeypatch, capsys):
     quoted = "```\n" + section(("d" * 40, "4" * 40)) + "\n```\n"
     world.body = quoted + "\n" + section(("c" * 40, "3" * 40)) + "\n"
-    run(world, monkeypatch, capsys, KEY, "a1")
+    run(world, monkeypatch, capsys, KEY, "a1", "--replace")
     assert quoted in world.body
     assert "c" * 40 not in world.body
     assert section((SHA_A, PID_A)) in world.body
@@ -279,7 +279,7 @@ def test_a_rerun_with_the_same_commits_changes_nothing(world, monkeypatch, capsy
 
 def test_a_commit_that_stays_keeps_what_a_person_wrote_on_its_bullet(world, monkeypatch, capsys):
     world.body = ANNOTATED
-    run(world, monkeypatch, capsys, KEY, "a1", "b2")
+    run(world, monkeypatch, capsys, KEY, "a1", "b2", "--replace")
     assert f"- **SHA:** `{SHA_A}` (`experiments`) (part 1, the line numbers)\n" in world.body
     assert f"- **SHA:** `{SHA_B}` (`experiments`)\n- **patch-id:** `{PID_B}`\n" in world.body
     assert SHA_C not in world.body
@@ -292,3 +292,56 @@ def test_a_wrong_recorded_patch_id_is_corrected_and_the_annotation_stays(
     world.body = ANNOTATED.replace(PID_A, "0" * 40)
     run(world, monkeypatch, capsys, KEY, "a1", "c3")
     assert world.body == ANNOTATED
+
+
+def test_a_rerun_that_leaves_out_a_recorded_commit_is_refused_unless_replace_is_given(
+    world, monkeypatch, capsys
+):
+    world.body = ANNOTATED
+    code, out = run(world, monkeypatch, capsys, KEY, "a1", "b2")
+    assert code == 2 and out.startswith(REFUSAL)
+    assert SHA_C[:9] in out and "--replace" in out
+    assert world.edits == [] and world.body == ANNOTATED
+    code, _ = run(world, monkeypatch, capsys, KEY, "a1", "b2", "--replace")
+    assert code == 0
+    assert SHA_C not in world.body and SHA_B in world.body
+
+
+def test_a_recorded_short_sha_counts_as_named_and_keeps_its_note(world, monkeypatch, capsys):
+    body = (
+        "**Summary:** s\n\n## Fix provenance\n\n"
+        f"- **SHA:** `{SHA_A[:9]}` (`experiments`) (the fix)\n"
+        f"- **patch-id:** `{PID_A}`\n"
+    )
+    world.body = body
+    code, _ = run(world, monkeypatch, capsys, KEY, "a1")
+    assert code == 0
+    assert world.body == body
+
+
+def test_a_blank_line_between_two_pairs_is_one_section_and_makes_no_duplicate(
+    world, monkeypatch, capsys
+):
+    world.body = (
+        "**Summary:** s\n\n## Fix provenance\n\n"
+        f"- **SHA:** `{SHA_A}` (`experiments`)\n- **patch-id:** `{PID_A}`\n\n"
+        f"- **SHA:** `{SHA_C}` (`experiments`)\n- **patch-id:** `{PID_C}`\n\n"
+        "**Resume:** r\n"
+    )
+    code, _ = run(world, monkeypatch, capsys, KEY, "a1", "c3")
+    assert code == 0
+    assert world.body.count("- **SHA:**") == 2
+    assert world.body.endswith("\n\n**Resume:** r\n")
+
+
+def test_bullets_after_other_text_in_the_section_are_refused_not_duplicated(
+    world, monkeypatch, capsys
+):
+    body = (
+        "## Fix provenance\n\nSee the commits below.\n\n"
+        f"- **SHA:** `{SHA_A}` (`experiments`)\n- **patch-id:** `{PID_A}`\n"
+    )
+    world.body = body
+    code, out = run(world, monkeypatch, capsys, KEY, "a1")
+    assert code == 2 and out.startswith(REFUSAL) and "by hand" in out
+    assert world.edits == [] and world.body == body
