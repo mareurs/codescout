@@ -27,7 +27,7 @@ codescout MCP — code intelligence.
 
 Call get_guide(topic) FIRST for deeper work:
 - "librarian" — artifacts, filters, trackers
-- "tracker-conventions" — fields (`**Valid:**`, `**Rests on:**`), status, archive
+- "tracker-conventions" — trackers are boxes, citation grammar, Valid / Rests on
 - "progressive-disclosure" — output budgets, @ref buffers, .err
 - "error-handling" — RecoverableError vs anyhow::bail
 - "workspace-state" — activate, home/foreign, pinning, reset

@@ -443,7 +443,7 @@ Two operations, two destinations. Ratified in [`archive-cadence-policy.md`](trac
 | **Whole-file** — the stream wrapped, happens once | `docs/trackers/archive/<name>-<YYYY-MM-DD>.md`, the date being the day the stream was declared wrapped |
 
 - **Check before creating.** Look for the ledger's existing archive artifact first (`doc(action="find", filter={"rel_path": {"contains": "archive/<ledger>"}}, include_archived=true)`). A second archive file for one ledger splits its definitions and makes every shared token ambiguous.
-- **Keep the heading.** An archived entry keeps its `## <ID> — <title>` heading; never reduce it to a row (`get_guide("tracker-conventions")` § *Compaction and archival*).
+- **Keep the heading.** An archived entry keeps its `## <ID> — <title>` heading; never reduce it to a row.
 - **Trigger**: an entry is archive-eligible when it is closed, or when any promote-or-die condition holds — its `promote-when` criterion has fired (promote it to its permanent surface, or flip it `wontfix`); it is 90 days past its date with the criterion unmet and no action taken; or it carries no `promote-when` and is older than 90 days.
 - **Cadence**: manual quarterly pass, accelerated by release cuts, plus promote-or-die.
 - **Whole-file archival is three steps, not two**: `doc(update, patch={status: "archived"})` (or a `supersedes` edge when a successor replaced it); `doc(move, new_rel_path=…)`, reading the new id from the response; then repoint citations of the old path **and** the old 16-hex id in the same commit, verified by a scoped `audit_doc_refs`.
@@ -501,4 +501,4 @@ an ADR, a decision, a principle, not a `path:line`. Parsed and stored today; no 
 reads it yet.
 
 Full treatment: [Statement Validity](manual/src/concepts/statement-validity.md).
-Authoring rules: `get_guide("tracker-conventions")` § Required fields.
+Authoring rules: `get_guide("tracker-conventions")`, § Two entry lines the server reads.

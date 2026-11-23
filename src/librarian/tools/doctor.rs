@@ -4498,8 +4498,8 @@ struct CorpusTokens {
 /// measured false claim.** `body_defined_indices` answers "does THIS body define the token",
 /// which is right for the ledger-scoped *count* and wrong for "does this citation resolve":
 /// `link_scan` binds a token to its defining heading wherever that heading lives, and
-/// `tracker-conventions` § *Compaction and archival* prescribes moving definitions into an
-/// archive companion — so a definer outside the ledger is a supported end state, not an
+/// compaction moves definitions into an archive companion (the heading is kept) — so a
+/// definer outside the ledger is a supported end state, not an
 /// anomaly. Measured 2026-08-31: `doctor` named 31 `PV-N` tokens as resolving to nothing
 /// while the companion defining them carried live incoming entry links
 /// (`docs/issues/archive/2026-08-31-entry-without-definition-claims-broken-refs-that-resolve.md`).
@@ -5010,7 +5010,7 @@ fn entry_indegree_over(
 /// a documenting sub-section, the shape every ledger in this repo that grew
 /// past a one-line entry actually uses (`docs/trackers/prompt-hamsa-audit-log.md`
 /// nests `### A-28` five times under its own `## A-28`). By the letter of
-/// `get_guide("tracker-conventions")` § *Entry headings* that sub-heading still
+/// the entry-heading grammar (`## <ID> — <title>`) that sub-heading still
 /// "defines" — level is not the discriminator there, and `entry_sections` and
 /// `def_re` are unchanged — but promoting every such nest to "defined N times"
 /// makes this check fire on 3 of 3 real ledgers on day one, none of them a
@@ -6037,8 +6037,8 @@ fn scan_undefined_entries(
                      `{}` are uncitable — `link_scan` defines a token only from a \
                      `## {prefix}-N — <title>` heading, and index rows define nothing. Every \
                      citation of every entry here resolves to nothing. This is the ledger's entry \
-                     format, not one row's omission: fixing it means giving each entry a heading, \
-                     per get_guide(\"tracker-conventions\") § Entry headings.",
+                     format, not one row's omission: fixing it means giving each entry a heading \
+                     `## <ID> — <title>` (the token, whitespace, a dash, whitespace, the title).",
                     ledger.claimed.len(),
                     ledger.collection
                 ),
@@ -6124,8 +6124,7 @@ fn scan_undefined_entries(
                          binds a token to. {}{}Uncited: {} — nothing is broken there yet, and that is \
                          consistent with a ledger whose convention is to define an entry when \
                          something first cites it. This check reads the citation graph, so the split \
-                         is measured rather than assumed. \
-                         See get_guide(\"tracker-conventions\") § Entry headings.",
+                         is measured rather than assumed.",
                     undefined.len(),
                     ledger.claimed.len(),
                     ledger.collection,
@@ -6141,9 +6140,8 @@ fn scan_undefined_entries(
                     "{} of {} `{}` entries have no `## <ID> — <title>` heading IN THIS FILE: \
                          {}{}. All {} of the cited ones are defined in a sibling artifact (e.g. \
                          {token} in `{path}`), so `link_scan` resolves them and no reference is \
-                         broken. That is the supported end state of the compaction ladder in \
-                         get_guide(\"tracker-conventions\") § Compaction and archival — \"live body → \
-                         archived section (heading kept)\" — not an omission. Do NOT add a heading \
+                         broken. That is the supported end state of compaction: keep the entry's heading when you archive it, \
+                         and the archived section defines the token — not an omission. Do NOT add a heading \
                          here to close this: a second definer makes the token ambiguous, and an \
                          ambiguous token resolves to nothing, which would manufacture the break this \
                          finding used to claim. Uncited: {}.",
@@ -6162,7 +6160,7 @@ fn scan_undefined_entries(
                      a ledger defining an entry only once something cites it looks like, and it is \
                      equally what a ledger that simply never wrote the headings looks like — this \
                      check reads the citation graph, not intent, and will not guess between them. \
-                     See get_guide(\"tracker-conventions\") § Entry headings.",
+                     An entry is defined by a `## <ID> — <title>` heading.",
                     undefined.len(),
                     ledger.claimed.len(),
                     ledger.collection,
@@ -7920,8 +7918,7 @@ pub(crate) fn fix_anchor_gap(content: &str) -> Option<FixAnchorGap> {
 }
 
 /// Where the fix anchor is explained. It is the repo's bug template, not a shipped guide: the
-/// bug-file procedure is one repo's pattern (until 2026-11-11 `tracker-conventions` § *Closing a
-/// bug* held it). A test pins the template to the tokens this check enforces, so the pointer
+/// bug-file procedure is one repo's pattern (until 2026-11-11 `tracker-conventions` held it). A test pins the template to the tokens this check enforces, so the pointer
 /// cannot outlive the explanation.
 pub(crate) const CLOSING_SECTION: &str =
     "the repo's bug template (codescout: docs/issues/_TEMPLATE.md)";
@@ -8593,8 +8590,7 @@ fn scan_non_terminal_status_with_fix_anchor(
             "non_terminal_status_with_fix_anchor",
             format!(
                 "status is `{status}` but the body DECLARES {} structured fix pointer(s) — {} \
-                 — in the `- **SHA:**` / `- **patch-id:**` shape that \
-                 `get_guide(\"tracker-conventions\")` prescribes at archive time, i.e. the shape \
+                 — in the `- **SHA:**` / `- **patch-id:**` shape \
                  written only when closing a bug. The queryable field and the declaration \
                  disagree and only the declaration is true, so every triage query hands this out \
                  as unstarted work. Flip to `fixed` or `mitigated` with `closed:`, or — if the \
@@ -15635,7 +15631,7 @@ mod tests {
     ///
     /// The count is ledger-scoped and correct — the heading really is absent from this body.
     /// The consequence clause was not: `link_scan` binds a token to its defining heading
-    /// wherever that heading lives, and `tracker-conventions` § *Compaction and archival*
+    /// wherever that heading lives, and compaction
     /// prescribes exactly this shape — "live body → archived section (heading kept)" — and
     /// states a unique definer resolves even when archived. So the check was asserting a
     /// graph property it never consulted, about the supported end state of its own ladder.
@@ -15726,6 +15722,139 @@ mod tests {
              must keep saying so: {detail}"
         );
     }
+
+    /// A remedy states its rule inline; it never points at a section of a guide.
+    ///
+    /// `tracker-conventions` is one small guide with two sections (`Citing`, `Two entry lines
+    /// the server reads`); the sections the remedies below used to cite (`Entry headings`,
+    /// `Compaction and archival`) no longer exist, and a doctor result is read by an agent
+    /// that cannot follow a pointer to nowhere. Every message that used to carry one is
+    /// built here on the fixture that reaches it: `ledger_defines_nothing`, the three
+    /// `entry_without_definition` branches (cited-and-broken, resolved elsewhere, uncited)
+    /// and `non_terminal_status_with_fix_anchor`.
+    ///
+    /// Each message is asserted on twice: no `§` and no `get_guide(` (the pointer is gone),
+    /// and its own remedy text is present (the rule moved inline, it was not just deleted).
+    #[tokio::test]
+    async fn doctor_remedies_cite_no_guide_section() {
+        fn unscoped_scan(cat: &Catalog) -> Vec<Violation> {
+            let mut ds = scope::DoctorScope::new(
+                super::super::scope::Scope::All,
+                &unscoped_ctx(),
+                &unscoped_conn(),
+            )
+            .unwrap();
+            scan_undefined_entries(&mut ds, &cat.conn).unwrap()
+        }
+        let ledger = "# L\n\n## BL-1 — first\n\n## BL-2 — second\n\n| ID | task |\n| BL-3 | c |\n";
+        let tmp = tempfile::tempdir().unwrap();
+        let mut details: Vec<(&str, String, &str)> = Vec::new();
+
+        // ledger_defines_nothing: rows only, no heading anywhere.
+        let cat = Catalog::open_in_memory().unwrap();
+        seed_tracker(
+            &cat,
+            "queue",
+            tmp.path(),
+            "# Queue\n\n| ID | task |\n| BL-1 | a |\n| BL-2 | b |\n",
+            &["BL-1", "BL-2"],
+        );
+        let v = unscoped_scan(&cat);
+        assert_eq!(v[0].check, "ledger_defines_nothing", "{v:?}");
+        details.push((
+            "ledger_defines_nothing",
+            v[0].detail.clone(),
+            "## <ID> — <title>",
+        ));
+
+        // entry_without_definition, cited and defined nowhere.
+        let cat = Catalog::open_in_memory().unwrap();
+        seed_tracker(&cat, "log", tmp.path(), ledger, &["BL-1", "BL-2", "BL-3"]);
+        let v = unscoped_scan(&cat);
+        assert!(
+            v[0].detail.contains("resolve to nothing"),
+            "wrong branch: {v:?}"
+        );
+        details.push((
+            "entry_without_definition/broken",
+            v[0].detail.clone(),
+            "## <ID> — <title>",
+        ));
+
+        // entry_without_definition, cited and defined in a sibling.
+        let cat = Catalog::open_in_memory().unwrap();
+        seed_tracker(&cat, "log", tmp.path(), ledger, &["BL-1", "BL-2", "BL-3"]);
+        seed_ledger(
+            &cat,
+            "archive",
+            &tmp.path().join("archive.md"),
+            "# A\n\n## BL-3 — third, archived\n",
+        );
+        let v = unscoped_scan(&cat);
+        assert!(v[0].detail.contains("archive.md"), "wrong branch: {v:?}");
+        details.push((
+            "entry_without_definition/elsewhere",
+            v[0].detail.clone(),
+            "keep the entry's heading when you archive it",
+        ));
+
+        // entry_without_definition, cited by nothing.
+        let cat = Catalog::open_in_memory().unwrap();
+        seed_tracker(
+            &cat,
+            "log",
+            tmp.path(),
+            "# L\n\n## BL-1 — first\n\n## BL-2 — second\n",
+            &["BL-1", "BL-2", "BL-3"],
+        );
+        let v = unscoped_scan(&cat);
+        assert!(
+            v[0].detail.contains("Nothing in the catalog cites"),
+            "wrong branch: {v:?}"
+        );
+        details.push((
+            "entry_without_definition/uncited",
+            v[0].detail.clone(),
+            "## <ID> — <title>",
+        ));
+
+        // non_terminal_status_with_fix_anchor.
+        let (_tmp2, root, _live) = git_fixture_with_commit();
+        let cat = Catalog::open_in_memory().unwrap();
+        seed_live_bug(
+            &cat,
+            &root,
+            "anchored",
+            "open",
+            "",
+            &declared_fix_provenance(),
+        );
+        let ctx = ctx_rooted_at(cat, &root);
+        let v = {
+            let cat = ctx.catalog.lock();
+            let mut scope =
+                scope::DoctorScope::new(super::super::scope::Scope::All, &ctx, &cat.conn).unwrap();
+            scan_non_terminal_status_with_fix_anchor(&mut scope, &cat.conn).unwrap()
+        };
+        assert_eq!(v.len(), 1, "{v:?}");
+        details.push((
+            "non_terminal_status_with_fix_anchor",
+            v[0].detail.clone(),
+            "`- **SHA:**`",
+        ));
+
+        for (name, detail, own_remedy) in &details {
+            assert!(
+                !detail.contains('§') && !detail.contains("get_guide("),
+                "{name} points at a guide section instead of stating its rule: {detail}"
+            );
+            assert!(
+                detail.contains(own_remedy),
+                "{name} must carry its own remedy ({own_remedy:?}) inline: {detail}"
+            );
+        }
+    }
+
     /// docs/issues/archive/2026-09-24-residual-corpus-cited-tokens-excludes-doc-examples.md
     ///
     /// `corpus_cited_tokens` cannot tell a documentation example of citation syntax from a

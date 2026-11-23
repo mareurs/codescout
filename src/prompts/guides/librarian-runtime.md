@@ -154,10 +154,8 @@ filterable `params`):
 - **To share a filterable index with teammates**, the structured rows would
   need to be persisted into the file (frontmatter/body) — the catalog alone
   is local tooling state, and that remains true of `params`. The augmentation
-  **shape** is a different matter and does travel: see
-  `get_guide("tracker-conventions")` § *Declaring an augmentation*, which owns
-  the mechanism. A restored tracker comes back working and empty — never
-  holding another machine's rows.
+  **shape** is a different matter and does travel. A restored tracker comes back
+  working and empty — never holding another machine's rows.
 
 **Vectors have a cache of their own.** Next to the catalog file sits
 `vector-cache.db`: one file per user, shared by every repo, worktree and profile
@@ -254,4 +252,4 @@ artifact — tells an agent how to *maintain durable state* in every session,
 where a skill shapes one session. A **reflective tracker** goes further: its
 body *is* the executable specification the next session reads and follows.
 
-See `get_guide("tracker-conventions")` for frontmatter shape and status vocabulary.
+See `get_guide("tracker-conventions")` for the citation grammar.

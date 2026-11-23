@@ -1176,11 +1176,15 @@ Body Mu.
             .collect();
         let (checked, dangling) = check_citations(&corpus);
         assert!(
-            checked >= 5,
-            "the citation scan checked {checked} citations; the guides held 5 when this test was \
-             written (4 of them wrapped in backticks, which a first version of the scanner missed). \
-             A drop means the scanner lost a citation form, or citations were removed on purpose: \
-             lower this floor only for the second reason."
+            checked >= 1,
+            "the citation scan checked {checked} citations; the guides held 1 when this floor was \
+             last set (2026-11-23: `workspace-state` citing `progressive-disclosure` § Path-relative \
+             annotation, measured by running this scan; it was 5 before the tracker-conventions cut \
+             removed the other 4, which cited sections of the old tracker-conventions guide). The \
+             backtick-wrapped form is pinned by its own unit test below, so a lost form shows there \
+             even while the corpus holds one citation. A drop to 0 means the scanner lost a citation \
+             form, or the last citation was removed on purpose: lower this floor only for the second \
+             reason."
         );
         assert!(
             dangling.is_empty(),

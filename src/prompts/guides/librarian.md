@@ -2,7 +2,7 @@
 
 Artifacts are markdown files indexed by the librarian catalog. This guide
 covers the artifact model, filter AST, augmentation lifecycle, event log,
-and runtime caveats. For tracker/bug filesystem conventions, see
+and runtime caveats. For trackers as boxes and the citation grammar, see
 get_guide("tracker-conventions").
 
 ---
@@ -60,6 +60,9 @@ doc(action="find", semantic="my topic")         ← search
 doc(action="get", id="<id>", full=true)         ← full body
 doc(action="get", id="<id>", heading="## Foo") ← read one section
 ```
+
+A box is read with `codescout box <key>` (its rules) and `codescout box <key> show <entry>`;
+the other files there are read through `doc(action="get")`.
 
 ---
 
@@ -120,8 +123,8 @@ retrofit first.
 ## Tracker Workflow
 
 Trackers are artifacts with `kind: tracker`, often augmented to keep a live
-view of project state. For frontmatter shape, status vocabulary, and the
-day-to-day tracker workflow (creating, querying, archiving), see
+view of project state. A tracker that is a box is worked with `codescout box <key>`
+(its rules, fields and statuses); the citation grammar is in
 get_guide("tracker-conventions"). This guide covers only the artifact-level
 mechanics that apply to all kinds.
 ### Reach for augmentation — don't hand-maintain the table
@@ -143,7 +146,6 @@ only — **nothing writes it to the body on disk.** Any table in the committed m
 hand-written, and a table row defines no citable token: `link_scan` binds `PREFIX-N` to a
 `## <ID> — <title>` heading and to nothing else, so an entry that lives only in rows can
 never be cited. Give each entry a heading; keep the table too if it reads well.
-`get_guide("tracker-conventions")` § *One entry format, never two* has the measurements.
 ## Augmentation Lifecycle
 <!-- serves: doc.augment, doc.gather, doc.list_stale -->
 
@@ -448,9 +450,8 @@ worktree commits on the worktree's branch.
 ## Archiving / Moving Trackers
 <!-- serves: doc.move, doc.delete -->
 
-Archive flow (status flip + git mv to docs/trackers/archive/) is covered in
-get_guide("tracker-conventions"); `doc(action="move", new_rel_path=...)` is the safe
-path — it updates the catalog atomically.
+Archive flow (status flip + git mv to docs/trackers/archive/) goes through
+`doc(action="move", new_rel_path=...)`, the safe path — it updates the catalog atomically.
 
 **A move mints a new id.** Catalog identity is `id = sha256(abs_path)`, so a move
 re-keys the file. `move` seeds the row at the new id, grafts its events, links,
@@ -469,7 +470,6 @@ reports both ends:
 **Stage both halves: `git add -- <old> <new>`; confirm both lettered in column 1 of `git
 status --short` — one `R`, or `D`+`A`. Never `R` alone: a *similarity*
 verdict straddling git's 50% cutoff either way, present when stale.**
-Derivation: get_guide("tracker-conventions") § *Archive — stage*.
 
 Two consequences:
 

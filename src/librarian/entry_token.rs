@@ -4,7 +4,7 @@
 //! `[A-Z]{1,3}-\d+`, and it is DEFINED only by a heading shaped
 //! `## <ID> — <title>` — token, whitespace, dash (— – -), whitespace, text.
 //! A heading with no title defines nothing; a table row defines nothing. See
-//! `get_guide("tracker-conventions")` § Entry headings.
+//! `docs/manual/src/concepts/entry-citations.md`.
 //!
 //! Fenced code blocks are skipped. Documentation that teaches this syntax
 //! quotes real-looking headings, and counting one would make every guide a
@@ -251,7 +251,7 @@ mod tests {
 
     #[test]
     fn only_the_dash_form_defines_an_entry() {
-        // Mirrors get_guide("tracker-conventions") § Entry headings exactly.
+        // Mirrors the entry-heading grammar of the module doc exactly.
         let src = "## R-91\n\na\n\n### A-9 Addendum\n\nb\n\n| R-5 | row |\n\nc\n";
         let by_line = entry_tokens_by_line(src);
         assert_eq!(by_line[3], None, "no title, no dash -> defines nothing");

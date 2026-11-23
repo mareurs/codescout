@@ -36,7 +36,7 @@ Every bug noticed during work is one entry of the bugs box. `codescout box bugs`
 
 ## Session Intelligence Trackers
 
-Every tracker prefix, with its file, append call and promotion path → [`docs/TAXONOMY.md`](docs/TAXONOMY.md). Conventions (entry ids, archiving, params writes) → `get_guide("tracker-conventions")` and `get_guide("librarian")`. Write trackers, issues, bugs, memories, prompts and every other text of this repository in English, whatever language the conversation uses.
+Every tracker prefix, with its file, append call and promotion path → [`docs/TAXONOMY.md`](docs/TAXONOMY.md). Trackers are boxes (`codescout box`); citation grammar → `get_guide("tracker-conventions")`; the librarian → `get_guide("librarian")`. Write trackers, issues, bugs, memories, prompts and every other text of this repository in English, whatever language the conversation uses.
 
 ## Git Workflow
 
