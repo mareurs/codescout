@@ -2,11 +2,16 @@
 kind: entry
 status: accepted
 title: A box verb does what the agent meant and says what it understood; it refuses only for input it cannot read or a write it cannot undo
+anchors:
+- src/cli/boxes/read.rs#with_notes sha256:5c09312b7098e9eccd16aaba9e5a6aa7f33412fc9532374a7fc1de3b51002fdf
+- src/cli/boxes/mod.rs#lift_project sha256:207dd7f761d26cd74b182460709aebedf0ebaf1f12b9307625eb313ccc1ff81a
+- src/cli/boxes/write.rs#take_last sha256:d57e57d5ddf24108771da89b8166475fecd0715cc94007500ed1bf5aed4b70d5
 confidence: high
 created: 2026-11-23
 entry_kind: decision
 log:
 - '2026-11-23 accepted created codescout:bdaf3063-bde1-42ae-a2a6-feea17ba84c3'
+- '2026-11-23 accepted confirmed codescout:bdaf3063-bde1-42ae-a2a6-feea17ba84c3'
 source: operator, 2026-11-23, in the session that closed the box residuals
 status_since: 2026-11-23
 ---
@@ -31,3 +36,7 @@ status_since: 2026-11-23
 **Still refused, and why:** a flag the verb has not, in a write (its value would be read as text and written); `--to` with `--to-file`; no entry, no target, an empty query, a date that is no `YYYY-MM-DD`, a second key of `new`, a status that fits none (nothing can be read); `--text` without field and source, `--anchor` without target (the content is the point); `reaffirm` of an archived decision (restore and supersede are two readings); `end`, which moves files to the archive; `flush`, which a hook calls. A name that is no verb (`box k adds`) is refused with the verbs the box has.
 
 **Not covered yet:** `promote` of an entry filed the same day with its default title (the key collides), and the unknown verb of a box. Both stay refusals until a reading is chosen.
+
+## Reaffirmed
+
+2026-11-23: The decision is built in three phases and now rests on the code: `with_notes` carries the notes, `lift_project` reads a `--project` after the key, `take_last` keeps the last of a flag given twice. Anchors added at the end of phase 3 (88121c512).
