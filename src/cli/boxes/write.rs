@@ -103,6 +103,44 @@ impl From<String> for Refusal {
 /// `"done": false`, `"not_done"` and `"hint"`. Exit 2. The reason is put on one line, so the first
 /// line of stdout holds all of it, as the usage row reads it.
 pub(super) fn refused(json: bool, r: &Refusal) -> Outcome {
+    refused_with(json, r, None)
+}
+
+/// What a decision verb wrote before it failed, as a refusal carries it under `--json` ([`Landed::fields`]).
+/// `written` lists every repo-relative path the call wrote, `recorded` those a batch record took (a
+/// flush commits them), and `commit` is the answer of [`commit_line`] for the rest: `None` when no file
+/// is left, `Some(Err(why))` when the files are left and no one-line command can carry them.
+struct Landed {
+    written: Vec<String>,
+    recorded: Vec<String>,
+    commit: Option<Result<String, String>>,
+}
+
+impl Landed {
+    /// The fields the JSON object of the refusal gains: `written` and `recorded` (arrays), then, when a
+    /// file is left, `commit` (the line, or `null`) and, with no line, `commit_not_printed` (why), as
+    /// the success answer names them.
+    fn fields(&self) -> Vec<(&'static str, Value)> {
+        let mut fields = vec![
+            ("written", json!(self.written)),
+            ("recorded", json!(self.recorded)),
+        ];
+        match &self.commit {
+            Some(Ok(line)) => fields.push(("commit", json!(line))),
+            Some(Err(why)) => {
+                fields.push(("commit", Value::Null));
+                fields.push(("commit_not_printed", json!(why)));
+            }
+            None => {}
+        }
+        fields
+    }
+}
+
+/// [`refused`], with the files the failed call wrote when `landed` is given: the JSON object then
+/// gains the fields of [`Landed::fields`]. `commit` and `commit_not_printed` appear only when a file
+/// is left for a commit line.
+fn refused_with(json: bool, r: &Refusal, landed: Option<&Landed>) -> Outcome {
     let reason = r
         .reason
         .lines()
@@ -114,6 +152,11 @@ pub(super) fn refused(json: bool, r: &Refusal) -> Outcome {
         let mut v = json!({"done": false, "not_done": reason});
         if let Some(hint) = &r.hint {
             v["hint"] = json!(hint);
+        }
+        if let Some(landed) = landed {
+            for (name, value) in landed.fields() {
+                v[name] = value;
+            }
         }
         format!("{v}\n")
     } else {
@@ -1048,7 +1091,8 @@ fn stem_of(rel: &str) -> String {
 /// The refusal `r` of a decision verb that failed after it wrote files. `written` holds every file the
 /// call wrote and `left` those that no record took (see [`land_decision`]): the hint names the
 /// recorded ones, for `codescout box flush`, and ends with the line that commits the rest, so a file
-/// the refusal left unsaid is not lost. Without any written file, it is [`refused`].
+/// the refusal left unsaid is not lost. Under `--json` the same facts are fields of the object
+/// ([`Landed`]). Without any written file, it is [`refused`].
 fn refused_after_writes(
     json: bool,
     key: &str,
@@ -1063,6 +1107,8 @@ fn refused_after_writes(
         .copied()
         .filter(|rel| !left.iter().any(|l| l == rel))
         .collect();
+    let rels: Vec<&str> = left.iter().map(String::as_str).collect();
+    let commit = (!rels.is_empty()).then(|| commit_line(key, verb, entry_key, &rels));
     let mut lines: Vec<String> = Vec::new();
     if !recorded.is_empty() {
         lines.push(format!(
@@ -1070,15 +1116,13 @@ fn refused_after_writes(
             recorded.join(", ")
         ));
     }
-    if !left.is_empty() {
-        let rels: Vec<&str> = left.iter().map(String::as_str).collect();
-        lines.push(match commit_line(key, verb, entry_key, &rels) {
-            Ok(line) => format!("written and not committed: {line}"),
-            Err(why) => format!(
-                "written and not committed: {}; no commit line: {why}",
-                rels.join(", ")
-            ),
-        });
+    match &commit {
+        Some(Ok(line)) => lines.push(format!("written and not committed: {line}")),
+        Some(Err(why)) => lines.push(format!(
+            "written and not committed: {}; no commit line: {why}",
+            rels.join(", ")
+        )),
+        None => {}
     }
     if !lines.is_empty() {
         let tail = lines.join("\n");
@@ -1087,7 +1131,12 @@ fn refused_after_writes(
             None => tail,
         });
     }
-    refused(json, &r)
+    let landed = Landed {
+        written: written.iter().map(|rel| rel.to_string()).collect(),
+        recorded: recorded.iter().map(|rel| rel.to_string()).collect(),
+        commit,
+    };
+    refused_with(json, &r, (!landed.written.is_empty()).then_some(&landed))
 }
 
 /// The files a decision verb changed, for a call that failed: the ones `written` lists, then each of
@@ -3707,6 +3756,118 @@ mod tests {
                 .as_str()
                 .is_some_and(|h| h.contains("written and not committed: git add -- ")),
             "{v}"
+        );
+    }
+    // mutation: the refusal under `--json` keeps the written files inside the hint string only.
+    #[tokio::test]
+    async fn a_json_refusal_of_a_supersede_that_wrote_in_a_box_that_is_not_batched_lists_the_files_and_the_line(
+    ) {
+        let r = decision_box();
+        let (a, b) = ("2026-11-01-old-a", "2026-11-01-old-b");
+        let a_rel = decision_entry(&r, a, "Old a", "", "We chose a.\n");
+        let b_rel = decision_entry(&r, b, "Old b", "", "We chose b.\n");
+        committed(&r);
+        let door = FakeDoor::failing_after_update_of(&r, &b_rel);
+
+        let out = supersede_with(
+            &door,
+            "k",
+            &[a.to_string(), b.to_string()],
+            &[],
+            &new_choice(),
+            true,
+        )
+        .await;
+
+        assert_eq!(out.code, 2, "{out:?}");
+        let v: Value = serde_json::from_str(&out.stdout).expect("one JSON object");
+        let new_file = new_choice_file(&r);
+        let new_rel = format!("docs/trackers/ledgers/k/{new_file}");
+        let new_key = new_file.trim_end_matches(".md");
+        assert_eq!(v["written"], json!([new_rel, a_rel, b_rel]), "{v}");
+        assert_eq!(v["recorded"], json!([]), "{v}");
+        let line = format!(
+            "git add -- {new_rel} {a_rel} {b_rel} && git commit -m 'docs(trackers): k: supersede {new_key}' -- {new_rel} {a_rel} {b_rel}"
+        );
+        assert_eq!(v["commit"], json!(line), "{v}");
+        assert!(
+            v.get("commit_not_printed").is_none(),
+            "a line that is printed has no reason: {v}"
+        );
+        assert!(
+            v["hint"]
+                .as_str()
+                .is_some_and(|h| h.contains(&format!("written and not committed: {line}"))),
+            "the hint says the same: {v}"
+        );
+    }
+
+    // mutation: the refusal under `--json` lists no recorded file, or lists every written file as
+    // left.
+    #[tokio::test]
+    async fn a_json_refusal_of_a_supersede_that_wrote_in_a_batched_box_lists_the_recorded_files() {
+        let r = batched_decision_box();
+        let (a, b) = ("2026-11-01-old-a", "2026-11-01-old-b");
+        let a_rel = decision_entry(&r, a, "Old a", "", "We chose a.\n");
+        let b_rel = decision_entry(&r, b, "Old b", "", "We chose b.\n");
+        committed(&r);
+        let door = FakeDoor::failing_after_update_of(&r, &b_rel);
+
+        let (out, notes) = supersede_as(
+            &door,
+            &rec("s1"),
+            "k",
+            &[a.to_string(), b.to_string()],
+            &[],
+            &new_choice(),
+            true,
+        )
+        .await;
+
+        assert_eq!(out.code, 2, "{out:?} {notes}");
+        let v: Value = serde_json::from_str(&out.stdout).expect("one JSON object");
+        let new_rel = format!("docs/trackers/ledgers/k/{}", new_choice_file(&r));
+        assert_eq!(v["written"], json!([new_rel, a_rel, b_rel]), "{v}");
+        assert_eq!(v["recorded"], v["written"], "every file is recorded: {v}");
+        assert!(
+            v.get("commit").is_none() && v.get("commit_not_printed").is_none(),
+            "no file is left, so there is no commit line to name: {v}"
+        );
+    }
+
+    // mutation: the reason that there is no commit line is only in the hint, or `commit` is left out
+    // when the line cannot be printed.
+    #[test]
+    fn a_json_refusal_with_files_left_and_no_commit_line_says_why_and_a_refusal_without_writes_has_neither(
+    ) {
+        let r = Refusal::new("the catalog refused");
+        let out = refused_after_writes(
+            true,
+            "k\nx",
+            "supersede",
+            "new-key",
+            &["d/a.md", "d/b.md"],
+            &["d/b.md".to_string()],
+            r.clone(),
+        );
+        let v: Value = serde_json::from_str(&out.stdout).expect("one JSON object");
+        assert_eq!(v["written"], json!(["d/a.md", "d/b.md"]), "{v}");
+        assert_eq!(v["recorded"], json!(["d/a.md"]), "{v}");
+        assert!(v["commit"].is_null(), "{v}");
+        assert!(
+            v["commit_not_printed"]
+                .as_str()
+                .is_some_and(|why| why.contains("line break")),
+            "{v}"
+        );
+
+        let out = refused_after_writes(true, "k", "supersede", "", &[], &[], r);
+        let v: Value = serde_json::from_str(&out.stdout).expect("one JSON object");
+        let keys: Vec<&String> = v.as_object().unwrap().keys().collect();
+        assert_eq!(
+            keys,
+            ["done", "not_done"],
+            "the shape of a plain refusal: {v}"
         );
     }
 
