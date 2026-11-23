@@ -1,0 +1,20 @@
+---
+kind: entry
+status: inbox
+title: 'changing an anchored file takes two box verbs that nothing ties together: reaffirm --anchor clears the suspect flag with no amendment written, and edit has no way to append a section'
+created: 2026-11-23
+entry_kind: friction
+friction_kind: other
+log:
+- '2026-11-23 inbox created codescout:8ad21061-c9f3-4a3a-8d6a-8f7d4017da16'
+session: 8ad21061-c9f3-4a3a-8d6a-8f7d4017da16
+severity: low
+status_since: 2026-11-23
+tool: box adr reaffirm
+---
+
+Seen 2026-11-23, in the adr box. I added a marker to `scripts/in-canon-ns.sh`, which the decision "The gate may run at one constant path in nested namespaces through scripts/in-canon-ns.sh, as an opt-in" anchors. `codescout box adr decisions` then listed it as suspect (`anchor scripts/in-canon-ns.sh changed`). The readme says what to do: a change that keeps the decision in force is a dated paragraph under `## Amendments`; "Add the heading with `edit`, then `reaffirm --anchor`". Two things went wrong at that step. (1) `edit` has only `--old/--new`, so adding a section at the end of the body means quoting the last sentence of a long body exactly. My quote had a word too many ("or someone proposes" for "; someone proposes"), the edit was refused with "read the entry and copy the text to replace exactly" (my own pipeline hid the refusal), and nothing was written. (2) `reaffirm --anchor scripts/in-canon-ns.sh` in the next call succeeded all the same: the staged diff held only the new sha256 of the anchor and a `confirmed` log line, with no amendment. The suspect flag was cleared by a call that skipped the very paragraph the readme says belongs with it. I saw it only because I read the staged diff before the commit. Wanted: a verb `amend <entry> --text reason -` that creates the `## Amendments` heading if it is absent, adds the dated paragraph, re-hashes the anchors and logs it in one step; or `reaffirm --anchor` that refuses while an anchor changed and no amendment text is given, unless a flag says it is only a check; and an append mode of `edit`, so that adding a section needs no quote of the old text.
+
+## Evidence (auto)
+
+- row 424593 · call:box adr/edit · - · 2026-11-23 08:58:14.022 · exit code 2: in entry `<project>/docs/trackers/ledgers/adr/2026-11-23-the-gate-may-run-at-one-constant-path-in-nested-namespaces.md` of box `adr` (line 1 of its body is line 1
