@@ -2947,6 +2947,45 @@ mod tests {
         }
     }
 
+    /// The rollback switch of the derived write arm is resolved once into the boot context and must
+    /// reach every per-call context `derive_ctx` builds: a constant there would leave the switch
+    /// set in the environment without effect, as `derived` once was. Both values are checked.
+    #[test]
+    fn derive_ctx_carries_the_boot_contexts_derived_writes_switch() {
+        let tmp = tempfile::TempDir::new().unwrap();
+        for (off, expected) in [(true, true), (false, false)] {
+            let builder = crate::librarian::tools::TestToolContextBuilder::new(
+                crate::librarian::catalog::Catalog::open_in_memory().unwrap(),
+            );
+            let builder = if off {
+                builder.with_derived_writes_off()
+            } else {
+                builder
+            };
+            let adapter = LibrarianAdapter {
+                inner: lib_all_tools()
+                    .into_iter()
+                    .next()
+                    .expect("at least one librarian tool registered"),
+                ctx: Arc::new(builder.build()),
+            };
+            assert_eq!(adapter.ctx.derived_writes_off, expected);
+            assert_eq!(
+                adapter
+                    .derive_ctx(Some(tmp.path()), None, DEFAULT_TOOL_TIMEOUT_SECS)
+                    .derived_writes_off,
+                expected,
+                "the per-call context carries the boot context's switch"
+            );
+            assert_eq!(
+                adapter
+                    .derive_ctx(None, None, DEFAULT_TOOL_TIMEOUT_SECS)
+                    .derived_writes_off,
+                expected
+            );
+        }
+    }
+
     #[test]
     fn derive_ctx_resolves_umbrella_via_main_root() {
         // Task 2's fix made derive_ctx resolve umbrella membership against

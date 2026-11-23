@@ -17,8 +17,8 @@
 //! index that cannot be read is a refusal too and never a switch to the old arm (E6a-R1): a
 //! fallback would mix stores.
 //!
-//! A document the index holds with no key (its file name gives none) is `OldArm`: the target names
-//! a document by its key, and the old arm is what a write to such a document did before the gate.
+//! A document the index holds with no key (its file name gives none) is `Derived` like any other:
+//! its [`WriteTarget::key`] is `None`, and only its hex id and its `rel_path` name it.
 
 use std::path::{Path, PathBuf};
 
@@ -44,8 +44,9 @@ pub(crate) struct WriteTarget {
     /// `<git root>/<rel_path>`: the file the write changes. The session's own checkout, so in a
     /// linked-worktree session the worktree's file and never the main checkout's (E6a-R3).
     pub abs_path: PathBuf,
-    /// The document's key.
-    pub key: String,
+    /// The document's key, `None` when its file name gives none (the index holds such a
+    /// document; only its hex id and its `rel_path` name it). Mirrors `row.key`.
+    pub key: Option<String>,
     /// The index's row of the document, as of the refresh the resolver ran.
     pub row: query::DocumentRow,
     /// The id by which the old catalog's facts about the document are read ([`old_id_for`]
@@ -76,7 +77,7 @@ pub(crate) enum WriteResolution {
 /// held across it, E4a-R20) and the text is resolved over it by [`resolve_for_read`]:
 ///
 /// - a document of the index resolves to its [`WriteTarget`] once its file is a regular file on
-///   disk; one with no key is [`WriteResolution::OldArm`];
+///   disk, with or without a key;
 /// - a hex id that the index does not hold is [`WriteResolution::OldArm`] (a row outside this
 ///   checkout, or a file the key space keeps out of the index), except that a row naming a link or
 ///   a file that is not UTF-8 inside this checkout is refused;
@@ -104,15 +105,12 @@ pub(crate) async fn resolve_for_write(
                     target.rel_path
                 );
             };
-            let Some(key) = row.key.clone() else {
-                return Ok(WriteResolution::OldArm);
-            };
             let abs_path = project.git_root.join(&target.rel_path);
             refuse_unless_regular_file(field, &target.rel_path, &abs_path)?;
             Ok(WriteResolution::Derived(WriteTarget {
                 rel_path: target.rel_path,
                 abs_path,
-                key,
+                key: row.key.clone(),
                 row,
                 old_id: target.old_id,
             }))
@@ -283,7 +281,7 @@ mod tests {
             let target = target_of(&ctx, text).await;
             assert_eq!(target.rel_path, "docs/plan.md", "{text}");
             assert_eq!(target.abs_path, root.join("docs/plan.md"), "{text}");
-            assert_eq!(target.key, "plan", "{text}");
+            assert_eq!(target.key.as_deref(), Some("plan"), "{text}");
             assert_eq!(target.row.rel_path, "docs/plan.md", "{text}");
             assert_eq!(target.old_id, id_at(&root, "docs/plan.md"), "{text}");
         }
@@ -300,6 +298,34 @@ mod tests {
         let with_row = derived_ctx(plain(&root), &[row_at(&root, "docs/plan.md")]);
         assert_eq!(target_of(&with_row, &hex).await, by_key);
         assert_eq!(target_of(&ctx_in(&root), &hex).await, by_key);
+    }
+
+    /// A document the index holds whose file name gives no key is a derived target like any other
+    /// (R2): it is reached by its hex id, with the old catalog's row and without it (a document
+    /// added after the last reindex), and the target carries no key.
+    #[tokio::test]
+    async fn a_keyless_document_the_index_holds_resolves_to_derived() {
+        let (_tmp, root) = opted_in(&[("docs/Bad_Name.md", "# Bad\n"), ("docs/plan.md", "# P\n")]);
+        let hex = id_at(&root, "docs/Bad_Name.md");
+        let fresh = crate::librarian::derived::reader::open_fresh(&root).unwrap();
+        assert_eq!(
+            query::document_at(&fresh.conn, "docs/Bad_Name.md")
+                .unwrap()
+                .expect("precondition: the index holds the document")
+                .key,
+            None,
+            "precondition: it has no key"
+        );
+
+        let with_row = derived_ctx(plain(&root), &[row_at(&root, "docs/Bad_Name.md")]);
+        for ctx in [&with_row, &ctx_in(&root)] {
+            let target = target_of(ctx, &hex).await;
+            assert_eq!(target.key, None);
+            assert_eq!(target.rel_path, "docs/Bad_Name.md");
+            assert_eq!(target.abs_path, root.join("docs/Bad_Name.md"));
+            assert_eq!(target.old_id, hex);
+            assert_eq!(target.row.key, None);
+        }
     }
 
     #[tokio::test]
@@ -415,7 +441,6 @@ mod tests {
         let (_tmp, root) = opted_in(&[
             (".codescout/key-space.toml", "exclude = [\"contrib\"]\n"),
             ("contrib/vendor.md", "# Vendor\n"),
-            ("docs/Bad_Name.md", "# Bad\n"),
             ("docs/plan.md", "# Plan\n"),
         ]);
         // A row of another umbrella member's document, and a row of a file the key space keeps out.
@@ -435,15 +460,6 @@ mod tests {
                 .unwrap(),
             WriteResolution::OldArm,
             "a document outside the key space that has a row"
-        );
-        // A document the index holds with no key (its file name gives none) has no key to name it
-        // by: the old arm writes it as it did before the gate.
-        assert_eq!(
-            resolve(&ctx, &id_at(&root, "docs/Bad_Name.md"))
-                .await
-                .unwrap(),
-            WriteResolution::OldArm,
-            "a document with no key"
         );
         // A document of the index is not the old arm's.
         assert!(matches!(
