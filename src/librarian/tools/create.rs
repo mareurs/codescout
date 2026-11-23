@@ -739,9 +739,9 @@ pub(super) async fn write_new(
             }
             if let Err(e) = tx.commit() {
                 // The file is this call's own: `write_new_utf8` published it only because the path
-                // was free. It goes, so a failed commit leaves neither row nor file.
-                let _ = std::fs::remove_file(&full);
-                return Err(e.into());
+                // was free. It goes, so a failed commit leaves neither row nor file; a file that
+                // cannot go is part of the error ([`commit_failed`]).
+                return Err(commit_failed(e, &full));
             }
         }
         WriteMode::Exclusive => {
@@ -758,6 +758,22 @@ pub(super) async fn write_new(
     }
 
     Ok(json!({"id": id, "abs_path": crate::util::fs::to_forward_slash(&row.abs_path)}))
+}
+/// The error of a plain create whose catalog commit failed with `commit` after `write_new_utf8`
+/// published `full`. The file is this call's own, so it is removed here; the commit error stays the
+/// cause. A file that is already gone (`NotFound`) needs no word. Any other failure of the removal
+/// leaves the file on disk with no catalog row, where nothing lists, records or commits it, so the
+/// message says so, names the file and carries the io error.
+fn commit_failed(commit: rusqlite::Error, full: &std::path::Path) -> anyhow::Error {
+    match std::fs::remove_file(full) {
+        Ok(()) => commit.into(),
+        Err(removal) if removal.kind() == std::io::ErrorKind::NotFound => commit.into(),
+        Err(removal) => anyhow::Error::from(commit).context(format!(
+            "the catalog commit failed, and the new file {} stays on disk with no catalog row: \
+             it could not be removed ({removal}); remove it by hand before retrying",
+            full.display()
+        )),
+    }
 }
 
 /// Shape an exclusive create's failure for the caller. A clash with an existing row, or a file
@@ -1970,6 +1986,99 @@ mod tests {
             .query_row("SELECT count(*) FROM artifact", [], |r| r.get(0))
             .unwrap();
         assert_eq!(rows, 0);
+    }
+    /// A real failure of `COMMIT`: a deferred foreign-key violation, which every statement before it
+    /// survives.
+    fn a_failed_commit() -> rusqlite::Error {
+        let conn = rusqlite::Connection::open_in_memory().unwrap();
+        conn.execute_batch(
+            "PRAGMA foreign_keys = ON;
+             CREATE TABLE parent(id TEXT PRIMARY KEY);
+             CREATE TABLE child(p TEXT REFERENCES parent(id) DEFERRABLE INITIALLY DEFERRED);",
+        )
+        .unwrap();
+        let tx = conn.unchecked_transaction().unwrap();
+        tx.execute("INSERT INTO child(p) VALUES ('none')", [])
+            .unwrap();
+        tx.commit().unwrap_err()
+    }
+
+    /// Gives a directory its mode back when dropped, so the temp dir can be cleaned up after a failed
+    /// assertion.
+    struct RestoreMode(std::path::PathBuf, u32);
+
+    impl Drop for RestoreMode {
+        fn drop(&mut self) {
+            use std::os::unix::fs::PermissionsExt;
+            let _ = std::fs::set_permissions(&self.0, std::fs::Permissions::from_mode(self.1));
+        }
+    }
+
+    /// A commit that failed after the file was published: a file that goes is not mentioned, and a
+    /// file that is already gone is not an error of its own.
+    #[test]
+    fn a_failed_commit_removes_the_published_file_and_returns_the_commit_error_alone() {
+        let tmp = TempDir::new().unwrap();
+        let full = tmp.path().join("x.md");
+        std::fs::write(&full, "new").unwrap();
+
+        let err = commit_failed(a_failed_commit(), &full);
+        assert!(!full.exists(), "the file is removed");
+        assert!(err.downcast_ref::<rusqlite::Error>().is_some(), "{err:#}");
+        assert!(!format!("{err:#}").contains("stays on disk"), "{err:#}");
+
+        // The file is gone already: the same, with no word of a removal.
+        let err = commit_failed(a_failed_commit(), &full);
+        assert!(err.downcast_ref::<rusqlite::Error>().is_some(), "{err:#}");
+        assert!(!format!("{err:#}").contains("stays on disk"), "{err:#}");
+    }
+
+    // mutation: the removal is `let _ = std::fs::remove_file(..)` again, so a file that stays on disk
+    // with no catalog row is not in the error.
+    #[cfg(unix)]
+    #[test]
+    fn a_failed_commit_whose_file_cannot_be_removed_names_the_file_and_keeps_the_commit_error() {
+        use std::os::unix::fs::PermissionsExt;
+        let tmp = TempDir::new().unwrap();
+        let dir = tmp.path().join("docs");
+        std::fs::create_dir_all(&dir).unwrap();
+        let full = dir.join("x.md");
+        std::fs::write(&full, "new").unwrap();
+        // A directory that cannot be written to: its entries cannot be removed.
+        std::fs::set_permissions(&dir, std::fs::Permissions::from_mode(0o500)).unwrap();
+        let _restore = RestoreMode(dir.clone(), 0o700);
+        if std::fs::File::create(dir.join("probe")).is_ok() {
+            eprintln!("skipped: the mode of a directory does not bind this user (root)");
+            return;
+        }
+
+        let err = commit_failed(a_failed_commit(), &full);
+
+        assert!(
+            full.exists(),
+            "the removal failed, so the file is still there"
+        );
+        let message = format!("{err:#}");
+        assert!(
+            message.contains(&format!(
+                "the new file {} stays on disk with no catalog row",
+                full.display()
+            )),
+            "{message}"
+        );
+        assert!(message.contains("could not be removed"), "{message}");
+        assert!(
+            message.contains("Permission denied"),
+            "the io error: {message}"
+        );
+        assert!(
+            err.downcast_ref::<rusqlite::Error>().is_some(),
+            "the commit error stays the cause: {message}"
+        );
+        assert!(
+            message.contains("FOREIGN KEY constraint failed"),
+            "the commit error is in the chain: {message}"
+        );
     }
 
     #[tokio::test]
