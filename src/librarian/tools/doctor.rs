@@ -2200,12 +2200,25 @@ async fn run_fix(
             let cat = ctx.catalog.lock();
             match root {
                 Some(_) => {
-                    // Single-root path (unchanged behaviour).
+                    // Single-root path. Like every other fix it is a dry run until
+                    // `confirm=true`; the batch arm below has always honoured that.
                     let root_path = validate_prune_request(fix, root, &cat.conn)?;
+                    let root_str = root_path.to_string_lossy();
+                    if !confirm {
+                        let (artifact_rows, commit_rows) = count_dead_root(&cat.conn, root_path)?;
+                        let out = json!({
+                            "fix": "prune_missing", "mode": "dry_run",
+                            "root": root_str,
+                            "would_prune": { "artifact_rows": artifact_rows, "commit_rows": commit_rows },
+                            "hint": "re-run with confirm=true to prune these rows",
+                        });
+                        drop(cat);
+                        return Ok(out);
+                    }
                     let (artifact_rows, commit_rows) = prune_dead_root(&cat.conn, root_path)?;
                     let out = json!({
-                        "fix": "prune_missing",
-                        "root": root_path.to_string_lossy(),
+                        "fix": "prune_missing", "mode": "applied",
+                        "root": root_str,
                         "pruned": { "artifact_rows": artifact_rows, "commit_rows": commit_rows },
                     });
                     drop(cat);
@@ -19081,6 +19094,54 @@ mod tests {
         assert_eq!(v["totals"]["artifact_rows"].as_u64().unwrap(), 1);
         // Nothing deleted.
         assert!(artifact::get(&ctx.catalog.lock(), "a1").unwrap().is_some());
+    }
+    /// Bug 2026-11-22: with `root` set, `fix=prune_missing` skipped the `confirm` gate and
+    /// deleted at once, although every `--fix` is a dry run until `confirm=true`. The
+    /// single-root arm must preview, count the rows the apply would delete, and delete none.
+    #[tokio::test]
+    async fn prune_missing_with_root_is_a_dry_run_without_confirm() {
+        let cat = Catalog::open_in_memory().unwrap();
+        let root = dead_root("prune-single-dry-run");
+        seed_artifact(&cat, "s1", &format!("{root}/docs/x.md"));
+        seed_artifact(&cat, "s2", &format!("{root}/docs/y.md"));
+        seed_commit(&cat, "sc1", &root);
+        let ctx = TestToolContextBuilder::new(cat).build();
+
+        let v = call(&ctx, json!({ "fix": "prune_missing", "root": root }))
+            .await
+            .unwrap(); // root set, no confirm
+        assert_eq!(v["mode"], "dry_run");
+        assert_eq!(v["would_prune"]["artifact_rows"].as_u64().unwrap(), 2);
+        assert_eq!(v["would_prune"]["commit_rows"].as_u64().unwrap(), 1);
+        assert!(
+            v["hint"].as_str().unwrap().contains("confirm=true"),
+            "the preview names the way to apply it"
+        );
+        // Nothing deleted.
+        assert!(artifact::get(&ctx.catalog.lock(), "s1").unwrap().is_some());
+        assert!(artifact::get(&ctx.catalog.lock(), "s2").unwrap().is_some());
+    }
+
+    /// The other half of the contract: `confirm=true` with `root` still applies and reports
+    /// what it deleted.
+    #[tokio::test]
+    async fn prune_missing_with_root_and_confirm_deletes_and_reports() {
+        let cat = Catalog::open_in_memory().unwrap();
+        let root = dead_root("prune-single-apply");
+        seed_artifact(&cat, "t1", &format!("{root}/docs/x.md"));
+        seed_commit(&cat, "tc1", &root);
+        let ctx = TestToolContextBuilder::new(cat).build();
+
+        let v = call(
+            &ctx,
+            json!({ "fix": "prune_missing", "root": root, "confirm": true }),
+        )
+        .await
+        .unwrap();
+        assert_eq!(v["mode"], "applied");
+        assert_eq!(v["pruned"]["artifact_rows"].as_u64().unwrap(), 1);
+        assert_eq!(v["pruned"]["commit_rows"].as_u64().unwrap(), 1);
+        assert!(artifact::get(&ctx.catalog.lock(), "t1").unwrap().is_none());
     }
 
     /// A dead root an ACTIVE worktree registration covers must be excluded
