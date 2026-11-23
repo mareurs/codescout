@@ -1,13 +1,14 @@
 ---
 kind: entry
-status: proposed
+status: adopted
 title: A new lessee of a plain gate slot starts without the old incremental state, and a leased slot without old test pins
+closed: 2026-11-23
 confidence: medium
 created: 2026-11-23
 entry_kind: proposal
 log:
 - '2026-11-23 proposed created codescout:8ad21061-c9f3-4a3a-8d6a-8f7d4017da16'
-revisit_by: 2026-12-07
+- '2026-11-23 proposed -> adopted codescout:8ad21061-c9f3-4a3a-8d6a-8f7d4017da16'
 status_since: 2026-11-23
 ---
 
@@ -28,3 +29,9 @@ status_since: 2026-11-23
 **Built:** 4a2c57503 (`scripts/slot-pool.sh`, `scripts/in-canon-ns.sh`, `tests/gate-slot.sh` cases R5, 18 checks). Four mutations of the code each make a case fail (no marker check 1, no pin removal 3, removal at every lease 2, no `.fingerprint` check 2). The full gate was green in a worktree (631 s), and in it the lease removed 33 pin links and one incremental directory of a RAM slot; on a disk slot of 18.6 GB the lease took 3.8 s with the eviction. The rebase onto 8 newer commits of `experiments` touched none of the three files and was not gated again. Status stays proposed until the operator adopts it.
 
 **Revisit when:** a measurement shows the first build of a new lessee slower without the old `incremental/` (E12 did not, in two rounds); a lessee comes back to a path and builds slower than before; the plain mode is no longer used.
+
+## Closed
+
+**Adopted as:** [[2026-11-23-a-lease-of-a-gate-slot-removes-the-test-pins-and-a-plain]]
+
+The operator adopted it on 2026-11-23 after the build (4a2c57503), the four caught mutations and the green gate; the open points are kept in the decision.
