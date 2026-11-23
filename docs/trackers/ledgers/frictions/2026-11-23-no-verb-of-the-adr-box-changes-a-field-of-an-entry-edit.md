@@ -1,12 +1,14 @@
 ---
 kind: entry
-status: inbox
+status: fixed-verified
 title: 'no verb of the adr box changes a field of an entry: edit takes only old and new, so revisit_by, confidence, source and title are fixed once filed'
+closed: 2026-11-23
 created: 2026-11-23
 entry_kind: friction
 friction_kind: other
 log:
 - '2026-11-23 inbox created codescout:8ad21061-c9f3-4a3a-8d6a-8f7d4017da16'
+- '2026-11-23 inbox -> fixed-verified codescout:8ad21061-c9f3-4a3a-8d6a-8f7d4017da16'
 session: 8ad21061-c9f3-4a3a-8d6a-8f7d4017da16
 severity: low
 status_since: 2026-11-23
@@ -24,3 +26,7 @@ Seen 2026-11-23 while closing the gate build-cache proposal. `codescout box adr 
 - row 423212 · call:box adr/edit · - · 2026-11-23 07:25:24.973 · exit code 2: `confidence` is not a key of `edit`; the keys are: old, new
 - row 423211 · call:box adr/edit · - · 2026-11-23 07:25:24.937 · exit code 2: `fields` is not a key of `edit`; the keys are: old, new
 - row 423186 · run_command · - · 2026-11-23 07:07:03.620 · the heredoc `<<PY` is unquoted, so the shell runs backticks and expands `$` in its body before codescout reads it — hint: Put the body after the command with a quoted delimiter, and keep the JSON in s
+
+## Closed
+
+Fixed by 5f9f63a9e (box edit sets the title and the declared fields of an entry). Checked 2026-11-23: `codescout box adr edit <entry> {"fields":{"confidence":"low"}}` set the field, `{"fields":{"confidence":"medium"}}` set it back, and `git diff` of the entry was empty afterwards. The second half of this friction, that `add` does not take its JSON as @file, was not checked here.
