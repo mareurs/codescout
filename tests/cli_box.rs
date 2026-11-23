@@ -7248,18 +7248,21 @@ fn box_writes_in_a_linked_worktree_of_an_opted_in_checkout_write_the_worktree_an
     );
 }
 
+// mutation: make `write::worktree_write_refusal_with` refuse a box that says `commit: batched`; the
+// add then exits 2 with the refusal that names the main checkout.
 #[test]
-fn a_batched_box_in_a_linked_worktree_of_an_opted_in_checkout_is_still_refused_through_the_binary()
-{
+fn a_batched_add_in_a_linked_worktree_of_an_opted_in_checkout_records_there_through_the_binary() {
     let (fx, wt) = opted_in_worktree("commit: batched\n");
     let main_before = box_l_files(&fx.root);
-    let main = std::fs::canonicalize(&fx.root).unwrap();
-    let main = main.to_str().unwrap();
+    let (main_head, wt_head) = (
+        git(&fx.root, &["rev-parse", "HEAD"]),
+        git(&wt, &["rev-parse", "HEAD"]),
+    );
 
     let out = boxed_at(
         &fx,
         &wt,
-        None,
+        Some("sess-w"),
         &[
             "l",
             "add",
@@ -7267,21 +7270,34 @@ fn a_batched_box_in_a_linked_worktree_of_an_opted_in_checkout_is_still_refused_t
         ],
     );
     let stdout = text(&out.stdout);
-    assert_eq!(out.status.code(), Some(2), "{stdout}{}", text(&out.stderr));
-    assert!(
-        stdout.starts_with("NOT DONE — `codescout box l add` writes a box entry")
-            && stdout.contains(&format!("linked worktree of the main checkout {main}:")),
-        "{stdout}"
-    );
+    assert_eq!(out.status.code(), Some(0), "{stdout}{}", text(&out.stderr));
+    assert!(stdout.contains("pending:"), "{stdout}");
     assert_eq!(
-        box_l_files(&wt),
-        main_before,
-        "nothing was written in the worktree"
+        box_l_files(&wt).len(),
+        main_before.len() + 1,
+        "the entry is a file of the worktree"
     );
     assert_eq!(
         box_l_files(&fx.root),
         main_before,
         "nothing was written in main"
+    );
+    let records = std::fs::read_to_string(wt.join(".codescout/state/batched/sess-w.jsonl"))
+        .expect("the worktree's own state folder holds the session's record file");
+    assert_eq!(records.lines().count(), 1, "{records}");
+    assert!(
+        !fx.root.join(".codescout/state/batched").exists(),
+        "the main checkout holds no record"
+    );
+    assert_eq!(
+        git(&wt, &["rev-parse", "HEAD"]),
+        wt_head,
+        "nothing is committed in the worktree"
+    );
+    assert_eq!(
+        git(&fx.root, &["rev-parse", "HEAD"]),
+        main_head,
+        "nothing is committed in main"
     );
 }
 
@@ -7482,7 +7498,7 @@ fn decision_boxes_and_entry(anchored: bool) -> Vec<(&'static str, String)> {
 }
 
 // mutation: make `write::worktree_write_refusal_with` refuse every linked worktree for the verb
-// `supersede` (`verb != "supersede" && box_write_runs_in_a_worktree(..)`); the supersede then exits 2
+// `supersede` (`verb != "supersede" && write_gate_is_open(..)`); the supersede then exits 2
 // with the refusal that names the main checkout.
 #[test]
 fn supersede_in_a_linked_worktree_of_an_opted_in_checkout_writes_both_boxes_in_the_worktree() {

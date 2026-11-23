@@ -67,8 +67,8 @@ use crate::cli::text_fields::{
 use crate::librarian::lifecycle::collection::{load_collection, load_collection_lenient};
 use crate::librarian::lifecycle::schema::{CollectionSchema, CommitMode};
 use crate::memory::intent::boxes::{
-    box_write_runs_in_a_worktree, file_entry_in, linked_worktree, AddContext, DocDoor,
-    LinkedWorktree, LiveDuplicate, NearDuplicate, NewBoxEntry,
+    file_entry_in, linked_worktree, AddContext, DocDoor, LinkedWorktree, LiveDuplicate,
+    NearDuplicate, NewBoxEntry,
 };
 use crate::memory::intent::decisions::{
     box_reaffirm_tracked, box_supersede_tracked, file_decision, supersede_reach, Written,
@@ -590,14 +590,14 @@ pub(super) fn worktree_refusal_text(key: &str, verb: &str, wt: &LinkedWorktree) 
 
 /// The refusal of a box write at `root` that cannot run there, or `None` when it can (E6a-R7): a
 /// root that is no linked worktree writes as always; a linked worktree writes where the write gate
-/// is open and the box `key` is not batched ([`box_write_runs_in_a_worktree`]), and is refused
-/// naming the main checkout ([`worktree_refusal`]) otherwise. The gate is read without opening the
-/// context, so a refusal never opens one ([`write_gate_is_open`]).
+/// is open, whatever the box's `commit` mode, and is refused naming the main checkout
+/// ([`worktree_refusal`]) otherwise. The gate is read without opening the context, so a refusal
+/// never opens one ([`write_gate_is_open`]).
 ///
 /// An unbatched `commit: new-entries` add made in a worktree commits on the worktree's own branch:
-/// its commit step runs git in the verb's root (`commit_new_entries`), and an unbatched write
-/// records nothing outside the checkout (a batched box's pending records are the state directory
-/// the refusal protects).
+/// its commit step runs git in the verb's root (`commit_new_entries`). A batched box records its
+/// writes in that worktree's own state folder (`<root>/.codescout/state/batched/`), and a flush in
+/// the worktree commits them on its branch.
 pub(super) fn worktree_write_refusal(root: &Path, key: &str, verb: &str) -> Option<Refusal> {
     worktree_write_refusal_with(
         root,
@@ -616,7 +616,7 @@ pub(super) fn worktree_write_refusal_with(
     writes_off: bool,
 ) -> Option<Refusal> {
     let wt = linked_worktree(root)?;
-    if box_write_runs_in_a_worktree(write_gate_is_open(&wt, writes_off), root, key) {
+    if write_gate_is_open(&wt, writes_off) {
         return None;
     }
     Some(worktree_refusal(key, verb, &wt))
@@ -1680,7 +1680,7 @@ async fn reaffirm_through(
 mod tests {
     use super::super::batch::{self, BatchRecord, Blob};
     use super::super::tests::Repo;
-    use super::rewrite::{rewrite, rewrite_args, rewrite_run, RewriteVerb};
+    use super::rewrite::{rewrite, rewrite_args, RewriteVerb};
     use super::*;
     use crate::librarian::lifecycle::anchor::Anchor;
     use std::path::PathBuf;
@@ -2697,7 +2697,12 @@ mod tests {
 
     /// Every record of the repository of `door`, oldest first.
     pub(super) fn records(door: &FakeDoor) -> Vec<BatchRecord> {
-        let set = batch::read_records(door.root()).unwrap();
+        records_in(door.root())
+    }
+
+    /// Every record of the checkout at `root`, oldest first.
+    pub(super) fn records_in(root: &Path) -> Vec<BatchRecord> {
+        let set = batch::read_records(root).unwrap();
         assert!(set.torn.is_empty(), "{:?}", set.torn);
         let mut all: Vec<BatchRecord> = set.by_session.into_values().flatten().collect();
         all.sort_by(|a, b| a.at.cmp(&b.at));
@@ -5208,19 +5213,21 @@ mod tests {
         args: &[&str],
         stdin: &str,
     ) -> Outcome {
+        rewrite_for(door, &Recorder::none(), verb, args, stdin).await
+    }
+
+    /// [`rewrite_on`] for the session of `rec`.
+    async fn rewrite_for(
+        door: &dyn DocDoor,
+        rec: &Recorder,
+        verb: RewriteVerb,
+        args: &[&str],
+        stdin: &str,
+    ) -> Outcome {
         let mut notes = Vec::new();
         match rewrite_args(verb, &strings(args), &mut stdin.as_bytes(), &mut Vec::new()) {
             Ok((entry, change)) => {
-                rewrite(
-                    door,
-                    "k",
-                    &entry,
-                    &change,
-                    false,
-                    &Recorder::none(),
-                    &mut notes,
-                )
-                .await
+                rewrite(door, "k", &entry, &change, false, rec, &mut notes).await
             }
             Err(r) => refused(false, &r),
         }
@@ -5383,64 +5390,215 @@ mod tests {
         );
     }
 
-    /// E6a-R7: a batched box keeps the refusal in a linked worktree of an opted-in checkout, on the
-    /// verbs' own entry points, before any context is opened: the text is the one that names the
-    /// main checkout. An unbatched box is let through by the same test.
-    // mutation: drop the batched test from `worktree_write_refusal`.
+    /// A batched box is let through in a linked worktree by the same test as an unbatched one, the
+    /// write gate: with the gate open the write runs, with the rollback switch set it is refused with
+    /// the text that names the main checkout. Decided before any context is opened.
+    // mutation: make `worktree_write_refusal_with` refuse a box that says `commit: batched`, or
+    // drop the gate test from it.
     #[tokio::test]
-    async fn a_batched_box_in_a_linked_worktree_is_still_refused() {
-        use super::super::door::worktree_testkit::{session, snapshot};
+    async fn a_batched_box_in_a_linked_worktree_follows_the_write_gate() {
+        use super::super::door::worktree_testkit::session;
         let s = session(Some("batched"), &[]);
-        let (main_before, wt_before) = (snapshot(&s.main), snapshot(&s.wt));
+        let wt = linked_worktree(&s.wt).expect("a linked worktree");
 
-        let mut reason = String::new();
-        let out = add(
-            &s.wt,
-            "k",
-            &strings(&["--title", "T", "--text", "body", "-"]),
-            false,
-            &mut "b\n".as_bytes(),
-            &mut reason,
-            &Recorder::none(),
-        )
-        .await
-        .unwrap();
-        assert_eq!(out.code, 2, "{out:?}");
-        assert_eq!(out.stdout, worktree_refusal_output(&s.wt, &s.main, "add"));
-        for verb in ["now", "edit", "close"] {
-            let out = rewrite_run(
-                &s.wt,
-                "k",
-                [RewriteVerb::Now, RewriteVerb::Edit, RewriteVerb::Close]
-                    .into_iter()
-                    .find(|v| v.name() == verb)
-                    .unwrap(),
-                &strings(&["Lock wait", "x"]),
-                false,
-                &mut "".as_bytes(),
-                &Recorder::none(),
-            )
-            .await
-            .unwrap();
-            assert_eq!(out.stdout, worktree_refusal_output(&s.wt, &s.main, verb));
-        }
-        assert_eq!(snapshot(&s.main), main_before);
-        assert_eq!(snapshot(&s.wt), wt_before);
-
-        // The same checkout with an unbatched box: nothing refuses.
-        let open = session(None, &[]);
-        assert_eq!(
-            worktree_write_refusal_with(&open.wt, "k", "add", false),
-            None
-        );
         assert_eq!(
             worktree_write_refusal_with(&s.wt, "k", "add", false),
-            Some(worktree_refusal(
-                "k",
-                "add",
-                &linked_worktree(&s.wt).expect("a linked worktree")
-            ))
+            None,
+            "a batched add runs in a worktree of an opted-in checkout"
         );
+        assert_eq!(
+            worktree_write_refusal_with(&s.wt, "k", "add", true),
+            Some(worktree_refusal("k", "add", &wt)),
+            "the rollback switch refuses it, naming the main checkout"
+        );
+    }
+
+    /// A batched add in a linked worktree (the write gate open) records in the worktree's own state
+    /// folder and commits nothing: the main checkout holds no record and its files are as they were.
+    // mutation: record in the main checkout's state folder, or commit the add.
+    #[tokio::test]
+    async fn a_batched_add_in_a_worktree_records_in_the_worktree_and_leaves_main_alone() {
+        use super::super::door::worktree_testkit::{session, snapshot};
+        let s = session(Some("batched"), &[]);
+        let door = LibrarianDoor::new(&s.ctx).unwrap();
+        let (main_before, wt_head) = (snapshot(&s.main), git(&s.wt, &["rev-parse", "HEAD"]));
+
+        let (out, notes) = add_as(
+            &door,
+            &rec("sess-w"),
+            &[
+                "--title",
+                "Born here",
+                "--kind",
+                "finding",
+                "--text",
+                "body",
+                "-",
+            ],
+            "x\n",
+            false,
+        )
+        .await;
+
+        assert_eq!(out.code, 0, "{out:?} {notes}");
+        let key = out.stdout.lines().next().unwrap().to_string();
+        assert_eq!(out.stdout, format!("{key}\n{PENDING}\n"), "{notes}");
+        let rel = format!("docs/trackers/ledgers/k/{key}.md");
+        assert!(
+            s.wt.join(&rel).is_file(),
+            "the entry is a file of the worktree"
+        );
+        let recs = records_in(&s.wt);
+        assert_eq!(recs.len(), 1, "{recs:?}");
+        assert_eq!(
+            (
+                recs[0].path.as_str(),
+                recs[0].verb.as_str(),
+                recs[0].session.as_str()
+            ),
+            (rel.as_str(), "add", "sess-w")
+        );
+        assert_eq!(recs[0].pre, Blob::Absent);
+        assert_eq!(recs[0].post, batch::blob_read(&s.wt, &rel).unwrap());
+        assert!(
+            !s.main.join(batch::BATCH_DIR).exists(),
+            "the main checkout holds no record"
+        );
+        assert_eq!(
+            snapshot(&s.main),
+            main_before,
+            "the main checkout is as it was"
+        );
+        assert_eq!(
+            git(&s.wt, &["rev-parse", "HEAD"]),
+            wt_head,
+            "nothing is committed"
+        );
+    }
+
+    /// `now`, `edit` and `close` of an entry of a batched box in a linked worktree (the write gate
+    /// open) each record their write in the worktree's own state folder: the chain of blobs links,
+    /// ends at the working file, and the main checkout's entry is as it was.
+    // mutation: record in the main checkout's folder, or skip the record of one verb.
+    #[tokio::test]
+    async fn now_edit_and_close_of_a_batched_entry_in_a_worktree_record_their_writes() {
+        use super::super::door::worktree_testkit::{session, snapshot, LOCK_WAIT, LOCK_WAIT_TEXT};
+        let s = session(Some("batched"), &[(LOCK_WAIT, LOCK_WAIT_TEXT)]);
+        let door = LibrarianDoor::new(&s.ctx).unwrap();
+        let main_before = snapshot(&s.main);
+        let me = rec("sess-w");
+
+        for (verb, args, stdin) in [
+            (
+                RewriteVerb::Now,
+                vec!["Lock wait", "--text", "body", "-"],
+                "measuring\n",
+            ),
+            (
+                RewriteVerb::Edit,
+                vec!["Lock wait", "--old", "main body", "--new", "worktree body"],
+                "",
+            ),
+            (RewriteVerb::Close, vec!["Lock wait", "done"], ""),
+        ] {
+            let out = rewrite_for(&door, &me, verb, &args, stdin).await;
+            assert_eq!(out.code, 0, "{out:?}");
+            assert!(out.stdout.contains(PENDING), "{out:?}");
+        }
+
+        let recs = records_in(&s.wt);
+        assert_eq!(
+            recs.iter().map(|r| r.verb.as_str()).collect::<Vec<_>>(),
+            ["now", "edit", "close"],
+            "{recs:?}"
+        );
+        assert!(
+            recs.iter()
+                .all(|r| r.path == LOCK_WAIT && r.session == "sess-w"),
+            "{recs:?}"
+        );
+        assert_eq!(recs[1].pre, recs[0].post, "the chain links");
+        assert_eq!(recs[2].pre, recs[1].post, "the chain links");
+        assert_eq!(
+            recs[2].post,
+            batch::blob_read(&s.wt, LOCK_WAIT).unwrap(),
+            "the chain ends at the working file"
+        );
+        assert!(
+            !s.main.join(batch::BATCH_DIR).exists(),
+            "the main checkout holds no record"
+        );
+        assert_eq!(
+            snapshot(&s.main),
+            main_before,
+            "the main checkout is as it was"
+        );
+    }
+
+    /// A split `add` (an `entry_cap`) in a batched box, in a linked worktree: the index entry and
+    /// every child are recorded, each with the bytes that are on disk after the `**Part of:**` line
+    /// went into the child, so one flush commits them all.
+    // mutation: record the index entry only, or record a child before its `**Part of:**` line.
+    #[tokio::test]
+    async fn a_split_add_in_a_batched_box_records_the_index_and_every_child() {
+        use super::super::door::worktree_testkit::{readme, session_with_readme};
+        let capped = readme("k", "finding, decision", Some("batched")).replace(
+            "initial_status: open\n",
+            "initial_status: open\nentry_cap: 200\n",
+        );
+        assert!(capped.contains("entry_cap: 200"), "{capped}");
+        let s = session_with_readme(&capped, &[]);
+        let door = LibrarianDoor::new(&s.ctx).unwrap();
+        let part = "word ".repeat(22);
+        let body = format!("Intro.\n\n## Part one\n\n{part}\n\n## Part two\n\n{part}\n");
+        assert!(body.len() > 200, "precondition: the body is over the cap");
+
+        let (out, notes) = add_as(
+            &door,
+            &rec("sess-w"),
+            &[
+                "--title",
+                "Two parts",
+                "--kind",
+                "finding",
+                "--text",
+                "body",
+                "-",
+            ],
+            &body,
+            false,
+        )
+        .await;
+
+        assert_eq!(out.code, 0, "{out:?} {notes}");
+        assert!(out.stdout.contains(PENDING), "{out:?}");
+        let dir = s.wt.join("docs/trackers/ledgers/k");
+        let mut filed: Vec<String> = std::fs::read_dir(&dir)
+            .unwrap()
+            .flatten()
+            .map(|e| e.file_name().to_string_lossy().into_owned())
+            .filter(|n| n.ends_with(".md") && n != "readme.md")
+            .map(|n| format!("docs/trackers/ledgers/k/{n}"))
+            .collect();
+        filed.sort();
+        assert_eq!(filed.len(), 3, "an index entry and two children: {filed:?}");
+        let recs = records_in(&s.wt);
+        let mut recorded: Vec<String> = recs.iter().map(|r| r.path.clone()).collect();
+        recorded.sort();
+        assert_eq!(recorded, filed, "every file the split wrote is recorded");
+        for r in &recs {
+            assert_eq!(r.pre, Blob::Absent, "{r:?}");
+            assert_eq!(r.post, batch::blob_read(&s.wt, &r.path).unwrap(), "{r:?}");
+        }
+        let with_part_of = filed
+            .iter()
+            .filter(|p| {
+                std::fs::read_to_string(s.wt.join(p))
+                    .unwrap()
+                    .contains("**Part of:**")
+            })
+            .count();
+        assert_eq!(with_part_of, 2, "each child names its index entry");
     }
 
     /// E6a-R7: the refusal stays word for word where the write gate is closed: the rollback switch

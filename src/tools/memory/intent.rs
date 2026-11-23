@@ -498,21 +498,19 @@ fn refuse_topic_scope_params(action: &str, key: &str, input: &Value) -> anyhow::
 /// Refuses a box write when the call resolves to a linked git worktree and the write cannot run
 /// there, naming the main checkout.
 ///
-/// A write runs in a worktree ([`boxes::box_write_runs_in_a_worktree`]) when the write gate of `doc`
-/// is open for the call (`doc.derived_writes_open`: the checkout has opted in to its derived index
-/// and the rollback switch is not set) and the box is not batched. Then `doc` resolves the box key
-/// and the entry in the worktree's own index and writes the worktree's own file, and the box route
-/// reads the worktree's folder ([`box_root`]).
+/// A write runs in a worktree when the write gate of `doc` is open for the call
+/// (`doc.derived_writes_open`: the checkout has opted in to its derived index and the rollback
+/// switch is not set), whatever the box's `commit` mode. Then `doc` resolves the box key and the
+/// entry in the worktree's own index and writes the worktree's own file, and the box route reads
+/// the worktree's folder ([`box_root`]). This route records and commits nothing for any box, so a
+/// batched box needs no more than an unbatched one.
 ///
 /// Otherwise the write is refused. With the gate closed, the `doc` tool resolves a box key to the
 /// main checkout's readme and an entry id to the main checkout's file, and its `update` writes a
 /// fork of that file into the worktree: the worktree's own copy is replaced by the main body, and
 /// the box, listed from the main checkout's folder, no longer shows the entry, as it never shows
-/// one `add` files under the worktree. A batched box keeps its pending records in the state
-/// directory of the checkout that writes them and only the main checkout flushes them. So no such
-/// box write runs in a worktree, as a topic section verb never writes a topic the main checkout
-/// holds. The batched flag is read from the box's readme in the call's own checkout
-/// ([`boxes::box_is_batched`]).
+/// one `add` files under the worktree. So no box write runs in a worktree, as a topic section verb
+/// never writes a topic the main checkout holds.
 ///
 /// The root is the one the nested `doc` call resolves against (`LibrarianAdapter::call`): the
 /// call's `workspace` pin, else the active project; the worktree test is
@@ -531,8 +529,7 @@ async fn refuse_box_write_in_a_worktree(
     let Some(boxes::LinkedWorktree { checkout, main }) = boxes::linked_worktree(&root) else {
         return Ok(());
     };
-    let root = std::fs::canonicalize(&root).unwrap_or(root);
-    if boxes::box_write_runs_in_a_worktree(doc.derived_writes_open(ctx).await, &root, key) {
+    if doc.derived_writes_open(ctx).await {
         return Ok(());
     }
     let slash = crate::util::fs::to_forward_slash;
