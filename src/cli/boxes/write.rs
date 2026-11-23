@@ -579,9 +579,8 @@ pub(super) fn worktree_refusal(key: &str, verb: &str, wt: &LinkedWorktree) -> Re
         )),
     }
 }
-/// [`worktree_refusal`] as the text of one `NOT DONE`: the reason, then the hint on the next line.
-pub(super) fn worktree_refusal_text(key: &str, verb: &str, wt: &LinkedWorktree) -> String {
-    let r = worktree_refusal(key, verb, wt);
+/// A refusal as the text of one `NOT DONE`: the reason, then the hint on the next line.
+pub(super) fn refusal_text(r: Refusal) -> String {
     match r.hint {
         Some(hint) => format!("{}\n{hint}", r.reason),
         None => r.reason,
