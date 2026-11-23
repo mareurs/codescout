@@ -65,6 +65,17 @@ NOT_CITATIONS = (
     "docs/superpowers/plans/2026-11-23-adr-box.md",
     # The tests of this check plant old `docs/adrs/` paths as fixtures.
     "tests/test_box_adr_check.py",
+    # Recorded output names the path as output: the paths sit inside fenced blocks of tool
+    # output captured at a date (a doc-ref audit count, an `edit_file` repro, a usage.db row
+    # dump). The one prose citation of the first file is in the deleted form.
+    "docs/issues/archive/2026-08-06-audit-doc-refs-misreads-symbol-paths-as-files.md",
+    "docs/issues/archive/2026-09-03-librarian-guard-refuses-text-grammar-while-promising-it-works.md",
+    "docs/research/2026-11-11-usage-stats-latency.md",
+    # Recorded model output names the path as output: eval review runs that
+    # `check_reviews.py score` reads back as scoring input.
+    "docs/evals/data/2026-09-24-review-model-vs-context/runs/s2-claude-cold-1.review.md",
+    "docs/evals/data/2026-09-24-review-model-vs-context/runs/s2-claude-primed-0.review.md",
+    "docs/evals/data/2026-09-24-review-model-vs-context/runs/s2-claude-primed-2.review.md",
 )
 
 ENDED = {"superseded", "dropped"}
