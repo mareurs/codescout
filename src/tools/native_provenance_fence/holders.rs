@@ -67,7 +67,16 @@ pub(super) fn render(
         None => format!("pid {pid} (not running)"),
     };
     let mut parts = Vec::new();
-    if !open.is_empty() {
+    if open.is_empty() {
+        // A cut that found nothing is still a cut: a message with no list would read as "no process
+        // has the file open", which the search did not establish.
+        if open_cut {
+            parts.push(
+                "the search for processes with the file open stopped early and found none"
+                    .to_string(),
+            );
+        }
+    } else {
         let list: Vec<String> = open.iter().map(|(pid, label)| name(*pid, label)).collect();
         let more = if open_cut { ", and more" } else { "" };
         parts.push(format!("open in {}{more}", list.join(", ")));
@@ -274,6 +283,36 @@ not a lock line at all
     #[test]
     fn render_is_empty_when_nothing_was_found_so_the_refusal_reads_as_before() {
         assert_eq!(render(&[], false, &[], false), "");
+    }
+
+    // mutation: `render` drops the cut flag when the list of open files is empty, so a search that
+    // the time limit stopped before it found anything reads as a complete answer.
+    #[test]
+    fn render_says_a_search_that_was_cut_and_found_nothing_stopped_early() {
+        let owners = [(
+            LockOwner {
+                pid: 12,
+                exclusive: false,
+            },
+            None,
+        )];
+        let text = render(&[], true, &owners, false);
+        assert!(
+            text.contains("stopped early and found none"),
+            "a cut with no result must say so: {text}"
+        );
+        assert!(
+            text.contains("pid 12 (not running), shared"),
+            "the owner is still named: {text}"
+        );
+        assert!(
+            !render(&[], false, &owners, false).contains("stopped early"),
+            "a complete search that found none must not claim to be cut"
+        );
+        assert!(
+            render(&[], true, &[], false).contains("stopped early"),
+            "a cut with nothing at all is still not an empty message"
+        );
     }
 
     /// A list cut by its size or by the time limit must say so. A short list that reads as the

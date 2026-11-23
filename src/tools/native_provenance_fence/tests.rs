@@ -197,9 +197,13 @@ fn a_lock_kept_by_a_child_of_a_dead_owner_is_named_as_such() {
     let message = Fence::try_acquire(dir.path()).unwrap_err().to_string();
     let _ = Command::new("kill").arg(child.to_string()).status();
 
+    // The scan of `/proc` has a time limit (`holders.rs`) and walks pids in ascending order, so on a
+    // busy machine it can stop before it reaches this child, the newest process. It then says so, and
+    // that is the whole of what it establishes: the child is named, or the message says the search
+    // stopped early. A miss with no such statement is the failure this test exists for.
     assert!(
-        message.contains(&format!("pid {child}")),
-        "the child that kept the lock must be named: {message}"
+        message.contains(&format!("pid {child}")) || message.contains("stopped early"),
+        "the child that kept the lock must be named, or the search must say it stopped early: {message}"
     );
     assert!(
         message.contains("(not running"),
