@@ -16,7 +16,7 @@ unverified: 'fmt-mine.sh was not run on a file written only through the short fo
 
 ## Summary
 
-`bundled/write_targets.py` reads a `doc` write issued through the shell only when the command is `codescout call doc …` (`_DOOR`, line 235). The short form `codescout doc create|update|move|link …` (landed on `experiments` in `2c8d9675a`) names the same write, and the scan reads it as no write at all: `door_calls` returns `[]` and `static_targets` yields nothing.
+`scripts/write_targets.py` reads a `doc` write issued through the shell only when the command is `codescout call doc …` (`_DOOR`, line 235). The short form `codescout doc create|update|move|link …` (landed on `experiments` in `2c8d9675a`) names the same write, and the scan reads it as no write at all: `door_calls` returns `[]` and `static_targets` yields nothing.
 
 ## Class fit
 
@@ -24,7 +24,7 @@ The class is a selector narrower than the population it names. `_DOOR` selects t
 
 ## Symptom (Effect)
 
-A file written by `codescout doc create --rel-path docs/x.md …` or changed by `codescout doc update <id> …` has no owner in `file-provenance.py`. The file reads `UNKNOWN`, never `MINE`. `bundled/fmt-mine.sh` puts `UNKNOWN` with `SHARED` and `PEER` in the list it refuses (lines 89-91), so it refuses to format such a file even when the session wrote it.
+A file written by `codescout doc create --rel-path docs/x.md …` or changed by `codescout doc update <id> …` has no owner in `file-provenance.py`. The file reads `UNKNOWN`, never `MINE`. `scripts/fmt-mine.sh` puts `UNKNOWN` with `SHARED` and `PEER` in the list it refuses (lines 89-91), so it refuses to format such a file even when the session wrote it.
 
 ## Reproduction
 
@@ -53,7 +53,7 @@ Output, 2026-11-22: the JSON form gives `docs/x.md`; both short-form commands gi
 
 Measured 2026-11-22 over the 819 Claude history files modified since 2026-11-18 (read-only script, scratchpad, not filed): 5 short-form write commands (3 `create`, 2 `update`) from 2 sessions, against 48 JSON-form door writes. The short form is 5 of 53, 9 percent. The count is small because the binary and the prompt that teach the short form reached sessions only on 2026-11-21, and most sessions still run the old ones; it grows with adoption. The scan reads the command text of `Bash` and `run_command` only, so a call made inside a `codescout py` script is in neither count.
 
-The direction of the error is the safe one: the file reads `UNKNOWN`, which the tool never renders as "not mine" (`bundled/file-provenance.py` docstring, line 37). The cost is a false refusal, not a false attribution. This record has not exercised `fmt-mine.sh` on such a file; it read lines 89-91 only.
+The direction of the error is the safe one: the file reads `UNKNOWN`, which the tool never renders as "not mine" (`scripts/file-provenance.py` docstring, line 37). The cost is a false refusal, not a false attribution. This record has not exercised `fmt-mine.sh` on such a file; it read lines 89-91 only.
 
 ## Hypotheses tried
 
@@ -82,7 +82,7 @@ None. Gate on experiments, 2026-11-22: FMT, CLIPPY, LEAN and DEFAULT exit 0, Pyt
 
 ## References
 
-- `bundled/write_targets.py:235` (`_DOOR`), `bundled/write_targets.py:358` (`door_calls`)
+- `scripts/write_targets.py:235` (`_DOOR`), `scripts/write_targets.py:358` (`door_calls`)
 - `src/cli/doc.rs` (`CreateArgs`, `UpdateArgs`, `MoveArgs`, `LinkArgs`)
 - `2c8d9675a`: the short form routed through the door
 - Residual `2026-11-20-door-writes-in-the-real-transcripts-60-days-3-sessions-ran`: a rerun of it needs this fix first

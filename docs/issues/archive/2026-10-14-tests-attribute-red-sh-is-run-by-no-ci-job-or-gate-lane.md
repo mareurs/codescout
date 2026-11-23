@@ -18,7 +18,7 @@ severity: medium
 
 ## Summary
 
-`tests/attribute-red.sh` is the regression suite for `bundled/attribute-red.py`, the engine that names who wrote a dirty file at a red. Nothing runs it. `.github/workflows/ci.yml` and `scripts/gate.sh` do not mention it, so a defect in the engine cannot fail a build. Found while fixing `docs/issues/archive/2026-10-13-attribute-red-compares-a-raw-session-id-with-qualified-owners-so-your-own-write-reads-as-a-peers.md`.
+`tests/attribute-red.sh` is the regression suite for `scripts/attribute-red.py`, the engine that names who wrote a dirty file at a red. Nothing runs it. `.github/workflows/ci.yml` and `scripts/gate.sh` do not mention it, so a defect in the engine cannot fail a build. Found while fixing `docs/issues/archive/2026-10-13-attribute-red-compares-a-raw-session-id-with-qualified-owners-so-your-own-write-reads-as-a-peers.md`.
 
 ## Symptom (Effect)
 
@@ -68,7 +68,7 @@ None. The defect is the missing runner; the suite itself already exists.
 
 ## Workarounds
 
-Run `bash tests/attribute-red.sh` by hand before changing `bundled/attribute-red.py`, `bundled/file-provenance.py` or `bundled/session_context.py`.
+Run `bash tests/attribute-red.sh` by hand before changing `scripts/attribute-red.py`, `scripts/file-provenance.py` or `scripts/session_context.py`.
 
 ## Resume
 
@@ -76,6 +76,6 @@ Closed 2026-10-16. The first CI result of `attribute-red-tests` was green. Nothi
 
 ## References
 
-- `tests/attribute-red.sh`, `bundled/attribute-red.py`
+- `tests/attribute-red.sh`, `scripts/attribute-red.py`
 - `.github/workflows/ci.yml:73-115`
 - `docs/issues/archive/2026-10-13-attribute-red-compares-a-raw-session-id-with-qualified-owners-so-your-own-write-reads-as-a-peers.md`

@@ -70,4 +70,4 @@ The same commit also reads `doc(create)` by its `rel_path` (cases 23a-23c), whic
 ## References
 
 - `docs/issues/2026-09-07-the-stage-log-records-the-stager-so-git-add--A-makes-you-the-owner.md` — the parent record; its § *Limits* names this lookup.
-- `bundled/file-provenance.py` `record_session` — the same decision taken the other way: a subagent record's session is the parent's.
+- `scripts/file-provenance.py` `record_session` — the same decision taken the other way: a subagent record's session is the parent's.

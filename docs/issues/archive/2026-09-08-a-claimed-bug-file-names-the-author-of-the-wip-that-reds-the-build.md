@@ -112,7 +112,7 @@ Not implemented, and the shape is not obvious. Three candidates, cheapest first:
 2. **Widen the claim's key from bug to path.** `claimed_paths` alongside `claimed_by` would let a
    reader go file → session directly. Costs a field and a discipline nobody has today.
 3. **Write-side, and probably the right one:** a red that names a dirty file could resolve the
-   file's author from the socket enumeration + `bundled/file-provenance.py` at failure time and
+   file's author from the socket enumeration + `scripts/file-provenance.py` at failure time and
    say so. That is the mechanism `IC-10` calls `H`-target, and it is the half `Mechanism status:
    shipped (partial)` still records as absent.
 
@@ -124,7 +124,7 @@ tells a router the channel does not exist.
 
 Taken by `ad379a7c` to implement option 3, and **running the reproduction first inverted the
 plan**. Option 3 proposes resolving a red's author *"from the socket enumeration +
-`bundled/file-provenance.py` at failure time"*. Run before writing anything, that probe returned
+`scripts/file-provenance.py` at failure time"*. Run before writing anything, that probe returned
 `UNKNOWN` on every dirty file in this tree — including a bug file written through `doc()` ten
 minutes earlier. **The wiring would have shipped a confident silence into exactly the situation it
 was built for.**
@@ -151,7 +151,7 @@ re-derive them:
   rather than discovering it later.
 
 Claim released to `investigating` rather than `open`: work happened and this section records it.
-### Option 3 built 2026-09-08 — `bundled/attribute-red.py`, wired into `run_command`
+### Option 3 built 2026-09-08 — `scripts/attribute-red.py`, wired into `run_command`
 
 The consumer this file says does not exist now exists. A red that names a file with
 uncommitted changes resolves that file's author and, when they are live, prints the `uds:`

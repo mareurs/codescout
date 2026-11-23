@@ -17,7 +17,7 @@ severity: high
 
 ## Summary
 
-`bundled/fmt-mine.sh` formats the files `bundled/file-provenance.py` attributes to the current session and refuses the rest (CLAUDE.md § *Development Commands*, step 1). The provenance window still starts at the path's **last commit time**, which is the defect in `docs/issues/archive/2026-09-13-file-provenance-reads-a-commit-time-as-proof-the-writes-are-in-head.md` (`d567a429109f6fd8`). That fix shipped item 2, a printed "N write(s) also exist but predate the window" caveat, and deferred items 1 and 3 *"for a follow-up bug if the visibility fix here turns out not to be enough in practice."*
+`scripts/fmt-mine.sh` formats the files `scripts/file-provenance.py` attributes to the current session and refuses the rest (CLAUDE.md § *Development Commands*, step 1). The provenance window still starts at the path's **last commit time**, which is the defect in `docs/issues/archive/2026-09-13-file-provenance-reads-a-commit-time-as-proof-the-writes-are-in-head.md` (`d567a429109f6fd8`). That fix shipped item 2, a printed "N write(s) also exist but predate the window" caveat, and deferred items 1 and 3 *"for a follow-up bug if the visibility fix here turns out not to be enough in practice."*
 
 **It was not enough in practice.** A hunk-split commit of a shared file moves that file's last-commit time past a live peer's still-uncommitted writes. The peer's writes then fall outside the window, the verdict reads `MINE`, and `fmt-mine.sh`, which acts on the verdict and cannot read the caveat, reformatted the peer's uncommitted Rust. This is the incident `fmt-mine.sh` exists to prevent (`docs/issues/archive/2026-09-09-the-documented-gates-first-command-rewrites-every-peers-uncommitted-rust.md`).
 
@@ -37,14 +37,14 @@ The controller verified the restoration: the peer hunk's 167 diff lines are byte
 
 1. Session P edits file F and leaves it uncommitted.
 2. Session S edits a disjoint region of F and commits only its own hunks (index split). F's last-commit time is now later than every one of P's writes.
-3. S writes F again (or any session runs the gate), then runs `./bundled/fmt-mine.sh`.
+3. S writes F again (or any session runs the gate), then runs `./scripts/fmt-mine.sh`.
 4. `file-provenance.py F` scans only writes after F's last commit. It sees S's writes only and returns `MINE`, with the item-2 caveat printed. `fmt-mine.sh` formats F whole, including P's hunk.
 
 The observed intermediate state: right after step 2 and before step 3, `file-provenance.py src/server.rs` returned `UNKNOWN … the worktree is DIRTY for this path and every write on record predates the window … (657 write(s) also exist but predate the window)`. After step 3's writes, the in-window writes were all this session's, so the verdict became `MINE`.
 
 ## Environment
 
-codescout `experiments` at `2884ae0d` / `705bca92`; `bundled/file-provenance.py` and `bundled/fmt-mine.sh` as of those commits; several live sessions sharing the checkout.
+codescout `experiments` at `2884ae0d` / `705bca92`; `scripts/file-provenance.py` and `scripts/fmt-mine.sh` as of those commits; several live sessions sharing the checkout.
 
 ## Root cause
 

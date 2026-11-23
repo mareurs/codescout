@@ -190,7 +190,7 @@ were re-run on the current tree and one was not:
 
 | lane | result | tree |
 |---|---|---|
-| `./bundled/fmt-mine.sh` | **0** | current (08:11) — its earlier refusal named two peer files since landed by `d311762a` |
+| `./scripts/fmt-mine.sh` | **0** | current (08:11) — its earlier refusal named two peer files since landed by `d311762a` |
 | `cargo clippy --workspace --all-targets --features local-embed -- -D warnings` | **0** | current (08:12), 0 warnings |
 | `cargo test --workspace --no-default-features` | **0** (35 ok blocks) | **06:15, NOT re-run** |
 | `cargo test --workspace` | **0** (38 ok blocks, no failures) | current (08:11) |

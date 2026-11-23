@@ -21,10 +21,10 @@ severity: high
 
 ## Summary
 
-`bundled/file-provenance.py` reads Claude Code transcripts to attribute a file to the session
+`scripts/file-provenance.py` reads Claude Code transcripts to attribute a file to the session
 that wrote it. Subagent tool calls do not appear in those transcripts at all — there are **zero**
 `isSidechain: true` records — so every file written by a subagent attributes to nobody.
-`bundled/fmt-mine.sh` consumes that verdict and formats only what it can attribute, so the
+`scripts/fmt-mine.sh` consumes that verdict and formats only what it can attribute, so the
 **mandatory first command of this project's gate cannot format the normal output of this
 project's own `subagent-driven-development` skill — and, measured 2026-09-10, cannot be run at
 all by any OTHER session on the checkout while such work is dirty** (see *The refusal blocks
@@ -34,7 +34,7 @@ sidechain records, which is a documented behaviour the substrate cannot support.
 **Scoped 2026-09-10, correcting this file's own first draft.** The blindness is total — provenance
 sees *no* subagent write — but the **refusal is conditional**: `fmt-mine.sh` runs
 `cargo fmt -- --check` as stage 1 and `exit 0`s there when nothing would be rewritten
-(`bundled/fmt-mine.sh:34-36`, `:80-85`), which its own comment calls *"the overwhelmingly common
+(`scripts/fmt-mine.sh:34-36`, `:80-85`), which its own comment calls *"the overwhelmingly common
 case"*. So the gate only refuses when a subagent-written file **actually needs reformatting**.
 The first draft said *"refuses on all of them"*, which overstated the frequency while getting the
 mechanism right. Witnessed both ways inside one task: SDD Task 1's implementation round hit the
@@ -50,12 +50,12 @@ Observed 2026-09-10 during SDD Task 1 of the parameter-alias-collapse plan. A su
 ran the gate:
 
 ```
-./bundled/fmt-mine.sh
+./scripts/fmt-mine.sh
 → refused: provenance UNKNOWN for the files in question
 ```
 
 ```
-python3 bundled/file-provenance.py src/tools/core/param_alias.rs
+python3 scripts/file-provenance.py src/tools/core/param_alias.rs
 → UNKNOWN   src/tools/core/param_alias.rs
             no record of any session writing this path in the window. That is a
             statement about coverage, NOT about ownership — Bash writes this tool's
@@ -71,8 +71,8 @@ on. It cannot distinguish "nobody wrote this" from "the writer is structurally i
 
 1. Dispatch a subagent that writes a source file via `mcp__codescout__create_file` or
    `edit_code`.
-2. From the controller session, run `python3 bundled/file-provenance.py <that file>`.
-3. → `UNKNOWN`. Then `./bundled/fmt-mine.sh` refuses to format it.
+2. From the controller session, run `python3 scripts/file-provenance.py <that file>`.
+3. → `UNKNOWN`. Then `./scripts/fmt-mine.sh` refuses to format it.
 
 `--all` (unbounded window) does not change the verdict, and the window was `None` anyway: the
 floor is derived from the last commit touching the path (`file-provenance.py:518-524`) and the
@@ -80,7 +80,7 @@ file was untracked.
 
 ## Environment
 
-codescout `0.15.0`, `bundled/file-provenance.py`, `bundled/fmt-mine.sh`.
+codescout `0.15.0`, `scripts/file-provenance.py`, `scripts/fmt-mine.sh`.
 Claude Code transcripts under `$CLAUDE_CONFIG_DIR/projects/<encoded-root>/*.jsonl`.
 Seven Claude sessions share this checkout; `subagent-driven-development` is in active use.
 
@@ -166,7 +166,7 @@ the *subagent* is not. Both stories predict the same observed `UNKNOWN`, and onl
 An SDD fix round wrote `src/tools/core/types.rs` and `src/tools/core/tests.rs`, then ran the gate:
 
 ```
-./bundled/fmt-mine.sh   -> exit 1, REFUSED
+./scripts/fmt-mine.sh   -> exit 1, REFUSED
   src/tools/core/tests.rs  classified UNKNOWN
   "no record of any session writing this path in the window... 28 write(s) exist
    but predate the window; re-run with --all to see them"
@@ -206,9 +206,9 @@ it does not.
 
 ### The gate's first command is the consumer
 
-`bundled/fmt-mine.sh:73` sets `PROVENANCE="${FMT_MINE_PROVENANCE:-$ROOT/bundled/file-provenance.py}"`
+`scripts/fmt-mine.sh:73` sets `PROVENANCE="${FMT_MINE_PROVENANCE:-$ROOT/scripts/file-provenance.py}"`
 and invokes it at `:124`. So the mandatory first gate command inherits this blind spot directly.
-`CLAUDE.md` § *Development Commands* states the script *"formats what `bundled/file-provenance.py`
+`CLAUDE.md` § *Development Commands* states the script *"formats what `scripts/file-provenance.py`
 attributes to you and **refuses** the rest"* — which, for subagent output, is everything it is
 asked to format, on the rounds where anything needs formatting at all.
 
@@ -332,7 +332,7 @@ saying so — a fixture invented from the description would have been the fourth
 cause taken through a source that could not falsify it.
 
 **Verified beyond the suite:** A/B against HEAD's scanner on files a real subagent wrote that
-morning (see § Fix), plus the live gate — `./bundled/fmt-mine.sh` refused correctly and named a
+morning (see § Fix), plus the live gate — `./scripts/fmt-mine.sh` refused correctly and named a
 reachable live peer.
 ## Workarounds
 
@@ -357,9 +357,9 @@ not share the first one's window — here, `find` instead of the module's own gl
 agreed here because all three were the same reading.
 ## References
 
-- `bundled/file-provenance.py:58-69` — the selector, which is correct.
-- `bundled/file-provenance.py:450-452` — the unreachable sidechain comment.
-- `bundled/fmt-mine.sh:73,124` — the consumer, and the gate's first command.
+- `scripts/file-provenance.py:58-69` — the selector, which is correct.
+- `scripts/file-provenance.py:450-452` — the unreachable sidechain comment.
+- `scripts/fmt-mine.sh:73,124` — the consumer, and the gate's first command.
 - `CLAUDE.md` § *Development Commands* — the "refuses the rest" contract and the no-`--force` rule.
 - `docs/issues/archive/2026-09-07-file-provenance-reads-bash-but-not-codescouts-own-shell.md` and
   `docs/issues/archive/2026-09-08-the-provenance-selector-kept-the-pre-rename-tool-name.md` —

@@ -242,7 +242,7 @@ written by this session. The split was verified rather than assumed — the stag
 rustfmt-clean, which a mangled apply would not be, and the owned hunks reference none of the
 identifiers the other's introduce.
 
-**Whose they are is deliberately not named.** `bundled/file-provenance.py` reported this file
+**Whose they are is deliberately not named.** `scripts/file-provenance.py` reported this file
 `MINE` with no peer listed, both before and after those hunks were in the tree — `MINE` fires on
 `not peers`, i.e. *no peer detected* (`:550`), and the coverage caveat is attached only to the
 `UNKNOWN` branch. The obvious candidate was eliminated positively (all 8 of their commits checked

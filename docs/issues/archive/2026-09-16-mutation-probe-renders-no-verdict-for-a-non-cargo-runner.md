@@ -30,8 +30,8 @@ suite is `INCONCLUSIVE` however decisive the result was.
 ## Symptom (Effect)
 
 Measured 2026-09-16 while fixing `857ccb33f26c7363`. Six mutations of
-`bundled/file-provenance.py`, each run as
-`mutation-probe.sh --file bundled/file-provenance.py --find … -- bash tests/file-provenance.sh`.
+`scripts/file-provenance.py`, each run as
+`mutation-probe.sh --file scripts/file-provenance.py --find … -- bash tests/file-provenance.sh`.
 
 All six returned `INCONCLUSIVE`. Four were decisive **kills** and two decisive **survivals**,
 and the discriminator was sitting in the same captured output the probe declined to
@@ -44,7 +44,7 @@ refusal is indistinguishable from the three causes it does name.
 ## Reproduction
 
 ```
-./scripts/mutation-probe.sh --file bundled/file-provenance.py \
+./scripts/mutation-probe.sh --file scripts/file-provenance.py \
     --find 'if floor and records:' --replace 'if floor:' \
     -- bash tests/file-provenance.sh
   -> passed=152 failed=1            # the suite's own verdict: KILLED

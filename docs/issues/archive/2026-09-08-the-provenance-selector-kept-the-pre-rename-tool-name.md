@@ -18,7 +18,7 @@ severity: high
 
 ## Summary
 
-`bundled/file-provenance.py` answers *"which session wrote this working-tree file?"* — the
+`scripts/file-provenance.py` answers *"which session wrote this working-tree file?"* — the
 positive identifier `CLAUDE.md` § *Reaching a Peer Session* sends you to when a shared-`target/`
 red carries no author. It matches tool names in Claude Code transcripts.
 
@@ -43,7 +43,7 @@ when written and had been dead for six days.
 ## Reproduction
 
 ```
-$ ./bundled/file-provenance.py --all docs/issues/<a file you just wrote through doc()>
+$ ./scripts/file-provenance.py --all docs/issues/<a file you just wrote through doc()>
 UNKNOWN   docs/issues/...
           no record of any session writing this path in the window.
 ```
@@ -85,7 +85,7 @@ tuple. Nothing asked *"which other selectors name a tool?"*, so this one sat fiv
 
 That is the argument for the gate rather than a second local repair, and it is the § *Observer
 Blindness* ladder read literally: **an instance fix is not a class fix.** The population was
-three files (`bundled/file-provenance.py`, `scripts/probe_guide_injection.py`,
+three files (`scripts/file-provenance.py`, `scripts/probe_guide_injection.py`,
 `scripts/probe_guide_section_use.py`) plus `tests/file-provenance.sh`, and it is enumerable by
 the same grep that finds the defect — which is exactly why leaving it to the next reader's
 noticing was the wrong remedy. A trigger the model must notice is a policy, not a mechanism

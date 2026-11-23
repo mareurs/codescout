@@ -13,7 +13,7 @@ severity: low
 ---
 
 ## Summary
-`activated_tree` in `bundled/file-provenance.py` reads the `path` of a `workspace(action="activate")` call as a filesystem path. The tool also accepts a **workspace project id** there (its own schema: "project path or workspace project id"), and an id is not a path. After an id activation the script's idea of "the active tree" is `<active>/<id>`, a directory that usually does not exist, so every later relative codescout write is attributed to a phantom path. A second call site resolves the same value against the script's own working directory.
+`activated_tree` in `scripts/file-provenance.py` reads the `path` of a `workspace(action="activate")` call as a filesystem path. The tool also accepts a **workspace project id** there (its own schema: "project path or workspace project id"), and an id is not a path. After an id activation the script's idea of "the active tree" is `<active>/<id>`, a directory that usually does not exist, so every later relative codescout write is attributed to a phantom path. A second call site resolves the same value against the script's own working directory.
 
 ## Symptom (Effect)
 Measured 2026-10-01 by running the real tool against throwaway repos and synthetic transcripts (recipe below). Each BUG row has a CONTROL that differs only in how the activation is spelled:
@@ -32,7 +32,7 @@ Measured 2026-10-01 by running the real tool against throwaway repos and synthet
 ## Reproduction
 The premise (that codescout really moves the active project to the member's ROOT, not to `<active>/<id>`) was checked on the live server: `workspace(action="activate", path="codescout-embed")` returned `project_root: .../codescout/crates/codescout-embed`, and the response's own banner read "paths are relative to .../crates/codescout-embed". The home project was restored right after.
 
-Then, with `$TOOL` = `bundled/file-provenance.py`, in a throwaway repo (git init, two tracked files `src/main.rs` and `crates/codescout-embed/src/lib.rs`, both made dirty) and a fake `HOME` holding the transcript under `.claude-t/projects/<repo path with every non-alphanumeric byte replaced by "-">/<session>.jsonl` (the fixture shape of `tests/file-provenance.sh`):
+Then, with `$TOOL` = `scripts/file-provenance.py`, in a throwaway repo (git init, two tracked files `src/main.rs` and `crates/codescout-embed/src/lib.rs`, both made dirty) and a fake `HOME` holding the transcript under `.claude-t/projects/<repo path with every non-alphanumeric byte replaced by "-">/<session>.jsonl` (the fixture shape of `tests/file-provenance.sh`):
 ```python
 # one record per tool call, as real transcripts carry them
 rec = lambda name, inp, sid=ME: {"type": "assistant", "cwd": MAIN, "sessionId": sid,
@@ -49,7 +49,7 @@ write_jsonl(session_file, [rec("mcp__codescout__workspace", {"action": "activate
 ```
 
 ## Environment
-`bundled/file-provenance.py` at `origin/experiments` (`6115958f`); `python3` on Linux; workspace of two projects, `codescout` (root `.`) and `codescout-embed` (root `crates/codescout-embed`).
+`scripts/file-provenance.py` at `origin/experiments` (`6115958f`); `python3` on Linux; workspace of two projects, `codescout` (root `.`) and `codescout-embed` (root `crates/codescout-embed`).
 
 ## Root cause
 One value, `inp["path"]`, is in a namespace with two kinds of names (a filesystem path, or a workspace project id) and `activated_tree` models one of them. Three consequences, at two call sites:
@@ -60,7 +60,7 @@ One value, `inp["path"]`, is in a namespace with two kinds of names (a filesyste
 It works by accident when the id equals the project's root directory name directly under the active root (`<root>/<id>` then really is the project root). Nothing in the code records that as the assumption.
 
 ## Evidence
-The table above; the live activation response quoted in Reproduction; the two call sites in `bundled/file-provenance.py` (`scan` and `session_activations`) and the body of `activated_tree`. The codescout workspace-state guide states the server's own disambiguation rule: a bare token with no `/` is a project id (a focus switch), anything else is a path.
+The table above; the live activation response quoted in Reproduction; the two call sites in `scripts/file-provenance.py` (`scan` and `session_activations`) and the body of `activated_tree`. The codescout workspace-state guide states the server's own disambiguation rule: a bare token with no `/` is a project id (a focus switch), anything else is a path.
 
 ## Hypotheses tried
 - *Is it only the first call site?* No: case C isolates the second. The subagent file carries no activation of its own, so `scan()`'s base is correct there and the `UNKNOWN` can only come from `parent_activated`.

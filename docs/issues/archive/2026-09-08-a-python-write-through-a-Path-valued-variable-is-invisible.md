@@ -17,7 +17,7 @@ severity: medium
 
 **Found:** 2026-09-08, while picking up the residual `ad379a7c` handed over after
 `docs/issues/archive/2026-09-07-file-provenance-reads-bash-but-not-codescouts-own-shell.md`.
-**Affects:** `bundled/file-provenance.py` — `PY_WRITE_VAR` and the assignment resolver
+**Affects:** `scripts/file-provenance.py` — `PY_WRITE_VAR` and the assignment resolver
 inside `python_write_targets()`.
 
 ## Summary

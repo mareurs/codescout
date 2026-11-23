@@ -75,7 +75,7 @@ uncommitted half: `audit_log` is the one instrument that looks like it answers
 authorship for an artifact that has never been committed, and it does not. It
 fails in the class's signature way — a plausible name, not an error.
 
-It also compounds with `bundled/file-provenance.py`, whose `UNKNOWN` is loudly
+It also compounds with `scripts/file-provenance.py`, whose `UNKNOWN` is loudly
 labelled *"a statement about coverage, NOT about ownership"*. A reader who
 correctly refuses to read `UNKNOWN` as unowned then reaches for `audit_log` as the
 second opinion — and gets a **name**, which reads as the stronger answer. Two

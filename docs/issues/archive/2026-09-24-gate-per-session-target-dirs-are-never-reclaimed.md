@@ -136,7 +136,7 @@ capturing it. Unprivileged `btrfs subvolume create` has not been verified here.
 
 ## Tests added
 
-`tests/gate-slot.sh` drives the real `scripts/gate.sh`. It uses a stub `cargo` on `PATH` that records the `CARGO_TARGET_DIR` each lane saw, a stub `bundled/fmt-mine.sh` in a fake checkout, and a temp `HOME` plus `CODESCOUT_GATE_POOL`, so no run can touch the real cache. There are 14 assertions in six cases:
+`tests/gate-slot.sh` drives the real `scripts/gate.sh`. It uses a stub `cargo` on `PATH` that records the `CARGO_TARGET_DIR` each lane saw, a stub `scripts/fmt-mine.sh` in a fake checkout, and a temp `HOME` plus `CODESCOUT_GATE_POOL`, so no run can touch the real cache. There are 14 assertions in six cases:
 
 - **A:** an empty pool leases `slot-0` for all three lanes.
 - **B:** a later run from a different session reuses `slot-0`, leaving one tree.

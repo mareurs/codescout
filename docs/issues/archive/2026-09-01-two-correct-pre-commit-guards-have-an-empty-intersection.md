@@ -218,7 +218,7 @@ same 51 days.**
 
 **ANSWERED 2026-09-16 — `ledger-counts` DOES route, and by a better instrument than
 `foreign-index`.** Five of its refusal branches carry the form *"IF YOU DID NOT TOUCH X, THIS IS
-NOT YOUR DEFECT"*, name `python3 bundled/file-provenance.py <path>` as the way to reach the
+NOT YOUR DEFECT"*, name `python3 scripts/file-provenance.py <path>` as the way to reach the
 owner, and put an ANSWERABLE question to them with its answers enumerated — *"landing now" or
 "backed out"*, *"yes, not yet, or I will revert it"* — alongside *"waiting clears nothing on its
 own: the index moves only when somebody stages"*. Pinned by

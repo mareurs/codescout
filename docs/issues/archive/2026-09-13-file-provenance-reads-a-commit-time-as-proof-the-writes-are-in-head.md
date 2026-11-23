@@ -16,7 +16,7 @@ severity: high
 
 ## Summary
 
-`bundled/file-provenance.py` defaults its scan window to the target path's **last commit
+`scripts/file-provenance.py` defaults its scan window to the target path's **last commit
 time** (`last_commit_time`, `git log -1 --format=%cI -- <path>`), discarding older writes
 on the reasoning quoted in its own docstring: *"Writes older than that are baked into
 HEAD."*
@@ -35,7 +35,7 @@ this path is safe." Produced this way it licenses exactly the capture documented
 Two things make it expensive rather than untidy:
 
 - The `[cs-hint]` on `edit_file` routes readers to this script **by name** for this
-  question — *"To find out whose: ./bundled/file-provenance.py <path>"* — so the
+  question — *"To find out whose: ./scripts/file-provenance.py <path>"* — so the
   misleading verdict sits at the end of the documented path.
 - `UNKNOWN` warns about the window and counts what it hid
   (*"(N write(s) exist but predate the window; re-run with --all to see them)"*).
@@ -50,7 +50,7 @@ Observed 2026-09-13 on `src/librarian/catalog/augmentation.rs`, carrying an unco
 lines of mine in it:
 
 ```
-$ ./bundled/file-provenance.py src/librarian/catalog/augmentation.rs
+$ ./scripts/file-provenance.py src/librarian/catalog/augmentation.rs
 MINE      src/librarian/catalog/augmentation.rs
           window: writes at or after 2026-09-12T17:00:35+00:00
           written by THIS session (8bd791df)
@@ -72,7 +72,7 @@ anyone, committed or not — is invisible to the default invocation.
 Control, same tool and run, on a path with no in-window writes:
 
 ```
-$ ./bundled/file-provenance.py src/librarian/server.rs
+$ ./scripts/file-provenance.py src/librarian/server.rs
 UNKNOWN   src/librarian/server.rs
           no record of any session writing this path in the window …
           (2 write(s) exist but predate the window; re-run with --all to see them)
@@ -80,13 +80,13 @@ UNKNOWN   src/librarian/server.rs
 
 ## Environment
 
-Tree at `34a0beb1`+ on `experiments`; `bundled/file-provenance.py`, default (no `--all`);
+Tree at `34a0beb1`+ on `experiments`; `scripts/file-provenance.py`, default (no `--all`);
 34 files under `src/` carrying the uncommitted rename, `LibrarianRecoverableError` present
 nowhere at HEAD.
 
 ## Root cause
 
-`last_commit_time` (`bundled/file-provenance.py:512-517`) returns the path's last commit
+`last_commit_time` (`scripts/file-provenance.py:512-517`) returns the path's last commit
 timestamp and `main` uses it as the default `since`. The docstring states the assumption
 outright — *"Writes older than that are baked into HEAD"* — which holds for a solo
 checkout and fails for a shared one, because a commit's **time** says nothing about whose
@@ -108,7 +108,7 @@ stated justification is absent from the commit it rests on".
 - **"MCP-tool writes are a second blind spot"** — **rejected, and recording it because it
   is the plausible wrong fix.** Raised by a peer who observed that `fmt-mine.sh`'s
   provenance check recognised none of their 33 rename-touched files, all written via
-  codescout's `edit_code`. But `CS_WRITE_TOOLS` (`bundled/file-provenance.py:72-80`)
+  codescout's `edit_code`. But `CS_WRITE_TOOLS` (`scripts/file-provenance.py:72-80`)
   contains `mcp__codescout__edit_code`, `edit_file`, `edit_markdown` and four legacy
   aliases. Tool-name recognition is not the gap; the commit-time cutoff explains their
   observation without it. Chasing the MCP hypothesis would have added recognition for
@@ -153,7 +153,7 @@ warnings` clean; lean lane (`cargo test --workspace --no-default-features`) **35
 failed**; default lane (`cargo test --workspace`) **5469 passed, 2 failed** — both failures in
 `librarian::tools::audit_doc_refs::parser::tests` (fence-line attribution), a file this fix
 never touches. Checked, not assumed: `git status` showed `src/librarian/tools/audit_doc_refs/parser.rs`
-already dirty, and `./bundled/file-provenance.py --all` on it — the very tool this bug is
+already dirty, and `./scripts/file-provenance.py --all` on it — the very tool this bug is
 about — returned `PEER`, naming a different, live, `busy` session as the writer. Using this
 fix to clear itself for commit is the reproduction this bug file argues for, run for real.
 

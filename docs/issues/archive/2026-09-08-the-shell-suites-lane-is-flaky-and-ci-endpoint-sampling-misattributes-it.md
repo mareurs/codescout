@@ -129,7 +129,7 @@ adjacent samples can span a dozen commits from several sessions.
 ## References
 
 - `tests/hooks-discrimination.sh:158-165` (the three assertions), `:76-88` (`new_repo`'s own shim)
-- `scripts/post-index-change-stage-log.sh`, `bundled/file-provenance.py` (`owner_of`)
+- `scripts/post-index-change-stage-log.sh`, `scripts/file-provenance.py` (`owner_of`)
 - `docs/plans/2026-09-06-stale-ledger-and-shared-state-fix-queue.md` § 3c — the CI-signal
   section this instantiates: *read `conclusion`, never `status`*, and the aggregate-vs-distribution point
 - CLAUDE.md § *Testing Discipline* — a count of a defect population must arrive with its unit

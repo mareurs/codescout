@@ -190,7 +190,7 @@ third party, state the field: `sessionId 9716a130`, not `codescout-17`.
 >
 > So a PID is stable only *within a process lifetime*, which is a boundary shorter than the
 > session and one this file published without. **The consequence runs the useful way:**
-> `.git/session-stage-log` and `bundled/file-provenance.py` are both keyed on sessionId, so
+> `.git/session-stage-log` and `scripts/file-provenance.py` are both keyed on sessionId, so
 > that peer's rows kept attributing to it correctly across the restart. Only *addressability*
 > broke — anyone holding the old socket path or the old name had a dead handle. Attribution
 > survived precisely because it does not use the two fields that decayed.

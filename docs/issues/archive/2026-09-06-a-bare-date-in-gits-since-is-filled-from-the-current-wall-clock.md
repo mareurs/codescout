@@ -163,9 +163,9 @@ Swept 2026-09-06 at `c9e6cb6b`:
   option, never forwarded to git**: `probe_librarian_scope.py` and `probe_entry_read_grain.py`
   filter `usage.db` rows, `probe-caveat-density.py` takes a `YYYY-MM` era floor over bug
   files, `probe_guide_section_use.py` filters session-file mtimes, and
-  `bundled/file-provenance.py` — the instrument `CLAUDE.md` and
+  `scripts/file-provenance.py` — the instrument `CLAUDE.md` and
   `docs/conventions/shared-checkout-commit-sequence.md` both name for attribution — routes
-  `--since` through its own `_key()` at `bundled/file-provenance.py:330-331`.
+  `--since` through its own `_key()` at `scripts/file-provenance.py:330-331`.
 
 So no shipped instrument is wrong today. The exposure is **ad-hoc measurement by a session
 or a human**, which is how it was found: this session computed a duplicate-trailer ratio as
@@ -213,7 +213,7 @@ instrument for a hazard with zero live in-tree instances.
 
 ## References
 
-- `bundled/file-provenance.py:325-334` — the sweep's most load-bearing negative, since this
+- `scripts/file-provenance.py:325-334` — the sweep's most load-bearing negative, since this
   is the attribution instrument `CLAUDE.md` names.
 - `docs/trackers/issue-clusters/IC-18-selector-narrower-than-its-population.md` — the class.
 - `docs/PROBES.md` — the reading surface the remedy belongs on.

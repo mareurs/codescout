@@ -11,14 +11,14 @@ owner: marius
 related:
 - '91b5ffce06ede31a'
 severity: low
-unverified: 'CLEARED 2026-11-10. Was: the provenance verdict for a mux-written Cargo.lock was read from bundled/file-provenance.py, not run end to end. M3 ran it: UNKNOWN. Still true: the write itself was measured once, in a scratch workspace, not in this checkout.'
+unverified: 'CLEARED 2026-11-10. Was: the provenance verdict for a mux-written Cargo.lock was read from scripts/file-provenance.py, not run end to end. M3 ran it: UNKNOWN. Still true: the write itself was measured once, in a scratch workspace, not in this checkout.'
 ---
 
 # BUG: a language-server descendant rewrites the tracked Cargo.lock with no tool call, so no session is recorded as its writer
 
 ## Summary
 
-When a session adds a path dependency to a `Cargo.toml`, the `cargo check` that rust-analyzer starts below the codescout mux rewrites the tracked `Cargo.lock`. No tool call of any session writes that file. `bundled/file-provenance.py` keeps no record of a writer, so by the code the path reads `UNKNOWN`. No mechanical consequence was found: `bundled/fmt-mine.sh` handles only `.rs` files. Severity is low.
+When a session adds a path dependency to a `Cargo.toml`, the `cargo check` that rust-analyzer starts below the codescout mux rewrites the tracked `Cargo.lock`. No tool call of any session writes that file. `scripts/file-provenance.py` keeps no record of a writer, so by the code the path reads `UNKNOWN`. No mechanical consequence was found: `scripts/fmt-mine.sh` handles only `.rs` files. Severity is low.
 
 ## Class fit
 
@@ -55,12 +55,12 @@ Measured 2026-11-09 (`strace -f` of the mux): pid 768298 ran `cargo check --work
 
 Why cargo rewrote the file is inferred, not measured: the lock file no longer matched the changed manifest.
 
-On the provenance side, measured 2026-11-10: `grep` over `scripts/*.py` finds no cargo-aware attribution rule, and the only `Cargo.lock` hit is `scripts/architecture-boundary-probe.py`. The branch that prints `UNKNOWN` for a dirty path with no recorded writer is at `bundled/file-provenance.py:1168`. That branch states that absence of a record is a statement about coverage, not about ownership.
+On the provenance side, measured 2026-11-10: `grep` over `scripts/*.py` finds no cargo-aware attribution rule, and the only `Cargo.lock` hit is `scripts/architecture-boundary-probe.py`. The branch that prints `UNKNOWN` for a dirty path with no recorded writer is at `scripts/file-provenance.py:1168`. That branch states that absence of a record is a statement about coverage, not about ownership.
 
 ## Evidence
 
 - M2 text: `docs/issues/archive/2026-11-09-fmt-mine-is-refused-for-as-long-as-the-rust-analyzer-mux-lives-because-it-inherits-the-provenance-lock.md`, line 109.
-- `bundled/fmt-mine.sh:91` drops `SHARED`, `PEER` and `UNKNOWN` paths, but receives only `.rs` files, so `Cargo.lock` does not reach it.
+- `scripts/fmt-mine.sh:91` drops `SHARED`, `PEER` and `UNKNOWN` paths, but receives only `.rs` files, so `Cargo.lock` does not reach it.
 - `docs/conventions/shared-checkout-commit-sequence.md` does not mention `UNKNOWN`. No convention in `docs/conventions/*.md`, `docs/RELEASE.md` or `scripts/*.sh` says what a session does with a dirty `Cargo.lock`, except `docs/RELEASE.md:42` (`git add Cargo.toml Cargo.lock` in the release step).
 
 ## Hypotheses tried
@@ -71,7 +71,7 @@ None yet.
 
 Not fixed, by decision on 2026-11-10: wontfix.
 
-Reason, from M3: `bundled/file-provenance.py` already gives the honest answer. A lock file that no session wrote reads `UNKNOWN`, and its text says that absence of a record is a statement about coverage and must not be read as "not mine". The manifest the session did write reads `MINE`. No mechanical consequence was found: `bundled/fmt-mine.sh` receives only `.rs` files, and no convention acts on `UNKNOWN` for `Cargo.lock`.
+Reason, from M3: `scripts/file-provenance.py` already gives the honest answer. A lock file that no session wrote reads `UNKNOWN`, and its text says that absence of a record is a statement about coverage and must not be read as "not mine". The manifest the session did write reads `MINE`. No mechanical consequence was found: `scripts/fmt-mine.sh` receives only `.rs` files, and no convention acts on `UNKNOWN` for `Cargo.lock`.
 
 The options that were open, and why none was taken:
 
@@ -94,11 +94,11 @@ Before committing a manifest change, read `git diff Cargo.lock`. If the change o
 
 CLOSED 2026-11-10 as wontfix. Read § Fix for the reason and the reopen trigger. Everything below is the historical record.
 
-M3, 2026-11-10: a throwaway test in the session scratchpad (`test_m3_cargo_lock.py`) used the fixtures of `tests/test_harness_provenance.py`. It committed `Cargo.toml` and `Cargo.lock`, then wrote both on disk. One recorded `Write` named `Cargo.toml`. Nothing recorded the lock file. The real `bundled/file-provenance.py` printed `MINE      Cargo.toml` and `UNKNOWN   Cargo.lock`. Its text for `Cargo.lock` says that absence of a record is a statement about coverage and must not be read as "not mine".
+M3, 2026-11-10: a throwaway test in the session scratchpad (`test_m3_cargo_lock.py`) used the fixtures of `tests/test_harness_provenance.py`. It committed `Cargo.toml` and `Cargo.lock`, then wrote both on disk. One recorded `Write` named `Cargo.toml`. Nothing recorded the lock file. The real `scripts/file-provenance.py` printed `MINE      Cargo.toml` and `UNKNOWN   Cargo.lock`. Its text for `Cargo.lock` says that absence of a record is a statement about coverage and must not be read as "not mine".
 
 Not established: whether the cargo run was rust-analyzer's build-script pass or flycheck, any other language server, a crate with a `build.rs`, and more than one run of M2.
 
 ## References
 
 - Archived bug `91b5ffce06ede31a`, measurement M2.
-- `bundled/file-provenance.py:1168`, `bundled/fmt-mine.sh:91`.
+- `scripts/file-provenance.py:1168`, `scripts/fmt-mine.sh:91`.

@@ -3513,7 +3513,7 @@ mod tests {
     /// CLAUDE.md § Development Commands and
     /// `docs/issues/archive/2026-08-30-shared-target-dir-feature-clobber-reds-the-cli-tests.md`.
     ///
-    /// **Step 1 changed on 2026-09-09** from `cargo fmt` to `./bundled/fmt-mine.sh`, and
+    /// **Step 1 changed on 2026-09-09** from `cargo fmt` to `./scripts/fmt-mine.sh`, and
     /// this test moved with the sentence rather than being deleted, per that section's own
     /// instruction. The reason for the substitution is in the section; the reason it is
     /// pinned here is unchanged — the gate is the contract every session pays on every

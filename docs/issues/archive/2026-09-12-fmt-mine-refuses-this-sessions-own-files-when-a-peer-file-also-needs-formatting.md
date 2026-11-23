@@ -9,7 +9,7 @@ tags:
 
 ## Summary
 
-`bundled/fmt-mine.sh` is the gate's mandated step 1. When the set of files needing
+`scripts/fmt-mine.sh` is the gate's mandated step 1. When the set of files needing
 formatting contains **both** this session's files and a peer's, it refuses **all of them**
 and exits 1 — this session's own files included. `$MINE` is computed at `:146` and then
 never read on the refusal path (`:150-181`), which returns before the formatting branch at
@@ -25,7 +25,7 @@ reader rather than merely blocking them.
 ## Symptom (Effect)
 
 ```
-$ ./bundled/fmt-mine.sh
+$ ./scripts/fmt-mine.sh
 fmt-mine: REFUSED — these need formatting and are not this session's to write:
 MINE      src/tools/symbol/symbols.rs
           written by THIS session (b80a27d4)
@@ -59,7 +59,7 @@ Observed 2026-09-12 on `experiments`, during an ordinary gate run.
 1. Have an uncommitted `.rs` file of your own that needs formatting.
 2. Have any peer hold an uncommitted `.rs` file that also needs formatting. (Not
    contrived — it was `tests/doc_tool_refs.rs`, mid-edit by a live session.)
-3. `./bundled/fmt-mine.sh` → `exit 1`, nothing formatted, message as above.
+3. `./scripts/fmt-mine.sh` → `exit 1`, nothing formatted, message as above.
 4. `rustfmt --edition 2021 <your file>` → formats only yours, gate proceeds.
 
 **Precondition that decays:** step 2 requires a peer to be holding an unformatted file at
@@ -69,7 +69,7 @@ correct — a reader who meets that will conclude the bug is gone.
 
 ## Environment
 
-`bundled/fmt-mine.sh` at `2caf55c5` onwards. Shared checkout, several concurrent sessions.
+`scripts/fmt-mine.sh` at `2caf55c5` onwards. Shared checkout, several concurrent sessions.
 Not reproducible on a solo checkout, which is most of why it survived its own 29-assertion
 suite: the suite stubs attribution via `FMT_MINE_PROVENANCE` and can construct a
 PEER-only or a MINE-only scan, but a MIXED scan is the case nobody wrote.
@@ -99,7 +99,7 @@ directly below, and which then routes to the wide command while the narrow one i
 in the script. If the behaviour is intended, the text is still wrong.
 
 Its own bug file (`1d32d341e4c7ada0` § Fix) describes the design as *"formats only the
-files `bundled/file-provenance.py` attributes to this session and refuses the rest"* —
+files `scripts/file-provenance.py` attributes to this session and refuses the rest"* —
 which is the partial-success reading, not the wholesale one. So the documentation and the
 code disagree about which of the two this is.
 
@@ -108,7 +108,7 @@ code disagree about which of the two this is.
 
 **On "is the wholesale refusal deliberate?":** the ruling exists, in a surface this file did
 not check. `CLAUDE.md:38` states the contract as *"The script formats what
-`bundled/file-provenance.py` attributes to you and **refuses** the rest"* — two actions in
+`scripts/file-provenance.py` attributes to you and **refuses** the rest"* — two actions in
 one run, not a choice between them — and it is the document every session is served at
 startup. With `1d32d341e4c7ada0` saying the same, that is two independent documents against
 the code, which makes this a defect rather than an open question. § Fix option 2.
@@ -209,4 +209,4 @@ out-of-scope for a bug about the script's own text.
 
 - `1d32d341e4c7ada0` — the bug this script mitigates, and the one its own suggested remedy
   re-admits.
-- `bundled/fmt-mine.sh:146-181`, `:211`.
+- `scripts/fmt-mine.sh:146-181`, `:211`.
