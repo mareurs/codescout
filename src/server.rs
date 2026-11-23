@@ -18123,14 +18123,19 @@ mod guide_hint_tests {
             "one topic per call — the spent pointer must not ride along again"
         );
     }
-    /// Every write to a tracker names the file it landed on, and ships the librarian's section.
+    /// Every write to a tracker names the file it landed on, and ships the librarian's section
+    /// for its shape.
     ///
     /// The result a write returns must name the path the router reads: until 2026-10-17
     /// `append_entry`, `update_entry`, `augment` and `link` answered `{id, ...}` or the bare
     /// `"ok"`, so a result-based topic could never be chosen for them. The create that makes the
     /// tracker has already shipped the whole `tracker-conventions` guide, so each write below
     /// finds that topic spent and falls through to the librarian's declaration for its shape
-    /// (see `the_fallback_for_every_routed_write_is_the_librarians_declaration`).
+    /// (see `the_fallback_for_every_routed_write_is_the_librarians_declaration`): the entry
+    /// section for `append_entry`, § Augmentation Lifecycle for `augment`, § Changing ONE entry
+    /// for `update_entry` and § graph for `link`, each asserted by a sentence of its body. A
+    /// session's FIRST augment is the exception, and is pinned in
+    /// `the_first_augment_of_a_session_ships_the_small_guide_and_the_second_the_librarians_section`.
     ///
     /// Mutations that must kill this: `write_target_id` returning `None` for an action (that
     /// step dies); `name_the_target` not resolving.
@@ -18186,9 +18191,16 @@ mod guide_hint_tests {
             "augment must name the tracker it wrote, got {:?}",
             primary(&out)
         );
-        assert!(!content_carries_guide_body(&out, "tracker-conventions"));
+        assert!(
+            guide_blocks(&out)
+                .join("")
+                .contains("Augmentation attaches a persistent prompt to any artifact.")
+                && !content_carries_guide_body(&out, "tracker-conventions"),
+            "augment after the create ships the librarian's § Augmentation Lifecycle, got: {}",
+            render_content(&out)
+        );
 
-        // update_entry -> names the tracker.
+        // update_entry -> names the tracker, and ships § Changing ONE entry.
         let out = call_tool(
             &server,
             "doc",
@@ -18225,7 +18237,13 @@ mod guide_hint_tests {
             "update_entry must name the tracker it wrote, got {:?}",
             primary(&out)
         );
-        assert!(!content_carries_guide_body(&out, "tracker-conventions"));
+        assert!(
+            guide_blocks(&out).join("").contains(
+                "A params patch replaces an entry collection; it does not merge into it."
+            ) && !content_carries_guide_body(&out, "tracker-conventions"),
+            "update_entry ships the librarian's § Changing ONE entry, got: {}",
+            render_content(&out)
+        );
 
         // link -> the path named is the SOURCE the link was written on.
         let other = primary(
@@ -18259,7 +18277,14 @@ mod guide_hint_tests {
             "link must name the artifact it wrote on, got {:?}",
             primary(&out)
         );
-        assert!(!content_carries_guide_body(&out, "tracker-conventions"));
+        assert!(
+            guide_blocks(&out)
+                .join("")
+                .contains("Returns BFS traversal of linked artifacts up to `depth`")
+                && !content_carries_guide_body(&out, "tracker-conventions"),
+            "link ships the librarian's § doc(action=\"graph\") — Relationship Map, got: {}",
+            render_content(&out)
+        );
 
         // Control: the same link written FROM a spec names the spec and is not claimed.
         let out = call_tool(
@@ -18277,6 +18302,59 @@ mod guide_hint_tests {
             primary(&out)
         );
         assert!(!content_carries_guide_body(&out, "tracker-conventions"));
+    }
+
+    /// The accepted cost of an undeclared `tracker-conventions`: a session's FIRST augment of a
+    /// tracker is claimed by that small guide, so the librarian's § Augmentation Lifecycle waits
+    /// for the SECOND augment. The tracker is made without a guide block (a direct `Tool::call`),
+    /// so the augment is the session's first tracker-path call; `augment` itself reports
+    /// `entries_removed` and a warning after a shrinking `merge=true` write.
+    #[tokio::test]
+    async fn the_first_augment_of_a_session_ships_the_small_guide_and_the_second_the_librarians_section(
+    ) {
+        let lifecycle = "Augmentation attaches a persistent prompt to any artifact.";
+        let (_dir, server) = make_server().await;
+        let ctx = shared_ctx(&server);
+        warm_ledger(&ctx);
+        let created = tool_by_name(&server, "doc")
+            .call(
+                json!({
+                    "action": "create",
+                    "rel_path": "docs/trackers/first-augment-probe.md",
+                    "kind": "tracker",
+                    "title": "first augment probe",
+                    "body": "fixture body\n\n## Template for new entries\n\nboilerplate\n",
+                    "extra": {"entry_prefix": "T"}
+                }),
+                &ctx,
+            )
+            .await
+            .unwrap();
+        let id = created["id"]
+            .as_str()
+            .expect("create returns an id")
+            .to_string();
+        let augment = json!({
+            "action": "augment",
+            "id": id,
+            "augment": {"prompt": "probe", "entry_collection": "tasks", "params": {"tasks": []}}
+        });
+
+        let first = call_tool(&server, "doc", augment.clone()).await;
+        assert!(
+            content_carries_guide_body(&first, "tracker-conventions")
+                && !guide_blocks(&first).join("").contains(lifecycle),
+            "the first augment of a session ships the small guide, not § Augmentation \
+             Lifecycle, got: {}",
+            render_content(&first)
+        );
+        let second = call_tool(&server, "doc", augment).await;
+        assert!(
+            guide_blocks(&second).join("").contains(lifecycle)
+                && !content_carries_guide_body(&second, "tracker-conventions"),
+            "the second augment ships the librarian's § Augmentation Lifecycle, got: {}",
+            render_content(&second)
+        );
     }
 
     /// Every routed write has the LIBRARIAN's unqualified declaration as the fallthrough topic.
