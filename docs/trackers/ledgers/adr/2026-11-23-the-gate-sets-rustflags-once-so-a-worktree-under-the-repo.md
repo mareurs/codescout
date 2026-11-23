@@ -1,13 +1,14 @@
 ---
 kind: entry
-status: proposed
+status: adopted
 title: The gate sets RUSTFLAGS once, so a worktree under the repo and the main checkout build the same artifact hashes
+closed: 2026-11-23
 confidence: medium
 created: 2026-11-23
 entry_kind: proposal
 log:
 - '2026-11-23 proposed created codescout:8ad21061-c9f3-4a3a-8d6a-8f7d4017da16'
-revisit_by: 2026-12-07
+- '2026-11-23 proposed -> adopted codescout:8ad21061-c9f3-4a3a-8d6a-8f7d4017da16'
 source: experiments E14, E14b, E14c, E14d, 2026-11-23, ripper; E7 fingerprints
 status_since: 2026-11-23
 ---
@@ -52,3 +53,7 @@ status_since: 2026-11-23
 - The full gate on the rebased tree: all four lanes exit 0.
 
 **Adopted as:** [[2026-11-23-a-lease-sets-cargo-encoded-rustflags-once-from-the-checkout]], with one change: `CARGO_ENCODED_RUSTFLAGS` (a flag with a space is safe in it), read from the checkout's own `.cargo/config.toml` instead of written into the script.
+
+## Closed
+
+Adopted as the decision named in the Adopted-as line, merged in 5d5687058 with the full gate green on the rebased tree. The decision differs on one point: it exports CARGO_ENCODED_RUSTFLAGS, read from the checkout's own config file.
