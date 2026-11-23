@@ -310,7 +310,19 @@ Area under the curve, `same` against the rest: title cosine 0.73, title plus bod
 
 **Limits:** the pair sample is not random, so precision is optimistic against an add that compares one title with 20 to 90 peers. Round 2 chose 9 pairs by a `duplicate of` link in the body, so the body signal is partly circular for those pairs (the body names the other entry). Pair 43 is a low-confidence `same`. One labeller counted a second occurrence of a flaky test as `same` (pair 51), against the brief. The labels are model output, and the operator has not reviewed them.
 
-**Decision for the plan:** keep the words hint with its cap of 3 and no refusal. Add no embedding threshold. Link a feedback finding to its issue by key. A body-aware signal is a candidate for the meaning layer, but the circularity above must be removed first. Files: `a3v2_*.json` and `a3_*.py` in the session scratchpad, which a reboot clears; the pair list and labels belong in a `debug` box entry if the work continues.
+**Round 3, the project model (CodeRankEmbed-Q4_K_M, the local llama-server at 127.0.0.1:48081, no prefix, as the repo's benchmark found best).** Same 122 pairs, scores without the 10 process links (12 `same` of 106):
+
+| Text embedded | Area under the curve | Best precision at recall >= 0.66 | Best precision at recall >= 0.9 |
+|---|---|---|---|
+| MiniLM, title | 0.73 | 0.16 | 0.16 |
+| CodeRankEmbed, title | 0.80 | 0.44 | 0.18 |
+| CodeRankEmbed, title + 200 body characters | 0.89 | 0.67 (8 of 12 flags, threshold 0.78) | 0.23 |
+| CodeRankEmbed, title + 800 body characters | 0.82 | 0.37 | 0.18 |
+| CodeRankEmbed, title + 2000 body characters | 0.83 | 0.34 | 0.34 |
+
+The project model beats MiniLM, and a short body helps most. A longer body does not help (the later text of a body, such as repro steps and logs, is probably shared by neighbours that are different problems; not tested). The thresholds are tuned on the same 12 positives, so they are a best case. The body signal stays partly circular (9 pairs were picked by a body link). At recall 0.9 about 3 of 4 flags are false. An add would need an embedding call for the new entry and the vectors of its peers, so the llama-server must run.
+
+**Decision for the plan:** keep the words hint with its cap of 3 and no refusal. The strongest signal found is CodeRankEmbed on the title plus the first 200 body characters. Use it at most as a stronger `related` hint, after a held-out sample confirms it (round 4). Link a feedback finding to its issue by key. Files: `a3v2_*.json` and `a3_*.py` in the session scratchpad, which a reboot clears; the pair list and labels belong in a `debug` box entry if the work continues.
 
 ## Template for new entries
 
