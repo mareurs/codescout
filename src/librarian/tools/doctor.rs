@@ -4637,8 +4637,9 @@ fn citing_sources_clause(corpus: &CorpusTokens, broken: &[String]) -> String {
 /// **Not status alone.** Measured 2026-08-20: of 465 citer rows a status-only filter
 /// missed, statuses were `fixed 352 · closed 59 · draft 17 · unknown 12 · wontfix 11 ·
 /// mitigated 10 · active 3 · done 1` — NONE said `archived`. This repo archives a file
-/// by MOVING it into `docs/issues/archive/` or `docs/trackers/archive/` (per
-/// `get_guide("librarian")` § *Archiving / Moving Trackers*) while `status:` keeps
+/// by MOVING it into `docs/issues/archive/` or `docs/trackers/archive/`
+/// (`docs/issues/_TEMPLATE.md` § archive trigger for a bug, `get_guide("librarian")`
+/// § *Archiving / Moving Trackers* for a tracker) while `status:` keeps
 /// meaning the bug/tracker
 /// OUTCOME, not archival state. So archived-ness is encoded by location for roughly
 /// 70% of this corpus's archived rows, and a status-only filter reads all of them as
@@ -21934,7 +21935,8 @@ root = "work/elsewhere/ghost"
         let citer = tmp.path().join("citer.md");
 
         // Two RAW definers for the same token: one archived, one active. Per
-        // `link_scan::resolve::resolve`'s tie-break (`resolve.rs:306-315`), the sole ACTIVE
+        // `link_scan::resolve::resolve`'s tie-break (`resolve.rs`, the `_ =>` arm of
+        // `match definers.len()`), the sole ACTIVE
         // definer wins and the token is
         // NOT ambiguous — an archived co-definer never creates ambiguity. This is
         // mutation MR-5's target: the OLD rule ("ambiguous whenever raw definer count > 1")
@@ -21980,8 +21982,9 @@ root = "work/elsewhere/ghost"
         seed_ledger(&cat, "b", &active_citer, "see R-1\n");
 
         // This repo archives files by MOVING them under an `archive/` directory while
-        // leaving `status:` at the bug's OUTCOME (e.g. `fixed`), as `get_guide("librarian")`
-        // § *Archiving / Moving Trackers* describes. A status-only archived filter reads this row
+        // leaving `status:` at the bug's OUTCOME (e.g. `fixed`), as
+        // `docs/issues/_TEMPLATE.md`'s archive trigger prescribes for a bug file.
+        // A status-only archived filter reads this row
         // as live; it must not count toward exposure.
         std::fs::create_dir_all(&archive_dir).unwrap();
         std::fs::write(&located_citer, "also see R-1\n").unwrap();
