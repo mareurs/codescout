@@ -69,7 +69,7 @@ ERROR_OUTCOMES = ("error", "recoverable_error")
 # `codescout call` (the door) writes its rows under `call:<tool>`, with a session_id of its own
 # per process (`door-<pid>`), `client_name = 'door'` (older builds: none), and the CLI's build in `codescout_sha`. This probe
 # measures MCP server friction, so those rows stay out of every population below: counted in, a
-# door call would be a session of one (no repeat, no run), a `<null>` client, and a build/process
+# door call would be a session of one (no repeat, no run), a `door` client, and a build/process
 # of its own. A door-only view is a different question.
 MCP_ROWS = "tool_name NOT LIKE 'call:%'"
 
@@ -123,9 +123,9 @@ def door_class(outcome: str, error_msg: str | None, exit: int | None = None) -> 
     """`ok`, `refusal`, `failure` or `other` for a door row.
 
     The class comes from the process exit the recorder stored in `command_exit`, when the row has
-    one (a build from 2026-11-23 on writes it for `codescout box` and `codescout py` runs): 2 is a
-    refusal (the box contract: refused, nothing written), any other value is a failure. A row with
-    no exit (an older build, or a `codescout call` error, which has none) takes the exit from the
+    one (a build with commit fd85f5206 writes it for `codescout box` and `codescout py` runs): 2 is
+    a refusal (the box contract: refused, nothing written), any other value is a failure. A row with
+    no exit (an older build, or a `codescout call` row, which stores none) takes the exit from the
     text the recorder stored, `exit code N`, with or without a colon. `NOT DONE` is never a marker:
     most refusals carry no `NOT DONE` in the stored text (13 of 82 on 2026-11-23). An error with no
     exit anywhere is a failure. An outcome that is neither success nor an error (`pending_ack`) is

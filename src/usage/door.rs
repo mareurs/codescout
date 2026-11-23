@@ -152,12 +152,18 @@ pub fn record_call(
         let input_json = serde_json::to_string(input).ok();
         let project_root_str = root.to_string_lossy().to_string();
         let session_id = format!("door-{}", std::process::id());
-        // The process exit, when it is known: a success is 0, a run says its own number, and
-        // any other error (a `codescout call` failure) leaves it NULL, which reads "not
-        // recorded", never "passed".
-        let exit = match result {
-            Ok(_) => Some(0),
-            Err(e) => e.downcast_ref::<RunExit>().map(|r| i64::from(r.code)),
+        // The process exit, for a run only (`codescout box`, `codescout py`): a success is 0
+        // and a run says its own number. A `codescout call` stores none, for a success and an
+        // error alike: it ends with exit 1 on an error, but this writer does not know it, and a
+        // 0 for successes only would give a failed / recorded rate of 0% for the tool. NULL
+        // reads "not recorded", never "passed".
+        let exit = if matches!(tool, "box" | "py") {
+            match result {
+                Ok(_) => Some(0),
+                Err(e) => e.downcast_ref::<RunExit>().map(|r| i64::from(r.code)),
+            }
+        } else {
+            None
         };
 
         db::insert_record(
@@ -825,14 +831,18 @@ mod tests {
     }
 
     // mutation: store 0 for every error, or NULL for a success.
+    // mutation: store 0 for a success of a `call` row, or an exit for its error.
     #[test]
-    fn a_door_error_that_is_not_a_run_has_no_exit() {
+    fn a_door_call_that_is_not_a_run_stores_no_exit() {
         let dir = fixture();
         call(dir.path(), None, Err(anyhow::anyhow!("boom")));
         call(dir.path(), None, Ok(json!({})));
         let rows = rows(dir.path());
-        assert_eq!(rows[0].command_exit, None, "not recorded, never passed");
-        assert_eq!(rows[1].command_exit, Some(0));
+        // `codescout call doc` ends with exit 1 on an error and 0 on a success, but the recorder
+        // does not know it. Storing 0 for a success only would make a reader's failed / recorded
+        // rate 0% for every `call:doc` unit, so a call stores neither: not recorded.
+        assert_eq!(rows[0].command_exit, None, "an error: not recorded");
+        assert_eq!(rows[1].command_exit, None, "a success: not recorded either");
     }
 
     // mutation: leave the client label out of the INSERT.

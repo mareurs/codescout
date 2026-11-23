@@ -36,8 +36,10 @@ Two of the four `door-rows` ledger entries name these gaps:
 - The lean INSERT of `record_call` names every column of the current schema; both columns exist.
 - Rows written before the change have `command_exit` NULL. The probe keeps the text rule for them,
   for the 30-day retention window.
-- A `codescout call doc` error has no known process exit at `record_call`: `command_exit` stays NULL
-  ("not recorded", never "passed"). A success stores 0.
+- A `codescout call doc` row stores NULL for a success and an error alike ("not recorded, never
+  passed"): the recorder does not know the process exit, and a 0 for successes only would give a
+  failed / recorded rate of 0%. (Changed after the review of 2026-11-23; the first design stored 0
+  for a success.) A run's exit is stored for `codescout box` and `codescout py` only.
 
 ## Approaches
 
@@ -52,8 +54,9 @@ Two of the four `door-rows` ledger entries name these gaps:
 
 1. `run_result` returns a typed error `RunExit { code, reason }` whose `Display` is the text it
    builds today (`exit code N: reason`, or `exit code N` for a blank reason). The text does not change.
-2. `record_call` derives the exit: `Ok(_)` gives 0; an error that downcasts to `RunExit` gives its
-   code; any other error gives NULL. It passes it, and `client_name = Some("door")`, in
+2. `record_call` derives the exit for a run only (`box`, `py`): `Ok(_)` gives 0; an error that
+   downcasts to `RunExit` gives its code; any other error gives NULL. Any other tool (`doc`) gives
+   NULL. It passes the exit, and `client_name = Some("door")`, in
    `MeasurementLinkage`.
 3. The probe's `_load_door_rows` reads `command_exit` when the column exists. `door_class` takes it
    as a third argument: 2 is a refusal, any other non-zero is a failure; NULL falls back to the text.

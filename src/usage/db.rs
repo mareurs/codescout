@@ -303,9 +303,14 @@ pub fn open_db(project_root: &Path) -> Result<Connection> {
     // - `output_bytes` is the size of the text the caller received: the sum of the text blocks
     //   of an answer, or the length of the error text. NULL only on a row written before this
     //   migration or by an older build.
-    // - `command_exit` is the `exit_code` of a `run_command` result. A door row (`call:<tool>`)
-    //   stores its process exit instead: 0 for a success, the run's own number for a
-    //   `codescout box` or `codescout py` run that exits non-zero, NULL for any other door error.
+    // - `command_exit` is the `exit_code` of a `run_command` result. A door RUN (`call:box`,
+    //   `call:py`) stores its process exit instead: 0 for a success and the run's own number for an
+    //   error (a `codescout py` run killed by a signal stores 128+N, where a `run_command` killed by
+    //   a signal stores NULL). One exception is stored as 0: `codescout box <key> check` exits 1
+    //   when it finds something, and its row is a `success` with exit 0 (the check ran). A
+    //   `codescout call` row (`call:doc`) stores NULL for a success and an error alike: it ends with
+    //   exit 1 on an error, but the recorder does not know it, so a failed / recorded rate over
+    //   `call:doc` is not defined.
     //   NULL for every other tool,
     //   for a `run_command` answer that carries none (a refusal) and for a
     //   command killed by a signal, whose result says `exit_code: null`. A background start
