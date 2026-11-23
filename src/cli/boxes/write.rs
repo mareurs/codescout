@@ -3207,9 +3207,9 @@ mod tests {
 
         assert_eq!(out.code, 2, "{out:?}");
         assert!(
-            out.stdout
-                .starts_with("NOT DONE — `--anchor` is only for an entry of kind `decision`")
-                && out.stdout.contains("kind `finding`"),
+            out.stdout.starts_with(
+                "NOT DONE — `--anchor` is only for a kind this box anchors (`decision`)"
+            ) && out.stdout.contains("kind `finding`"),
             "{out:?}"
         );
         assert!(door.calls().is_empty(), "no door call: {:?}", door.calls());

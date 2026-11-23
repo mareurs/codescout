@@ -12,7 +12,7 @@ entry_prefix:
 - F
 - W
 snapshot_anchor: '| ID | Date | Severity | Category | Status | Title |'
-entry_high_water_F: 7
+entry_high_water_F: 8
 ---
 
 # Memory Architecture — Session Log
@@ -32,6 +32,7 @@ Frictions (F-N) and wins (W-N) of the work stream that designs where memories li
 | F-5 | 2026-11-23 | high | plan-drift | open | **The worktree tracker asks a question that E6 ruling R7 already decided and E6a Task 5 already implements** |
 | F-6 | 2026-11-23 | high | plan-drift | open | **The semantic index lacks entries filed since its last refresh; the meaning layer of the duplicate check is blind to same-day duplicates** |
 | F-7 | 2026-11-23 | med | plan-drift | open | **B1 as planned would stay red: a test of decisions.rs imports the CLI, four more callers move, the test to move needs a CLI fixture** |
+| F-8 | 2026-11-23 | low | plan-drift | fixed-verified | **B2 as planned names a loader that does not exist, lists two tests short and misses a third Declared constructor** |
 
 ## Wins Index
 
@@ -220,6 +221,21 @@ R7 is option B of the tracker, with option D's split reduced to one existing key
 3. The test `rows_run_newest_created_first_and_key_breaks_a_tie` uses `Repo` from `cli::boxes::tests`. A moved test would import the CLI again.
 
 **Resolution:** The guard scans non-test code only: the text before `#[cfg(test)]` + `mod tests`, and no file named `*tests.rs`. `read.rs` re-exports the four items with `pub(crate) use`, so the other callers keep their paths and the plan stays one definition per item. The moved test is rebuilt on a tempdir, as `root.rs` `ledger` does.
+
+## F-8 — B2 as planned names a loader that does not exist, lists two tests short and misses a third Declared constructor
+
+**Valid:** dated 2026-11-23
+
+**Observed:** Scout and build of B2 on `experiments` at b6a756136. Four differences from the plan:
+
+1. The plan says to load the schema of the entry's collection "with the loader `places_as_entry` already uses". `places_as_entry` (`src/librarian/tools/mod.rs`) only places a path with `layout::place`; it loads no schema. The B2 code reads the readme with `load_collection_dir_lenient(root, &place(rel).collection_dir)` in `ensure_box_anchors` (`src/librarian/tools/lifecycle_anchors.rs`). Both arms of `write_anchors` call it. The old arm now keeps the root that `root_and_rel_path` gives; the derived arm asks `root_and_rel_path` for it.
+2. The plan lists the refusal text in `src/cli/boxes/write.rs` only. The text is also asserted in `tests/cli_box.rs` (`core_add_with_an_anchor_is_refused_for_a_kind_other_than_decision`) and, as a substring, in a `decisions.rs` test.
+3. The plan prints the kinds as `(decision)`. The code prints them as `` (`decision`) ``, so the old assertions on `` `decision` `` hold.
+4. `file_decision` reads `Declared` from `box_declarations`. A second constructor of `Declared` sits in `resolve_olds` (`src/memory/intent/decisions.rs`, supersede). It failed to compile until it carried the new field `anchored_kinds`.
+
+A fifth, unplanned fact: `CollectionSchema::anchored()` now holds the default (`decision`) in one place, and `holds_anchors` reads it.
+
+**Resolution:** All four are in the B2 commit. A box whose readme does not load keeps the old rule (`decision` only), so a damaged readme refuses nothing it did not refuse before.
 
 ## Template for new entries
 

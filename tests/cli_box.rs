@@ -5097,7 +5097,7 @@ fn core_add_with_an_anchor_is_refused_for_a_kind_other_than_decision() {
     let shown = text(&out.stdout);
     assert_eq!(out.status.code(), Some(2), "{shown}");
     assert!(
-        shown.starts_with("NOT DONE — `--anchor` is only for an entry of kind `decision`, and this entry is of kind `finding`"),
+        shown.starts_with("NOT DONE — `--anchor` is only for a kind this box anchors (`decision`), and this entry is of kind `finding`"),
         "{shown}"
     );
     assert_eq!(tracked_snapshot(&fx), before, "nothing was written");

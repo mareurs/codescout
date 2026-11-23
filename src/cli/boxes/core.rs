@@ -31,7 +31,7 @@ pub const CORE: &[CoreVerb] = &[
     CoreVerb {
         name: "add",
         usage: "codescout box <key> add [--title T] [--kind K] [--status S] [--text FIELD SOURCE] [--anchor TARGET]... [JSON]",
-        summary: "file one entry and print its key; a live entry with the same title refuses it, and a readme with commit: new-entries commits it; --text FIELD SOURCE sets a field from raw text (not JSON; - reads stdin); --anchor TARGET (path, path#symbol or doc.md#heading, a committed file) hashes what a decision rests on, for kind decision only",
+        summary: "file one entry and print its key; a live entry with the same title refuses it, and a readme with commit: new-entries commits it; --text FIELD SOURCE sets a field from raw text (not JSON; - reads stdin); --anchor TARGET (path, path#symbol or doc.md#heading, a committed file) hashes what a decision rests on, for a kind the box anchors only (`anchored_kinds` in its readme, else decision)",
     },
     CoreVerb {
         name: "check",

@@ -14,6 +14,7 @@
 
 use anyhow::Result;
 use serde_json::{json, Value};
+use std::path::Path;
 
 use super::create_lifecycle::problems_text;
 use super::old_row::refresh_old_row_if_present;
@@ -23,6 +24,7 @@ use super::{
 };
 use crate::librarian::catalog::artifact::{self, ArtifactRow};
 use crate::librarian::lifecycle::anchor::Anchor;
+use crate::librarian::lifecycle::collection::load_collection_dir_lenient;
 use crate::librarian::lifecycle::layout::place;
 use crate::librarian::lifecycle::write::{read_entry_ignoring_anchors, set_anchors};
 use crate::librarian::read_door::{ReadDoor, ReadError};
@@ -32,6 +34,35 @@ const DECISION: &str = "decision";
 
 fn refuse(text: impl Into<String>) -> anyhow::Error {
     LibrarianRecoverableError::new(text)
+}
+
+/// Refuses an entry of `kind` unless its box anchors that kind: the kinds `anchored_kinds` of the
+/// readme of the box lists, else `decision` (`CollectionSchema::anchored`). `root` is the checkout
+/// the entry at `rel_path` lies under. A readme that does not load, or no root, leaves the default,
+/// so a damaged box keeps the rule it had before the key existed.
+fn ensure_box_anchors(root: Option<&Path>, rel_path: &str, kind: &str) -> Result<()> {
+    let loaded = match (root, place(rel_path)) {
+        (Some(root), Some(Ok(placed))) => {
+            load_collection_dir_lenient(root, &placed.collection_dir).ok()
+        }
+        _ => None,
+    };
+    let anchored: Vec<&str> = match &loaded {
+        Some(loaded) => loaded.schema().anchored(),
+        None => vec![DECISION],
+    };
+    if anchored.contains(&kind) {
+        return Ok(());
+    }
+    let kinds = anchored
+        .iter()
+        .map(|k| format!("`{k}`"))
+        .collect::<Vec<_>>()
+        .join(", ");
+    Err(refuse(format!(
+        "{rel_path} is an entry of kind `{kind}`, and its box holds anchors on {kinds}; anchor an \
+         entry of that kind"
+    )))
 }
 
 /// Replace the `anchors` of the decision `doc` names with `anchors` (an empty slice removes the
@@ -100,24 +131,20 @@ fn write_derived(ctx: &ToolContext, target: WriteTarget, anchors: &[Anchor]) -> 
         Some(Ok(p)) if p.role == crate::librarian::lifecycle::layout::Role::Entry
     ) {
         return Err(refuse(format!(
-            "{rel_path} is not a lifecycle entry, and only an entry of kind `{DECISION}` holds \
-             anchors; give the key of a decision in a box"
-        )));
+            "{rel_path} is not a lifecycle entry, and only an entry of a kind its box anchors \
+                   (`{DECISION}` unless the readme sets `anchored_kinds`) holds anchors; give the key \
+                   of an entry in a box"
+            )));
     }
     let meta = read_entry_ignoring_anchors(&original).map_err(|problems| {
         refuse(format!(
             "{rel_path} does not read as an entry ({}); fix the file by hand, then write its \
-             anchors",
+                   anchors",
             problems_text(&problems)
         ))
     })?;
-    if meta.entry_kind != DECISION {
-        return Err(refuse(format!(
-            "{rel_path} is an entry of kind `{}`, and only an entry of kind `{DECISION}` holds \
-             anchors; anchor a decision",
-            meta.entry_kind
-        )));
-    }
+    let root = root_and_rel_path(&roots, &target.abs_path)?.map(|(root, _)| root);
+    ensure_box_anchors(root.as_deref(), rel_path, &meta.entry_kind)?;
     let text = set_anchors(&original, anchors).map_err(|problems| {
         refuse(format!(
             "the anchors of {rel_path} cannot be written: {}; fix the file by hand, then write \
@@ -153,29 +180,24 @@ fn write_old(ctx: &ToolContext, id: &str, anchors: &[Anchor]) -> Result<Value> {
     let original = ReadDoor::new(roots.clone())
         .text_for_write(&full)
         .map_err(ReadError::into_anyhow)?;
-    let rel_path = match root_and_rel_path(&roots, &full)? {
-        Some((_, rel)) if places_as_entry(ctx, &full)? => rel,
+    let (root, rel_path) = match root_and_rel_path(&roots, &full)? {
+        Some((root, rel)) if places_as_entry(ctx, &full)? => (root, rel),
         _ => {
             return Err(refuse(format!(
-                "the document of id `{id}` is not a lifecycle entry, and only an entry of kind \
-                 `{DECISION}` holds anchors; give the id of a decision in a box"
+                "the document of id `{id}` is not a lifecycle entry, and only an entry of a kind \
+                     its box anchors (`{DECISION}` unless the readme sets `anchored_kinds`) holds \
+                     anchors; give the id of an entry in a box"
             )))
         }
     };
     let meta = read_entry_ignoring_anchors(&original).map_err(|problems| {
         refuse(format!(
             "{rel_path} does not read as an entry ({}); fix the file by hand, then write its \
-             anchors",
+                 anchors",
             problems_text(&problems)
         ))
     })?;
-    if meta.entry_kind != DECISION {
-        return Err(refuse(format!(
-            "{rel_path} is an entry of kind `{}`, and only an entry of kind `{DECISION}` holds \
-             anchors; anchor a decision",
-            meta.entry_kind
-        )));
-    }
+    ensure_box_anchors(Some(&root), &rel_path, &meta.entry_kind)?;
     let text = set_anchors(&original, anchors).map_err(|problems| {
         refuse(format!(
             "the anchors of {rel_path} cannot be written: {}; fix the file by hand, then write \
@@ -356,6 +378,59 @@ mod tests {
         );
         assert_eq!(read(tmp.path(), FINDING), before);
         assert_eq!(row(&ctx, &finding).updated_at, 1);
+    }
+
+    const LAW_README: &str = "docs/trackers/ledgers/l/readme.md";
+    const LAW: &str = "docs/trackers/ledgers/l/2026-11-01-a-law.md";
+    const LAW_DECISION: &str = "docs/trackers/ledgers/l/2026-11-01-a-decision.md";
+    /// A box whose readme anchors `law` and not `decision`.
+    const LAWS: &str = "---\ntitle: Laws\nentry_kinds: [law, decision]\nanchored_kinds: [law]\n\
+        statuses: {open: open, done: terminal}\ninitial_status: open\n---\n\n# Laws\n";
+
+    #[tokio::test]
+    async fn write_anchors_sets_the_list_on_a_kind_the_box_anchors_and_refuses_the_others() {
+        let (tmp, ctx) = project();
+        write(tmp.path(), LAW_README, LAWS);
+        let law = seed(&ctx, tmp.path(), LAW, &entry("law", ""));
+
+        let done = write_anchors(&ctx, &law, &anchors()).await.unwrap();
+
+        assert_eq!(done, json!({"id": law, "rel_path": LAW, "anchors": 2}));
+        let text = read(tmp.path(), LAW);
+        assert_eq!(read_entry(&text).unwrap().anchors, anchors(), "{text}");
+
+        // The box lists `law` alone, so its own `decision` is refused, naming what the box anchors.
+        let decision = seed(&ctx, tmp.path(), LAW_DECISION, &entry("decision", ""));
+        let before = read(tmp.path(), LAW_DECISION);
+        let why = refusal(
+            write_anchors(&ctx, &decision, &anchors())
+                .await
+                .unwrap_err(),
+        );
+        assert!(
+            why.contains("decision") && why.contains("anchors on `law`"),
+            "names the kind it has and the kinds the box anchors: {why}"
+        );
+        assert_eq!(read(tmp.path(), LAW_DECISION), before);
+    }
+
+    #[tokio::test]
+    async fn a_box_without_anchored_kinds_keeps_decision_beside_a_box_that_sets_them() {
+        let (tmp, ctx) = project();
+        write(tmp.path(), LAW_README, LAWS);
+        let law = seed(&ctx, tmp.path(), LAW, &entry("law", ""));
+        // The derived arm is covered by `write_anchors_by_key_writes_the_file_and_no_new_row`; the
+        // gate is one helper both arms call, so an old-arm entry in a second box proves it is read
+        // from the box of the entry, not from the box `d` of the fixture.
+        let finding = seed(&ctx, tmp.path(), FINDING, &entry("finding", ""));
+
+        write_anchors(&ctx, &law, &anchors()).await.unwrap();
+        let why = refusal(write_anchors(&ctx, &finding, &anchors()).await.unwrap_err());
+
+        assert!(
+            why.contains("finding") && why.contains("decision"),
+            "box `d` sets no anchored_kinds, so it keeps `decision`: {why}"
+        );
     }
 
     /// A file edited by hand since the last reindex: its status, title and tags differ from the

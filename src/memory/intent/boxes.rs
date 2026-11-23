@@ -363,6 +363,8 @@ struct BoxInfo {
     /// The git root `rel_dir` is relative to, canonical as the door's root is.
     git_root: std::path::PathBuf,
     entry_kinds: Vec<String>,
+    /// The kinds whose entries take anchors: `anchored_kinds` of the readme, else `decision`.
+    anchored_kinds: Vec<String>,
     fields: Vec<String>,
     statuses: BTreeMap<String, String>,
     /// The entries of the folder that are not archived, live and terminal, in the order
@@ -510,6 +512,7 @@ async fn open_box(door: &dyn DocDoor, key: &str, opening: Opening) -> Result<Box
         rel_dir,
         git_root,
         entry_kinds: schema.entry_kinds.clone(),
+        anchored_kinds: schema.anchored().into_iter().map(String::from).collect(),
         fields: schema.fields.keys().cloned().collect(),
         statuses,
         entries,
@@ -1108,6 +1111,7 @@ pub(crate) fn title_lands_on(entries: &[(&str, &str, bool)], subject: &str) -> R
         rel_dir: String::new(),
         git_root: std::path::PathBuf::new(),
         entry_kinds: Vec::new(),
+        anchored_kinds: Vec::new(),
         fields: Vec::new(),
         statuses: BTreeMap::new(),
         entries: entries
@@ -1308,6 +1312,8 @@ pub(super) struct Declared {
     /// The folder of the box, repo-relative and `/`-separated, without a trailing separator.
     pub(super) dir: String,
     pub(super) entry_kinds: Vec<String>,
+    /// The kinds whose entries take anchors: `anchored_kinds` of the readme, else `decision`.
+    pub(super) anchored_kinds: Vec<String>,
     /// Status word to class (`open`, `blocked`, `deferred`, `terminal`).
     pub(super) statuses: BTreeMap<String, String>,
 }
@@ -1323,6 +1329,7 @@ pub(super) async fn box_declarations(door: &dyn DocDoor, key: &str) -> Result<De
     Ok(Declared {
         dir,
         entry_kinds: bx.entry_kinds,
+        anchored_kinds: bx.anchored_kinds,
         statuses: bx.statuses,
     })
 }

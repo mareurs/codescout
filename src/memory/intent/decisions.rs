@@ -208,6 +208,7 @@ async fn resolve_olds(door: &dyn DocDoor, olds: &[&str], new_dir: &str) -> Resul
         let declared = Declared {
             dir: placement.collection_dir.clone(),
             entry_kinds: schema.entry_kinds.clone(),
+            anchored_kinds: schema.anchored().into_iter().map(String::from).collect(),
             statuses: schema
                 .statuses
                 .iter()
@@ -693,8 +694,9 @@ pub(crate) async fn box_reaffirm(
 }
 
 /// Files the decision `entry` in the box `box_key` with `anchors` (targets, as `--anchor` gives
-/// them), the `add` of a decision. Refused, with nothing written: an entry of another kind than
-/// `decision` (the kind a box that declares one entry kind gives is the one it declares), and an
+/// them), the `add` of a decision. Refused, with nothing written: an entry of a kind the box does
+/// not anchor (`anchored_kinds` of its readme, else `decision`; the kind a box that declares one
+/// entry kind gives is the one it declares), and an
 /// anchor that cannot be hashed at `HEAD`. Answers what [`file_entry`] answers, with the count of
 /// anchors written under `"anchors"`. The entry is not committed.
 ///
@@ -713,18 +715,27 @@ pub(crate) async fn file_decision(
         (None, _) => {
             return Err(refuse(
                 format!(
-                    "`--anchor` is for a decision, and no kind was given: box `{box_key}` \
-                     declares {}",
+                    "`--anchor` needs a kind this box anchors, and no kind was given: box \
+                           `{box_key}` declares {}",
                     declared.entry_kinds.join(", ")
                 ),
-                "pass --kind decision",
+                format!(
+                    "pass --kind {}",
+                    declared.anchored_kinds.join(" or --kind ")
+                ),
             ))
         }
     };
-    if kind != DECISION {
+    if !declared.anchored_kinds.iter().any(|k| k == kind) {
+        let anchored = declared
+            .anchored_kinds
+            .iter()
+            .map(|k| format!("`{k}`"))
+            .collect::<Vec<_>>()
+            .join(", ");
         return Err(refuse(
-            format!("`--anchor` is only for an entry of kind `{DECISION}`, and this entry is of kind `{kind}`"),
-            "leave --anchor out, or file a decision with --kind decision",
+            format!("`--anchor` is only for a kind this box anchors ({anchored}), and this entry is of kind `{kind}`"),
+            format!("leave --anchor out, or file an entry of kind {anchored}"),
         ));
     }
     let hashed = prepared(door.root(), anchors, COMMIT_THE_TARGET)?;
@@ -1902,5 +1913,48 @@ mod tests {
         let (key, rel) = anchored(&door, "a", "A decision with an anchor").await;
         assert!(frontmatter_of(&read(&c.root, &rel)).contains(&format!("{ALPHA_TARGET} sha256:")));
         assert_eq!(state_of(&c, &key), State::Fresh);
+    }
+
+    #[tokio::test]
+    async fn add_with_anchor_takes_a_kind_the_readme_lists_in_anchored_kinds_and_only_that() {
+        let c = checkout();
+        put(
+            &c.root,
+            "docs/trackers/ledgers/l/readme.md",
+            "---\nkind: collection\ntitle: L\nentry_kinds: [law, decision]\nanchored_kinds: [law]\nstatuses: {open: open, done: terminal}\ninitial_status: open\n---\nA box.\n",
+        );
+        let door = LibrarianDoor::new(&c.ctx).unwrap();
+
+        // A law takes the anchor, and the entry file holds it.
+        let law = NewBoxEntry {
+            kind: Some("law"),
+            ..new_entry("A law with an anchor", "Never.\n")
+        };
+        let filed = file_decision(&door, "l", &law, &[ALPHA_TARGET.to_string()])
+            .await
+            .unwrap();
+        assert_eq!(filed["anchors"], json!(1), "{filed}");
+        let rel = filed["abs_path"]
+            .as_str()
+            .unwrap()
+            .strip_prefix(&format!("{}/", door.root().display()))
+            .unwrap();
+        assert!(frontmatter_of(&read(&c.root, rel)).contains(&format!("{ALPHA_TARGET} sha256:")));
+
+        // The box lists `law` alone, so its `decision` is refused, naming what the box anchors.
+        let before = snapshot(&c.root);
+        let decision = NewBoxEntry {
+            kind: Some("decision"),
+            ..new_entry("A decision with an anchor", "We chose.\n")
+        };
+        let err = file_decision(&door, "l", &decision, &[ALPHA_TARGET.to_string()])
+            .await
+            .unwrap_err();
+        let text = refusal_text(&err);
+        assert!(
+            text.contains("a kind this box anchors (`law`)") && text.contains("kind `decision`"),
+            "{text}"
+        );
+        assert_eq!(snapshot(&c.root), before, "nothing was written");
     }
 }

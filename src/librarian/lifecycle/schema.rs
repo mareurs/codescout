@@ -123,14 +123,19 @@ pub struct CollectionSchema {
 }
 
 impl CollectionSchema {
-    /// Whether an entry of `kind` may hold anchors: the kinds of `anchored_kinds` when the readme
-    /// lists any, else `decision` alone, which is what every box held before the key existed.
-    pub fn holds_anchors(&self, kind: &str) -> bool {
+    /// The kinds whose entries may hold anchors: `anchored_kinds` when the readme lists any, else
+    /// `decision` alone, which is what every box held before the key existed.
+    pub fn anchored(&self) -> Vec<&str> {
         if self.anchored_kinds.is_empty() {
-            kind == "decision"
+            vec!["decision"]
         } else {
-            self.anchored_kinds.iter().any(|k| k == kind)
+            self.anchored_kinds.iter().map(String::as_str).collect()
         }
+    }
+
+    /// Whether an entry of `kind` may hold anchors ([`CollectionSchema::anchored`]).
+    pub fn holds_anchors(&self, kind: &str) -> bool {
+        self.anchored().contains(&kind)
     }
 
     /// The one line that tells a writer what the readme limits, or `None` when it sets neither
@@ -827,6 +832,19 @@ mod tests {
             !named.holds_anchors("decision"),
             "the list replaces the default"
         );
+    }
+
+    #[test]
+    fn anchored_lists_the_kinds_a_box_anchors_and_names_decision_when_the_readme_sets_none() {
+        let plain = parse_schema(
+            Lifecycle::Ledger,
+            &fm("title: D\nentry_kinds: [decision, finding]\nstatuses: {open: open, done: terminal}\ninitial_status: open\n"),
+        )
+        .unwrap();
+        assert_eq!(plain.anchored(), ["decision"]);
+
+        let named = laws("anchored_kinds: [law, gotcha]\n").unwrap();
+        assert_eq!(named.anchored(), ["law", "gotcha"]);
     }
 
     #[test]
