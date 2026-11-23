@@ -1489,7 +1489,6 @@ mod tests {
             "README.md",
             "docs/architecture/companion-plugin.md",
             "docs/conventions/test-env-isolation.md",
-            "docs/adrs/2026-07-20-artifact-vec-shared-catalog-boundary.md",
             "docs/evals/reconnaissance-output.md",
             "docs/templates/session-log.md",
             // Not a dated review: the `review-` prefix is what the rule keys on, and

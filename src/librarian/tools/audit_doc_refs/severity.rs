@@ -327,7 +327,7 @@ fn matches_issues(p: &Path) -> bool {
 ///
 /// Deliberately **absent**, and still gating at full severity: `docs/manual/**`,
 /// the root `docs/*.md` guides, `CLAUDE.md`, every `README.md`,
-/// `docs/architecture/**`, `docs/conventions/**`, `docs/adrs/**`,
+/// `docs/architecture/**`, `docs/conventions/**`,
 /// `docs/evals/**`, `docs/templates/**`. Those are what a reader acts on *now*,
 /// which is what the gate is for.
 pub const DEFAULT_HISTORICAL_DIRS: &[&str] = &[
