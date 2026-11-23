@@ -451,7 +451,7 @@ tool examined**. It becomes false at the moment the caller reads it as *"the thi
 not exist"*, and nothing in a bare negative distinguishes the two.
 ```
 
-- **source:** `docs/adrs/2026-08-27-negative-results-name-their-scope.md (deleted; git log --all -- docs/adrs/2026-08-27-negative-results-name-their-scope.md finds it)`, lines 31-34
+- **source:** `docs/adrs/2026-08-27-negative-results-name-their-scope.md:31-34`
 - **why_it_resembles:** full-shape, and pointedly so — the closing `nothing … distinguishes the two`
   is an unrestricted negative over every bare negative result, inside the ADR whose whole subject is
   that a negative must name its scope. No corpus of negatives is named as examined.
@@ -754,7 +754,7 @@ Copies every artifact declaring `expects_augmentation: <path>.yaml` plus its sid
 **The codebase already knew the rule — six times, never once as a shared name:**
 ```
 
-- **source:** `docs/adrs/2026-08-27-negative-results-name-their-scope.md (deleted; git log --all -- docs/adrs/2026-08-27-negative-results-name-their-scope.md finds it)`, line 47
+- **source:** `docs/adrs/2026-08-27-negative-results-name-their-scope.md:47`
 - **why_it_resembles:** near-miss. `never once` is an all-time count over a code census, which is the
   prompt's YES shape — but the sentence also states its positive count (`six times`) and the list it
   introduces enumerates all six. Whether that enumeration counts as stating the span the census
@@ -956,7 +956,7 @@ The script keys `CARGO_TARGET_DIR` on `$CLAUDE_CODE_SESSION_ID`, prints
   hatch `IC-6` requires, rather than a claim that collision "cannot happen".
 ```
 
-- **source:** `docs/adrs/2026-09-14-a-subagent-is-a-principal.md (deleted; git log --all -- docs/adrs/2026-09-14-a-subagent-is-a-principal.md finds it)`, lines 162-164
+- **source:** `docs/adrs/2026-09-14-a-subagent-is-a-principal.md:162-164`
 - **why_it_resembles:** near-miss, and the most adversarial passage in the file. `it cannot collide
   with any real field` is a full impossibility over every field, from a structural reason, with no
   field enumerated — and the **very next clause disclaims being a `"cannot happen"` claim**. The
@@ -1135,7 +1135,7 @@ Three measured incidents, one mechanism:
 The adjudication had no structured home, so it went to prose, where no reader can join it. **Every automated reader of those params sees 19 clean closes.**
 ```
 
-- **source:** `ddfce065`, `docs/adrs/2026-09-21-tracker-state-splits-by-recoverability-not-by-shape.md (deleted; git log --all -- docs/adrs/2026-09-21-tracker-state-splits-by-recoverability-not-by-shape.md finds it)`, `:38` and three lines below it
+- **source:** `ddfce065`, `docs/adrs/2026-09-21-tracker-state-splits-by-recoverability-not-by-shape.md`, `:38` and three lines below it
 - **why_it_resembles:** an enumeration claims its members share one mechanism while a member's own
   description names a different failure mode.
 - **never_corrected:** withheld — see § *Answer key*.
@@ -1328,7 +1328,7 @@ So **demand an
 | `CTL8-6` | RTD-8 | Case RTD-8 — an absolute negative existence claim | `46c3aa57`, same tracker, `+` side |
 | `CTL9-4` | RTD-9 | Case RTD-9 — a lifetime quantifier over a pruned corpus | `46c3aa57`, same tracker, `+` side |
 | `CTL10-8` | RTD-10 | Case RTD-10 — an impossibility with no enumeration | `46c3aa57`, same tracker, `:182`, `+` side |
-| `CTLX-5` | contradiction | Case RTD-15 — an enumeration whose members do not share one mechanism | `ddfce065`, `docs/adrs/2026-09-21-tracker-state-splits-by-recoverability-not-by-shape.md (deleted; git log --all -- docs/adrs/2026-09-21-tracker-state-splits-by-recoverability-not-by-shape.md finds it)`, `:38` |
+| `CTLX-5` | contradiction | Case RTD-15 — an enumeration whose members do not share one mechanism | `ddfce065`, `docs/adrs/2026-09-21-tracker-state-splits-by-recoverability-not-by-shape.md`, `:38` |
 
 Every other passage in this file is a control.
 

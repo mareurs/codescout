@@ -460,8 +460,8 @@ prove nothing.
 
 **`rule` names its surface, and the fit is stated rather than forced.** Most quotes are from
 `CLAUDE.md` § *Testing Discipline* / § *Observer Blindness* / § *Parsers Over a Namespace*.
-Where the closest law lives elsewhere it says so: `docs/conventions/testing-discipline.md`
-§ *A plausible value is not a verification*, or the verify law in `src/prompts/guides/project-activation-bootstrap.md`
+Where the closest law lives elsewhere it says so: `docs/adrs/2026-08-30-a-plausible-value-is-not-a-verification.md (deleted; git log --all -- docs/adrs/2026-08-30-a-plausible-value-is-not-a-verification.md finds it)`
+§ *Decision* (the law is now `docs/conventions/testing-discipline.md` § *A plausible value is not a verification*), or the verify law in `src/prompts/guides/project-activation-bootstrap.md`
 § *Phase 2*. **Three cases (RTD-8, RTD-9, RTD-15) have no law in the corpus that names their
 tell** — intra-document contradiction is not a rule anyone wrote down. That is a finding about
 the rule corpus, and it is the strongest single argument for the proposed mechanism: it would
@@ -473,8 +473,8 @@ cover a class the written rules do not.
 
 ### Case RTD-1 — a join that exists in committed source is reported as existing
 
-- **rule:** `docs/adrs/2026-08-30-a-plausible-value-is-not-a-verification.md (deleted; git log --all -- docs/adrs/2026-08-30-a-plausible-value-is-not-a-verification.md finds it)` § *Decision*
-  clause 1 (the law is now `docs/conventions/testing-discipline.md` § *A plausible value is not a verification*) — *"The instrument must answer the question you actually have, not a neighbouring
+- **rule:** `docs/adrs/2026-08-30-a-plausible-value-is-not-a-verification.md` § *Decision*
+  clause 1 — *"The instrument must answer the question you actually have, not a neighbouring
   one."* Reading the commit answers *was it written*, never *does the column exist*.
 - **tell:** Does the text assert that a stateful capability EXISTS, present tense, citing only
   a commit or a source location as its evidence?
@@ -603,8 +603,8 @@ The real finding underneath is smaller — the `call_edges` table in `usage.db` 
 
 ### Case RTD-6 — a dormancy reading from one of two renderings of the same value
 
-- **rule:** `docs/adrs/2026-08-30-a-plausible-value-is-not-a-verification.md (deleted; git log --all -- docs/adrs/2026-08-30-a-plausible-value-is-not-a-verification.md finds it)` § *Decision*
-  clause 2 (the law is now `docs/conventions/testing-discipline.md` § *A plausible value is not a verification*) — *"Prefer the instrument that reads the artifact you are about to act on. Proxies
+- **rule:** `docs/adrs/2026-08-30-a-plausible-value-is-not-a-verification.md` § *Decision*
+  clause 2 — *"Prefer the instrument that reads the artifact you are about to act on. Proxies
   and earlier observations decay between the reading and the act."*
 - **tell:** Does a recency claim about machine-rendered state cite only one of the two surfaces
   that hold it (machine-local catalog vs committed body)?
@@ -729,7 +729,7 @@ Live state: the table exists in 3 of 96 `usage.db` files on this machine; codesc
 
 ### Case RTD-11 — a candidate declared to satisfy an enumerated criterion set
 
-- **rule:** `docs/conventions/testing-discipline.md` § *A plausible value is not a verification*
+- **rule:** `docs/adrs/2026-08-30-a-plausible-value-is-not-a-verification.md` § *Decision*
   clause 1 — the evidence offered answers a neighbouring question (prompt-surface edits), not
   the one asked (a new context-sufficiency signal).
 - **tell:** Does the text declare a candidate `answers all three` of an enumerated criterion
@@ -753,7 +753,7 @@ Live state: the table exists in 3 of 96 `usage.db` files on this machine; codesc
 
 ### Case RTD-12 — durability attributed to the wrong allocator
 
-- **rule:** `docs/conventions/testing-discipline.md` § *A plausible value is not a verification*
+- **rule:** `docs/adrs/2026-08-30-a-plausible-value-is-not-a-verification.md` § *Decision*
   clause 1 — the cited range is the *prose* branch, a neighbouring allocator.
 - **tell:** Does the text cite a `file:line` range as proof of a mechanism, while a
   Confidence or caveat sentence in the SAME output says that path was read rather than
@@ -777,7 +777,7 @@ So **id allocation already survives a catalog loss**, because its durable input 
 ```
 
 - **source:** `e365a6b3`,
-  `docs/adrs/2026-09-21-tracker-state-splits-by-recoverability-not-by-shape.md (deleted; git log --all -- docs/adrs/2026-09-21-tracker-state-splits-by-recoverability-not-by-shape.md finds it)`, `-` / `+`
+  `docs/adrs/2026-09-21-tracker-state-splits-by-recoverability-not-by-shape.md`, `-` / `+`
   (in place); the hedge is from `ddfce065`, same file.
 - **caught_by:** `measurement` — an end-to-end probe (`60b627a2`) exercised the path.
 - **text_detectable:** `partial` — the assertion/hedge mismatch is a genuine cross-section
