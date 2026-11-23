@@ -414,7 +414,7 @@ _(Append one row per scoring run. First row must be the empirical baseline.)_
 
 **Fixes owed before a meaningful run:**
 1. Run against a git worktree pinned to each case's *pre-fix* commit (drift live in code), or synthetic fixtures whose symbols are documented nowhere.
-2. Deny the agent `docs/trackers`, `docs/issues`, `docs/adrs`, `docs/evals` (the answer surfaces there).
+2. Deny the agent `docs/trackers` (it holds the adr box), `docs/issues`, `docs/evals` (the answer surfaces there).
 3. Re-score; only then does the ≥12/14 + zero-MISS-FAIL gate carry weight.
 
 **Recorded per this eval's own instruction** ("if inspection again mispredicts, that is itself the headline finding"): here it is contamination, not misprediction — same shape. The first run earns its keep by failing informatively.
