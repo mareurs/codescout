@@ -8,6 +8,7 @@ pub mod collection;
 pub mod entry;
 pub mod hot_view;
 pub mod layout;
+pub mod listing;
 pub mod log;
 pub mod naming;
 pub mod relations;

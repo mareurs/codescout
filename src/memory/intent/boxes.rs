@@ -366,7 +366,7 @@ struct BoxInfo {
     fields: Vec<String>,
     statuses: BTreeMap<String, String>,
     /// The entries of the folder that are not archived, live and terminal, in the order
-    /// `cli::boxes::read::rows` gives them (newest `created` first).
+    /// `lifecycle::listing::rows` gives them (newest `created` first).
     entries: Vec<Entry>,
     /// How many archived entries the folder holds.
     archived: usize,
@@ -400,7 +400,7 @@ struct Entry {
     status: String,
     /// Absolute, `/`-separated.
     path: String,
-    /// Live as `cli::boxes::read::rows` has it: not archived, and its status class is not
+    /// Live as `lifecycle::listing::rows` has it: not archived, and its status class is not
     /// `terminal`.
     live: bool,
 }
@@ -479,7 +479,7 @@ async fn open_box(door: &dyn DocDoor, key: &str, opening: Opening) -> Result<Box
         .strip_prefix(&git_root)
         .map(crate::util::fs::to_forward_slash)
         .unwrap_or_else(|_| crate::util::fs::to_forward_slash(Path::new(&loaded.dir)));
-    let rows = crate::cli::boxes::read::rows(&loaded);
+    let rows = crate::librarian::lifecycle::listing::rows(&loaded);
     let archived = rows.iter().filter(|row| row.node.archived).count();
     let by_key = names_entries_by_key(door);
     let entries = rows
@@ -514,7 +514,7 @@ async fn open_box(door: &dyn DocDoor, key: &str, opening: Opening) -> Result<Box
         statuses,
         entries,
         archived,
-        unparsed: crate::cli::boxes::read::unparsed_only(&loaded)
+        unparsed: crate::librarian::lifecycle::listing::unparsed_only(&loaded)
             .into_iter()
             .cloned()
             .collect(),
@@ -624,7 +624,7 @@ fn naming_the_key_holder(bx: &BoxInfo, e: anyhow::Error) -> anyhow::Error {
 }
 
 /// The live entries of the box. Without `semantic`, every live entry the box folder held when
-/// [`open_box`] read it, live as `cli::boxes::read::rows` has it (not archived, status class not
+/// [`open_box`] read it, live as `lifecycle::listing::rows` has it (not archived, status class not
 /// `terminal`), with `false`: the folder is read whole, so no entry was left unseen. With
 /// `semantic`, one page of `doc(find, semantic=…)` restricted to the box folder, as `doc` returns it
 /// by default (archived rows are hidden, terminal ones are not, and each is `live` by its status's
@@ -1020,7 +1020,9 @@ fn listing(bx: &BoxInfo, entries: &[Entry], empty_note: String) -> Value {
         answer["unparsed"] = json!(bx.unparsed);
     }
     if !bx.unread.is_empty() {
-        answer["unread"] = json!(crate::cli::boxes::read::unread_json(&bx.unread));
+        answer["unread"] = json!(crate::librarian::lifecycle::listing::unread_json(
+            &bx.unread
+        ));
     }
     answer
 }
@@ -1652,6 +1654,48 @@ mod tests {
     fn head(text: &str) -> &str {
         let end = text[4..].find("\n---\n").expect("a frontmatter block") + 4 + 5;
         &text[..end]
+    }
+
+    /// The box domain module sits below the CLI: `cli::boxes` imports it, never the reverse. The
+    /// guard reads the non-test code of every file under `src/memory/`: the text before its
+    /// `#[cfg(test)]` + `mod tests` pair, and no file named `*tests.rs`.
+    #[test]
+    fn memory_intent_imports_nothing_from_the_cli() {
+        let root = Path::new(env!("CARGO_MANIFEST_DIR")).join("src/memory");
+        let mut offenders = Vec::new();
+        for entry in walkdir::WalkDir::new(&root)
+            .into_iter()
+            .filter_map(|e| e.ok())
+        {
+            let path = entry.path();
+            let name = path.file_name().and_then(|n| n.to_str()).unwrap_or("");
+            if !name.ends_with(".rs") || name.ends_with("tests.rs") {
+                continue;
+            }
+            let text = std::fs::read_to_string(path).unwrap();
+            let code = text
+                .split("#[cfg(test)]\nmod tests")
+                .next()
+                .unwrap_or(&text);
+            for (n, line) in code.lines().enumerate() {
+                if line.contains("crate::cli::") {
+                    offenders.push(format!(
+                        "{}:{}: {}",
+                        path.strip_prefix(env!("CARGO_MANIFEST_DIR"))
+                            .unwrap()
+                            .display(),
+                        n + 1,
+                        line.trim()
+                    ));
+                }
+            }
+        }
+        assert!(
+            offenders.is_empty(),
+            "the box domain module imports the CLI; move the shared piece into \
+             `librarian::lifecycle`:\n{}",
+            offenders.join("\n")
+        );
     }
 
     const SECTIONS: &str = "## Goal\n\nship it\n\n## Now\n\nold state\n\n## Notes\n\nkeep me\n";

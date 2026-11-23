@@ -21,8 +21,7 @@ use crate::librarian::frontmatter;
 use crate::librarian::lifecycle::collection::{
     load_collection_lenient, CollectionLoadError, LoadedCollection, Unread,
 };
-use crate::librarian::lifecycle::schema::StatusClass;
-use crate::librarian::lifecycle::tree::EntryNode;
+pub(crate) use crate::librarian::lifecycle::listing::{rows, unparsed_only, unread_json, Row};
 use crate::memory::intent::boxes::{
     box_query, entry_section_heading, linked_worktree, normalise, DocDoor,
 };
@@ -43,37 +42,6 @@ pub(crate) const UNREAD_PATH_CLIP: usize = 200;
 const REASON_CLIP: usize = 160;
 /// The most topics the `topics:` line of `list` names; `--json` lists every one.
 const TOPIC_LIST: usize = 20;
-
-/// One entry of a box and whether it is live.
-pub struct Row<'a> {
-    pub node: &'a EntryNode,
-    /// Not archived, and its status class is not `terminal`.
-    pub live: bool,
-}
-
-/// The entries of the collection folder, live and archived, newest `created` first and the key as
-/// the tie-break. An entry file that does not parse is not here: `CollectionNode::unparsed`
-/// names it.
-pub fn rows(loaded: &LoadedCollection) -> Vec<Row<'_>> {
-    let node = loaded.node();
-    let mut rows: Vec<Row<'_>> = node
-        .entries
-        .iter()
-        .map(|entry| Row {
-            node: entry,
-            live: !entry.archived
-                && node.schema.statuses.get(&entry.meta.status) != Some(&StatusClass::Terminal),
-        })
-        .collect();
-    rows.sort_by(|a, b| {
-        b.node
-            .meta
-            .created
-            .cmp(&a.node.meta.created)
-            .then_with(|| a.node.key.cmp(&b.node.key))
-    });
-    rows
-}
 
 /// The usage line of the core verb `verb`, from the table that the card and `help` are built on.
 fn usage(verb: &str) -> &'static str {
@@ -113,24 +81,6 @@ pub(crate) fn clipped_to(text: &str, max: usize) -> String {
     let mut cut: String = flat.chars().take(max - 1).collect();
     cut.push('…');
     cut
-}
-/// The files of `node().unparsed` that `loaded.unread` does not name: an unread file is in both
-/// lists, and the read verbs say it once, with its reason, as unread.
-pub(crate) fn unparsed_only(loaded: &LoadedCollection) -> Vec<&String> {
-    loaded
-        .node()
-        .unparsed
-        .iter()
-        .filter(|path| !loaded.unread.iter().any(|u| &u.rel_path == *path))
-        .collect()
-}
-
-/// The `unread` array of a `--json` answer: `{path, reason}` per file.
-pub(crate) fn unread_json(unread: &[Unread]) -> Vec<serde_json::Value> {
-    unread
-        .iter()
-        .map(|u| json!({"path": u.rel_path, "reason": u.reason}))
-        .collect()
 }
 
 /// `<path>: <reason>` of an unread file, on one line.
@@ -1504,21 +1454,6 @@ mod tests {
              2026-11-01-old  open  Old one\n\
              2 live of 4 entries; 1 terminal and 1 archived are not shown (--all)\n"
         );
-    }
-
-    #[test]
-    fn rows_run_newest_created_first_and_key_breaks_a_tie() {
-        let r = Repo::new();
-        r.ledger("k");
-        r.entry_with("k", "b-same", "B", "open", "2026-11-05", false);
-        r.entry_with("k", "a-same", "A", "open", "2026-11-05", false);
-        r.entry_with("k", "z-newer", "Z", "open", "2026-11-06", false);
-        let loaded = load_collection(r.path(), "k").unwrap();
-        let keys: Vec<&str> = rows(&loaded)
-            .iter()
-            .map(|row| row.node.key.as_str())
-            .collect();
-        assert_eq!(keys, ["z-newer", "a-same", "b-same"]);
     }
 
     #[test]
