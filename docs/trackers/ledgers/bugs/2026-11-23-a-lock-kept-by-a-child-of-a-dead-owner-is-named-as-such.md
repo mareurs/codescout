@@ -7,7 +7,7 @@ entry_kind: bug
 log:
 - '2026-11-23 open created codescout:bdaf3063-bde1-42ae-a2a6-feea17ba84c3'
 status_since: 2026-11-23
-unverified: 'the cause: a race in the test or in the lookup of the child that holds the lock; one failure in about 4 full runs, not reproduced'
+unverified: 'the cause: a race in the test or in the lookup of the child that holds the lock; one failure in 3 runs of the lean lane, not reproduced'
 ---
 
 **Summary:** The test `tools::native_provenance_fence::tests::a_lock_kept_by_a_child_of_a_dead_owner_is_named_as_such` (`src/tools/native_provenance_fence/tests.rs:200`) failed once in a full `./scripts/gate.sh` run. It passes alone and in every other run seen. It reds the gate for the session that meets it.
