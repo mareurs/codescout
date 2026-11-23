@@ -10032,11 +10032,10 @@ mod tests {
     ///
     /// **Two caveats a reader of this gate needs, both from peer sessions on 2026-09-01.**
     ///
-    /// Its live population is **three files**: `grep -l 'serves:' src/prompts/guides/*.md`
-    /// returns `librarian.md`, since the `tracker-conventions` decomposition
-    /// `tracker-conventions.md`, and since 2026-11-10 `progressive-disclosure.md` — so the
+    /// Its live population is **two files**: `grep -l 'serves:' src/prompts/guides/*.md`
+    /// returns `librarian.md` and `progressive-disclosure.md`, so the
     /// configuration this gate refuses is still
-    /// unreachable on seven of the ten topics. Cheap to hold, and *thinly exercised*: a
+    /// unreachable on nine of the eleven `GUIDE_TOPICS`. Cheap to hold, and *thinly exercised*: a
     /// bug in the declaring path has little testing it, and a further declaring member is a
     /// deliberate act rather than something the corpus will supply. The `verified >= 1`
     /// floor below is honest about that; it is not a claim of coverage.
@@ -14109,11 +14108,11 @@ mod guide_hint_tests {
         );
     }
 
-    /// An artifact call that touches a tracker or bug file delivers the guide about
+    /// An artifact call that names a tracker path delivers the guide about
     /// tracker conventions, not the general librarian guide.
     ///
-    /// `tracker-conventions` (frontmatter, the status vocabulary,
-    /// archive-through-the-catalog) was authored, cited from prose, and wired to nothing
+    /// `tracker-conventions` (what a box is, the citation grammar, the two entry lines)
+    /// was authored, cited from prose, and wired to nothing
     /// — one of the 7 of 10 topics BL-25 found firing for nobody. Two guides serve this
     /// tool and only one is delivered per call, so the choice is made from what the call
     /// actually touched.
@@ -17976,10 +17975,10 @@ mod guide_hint_tests {
     #[tokio::test]
     async fn append_entry_receives_only_the_entry_sections_not_the_whole_librarian_guide() {
         let (_dir, server) = make_server().await;
-        // Deliberately NOT under docs/trackers/ or docs/issues/. `names_tracker_path`
+        // Deliberately NOT under docs/trackers/. `names_tracker_path`
         // (src/librarian/adapter.rs) routes a result naming such a path to the
-        // `tracker-conventions` topic instead of `librarian`, and what that topic
-        // serves for `create`/`get`/`find` is its own section set. (Measured
+        // `tracker-conventions` topic instead of `librarian`, and that topic ships whole and
+        // declares no section. (Measured
         // 2026-10-16: an `append_entry` result names no path, so it would reach
         // `librarian` either way; the fixture stays under `docs/specs/` so this
         // test measures only the librarian section it targets.)
@@ -18051,7 +18050,7 @@ mod guide_hint_tests {
     /// A declared section is still reachable after the result-based topic is spent.
     ///
     /// The two topic sources disagree for any librarian call touching
-    /// `docs/trackers/` or `docs/issues/`: `names_tracker_path` sends it to
+    /// `docs/trackers/`: `names_tracker_path` sends it to
     /// `tracker-conventions` (which declares no section, so it ships whole, once), while
     /// the call's shape is declared by a `librarian.md` section. Before the
     /// fallthrough only the first source was ever consulted, so once
@@ -18651,7 +18650,7 @@ mod guide_hint_tests {
         let whole = crate::prompts::topic_body("tracker-conventions").unwrap();
         let create = json!({
             "action": "create",
-            "rel_path": "docs/trackers/ledgers/whole-guide-probe/2026-11-23-probe.md",
+            "rel_path": "docs/trackers/whole-guide-probe.md",
             "kind": "tracker",
             "title": "whole guide probe",
             "body": "probe body"
@@ -18723,6 +18722,7 @@ mod guide_hint_tests {
     /// move ships no more than the whole `tracker-conventions` guide, which its create already
     /// shipped, and a bug file's three calls ship none of it: its procedure is the repo's bug
     /// template. Driven through real `doc` calls because what routes is the RESULT's content.
+    /// A move that is a session's first tracker-path call ships the whole guide, once.
     #[tokio::test]
     async fn moving_a_tracker_ships_at_most_the_whole_guide_and_a_bug_file_none() {
         let whole = crate::prompts::topic_body("tracker-conventions").unwrap();
