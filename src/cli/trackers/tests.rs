@@ -61,6 +61,12 @@ fn no_absolute_path(f: &Fixture, out: &Outcome) {
 
 const TRACKER: &str = "# Obs log\n\n## F-1 — first\n**Status:** open\n";
 
+/// `TRACKER` with the frontmatter line that declares `sidecar` as its own. A sidecar counts as a
+/// source's only when the source names it, because `rel_path_for` is not injective.
+fn declaring(sidecar: &str) -> String {
+    format!("---\nexpects_augmentation: {sidecar}\n---\n{TRACKER}")
+}
+
 /// The repository of the reader tests. `scripts/read.py` (code) and `config/x.yaml`
 /// (configuration) name the tracker path, so `CodeRefs` and `git grep` both find them;
 /// `scripts/x.json` names it too, but `CodeRefs` reads JSON as data, so only `git grep`
@@ -73,7 +79,10 @@ const TRACKER: &str = "# Obs log\n\n## F-1 — first\n**Status:** open\n";
 /// from the key space, under a dot directory).
 fn readers_repo() -> Fixture {
     repo(&[
-        ("docs/trackers/obs-log.md", TRACKER),
+        (
+            "docs/trackers/obs-log.md",
+            &declaring("docs/augmentations/docs-trackers-obs-log.yaml"),
+        ),
         ("scripts/read.py", "open('docs/trackers/obs-log.md')\n"),
         ("config/x.yaml", "path: docs/trackers/obs-log.md\n"),
         (
@@ -206,8 +215,14 @@ fn the_grep_skips_audit_data_and_excluded_files_but_keeps_json() {
 #[test]
 fn a_second_source_with_a_sidecar_exits_2_naming_both() {
     let f = repo(&[
-        ("docs/trackers/a.md", TRACKER),
-        ("docs/trackers/b.md", TRACKER),
+        (
+            "docs/trackers/a.md",
+            &declaring("docs/augmentations/docs-trackers-a.yaml"),
+        ),
+        (
+            "docs/trackers/b.md",
+            &declaring("docs/augmentations/docs-trackers-b.yaml"),
+        ),
         ("docs/trackers/c.md", TRACKER),
         ("docs/augmentations/docs-trackers-a.yaml", "prompt: A.\n"),
         ("docs/augmentations/docs-trackers-b.yaml", "prompt: B.\n"),
@@ -237,6 +252,23 @@ fn a_second_source_with_a_sidecar_exits_2_naming_both() {
         v["sidecar"],
         json!({"path": "docs/augmentations/docs-trackers-a.yaml", "prompt": "A."})
     );
+}
+/// `rel_path_for` is not injective, so a file at the name a source derives may belong to another
+/// document. The inventory reports a sidecar only when the source declares it in its own
+/// frontmatter. Breaks if the inventory reads the sidecar by the derived name alone.
+#[test]
+fn a_sidecar_the_source_does_not_declare_is_not_its_sidecar() {
+    let f = repo(&[
+        ("docs/trackers/a.md", TRACKER),
+        (
+            "docs/augmentations/docs-trackers-a.yaml",
+            "prompt: Not mine.\n",
+        ),
+    ]);
+    let out = inventory(&f, &["docs/trackers/a.md"], "file", true);
+    assert_eq!(out.code, 0, "{}", out.stdout);
+    let v: Value = serde_json::from_str(out.stdout.trim()).unwrap();
+    assert_eq!(v["sidecar"], Value::Null);
 }
 
 /// Breaks if: the JSON reader is dropped (the grep is not run, or it skips JSON); a hit
@@ -294,7 +326,7 @@ fn inventory_text_is_a_short_summary() {
     no_absolute_path(&f, &out);
     let text = &out.stdout;
     assert!(
-        text.contains("docs/trackers/obs-log.md: 4 lines, 1 record, 1 section, 0 index tables."),
+        text.contains("docs/trackers/obs-log.md: 7 lines, 1 record, 1 section, 0 index tables."),
         "{text}"
     );
     assert!(text.contains("Status values: open (1)."), "{text}");

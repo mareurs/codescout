@@ -308,8 +308,11 @@ fn inventory_at(
 
     // The inventory holds one sidecar: a second one is a stop, never a silent drop.
     let mut sidecar: Option<(&str, SidecarInfo)> = None;
-    for (path, _, _) in sources {
-        let rel = rel_path_for(Path::new(""), Path::new(path));
+    for (path, source_text, _) in sources {
+        // A file at the derived name is this source's only when the source declares it.
+        let Some(rel) = retired_sidecar(path, source_text) else {
+            continue;
+        };
         if let Some(text) = blob_text(repo, commit, &rel)? {
             if let Some((first, _)) = &sidecar {
                 bail!(
