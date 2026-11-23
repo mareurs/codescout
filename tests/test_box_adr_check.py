@@ -282,6 +282,24 @@ def test_f3_the_readme_sets_the_limit(verb):
     assert codes(found) == ["F3"]
 
 
+def test_f3_a_whole_file_anchor_on_a_file_over_2_mb(verb, tmp_path):
+    # `read_text` gives None for a file over 2 MB; that must not read as zero lines.
+    huge = tmp_path / "src" / "huge.rs"
+    huge.parent.mkdir()
+    with open(huge, "wb") as handle:
+        handle.truncate(verb.MAX_BYTES + 1)
+    docs = [doc("2026-11-01-a", anchors=[f"src/huge.rs sha256:{'0' * 64}"])]
+    found = verb.findings(str(tmp_path), docs, ["src/huge.rs"], verb.read_text)
+    assert codes(found) == ["F3"]
+    assert "src/huge.rs" in found[0].text and "over 2 MB" in found[0].text
+    # A file of the limit's size or less, and one that is not there, are not this finding.
+    small = tmp_path / "src" / "small.rs"
+    small.write_text("line\n" * 10)
+    docs = [doc("2026-11-01-b", anchors=[anchor("src/small.rs", "line\n" * 10)])]
+    assert "F3" not in codes(verb.findings(str(tmp_path), docs, ["src/small.rs"], verb.read_text))
+
+
+
 def test_line_limit_defaults_to_500(verb):
     assert verb.line_limit("nothing here") == 500
     assert verb.line_limit("x\nAnchor line limit: 80.\n") == 80

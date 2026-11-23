@@ -300,6 +300,15 @@ def _entry_findings(docs):
     return found
 
 
+def _oversize(path):
+    """Whether the file is there and over `MAX_BYTES`, the size `read_text` refuses to read."""
+    try:
+        return os.path.getsize(path) > MAX_BYTES
+    except OSError:
+        return False
+
+
+
 def _anchor_findings(docs, tracked, read, root, limit):
     found = []
     tracked_set = set(tracked)
@@ -311,7 +320,16 @@ def _anchor_findings(docs, tracked, read, root, limit):
             path, hashed, _symbol = target.partition("#")
             if path in tracked_set:
                 if not hashed:
-                    text = read(os.path.join(root, path))
+                    full = os.path.join(root, path)
+                    text = read(full)
+                    if text is None and _oversize(full):
+                        # `read_text` gives None for a file over 2 MB, which would count as zero lines.
+                        found.append(_finding(
+                            "F3", key,
+                            f"the whole-file anchor {path} is over {MAX_BYTES // (1024 * 1024)} MB, over the "
+                            f"limit {limit} lines: anchor a symbol, `{path}#<symbol>`, with `reaffirm --anchor`",
+                        ))
+                        continue
                     lines = len(text.splitlines()) if text is not None else 0
                     if lines > limit:
                         found.append(_finding(
