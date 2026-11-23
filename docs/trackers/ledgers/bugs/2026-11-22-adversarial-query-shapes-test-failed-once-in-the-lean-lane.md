@@ -43,7 +43,10 @@ The failing output was read from the gate's log on 2026-11-20: `test result: FAI
 
 - The change under test caused it: no. The change does not touch `run_command`, and two reruns on the same tree passed.
 - A slow machine caused it: not supported. See Root cause.
-- Nothing else was tried. The test body, the helper and the page-walk helper were read; none was run under a debugger.
+- The output buffer evicted the handle of `A`, so `stream_line_count` returned `None` and the last page named no route (2026-11-23): not supported. The buffer is per test, holds 128 MiB and 50 handles, and the test stores two small entries.
+- Not reproduced in 24 sequential runs of the test alone (2026-11-23, `cargo nextest run --stress-count 24`, all passed in about 25 s each). Those runs were NOT under load: `--stress-count` runs the iterations one after another, so the condition of the failing gate (other lanes beside it, a tmpfs shared with the Python lane) was not reproduced.
+- Open lead, not tested: the shell reads `@A` through a temporary file; a truncated file would end the walk short. Seven full pages then an empty one fits the failure line, and an empty page with no route is accepted by `follow_pager_to_the_end`.
+- The walk now prints the query of the page that ended it, the lines it collected and its hint on stderr (nextest shows it on a red run), so the next failure leaves the evidence this entry asks for under Resume.
 
 ## Fix
 
