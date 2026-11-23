@@ -15,7 +15,7 @@ use super::core::CORE;
 use super::door::LibrarianDoor;
 use super::names::live_keys;
 use super::not_done;
-use super::root::{declares_topics, topic_counts};
+use super::topics::{declares_topics, topic_counts};
 use crate::cli::hot_view::{one_line, Outcome};
 use crate::librarian::frontmatter;
 use crate::librarian::lifecycle::collection::{

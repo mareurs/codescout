@@ -18,18 +18,16 @@ use super::check::{self, Addendum};
 use super::core;
 use super::names::{self, SCRIPTS_DIR};
 use super::new::RESERVED_KEYS;
+use super::topics::{normal, topics_in};
 use super::{BoxArgs, Outcome};
 use crate::librarian::lifecycle::collection::{
     is_live_collection, load_collection_lenient, LoadedCollection,
 };
-use crate::librarian::lifecycle::entry::EntryMeta;
-use crate::librarian::lifecycle::schema::{CollectionSchema, FieldType, StatusClass};
+use crate::librarian::lifecycle::schema::StatusClass;
 use crate::librarian::lifecycle::table;
 
 pub use super::new::ROOT_LEDGER;
 
-/// The field of the root ledger that groups its entries: a list of topics.
-const FIELD_TOPICS: &str = "topics";
 /// The field of a `decision` entry that rejects a candidate topic.
 const FIELD_NOT_A_BOX: &str = "not_a_box";
 /// The entry kind that records a rejection.
@@ -117,49 +115,6 @@ pub struct Candidate {
     pub open: usize,
     /// Their keys, sorted.
     pub entries: Vec<String>,
-}
-
-/// The `topics` field of an entry as a list of trimmed, lowercased, non-empty strings; `None` when
-/// the field is absent, is not a list, or holds no such string.
-pub fn topics_of(meta: &EntryMeta) -> Option<Vec<String>> {
-    topics_in(&meta.fields)
-}
-
-/// [`topics_of`] for the `fields` of an entry as a table row carries them.
-fn topics_in(fields: &BTreeMap<String, Value>) -> Option<Vec<String>> {
-    let topics: Vec<String> = fields
-        .get(FIELD_TOPICS)?
-        .as_array()?
-        .iter()
-        .filter_map(Value::as_str)
-        .map(normal)
-        .filter(|t| !t.is_empty())
-        .collect();
-    (!topics.is_empty()).then_some(topics)
-}
-
-/// A topic as it is compared: trimmed and lowercased.
-fn normal(text: &str) -> String {
-    text.trim().to_lowercase()
-}
-/// Whether `schema` declares the field `topics` as a list: only such a collection has topics to sum.
-pub fn declares_topics(schema: &CollectionSchema) -> bool {
-    schema.fields.get(FIELD_TOPICS) == Some(&FieldType::List)
-}
-
-/// The topics of `metas` ([`topics_of`]) with how many of them hold each, most held first and then
-/// by topic. An entry that names a topic twice counts once.
-pub fn topic_counts<'a>(metas: impl IntoIterator<Item = &'a EntryMeta>) -> Vec<(String, usize)> {
-    let mut counts: BTreeMap<String, usize> = BTreeMap::new();
-    for meta in metas {
-        let held: BTreeSet<String> = topics_of(meta).unwrap_or_default().into_iter().collect();
-        for topic in held {
-            *counts.entry(topic).or_default() += 1;
-        }
-    }
-    let mut out: Vec<(String, usize)> = counts.into_iter().collect();
-    out.sort_by(|a, b| b.1.cmp(&a.1).then_with(|| a.0.cmp(&b.0)));
-    out
 }
 
 /// The box candidates of the ledger `loaded`: each topic that at least `candidate_min` of its
@@ -332,6 +287,7 @@ pub fn check_root(
 
 #[cfg(test)]
 mod tests {
+    use super::super::topics::topics_of;
     use super::*;
 
     fn call(key: &str, verb: Option<&str>, rest: &[&str]) -> BoxArgs {

@@ -60,6 +60,7 @@ pub mod root;
 pub mod run_verb;
 pub mod templates;
 pub mod timeline;
+mod topics;
 pub mod write;
 use std::path::{Path, PathBuf};
 
