@@ -42,7 +42,13 @@ status_since: 2026-11-23
 **Decides when:** it is adopted only if both open checks pass, and the change passes this rule, fixed before the run: with the gate's environment, `cargo check -p serde -v` in a worktree under the repo and in the main checkout give the same artifact names, and the full gate passes in a worktree.
 
 **Open checks (not done):**
-- No gate command uses `--target`, and no test that runs `cargo` depends on the config `rustflags`. Not searched yet.
+- No gate command uses `--target`, and no test that runs `cargo` depends on the config `rustflags`. Done 2026-11-23: a search of `scripts/`, `src/` and `tests/` finds no `RUSTFLAGS` or `rustflags` outside `scripts/gate_pool_log.py` (it only records the names) and `scripts/slot-pool.sh`. `scripts/build-windows.sh` is the one script with `--target`; it does not lease, but `with-slot.sh` could run it, so the decision makes it drop the flags (case R6).
 - The share of a full gate that the split costs. Not measured.
 
-**Unanchored:** a proposal; no code implements it yet.
+**Experiments, after the proposal:**
+- E14e: `CARGO_TARGET_X86_64_UNKNOWN_LINUX_GNU_RUSTFLAGS` adds to the files' lists instead of replacing them: 3 mold flags, 1 of 4 names shared. It does not reach the windows-gnu build (0 flags with it and without it). So only `RUSTFLAGS` or `CARGO_ENCODED_RUSTFLAGS` replace.
+- E15, end to end through the new lease: the main checkout and a nested worktree, 4 of 4 `serde` names in common; the nested worktree with `CODESCOUT_GATE_RUSTFLAGS=off`, 1 of 4.
+- E16: the one failure of the first gate (`server_exit_record`, SIGTERM) fails 3 of 80 direct runs of its binary, 1 of 40 with the new variable unset. It is the open bug of 2026-11-22; the change does not cause it.
+- The full gate on the rebased tree: all four lanes exit 0.
+
+**Adopted as:** [[2026-11-23-a-lease-sets-cargo-encoded-rustflags-once-from-the-checkout]], with one change: `CARGO_ENCODED_RUSTFLAGS` (a flag with a space is safe in it), read from the checkout's own `.cargo/config.toml` instead of written into the script.
