@@ -691,12 +691,14 @@ mod tests {
         let dup_b = "docs/trackers/ledgers/e/2026-11-02-dup.md";
         let gone = "docs/trackers/ledgers/d/2026-11-03-gone.md";
         let broken = "docs/trackers/ledgers/d/2026-11-04-broken.md";
+        let loose = "docs/issues/2026-11-05-loose.md";
         let mut files = ledger_files();
         files.extend([
             (dup_a, entry("decision", "")),
             (dup_b, entry("decision", "")),
             (gone, entry("decision", "")),
             (broken, broken_entry.clone()),
+            (loose, entry("decision", "")),
         ]);
         let (tmp, main, wt, project) = linked_worktree(&as_refs(&files));
         std::fs::remove_file(wt.join(gone)).unwrap();
@@ -710,6 +712,7 @@ mod tests {
             "2026-11-03-gone",
             "2026-11-04-broken",
             "2026-11-01-a-finding",
+            "2026-11-05-loose",
         ] {
             let why = refusal(write_anchors(&ctx, handle, &anchors()).await.unwrap_err());
             texts.push((handle, why));

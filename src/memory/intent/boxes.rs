@@ -75,7 +75,8 @@ pub trait DocDoor: Send + Sync {
     /// a document no key addresses) in place of an old catalog id: `true` on a checkout whose
     /// write gate is open (E6a-R1), where the derived index resolves the key and no row is
     /// needed. Where it is `false` the id is the old catalog's ([`created_old_id`]). The default is
-    /// `false`: the memory route writes no anchors.
+    /// `false`: the memory route writes no anchors. Forward this when you forward `set_anchors`: a
+    /// door that wraps another and forwards only `set_anchors` makes the callers pick the old id.
     fn anchors_by_key(&self) -> bool {
         false
     }
