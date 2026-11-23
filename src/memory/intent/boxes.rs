@@ -570,6 +570,8 @@ struct BoxInfo {
     anchored_kinds: Vec<String>,
     /// The most bytes an entry body may hold: `entry_cap` of the readme, `None` when it sets none.
     entry_cap: Option<u32>,
+    /// The line that tells a writer what the readme limits ([`CollectionSchema::write_contract`]).
+    contract: Option<String>,
     fields: Vec<String>,
     statuses: BTreeMap<String, String>,
     /// The entries of the folder that are not archived, live and terminal, in the order
@@ -719,6 +721,7 @@ async fn open_box(door: &dyn DocDoor, key: &str, opening: Opening) -> Result<Box
         entry_kinds: schema.entry_kinds.clone(),
         anchored_kinds: schema.anchored().into_iter().map(String::from).collect(),
         entry_cap: schema.entry_cap,
+        contract: schema.write_contract(),
         fields: schema.fields.keys().cloned().collect(),
         statuses,
         entries,
@@ -1204,6 +1207,9 @@ pub(crate) async fn box_list(door: &dyn DocDoor, box_key: &str) -> Result<Value>
     }
     let mut answer = listing(&bx, &entries, note);
     answer["not_listed"] = json!({ "terminal": terminal, "archived": bx.archived });
+    if let Some(contract) = &bx.contract {
+        answer["contract"] = json!(contract);
+    }
     Ok(answer)
 }
 
@@ -1319,6 +1325,7 @@ pub(crate) fn title_lands_on(entries: &[(&str, &str, bool)], subject: &str) -> R
         entry_kinds: Vec::new(),
         anchored_kinds: Vec::new(),
         entry_cap: None,
+        contract: None,
         fields: Vec::new(),
         statuses: BTreeMap::new(),
         entries: entries
@@ -2294,6 +2301,38 @@ mod tests {
         assert!(
             now["bytes"].as_u64().unwrap() >= 5,
             "the new body has at least `state`: {now}"
+        );
+    }
+
+    #[tokio::test]
+    async fn box_list_carries_the_write_contract() {
+        let fx = fixture().await;
+        make_box(&fx, "plain").await;
+        make_box(&fx, "capped").await;
+        set_cap(&fx, "capped", 200);
+        let readme = format!("{}/readme.md", box_dir(&fx, "capped"));
+        let text = std::fs::read_to_string(&readme).unwrap();
+        std::fs::write(
+            &readme,
+            text.replacen(
+                "entry_cap: 200\n",
+                "entry_cap: 200\nanchored_kinds: [finding]\n",
+                1,
+            ),
+        )
+        .unwrap();
+
+        let capped = box_list(&door(&fx).await, "capped").await.unwrap();
+        let plain = box_list(&door(&fx).await, "plain").await.unwrap();
+
+        assert_eq!(
+            capped["contract"],
+            json!("write: entry_cap 200 B; anchors on finding"),
+            "{capped}"
+        );
+        assert!(
+            plain.get("contract").is_none(),
+            "a box that sets neither key says nothing new: {plain}"
         );
     }
 
