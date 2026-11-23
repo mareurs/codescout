@@ -623,9 +623,7 @@ pub fn update_entry(
                 }
             }
             Some(None) => {
-                if fm.extra.remove("valid").is_some() {
-                    edited.push("valid".to_string());
-                }
+                edited.extend(fm.extra.remove("valid").map(|_| "valid".to_string()));
             }
             None => {}
         }
