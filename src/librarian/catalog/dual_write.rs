@@ -110,6 +110,7 @@ pub(crate) fn frontmatter_mark(doc: &str, id_prefix: &str) -> Option<u64> {
 /// * `write_mark`: sets the committed mark to `max(frontmatter_mark, num)` with
 ///   `upsert_int_line`. A document with no frontmatter block is refused, with nothing written.
 /// * `section`: spliced at the ledger's own heading level (`2` only as a declared default).
+/// * The bytes are [`entry_text`]'s, and a failed write is [`entry_write_failed`]'s refusal.
 /// * The write goes through `write_catalogued_file`, which refuses a link and a path outside
 ///   the managed roots; the refusal happens with `tx` still open, so the caller's staged rows
 ///   roll back with it.
@@ -130,6 +131,34 @@ pub(crate) fn write_entry_into_ledger(
     caller: &str,
 ) -> Result<FileWrite> {
     let label = document_label(path);
+    let text = entry_text(doc, &label, id_prefix, num, section, write_mark, caller)?;
+    crate::librarian::util::write_catalogued_file(roots, path, &text)
+        .map_err(|e| entry_write_failed(e, path, &label, write_mark, caller))?;
+    record_written_file(tx, artifact_id, &path.to_string_lossy(), &text)?;
+    Ok(FileWrite {
+        path: path.to_path_buf(),
+        before: doc.to_string(),
+        after: text,
+        section_written: section.is_some(),
+    })
+}
+
+/// The bytes [`write_entry_into_ledger`] writes for entry `<id_prefix>-<num>` into the document
+/// whose text is `doc` and whose label is `label`: pure, no lock, no file access. Both allocators
+/// build their one file write with it (the derived arm writes it with no catalog lock held).
+///
+/// * `write_mark`: sets the committed mark to `max(frontmatter_mark, num)` with
+///   `upsert_int_line`. A document with no frontmatter block is refused.
+/// * `section`: spliced at the ledger's own heading level (`2` only as a declared default).
+pub(crate) fn entry_text(
+    doc: &str,
+    label: &str,
+    id_prefix: &str,
+    num: u64,
+    section: Option<&PendingSection>,
+    write_mark: bool,
+    caller: &str,
+) -> Result<String> {
     let (fm, body) = match crate::librarian::frontmatter::parse(doc) {
         Ok(parsed) => parsed,
         Err(e) if write_mark => {
@@ -161,24 +190,27 @@ pub(crate) fn write_entry_into_ledger(
         let level = body_entry_heading_level(body, id_prefix).unwrap_or(2);
         text = splice_pending_section(&text, &format!("{id_prefix}-{num}"), level, s, caller)?;
     }
-    crate::librarian::util::write_catalogued_file(roots, path, &text).map_err(|e| {
-        // The refusal and the io error write `path.display()` into their text.
-        let e = without_path(&format!("{e:#}"), path, &label);
-        LibrarianRecoverableError::new(if write_mark {
-            format!(
-                "{caller}: cannot record the high-water mark in {label}: {e:#} — no id was \
-                 allocated"
-            )
-        } else {
-            format!("{caller}: cannot write the section into {label}: {e:#} — no id was allocated")
-        })
-    })?;
-    record_written_file(tx, artifact_id, &path.to_string_lossy(), &text)?;
-    Ok(FileWrite {
-        path: path.to_path_buf(),
-        before: doc.to_string(),
-        after: text,
-        section_written: section.is_some(),
+    Ok(text)
+}
+
+/// The refusal of an entry write whose `write_catalogued_file` of `path` failed with `e`: the
+/// document by `label` and the error without its path. Both allocators give it.
+pub(crate) fn entry_write_failed(
+    e: anyhow::Error,
+    path: &std::path::Path,
+    label: &str,
+    write_mark: bool,
+    caller: &str,
+) -> anyhow::Error {
+    // The refusal and the io error write `path.display()` into their text.
+    let e = without_path(&format!("{e:#}"), path, label);
+    LibrarianRecoverableError::new(if write_mark {
+        format!(
+            "{caller}: cannot record the high-water mark in {label}: {e:#} — no id was \
+             allocated"
+        )
+    } else {
+        format!("{caller}: cannot write the section into {label}: {e:#} — no id was allocated")
     })
 }
 

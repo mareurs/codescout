@@ -8,8 +8,10 @@
 //! ([`entry_alloc::allocate`]: one past the largest of the body's ids and the committed mark;
 //! `entry_reservation` is neither read nor written). Every refusal runs first; then one file write
 //! carries the section, its index row and the mark (or the mark alone for a reserve-only call, I-7),
-//! with no catalog lock held; then the row work: `ensure_old_row` for the ledger, then one short
-//! transaction for the `entry_cite` rows. A failed row write puts the ledger back
+//! with no catalog lock held; then the row work: a call with cites rows the ledger through
+//! `ensure_old_row` and writes its `entry_cite` rows in one short transaction, and a cite-less call
+//! only refreshes a row already at the ledger's path (no insert, no worktree fork). A failed row
+//! write puts the ledger back
 //! ([`TwinWrite::undo`]). A section already in the file identical to the call's is adopted and
 //! nothing is written (O-2). The checkout write lock `Artifact::call` holds (R22, R27) is what
 //! keeps two writers of one ledger from reading the same maximum.
@@ -26,17 +28,25 @@
 use anyhow::Result;
 use serde_json::{json, Value};
 
-use super::old_row::{ensure_old_row, refuse_catalog_only_in_worktree, OldRowFacts};
+use super::old_row::{
+    ensure_old_row, refresh_old_row_if_present, refuse_catalog_only_in_worktree, OldRowFacts,
+};
 use super::write_target::{resolve_in, resolve_many, WriteResolution, WriteTarget};
 use super::{LibrarianRecoverableError, ToolContext};
 use crate::librarian::catalog::augmentation::{self, PendingSection};
 use crate::librarian::catalog::cite_text::{grammar_form_of, with_cites};
-use crate::librarian::catalog::dual_write::{document_label, without_path, TwinWhat, TwinWrite};
+use crate::librarian::catalog::dual_write::{
+    document_label, entry_text, entry_write_failed, without_path, TwinWhat, TwinWrite,
+};
 use crate::librarian::catalog::{artifact, entry_cite};
 use crate::librarian::current_project::CurrentProject;
 use crate::librarian::derived::query;
 use crate::librarian::derived::reader::Fresh;
 use crate::librarian::entry_alloc;
+
+/// The caller name the allocators' texts open with, kept on this arm so its refusals are the old
+/// prose allocator's.
+const ALLOCATOR: &str = "allocate_entry_id";
 
 /// What an `append_entry` call asks of the derived arm, once the shared refusals of
 /// `append_entry::call` have run.
@@ -198,13 +208,15 @@ fn append_prose(
     let alloc = entry_alloc::allocate(&doc, &label, &address, req.id_prefix, rendered.as_ref())?;
     let token = format!("{}-{}", req.id_prefix, alloc.n);
     if !alloc.adopted {
-        let text = ledger_text(
+        // The old allocator's bytes and refusals (`entry_text`), built with no lock held.
+        let text = entry_text(
             &doc,
             &label,
             req.id_prefix,
-            &token,
-            &alloc,
+            alloc.n,
             rendered.as_ref(),
+            true,
+            ALLOCATOR,
         )?;
         write_ledger(ctx, &target.abs_path, &label, &text)?;
         let twin = TwinWrite {
@@ -288,43 +300,6 @@ fn read_ledger(ctx: &ToolContext, path: &std::path::Path, label: &str) -> Result
         })
 }
 
-/// `doc` with the mark of `token`'s prefix raised to the allocated number and, with a `section`,
-/// the section (and its index row) spliced in: the bytes of the one file write. A refusal here is
-/// before any write, in the old allocator's words.
-fn ledger_text(
-    doc: &str,
-    label: &str,
-    id_prefix: &str,
-    token: &str,
-    alloc: &entry_alloc::Allocation,
-    section: Option<&PendingSection>,
-) -> Result<String> {
-    let hw_key = augmentation::entry_high_water_key(id_prefix);
-    let mark = alloc.frontmatter_max.map_or(alloc.n, |m| m.max(alloc.n));
-    let mut text =
-        crate::librarian::frontmatter::upsert_int_line(doc, &hw_key, mark).ok_or_else(|| {
-            LibrarianRecoverableError::with_hint(
-                format!(
-                    "allocate_entry_id: {label} has no frontmatter block to record `{hw_key}` in"
-                ),
-                "A ledger's high-water mark is COMMITTED state, so the file needs a frontmatter \
-                 block to hold it. Add a `---` frontmatter block at the top of the file; the mark \
-                 is written there."
-                    .to_string(),
-            )
-        })?;
-    if let Some(s) = section {
-        text = augmentation::splice_pending_section(
-            &text,
-            token,
-            alloc.heading_level.unwrap_or(2),
-            s,
-            "allocate_entry_id",
-        )?;
-    }
-    Ok(text)
-}
-
 #[cfg(test)]
 thread_local! {
     /// The ledger writes of this thread's derived appends ([`take_file_writes`]).
@@ -337,36 +312,34 @@ pub(super) fn take_file_writes() -> usize {
     FILE_WRITES.with(|n| n.replace(0))
 }
 
-/// The one file write of a derived append, with no catalog lock held.
+/// The one file write of a derived append, with no catalog lock held; a failure is the old
+/// allocator's refusal ([`entry_write_failed`]).
 fn write_ledger(ctx: &ToolContext, path: &std::path::Path, label: &str, text: &str) -> Result<()> {
     #[cfg(test)]
     FILE_WRITES.with(|n| n.set(n.get() + 1));
-    crate::librarian::util::write_catalogued_file(&super::managed_roots(ctx), path, text).map_err(
-        |e| {
-            LibrarianRecoverableError::new(format!(
-                "allocate_entry_id: cannot record the high-water mark in {label}: {} — no id was \
-                 allocated",
-                without_path(&format!("{e:#}"), path, label)
-            ))
-        },
-    )
+    crate::librarian::util::write_catalogued_file(&super::managed_roots(ctx), path, text)
+        .map_err(|e| entry_write_failed(e, path, label, true, ALLOCATOR))
 }
 
-/// The row work after the file write: the ledger's row through [`ensure_old_row`] (its own
-/// transaction), then, for a call with cites, one short transaction for the slug and the
-/// `entry_cite` rows (`origin='write'`).
+/// The row work after the file write. A call with cites needs the ledger's row for its
+/// `entry_cite` rows: [`ensure_old_row`] (its own transaction, which may insert it or, in a linked
+/// worktree, fork the main checkout's), then one short transaction for the slug and the rows
+/// (`origin='write'`). A cite-less or reserve-only call records nothing in the catalog: it only
+/// keeps a row already at the ledger's path in step with the file ([`refresh_old_row_if_present`]),
+/// and inserts and forks nothing (R3, operator decision I-1).
 fn record_rows(
     ctx: &ToolContext,
     target: &WriteTarget,
     token: &str,
     refs: &[String],
 ) -> Result<()> {
+    if refs.is_empty() {
+        refresh_old_row_if_present(ctx, target)?;
+        return Ok(());
+    }
     let facts = OldRowFacts::read(ctx, &target.abs_path, &target.rel_path, "repo")?;
     let mut cat = ctx.catalog.lock();
     let ensured = ensure_old_row(&mut cat, ctx, &facts)?;
-    if refs.is_empty() {
-        return Ok(());
-    }
     let tx = cat.conn.unchecked_transaction()?;
     let slug = artifact::ensure_slug(&tx, &ensured.id)?;
     let now = chrono::Utc::now().timestamp_millis();

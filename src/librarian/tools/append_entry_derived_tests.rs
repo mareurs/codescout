@@ -451,6 +451,12 @@ async fn a_hex_cite_of_a_document_the_index_holds_renders_its_key() {
     );
     assert_eq!(cite_rows(&ctx), rows_of(&[("F-1", &hex)]));
     assert!(
+        artifact::get(&ctx.catalog.lock(), &id_at(&root, LEDGER))
+            .unwrap()
+            .is_some(),
+        "a call with cites rows the ledger through ensure_old_row"
+    );
+    assert!(
         artifact::get(&ctx.catalog.lock(), &hex).unwrap().is_none(),
         "the cited document gets no row"
     );
@@ -805,6 +811,96 @@ async fn a_worktree_ledger_allocates_from_its_own_file() {
     assert_eq!(out["rel_path"], json!(LEDGER), "{out}");
     assert!(read(&wt.join(LEDGER)).contains("## F-4 — Four"));
     assert_eq!(std::fs::read(main.join(LEDGER)).unwrap(), main_before);
+}
+
+/// A cite-less append from a linked worktree to a ledger the main checkout has a row for, with
+/// `args`: the main checkout's catalog stays as it was, and nothing is forked (no row at the
+/// worktree path, no `worktree_fork` event, no `worktree_of` link).
+async fn assert_a_worktree_append_forks_nothing(args: Value) {
+    let (_tmp, main, wt, project) = linked_worktree(&[(LEDGER, &plain_ledger())]);
+    let main_row = artifact::TestArtifactRowBuilder::new(&id_at(&main, LEDGER))
+        .with_abs_path(main.join(LEDGER))
+        .with_kind("tracker")
+        .build();
+    let ctx = derived_ctx(project, std::slice::from_ref(&main_row));
+    let snapshot = catalog_snapshot(&ctx, &main);
+
+    let out = append(&ctx, args.clone()).await.unwrap();
+
+    assert_eq!(out["id"], json!("F-1"), "{args}: {out}");
+    assert!(
+        read(&wt.join(LEDGER)).contains("entry_high_water_F: 1"),
+        "{args}"
+    );
+    assert_eq!(
+        catalog_snapshot(&ctx, &main),
+        snapshot,
+        "{args}: nothing forked"
+    );
+    assert!(
+        artifact::get(&ctx.catalog.lock(), &id_at(&wt, LEDGER))
+            .unwrap()
+            .is_none(),
+        "{args}: no row at the worktree path"
+    );
+    assert_eq!(count(&ctx, "events"), 0, "{args}: no worktree_fork event");
+    assert_eq!(
+        count(&ctx, "artifact_link"),
+        0,
+        "{args}: no worktree_of link"
+    );
+}
+
+/// R3, operator decision I-1: a cite-less prose append in a linked worktree writes its own file
+/// and forks nothing, though the main checkout has a row for the ledger.
+#[tokio::test]
+async fn a_cite_less_append_in_a_worktree_forks_nothing() {
+    assert_a_worktree_append_forks_nothing(section_args("Quiet")).await;
+}
+
+/// The same for a reserve-only append (I-7): the mark alone, and no fork.
+#[tokio::test]
+async fn a_reserve_only_append_in_a_worktree_forks_nothing() {
+    assert_a_worktree_append_forks_nothing(json!({"id": "log", "id_prefix": "F"})).await;
+}
+
+/// A cite-less append to a ledger the old catalog has no row for inserts none: the catalog holds
+/// no state of the call.
+#[tokio::test]
+async fn a_cite_less_append_to_a_ledger_with_no_row_inserts_none() {
+    let (_tmp, root, ctx) = derived(&[(LEDGER, &plain_ledger())]);
+
+    append(&ctx, section_args("Quiet")).await.unwrap();
+    append(&ctx, json!({"id": "log", "id_prefix": "F"}))
+        .await
+        .unwrap();
+
+    assert!(read(&root.join(LEDGER)).contains("## F-1 — Quiet"));
+    assert_eq!(count(&ctx, "artifact"), 0, "no row inserted");
+}
+
+/// A cite-less append keeps a row already at the ledger's path in step with the file it wrote.
+#[tokio::test]
+async fn a_cite_less_append_refreshes_the_row_at_the_ledgers_path() {
+    let (_tmp, root) = opted_in(&[(LEDGER, &plain_ledger())]);
+    let row = artifact::TestArtifactRowBuilder::new(&id_at(&root, LEDGER))
+        .with_abs_path(root.join(LEDGER))
+        .with_kind("tracker")
+        .with_file_sha256("stale")
+        .build();
+    let ctx = derived_ctx(plain(&root), std::slice::from_ref(&row));
+
+    append(&ctx, section_args("Quiet")).await.unwrap();
+
+    let refreshed = artifact::get(&ctx.catalog.lock(), &row.id)
+        .unwrap()
+        .expect("the row stays");
+    assert_eq!(
+        refreshed.file_sha256,
+        crate::librarian::util::sha_of_bytes(&std::fs::read(root.join(LEDGER)).unwrap()),
+        "the row describes the file as written"
+    );
+    assert_eq!(count(&ctx, "artifact"), 1);
 }
 
 /// A second linked worktree `feat2` of the main checkout `main`, and its session's project.
