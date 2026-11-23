@@ -451,14 +451,14 @@ pub async fn build_tool_context_with(
     )
     .map(std::sync::Arc::new);
     if let Some(cp) = current_project.as_deref() {
-        tracing::info!(
+        tracing::debug!(
             "current project resolved: abs_path={} git_root={} umbrella={:?}",
             cp.abs_path.display(),
             cp.git_root.display(),
             cp.umbrella,
         );
     } else {
-        tracing::info!("current project unresolved — defaulting to workspace-wide scope");
+        tracing::debug!("current project unresolved — defaulting to workspace-wide scope");
     }
 
     // Layered rules: project overrides > workspace > built-in defaults.

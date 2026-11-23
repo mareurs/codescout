@@ -53,9 +53,12 @@ pub fn load(path: &Path) -> Result<WorkspaceConfig> {
     let s = std::fs::read_to_string(path).with_context(|| format!("reading {}", path.display()))?;
     let cfg: WorkspaceConfig = toml::from_str(&s).context("parsing workspace.toml")?;
     if !cfg.roots.is_empty() {
-        tracing::warn!(
-            "[[roots]] is deprecated; safe to remove from {} after the v6 migration completes. \
-             Roots are no longer consulted at query time. See the v6 release notes.",
+        // `debug`, not `warn`: every CLI call is a new process, so a warning here repeated on
+        // every `codescout call` and `codescout box` and filled the captured stderr. The
+        // registry is still read (`reindex_cli`, `scan_roots_for`, `scan_unindexed_md`), so
+        // the file must not be told to drop it.
+        tracing::debug!(
+            "[[roots]] in {} is a legacy registry that reindex_cli and the checkout scan still read",
             path.display()
         );
     }
