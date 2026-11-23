@@ -1,14 +1,16 @@
 ---
 kind: entry
-status: zombie
+status: mitigated
 title: An expired Kotlin LSP build is retried ~58 times in one symbols call
+closed: 2026-11-23
 created: 2026-11-22
 entry_kind: bug
 last_observed: 2026-11-04
 log:
 - '2026-11-22 zombie created codescout:5443bcbc-7b96-44df-a06c-1956269648bb'
+- '2026-11-23 zombie -> mitigated codescout:37425ac2-c47a-4199-a114-863e8307384b'
 severity: medium
-status_since: 2026-11-22
+status_since: 2026-11-23
 unverified: Why the circuit-breaker did not stop ~58 starts is not established (no project_root in lsp_events; 2026-11-03 logs rotated). That the 2026-11-03 directory held ~58 files is not verified. That called_at marks call end is assumed. The fix for the per-file restarts has no measurement on a real failing server.
 ---
 
@@ -82,3 +84,14 @@ First measure which hypothesis holds: add `project_root` to `lsp_events` or log 
 ## References
 - `src/lsp/manager.rs:99`, `:197`, `:789`, `:1628-1690`
 - Slow-call scan of 2026-11-01..2026-11-08 (this session)
+
+## Fix provenance
+
+- **SHA:** `14fc2d669094090e1c3524d2f4ed94d1abb3adbb` (`experiments`)
+- **patch-id:** `08cbd9b89b0392553db036b88846fd563236103a`
+- **SHA:** `64aec28c24134befb2e0bd592f65cf208b4c7814` (`experiments`)
+- **patch-id:** `e14398def9c68aa9ca50c540fb52f59b34089a89`
+
+## Closed
+
+Closed 2026-11-23 on the user's word that the bug is resolved: the expired kotlin-lsp build was replaced (no failed Kotlin start after 2026-11-04 11:09), the per-file restarts are fixed (14fc2d669) and an expired build has its own error and hint (64aec28c2). Mitigated, not fixed: why the existing circuit-breaker did not stop about 58 starts was never established, and no retry breaker keyed on the expiry classification exists. Re-open if a failed-start burst appears again in lsp_events (outcome='failed' grouped by day).
