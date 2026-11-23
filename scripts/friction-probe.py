@@ -208,7 +208,8 @@ def _load_door_rows(db: Path, days: int | None, include_nested: bool, unit: str 
     conn.row_factory = sqlite3.Row
     try:
         have = {r[1] for r in conn.execute("PRAGMA table_info(tool_calls)")}
-        optional = [c if c in have else f"NULL AS {c}" for c in ("started_at", "input_json", "cc_session_id")]
+        optional = [c if c in have else f"NULL AS {c}"
+                    for c in ("started_at", "input_json", "cc_session_id", "codescout_sha", "codescout_dirty")]
         where = f"WHERE {DOOR_ROWS}"
         params: list = []
         if days is not None:
@@ -230,6 +231,7 @@ def _load_door_rows(db: Path, days: int | None, include_nested: bool, unit: str 
             "cls": door_class(r["outcome"], r["error_msg"]),
             "error_msg": door_message(r["error_msg"], root),
             "skey": r["cc_session_id"] or r["session_id"],
+            "sha": r["codescout_sha"], "dirty": bool(r["codescout_dirty"]), "process": r["session_id"],
         })
     mark_nested(out)
     return [r for r in out
@@ -595,7 +597,8 @@ def calibrate(repeat_rows):
     return out
 
 
-def compare_split(db: Path, cut: str, clean_only: bool):
+def compare_split(db: Path, cut: str, clean_only: bool, rows: str = "mcp",
+                  unit: str | None = None, include_nested: bool = False):
     """Before/after comparison across a cutoff, with the three confounds handled explicitly.
 
     A raw before/after error rate over this corpus is NOT interpretable, for three reasons
@@ -626,6 +629,8 @@ def compare_split(db: Path, cut: str, clean_only: bool):
     reporting a delta: at a ~3.9% baseline, detecting a 0.86pp change needs ~8,000 calls
     per arm, and a 24h window held 1,740 clean ones.
     """
+    if rows == "door":
+        return _door_split(db, cut, clean_only, unit, include_nested)
     key = f"{MCP_ROWS} AND (codescout_dirty IS NULL OR codescout_dirty=0)" if clean_only else MCP_ROWS
 
     conn = sqlite3.connect(f"file:{db}?mode=ro", uri=True)
@@ -666,6 +671,14 @@ def compare_split(db: Path, cut: str, clean_only: bool):
     finally:
         conn.close()
 
+    return split_stats(b, a, blend_b, blend_a, cut, clean_only)
+
+def split_stats(b, a, blend_b, blend_a, cut: str, clean_only: bool) -> dict:
+    """The arithmetic of `compare_split`, on counts: effect, noise, power and the per-tool table.
+
+    `b` and `a` map a tool (or a door unit) to `(calls, errors)` before and after the cutoff;
+    `blend_b` and `blend_a` are the build, process and dirty-call counts of the two arms.
+    """
     NB = sum(n for n, _ in b.values())
     EB = sum(e for _, e in b.values())
     NA = sum(n for n, _ in a.values())
@@ -722,6 +735,40 @@ def compare_split(db: Path, cut: str, clean_only: bool):
         "per_tool": per_tool,
     }
 
+
+
+def _door_split(db: Path, cut: str, clean_only: bool, unit: str | None, include_nested: bool) -> dict:
+    """`compare_split` over the door rows: the unit is the tool, the arms are `called_at` against
+    the cutoff, and a nested row is in neither arm unless `include_nested`.
+    """
+    rows = load_rows(db, None, "sid", rows="door", include_nested=include_nested, unit=unit)
+    arms = {"before": [], "after": []}
+    for r in rows:
+        arms["before" if r["called_at"] < cut else "after"].append(r)
+
+    def counts(arm):
+        out: dict = {}
+        for r in arm:
+            n, e = out.get(r["tool_name"], (0, 0))
+            out[r["tool_name"]] = (n + 1, e + (r["outcome"] in ERROR_OUTCOMES))
+        return out
+
+    def blend(arm):
+        kept = [r for r in arm if not (clean_only and r["dirty"])]
+        dirty = sum(1 for r in arm if r["dirty"])
+        return {
+            "builds": len({r["sha"] for r in kept if r["sha"]}),
+            "procs": len({r["process"] for r in kept}),
+            "calls": len(kept),
+            "dirty_excluded": dirty if clean_only else 0,
+            "dirty_in_arm": 0 if clean_only else dirty,
+        }
+
+    def usable(arm):
+        return [r for r in arm if not (clean_only and r["dirty"])]
+
+    return split_stats(counts(usable(arms["before"])), counts(usable(arms["after"])),
+                       blend(arms["before"]), blend(arms["after"]), cut, clean_only)
 
 
 def class_table(rows) -> list[dict]:
@@ -821,7 +868,8 @@ def main() -> int:
     door = args.rows == "door"
 
     if args.split_at:
-        cmp = compare_split(args.db, args.split_at, args.clean_only)
+        cmp = compare_split(args.db, args.split_at, args.clean_only, args.rows, args.unit,
+                            args.include_nested)
         if args.json:
             print(json.dumps(cmp, indent=2))
             return 0

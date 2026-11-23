@@ -324,5 +324,155 @@ class DoorReportTests(unittest.TestCase):
         self.assertIn("empty corpus", result.stderr)
 
 
+def split_fixture(db, door=False):
+    """30 + 14 calls of one unit (3 and 1 errors) and 12 + 8 of another (2 and 4), across 2026-11-23."""
+    def rows(tool, n, errors, day, build, process):
+        for i in range(n):
+            failed = i < errors
+            if door:
+                db.add("call:box", "error" if failed else "success",
+                       "exit code 2: boom" if failed else None, box_input(*tool),
+                       called=f"2026-11-{day} 10:{i:02d}:00.000", sha=build, session=f"{process}-{tool[1]}-{i}")
+            else:
+                db.add(tool, "error" if failed else "success", "boom" if failed else None,
+                       called=f"2026-11-{day} 10:{i:02d}:00.000", sha=build, session=process)
+    rows(("bugs", "close") if door else "grep", 30, 3, "22", "b1", "p1")
+    rows(("bugs", "close") if door else "grep", 14, 1, "23", "b2", "p2")
+    rows(("adr", "edit") if door else "read_file", 12, 2, "22", "b1", "p1")
+    rows(("adr", "edit") if door else "read_file", 8, 4, "23", "b2", "p2")
+
+
+# What `--split-at '2026-11-23 00:00:00' --json` printed on split_fixture(db) before `split_stats`
+# was extracted from `compare_split`.
+MCP_SPLIT_BEFORE_EXTRACTION = json.loads(r"""
+{
+    "cutoff": "2026-11-23 00:00:00",
+    "clean_builds_only": false,
+    "before": {
+        "calls": 42,
+        "errors": 5,
+        "rate": 11.9
+    },
+    "after": {
+        "calls": 22,
+        "errors": 5,
+        "rate_crude": 22.73,
+        "rate_mix_adjusted": 19.39,
+        "mix_coverage": 100.0
+    },
+    "effect_pp": -7.48,
+    "poisson_noise_pp": 10.16,
+    "sigma": -0.74,
+    "calls_needed_per_arm_80pct": 294,
+    "shortfall_x": 13.3,
+    "arm_blend": {
+        "before": {
+            "builds": 1,
+            "procs": 1,
+            "calls": 42,
+            "dirty_excluded": 0,
+            "dirty_in_arm": 0
+        },
+        "after": {
+            "builds": 1,
+            "procs": 1,
+            "calls": 22,
+            "dirty_excluded": 0,
+            "dirty_in_arm": 0
+        }
+    },
+    "per_tool": [
+        {
+            "tool": "grep",
+            "n_before": 30,
+            "rate_before": 10.0,
+            "n_after": 14,
+            "rate_after": 7.14,
+            "underpowered": true
+        }
+    ]
+}
+""")
+
+
+class SplitTests(unittest.TestCase):
+    def setUp(self):
+        self.tmp = tempfile.TemporaryDirectory()
+        self.addCleanup(self.tmp.cleanup)
+        self.db = DoorDb(self.tmp.name)
+
+    def split(self, *args):
+        result = subprocess.run(
+            [sys.executable, "-I", str(PROBE), "--db", str(self.db.path), "--split-at",
+             "2026-11-23 00:00:00", "--json", *args],
+            capture_output=True, text=True, timeout=30)
+        self.assertEqual(result.returncode, 0, result.stderr)
+        return json.loads(result.stdout)
+
+    def test_split_at_json_is_unchanged_by_the_extraction(self):
+        split_fixture(self.db)
+        self.assertEqual(self.split(), MCP_SPLIT_BEFORE_EXTRACTION)
+
+    def test_door_split_reports_rates_before_and_after_per_unit(self):
+        split_fixture(self.db, door=True)
+        r = self.split("--rows", "door")
+        want = MCP_SPLIT_BEFORE_EXTRACTION
+        self.assertEqual(r["before"], want["before"])
+        self.assertEqual(r["after"], want["after"])
+        self.assertEqual((r["effect_pp"], r["sigma"]), (want["effect_pp"], want["sigma"]))
+        self.assertEqual(r["per_tool"], [dict(want["per_tool"][0], tool="call:box/bugs/close")])
+        # one door call is one process; builds are the CLI's builds
+        self.assertEqual(r["arm_blend"]["before"]["builds"], 1)
+        self.assertEqual(r["arm_blend"]["before"]["procs"], 42)
+
+    def test_door_split_excludes_nested_rows_from_both_arms(self):
+        split_fixture(self.db, door=True)
+        self.db.add("call:box", "error", "exit code 1: inner", box_input("bugs", "edit"),
+                    started="2026-11-22 12:00:01.000", called="2026-11-22 12:00:02.000")
+        self.db.add("call:box", "success", input_json=box_input("bugs", "provenance"),
+                    started="2026-11-22 12:00:00.000", called="2026-11-22 12:00:03.000")
+        r = self.split("--rows", "door")
+        self.assertEqual(r["before"]["calls"], 43)
+        self.assertEqual(r["before"]["errors"], 5)
+        every = self.split("--rows", "door", "--include-nested")
+        self.assertEqual((every["before"]["calls"], every["before"]["errors"]), (44, 6))
+
+    def test_door_split_clean_only_drops_the_dirty_calls_from_the_arm(self):
+        split_fixture(self.db, door=True)
+        for i in range(5):
+            self.db.add("call:box", "success", input_json=box_input("bugs", "close"),
+                        called=f"2026-11-23 11:{i:02d}:00.000", sha="b3", dirty=1)
+        every = self.split("--rows", "door")
+        self.assertEqual(every["after"]["calls"], 27)
+        self.assertEqual(every["arm_blend"]["after"]["dirty_in_arm"], 5)
+        clean = self.split("--rows", "door", "--clean-only")
+        self.assertEqual(clean["after"]["calls"], 22)
+        self.assertEqual((clean["arm_blend"]["after"]["dirty_excluded"],
+                          clean["arm_blend"]["after"]["dirty_in_arm"]), (5, 0))
+        self.assertEqual(clean["arm_blend"]["after"]["builds"], 1)
+
+
+    def test_a_door_call_exactly_at_the_cutoff_is_in_the_after_arm_as_in_mcp_mode(self):
+        split_fixture(self.db, door=True)
+        self.db.add("call:box", "success", input_json=box_input("bugs", "close"),
+                    called="2026-11-23 00:00:00")
+        r = self.split("--rows", "door")
+        self.assertEqual((r["before"]["calls"], r["after"]["calls"]), (42, 23))
+
+
+    def test_door_split_with_one_side_empty_reports_the_error(self):
+        # MCP rows on both sides: only the door population has an empty side.
+        self.db.add("grep", "success", called="2026-11-22 10:00:00.000")
+        self.db.add("grep", "success", called="2026-11-23 10:00:00.000")
+        self.db.add("call:box", "success", input_json=box_input("bugs", "close"),
+                    called="2026-11-22 10:00:00.000")
+        self.assertEqual(self.split("--rows", "door"), {"error": "one side of the split is empty"})
+
+    def test_door_split_unit_prefix_limits_the_units(self):
+        split_fixture(self.db, door=True)
+        r = self.split("--rows", "door", "--unit", "call:box/adr/")
+        self.assertEqual((r["before"]["calls"], r["after"]["calls"]), (12, 8))
+
+
 if __name__ == "__main__":
     unittest.main()
