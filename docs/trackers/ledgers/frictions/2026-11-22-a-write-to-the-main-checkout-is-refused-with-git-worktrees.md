@@ -42,4 +42,5 @@ The title's claim that `activate` does not lift the block is not supported. Meas
 
 - row 412920 · edit_file · il2_structural_edit · 2026-11-22 16:01:37.265 · edit contains a symbol definition ("fn ") — use symbol tools for structural changes — hint: edit_code(symbol, path, action='insert', body=..., position=...) — inserts before or after a named symbol — 
 - row 412902 · edit_file · worktree_activate_required · 2026-11-22 16:01:24.498 · Write blocked: git worktrees detected but workspace(action='activate') has not been called. Worktrees: [<path>, <path>
+- row 423512 · edit_file · worktree_activate_required · 2026-11-23 · recurred on the edit of the frictions readme (session 51c3a5ae); workspace(activate) of the main repo lifted it
 - row 412890 · read_file · il1_read_overlaps_symbol · 2026-11-22 16:00:56.223 · source range overlaps named symbol(s): 'headings_outside', 'keep_whole', 'check_whole' and 12 more — hint: Use symbols(name='headings_outside', include_body=true) to read the body directly. Pass force
