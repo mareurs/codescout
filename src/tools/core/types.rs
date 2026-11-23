@@ -357,169 +357,12 @@ tokio::task_local! {
     pub(crate) static PEER_SERVE_DISPATCH: bool;
 }
 
-/// How many linked worktrees a read notice names before it counts the rest.
-///
-/// The notice repeats on every unpinned call (and `run_command` carries it in two
-/// channels), so an unbounded list costs a checkout with many worktrees kilobytes per
-/// result.
-// cap-class: NOT_A_CAP — the notice states `and N more; `git worktree list` names all`, so elided worktrees are announced and never presented as complete; it is advice about the checkout, not a tool result payload
-const NOTICE_WORKTREE_CAP: usize = 3;
-
-/// The worktree list a read notice embeds between its brackets: paths sorted as
-/// strings, at most [`NOTICE_WORKTREE_CAP`] of them, then the count of the rest.
-/// `list_git_worktrees` yields `read_dir` order, so the sort keeps the shown paths
-/// stable from call to call.
-pub(super) fn worktree_list_for_notice(worktrees: &[std::path::PathBuf]) -> String {
-    let mut paths: Vec<String> = worktrees.iter().map(|p| p.display().to_string()).collect();
-    paths.sort();
-    let hidden = paths.len().saturating_sub(NOTICE_WORKTREE_CAP);
-    paths.truncate(NOTICE_WORKTREE_CAP);
-    let mut out = paths.join(", ");
-    if hidden > 0 {
-        out.push_str(&format!(
-            " and {hidden} more; `git worktree list` names all"
-        ));
-    }
-    out
-}
-
-/// Notice that reads are resolving against a tree the caller never chose.
-///
-/// `guard_worktree_write` refuses WRITES on exactly these two facts. Reads had
-/// no equivalent, so after a session switched into a linked worktree, `symbols`,
-/// `grep` and `read_file` kept answering from the main checkout and said nothing
-/// about it — a silent wrong answer, which is the expensive kind: the agent reads
-/// plausible code from the wrong tree and acts on it. The asymmetry was the bug;
-/// the write guard proved the condition is cheaply detectable and then spent the
-/// detection on half the surface.
-///
-/// **A notice, not a refusal.** Refusing reads would fire while the agent is
-/// still orienting — exactly when it cannot yet know which tree it wants — and a
-/// guard that fires before the caller can plausibly satisfy it trains callers to
-/// route around it. Same philosophy as `removed_attributes`: the operation is
-/// allowed, and it says what it did.
-///
-/// **Gated on the CONDITION, never on novelty — this is load-bearing and was
-/// once the other way.** Until 2026-09-02 the last gate here was
-/// `notice_once(WORKTREE_READ_NOTICE)`, one-shot per conversation, on the stated
-/// grounds that "a notice on every call is noise". The measured consequence was
-/// worse than noise: the notice fired once, early, while the agent was still
-/// orienting and had no worktree work to do — and was then **silent for the rest
-/// of the conversation**, including across every `/mcp` reconnect. A reconnect
-/// clears `project_chosen_this_session` and so *recreates* the exact state this
-/// notice describes, but re-arms nothing: only `GuideLedger::clear` (an
-/// `activate`, or a post-compact) and `rekey` restore the key, and an `activate`
-/// is precisely the act that makes the notice unnecessary. So the one-shot was
-/// structurally guaranteed to be spent on the wrong episode.
-///
-/// Measured on a live transcript, `docs/issues/archive/2026-09-02-worktree-guard-refuses-writes-and-lets-unpinned-reads-through.md`:
-/// an unpinned read and a *refused* write in the same window — the refusal proving
-/// the slot was empty and worktrees present — carried no notice, while the first
-/// read after a ledger clear carried one. Six reconnects, zero notices; one clear,
-/// one notice.
-///
-/// The condition is self-limiting on THIS checkout only because the permanent
-/// mutation-probe pool is not counted (`list_git_worktrees` skips `mutation-slot-N`;
-/// `docs/issues/archive/2026-09-24-mutation-probe-worktrees-are-never-reclaimed.md` is why
-/// it was ever a problem). Where a REAL linked worktree exists — a peer's scratch tree, a
-/// branch worktree — it is not self-limiting: every session that has not yet activated or
-/// pinned sees this on every unpinned
-/// call. Emitting per call is still right (see above: the one-shot was spent on the
-/// wrong episode), but it means the REMEDY carries the weight. The two documented
-/// remedies — `workspace(action='activate')`, or passing `workspace=` per call — each
-/// silence it for the rest of the session, so the correct path ends in a quiet state
-/// only if the prescription is itself correct: an `activate` aimed at a probe slot was
-/// the bug that made following this notice the wrong move.
-///
-/// **A pinned call is silent**, because it already named the tree it meant.
-/// `workspace_override` is the per-call form of the choice `activate` makes for
-/// the session; warning a caller who supplied it would be reporting a
-/// resolution that cannot be wrong.
-///
-/// **Agent-agnostic by construction.** Both facts are git/filesystem
-/// observations; nothing here learns any harness's worktree tool by name.
-///
-/// Ordered cheapest-check-first.
-///
-/// docs/issues/archive/2026-08-15-worktree-guard-covers-writes-but-not-reads.md
-pub(super) async fn worktree_read_notice(
-    ctx: &ToolContext,
-    root: Option<&std::path::Path>,
-) -> Option<String> {
-    if ctx.workspace_override.is_some() {
-        // The call named its own tree. Nothing was resolved by default, so there
-        // is no default to disclose.
-        return None;
-    }
-    if ctx.agent.is_project_chosen_this_session().await {
-        // The caller already made the choice this notice would ask for.
-        //
-        // Deliberately NOT `is_project_explicitly_activated`: that one is set at
-        // startup from the `current_dir()` fallback, so it is true in essentially
-        // every session and would suppress this notice everywhere.
-        // `guard_worktree_write` used to make that same mistake — fixed 2026-08-17,
-        // see docs/issues/archive/2026-08-16-worktree-write-guard-is-dead-code-in-production.md —
-        // and now gates on this same flag, for this same reason.
-        return None;
-    }
-    let root = root?;
-    let worktrees = crate::util::path_security::list_git_worktrees(root);
-    if worktrees.is_empty() {
-        return None;
-    }
-    let list = worktree_list_for_notice(&worktrees);
-
-    // Bug 184258b6a22ecfb5: the two remedies below (`workspace(action='activate', ...)`
-    // and a per-call `workspace=` pin) are both unavailable to a peer-serve client —
-    // `workspace` is refused by `PEER_EXPOSED_TOOLS` and a supplied `workspace=` is
-    // stripped before dispatch — so prescribing them there is advice the recipient is
-    // structurally forbidden from following, and the `workspace=` failure is silent.
-    // The disclosure half (which tree answered, which worktrees exist) is kept for a
-    // served call — a served agent needs it MORE than an interactive session does: it
-    // is the case with no human reading the envelope, so a wrong-tree read is acted on
-    // rather than noticed. Only the prescription is peer-inappropriate and swapped out.
-    if PEER_SERVE_DISPATCH
-        .try_with(|served| *served)
-        .unwrap_or(false)
-    {
-        return Some(format!(
-            "Reads are resolving against \"{}\". This repo also has linked git \
-             worktrees [{}]. This connection is served against a fixed workspace and \
-             cannot be repinned from here -- the root named above is the tree every \
-             call on this connection resolves against.",
-            root.display(),
-            list,
-        ));
-    }
-
-    // Lead with `root`, and name NO worktree in the `activate` argument.
-    // `list_git_worktrees` pushes in `read_dir` order with no sort, so `list[0]`
-    // prescribed a path the FILESYSTEM chose — in a repo with a permanent
-    // mutation-probe pool that is a detached-HEAD probe slot, and activating it makes
-    // that tree the session's home project. The message names at most
-    // `NOTICE_WORKTREE_CAP` worktrees, then points at `git worktree list`, for a
-    // caller who genuinely wants one of them. Same repair as
-    // `guard_worktree_write` (fc6f5bb7); this was the second site of the defect.
-    // docs/issues/archive/2026-09-30-the-worktree-read-notice-still-names-list-0-as-the-tree-to-activate.md
-    Some(format!(
-        "Reads are resolving against \"{}\". This repo also has linked git \
-         worktrees [{}] and no project has been explicitly activated, so results \
-         describe the main checkout even if you are working in a worktree. Call \
-         {} to pin the main repo, or pass \
-         workspace=\"<abs path>\" on a single call to pin the tree you mean. To work \
-         in a linked worktree instead, activate the one you mean from the list above.",
-        root.display(),
-        list,
-        super::guards::activate_main_repo_call(root),
-    ))
-}
-
 /// Notice that an unpinned call resolved against a root ANOTHER caller made the
 /// server's active project — the delivery of `Agent::note_activation`'s warning to
 /// the party it was always meant for. See `Agent::displaced_default_notice` for the
 /// conditions and the remedy.
 ///
-/// **A pinned call is silent**, as in [`worktree_read_notice`]: it named its own tree,
+/// **A pinned call is silent**: it named its own tree,
 /// so nothing was resolved by default. The caller is the per-call principal
 /// (`session_key::current_caller`); outside a `call_tool_inner` scope (a tool called
 /// directly) it is `None` and this is silent — no identity, no claim.
@@ -604,8 +447,8 @@ pub(crate) const WRITE_ROOT_ANNOTATION_EXEMPT: &[&str] =
 /// Name the checkout an UNPINNED write landed in, when the repo has linked
 /// worktrees.
 ///
-/// The third member of the family with [`guard_worktree_write`] and
-/// [`worktree_read_notice`], and the one covering the case both of those miss.
+/// The third member of the family with [`guard_worktree_write`] and the removed
+/// worktree read notice, and the one covering the case both of those miss.
 /// Each of them gates on `is_project_chosen_this_session`, so both fall silent
 /// the moment a session calls `activate` — which is exactly when the leak this
 /// closes happens. A subagent pinning its writes per call drops the pin on one;
@@ -2019,10 +1862,7 @@ pub trait Tool: Send + Sync {
         let displaced = displaced_default_notice(ctx).await;
         let workspace_notice = join_notices(
             config_load_notice(ctx).await,
-            join_notices(
-                worktree_read_notice(ctx, project_root.as_deref()).await,
-                displaced.as_ref().map(|d| d.text.clone()),
-            ),
+            displaced.as_ref().map(|d| d.text.clone()),
         );
         // Whether the notice rode a block of this response. Every render path below sets
         // it, or fills `notice_block` (a result with no object to hold a field).

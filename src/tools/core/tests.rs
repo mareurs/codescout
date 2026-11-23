@@ -611,18 +611,6 @@ fn seed_linked_worktree(root: &std::path::Path, name: &str) -> std::path::PathBu
     wt_root
 }
 
-async fn echo_once(ctx: &ToolContext) -> String {
-    let tool = EchoTool {
-        result: serde_json::json!({"key": "value"}),
-        user_summary: None,
-    };
-    let content = tool.call_content(serde_json::json!({}), ctx).await.unwrap();
-    content[0]
-        .as_text()
-        .map(|t| t.text.clone())
-        .unwrap_or_default()
-}
-
 // ---- the displaced-default notice must actually REACH a result before it is spent ----
 //
 // `Agent::displaced_default_notice` is once-per-move, so a notice that is "delivered"
@@ -765,274 +753,6 @@ async fn a_caller_owed_no_notice_gets_its_result_shape_untouched() {
     assert_eq!(out.len(), 1);
 }
 
-/// docs/issues/archive/2026-08-15-worktree-guard-covers-writes-but-not-reads.md
-/// docs/issues/archive/2026-09-02-worktree-guard-refuses-writes-and-lets-unpinned-reads-through.md
-///
-/// `guard_worktree_write` refuses writes on these two facts; reads used to
-/// resolve against the main checkout and say nothing.
-///
-/// **The repeat assertion below is the regression guard, and it used to assert
-/// the opposite.** Until 2026-09-02 this test pinned one-shot behaviour —
-/// `!second.contains(...)`, "a notice on every call is noise" — and that gate
-/// made the notice silent in the only state it exists to report. The notice
-/// fires early, while the agent is orienting; a `/mcp` reconnect then clears
-/// `project_chosen_this_session` and recreates the ambiguity while re-arming
-/// nothing, because only `GuideLedger::clear`/`rekey` restore the key and
-/// `activate` — the act that restores it — is also the act that makes the
-/// notice unnecessary. Measured on a live transcript: six reconnects, zero
-/// notices, including a window holding an unpinned read AND a write refused for
-/// worktree ambiguity. Flipping this assertion back to `!` restores that
-/// silence, and no other test in the suite would notice.
-#[tokio::test]
-async fn a_read_says_which_tree_it_answered_from_when_worktrees_are_unchosen() {
-    let tmp = tempfile::tempdir().unwrap();
-    let root = tmp.path().join("main");
-    std::fs::create_dir_all(&root).unwrap();
-    let wt = seed_linked_worktree(&root, "feat");
-    let ctx = rooted_ctx(&root).await;
-
-    let first = echo_once(&ctx).await;
-    assert!(
-        first.contains("_workspace_notice"),
-        "the first read must say which tree it resolved against, got: {first}"
-    );
-    // Read the notice out of the JSON rather than substring-matching the serialized
-    // text: `first` is a JSON document, so on Windows every separator in a path is
-    // escaped to `\\` there while `wt.display()` yields single backslashes, and the
-    // check could never match. On Linux the two forms coincide, which is why this
-    // passed for a year and failed on all three Windows lanes.
-    let parsed: serde_json::Value = serde_json::from_str(&first)
-        .unwrap_or_else(|e| panic!("echo output is JSON: {e}: {first}"));
-    let notice = parsed["_workspace_notice"].as_str().unwrap_or_default();
-    assert!(
-        notice.contains(&wt.display().to_string()),
-        "the notice must name the worktree the caller might mean, got: {notice}"
-    );
-    assert!(
-        first.contains("workspace(action='activate'"),
-        "the notice must name a call the caller can actually run, got: {first}"
-    );
-
-    let second = echo_once(&ctx).await;
-    assert!(
-        second.contains("_workspace_notice"),
-        "the notice is gated on the CONDITION, not on novelty: while the tree is \
-         still unchosen every read is still answering from a tree the caller did \
-         not pick, and a one-shot spends its only shot before the caller has any \
-         worktree work to do. Got: {second}"
-    );
-}
-
-/// The escape that makes emitting on every call affordable, and the reason the
-/// change above is not simply "more noise".
-///
-/// A call carrying `workspace_override` has named the tree it means — that is
-/// the per-call form of the choice `activate` makes for the session — so there
-/// is no default resolution to disclose and nothing the notice could tell the
-/// caller that they did not just say. Without this, dropping the one-shot would
-/// tax the calls that are already doing the right thing, which is the shape that
-/// gets a guard disabled.
-#[tokio::test]
-async fn a_pinned_read_gets_no_worktree_notice_even_though_the_tree_is_unchosen() {
-    let tmp = tempfile::tempdir().unwrap();
-    let root = tmp.path().join("main");
-    std::fs::create_dir_all(&root).unwrap();
-    seed_linked_worktree(&root, "feat");
-
-    // Same context the test above proves DOES emit — worktrees present, no
-    // project chosen this session — differing only in the pin. That shared
-    // origin is what makes this a discriminating test rather than a second
-    // assertion about a quiet fixture.
-    let mut ctx = rooted_ctx(&root).await;
-    let unpinned = echo_once(&ctx).await;
-    assert!(
-        unpinned.contains("_workspace_notice"),
-        "fixture check: this context must emit when unpinned, or the silence \
-         asserted below proves nothing, got: {unpinned}"
-    );
-
-    ctx.workspace_override = Some(root.clone());
-    let pinned = echo_once(&ctx).await;
-    assert!(
-        !pinned.contains("_workspace_notice"),
-        "a call that named its own tree resolved nothing by default, so there is \
-         no default to warn about, got: {pinned}"
-    );
-}
-
-/// docs/issues/archive/2026-09-02-the-worktree-notice-is-injected-then-discarded-by-every-compact-renderer.md
-///
-/// **The DELIVERY half, which no other test in this file reaches.**
-///
-/// `a_read_says_which_tree_it_answered_from_when_worktrees_are_unchosen` and its pinned twin
-/// prove the notice is *computed* and *injected*. They cannot prove it is *delivered*, and the
-/// reason is a property of the fixture, not of the assertions: `EchoTool` leaves `output_form()`
-/// at its `Json` default, so those tests take the **pretty-JSON** branch of `call_content` — the
-/// branch that preserves an injected field, and the one that ten production tools do not take.
-///
-/// So the mechanism was fixed, mutation-tested at two sites, and confirmed live in a real
-/// response — and was still dropped by `grep`, `tree`, `symbols`, `symbol_at`, `references`,
-/// `call_graph`, `read_file`, `read_markdown`, `memory` and `library`, every one of which
-/// declares `OutputForm::Text`. Each of those checks was sound about what it measured; none
-/// measured this. CLAUDE.md's "mutate the PRODUCTION path" with the emphasis on *which* path:
-/// the mutations hit the **decision** (does the notice fire?) and nothing reached the
-/// **delivery** (does the caller receive it?).
-///
-/// The two halves below share one context and differ only in `output_form`, so the pairing is
-/// the discriminator: a regression that drops the notice from compact output fails the second
-/// assertion while the first stays green — exactly the shape that shipped.
-#[tokio::test]
-async fn a_compact_rendered_read_still_carries_the_worktree_notice() {
-    /// A bulk-locator tool: declares `OutputForm::Text` AND a `format_compact`, which is the
-    /// combination `grep`/`tree`/`symbols` ship. `EchoTool` has the second and not the first,
-    /// which is precisely why it cannot see this bug.
-    struct CompactEchoTool;
-
-    #[async_trait::async_trait]
-    impl Tool for CompactEchoTool {
-        fn name(&self) -> &str {
-            "compact_echo"
-        }
-        fn description(&self) -> &str {
-            "test"
-        }
-        fn input_schema(&self) -> serde_json::Value {
-            serde_json::json!({"type": "object"})
-        }
-        async fn call(
-            &self,
-            _input: serde_json::Value,
-            _ctx: &ToolContext,
-        ) -> anyhow::Result<serde_json::Value> {
-            Ok(serde_json::json!({"matches": 3, "files": 2}))
-        }
-        fn format_compact(&self, result: &serde_json::Value) -> Option<String> {
-            Some(format!(
-                "{} matches in {} files",
-                result["matches"], result["files"]
-            ))
-        }
-        fn output_form(&self) -> OutputForm {
-            OutputForm::Text
-        }
-    }
-
-    let tmp = tempfile::tempdir().unwrap();
-    let root = tmp.path().join("main");
-    std::fs::create_dir_all(&root).unwrap();
-    let wt = seed_linked_worktree(&root, "feat");
-    let ctx = rooted_ctx(&root).await;
-
-    // Control: the Json-form path. This is what the sibling tests exercise, and it stayed green
-    // throughout the window in which the bug was live — which is the whole point of pairing it.
-    let json_text = echo_once(&ctx).await;
-    assert!(
-        json_text.contains("_workspace_notice"),
-        "fixture check: the JSON branch must carry the notice, or the compact assertion below \
-         proves nothing about compact rendering specifically, got: {json_text}"
-    );
-
-    let compact = CompactEchoTool
-        .call_content(serde_json::json!({}), &ctx)
-        .await
-        .unwrap();
-    let text = compact[0].as_text().map(|t| t.text.clone()).unwrap();
-
-    assert!(
-        text.contains("3 matches in 2 files"),
-        "the compact summary itself must survive — if this fails the tool's own answer was \
-         lost, which is worse than the bug it replaces, got: {text}"
-    );
-    assert!(
-        text.contains(&wt.display().to_string()),
-        "a compact-rendered read must still name the tree it answered from; this is the \
-         assertion the ten OutputForm::Text tools needed and did not have, got: {text}"
-    );
-    assert!(
-        text.contains("workspace(action='activate'"),
-        "and it must still name a call the caller can run, got: {text}"
-    );
-}
-
-/// The sibling `_workspace_notice` field sits next to a plausible `stdout`
-/// answer and loses attention to it — measured twice in one session in
-/// docs/issues/archive/2026-08-17-worktree-reads-resolve-against-the-old-project.md.
-/// `run_command`'s response is the one shape with a top-level `stdout`
-/// string, so the notice must also land inside it, unmissably.
-#[tokio::test]
-async fn a_worktree_notice_is_prefixed_into_stdout_when_the_response_carries_one() {
-    let tmp = tempfile::tempdir().unwrap();
-    let root = tmp.path().join("main");
-    std::fs::create_dir_all(&root).unwrap();
-    seed_linked_worktree(&root, "feat");
-    let ctx = rooted_ctx(&root).await;
-
-    let tool = EchoTool {
-        result: serde_json::json!({"stdout": "3ecb8730 some commit subject", "exit_code": 0}),
-        user_summary: None,
-    };
-    let content = tool
-        .call_content(serde_json::json!({}), &ctx)
-        .await
-        .unwrap();
-    let text = content[0]
-        .as_text()
-        .map(|t| t.text.clone())
-        .unwrap_or_default();
-
-    assert!(
-        text.contains("_workspace_notice"),
-        "the sibling field must still be present: {text}"
-    );
-    let stdout_field: String = serde_json::from_str::<serde_json::Value>(&text).unwrap()["stdout"]
-        .as_str()
-        .unwrap()
-        .to_string();
-    assert!(
-        stdout_field.starts_with('⚠'),
-        "the notice must be prefixed into stdout, not just live in a sibling field: {stdout_field}"
-    );
-    assert!(
-        stdout_field.ends_with("3ecb8730 some commit subject"),
-        "the original stdout must be preserved verbatim after the prefix: {stdout_field}"
-    );
-}
-
-/// The other half of the pair: once the caller HAS chosen, the notice has
-/// nothing to ask for and must not fire at all — not even once.
-#[tokio::test]
-async fn an_explicitly_activated_project_gets_no_worktree_notice() {
-    let tmp = tempfile::tempdir().unwrap();
-    let root = tmp.path().join("main");
-    std::fs::create_dir_all(&root).unwrap();
-    seed_linked_worktree(&root, "feat");
-    let ctx = rooted_ctx(&root).await;
-    ctx.agent.activate(root.clone(), None).await.unwrap();
-
-    let text = echo_once(&ctx).await;
-    assert!(
-        !text.contains("_workspace_notice"),
-        "the caller already made the choice the notice would ask for, got: {text}"
-    );
-}
-
-/// The notice must not fire in the overwhelmingly common case — a repo with no
-/// linked worktrees at all — or every session in every ordinary checkout pays
-/// for it.
-#[tokio::test]
-async fn a_repo_without_worktrees_gets_no_notice() {
-    let tmp = tempfile::tempdir().unwrap();
-    let root = tmp.path().join("main");
-    std::fs::create_dir_all(root.join(".git")).unwrap();
-    let ctx = rooted_ctx(&root).await;
-
-    let text = echo_once(&ctx).await;
-    assert!(
-        !text.contains("_workspace_notice"),
-        "no worktrees means no ambiguity to report, got: {text}"
-    );
-}
-
 /// docs/issues/archive/2026-08-16-worktree-write-guard-is-dead-code-in-production.md
 ///
 /// The discriminating case the bug named: a project resolved only through
@@ -1110,29 +830,6 @@ fn seed_probe_pool_slot(root: &std::path::Path, n: u32) -> std::path::PathBuf {
     slot
 }
 
-/// docs/issues/archive/2026-09-30-the-worktree-read-notice-still-names-list-0-as-the-tree-to-activate.md
-/// (its closing "still not done": should a permanent probe pool count as linked worktrees)
-///
-/// The pool is permanent, so counting it armed the notice in EVERY session of this checkout and,
-/// after each `/mcp` reconnect, refused every write until `activate` — with no worktree that
-/// anybody works in. Asserted at the notice, not only at `list_git_worktrees`, because what
-/// changes for a user is that the envelope goes quiet.
-#[tokio::test]
-async fn a_checkout_whose_only_worktrees_are_probe_pool_slots_gets_no_read_notice() {
-    let tmp = tempfile::tempdir().unwrap();
-    let root = tmp.path().join("main");
-    std::fs::create_dir_all(&root).unwrap();
-    seed_probe_pool_slot(&root, 0);
-    seed_probe_pool_slot(&root, 1);
-    let ctx = rooted_ctx(&root).await;
-
-    let text = echo_once(&ctx).await;
-    assert!(
-        !text.contains("_workspace_notice"),
-        "probe slots are tooling, not workspaces; got: {text}"
-    );
-}
-
 /// The write half of the same quiet: this is the refusal that interrupted every post-reconnect
 /// write ("git worktrees detected but workspace(action='activate') has not been called").
 #[tokio::test]
@@ -1149,29 +846,17 @@ async fn guard_worktree_write_allows_when_only_probe_pool_slots_exist() {
     );
 }
 
-/// The partner, and the reason the skip is not "worktrees are noise": a REAL worktree beside the
-/// pool must still arm both guards, and the notice must name it without listing the slots.
 #[tokio::test]
-async fn a_real_worktree_beside_probe_pool_slots_still_arms_both_guards() {
+/// The partner, and the reason the skip is not "worktrees are noise": a REAL worktree beside the
+/// pool must still arm the write guard.
+async fn a_real_worktree_beside_probe_pool_slots_still_arms_the_write_guard() {
     let tmp = tempfile::tempdir().unwrap();
     let root = tmp.path().join("main");
     std::fs::create_dir_all(&root).unwrap();
-    let slot = seed_probe_pool_slot(&root, 0);
-    let wt = seed_linked_worktree(&root, "feat");
+    seed_probe_pool_slot(&root, 0);
+    seed_linked_worktree(&root, "feat");
     let ctx = rooted_ctx(&root).await;
 
-    let first = echo_once(&ctx).await;
-    let parsed: serde_json::Value = serde_json::from_str(&first)
-        .unwrap_or_else(|e| panic!("echo output is JSON: {e}: {first}"));
-    let notice = parsed["_workspace_notice"].as_str().unwrap_or_default();
-    assert!(
-        notice.contains(&wt.display().to_string()),
-        "the real worktree must still be disclosed, got: {notice}"
-    );
-    assert!(
-        !notice.contains(&slot.display().to_string()),
-        "the pool slot must not pad the list, got: {notice}"
-    );
     assert!(
         guard_worktree_write(&ctx).await.is_err(),
         "a real worktree still makes an unchosen write ambiguous"
@@ -1237,172 +922,6 @@ async fn guard_worktree_write_hint_names_the_main_repo_not_an_arbitrary_worktree
         "the hint must not prescribe a worktree the caller never named; got: {hint}"
     );
 }
-/// The READ notice's remedy — the second site of the defect the test above pins on the
-/// write guard. `worktree_read_notice` prescribed `activate` on `list[0]`, the first
-/// worktree in `read_dir` order, which in a repo with a permanent mutation-probe pool is
-/// a probe slot, on every unpinned call.
-///
-/// The assertion is on the `path="…"` ARGUMENT of the `activate` clause, not on the
-/// whole message, and that is load-bearing: the notice's first sentence names `root`
-/// ("Reads are resolving against …") and its list names the worktrees (the first few, when
-/// there are many), so
-/// "message contains root" is satisfied by the broken text and "message does not contain
-/// the worktree" is false on correct text. Only the argument discriminates.
-///
-/// docs/issues/archive/2026-09-30-the-worktree-read-notice-still-names-list-0-as-the-tree-to-activate.md
-#[tokio::test]
-async fn worktree_read_notice_activate_remedy_names_the_main_repo_not_a_worktree() {
-    let tmp = tempfile::tempdir().unwrap();
-    let root = tmp.path().join("main");
-    std::fs::create_dir_all(&root).unwrap();
-    // BESIDE `root`, never under it — see the write-guard test above.
-    let wt = seed_linked_worktree(&root, "feat");
-    // `git worktree list` prints the path in the spelling it was created with, which on Windows
-    // can be the 8.3 short form, while the canonical form is long (and verbatim). On macOS it is
-    // the other way round (`/var` is listed as `/private/var`). Either one names the worktree.
-    let wt_as_created = wt.display().to_string();
-    let ctx = rooted_ctx(&root).await;
-    let root = std::fs::canonicalize(&root).unwrap();
-    let wt = std::fs::canonicalize(&wt).unwrap();
-
-    let notice = worktree_read_notice(&ctx, Some(&root))
-        .await
-        .expect("linked worktree + no chosen project must produce the notice");
-
-    // The list is the disclosure half and must survive: a caller who genuinely wants
-    // the worktree needs it named somewhere. Guards the "fix" of deleting the list.
-    assert!(
-        notice.contains(&crate::util::fs::strip_verbatim(&wt).display().to_string())
-            || notice.contains(&wt_as_created),
-        "the worktree list is the disclosure and must stay in the notice; got: {notice}"
-    );
-    // The argument is a JSON string literal, read back the way the caller's parser reads it: the
-    // raw text between the quotes is not the path when the path holds a `"` or a `\` (a Windows
-    // separator is one).
-    let (arg, _) =
-        crate::util::text::json_string_after(&notice, "workspace(action='activate', path=");
-    assert_eq!(
-        arg,
-        root.display().to_string(),
-        "activate must be aimed at the main repo, not a worktree the filesystem listed first; got: {notice}"
-    );
-}
-/// The worktree list of the read notice is capped: three sorted paths, then the count of
-/// the rest. An unbounded list cost a many-worktree checkout kilobytes per unpinned call.
-#[tokio::test]
-async fn worktree_read_notice_names_three_sorted_worktrees_and_counts_the_rest() {
-    let tmp = tempfile::tempdir().unwrap();
-    let root = tmp.path().join("main");
-    std::fs::create_dir_all(&root).unwrap();
-    // Seeded out of order, so only a sort (not creation order) yields the three smallest.
-    let mut wts: Vec<String> = ["w4", "w1", "w6", "w3", "w5", "w2"]
-        .iter()
-        .map(|n| seed_linked_worktree(&root, n).display().to_string())
-        .collect();
-    wts.sort();
-    let ctx = rooted_ctx(&root).await;
-    let notice = worktree_read_notice(&ctx, Some(&root))
-        .await
-        .expect("linked worktrees + no chosen project must produce the notice");
-
-    for shown in &wts[..3] {
-        assert!(
-            notice.contains(shown),
-            "{shown} must be named; got: {notice}"
-        );
-    }
-    for hidden in &wts[3..] {
-        assert!(
-            !notice.contains(hidden),
-            "{hidden} must be counted, not named; got: {notice}"
-        );
-    }
-    let expected = format!(
-        "[{}, {}, {} and 3 more; `git worktree list` names all]",
-        wts[0], wts[1], wts[2]
-    );
-    assert!(notice.contains(&expected), "got: {notice}");
-}
-
-#[tokio::test]
-async fn worktree_read_notice_with_three_or_fewer_worktrees_lists_all_without_a_count() {
-    for count in 1..=3usize {
-        let tmp = tempfile::tempdir().unwrap();
-        let root = tmp.path().join("main");
-        std::fs::create_dir_all(&root).unwrap();
-        let mut wts: Vec<String> = (0..count)
-            .map(|i| {
-                seed_linked_worktree(&root, &format!("w{i}"))
-                    .display()
-                    .to_string()
-            })
-            .collect();
-        wts.sort();
-        let ctx = rooted_ctx(&root).await;
-        let notice = worktree_read_notice(&ctx, Some(&root)).await.unwrap();
-        assert!(
-            notice.contains(&format!("[{}]", wts.join(", "))),
-            "{count} worktrees must all be listed, in sorted order; got: {notice}"
-        );
-        assert!(
-            !notice.contains("more;"),
-            "no count for {count}; got: {notice}"
-        );
-    }
-}
-
-/// The peer-serve variant is a separate `format!`; it takes the same cap.
-#[tokio::test]
-async fn worktree_read_notice_cap_applies_to_the_peer_serve_variant() {
-    let tmp = tempfile::tempdir().unwrap();
-    let root = tmp.path().join("main");
-    std::fs::create_dir_all(&root).unwrap();
-    let mut wts: Vec<String> = (1..=6)
-        .map(|i| {
-            seed_linked_worktree(&root, &format!("w{i}"))
-                .display()
-                .to_string()
-        })
-        .collect();
-    wts.sort();
-    let ctx = rooted_ctx(&root).await;
-    let notice = super::types::PEER_SERVE_DISPATCH
-        .scope(true, worktree_read_notice(&ctx, Some(&root)))
-        .await
-        .unwrap();
-    assert!(
-        notice.contains("fixed workspace"),
-        "must be the peer-serve text; got: {notice}"
-    );
-    assert!(
-        notice.contains(&format!(
-            "[{}, {}, {} and 3 more; `git worktree list` names all]",
-            wts[0], wts[1], wts[2]
-        )),
-        "got: {notice}"
-    );
-    assert!(!notice.contains(&wts[5]), "got: {notice}");
-}
-
-#[test]
-fn worktree_list_for_notice_sorts_caps_and_counts() {
-    use std::path::PathBuf;
-    let p = |s: &str| PathBuf::from(s);
-    assert_eq!(super::types::worktree_list_for_notice(&[]), "");
-    assert_eq!(
-        super::types::worktree_list_for_notice(&[p("/b"), p("/a")]),
-        "/a, /b"
-    );
-    assert_eq!(
-        super::types::worktree_list_for_notice(&[p("/c"), p("/a"), p("/b")]),
-        "/a, /b, /c"
-    );
-    assert_eq!(
-        super::types::worktree_list_for_notice(&[p("/d"), p("/b"), p("/e"), p("/a"), p("/c")]),
-        "/a, /b, /c and 2 more; `git worktree list` names all"
-    );
-}
-
 /// `activate_main_repo_call` and `activate_call` write the directory as a JSON string literal, so
 /// the call a worktree notice prescribes reads back to the directory it names. Fed a `&str` that is
 /// not a real directory, so it runs on every platform.
@@ -3427,10 +2946,8 @@ async fn an_exempt_tool_is_not_annotated() {
 
     let val = write_echo(&ctx, "approve_write", serde_json::json!("ok")).await;
 
-    // The tool's bare `"ok"` now arrives as `{status: "ok"}` because the worktree-read
-    // notice is live in this repo and a bare string has nowhere to carry it (it used to
-    // be swallowed silently). What this test pins is the ANNOTATION: no `wrote_to`.
-    assert_eq!(val["status"], "ok", "the answer is kept: {val}");
+    // The tool's bare `"ok"` stays a bare string. What this test pins is the ANNOTATION: no `wrote_to`.
+    assert_eq!(val, serde_json::json!("ok"), "the answer is kept: {val}");
     assert!(
         val.get("wrote_to").is_none(),
         "a tool that writes no project-relative path must not claim a checkout; got {val}"
