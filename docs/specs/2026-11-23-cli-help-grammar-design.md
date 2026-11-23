@@ -51,7 +51,7 @@ Agents learn the `codescout` CLI by asking it. The help forms that work are used
    - `call` is a leaf with the help flag on, so `codescout call help` becomes `codescout call --help`, which names the callable tools and gives an example. No special case.
    - Escapes for a real argument named `help`: `codescout hot-view -- help`, `codescout py ./help`.
 2. **`codescout call <tool> help [<action>]`**: when INPUT is the bare word `help`, `call.rs` prints a text help and exits 0, with no project needed (like `--schema`). The action list is the schema's `action` enum; each action's parameters come from the `a/b/c:` labels of the property descriptions, with enum values. Required parameters are not marked (session log F-1). An unknown action exits 2 and lists the actions. JSON `{"action":"help","topic":X}` gets the same answer.
-   - The label parser moves next to the schema's producer, in `librarian::tools`, as a `pub(crate)` function that `advertised.rs::strip_label` and the help both call (two consumers).
+   - The label parser lives next to the schema's producer, in `librarian::tools`, as a `pub(crate)` function. It reads EVERY label segment that opens a sentence, keeping a segment only when all its tokens are action names: 6 of 64 properties have several (`kind`, `status`, `limit`, `title`, `body`, `augment`). `advertised.rs::strip_label` keeps its own first-label contract (session log F-2).
 3. **`see` key**: every refusal of the `call` door carries `"see": "codescout call <tool> help [<action>]"`, naming the action when the input names one. It is added once, on the `Outcome` that `outcome_of` returns, as its own key: the tool's own `hint` (rendered by `failure_of` through `RecoverableError::to_body`) is never overwritten.
 
 ## Left to the builder
