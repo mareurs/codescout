@@ -1,12 +1,14 @@
 ---
 kind: entry
-status: open
+status: fixed
 title: codescout doctor --fix prune_missing --root <dir> deletes at once and ignores --confirm, although the help says every fix is a dry run until --confirm
+closed: 2026-11-23
 created: 2026-11-22
 entry_kind: bug
 log:
 - '2026-11-22 open created codescout:a9feb838-baf7-46d9-b01c-80a39ee1f6d5'
-status_since: 2026-11-22
+- '2026-11-23 open -> fixed codescout:a9feb838-baf7-46d9-b01c-80a39ee1f6d5'
+status_since: 2026-11-23
 ---
 
 **Summary:** The CLI `codescout doctor --fix prune_missing --root <dir>` (no `--confirm`) deletes the catalog rows under the root at once. Its help says: "Every fix is a DRY RUN until `--confirm`". A caller who runs it to preview loses the rows.
@@ -24,8 +26,15 @@ status_since: 2026-11-22
 51b5e95f985cd90a
 ```
 
-**Fix:** not made. Give the single-root arm the same `confirm` gate as the batch arm, with the same `mode: dry_run` answer, and add a test with a `root`.
+**Fix:** the `Some(_)` arm of `run_fix` now has the same `confirm` gate as the batch arm. Without `confirm` it counts the rows with `count_dead_root`, answers `mode: dry_run` with `would_prune` and a hint, and deletes nothing. With `confirm` it deletes and answers `mode: applied` with `pruned`.
 
-**Tests added:** none.
+**Tests added:** `prune_missing_with_root_is_a_dry_run_without_confirm` and `prune_missing_with_root_and_confirm_deletes_and_reports` in `src/librarian/tools/doctor.rs`. Before the fix both failed on `mode` being null (the first would also have deleted the rows). After the fix the 37 tests that match `prune` pass.
 
-**Resume:** write the failing test (`fix: prune_missing`, `root` set, no `confirm`: expect `mode == "dry_run"` and the row still in the catalog), then add the gate.
+## Fix provenance
+
+- **SHA:** 018f1ce31b4354931c213f835f6339ff57cd5952 (experiments)
+- **patch-id:** 1c8264c72c976d84262c85d1b79d29831e485792
+
+## Closed
+
+Fixed by the commit in Fix provenance: the single-root arm of prune_missing now previews until confirm=true. Two tests cover both halves; both were red before the fix.
