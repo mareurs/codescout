@@ -376,9 +376,8 @@ fn is_under(path: &str, dir: &str) -> bool {
 /// further), then the successor each loaded document's `**Superseded by:**` line names. Only a
 /// citation with no repo qualifier is followed, and a cited key that names two files or none adds
 /// no document (a successor key, and a key a `**Supersedes:**` line names, loads every file that
-/// shares it); the returned
-/// index holds every listed path whose file exists, so a reader can say why a key did not resolve.
-/// Only the files named above are parsed.
+/// shares it); the returned index holds every listed path whose file exists, so a reader can say
+/// why a key did not resolve. Only the files named above are parsed.
 pub fn load_for_box(root: &Path, box_dirs: &[String]) -> anyhow::Result<DocSet> {
     load_with(root, repo_markdown(root)?, box_dirs)
 }
