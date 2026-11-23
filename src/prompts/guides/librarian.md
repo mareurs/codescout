@@ -432,7 +432,7 @@ On an opted-in checkout `update` and `delete` take `id` as a key and resolve it 
 index. They edit the file in the session's own checkout: from a linked worktree that is the
 worktree's file, and nothing forks (no shadow row, `worktree_fork` event or `worktree_of`
 link). Their only catalog write keeps an existing old row at that path in step (`delete` drops
-it with its cascade), and they record no `field_patch`. `create` (so a box `add`), typed
+it with its cascade), and they record no `field_patch`. `create` (so a box `add`, `supersede` and `promote`), typed
 events, `params`, link rows and the typed actions still use the old catalog: `params`,
 `commit_refresh` and an entry-prefix claim apply in the main checkout to the document's existing
 row and are refused when it has none, and a worktree refuses them (run them in the main
@@ -441,8 +441,8 @@ checkout). `delete` refuses an id whose file is gone.
 this back to the old arm.
 
 Box writes (`add`, `now`, `edit`, `close`, `supersede`, `reaffirm`, `promote`, `end`) also run
-from a linked worktree there, in the worktree's own folder, for an unbatched box only. A batched
-box is written only from the main checkout. An unbatched `commit: new-entries` add made in a
+from a linked worktree there, in its own folder, for an unbatched box only. A batched
+box needs the main checkout. An unbatched `commit: new-entries` add made in a
 worktree commits on the worktree's branch.
 
 ## Archiving / Moving Trackers

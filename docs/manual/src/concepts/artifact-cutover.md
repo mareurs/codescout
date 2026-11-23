@@ -651,7 +651,7 @@ catalog holds still goes to the old arm. `delete` refuses an id whose file is go
 The only write to the old catalog is the existing row whose path is the file's: `update`
 refreshes its status, title, owners, tags, hash and times, and `delete` removes it with its
 events, links and vectors. Neither creates a row, and in a worktree neither touches the main
-checkout's row. A body write records no `field_patch` event. `create` (so a box `add`), typed
+checkout's row. A body write records no `field_patch` event. `create` (so a box `add`, `supersede` and `promote`), typed
 events, `params`, link rows and the typed actions still write the old catalog. From a worktree,
 `params`, `commit_refresh` and an entry-prefix claim of `update` are refused; the main checkout
 applies them to the document's existing row and refuses when it has none.
