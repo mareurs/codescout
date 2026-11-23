@@ -2,7 +2,7 @@
 
 Artifacts are markdown files indexed by the librarian catalog. This guide
 covers the artifact model, filter AST, augmentation lifecycle, event log,
-and runtime caveats. For trackers as boxes and the citation grammar, see
+and runtime caveats. For boxes and the citation grammar, see
 get_guide("tracker-conventions").
 
 ---
