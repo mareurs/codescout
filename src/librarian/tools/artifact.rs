@@ -228,7 +228,7 @@ fn write_target_id(action: &str, args: &Value) -> Option<WriteTarget> {
 ///
 /// A bare string answer (`augment`, `link` answer `"ok"`) is promoted to `{"status": ...}` to
 /// hold the path, the same promotion `annotate_write_path` makes for every other write
-/// (`docs/adrs/2026-08-31-write-responses-name-the-path-they-wrote.md`, amended 2026-10-17).
+/// (`docs/trackers/ledgers/adr/2026-11-23-a-write-response-names-the-path-it-wrote.md`, amended 2026-10-17).
 /// Only when the id resolves and the result names no path of its own: a failed lookup leaves
 /// the result exactly as the tool returned it.
 ///
