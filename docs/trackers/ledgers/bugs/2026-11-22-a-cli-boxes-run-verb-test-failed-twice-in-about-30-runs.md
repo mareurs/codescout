@@ -43,6 +43,9 @@ Re-run the one failing test. Treat a single first-run failure of a `run_verb` te
 ## Resume
 Catch it: run the `cli::boxes::run_verb` tests in a loop after a forced recompile (`touch src/cli/boxes/run_verb.rs`) with output kept (`2>&1 | tee`), or run them with `--test-threads=16` in a loop, and keep the first panic text. If the text is `Text file busy (os error 26)`, the hypothesis holds; then choose the fix above. If it is another text, record it and drop this hypothesis.
 
+## Another occurrence
+2026-11-23, E6a Task 4 (feat/e6a-derived-writes-20261123 at 54703e85b): `cli::boxes::run_verb::tests::a_root_verb_runs_through_py_with_the_project_and_no_box_variables` failed once with ETXTBSY in a parallel `cargo test --lib` run, and passed on the re-run. The text was `Text file busy`, so the hypothesis above holds for this test as well.
+
 ## References
 - `src/cli/boxes/run_verb.rs` (`stub()`, the tests named above)
 - Bug `768aba4b6416840c` (archived), whose fix branch saw the failures
