@@ -299,9 +299,9 @@ impl Check {
     /// surface in the read-only report also let `reseat_worktree` perform a
     /// `graft::graft_rows` delete+reseed on that row in a repo the caller never
     /// named — reproduced with default scope, no `umbrella` configured, and no
-    /// `confirm` passed at all, because `run_fix` does not currently gate on
-    /// `confirm` (a separate, pre-existing bug, tracked independently — not fixed
-    /// here). **The ruling this list must honor going forward: relevance SURFACES a
+    /// `confirm` passed at all, because `run_fix` then did not gate on `confirm` for
+    /// every fix (since closed: `reseat_worktree` and `prune_missing` with a `root` both
+    /// preview until `confirm=true`). **The ruling this list must honor going forward: relevance SURFACES a
     /// finding; it must never AUTHORIZE a mutation.** A future `Check` variant whose
     /// `fix=` mode writes — not merely reports — must be excluded here even if its
     /// `id`/`abs_path` pair is a perfectly genuine artifact reference, because
