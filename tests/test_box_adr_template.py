@@ -4,6 +4,7 @@ import re
 from pathlib import Path
 
 TEMPLATE = Path(__file__).resolve().parent.parent / ".codescout" / "templates" / "adr.md"
+README = Path(__file__).resolve().parent.parent / "docs" / "trackers" / "ledgers" / "adr" / "readme.md"
 RESERVED = [
     "entry_kind",
     "status_since",
@@ -16,8 +17,8 @@ RESERVED = [
 ]
 
 
-def _split():
-    text = TEMPLATE.read_text(encoding="utf-8")
+def _split(path=TEMPLATE):
+    text = path.read_text(encoding="utf-8")
     assert text.startswith("---\n")
     head, sep, body = text[4:].partition("\n---\n")
     assert sep, "no closing frontmatter fence"
@@ -68,11 +69,27 @@ def test_no_reserved_key_is_a_field():
     assert {"confidence", "source"} <= set(names)
     for key in RESERVED:
         assert key not in names, key
+    lines, _ = _split()
+    assert "  confidence: {type: enum, values: [high, medium, low]}" in lines
+    assert "  source: {type: scalar}" in lines
 
 
 def test_body_fits_the_readme_budget():
     _, body = _split()
     assert len(body.encode("utf-8")) <= 2000
+
+
+def test_the_box_readme_body_fits_the_budget():
+    _, body = _split(README)
+    assert len(body.encode("utf-8")) <= 2000
+
+
+def test_body_teaches_how_to_file_a_proposal_and_how_to_amend():
+    for path in (TEMPLATE, README):
+        _, body = _split(path)
+        assert "`add --kind proposal --status proposed`" in body, path
+        assert '`{"fields": {"revisit_by": "YYYY-MM-DD"}}`' in body, path
+        assert "a dated paragraph under `## Amendments`, with the reason." in body, path
 
 
 def test_entry_template_has_no_level_two_heading():
@@ -96,8 +113,8 @@ def test_entry_template_has_no_level_two_heading():
 
 def test_body_names_the_line_limit_and_the_unanchored_line():
     _, body = _split()
-    assert re.search(r"Anchor line limit: (\d+)\.", body)
-    assert "Anchor line limit: 500." in body
+    match = re.search(r"Anchor line limit: (\d+)\.", body)
+    assert match and match.group(1) == "500"
     assert "**Unanchored:**" in body
 
 
