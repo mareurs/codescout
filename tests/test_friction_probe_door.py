@@ -205,5 +205,124 @@ class LoadRowsTests(unittest.TestCase):
                          {"id", "tool_name", "called_at", "outcome", "err_family", "error_msg", "skey"})
 
 
+class DoorReportTests(unittest.TestCase):
+    """End to end: the probe as a subprocess with `--json` on a fixture database."""
+
+    def setUp(self):
+        self.tmp = tempfile.TemporaryDirectory()
+        self.addCleanup(self.tmp.cleanup)
+        self.db = DoorDb(self.tmp.name)
+
+    def run_probe(self, *args):
+        return subprocess.run(
+            [sys.executable, "-I", str(PROBE), "--db", str(self.db.path), "--json", *args],
+            capture_output=True, text=True, timeout=30)
+
+    def report(self, *args):
+        result = self.run_probe(*args)
+        self.assertEqual(result.returncode, 0, result.stderr)
+        return json.loads(result.stdout)
+
+    def close_rows(self):
+        close = box_input("bugs", "close")
+        self.db.add("call:box", "success", input_json=close, called="2026-11-23 10:00:01.000")
+        self.db.add("call:box", "success", input_json=close, called="2026-11-23 10:00:02.000")
+        self.db.add("call:box", "error", "exit code 2: a live entry already has this title",
+                    close, called="2026-11-23 10:00:03.000")
+        self.db.add("call:box", "error", "exit code 1: not committed: git commit refused",
+                    close, called="2026-11-23 10:00:04.000")
+
+    def test_door_report_counts_classes_per_unit(self):
+        self.close_rows()
+        r = self.report("--rows", "door")
+        self.assertEqual((r["rows"], r["calls"], r["errors"]), ("door", 4, 2))
+        self.assertEqual(r["class_table"], [
+            {"unit": "call:box/bugs/close", "calls": 4, "ok": 2, "refusal": 1, "failure": 1, "other": 0}])
+
+    def test_door_report_leaves_out_nested_rows_and_counts_them(self):
+        self.db.add("call:box", "success", input_json=box_input("bugs", "edit"),
+                    started="2026-11-23 10:00:01.000", called="2026-11-23 10:00:02.000")
+        self.db.add("call:box", "success", input_json=box_input("bugs", "provenance"),
+                    started="2026-11-23 10:00:00.000", called="2026-11-23 10:00:03.000")
+        r = self.report("--rows", "door")
+        self.assertEqual((r["calls"], r["nested_excluded"]), (1, 1))
+        self.assertEqual([c["unit"] for c in r["class_table"]], ["call:box/bugs/provenance"])
+
+    def test_include_nested_keeps_them(self):
+        self.db.add("call:box", "success", input_json=box_input("bugs", "edit"),
+                    started="2026-11-23 10:00:01.000", called="2026-11-23 10:00:02.000")
+        self.db.add("call:box", "success", input_json=box_input("bugs", "provenance"),
+                    started="2026-11-23 10:00:00.000", called="2026-11-23 10:00:03.000")
+        r = self.report("--rows", "door", "--include-nested")
+        self.assertEqual((r["calls"], r["nested_excluded"]), (2, 0))
+
+    def test_unit_prefix_limits_every_table(self):
+        self.close_rows()
+        self.db.add("call:box", "error", "exit code 2: x", box_input("adr", "edit"),
+                    called="2026-11-23 10:00:05.000")
+        r = self.report("--rows", "door", "--unit", "call:box/adr/")
+        self.assertEqual((r["calls"], r["errors"]), (1, 1))
+        self.assertEqual([c["unit"] for c in r["class_table"]], ["call:box/adr/edit"])
+        self.assertEqual([c["tool"] for c in r["coverage_by_tool"]], ["call:box/adr/edit"])
+
+    def test_a_refusal_repeated_with_the_same_reason_is_an_immediate_repeat(self):
+        edit = box_input("adr", "edit")
+        for second in ("01", "02"):
+            self.db.add("call:box", "error", "exit code 2: `fields` is not a key of `edit`",
+                        edit, called=f"2026-11-23 10:00:{second}.000")
+        rows = {x["err_family"]: x for x in self.report("--rows", "door")["immediate_repeat"]}
+        self.assertEqual(rows["<unclassified>"], {
+            "err_family": "<unclassified>", "errors": 2, "immediate_repeats": 1,
+            "repeat_rate": 0.5, "via_msg_proxy": 2})
+
+    def test_calls_to_recovery_runs_on_door_rows(self):
+        close = box_input("bugs", "close")
+        self.db.add("call:box", "error", "exit code 2: refused", close, called="2026-11-23 10:00:01.000")
+        self.db.add("call:box", "success", input_json=close, called="2026-11-23 10:00:02.000")
+        rows = {x["err_family"]: x for x in self.report("--rows", "door")["calls_to_recovery"]}
+        self.assertEqual((rows["<unclassified>"]["errors"], rows["<unclassified>"]["recovered"]), (1, 1))
+
+    def test_the_door_report_has_no_mcp_only_sections_and_states_the_key_caveat(self):
+        self.close_rows()
+        r = self.report("--rows", "door")
+        self.assertNotIn("run_command_failures_recorded_as_success", r)
+        self.assertNotIn("by_client", r)
+        self.assertIn("not measured", r["session_key_note"])
+        self.assertEqual(r["session_key"], "cc_session_id")
+
+    def test_default_rows_json_is_identical_to_rows_mcp(self):
+        self.db.add("grep", "error", "boom", family="il3")
+        self.db.add("grep", "success")
+        self.close_rows()
+        default = self.report()
+        self.assertEqual(default, self.report("--rows", "mcp"))
+        self.assertNotIn("rows", default)
+        self.assertEqual(default["calls"], 2)
+
+    def test_door_text_report_prints_the_class_table_and_no_mcp_only_sections(self):
+        self.close_rows()
+        self.db.add("grep", "success")
+        door = subprocess.run(
+            [sys.executable, "-I", str(PROBE), "--db", str(self.db.path), "--rows", "door"],
+            capture_output=True, text=True, timeout=30)
+        self.assertEqual(door.returncode, 0, door.stderr)
+        self.assertIn("door rows: calls per unit by class", door.stdout)
+        self.assertIn("call:box/bugs/close", door.stdout)
+        self.assertIn("not measured", door.stdout)
+        self.assertNotIn("run_command failures recorded as success", door.stdout)
+        self.assertNotIn("calls by MCP client", door.stdout)
+        mcp = subprocess.run(
+            [sys.executable, "-I", str(PROBE), "--db", str(self.db.path)],
+            capture_output=True, text=True, timeout=30)
+        self.assertIn("run_command failures recorded as success", mcp.stdout + mcp.stderr)
+
+
+    def test_an_empty_door_corpus_exits_1_with_a_message(self):
+        self.db.add("grep", "success")
+        result = self.run_probe("--rows", "door")
+        self.assertEqual(result.returncode, 1)
+        self.assertIn("empty corpus", result.stderr)
+
+
 if __name__ == "__main__":
     unittest.main()

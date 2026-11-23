@@ -75,6 +75,13 @@ MCP_ROWS = "tool_name NOT LIKE 'call:%'"
 # left out by default (see `mark_nested`).
 DOOR_ROWS = "tool_name LIKE 'call:%'"
 
+# Said in every door report: the one thing about the session key that was not checked.
+DOOR_SESSION_NOTE = (
+    "The session key of the door view is cc_session_id (one per conversation; session_id of a "
+    "door row is one process for one call). Its accuracy on door rows is not measured: on MCP "
+    "rows it is wrong for about 31% of calls."
+)
+
 DEFAULT_DB = Path(".codescout/usage.db")
 
 # TU-7, docs/trackers/2026-08-15-tool-usage-investigation.md, measured 2026-08-15 over a
@@ -717,6 +724,73 @@ def compare_split(db: Path, cut: str, clean_only: bool):
 
 
 
+def class_table(rows) -> list[dict]:
+    """Per unit: its calls and the ok / refusal / failure / other counts, most calls first.
+
+    A refusal is an exit-2 error (the box contract: refused, nothing written). The probe counts it
+    apart from a failure; whether a refusal is healthy teaching is for the reader to judge.
+    """
+    agg: dict = defaultdict(lambda: {"calls": 0, "ok": 0, "refusal": 0, "failure": 0, "other": 0})
+    for r in rows:
+        a = agg[r["unit"]]
+        a["calls"] += 1
+        a[r["cls"]] += 1
+    return [{"unit": unit, **a}
+            for unit, a in sorted(agg.items(), key=lambda kv: (-kv[1]["calls"], kv[0]))]
+
+
+def print_door_header(r) -> None:
+    """What the door view adds to the text report: the class table and its caveats."""
+    print("=== door rows: calls per unit by class (refusal = exit 2, failure = any other exit) ===")
+    print(f"{'unit':<44}{'calls':>6}{'ok':>6}{'refusal':>9}{'failure':>9}{'other':>7}")
+    for t in r["class_table"]:
+        print(f"{t['unit']:<44}{t['calls']:>6}{t['ok']:>6}{t['refusal']:>9}{t['failure']:>9}"
+              f"{t['other']:>7}")
+    print(f"  nested rows left out: {r['nested_excluded']} "
+          "(a verb's helper call inside its own run; --include-nested keeps them)")
+    print(f"  NOTE: {r['session_key_note']}\n")
+
+
+
+def print_mcp_sections(r) -> None:
+    """The two sections that read MCP-only columns: run_command failures and calls by client."""
+    cf = r["run_command_failures_recorded_as_success"]
+    print("\n=== run_command failures recorded as success (FR-2; a floor) ===")
+    if not cf["available"]:
+        print(f"  not measured: {cf['reason']}")
+    else:
+        print(f"  success rows: {cf['success_rows']}   with output: {cf['with_output']}   "
+              f"unreadable: {cf['unreadable']}   readable: {cf['readable']}")
+        print(f"  failed: {cf['failed']} of {cf['readable']} readable "
+              f"({cf['pct_of_readable']}%)   non-zero exit: {cf['nonzero_exit']}   "
+              f"timed out: {cf['timed_out']}")
+        print("  rows with no stored output are not judged: the real count is higher.")
+        fc = cf.get("from_columns")
+        if fc is not None:
+            print(f"  from the result-fact columns (rows of a build that records them, with or "
+                  f"without --debug): recorded {fc['recorded']} of {fc['success_rows']}   "
+                  f"failed: {fc['failed']} ({fc['pct_of_recorded']}%)   "
+                  f"non-zero exit: {fc['nonzero_exit']}   timed out: {fc['timed_out']}")
+        causes = cf.get("no_exit_by_cause")
+        if causes:
+            print("  rows with no exit, by cause: " + ", ".join(
+                f"{why} {n}" for why, n in sorted(causes.items(), key=lambda kv: -kv[1])))
+            print("  a background start has no exit and nothing records the job's end: a build or a "
+                  "test run that fails in the background is in none of these counts.")
+
+    bc = r["by_client"]
+    print("\n=== calls by MCP client (FR-3; `<null>` = no client recorded) ===")
+    if not bc["available"]:
+        print(f"  not measured: {bc['reason']}")
+    else:
+        for c in bc["clients"]:
+            line = f"  {c['client']:<24}{c['calls']:>8} calls"
+            if "with_output" in c:
+                line += (f"   with output: {c['with_output']}   with facts: {c['with_facts']}"
+                         f"   run_command recorded: {c['recorded']}   failed: {c['failed']}")
+            print(line)
+
+
 def main() -> int:
     ap = argparse.ArgumentParser(description=__doc__,
                                  formatter_class=argparse.RawDescriptionHelpFormatter)
@@ -734,8 +808,17 @@ def main() -> int:
                     help="before/after comparison across this UTC cutoff, mix-adjusted")
     ap.add_argument("--clean-only", action="store_true",
                     help="with --split-at: drop calls served by a dirty (locally-modified) build")
+    ap.add_argument("--rows", choices=["mcp", "door"], default="mcp",
+                    help="mcp = the MCP server rows (default); door = the `call:<tool>` rows of "
+                         "`codescout box`, `codescout py` and `codescout call`, per unit")
+    ap.add_argument("--unit", metavar="PREFIX",
+                    help="with --rows door: keep the units that start with PREFIX, "
+                         "e.g. call:box/bugs/")
+    ap.add_argument("--include-nested", action="store_true",
+                    help="with --rows door: keep the rows a verb's helper wrote inside its own run")
     ap.add_argument("--json", action="store_true")
     args = ap.parse_args()
+    door = args.rows == "door"
 
     if args.split_at:
         cmp = compare_split(args.db, args.split_at, args.clean_only)
@@ -782,7 +865,14 @@ def main() -> int:
         print(f"ERROR: no usage.db at {args.db}", file=sys.stderr)
         return 1
 
-    rows = load_rows(args.db, args.days, args.session_key)
+    nested_excluded = 0
+    if door:
+        every = load_rows(args.db, args.days, args.session_key, rows="door",
+                          include_nested=True, unit=args.unit)
+        rows = every if args.include_nested else [r for r in every if not r["nested"]]
+        nested_excluded = 0 if args.include_nested else len(every) - len(rows)
+    else:
+        rows = load_rows(args.db, args.days, args.session_key)
     errs = [r for r in rows if r["outcome"] in ERROR_OUTCOMES]
     if not rows:
         print("ERROR: empty corpus for that window", file=sys.stderr)
@@ -790,7 +880,7 @@ def main() -> int:
 
     report = {
         "db": str(args.db),
-        "session_key": "session_id" if args.session_key == "sid" else "cc_session_id",
+        "session_key": ("cc_session_id" if door or args.session_key == "cc" else "session_id"),
         "window_days": args.days,
         "first_call": rows[0]["called_at"],
         "last_call": rows[-1]["called_at"],
@@ -802,9 +892,15 @@ def main() -> int:
         "immediate_repeat": immediate_repeat(rows),
         "calls_to_recovery": calls_to_recovery(rows),
         "error_runs": error_runs(rows),
-        "run_command_failures_recorded_as_success": command_failures(args.db, args.days),
-        "by_client": by_client(args.db, args.days),
     }
+    if door:
+        report["rows"] = "door"
+        report["nested_excluded"] = nested_excluded
+        report["class_table"] = class_table(rows)
+        report["session_key_note"] = DOOR_SESSION_NOTE
+    else:
+        report["run_command_failures_recorded_as_success"] = command_failures(args.db, args.days)
+        report["by_client"] = by_client(args.db, args.days)
     if args.calibrate:
         report["calibration_vs_TU7"] = calibrate(report["immediate_repeat"])
     if args.null_detail:
@@ -819,6 +915,8 @@ def main() -> int:
           f"{r['unclassified']} unclassified")
     print(f"        {r['first_call']} .. {r['last_call']}  [key={r['session_key']}]")
     print(f"        NOTE: bounded by the 30-day retention sweep — a floor, not a total.\n")
+    if door:
+        print_door_header(r)
 
     print("=== err_family coverage by tool (errors >= 3) ===")
     print(f"{'tool':<18}{'errs':>6}{'null':>6}{'pct_null':>10}")
@@ -855,41 +953,8 @@ def main() -> int:
           f"{er['errors_total']} ({er['pct_errors_in_a_run']}%)")
     print(f"  length histogram: {er['run_length_histogram']}")
 
-    cf = r["run_command_failures_recorded_as_success"]
-    print("\n=== run_command failures recorded as success (FR-2; a floor) ===")
-    if not cf["available"]:
-        print(f"  not measured: {cf['reason']}")
-    else:
-        print(f"  success rows: {cf['success_rows']}   with output: {cf['with_output']}   "
-              f"unreadable: {cf['unreadable']}   readable: {cf['readable']}")
-        print(f"  failed: {cf['failed']} of {cf['readable']} readable "
-              f"({cf['pct_of_readable']}%)   non-zero exit: {cf['nonzero_exit']}   "
-              f"timed out: {cf['timed_out']}")
-        print("  rows with no stored output are not judged: the real count is higher.")
-        fc = cf.get("from_columns")
-        if fc is not None:
-            print(f"  from the result-fact columns (rows of a build that records them, with or "
-                  f"without --debug): recorded {fc['recorded']} of {fc['success_rows']}   "
-                  f"failed: {fc['failed']} ({fc['pct_of_recorded']}%)   "
-                  f"non-zero exit: {fc['nonzero_exit']}   timed out: {fc['timed_out']}")
-        causes = cf.get("no_exit_by_cause")
-        if causes:
-            print("  rows with no exit, by cause: " + ", ".join(
-                f"{why} {n}" for why, n in sorted(causes.items(), key=lambda kv: -kv[1])))
-            print("  a background start has no exit and nothing records the job's end: a build or a "
-                  "test run that fails in the background is in none of these counts.")
-
-    bc = r["by_client"]
-    print("\n=== calls by MCP client (FR-3; `<null>` = no client recorded) ===")
-    if not bc["available"]:
-        print(f"  not measured: {bc['reason']}")
-    else:
-        for c in bc["clients"]:
-            line = f"  {c['client']:<24}{c['calls']:>8} calls"
-            if "with_output" in c:
-                line += (f"   with output: {c['with_output']}   with facts: {c['with_facts']}"
-                         f"   run_command recorded: {c['recorded']}   failed: {c['failed']}")
-            print(line)
+    if not door:
+        print_mcp_sections(r)
 
     if args.calibrate:
         print("\n=== calibration vs TU-7 (2026-08-15, 13-project corpus) ===")
