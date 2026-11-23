@@ -11,6 +11,7 @@ created: 2026-11-23
 entry_kind: decision
 log:
 - '2026-11-23 accepted created codescout:85b4e250-2773-4d70-a678-6ed309250f04'
+- '2026-11-23 accepted confirmed codescout:85b4e250-2773-4d70-a678-6ed309250f04'
 source: migrated from docs/adrs/2026-07-25-embedding-transport-boundary.md on 2026-11-23
 status_since: 2026-11-23
 ---
