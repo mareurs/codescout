@@ -1,13 +1,15 @@
 ---
 kind: entry
-status: open
+status: fixed
 title: 'server_exit_record a_server_that_is_sent_sigterm_writes_that_into_its_slot failed once in the lean gate lane: no exit written within 10 s of SIGTERM, and it passes alone in 0.33 s'
+closed: 2026-11-23
 created: 2026-11-22
 entry_kind: bug
 log:
 - '2026-11-22 open created codescout:e15cfd75-25a3-45d1-a567-17b50775b833'
+- '2026-11-23 open -> fixed codescout:c49182f2-8453-42a6-ac0e-5ec4bc58f43a'
 severity: low
-status_since: 2026-11-22
+status_since: 2026-11-23
 unverified: 'the cause: not measured whether load alone delays the exit write, nor whether the test failed before 2026-11-22 under the same load'
 ---
 
@@ -55,3 +57,7 @@ Another occurrence, 2026-11-23, session 5443bcbc: `./scripts/gate.sh` at tree `9
 Another occurrence, 2026-11-23: ./scripts/gate.sh at E5c head fcd818e0f (branch feat/e5c-umbrella-status-20261122), lean and default lanes both, 10.38 s, panic at tests/server_exit_record.rs:142, under load from other sessions on this machine. The gate rerun on 47cbdba84 passed both lanes (13519 and 13617 tests), so the failure did not recur.
 
 Another occurrence, 2026-11-23, session 8ad21061: the full gate in a worktree (commit 64191d39d), default lane only, 17.0 s, panic at tests/server_exit_record.rs:142; the lean lane passed it in 0.4 s. Then the two test binaries of that gate, run directly (experiment E16, 10 runs per cell): 3 failures in 80 runs, all with the same message. By cell: the change under test (CARGO_ENCODED_RUSTFLAGS set) 2 in 40, unset 1 in 40; quiet cells 2 in 40, cells with 32 busy loops added 1 in 40. So the failure does not follow that variable, and load of our own is not needed for it (the machine was not idle: other sessions ran). The rate on this machine is about 4 percent of runs of one binary, which is high enough that a gate with this test in two lanes fails about once in 12.
+
+## Closed
+
+Fixed on experiments by adc8912d1 (the stdio server registers SIGTERM, SIGHUP and SIGINT before it can answer initialize, through ShutdownSignals, and races serve() against them) and f493e1ba3 (a_sigterm_before_the_client_speaks_is_recorded_and_the_server_exits). Root cause, measured: the handler was installed when shutdown_signal() was first polled, after serve() returned; a SIGTERM before that had its default action, and the 6 diagnosed failures had the child dead by signal 15 with no exit in the slot. Measured with 128 busy loops on a 64-CPU host: the unmodified test failed 14 of 60 and 6 of 40 (0 of 30 quiet); with the fix it failed 0 of 100 (0 of 10 quiet). The new integration test passed 60 of 60 under the same load. Gate on the branch before the last rebase: Python, fmt, clippy, lean and default lanes green. A rerun on the final rebased tip (two unrelated Rust files had moved) was still running when the operator asked to merge. Known limits: a signal that arrives during from_parts is held until it returns (about 0.35 s quiet and 0.9 to 1.4 s loaded from start to the published slot); on non-unix targets only Ctrl-C is watched, so the window stays there (the lib compiles for x86_64-pc-windows-gnu; nothing was run on Windows); a SIGTERM before the stdio branch starts (Agent::new, heartbeat setup) still has the default action.
