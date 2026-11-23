@@ -732,12 +732,35 @@ async fn file(
         },
         str::to_string,
     );
+    // A split `add` filed child entries beside the index entry: this run created them too, so the
+    // commit takes them and the answer names them.
+    let rel_of = |path: &str| {
+        Path::new(path)
+            .strip_prefix(root)
+            .map(crate::util::fs::to_forward_slash)
+            .unwrap_or_else(|_| path.to_string())
+    };
+    let children: Vec<(String, String)> = created["children"]
+        .as_array()
+        .map(|all| {
+            all.iter()
+                .map(|c| {
+                    (
+                        c["key"].as_str().unwrap_or_default().to_string(),
+                        rel_of(c["path"].as_str().unwrap_or_default()),
+                    )
+                })
+                .collect()
+        })
+        .unwrap_or_default();
+    let mut created_rels = vec![rel.clone()];
+    created_rels.extend(children.iter().map(|(_, rel)| rel.clone()));
     let mut pending = false;
     let code = match plan {
         Some((dir, schema, before)) => {
             let run = VerbRun {
                 code: 0,
-                created: vec![rel.clone()],
+                created: created_rels.clone(),
                 before,
                 stdout_tail: String::new(),
                 stderr_tail: String::new(),
@@ -762,7 +785,7 @@ async fn file(
                 }
                 // The entry is filed: a record that failed is said, never a `NOT DONE`.
                 Step::NotRecorded(why) => {
-                    say_not_recorded(notes, key, "add", &why, std::slice::from_ref(&rel));
+                    say_not_recorded(notes, key, "add", &why, &created_rels);
                     0
                 }
                 Step::Line => 0,
@@ -770,17 +793,29 @@ async fn file(
         }
         None => 0,
     };
-    let stdout = match (json, pending) {
-        (true, false) => format!(
-            "{}\n",
-            json!({"done": true, "box": key, "key": entry_key, "path": rel})
-        ),
-        (true, true) => format!(
-            "{}\n",
-            json!({"done": true, "box": key, "key": entry_key, "path": rel, "pending": true})
-        ),
-        (false, false) => format!("{entry_key}\n"),
-        (false, true) => format!("{entry_key}\n{PENDING}\n"),
+    let mut done = json!({"done": true, "box": key, "key": entry_key, "path": rel});
+    if pending {
+        done["pending"] = json!(true);
+    }
+    if let Some(split) = created["split"].as_str() {
+        done["split"] = json!(split);
+        done["children"] = json!(children
+            .iter()
+            .map(|(k, p)| json!({"key": k, "path": p}))
+            .collect::<Vec<_>>());
+    }
+    let stdout = if json {
+        format!("{done}\n")
+    } else {
+        let mut text = format!("{entry_key}\n");
+        if let Some(split) = created["split"].as_str() {
+            let keys: Vec<&str> = children.iter().map(|(k, _)| k.as_str()).collect();
+            text.push_str(&format!("split: {split}: {}\n", keys.join(", ")));
+        }
+        if pending {
+            text.push_str(&format!("{PENDING}\n"));
+        }
+        text
     };
     Outcome { code, stdout }
 }

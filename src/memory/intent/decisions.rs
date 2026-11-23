@@ -421,6 +421,7 @@ pub(crate) async fn box_supersede_tracked(
             &old.id,
             &old.rel_path,
             Some(SUPERSEDED),
+            None,
             |body| Ok(append_to_section(body, &entry_section(body, "Closed"), &label)?.content),
         )
         .await;
@@ -652,6 +653,7 @@ pub(crate) async fn box_reaffirm_tracked(
         &at.id,
         &at.rel_path,
         Some(&meta.status),
+        None,
         |body| match &paragraph {
             Some(p) => Ok(append_to_section(body, &entry_section(body, "Reaffirmed"), p)?.content),
             None => Ok(body.to_string()),

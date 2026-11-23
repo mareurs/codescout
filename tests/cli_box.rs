@@ -3422,6 +3422,49 @@ fn body_file(fx: &Fixture, text: &str) -> String {
 }
 
 #[test]
+fn core_add_over_the_cap_files_the_children_and_commits_them_with_the_index() {
+    let fx = fixture();
+    identity_repo(&fx);
+    let dir = fx.root.join("docs/trackers/ledgers/capped");
+    std::fs::create_dir_all(&dir).unwrap();
+    std::fs::write(
+        dir.join("readme.md"),
+        "---\ntitle: Capped\ncommit: new-entries\nentry_cap: 200\nentry_kinds: [note]\nstatuses: {open: open, done: terminal}\ninitial_status: open\n---\nBody.\n",
+    )
+    .unwrap();
+    git(&fx.root, &["add", "-A"]);
+    git(&fx.root, &["commit", "-q", "-m", "first"]);
+    let mut body = String::from("Intro.\n");
+    for i in 1..=3 {
+        body.push_str(&format!("\n## Part {i}\n\n{}\n", "x".repeat(120)));
+    }
+
+    let out = boxed_stdin(
+        &fx,
+        &["capped", "add", "--title", "Big", "--text", "body", "-"],
+        &body,
+    );
+
+    let shown = text(&out.stdout);
+    assert_eq!(out.status.code(), Some(0), "{shown}{}", text(&out.stderr));
+    let lines: Vec<&str> = shown.lines().collect();
+    assert!(lines[0].ends_with("-big"), "the index key first: {shown}");
+    assert!(
+        lines[1].starts_with("split: 3 sections over the cap of 200 B became child entries: "),
+        "{shown}"
+    );
+    let committed = git(&fx.root, &["show", "--name-only", "--format=", "HEAD"]);
+    assert_eq!(
+        committed
+            .lines()
+            .filter(|l| l.starts_with("docs/trackers/ledgers/capped/2"))
+            .count(),
+        4,
+        "the index and its three children, in one commit: {committed}"
+    );
+}
+
+#[test]
 fn core_add_files_an_entry_in_residuals_and_commits_it() {
     let fx = fixture();
     residuals_box(&fx);

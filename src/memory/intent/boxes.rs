@@ -194,7 +194,7 @@ pub(crate) async fn box_add(
         .as_str()
         .or(created["rel_path"].as_str())
         .unwrap_or_default();
-    Ok(json!({
+    let mut answer = json!({
         "box": box_key,
         "entry": {
             "title": subject,
@@ -207,7 +207,20 @@ pub(crate) async fn box_add(
             "the entry file {path} is in the working tree and is not committed; commit it with \
              git like any other file, by this repository's commit rule"
         ),
-    }))
+    });
+    for field in ["bytes", "entry_cap", "children", "split"] {
+        if !created[field].is_null() {
+            answer[field] = created[field].clone();
+        }
+    }
+    if let Some(children) = created["children"].as_array() {
+        answer["hint"] = json!(format!(
+            "the index entry {path} and its {} child entries are in the working tree and are not \
+             committed; commit them with git like any other file, by this repository's commit rule",
+            children.len()
+        ));
+    }
+    Ok(answer)
 }
 
 /// One new entry of a box, as [`file_entry`] files it. `kind` may be `None` when the box declares
@@ -273,36 +286,226 @@ pub(crate) async fn file_entry(
         }
     };
     let wanted = normalise(entry.title);
-    if let Some(existing) = live_entries(door, &bx, None)
-        .await?
-        .0
-        .into_iter()
-        .find(|e| normalise(&e.title) == wanted)
-    {
+    let live = live_entries(door, &bx, None).await?.0;
+    if let Some(existing) = live.iter().find(|e| normalise(&e.title) == wanted) {
         return Err(LiveDuplicate {
-            path: existing.path,
-            title: existing.title,
+            path: existing.path.clone(),
+            title: existing.title.clone(),
         }
         .into());
     }
+    if let Some(cap) = bx.entry_cap {
+        if entry.body.len() > cap as usize {
+            return file_split(door, &bx, &kind, entry, cap, &live).await;
+        }
+    }
+    let mut created = create_entry(door, &bx, &kind, entry.title, entry.body, entry).await?;
+    created["bytes"] = json!(entry.body.len());
+    if let Some(cap) = bx.entry_cap {
+        created["entry_cap"] = json!(cap);
+    }
+    Ok(created)
+}
+
+/// One `doc(create)` in the box: `title` and `body` are the entry's own, `like` gives the status and
+/// the declared fields. A refusal of `doc` passes through with what the box declares
+/// ([`naming_the_declared`]), or names the closed entry that holds the key
+/// ([`naming_the_key_holder`]).
+async fn create_entry(
+    door: &dyn DocDoor,
+    bx: &BoxInfo,
+    kind: &str,
+    title: &str,
+    body: &str,
+    like: &NewBoxEntry<'_>,
+) -> Result<Value> {
     let mut input = json!({
         "action": "create",
-        "collection": box_key,
+        "collection": bx.key,
         "kind": kind,
-        "title": entry.title,
-        "body": entry.body,
+        "title": title,
+        "body": body,
     });
-    if let Some(status) = entry.status {
+    if let Some(status) = like.status {
         input["status"] = json!(status);
     }
-    if let Some(fields) = entry.fields {
+    if let Some(fields) = like.fields {
         input["extra"] = fields.clone();
     }
     door.call(input)
         .await
-        .map_err(|e| naming_the_declared(&bx, e))
-        .map_err(|e| naming_the_key_holder(&bx, e))
+        .map_err(|e| naming_the_declared(bx, e))
+        .map_err(|e| naming_the_key_holder(bx, e))
 }
+
+/// The parts of `body` that a split cuts: the text before its first `## ` heading, then one
+/// `(heading text, section text)` per `## ` section. A section runs to the next `## ` heading and
+/// holds the deeper headings and any `# ` line under it, so the parts add up to the whole body. A
+/// heading inside a code fence is not a heading. `None` when the body has fewer than two `## `
+/// headings: a single section would give a child as big as the body.
+pub(crate) fn split_by_sections(body: &str) -> Option<(String, Vec<(String, String)>)> {
+    let lines: Vec<&str> = body.lines().collect();
+    let cuts: Vec<HeadingInfo> = parse_all_headings(body)
+        .into_iter()
+        .filter(|h| h.level == 2)
+        .collect();
+    if cuts.len() < 2 {
+        return None;
+    }
+    let text_of = |from: usize, to: usize| -> String {
+        let text = lines[from..to].join("\n");
+        format!("{}\n", text.trim())
+    };
+    let intro = text_of(0, cuts[0].line - 1);
+    let sections = cuts
+        .iter()
+        .enumerate()
+        .map(|(i, cut)| {
+            let end = cuts.get(i + 1).map_or(lines.len(), |next| next.line - 1);
+            let title = strip_inline_formatting(cut.text.trim_start_matches('#'))
+                .trim()
+                .to_string();
+            (title, text_of(cut.line, end))
+        })
+        .collect();
+    Some((intro, sections))
+}
+
+/// The refusal of a split that failed after it wrote: it names every key written so far.
+fn after_writes(keys: &[String], cause: anyhow::Error) -> anyhow::Error {
+    refuse(
+        format!(
+            "the split stopped after it wrote {}: {cause:#}",
+            if keys.is_empty() {
+                "nothing".to_string()
+            } else {
+                keys.join(", ")
+            }
+        ),
+        "the written entries are in the working tree; remove them or finish the split by hand",
+    )
+}
+
+/// The `add` of a body over the cap: one child entry per `## ` section, then the index entry under
+/// the title asked for, whose body is the text before the first section and a `## Parts` list of the
+/// children in order. Each child then gets a `**Part of:** [[<index key>]]` line. Everything that can
+/// refuse refuses before the first write: no section, a section over the cap, a section title that
+/// the index, a live entry or another section already has, an index over the cap itself. Answers what
+/// `doc(create)` answers for the index entry, with `children` (`{title, path, key}` in order) and
+/// `split`, so every caller of [`file_entry`] names the index entry as it names any entry it filed.
+async fn file_split(
+    door: &dyn DocDoor,
+    bx: &BoxInfo,
+    kind: &str,
+    entry: &NewBoxEntry<'_>,
+    cap: u32,
+    live: &[Entry],
+) -> Result<Value> {
+    let key = bx.key.as_str();
+    let over = |what: String, n: usize| {
+        format!("{what} is {n} B and box `{key}` caps an entry at {cap} B")
+    };
+    let Some((intro, sections)) = split_by_sections(entry.body) else {
+        return Err(refuse(
+            over("the body".to_string(), entry.body.len()),
+            "split it: file each part with add and link them from one index entry, or add `## ` \
+             headings so add splits it",
+        ));
+    };
+    let mut seen = vec![normalise(entry.title)];
+    for (title, text) in &sections {
+        if text.len() > cap as usize {
+            return Err(refuse(
+                over(format!("the section `{title}`"), text.len()),
+                "shorten that section, or split it into sections of its own and add again",
+            ));
+        }
+        let wanted = normalise(title);
+        if seen.contains(&wanted) || live.iter().any(|e| normalise(&e.title) == wanted) {
+            return Err(refuse(
+                format!(
+                    "the section `{title}` would become a child entry, and the index entry, a live \
+                     entry or another section already has that title"
+                ),
+                "rename the heading, then add again",
+            ));
+        }
+        seen.push(wanted);
+    }
+    let estimate = intro.len()
+        + "\n\n## Parts\n\n".len()
+        + sections
+            .iter()
+            .map(|(t, _)| 2 * t.len() + 24)
+            .sum::<usize>();
+    if estimate > cap as usize {
+        return Err(refuse(
+            format!(
+                "the index entry of {} parts would be about {estimate} B and box `{key}` caps an \
+                 entry at {cap} B",
+                sections.len()
+            ),
+            "split the body into fewer, larger parts",
+        ));
+    }
+
+    let mut made: Vec<Value> = Vec::new();
+    let mut keys: Vec<String> = Vec::new();
+    for (title, text) in &sections {
+        let child = create_entry(door, bx, kind, title, text, entry)
+            .await
+            .map_err(|e| after_writes(&keys, e))?;
+        keys.push(child["key"].as_str().unwrap_or_default().to_string());
+        made.push(child);
+    }
+    let parts: String = made
+        .iter()
+        .zip(&sections)
+        .map(|(child, (title, _))| {
+            format!(
+                "- [[{}]] {title}\n",
+                child["key"].as_str().unwrap_or_default()
+            )
+        })
+        .collect();
+    let index_body = format!("{}\n\n## Parts\n\n{parts}", intro.trim_end());
+    let mut index = create_entry(door, bx, kind, entry.title, &index_body, entry)
+        .await
+        .map_err(|e| after_writes(&keys, e))?;
+    let index_key = index["key"].as_str().unwrap_or_default().to_string();
+    keys.push(index_key.clone());
+    let mut children = Vec::new();
+    for (child, (title, _)) in made.iter().zip(&sections) {
+        let path = child["abs_path"]
+            .as_str()
+            .or(child["rel_path"].as_str())
+            .unwrap_or_default()
+            .to_string();
+        let id = reference_of(child).unwrap_or_default();
+        rewrite_entry(door, key, &id, &path, None, None, |body| {
+            Ok(format!(
+                "{}\n\n**Part of:** [[{index_key}]]\n",
+                body.trim_end()
+            ))
+        })
+        .await
+        .map_err(|e| after_writes(&keys, e))?;
+        children.push(json!({
+            "title": title,
+            "path": path,
+            "key": child["key"],
+        }));
+    }
+    index["children"] = json!(children);
+    index["split"] = json!(format!(
+        "{} sections over the cap of {cap} B became child entries",
+        sections.len()
+    ));
+    index["bytes"] = json!(index_body.len());
+    index["entry_cap"] = json!(cap);
+    Ok(index)
+}
+
 /// The file a `doc(create)` answer names, absolute and `/`-separated: its `abs_path` (the old
 /// catalog's answer), else its `rel_path` under the git root of `root` (the derived path's answer
 /// on an opted-in checkout leaves out `abs_path` and names the file by its git-root-relative
@@ -365,6 +568,8 @@ struct BoxInfo {
     entry_kinds: Vec<String>,
     /// The kinds whose entries take anchors: `anchored_kinds` of the readme, else `decision`.
     anchored_kinds: Vec<String>,
+    /// The most bytes an entry body may hold: `entry_cap` of the readme, `None` when it sets none.
+    entry_cap: Option<u32>,
     fields: Vec<String>,
     statuses: BTreeMap<String, String>,
     /// The entries of the folder that are not archived, live and terminal, in the order
@@ -513,6 +718,7 @@ async fn open_box(door: &dyn DocDoor, key: &str, opening: Opening) -> Result<Box
         git_root,
         entry_kinds: schema.entry_kinds.clone(),
         anchored_kinds: schema.anchored().into_iter().map(String::from).collect(),
+        entry_cap: schema.entry_cap,
         fields: schema.fields.keys().cloned().collect(),
         statuses,
         entries,
@@ -728,11 +934,11 @@ pub(crate) async fn box_edit(
 ) -> Result<Value> {
     let bx = open_box(door, box_key, Opening::Write).await?;
     let entry = find_entry(&bx, subject)?;
-    rewrite(door, &bx, &entry, None, |body| {
+    let bytes = rewrite(door, &bx, &entry, None, |body| {
         edit_in_entry(body, old_string, new_string)
     })
     .await?;
-    Ok(written(&bx, &entry))
+    Ok(written(&bx, &entry, Some(bytes)))
 }
 /// Sets the `title` and the declared `fields` of the live entry titled `subject`, without touching its
 /// body. A declared field set to `null` is deleted. The box's own rules decide what is accepted:
@@ -789,7 +995,7 @@ pub(crate) async fn box_set(
     door.call(json!({ "action": "update", "id": entry.id, "patch": patch }))
         .await
         .map_err(|e| naming_the_declared(&bx, e))?;
-    Ok(written(&bx, &entry))
+    Ok(written(&bx, &entry, None))
 }
 
 /// The entry's body with `old_string` replaced once. The section functions of [`super::text`] edit
@@ -825,11 +1031,11 @@ pub(crate) async fn box_now(
 ) -> Result<Value> {
     let bx = open_box(door, box_key, Opening::Write).await?;
     let entry = find_entry(&bx, subject)?;
-    rewrite(door, &bx, &entry, None, |body| {
+    let bytes = rewrite(door, &bx, &entry, None, |body| {
         Ok(replace_section(body, &entry_section(body, "Now"), content)?.content)
     })
     .await?;
-    Ok(written(&bx, &entry))
+    Ok(written(&bx, &entry, Some(bytes)))
 }
 
 /// The subject that names the entry section `name` (`Now`, `Closed`) where the entry has it. The
@@ -935,14 +1141,14 @@ pub(crate) async fn box_close_with(
     if terminal.contains(&entry.status.as_str()) {
         return Err(already_closed(&entry));
     }
-    rewrite(door, &bx, &entry, Some(status), |body| match content {
+    let bytes = rewrite(door, &bx, &entry, Some(status), |body| match content {
         Some(content) => {
             Ok(replace_section(body, &entry_section(body, "Closed"), content)?.content)
         }
         None => Ok(body.to_string()),
     })
     .await?;
-    let mut answer = written(&bx, &entry);
+    let mut answer = written(&bx, &entry, Some(bytes));
     answer["status"] = json!(status);
     Ok(answer)
 }
@@ -1112,6 +1318,7 @@ pub(crate) fn title_lands_on(entries: &[(&str, &str, bool)], subject: &str) -> R
         git_root: std::path::PathBuf::new(),
         entry_kinds: Vec::new(),
         anchored_kinds: Vec::new(),
+        entry_cap: None,
         fields: Vec::new(),
         statuses: BTreeMap::new(),
         entries: entries
@@ -1229,8 +1436,17 @@ async fn rewrite(
     entry: &Entry,
     status: Option<&str>,
     change: impl FnOnce(&str) -> Result<String>,
-) -> Result<()> {
-    rewrite_entry(door, &bx.key, &entry.id, &entry.path, status, change).await
+) -> Result<usize> {
+    rewrite_entry(
+        door,
+        &bx.key,
+        &entry.id,
+        &entry.path,
+        status,
+        bx.entry_cap,
+        change,
+    )
+    .await
 }
 
 /// Reads the body of the entry the catalog row `id` names, applies `change` to it and writes the
@@ -1243,8 +1459,9 @@ pub(super) async fn rewrite_entry(
     id: &str,
     path: &str,
     status: Option<&str>,
+    cap: Option<u32>,
     change: impl FnOnce(&str) -> Result<String>,
-) -> Result<()> {
+) -> Result<usize> {
     let got = door
         .call(json!({ "action": "get", "id": id, "full": true }))
         .await
@@ -1276,6 +1493,21 @@ pub(super) async fn rewrite_entry(
         scope.push_str(&format!(" (line 1 of its body is line {line} of the file)"));
     }
     let new_body = change(body).map_err(|e| in_scope(&scope, e))?;
+    // A change that grows an entry past the cap of its box is refused. A close (`status` given) and a
+    // change that does not grow the body pass: an entry over the cap must stay editable, shorter.
+    if let Some(cap) = cap.filter(|_| status.is_none()) {
+        if new_body.len() > cap as usize && new_body.len() > body.len() {
+            return Err(refuse(
+                format!(
+                    "the change would make the entry `{path}` {} B, and box `{box_key}` caps an \
+                     entry at {cap} B",
+                    new_body.len()
+                ),
+                "move a section to a new entry with add, and link it from this one",
+            ));
+        }
+    }
+    let new_len = new_body.len();
     let mut patch = json!({ "body": new_body });
     if let Some(status) = status {
         patch["status"] = json!(status);
@@ -1286,7 +1518,7 @@ pub(super) async fn rewrite_entry(
     // replaced. The topic route writes without that guard for the same reason.
     door.call(json!({ "action": "update", "id": id, "patch": patch, "force": true }))
         .await?;
-    Ok(())
+    Ok(new_len)
 }
 
 /// The refusal of `doc(get)` for an entry the box folder holds but the catalog has no row for
@@ -1389,14 +1621,23 @@ pub(super) async fn locate_entry(
     })
 }
 
-/// The answer of a verb that changed an entry: not committed, as every box write through MCP.
-fn written(bx: &BoxInfo, entry: &Entry) -> Value {
-    json!({
+/// The answer of a verb that changed an entry: not committed, as every box write through MCP. With
+/// `bytes`, the size of the body the write left (and the box's `entry_cap` when it has one), so the
+/// agent sees how close the entry is to its cap.
+fn written(bx: &BoxInfo, entry: &Entry, bytes: Option<usize>) -> Value {
+    let mut answer = json!({
         "box": bx.key,
         "entry": { "title": entry.title, "path": entry.path, "id": entry.id },
         "committed": false,
         "hint": "the change is in the working tree and is not committed",
-    })
+    });
+    if let Some(bytes) = bytes {
+        answer["bytes"] = json!(bytes);
+        if let Some(cap) = bx.entry_cap {
+            answer["entry_cap"] = json!(cap);
+        }
+    }
+    answer
 }
 
 #[cfg(test)]
@@ -1810,6 +2051,250 @@ mod tests {
         );
         assert_eq!(answer["entry"]["path"], json!(path), "{answer}");
         assert_eq!(answer["committed"], json!(false), "{answer}");
+    }
+
+    /// Gives the box `key` the readme line `entry_cap: <cap>`; the box is read from disk, so an entry
+    /// filed before this call is over the cap when it is bigger.
+    fn set_cap(fx: &Fixture, key: &str, cap: u32) {
+        let readme = format!("{}/readme.md", box_dir(fx, key));
+        let text = std::fs::read_to_string(&readme).unwrap();
+        assert!(text.contains("initial_status: open\n"), "{text}");
+        let text = text.replacen(
+            "initial_status: open\n",
+            &format!("initial_status: open\nentry_cap: {cap}\n"),
+            1,
+        );
+        std::fs::write(readme, text).unwrap();
+    }
+
+    /// An intro and `n` sections `## Part 1` … of `size` bytes each.
+    fn parts(n: usize, size: usize) -> String {
+        let mut body = String::from("Intro text.\n");
+        for i in 1..=n {
+            body.push_str(&format!("\n## Part {i}\n\n{}\n", "x".repeat(size)));
+        }
+        body
+    }
+
+    #[tokio::test]
+    async fn an_add_over_the_cap_with_sections_files_an_index_and_one_child_per_section() {
+        let fx = fixture().await;
+        make_box(&fx, "notes").await;
+        set_cap(&fx, "notes", 200);
+
+        let answer = add(&fx, "notes", "Big note", &parts(3, 120)).await;
+
+        // The readme, the index and one file per section.
+        assert_eq!(
+            files_in(&fx, "notes").len(),
+            5,
+            "{:?}",
+            files_in(&fx, "notes")
+        );
+        let index_key = answer["entry"]["key"].as_str().unwrap();
+        let index = read(&path_of(&answer));
+        assert!(index.contains("## Parts"), "{index}");
+        let children = answer["children"].as_array().unwrap();
+        assert_eq!(children.len(), 3, "{answer}");
+        let mut at = index.find("## Parts").unwrap();
+        for (i, child) in children.iter().enumerate() {
+            let key = child["key"].as_str().unwrap();
+            let line = format!("- [[{key}]] Part {}", i + 1);
+            let found = index[at..]
+                .find(&line)
+                .unwrap_or_else(|| panic!("`{line}` is missing or out of order in {index}"));
+            at += found + line.len();
+            let file = read(child["path"].as_str().unwrap());
+            assert!(
+                file.contains(&format!("**Part of:** [[{index_key}]]")),
+                "{file}"
+            );
+            assert!(file.contains(&"x".repeat(120)), "{file}");
+        }
+        assert!(
+            answer["split"].as_str().unwrap().contains("3 sections"),
+            "{answer}"
+        );
+    }
+
+    #[tokio::test]
+    async fn an_add_over_the_cap_without_sections_is_refused_and_writes_nothing() {
+        let fx = fixture().await;
+        make_box(&fx, "notes").await;
+        set_cap(&fx, "notes", 200);
+        let before = files_in(&fx, "notes");
+
+        let why = err_text(
+            box_add(
+                &door(&fx).await,
+                "notes",
+                "finding",
+                "Big",
+                &"y".repeat(300),
+                None,
+            )
+            .await,
+        );
+
+        assert!(
+            why.contains("caps an entry at 200 B") && why.contains("300 B"),
+            "{why}"
+        );
+        assert_eq!(files_in(&fx, "notes"), before);
+    }
+
+    #[tokio::test]
+    async fn a_split_with_one_section_over_the_cap_is_refused_naming_it_and_writes_nothing() {
+        let fx = fixture().await;
+        make_box(&fx, "notes").await;
+        set_cap(&fx, "notes", 200);
+        let before = files_in(&fx, "notes");
+        let body = format!("{}\n## Part 3\n\n{}\n", parts(2, 120), "z".repeat(250));
+
+        let why = err_text(box_add(&door(&fx).await, "notes", "finding", "Big", &body, None).await);
+
+        assert!(why.contains("Part 3") && why.contains("200 B"), "{why}");
+        assert_eq!(files_in(&fx, "notes"), before);
+    }
+
+    #[tokio::test]
+    async fn a_split_whose_section_title_a_live_entry_has_is_refused_and_writes_nothing() {
+        let fx = fixture().await;
+        make_box(&fx, "notes").await;
+        set_cap(&fx, "notes", 200);
+        add(&fx, "notes", "Part 1", "already here\n").await;
+        let before = files_in(&fx, "notes");
+
+        let why = err_text(
+            box_add(
+                &door(&fx).await,
+                "notes",
+                "finding",
+                "Big",
+                &parts(2, 120),
+                None,
+            )
+            .await,
+        );
+
+        assert!(why.contains("Part 1"), "{why}");
+        assert_eq!(files_in(&fx, "notes"), before);
+    }
+
+    #[tokio::test]
+    async fn an_edit_that_grows_an_entry_past_the_cap_is_refused() {
+        let fx = fixture().await;
+        make_box(&fx, "notes").await;
+        set_cap(&fx, "notes", 200);
+        let path = path_of(&add(&fx, "notes", "Short note", "short\n").await);
+        let before = read(&path);
+
+        let why = err_text(
+            box_edit(
+                &door(&fx).await,
+                "notes",
+                "Short note",
+                "short",
+                &"s".repeat(300),
+            )
+            .await,
+        );
+        assert!(why.contains("200 B"), "{why}");
+        let now =
+            err_text(box_now(&door(&fx).await, "notes", "Short note", &"n".repeat(300)).await);
+        assert!(now.contains("200 B"), "{now}");
+
+        assert_eq!(read(&path), before, "nothing was written");
+    }
+
+    #[tokio::test]
+    async fn an_edit_of_an_entry_over_the_cap_that_does_not_grow_it_passes() {
+        let fx = fixture().await;
+        make_box(&fx, "notes").await;
+        let path = path_of(
+            &add(
+                &fx,
+                "notes",
+                "Long note",
+                &format!("START {}\n", "L".repeat(400)),
+            )
+            .await,
+        );
+        set_cap(&fx, "notes", 200);
+
+        let answer = box_edit(&door(&fx).await, "notes", "Long note", "START", "BEGIN")
+            .await
+            .unwrap();
+
+        assert!(read(&path).contains("BEGIN"), "the entry was edited");
+        assert_eq!(answer["entry_cap"], json!(200), "{answer}");
+    }
+
+    #[tokio::test]
+    async fn close_of_an_entry_over_the_cap_passes() {
+        let fx = fixture().await;
+        make_box(&fx, "notes").await;
+        let path =
+            path_of(&add(&fx, "notes", "Long note", &format!("{}\n", "L".repeat(400))).await);
+        set_cap(&fx, "notes", 200);
+
+        box_close(
+            &door(&fx).await,
+            "notes",
+            "Long note",
+            "done",
+            &"c".repeat(300),
+        )
+        .await
+        .unwrap();
+
+        assert!(read(&path).contains("status: done"), "closed");
+    }
+
+    #[tokio::test]
+    async fn the_cap_counts_bytes_not_chars() {
+        let fx = fixture().await;
+        make_box(&fx, "notes").await;
+        set_cap(&fx, "notes", 10);
+
+        // 11 bytes, 6 chars.
+        let why = err_text(
+            box_add(
+                &door(&fx).await,
+                "notes",
+                "finding",
+                "Accents",
+                "ééééé\n",
+                None,
+            )
+            .await,
+        );
+
+        assert!(why.contains("11 B") && why.contains("10 B"), "{why}");
+    }
+
+    #[tokio::test]
+    async fn a_write_answer_names_its_bytes_and_the_cap() {
+        let fx = fixture().await;
+        make_box(&fx, "capped").await;
+        set_cap(&fx, "capped", 200);
+        make_box(&fx, "free").await;
+
+        let capped = add(&fx, "capped", "A note", "short\n").await;
+        assert_eq!(capped["bytes"], json!(6), "{capped}");
+        assert_eq!(capped["entry_cap"], json!(200), "{capped}");
+
+        let free = add(&fx, "free", "Another note", "short\n").await;
+        assert_eq!(free["bytes"], json!(6), "{free}");
+        assert!(free.get("entry_cap").is_none(), "{free}");
+
+        let now = box_now(&door(&fx).await, "capped", "A note", "state")
+            .await
+            .unwrap();
+        assert!(
+            now["bytes"].as_u64().unwrap() >= 5,
+            "the new body has at least `state`: {now}"
+        );
     }
 
     #[tokio::test]
