@@ -72,33 +72,116 @@ fn rs_files(dir: &Path, out: &mut Vec<PathBuf>) {
     }
 }
 
-/// Literal `include_str!("…")` arguments, with 1-based line numbers.
+/// The argument of one `include_str!` call, as far as this scan can read it.
+#[derive(Debug, PartialEq, Eq)]
+enum IncludeTarget {
+    /// `include_str!("../docs/x.md")`: relative to the file holding the macro.
+    RelativeToFile(String),
+    /// `include_str!(concat!(env!("CARGO_MANIFEST_DIR"), "/scripts/x.py"))`: relative to
+    /// the package root. Carries the path with its leading `/` stripped.
+    RelativeToManifest(String),
+    /// Any other argument form. Carries the raw argument text.
+    Unreadable(String),
+}
+
+/// Every `include_str!(…)` call, with the 1-based line of the macro.
 ///
 /// Deliberately a whole-file scan, not line-based, so a macro split across lines is still
-/// seen. **Known blind spot:** an argument built with `concat!` or a `const` is invisible
-/// here — this finds literals only, and reports what it found so a shrinking population is
-/// noticeable (see `the_scan_actually_finds_the_known_escaping_sites`).
-fn include_str_literals(src: &str) -> Vec<(usize, String)> {
+/// seen. Two argument forms are read: a string literal, and
+/// `concat!(env!("CARGO_MANIFEST_DIR"), "/path")`. Any other argument (a `const`, another
+/// `env!`, a longer `concat!`) is `Unreadable`, which reds the gate: a form this scan cannot
+/// resolve must not drop out of the population, since an empty or shrunken population is a
+/// green tick over nothing (see `the_scan_actually_finds_the_known_escaping_sites`).
+fn include_str_literals(src: &str) -> Vec<(usize, IncludeTarget)> {
     const MARKER: &str = "include_str!";
     let mut out = Vec::new();
     let mut idx = 0usize;
     while let Some(hit) = src[idx..].find(MARKER) {
         let at = idx + hit;
         let after = &src[at + MARKER.len()..];
-        // The literal must be the next thing after the paren; anything else is a form
-        // this scan does not claim to read.
-        let Some(q1) = after.find('"') else { break };
-        if after[..q1].contains(')') {
-            idx = at + MARKER.len();
-            continue;
+        idx = at + MARKER.len();
+        let Some(open) = after.trim_start().strip_prefix('(') else {
+            continue; // the marker named in prose, not called
+        };
+        if open.trim_start().starts_with('\\') {
+            continue; // `include_str!(\"…` inside a string literal: text, not a call
         }
-        let tail = &after[q1 + 1..];
-        let Some(q2) = tail.find('"') else { break };
+        let open_at = after.len() - open.len();
+        let Some(close) = matching_paren(open) else {
+            break;
+        };
+        let arg = open[..close].trim();
         let line = src[..at].bytes().filter(|b| *b == b'\n').count() + 1;
-        out.push((line, tail[..q2].to_string()));
-        idx = at + MARKER.len() + q1 + 1 + q2 + 1;
+        let target = if let Some(lit) = string_literal(arg) {
+            IncludeTarget::RelativeToFile(lit.to_string())
+        } else if let Some(rel) = manifest_dir_concat(arg) {
+            IncludeTarget::RelativeToManifest(rel.trim_start_matches('/').to_string())
+        } else {
+            IncludeTarget::Unreadable(arg.to_string())
+        };
+        out.push((line, target));
+        idx = at + MARKER.len() + open_at + close + 1;
     }
     out
+}
+
+/// An `include_str!(concat!(env!("OUT_DIR"), …))` argument. `build.rs` writes that file into
+/// `OUT_DIR` at build time, so it is never a file of the package and `cargo package` has
+/// nothing to ship for it.
+fn is_build_generated(raw: &str) -> bool {
+    raw.replace(char::is_whitespace, "")
+        .starts_with("concat!(env!(\"OUT_DIR\"),")
+}
+
+/// Byte offset of the `)` closing an already-opened paren in `s`, skipping string literals.
+fn matching_paren(s: &str) -> Option<usize> {
+    let mut depth = 1usize;
+    let mut in_str = false;
+    let mut escaped = false;
+    for (i, c) in s.char_indices() {
+        if in_str {
+            match (escaped, c) {
+                (true, _) => escaped = false,
+                (false, '\\') => escaped = true,
+                (false, '"') => in_str = false,
+                _ => {}
+            }
+            continue;
+        }
+        match c {
+            '"' => in_str = true,
+            '(' => depth += 1,
+            ')' => {
+                depth -= 1;
+                if depth == 0 {
+                    return Some(i);
+                }
+            }
+            _ => {}
+        }
+    }
+    None
+}
+
+/// The contents of `s` when `s` is exactly one string literal (a trailing comma is allowed).
+fn string_literal(s: &str) -> Option<&str> {
+    let inner = s.strip_prefix('"')?;
+    let end = inner.find('"')?;
+    let rest = inner[end + 1..].trim();
+    (rest.is_empty() || rest == ",").then_some(&inner[..end])
+}
+
+/// The path of `concat!(env!("CARGO_MANIFEST_DIR"), "/path")`, and only that shape.
+fn manifest_dir_concat(arg: &str) -> Option<&str> {
+    let body = arg.strip_prefix("concat!")?.trim_start();
+    let body = body.strip_prefix('(')?.strip_suffix(')')?.trim();
+    let body = body.strip_prefix("env!")?.trim_start();
+    let body = body.strip_prefix('(')?.trim_start();
+    let body = body.strip_prefix("\"CARGO_MANIFEST_DIR\"")?.trim_start();
+    let body = body.strip_prefix(')')?.trim_start();
+    let body = body.strip_prefix(',')?.trim_start();
+    let path = string_literal(body)?;
+    path.starts_with('/').then_some(path)
 }
 
 /// Resolve `rel` against `base`, collapsing `..` lexically (the file need not exist).
@@ -116,45 +199,74 @@ fn resolve(base: &Path, rel: &str) -> PathBuf {
     out
 }
 
-/// Sites whose `include_str!` target resolves outside the package's `src/`.
-///
-/// Returns `(site "file:line", package, package-relative target)`.
-fn escaping_sites() -> Vec<(String, String, String)> {
+/// Every `include_str!` call in every package's `src/`, as `(site "file:line", package,
+/// package root, file, target)`.
+fn include_sites() -> Vec<(String, String, PathBuf, PathBuf, IncludeTarget)> {
     let root = repo_root();
     let mut found = Vec::new();
     for (pkg, pkg_root) in packages() {
-        let src_dir = pkg_root.join("src");
         let mut files = Vec::new();
-        rs_files(&src_dir, &mut files);
+        rs_files(&pkg_root.join("src"), &mut files);
         for file in files {
             let Ok(text) = std::fs::read_to_string(&file) else {
                 continue;
             };
-            for (line, rel) in include_str_literals(&text) {
-                let target = resolve(file.parent().unwrap(), &rel);
-                if target.starts_with(&src_dir) {
-                    continue; // stays inside src/ — src/ is never excluded
-                }
+            for (line, target) in include_str_literals(&text) {
                 let site = format!(
                     "{}:{line}",
                     file.strip_prefix(&root).unwrap_or(&file).display()
                 );
-                // Forward slashes, because the oracle speaks them. This string is matched
-                // against `cargo package --list`, which emits `docs/PROGRESSIVE_…` on every
-                // platform, while `Path::display()` is native — so on Windows this produced
-                // `docs\PROGRESSIVE_…` and NOTHING matched: both tests failed there while
-                // passing on Linux and macOS (CI run 33435797552).
-                //
-                // The failure had been latent since this test landed. `cargo test`
-                // fail-fasts across test binaries, and the lib target was already failing
-                // on the Windows lanes, so this binary never ran until that was fixed.
-                let pkg_rel = target
-                    .strip_prefix(&pkg_root)
-                    .map(|p| p.to_string_lossy().replace('\\', "/"))
-                    .unwrap_or_else(|_| format!("OUTSIDE-PACKAGE:{}", target.display()));
-                found.push((site, pkg.clone(), pkg_rel));
+                found.push((site, pkg.clone(), pkg_root.clone(), file.clone(), target));
             }
         }
+    }
+    found
+}
+
+/// Sites whose `include_str!` argument this scan cannot resolve: `(site, raw argument)`.
+/// A `build.rs`-generated `OUT_DIR` file is not one of them (see `is_build_generated`).
+fn unreadable_sites() -> Vec<(String, String)> {
+    let mut found: Vec<(String, String)> = include_sites()
+        .into_iter()
+        .filter_map(|(site, _, _, _, target)| match target {
+            IncludeTarget::Unreadable(raw) if !is_build_generated(&raw) => Some((site, raw)),
+            _ => None,
+        })
+        .collect();
+    found.sort();
+    found
+}
+
+/// Sites whose `include_str!` target resolves outside the package's `src/`.
+///
+/// Returns `(site "file:line", package, package-relative target)`. An `Unreadable` site has
+/// no target and is not here; `unreadable_sites` reports it.
+fn escaping_sites() -> Vec<(String, String, String)> {
+    let mut found = Vec::new();
+    for (site, pkg, pkg_root, file, target) in include_sites() {
+        let src_dir = pkg_root.join("src");
+        let target = match target {
+            IncludeTarget::RelativeToFile(rel) => resolve(file.parent().unwrap(), &rel),
+            IncludeTarget::RelativeToManifest(rel) => resolve(&pkg_root, &rel),
+            IncludeTarget::Unreadable(_) => continue,
+        };
+        if target.starts_with(&src_dir) {
+            continue; // stays inside src/ — src/ is never excluded
+        }
+        // Forward slashes, because the oracle speaks them. This string is matched
+        // against `cargo package --list`, which emits `docs/PROGRESSIVE_…` on every
+        // platform, while `Path::display()` is native — so on Windows this produced
+        // `docs\PROGRESSIVE_…` and NOTHING matched: both tests failed there while
+        // passing on Linux and macOS (CI run 33435797552).
+        //
+        // The failure had been latent since this test landed. `cargo test`
+        // fail-fasts across test binaries, and the lib target was already failing
+        // on the Windows lanes, so this binary never ran until that was fixed.
+        let pkg_rel = target
+            .strip_prefix(&pkg_root)
+            .map(|p| p.to_string_lossy().replace('\\', "/"))
+            .unwrap_or_else(|_| format!("OUTSIDE-PACKAGE:{}", target.display()));
+        found.push((site, pkg, pkg_rel));
     }
     found.sort();
     found
@@ -187,6 +299,22 @@ fn packaged_files(pkg: &str) -> Result<BTreeSet<String>, String> {
 
 #[test]
 fn every_escaping_include_str_survives_cargo_package() {
+    // A form the scan cannot read is a site it cannot check: that reds the gate, so the
+    // population never shrinks silently.
+    let unreadable = unreadable_sites();
+    assert!(
+        unreadable.is_empty(),
+        "the scan cannot read these `include_str!` arguments, so it cannot tell whether they \
+         survive `cargo package`:\n  {}\n\nUse a string literal or \
+         `concat!(env!(\"CARGO_MANIFEST_DIR\"), \"/path\")`, or teach `include_str_literals` \
+         the new form.",
+        unreadable
+            .iter()
+            .map(|(site, raw)| format!("{site}  ->  {raw}"))
+            .collect::<Vec<_>>()
+            .join("\n  ")
+    );
+
     let sites = escaping_sites();
     let mut missing = Vec::new();
     let mut unanswered = Vec::new();
@@ -293,7 +421,52 @@ fn the_escape_detector_discriminates() {
     // reported is the MACRO's, not the literal's — that is the line the repo's own
     // citations use (`src/server.rs:1509`), and it is where a reader must edit.
     let one = include_str_literals(r#"const A: &str = include_str!("../docs/x.md");"#);
-    assert_eq!(one, vec![(1, "../docs/x.md".to_string())]);
+    assert_eq!(
+        one,
+        vec![(1, IncludeTarget::RelativeToFile("../docs/x.md".into()))]
+    );
     let split = include_str_literals("const A: &str = include_str!(\n    \"../docs/y.md\"\n);");
-    assert_eq!(split, vec![(1, "../docs/y.md".to_string())]);
+    assert_eq!(
+        split,
+        vec![(1, IncludeTarget::RelativeToFile("../docs/y.md".into()))]
+    );
+}
+#[test]
+fn the_scan_reads_a_manifest_dir_concat_argument() {
+    let src = "const A: &str = include_str!(concat!(\n    env!(\"CARGO_MANIFEST_DIR\"),\n    \"/scripts/x.py\"\n));\nconst B: &str = include_str!(\"../docs/y.md\");";
+    let got = include_str_literals(src);
+    assert_eq!(
+        got,
+        vec![
+            (1, IncludeTarget::RelativeToManifest("scripts/x.py".into())),
+            (5, IncludeTarget::RelativeToFile("../docs/y.md".into())),
+        ]
+    );
+}
+
+#[test]
+fn a_concat_of_anything_but_the_manifest_dir_is_reported_not_skipped() {
+    // A form the scan cannot resolve must red the gate, not vanish from the population.
+    let got = include_str_literals("include_str!(concat!(env!(\"OUT_DIR\"), \"/x\"))");
+    assert!(
+        matches!(got.as_slice(), [(1, IncludeTarget::Unreadable(_))]),
+        "{got:?}"
+    );
+}
+
+#[test]
+fn an_include_str_inside_a_string_literal_is_text_not_a_call() {
+    let got = include_str_literals(r#"let s = "const P: &str = include_str!(\"./p.md\");";"#);
+    assert_eq!(got, vec![]);
+}
+
+#[test]
+fn a_build_generated_out_dir_include_is_not_a_package_file() {
+    assert!(is_build_generated(
+        "concat!(env!(\"OUT_DIR\"), \"/server_instructions.md\")"
+    ));
+    assert!(!is_build_generated(
+        "concat!(env!(\"CARGO_MANIFEST_DIR\"), \"/x\")"
+    ));
+    assert!(!is_build_generated("SOME_CONST"));
 }
