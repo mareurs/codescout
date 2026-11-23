@@ -63,23 +63,22 @@ pub async fn call(ctx: &ToolContext, args: Value) -> Result<Value> {
     // and the derived index names the document. A refusal here is the answer: the old arm is never
     // tried, so the two stores are never mixed (E6a-R1).
     if let Some(project) = super::derived_writes_open(ctx)? {
-        match super::write_target::resolve_for_write(ctx, project, "id", &a.id).await? {
-            super::write_target::WriteResolution::Derived(target) => {
-                return call_derived(ctx, a.force.unwrap_or(false), target).await;
-            }
-            // A hex id only the old catalog holds: the old arm runs unchanged, on the id the door
-            // would have given it (a hex id is only trimmed), and keeps its refusal of the main
-            // checkout's row from a worktree session.
-            super::write_target::WriteResolution::OldArm => {
-                a.id = super::doc_ref::resolve_one(
-                    ctx,
-                    "id",
-                    &a.id,
-                    crate::librarian::catalog::cite_text::KeyUse::Write,
-                )?;
-            }
+        if let super::write_target::WriteResolution::Derived(target) =
+            super::write_target::resolve_for_write(ctx, project, "id", &a.id).await?
+        {
+            return call_derived(ctx, a.force.unwrap_or(false), target).await;
         }
     }
+    // The old arm resolves its own `id` (E6b-R26): a hex id is only trimmed, so the id the door
+    // resolved is unchanged, and a key that reached here unresolved (a hex id only the old catalog
+    // holds, the gate closed since the door, a direct caller) gets the old resolver's answer. It
+    // keeps its refusal of the main checkout's row from a worktree session.
+    a.id = super::doc_ref::resolve_one(
+        ctx,
+        "id",
+        &a.id,
+        crate::librarian::catalog::cite_text::KeyUse::Write,
+    )?;
 
     // The catalog guard lives in an EXPLICIT BLOCK, and the block is the fix rather
     // than a tidy-up. The vector delete below is `async`, and this guard is a
@@ -1218,7 +1217,7 @@ mod tests {
     async fn delete_unknown_id_is_recoverable_error() {
         let tmp = tempfile::tempdir().unwrap();
         let ctx = mk_ctx(tmp.path());
-        let err = delete::call(&ctx, serde_json::json!({"id": "nope"}))
+        let err = delete::call(&ctx, serde_json::json!({"id": "ffffffffffffffff"}))
             .await
             .unwrap_err();
         assert!(err.to_string().contains("unknown id"), "got: {err}");
@@ -1318,11 +1317,11 @@ mod tests {
         let file_path = wt_root.join("docs/new.md");
         std::fs::write(
             &file_path,
-            "---\nid: wtbornwtbornwtb1\nkind: tracker\n---\n# New\n",
+            "---\nid: abcabcabcabcabc1\nkind: tracker\n---\n# New\n",
         )
         .unwrap();
 
-        let id = "wtbornwtbornwtb1";
+        let id = "abcabcabcabcabc1";
         let cat = Catalog::open_in_memory().unwrap();
         artifact::upsert(
             &cat,

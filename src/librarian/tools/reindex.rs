@@ -191,13 +191,11 @@ fn restore_declared_augmentations(
             continue;
         };
         match sidecar::read_in(&root, &rel) {
-            Ok(s) => {
-                let row = s.to_row(&id);
-                match crate::librarian::catalog::augmentation::upsert(catalog, &row) {
-                    Ok(()) => restored += 1,
-                    Err(e) => errors.push(format!("{abs_path}: attach failed: {e}")),
-                }
-            }
+            Ok(s) => match super::old_row::attach_declared_augmentation(catalog, &id, &s) {
+                Ok(true) => restored += 1,
+                Ok(false) => {}
+                Err(e) => errors.push(format!("{abs_path}: attach failed: {e}")),
+            },
             // A declared-but-unreadable sidecar is surfaced, never swallowed: it is the
             // one case where the shape was supposed to travel and did not.
             Err(e) => errors.push(format!("{abs_path}: {rel}: {e:#}")),

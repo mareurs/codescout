@@ -1029,9 +1029,11 @@ pub(crate) mod worktree;
 // Not a registered `Tool`: the write-key resolver of the derived write arm (E6a-R2, R3), called by
 // each verb that has a derived arm once `derived_writes_open` says it runs.
 pub(crate) mod write_target;
-// Not a registered `Tool`: the one old-catalog row a derived write keeps in step (E6a-R4), called by
-// each derived write that has a file to refresh.
+// Not a registered `Tool`: the old-catalog row of a document a derived write touches: refreshed
+// in step with the file (E6a-R4), or made on demand for typed state (E6b-R19).
 pub(crate) mod old_row;
+// Not a registered `Tool`: whether a checkout's old-catalog rows are still kept (E6b-R18).
+pub(crate) mod row_upkeep;
 
 // Not a registered `Tool` — an internal prevention guard (refuse
 // temp-workspace writes into the real catalog) consumed by `create`/`reindex`.

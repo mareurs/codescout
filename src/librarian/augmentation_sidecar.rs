@@ -277,8 +277,6 @@ fn declared_target(
     cat: &crate::librarian::catalog::Catalog,
     artifact_id: &str,
 ) -> Result<Option<(String, PathBuf)>> {
-    use crate::librarian::tools::doctor::{parse_declaration, Declaration};
-
     let Some(art) = crate::librarian::catalog::artifact::get(cat, artifact_id)? else {
         return Ok(None);
     };
@@ -519,6 +517,64 @@ pub fn drifting_fields(
         out.push("history_cap");
     }
     out
+}
+
+/// What an artifact's `expects_augmentation:` frontmatter value actually says.
+///
+/// Three states, not two, because the shape now travels: an artifact can declare that it
+/// expects an augmentation *and* name the committed sidecar holding it.
+pub(crate) enum Declaration {
+    /// No key, or an explicit false.
+    Absent,
+    /// Declared. `sidecar` is the repo-relative path recorded by the author, when there is
+    /// one — `true` is still valid and still means "declared, shape not recorded".
+    Declared { sidecar: Option<String> },
+    /// Present and uninterpretable. **Reported, never treated as absent** — see below.
+    Unparseable,
+}
+
+/// Parse `expects_augmentation`: YAML's several spellings of true, plus a sidecar path.
+///
+/// `expects_augmentation: "true"` must not read as absent. A declaration that silently does
+/// not count is worse than no declaration at all, because its author believes they are
+/// covered — the same reasoning that makes `validity_unparseable` a reported finding rather
+/// than a skipped line.
+///
+/// That argument is exactly why this replaced a `-> bool` predicate. The bool form returned
+/// `false` for every string outside the true-set, so introducing the sidecar form would have
+/// made `expects_augmentation: docs/augmentations/foo.yaml` read as **not declared** and
+/// switch the check off on the artifacts most carefully configured — the failure the old
+/// function's own doc comment warned about, delivered by the change that quoted it. Anything
+/// uninterpretable is now a finding.
+pub(crate) fn parse_declaration(v: &serde_json::Value) -> Declaration {
+    use serde_json::Value;
+    let declared = || Declaration::Declared { sidecar: None };
+    match v {
+        Value::Bool(true) => declared(),
+        Value::Bool(false) => Declaration::Absent,
+        Value::Number(n) => match n.as_i64() {
+            Some(1) => declared(),
+            Some(0) => Declaration::Absent,
+            _ => Declaration::Unparseable,
+        },
+        Value::String(s) => {
+            let t = s.trim();
+            match t.to_ascii_lowercase().as_str() {
+                "true" | "yes" | "on" | "1" => declared(),
+                "false" | "no" | "off" | "0" => Declaration::Absent,
+                // A path is a declaration *with* its shape. Extension-gated rather than
+                // "any other string": a typo'd `expects_augmentation: ture` must stay a
+                // reported finding, not become a sidecar path that will never resolve.
+                _ if t.ends_with(".yaml") || t.ends_with(".yml") => Declaration::Declared {
+                    sidecar: Some(t.to_string()),
+                },
+                _ => Declaration::Unparseable,
+            }
+        }
+        // Includes `expects_augmentation:` with no value at all, which parses as null. The
+        // author wrote a key and it does nothing; that is the case this reports.
+        _ => Declaration::Unparseable,
+    }
 }
 
 #[cfg(test)]

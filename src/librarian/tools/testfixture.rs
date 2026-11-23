@@ -119,6 +119,219 @@ pub(crate) fn break_derived_index(root: &std::path::Path) -> Vec<u8> {
 /// The text every call over a [`break_derived_index`]-ed checkout is refused with.
 pub(crate) const BROKEN_INDEX_REFUSAL: &str = "the derived index of this checkout cannot be opened";
 
+/// One way a write takes the old arm ([`old_arm_legs`]): its label, the temp dir that holds it, the
+/// checkout whose files the old catalog holds rows for (the main checkout for the worktree leg),
+/// and the session's context. The worktree leg's session root is `ctx.current_project`'s git root.
+pub(crate) struct OldArmLeg {
+    pub label: &'static str,
+    /// Held so the leg's directories live as long as the leg.
+    #[allow(dead_code)]
+    pub tmp: TempDir,
+    pub root: PathBuf,
+    pub ctx: super::ToolContext,
+}
+
+/// The three ways a write takes the old arm, each with `files` committed and a row per file as the
+/// old indexer makes it (`OldRowFacts`, a minted slug): a checkout that has not opted in; an
+/// opted-in one with the rollback switch set; a linked worktree of an opted-in repository with the
+/// switch set, its rows those of the main checkout. Each context reads derived as production does
+/// and holds an in-memory vector store.
+pub(crate) fn old_arm_legs(files: &[(&str, &str)]) -> [OldArmLeg; 3] {
+    use crate::librarian::derived::testkit::{committed_checkout, linked_worktree, opted_in};
+
+    let not_opted = {
+        let tmp = tempfile::tempdir().unwrap();
+        let root = std::fs::canonicalize(tmp.path()).unwrap().join("checkout");
+        committed_checkout(&root, files);
+        let project = plain(&root);
+        old_arm_leg("not opted in", tmp, root, project, false, files)
+    };
+    let switch = {
+        let (tmp, root) = opted_in(files);
+        let project = plain(&root);
+        old_arm_leg("opted in, writes off", tmp, root, project, true, files)
+    };
+    let worktree = {
+        let (tmp, main, _wt, project) = linked_worktree(files);
+        old_arm_leg(
+            "linked worktree, writes off",
+            tmp,
+            main,
+            project,
+            true,
+            files,
+        )
+    };
+    [not_opted, switch, worktree]
+}
+
+fn old_arm_leg(
+    label: &'static str,
+    tmp: TempDir,
+    root: PathBuf,
+    project: crate::librarian::current_project::CurrentProject,
+    writes_off: bool,
+    files: &[(&str, &str)],
+) -> OldArmLeg {
+    use crate::librarian::catalog::{artifact, Catalog};
+
+    let cat = Catalog::open_in_memory().unwrap();
+    let reader = super::TestToolContextBuilder::new(Catalog::open_in_memory().unwrap())
+        .with_current_project(std::sync::Arc::new(plain(&root)))
+        .build();
+    for (rel, _) in files {
+        let facts =
+            super::old_row::OldRowFacts::read(&reader, &root.join(rel), rel, "repo").unwrap();
+        let row = facts.new_row();
+        artifact::insert_new(&cat, &row).unwrap();
+        artifact::ensure_slug(&cat.conn, &row.id).unwrap();
+    }
+    let mut builder = super::TestToolContextBuilder::new(cat)
+        .with_root(crate::librarian::workspace::Root {
+            name: "r".into(),
+            path: project.git_root.clone(),
+        })
+        .with_current_project(std::sync::Arc::new(project))
+        .with_derived_reads()
+        .with_artifact_store(std::sync::Arc::new(
+            crate::librarian::artifact_store::test_support::InMemoryArtifactStore::default(),
+        ));
+    if writes_off {
+        builder = builder.with_derived_writes_off();
+    }
+    let ctx = builder.build();
+    assert!(
+        super::derived_writes_open(&ctx).unwrap().is_none(),
+        "precondition ({label}): the write takes the old arm"
+    );
+    OldArmLeg {
+        label,
+        tmp,
+        root,
+        ctx,
+    }
+}
+
+/// The old-catalog tables a document write can touch.
+const SNAPSHOT_TABLES: [&str; 7] = [
+    "artifact",
+    "events",
+    "event_edges",
+    "artifact_link",
+    "artifact_augmentation",
+    "entry_reservation",
+    "entry_cite",
+];
+
+/// Every row of the tables a document write can touch, one line per row, sorted per table, so two
+/// checkouts' catalogs compare as text: `root` is `<root>`, a row id is `<id:path>` with the row's
+/// path (root replaced), a ULID is `<ulid>`, and a time column (`*_at`, `*_ms`, `*_since`,
+/// `file_mtime`) is `<t>`.
+pub(crate) fn catalog_snapshot(ctx: &super::ToolContext, root: &std::path::Path) -> String {
+    let cat = ctx.catalog.lock();
+    let root_s = root.display().to_string();
+    let ids: Vec<(String, String)> = {
+        let mut stmt = cat
+            .conn
+            .prepare("SELECT id, abs_path FROM artifact")
+            .unwrap();
+        let rows = stmt
+            .query_map([], |r| Ok((r.get::<_, String>(0)?, r.get::<_, String>(1)?)))
+            .unwrap()
+            .collect::<Result<Vec<_>, _>>()
+            .unwrap();
+        rows.into_iter()
+            .map(|(id, path)| (id, format!("<id:{}>", path.replace(&root_s, "<root>"))))
+            .collect()
+    };
+    let ulid = regex::Regex::new(r"\b[0-9A-HJKMNP-TV-Z]{26}\b").unwrap();
+    let mask = |text: &str| -> String {
+        let mut text = text.to_string();
+        for (id, label) in &ids {
+            text = text.replace(id, label);
+        }
+        let text = text.replace(&root_s, "<root>");
+        ulid.replace_all(&text, "<ulid>").into_owned()
+    };
+    let is_time = |name: &str| {
+        name.ends_with("_at")
+            || name.ends_with("_ms")
+            || name.ends_with("_since")
+            || name == "file_mtime"
+    };
+    let mut out = String::new();
+    for table in SNAPSHOT_TABLES {
+        let mut stmt = cat.conn.prepare(&format!("SELECT * FROM {table}")).unwrap();
+        let names: Vec<String> = stmt.column_names().iter().map(|n| n.to_string()).collect();
+        let mut rows = stmt
+            .query_map([], |r| {
+                let mut cells = Vec::with_capacity(names.len());
+                for (i, name) in names.iter().enumerate() {
+                    use rusqlite::types::ValueRef;
+                    let value = match r.get_ref(i)? {
+                        ValueRef::Null => "null".to_string(),
+                        ValueRef::Integer(_) | ValueRef::Real(_) if is_time(name) => {
+                            "<t>".to_string()
+                        }
+                        ValueRef::Integer(n) => n.to_string(),
+                        ValueRef::Real(f) => f.to_string(),
+                        ValueRef::Text(t) => mask(&String::from_utf8_lossy(t)),
+                        ValueRef::Blob(b) => format!("<blob {}>", b.len()),
+                    };
+                    cells.push(format!("{name}={value}"));
+                }
+                Ok(cells.join(", "))
+            })
+            .unwrap()
+            .collect::<Result<Vec<String>, _>>()
+            .unwrap();
+        rows.sort();
+        out.push_str(&format!("[{table}]\n"));
+        for row in rows {
+            out.push_str(&row);
+            out.push('\n');
+        }
+    }
+    out
+}
+
+/// An umbrella of two checkouts under one temp dir: `checkout`, opted in with `files` committed,
+/// and `sibling`, a repository that has not opted in. Returns the temp dir, the opted-in root and
+/// a context whose session is the opted-in checkout, reading derived, its old catalog empty.
+pub(crate) fn mixed_umbrella(files: &[(&str, &str)]) -> (TempDir, PathBuf, super::ToolContext) {
+    use crate::librarian::derived::guard::IGNORE_LINE;
+    use crate::librarian::derived::testkit::committed_checkout;
+
+    let tmp = tempfile::tempdir().unwrap();
+    let base = std::fs::canonicalize(tmp.path()).unwrap();
+    let root = base.join("checkout");
+    let sibling = base.join("sibling");
+    let ignore = format!("{IGNORE_LINE}\n");
+    let mut all = vec![(".gitignore", ignore.as_str())];
+    all.extend_from_slice(files);
+    committed_checkout(&root, &all);
+    committed_checkout(&sibling, &[("docs/sibling.md", "# Sibling\n")]);
+    let project = crate::librarian::current_project::CurrentProject {
+        umbrella: Some("u".into()),
+        ..plain(&root)
+    };
+    let ctx = super::TestToolContextBuilder::new(
+        crate::librarian::catalog::Catalog::open_in_memory().unwrap(),
+    )
+    .with_root(crate::librarian::workspace::Root {
+        name: "r".into(),
+        path: root.clone(),
+    })
+    .with_umbrellas(vec![crate::librarian::workspace::Umbrella {
+        name: "u".into(),
+        members: vec![root.clone(), sibling],
+    }])
+    .with_current_project(std::sync::Arc::new(project))
+    .with_derived_reads()
+    .build();
+    (tmp, root, ctx)
+}
+
 #[test]
 fn repo_with_worktree_gives_a_worktree_git_has_registered() {
     let (_tmp, main, worktree) = repo_with_worktree();

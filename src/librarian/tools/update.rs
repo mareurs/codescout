@@ -584,22 +584,21 @@ pub async fn call(ctx: &ToolContext, args: Value) -> Result<Value> {
     // and the derived index names the document. A refusal here is the answer: the old arm is never
     // tried, so the two stores are never mixed (E6a-R1).
     if let Some(project) = super::derived_writes_open(ctx)? {
-        match super::write_target::resolve_for_write(ctx, project, "id", &a.id).await? {
-            super::write_target::WriteResolution::Derived(target) => {
-                return call_derived(ctx, project, a, target, corrections).await;
-            }
-            // A hex id only the old catalog holds: the old arm runs unchanged, on the id the door
-            // would have given it (a hex id is only trimmed).
-            super::write_target::WriteResolution::OldArm => {
-                a.id = super::doc_ref::resolve_one(
-                    ctx,
-                    "id",
-                    &a.id,
-                    crate::librarian::catalog::cite_text::KeyUse::Write,
-                )?;
-            }
+        if let super::write_target::WriteResolution::Derived(target) =
+            super::write_target::resolve_for_write(ctx, project, "id", &a.id).await?
+        {
+            return call_derived(ctx, project, a, target, corrections).await;
         }
     }
+    // The old arm resolves its own `id` (E6b-R26): a hex id is only trimmed, so the id the door
+    // resolved is unchanged, and a key that reached here unresolved (a hex id only the old catalog
+    // holds, the gate closed since the door, a direct caller) gets the old resolver's answer.
+    a.id = super::doc_ref::resolve_one(
+        ctx,
+        "id",
+        &a.id,
+        crate::librarian::catalog::cite_text::KeyUse::Write,
+    )?;
 
     let requested_id = a.id.clone();
     let mut a = {
@@ -862,13 +861,8 @@ async fn call_derived(
     if !catalog_fields.is_empty() {
         let named = catalog_fields.join(", ");
         if project.main_root.is_some() {
-            return Err(super::LibrarianRecoverableError::with_hint(
-                format!(
-                    "doc(action=\"update\") on `{rel}` from a linked worktree cannot apply {named}: \
-                     it is kept in the old catalog, which a worktree session does not write"
-                ),
-                "Run the update in the main checkout, where the document's catalog record is. \
-                 Nothing has been written.",
+            return Err(super::old_row::refuse_catalog_only_in_worktree(
+                "update", rel, &named,
             ));
         }
         let Some(id) = row_id.as_deref() else {
@@ -3410,7 +3404,7 @@ text
         let ctx = mk_ctx(tmp.path().to_path_buf());
         let err = call(
             &ctx,
-            serde_json::json!({"id": "nonexistent", "patch": {"title": "X"}}),
+            serde_json::json!({"id": "ffffffffffffffff", "patch": {"title": "X"}}),
         )
         .await
         .unwrap_err();

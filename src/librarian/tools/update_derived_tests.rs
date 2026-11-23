@@ -2,7 +2,7 @@
 //! key over the derived index, edits the file in the session's own checkout, keeps an old row at
 //! the same path in step, forks nothing in a linked worktree and writes no `field_patch` event.
 
-use std::path::{Path, PathBuf};
+use std::path::Path;
 use std::sync::Arc;
 
 use serde_json::{json, Value};
@@ -14,9 +14,10 @@ use crate::librarian::catalog::Catalog;
 use crate::librarian::current_project::CurrentProject;
 use crate::librarian::derived::query;
 use crate::librarian::derived::reader::open_fresh;
-use crate::librarian::derived::testkit::{committed_checkout, linked_worktree, opted_in};
+use crate::librarian::derived::testkit::{linked_worktree, opted_in};
 use crate::librarian::tools::testfixture::{
-    break_derived_index, derived_ctx, id_at, plain, BROKEN_INDEX_REFUSAL,
+    break_derived_index, catalog_snapshot, derived_ctx, id_at, old_arm_legs, plain,
+    BROKEN_INDEX_REFUSAL,
 };
 use crate::librarian::workspace::Root;
 
@@ -33,23 +34,6 @@ fn row(root: &Path, rel: &str, kind: &str) -> ArtifactRow {
         .with_title("Old title")
         .with_file_sha256("stale")
         .with_updated_at(1)
-        .build()
-}
-
-/// [`derived_ctx`] with the rollback switch set: reads are derived, writes take the old arm.
-fn ctx_writes_off(project: CurrentProject, rows: &[ArtifactRow]) -> ToolContext {
-    let cat = Catalog::open_in_memory().unwrap();
-    for row in rows {
-        artifact::upsert(&cat, row).unwrap();
-    }
-    TestToolContextBuilder::new(cat)
-        .with_root(Root {
-            name: "r".into(),
-            path: project.git_root.clone(),
-        })
-        .with_current_project(Arc::new(project))
-        .with_derived_reads()
-        .with_derived_writes_off()
         .build()
 }
 
@@ -248,12 +232,13 @@ async fn a_body_update_writes_no_field_patch_event_on_a_derived_checkout() {
         "no event of any kind"
     );
 
-    let off = ctx_writes_off(plain(&root), &rows);
-    update(&off, "alpha", json!({"body": "# Alpha\n\nnewer content\n"}))
+    let [_, switch, _] = old_arm_legs(&[(ALPHA, alpha.as_str())]);
+    let off = &switch.ctx;
+    update(off, "alpha", json!({"body": "# Alpha\n\nnewer content\n"}))
         .await
         .unwrap();
     assert_eq!(
-        event_kinds(&off),
+        event_kinds(off),
         vec!["field_patch".to_string()],
         "the old arm"
     );
@@ -609,76 +594,92 @@ async fn refusals_name_no_absolute_path() {
     }
 }
 
-fn not_opted_in(files: &[(&str, &str)]) -> (tempfile::TempDir, PathBuf) {
-    let tmp = tempfile::tempdir().unwrap();
-    let root = std::fs::canonicalize(tmp.path()).unwrap().join("checkout");
-    committed_checkout(&root, files);
-    (tmp, root)
-}
-
-/// A checkout that has not opted in, and an opted-in one with the rollback switch set, both write
-/// as the old arm did: a `field_patch` event, the row rewritten with the new hash, the old
-/// answer's names.
+/// A checkout that has not opted in, and an opted-in one with the rollback switch set, write as
+/// the old arm did: a `field_patch` event, the row rewritten with the new hash and status, equal
+/// catalogs, and the answer named as each checkout names a write result. A linked worktree with the
+/// switch set forks, as the old arm does (pinned in `update_worktree_target_tests`): the switch
+/// really restores it.
 #[tokio::test]
 async fn a_checkout_that_has_not_opted_in_writes_exactly_as_before() {
     let alpha = spec_text("Alpha");
     let new_body = json!({"status": "fixed", "body": "# Alpha\n\nnew content\n"});
+    let [not_opted, switch, worktree] = old_arm_legs(&[(ALPHA, alpha.as_str())]);
 
-    let (_tmp, root) = not_opted_in(&[(ALPHA, alpha.as_str())]);
-    let cat = Catalog::open_in_memory().unwrap();
-    artifact::upsert(&cat, &row(&root, ALPHA, "spec")).unwrap();
-    let ctx = TestToolContextBuilder::new(cat)
-        .with_root(Root {
-            name: "r".into(),
-            path: root.clone(),
-        })
-        .with_current_project(Arc::new(plain(&root)))
-        .with_derived_reads()
-        .build();
-    assert!(
-        super::derived_writes_open(&ctx).unwrap().is_none(),
-        "precondition"
-    );
-    let out = update(&ctx, &id_at(&root, ALPHA), new_body.clone())
-        .await
-        .unwrap();
-    assert_eq!(
-        out,
-        json!({"id": id_at(&root, ALPHA), "updated": true}),
-        "{out}"
-    );
-    assert_eq!(event_kinds(&ctx), vec!["field_patch".to_string()]);
-    assert_eq!(
-        old_row(&ctx, &root, ALPHA).file_sha256,
-        sha_of(&root.join(ALPHA))
-    );
-    assert_eq!(old_row(&ctx, &root, ALPHA).status, "fixed");
+    let mut written = Vec::new();
+    for leg in [&not_opted, &switch] {
+        let (label, root) = (leg.label, &leg.root);
+        let id = id_at(root, ALPHA);
+        let out = update(&leg.ctx, &id, new_body.clone()).await.unwrap();
+        // The old arm's answer is named as every write result of its checkout is: by id where the
+        // checkout has not opted in, by key where it has (the result naming of an opted-in checkout).
+        let expected = if std::ptr::eq(leg, &not_opted) {
+            json!({"id": id, "updated": true})
+        } else {
+            json!({"key": "alpha", "updated": true})
+        };
+        assert_eq!(out, expected, "{label}: {out}");
+        assert_eq!(
+            event_kinds(&leg.ctx),
+            vec!["field_patch".to_string()],
+            "{label}"
+        );
+        let row = old_row(&leg.ctx, root, ALPHA);
+        assert_eq!(row.file_sha256, sha_of(&root.join(ALPHA)), "{label}");
+        assert_eq!(row.status, "fixed", "{label}");
+        written.push(catalog_snapshot(&leg.ctx, root));
+    }
+    assert_eq!(written[0], written[1], "the two legs write alike");
 
-    let (_tmp, root) = opted_in(&[(ALPHA, alpha.as_str())]);
-    let ctx = ctx_writes_off(plain(&root), &[row(&root, ALPHA, "spec")]);
-    assert!(
-        super::derived_writes_open(&ctx).unwrap().is_none(),
-        "precondition"
-    );
-    let out = update(&ctx, &id_at(&root, ALPHA), new_body).await.unwrap();
-    assert_eq!(out["updated"], json!(true), "{out}");
-    assert_eq!(event_kinds(&ctx), vec!["field_patch".to_string()]);
+    let wt = worktree
+        .ctx
+        .current_project
+        .as_deref()
+        .unwrap()
+        .git_root
+        .clone();
+    update(
+        &worktree.ctx,
+        &id_at(&worktree.root, ALPHA),
+        json!({"status": "fixed"}),
+    )
+    .await
+    .unwrap();
     assert_eq!(
-        old_row(&ctx, &root, ALPHA).file_sha256,
-        sha_of(&root.join(ALPHA))
+        count(&worktree.ctx, "artifact"),
+        2,
+        "the old arm forks a shadow row"
     );
-    // The old arm seeds nothing here either, but a worktree session forks (the old arm's own
-    // behaviour, pinned in `update_worktree_target_tests`): the switch really restores it.
-    let (_tmp, main, wt, project) = linked_worktree(&[(ALPHA, alpha.as_str())]);
-    let ctx = ctx_writes_off(project, &[row(&main, ALPHA, "spec")]);
-    update(&ctx, &id_at(&main, ALPHA), json!({"status": "fixed"}))
-        .await
-        .unwrap();
-    assert_eq!(count(&ctx, "artifact"), 2, "the old arm forks a shadow row");
-    assert!(!event_kinds(&ctx).is_empty(), "a worktree_fork event");
+    assert!(event_kinds(&worktree.ctx).contains(&"worktree_fork".to_string()));
     assert!(std::fs::read_to_string(wt.join(ALPHA))
         .unwrap()
         .contains("status: fixed"));
+}
+
+/// M-1: the old arm resolves its `id` on entry, so a key that reaches it unresolved (the gate
+/// closed between the door and the verb, or a caller of `update::call`) answers as the
+/// door-resolved call does, never "unknown id".
+#[tokio::test]
+async fn update_resolves_a_key_that_reaches_its_old_arm_unresolved() {
+    let alpha = spec_text("Alpha");
+    for leg in old_arm_legs(&[(ALPHA, alpha.as_str())]).iter().take(2) {
+        let by_door = update(&leg.ctx, "alpha", json!({"status": "fixed"}))
+            .await
+            .unwrap();
+        let direct = super::update::call(
+            &leg.ctx,
+            json!({"action": "update", "id": "alpha", "patch": {"status": "active"}}),
+        )
+        .await
+        .unwrap_or_else(|e| panic!("{}: {e:#}", leg.label));
+        assert_eq!(direct, by_door, "{}", leg.label);
+        assert!(
+            std::fs::read_to_string(leg.root.join(ALPHA))
+                .unwrap()
+                .contains("status: active"),
+            "{}",
+            leg.label
+        );
+    }
 }
 
 /// The rule every classifier-tag test commits: documents under `docs/` get the tag `rule-tag`.

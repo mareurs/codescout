@@ -3,12 +3,12 @@
 //! row only at that same path (with its cascade and its vectors), and never touches the main
 //! checkout's row from a linked worktree.
 
-use std::path::{Path, PathBuf};
+use std::path::Path;
 use std::sync::Arc;
 
 use serde_json::{json, Value};
 
-use super::{artifact::Artifact, TestToolContextBuilder, Tool, ToolContext};
+use super::{artifact::Artifact, Tool, ToolContext};
 use crate::librarian::artifact_store::test_support::InMemoryArtifactStore;
 use crate::librarian::artifact_store::ArtifactVectorStore;
 use crate::librarian::catalog::artifact::{self, ArtifactRow, TestArtifactRowBuilder};
@@ -18,12 +18,11 @@ use crate::librarian::catalog::events::{self, TestEventRowBuilder};
 use crate::librarian::catalog::links::{self, LinkRow};
 use crate::librarian::catalog::observations::{self, ObservationRow};
 use crate::librarian::catalog::Catalog;
-use crate::librarian::current_project::CurrentProject;
-use crate::librarian::derived::testkit::{committed_checkout, linked_worktree, opted_in};
+use crate::librarian::derived::testkit::{linked_worktree, opted_in};
 use crate::librarian::tools::testfixture::{
-    break_derived_index, derived_ctx, id_at, plain, BROKEN_INDEX_REFUSAL,
+    break_derived_index, catalog_snapshot, derived_ctx, id_at, old_arm_legs, plain,
+    BROKEN_INDEX_REFUSAL,
 };
-use crate::librarian::workspace::Root;
 
 fn spec_text(title: &str) -> String {
     format!("---\nkind: spec\ntitle: {title}\nstatus: draft\n---\n\n# {title}\n\ncontent\n")
@@ -42,34 +41,6 @@ fn row(root: &Path, rel: &str) -> ArtifactRow {
         .with_file_sha256("stale")
         .with_updated_at(1)
         .build()
-}
-
-/// A derived context over `project`, its old catalog holding `rows`, and `store` as the vector
-/// backend; `writes_off` closes the write gate (the rollback switch).
-fn ctx_with(
-    project: CurrentProject,
-    rows: &[ArtifactRow],
-    store: Option<Arc<InMemoryArtifactStore>>,
-    writes_off: bool,
-) -> ToolContext {
-    let cat = Catalog::open_in_memory().unwrap();
-    for row in rows {
-        artifact::upsert(&cat, row).unwrap();
-    }
-    let mut builder = TestToolContextBuilder::new(cat)
-        .with_root(Root {
-            name: "r".into(),
-            path: project.git_root.clone(),
-        })
-        .with_current_project(Arc::new(project))
-        .with_derived_reads();
-    if let Some(store) = store {
-        builder = builder.with_artifact_store(store);
-    }
-    if writes_off {
-        builder = builder.with_derived_writes_off();
-    }
-    builder.build()
 }
 
 async fn delete(ctx: &ToolContext, id: &str, force: bool) -> anyhow::Result<Value> {
@@ -279,12 +250,8 @@ async fn delete_removes_the_old_row_and_its_cascade_at_the_same_path() {
     let (a, b) = (id_at(&root, ALPHA), id_at(&root, BETA));
     vectors(&store, &a).await;
     vectors(&store, &b).await;
-    let ctx = ctx_with(
-        plain(&root),
-        &[row(&root, ALPHA), row(&root, BETA)],
-        Some(store.clone()),
-        false,
-    );
+    let mut ctx = derived_ctx(plain(&root), &[row(&root, ALPHA), row(&root, BETA)]);
+    ctx.artifact_store = Some(store.clone());
     give_history(&ctx, &a, "alpha-slug", &b);
     events::insert(
         &ctx.catalog.lock(),
@@ -327,12 +294,8 @@ async fn delete_with_no_old_row_succeeds() {
     let (_tmp, root) = opted_in(&[(ALPHA, alpha.as_str()), (BETA, beta.as_str())]);
     let store = Arc::new(InMemoryArtifactStore::default());
     vectors(&store, &id_at(&root, BETA)).await;
-    let ctx = ctx_with(
-        plain(&root),
-        &[row(&root, BETA)],
-        Some(store.clone()),
-        false,
-    );
+    let mut ctx = derived_ctx(plain(&root), &[row(&root, BETA)]);
+    ctx.artifact_store = Some(store.clone());
 
     let out = delete(&ctx, "alpha", true).await.unwrap();
     assert_eq!(out["deleted"], json!(true), "{out}");
@@ -356,12 +319,8 @@ async fn delete_in_a_worktree_leaves_the_main_row_its_events_params_and_vectors(
     let store = Arc::new(InMemoryArtifactStore::default());
     let (a, b) = (id_at(&main, ALPHA), id_at(&main, BETA));
     vectors(&store, &a).await;
-    let ctx = ctx_with(
-        project,
-        &[row(&main, ALPHA), row(&main, BETA)],
-        Some(store.clone()),
-        false,
-    );
+    let mut ctx = derived_ctx(project, &[row(&main, ALPHA), row(&main, BETA)]);
+    ctx.artifact_store = Some(store.clone());
     give_history(&ctx, &a, "alpha-slug", &b);
     let main_file = std::fs::read(main.join(ALPHA)).unwrap();
     let main_row = old_row(&ctx, &main, ALPHA);
@@ -415,12 +374,11 @@ async fn delete_in_a_worktree_removes_a_shadow_row_at_the_worktree_path() {
     let (main_id, shadow_id) = (id_at(&main, ALPHA), id_at(&wt, ALPHA));
     vectors(&store, &main_id).await;
     vectors(&store, &shadow_id).await;
-    let ctx = ctx_with(
+    let mut ctx = derived_ctx(
         project,
         &[row(&main, ALPHA), row(&wt, ALPHA), row(&main, BETA)],
-        Some(store.clone()),
-        false,
     );
+    ctx.artifact_store = Some(store.clone());
     give_history(&ctx, &main_id, "main-slug", &id_at(&main, BETA));
     give_history(&ctx, &shadow_id, "shadow-slug", &id_at(&main, BETA));
     let main_row = old_row(&ctx, &main, ALPHA);
@@ -453,12 +411,8 @@ async fn a_dry_run_reports_the_cascades_that_exist_and_deletes_nothing() {
     let store = Arc::new(InMemoryArtifactStore::default());
     let a = id_at(&root, ALPHA);
     vectors(&store, &a).await;
-    let ctx = ctx_with(
-        plain(&root),
-        &[row(&root, ALPHA)],
-        Some(store.clone()),
-        false,
-    );
+    let mut ctx = derived_ctx(plain(&root), &[row(&root, ALPHA)]);
+    ctx.artifact_store = Some(store.clone());
     give_history(&ctx, &a, "alpha-slug", &id_at(&root, ALPHA));
     let before = history_of(&ctx, &a, "alpha-slug");
 
@@ -585,12 +539,8 @@ async fn a_broken_index_refuses_the_delete_and_keeps_the_file() {
     let store = Arc::new(InMemoryArtifactStore::default());
     let a = id_at(&root, ALPHA);
     vectors(&store, &a).await;
-    let ctx = ctx_with(
-        plain(&root),
-        &[row(&root, ALPHA)],
-        Some(store.clone()),
-        false,
-    );
+    let mut ctx = derived_ctx(plain(&root), &[row(&root, ALPHA)]);
+    ctx.artifact_store = Some(store.clone());
     let before = std::fs::read(root.join(ALPHA)).unwrap();
     break_derived_index(&root);
 
@@ -714,73 +664,116 @@ async fn a_hex_id_the_index_does_not_hold_runs_the_old_arm() {
     assert_eq!(count(&ctx, "artifact"), 0);
 }
 
-fn not_opted_in(files: &[(&str, &str)]) -> (tempfile::TempDir, PathBuf) {
-    let tmp = tempfile::tempdir().unwrap();
-    let root = std::fs::canonicalize(tmp.path()).unwrap().join("checkout");
-    committed_checkout(&root, files);
-    (tmp, root)
-}
-
-/// A checkout that has not opted in, and an opted-in one with the rollback switch set, both delete
-/// as the old arm did: the full answer (the hex id and the absolute path of the file), the old row
-/// and its cascade gone, the vectors gone, and a worktree session refused for the main checkout's row.
+/// A checkout that has not opted in, and an opted-in one with the rollback switch set, delete as
+/// the old arm did, alike: the full answer (the hex id and the absolute path of the file), the old
+/// row and its cascade gone, the vectors gone, equal catalogs; their dry runs differ only in the
+/// sentence on where scan citations are rebuilt. A linked worktree with the switch set is refused
+/// the main checkout's row.
 #[tokio::test]
 async fn a_checkout_that_has_not_opted_in_writes_exactly_as_before() {
     let alpha = spec_text("Alpha");
+    let [not_opted, switch, worktree] =
+        old_arm_legs(&[(ALPHA, alpha.as_str()), (BETA, "# Beta\n")]);
 
-    for opted in [false, true] {
-        let (_tmp, root) = if opted {
-            opted_in(&[(ALPHA, alpha.as_str()), (BETA, "# Beta\n")])
-        } else {
-            not_opted_in(&[(ALPHA, alpha.as_str()), (BETA, "# Beta\n")])
-        };
-        let store = Arc::new(InMemoryArtifactStore::default());
-        let (a, b) = (id_at(&root, ALPHA), id_at(&root, BETA));
-        vectors(&store, &a).await;
-        vectors(&store, &b).await;
-        let ctx = ctx_with(
-            plain(&root),
-            &[row(&root, ALPHA), row(&root, BETA)],
-            Some(store.clone()),
-            opted,
-        );
-        give_history(&ctx, &a, "alpha-slug", &b);
-        assert!(
-            super::derived_writes_open(&ctx).unwrap().is_none(),
-            "precondition (opted in: {opted})"
-        );
+    let mut written = Vec::new();
+    for leg in [&not_opted, &switch] {
+        let (label, root, ctx) = (leg.label, &leg.root, &leg.ctx);
+        let (a, b) = (id_at(root, ALPHA), id_at(root, BETA));
+        ctx_vectors(ctx, &a).await;
+        ctx_vectors(ctx, &b).await;
+        give_history(ctx, &a, "alpha-slug", &b);
 
         // A key is the door's to resolve, from the old catalog's row; the id is what the old arm names.
-        let dry = delete(&ctx, &a, false).await.unwrap();
-        assert_eq!(dry["id"], json!(a), "{dry}");
+        let dry = delete(ctx, &a, false).await.unwrap();
+        assert_eq!(dry["id"], json!(a), "{label}: {dry}");
         assert_eq!(
             dry["would_delete_abs_path"],
             json!(root.join(ALPHA).display().to_string()),
-            "{dry}"
+            "{label}: {dry}"
         );
         assert!(
             dry.get("rel_path").is_none() && dry.get("old_catalog_row").is_none(),
-            "{dry}"
+            "{label}: {dry}"
         );
 
-        let out = delete(&ctx, &a, true).await.unwrap();
+        let out = delete(ctx, &a, true).await.unwrap();
         assert_eq!(
             out,
             json!({"id": a, "deleted_abs_path": root.join(ALPHA).display().to_string(),
                    "deleted": true, "vectors_deleted": true}),
-            "opted in {opted}: {out}"
+            "{label}: {out}"
         );
-        assert!(!root.join(ALPHA).exists());
-        assert_eq!(count(&ctx, "artifact"), 1);
-        assert_eq!(count(&ctx, "events"), 0, "the cascade");
-        assert_eq!(store.chunks_under(&a), 0);
-        assert_eq!(store.chunks_under(&b), 2);
+        assert!(!root.join(ALPHA).exists(), "{label}");
+        assert_eq!(count(ctx, "artifact"), 1, "{label}");
+        assert_eq!(count(ctx, "events"), 0, "{label}: the cascade");
+        assert_eq!(ctx_chunks(ctx, &a).await, 0, "{label}");
+        assert_eq!(ctx_chunks(ctx, &b).await, 2, "{label}");
+        let masked = |v: &Value| {
+            let mut v = v.clone();
+            // The sentence on the scan citations names where each checkout rebuilds them from.
+            if let Some(fields) = v.as_object_mut() {
+                fields.remove("recoverable");
+            }
+            v.to_string()
+                .replace(&a, "<alpha>")
+                .replace(&root.display().to_string(), "<root>")
+        };
+        written.push((masked(&dry), masked(&out), catalog_snapshot(ctx, root)));
     }
+    assert_eq!(written[0], written[1], "the two legs delete alike");
 
-    // The old arm in a worktree session refuses the main checkout's row, the switch included.
-    let (_tmp, main, wt, project) = linked_worktree(&[(ALPHA, alpha.as_str())]);
-    let ctx = ctx_with(project, &[row(&main, ALPHA)], None, true);
-    let msg = refusal(delete(&ctx, &id_at(&main, ALPHA), true).await);
+    let wt = worktree
+        .ctx
+        .current_project
+        .as_deref()
+        .unwrap()
+        .git_root
+        .clone();
+    let msg = refusal(delete(&worktree.ctx, &id_at(&worktree.root, ALPHA), true).await);
     assert!(msg.contains("belongs to the main checkout"), "{msg}");
-    assert!(main.join(ALPHA).exists() && wt.join(ALPHA).exists());
+    assert!(worktree.root.join(ALPHA).exists() && wt.join(ALPHA).exists());
+}
+
+/// M-1: the old arm resolves its `id` on entry, so a key that reaches it unresolved (the gate
+/// closed between the door and the verb, or a caller of `delete::call`) answers as the
+/// door-resolved call does, never "unknown id".
+#[tokio::test]
+async fn delete_resolves_a_key_that_reaches_its_old_arm_unresolved() {
+    let alpha = spec_text("Alpha");
+    for leg in old_arm_legs(&[(ALPHA, alpha.as_str())]).iter().take(2) {
+        let by_door = delete(&leg.ctx, "alpha", false).await.unwrap();
+        let direct = super::delete::call(&leg.ctx, json!({"action": "delete", "id": "alpha"}))
+            .await
+            .unwrap_or_else(|e| panic!("{}: {e:#}", leg.label));
+        assert_eq!(direct, by_door, "{}", leg.label);
+        assert_eq!(
+            by_door["id"],
+            json!(id_at(&leg.root, ALPHA)),
+            "{}",
+            leg.label
+        );
+    }
+}
+
+/// Two chunk vectors under `id` in the context's vector store.
+async fn ctx_vectors(ctx: &ToolContext, id: &str) {
+    let store = ctx.artifact_store.as_ref().expect("a vector store");
+    for chunk in ["c1", "c2"] {
+        store
+            .upsert("p", &format!("{id}-{chunk}"), id, &[1.0, 0.0])
+            .await
+            .unwrap();
+    }
+}
+
+/// How many chunk vectors [`ctx_vectors`] stored under `id` are left.
+async fn ctx_chunks(ctx: &ToolContext, id: &str) -> usize {
+    let store = ctx.artifact_store.as_ref().expect("a vector store");
+    store
+        .knn(None, &[1.0, 0.0], 1000)
+        .await
+        .unwrap()
+        .iter()
+        .filter(|(chunk, _)| chunk.starts_with(&format!("{id}-")))
+        .count()
 }

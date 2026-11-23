@@ -71,7 +71,7 @@ pub(crate) enum WriteResolution {
 /// is `project` ([`derived_writes_open`](super::derived_writes_open) is `Some(project)`).
 ///
 /// [`classify`] first, then the index is opened and refreshed by [`read_fresh`] (no catalog lock
-/// held across it, E4a-R20) and the text is resolved over it by [`resolve_for_read`]:
+/// held across it, E4a-R20) and the text is resolved over it by [`resolve_in`]:
 ///
 /// - a document of the index resolves to its [`WriteTarget`] once its file is a regular file on
 ///   disk, with or without a key;
@@ -88,10 +88,45 @@ pub(crate) async fn resolve_for_write(
     field: &str,
     text: &str,
 ) -> Result<WriteResolution> {
-    let input = classify(field, text)?;
+    classify(field, text)?;
     let fresh = read_fresh(project, Ok).await?;
-    let resolution = resolve_for_read(ctx, project, &fresh, field, text)
-        .map_err(|e| name_a_deleted_document(field, &input, &fresh, e))?;
+    resolve_in(ctx, project, &fresh, field, text)
+}
+
+/// Resolve each `(field, text)` of `refs` as [`resolve_for_write`] resolves one, over one index
+/// read, and hand that read back for the caller's further lookups. Every text is classified before
+/// the index is read; a refusal is the first refused ref's, led by its field (a refusal of the
+/// classification comes before one of the index).
+// The typed verbs of E6b (`link`'s two refs, `event_create`'s nested refs) are its first callers.
+#[allow(dead_code)]
+pub(crate) async fn resolve_many(
+    ctx: &ToolContext,
+    project: &CurrentProject,
+    refs: &[(&str, &str)],
+) -> Result<(Fresh, Vec<WriteResolution>)> {
+    for (field, text) in refs {
+        classify(field, text)?;
+    }
+    let fresh = read_fresh(project, Ok).await?;
+    let resolutions = refs
+        .iter()
+        .map(|(field, text)| resolve_in(ctx, project, &fresh, field, text))
+        .collect::<Result<Vec<_>>>()?;
+    Ok((fresh, resolutions))
+}
+
+/// [`resolve_for_write`] over the index read `fresh` the caller holds: the text of `field` is
+/// classified and resolved by [`resolve_for_read`], plus the checks a write needs.
+pub(crate) fn resolve_in(
+    ctx: &ToolContext,
+    project: &CurrentProject,
+    fresh: &Fresh,
+    field: &str,
+    text: &str,
+) -> Result<WriteResolution> {
+    let input = classify(field, text)?;
+    let resolution = resolve_for_read(ctx, project, fresh, field, text)
+        .map_err(|e| name_a_deleted_document(field, &input, fresh, e))?;
     match resolution {
         ReadResolution::Checkout(target) => {
             let Some(row) = query::document_at(&fresh.conn, &target.rel_path)? else {
@@ -114,7 +149,7 @@ pub(crate) async fn resolve_for_write(
             if matches!(input, Input::Document(_)) {
                 anyhow::bail!("internal: a key resolved to the old catalog for a write");
             }
-            refuse_a_file_the_index_cannot_hold(ctx, project, &fresh, field, &id)?;
+            refuse_a_file_the_index_cannot_hold(ctx, project, fresh, field, &id)?;
             Ok(WriteResolution::OldArm)
         }
     }
@@ -461,6 +496,69 @@ mod tests {
             resolve(&ctx, &id_at(&root, "docs/plan.md")).await.unwrap(),
             WriteResolution::Derived(_)
         ));
+    }
+
+    /// One index read answers each ref as `resolve_for_write` answers it alone: a key, a hex id of
+    /// the index, and a hex id only the old catalog holds; the index read is handed back.
+    #[tokio::test]
+    async fn resolve_many_answers_what_resolve_for_write_answers_for_each_ref() {
+        let (_tmp, root) = opted_in(&[("docs/plan.md", "# Plan\n"), ("docs/other.md", "# O\n")]);
+        let other = TestArtifactRowBuilder::new("0123456789abcdef")
+            .with_abs_path("/elsewhere/member/docs/a.md".to_string())
+            .build();
+        let ctx = derived_ctx(plain(&root), &[other]);
+        let project = ctx.current_project.as_deref().unwrap();
+        let hex = id_at(&root, "docs/other.md");
+        let refs = [
+            ("src_id", "plan"),
+            ("dst_id", hex.as_str()),
+            ("id", "0123456789abcdef"),
+        ];
+
+        let (fresh, many) = resolve_many(&ctx, project, &refs).await.unwrap();
+
+        let mut alone = Vec::new();
+        for (field, text) in refs {
+            alone.push(resolve_for_write(&ctx, project, field, text).await.unwrap());
+        }
+        assert_eq!(many, alone);
+        assert!(matches!(many[0], WriteResolution::Derived(_)));
+        assert_eq!(many[2], WriteResolution::OldArm);
+        assert!(
+            query::document_at(&fresh.conn, "docs/plan.md")
+                .unwrap()
+                .is_some(),
+            "the index read is handed back for further lookups"
+        );
+    }
+
+    #[tokio::test]
+    async fn resolve_many_refuses_led_by_the_first_refused_field() {
+        let (_tmp, root) = opted_in(&[("docs/plan.md", "# Plan\n")]);
+        let ctx = ctx_in(&root);
+        let project = ctx.current_project.as_deref().unwrap();
+
+        for refs in [
+            [
+                ("src_id", "plan"),
+                ("dst_id", "nothing-has-this"),
+                ("also", "nor-this"),
+            ],
+            [
+                ("src_id", "plan"),
+                ("dst_id", "0123456789ABCDEF"),
+                ("also", "nothing-has-this"),
+            ],
+        ] {
+            let Err(err) = resolve_many(&ctx, project, &refs).await else {
+                panic!("{refs:?}: a ref is refused");
+            };
+            let msg = err
+                .downcast::<LibrarianRecoverableError>()
+                .expect("a recoverable refusal")
+                .message;
+            assert!(msg.starts_with("`dst_id`"), "{refs:?}: {msg}");
+        }
     }
 
     #[tokio::test]

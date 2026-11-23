@@ -1057,6 +1057,66 @@ mod tests {
         assert!(out["reseated"].as_array().unwrap().len() == 1);
     }
 
+    /// I-1 (a): a row `ensure_old_row` forked in a worktree session carries lineage, so
+    /// `merge_worktree` folds it onto the main row through `merge_one`: the worktree's event is on
+    /// the main row, the shadow is gone, and no `reseat_collision` is reported.
+    #[tokio::test]
+    async fn merge_worktree_folds_a_row_forked_by_ensure_old_row_onto_the_main_row() {
+        use crate::librarian::catalog::events;
+        use crate::librarian::tools::old_row::{ensure_old_row, OldRowFacts, RowMade};
+        use crate::librarian::tools::testfixture::{derived_ctx, id_at};
+
+        const PLAN: &str = "docs/plan.md";
+        let text = "---\nkind: spec\ntitle: Plan\nstatus: draft\n---\n\n# Plan\n";
+        let (_tmp, main, wt, project) =
+            crate::librarian::derived::testkit::linked_worktree(&[(PLAN, text)]);
+        let main_id = id_at(&main, PLAN);
+        let main_row = artifact::TestArtifactRowBuilder::new(&main_id)
+            .with_abs_path(main.join(PLAN))
+            .build();
+        let ctx = derived_ctx(project, &[main_row]);
+
+        let facts = OldRowFacts::read(&ctx, &wt.join(PLAN), PLAN, "repo").unwrap();
+        let shadow_id = {
+            let mut cat = ctx.catalog.lock();
+            let ensured = ensure_old_row(&mut cat, &ctx, &facts).unwrap();
+            assert_eq!(ensured.made, RowMade::Forked, "precondition");
+            events::insert(
+                &cat,
+                &events::TestEventRowBuilder::new(&ensured.id, "note")
+                    .with_id("01J00000000000000000000NTE")
+                    .with_created_at(1)
+                    .build(),
+            )
+            .unwrap();
+            ensured.id
+        };
+
+        let out = call(&ctx, serde_json::json!({"root": wt.to_str().unwrap()}))
+            .await
+            .unwrap();
+
+        let conflicts = out["conflicts"].as_array().unwrap();
+        assert!(
+            conflicts.iter().all(|c| c["kind"] != "reseat_collision"),
+            "{out}"
+        );
+        let c = ctx.catalog.lock();
+        assert!(
+            artifact::get(&c, &shadow_id).unwrap().is_none(),
+            "the shadow is gone: {out}"
+        );
+        let on_main: Vec<String> = events::timeline_for_artifact(&c, &main_id, None, None, 100)
+            .unwrap()
+            .into_iter()
+            .map(|e| e.id)
+            .collect();
+        assert!(
+            on_main.contains(&"01J00000000000000000000NTE".to_string()),
+            "the worktree's event is on the main row: {on_main:?} {out}"
+        );
+    }
+
     /// Bug 93a467ab0eb9bbf4: three merges reseated 78 rows onto main-checkout paths where no file
     /// exists, and `doctor` reported 78 new `missing_file` defects. A row whose main path has no file
     /// must stay where it is, reported as a conflict, in the dry run and in the real run alike.
