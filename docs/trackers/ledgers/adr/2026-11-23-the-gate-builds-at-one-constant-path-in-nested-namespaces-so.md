@@ -1,13 +1,14 @@
 ---
 kind: entry
-status: proposed
+status: adopted
 title: The gate builds at one constant path in nested namespaces, so a new checkout reuses the leased slot's incremental state
+closed: 2026-11-23
 confidence: medium
 created: 2026-11-23
 entry_kind: proposal
 log:
 - '2026-11-23 proposed created codescout:85b4e250-2773-4d70-a678-6ed309250f04'
-revisit_by: 2026-12-07
+- '2026-11-23 proposed -> adopted codescout:8ad21061-c9f3-4a3a-8d6a-8f7d4017da16'
 source: migrated from docs/adrs/2026-11-23-the-gate-build-cache-is-limited-by-the-checkout.md on 2026-11-23
 status_since: 2026-11-23
 ---
@@ -53,3 +54,9 @@ status_since: 2026-11-23
 - The figures are in the tables of the old record as of commit `4cd546156` (its `source` names it) and in the recipes of the box `debug` named under Experiments.
 
 **Confidence basis:** Medium. Measured: the lane medians, the lease counts, the build steps, the hash equality in E2, the `sccache` failure and its fix, the `trim-paths` refusal, the effect of the eviction in E5e. Inferred: that the source path is the cause (E4 and E5e support it, with different target histories); that the gain in E8 is steady (one pair of runs, in two slots with different histories); that the gate is green in the namespaces once the one test is changed (E9 has not run); that the `server_exit_record` failure in E8-1 does not come from the namespaces; that a diff of many commits behaves like the 13-file diff.
+
+## Closed
+
+**Adopted as:** [[2026-11-23-the-gate-may-run-at-one-constant-path-in-nested-namespaces]]
+
+The operator adopted it on 2026-11-23 as an opt-in wrapper, with the open points of E10 and E11 (one red worktree-remove case in one wrapper run, not reproduced in 40 runs of the suite alone) written into the decision. Making the wrapper the default of the gate is not part of it.
