@@ -53,7 +53,29 @@ pub(crate) fn preflight(args: &Value) -> Result<()> {
 /// foreign keys and kept every point. The claim was correct about the backend
 /// the tests exercise, which is why it read as complete.
 pub async fn call(ctx: &ToolContext, args: Value) -> Result<Value> {
-    let a = parse_args(args)?;
+    let mut a = parse_args(args)?;
+
+    // E6a: with the write gate open, `id` is the text the caller typed (the door left it, E6a-R2)
+    // and the derived index names the document. A refusal here is the answer: the old arm is never
+    // tried, so the two stores are never mixed (E6a-R1).
+    if let Some(project) = super::derived_writes_open(ctx)? {
+        match super::write_target::resolve_for_write(ctx, project, "id", &a.id).await? {
+            super::write_target::WriteResolution::Derived(target) => {
+                return call_derived(ctx, a.force.unwrap_or(false), target).await;
+            }
+            // A hex id only the old catalog holds: the old arm runs unchanged, on the id the door
+            // would have given it (a hex id is only trimmed), and keeps its refusal of the main
+            // checkout's row from a worktree session.
+            super::write_target::WriteResolution::OldArm => {
+                a.id = super::doc_ref::resolve_one(
+                    ctx,
+                    "id",
+                    &a.id,
+                    crate::librarian::catalog::cite_text::KeyUse::Write,
+                )?;
+            }
+        }
+    }
 
     // The catalog guard lives in an EXPLICIT BLOCK, and the block is the fix rather
     // than a tidy-up. The vector delete below is `async`, and this guard is a
@@ -126,32 +148,7 @@ pub async fn call(ctx: &ToolContext, args: Value) -> Result<Value> {
         // 30 days, so the round-trip is cheap — that frequency is why this gate is here and
         // not on `update` (2,555 calls).
         if !a.force.unwrap_or(false) {
-            use crate::librarian::catalog::{
-                augmentation, entry_cite, events, links, observations,
-            };
-            // `entry_cite` is keyed by the artifact's SLUG, not its id, and only the
-            // outgoing side cascades: `src_slug REFERENCES artifact(slug) ON DELETE CASCADE`,
-            // while `dst_ref` is plain text with no FK, so rows citing this artifact survive
-            // it. A NULL slug holds no outgoing rows. Read directly rather than through
-            // `ensure_slug`, which MINTS one — a write this dry run must not make.
-            let slug: Option<String> =
-                cat.conn
-                    .query_row("SELECT slug FROM artifact WHERE id = ?1", [&a.id], |r| {
-                        r.get(0)
-                    })?;
-            let cites_out = match slug.as_deref() {
-                Some(s) => entry_cite::outgoing(&cat, s)?,
-                None => Vec::new(),
-            };
-            // `origin='scan'` rows are re-derived from prose by a write-mode `link_scan`;
-            // every other origin (`append_entry(cites=…)` writes `write`) is rebuilt by
-            // nothing, which makes it the one irreversible casualty a caller must see. On a
-            // checkout that reads its derived index `link_scan` writes nothing (E4d-R5): the
-            // index reads the citations from the files, so no scan row comes back.
-            let cites_unrebuildable = cites_out
-                .iter()
-                .filter(|c| c.origin != entry_cite::ORIGIN_SCAN)
-                .count();
+            let cascades = cascades_of(&cat, Some(&a.id))?;
             // The FILE half of `recoverable` is measured, not asserted — see `file_git_state`.
             let git_state = file_git_state(&abs_path);
             let file_half = file_half(git_state);
@@ -167,21 +164,8 @@ pub async fn call(ctx: &ToolContext, args: Value) -> Result<Value> {
                 "id": a.id,
                 "would_delete_abs_path": abs_path.display().to_string(),
                 "file_git_state": git_state,
-                "cascades": {
-                    "augmentation": augmentation::get(&cat, &a.id)?.is_some(),
-                    "links_out": links::outgoing(&cat, &a.id)?.len(),
-                    "links_in": links::incoming(&cat, &a.id)?.len(),
-                    "observations": observations::list_for_artifact(&cat, &a.id)?.len(),
-                    "has_events": events::latest_for_artifact(&cat, &a.id)?.is_some(),
-                    "entry_cite_out": cites_out.len(),
-                    "entry_cite_out_unrebuildable": cites_unrebuildable,
-                },
-                "recoverable": format!(
-                    "{file_half}; the augmentation, events, links and observations are \
-                     catalog-only and are not recoverable. Of the outgoing entry citations, \
-                     {scan_half}; the \
-                     entry_cite_out_unrebuildable ones are rebuilt by nothing"
-                ),
+                "cascades": cascades,
+                "recoverable": recoverable_sentence(file_half, scan_half),
                 "hint": format!("re-run with force=true to apply: doc(action=\"delete\", id=\"{}\", force=true)", a.id),
             }));
         }
@@ -232,6 +216,181 @@ pub async fn call(ctx: &ToolContext, args: Value) -> Result<Value> {
         "deleted": existed,
         "vectors_deleted": vectors_deleted,
     }))
+}
+
+/// What the catalog delete of the row `id` cascades through, as the dry run reports it; `None` (no
+/// row) is a document the old catalog holds nothing about, which reports every cascade empty.
+///
+/// `entry_cite` is keyed by the artifact's SLUG, not its id, and only the outgoing side cascades:
+/// `src_slug REFERENCES artifact(slug) ON DELETE CASCADE`, while `dst_ref` is plain text with no
+/// FK, so rows citing this artifact survive it. A NULL slug holds no outgoing rows. Read directly
+/// rather than through `ensure_slug`, which MINTS one: a write this dry run must not make.
+///
+/// `origin='scan'` rows are re-derived from prose by a write-mode `link_scan`; every other origin
+/// (`append_entry(cites=…)` writes `write`) is rebuilt by nothing, which makes it the one
+/// irreversible casualty a caller must see. On a checkout that reads its derived index `link_scan`
+/// writes nothing (E4d-R5): the index reads the citations from the files, so no scan row comes back.
+fn cascades_of(cat: &crate::librarian::catalog::Catalog, id: Option<&str>) -> Result<Value> {
+    use crate::librarian::catalog::{augmentation, entry_cite, events, links, observations};
+    let Some(id) = id else {
+        return Ok(json!({
+            "augmentation": false,
+            "links_out": 0,
+            "links_in": 0,
+            "observations": 0,
+            "has_events": false,
+            "entry_cite_out": 0,
+            "entry_cite_out_unrebuildable": 0,
+        }));
+    };
+    let slug: Option<String> =
+        cat.conn
+            .query_row("SELECT slug FROM artifact WHERE id = ?1", [id], |r| {
+                r.get(0)
+            })?;
+    let cites_out = match slug.as_deref() {
+        Some(s) => entry_cite::outgoing(cat, s)?,
+        None => Vec::new(),
+    };
+    let cites_unrebuildable = cites_out
+        .iter()
+        .filter(|c| c.origin != entry_cite::ORIGIN_SCAN)
+        .count();
+    Ok(json!({
+        "augmentation": augmentation::get(cat, id)?.is_some(),
+        "links_out": links::outgoing(cat, id)?.len(),
+        "links_in": links::incoming(cat, id)?.len(),
+        "observations": observations::list_for_artifact(cat, id)?.len(),
+        "has_events": events::latest_for_artifact(cat, id)?.is_some(),
+        "entry_cite_out": cites_out.len(),
+        "entry_cite_out_unrebuildable": cites_unrebuildable,
+    }))
+}
+
+/// The dry run's `recoverable` sentence, from the file half ([`file_half`]) and the sentence about
+/// the `origin='scan'` citations.
+fn recoverable_sentence(file_half: &str, scan_half: &str) -> String {
+    format!(
+        "{file_half}; the augmentation, events, links and observations are \
+         catalog-only and are not recoverable. Of the outgoing entry citations, \
+         {scan_half}; the \
+         entry_cite_out_unrebuildable ones are rebuilt by nothing"
+    )
+}
+
+/// The derived arm of `delete` (E6a-R6): the document is a [`WriteTarget`] of the checkout's derived
+/// index, and the call removes its file in the session's own checkout.
+///
+/// - The old catalog is touched in one place: the row whose `abs_path` is the file, if there is one
+///   ([`old_row::row_id_at`](super::old_row::row_id_at)), with its cascade (events, links, params,
+///   citations, observations, reservations) and then the vectors of that row's id. In a
+///   linked-worktree session `target.old_id` is the main path's hash, so the row is looked up by the
+///   target's own `abs_path` and never by `old_id`: the main checkout's row, history and vectors stay,
+///   and a shadow row from before is removed.
+/// - The managed-roots and catalogued-directory guards run on the target's own path.
+/// - A dry run (no `force`) reports the cascades of the row it would remove, or that there is none,
+///   and removes nothing.
+///
+/// The answer names the document by `key` (null when its file name gives none) and `rel_path`, and by
+/// `id` only for a keyless document, the handle the next call can address it by. A refusal names no
+/// absolute path and no `reindex`. The file is removed before the catalog is read for the row: no
+/// catalog lock is held across a git call or the file removal.
+async fn call_derived(
+    ctx: &ToolContext,
+    force: bool,
+    target: super::write_target::WriteTarget,
+) -> Result<Value> {
+    use super::old_row;
+    let rel = target.rel_path.as_str();
+    let abs_path = target.abs_path.as_path();
+
+    // Guard: only delete a file under a managed root; the target is below the session's git root,
+    // which is one, so this holds unless the roots were configured away.
+    let roots = super::managed_roots(ctx);
+    if crate::librarian::util::managed_base(&roots, abs_path).is_none() {
+        return Err(super::LibrarianRecoverableError::new(format!(
+            "`{rel}` is outside every managed root — refusing to delete it"
+        )));
+    }
+    // `remove_file` on a path whose PARENT is a link out of the managed root deletes the OUTSIDE
+    // file (see the old arm): the same decision, on the target's own path.
+    if let Some(parent) = abs_path.parent() {
+        crate::librarian::util::refuse_catalogued_dir_outside_repo(&roots, parent, "delete from")?;
+    }
+
+    // `key` and `rel_path` name the document; `id` only where no key does.
+    let handle = target.key.clone().unwrap_or_else(|| target.old_id.clone());
+    let mut out = json!({"key": target.key, "rel_path": target.rel_path});
+    if target.key.is_none() {
+        out["id"] = json!(target.old_id);
+    }
+
+    if !force {
+        let (row_id, cascades) = {
+            let cat = ctx.catalog.lock();
+            let row_id = old_row::row_id_at(&cat, abs_path)?;
+            let cascades = cascades_of(&cat, row_id.as_deref())?;
+            (row_id, cascades)
+        };
+        // No catalog lock is held across the git calls.
+        let git_state = file_git_state(abs_path);
+        let file_half = file_half(git_state);
+        let recoverable = if row_id.is_some() {
+            recoverable_sentence(
+                file_half,
+                "origin='scan' rows are not rebuilt on this checkout, whose derived index reads \
+                 citations from the files",
+            )
+        } else {
+            format!(
+                "{file_half}; the old catalog holds no record of this document, so nothing else \
+                 is lost"
+            )
+        };
+        out["dry_run"] = json!(true);
+        out["deleted"] = json!(false);
+        out["old_catalog_row"] = json!(row_id.is_some());
+        out["file_git_state"] = json!(git_state);
+        out["cascades"] = cascades;
+        out["recoverable"] = json!(recoverable);
+        out["hint"] = json!(format!(
+            "re-run with force=true to apply: doc(action=\"delete\", id=\"{handle}\", force=true)"
+        ));
+        return Ok(out);
+    }
+
+    // Remove the file. A missing file is not fatal: the resolver saw it a moment ago, and the row
+    // below goes either way.
+    match std::fs::remove_file(abs_path) {
+        Ok(()) => {}
+        Err(e) if e.kind() == std::io::ErrorKind::NotFound => {}
+        Err(e) => return Err(anyhow::anyhow!("failed to remove `{rel}`: {e}")),
+    }
+
+    // The row at the target's OWN path, if any; never the row `old_id` names (E6a-R6).
+    let removed_id = {
+        let cat = ctx.catalog.lock();
+        match old_row::row_id_at(&cat, abs_path)? {
+            Some(id) => {
+                artifact::delete(&cat, &id)?;
+                Some(id)
+            }
+            None => None,
+        }
+    };
+
+    // The vectors of the row that went, after the catalog delete (see the old arm). Reported
+    // `false` when there was no row to name them or no backend to ask.
+    let vectors_deleted = match (removed_id.as_deref(), ctx.artifact_store.as_ref()) {
+        (Some(id), Some(store)) => {
+            store.delete(id).await?;
+            true
+        }
+        _ => false,
+    };
+    out["deleted"] = json!(true);
+    out["vectors_deleted"] = json!(vectors_deleted);
+    Ok(out)
 }
 
 /// The file half of the dry run's `recoverable` sentence for a `file_git_state` value.
@@ -1142,5 +1301,65 @@ mod tests {
             !file_path.exists(),
             "worktree-born artifact must actually be deleted, not refused"
         );
+    }
+    /// The derived arm keeps the old arm's guard against a link in the PARENT of the file: a target
+    /// whose directory is a link out of the repository is refused, naming `rel_path`, and the file
+    /// behind the link survives (E6a Task 3). The resolver already drops such a document from the
+    /// index, so the guard is reached only by a target built by hand.
+    #[cfg(unix)]
+    #[tokio::test]
+    async fn the_derived_arm_refuses_a_target_behind_a_link_out_of_the_repository() {
+        use crate::librarian::derived::query::DocumentRow;
+        use crate::librarian::tools::write_target::WriteTarget;
+
+        let repo = tempfile::tempdir().unwrap();
+        let outside = tempfile::tempdir().unwrap();
+        std::fs::write(outside.path().join("a.md"), "# A\n").unwrap();
+        std::fs::create_dir_all(repo.path().join("docs")).unwrap();
+        std::os::unix::fs::symlink(outside.path(), repo.path().join("docs/sub")).unwrap();
+        let ctx = TestToolContextBuilder::new(Catalog::open_in_memory().unwrap())
+            .with_root(Root {
+                name: "r".into(),
+                path: repo.path().to_path_buf(),
+            })
+            .build();
+        let target = WriteTarget {
+            rel_path: "docs/sub/a.md".into(),
+            abs_path: repo.path().join("docs/sub/a.md"),
+            key: Some("a".into()),
+            row: DocumentRow {
+                rel_path: "docs/sub/a.md".into(),
+                key: Some("a".into()),
+                kind: "spec".into(),
+                status: "draft".into(),
+                title: None,
+                owners: vec![],
+                tags: vec![],
+                topic: None,
+                time_scope: None,
+                confidence: 1.0,
+                uncommitted: false,
+                created_at_ms: None,
+                updated_at_ms: None,
+            },
+            old_id: "0123456789abcdef".into(),
+        };
+
+        for force in [false, true] {
+            let err = super::call_derived(&ctx, force, target.clone())
+                .await
+                .expect_err("a link out of the repository is refused");
+            let msg = format!("{err:#}");
+            assert!(
+                msg.contains("resolves outside the repository root"),
+                "{msg}"
+            );
+            assert!(
+                !msg.contains(&repo.path().display().to_string())
+                    && !msg.contains(&outside.path().display().to_string()),
+                "names a path: {msg}"
+            );
+            assert!(outside.path().join("a.md").exists(), "force {force}");
+        }
     }
 }

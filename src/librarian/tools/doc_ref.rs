@@ -52,7 +52,7 @@ const DERIVED_READ_ACTIONS: [&str; 4] = ["get", "event_list", "graph", "state_at
 /// (`write_target::resolve_for_write`). A write action joins this list in the commit that gives its
 /// verb a derived arm, not before: a listed action whose verb has none would receive an unresolved
 /// key.
-pub(crate) const DERIVED_WRITE_ACTIONS: [&str; 1] = ["update"];
+pub(crate) const DERIVED_WRITE_ACTIONS: [&str; 2] = ["update", "delete"];
 
 /// The top-level `doc` arguments of `action` that name a document and so take a key: `id` for
 /// the actions the schema's `id` description lists, `src_id` and `dst_id` for `link`, and none for
@@ -2222,7 +2222,7 @@ mod tests {
             let actions: &[&str] = if writes_off {
                 &["update", "append_entry", "event_create", "delete"]
             } else {
-                &["append_entry", "event_create", "delete"]
+                &["append_entry", "event_create"]
             };
             for action in actions {
                 assert_eq!(
@@ -2266,7 +2266,7 @@ mod tests {
     }
 
     /// E6a-R2: with the write gate open, a key (or a bracketed key, or a hex id) in the `id` of
-    /// `update` reaches the verb as typed, with no old row to resolve it; a write action that has no
+    /// `update` and `delete` reaches the verb as typed, with no old row to resolve it; a write action that has no
     /// derived arm is still resolved by the door, and so is `update` once the gate is closed (the
     /// rollback switch) or the checkout has not opted in.
     #[test]
@@ -2277,16 +2277,20 @@ mod tests {
 
         let open = ctx_at(&root, &rows, true);
         assert!(super::super::derived_writes_open(&open).unwrap().is_some());
-        for typed in ["plan", "[[plan]]", " plan ", live.as_str()] {
-            let args = resolved(&open, json!({"action": "update", "id": typed})).unwrap();
-            assert_eq!(args["id"], json!(typed), "{typed}: left as typed");
+        for action in DERIVED_WRITE_ACTIONS {
+            for typed in ["plan", "[[plan]]", " plan ", live.as_str()] {
+                let args = resolved(&open, json!({"action": action, "id": typed})).unwrap();
+                assert_eq!(args["id"], json!(typed), "{action} {typed}: left as typed");
+            }
+            // No row at all: the door still has nothing to refuse.
+            let no_row = ctx_at(&root, &[], true);
+            assert_eq!(
+                resolved(&no_row, json!({"action": action, "id": "plan"})).unwrap()["id"],
+                json!("plan"),
+                "{action}"
+            );
         }
-        // No row at all: the door still has nothing to refuse.
-        let no_row = ctx_at(&root, &[], true);
-        assert_eq!(
-            resolved(&no_row, json!({"action": "update", "id": "plan"})).unwrap()["id"],
-            json!("plan")
-        );
+        assert_eq!(DERIVED_WRITE_ACTIONS, ["update", "delete"]);
         // An action without a derived arm resolves, as before.
         assert_eq!(
             resolved(&open, json!({"action": "append_entry", "id": "plan"})).unwrap()["id"],
@@ -2296,15 +2300,19 @@ mod tests {
         // The rollback switch and a checkout that has not opted in resolve `update` at the door.
         let off = ctx_at_with(&root, &rows, true, true);
         assert!(super::super::derived_writes_open(&off).unwrap().is_none());
-        assert_eq!(
-            resolved(&off, json!({"action": "update", "id": "plan"})).unwrap()["id"],
-            json!(live)
-        );
         let reads_old = ctx_at(&root, &rows, false);
-        assert_eq!(
-            resolved(&reads_old, json!({"action": "update", "id": "plan"})).unwrap()["id"],
-            json!(live)
-        );
+        for action in DERIVED_WRITE_ACTIONS {
+            assert_eq!(
+                resolved(&off, json!({"action": action, "id": "plan"})).unwrap()["id"],
+                json!(live),
+                "{action}"
+            );
+            assert_eq!(
+                resolved(&reads_old, json!({"action": action, "id": "plan"})).unwrap()["id"],
+                json!(live),
+                "{action}"
+            );
+        }
     }
 
     #[test]
@@ -2591,7 +2599,7 @@ mod tests {
     /// E4b2-R3: every action of `DERIVED_READ_ACTIONS` takes its `id` as given when the call reads
     /// the derived index, where the old resolver refuses a key of a document it has no row for. An
     /// action that is not in the list is resolved by the old resolver in a derived context too: that
-    /// holds for `append_entry`; `update`, which has a derived arm, is in `DERIVED_WRITE_ACTIONS`. An action joins the list in the commit that makes its call `with_subject`
+    /// holds for `append_entry`; `update` and `delete`, which have a derived arm, are in `DERIVED_WRITE_ACTIONS`. An action joins the list in the commit that makes its call `with_subject`
     /// (the pin below then fails, and its author moves the action's assertion to the listed half).
     #[test]
     fn only_the_listed_actions_keep_their_id_as_given_in_a_derived_context() {

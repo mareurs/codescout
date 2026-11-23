@@ -1092,6 +1092,10 @@ mod update_worktree_target_tests;
 #[cfg(test)]
 mod update_derived_tests;
 
+/// The derived arm of `doc(delete)`: the file, the row at its own path, the worktree, the vectors.
+#[cfg(test)]
+mod delete_derived_tests;
+
 /// The dispatcher's write actions, by a main-checkout id in a worktree session, name the id passed.
 #[cfg(test)]
 mod artifact_requested_id_tests;
