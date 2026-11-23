@@ -213,7 +213,7 @@ pub async fn promote(
 /// Promote the entry of the box `key` that `args.entry` names, through `door`.
 async fn promote_in(door: &dyn DocDoor, key: &str, args: &PromoteArgs, json: bool) -> Outcome {
     match steps(door, key, args).await {
-        Ok(done) => answer(json, key, &done),
+        Ok(done) => super::read::with_notes(answer(json, key, &done), &done.notes, json),
         Err(r) => refused(json, &r),
     }
 }
@@ -240,6 +240,8 @@ enum Placed {
 struct Done {
     source: Source,
     placed: Placed,
+    /// What was read differently from how it was written: the retitling of a key that collided.
+    notes: Vec<String>,
 }
 
 /// The source entry that `args.entry` names in the box `key`, when it can be promoted: it resolves to
@@ -446,9 +448,13 @@ fn file_target(root: &Path, path: &str) -> Result<String, Refusal> {
     }
 }
 
-/// Check, then write the target, then close the source ([`promote`]).
+/// Check, then write the target, then close the source ([`promote`]). A target whose key equals a
+/// key that exists (the source was filed on the day of its promotion, and the new entry takes its
+/// title) is filed again once, titled by the title of the source and `(from <box>)`; a `--title`
+/// that was given is never changed, and the retitling is said in `notes`.
 async fn steps(door: &dyn DocDoor, key: &str, args: &PromoteArgs) -> Result<Done, Refusal> {
     let root = door.root();
+    let mut notes = Vec::new();
     let source = source_of(root, key, &args.entry)?;
     if let Target::Box(to) = &args.target {
         if to == key {
@@ -470,9 +476,29 @@ async fn steps(door: &dyn DocDoor, key: &str, args: &PromoteArgs) -> Result<Done
                 status: None,
                 fields: None,
             };
-            let created = file_entry(door, to, &new)
-                .await
-                .map_err(|e| target_refused(e, args, &source, root, key, to))?;
+            let created = match file_entry(door, to, &new).await {
+                Ok(created) => created,
+                Err(e) => {
+                    let refusal = target_refused(e, args, &source, root, key, to);
+                    if args.title.is_some() || !refusal.reason.contains("give a title") {
+                        return Err(refusal);
+                    }
+                    let retitled = format!("{} (from {key})", source.title);
+                    let again = NewBoxEntry {
+                        title: &retitled,
+                        ..new
+                    };
+                    let created = file_entry(door, to, &again)
+                        .await
+                        .map_err(|e| target_refused(e, args, &source, root, key, to))?;
+                    notes.push(format!(
+                        "the new entry has the title of the source, so its key is the key that \
+                         exists; filed it as {:?}, and `edit` changes the title",
+                        super::read::clipped(&retitled)
+                    ));
+                    created
+                }
+            };
             // `abs_path` (the old catalog) or the git-root-relative `rel_path` (the derived path
             // of an opted-in checkout, E4c-2): `created_path` reads either.
             let abs = crate::memory::intent::boxes::created_path(root, &created);
@@ -500,14 +526,18 @@ async fn steps(door: &dyn DocDoor, key: &str, args: &PromoteArgs) -> Result<Done
     box_close_with(door, key, &source.title, PROMOTED, Some(&line))
         .await
         .map_err(|e| close_failed(key, &source, &line, &placed, &refusal_of(e).reason))?;
-    Ok(Done { source, placed })
+    Ok(Done {
+        source,
+        placed,
+        notes,
+    })
 }
 
 /// The answer of a promotion that wrote: the key of the new entry (the path of a file target) and the
 /// one line that commits both files ([`commit_line`]); a path or key that no one-line command can
 /// carry is said, not printed broken.
 fn answer(json: bool, key: &str, done: &Done) -> Outcome {
-    let Done { source, placed } = done;
+    let Done { source, placed, .. } = done;
     let mut paths = vec![source.rel.as_str()];
     let (first, target) = match placed {
         Placed::Entry { box_key, key, rel } => {
@@ -557,6 +587,9 @@ mod tests {
         root: PathBuf,
         calls: Mutex<Vec<Value>>,
         fail_update: bool,
+        /// Refuse a `create` whose title has no `(from` in it, with the refusal `doc` gives for a
+        /// key that exists.
+        collide_plain: bool,
     }
 
     impl PromoteDoor {
@@ -565,6 +598,7 @@ mod tests {
                 root: std::fs::canonicalize(r.path()).unwrap(),
                 calls: Mutex::new(Vec::new()),
                 fail_update: false,
+                collide_plain: false,
             }
         }
 
@@ -637,7 +671,15 @@ mod tests {
                     std::fs::write(&path, format!("{head}{body}")).unwrap();
                     return Ok(json!({"id": id}));
                 }
-                Some("create") => {}
+                Some("create") => {
+                    if self.collide_plain && !input["title"].as_str().unwrap().contains("(from") {
+                        return Err(RecoverableError::new(
+                            "the new entry x.md has the key \"k\", which y.md already has (keys are \
+                             repository-wide); give a title that makes another key",
+                        )
+                        .into());
+                    }
+                }
                 _ => anyhow::bail!("the fake door answers create, get and update only"),
             }
             let slug = input["title"]
@@ -856,6 +898,52 @@ mod tests {
         .await;
         assert_eq!(out.code, 0, "{out:?}");
         assert!(text_of(&r, SRC).contains("\nstatus: promoted\n"));
+    }
+
+    /// An entry filed on the day of its promotion gives the new entry the key it already has: the
+    /// target is filed again, titled by the source and `(from <box>)`, and a note says so. A title
+    /// that was given is never changed.
+    #[tokio::test]
+    async fn a_key_that_collides_files_the_target_again_with_the_box_in_its_title() {
+        let r = boxes();
+        let mut door = PromoteDoor::new(&r);
+        door.collide_plain = true;
+        let out = run(&door, "s", &["cache", "--to", "t"], "", false).await;
+        assert_eq!(out.code, 0, "{out:?}");
+        let note = out
+            .stdout
+            .lines()
+            .find_map(|l| l.strip_prefix("note: "))
+            .expect(&out.stdout);
+        assert!(note.contains("filed it as"), "{note}");
+        assert!(note.contains("(from s)"), "{note}");
+        assert_eq!(door.actions().iter().filter(|a| *a == "create").count(), 2);
+        assert!(
+            text_of(&r, SRC).contains("\nstatus: promoted\n"),
+            "the source is closed"
+        );
+        // Under `--json` the note is a field of the object.
+        let r = boxes();
+        let mut door = PromoteDoor::new(&r);
+        door.collide_plain = true;
+        let out = run(&door, "s", &["cache", "--to", "t"], "", true).await;
+        let v: Value = serde_json::from_str(out.stdout.trim()).unwrap();
+        assert!(v["notes"][0].as_str().unwrap().contains("(from s)"), "{v}");
+        // A title that was given is not guessed at: the refusal stands, and nothing is written.
+        let r = boxes();
+        let before = text_of(&r, SRC);
+        let mut door = PromoteDoor::new(&r);
+        door.collide_plain = true;
+        let out = run(
+            &door,
+            "s",
+            &["cache", "--to", "t", "--title", "Plain"],
+            "",
+            false,
+        )
+        .await;
+        assert_eq!(out.code, 2, "{out:?}");
+        assert_eq!(text_of(&r, SRC), before);
     }
 
     #[tokio::test]

@@ -4196,18 +4196,24 @@ fn core_promote_writes_both_ends_and_prints_one_commit_line_that_commits_them_to
     let source = promote_boxes(&fx);
     let source_rel = format!("docs/trackers/ledgers/notes/{source}.md");
     let head = git(&fx.root, &["rev-parse", "HEAD"]);
-    // The source was filed today, so the title it gives the target makes the key it has itself
-    // (keys are repository-wide): the target step refuses, and nothing is written.
-    let out = boxed(&fx, &["notes", "promote", "cache rule", "--to", "lessons"]);
+    // The source was filed today, so a title that equals its own makes the key it has itself (keys
+    // are repository-wide): a title that was given is not changed, the target step refuses, and
+    // nothing is written.
+    let out = boxed(
+        &fx,
+        &[
+            "notes",
+            "promote",
+            "cache rule",
+            "--to",
+            "lessons",
+            "--title",
+            "Cache rule",
+        ],
+    );
     let stdout = text(&out.stdout);
     assert_eq!(out.status.code(), Some(2), "{stdout}");
     assert!(stdout.contains("keys are repository-wide"), "{stdout}");
-    assert!(
-        stdout.lines().last().unwrap().starts_with(&format!(
-            "codescout box notes promote {source} --to lessons --title '<new title>'"
-        )),
-        "{stdout}"
-    );
     assert_eq!(git(&fx.root, &["status", "--porcelain", "--", "docs"]), "");
     let out = boxed(
         &fx,
@@ -4276,6 +4282,31 @@ fn core_promote_writes_both_ends_and_prints_one_commit_line_that_commits_them_to
         text(&out.stdout)
     );
     assert_eq!(git(&fx.root, &["status", "--porcelain", "--", "docs"]), "");
+}
+
+// mutation: drop the retry of `promote::steps`; the call refuses with the collision again and
+// writes nothing.
+#[test]
+fn core_promote_of_an_entry_filed_today_retitles_the_target_and_says_so() {
+    let fx = fixture();
+    let source = promote_boxes(&fx);
+    let out = boxed(&fx, &["notes", "promote", "cache rule", "--to", "lessons"]);
+    let stdout = text(&out.stdout);
+    assert_eq!(out.status.code(), Some(0), "{stdout}{}", text(&out.stderr));
+    let lines: Vec<&str> = stdout.lines().collect();
+    assert_eq!(lines[0], "2026-11-23-cache-rule-from-notes", "{stdout}");
+    assert!(lines[1].starts_with("git add -- "), "{stdout}");
+    assert!(
+        lines[2].starts_with("note: ")
+            && lines[2].contains("filed it as \"Cache rule (from notes)\""),
+        "{stdout}"
+    );
+    let s = std::fs::read_to_string(
+        fx.root
+            .join(format!("docs/trackers/ledgers/notes/{source}.md")),
+    )
+    .unwrap();
+    assert!(s.contains("\nstatus: promoted\n"), "{s}");
 }
 
 // mutation: write the source before the target; skip the target's own check of the kind.
