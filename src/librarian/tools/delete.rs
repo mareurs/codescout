@@ -374,9 +374,12 @@ async fn call_derived(
     // The row at the target's OWN path, if any; never the row `old_id` names (E6a-R6).
     let removed_id = {
         let cat = ctx.catalog.lock();
-        match old_row::row_id_at(&cat, abs_path)? {
+        match old_row::row_id_at(&cat, abs_path)
+            .map_err(|e| file_deleted_but_row_kept(e, rel, None))?
+        {
             Some(id) => {
-                artifact::delete(&cat, &id)?;
+                artifact::delete(&cat, &id)
+                    .map_err(|e| file_deleted_but_row_kept(e, rel, Some(&id)))?;
                 Some(id)
             }
             None => None,
@@ -387,7 +390,10 @@ async fn call_derived(
     // `false` when there was no row to name them or no backend to ask.
     let vectors_deleted = match (removed_id.as_deref(), ctx.artifact_store.as_ref()) {
         (Some(id), Some(store)) => {
-            store.delete(id).await?;
+            store
+                .delete(id)
+                .await
+                .map_err(|e| file_and_row_deleted_but_vectors_kept(e, rel, id))?;
             true
         }
         _ => false,
@@ -395,6 +401,53 @@ async fn call_derived(
     out["deleted"] = json!(true);
     out["vectors_deleted"] = json!(vectors_deleted);
     Ok(out)
+}
+
+/// The derived arm removed the file, and the catalog write that follows failed: the error says the
+/// file is gone, what was not done (the row, `id` where the read named it, and the vectors, which
+/// the vector delete comes after), and what can still finish it. A second `delete` cannot: the
+/// resolver refuses a document whose file is gone. `reindex` drops the row of a vanished file (a
+/// row that holds events or an augmentation is kept, emptied, by the indexer), and the rollback
+/// switch, read at server start, sends `delete` by id to the old arm, which drops the row whole
+/// when the file is missing. Names the file by `rel`, never an absolute path.
+fn file_deleted_but_row_kept(e: anyhow::Error, rel: &str, id: Option<&str>) -> anyhow::Error {
+    let row = match id {
+        Some(id) => format!("The catalog row `{id}` is still there"),
+        None => "A catalog row at this path may still be there".to_string(),
+    };
+    let finish = match id {
+        Some(id) => format!(
+            "`doc(action=\"delete\", id=\"{id}\", force=true)` drops it whole when the server \
+             started with CODESCOUT_DERIVED_WRITES=0"
+        ),
+        None => "`doc(action=\"delete\", id=<the row's 16-hex id>, force=true)` drops it whole \
+                 when the server started with CODESCOUT_DERIVED_WRITES=0"
+            .to_string(),
+    };
+    super::LibrarianRecoverableError::with_hint(
+        "doc(action=\"delete\") removed the file but not its catalog row",
+        format!(
+            "`{rel}` is deleted. {row} and the vectors are untouched, because the catalog write \
+             failed. Delete again is refused: the file is gone. `doc(action=\"reindex\")` drops the \
+             row of a vanished file (one that holds events or an augmentation stays, emptied); \
+             {finish}. Underlying error: {e}"
+        ),
+    )
+}
+
+/// The file and the catalog row are gone and the vector delete failed: the error says so, and that
+/// nothing finishes it. A second `delete` is refused (no file, no row), and `delete` and `reindex`
+/// both start from a row, so no `doc` action reaches the vectors of `id`. Names the file by `rel`.
+fn file_and_row_deleted_but_vectors_kept(e: anyhow::Error, rel: &str, id: &str) -> anyhow::Error {
+    super::LibrarianRecoverableError::with_hint(
+        "doc(action=\"delete\") removed the file and its catalog row but not its vectors",
+        format!(
+            "`{rel}` and its catalog row `{id}` are deleted. The vectors of `{id}` are still in the \
+             vector store and still answer semantic search. Delete again is refused (no file, no \
+             row), and no `doc` action reaches vectors without a row, so nothing here removes them. \
+             Underlying error: {e}"
+        ),
+    )
 }
 
 /// The file half of the dry run's `recoverable` sentence for a `file_git_state` value.
@@ -554,8 +607,15 @@ mod tests {
         tmp: &std::path::Path,
         store: Option<Arc<dyn crate::librarian::artifact_store::ArtifactVectorStore>>,
     ) -> ToolContext {
-        let cat = Catalog::open_in_memory().unwrap();
+        mk_ctx_in(tmp, Catalog::open_in_memory().unwrap(), store)
+    }
 
+    /// [`mk_ctx_with_store`] over the catalog `cat`, so a test can give it an on-disk one.
+    fn mk_ctx_in(
+        tmp: &std::path::Path,
+        cat: Catalog,
+        store: Option<Arc<dyn crate::librarian::artifact_store::ArtifactVectorStore>>,
+    ) -> ToolContext {
         let row = ArtifactRow {
             id: ID.into(),
             abs_path: tmp.join("docs/trackers/doomed.md"),
@@ -1365,5 +1425,149 @@ mod tests {
             );
             assert!(outside.path().join("a.md").exists(), "force {force}");
         }
+    }
+    /// The derived target of the fixture row `ID` (its file is `docs/trackers/doomed.md`).
+    #[cfg(unix)]
+    fn doomed_target(tmp: &std::path::Path) -> crate::librarian::tools::write_target::WriteTarget {
+        use crate::librarian::derived::query::DocumentRow;
+        crate::librarian::tools::write_target::WriteTarget {
+            rel_path: "docs/trackers/doomed.md".into(),
+            abs_path: tmp.join("docs/trackers/doomed.md"),
+            key: Some("doomed".into()),
+            row: DocumentRow {
+                rel_path: "docs/trackers/doomed.md".into(),
+                key: Some("doomed".into()),
+                kind: "tracker".into(),
+                status: "active".into(),
+                title: None,
+                owners: vec![],
+                tags: vec![],
+                topic: None,
+                time_scope: None,
+                confidence: 1.0,
+                uncommitted: false,
+                created_at_ms: None,
+                updated_at_ms: None,
+            },
+            old_id: ID.into(),
+        }
+    }
+
+    /// A derived delete whose catalog delete fails after the file went says the file is gone, names
+    /// the row that stayed and the steps that can still finish it (E6a final review I-2). Real
+    /// contention, as `update`'s twin: an on-disk catalog and a second connection that holds the
+    /// write lock past the busy timeout (about 5 s).
+    ///
+    /// mutation: return the bare error of `artifact::delete` from `call_derived` (drop the
+    /// `file_deleted_but_row_kept` wrap); the message is then "database is locked" alone.
+    #[cfg(unix)]
+    #[tokio::test]
+    async fn a_derived_delete_whose_catalog_delete_fails_says_the_file_is_gone_and_the_row_stays() {
+        let tmp = tempfile::tempdir().unwrap();
+        let db = tmp.path().join("catalog.db");
+        let ctx = mk_ctx_in(tmp.path(), Catalog::open(&db).unwrap(), None);
+        let blocker = rusqlite::Connection::open(&db).unwrap();
+        blocker.execute_batch("BEGIN IMMEDIATE").unwrap();
+
+        let err = super::call_derived(&ctx, true, doomed_target(tmp.path()))
+            .await
+            .expect_err("the catalog delete fails while another connection holds the lock");
+
+        let rec = err
+            .downcast_ref::<crate::librarian::tools::LibrarianRecoverableError>()
+            .expect("a recoverable error, so it routes isError:false");
+        assert!(
+            rec.message
+                .contains("removed the file but not its catalog row"),
+            "{}",
+            rec.message
+        );
+        let hint = rec.hint.as_deref().unwrap_or("");
+        for part in [
+            "`docs/trackers/doomed.md` is deleted",
+            &format!("The catalog row `{ID}` is still there"),
+            "Delete again is refused",
+            "reindex",
+            &format!("id=\"{ID}\", force=true"),
+            "CODESCOUT_DERIVED_WRITES=0",
+            "database is locked",
+        ] {
+            assert!(hint.contains(part), "missing {part:?}: {hint}");
+        }
+        assert!(
+            !hint.contains(&tmp.path().display().to_string()),
+            "names an absolute path: {hint}"
+        );
+        // The state the text describes: the file is gone, the row is not.
+        assert!(!tmp.path().join("docs/trackers/doomed.md").exists());
+        drop(blocker);
+        assert!(artifact::get(&ctx.catalog.lock(), ID).unwrap().is_some());
+    }
+
+    /// A vector store whose `delete` fails.
+    struct FailingDeleteStore;
+
+    #[async_trait::async_trait]
+    impl crate::librarian::artifact_store::ArtifactVectorStore for FailingDeleteStore {
+        async fn upsert(&self, _: &str, _: &str, _: &str, _: &[f32]) -> anyhow::Result<()> {
+            Ok(())
+        }
+        async fn delete(&self, _: &str) -> anyhow::Result<()> {
+            anyhow::bail!("vector store unreachable")
+        }
+        async fn refile(&self, _: &str, _: &str) -> anyhow::Result<u64> {
+            Ok(0)
+        }
+        async fn knn(
+            &self,
+            _: Option<&str>,
+            _: &[f32],
+            _: usize,
+        ) -> anyhow::Result<Vec<(String, f32)>> {
+            Ok(vec![])
+        }
+    }
+
+    /// A derived delete whose vector delete fails after the file and the row went says the vectors
+    /// stay and that nothing here removes them (E6a final review I-2).
+    ///
+    /// mutation: return the bare error of `store.delete` from `call_derived` (drop the
+    /// `file_and_row_deleted_but_vectors_kept` wrap); the message is then "vector store unreachable"
+    /// alone.
+    #[cfg(unix)]
+    #[tokio::test]
+    async fn a_derived_delete_whose_vector_delete_fails_says_the_file_and_row_are_gone() {
+        let tmp = tempfile::tempdir().unwrap();
+        let ctx = mk_ctx_with_store(tmp.path(), Some(Arc::new(FailingDeleteStore)));
+
+        let err = super::call_derived(&ctx, true, doomed_target(tmp.path()))
+            .await
+            .expect_err("the vector delete fails");
+
+        let rec = err
+            .downcast_ref::<crate::librarian::tools::LibrarianRecoverableError>()
+            .expect("a recoverable error, so it routes isError:false");
+        assert!(
+            rec.message
+                .contains("removed the file and its catalog row but not its vectors"),
+            "{}",
+            rec.message
+        );
+        let hint = rec.hint.as_deref().unwrap_or("");
+        for part in [
+            &format!("`docs/trackers/doomed.md` and its catalog row `{ID}` are deleted"),
+            &format!("The vectors of `{ID}` are still in the vector store"),
+            "Delete again is refused",
+            "nothing here removes them",
+            "vector store unreachable",
+        ] {
+            assert!(hint.contains(part), "missing {part:?}: {hint}");
+        }
+        assert!(
+            !hint.contains(&tmp.path().display().to_string()),
+            "names an absolute path: {hint}"
+        );
+        assert!(!tmp.path().join("docs/trackers/doomed.md").exists());
+        assert!(artifact::get(&ctx.catalog.lock(), ID).unwrap().is_none());
     }
 }
