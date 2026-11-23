@@ -32,7 +32,7 @@ Both calls below target the body of the same file and pass no `frontmatter` para
 refused, the second succeeds.
 
 ```
-edit_file(path="docs/trackers/ledgers/adr/2026-11-23-contention-between-sessions-is-cut-at-the-artifact-one-file.md",
+edit_file(path="docs/adrs/2026-09-02-isolate-what-is-cheap-own-what-is-shared.md",
           old_string="- `src/librarian/tools/artifact/append_entry.rs` — …",
           new_string="- `src/librarian/tools/append_entry.rs` — …")
 ```
@@ -59,7 +59,7 @@ content** — a text-grammar call whose `old_string` cannot match anything in th
 with the identical frontmatter message rather than a not-found error:
 
 ```
-edit_file(path="docs/trackers/ledgers/adr/2026-11-23-contention-between-sessions-is-cut-at-the-artifact-one-file.md",
+edit_file(path="docs/adrs/2026-09-02-isolate-what-is-cheap-own-what-is-shared.md",
           old_string="THIS_STRING_DOES_NOT_EXIST_IN_THE_FILE_12345",
           new_string="ZZZ_NEVER")
 → same frontmatter refusal

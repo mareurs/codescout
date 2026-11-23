@@ -61,9 +61,9 @@ The 18 findings, all `verdict: "missing"`, `severity: "high"`,
 Spread across three ADRs:
 
 ```
-8  docs/trackers/ledgers/adr/2026-11-23-the-legibility-scan-measures-only-language-agnostic-defects.md
-5  docs/trackers/ledgers/adr/2026-11-23-the-mux-is-the-single-owner-of-a-workspace-s-language-server.md
-5  docs/adrs/2026-06-11-kotlin-lsp-upgrade-decoupled-from-sharing.md (deleted; git log --all -- docs/adrs/2026-06-11-kotlin-lsp-upgrade-decoupled-from-sharing.md finds it)
+8  docs/adrs/2026-06-13-drop-name-collision-defect.md
+5  docs/adrs/2026-06-11-mux-single-owner-invariant.md
+5  docs/adrs/2026-06-11-kotlin-lsp-upgrade-decoupled-from-sharing.md
 ```
 
 A scoped run over the human-facing surfaces surfaces the same class from
@@ -166,7 +166,7 @@ Three changes, not one — the 18 findings turned out to be three distinct defec
 
 Item (c) of the original plan — github-adjacency detection — was **not** implemented and is not needed: `classify` only sees the token, not the line, so it would require plumbing line context, and the capitalization rule already rejects both org/repo slugs.
 
-**No ADR prose was edited to appease the lint.** Two doc changes were made because the references were genuinely stale, not misread: `docs/trackers/ledgers/adr/2026-11-23-the-sqlite-vec-artifact-vector-table-stays-one-shared-table.md` cited `docs/issues/2026-06-14-...-qdrant.md` after that file moved to `docs/issues/archive/`, and `CLAUDE.md` cited `docs/issues/2026-03-24-kotlin-lsp-concurrent-instances.md`, which was added in `dc44ac3d` and pruned as a stale dupe in `c6184884` — dead, not renamed. Both surfaced only *after* the false positives stopped drowning them.
+**No ADR prose was edited to appease the lint.** Two doc changes were made because the references were genuinely stale, not misread: `docs/adrs/2026-07-20-artifact-vec-shared-catalog-boundary.md (deleted; git log --all -- docs/adrs/2026-07-20-artifact-vec-shared-catalog-boundary.md finds it)` cited `docs/issues/2026-06-14-...-qdrant.md` after that file moved to `docs/issues/archive/`, and `CLAUDE.md` cited `docs/issues/2026-03-24-kotlin-lsp-concurrent-instances.md`, which was added in `dc44ac3d` and pruned as a stale dupe in `c6184884` — dead, not renamed. Both surfaced only *after* the false positives stopped drowning them.
 
 **The gate is still red for an unrelated reason.** See `docs/issues/2026-08-06-audit-doc-refs-gate-hides-its-own-cause.md`: the 50-finding cap is applied in scan order, so "18 findings" was the count inside a truncated window, not the population. A per-directory bisect finds high findings in 11 of 16 `docs/` subdirectories. Those are a separate docs-hygiene backlog, not this bug.
 

@@ -15,7 +15,7 @@ topic: tool parameter surface
 
 ## Authority — this is an ADR amendment, not a new decision
 
-`docs/trackers/ledgers/adr/2026-11-23-a-tool-repairs-an-input-with-one-correct-reading-runs-it-and.md` (**accepted**) already decided the
+`docs/adrs/2026-07-10-repair-and-continue-input-handling.md (deleted; git log --all -- docs/adrs/2026-07-10-repair-and-continue-input-handling.md finds it)` (**accepted**; the decision is now `docs/trackers/ledgers/adr/2026-11-23-a-tool-repairs-an-input-with-one-correct-reading-runs-it-and.md`) already decided the
 runtime half: *repair the input, execute, return the result, attach an advisory correction note
 — never `RecoverableError`.* Its Context cites a 72-DB / ~152k-call `usage.db` sweep and names
 `file_path` for `path` and buffer handles under `output_id` as its examples. **That is this

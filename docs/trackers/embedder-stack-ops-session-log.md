@@ -490,7 +490,7 @@ method's own doc comment two lines above still describing the schema in terms of
 (v1) — a live instance of this project's own `cluster/doc-contradicted-by-code` tag. The
 project's own regression test `the_sqlite_store_writes_a_chunk_id_into_v2_and_never_into_v1`
 (same file) independently asserts the same thing. Cross-checked against
-`docs/trackers/ledgers/adr/2026-11-23-the-sqlite-vec-artifact-vector-table-stays-one-shared-table.md` (predates chunk-grain retrieval;
+`docs/adrs/2026-07-20-artifact-vec-shared-catalog-boundary.md (deleted; git log --all -- docs/adrs/2026-07-20-artifact-vec-shared-catalog-boundary.md finds it)` (predates chunk-grain retrieval;
 decided to keep the *sqlite-vec backend* as a permanent no-Qdrant escape hatch — a decision this
 finding does not disturb) and `docs/superpowers/specs/2026-09-02-artifact-chunk-grain-retrieval-design.md`
 (the migration that introduced v2 and the "keeping both alive avoids a dark window" bridge

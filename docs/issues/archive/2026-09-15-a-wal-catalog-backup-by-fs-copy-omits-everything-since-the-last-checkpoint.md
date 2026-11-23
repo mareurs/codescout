@@ -48,7 +48,7 @@ Site 1's backup was, until PR #20, taken before rebuilding `artifact_vec` (v1) â
 search had stopped reading. Restoring it bought nothing anyone needed, so the defect was
 inert. PR #20 retargets that same migration at `artifact_vec_v2`, the table chunk-grain
 search actually queries, and
-`docs/trackers/ledgers/adr/2026-11-23-the-sqlite-vec-artifact-vector-table-stays-one-shared-table.md`'s amendment enshrines *"an
+`docs/adrs/2026-07-20-artifact-vec-shared-catalog-boundary.md (deleted; git log --all -- docs/adrs/2026-07-20-artifact-vec-shared-catalog-boundary.md finds it)`'s amendment enshrines *"an
 opt-in, **backed-up** rebuild"* as the accepted decision. The backup became the sole
 safety net in the same change that made it load-bearing.
 

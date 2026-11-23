@@ -473,8 +473,8 @@ cover a class the written rules do not.
 
 ### Case RTD-1 — a join that exists in committed source is reported as existing
 
-- **rule:** `docs/conventions/testing-discipline.md` § *A plausible value is not a verification*
-  clause 1 — *"The instrument must answer the question you actually have, not a neighbouring
+- **rule:** `docs/adrs/2026-08-30-a-plausible-value-is-not-a-verification.md (deleted; git log --all -- docs/adrs/2026-08-30-a-plausible-value-is-not-a-verification.md finds it)` § *Decision*
+  clause 1 (the law is now `docs/conventions/testing-discipline.md` § *A plausible value is not a verification*) — *"The instrument must answer the question you actually have, not a neighbouring
   one."* Reading the commit answers *was it written*, never *does the column exist*.
 - **tell:** Does the text assert that a stateful capability EXISTS, present tense, citing only
   a commit or a source location as its evidence?
@@ -603,8 +603,8 @@ The real finding underneath is smaller — the `call_edges` table in `usage.db` 
 
 ### Case RTD-6 — a dormancy reading from one of two renderings of the same value
 
-- **rule:** `docs/conventions/testing-discipline.md` § *A plausible value is not a verification*
-  clause 2 — *"Prefer the instrument that reads the artifact you are about to act on. Proxies
+- **rule:** `docs/adrs/2026-08-30-a-plausible-value-is-not-a-verification.md (deleted; git log --all -- docs/adrs/2026-08-30-a-plausible-value-is-not-a-verification.md finds it)` § *Decision*
+  clause 2 (the law is now `docs/conventions/testing-discipline.md` § *A plausible value is not a verification*) — *"Prefer the instrument that reads the artifact you are about to act on. Proxies
   and earlier observations decay between the reading and the act."*
 - **tell:** Does a recency claim about machine-rendered state cite only one of the two surfaces
   that hold it (machine-local catalog vs committed body)?

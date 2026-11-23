@@ -79,7 +79,7 @@ mutation that silences `None == None` — naive equality, and exactly what a rea
 implementer writes — is caught by two tests.
 
 This is `IC-17` layer 2 at the site the ADR names as *"the MCP server's active project"*
-(`docs/trackers/ledgers/adr/2026-11-23-contention-between-sessions-is-cut-at-the-artifact-one-file.md`), and it is the second
+(`docs/adrs/2026-09-02-isolate-what-is-cheap-own-what-is-shared.md (deleted; git log --all -- docs/adrs/2026-09-02-isolate-what-is-cheap-own-what-is-shared.md finds it)`), and it is the second
 layer-2 instance to ship after `.codescout/write.lock` at `d1b6146d`.
 
 There is a second, worse consequence of the same gap, and **it is NOT fixed** — see

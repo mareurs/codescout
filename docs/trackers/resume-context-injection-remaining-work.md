@@ -168,11 +168,11 @@ The operator chose on 2026-11-07 to push later (said before that push). Until `3
 **Status:** done — 2026-11-04, commits `c754e00b3` and `d8f3512c8`
 **Valid:** dated 2026-11-04
 
-**Owner:** any (operator chose this option on 2026-11-04). **Source:** bug `20927ccfe293c34e` § Remaining items (reopen trigger fired: a real red took 19,917 ms against a 15,000 ms trigger); `docs/superpowers/specs/2026-11-01-policy-loop-speedup-design.md` § Approaches (approach 2, deferred).
+**Owner:** any (operator chose this option on 2026-11-04). **Source:** bug `c8c8040d3735ae4c` § Remaining items (reopen trigger fired: a real red took 19,917 ms against a 15,000 ms trigger); `docs/superpowers/specs/2026-11-01-policy-loop-speedup-design.md` § Approaches (approach 2, deferred).
 
 **Observed.** A warm `scan_provenance` takes about 13 s, of which 5.81 s is `write_targets` (phase timers, estimated not measured). Approach 2's recorded costs: the cache digest must cover `file-provenance.py`, so an edit to that file invalidates every entry (2,355 files here); a cold refill was measured at four calls killed at 30 s before the fifth answered; doc-tool targets stay dynamic; equivalence must be re-proved on the real corpus.
 
-**Result (measured, 2026-11-04).** Four equal digests over the real corpus (old, new, old, new, one process); lifetime scan 121.5 s warm before, 8.9 s warm after; `attribute-red.py` warm median 1.66 s before, 0.95 s after (42.8%). Gate green (6,010 lean, 8,874 default). Records: bug `20927ccfe293c34e` § Remaining items. **Left open:** the first scan after deploy misses every entry (the cache key changed) and a cold refill is about 120 s here, over the 30 s ceiling, so the first red after a deploy may show no hint; the `timed_out` reopen trigger stands.
+**Result (measured, 2026-11-04).** Four equal digests over the real corpus (old, new, old, new, one process); lifetime scan 121.5 s warm before, 8.9 s warm after; `attribute-red.py` warm median 1.66 s before, 0.95 s after (42.8%). Gate green (6,010 lean, 8,874 default). Records: bug `c8c8040d3735ae4c` § Remaining items. **Left open:** the first scan after deploy misses every entry (the cache key changed) and a cold refill is about 120 s here, over the 30 s ceiling, so the first red after a deploy may show no hint; the `timed_out` reopen trigger stands.
 
 ## CIW-11 — Route `Onboarding::call_content` through `run_post`
 
@@ -274,7 +274,7 @@ The operator chose on 2026-11-07 to push later (said before that push). Until `3
 **Status:** open
 **Valid:** dated 2026-11-04
 
-**Owner:** any. **Source:** `docs/adrs/2026-09-14-a-subagent-is-a-principal.md` § Deliberately out of scope, § Revisit-when.
+**Owner:** any. **Source:** `docs/adrs/2026-09-14-a-subagent-is-a-principal.md (deleted; git log --all -- docs/adrs/2026-09-14-a-subagent-is-a-principal.md finds it)` § Deliberately out of scope, § Revisit-when (the decision is now `docs/trackers/ledgers/adr/2026-11-23-a-subagent-is-a-principal-its-identity-is-the-session-id.md`).
 
 **Observed.** Not measured: whether `agent_id` survives a subagent's own compaction or resume; nested dispatch beyond the fork-seed guard (companion `3b94e5f`); clients other than Claude Code. The cross-repo key-drift guard is local only: codescout now pins the full literal (`4516d674c`), but no CI job sees both repos.
 

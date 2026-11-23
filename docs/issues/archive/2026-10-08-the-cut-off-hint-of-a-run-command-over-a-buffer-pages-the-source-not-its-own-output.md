@@ -86,7 +86,7 @@ buffer holds: the hint says the rest is stored nowhere and names a route that wo
 - **patch-id:** `a6efa912705b8d25cd2148659560248233029a80`
 
 That is the first commit of a series; the others and their patch-ids are in the ADR
-(`docs/trackers/ledgers/adr/2026-11-23-a-read-keeps-the-handle-it-reads-and-one-real-file-has-one.md`, section Built).
+(`docs/adrs/2026-10-08-a-read-keeps-the-handle-it-reads-and-one-real-file-has-one-handle.md (deleted; git log --all -- docs/adrs/2026-10-08-a-read-keeps-the-handle-it-reads-and-one-real-file-has-one-handle.md finds it)`, section Built).
 Two independent reviews found three blockers in the first version (a list hidden by `$'`, `$(` or backtick
 quoting, a "step by 100" that skipped lines after a byte cut, a trailing newline) and a third review found two
 tests that fail under dash, the `/bin/sh` of Ubuntu CI. All are fixed.

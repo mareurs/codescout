@@ -126,5 +126,5 @@ None needed for correctness; the cost is one re-delivered guide body per strippe
 ## References
 
 - `claude-plugins:codescout-companion/hooks/agent-guide-restore.mjs`, `…/agent-guide-snapshot.mjs`, `…/lib.mjs:196-201` (`guideLedgerPath`)
-- `docs/trackers/ledgers/adr/2026-11-23-a-subagent-is-a-principal-its-identity-is-the-session-id.md` — per-principal ledgers; § Context mentions the bracket only as inert
+- `docs/adrs/2026-09-14-a-subagent-is-a-principal.md (deleted; git log --all -- docs/adrs/2026-09-14-a-subagent-is-a-principal.md finds it)` — per-principal ledgers; § Context mentions the bracket only as inert (the decision is now `docs/trackers/ledgers/adr/2026-11-23-a-subagent-is-a-principal-its-identity-is-the-session-id.md`)
 - `docs/issues/archive/2026-09-24-rekey-never-consults-the-on-disk-ledger-of-the-principal-it-targets.md` — found while verifying that fix live

@@ -30,7 +30,7 @@ Root drops `reqwest`, `rustls`, and `install_default_crypto_provider`.
 
 **Stage 0 is DONE.** Its gate was "all three contracts written into the ADR's
 *Consequences* section" — confirmed present at
-`docs/trackers/ledgers/adr/2026-11-23-codescout-embed-owns-the-remote-dense-embedding-transport.md:149+`, all three
+`docs/adrs/2026-07-25-embedding-transport-boundary.md (deleted; git log --all -- docs/adrs/2026-07-25-embedding-transport-boundary.md finds it)`, line 149 on, all three
 (connect-error marker, dimension contract, query prefix). The `.env` profile
 field-note fix also landed: all four active profiles now have
 `CODESCOUT_QUERY_PREFIX` commented out with the benchmark citation.

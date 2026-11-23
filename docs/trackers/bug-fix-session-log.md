@@ -78,7 +78,7 @@ entry_high_water_W: 162
 | F-229 | 2026-11-10 | med | tool-usage | fixed-verified | **Quoted heading names were mistaken for structural headings during skill-block extraction** — anchored sections and explicit stdin handoff returned actual rows; no peer count inferred. |
 | F-230 | 2026-11-10 | med | tool-usage | fixed-verified | **Text-mode hashing normalized raw mutation-log carriage returns** — recompute byte hashes, preserve normalized digests, no source/log/result change. |
 | F-231 | 2026-11-10 | med | tool-usage | fixed-verified | **Baseline snapshot helper assumed the worktree target instead of the leased target** — preserve failed capture; bind compilation and snapshot under one lease. |
-| F-232 | 2026-11-10 | med | tool-behavior | promoted-to-bug-tracker | **Named symbol ranges stayed stale after a compaction cache flush** — retained counterexample, forced-byte fallback; open navigation bug4e7ec7bfc047ac7b. |
+| F-232 | 2026-11-10 | med | tool-behavior | promoted-to-bug-tracker | **Named symbol ranges stayed stale after a compaction cache flush** — retained counterexample, forced-byte fallback; open navigation bug47383f0c6580a0e4. |
 | F-233 | 2026-11-10 | med | measurement | fixed-verified | **A source-path diff was reported as the whole peer delta** — full scan found four Python harness paths; corrected claim and separately gated exact integration tree. |
 | F-234 | 2026-11-10 | med | test-design | fixed-verified | **Replacement LSP fixture provider omitted document symbols** — retain setup failures, then93/2 intended RED and95/0 final GREEN. |
 | F-235 | 2026-11-11 | med | measurement | promoted-to-bug-tracker | **The defect filed as "symbol_at is stale" was wider** — the drift repair covers only the file a documentSymbol call names; references returned a stale location for another open file; bug a73c49456056fb92. |
@@ -92,9 +92,9 @@ entry_high_water_W: 162
 | F-208 | 2026-11-01 | low | plan-drift | fixed-verified | **A bug record's guessed cause for a remedy that did not clear a refusal pointed at a row state, and the cause was the lookup running again** — `581b05bbe41134f3`: the remedy's reset then add makes the row `retained`, and a named add clears a `retained` row and runs the file-level write lookup again on an unchanged record; fixed in `300cb29ea`. |
 |----|------|---------:|----------|--------|-------|
 | F-241 | 2026-11-18 | med | plan-drift | promoted-to-bug-tracker | **A-014 was scoped as limit+score; `offset` is declared in the schema and ignored by `call`** — two live calls returned identical results |
-| F-240 | 2026-11-14 | med | measurement | fixed-verified | **A join script's windows began two hours early because datetime.timestamp() on a naive UTC value assumes local time** — the listed overlapping jobs began 90 minutes before the row; fixed with timedelta and checked against date -u; result in bug 20927ccfe293c34e. |
+| F-240 | 2026-11-14 | med | measurement | fixed-verified | **A join script's windows began two hours early because datetime.timestamp() on a naive UTC value assumes local time** — the listed overlapping jobs began 90 minutes before the row; fixed with timedelta and checked against date -u; result in bug c8c8040d3735ae4c. |
 | F-238 | 2026-11-12 | med | process | open | **A confirmation run executed my mutant binary because a scratch build shared the slot with the real tree** — 16 tests failed in all 20 iterations; the baked-in manifest path and the test count gave it away; with-slot evicts by checkout, not by --manifest-path. |
-| F-237 | 2026-11-12 | med | measurement | promoted-to-bug-tracker | **A load job I ran on the shared host overlapped the timeouts that a later decision counted** — all three timed_out rows of 2026-11-12 fall in my burn.py windows, two more beside other sessions' gates; coincidence, not shown as cause; bug 20927ccfe293c34e. |
+| F-237 | 2026-11-12 | med | measurement | promoted-to-bug-tracker | **A load job I ran on the shared host overlapped the timeouts that a later decision counted** — all three timed_out rows of 2026-11-12 fall in my burn.py windows, two more beside other sessions' gates; coincidence, not shown as cause; bug c8c8040d3735ae4c. |
 | F-239 | 2026-11-14 | low | plan-prose | mitigated | **The atomic-write-door plan names no refusal from `atomic_write`'s protected-config check, states a door signature the code does not have, and counts references as call sites** — recon before Task 1; none blocks the plan; ruling R1 in the SDD ledger. |
 | F-218 | 2026-11-08 | med | process | mitigated | **A chained fast-forward merge exited 1 with no message, twice, because a peer held a dirty file and then committed to the base** - recovered by messaging the peer, then merging in the isolated worktree and gating the identical tree after the fast-forward. |
 | F-206 | 2026-11-01 | med | plan-drift | open | **"Owners only" holds for the red hint but not for `file-provenance.py`, which the gate and the pre-edit hook also run** — a floor on operations would change the CLI's MINE/SHARED verdicts; the hook's "~7s" is now 16 to 23 s warm. |
@@ -309,9 +309,9 @@ entry_high_water_W: 162
 | F-249 | 2026-11-18 | med | measurement | open | **A targeted cargo test of `server::guide_hint_tests` failed seven times where the gate passed them; the cause is not isolated** — 2026-11-19: not reproduced in nine runs (private, shared and debris-laden `TMPDIR`, `nextest`, the original two-filter command); the shared `TMPDIR` hypothesis is refuted; the leak itself is real (same file names in `/tmp/docs` and `cc-tmp/docs`). |
 | F-250 | 2026-11-19 | med | environment | open | **Two reds met while gating the call_graph fix: a 250 ms write-lock budget under load, and a test that depends on where TMPDIR lives; neither is caused by the change** — 2026-11-20: the trackers test is isolated (an empty `.git` at the root of the shared `TMPDIR` makes `lookup_git_root` return a non-repository; A/B 3 of 3 vs 2 of 3, same text); the cutover red is NOT explained (20 of 20 pass with no load and with 60 busy loops on the same CPU, 65 times slower). |
 | F-248 | 2026-11-18 | low | self-friction | fixed-verified | **A comment on the cost of an unused warm-up said 3 minutes, copied from a note; the code says 30 minutes plus 180 s** — read the constant before the first commit. |
-| F-247 | 2026-11-18 | med | measurement | fixed-verified | **Wrote a cause for a timing residual ("the first query itself") from one pair of runs, before listing the phases of the wait** — the server was still loading at 45 s; corrected in `ad5a679d4`, bug `47e51f455165c4ed`. |
+| F-247 | 2026-11-18 | med | measurement | fixed-verified | **Wrote a cause for a timing residual ("the first query itself") from one pair of runs, before listing the phases of the wait** — the server was still loading at 45 s; corrected in `ad5a679d4`, bug `83450f3ddefa7387`. |
 | F-246 | 2026-11-18 | med | self-friction | fixed-verified | **A chained add-and-commit outran the tool's 30 s limit; the unattributed staged rows made the foreign-index guard refuse my own commit** — separate calls and `timeout_secs=300` fixed it. |
-| F-245 | 2026-11-18 | med | architectural | promoted-to-bug-tracker | **Recommended one language server per worktree with the cost named but not measured** — 23.4 s to the first answer, 5 GB, a full `cargo check` into a fresh `target/`; bug `47e51f455165c4ed`. |
+| F-245 | 2026-11-18 | med | architectural | promoted-to-bug-tracker | **Recommended one language server per worktree with the cost named but not measured** — 23.4 s to the first answer, 5 GB, a full `cargo check` into a fresh `target/`; bug `83450f3ddefa7387`. |
 | F-244 | 2026-11-18 | low | measurement | open | **Told the operator no route reached a Claude peer; `peer-sessions.sh` lists a `SendMessage` socket route** that I did not try. |
 | F-243 | 2026-11-18 | low | self-friction | fixed-verified | **Two edits written from a partial read of the function** — one dropped three lines, one borrowed a value the function had already moved; the diff and the compiler caught both. |
 | F-242 | 2026-11-18 | med | self-friction | fixed-verified | **Scouted the root-choosing seam with one grep pattern (`.get_or_start(`) and missed a second entry point (`client_within_budget`)** — a per-seam test caught it before the fix shipped. |
@@ -6651,7 +6651,7 @@ as evidence by a `touch` run to bust a clippy fingerprint; a cached clippy
 (`docs/issues/archive/2026-08-30-listagents-omits-cross-profile-sessions-in-the-same-checkout.md`).
 The last is the worst — the others misdescribe artifacts, that one misdescribes who
 else is writing to your tree, which is the premise this whole entry rests on.
-### Promoted 2026-08-30 → `docs/adrs/2026-08-30-a-plausible-value-is-not-a-verification.md`
+### Promoted 2026-08-30 → `docs/adrs/2026-08-30-a-plausible-value-is-not-a-verification.md (deleted; git log --all -- docs/adrs/2026-08-30-a-plausible-value-is-not-a-verification.md finds it)`, now `docs/conventions/testing-discipline.md`
 
 The amendment above turned out to be one instance of a wider class, and the class was
 promoted rather than this entry. Nine instruments observed the same day across four
@@ -7323,7 +7323,7 @@ for the real one." That is why `grep`'s and `symbols`' plain zeros were delibera
 left bare by `76e287f8`.
 
 **Status:** validated — promoted 2026-08-27 to
-`docs/adrs/2026-08-27-negative-results-name-their-scope.md`.
+`docs/adrs/2026-08-27-negative-results-name-their-scope.md (deleted; git log --all -- docs/adrs/2026-08-27-negative-results-name-their-scope.md finds it)`, now `docs/trackers/ledgers/adr/2026-11-23-a-negative-result-names-the-scope-it-examined-and-stays.md`.
 
 **Promote-when:** FIRED. Criterion was 2+ confirmations across work streams. Met at three
 in one session, six prior independent instantiations, and two peer sessions hitting the
@@ -8304,7 +8304,7 @@ belongs beside *demand a deliberate break* in CLAUDE.md, as its corollary: deman
 break tells you to mutate; this tells you **which** mutation is the honest one, since
 mutating the constant leaves both sides consistent and proves nothing.
 
-**Rests on:** `docs/adrs/2026-08-30-a-plausible-value-is-not-a-verification.md` — a
+**Rests on:** `docs/conventions/testing-discipline.md` — a
 green test built from the value under test is the same failure as a plausible number
 standing in for a measured one.
 
@@ -8407,7 +8407,7 @@ invariant. Cite this entry when someone proposes deleting one as ceremony.
 
 **Status:** validated — the measurement changed the answer, and then changed the design three more times.
 **Valid:** invariant
-**Rests on:** `docs/adrs/2026-08-30-a-plausible-value-is-not-a-verification.md`; `BL-44`; `docs/issues/archive/2026-08-18-no-check-detects-a-params-row-stale-relative-to-its-body.md`.
+**Rests on:** `docs/conventions/testing-discipline.md`; `BL-44`; `docs/issues/archive/2026-08-18-no-check-detects-a-params-row-stale-relative-to-its-body.md`.
 
 **Observed.** `BL-44` had been dropped twice, both times on a stated technical objection
 rather than on priority. `scan_params_behind_body`'s own doc comment carried it:
@@ -14419,7 +14419,7 @@ records its fix direction as **settled** — *"the augmentation gains a `snapsho
 the block's header line verbatim, author-declared and server-validated"* — with the two alternatives
 explicitly closed (column-arity **measured weak**: 83 lines match a generic 5-column pattern against 1
 for the template's literal header; derivation **forbidden** by
-`docs/adrs/2026-07-10-repair-and-continue-input-handling.md` § *The boundary*).
+`docs/adrs/2026-07-10-repair-and-continue-input-handling.md (deleted; git log --all -- docs/adrs/2026-07-10-repair-and-continue-input-handling.md finds it)` § *The boundary*).
 
 Scouting the seam before implementing surfaced a hole the plan does not cover: **it never says what
 an ABSENT anchor means**, and on day one that is every tracker. `doc(action="find", kind="tracker",
@@ -14779,7 +14779,7 @@ beneath visible diff text, and I treated the contradiction as noise rather than 
 predicates disagreeing. (`rustfmt` emits ANSI colour codes before the `-`.) It was two
 diffs. Same failure as above one level down: I held the discriminator and discarded it.
 
-**Rests on:** `docs/adrs/2026-09-14-an-event-time-guard-cannot-own-a-state-invariant.md`,
+**Rests on:** `docs/trackers/ledgers/adr/2026-11-23-a-dead-artifact-id-citation-is-refused-at-commit-time-on-the.md`,
 commits `c2d9974e` and `b5a280ab`.
 
 ## F-142 — A doc comment explaining why a helper exists reads exactly like one describing a live defect
@@ -17145,7 +17145,7 @@ At that point `df` showed 64G free, and no process was still building into a leg
 
 **Cost (counterfactual):** a test written to the residual's literal wording reports WIN-N (`docs/trackers/windows-platform-support.md`) and PV-N (`docs/trackers/provenance-subsystem.md`) as broken — neither declares `entry_prefix`, both work — and its remedy text sends the reader to add declarations the code does not need. I read WIN as live drift for two tool calls before reading the params branch.
 
-**Also found while scouting:** (1) every recipe `id=` in TAXONOMY is `sha256` of this machine's absolute path (verified for 5 of 11 by hashing), so a CI-run join keyed on them resolves nothing — `docs/adrs/2026-09-14-an-id-keyed-on-an-absolute-path-cannot-be-checked-off-the-machine.md`. (2) 5 of 20 `*-session-log.md` files declare no `entry_prefix` (pr-review, structural-edit-gate, local-onnx-embedding, release-promotion, worktree-semantic-search); TAXONOMY's F-N row routes them to prose `append_entry`, which refuses. The CURRENT `docs/templates/session-log.md` routes there too, but ships without frontmatter and tells writers to declare `entry_prefix` first; the `edit_file` route I first attributed to the template is an older copy of it still embedded in `structural-edit-gate-session-log.md` (corrected 2026-09-27 before commit). TAXONOMY's own blockquote already records F/W as an owed decision.
+**Also found while scouting:** (1) every recipe `id=` in TAXONOMY is `sha256` of this machine's absolute path (verified for 5 of 11 by hashing), so a CI-run join keyed on them resolves nothing — `docs/trackers/ledgers/adr/2026-11-23-a-dead-artifact-id-citation-is-refused-at-commit-time-on-the.md`. (2) 5 of 20 `*-session-log.md` files declare no `entry_prefix` (pr-review, structural-edit-gate, local-onnx-embedding, release-promotion, worktree-semantic-search); TAXONOMY's F-N row routes them to prose `append_entry`, which refuses. The CURRENT `docs/templates/session-log.md` routes there too, but ships without frontmatter and tells writers to declare `entry_prefix` first; the `edit_file` route I first attributed to the template is an older copy of it still embedded in `structural-edit-gate-session-log.md` (corrected 2026-09-27 before commit). TAXONOMY's own blockquote already records F/W as an owed decision.
 
 **Fix idea:** assert the CODE contract per recipe shape — prose ⇒ `id_prefix` in the file's declared set; params ⇒ the committed sidecar declares the named `entry_collection` — joined on the row's `Lives in` path, never the id. Leave F/W to the operator's decision.
 
@@ -17718,7 +17718,7 @@ Also seen, not a gap: background children run in their own process group (`proce
 
 **Valid:** dated 2026-10-31
 
-**Observed:** Writing `every_section_citation_in_the_guides_resolves_to_a_heading` (`src/prompts/guide_index.rs`, `55bfa87fb`, for `7579b32b1cd2362f`). The first scanner wanted ` § ` straight after `get_guide("t")`. Four of the five citations in `src/prompts/guides/*.md` write `` `get_guide("t")` § *H* `` with a closing backtick between `)` and the section sign, so the scanner saw one citation. Its only guard was `checked > 0`, which the one visible citation satisfied. The test was green, and a plain grep (`get_guide(...)[^\n]{0,12}§`) had already shown five.
+**Observed:** Writing `every_section_citation_in_the_guides_resolves_to_a_heading` (`src/prompts/guide_index.rs`, `55bfa87fb`, for `614836bd53aac4c7`). The first scanner wanted ` § ` straight after `get_guide("t")`. Four of the five citations in `src/prompts/guides/*.md` write `` `get_guide("t")` § *H* `` with a closing backtick between `)` and the section sign, so the scanner saw one citation. Its only guard was `checked > 0`, which the one visible citation satisfied. The test was green, and a plain grep (`get_guide(...)[^\n]{0,12}§`) had already shown five.
 
 **Caught by:** renaming a cited heading in `librarian-runtime.md` and re-running the lint. The first version stayed green with a heading that no longer existed. Only that mutation on the real corpus showed the blind spot; the synthetic-corpus tests I had written could not, because they used the same form the scanner expected.
 
@@ -17732,7 +17732,7 @@ Also seen, not a gap: background children run in their own process group (`proce
 
 **Valid:** dated 2026-10-31
 
-**Observed:** I claimed bug `20927ccfe293c34e` (status `taken`, my session id) after reading its body and `AttributionEnv`. The next grep showed `engine_env` in `src/tools/run_command/attribution.rs`, a field the bug's Resume says does not exist yet. `git log` had no commit for it and `git status` showed the file modified: a peer, `codescout-5a`, was mid-edit on exactly the bug I had just claimed. The bug was `open` and unclaimed, so its own claim query offered it to me.
+**Observed:** I claimed bug `c8c8040d3735ae4c` (status `taken`, my session id) after reading its body and `AttributionEnv`. The next grep showed `engine_env` in `src/tools/run_command/attribution.rs`, a field the bug's Resume says does not exist yet. `git log` had no commit for it and `git status` showed the file modified: a peer, `codescout-5a`, was mid-edit on exactly the bug I had just claimed. The bug was `open` and unclaimed, so its own claim query offered it to me.
 
 **Cost if missed:** two sessions editing one file for one defect, and a `taken` claim in the catalog that was false for the real owner. Here it cost a claim and release pair on the bug's event log and two cross-session messages. The peer replied that the edit was theirs and asked me to leave the file and bug alone.
 
@@ -17798,7 +17798,7 @@ Also seen, not a gap: background children run in their own process group (`proce
 
 **Valid:** dated 2026-11-01
 
-**Observed:** Brainstorming the policy loop in `scan_provenance` (bug `20927ccfe293c34e`), I first told the user that `attribute-red.py` uses only the owners and so "a leaner path that returns owners only" might serve everyone. The recon of the consumers shows two different needs.
+**Observed:** Brainstorming the policy loop in `scan_provenance` (bug `c8c8040d3735ae4c`), I first told the user that `attribute-red.py` uses only the owners and so "a leaner path that returns owners only" might serve everyone. The recon of the consumers shows two different needs.
 
 - `attribute-red.py` takes `fp.scan(...)`, which is the owners only, and then drops records older than each path's last commit.
 - The `file-provenance.py` CLI (`main`, `scripts/file-provenance.py:1229` onward) takes owners, evidence (`absorbed_writes`), gaps (`relevant_gaps`) and streams (`session_grain_note`). It also uses records OLDER than the floor: `hidden_peer` (line 1351) downgrades MINE to SHARED when a dated peer write precedes the floor. A floor on operations would change its verdicts.
@@ -17864,7 +17864,7 @@ Also seen, not a gap: background children run in their own process group (`proce
 
 **Valid:** dated 2026-11-01
 
-**Observed:** 2026-11-01, the gate for commit `498b84bc4` (bug `20927ccfe293c34e`), run in a clean worktree as the method says. After 19 minutes: Python 1454 passed, clippy, lean and default exit 0, and `GATE EXITS -> FMT=1 FMT_STATE=ownership-refused`. `fmt-mine` named three files `UNKNOWN`: `src/tools/run_command/attribution.rs`, `src/usage/attribution_outcome.rs`, `src/usage/mod.rs`. In the shared tree the same tool named `attribution.rs` `SHARED`, with the line "no record of any session writing this path in the window" for the worktree copy. I read this as: the worktree is another path, and no transcript records a write to it, so ownership cannot be proven there. `rustfmt --check` in the shared tree showed that only lines I wrote needed changes: my tests, and three edit sites made with text edits that matched after normalising indentation.
+**Observed:** 2026-11-01, the gate for commit `498b84bc4` (bug `c8c8040d3735ae4c`), run in a clean worktree as the method says. After 19 minutes: Python 1454 passed, clippy, lean and default exit 0, and `GATE EXITS -> FMT=1 FMT_STATE=ownership-refused`. `fmt-mine` named three files `UNKNOWN`: `src/tools/run_command/attribution.rs`, `src/usage/attribution_outcome.rs`, `src/usage/mod.rs`. In the shared tree the same tool named `attribution.rs` `SHARED`, with the line "no record of any session writing this path in the window" for the worktree copy. I read this as: the worktree is another path, and no transcript records a write to it, so ownership cannot be proven there. `rustfmt --check` in the shared tree showed that only lines I wrote needed changes: my tests, and three edit sites made with text edits that matched after normalising indentation.
 
 **Cost:** a gate whose format lane could not pass, a `rustfmt` run, a 2 m 25 s re-verification in the worktree (format check, `usage::` 108 passed, `run_command::attribution` 40 passed), and a ruling that the full gate was not rerun on the formatted bytes.
 
@@ -17894,7 +17894,7 @@ Also seen, not a gap: background children run in their own process group (`proce
 
 ## F-211 — A plan step that read "make update return a list of topics" hid four coupled changes, and the grammar cannot express the call it names
 
-**Observed:** Resume step 1 of bug `b9eec23561e3299b` says to make `relevant_guide_topic` return an ordered list for a status-changing `update`, then drop three waiver rows and declare `serves: doc.update(...)`. I claimed the bug and scouted before I changed code. The scout found that the step needs four coupled changes, and the plan names one.
+**Observed:** Resume step 1 of bug `dac13505b8e6cb5e` says to make `relevant_guide_topic` return an ordered list for a status-changing `update`, then drop three waiver rows and declare `serves: doc.update(...)`. I claimed the bug and scouted before I changed code. The scout found that the step needs four coupled changes, and the plan names one.
 
 **The plan said:** change `relevant_guide_topic`, delete waivers, declare sections.
 
@@ -17959,7 +17959,7 @@ Also seen, not a gap: background children run in their own process group (`proce
 
 **Pattern:** before planning a move of code between files, grep every test that `include_str!`s the source file and read what it asserts about the file's TEXT, not only about its behaviour.
 
-**What happened:** the approved design for bug `20927ccfe293c34e` (`docs/superpowers/specs/2026-11-04-attribution-write-targets-in-cache-design.md`, CIW-10) moves the write-tool name sets (`CS_WRITE_TOOLS` and others) out of `scripts/file-provenance.py` into a new `scripts/write_targets.py`. Scouting before the plan found `provenance_probes_reference_only_real_tool_names` (`src/server.rs`), which `include_str!`s `scripts/file-provenance.py` alone and requires it to contain `mcp__codescout__{create_file,doc,edit_code,edit_file,run_command}`. A second gate over `*_TOOLS` constants scans every `scripts/*.py`, so that one survives the move; the surface-list test does not.
+**What happened:** the approved design for bug `c8c8040d3735ae4c` (`docs/superpowers/specs/2026-11-04-attribution-write-targets-in-cache-design.md`, CIW-10) moves the write-tool name sets (`CS_WRITE_TOOLS` and others) out of `scripts/file-provenance.py` into a new `scripts/write_targets.py`. Scouting before the plan found `provenance_probes_reference_only_real_tool_names` (`src/server.rs`), which `include_str!`s `scripts/file-provenance.py` alone and requires it to contain `mcp__codescout__{create_file,doc,edit_code,edit_file,run_command}`. A second gate over `*_TOOLS` constants scans every `scripts/*.py`, so that one survives the move; the surface-list test does not.
 
 **Counterfactual:** the move as designed would have removed `create_file`, `edit_code` and `edit_file` from `file-provenance.py`'s text, and the gate would have reported the instrument as blind to three write tools while it was not — a red with a misleading message, found only at gate time after the implementation. The plan now adds `write_targets.py` to that test's surfaces and checks the union.
 
@@ -18306,7 +18306,7 @@ Also seen, not a gap: background children run in their own process group (`proce
 
 **Status:** promoted-to-bug-tracker
 
-**Evidence:** [Exact responses](ecc-integration/evidence/2026-11-10-bfs-identity-dogfood/navigation-range-counterexample.json); bug `4e7ec7bfc047ac7b`, [open record](ledgers/bugs/2026-11-22-symbols-returns-stale-ranges-and-mismatched-bodies-after.md). Forced bounded current-byte reads were used when labels contradicted source. The edit_code tool separately repaired/validated ranges; resulting diffs and compiler results were checked. Cache ownership/root cause remains unestablished; this is outside the current graph fix.
+**Evidence:** [Exact responses](ecc-integration/evidence/2026-11-10-bfs-identity-dogfood/navigation-range-counterexample.json); bug `47383f0c6580a0e4`, [open record](ledgers/bugs/2026-11-22-symbols-returns-stale-ranges-and-mismatched-bodies-after.md). Forced bounded current-byte reads were used when labels contradicted source. The edit_code tool separately repaired/validated ranges; resulting diffs and compiler results were checked. Cache ownership/root cause remains unestablished; this is outside the current graph fix.
 
 ## F-233 — A source-path diff was reported as the whole peer delta
 
@@ -18342,7 +18342,7 @@ Also seen, not a gap: background children run in their own process group (`proce
 
 **Valid:** dated 2026-11-11
 
-**Observed:** 2026-11-11, session `5f715d8f`, HEAD `5bccb5bdf`. Measuring bug `4e7ec7bfc047ac7b` (stale `symbols` ranges) in a scratch crate pinned with `workspace=`, rust-analyzer, default `mux: true`.
+**Observed:** 2026-11-11, session `5f715d8f`, HEAD `5bccb5bdf`. Measuring bug `47383f0c6580a0e4` (stale `symbols` ranges) in a scratch crate pinned with `workspace=`, rust-analyzer, default `mux: true`.
 
 **When:** I had measured that `symbols` resyncs after an external edit (L9-12 after +4 lines) and that `symbol_at` does not. I filed `a73c49456056fb92` as "symbol_at (hover and goto_definition) answers from stale LSP content". Before proposing a fix I scouted the tool-level callers of raw positions.
 
@@ -18352,7 +18352,7 @@ Also seen, not a gap: background children run in their own process group (`proce
 
 **Probable cause:** The 2026-08-11 fix put the check "before the `documentSymbol` request goes out" and did not cover other files or the position-based methods. `didChangeWatchedFiles` appears nowhere in `src` (0 matches).
 
-**Workaround:** Call `symbols(path)` on any file changed outside codescout before relying on `symbol_at` or on `references` locations in that file. I retitled and rewrote the bug, and noted the second round in `4e7ec7bfc047ac7b`.
+**Workaround:** Call `symbols(path)` on any file changed outside codescout before relying on `symbol_at` or on `references` locations in that file. I retitled and rewrote the bug, and noted the second round in `47383f0c6580a0e4`.
 
 **Counterfactual:** A fix scoped to the filed title, resync in `hover` and `goto_definition`, would pass its own test while `references` kept returning a wrong location for another file. A test that drives only `symbol_at` is green on that fix.
 
@@ -18362,7 +18362,7 @@ Also seen, not a gap: background children run in their own process group (`proce
 
 **Limits:** Two tiny crates (one per transport), rust-analyzer, one run per case. Both transports were confirmed in the process tree: the first crate under `codescout mux` (socket), the second under `codescout start` (stdio), and the cross-file `references` staleness reproduced on both. On stdio `symbol_at` on the changed file raised a raw `-32603 Invalid offset … (line index length: 51)`, the old file's byte length. A same-length rewrite of a second file was not run for `references`. `call_graph` never listed `other.rs::use_it` in either state, so it neither shows nor rules out the staleness; that omission was not investigated.
 
-**Fix idea / Pointer:** bug `a73c49456056fb92` (fixed by `43c4ca9df`; `unverified` still set for what the tests do not cover). The same staleness reaches a write: `edit_code rename` overwrote the wrong bytes of a second file and returned `ok` (bug `58a45860b802a477`, measured later the same day on both transports, with a control, fixed by the same commit). Related: `4e7ec7bfc047ac7b`, F-232, archived `2026-08-11-symbols-stale-after-external-git-checkout`.
+**Fix idea / Pointer:** bug `a73c49456056fb92` (fixed by `43c4ca9df`; `unverified` still set for what the tests do not cover). The same staleness reaches a write: `edit_code rename` overwrote the wrong bytes of a second file and returned `ok` (bug `58a45860b802a477`, measured later the same day on both transports, with a control, fixed by the same commit). Related: `47383f0c6580a0e4`, F-232, archived `2026-08-11-symbols-stale-after-external-git-checkout`.
 
 ---
 
@@ -18410,7 +18410,7 @@ Also seen, not a gap: background children run in their own process group (`proce
 
 **Valid:** dated 2026-11-12
 
-**Observed:** 2026-11-12, session `5f715d8f`, read at 12:30 UTC, tree at `e610be3a2` plus peers' later commits. Reading `.codescout/usage.db` by session and hour for bug `20927ccfe293c34e`, the read its previous section asked for, after the operator had raised `ATTRIBUTION_TIMEOUT_DEFAULT` from 30 s to 60 s (`31d138b1a8ef797d735cfee7cf1df3bb22a2d259`).
+**Observed:** 2026-11-12, session `5f715d8f`, read at 12:30 UTC, tree at `e610be3a2` plus peers' later commits. Reading `.codescout/usage.db` by session and hour for bug `c8c8040d3735ae4c`, the read its previous section asked for, after the operator had raised `ATTRIBUTION_TIMEOUT_DEFAULT` from 30 s to 60 s (`31d138b1a8ef797d735cfee7cf1df3bb22a2d259`).
 
 **When:** that decision rested on a read that counted six `timed_out` attribution rows. Earlier the same day I had run `scratchpad/burn.py` (64 busy processes, one per core) four times, 280 s, 420 s, 400 s and 1500 s (stopped after 5 min 14 s), to reproduce a load-sensitive flake in my own LSP tests.
 
@@ -18420,7 +18420,7 @@ Also seen, not a gap: background children run in their own process group (`proce
 
 **Probable cause:** the `usage.db` row carries no load figure and no binary id, and no query joins it with the background-job records. I found the windows only by reading this session's transcript, and then confirmed them in the records of the background jobs (`~/.cache/cc-tmp/codescout-bg/*.json`, fields `started_at`, `finished_at`, `command`), which match to the second. So my instrument wrote into what it measured: `burn.py` lengthened the latency of other sessions' calls, and those calls are the data. A foreground command leaves no record at all.
 
-**Workaround:** before a read of `usage.db` latencies counts a slow or timed-out row, list the background-job records that overlap its `called_at` minus `attribution_ms`; the query is in the bug record (`20927ccfe293c34e`, the section "Read of usage.db by session and hour"). Run a deliberate load job with `run_in_background=true`, so that it leaves a record.
+**Workaround:** before a read of `usage.db` latencies counts a slow or timed-out row, list the background-job records that overlap its `called_at` minus `attribution_ms`; the query is in the bug record (`c8c8040d3735ae4c`, the section "Read of usage.db by session and hour"). Run a deliberate load job with `run_in_background=true`, so that it leaves a record.
 
 **Counterfactual:** a read that counted the six rows without the overlay would have read my load as evidence that the ceiling was the limit, which is what the 60 s decision did. I cannot say the decision is wrong: the scan is slow without load too (8 to 14 s alone, 20 to 25 s for an hour on 2026-11-12 that I could not explain).
 
@@ -18430,7 +18430,7 @@ Also seen, not a gap: background children run in their own process group (`proce
 
 **Limits:** one machine, one `usage.db`, read at 12:30 UTC. The overlay uses the time the row was recorded, taken as the end of the call (checked: each timed-out call started 30 s earlier, inside the window). The load of other sessions was read from background-job records only, so a foreground job is invisible. The scans were not re-run without load. The cost to others is also unmeasured: my four runs, 5 to 7 minutes each, slowed the red hints of whoever scanned then.
 
-**Fix idea / Pointer:** bug `20927ccfe293c34e` (the section records this and corrects its first wording, which said a load job should write its window somewhere; the record already exists). Not done, and the operator's choice: join `usage.db` rows with background-job records in the read query, or store a load figure per row. Related: the seam class "instruments that write into what they measure" in the reconnaissance skill; `5f715d8f`'s earlier flake work in `a73c49456056fb92`.
+**Fix idea / Pointer:** bug `c8c8040d3735ae4c` (the section records this and corrects its first wording, which said a load job should write its window somewhere; the record already exists). Not done, and the operator's choice: join `usage.db` rows with background-job records in the read query, or store a load figure per row. Related: the seam class "instruments that write into what they measure" in the reconnaissance skill; `5f715d8f`'s earlier flake work in `a73c49456056fb92`.
 
 ---
 
@@ -18583,7 +18583,7 @@ Also seen, not a gap: background children run in their own process group (`proce
 
 **Lesson:** A decision record that names a cost should carry its measurement. The time to the first answer is cheap to measure and was measurable before recommending.
 
-**Status:** promoted-to-bug-tracker: `docs/trackers/ledgers/bugs/2026-11-22-the-language-server-a-linked-worktree-gets-answers-its-first.md` (`47e51f455165c4ed`).
+**Status:** promoted-to-bug-tracker: `docs/trackers/ledgers/bugs/2026-11-22-the-language-server-a-linked-worktree-gets-answers-its-first.md` (`83450f3ddefa7387`).
 
 ## W-161 — Drive the old and the new binary through one MCP client against a scratch repo
 

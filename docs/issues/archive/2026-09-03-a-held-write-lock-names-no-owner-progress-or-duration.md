@@ -170,7 +170,7 @@ than inventing a holder.
 
 ### This is `IC-17` layer 2 at a site the ADR does not list
 
-`docs/trackers/ledgers/adr/2026-11-23-contention-between-sessions-is-cut-at-the-artifact-one-file.md` decides *"give every
+`docs/adrs/2026-09-02-isolate-what-is-cheap-own-what-is-shared.md (deleted; git log --all -- docs/adrs/2026-09-02-isolate-what-is-cheap-own-what-is-shared.md finds it)` decides *"give every
 remaining shared resource an owner field, on the model of `.git/session-stage-log`"* and
 enumerates `target/` and the active project. `.codescout/write.lock` was absent from that
 list and was the cheapest of the three. The ADR's § *Sites* now names it.

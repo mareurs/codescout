@@ -140,7 +140,7 @@ these are already the master-side SHAs — no second SHA to record.
 
 This answers the § Resume seam question as: **`DenseEmbedder` gains a
 document-side method**, not a flag on the adapter. It also adds **no new prefix
-policy**, which is what ADR `docs/trackers/ledgers/adr/2026-11-23-codescout-embed-owns-the-remote-dense-embedding-transport.md`
+policy**, which is what ADR `docs/adrs/2026-07-25-embedding-transport-boundary.md (deleted; git log --all -- docs/adrs/2026-07-25-embedding-transport-boundary.md finds it)`
 contract 3 warns against — it adds the missing query-vs-document *side*
 distinction that both existing policies already assume.
 
@@ -238,6 +238,6 @@ One query, not a benchmark — cited as evidence the vectors changed, not as a
 measured recall improvement.
 ## References
 
-- ADR: `docs/trackers/ledgers/adr/2026-11-23-codescout-embed-owns-the-remote-dense-embedding-transport.md` (contract 3)
+- ADR: `docs/adrs/2026-07-25-embedding-transport-boundary.md (deleted; git log --all -- docs/adrs/2026-07-25-embedding-transport-boundary.md finds it)` (contract 3); the decision is now `docs/trackers/ledgers/adr/2026-11-23-codescout-embed-owns-the-remote-dense-embedding-transport.md`
 - Benchmark: `docs/manual/src/concepts/retrieval-stack.md` § Dense embedder
 - Found during: Task 7 review, `docs/superpowers/plans/2026-08-11-local-onnx-embedding-query-path.md`

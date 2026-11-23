@@ -634,7 +634,7 @@ from the derive sites, not executed"* — and the first attempt to execute it in
 **Expected:** that an injected top-level key reaching a librarian tool would be REFUSED,
 because `deny_unknown_fields` appears at 42 sites concentrated there. That claim is in
 `PRINCIPAL_ARG_KEY`'s doc comment, in `call_tool_inner`'s comment, in
-`docs/trackers/ledgers/adr/2026-11-23-a-subagent-is-a-principal-its-identity-is-the-session-id.md` (*"the strip point is forced"*), and
+`docs/adrs/2026-09-14-a-subagent-is-a-principal.md (deleted; git log --all -- docs/adrs/2026-09-14-a-subagent-is-a-principal.md finds it)` (*"the strip point is forced"*), and
 is F-4's whole hazard.
 
 **Got:** it is silently ignored. Two measurements through `call_tool_inner`:
@@ -678,7 +678,7 @@ number and not the unit, and the number was doing load-bearing work in an ADR.
 ADR, two code comments and a tracker entry, and it would have been quoted forward by
 every reader of any of them. F-4's hazard is materially smaller than filed.
 
-**Status:** fixed-verified (2026-11-04) — the ADR's strip-point bullet now carries the corrected form ("**Corrected 2026-09-14** — this bullet originally read …", `docs/trackers/ledgers/adr/2026-11-23-a-subagent-is-a-principal-its-identity-is-the-session-id.md:153`) and F-4 is `superseded` by this entry. Re-checked during the `F-19` audit. Was: open — F-4 and the ADR still carry the overstated form; corrected in code
+**Status:** fixed-verified (2026-11-04) — the ADR's strip-point bullet now carries the corrected form ("**Corrected 2026-09-14** — this bullet originally read …", `docs/adrs/2026-09-14-a-subagent-is-a-principal.md (deleted; git log --all -- docs/adrs/2026-09-14-a-subagent-is-a-principal.md finds it)`, line 153) and F-4 is `superseded` by this entry. Re-checked during the `F-19` audit. Was: open — F-4 and the ADR still carry the overstated form; corrected in code
 only so far.
 
 **Valid:** dated 2026-09-14

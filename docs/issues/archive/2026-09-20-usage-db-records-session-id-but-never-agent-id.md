@@ -21,7 +21,7 @@ severity: medium
 
 ## Summary
 
-`docs/trackers/ledgers/adr/2026-11-23-a-subagent-is-a-principal-its-identity-is-the-session-id.md` decides that **"A principal is `(session_id,
+`docs/adrs/2026-09-14-a-subagent-is-a-principal.md (deleted; git log --all -- docs/adrs/2026-09-14-a-subagent-is-a-principal.md finds it)` decides that **"A principal is `(session_id,
 agent_id)`."** `usage.db`'s `tool_calls` table records `session_id` and `cc_session_id` and has no
 `agent_id` column. The server resolves the agent id 84 lines before it constructs the recorder and
 does not pass it. Every per-principal figure derived from this table silently merges a parent with
@@ -223,7 +223,7 @@ evaluated against telemetry that does not.
 
 ## References
 
-- `docs/trackers/ledgers/adr/2026-11-23-a-subagent-is-a-principal-its-identity-is-the-session-id.md` — the decision this table does not implement.
+- `docs/adrs/2026-09-14-a-subagent-is-a-principal.md (deleted; git log --all -- docs/adrs/2026-09-14-a-subagent-is-a-principal.md finds it)` — the decision this table does not implement (now `docs/trackers/ledgers/adr/2026-11-23-a-subagent-is-a-principal-its-identity-is-the-session-id.md`).
   Read its *Decision* and *What the wire actually carries* sections; the measurement is what makes
   this a defect rather than a design preference.
 - `docs/issues/archive/2026-08-16-usage-db-attributes-calls-to-a-shared-session-id-file.md` — the

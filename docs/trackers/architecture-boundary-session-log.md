@@ -210,7 +210,7 @@ were deliberately made to differ.
 
 **Valid:** dated 2026-09-21
 
-**Observed:** ADR `d66562ed420391a8` argued its central cheapness claim — that a derived row's id survives a catalog loss — from `append_entry.rs:294-324`, a three-input allocator whose durable input is a committed frontmatter high-water mark. The range is real and the description of it is accurate. It is also in the **wrong branch**: `:183` opens the prose-ledger path and `:294-324` sits inside it.
+**Observed:** ADR `docs/adrs/2026-09-21-tracker-state-splits-by-recoverability-not-by-shape.md (deleted; git log --all -- docs/adrs/2026-09-21-tracker-state-splits-by-recoverability-not-by-shape.md finds it)` argued its central cheapness claim — that a derived row's id survives a catalog loss — from `append_entry.rs:294-324`, a three-input allocator whose durable input is a committed frontmatter high-water mark. The range is real and the description of it is accurate. It is also in the **wrong branch**: `:183` opens the prose-ledger path and `:294-324` sits inside it.
 
 A params row takes a different allocator, `augmentation.rs:770-772`:
 
@@ -254,7 +254,7 @@ It never reads `entry_high_water_*`. Measured in a scratch ledger after four `DR
 
 **Valid:** dated 2026-09-21
 
-**Observed:** To upgrade ADR `d66562ed420391a8`'s three remembered incidents into a population, I designed a census on a retroactive fingerprint: `entry_high_water_<PREFIX>` in frontmatter never decreases, so `high_water − live_count` should name entries that were allocated and are gone.
+**Observed:** To upgrade ADR `docs/adrs/2026-09-21-tracker-state-splits-by-recoverability-not-by-shape.md (deleted; git log --all -- docs/adrs/2026-09-21-tracker-state-splits-by-recoverability-not-by-shape.md finds it)`'s three remembered incidents into a population, I designed a census on a retroactive fingerprint: `entry_high_water_<PREFIX>` in frontmatter never decreases, so `high_water − live_count` should name entries that were allocated and are gone.
 
 The mark has **one production writer.** `references(upsert_int_line)` returns 8 sites: the definition, **6 test calls**, and one production caller — `augmentation.rs:1507`, inside `allocate_entry_id`, the **prose** branch, entered only when `entry_collection` is absent (`append_entry.rs:183`). The params allocator (`augmentation.rs:770-771`) writes neither the mark nor a reservation.
 

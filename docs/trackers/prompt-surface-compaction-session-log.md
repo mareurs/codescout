@@ -490,7 +490,7 @@ with no trailing section has nothing after the insertion point to name.
 
 **Probable cause:** not a defect in the safety reasoning — `append_entry.rs:106-110`
 refuses to infer placement on purpose, citing
-`docs/trackers/ledgers/adr/2026-11-23-a-tool-repairs-an-input-with-one-correct-reading-runs-it-and.md` ("a write accepts an
+`docs/adrs/2026-07-10-repair-and-continue-input-handling.md (deleted; git log --all -- docs/adrs/2026-07-10-repair-and-continue-input-handling.md finds it)` ("a write accepts an
 explicit target and never infers one"). The gap is that *append at end* is an
 **explicit** target too, and the API has no way to say it. The trio-or-nothing guard
 then makes the path all-or-nothing rather than degrading.
@@ -2221,7 +2221,7 @@ and `docs/superpowers/plans/2026-09-10-parameter-alias-collapse.md` (nine tasks,
 committed `782446d7` + `cb5afa36`), and chose `warning` as the advisory field — deriving it from
 `Guidance`'s doc comment in `src/tools/core/types.rs`.
 
-All of it was already decided. `docs/trackers/ledgers/adr/2026-11-23-a-tool-repairs-an-input-with-one-correct-reading-runs-it-and.md` is
+All of it was already decided. `docs/adrs/2026-07-10-repair-and-continue-input-handling.md (deleted; git log --all -- docs/adrs/2026-07-10-repair-and-continue-input-handling.md finds it)` is
 **accepted**, deciders "Marius (with the Architecture Snow Lion)", and its Decision is the
 operator's request verbatim: *repair the input, execute, return the result, attach an advisory
 correction note — never `RecoverableError`*. Its Context cites a 72-DB / ~152k-call `usage.db`

@@ -106,7 +106,7 @@ Two findings from this class were fixed during the extractor work, both confirme
 genuine before editing, which is what establishes that the rest are worth the same
 treatment rather than more lint-tuning:
 
-- `docs/trackers/ledgers/adr/2026-11-23-the-sqlite-vec-artifact-vector-table-stays-one-shared-table.md` cited
+- `docs/adrs/2026-07-20-artifact-vec-shared-catalog-boundary.md (deleted; git log --all -- docs/adrs/2026-07-20-artifact-vec-shared-catalog-boundary.md finds it)` cited
   `docs/issues/archive/2026-06-14-librarian-artifact-index-port-to-qdrant.md`; `ls` confirmed
   the file lives at `docs/issues/archive/…`. Fixed by correcting the path.
 - `CLAUDE.md` cited `docs/issues/2026-03-24-kotlin-lsp-concurrent-instances.md`.

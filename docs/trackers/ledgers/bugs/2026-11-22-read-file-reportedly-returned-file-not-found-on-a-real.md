@@ -146,7 +146,7 @@ never occurred to verify it against):
   markdown route.
 - `src/util/path_security.rs:283-325` (`validate_read_path`) — read in full;
   no git-status/tracked-file check present.
-- `docs/trackers/ledgers/adr/2026-11-23-a-negative-result-names-the-scope-it-examined-and-stays.md:42` and
+- `docs/adrs/2026-08-27-negative-results-name-their-scope.md (deleted; git log --all -- docs/adrs/2026-08-27-negative-results-name-their-scope.md finds it)`, line 42, and
   `docs/trackers/bug-fix-session-log.md:7199` — prior, confirmed, *different*
   mechanism (`default_workspace_root` reassignment by a subagent) producing
   the same error string.
@@ -229,7 +229,7 @@ If this bug recurs:
 - `src/tools/read_file.rs:573-594` (`read_file_text`)
 - `src/tools/markdown/read_markdown.rs:76` (`resolve_markdown_source`)
 - `src/util/path_security.rs:283-325` (`validate_read_path`)
-- `docs/trackers/ledgers/adr/2026-11-23-a-negative-result-names-the-scope-it-examined-and-stays.md` (row citing fix `76e287f8`)
+- `docs/adrs/2026-08-27-negative-results-name-their-scope.md (deleted; git log --all -- docs/adrs/2026-08-27-negative-results-name-their-scope.md finds it)` (row citing fix `76e287f8`); the decision is now `docs/trackers/ledgers/adr/2026-11-23-a-negative-result-names-the-scope-it-examined-and-stays.md`
 - `docs/trackers/bug-fix-session-log.md:7199`
 - Related, distinct bugs found via ledger search: `4a154d7effff259b` (open),
   `79b0a012716ff390` (archived, fixed)
