@@ -9,6 +9,7 @@ import importlib.util
 import json
 import struct
 import sys
+import time
 import types
 from pathlib import Path
 
@@ -487,29 +488,29 @@ def test_f9_a_relative_link_beside_a_literal_path_is_still_found(verb):
 def test_read_text_returns_a_utf_8_file(verb, tmp_path):
     f = tmp_path / "a.txt"
     f.write_bytes("héllo\n".encode())
-    assert verb._read_text(str(f)) == "héllo\n"
+    assert verb.read_text(str(f)) == "héllo\n"
 
 
 def test_read_text_skips_a_binary_file(verb, tmp_path):
     f = tmp_path / "a.bin"
     f.write_bytes(b"abc\0def")
-    assert verb._read_text(str(f)) is None
+    assert verb.read_text(str(f)) is None
 
 
 def test_read_text_skips_latin_1_text(verb, tmp_path):
     f = tmp_path / "a.txt"
     f.write_bytes("caf\xe9 \xff\n".encode("latin-1"))
-    assert verb._read_text(str(f)) is None
+    assert verb.read_text(str(f)) is None
 
 
 def test_read_text_skips_a_file_over_2_mb(verb, tmp_path):
     f = tmp_path / "big.txt"
     f.write_bytes(b"a" * (2 * 1024 * 1024 + 1))
-    assert verb._read_text(str(f)) is None
+    assert verb.read_text(str(f)) is None
 
 
 def test_read_text_skips_a_missing_file(verb, tmp_path):
-    assert verb._read_text(str(tmp_path / "nope.txt")) is None
+    assert verb.read_text(str(tmp_path / "nope.txt")) is None
 
 
 def test_the_box_folder_comes_from_the_door(verb):
@@ -562,3 +563,105 @@ def test_tracked_paths_accepts_other_extensions(verb, tmp_path):
     ext = b"TREE" + struct.pack(">I", 4) + b"abcd"
     write_index(tmp_path / ".git", build_index(2, [("a.txt", False)], ext))
     assert verb.tracked_paths(str(tmp_path)) == ["a.txt"]
+
+
+# -- final fix wave ----------------------------------------------------------------------------
+
+
+def test_f6_a_move_hands_both_paths_over_in_repair(verb):
+    text = "alpha\n"
+    found = run(verb, [doc("2026-11-01-a", anchors=[anchor("src/old/lib.rs", text)])], {"src/new/lib.rs": text})
+    assert codes(found) == ["F6"]
+    assert found[0].repair == {"from": "src/old/lib.rs", "to": "src/new/lib.rs"}
+
+
+def test_f6_by_hand_names_the_anchor_and_no_new_path(verb):
+    found = run(verb, [doc("2026-11-01-a", anchors=[anchor("src/old/lib.rs#thing")])], {})
+    assert codes(found) == ["F6"]
+    assert found[0].repair == {"from": "src/old/lib.rs#thing", "to": None}
+
+
+def test_f6_a_file_with_another_basename_and_the_same_hash_is_not_a_move(verb):
+    text = "alpha\n"
+    found = run(verb, [doc("2026-11-01-a", anchors=[anchor("src/old/lib.rs", text)])], {"src/new/other.rs": text})
+    assert codes(found) == ["F6"]
+    assert "re-anchor by hand" in found[0].text and "moved to" not in found[0].text
+    assert found[0].repair["to"] is None
+
+
+@pytest.mark.parametrize("status", ["superseded", "dropped"])
+def test_f3_and_f6_skip_an_ended_entry(verb, status):
+    big = "line\n" * 501
+    files = {"src/big.rs": big}
+    anchors = [anchor("src/big.rs", big), anchor("src/gone.rs")]
+    body = "**Scope:** x\n**Superseded by:** [[2026-11-02-b]]\n"
+    live = doc("2026-11-01-a", anchors=anchors, body=body)
+    assert sorted(codes(run(verb, [live], files))) == ["F3", "F6"]
+    ended = doc("2026-11-01-a", status=status, anchors=anchors, body=body)
+    assert run(verb, [ended], files) == []
+
+
+def test_a_codescout_error_prints_not_done_and_exits_2(verb, tmp_path, monkeypatch, capsys):
+    write_index(tmp_path / ".git", build_index(2, []))
+    monkeypatch.setenv("CODESCOUT_PROJECT", str(tmp_path))
+
+    def boom(**filters):
+        raise verb.codescout.CodescoutError("door shut")
+
+    verb.fake.doc.find_iter = boom
+    assert verb.main([]) == 2
+    assert capsys.readouterr().out.startswith("NOT DONE — codescout failed: door shut")
+
+
+def test_entries_leave_out_a_copy_of_the_box_under_a_worktree(verb):
+    real = doc("2026-11-01-a")
+    copy = doc("2026-11-01-b")
+    copy["abs_path"] = f"{ROOT}/.worktrees/x/{BOX_DIR}/2026-11-01-b.md"
+    verb.fake.docs.update({real["id"]: real, copy["id"]: copy})
+    assert [verb.key_of(d) for d in verb.entries(ROOT)] == ["2026-11-01-a"]
+
+
+def test_the_find_filter_and_the_readme_path_follow_the_box_folder(verb):
+    other = "elsewhere/decisions"
+    verb.fake.box.dir = lambda: other
+    inside, outside = doc("2026-11-01-a"), doc("2026-11-01-b")
+    inside["abs_path"] = f"{ROOT}/{other}/2026-11-01-a.md"
+    verb.fake.docs.update({inside["id"]: inside, outside["id"]: outside})
+    seen = []
+
+    def find_iter(*, page=200, **filters):
+        seen.append(filters)
+        readme = {"id": "readme-id", "title": "x", "status": "active", "abs_path": f"{ROOT}/{other}/readme.md"}
+        return iter([readme] + [{k: d[k] for k in ("id", "title", "status", "abs_path")} for d in (inside, outside)])
+
+    verb.fake.doc.find_iter = find_iter
+    assert [verb.key_of(d) for d in verb.entries(ROOT)] == ["2026-11-01-a"]
+    assert f'"{other}/"' in json.dumps(seen)
+    text = "line\n" * 11
+    files = {
+        f"{other}/readme.md": "Anchor line limit: 10.\n",
+        f"{BOX_DIR}/readme.md": "Anchor line limit: 100.\n",
+        "src/m.rs": text,
+    }
+    assert codes(run(verb, [doc("2026-11-01-a", anchors=[anchor("src/m.rs", text)])], files)) == ["F3"]
+
+
+def test_old_adr_scans_a_long_run_of_path_characters_in_linear_time(verb):
+    text = "/a" * 100_000 + "adrs/"
+    start = time.perf_counter()
+    found = run(verb, [], {"docs/x.md": text})
+    assert time.perf_counter() - start < 2
+    assert found == []
+
+
+@pytest.mark.parametrize(
+    "text,want",
+    [
+        ("../adrs/2026-01-01-x.md", "../adrs/2026-01-01-x.md"),
+        ("docs/adrs/2026-01-01-x.md", "docs/adrs/2026-01-01-x.md"),
+        ("(adrs/2026-01-01-x.md)", "adrs/2026-01-01-x.md"),
+        ("foo-adrs/2026-01-01-x.md", None),
+    ],
+)
+def test_old_adr_matches_a_path_and_not_a_longer_name(verb, text, want):
+    assert [m.group(0) for m in verb.OLD_ADR.finditer(text)] == ([want] if want else [])

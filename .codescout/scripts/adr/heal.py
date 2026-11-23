@@ -17,10 +17,13 @@ Printed, never written (`not healed <entry>: ...`):
 Heal never closes, reaffirms or supersedes an entry and never rewrites the text of a decision. It
 prints `nothing to heal` when there is nothing to do. Exit 0; 2 with `NOT DONE — <reason>` when the
 git index or codescout cannot be read, or the door refuses a write.
+
+It takes what it acts on from `Finding.repair` (see `check.py`), never from the text of a finding: F7
+`{"successor": <key>}`, F6 `{"from": <anchor target>, "to": <moved path or None>}`, where `None` is
+the by-hand case.
 """
 import importlib.util
 import os
-import re
 import shlex
 import sys
 from pathlib import Path
@@ -31,9 +34,6 @@ import codescout
 _spec = importlib.util.spec_from_file_location("adr_check", Path(__file__).resolve().with_name("check.py"))
 check = importlib.util.module_from_spec(_spec)
 _spec.loader.exec_module(check)
-
-MOVED = re.compile(r"^the anchor (.+) is not tracked; moved to (.+): re-set the anchor")
-BY_HAND = re.compile(r"^the anchor (.+) is not tracked: re-anchor by hand")
 
 
 def _reaffirm_line(doc, moves, by_hand):
@@ -48,7 +48,7 @@ def _reaffirm_line(doc, moves, by_hand):
             + (f" ({moved})" if moved else "")
             + "; the door cannot rewrite anchors, so reaffirm only after every anchor is re-set"
         )
-    targets = [moves.get(target, target) for target, _digest in check._anchors(doc)]
+    targets = [moves.get(target, target) for target, _digest in check.anchors(doc)]
     flags = " ".join(f"--anchor {shlex.quote(t)}" for t in targets)
     return (
         f"not healed {key}: anchor {moved}; the door cannot rewrite anchors. "
@@ -68,19 +68,17 @@ def plan(docs, found):
                 anchors[f.entry] = ({}, [])
                 actions.append(("anchors", f.entry))
             moves, by_hand = anchors[f.entry]
-            match = MOVED.match(f.text)
-            if match:
-                moves[match.group(1)] = match.group(2)
+            if f.repair["to"]:
+                moves[f.repair["from"]] = f.repair["to"]
             else:
-                hand = BY_HAND.match(f.text)
-                by_hand.append(hand.group(1) if hand else f.text)
+                by_hand.append(f.repair["from"])
     return [
         ("print", _reaffirm_line(by_key[a[1]], *anchors[a[1]])) if a[0] == "anchors" else a
         for a in actions
     ]
 
 
-def main(argv=None, read=None):
+def main(argv=None):
     args = sys.argv[1:] if argv is None else argv
     if args not in ([], ["--dry-run"]):
         print(f"{check.REFUSAL}usage: heal [--dry-run]")
@@ -89,7 +87,7 @@ def main(argv=None, read=None):
     root = os.environ.get("CODESCOUT_PROJECT") or os.getcwd()
     try:
         docs = check.entries(root)
-        found = check.findings(root, docs, check.tracked_paths(root), read or check._read_text)
+        found = check.findings(root, docs, check.tracked_paths(root), check.read_text)
         actions = plan(docs, found)
         for action in actions:
             if action[0] == "print":

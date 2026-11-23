@@ -1,8 +1,11 @@
 """Tests for `heal.py` of the `adr` box: the one repair it writes and the one it only prints.
 
 `heal.py` loads `check.py` beside it by path. A fake `codescout` module in `sys.modules` holds the
-entries of the box in a dict and records every `doc.update`; its `box.close` and `run` raise, so a
-test sees at once when `heal` closes, reaffirms or supersedes.
+entries of the box in a dict and records every `doc.update`. Its `doc.create`, `box.close` and `run`
+raise, and its `doc.update` refuses a patch with any key but `body`, so a test sees at once when `heal`
+creates or closes an entry, changes more than a body, or runs a command (the only way to reaffirm or
+supersede). The fixture replaces `check.read_text` and `check.tracked_paths` with lookups in the
+module's `files` (absolute path to text) and `tracked` (relative paths).
 """
 import hashlib
 import importlib.util
@@ -85,6 +88,7 @@ def verb(monkeypatch):
     module.files = {}
     module.tracked = []
     module.check.tracked_paths = lambda root: list(module.tracked)
+    module.check.read_text = lambda path: module.files.get(path)
     return module
 
 
@@ -112,7 +116,7 @@ def plant(verb, *docs):
 
 
 def run(verb, argv=None, capsys=None):
-    code = verb.main(argv, read=lambda path: verb.files.get(path))
+    code = verb.main(argv)
     return code, capsys.readouterr().out
 
 
@@ -256,11 +260,12 @@ def test_a_hash_matching_two_files_is_by_hand_and_not_healed(verb, capsys):
 
 def test_the_printed_command_quotes_the_key_and_targets(verb, capsys):
     text = "fn a() {}\n"
-    plant(verb, doc("pick", anchors=[f"old/a b.rs sha256:{sha(text.rstrip())}"]))
+    plant(verb, doc("pick it", anchors=[f"old/a b.rs sha256:{sha(text.rstrip())}"]))
     verb.tracked = ["new/a b.rs"]
     verb.files = {f"{ROOT}/new/a b.rs": text}
     code, out = run(verb, [], capsys)
-    assert "--anchor 'new/a b.rs'" in out
+    assert out.startswith("not healed pick it: anchor old/a b.rs moved to new/a b.rs;")
+    assert out.rstrip().endswith("codescout box adr reaffirm 'pick it' --anchor 'new/a b.rs'")
 
 
 def test_an_unknown_argument_refuses_with_exit_2(verb, capsys):

@@ -8,12 +8,13 @@ Findings:
   - F1  a `decision` that is `proposed` or `adopted`, or a `proposal` that is `accepted` or `superseded`.
   - F2  an `accepted` decision with no anchors and no `**Unanchored:** <why>` line: decided, not built.
   - F3  a whole-file anchor on a tracked file of more lines than the limit (`Anchor line limit: N.` in
-        the readme, default 500): anchor `path#symbol` instead.
+        the readme, default 500): anchor `path#symbol` instead. Entries in force only.
   - F4  a `proposal` with no `revisit_by` (a passed date is reported by the core as `revisit_due`).
   - F5  a decision in force with no `**Scope:**` line.
   - F6  a whole-file anchor whose path is not tracked: "moved to X" when exactly one tracked file with
         the same basename has the recorded hash, otherwise "re-anchor by hand". A missing
-        `path#symbol` or `path#heading` anchor is always "re-anchor by hand".
+        `path#symbol` or `path#heading` anchor is always "re-anchor by hand". Entries in force only:
+        an entry is in force unless it is `superseded` or `dropped` (an `adopted` one is in force).
   - F7  a `superseded` entry with no `**Superseded by:**` line; repairable when exactly one entry's
         `**Supersedes:**` line names it.
   - F8  a tracked file outside the evidence that cites a `superseded` or `dropped` entry by `[[key]]`
@@ -26,6 +27,14 @@ Evidence, never scanned: tracked files under `docs/research/evidence/`,
 `docs/trackers/ecc-integration/evidence/` and `.codescout/audit/`, files ending in `.jsonl`,
 `CHANGELOG.md`, and files under `docs/evals/data/` that do not end in `.md`. F8 and F9 also skip this
 box's own folder and files over 2 MB, binary files and `NOT_CITATIONS`.
+
+The entries are the documents whose path, relative to the project root, starts with the folder of the
+box (`codescout.box.dir()`), the readme left out; a copy under `.worktrees/` is not one.
+
+For `heal.py`, which loads this script by path: `entries`, `findings`, `tracked_paths`, `read_text`,
+`anchors`, `key_of`, `Refusal` and `REFUSAL`. An F6 finding carries `repair={"from": <anchor target>,
+"to": <the moved path, or None when it is re-anchored by hand>}`; an F7 finding with one successor
+carries `repair={"successor": <key>}`, and with none `repair=None`.
 
 Exit codes: 1 when a finding that is not a note exists, 0 otherwise (nothing printed on a clean box),
 2 with `NOT DONE — <reason>` when the git index or codescout cannot be read.
@@ -52,7 +61,8 @@ EVIDENCE_FILES = ("CHANGELOG.md",)
 EVIDENCE_DATA_DIR = "docs/evals/data/"
 
 # Any path that ends in `adrs/<date>-<slug>.md`: `docs/adrs/...` and relative links like `../adrs/...`.
-OLD_ADR = re.compile(r"(?<![\w-])(?:[\w./-]*/)?adrs/\d{4}-\d{2}-\d{2}-[a-z0-9-]+\.md")
+# The lookbehind holds every character of the run, so a run is tried only from its start: linear time.
+OLD_ADR = re.compile(r"(?<![\w./-])(?:[\w./-]*/)?adrs/\d{4}-\d{2}-\d{2}-[a-z0-9-]+\.md")
 DELETED_NOTE = re.compile(r"\s*\(deleted; git log --all -- (\S+?) finds it\)")
 LINE_LIMIT = re.compile(r"Anchor line limit: (\d+)\.")
 
@@ -123,7 +133,7 @@ def parse_anchor(item):
     return (target, digest) if mark else (item.strip(), "")
 
 
-def _read_text(path):
+def read_text(path):
     """The text of a file, or None when it is missing, over 2 MB, binary or not UTF-8."""
     try:
         with open(path, "rb") as handle:
@@ -205,13 +215,23 @@ def key_of(doc):
     return os.path.splitext(os.path.basename(doc["abs_path"]))[0]
 
 
+def _relative(abs_path, root):
+    """`abs_path` relative to `root`, `/`-separated; both resolved, so a symlinked root still matches."""
+    rel = os.path.relpath(os.path.realpath(abs_path), os.path.realpath(root))
+    return rel.replace(os.sep, "/")
+
 def entries(root):
-    """Each entry of the box in full, the readme left out."""
-    rows = codescout.doc.find_iter(filter={"rel_path": {"contains": _box_dir() + "/"}})
+    """Each entry of the box in full, the readme left out.
+
+    The door's `rel_path` filter is a substring match, so it also finds copies of the box under
+    `.worktrees/`; only a path that starts with the box folder, relative to `root`, is kept."""
+    box = _box_dir() + "/"
+    rows = codescout.doc.find_iter(filter={"rel_path": {"contains": box}})
     docs = [
         codescout.doc.get(id=row["id"], full=True)
         for row in rows
-        if os.path.basename(row["abs_path"]) != "readme.md"
+        if _relative(row["abs_path"], root).startswith(box)
+        and os.path.basename(row["abs_path"]) != "readme.md"
     ]
     return sorted(docs, key=key_of)
 
@@ -234,7 +254,7 @@ def _in_force(doc):
     return doc.get("status") not in ENDED
 
 
-def _anchors(doc):
+def anchors(doc):
     return [parse_anchor(a) for a in (_extra(doc).get("anchors") or [])]
 
 
@@ -267,7 +287,7 @@ def _entry_findings(docs):
                 else "a proposal is proposed, adopted or dropped: close it with the right status"
             )
             found.append(_finding("F1", key, f"a {kind} cannot be {status}; {fix}"))
-        if kind == "decision" and status == "accepted" and not _anchors(doc) and not _has(doc, "**Unanchored:**"):
+        if kind == "decision" and status == "accepted" and not anchors(doc) and not _has(doc, "**Unanchored:**"):
             found.append(_finding(
                 "F2", key,
                 "decided, not built: add anchors with `reaffirm --anchor`, or a `**Unanchored:** <why>` line",
@@ -287,7 +307,7 @@ def _anchor_findings(docs, tracked, read, root, limit):
         if not _in_force(doc):
             continue
         key = key_of(doc)
-        for target, digest in _anchors(doc):
+        for target, digest in anchors(doc):
             path, hashed, _symbol = target.partition("#")
             if path in tracked_set:
                 if not hashed:
@@ -313,10 +333,12 @@ def _anchor_findings(docs, tracked, read, root, limit):
                 found.append(_finding(
                     "F6", key,
                     f"the anchor {path} is not tracked; moved to {moved[0]}: re-set the anchor with `reaffirm --anchor`",
+                    repair={"from": path, "to": moved[0]},
                 ))
             else:
                 found.append(_finding(
                     "F6", key, f"the anchor {target} is not tracked: re-anchor by hand with `reaffirm --anchor`",
+                    repair={"from": target, "to": None},
                 ))
     return found
 
@@ -355,7 +377,7 @@ def _shared_findings(docs):
     holders = {}
     for doc in docs:
         if _kind(doc) == "decision" and _in_force(doc):
-            for target in dict.fromkeys(t for t, _ in _anchors(doc)):
+            for target in dict.fromkeys(t for t, _ in anchors(doc)):
                 holders.setdefault(target, []).append(key_of(doc))
     return [
         _finding(
@@ -408,7 +430,7 @@ def _scan_findings(docs, tracked, read, root):
     return found
 
 
-def findings(root, docs, tracked, read=_read_text):
+def findings(root, docs, tracked, read=read_text):
     """Every finding for `docs` (the entries read in full), the tracked paths and a reader.
 
     `read(absolute_path)` returns the text, or None for a missing, binary or non-UTF-8 file.
