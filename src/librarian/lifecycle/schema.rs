@@ -114,6 +114,38 @@ pub struct CollectionSchema {
     /// The fewest open entries that share a topic before the root `check` reports the topic as a
     /// box candidate; `None` when the readme sets none.
     pub candidate_min: Option<u32>,
+    /// The most bytes the body of one entry may hold, when the collection sets one. `None` means no
+    /// cap.
+    pub entry_cap: Option<u32>,
+    /// The entry kinds that hold anchors. Empty means the default: `decision` only (see
+    /// [`CollectionSchema::holds_anchors`]).
+    pub anchored_kinds: Vec<String>,
+}
+
+impl CollectionSchema {
+    /// Whether an entry of `kind` may hold anchors: the kinds of `anchored_kinds` when the readme
+    /// lists any, else `decision` alone, which is what every box held before the key existed.
+    pub fn holds_anchors(&self, kind: &str) -> bool {
+        if self.anchored_kinds.is_empty() {
+            kind == "decision"
+        } else {
+            self.anchored_kinds.iter().any(|k| k == kind)
+        }
+    }
+
+    /// The one line that tells a writer what the readme limits, or `None` when it sets neither
+    /// `entry_cap` nor `anchored_kinds`: a box that sets neither says nothing new, so its view does
+    /// not grow. The kinds and the first status are printed elsewhere.
+    pub fn write_contract(&self) -> Option<String> {
+        let mut parts = Vec::new();
+        if let Some(cap) = self.entry_cap {
+            parts.push(format!("entry_cap {cap} B"));
+        }
+        if !self.anchored_kinds.is_empty() {
+            parts.push(format!("anchors on {}", self.anchored_kinds.join(", ")));
+        }
+        (!parts.is_empty()).then(|| format!("write: {}", parts.join("; ")))
+    }
 }
 
 /// One problem in a collection schema.
@@ -187,9 +219,14 @@ pub const KEY_COMMIT: &str = "commit";
 pub const KEY_TEMPLATE: &str = "template";
 /// The readme key that sets how many open entries a topic needs to be reported as a box candidate.
 pub const KEY_CANDIDATE_MIN: &str = "candidate_min";
+/// The readme key that sets the most bytes the body of one entry may hold.
+// cap-class: NOT_A_CAP — the name of a collection readme key, not a bound; the per-collection cap value is applied by the write verbs, which refuse a body past it and say so, so an entry is never cut
+pub const KEY_ENTRY_CAP: &str = "entry_cap";
+/// The readme key that lists the entry kinds that hold anchors; absent, only `decision` does.
+pub const KEY_ANCHORED_KINDS: &str = "anchored_kinds";
 
 /// Every schema key, in the order a readme lists them.
-pub const SCHEMA_KEYS: [&str; 14] = [
+pub const SCHEMA_KEYS: [&str; 16] = [
     KEY_ENTRY_KINDS,
     KEY_STATUSES,
     KEY_INITIAL_STATUS,
@@ -204,6 +241,8 @@ pub const SCHEMA_KEYS: [&str; 14] = [
     KEY_COMMIT,
     KEY_TEMPLATE,
     KEY_CANDIDATE_MIN,
+    KEY_ENTRY_CAP,
+    KEY_ANCHORED_KINDS,
 ];
 
 fn malformed(key: &'static str, detail: impl Into<String>) -> SchemaError {
@@ -401,6 +440,41 @@ fn parse_hot_cap(fm: &Frontmatter, errs: &mut Vec<SchemaError>) -> Option<u32> {
     parse_count(fm, KEY_HOT_CAP, errs)
 }
 
+/// The entry kinds a collection lists in `anchored_kinds`: absent is empty (the default, see
+/// [`CollectionSchema::holds_anchors`]); a value that is not a non-empty list of strings is
+/// malformed, and so is a kind that `entry_kinds` does not declare (`declared` is `None` when
+/// `entry_kinds` itself is malformed, which is reported on its own).
+fn parse_anchored_kinds(
+    fm: &Frontmatter,
+    declared: Option<&[String]>,
+    errs: &mut Vec<SchemaError>,
+) -> Vec<String> {
+    let Some(v) = present(fm, KEY_ANCHORED_KINDS) else {
+        return Vec::new();
+    };
+    let Some(kinds) = string_list(v, KEY_ANCHORED_KINDS, "`anchored_kinds`", errs) else {
+        return Vec::new();
+    };
+    if let Some(declared) = declared {
+        let unknown: Vec<&str> = kinds
+            .iter()
+            .filter(|k| !declared.contains(k))
+            .map(String::as_str)
+            .collect();
+        if !unknown.is_empty() {
+            errs.push(malformed(
+                KEY_ANCHORED_KINDS,
+                format!(
+                    "{} not among the declared entry kinds ({})",
+                    unknown.join(", "),
+                    declared.join(", ")
+                ),
+            ));
+        }
+    }
+    kinds
+}
+
 /// A JSON number that is a whole number from 1 to `u32::MAX`.
 fn parse_candidate_min(fm: &Frontmatter, errs: &mut Vec<SchemaError>) -> Option<u32> {
     parse_count(fm, KEY_CANDIDATE_MIN, errs)
@@ -519,6 +593,8 @@ pub fn parse_schema(
     let commit = parse_commit(fm, &mut errs);
     let template_name = parse_template_key(fm, &mut errs);
     let candidate_min = parse_candidate_min(fm, &mut errs);
+    let entry_cap = parse_count(fm, KEY_ENTRY_CAP, &mut errs);
+    let anchored_kinds = parse_anchored_kinds(fm, entry_kinds.as_deref(), &mut errs);
 
     // A malformed `exit_when` still counts as declared; it is reported as malformed above.
     let exit_declared = present(fm, KEY_EXIT_WHEN).is_some();
@@ -548,6 +624,8 @@ pub fn parse_schema(
                 commit,
                 template_name,
                 candidate_min,
+                entry_cap,
+                anchored_kinds,
             })
         }
         _ => Err(errs),
@@ -649,11 +727,138 @@ mod tests {
     }
 
     #[test]
-    fn schema_keys_has_fourteen_keys_and_candidate_min_is_last() {
-        assert_eq!(SCHEMA_KEYS.len(), 14);
-        assert_eq!(SCHEMA_KEYS[13], "candidate_min");
-        assert_eq!(SCHEMA_KEYS[12], "template");
+    fn schema_keys_has_sixteen_keys_and_the_write_keys_come_last() {
+        assert_eq!(SCHEMA_KEYS.len(), 16);
         assert_eq!(SCHEMA_KEYS[11], "commit");
+        assert_eq!(SCHEMA_KEYS[12], "template");
+        assert_eq!(SCHEMA_KEYS[13], "candidate_min");
+        assert_eq!(SCHEMA_KEYS[14], "entry_cap");
+        assert_eq!(SCHEMA_KEYS[15], "anchored_kinds");
+    }
+
+    /// A box of two kinds, the shape of the `laws` box: a new entry is `new` (open), a confirmed one
+    /// `in-force` (deferred).
+    const LAWS: &str = "title: Laws\nentry_kinds: [law, gotcha]\nstatuses: {new: open, in-force: deferred, gone: terminal}\ninitial_status: new\nkey_style: name\n";
+
+    fn laws(extra: &str) -> Result<CollectionSchema, Vec<SchemaError>> {
+        parse_schema(Lifecycle::Ledger, &fm(&format!("{LAWS}{extra}")))
+    }
+
+    #[test]
+    fn entry_cap_parses_as_bytes_and_absent_is_none() {
+        assert_eq!(laws("entry_cap: 8192\n").unwrap().entry_cap, Some(8192));
+        assert_eq!(laws("").unwrap().entry_cap, None);
+    }
+
+    #[test]
+    fn a_bad_entry_cap_is_malformed_naming_the_key() {
+        for bad in ["0", "\"8KB\"", "2.5", "-1", "true", "5000000000"] {
+            let errs = laws(&format!("entry_cap: {bad}\n")).unwrap_err();
+            assert!(
+                errs.iter().any(|e| matches!(
+                    e,
+                    SchemaError::Malformed {
+                        key: "entry_cap",
+                        ..
+                    }
+                )),
+                "{bad}: {errs:?}"
+            );
+        }
+    }
+
+    #[test]
+    fn anchored_kinds_are_read_and_absent_is_empty() {
+        let s = laws("anchored_kinds: [law, gotcha]\n").unwrap();
+        assert_eq!(s.anchored_kinds, ["law", "gotcha"]);
+        assert!(laws("").unwrap().anchored_kinds.is_empty());
+    }
+
+    #[test]
+    fn an_anchored_kind_the_box_does_not_declare_is_malformed_naming_it_and_the_declared_kinds() {
+        let errs = laws("anchored_kinds: [rule]\n").unwrap_err();
+        let detail = errs
+            .iter()
+            .find_map(|e| match e {
+                SchemaError::Malformed {
+                    key: "anchored_kinds",
+                    detail,
+                } => Some(detail.clone()),
+                _ => None,
+            })
+            .unwrap_or_else(|| panic!("a malformed anchored_kinds: {errs:?}"));
+        assert!(
+            detail.contains("rule") && detail.contains("law") && detail.contains("gotcha"),
+            "{detail}"
+        );
+    }
+
+    #[test]
+    fn anchored_kinds_that_is_not_a_list_of_strings_is_malformed() {
+        for bad in ["law", "[]", "[1]", "[\"\"]"] {
+            let errs = laws(&format!("anchored_kinds: {bad}\n")).unwrap_err();
+            assert!(
+                errs.iter().any(|e| matches!(
+                    e,
+                    SchemaError::Malformed {
+                        key: "anchored_kinds",
+                        ..
+                    }
+                )),
+                "{bad}: {errs:?}"
+            );
+        }
+    }
+
+    #[test]
+    fn a_box_anchors_decisions_unless_its_readme_names_other_kinds() {
+        let plain = parse_schema(
+            Lifecycle::Ledger,
+            &fm("title: D\nentry_kinds: [decision, finding]\nstatuses: {open: open, done: terminal}\ninitial_status: open\n"),
+        )
+        .unwrap();
+        assert!(plain.holds_anchors("decision"));
+        assert!(!plain.holds_anchors("finding"));
+
+        let named = laws("anchored_kinds: [law]\n").unwrap();
+        assert!(named.holds_anchors("law"));
+        assert!(!named.holds_anchors("gotcha"));
+        assert!(
+            !named.holds_anchors("decision"),
+            "the list replaces the default"
+        );
+    }
+
+    #[test]
+    fn the_write_contract_is_absent_for_a_box_that_sets_neither_key() {
+        assert_eq!(laws("").unwrap().write_contract(), None);
+        let s = parse_schema(Lifecycle::Ledger, &fm(LEDGER)).unwrap();
+        assert_eq!(s.write_contract(), None);
+    }
+
+    #[test]
+    fn the_write_contract_names_only_what_the_readme_sets() {
+        assert_eq!(
+            laws("entry_cap: 8192\nanchored_kinds: [law, gotcha]\n")
+                .unwrap()
+                .write_contract()
+                .as_deref(),
+            Some("write: entry_cap 8192 B; anchors on law, gotcha")
+        );
+        assert_eq!(
+            laws("entry_cap: 4096\n")
+                .unwrap()
+                .write_contract()
+                .as_deref(),
+            Some("write: entry_cap 4096 B")
+        );
+        assert_eq!(
+            laws("anchored_kinds: [law]\n")
+                .unwrap()
+                .write_contract()
+                .as_deref(),
+            Some("write: anchors on law")
+        );
     }
 
     #[test]

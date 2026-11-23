@@ -882,3 +882,22 @@ fn the_rendered_readme_loads_through_load_collection_dir() {
         loaded.tree.problems
     );
 }
+
+#[test]
+fn a_collection_readme_keeps_entry_cap_and_anchored_kinds() {
+    // `collection_readme` takes only the keys of `SCHEMA_KEYS` and `parse_schema` reads only the keys
+    // it knows, so a key that one of them did not know would be dropped without a word.
+    let mut extra = extra_of(serde_json::json!({
+        "entry_kinds": ["law", "gotcha"],
+        "statuses": {"new": "open", "in-force": "deferred", "gone": "terminal"},
+        "initial_status": "new"
+    }));
+    extra.insert("entry_cap".into(), serde_json::json!(8192));
+    extra.insert("anchored_kinds".into(), serde_json::json!(["law"]));
+    let text = collection_readme(Lifecycle::Ledger, "Laws", &extra, "").unwrap();
+    assert!(text.contains("entry_cap: 8192"), "{text}");
+    let (fm, _) = frontmatter::parse(&text).unwrap();
+    let schema = parse_schema(Lifecycle::Ledger, &fm.unwrap()).unwrap();
+    assert_eq!(schema.entry_cap, Some(8192), "{text}");
+    assert_eq!(schema.anchored_kinds, ["law"], "{text}");
+}
