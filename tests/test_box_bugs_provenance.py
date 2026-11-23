@@ -1,0 +1,255 @@
+"""Tests for the `provenance` verb of the `bugs` box.
+
+The verb is loaded by path, with a fake `codescout` module in `sys.modules`: no test runs a real
+binary, git or the real ledger. The fake `box.edit` mirrors the core: `old` must occur exactly once
+in the body, and the body it rewrote is what the next read returns, so a test reads back what the
+verb wrote.
+"""
+import importlib.util
+import io
+import sys
+import types
+from pathlib import Path
+
+import pytest
+
+ROOT = Path(__file__).resolve().parents[1]
+VERB_PATH = ROOT / ".codescout" / "scripts" / "bugs" / "provenance.py"
+DOCTOR_PATH = ROOT / "src" / "librarian" / "tools" / "doctor.rs"
+BOX_DIR = "docs/trackers/ledgers/bugs"
+KEY = "2026-11-23-a-bug"
+REFUSAL = "NOT DONE — "
+SHA_A, PID_A = "a" * 40, "1" * 40
+SHA_B, PID_B = "b" * 40, "2" * 40
+BODY = "**Summary:** s\n\n**Fix:** f\n"
+
+
+def section(*pairs, branch="experiments"):
+    lines = ["## Fix provenance", ""]
+    for sha, patch_id in pairs:
+        lines += [f"- **SHA:** `{sha}` (`{branch}`)", f"- **patch-id:** `{patch_id}`"]
+    return "\n".join(lines)
+
+
+class FakeCodescout(types.ModuleType):
+    """A stand-in for the helper module: answers from what the test set, records every edit."""
+
+    class CodescoutError(Exception):
+        pass
+
+    def __init__(self):
+        super().__init__("codescout")
+        fake = self
+        self.body = BODY
+        self.entry_kind = "bug"
+        self.rows = [{"id": "e1", "abs_path": f"/repo/{BOX_DIR}/{KEY}.md", "title": "a bug"}]
+        self.finds = []
+        self.edits = []
+        self.patch_ids = {"a1": (SHA_A, PID_A), "b2": (SHA_B, PID_B), "a1x": (SHA_A, PID_A)}
+        self.current_branch = "experiments"
+
+        class Doc:
+            def find_iter(self, *, page=200, **filters):
+                fake.finds.append(filters)
+                tail = filters["filter"]["rel_path"]["contains"]
+                return iter([r for r in fake.rows if r["abs_path"].endswith(tail)])
+
+            def get(self, **args):
+                return {"id": args["id"], "extra": {"entry_kind": fake.entry_kind}, "body": fake.body}
+
+        class Box:
+            def key(self):
+                return "bugs"
+
+            def dir(self):
+                return BOX_DIR
+
+            def edit(self, entry, old, new):
+                count = fake.body.count(old)
+                if count != 1:
+                    raise fake.CodescoutError(f"`old` occurs {count} times in the body")
+                fake.edits.append((entry, old, new))
+                fake.body = fake.body.replace(old, new, 1)
+                return entry
+
+        class Git:
+            def patch_id(self, sha):
+                found = fake.patch_ids[sha]
+                if isinstance(found, Exception):
+                    raise found
+                return found
+
+            def branch(self):
+                if isinstance(fake.current_branch, Exception):
+                    raise fake.current_branch
+                return fake.current_branch
+
+        self.doc = Doc()
+        self.box = Box()
+        self.git = Git()
+
+
+@pytest.fixture
+def world(monkeypatch):
+    fake = FakeCodescout()
+    monkeypatch.setitem(sys.modules, "codescout", fake)
+    spec = importlib.util.spec_from_file_location("bugs_provenance_under_test", VERB_PATH)
+    module = importlib.util.module_from_spec(spec)
+    spec.loader.exec_module(module)
+    fake.verb = module
+    return fake
+
+
+def run(world, monkeypatch, capsys, *args):
+    monkeypatch.setattr(sys, "argv", ["provenance.py", *args])
+    monkeypatch.setattr(sys, "stdin", io.StringIO(""))
+    code = world.verb.main()
+    return code, capsys.readouterr().out
+
+
+def test_the_first_run_appends_the_section_after_the_last_line(world, monkeypatch, capsys):
+    code, out = run(world, monkeypatch, capsys, KEY, "a1")
+    assert (code, out) == (0, KEY + "\n")
+    assert [e[0] for e in world.edits] == [KEY]
+    assert world.body == BODY + "\n" + section((SHA_A, PID_A)) + "\n"
+
+
+@pytest.mark.parametrize("body", ["x\ny", "x\ny\n", "x\ny\n\n\n\n"], ids=["no-final-newline", "one", "blanks"])
+def test_exactly_one_blank_line_separates_the_old_text_from_the_new_section(
+    world, monkeypatch, capsys, body
+):
+    world.body = body
+    code, _ = run(world, monkeypatch, capsys, KEY, "a1")
+    assert code == 0
+    assert "y\n\n## Fix provenance" in world.body
+    assert "\n\n\n## Fix provenance" not in world.body
+
+
+def test_the_second_run_replaces_the_pair_and_keeps_the_prose_after_it(world, monkeypatch, capsys):
+    world.body = (
+        "**Summary:** s\n\n" + section(("c" * 40, "3" * 40)) + "\n\n**Resume:** wait for the review.\n"
+    )
+    code, _ = run(world, monkeypatch, capsys, KEY, "a1")
+    assert code == 0
+    assert world.body.count("## Fix provenance") == 1
+    assert "c" * 40 not in world.body and "3" * 40 not in world.body
+    assert section((SHA_A, PID_A)) in world.body
+    assert world.body.endswith("\n\n**Resume:** wait for the review.\n")
+    [(_, old, _)] = world.edits
+    assert old == section(("c" * 40, "3" * 40))
+
+
+def test_two_shas_give_two_pairs_in_the_order_given_and_the_same_sha_twice_gives_one(
+    world, monkeypatch, capsys
+):
+    run(world, monkeypatch, capsys, KEY, "b2", "a1")
+    assert section((SHA_B, PID_B), (SHA_A, PID_A)) in world.body
+
+    world.body = BODY
+    world.edits.clear()
+    run(world, monkeypatch, capsys, KEY, "a1", "a1x")
+    assert world.body.count("- **SHA:**") == 1
+
+
+def test_a_quoted_section_inside_a_fence_is_left_alone(world, monkeypatch, capsys):
+    quoted = "```\n" + section(("d" * 40, "4" * 40)) + "\n```\n"
+    world.body = "**Fix:** f\n\nThe grammar reads:\n\n" + quoted
+    code, _ = run(world, monkeypatch, capsys, KEY, "a1")
+    assert code == 0
+    assert quoted in world.body
+    assert world.body.count("## Fix provenance") == 2
+    assert world.body.endswith(section((SHA_A, PID_A)) + "\n")
+    [(_, old, _)] = world.edits
+    assert "d" * 40 not in old
+
+
+def test_a_fenced_quote_does_not_hide_a_real_section_below_it(world, monkeypatch, capsys):
+    quoted = "```\n" + section(("d" * 40, "4" * 40)) + "\n```\n"
+    world.body = quoted + "\n" + section(("c" * 40, "3" * 40)) + "\n"
+    run(world, monkeypatch, capsys, KEY, "a1")
+    assert quoted in world.body
+    assert "c" * 40 not in world.body
+    assert section((SHA_A, PID_A)) in world.body
+
+
+def read_pairs(body):
+    """A reader of the two prefixes `structured_fix_pointers` reads (`doctor.rs`)."""
+    pairs, in_fence = [], False
+    for line in body.splitlines():
+        t = line.lstrip()
+        if t.startswith("```"):
+            in_fence = not in_fence
+        elif in_fence:
+            continue
+        elif t.startswith("- **SHA:**"):
+            pairs.append([t.split("`")[1], None])
+        elif t.startswith("- **patch-id:**") and pairs and pairs[-1][1] is None:
+            pairs[-1][1] = t.split("`")[1]
+    return [tuple(p) for p in pairs]
+
+
+def test_the_section_is_read_back_by_the_two_prefixes_the_check_reads(world, monkeypatch, capsys):
+    run(world, monkeypatch, capsys, KEY, "b2", "a1")
+    assert read_pairs(world.body) == [(SHA_B, PID_B), (SHA_A, PID_A)]
+    source = DOCTOR_PATH.read_text(encoding="utf-8")
+    assert 'strip_prefix("- **SHA:**")' in source
+    assert 'strip_prefix("- **patch-id:**")' in source
+
+
+def test_the_entry_is_found_by_its_exact_key_under_the_box_folder(world, monkeypatch, capsys):
+    run(world, monkeypatch, capsys, KEY, "a1")
+    assert world.finds == [{"filter": {"rel_path": {"contains": f"{BOX_DIR}/{KEY}.md"}}}]
+
+
+def test_the_branch_flag_overrides_the_helper(world, monkeypatch, capsys):
+    world.current_branch = world.CodescoutError("HEAD is detached")
+    code, _ = run(world, monkeypatch, capsys, KEY, "a1", "--branch", "release")
+    assert code == 0
+    assert section((SHA_A, PID_A), branch="release") in world.body
+
+
+REFUSALS = {
+    "no-arguments": ([], None),
+    "no-sha": ([KEY], None),
+    "unknown-option": ([KEY, "a1", "--bogus"], None),
+    "unknown-entry": (["no-such-key", "a1"], None),
+    "not-a-bug": ([KEY, "a1"], "friction"),
+    "sha-does-not-resolve": ([KEY, "bad"], None),
+    "merge-has-no-patch-id": ([KEY, "merge"], None),
+    "detached-head": ([KEY, "a1"], None),
+}
+
+
+@pytest.mark.parametrize("name", list(REFUSALS))
+def test_a_refusal_prints_not_done_exits_2_and_never_calls_edit(world, monkeypatch, capsys, name):
+    args, entry_kind = REFUSALS[name]
+    if entry_kind:
+        world.entry_kind = entry_kind
+    world.patch_ids["bad"] = world.CodescoutError("bad does not name a commit")
+    world.patch_ids["merge"] = world.CodescoutError("commit 1234 has no patch-id")
+    if name == "detached-head":
+        world.current_branch = world.CodescoutError("HEAD is detached")
+    code, out = run(world, monkeypatch, capsys, *args)
+    assert code == 2
+    assert out.startswith(REFUSAL)
+    assert world.edits == [] and world.body == BODY
+    if name == "detached-head":
+        assert "--branch" in out
+    if name == "merge-has-no-patch-id":
+        assert "no patch-id" in out
+
+
+def test_an_empty_body_is_refused(world, monkeypatch, capsys):
+    world.body = "\n\n"
+    code, out = run(world, monkeypatch, capsys, KEY, "a1")
+    assert code == 2 and out.startswith(REFUSAL) and world.edits == []
+
+
+def test_a_refusal_of_the_core_edit_is_relayed_as_not_done(world, monkeypatch, capsys):
+    def refuse(entry, old, new):
+        raise world.CodescoutError("entry is read-only here")
+
+    world.box.edit = refuse
+    code, out = run(world, monkeypatch, capsys, KEY, "a1")
+    assert code == 2
+    assert out.startswith(REFUSAL) and "entry is read-only here" in out
