@@ -93,3 +93,6 @@ Not built: task A3 (the thresholds of a meaning layer wait for title pairs that 
 
 
 **2026-11-23, task A3 with the project model (F-12, round 3).** `CodeRankEmbed` (the local llama-server) on the title plus the first 200 body characters is the best signal found: area under the curve 0.89, precision 0.67 at recall 0.67 (8 of 12 flags), against 0.17 for the words hint. Titles alone give 0.80 and 0.44. A body of 800 or 2000 characters is worse (0.82 and 0.83). The thresholds are tuned on 12 positives, so they are a best case. The rule above stands: no similarity threshold refuses an add. A stronger `related` hint from this signal waits for a held-out sample.
+
+
+**2026-11-23, task A3 round 4, held out (F-12).** The thresholds of the previous amendment did not hold on 77 new pairs: at a cosine of 0.62 or more, 2 of 38 pairs are `same` and 11 of 38 are `same` or `related`. The 0.67 precision of the previous amendment was tuned on 12 positives. So the rule stands, and it is now final for A3: the words hint never refuses, and no similarity threshold, word or embedding, refuses or edits an add. An embedding signal finds neighbours to read (29% at 0.62), not duplicates (5%), and would need the llama-server at add time.
