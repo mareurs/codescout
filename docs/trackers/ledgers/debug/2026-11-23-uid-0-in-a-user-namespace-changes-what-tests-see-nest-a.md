@@ -31,4 +31,4 @@ unshare -Urm bash -c '
   exec unshare --user --map-user="$HOST_UID" --map-group="$HOST_GID" <command>'
 ```
 
-**Side effect that remains:** files of other users, root included, show as uid 65534. A test that asserts `owned by uid 0` for `/` fails (`tests/cli_py.rs:1566`).
+**Side effect that remains:** files of other users, root included, show as uid 65534. A test that asserts `owned by uid 0` for `/` fails: `tests/cli_py.rs` did so until 5ccf7ed4c, and since then it reads the owner of `/` from the file. A commit older than that still has the old assertion.

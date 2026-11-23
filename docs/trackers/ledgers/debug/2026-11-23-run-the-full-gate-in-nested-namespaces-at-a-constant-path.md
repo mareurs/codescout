@@ -1,12 +1,14 @@
 ---
 kind: entry
-status: current
+status: dropped
 title: Run the full gate in nested namespaces at a constant path, with a plain control
 blind_spot: 'One pair of runs, in two slots with different histories, on a machine with other sessions running; a gap of a few tens of seconds is not a signal. The red test of the namespace run is an artifact of the namespace (uid 65534), not a product fault. Do not read E8-1 as a result: it is the warm-up.'
+closed: 2026-11-23
 created: 2026-11-23
 entry_kind: recipe
 log:
 - '2026-11-23 current created codescout:8ad21061-c9f3-4a3a-8d6a-8f7d4017da16'
+- '2026-11-23 current -> dropped codescout:8ad21061-c9f3-4a3a-8d6a-8f7d4017da16'
 needs: two free disk slots, three linked worktrees (.worktrees/e8-A, e8-X, e8-C), unprivileged user namespaces, about 30 minutes
 question: Is the full gate green and faster when every cargo command runs at a constant path, against the same gate without it?
 run: NS_SLOT=2 CTL_SLOT=1 bash e8c.sh  (from a shell with the three worktrees ready)
@@ -75,3 +77,7 @@ echo DONE
 | X in the namespaces, after A, slot 2 | 455 s | 117 | 163 | 170 | `cli_py` uid 65534 |
 
 Read with `docs/trackers/ledgers/adr/2026-11-23-the-gate-builds-at-one-constant-path-in-nested-namespaces-so.md`.
+
+## Closed
+
+Replaced by [[2026-11-23-time-the-full-gate-with-and-without-the-wrapper-paired-and]]. The `inner.sh` of this script is now the committed `scripts/in-canon-ns.sh`, and the paired form ran three pairs at the same time (E10) in place of the one sequential pair (E8). The E8 numbers (660 s plain, 455 s in the namespaces) stay in the ADR decision entry.
