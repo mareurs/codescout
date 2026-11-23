@@ -222,4 +222,11 @@ premise that every addition falsifies.
   the one that can return an error: its silence is informative. Measured 2026-08-30, in one day
   across four sessions: a green `cargo test` (4819 passed) on a tree where `clippy -D warnings`
   exits 101; a mid-run log reading `passed: 4686` of a 4819-test run; and a `--stat` check that ran
-  and passed while two of a peer's lines went into `7930e0b70` under the wrong author.
+  and passed while two of a peer's lines went into `7930e0b70` under the wrong author. The remedies
+  that held, each cheaper than the investigation it replaces: the content of `git diff --cached`,
+  not its `--stat`; `git show HEAD:<path>` against the worktree, not mtimes; clippy after a forced
+  recheck, not a cached `Finished`; a green `cargo test` read as one gate of three, not the gate;
+  the process's own completion marker, not a log tail; a mutation of the **caller**, not a passing
+  unit test of the callee; and an enumeration of the machine, not of one profile, for "who else
+  is writing". The worst member has its own record:
+  `docs/issues/archive/2026-08-30-listagents-omits-cross-profile-sessions-in-the-same-checkout.md`.

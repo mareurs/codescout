@@ -14,7 +14,7 @@ topic: defect classes the right party cannot see
 
 # Observer blindness — the long form
 
-`CLAUDE.md` § *Observer Blindness* points here. This page keeps the section's full text, including the measurements and incident accounts that sit inside it, moved here unchanged on 2026-10-03. The class ledger is [`docs/trackers/observer-blindness.md`](../trackers/observer-blindness.md).
+`CLAUDE.md` § *Observer Blindness* points here. This page keeps the section's full text, including the measurements and incident accounts that sit inside it, moved here unchanged on 2026-10-03; the property rule at position 3 was added on 2026-11-23. The class ledger is [`docs/trackers/observer-blindness.md`](../trackers/observer-blindness.md).
 
 Some defect classes are invisible to the party best placed to catch them **by construction**, and
 they return a **plausible answer rather than an error** — so nothing downstream fires either. For
@@ -39,8 +39,8 @@ prevented none of the four. A standing policy caught one.
    every corpus and cannot expire, while a dated count expires with its credential intact — the
    date, the method and the word *verified* are the most quotable part of the sentence, so they
    survive copying and foreclose the re-check (`docs/trackers/claim-decay.md` DC-6: a test's
-   justification counted a corpus, and the corpus moved 38 hours later). Where only a measurement
-   will do, ship its **derivation** rather than its value, so a reader re-checks it instead of
+   justification counted a corpus, and the corpus moved 38 hours later). And for any published
+   claim, ship its **derivation** rather than its value, so a reader re-checks it instead of
    re-deriving it under a counting rule of their own choosing. **And ship its POPULATION in the
    same place.** A bound
    that lives in the *enforcement* layer — a test module header, a gate script, a hook — is

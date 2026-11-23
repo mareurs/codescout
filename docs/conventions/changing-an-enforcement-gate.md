@@ -47,14 +47,29 @@ and use prose last.
   is not given this repository's conventions.
 
 **Why:** a new tool or parameter adds its description to the context of every session of every
-project; a refusal adds text only to the session that makes the mistake. And the channels were
-measured on 2026-10-16: a prose mandate with no trigger had 0 uptake across 77 dated claims; a rule
-stated only in a refusal drifted (the `**Members:**` refusal named one shape, the check tested a
-substring, and a replay found at least four shapes in use); the `## Summary`, `## References` and
-`## Resume` headings of the bug template were present in 84% to 96% of 1,131 bug files. The first
-use is `.codescout/requirements.toml`: the policy, read at `doc(create)` by the generic mechanism in
-`src/librarian/requirements.rs`, and mirrored for the files that bypass that door by CHECK 3 of
-`scripts/pre-commit-ledger-counts.py`.
+project; a refusal adds text only to the session that makes the mistake. And each channel has a
+measurement behind it:
+
+- **Prose with no trigger is not followed.** At `9045c56a` (2026-09-14), the prose mandate to ship
+  a derivation had 0 uptake across 77 dated claims. The population re-derives:
+  `git grep -c -E 'measured [0-9]{4}-[0-9]{2}-[0-9]{2}' 9045c56a -- 'src/*.rs' 'tests/*.rs'`
+  sums to 77 lines in 43 files (a pathspec `*` also matches `/`). The 0 (none of them tells the
+  reader how to re-derive it) is carried from the 2026-09-14 reading recorded in the decision entry
+  `docs/trackers/ledgers/adr/2026-11-23-codescout-builds-no-claim-checker-no-re-derive-annotation-no.md`.
+- **A rule stated only in a refusal drifts.** The `**Members:**` refusal named one shape and the
+  check tested a substring: a bare stem and one trailing space were accepted
+  (`docs/issues/archive/2026-10-16-the-growth-gate-accepts-a-bare-stem-while-its-refusal-demands-the-plus-one-shape.md`,
+  reproduced at `fa7f9439`). The replay over history is § 3 below: on 443 firing events, a strict
+  version of the stated shape refused 29 that the shipped gate had accepted, in four repeated
+  shapes. It is not re-derived here.
+- **A rule inside the file the agent fills is followed.** At `a16f7d42b` (2026-10-16), of the
+  1,131 bug files under `docs/issues/` and `docs/issues/archive/` (the template left out),
+  counting `## ` headings outside code fences: `## Summary` in 1,084 (96%), `## References` in
+  1,004 (89%), `## Resume` in 947 (84%).
+
+The first use is `.codescout/requirements.toml`: the policy, read at `doc(create)` by the generic
+mechanism in `src/librarian/requirements.rs`, and mirrored for the files that bypass that door by
+CHECK 3 of `scripts/pre-commit-ledger-counts.py`.
 
 ## 0. Look for the instrument before you measure
 
