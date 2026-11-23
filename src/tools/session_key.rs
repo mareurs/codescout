@@ -215,8 +215,8 @@ tokio::task_local! {
     ///
     /// Set once by `CodeScoutServer::call_tool_inner`, around the one future that
     /// reaches `Tool::call_content`, from the same value that picks the guide ledger
-    /// to serve. A task-local rather than a `ToolContext` field for the reason
-    /// `PEER_SERVE_DISPATCH` records: `ToolContext` is built with bare struct literals
+    /// to serve. A task-local rather than a `ToolContext` field because
+    /// `ToolContext` is built with bare struct literals
     /// at ~250 sites, so a new required field ripples through files that have no
     /// business changing. No `tokio::spawn` sits between the scope and its readers.
     ///

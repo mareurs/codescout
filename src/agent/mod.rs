@@ -204,7 +204,7 @@ pub struct AgentInner {
 pub struct Displacement {
     /// 1-based, bumped on every move. A caller is told about each epoch once, so a
     /// NEW move re-arms the notice for everyone (the one-shot-per-conversation
-    /// form was spent on the wrong episode — see `worktree_read_notice`).
+    /// form was spent on the wrong episode).
     pub epoch: u64,
     pub from: Option<PathBuf>,
     pub to: PathBuf,
@@ -4008,7 +4008,7 @@ mod tests {
     }
 
     /// A NEW move re-arms the notice. The one-shot-per-conversation form was spent on
-    /// the wrong episode once already (`worktree_read_notice`), so the unit of
+    /// the wrong episode once already, so the unit of
     /// delivery is the move, not the conversation.
     #[tokio::test]
     async fn each_new_move_is_reported_again_naming_its_own_mover() {

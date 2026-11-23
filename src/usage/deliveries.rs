@@ -89,8 +89,7 @@ tokio::task_local! {
     /// ran; it becomes the column's NULL. `Some(vec![])` means the fan-out ran and
     /// delivered nothing, and becomes `[]`.
     ///
-    /// Deliberately NOT a `ToolContext` field, for the reason `PEER_SERVE_DISPATCH`
-    /// (`src/tools/core/types.rs`) records: `ToolContext` is built by bare struct
+    /// Deliberately NOT a `ToolContext` field: `ToolContext` is built by bare struct
     /// literal, with no `..Default::default()`, at well over a hundred sites, so a
     /// new required field ripples into every tool test in the tree. Re-derive the
     /// population with `git grep -nw 'ToolContext {' HEAD -- '*.rs'`, which gave

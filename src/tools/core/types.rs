@@ -332,31 +332,6 @@ pub struct ToolContext {
     pub workspace_override: Option<std::path::PathBuf>,
 }
 
-tokio::task_local! {
-    /// True for the duration of a peer-serve dispatch. Set by
-    /// `CodeScoutServer::call_tool_by_name` (`src/server.rs`) — its own doc comment
-    /// says "Used by the peer-serve endpoint" and it is `pub(crate)` with peer
-    /// dispatch as its ONLY production caller — around the single `call_tool_inner`
-    /// future it drives, so it is in scope through every `.await` on that call's
-    /// path (no `tokio::spawn` breaks the task between here and `call_content`).
-    /// `worktree_read_notice` below reads it to decide whether the remedy clause
-    /// (`workspace(action='activate', ...)` / a per-call `workspace=` pin) is one
-    /// the caller can act on: a peer-serve client is refused `workspace` by
-    /// `PEER_EXPOSED_TOOLS` and has its `workspace=` argument stripped before
-    /// dispatch, so prescribing either is advice it cannot follow.
-    ///
-    /// Deliberately NOT a `ToolContext` field: `ToolContext` is built with a bare
-    /// struct literal (`ToolContext { .. }`, no `..Default::default()`) at ~20 call
-    /// sites across the tree outside this fix's file set, so a new required field
-    /// there would ripple into files this fix has no business touching. A
-    /// task-local scopes the fact to exactly the call it describes — set once, at
-    /// the one call site that already means "this is peer-serve" — without
-    /// widening a struct every tool and its tests construct directly.
-    ///
-    /// See docs/issues/archive/2026-09-02-the-worktree-notice-prescribes-two-calls-a-served-peer-cannot-make.md.
-    pub(crate) static PEER_SERVE_DISPATCH: bool;
-}
-
 /// Notice that an unpinned call resolved against a root ANOTHER caller made the
 /// server's active project — the delivery of `Agent::note_activation`'s warning to
 /// the party it was always meant for. See `Agent::displaced_default_notice` for the
@@ -455,8 +430,7 @@ pub(crate) const WRITE_ROOT_ANNOTATION_EXEMPT: &[&str] =
 /// that write resolves against the session default and answers with a bare
 /// `status: ok`, indistinguishable from the calls that landed correctly.
 ///
-/// **A notice, not a refusal** — same philosophy as `worktree_read_notice`, and
-/// here the choice is measured rather than argued. Over 195,126 tool calls
+/// **A notice, not a refusal**: the choice is measured rather than argued. Over 195,126 tool calls
 /// (2026-03-21..2026-08-27), a *refusal* armed by prior pin use in the session
 /// would have blocked 9,914 writes — 30.3% of every write in the corpus — to
 /// catch at most 18 genuine misroutes: ~551 false refusals per true catch. Two
