@@ -4,6 +4,7 @@ status: accepted
 title: Semantic anchors are a field on the memory record
 anchors:
 - src/retrieval/memory_payload.rs sha256:d5ff985c1f6b6c773c93adcfb3e0875c90586637ce35f574941a38969e58ee47
+- src/tools/memory/mod.rs#cross_embed_memory sha256:bff7b8059f54b2c14a1c85408b86ec8c40fb854cfabd5ecf4f348c8a72da6c0b
 - src/tools/memory/mod.rs#find_semantic_anchors sha256:a0cb08cb3ff29a99c9f50ec6690f95f6bbd14a4fdc36230d47c99a4f37063ead
 - src/memory/semantic_store.rs#SemanticMemoryStore sha256:69189199e71ff676c8c1e1973e400dcb9cd39d6b55ffcd82fbeee0e1a90f4127
 confidence: high
@@ -11,6 +12,7 @@ created: 2026-11-23
 entry_kind: decision
 log:
 - '2026-11-23 accepted created codescout:85b4e250-2773-4d70-a678-6ed309250f04'
+- '2026-11-23 accepted confirmed codescout:85b4e250-2773-4d70-a678-6ed309250f04'
 source: migrated from docs/adrs/2026-05-13-semantic-anchors-qdrant-payload.md on 2026-11-23
 status_since: 2026-11-23
 ---
@@ -38,6 +40,6 @@ status_since: 2026-11-23
 - `src/retrieval/memory_payload.rs:27-41`: `MemoryAnchor { path }`, with no hash, and `SemanticMemory.anchors: Vec<MemoryAnchor>` with `#[serde(default)]`.
 - `src/tools/memory/mod.rs:339-371` (`cross_embed_memory`): the anchors are found first, a failure becomes a warning and an empty list, then one `store.upsert` writes the memory with its anchors.
 - `src/tools/memory/mod.rs:470-528` (`find_semantic_anchors`): `search_code` with `exclude_languages: ["markdown"]` and `rerank: true`, one anchor per file, the threshold on `rerank_score` or else the fused score, files that a path anchor already holds left out.
-- `src/memory/semantic_store.rs:51` (`SemanticMemoryStore`), implemented for Qdrant (`:119`) and for sqlite-vec (`src/memory/sqlite_semantic_store.rs:102`); both filter `anchor_path` over `anchors[].path` (`semantic_store.rs:280`, `sqlite_semantic_store.rs:251`).
+- `src/memory/semantic_store.rs:51` (`SemanticMemoryStore`), implemented for Qdrant (`:119`) and for sqlite-vec (`src/memory/sqlite_semantic_store.rs:102`); both filter `anchor_path` over `anchors[].path`: Qdrant in the query (`semantic_store.rs:154` passes it to `memory_list_filtered`, which adds `Condition::matches("anchors[].path", …)` at `src/retrieval/memory.rs:191`), sqlite-vec in Rust over the decoded payload (`sqlite_semantic_store.rs:251`).
 - `src/config/project.rs:676-681`: the default threshold is 0.1.
 - No `semantic_anchors` table exists in `src/`; the name is left only in comments.
