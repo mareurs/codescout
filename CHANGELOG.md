@@ -4,6 +4,10 @@ All notable changes to codescout are documented here.
 
 ## [Unreleased]
 
+### Changed — an edit of a field leaves a line in the entry's `log`
+
+`doc(update)` and the box verbs `edit --fields` and `edit --title` append `<date> edited:<field> <actor>` for each of `title`, `valid`, `revisit_by` and each declared field that ends with another value (a deleted field counts); a value set to what it was, and `tags`, append none. The line names the field, not the value. A binary built before this change cannot read the line and refuses the whole entry (`log item N does not read as a log item`), so update every binary that reads a repository before an entry is edited with this one. `timeline` shows the line as `edited <field>` (`"kind": "edited"`, `"field"` in `--json`).
+
 ### Changed — the built-in classifier no longer maps `docs/adrs/*.md` to `adr`
 
 - **The default rule `**/docs/adrs/*.md` → kind `adr` is removed**, from the compiled-in defaults

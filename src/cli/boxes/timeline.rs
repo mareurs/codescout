@@ -698,6 +698,7 @@ enum What {
     Created { status: String },
     Changed { from: String, to: String },
     Confirmed { status: String },
+    Edited { field: String },
     SupersededBy { by: String, by_box: Option<String> },
 }
 
@@ -721,6 +722,9 @@ impl Row {
             ItemKind::Confirmed { status } => What::Confirmed {
                 status: status.clone(),
             },
+            ItemKind::Edited { field } => What::Edited {
+                field: field.clone(),
+            },
             ItemKind::SupersededBy { by } => What::SupersededBy {
                 by: by.to_string(),
                 by_box: set
@@ -743,6 +747,7 @@ impl Row {
             What::Created { status } => format!("created {status}"),
             What::Changed { from, to } => format!("{from} -> {to}"),
             What::Confirmed { status } => format!("confirmed {status}"),
+            What::Edited { field } => format!("edited {field}"),
             What::SupersededBy { by, by_box } => match by_box {
                 Some(b) => format!("superseded by [[{by}]] ({b})"),
                 None => format!("superseded by [[{by}]]"),
@@ -784,7 +789,7 @@ fn timeline_text(span: &Span, since: Option<NaiveDate>, rows: &[Row]) -> String 
 /// The JSON of `timeline`: `{"shown", "verb", "scope", "since", "items": [{"date", "key", "box",
 /// "kind", …}]}`. `scope` is `{"box", "dir"}` for one box, `{"box": null}` for every box, or
 /// `{"chain": [keys, oldest first]}`. An item's `kind` is `created` (`status`), `changed` (`from`,
-/// `to`), `confirmed` (`status`) or `superseded_by` (`by`, `by_box`).
+/// `to`), `confirmed` (`status`), `edited` (`field`) or `superseded_by` (`by`, `by_box`).
 fn timeline_json(span: &Span, since: Option<NaiveDate>, rows: &[Row]) -> Value {
     let scope = match span {
         Span::Box { key, dir } => json!({"box": key, "dir": dir}),
@@ -805,6 +810,7 @@ fn timeline_json(span: &Span, since: Option<NaiveDate>, rows: &[Row]) -> Value {
                     json!({"kind": "changed", "from": from, "to": to})
                 }
                 What::Confirmed { status } => json!({"kind": "confirmed", "status": status}),
+                What::Edited { field } => json!({"kind": "edited", "field": field}),
                 What::SupersededBy { by, by_box } => {
                     json!({"kind": "superseded_by", "by": by, "by_box": by_box})
                 }

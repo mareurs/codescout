@@ -525,7 +525,7 @@ async fn one_call_repairs_a_stray_key_and_a_bad_status() {
         has_line(&text, &format!("status_since: {}", today())),
         "the entry path wrote it: {text}"
     );
-    assert!(!text.contains("stray"), "{text}");
+    assert!(!text.contains("\nstray:"), "{text}");
     assert_eq!(row(&ctx, &id).status, "open");
 }
 

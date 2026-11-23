@@ -3488,6 +3488,9 @@ mod tests {
         assert_eq!(fm.title.as_deref(), Some("Cache policy, v2"), "{after}");
         assert_eq!(fm.extra.get("severity"), Some(&json!("high")), "{after}");
         assert_eq!(body, body_before, "the body is as it was: {after}");
+        // The edit leaves one log line for each field it changed, and none for the body.
+        assert!(after.contains("edited:severity"), "{after}");
+        assert!(after.contains("edited:title"), "{after}");
 
         // `null` deletes a field.
         box_set(
@@ -3499,7 +3502,7 @@ mod tests {
         )
         .await
         .unwrap_or_else(|e| panic!("box_set: {e:#}"));
-        assert!(!read(&path).contains("severity"), "{}", read(&path));
+        assert!(!read(&path).contains("\nseverity:"), "{}", read(&path));
     }
 
     // mutation: `box_set` skips the box's declarations, or writes before it has refused.

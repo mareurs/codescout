@@ -820,6 +820,49 @@ fn items_are_ordered_by_date_then_key_and_include_the_supersession() {
 }
 
 #[test]
+fn an_edit_is_an_item_and_does_not_move_the_status_or_the_ending() {
+    let docs = set(&[(
+        &p("2026-11-02-x"),
+        &dec_on(
+            "2026-11-02",
+            "superseded",
+            "2026-11-05",
+            &log(&[
+                "2026-11-03 edited:confidence me",
+                "2026-11-05 open -> superseded me",
+                "2026-11-06 edited:title me",
+            ]),
+            "",
+        ),
+    )]);
+    let all = items(&docs, None, None);
+    let kinds: Vec<&ItemKind> = all.iter().map(|i| &i.kind).collect();
+    // The log shows no creation item, so one is read from `created` and the first status that an
+    // item shows: an edit shows none, so it is the `from` of the first change.
+    assert_eq!(
+        kinds,
+        [
+            &ItemKind::Created {
+                status: "open".into()
+            },
+            &ItemKind::Edited {
+                field: "confidence".into()
+            },
+            &ItemKind::Changed {
+                from: "open".into(),
+                to: "superseded".into()
+            },
+            &ItemKind::Edited {
+                field: "title".into()
+            },
+        ]
+    );
+    // An edit after the ending does not move the date the decision left force.
+    let meta = docs.docs.values().next().unwrap().meta.as_ref().unwrap();
+    assert_eq!(left_force_on(meta), Some(d("2026-11-05")));
+}
+
+#[test]
 fn in_force_at_counts_creation_and_leaving_force() {
     let docs = set(&[
         (

@@ -621,8 +621,9 @@ pub(crate) fn state_from_parsed(
         log.iter()
             .enumerate()
             .filter(|(_, item)| item.date <= date)
-            .max_by_key(|(i, item)| (item.date, *i))
-            .map(|(_, item)| item.status_after().to_owned())
+            .filter_map(|(i, item)| item.status_after().map(|status| (i, item.date, status)))
+            .max_by_key(|(i, item_date, _)| (*item_date, *i))
+            .map(|(_, _, status)| status.to_owned())
     });
     let decided = from_log.is_some();
     let status_note = entry_log.map(|_| {

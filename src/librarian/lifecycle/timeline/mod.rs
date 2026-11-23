@@ -51,8 +51,9 @@ pub fn left_force_on(meta: &EntryMeta) -> Option<NaiveDate> {
     let logged = meta.log.iter().find(|item| match &item.event {
         LogEvent::Created { status } => is_ending(status),
         LogEvent::Changed { to, .. } => is_ending(to),
-        // A confirmation does not move the status; it can only follow an earlier ending.
-        LogEvent::Confirmed { .. } => false,
+        // A confirmation does not move the status; it can only follow an earlier ending. An edit
+        // does not move it either.
+        LogEvent::Confirmed { .. } | LogEvent::Edited { .. } => false,
     });
     match logged {
         Some(item) => Some(item.date),
@@ -326,6 +327,10 @@ pub enum ItemKind {
     Confirmed {
         status: String,
     },
+    /// A field of the decision (`title`, `revisit_by`, `valid` or a declared one) was edited.
+    Edited {
+        field: String,
+    },
     /// The decision `key` was replaced by `by` (written once, on the date it left force).
     SupersededBy {
         by: Key,
@@ -379,13 +384,18 @@ pub fn items(set: &DocSet, boxes: Option<&[Key]>, since: Option<NaiveDate>) -> V
             .iter()
             .any(|l| matches!(l.event, LogEvent::Created { .. }))
         {
-            let first = match meta.log.first().map(|l| &l.event) {
-                Some(LogEvent::Changed { from, .. }) => from.clone(),
-                Some(LogEvent::Confirmed { status }) | Some(LogEvent::Created { status }) => {
-                    status.clone()
-                }
-                None => meta.status.clone(),
-            };
+            // The first status the log shows: an edit shows none, so the first item that does.
+            let first = meta
+                .log
+                .iter()
+                .find_map(|l| match &l.event {
+                    LogEvent::Changed { from, .. } => Some(from.clone()),
+                    LogEvent::Confirmed { status } | LogEvent::Created { status } => {
+                        Some(status.clone())
+                    }
+                    LogEvent::Edited { .. } => None,
+                })
+                .unwrap_or_else(|| meta.status.clone());
             out.push(item(meta.created, ItemKind::Created { status: first }));
         }
         for logged in &meta.log {
@@ -399,6 +409,9 @@ pub fn items(set: &DocSet, boxes: Option<&[Key]>, since: Option<NaiveDate>) -> V
                 },
                 LogEvent::Confirmed { status } => ItemKind::Confirmed {
                     status: status.clone(),
+                },
+                LogEvent::Edited { field } => ItemKind::Edited {
+                    field: field.clone(),
                 },
             };
             out.push(item(logged.date, kind));

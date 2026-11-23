@@ -610,8 +610,8 @@ mod tests {
         )))
         .unwrap();
         assert_eq!(e.log.len(), 2);
-        assert_eq!(e.log[0].status_after(), "open");
-        assert_eq!(e.log[1].status_after(), "fixed");
+        assert_eq!(e.log[0].status_after(), Some("open"));
+        assert_eq!(e.log[1].status_after(), Some("fixed"));
         assert!(!e.fields.contains_key("log"));
         assert!(validate_entry(&schema(), &e)
             .iter()
