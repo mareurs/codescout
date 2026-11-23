@@ -799,6 +799,45 @@ def print_door_header(r) -> None:
 
 
 
+def adoption(rows, exclude: set[str] | None = None, since: str | None = None) -> list[dict]:
+    """Who uses each unit: calls, distinct conversations, the class counts, first and last use.
+
+    `exclude` holds conversation keys (`cc_session_id`) to leave out, usually the session that built
+    the unit; `since` is a UTC lower bound on `called_at` that includes its own timestamp. A unit
+    that only an excluded conversation used does not appear. The rows are door rows
+    (`load_rows(rows="door")`), so a nested helper call is not counted as a use.
+    """
+    exclude = exclude or set()
+    agg: dict = {}
+    for r in rows:
+        if r["skey"] in exclude or (since is not None and r["called_at"] < since):
+            continue
+        a = agg.setdefault(r["unit"], {"unit": r["unit"], "calls": 0, "ok": 0, "refusal": 0,
+                                       "failure": 0, "other": 0, "first": r["called_at"],
+                                       "last": r["called_at"], "_seen": set()})
+        a["calls"] += 1
+        a[r["cls"]] += 1
+        a["_seen"].add(r["skey"])
+        a["first"] = min(a["first"], r["called_at"])
+        a["last"] = max(a["last"], r["called_at"])
+    out = []
+    for a in sorted(agg.values(), key=lambda x: (-x["calls"], x["unit"])):
+        seen = a.pop("_seen")
+        out.append({"unit": a["unit"], "calls": a["calls"], "sessions": len(seen),
+                    **{k: a[k] for k in ("ok", "refusal", "failure", "other", "first", "last")}})
+    return out
+
+
+def print_adoption(table: list[dict]) -> None:
+    print(f"{'unit':<44}{'calls':>6}{'conversations':>15}{'ok':>6}{'refusal':>9}{'failure':>9}  first .. last")
+    for t in table:
+        print(f"{t['unit']:<44}{t['calls']:>6}{t['sessions']:>15}{t['ok']:>6}{t['refusal']:>9}"
+              f"{t['failure']:>9}  {t['first']} .. {t['last']}")
+    if not table:
+        print("  no door call left after --exclude-session and --since")
+
+
+
 def print_mcp_sections(r) -> None:
     """The two sections that read MCP-only columns: run_command failures and calls by client."""
     cf = r["run_command_failures_recorded_as_success"]
@@ -863,9 +902,18 @@ def main() -> int:
                          "e.g. call:box/bugs/")
     ap.add_argument("--include-nested", action="store_true",
                     help="with --rows door: keep the rows a verb's helper wrote inside its own run")
+    ap.add_argument("--adoption", action="store_true",
+                    help="with --rows door: per unit, calls, distinct conversations and classes "
+                         "instead of the full report")
+    ap.add_argument("--exclude-session", action="append", default=[], metavar="CC_ID",
+                    help="with --adoption: leave out this conversation (cc_session_id); repeatable")
+    ap.add_argument("--since", metavar="'YYYY-MM-DD HH:MM:SS'",
+                    help="with --adoption: only calls at or after this UTC time")
     ap.add_argument("--json", action="store_true")
     args = ap.parse_args()
     door = args.rows == "door"
+    if args.adoption and not door:
+        ap.error("--adoption needs --rows door")
 
     if args.split_at:
         cmp = compare_split(args.db, args.split_at, args.clean_only, args.rows, args.unit,
@@ -925,6 +973,18 @@ def main() -> int:
     if not rows:
         print("ERROR: empty corpus for that window", file=sys.stderr)
         return 1
+
+    if args.adoption:
+        table = adoption(rows, set(args.exclude_session), args.since)
+        if args.json:
+            print(json.dumps({"rows": "door", "adoption": table,
+                              "excluded_sessions": args.exclude_session, "since": args.since,
+                              "nested_excluded": nested_excluded,
+                              "session_key_note": DOOR_SESSION_NOTE}, indent=2))
+        else:
+            print_adoption(table)
+            print(f"  nested rows left out: {nested_excluded}   NOTE: {DOOR_SESSION_NOTE}")
+        return 0
 
     report = {
         "db": str(args.db),

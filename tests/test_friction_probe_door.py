@@ -474,5 +474,84 @@ class SplitTests(unittest.TestCase):
         self.assertEqual((r["before"]["calls"], r["after"]["calls"]), (12, 8))
 
 
+class AdoptionTests(unittest.TestCase):
+    """Who uses a unit: calls, distinct conversations and classes, with the builder left out."""
+
+    def setUp(self):
+        self.tmp = tempfile.TemporaryDirectory()
+        self.addCleanup(self.tmp.cleanup)
+        self.db = DoorDb(self.tmp.name)
+        close, edit = box_input("bugs", "close"), box_input("adr", "edit")
+        self.db.add("call:box", "success", input_json=close, called="2026-11-23 10:00:01.000", cc="builder")
+        self.db.add("call:box", "success", input_json=close, called="2026-11-23 10:00:02.000", cc="builder")
+        self.db.add("call:box", "error", "exit code 2: refused", close, called="2026-11-23 10:00:03.000", cc="builder")
+        self.db.add("call:box", "error", "exit code 1: crashed", close, called="2026-11-23 10:00:04.000", cc="other")
+        self.db.add("call:box", "success", input_json=edit, called="2026-11-23 10:00:05.000", cc="builder")
+
+    def run_probe(self, *args):
+        return subprocess.run(
+            [sys.executable, "-I", str(PROBE), "--db", str(self.db.path), "--json", *args],
+            capture_output=True, text=True, timeout=30)
+
+    def adoption(self, *args):
+        result = self.run_probe("--rows", "door", "--adoption", *args)
+        self.assertEqual(result.returncode, 0, result.stderr)
+        return {row["unit"]: row for row in json.loads(result.stdout)["adoption"]}
+
+    def test_adoption_counts_distinct_conversations_per_unit(self):
+        table = self.adoption()
+        self.assertEqual(table["call:box/bugs/close"], {
+            "unit": "call:box/bugs/close", "calls": 4, "sessions": 2, "ok": 2, "refusal": 1,
+            "failure": 1, "other": 0, "first": "2026-11-23 10:00:01.000", "last": "2026-11-23 10:00:04.000"})
+        self.assertEqual((table["call:box/adr/edit"]["calls"], table["call:box/adr/edit"]["sessions"]), (1, 1))
+
+    def test_exclude_session_removes_the_builders_rows(self):
+        table = self.adoption("--exclude-session", "builder")
+        self.assertEqual(table["call:box/bugs/close"]["calls"], 1)
+        self.assertEqual(table["call:box/bugs/close"]["failure"], 1)
+        self.assertEqual(table["call:box/bugs/close"]["sessions"], 1)
+
+    def test_a_unit_used_only_by_an_excluded_session_is_absent(self):
+        self.assertNotIn("call:box/adr/edit", self.adoption("--exclude-session", "builder"))
+        self.assertEqual(self.adoption("--exclude-session", "builder", "--exclude-session", "other"), {})
+
+    def test_since_is_a_utc_lower_bound_that_includes_its_own_second(self):
+        table = self.adoption("--since", "2026-11-23 10:00:03.000")
+        self.assertEqual(table["call:box/bugs/close"]["calls"], 2)
+        self.assertEqual(table["call:box/bugs/close"]["first"], "2026-11-23 10:00:03.000")
+
+    def test_nested_rows_are_not_counted_as_uses(self):
+        self.db.add("call:box", "success", input_json=box_input("bugs", "edit"), cc="builder",
+                    started="2026-11-23 11:00:01.000", called="2026-11-23 11:00:02.000")
+        self.db.add("call:box", "success", input_json=box_input("bugs", "provenance"), cc="builder",
+                    started="2026-11-23 11:00:00.000", called="2026-11-23 11:00:03.000")
+        table = self.adoption()
+        self.assertEqual(table["call:box/bugs/provenance"]["calls"], 1)
+        self.assertNotIn("call:box/bugs/edit", table)
+
+    def test_first_and_last_use_follow_the_timestamps_not_the_row_order(self):
+        close = box_input("bugs", "close")
+        self.db.add("call:box", "success", input_json=close, called="2026-11-23 09:00:00.000", cc="other")
+        self.db.add("call:box", "success", input_json=close, called="2026-11-23 12:00:00.000", cc="other")
+        self.db.add("call:box", "success", input_json=close, called="2026-11-23 10:30:00.000", cc="other")
+        row = self.adoption()["call:box/bugs/close"]
+        self.assertEqual((row["first"], row["last"]),
+                         ("2026-11-23 09:00:00.000", "2026-11-23 12:00:00.000"))
+
+
+    def test_adoption_without_rows_door_is_refused(self):
+        result = self.run_probe("--adoption")
+        self.assertNotEqual(result.returncode, 0)
+        self.assertIn("--rows door", result.stderr)
+
+    def test_adoption_text_table_names_the_units(self):
+        result = subprocess.run(
+            [sys.executable, "-I", str(PROBE), "--db", str(self.db.path), "--rows", "door", "--adoption"],
+            capture_output=True, text=True, timeout=30)
+        self.assertEqual(result.returncode, 0, result.stderr)
+        self.assertIn("call:box/bugs/close", result.stdout)
+        self.assertIn("conversations", result.stdout)
+
+
 if __name__ == "__main__":
     unittest.main()
