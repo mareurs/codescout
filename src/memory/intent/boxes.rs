@@ -464,8 +464,8 @@ fn naming_the_key_holder(bx: &BoxInfo, e: anyhow::Error) -> anyhow::Error {
         ),
         format!(
             "give the new entry another title, or reopen that entry with \
-             doc(action=\"update\", id=\"{}\", patch={{status:\"…\"}}) and a status that is not \
-             terminal ({})",
+             codescout call doc '{{\"action\":\"update\",\"id\":\"{}\",\"patch\":{{\"status\":\"…\"}}}}' \
+             and a status that is not terminal ({})",
             holder.id,
             reopen.join(", ")
         ),
@@ -1084,9 +1084,10 @@ pub(super) async fn rewrite_entry(
                  rewritten here",
             ),
             format!(
-                "change one section of it with doc(action=\"update\", id=\"{id}\", \
-                 patch={{body_edits:[{{heading:\"Now\", action:\"edit\", old_string:\"…\", \
-                 new_string:\"…\"}}]}}) (any heading of the entry), or split the entry",
+                "change one section of it with codescout call doc '{{\"action\":\"update\",\"id\":\"{id}\",\
+                 \"patch\":{{\"body_edits\":[{{\"heading\":\"Now\",\"action\":\"edit\",\
+                 \"old_string\":\"…\",\"new_string\":\"…\"}}]}}}}' (any heading of the entry), \
+                 or split the entry",
             ),
         ));
     }
@@ -2225,8 +2226,9 @@ mod tests {
 
         let err = err_text(box_now(&door(&fx).await, "notes", "Long entry", "new state").await);
         assert!(
-            err.contains(&format!("doc(action=\"update\", id=\"{id}\""))
-                && err.contains("body_edits"),
+            err.contains(&format!(
+                "codescout call doc '{{\"action\":\"update\",\"id\":\"{id}\""
+            )) && err.contains("body_edits"),
             "the hint names the `doc` section edit of this entry: {err}"
         );
         assert!(!err.contains("edit_file"), "{err}");
