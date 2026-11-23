@@ -76,20 +76,31 @@ struct Opts {
     entry: Option<String>,
 }
 
-/// The value of a flag: the text after `=`, or the next word.
+/// The value of a flag: the text after `=`, or the next word. The next word is a value only when it
+/// is not itself a flag (a decision key and a date never start with `--`); the `=` form takes
+/// whatever follows the sign, so it is the escape for a value that does.
 fn flag_value<'a>(
     verb: Verb,
     flag: &str,
     inline: Option<&'a str>,
     rest: &mut std::slice::Iter<'a, String>,
 ) -> Result<&'a str, String> {
-    match inline.or_else(|| rest.next().map(String::as_str)) {
-        Some(value) => Ok(value),
-        None => Err(format!(
-            "`{flag}` needs a value; usage: {}",
-            usage(verb.name())
-        )),
-    }
+    let value = match inline {
+        Some(value) => Some(value),
+        None => rest
+            .next()
+            .map(String::as_str)
+            .filter(|w| !w.starts_with("--")),
+    };
+    value.ok_or_else(|| format!("`{flag}` needs a value; usage: {}", usage(verb.name())))
+}
+
+/// The refusal of a flag that appears twice: the first value would be dropped without a word.
+fn given_twice(verb: Verb, flag: &str) -> String {
+    format!(
+        "`{flag}` was given twice; give it once; usage: {}",
+        usage(verb.name())
+    )
 }
 
 /// A date, `YYYY-MM-DD` only (a day, not an instant).
@@ -113,14 +124,23 @@ fn parse_args(verb: Verb, args: &[String]) -> Result<Opts, String> {
         };
         match (verb, flag) {
             (Verb::Decisions, "--at") => {
+                if out.at.is_some() {
+                    return Err(given_twice(verb, flag));
+                }
                 let text = flag_value(verb, flag, inline, &mut rest)?;
                 out.at = Some(date_value(verb, flag, text)?);
             }
             (Verb::Timeline, "--since") => {
+                if out.since.is_some() {
+                    return Err(given_twice(verb, flag));
+                }
                 let text = flag_value(verb, flag, inline, &mut rest)?;
                 out.since = Some(date_value(verb, flag, text)?);
             }
             (Verb::Timeline, "--entry") => {
+                if out.entry.is_some() {
+                    return Err(given_twice(verb, flag));
+                }
                 let wanted = flag_value(verb, flag, inline, &mut rest)?;
                 if wanted.trim().is_empty() {
                     return Err(format!(
@@ -1167,6 +1187,54 @@ mod tests {
         .unwrap();
         assert_eq!(t.entry.as_deref(), Some("a"));
         assert_eq!(t.since, Some(date("2026-11-01")));
+    }
+
+    #[test]
+    fn a_flag_given_twice_is_refused_and_another_flag_is_never_taken_as_a_value() {
+        // A repeat would drop the first value without a word.
+        for (verb, args, flag) in [
+            (
+                Verb::Decisions,
+                s(&["--at", "2026-11-01", "--at", "2026-11-20"]),
+                "--at",
+            ),
+            (
+                Verb::Timeline,
+                s(&["--since", "2026-11-01", "--since=2026-11-02"]),
+                "--since",
+            ),
+            (
+                Verb::Timeline,
+                s(&["--entry", "a", "--entry", "b"]),
+                "--entry",
+            ),
+        ] {
+            let why = parse_args(verb, &args).unwrap_err();
+            assert!(
+                why.contains(&format!("`{flag}` was given twice")) && why.contains("usage: "),
+                "{args:?}: {why}"
+            );
+        }
+        // The next word is the value only when it is not a flag: the refusal names the flag that
+        // lacks its value, not the word that followed it.
+        for (verb, args, flag) in [
+            (
+                Verb::Timeline,
+                s(&["--entry", "--since", "2026-11-10"]),
+                "--entry",
+            ),
+            (Verb::Timeline, s(&["--since", "--entry", "a"]), "--since"),
+            (Verb::Decisions, s(&["--at", "--at", "2026-11-10"]), "--at"),
+        ] {
+            let why = parse_args(verb, &args).unwrap_err();
+            assert!(
+                why.contains(&format!("`{flag}` needs a value")) && why.contains("usage: "),
+                "{args:?}: {why}"
+            );
+        }
+        // The `=` form is the escape: its value is whatever follows the sign.
+        let t = parse_args(Verb::Timeline, &s(&["--entry=--x"])).unwrap();
+        assert_eq!(t.entry.as_deref(), Some("--x"));
     }
 
     // ---- hashing ----
