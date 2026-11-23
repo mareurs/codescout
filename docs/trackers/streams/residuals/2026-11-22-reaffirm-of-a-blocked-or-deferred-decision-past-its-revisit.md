@@ -16,4 +16,4 @@ status_since: 2026-11-22
 - `reaffirm` of a `blocked` or `deferred` decision whose `revisit_by` has passed fails at the status step after `set_anchors` re-hashed. The hint says repeat the call, and the repeat fails the same way (`src/memory/intent/decisions.rs`, `box_reaffirm`). Check the status step first, or name `edit` with a new `revisit_by`.
 - The card says `Exit 2: refused, nothing written` (`CARD` in `src/cli/boxes/core.rs`), but a `supersede` that fails after the new decision was filed exits 2 after a write; its refusal names the new key and the repair. Reword the card or give that refusal its own exit.
 - The `reaffirm` message after a failed status write says the anchors were re-hashed even when the entry had none, and always advises to repeat the call.
-- The `CARD` is 799 of 800 bytes: the next core verb must trim a card line first.
+- The `CARD` is 1045 of 1150 bytes (measured 2026-11-23 with `codescout box <key> help | wc -c`; the cap is in `core.rs` and its test), so a core verb still fits. The 799 of 800 that this entry gave first was out of date.
