@@ -1527,6 +1527,18 @@ pub(crate) fn refuse_taken_prefixes(
     declaring: &std::path::Path,
     prefixes: &[String],
 ) -> Result<()> {
+    refuse_taken_prefixes_shown(conn, declaring, prefixes, &|owner| owner.to_string())
+}
+
+/// [`refuse_taken_prefixes`], naming each owner by `show(stored path)`: the derived arm shows
+/// owners below the git root, since a refusal of that arm names no absolute path. The identity
+/// gives [`refuse_taken_prefixes`]'s text exactly.
+pub(crate) fn refuse_taken_prefixes_shown(
+    conn: &rusqlite::Connection,
+    declaring: &std::path::Path,
+    prefixes: &[String],
+    show: &dyn Fn(&str) -> String,
+) -> Result<()> {
     let uncitable: Vec<&String> = prefixes
         .iter()
         .filter(|p| !crate::util::librarian_guard::is_citable_entry_prefix(p))
@@ -1614,7 +1626,7 @@ pub(crate) fn refuse_taken_prefixes(
         .map(|(p, others)| {
             let others = others
                 .iter()
-                .map(|o| o.as_str())
+                .map(|o| show(o.as_str()))
                 .collect::<Vec<_>>()
                 .join(", ");
             format!("`{p}` is owned by {others}")

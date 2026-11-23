@@ -360,8 +360,8 @@ edits_count, mode, forced, replaced_subsections}`. `prev_bytes`/`new_bytes` are 
 aggregates, so a `replace` that destroyed a child while growing the file reads as a benign
 append — **`replaced_subsections` is the only field that reveals it.** Query the history with
 `doc(action="event_list", id=X)`. On an opted-in checkout a body write records no
-`field_patch` event: the file and git are the record, and a derived write leaves no audit
-rows.
+`field_patch` event: the file and git are the record, and the only catalog write is the
+refresh of an existing row at the same path.
 
 ---
 

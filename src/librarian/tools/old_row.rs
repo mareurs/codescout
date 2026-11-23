@@ -14,7 +14,7 @@ use rusqlite::{params, OptionalExtension};
 
 use super::write_target::WriteTarget;
 use super::ToolContext;
-use crate::librarian::catalog::{artifact, Catalog};
+use crate::librarian::catalog::Catalog;
 
 /// The id of the old catalog's row whose `abs_path` is `abs_path`, if the catalog has one. Takes
 /// the catalog the caller already holds: the mutex is not reentrant.
@@ -33,12 +33,13 @@ pub(crate) fn row_id_at(cat: &Catalog, abs_path: &Path) -> Result<Option<String>
 /// there and was updated, `false` when the catalog holds none (nothing is inserted).
 ///
 /// One `UPDATE` of `status`, `title`, `owners`, `tags`, `file_sha256`, `file_mtime` and
-/// `updated_at`, from the file as it is on disk now (read here, so the caller needs to have
-/// written it). A field the file does not state keeps the row's value: no `status` line keeps the
-/// status, no title (neither frontmatter nor a first heading) keeps the title, and a file with no
-/// frontmatter block keeps the owners and tags. A tag the row holds that the index never saw in
-/// the file (one a classifier rule added) stays; one the write removed from the file goes.
-/// Holds the catalog lock only for the update, never across the file read.
+/// `updated_at`, from the file as it is on disk now (read here through the read door, so the
+/// caller needs to have written it). The four metadata columns are what the derived build derives
+/// from the file's text and the classification rules (`derive_metadata`), which is the indexer's
+/// formula: the status is the file's, else the matching rule's, else `draft`; the title is the
+/// file's, else its first heading; the tags are the file's, then those of the matching rule
+/// (`ctx.rules`, the rules the old indexer applies), so a tag a rule adds stays on the row.
+/// Owners and tags are stored sorted. Holds the catalog lock only for the update.
 pub(crate) fn refresh_old_row_if_present(ctx: &ToolContext, target: &WriteTarget) -> Result<bool> {
     let bytes = crate::librarian::read_door::ReadDoor::new(super::managed_roots(ctx))
         .bytes(&target.abs_path)
@@ -46,6 +47,12 @@ pub(crate) fn refresh_old_row_if_present(ctx: &ToolContext, target: &WriteTarget
         .with_context(|| format!("reading `{}` to refresh its old row", target.rel_path))?;
     let text = String::from_utf8_lossy(&bytes);
     let (fm, body) = crate::librarian::frontmatter::parse(&text).unwrap_or((None, ""));
+    let meta = crate::librarian::derived::build::derive_metadata(
+        &target.rel_path,
+        fm.as_ref(),
+        body,
+        &ctx.rules,
+    );
     let file_mtime = std::fs::metadata(&target.abs_path)
         .ok()
         .and_then(|m| m.modified().ok())
@@ -58,32 +65,16 @@ pub(crate) fn refresh_old_row_if_present(ctx: &ToolContext, target: &WriteTarget
     let Some(id) = row_id_at(&cat, &target.abs_path)? else {
         return Ok(false);
     };
-    let Some(row) = artifact::get(&cat, &id)? else {
-        return Ok(false);
-    };
-    let status = fm
-        .as_ref()
-        .and_then(|f| f.status.clone())
-        .unwrap_or(row.status.clone());
-    let title = fm
-        .as_ref()
-        .and_then(|f| f.title.clone())
-        .or_else(|| crate::librarian::indexer::first_h1(body))
-        .or(row.title.clone());
-    let owners = fm.as_ref().map_or(row.owners.clone(), |f| f.owners.clone());
-    let tags = fm.as_ref().map_or(row.tags.clone(), |f| {
-        merged_tags(&f.tags, &row.tags, &target.row.tags)
-    });
     let changed = cat.conn.execute(
         "UPDATE artifact SET status = ?2, title = ?3, owners = ?4, tags = ?5,
             file_sha256 = ?6, file_mtime = ?7, updated_at = ?8
          WHERE id = ?1",
         params![
             id,
-            status,
-            title,
-            serde_json::to_string(&owners)?,
-            serde_json::to_string(&tags)?,
+            meta.status,
+            meta.title,
+            serde_json::to_string(&meta.owners)?,
+            serde_json::to_string(&meta.tags)?,
             sha,
             file_mtime.unwrap_or(now),
             now,
@@ -92,31 +83,14 @@ pub(crate) fn refresh_old_row_if_present(ctx: &ToolContext, target: &WriteTarget
     Ok(changed > 0)
 }
 
-/// The row's tags after a write: the tags the file now states, then the row's tags that the file
-/// never stated (`indexed` is what the index read from the file before the write). A write that
-/// leaves the file's tags as they were leaves the row's as they are.
-fn merged_tags(file_now: &[String], row: &[String], indexed: &[String]) -> Vec<String> {
-    let same_set = file_now.len() == indexed.len() && file_now.iter().all(|t| indexed.contains(t));
-    if same_set {
-        return row.to_vec();
-    }
-    let mut tags = file_now.to_vec();
-    for tag in row {
-        if !indexed.contains(tag) && !tags.contains(tag) {
-            tags.push(tag.clone());
-        }
-    }
-    tags
-}
-
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::librarian::catalog::artifact::TestArtifactRowBuilder;
+    use crate::librarian::catalog::artifact::{self, TestArtifactRowBuilder};
     use crate::librarian::derived::query::DocumentRow;
     use crate::librarian::tools::TestToolContextBuilder;
 
-    fn target_of(abs_path: &Path, tags: &[&str]) -> WriteTarget {
+    fn target_of(abs_path: &Path) -> WriteTarget {
         WriteTarget {
             rel_path: "docs/a.md".into(),
             abs_path: abs_path.to_path_buf(),
@@ -128,7 +102,7 @@ mod tests {
                 status: "draft".into(),
                 title: Some("A".into()),
                 owners: vec![],
-                tags: tags.iter().map(|t| t.to_string()).collect(),
+                tags: vec![],
                 topic: None,
                 time_scope: None,
                 confidence: 1.0,
@@ -179,7 +153,7 @@ mod tests {
             .unwrap()
             .unwrap();
 
-        let target = target_of(&path, &["old"]);
+        let target = target_of(&path);
         assert!(refresh_old_row_if_present(&ctx, &target).unwrap());
 
         let cat = ctx.catalog.lock();
@@ -187,6 +161,7 @@ mod tests {
         assert_eq!(row.status, "active");
         assert_eq!(row.title.as_deref(), Some("New title"));
         assert_eq!(row.owners, vec!["zed".to_string()]);
+        assert_eq!(row.tags, vec!["fresh".to_string()]);
         assert_eq!(
             row.file_sha256,
             crate::librarian::util::sha_of_bytes(FILE.as_bytes())
@@ -209,7 +184,7 @@ mod tests {
         std::fs::write(&path, FILE).unwrap();
         let ctx = ctx_with(&[row_at("bbbbbbbbbbbbbbbb", &other)]);
 
-        assert!(!refresh_old_row_if_present(&ctx, &target_of(&path, &[])).unwrap());
+        assert!(!refresh_old_row_if_present(&ctx, &target_of(&path)).unwrap());
 
         let count: i64 = ctx
             .catalog
@@ -220,39 +195,22 @@ mod tests {
         assert_eq!(count, 1, "no row was inserted");
     }
 
-    /// A file that states no status keeps the row's, one with no frontmatter keeps the owners and
-    /// tags, and a heading titles a file whose frontmatter has none.
+    /// A file with no frontmatter gets what the indexer derives: the first heading titles it, and
+    /// with no kind and no rule its status is `unknown` and it has no owners and no tags.
     #[test]
-    fn a_field_the_file_does_not_state_keeps_the_rows_value() {
+    fn a_file_without_frontmatter_gets_the_derived_metadata() {
         let tmp = tempfile::tempdir().unwrap();
         let path = tmp.path().join("a.md");
         std::fs::write(&path, "# Only a heading\n\nbody\n").unwrap();
         let ctx = ctx_with(&[row_at("aaaaaaaaaaaaaaaa", &path)]);
 
-        assert!(refresh_old_row_if_present(&ctx, &target_of(&path, &["old"])).unwrap());
+        assert!(refresh_old_row_if_present(&ctx, &target_of(&path)).unwrap());
 
         let row = artifact::get(&ctx.catalog.lock(), "aaaaaaaaaaaaaaaa")
             .unwrap()
             .unwrap();
-        assert_eq!(row.status, "draft", "no status line keeps the status");
+        assert_eq!(row.status, "unknown");
         assert_eq!(row.title.as_deref(), Some("Only a heading"));
-        assert_eq!(row.tags, vec!["rule-tag".to_string(), "old".to_string()]);
-    }
-
-    /// A tag the write removed from the file goes; one a rule added (never in the file) stays.
-    #[test]
-    fn a_removed_tag_goes_and_a_rule_tag_stays() {
-        let now = vec!["fresh".to_string()];
-        let row = vec!["rule-tag".to_string(), "old".to_string()];
-        let indexed = vec!["old".to_string()];
-        assert_eq!(
-            merged_tags(&now, &row, &indexed),
-            vec!["fresh".to_string(), "rule-tag".to_string()]
-        );
-        assert_eq!(
-            merged_tags(&indexed, &row, &indexed),
-            row,
-            "an unchanged file keeps the row as it is"
-        );
+        assert!(row.owners.is_empty() && row.tags.is_empty());
     }
 }

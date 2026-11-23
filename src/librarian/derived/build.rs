@@ -999,7 +999,7 @@ fn chunk_id(rel_path: &str, chunk_ix: usize, content_hash: &str) -> String {
 /// - a file whose frontmatter fails to parse gets its title from the first H1 of its whole text
 ///   (it is indexed with no frontmatter and its whole text as the body). The old indexer parsed
 ///   an empty body for such a file, so its title was NULL.
-fn derive_metadata(
+pub(crate) fn derive_metadata(
     rel_path: &str,
     fm: Option<&Frontmatter>,
     body: &str,

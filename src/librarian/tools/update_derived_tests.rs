@@ -12,6 +12,8 @@ use crate::librarian::catalog::artifact::{self, ArtifactRow, TestArtifactRowBuil
 use crate::librarian::catalog::augmentation::{self, AugmentationRow};
 use crate::librarian::catalog::Catalog;
 use crate::librarian::current_project::CurrentProject;
+use crate::librarian::derived::query;
+use crate::librarian::derived::reader::open_fresh;
 use crate::librarian::derived::testkit::{committed_checkout, linked_worktree, opted_in};
 use crate::librarian::tools::testfixture::{
     break_derived_index, derived_ctx, id_at, plain, BROKEN_INDEX_REFUSAL,
@@ -572,6 +574,29 @@ async fn refusals_name_no_absolute_path() {
             )
             .await,
     ));
+    // A prefix another document owns: the owner is named below the git root, never by its
+    // stored absolute path.
+    let (_owner_tmp, owner_root) = opted_in(&[
+        (TRACKER_REL, TRACKER),
+        ("docs/bare.md", spec_text("Bare").as_str()),
+    ]);
+    let owner_ctx = derived_ctx(
+        plain(&owner_root),
+        &[
+            row(&owner_root, TRACKER_REL, "tracker"),
+            row(&owner_root, "docs/bare.md", "spec"),
+        ],
+    );
+    let taken = refusal(update(&owner_ctx, "bare", json!({"extra": {"entry_prefix": "R"}})).await);
+    assert!(
+        taken.contains("already taken") && taken.contains(TRACKER_REL),
+        "the refusal names the owner by its path below the git root: {taken}"
+    );
+    assert!(
+        !taken.contains(&owner_root.display().to_string()),
+        "names a path: {taken}"
+    );
+    texts.push(taken);
     for msg in texts {
         assert!(!msg.contains("reindex"), "{msg}");
         for path in [tmp.path(), main.as_path(), wt.as_path()] {
@@ -652,6 +677,150 @@ async fn a_checkout_that_has_not_opted_in_writes_exactly_as_before() {
     assert_eq!(count(&ctx, "artifact"), 2, "the old arm forks a shadow row");
     assert!(!event_kinds(&ctx).is_empty(), "a worktree_fork event");
     assert!(std::fs::read_to_string(wt.join(ALPHA))
+        .unwrap()
+        .contains("status: fixed"));
+}
+
+/// The rule every classifier-tag test commits: documents under `docs/` get the tag `rule-tag`.
+const RULES: &str = "[[rule]]\nglob = \"docs/*.md\"\nkind = \"spec\"\ntags = [\"rule-tag\"]\n";
+
+fn tagged_text(tags: &[&str]) -> String {
+    let list: String = tags.iter().map(|t| format!("- {t}\n")).collect();
+    format!(
+        "---\nkind: spec\ntitle: Alpha\nstatus: draft\ntags:\n{list}---\n\n# Alpha\n\ncontent\n"
+    )
+}
+
+/// The tags the derived index holds for `rel` now (the rule's tag included, sorted).
+fn indexed_tags(root: &Path, rel: &str) -> Vec<String> {
+    let fresh = open_fresh(root).unwrap();
+    query::document_at(&fresh.conn, rel).unwrap().unwrap().tags
+}
+
+fn sorted(mut tags: Vec<String>) -> Vec<String> {
+    tags.sort();
+    tags
+}
+
+/// A derived context whose old catalog uses `RULES` as the old indexer's rules (`ctx.rules`).
+fn ctx_with_rules(project: CurrentProject, rows: &[ArtifactRow]) -> ToolContext {
+    let cat = Catalog::open_in_memory().unwrap();
+    for row in rows {
+        artifact::upsert(&cat, row).unwrap();
+    }
+    TestToolContextBuilder::new(cat)
+        .with_root(Root {
+            name: "r".into(),
+            path: project.git_root.clone(),
+        })
+        .with_current_project(Arc::new(project))
+        .with_derived_reads()
+        .with_rules(crate::librarian::classify::load_rules(RULES).unwrap())
+        .build()
+}
+
+/// A tag a classifier rule adds is in the derived index and in the old row, and in no file. A
+/// derived update keeps it on the refreshed row, for a body-only change and for a `tags` patch,
+/// which is what a reindex (either indexer) writes: the file's tags, then the rule's.
+#[tokio::test]
+async fn the_refresh_keeps_a_classifier_rule_tag_on_the_row() {
+    let alpha = tagged_text(&["mine"]);
+    let (_tmp, root) = opted_in(&[
+        (".codescout/librarian.toml", RULES),
+        (ALPHA, alpha.as_str()),
+    ]);
+    let mut seeded = row(&root, ALPHA, "spec");
+    seeded.tags = vec!["mine".into(), "rule-tag".into()];
+    let ctx = ctx_with_rules(plain(&root), &[seeded]);
+    assert_eq!(
+        indexed_tags(&root, ALPHA),
+        ["mine", "rule-tag"],
+        "precondition: the index holds the rule's tag, which the file does not state"
+    );
+
+    update(&ctx, "alpha", json!({"body": "# Alpha\n\nnew content\n"}))
+        .await
+        .unwrap();
+    assert_eq!(
+        sorted(old_row(&ctx, &root, ALPHA).tags),
+        ["mine", "rule-tag"],
+        "a body-only update keeps the rule tag"
+    );
+
+    update(&ctx, "alpha", json!({"tags": ["other"]}))
+        .await
+        .unwrap();
+    let file = std::fs::read_to_string(root.join(ALPHA)).unwrap();
+    assert!(
+        file.contains("- other") && !file.contains("rule-tag"),
+        "{file}"
+    );
+    let tags = sorted(old_row(&ctx, &root, ALPHA).tags);
+    assert_eq!(
+        tags,
+        ["other", "rule-tag"],
+        "a removed tag goes, the rule's stays"
+    );
+    assert_eq!(
+        tags,
+        indexed_tags(&root, ALPHA),
+        "the row equals what the index derives"
+    );
+}
+
+/// A document whose file name gives no key is named by its `rel_path` and by `id`, the handle the
+/// next call can address it by; `key` is null. In a worktree session the `id` resolves back to the
+/// worktree's own file.
+#[tokio::test]
+async fn a_keyless_document_is_named_by_rel_path_and_id() {
+    use super::write_target::{resolve_for_write, WriteResolution};
+    let rel = "docs/Spec Notes.md";
+    let text = spec_text("Notes");
+
+    let (_tmp, root) = opted_in(&[(rel, text.as_str())]);
+    let ctx = derived_ctx(plain(&root), &[]);
+    let hex = id_at(&root, rel);
+    let out = update(&ctx, &hex, json!({"status": "fixed"}))
+        .await
+        .unwrap();
+    assert_eq!(
+        out,
+        json!({"key": null, "rel_path": rel, "id": hex, "updated": true}),
+        "{out}"
+    );
+    assert!(std::fs::read_to_string(root.join(rel))
+        .unwrap()
+        .contains("status: fixed"));
+
+    let (_tmp, main, wt, project) = linked_worktree(&[(rel, text.as_str())]);
+    let ctx = derived_ctx(project, &[]);
+    let out = update(&ctx, &id_at(&main, rel), json!({"status": "fixed"}))
+        .await
+        .unwrap();
+    assert_eq!(out["rel_path"], json!(rel), "{out}");
+    assert_eq!(out["key"], Value::Null, "{out}");
+    let emitted = out["id"]
+        .as_str()
+        .expect("a keyless document keeps its id")
+        .to_string();
+    let project = ctx.current_project.as_deref().unwrap();
+    match resolve_for_write(&ctx, project, "id", &emitted)
+        .await
+        .unwrap()
+    {
+        WriteResolution::Derived(target) => {
+            assert_eq!(
+                target.abs_path,
+                wt.join(rel),
+                "the id resolves to the worktree file"
+            );
+        }
+        other => panic!("the emitted id must resolve to a derived target: {other:?}"),
+    }
+    assert!(std::fs::read_to_string(wt.join(rel))
+        .unwrap()
+        .contains("status: fixed"));
+    assert!(!std::fs::read_to_string(main.join(rel))
         .unwrap()
         .contains("status: fixed"));
 }

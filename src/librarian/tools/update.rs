@@ -628,6 +628,7 @@ pub async fn call(ctx: &ToolContext, args: Value) -> Result<Value> {
         Some(CatalogProbe {
             cat: &cat,
             id: &a.id,
+            show_below: None,
         }),
         &mut a.patch,
         a.force,
@@ -837,11 +838,12 @@ fn catalog_only_fields(a: &Args) -> Vec<&'static str> {
 /// - `params`, `commit_refresh` and an entry-prefix claim have no home in the file: the main
 ///   checkout applies them to the existing row and refuses when there is none, and a linked
 ///   worktree refuses naming the main checkout, before anything is written (E6a-R13).
-/// - A body change writes no `field_patch` event: the file and git are the record, and the write
-///   leaves no audit rows (E6a-R5).
+/// - A body change writes no `field_patch` event: the file and git are the record, and the only
+///   catalog write is the refresh of an existing row at the same path (E6a-R5).
 ///
 /// The answer names the document by its key, and by `id` only where a key cannot address it
-/// ([`written_names`](super::written_names)). A refusal names no absolute path and no `reindex`.
+/// ([`written_names`](super::written_names)); a document with no key is named by `rel_path` and
+/// `id`. A refusal names no absolute path and no `reindex`.
 async fn call_derived(
     ctx: &ToolContext,
     project: &crate::librarian::current_project::CurrentProject,
@@ -909,7 +911,11 @@ async fn call_derived(
     } = {
         let guard = row_id.is_some().then(|| ctx.catalog.lock());
         let probe = match (guard.as_deref(), row_id.as_deref()) {
-            (Some(cat), Some(id)) => Some(CatalogProbe { cat, id }),
+            (Some(cat), Some(id)) => Some(CatalogProbe {
+                cat,
+                id,
+                show_below: Some(&project.git_root),
+            }),
             _ => None,
         };
         prepare_file_edit(ctx, &facts, rel, probe, &mut a.patch, a.force)?
@@ -968,10 +974,14 @@ async fn call_derived(
         }
         None => {
             out["key"] = json!(target.key);
-            if target.key.is_none() {
-                out["id"] = json!(target.old_id);
-            }
         }
+    }
+    // A document with no key is named by its path, and keeps `id`: the handle the next call can
+    // address it by. In a worktree session `id` is the one `find` lists there, which resolves
+    // back to the worktree's own file (`write_target`).
+    if target.key.is_none() {
+        out["rel_path"] = json!(target.rel_path);
+        out["id"] = json!(target.old_id);
     }
     add_report(
         &mut out,
@@ -1089,6 +1099,19 @@ impl DocFacts {
 struct CatalogProbe<'a> {
     cat: &'a crate::librarian::catalog::Catalog,
     id: &'a str,
+    /// The git root a refusal names paths below instead of by their stored absolute spelling:
+    /// `Some` on the derived arm, `None` on the old arm (which names the stored path).
+    show_below: Option<&'a std::path::Path>,
+}
+
+/// `stored` (an `abs_path` as the catalog spells it) shown below `root`; a path outside `root`
+/// is shown by its file name, so no refusal of the derived arm names an absolute path.
+fn shown_below(root: &std::path::Path, stored: &str) -> String {
+    let root = crate::util::fs::RepoPath::from(root).into_string();
+    match stored.strip_prefix(root.trim_end_matches('/')) {
+        Some(rest) if rest.starts_with('/') => rest.trim_start_matches('/').to_string(),
+        _ => stored.rsplit('/').next().unwrap_or(stored).to_string(),
+    }
 }
 
 /// What [`prepare_file_edit`] decided: the file's text before and after, and the facts of the
@@ -1126,11 +1149,20 @@ fn refuse_taken_prefixes_of(
     let Some(probe) = probe else {
         return Ok(());
     };
-    crate::librarian::catalog::augmentation::refuse_taken_prefixes(
-        &probe.cat.conn,
-        full,
-        &crate::librarian::catalog::augmentation::claimed_prefixes(extra),
-    )
+    let prefixes = crate::librarian::catalog::augmentation::claimed_prefixes(extra);
+    match probe.show_below {
+        None => crate::librarian::catalog::augmentation::refuse_taken_prefixes(
+            &probe.cat.conn,
+            full,
+            &prefixes,
+        ),
+        Some(root) => crate::librarian::catalog::augmentation::refuse_taken_prefixes_shown(
+            &probe.cat.conn,
+            full,
+            &prefixes,
+            &|stored| shown_below(root, stored),
+        ),
+    }
 }
 
 /// The file-edit body of `update`: everything up to the write. Reads the file of `facts`, applies
