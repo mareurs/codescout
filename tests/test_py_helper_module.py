@@ -399,6 +399,43 @@ def test_create_appends_the_relative_path_when_the_channel_is_set(module, stub, 
     module.doc.create(collection="c", title="a")
     module.doc.create(collection="c", title="b")
     assert channel.read_text() == "docs/a.md\ndocs/sub/b.md\n"
+def test_box_record_created_uses_rel_path_when_the_result_has_no_abs_path(module, stub, tmp_path, monkeypatch):
+    channel = tmp_path / "created.txt"
+    monkeypatch.setenv("CODESCOUT_BOX_CREATED", str(channel))
+    stub.reply(
+        {"stdout": json.dumps({"id": "x", "key": "k", "rel_path": "docs/a.md"})},
+        {"stdout": json.dumps({"id": "y", "key": None, "rel_path": "docs/sub/b.md"})},
+    )
+    module.doc.create(collection="c", title="a")
+    module.doc.create(collection="c", title="b")
+    assert channel.read_text() == "docs/a.md\ndocs/sub/b.md\n"
+
+
+def test_box_record_created_prefers_rel_path_over_abs_path(module, stub, tmp_path, monkeypatch):
+    # `rel_path` is git-root-relative: it is the answer even when `abs_path` lies elsewhere.
+    channel = tmp_path / "created.txt"
+    monkeypatch.setenv("CODESCOUT_BOX_CREATED", str(channel))
+    stub.reply({"stdout": json.dumps({
+        "id": "x", "abs_path": str(tmp_path / "elsewhere" / "z.md"), "rel_path": "docs/z.md",
+    })})
+    module.doc.create(collection="c", title="z")
+    assert channel.read_text() == "docs/z.md\n"
+
+
+def test_box_record_created_falls_back_to_abs_path(module, stub, tmp_path, monkeypatch):
+    channel = tmp_path / "created.txt"
+    monkeypatch.setenv("CODESCOUT_BOX_CREATED", str(channel))
+    stub.reply({"stdout": json.dumps({"id": "x", "abs_path": str(tmp_path / "project" / "docs" / "a.md")})})
+    module.doc.create(collection="c", title="a")
+    assert channel.read_text() == "docs/a.md\n"
+
+
+def test_box_record_created_records_nothing_when_the_result_names_no_path(module, stub, tmp_path, monkeypatch):
+    channel = tmp_path / "created.txt"
+    monkeypatch.setenv("CODESCOUT_BOX_CREATED", str(channel))
+    stub.reply({"stdout": json.dumps({"id": "x", "key": "k", "rel_path": None})})
+    module.doc.create(collection="c", title="a")
+    assert not channel.exists()
 
 
 def test_create_writes_nothing_when_the_channel_is_unset(module, stub, tmp_path, monkeypatch):

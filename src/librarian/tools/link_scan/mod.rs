@@ -13,10 +13,15 @@
 //! Stages: `extract` (pure, per-body) → `resolve` (pure, corpus-wide policy)
 //! → `diff`/`apply` (catalog). `write=false` (default) reports; `write=true`
 //! materializes and prunes scanner-owned `cites` edges only.
+//!
+//! On a checkout that reads its derived index none of that runs: `write=true` is
+//! refused and the report reads the index's edges (`derived_report`, E4d-R5).
 
 pub mod diff;
 pub mod extract;
 pub mod resolve;
+
+mod derived_report;
 
 use std::collections::{BTreeMap, BTreeSet, HashSet};
 
@@ -315,6 +320,27 @@ pub async fn call(ctx: &ToolContext, args: Value) -> Result<Value> {
             "see librarian(action=\"link_scan\") input schema",
         )
     })?;
+
+    // A checkout that reads its derived index (E4d-R5): the index derives every citation edge from
+    // the files, so `write=true` has no rows to write and is refused, and the report reads the
+    // index's edges for this checkout alone. Every other repository keeps the scanner below.
+    if let Some(project) = super::derived_checkout(ctx)? {
+        if args.write {
+            return Err(LibrarianRecoverableError::new(
+                derived_report::WRITE_REFUSAL,
+            ));
+        }
+        if !matches!(args.scope.unwrap_or(Scope::Project), Scope::Project) {
+            return Err(LibrarianRecoverableError::new(
+                derived_report::SCOPE_REFUSAL,
+            ));
+        }
+        let window = FindingWindow {
+            offset: args.findings_offset.unwrap_or(0),
+            limit: args.findings_limit.unwrap_or(FINDINGS_CAP),
+        };
+        return derived_report::report(ctx, project, window).await;
+    }
 
     let effective_scope = args.scope.unwrap_or(Scope::Project);
     let current = ctx.current_project.as_ref();
@@ -1017,6 +1043,9 @@ pub async fn call(ctx: &ToolContext, args: Value) -> Result<Value> {
         },
     }))
 }
+
+#[cfg(test)]
+mod derived_report_tests;
 
 #[cfg(test)]
 mod tests {

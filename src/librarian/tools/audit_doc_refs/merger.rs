@@ -73,8 +73,15 @@ pub fn merge_into_tracker(
 /// A verdict counts as "resolved" for tracker bookkeeping if the audit found
 /// the reference — exact path match OR basename fallback. Both successfully
 /// locate the referenced file; the difference is only confidence.
+///
+/// `LegacyId` counts too (E4d-R7): a hex id on the derived path names a document that exists,
+/// and it is a form to migrate, so it never opens a tracker issue and closes one an earlier run
+/// opened for the same citation. It is the merger's half of the `Resolved` bucket in `mod.rs`.
 fn is_resolved_verdict(v: Verdict) -> bool {
-    matches!(v, Verdict::Resolved | Verdict::ResolvedBasename)
+    matches!(
+        v,
+        Verdict::Resolved | Verdict::ResolvedBasename | Verdict::LegacyId
+    )
 }
 
 fn severity_rank(s: super::Severity) -> u8 {

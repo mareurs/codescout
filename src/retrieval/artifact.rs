@@ -43,6 +43,16 @@ pub fn artifact_point_id(artifact_id: &str) -> PointId {
 }
 
 impl QdrantWrap {
+    /// The size of collection `name`'s `dense` vector, or `None` when the collection is absent
+    /// or the server could not tell. Fail-open, as `CodeVectorStore::collection_dim` is: any
+    /// `collection_info` error maps to `None`, and a later write fails loudly on its own.
+    pub async fn collection_dense_size(&self, name: &str) -> Result<Option<u64>> {
+        match self.client.collection_info(name).await {
+            Ok(info) => Ok(crate::retrieval::code_store::dense_vector_size(&info)),
+            Err(_) => Ok(None),
+        }
+    }
+
     /// Ensure the artifacts collection exists with a single dense vector and a
     /// keyword index on `project_id` (the KNN scope filter). Idempotent — safe
     /// on every startup.

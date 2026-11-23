@@ -107,14 +107,35 @@ def split(text):
     return None, text
 
 
+def git_root(start):
+    """The nearest folder at or above `start` that holds `.git` (a folder, or the file of a linked
+    worktree), as `lookup_git_root` finds it in the core; `start` itself when there is none."""
+    start = os.path.realpath(start) if start else start
+    cur = start
+    while cur:
+        if os.path.exists(os.path.join(cur, ".git")):
+            return cur
+        parent = os.path.dirname(cur)
+        if parent == cur:
+            break
+        cur = parent
+    return start
+
+
 def run():
     moves, ids, apply, skip = read_input()
     paths, keys, idmap = build(moves, ids)
     table = {**paths, **keys, **idmap}
     rewrite, leftover = patterns(paths, keys, idmap)
     changed, flagged, unreadable, skipped, replaced = [], [], [], [], 0
+    root = git_root(os.environ.get("CODESCOUT_PROJECT", ""))
     for row in codescout.doc.find_iter():
-        abs_path = str(row.get("abs_path", ""))
+        abs_path = str(row.get("abs_path") or "")
+        rel = row.get("rel_path")
+        if not abs_path and isinstance(rel, str) and rel and not row.get("repo"):
+            # The derived read of an opted-in checkout names a file by `rel_path` only, relative
+            # to the git root (a project can be a subfolder of its repository).
+            abs_path = os.path.join(root, rel) if root else rel
         if any(abs_path == s or abs_path.endswith("/" + s) for s in skip):
             skipped.append(abs_path)
             continue
@@ -142,7 +163,7 @@ def run():
             flagged.append((abs_path, notes))
     for row, abs_path, new_body, count in changed:
         if apply:
-            codescout.doc.update(id=row["id"], patch={"body": new_body})
+            codescout.doc.update(id=row.get("id") or row["key"], patch={"body": new_body})
         print(f"{'rewrote' if apply else 'would rewrite'} {os.path.basename(abs_path)}: {count} citation(s)  [{abs_path}]")
     for abs_path, notes in flagged:
         for note in notes:

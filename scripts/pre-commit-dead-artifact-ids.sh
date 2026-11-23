@@ -135,10 +135,15 @@ print("  re-keys it and every citation of the old id silently resolves to nothin
       file=sys.stderr)
 print("", file=sys.stderr)
 print("  TWO REMEDIES, and picking the wrong one destroys the record:", file=sys.stderr)
-print("    stale CITATION  -> repoint it. Find the new id with", file=sys.stderr)
-print("       doc(action=\"find\", filter={\"rel_path\": {\"contains\": \"<basename>\"}})",
+print("    stale CITATION  -> repoint it. Cite the document by its KEY, written [[key]]:",
       file=sys.stderr)
-print("       or recompute: sha256 of the file's current absolute path, first 16 hex.",
+print("       a key survives a move or an archive, an id does not. Find the key with",
+      file=sys.stderr)
+print("       doc(action=\"find\", filter={\"rel_path\": {\"contains\": \"<basename>\"}}),",
+      file=sys.stderr)
+print("       or, only while this repo has not opted in to the derived index, recompute",
+      file=sys.stderr)
+print("       the id: sha256 of the file's current absolute path, first 16 hex.",
       file=sys.stderr)
 print("    deliberate MENTION (the sentence says that id is dead) -> FENCE it.",
       file=sys.stderr)

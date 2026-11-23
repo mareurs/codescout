@@ -265,9 +265,9 @@ or a declared ledger (frontmatter `entry_prefix`). A file whose frontmatter
 only carries an `id:` is refused for frontmatter writes, not body writes; the
 path alone decides nothing. *Every*
 `edit_file` write path refuses
-those: a direct write bypasses the catalog, so no `field_patch` event
-is recorded, the body-shrink guard never runs, and `updated_at` goes
-stale. Use `doc(action="update", id=…, patch={body_edits: […]})`
+those: a direct write bypasses `doc(update)`, so the body-shrink guard
+never runs, `updated_at` goes stale, and on a checkout that has not opted in no
+`field_patch` event is recorded. Use `doc(action="update", id=…, patch={body_edits: […]})`
 — its entries mirror `edit_file`'s heading-addressed batch shape.
 
 **Batch mode:** `edit_file`'s `edits: [...]` array is applied

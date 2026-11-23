@@ -31,6 +31,8 @@ pub fn default_severity(verdict: Verdict) -> Severity {
         Missing | FileMissing | ArtifactMissing => High,
         SymbolMissing | AnchorMissing | LineOob | AmbiguousBasename => Med,
         Unknown | ResolvedBasename => Low,
+        // A form to migrate on the derived path, never a defect to gate (E4d-R7).
+        LegacyId => Low,
         Resolved | External => Low,
     }
 }
@@ -383,3 +385,51 @@ pub const DEFAULT_MEMORY_GLOBS: &[&str] = &[
     "**/buddy/memory/**",
     "**/projects/**/memory/**",
 ];
+
+#[cfg(test)]
+mod guide_tests {
+    use super::*;
+
+    /// E4d-R12: tracker-conventions § "Why a green gate proves nothing about the sweep", which a
+    /// tracker's archive move is delivered, gives the severity this module gives a stale path
+    /// citation: `High` by default, and `Med` in a tracker, plan, bug file or archive, which
+    /// `--fail-on high` passes. Both facts are read from `default_severity` and `apply_drops`.
+    // mutation: put back the sentence that says the citation is reported at `Med` on purpose.
+    #[test]
+    fn the_archive_move_guide_gives_the_severity_of_a_stale_path_citation() {
+        let sections = crate::prompts::guide_index::GUIDE_INDEX.match_sections(
+            "tracker-conventions",
+            Some("doc.move"),
+            &serde_json::json!({"abs_path": "docs/trackers/x.md"}),
+        );
+        let body = sections
+            .iter()
+            .find(|s| s.heading.starts_with("Why a green gate"))
+            .expect("a tracker's archive move is delivered the green-gate section")
+            .body;
+        for verdict in [Verdict::Missing, Verdict::FileMissing] {
+            assert_eq!(default_severity(verdict), Severity::High, "{verdict:?}");
+        }
+        for citing in [
+            "docs/trackers/other.md",
+            "docs/plans/p.md",
+            "docs/issues/b.md",
+            "docs/notes/archive/x.md",
+        ] {
+            let (sev, _) =
+                apply_drops(Verdict::FileMissing, Path::new(citing), Severity::High, &[]);
+            assert_eq!(sev, Severity::Med, "{citing}");
+        }
+        let (live, _) = apply_drops(
+            Verdict::FileMissing,
+            Path::new("docs/manual/x.md"),
+            Severity::High,
+            &[],
+        );
+        assert_eq!(live, Severity::High, "control: a live page keeps High");
+        assert!(
+            body.contains("`High`") && body.contains("`Med`") && body.contains("--fail-on high"),
+            "{body}"
+        );
+    }
+}

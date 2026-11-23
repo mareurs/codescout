@@ -18,6 +18,12 @@ active project and hide archived/superseded rows. Responses include a
 `more_in_umbrella`, `hidden_archived`. The `expand` list names the exact
 args to widen, and every count it covers is reachable by passing them.
 
+When the call reads a checkout's derived index, `more_in_umbrella` and
+`more_in_workspace` are not reported. At `project` and `repo` scope a project
+with an umbrella gets `widen_to_umbrella` instead: `members` is the number of
+members in the umbrella (not of documents), `call` is
+`scope="umbrella"`. It is not in `expand`.
+
 `more_in_workspace` is the exception and is **not** in `expand`: it counts
 catalog rows beyond the umbrella ceiling, which no `scope` value reaches —
 in `doc(find)`, `scope="all"` aliases to umbrella when the project has one, and errors when
@@ -36,6 +42,17 @@ blocks. `scope="umbrella"` errors if no umbrella is declared.
   start; otherwise `semantic="..."` falls back to LIKE-match on
   `title` / `topic`.
 
+On a derived-index checkout (root `.gitignore` commits `/.codescout/derived.db*`),
+`doc(action="find", semantic=...)` at scope project or repo reads the checkout's own
+vectors. `librarian(action="reindex")` fills them. The page carries
+`semantic_coverage: {embedded, chunks}`; while `embedded < chunks`, run `reindex`.
+At scope umbrella and all it reads every member's derived store when every member has
+opted in (`semantic_coverage_members` names each one's coverage); otherwise the whole call
+answers from the old catalog and says so. `reindex` at scope umbrella embeds each opted-in
+member; when it can read a store's current embedding dimension it recreates a store whose
+dimension changed (otherwise it stops after the first refused batch, and a rerun retries). `status` shows
+derived progress as rows with `"store": "derived"`.
+
 ## `contains` vs `prefix` SQL semantics
 
 - `contains` on `tags` / `owners` → array membership.
@@ -50,6 +67,15 @@ Times are ms-epoch integers, not ISO-8601.
 file first, then re-index. **The file + frontmatter is the source of
 truth; the catalog is a derived index.** Reindex regenerates the
 catalog from disk — never the other way around.
+
+On an opted-in checkout (root `.gitignore` commits `/.codescout/derived.db*`) `update`, `delete`
+and box writes resolve their key over the derived index and edit files in the session's own
+checkout (a linked worktree edits its own file and forks nothing; box writes there only for an
+unbatched box). The catalog write of `update` and `delete` keeps an existing old row at that
+path in step, and a body write records no `field_patch` event. `create` (a box `add`,
+`supersede` or `promote` calls it for the new entry, and it inserts that entry's old row), typed
+events, params, link rows and the typed actions still use the old catalog. `CODESCOUT_DERIVED_WRITES=0`, read once at server
+start (once per CLI process), sends `update`, `delete` and box writes back to the old arm.
 
 ## Augmentation runtime details
 

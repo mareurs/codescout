@@ -15,9 +15,12 @@ use anyhow::Result;
 use serde::Deserialize;
 use serde_json::{json, Value};
 
-use crate::librarian::current_project::CurrentProject;
+use crate::librarian::current_project::{lookup_git_root, CurrentProject};
+use crate::librarian::derived::fanout::{checkout_name, dir_name};
+use crate::librarian::derived::guard::{member_opted_in, opted_in};
 use crate::librarian::filter::FilterNode;
-use crate::librarian::workspace::WorkspaceConfig;
+use crate::librarian::workspace::{Umbrella, WorkspaceConfig};
+use std::path::{Path, PathBuf};
 
 /// The breadth a librarian query runs at.
 ///
@@ -134,6 +137,60 @@ impl ScopeApplied {
     }
 }
 
+/// The current project, or the refusal of a scope that needs one. [`apply_scope`] and
+/// [`members_of`] share it, so the two refuse alike.
+fn require<'a>(
+    current: Option<&'a CurrentProject>,
+    scope_name: &str,
+) -> Result<&'a CurrentProject> {
+    current.ok_or_else(|| {
+        LibrarianRecoverableError::new(format!(
+            "scope={} requires an active project. The host has not activated one \
+             (call workspace(action='activate', path=...)).",
+            scope_name
+        ))
+    })
+}
+
+/// The umbrella of `cp` in `ws`, or the refusal of `scope=umbrella`: no umbrella declared for the
+/// project, an umbrella name that `ws` does not hold, or an umbrella with no members.
+/// [`apply_scope`] and [`members_of`] share it, so the two never disagree on which umbrella a call
+/// reads.
+fn umbrella_of<'a>(ws: &'a WorkspaceConfig, cp: &CurrentProject) -> Result<&'a Umbrella> {
+    let umbrella_name = cp.umbrella.as_deref().ok_or_else(|| {
+        LibrarianRecoverableError::new(format!(
+            "scope=umbrella but no umbrella declared for {}. \
+             Add a [[umbrella]] block to workspace.toml or use scope=repo|all.",
+            cp.abs_path.display(),
+        ))
+    })?;
+    let umb = ws
+        .umbrellas
+        .iter()
+        .find(|u| u.name == umbrella_name)
+        .ok_or_else(|| {
+            LibrarianRecoverableError::new(format!("umbrella `{umbrella_name}` not found"))
+        })?;
+    if umb.members.is_empty() {
+        return Err(LibrarianRecoverableError::new(format!(
+            "umbrella `{umbrella_name}` has no members"
+        )));
+    }
+    Ok(umb)
+}
+
+/// How many members the umbrella of `current` has in `ws`: the entries of its `[[umbrella]]`
+/// block, whatever they hold (a member with no git repository, or one that has not opted in,
+/// counts like any other). Read from the workspace config alone: no git, no filesystem. `None`
+/// when `current` has no umbrella, `ws` does not hold it, or it has no members, the cases in which
+/// [`umbrella_of`] refuses, so a caller offers no umbrella call that would be refused.
+pub(crate) fn umbrella_member_count(
+    ws: &WorkspaceConfig,
+    current: Option<&CurrentProject>,
+) -> Option<usize> {
+    umbrella_of(ws, current?).ok().map(|umb| umb.members.len())
+}
+
 pub fn apply_scope(
     user_filter: Option<FilterNode>,
     scope: Scope,
@@ -141,19 +198,6 @@ pub fn apply_scope(
     current: Option<&CurrentProject>,
     exclude_worktrees: &[String],
 ) -> Result<(Option<FilterNode>, ScopeApplied)> {
-    fn require<'a>(
-        current: Option<&'a CurrentProject>,
-        scope_name: &str,
-    ) -> Result<&'a CurrentProject> {
-        current.ok_or_else(|| {
-            LibrarianRecoverableError::new(format!(
-                "scope={} requires an active project. The host has not activated one \
-             (call workspace(action='activate', path=...)).",
-                scope_name
-            ))
-        })
-    }
-
     let scope_clause = match scope {
         Scope::All => None,
         Scope::Project => {
@@ -184,26 +228,7 @@ pub fn apply_scope(
         }
         Scope::Umbrella => {
             let cp = require(current, "umbrella")?;
-            let umbrella_name = cp.umbrella.as_deref().ok_or_else(|| {
-                LibrarianRecoverableError::new(format!(
-                    "scope=umbrella but no umbrella declared for {}. \
-                     Add a [[umbrella]] block to workspace.toml or use scope=repo|all.",
-                    cp.abs_path.display(),
-                ))
-            })?;
-            let umb = ws
-                .umbrellas
-                .iter()
-                .find(|u| u.name == umbrella_name)
-                .ok_or_else(|| {
-                    LibrarianRecoverableError::new(format!("umbrella `{umbrella_name}` not found"))
-                })?;
-            if umb.members.is_empty() {
-                return Err(LibrarianRecoverableError::new(format!(
-                    "umbrella `{umbrella_name}` has no members"
-                )));
-            }
-            Some(or_of_prefixes(&umb.members))
+            Some(or_of_prefixes(&umbrella_of(ws, cp)?.members))
         }
     };
 
@@ -277,6 +302,176 @@ fn or_of_prefix_strings(roots: &[String]) -> FilterNode {
             .map(|s| path_prefix_clause(std::path::Path::new(s)))
             .collect(),
     }
+}
+
+/// One checkout a scope covers on the derived path (E4b2-R9): its git root, and the `rel_path`
+/// prefixes of the scope's members in it, each `""` (the whole checkout) or `"<dir>/"`.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub(crate) struct Member {
+    pub git_root: PathBuf,
+    /// The smallest set of prefixes that covers every member in this checkout, sorted: no prefix
+    /// starts with another, so a document matches at most one.
+    pub prefixes: Vec<String>,
+}
+
+/// The checkouts of a scope (E4b2-R9): `checkouts` have opted in to the derived read
+/// ([`opted_in`]); `not_opted_in` names every other member, by [`checkout_name`] (a member with no
+/// git repository by its directory name), never by a path. A call reads the derived index only
+/// when `not_opted_in` is empty: pages never mix stores. `no_git` names, by directory name, the
+/// members of `not_opted_in` that have no git repository at all.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub(crate) struct Members {
+    pub checkouts: Vec<Member>,
+    pub not_opted_in: Vec<String>,
+    pub no_git: Vec<String>,
+}
+
+/// The checkouts `scope` covers (E4b2-R9). `Project` is the current git root with the project's
+/// subdirectory as its prefix, `Repo` the current git root whole. `Umbrella` (and `All`, which
+/// [`resolve_scope`] aliases to it when the project has an umbrella and refuses otherwise) maps
+/// each member of the project's umbrella in `ws`, the list the old filter reads
+/// (`or_of_prefixes`), to its git root and its subdirectory there; a session in a linked worktree
+/// reads its own checkout for its main checkout's member; members of one git root are one
+/// checkout with the union of their prefixes. The umbrella refusals are [`apply_scope`]'s.
+///
+/// The caller has already checked that its context reads derived ([`derived_members`] does).
+/// Each checkout's opt-in is read from git ([`opted_in`]); a git failure there is its refusal, which
+/// at an umbrella scope names the member by [`checkout_name`] ([`member_opted_in`]).
+pub(crate) fn members_of(
+    ws: &WorkspaceConfig,
+    current: Option<&CurrentProject>,
+    scope: Scope,
+) -> Result<Members> {
+    /// A member as it is found: a git root and a prefix there, or no git repository at all.
+    enum Found {
+        Checkout(PathBuf, Vec<String>),
+        NoGit(String),
+    }
+    let mut found: Vec<Found> = Vec::new();
+    match scope {
+        Scope::Project => {
+            let cp = require(current, "project")?;
+            let prefix = rel_prefix(&cp.git_root, &cp.abs_path).ok_or_else(|| {
+                anyhow::anyhow!("internal: the current project is not inside its git root")
+            })?;
+            found.push(Found::Checkout(cp.git_root.clone(), vec![prefix]));
+        }
+        Scope::Repo => {
+            let cp = require(current, "repo")?;
+            found.push(Found::Checkout(cp.git_root.clone(), vec![String::new()]));
+        }
+        Scope::Umbrella | Scope::All => {
+            let name = if scope == Scope::All {
+                "all"
+            } else {
+                "umbrella"
+            };
+            let cp = require(current, name)?;
+            for member in &umbrella_of(ws, cp)?.members {
+                let path = std::fs::canonicalize(member).unwrap_or_else(|_| member.clone());
+                let Some(git_root) = lookup_git_root(&path) else {
+                    found.push(Found::NoGit(dir_name(member)));
+                    continue;
+                };
+                let prefix = rel_prefix(&git_root, &path).unwrap_or_default();
+                // A linked worktree session reads its own checkout for its main checkout's member.
+                let root = if cp.main_root.as_deref() == Some(git_root.as_path()) {
+                    cp.git_root.clone()
+                } else {
+                    git_root
+                };
+                let same = found.iter_mut().find_map(|f| match f {
+                    Found::Checkout(r, prefixes) if *r == root => Some(prefixes),
+                    _ => None,
+                });
+                match same {
+                    Some(prefixes) => prefixes.push(prefix),
+                    None => found.push(Found::Checkout(root, vec![prefix])),
+                }
+            }
+        }
+    }
+    // At an umbrella scope a refusal names the member (E4b2-R9): the session's own checkout may
+    // read fine.
+    let umbrella = matches!(scope, Scope::Umbrella | Scope::All);
+    let read_opt_in = |git_root: &Path| {
+        if umbrella {
+            member_opted_in(git_root, || checkout_name(git_root))
+        } else {
+            opted_in(git_root)
+        }
+    };
+    let mut members = Members {
+        checkouts: Vec::new(),
+        not_opted_in: Vec::new(),
+        no_git: Vec::new(),
+    };
+    for f in found {
+        let name = match f {
+            Found::Checkout(git_root, prefixes) if read_opt_in(&git_root)? => {
+                members.checkouts.push(Member {
+                    git_root,
+                    prefixes: covering(prefixes),
+                });
+                continue;
+            }
+            Found::Checkout(git_root, _) => checkout_name(&git_root),
+            Found::NoGit(name) => {
+                if !members.no_git.contains(&name) {
+                    members.no_git.push(name.clone());
+                }
+                name
+            }
+        };
+        if !members.not_opted_in.contains(&name) {
+            members.not_opted_in.push(name);
+        }
+    }
+    Ok(members)
+}
+
+/// [`members_of`] for `ctx`, or `None` when the call reads the old catalog whatever its scope:
+/// `ctx` was not built with [`DerivedSource::Checkout`], or there is no current project.
+///
+/// [`DerivedSource::Checkout`]: super::DerivedSource::Checkout
+pub(crate) fn derived_members(ctx: &super::ToolContext, scope: Scope) -> Result<Option<Members>> {
+    if ctx.derived != super::DerivedSource::Checkout {
+        return Ok(None);
+    }
+    let Some(current) = ctx.current_project.as_deref() else {
+        return Ok(None);
+    };
+    members_of(&ctx.workspace, Some(current), scope).map(Some)
+}
+
+/// The `rel_path` prefix of `path` in the checkout at `git_root`: `""` for the root itself,
+/// `"<dir>/"` for a subdirectory, `None` for a path outside it.
+pub(crate) fn rel_prefix(git_root: &Path, path: &Path) -> Option<String> {
+    let rel = path.strip_prefix(git_root).ok()?;
+    let parts: Vec<String> = rel
+        .components()
+        .map(|c| c.as_os_str().to_string_lossy().into_owned())
+        .collect();
+    Some(if parts.is_empty() {
+        String::new()
+    } else {
+        format!("{}/", parts.join("/"))
+    })
+}
+
+/// The smallest sorted set of `prefixes` that matches what all of them match: a prefix that
+/// starts with another is dropped (`"docs/"` covers `"docs/deep/"`, `""` covers all).
+fn covering(mut prefixes: Vec<String>) -> Vec<String> {
+    prefixes.sort();
+    prefixes.dedup();
+    let mut kept: Vec<String> = Vec::new();
+    for prefix in prefixes {
+        // Sorted, so a prefix that covers this one is already kept.
+        if !kept.iter().any(|k| prefix.starts_with(k.as_str())) {
+            kept.push(prefix);
+        }
+    }
+    kept
 }
 
 #[cfg(test)]
@@ -982,5 +1177,271 @@ mod tests {
         assert!(!serde_json::to_string(&f.unwrap())
             .unwrap()
             .contains(r#""not""#));
+    }
+
+    // ---- members_of: the checkouts of a scope on the derived path (E4b2-R9) ----
+
+    use crate::librarian::derived::guard::IGNORE_LINE;
+    use crate::librarian::derived::testkit::{committed_checkout, git};
+
+    /// A canonical temp directory for repositories made by [`repo_at`].
+    fn base() -> (tempfile::TempDir, PathBuf) {
+        let tmp = tempfile::tempdir().unwrap();
+        let base = std::fs::canonicalize(tmp.path()).unwrap();
+        (tmp, base)
+    }
+
+    /// A repository at `root` with `files` committed; with the opt-in line in its committed
+    /// `.gitignore` when `opted` is set.
+    fn repo_at(root: &Path, opted: bool, files: &[(&str, &str)]) -> PathBuf {
+        let ignore = format!("{IGNORE_LINE}\n");
+        let mut all: Vec<(&str, &str)> = if opted {
+            vec![(".gitignore", ignore.as_str())]
+        } else {
+            vec![]
+        };
+        all.extend_from_slice(files);
+        all.push(("docs/a.md", "# A\n"));
+        committed_checkout(root, &all);
+        std::fs::create_dir_all(root.join("docs/deep")).unwrap();
+        std::fs::create_dir_all(root.join("notes")).unwrap();
+        root.to_path_buf()
+    }
+
+    fn umbrella_ws(members: &[&Path]) -> WorkspaceConfig {
+        ws(
+            vec![],
+            vec![Umbrella {
+                name: "u".into(),
+                members: members.iter().map(|m| m.to_path_buf()).collect(),
+            }],
+        )
+    }
+
+    fn in_umbrella(abs_path: &Path, git_root: &Path) -> CurrentProject {
+        CurrentProject {
+            abs_path: abs_path.to_path_buf(),
+            git_root: git_root.to_path_buf(),
+            main_root: None,
+            umbrella: Some("u".into()),
+        }
+    }
+
+    fn member(git_root: &Path, prefixes: &[&str]) -> Member {
+        Member {
+            git_root: git_root.to_path_buf(),
+            prefixes: prefixes.iter().map(|p| p.to_string()).collect(),
+        }
+    }
+
+    // mutation: give `Repo` the project's subdirectory; give `Project` the whole checkout.
+    #[test]
+    fn members_of_project_and_repo_is_the_current_git_root() {
+        let (_tmp, base) = base();
+        let root = repo_at(&base.join("r"), true, &[]);
+        let w = ws(vec![], vec![]);
+        let sub = in_umbrella(&root.join("docs/deep"), &root);
+        let whole = in_umbrella(&root, &root);
+
+        let got = |cp: &CurrentProject, scope| members_of(&w, Some(cp), scope).unwrap();
+        let only = |m: Member| Members {
+            checkouts: vec![m],
+            not_opted_in: vec![],
+            no_git: vec![],
+        };
+        assert_eq!(
+            got(&sub, Scope::Project),
+            only(member(&root, &["docs/deep/"]))
+        );
+        assert_eq!(got(&whole, Scope::Project), only(member(&root, &[""])));
+        assert_eq!(got(&sub, Scope::Repo), only(member(&root, &[""])));
+
+        let err = members_of(&w, None, Scope::Project).unwrap_err();
+        assert_eq!(
+            err.to_string(),
+            apply_scope(None, Scope::Project, &w, None, &[])
+                .unwrap_err()
+                .to_string()
+        );
+    }
+
+    // mutation: give every member the prefix `""`; key a member by its own path, not its git root.
+    #[test]
+    fn members_of_umbrella_maps_a_member_subdirectory_to_a_git_root_and_a_prefix() {
+        let (_tmp, base) = base();
+        let a = repo_at(&base.join("a"), true, &[]);
+        let b = repo_at(&base.join("b"), true, &[]);
+        let w = umbrella_ws(&[&a.join("docs/deep"), &b]);
+
+        let got = members_of(&w, Some(&in_umbrella(&a, &a)), Scope::Umbrella).unwrap();
+        assert_eq!(
+            got,
+            Members {
+                checkouts: vec![member(&a, &["docs/deep/"]), member(&b, &[""])],
+                not_opted_in: vec![],
+                no_git: vec![],
+            }
+        );
+        // `all` is the alias `resolve_scope` makes for a project with an umbrella.
+        assert_eq!(
+            members_of(&w, Some(&in_umbrella(&a, &a)), Scope::All).unwrap(),
+            got
+        );
+    }
+
+    // mutation: skip the dedupe of one git root; keep a prefix another covers.
+    #[test]
+    fn members_of_umbrella_dedupes_one_git_root_and_unions_its_prefixes() {
+        let (_tmp, base) = base();
+        let a = repo_at(&base.join("a"), true, &[]);
+        let b = repo_at(&base.join("b"), true, &[]);
+        let cp = in_umbrella(&a, &a);
+
+        let w = umbrella_ws(&[&a.join("notes"), &b, &a.join("docs/deep"), &a.join("docs")]);
+        assert_eq!(
+            members_of(&w, Some(&cp), Scope::Umbrella)
+                .unwrap()
+                .checkouts,
+            [member(&a, &["docs/", "notes/"]), member(&b, &[""])],
+            "one checkout per git root, its prefixes the union with no prefix covering another"
+        );
+
+        let w = umbrella_ws(&[&a.join("docs"), &a]);
+        assert_eq!(
+            members_of(&w, Some(&cp), Scope::Umbrella)
+                .unwrap()
+                .checkouts,
+            [member(&a, &[""])],
+            "the whole checkout covers its subdirectory"
+        );
+    }
+
+    // mutation: read the main checkout where the linked worktree's own root must win.
+    #[test]
+    fn a_linked_worktree_session_uses_its_own_root_for_its_main_checkouts_member() {
+        use crate::librarian::derived::testkit::linked_worktree;
+
+        let (_tmp, main, wt, mut project) = linked_worktree(&[("docs/a.md", "# A\n")]);
+        std::fs::create_dir_all(main.join("docs")).unwrap();
+        let (_tmp2, base) = base();
+        let other = repo_at(&base.join("other"), true, &[]);
+        project.umbrella = Some("u".into());
+        let w = umbrella_ws(&[&main.join("docs"), &other]);
+
+        let got = members_of(&w, Some(&project), Scope::Umbrella).unwrap();
+        assert_eq!(
+            got,
+            Members {
+                checkouts: vec![member(&wt, &["docs/"]), member(&other, &[""])],
+                not_opted_in: vec![],
+                no_git: vec![],
+            }
+        );
+    }
+
+    // mutation: count an unborn `HEAD`, a repository with no line, or a member with no git as
+    // opted in; name a member by its path.
+    #[test]
+    fn a_member_with_no_git_an_unborn_head_or_no_committed_line_is_not_opted_in() {
+        let (_tmp, base) = base();
+        let opted = repo_at(&base.join("opted"), true, &[]);
+        let no_git = base.join("plain-notes");
+        std::fs::create_dir_all(&no_git).unwrap();
+        let unborn = base.join("unborn");
+        std::fs::create_dir_all(&unborn).unwrap();
+        git(&unborn, &["init", "--quiet"]);
+        let named = repo_at(
+            &base.join("no-line"),
+            false,
+            &[(".codescout/repo.toml", "name = \"no-line-repo\"\n")],
+        );
+        let unnamed = repo_at(&base.join("no-line-unnamed"), false, &[]);
+        let w = umbrella_ws(&[&opted, &no_git, &unborn, &named, &unnamed]);
+
+        let got = members_of(&w, Some(&in_umbrella(&opted, &opted)), Scope::Umbrella).unwrap();
+        assert_eq!(got.checkouts, [member(&opted, &[""])]);
+        assert_eq!(
+            got.not_opted_in,
+            ["plain-notes", "unborn", "no-line-repo", "no-line-unnamed"]
+        );
+        assert_eq!(
+            got.no_git,
+            ["plain-notes"],
+            "only the member with no repository"
+        );
+    }
+
+    // mutation: answer with the members whatever the context reads.
+    #[test]
+    fn a_non_checkout_context_reads_the_old_catalog_at_umbrella_scope() {
+        use crate::librarian::catalog::Catalog;
+        use crate::librarian::tools::TestToolContextBuilder;
+        use std::sync::Arc;
+
+        let (_tmp, base) = base();
+        let a = repo_at(&base.join("a"), true, &[]);
+        let b = repo_at(&base.join("b"), true, &[]);
+        let umbrellas = umbrella_ws(&[&a, &b]).umbrellas;
+        let ctx = |derived: bool| {
+            let builder = TestToolContextBuilder::new(Catalog::open_in_memory().unwrap())
+                .with_umbrellas(umbrellas.clone())
+                .with_current_project(Arc::new(in_umbrella(&a, &a)));
+            if derived {
+                builder.with_derived_reads().build()
+            } else {
+                builder.build()
+            }
+        };
+
+        assert_eq!(
+            derived_members(&ctx(false), Scope::Umbrella).unwrap(),
+            None,
+            "a context built without the derived read reads the old catalog"
+        );
+        assert_eq!(
+            derived_members(&ctx(true), Scope::Umbrella)
+                .unwrap()
+                .map(|m| m.checkouts),
+            Some(vec![member(&a, &[""]), member(&b, &[""])])
+        );
+        let no_project = TestToolContextBuilder::new(Catalog::open_in_memory().unwrap())
+            .with_umbrellas(umbrellas.clone())
+            .with_derived_reads()
+            .build();
+        assert_eq!(derived_members(&no_project, Scope::Umbrella).unwrap(), None);
+    }
+
+    // mutation: give `members_of` refusals of its own.
+    #[test]
+    fn members_of_refuses_an_umbrella_as_apply_scope_does() {
+        let (_tmp, base) = base();
+        let a = repo_at(&base.join("a"), true, &[]);
+        let no_umbrella = CurrentProject {
+            umbrella: None,
+            ..in_umbrella(&a, &a)
+        };
+        let unknown = CurrentProject {
+            umbrella: Some("missing".into()),
+            ..in_umbrella(&a, &a)
+        };
+        let empty = ws(
+            vec![],
+            vec![Umbrella {
+                name: "u".into(),
+                members: vec![],
+            }],
+        );
+        let w = umbrella_ws(&[&a]);
+        for (w, cp) in [
+            (&w, Some(&no_umbrella)),
+            (&w, Some(&unknown)),
+            (&empty, Some(&in_umbrella(&a, &a))),
+            (&w, None),
+        ] {
+            let old = apply_scope(None, Scope::Umbrella, w, cp, &[]).unwrap_err();
+            let new = members_of(w, cp, Scope::Umbrella).unwrap_err();
+            assert_eq!(new.to_string(), old.to_string());
+            assert!(new.downcast_ref::<LibrarianRecoverableError>().is_some());
+        }
     }
 }

@@ -16,14 +16,14 @@ use super::super::record::{
 };
 use super::{
     changed, context_of, input_of, is_json_arg, pending_answer, project_flag, refusal_of, refused,
-    text_arg, unknown_box, worktree_refusal, Flag, Refusal, Source,
+    text_arg, unknown_box, worktree_write_refusal, Flag, Refusal, Source,
 };
 use crate::cli::hot_view::Outcome;
 use crate::cli::text_fields::TextArg;
 use crate::librarian::lifecycle::collection::load_collection_lenient;
 use crate::librarian::lifecycle::schema::CommitMode;
 use crate::memory::intent::boxes::{
-    box_close_with, box_edit, box_now, box_set, linked_worktree, normalise, DocDoor,
+    box_close_with, box_edit, box_now, box_set, normalise, DocDoor,
 };
 
 /// The verbs that change an entry that exists. Each place that depends on the verb matches it
@@ -520,9 +520,10 @@ pub(in super::super) async fn close_through(
 }
 
 /// `codescout box <key> <verb> <args>` for `now`, `edit` and `close` in the checkout `root`: refuse
-/// a linked worktree, read the input, open the context, take the project write lock once for every
-/// door call and change the entry ([`rewrite`]).
-async fn rewrite_run(
+/// a linked worktree where the write cannot run there ([`worktree_write_refusal`]), read the input,
+/// open the context, take the project write lock once for every door call and change the entry
+/// ([`rewrite`]).
+pub(super) async fn rewrite_run(
     root: &Path,
     key: &str,
     verb: RewriteVerb,
@@ -532,8 +533,8 @@ async fn rewrite_run(
     rec: &Recorder,
 ) -> Result<Outcome> {
     let name = verb.name();
-    if let Some(wt) = linked_worktree(root) {
-        return Ok(refused(json, &worktree_refusal(key, name, &wt)));
+    if let Some(r) = worktree_write_refusal(root, key, name) {
+        return Ok(refused(json, &r));
     }
     if let Some(r) = unknown_box(root, key) {
         return Ok(refused(json, &r));

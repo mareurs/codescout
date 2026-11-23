@@ -30,7 +30,7 @@ state_at   id=conventions                   -> {"ok":false,"error":"`id`: no cat
 
 **Evidence:** the five outputs above, from `codescout call doc` on 2026-11-22.
 
-**Fix:** `other_key_fields` (`src/librarian/tools/doc_ref.rs`, renamed from `nested_key_fields`) lists `/artifact_id` for `event_list` and `state_at`, so `resolve_doc_refs` resolves it by the rule `id` has, and an unknown key is refused by field name. Not added to `key_fields`: `the_actions_that_read_a_key_in_id_are_the_ones_the_schema_names` pins that list to the fields the schema advertises, and `artifact_id` is not advertised.
+**Fix:** `other_key_fields` (`src/librarian/tools/doc_ref.rs`, renamed from `nested_key_fields`) lists `/artifact_id` for `event_list` and `state_at`, so `resolve_doc_refs` resolves it by the rule `id` has, and an unknown key is refused by field name. Not added to `key_fields`: `the_actions_that_read_a_key_in_id_are_the_ones_the_schema_names` pins that list to the fields the schema advertises, and `artifact_id` is not advertised. In the merge of experiments `399f8f209` into integration, `other_key_fields` was dropped for integration's `resolve_event_refs`; the `artifact_id` rule moved to `id_aliases` beside `key_fields` in the same file, which also gives it `id`'s derived-read exemption (the action resolves it over the derived index through `with_subject`). The two tests of this fix are kept.
 
 **Tests added:** `src/librarian/tools/doc_ref.rs`, module `tests`: `a_key_in_artifact_id_answers_like_the_hex_id_for_event_list_and_state_at` (red before the fix: `items: []` against one event) and `an_unknown_key_in_artifact_id_is_refused_by_field_name` (red before the fix: an empty page instead of a refusal).
 

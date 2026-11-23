@@ -289,6 +289,49 @@ impl Args {
     }
 }
 
+/// The old catalog's refusal of an id it holds no row for.
+pub(crate) fn unknown_id_refusal(id: &str) -> anyhow::Error {
+    LibrarianRecoverableError::new(format!(
+        "unknown artifact id '{id}'. If this id came from an earlier call, an \
+         doc(action=\"move\") since then will have re-keyed it (id = \
+         sha256(abs_path)); find it by path with doc(action=\"find\", \
+         filter={{\"rel_path\": {{\"contains\": …}}}}, include_archived=true). If \
+         it was never seen before, run librarian(action=\"reindex\")."
+    ))
+}
+
+/// `links_direction` as given (`None` is `both`), refused unless it is `out`, `in` or `both`: one
+/// refusal for the old path and the derived one (E4d-R6).
+pub(super) fn checked_links_direction(direction: Option<&str>) -> Result<&str> {
+    let direction = direction.unwrap_or("both");
+    if !matches!(direction, "out" | "in" | "both") {
+        return Err(LibrarianRecoverableError::new(format!(
+            "invalid links_direction '{}' — must be \"out\", \"in\", or \"both\"",
+            direction
+        )));
+    }
+    Ok(direction)
+}
+
+/// The newest event of a document, as the answer's `latest_event` shows it.
+#[derive(Clone)]
+struct LatestEvent {
+    id: String,
+    kind: String,
+    created_at: i64,
+    head_commit: Option<String>,
+}
+
+/// The event facts of a derived subject (E4b2-R5): read from its event sections, so a derived
+/// `get` and `event_list` show one store.
+struct DerivedEvents {
+    latest_event: Option<LatestEvent>,
+    latest_reviewed_at: Option<i64>,
+    reviewed_head_commit: Option<String>,
+    /// `superseded_by` anywhere in the history, or `status: superseded` (`get_derived::Derived`).
+    superseded: bool,
+}
+
 pub async fn call(ctx: &ToolContext, args: Value) -> Result<Value> {
     if args.get("include_body").is_some() {
         return Err(LibrarianRecoverableError::new(
@@ -296,7 +339,7 @@ pub async fn call(ctx: &ToolContext, args: Value) -> Result<Value> {
         ));
     }
     let a: Args = serde_json::from_value(args).map_err(|e| {
-        super::deser_error(e, "get", "doc(action=\"get\") requires 'id'", "e.g. doc(action=\"get\", id=\"<16-hex>\"). Get an id from doc(action=\"find\", ...). Add full=true for the whole body, or heading=\"## Section\" for one section.")
+        super::deser_error(e, "get", "doc(action=\"get\") requires 'id'", "e.g. doc(action=\"get\", id=\"<key>\"). Get the key from doc(action=\"find\", ...), which shows the id only where a key cannot name the document. Add full=true for the whole body, or heading=\"## Section\" for one section.")
     })?;
     if a.body_selectors().iter().filter(|b| **b).count() > 1 {
         return Err(LibrarianRecoverableError::new(
@@ -311,8 +354,48 @@ pub async fn call(ctx: &ToolContext, args: Value) -> Result<Value> {
         }
     }
 
-    let want_observations = a.include_observations.unwrap_or(false);
+    // The subject, chosen once: a document of the checkout's derived index, or an old-catalog row.
+    // Every old-catalog read below is by `id`, the subject's (old) id, never by the caller's text
+    // `a.id`, which on the derived path can be a key (E4a-R8).
+    // The events of a derived subject are its event sections, not old-catalog rows: `latest_event`
+    // and the freshness inputs, read with the index open (E4b2-R5). So are its links: the index's
+    // edges, read over the same open index (E4d-R6); an old-catalog subject reads its links below.
     let want_links = a.include_links.unwrap_or(false);
+    let link_query = want_links.then(|| super::get_derived::LinkQuery {
+        direction: a.links_direction.clone(),
+        rel: a.links_rel.clone(),
+    });
+    let (id, derived_row, derived_head, derived_events, derived_links) =
+        match super::get_derived::subject(ctx, &a.id, link_query.as_ref()).await? {
+            super::get_derived::Subject::OldCatalog(id) => (id, None, None, None, None),
+            super::get_derived::Subject::Derived(derived) => {
+                let super::get_derived::Derived {
+                    row,
+                    head,
+                    latest_event,
+                    latest_reviewed_at,
+                    reviewed_head_commit,
+                    superseded,
+                    links,
+                } = *derived;
+                let events = DerivedEvents {
+                    latest_event: latest_event.map(|e| LatestEvent {
+                        id: e.event_id,
+                        kind: e.kind,
+                        created_at: e.created_at_ms,
+                        head_commit: e.head_commit,
+                    }),
+                    latest_reviewed_at,
+                    reviewed_head_commit,
+                    superseded,
+                };
+                (row.id.clone(), Some(row), Some(head), Some(events), links)
+            }
+        };
+
+    let want_observations = a.include_observations.unwrap_or(false);
+    // The old catalog's links serve an old-catalog subject only.
+    let want_old_links = want_links && derived_links.is_none();
     let (
         row,
         observations_json,
@@ -327,22 +410,16 @@ pub async fn call(ctx: &ToolContext, args: Value) -> Result<Value> {
         head_commit,
     ) = {
         let cat = ctx.catalog.lock();
-        let row = match artifact::get(&cat, &a.id)? {
+        let row = match derived_row {
             Some(r) => r,
-            None => {
-                return Err(LibrarianRecoverableError::new(format!(
-                    "unknown artifact id '{}'. If this id came from an earlier call, an \
-                     doc(action=\"move\") since then will have re-keyed it (id = \
-                     sha256(abs_path)); find it by path with doc(action=\"find\", \
-                     filter={{\"rel_path\": {{\"contains\": …}}}}, include_archived=true). If \
-                     it was never seen before, run librarian(action=\"reindex\").",
-                    a.id
-                )));
-            }
+            None => match artifact::get(&cat, &id)? {
+                Some(r) => r,
+                None => return Err(unknown_id_refusal(&id)),
+            },
         };
 
         let observations_json = if want_observations {
-            let obs = observations::list_for_artifact(&cat, &a.id)?;
+            let obs = observations::list_for_artifact(&cat, &id)?;
             Some(json!(obs
                 .into_iter()
                 .map(|o| json!({
@@ -356,18 +433,12 @@ pub async fn call(ctx: &ToolContext, args: Value) -> Result<Value> {
             None
         };
 
-        let links_json = if want_links {
-            let direction = a.links_direction.as_deref().unwrap_or("both");
-            if !matches!(direction, "out" | "in" | "both") {
-                return Err(LibrarianRecoverableError::new(format!(
-                    "invalid links_direction '{}' — must be \"out\", \"in\", or \"both\"",
-                    direction
-                )));
-            }
+        let links_json = if want_old_links {
+            let direction = checked_links_direction(a.links_direction.as_deref())?;
             let rel_filter = a.links_rel.as_deref();
 
             let outgoing_items: Vec<Value> = if direction == "out" || direction == "both" {
-                links::outgoing(&cat, &a.id)?
+                links::outgoing(&cat, &id)?
                     .into_iter()
                     .filter(|l| rel_filter.is_none_or(|r| l.rel == r))
                     .map(|l| json!({"dst_id": l.dst_id, "rel": l.rel}))
@@ -377,7 +448,7 @@ pub async fn call(ctx: &ToolContext, args: Value) -> Result<Value> {
             };
 
             let incoming_items: Vec<Value> = if direction == "in" || direction == "both" {
-                links::incoming(&cat, &a.id)?
+                links::incoming(&cat, &id)?
                     .into_iter()
                     .filter(|l| rel_filter.is_none_or(|r| l.rel == r))
                     .map(|l| json!({"src_id": l.src_id, "rel": l.rel}))
@@ -394,17 +465,17 @@ pub async fn call(ctx: &ToolContext, args: Value) -> Result<Value> {
             None
         };
 
-        let entry_links_json = if want_links {
+        let entry_links_json = if want_old_links {
             let slug: Option<String> = cat
                 .conn
                 .query_row(
                     "SELECT slug FROM artifact WHERE id = ?1",
-                    rusqlite::params![a.id],
+                    rusqlite::params![id],
                     |r| r.get(0),
                 )
                 .optional()?
                 .flatten();
-            let in_by_id = entry_cite::incoming(&cat, &a.id)?;
+            let in_by_id = entry_cite::incoming(&cat, &id)?;
             let (out_rows, in_like) = match &slug {
                 Some(s) => (
                     entry_cite::outgoing(&cat, s)?,
@@ -430,20 +501,36 @@ pub async fn call(ctx: &ToolContext, args: Value) -> Result<Value> {
             None
         };
 
-        let latest_event_row = crate::librarian::catalog::events::latest_for_artifact(&cat, &a.id)?;
         // A supersession is read from the whole history, not from the newest event: a note
-        // written after it must not hide it.
-        let superseded = crate::librarian::catalog::events::has_kind(&cat, &a.id, "superseded_by")?;
-        let latest_reviewed_at: Option<i64> = cat
-            .conn
-            .query_row(
-                "SELECT MAX(created_at) FROM events WHERE artifact_id=?1 AND kind='reviewed'",
-                rusqlite::params![&a.id],
-                |r| r.get::<_, Option<i64>>(0),
-            )
-            .unwrap_or(None);
+        // written after it must not hide it. The derived arm applies the same rule over the
+        // document's event sections (`get_derived::Derived::superseded`).
+        let (latest_event_row, superseded, latest_reviewed_at) = match &derived_events {
+            Some(events) => (
+                events.latest_event.clone(),
+                events.superseded,
+                events.latest_reviewed_at,
+            ),
+            None => (
+                crate::librarian::catalog::events::latest_for_artifact(&cat, &id)?.map(|e| {
+                    LatestEvent {
+                        id: e.id,
+                        kind: e.kind,
+                        created_at: e.created_at,
+                        head_commit: e.head_commit,
+                    }
+                }),
+                crate::librarian::catalog::events::has_kind(&cat, &id, "superseded_by")?,
+                cat.conn
+                    .query_row(
+                        "SELECT MAX(created_at) FROM events WHERE artifact_id=?1 AND kind='reviewed'",
+                        rusqlite::params![&id],
+                        |r| r.get::<_, Option<i64>>(0),
+                    )
+                    .unwrap_or(None),
+            ),
+        };
 
-        let aug = augmentation::get(&cat, &a.id)?;
+        let aug = augmentation::get(&cat, &id)?;
 
         // Server-computed provenance (finding 7): report staleness from an unforgeable
         // channel (git state the server computes), not content the artifact carries.
@@ -461,17 +548,19 @@ pub async fn call(ctx: &ToolContext, args: Value) -> Result<Value> {
         let refreshed_at_commit = aug
             .as_ref()
             .and_then(|a| a.refreshed_at_commit.clone())
-            .or_else(|| {
-                cat.conn
+            .or_else(|| match &derived_events {
+                Some(events) => events.reviewed_head_commit.clone(),
+                None => cat
+                    .conn
                     .query_row(
                         "SELECT head_commit FROM events \
                          WHERE artifact_id=?1 AND kind='reviewed' AND head_commit IS NOT NULL \
                          ORDER BY created_at DESC, id DESC LIMIT 1",
-                        rusqlite::params![&a.id],
+                        rusqlite::params![&id],
                         |r| r.get::<_, Option<String>>(0),
                     )
                     .ok()
-                    .flatten()
+                    .flatten(),
             });
         let commits_behind_head = match (
             git_root_str.as_deref(),
@@ -501,19 +590,23 @@ pub async fn call(ctx: &ToolContext, args: Value) -> Result<Value> {
         )
     };
 
-    let mut out = json!({
-        "id": row.id,
-        "abs_path": row.abs_path.display().to_string(),
-        "kind": row.kind,
-        "status": row.status,
-        "title": row.title,
-        "owners": row.owners,
-        "tags": row.tags,
-        "topic": row.topic,
-        "time_scope": row.time_scope,
-        "created_at": row.created_at,
-        "updated_at": row.updated_at,
-    });
+    // The head block: the derived index's (`get_derived`), else the old catalog row's.
+    let mut out = match derived_head {
+        Some(head) => head,
+        None => json!({
+            "id": row.id,
+            "abs_path": row.abs_path.display().to_string(),
+            "kind": row.kind,
+            "status": row.status,
+            "title": row.title,
+            "owners": row.owners,
+            "tags": row.tags,
+            "topic": row.topic,
+            "time_scope": row.time_scope,
+            "created_at": row.created_at,
+            "updated_at": row.updated_at,
+        }),
+    };
 
     // Overlay hint: a worktree session `get`-ing a main id that already has a
     // shadow forked in THIS worktree gets pointed at it — advisory only. `get`
@@ -532,7 +625,7 @@ pub async fn call(ctx: &ToolContext, args: Value) -> Result<Value> {
         let pairs = crate::librarian::tools::worktree::shadow_main_pairs(&cat, &wt)?;
         let shadow_id = pairs
             .into_iter()
-            .find_map(|(main_id, shadow_id)| (main_id == a.id).then_some(shadow_id));
+            .find_map(|(main_id, shadow_id)| (main_id == id).then_some(shadow_id));
         if let Some(sid) = shadow_id {
             out["overlay_hint"] = json!({
                 "shadow_id": sid,
@@ -550,7 +643,17 @@ pub async fn call(ctx: &ToolContext, args: Value) -> Result<Value> {
     if let Some(v) = entry_links_json {
         out["entry_links"] = v;
     }
+    if let Some(derived) = derived_links {
+        out["links"] = derived.links;
+        if let Some(entry_links) = derived.entry_links {
+            out["entry_links"] = entry_links;
+        }
+        out["links_note"] = json!(super::get_derived::LINKS_NOTE);
+    }
 
+    // `superseded`: a `superseded_by` event anywhere in the history (old catalog: `has_kind`); a
+    // derived subject also when its status says so, since `superseded_by` has no event section on
+    // the derived path (E4b2-R4, E4b2-R5, as `state_at` does, E4b2-R6).
     let freshness =
         crate::librarian::freshness::compute(crate::librarian::freshness::FreshnessInputs {
             superseded,
@@ -2864,3 +2967,7 @@ mod tests {
         );
     }
 }
+
+#[cfg(test)]
+#[path = "get_derived_tests.rs"]
+mod get_derived_tests;

@@ -1,9 +1,10 @@
 //! HEAD plus the working tree's changed markdown (E2-R12, E2-R13).
 //!
-//! [`update_with_working_tree`] is the one place the derived index looks at a working tree, and it
-//! looks at one thing: the markdown files `git status` reports as different from `HEAD`. Every
-//! other input is still the commit's: the repo name, the classification rules, the key space and
-//! the augmentation sidecars (a `.toml` or `.yaml` edit in the working tree changes nothing).
+//! [`update_with_working_tree`] is the one place the derived index is built from a working tree,
+//! and it looks at one thing: the markdown files `git status` reports as different from `HEAD`.
+//! Every other input is still the commit's: the repo name, the classification rules, the key
+//! space and the augmentation sidecars (a `.toml` or `.yaml` edit in the working tree changes
+//! nothing).
 //!
 //! The steps:
 //!
@@ -11,12 +12,18 @@
 //!    not, renames not detected: a rename is a delete and an add) and names the state of each path.
 //! 2. [`read_layer`] reads each changed file through the read door and turns it into the same
 //!    [`ScannedFile`] the commit scan makes, or into a removal.
-//! 3. The commit's scan, with the removals taken out and the files read put in, goes to
-//!    [`rebuild_from`] with the layer's rows, which it stores in `worktree_layer`.
+//! 3. The layer goes to `refresh::refresh`, which rereads the paths of the stored and the new
+//!    layer (and of any commit change) with the removals taken out and the files read put in, or,
+//!    when its plan says so, hands the commit's whole scan laid over the same way to
+//!    `rebuild_from`; either way the layer's rows are stored in `worktree_layer`.
+//!
+//! [`layer_matches`] runs steps 1 and 2 again and compares their rows with the stored ones: the
+//! reader's check that the stored layer is the working tree's.
 //!
 //! What a row of `worktree_layer` says: `state` is the state git gave the path (`added`,
 //! `modified`, `deleted`, `conflicted`), and `sha256` is the hash of the bytes read, NULL when
-//! nothing was read (a deleted file, a conflicted one, a link, a file outside the key space).
+//! nothing was read (a deleted file, a conflicted one, a link, a file outside the key space, a
+//! file the read door refused).
 //! History is a function of the commit (E2-R13): `doc_history` rows are kept for a document the
 //! layer deletes, and a document the layer adds has none.
 //!
@@ -33,8 +40,9 @@ use anyhow::{bail, Context};
 use rusqlite::Connection;
 use sha2::{Digest, Sha256};
 
-use super::build::{rebuild_from, BuildInput, BuildReport, Parser};
-use super::scan::{scan_commit, ScannedFile, Skip};
+use super::build::{key_space_from_commit, BuildInput, BuildReport, Parser};
+use super::refresh::refresh;
+use super::scan::{ScannedFile, Skip};
 use crate::librarian::identity::key_space::KeySpace;
 use crate::librarian::read_door::{self, ReadDoor, ReadError};
 
@@ -102,8 +110,10 @@ impl Layer {
         });
     }
 
-    /// The file is on disk and was not read (a link, a path outside the key space): it replaces
-    /// the commit's file of that path with a skip, and its row carries no hash.
+    /// The file is on disk and was not read (a link, a path outside the key space, a file the read
+    /// door refused): it replaces the commit's file of that path with a skip, and its row carries
+    /// no hash. The row does not say which skip it is (a link and a refused directory both store
+    /// `(path, modified, NULL)`); [`stored_skips_match`] compares the reason.
     fn skip(&mut self, rel_path: &str, state: LayerState, reason: Skip) {
         self.upserts.push(ScannedFile {
             rel_path: rel_path.to_owned(),
@@ -192,12 +202,14 @@ pub(crate) fn changed_markdown(
 /// - A link: a skip (`symlink`), unread, whatever it points at.
 /// - Otherwise the bytes come through the read door: their SHA-256, and their text, or a
 ///   `not_utf8` skip when they are not UTF-8. A file that is gone by now (`NotFound`) is a
-///   deletion; any other failure, a refusal by the door included, fails the whole read.
+///   deletion; a refusal by the door is a skip (`read_refused`), unread, with no hash in its row
+///   (E4b1-R11); any other failure fails the whole read.
 /// - The link check and the read are two steps. A file swapped for a link between them is read
 ///   through the link as text when the link resolves inside the repository (the door judges the
 ///   opened file's real location, so a link that leaves the repository is still refused).
 /// - A directory at a tracked `x.md` path is `Modified` in the status and is no regular file, so
-///   the door refuses it and the whole update fails.
+///   the door refuses it and it is a `read_refused` skip: the commit's text of that path is not
+///   indexed while the refusal lasts, and the rest of the layer is read.
 ///
 /// An error names the path relative to the repository and never the location the door judged.
 pub(crate) fn read_layer(
@@ -224,6 +236,13 @@ pub(crate) fn read_layer(
 }
 
 /// One `Added` or `Modified` path: skip it, drop it (it vanished), or read it.
+///
+/// A refusal by the door (a directory at a tracked `x.md` path, a file that resolves outside the
+/// repository or is on the read deny-list, a file swapped while it was opened) is read again once,
+/// at once: an editor's atomic save that swapped the file during the first read is then read whole.
+/// A second refusal is a skip (`read_refused`) that costs only this file (E4b1-R11); a refusal that
+/// holds (a directory, a link out, the deny-list) is simply refused twice. Any other I/O error, a
+/// permission failure or a file too large to hold included, still fails the read.
 fn read_present(
     door: &ReadDoor,
     workdir: &Path,
@@ -231,6 +250,20 @@ fn read_present(
     rel_path: &str,
     state: LayerState,
     layer: &mut Layer,
+) -> anyhow::Result<()> {
+    read_present_with(workdir, space, rel_path, state, layer, &mut |path| {
+        door.bytes(path)
+    })
+}
+
+/// [`read_present`] with the door's read given, so that a test can refuse the first attempt.
+fn read_present_with(
+    workdir: &Path,
+    space: &KeySpace,
+    rel_path: &str,
+    state: LayerState,
+    layer: &mut Layer,
+    read: &mut dyn FnMut(&Path) -> Result<Vec<u8>, ReadError>,
 ) -> anyhow::Result<()> {
     // Checked before anything is touched, as the commit scan does: an excluded path is never read.
     if space.is_outside(rel_path) {
@@ -250,18 +283,24 @@ fn read_present(
         }
         Err(e) => bail!("checking {rel_path} in the working tree: {e}"),
     }
-    let bytes = match door.bytes(&path) {
+    let read = match read(&path) {
+        Err(ReadError::Refused(_)) => read(&path),
+        first => first,
+    };
+    let bytes = match read {
         Ok(bytes) => bytes,
         Err(ReadError::Io(e)) if e.kind() == std::io::ErrorKind::NotFound => {
             layer.gone(rel_path);
             return Ok(());
         }
         Err(ReadError::Io(e)) => bail!("reading {rel_path} in the working tree: {e}"),
-        // The door's own message names the location it judged: not repeated here.
-        Err(ReadError::Refused(_)) => bail!(
-            "the read door refused {rel_path} in the working tree (it is not a regular file \
-             inside the repository, or it is on the read deny-list)"
-        ),
+        // A refusal is a property of this one file (E4b1-R11): it is skipped, and its committed
+        // text goes unindexed with it. The door's own message names the location it judged and
+        // is dropped, so no absolute path reaches the index.
+        Err(ReadError::Refused(_)) => {
+            layer.skip(rel_path, state, Skip::ReadRefused);
+            return Ok(());
+        }
     };
     let sha256 = format!("{:x}", Sha256::digest(&bytes));
     layer.upserts.push(ScannedFile {
@@ -279,7 +318,7 @@ fn read_present(
 
 /// The commit's files with `layer` laid over them: its removals taken out, its files put in
 /// (replacing the commit's file of the same path), sorted by path.
-fn laid_over(mut files: Vec<ScannedFile>, layer: &Layer) -> Vec<ScannedFile> {
+pub(super) fn laid_over(mut files: Vec<ScannedFile>, layer: &Layer) -> Vec<ScannedFile> {
     let replaced: BTreeSet<&str> = layer.upserts.iter().map(|f| f.rel_path.as_str()).collect();
     files.retain(|f| {
         !layer.removed.contains(&f.rel_path) && !replaced.contains(f.rel_path.as_str())
@@ -288,22 +327,89 @@ fn laid_over(mut files: Vec<ScannedFile>, layer: &Layer) -> Vec<ScannedFile> {
     files.sort_by(|a, b| a.rel_path.cmp(&b.rel_path));
     files
 }
+/// Whether the `skipped` table holds, for every file `layer` makes a skip, that file's reason.
+///
+/// A skip's `worktree_layer` row is `(path, state, NULL)` whatever the reason, and the status names
+/// a file that became a directory and one that became a link alike, so the rows cannot tell a
+/// `read_refused` from a `symlink`. A path of the layer has one `skipped` row at most (a refresh
+/// replaces the rows of its paths), so the reason the layer gives, found there, is the stored one.
+/// For rows equal in every other column, this is what makes "the stored layer is the working
+/// tree's" imply "the stored index is a fresh index's".
+pub(super) fn stored_skips_match(conn: &Connection, layer: &Layer) -> rusqlite::Result<bool> {
+    let mut stored =
+        conn.prepare_cached("SELECT 1 FROM skipped WHERE rel_path = ?1 AND reason = ?2")?;
+    for file in &layer.upserts {
+        if let Err(skip) = &file.text {
+            if !stored.exists(rusqlite::params![file.rel_path, skip.reason()])? {
+                return Ok(false);
+            }
+        }
+    }
+    Ok(true)
+}
 
-/// Rebuild the derived index from `input.commit` with the working tree's changed markdown laid
-/// over it, and record what was laid over in `worktree_layer`.
+/// Whether `worktree_layer` holds exactly the rows that [`update_with_working_tree`] would store
+/// over `commit` (`HEAD`'s commit) now: the same `(rel_path, state, sha256)` rows, compared as
+/// sorted lists, and the same skip reason for every skipped file ([`stored_skips_match`]). The
+/// rows are made as the update makes them, by [`changed_markdown`] and [`read_layer`] with the
+/// commit's key space, so every changed file is read and hashed again; an error of either fails
+/// the check as it would fail the update.
+pub(super) fn layer_matches(
+    conn: &Connection,
+    repo: &git2::Repository,
+    commit: &git2::Commit,
+) -> anyhow::Result<bool> {
+    let workdir = workdir_of(repo)?;
+    let space = key_space_from_commit(repo, commit)?;
+    let paths = changed_markdown(repo, commit)?;
+    let door = read_door::for_project(workdir);
+    let layer = read_layer(&door, workdir, &space, &paths)?;
+    let mut now: Vec<(String, String, Option<String>)> = layer
+        .rows
+        .iter()
+        .map(|row| {
+            (
+                row.rel_path.clone(),
+                row.state.to_owned(),
+                row.sha256.clone(),
+            )
+        })
+        .collect();
+    now.sort();
+    let stored: Vec<(String, String, Option<String>)> = conn
+        .prepare("SELECT rel_path, state, sha256 FROM worktree_layer ORDER BY rel_path")?
+        .query_map([], |r| Ok((r.get(0)?, r.get(1)?, r.get(2)?)))?
+        .collect::<rusqlite::Result<_>>()?;
+    Ok(now == stored && stored_skips_match(conn, &layer)?)
+}
+
+/// Bring the derived index to `input.commit` with the working tree's changed markdown laid over
+/// it, and record what was laid over in `worktree_layer`: through `refresh::refresh`, which
+/// rereads the documents the change reaches or rewrites every table, as in
+/// [`update`](super::incremental::update); the result dumps equal to a fresh index given this one
+/// call.
 ///
 /// `input.commit` must be `HEAD`'s commit: the status says how the working tree differs from
 /// `HEAD`, so it says nothing about another commit. The repo name, the rules, the key space and
 /// the augmentation sidecars stay the commit's. The text is read through
-/// [`read_door::for_project`] on the working directory; a refusal or an I/O error fails the update
-/// and leaves the index as it was. The parse cache and the git-history cache are used as in
+/// [`read_door::for_project`] on the working directory; an I/O error fails the update (a refusal
+/// of one file by the door is that file's skip, `read_refused`) and leaves the index as it was.
+/// The parse cache and the git-history cache are used as in
 /// [`update`](super::incremental::update).
 ///
-/// Nothing in production calls this yet (E2-R16: the wiring is a later epic's).
+/// Its production caller is `reader::open_fresh`, which runs it when the index is not current
+/// (E4a-R5).
 pub fn update_with_working_tree(
     conn: &mut Connection,
     input: &BuildInput,
 ) -> anyhow::Result<BuildReport> {
+    let layer = working_tree_layer(input)?;
+    refresh(conn, input, &Parser::PRODUCTION, &layer, None)
+}
+
+/// The working tree's changed markdown over `input.commit`, which must be `HEAD`'s commit, read
+/// as [`update_with_working_tree`] lays it over the commit.
+fn working_tree_layer(input: &BuildInput) -> anyhow::Result<Layer> {
     let workdir = workdir_of(input.repo)?;
     let head = input
         .repo
@@ -321,20 +427,19 @@ pub fn update_with_working_tree(
     let paths = changed_markdown(input.repo, input.commit)?;
     let door = read_door::for_project(workdir);
     let layer = read_layer(&door, workdir, &input.space, &paths)?;
-    rebuild_from(
-        conn,
-        input,
-        &Parser::PRODUCTION,
-        true,
-        None,
-        &|| {
-            Ok(laid_over(
-                scan_commit(input.repo, input.commit, &input.space)?,
-                &layer,
-            ))
-        },
-        &layer.rows,
-    )
+    let refused = layer
+        .upserts
+        .iter()
+        .filter(|file| file.text == Err(Skip::ReadRefused))
+        .count();
+    if refused > 0 {
+        // A count and no path: the log names no file of the checkout.
+        tracing::info!(
+            refused,
+            "derived index: working-tree files the read door refused are skipped"
+        );
+    }
+    Ok(layer)
 }
 
 #[cfg(test)]
@@ -835,14 +940,217 @@ mod tests {
             .unwrap();
         assert_eq!(cached, 0);
     }
+
+    // mutation: no second read after a refusal: a file an atomic save swapped during the first read
+    // is skipped for this refresh. Or a retry on an I/O error, or more than one retry.
+    #[test]
+    fn a_refused_read_is_tried_once_more_and_then_skipped() {
+        let tmp = tempfile::tempdir().unwrap();
+        let root = std::fs::canonicalize(tmp.path()).unwrap();
+        std::fs::create_dir_all(root.join("docs")).unwrap();
+        std::fs::write(root.join("docs/a.md"), "# A\n").unwrap();
+        let space = KeySpace::empty();
+        // The read refused `refusals` times and then served from disk (or failing with `io`): the
+        // layer, or the error, and the number of reads.
+        let read = |refusals: usize, io: bool| {
+            let mut layer = Layer::default();
+            let mut calls = 0;
+            let result = read_present_with(
+                &root,
+                &space,
+                "docs/a.md",
+                LayerState::Modified,
+                &mut layer,
+                &mut |path| {
+                    calls += 1;
+                    if calls <= refusals {
+                        Err(ReadError::Refused(anyhow::anyhow!("it changed")))
+                    } else if io {
+                        Err(ReadError::Io(std::io::Error::from(
+                            std::io::ErrorKind::PermissionDenied,
+                        )))
+                    } else {
+                        Ok(std::fs::read(path).unwrap())
+                    }
+                },
+            );
+            (result.map(|()| layer), calls)
+        };
+
+        let (layer, calls) = read(1, false);
+        let layer = layer.unwrap();
+        assert_eq!(calls, 2, "refused once, then read again");
+        assert_eq!(layer.upserts[0].text, Ok("# A\n".to_owned()));
+        assert!(layer.rows[0].sha256.is_some());
+
+        let (layer, calls) = read(2, false);
+        let layer = layer.unwrap();
+        assert_eq!(calls, 2, "refused twice: no third read");
+        assert_eq!(layer.upserts[0].text, Err(Skip::ReadRefused));
+        assert_eq!(layer.rows[0].sha256, None);
+
+        let (_, calls) = read(0, false);
+        assert_eq!(calls, 1, "a read the door admits is read once");
+
+        let (result, calls) = read(0, true);
+        assert!(result.is_err(), "an I/O error still fails the read");
+        assert_eq!(calls, 1, "an I/O error is not read again");
+    }
+
+    // A directory at a tracked `x.md` path is `Modified` in the status and no regular file, so the
+    // read door refuses it (E4b1-R11): one skip, and the rest of the working tree is read.
+    // mutations: fail the read on a refusal (the refresh then errors, and so does every later
+    // one); drop the skip's upsert (the commit's `docs/b.md` stays a document); store a hash for
+    // the refused path.
+    #[test]
+    fn a_refused_working_tree_file_is_skipped_and_the_rest_is_read() {
+        use crate::librarian::derived::reader::{open_fresh, Refresh};
+        const A_EDITED: &str = "---\ntitle: Edited title\n---\n# A\n";
+        let mut files = corpus();
+        // `open_fresh` refuses a checkout that does not ignore its own catalog.
+        files.push((".gitignore", "/.codescout/derived.db*\n"));
+        let c = clone_of(&files);
+        let root = std::fs::canonicalize(&c.path).unwrap();
+        std::fs::remove_file(root.join("docs/b.md")).unwrap();
+        std::fs::create_dir(root.join("docs/b.md")).unwrap();
+        write(&root, "docs/a.md", A_EDITED.as_bytes());
+
+        // The fixture: the status reports the directory as a modified tracked file.
+        let repo = git2::Repository::open(&root).unwrap();
+        let commit = open_commit(&repo, "HEAD").unwrap();
+        let paths: Vec<(String, &str)> = changed_markdown(&repo, &commit)
+            .unwrap()
+            .into_iter()
+            .map(|p| (p.rel_path, p.state.as_str()))
+            .collect();
+        assert_eq!(
+            paths,
+            [
+                ("docs/a.md".to_owned(), "modified"),
+                ("docs/b.md".to_owned(), "modified"),
+            ]
+        );
+
+        let first = open_fresh(&root).expect("a refused file must not fail the refresh");
+        assert!(matches!(first.refresh, Refresh::Updated { .. }));
+        assert_eq!(
+            skipped(&first.conn),
+            [
+                ("contrib/c.md".to_owned(), "outside_key_space".to_owned()),
+                ("docs/b.md".to_owned(), "read_refused".to_owned()),
+            ]
+        );
+        assert_eq!(
+            layer_rows(&first.conn),
+            [
+                row("docs/a.md", "modified", Some(&sha_hex(A_EDITED.as_bytes()))),
+                row("docs/b.md", "modified", None),
+            ]
+        );
+        assert_eq!(
+            document_column(&first.conn, "docs/a.md", "title"),
+            "Edited title"
+        );
+        // The committed text of the refused path is not indexed either.
+        assert!(!documents(&first.conn).contains(&"docs/b.md".to_owned()));
+        drop(first);
+
+        // The refused path is part of the layer the next call compares with: nothing to redo.
+        let second = open_fresh(&root).unwrap();
+        assert_eq!(second.refresh, Refresh::Current);
+    }
+    // The skip reason is part of the layer's identity: `read_refused` and `symlink` both store the
+    // row `(path, modified, NULL)`, and the status calls a file turned into a directory and a file
+    // turned into a link `modified` alike. After every transition of one tracked path the index
+    // must be what a fresh index of the same working tree is, and `Current` only then.
+    // mutations: compare only `(rel_path, state, sha256)` in `layer_matches` (the directory <-> link
+    // steps stay `Current` and keep the other reason); drop the skip's upsert; take the committed
+    // text of the refused path.
+    #[cfg(unix)]
+    #[test]
+    fn a_tracked_path_through_every_shape_leaves_an_index_equal_to_a_fresh_one() {
+        use crate::librarian::derived::reader::{open_fresh, Refresh};
+        const B_EDITED: &str = "# B, edited\n\n## B-1 — an entry\n";
+        let mut files = corpus();
+        files.push((".gitignore", "/.codescout/derived.db*\n"));
+        let c = clone_of(&files);
+        let root = std::fs::canonicalize(&c.path).unwrap();
+        let b = root.join("docs/b.md");
+
+        // The oracle: a fresh index given one layered update of this working tree as it is now.
+        let fresh_dump = || {
+            let mut oracle = open_in_memory().unwrap();
+            update(&mut oracle, &root).unwrap();
+            dump_all(&oracle)
+        };
+        // One transition: the index changes, equals the oracle, names the reason `b.md` is
+        // skipped for (none for a read file), and the next call finds it current.
+        let check = |label: &str, reason: Option<&str>| {
+            let fresh = open_fresh(&root).unwrap();
+            assert!(
+                matches!(fresh.refresh, Refresh::Updated { .. }),
+                "{label}: the index was reported {:?}",
+                fresh.refresh
+            );
+            assert_eq!(
+                dump_all(&fresh.conn),
+                fresh_dump(),
+                "{label}: not a fresh index"
+            );
+            let reasons: Vec<String> = skipped(&fresh.conn)
+                .into_iter()
+                .filter(|(path, _)| path == "docs/b.md")
+                .map(|(_, reason)| reason)
+                .collect();
+            assert_eq!(
+                reasons,
+                reason.map(str::to_owned).into_iter().collect::<Vec<_>>(),
+                "{label}"
+            );
+            drop(fresh);
+            let again = open_fresh(&root).unwrap();
+            assert_eq!(again.refresh, Refresh::Current, "{label}: second call");
+            assert_eq!(dump_all(&again.conn), fresh_dump(), "{label}: second call");
+        };
+
+        drop(open_fresh(&root).unwrap());
+
+        write(&root, "docs/b.md", B_EDITED.as_bytes());
+        check("committed -> edited regular file", None);
+
+        std::fs::remove_file(&b).unwrap();
+        std::fs::create_dir(&b).unwrap();
+        check("edited -> directory", Some("read_refused"));
+
+        std::fs::remove_dir(&b).unwrap();
+        write(&root, "docs/b.md", B_EDITED.as_bytes());
+        check("refused -> edited regular file", None);
+
+        std::fs::remove_file(&b).unwrap();
+        std::fs::create_dir(&b).unwrap();
+        check("edited -> directory again", Some("read_refused"));
+
+        std::fs::remove_dir(&b).unwrap();
+        std::os::unix::fs::symlink("a.md", &b).unwrap();
+        check("refused -> symlink", Some("symlink"));
+
+        std::fs::remove_file(&b).unwrap();
+        std::fs::create_dir(&b).unwrap();
+        check("symlink -> directory", Some("read_refused"));
+
+        std::fs::remove_dir(&b).unwrap();
+        git(&root, &["checkout", "--", "docs/b.md"]);
+        check("directory -> restored to the committed file", None);
+    }
+
     // A tracked directory replaced on disk by a link to a directory outside the clone: libgit2
     // stats the tracked path through the link and reports it modified, the path's own last
     // component is no link, and the read door refuses the file (it resolves outside the root).
-    // mutations: read a refused path as gone instead of failing; read the bytes past the door
-    // (`std::fs::read`).
+    // mutations: read a refused path as gone (the skip row is missing); read the bytes past the
+    // door (`std::fs::read`: the marker is stored).
     #[cfg(unix)]
     #[test]
-    fn a_door_refusal_fails_the_update_names_no_absolute_path_and_changes_nothing() {
+    fn a_door_refusal_is_a_skip_that_reads_and_stores_nothing_of_the_outside() {
         const MARKER: &str = "OUTSIDE-3c9";
         let c = clone_of(&corpus());
         let mut conn = open_in_memory().unwrap();
@@ -869,24 +1177,45 @@ mod tests {
             .collect();
         assert_eq!(paths, [("docs/trackers/bug-log.md".to_owned(), "modified")]);
 
-        let message = format!(
-            "{:#}",
-            update(&mut conn, &c.path).expect_err("a door refusal fails the update")
+        update(&mut conn, &c.path).expect("a door refusal is a skip, not a failure");
+        assert!(skipped(&conn).contains(&(
+            "docs/trackers/bug-log.md".to_owned(),
+            "read_refused".to_owned()
+        )));
+        assert_eq!(
+            layer_rows(&conn),
+            [row("docs/trackers/bug-log.md", "modified", None)]
         );
-        assert!(
-            message.contains("refused docs/trackers/bug-log.md"),
-            "{message}"
-        );
-        let absolute: Vec<&str> = message
-            .split_whitespace()
-            .filter(|word| {
-                word.trim_start_matches(['(', '`', '\'', '"'])
-                    .starts_with('/')
-            })
-            .collect();
-        assert!(absolute.is_empty(), "an absolute path: {message}");
-        assert!(!message.contains(MARKER), "{message}");
-        assert_eq!(dump_all(&conn), before, "a failed update changes nothing");
+        // The refused file is no document, and neither the file outside nor its location is
+        // in any stored value, the parse cache (which `dump_all` leaves out) included.
+        assert!(!documents(&conn).contains(&"docs/trackers/bug-log.md".to_owned()));
+        let outside_path = outside.to_string_lossy().into_owned();
+        let outside_real = std::fs::canonicalize(&outside)
+            .unwrap()
+            .to_string_lossy()
+            .into_owned();
+        let all = dump_all(&conn);
+        for location in [&outside_path, &outside_real] {
+            assert!(
+                !all.values()
+                    .flatten()
+                    .flatten()
+                    .any(|v| v.contains(MARKER) || v.contains(location.as_str())),
+                "the outside file or its location reached a stored value"
+            );
+        }
+        assert_ne!(all, before, "the skip is stored");
+        for needle in [MARKER, outside_path.as_str(), outside_real.as_str()] {
+            let cached: i64 = conn
+                .query_row(
+                    "SELECT count(*) FROM parse_cache WHERE instr(metadata_json || entries_json \
+                     || citations_json || chunks_json || facts_json, ?1) > 0",
+                    [needle],
+                    |r| r.get(0),
+                )
+                .unwrap();
+            assert_eq!(cached, 0, "{needle} reached the parse cache");
+        }
     }
 
     // mutation: strip `\r` before hashing, the two hashes then match.

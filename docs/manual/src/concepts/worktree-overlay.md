@@ -31,7 +31,9 @@ worktree never sees another's in-progress rows.
 
 ## Fork-on-first-write
 
-The first mutating call against a main-root artifact — `update`, `event_create`,
+The first mutating call against a main-root artifact — `update` (unless the checkout opted
+in to the derived index, where it edits the worktree's file and forks nothing),
+`event_create`,
 `augment`, or `link` — forks it, creating:
 
 - a shadow row at the worktree path;

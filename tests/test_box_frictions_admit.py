@@ -47,7 +47,19 @@ class FakeCodescout(types.ModuleType):
         self.docs = {}
         self.updates = []
         self.after_update = None
+        # The derived read of an opted-in checkout: rows and heads name a document by `rel_path`
+        # and `key`, with no `id` and no `abs_path` (E4c-2).
+        self.derived = False
         fake = self
+
+        def named(row):
+            if not fake.derived:
+                return row
+            row = dict(row)
+            abs_path = row.pop("abs_path")
+            row["rel_path"] = abs_path[len(ROOT) + 1 :]
+            row["key"] = row.pop("id")
+            return row
 
         class Doc:
             def find_iter(self, *, page=200, **filters):
@@ -59,14 +71,14 @@ class FakeCodescout(types.ModuleType):
                 ]
                 for d in fake.docs.values():
                     rows.append({k: d[k] for k in ("id", "title", "status", "abs_path")} | {"kind": "entry"})
-                return iter(rows)
+                return iter([named(r) for r in rows])
 
             def get(self, **args):
                 if args["id"] == "readme-id":
                     raise AssertionError("the readme is not an entry")
                 d = fake.docs[args["id"]]
-                return {k: (dict(d[k]) if k == "extra" else d[k])
-                        for k in ("id", "title", "status", "abs_path", "extra", "body")}
+                return named({k: (dict(d[k]) if k == "extra" else d[k])
+                              for k in ("id", "title", "status", "abs_path", "extra", "body")})
 
             def update(self, *, id, patch):
                 fake.updates.append((id, patch))
@@ -135,6 +147,20 @@ def test_admit_gives_the_next_fr_and_writes_the_heading(world, monkeypatch, caps
     assert patch["status"] == "open"
     assert patch["extra"] == {"fr": "FR-4"}
     assert patch["body"] == "## FR-4 — The tool says nothing\n\n" + GOOD_BODY
+
+
+def test_admit_reads_rows_named_by_rel_path_and_key(world, monkeypatch, capsys):
+    # On an opted-in checkout `find` and `get` name an entry by `rel_path` and `key`, with no `id`
+    # and no `abs_path`: the entry is found by its key, read and written through it, and the rival
+    # check tells it from the others by key.
+    world.derived = True
+    world.add("2026-11-10-a", fr="FR-1")
+    world.add("2026-11-21-new", status="inbox", body=GOOD_BODY, title="The tool says nothing")
+    code, out = run(world, monkeypatch, capsys, ["2026-11-21-new"])
+    assert code == 0, out
+    [(entry_id, patch)] = world.updates
+    assert entry_id == "2026-11-21-new"
+    assert patch["extra"] == {"fr": "FR-2"}
 
 
 def test_the_first_promotion_of_an_empty_collection_is_fr_1(world, monkeypatch, capsys):

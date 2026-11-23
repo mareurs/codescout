@@ -1,0 +1,340 @@
+//! The checkout guard: the refusals that run before the new catalog (`.codescout/derived.db` in a
+//! checkout) is opened for a write, and that `codescout cutover build` and the derived reader share
+//! (E1-R12), and [`open_refusal`], the text of an open that failed. Each refusal is one line and
+//! names no absolute path.
+
+use std::path::Path;
+
+use anyhow::{anyhow, bail, Result};
+
+use super::schema::DERIVED_CATALOG_REL;
+
+/// The line that makes git ignore the new catalog and the three side files SQLite keeps beside it.
+pub(crate) const IGNORE_LINE: &str = "/.codescout/derived.db*";
+
+/// Whether the repository at `git_root` has opted in to the derived read (E4a-R4, E4a-R17,
+/// E4b2-R9): the root `.gitignore` committed at `HEAD` has a line equal to [`IGNORE_LINE`] once
+/// its trailing whitespace is trimmed. `false` for a repository that has not committed the line,
+/// one with an unborn `HEAD`, no `.gitignore` blob at `HEAD`, or one that is not UTF-8, and for a
+/// `git_root` with no repository at it (git2's `NotFound`; the repository is opened at `git_root`
+/// itself, never searched for upward).
+///
+/// The opt-in is the committed line, not what git ignores: libgit2's ignore rules also read the
+/// repository's `info/exclude` and the machine's global excludes, so two clones at one commit
+/// could disagree on which store answers.
+///
+/// A repository that git cannot open, or whose `HEAD` or committed `.gitignore` git cannot read,
+/// for any other reason is a recoverable refusal: a fixed text with git2's class and code, never
+/// git2's message (in a linked worktree the repository opens through the main checkout's `.git`,
+/// so the message can name a path outside the git root).
+pub(crate) fn opted_in(git_root: &Path) -> Result<bool> {
+    opted_in_as(git_root, String::new, "this checkout")
+}
+
+/// [`opted_in`] for a member of an umbrella: a refusal starts `umbrella member `<name>`: ` (`name`
+/// is called for a refusal only) and says "its checkout", where the session's own reads "this
+/// checkout".
+pub(crate) fn member_opted_in(git_root: &Path, name: impl Fn() -> String) -> Result<bool> {
+    opted_in_as(
+        git_root,
+        || format!("umbrella member `{}`: ", name()),
+        "its checkout",
+    )
+}
+
+fn opted_in_as(git_root: &Path, lead: impl Fn() -> String, whose: &str) -> Result<bool> {
+    use crate::librarian::tools::LibrarianRecoverableError;
+
+    let refusal = |what: &str, e: &git2::Error| {
+        LibrarianRecoverableError::new(format!(
+            "{}git cannot {what} of {whose} (git2 error class {:?}, code {:?}), so it is not \
+             known whether its documents are read from the derived index; repair the repository, \
+             then retry",
+            lead(),
+            e.class(),
+            e.code()
+        ))
+    };
+    let repo = match git2::Repository::open(git_root) {
+        Ok(repo) => repo,
+        Err(e) if e.code() == git2::ErrorCode::NotFound => return Ok(false),
+        Err(e) => return Err(refusal("open the repository", &e)),
+    };
+    let head = match repo.head() {
+        Ok(head) => head,
+        Err(e)
+            if matches!(
+                e.code(),
+                git2::ErrorCode::UnbornBranch | git2::ErrorCode::NotFound
+            ) =>
+        {
+            return Ok(false)
+        }
+        Err(e) => return Err(refusal("read HEAD", &e)),
+    };
+    let tree = head
+        .peel_to_tree()
+        .map_err(|e| refusal("read the tree of HEAD", &e))?;
+    let Some(entry) = tree.get_name(".gitignore") else {
+        return Ok(false);
+    };
+    if entry.kind() != Some(git2::ObjectType::Blob) {
+        return Ok(false);
+    }
+    let blob = repo
+        .find_blob(entry.id())
+        .map_err(|e| refusal("read the committed .gitignore", &e))?;
+    let Ok(text) = std::str::from_utf8(blob.content()) else {
+        return Ok(false);
+    };
+    Ok(text.lines().any(|line| line.trim_end() == IGNORE_LINE))
+}
+
+/// The new catalog and its three side files, relative to the git root. SQLite opens a side file by
+/// name, so a link or a tracked file at any of them is as unsafe as one at the catalog.
+pub(crate) const CATALOG_NAMES: [&str; 4] = [
+    ".codescout/derived.db",
+    ".codescout/derived.db-wal",
+    ".codescout/derived.db-shm",
+    ".codescout/derived.db-journal",
+];
+
+/// The vectors sidecar and its three side files, relative to the git root; all under
+/// [`IGNORE_LINE`]'s glob. Kept apart from [`CATALOG_NAMES`], which the seed and the catalog's
+/// tests read as exactly `derived.db` and its side files.
+pub(crate) const VECTORS_NAMES: [&str; 4] = [
+    ".codescout/derived.db.vectors",
+    ".codescout/derived.db.vectors-wal",
+    ".codescout/derived.db.vectors-shm",
+    ".codescout/derived.db.vectors-journal",
+];
+
+/// True when `canonical_dir`, the resolved `.codescout` of a checkout, is the one directory of that
+/// name in the git root. A belt behind the link check: it needs `git_root` to be canonical.
+fn catalog_dir_is_the_checkouts(git_root: &Path, canonical_dir: &Path) -> bool {
+    canonical_dir == git_root.join(".codescout")
+}
+
+/// Refuse before anything is opened when a write of the new catalog could land outside the
+/// checkout or on a committed file (E1-R12): a link at `.codescout`, a `.codescout` that is not a
+/// directory or resolves to another directory, a link, a directory, a hard link (on Unix) or an
+/// uninspectable file at the catalog or one of its side files, or one of the four names in the git
+/// index (any stage). The ignore rules cannot see any of these: they match patterns only. A hard
+/// link is a name for a file that another path also names, so a write through it changes that
+/// other file (E1-R12 says "link"; a hard link is one). On a platform without a link count, a hard
+/// link is not refused (see [`has_other_hard_links`]).
+fn refuse_unsafe_paths(repo: &git2::Repository, git_root: &Path, names: &[&str]) -> Result<()> {
+    let dir = git_root.join(".codescout");
+    match std::fs::symlink_metadata(&dir) {
+        Ok(meta) if meta.file_type().is_symlink() => bail!(
+            ".codescout in this checkout is a link, and build writes only inside the checkout. \
+             Replace the link with a directory, then run this again"
+        ),
+        Ok(meta) if !meta.is_dir() => bail!(
+            ".codescout in this checkout is not a directory. Replace it with a directory, then \
+             run this again"
+        ),
+        Ok(_) => {
+            let canonical = std::fs::canonicalize(&dir)
+                .map_err(|_| anyhow!(".codescout in this checkout cannot be resolved"))?;
+            if !catalog_dir_is_the_checkouts(git_root, &canonical) {
+                bail!(
+                    ".codescout in this checkout resolves to another directory; build writes \
+                     only inside the checkout"
+                );
+            }
+        }
+        Err(e) if e.kind() == std::io::ErrorKind::NotFound => {}
+        Err(e) => bail!(
+            ".codescout in this checkout cannot be inspected: {}",
+            e.kind()
+        ),
+    }
+    for name in names.iter().copied() {
+        match std::fs::symlink_metadata(git_root.join(name)) {
+            Ok(meta) if meta.file_type().is_symlink() => bail!(
+                "{name} is a link, and build does not write through a link. Remove it, then run \
+                 this again"
+            ),
+            Ok(meta) if meta.is_dir() => bail!(
+                "{name} is a directory, and build writes a file at that name. Remove the \
+                 directory, then run this again"
+            ),
+            Ok(meta) if has_other_hard_links(&meta) => bail!(
+                "{name} has more than one hard link, and build would write into the same file \
+                 under its other name. Remove it, then run this again"
+            ),
+            Ok(_) => {}
+            Err(e) if e.kind() == std::io::ErrorKind::NotFound => {}
+            Err(e) => bail!("{name} cannot be inspected: {}", e.kind()),
+        }
+    }
+    let index = repo
+        .index()
+        .map_err(|_| anyhow!("git cannot read the index of this checkout"))?;
+    for name in names.iter().copied() {
+        // Stage 0 is a tracked file; stages 1 to 3 are a conflicted merge entry.
+        if (0..=3).any(|stage| index.get_path(Path::new(name), stage).is_some()) {
+            bail!(
+                "{name} is tracked by git, and build would overwrite a committed file. Run git \
+                 rm --cached {name}, commit, then run this again"
+            );
+        }
+    }
+    Ok(())
+}
+
+/// [`refuse_unsafe_paths`] for [`CATALOG_NAMES`]: the refusals before the new catalog is opened.
+pub(crate) fn refuse_unsafe_catalog_path(repo: &git2::Repository, git_root: &Path) -> Result<()> {
+    refuse_unsafe_paths(repo, git_root, &CATALOG_NAMES)
+}
+
+/// [`refuse_unsafe_catalog_path`] for the vectors sidecar and its side files ([`VECTORS_NAMES`]).
+pub(crate) fn refuse_unsafe_vectors_path(repo: &git2::Repository, git_root: &Path) -> Result<()> {
+    refuse_unsafe_paths(repo, git_root, &VECTORS_NAMES)
+}
+
+/// True when the file has another name. On a platform without a link count in its metadata the
+/// answer is always `false`: a hard link at the catalog is not refused there (known gap).
+fn has_other_hard_links(meta: &std::fs::Metadata) -> bool {
+    #[cfg(unix)]
+    {
+        use std::os::unix::fs::MetadataExt;
+        meta.nlink() > 1
+    }
+    #[cfg(not(unix))]
+    {
+        let _ = meta;
+        false
+    }
+}
+
+/// Refuse unless git ignores the new catalog and its three side files, from any source
+/// (`.gitignore`, the repository's `info/exclude`, `core.excludesFile`). `build` writes them in the
+/// working tree, and a file that git does not ignore can be committed by the next `git add -A`.
+pub(crate) fn refuse_unless_ignored(repo: &git2::Repository) -> Result<()> {
+    refuse_names_unless_ignored(repo, &CATALOG_NAMES)
+}
+
+/// [`refuse_unless_ignored`] for the vectors sidecar and its side files ([`VECTORS_NAMES`]); the
+/// same [`IGNORE_LINE`] covers them.
+pub(crate) fn refuse_vectors_unless_ignored(repo: &git2::Repository) -> Result<()> {
+    refuse_names_unless_ignored(repo, &VECTORS_NAMES)
+}
+
+fn refuse_names_unless_ignored(repo: &git2::Repository, names: &[&str]) -> Result<()> {
+    for name in names.iter().copied() {
+        let ignored = repo.is_path_ignored(name).map_err(|_| {
+            anyhow!("git cannot tell whether {DERIVED_CATALOG_REL} is ignored in this checkout")
+        })?;
+        if !ignored {
+            bail!(
+                "git does not ignore {DERIVED_CATALOG_REL} and its side files in this checkout, \
+                 and build writes them there. Add the line {IGNORE_LINE} to .gitignore or to the \
+                 repository's info/exclude (git rev-parse --git-path info/exclude prints it), then \
+                 run this again"
+            );
+        }
+    }
+    Ok(())
+}
+
+/// Why the new catalog could not be opened, on one line that names no absolute path: the text of
+/// `schema::open` names the file as the caller spelled it.
+pub(crate) fn open_refusal(e: &rusqlite::Error) -> anyhow::Error {
+    use rusqlite::ErrorCode;
+    match e.sqlite_error_code() {
+        Some(ErrorCode::NotADatabase) => anyhow!(
+            "{DERIVED_CATALOG_REL} is not a new catalog: it is not a database, or it holds \
+             another database's tables. Move it away, then run this again"
+        ),
+        Some(ErrorCode::SchemaChanged) => {
+            anyhow!("{DERIVED_CATALOG_REL} was made by a newer codescout than this one")
+        }
+        Some(ErrorCode::CannotOpen) => anyhow!(
+            "{DERIVED_CATALOG_REL} cannot be created or opened: check that this checkout's \
+             .codescout directory is writable"
+        ),
+        Some(code) => anyhow!("{DERIVED_CATALOG_REL} cannot be opened: {code:?}"),
+        None => anyhow!("{DERIVED_CATALOG_REL} cannot be opened"),
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::librarian::derived::testkit::{repo_with, FILE};
+
+    // mutation: return `true`.
+    #[test]
+    fn the_catalog_directory_must_be_the_checkouts_own() {
+        assert!(catalog_dir_is_the_checkouts(
+            Path::new("/r"),
+            Path::new("/r/.codescout")
+        ));
+        assert!(!catalog_dir_is_the_checkouts(
+            Path::new("/r"),
+            Path::new("/elsewhere/.codescout")
+        ));
+        assert!(!catalog_dir_is_the_checkouts(
+            Path::new("/r"),
+            Path::new("/r/sub/.codescout")
+        ));
+    }
+
+    // mutation: change a name or the ignore line without the other (each follows the one path).
+    #[test]
+    fn the_catalog_names_and_the_ignore_line_follow_the_one_relative_path() {
+        use crate::librarian::derived::old_catalog::SIDE_FILE_SUFFIXES;
+        assert_eq!(CATALOG_NAMES[0], DERIVED_CATALOG_REL);
+        let sides: Vec<String> = SIDE_FILE_SUFFIXES
+            .iter()
+            .map(|suffix| format!("{DERIVED_CATALOG_REL}{suffix}"))
+            .collect();
+        assert_eq!(&CATALOG_NAMES[1..], sides.as_slice());
+        assert_eq!(IGNORE_LINE, format!("/{DERIVED_CATALOG_REL}*"));
+    }
+
+    // mutation: change one character of the `.gitignore` line or of `IGNORE_LINE`.
+    #[test]
+    fn the_repositorys_gitignore_holds_the_ignore_line() {
+        let gitignore = include_str!("../../../.gitignore");
+        assert!(
+            gitignore.lines().any(|line| line == IGNORE_LINE),
+            "the root .gitignore has no line equal to {IGNORE_LINE}: build refuses in this \
+             repository until git ignores the new catalog"
+        );
+    }
+
+    // mutation: treat an error other than NotFound at `.codescout` as "absent".
+    #[cfg(unix)]
+    #[test]
+    fn a_codescout_that_cannot_be_inspected_is_refused() {
+        use std::os::unix::fs::PermissionsExt;
+        use std::path::PathBuf;
+        struct Restore(PathBuf);
+        impl Drop for Restore {
+            fn drop(&mut self) {
+                let _ = std::fs::set_permissions(&self.0, std::fs::Permissions::from_mode(0o755));
+            }
+        }
+        let repo_dir = tempfile::tempdir().unwrap();
+        let repo = repo_with(repo_dir.path(), &[("a.md", FILE, b"# A\n")]);
+        // A root that cannot be searched: its `.codescout` entry cannot be inspected.
+        let locked_dir = tempfile::tempdir().unwrap();
+        let locked = std::fs::canonicalize(locked_dir.path()).unwrap();
+        let _restore = Restore(locked.clone());
+        std::fs::set_permissions(&locked, std::fs::Permissions::from_mode(0o000)).unwrap();
+        let denied = std::fs::symlink_metadata(locked.join(".codescout"))
+            .is_err_and(|e| e.kind() == std::io::ErrorKind::PermissionDenied);
+        if !denied {
+            return; // running as root: a mode does not stop the stat
+        }
+
+        let err = refuse_unsafe_catalog_path(&repo, &locked).unwrap_err();
+        assert_eq!(
+            err.to_string(),
+            ".codescout in this checkout cannot be inspected: permission denied"
+        );
+    }
+}

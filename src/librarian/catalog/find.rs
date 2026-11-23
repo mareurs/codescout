@@ -313,6 +313,11 @@ pub struct SemanticPage {
     pub unresolved: usize,
 }
 
+/// The largest `k` a semantic `find` widens its KNN to, on the old catalog's path
+/// ([`semantic_find`]) and on the derived index's (`find_semantic_derived::semantic_page`).
+// cap-class: RESULT_CAP catalog.semantic_k — probed
+pub(crate) const K_CAP: usize = 8000;
+
 /// Project-scoped semantic artifact search: iterative-K backfill over a vector
 /// store, hydrated + filtered through the catalog. `project_id = Some` narrows
 /// the KNN to one project (the Qdrant backend filters on it; sqlite-vec ignores
@@ -352,8 +357,6 @@ pub async fn semantic_find(
     // ledger can contribute a hundred chunks and still yield `max_per_artifact`
     // hits, so `k` has to reach further than it did in the artifact-keyed era.
     let mut k = (target * 5 * max_per_artifact.max(1)).max(200);
-    // cap-class: RESULT_CAP catalog.semantic_k — probed
-    const K_CAP: usize = 8000;
     let k_cap = K_CAP.min(store.max_knn_k());
     // Preserve larger initial requests on backends that support them.
     k = k.min(store.max_knn_k());

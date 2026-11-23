@@ -14348,8 +14348,9 @@ mod guide_hint_tests {
     ///
     /// Neither `declared_sections_are_within_the_size_cap` (per section) nor
     /// `a_p50_session_stays_under_the_committed_emission_byte_ceiling` (six `doc.*` shapes)
-    /// sees it: `doctor` draws § *Reference* (2,486 B, 14 B under its cap) AND § *doctor
-    /// repairs* (2,338 B), 4,824 B of section bytes, 1.99x the largest `doc.*` shape. This
+    /// sees it: `doctor` draws § *Reference* (2,423 B, 77 B under its cap) AND § *doctor
+    /// repairs* (2,486 B, 14 B under it), 4,909 B of section bytes; measured 2026-11-22, the call
+    /// emitted 5,692 B against this ceiling. This
     /// fixture calls `librarian(action="doctor")` on a warm ledger and counts every block
     /// after the primary, the fixture root normalised as in the sibling fixtures.
     ///

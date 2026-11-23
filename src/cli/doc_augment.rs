@@ -56,6 +56,20 @@ async fn run_with_ctx(
     ctx: &crate::librarian::tools::ToolContext,
     args: AugmentArgs,
 ) -> Result<Value> {
+    let tool_args = build_augment_tool_args(&args)?;
+    // Through the dispatcher, which resolves a key in `id`, stamps `doc.augment` (after the key
+    // resolves) and names the path the write landed on. Stamping inside `augment::call` would
+    // clobber the outer verb of `audit_doc_refs` and `legibility_scan`, which call it directly
+    // from inside their own `librarian.<action>`-stamped call; the dispatcher is the one place
+    // that stamps for a caller that has no outer verb.
+    crate::cli::doc::via_artifact(ctx, "augment", tool_args).await
+}
+
+/// The MCP shape of `doc(action="augment")`: `{id, merge?, augment: {prompt, params, ..}}`, so the
+/// augmentation's own fields never collide with the document's (`flatten_augment_args`,
+/// `artifact.rs`). `Artifact::call` validates nothing and `augment::Args` refuses unknown fields,
+/// so the shape is built here and pinned by a test.
+fn build_augment_tool_args(args: &AugmentArgs) -> Result<Value> {
     // Resolve prompt from --prompt OR --prompt-file (mutually exclusive).
     let prompt = match (args.prompt.as_ref(), args.prompt_file.as_ref()) {
         (Some(p), None) => Some(crate::cli::read_at_or_stdin(p)?),
@@ -76,59 +90,41 @@ async fn run_with_ctx(
         ));
     }
 
-    let mut tool_args = serde_json::Map::new();
-    tool_args.insert("id".into(), Value::String(args.id.clone()));
+    let mut augment = serde_json::Map::new();
     if let Some(p) = prompt {
-        tool_args.insert("prompt".into(), Value::String(p));
+        augment.insert("prompt".into(), Value::String(p));
     }
     if let Some(params) = &args.params {
         let raw = crate::cli::read_at_or_stdin(params)?;
         let parsed: Value = serde_json::from_str(&raw).context("--params is not valid JSON")?;
-        tool_args.insert("params".into(), parsed);
+        augment.insert("params".into(), parsed);
     }
     if let Some(s) = &args.params_schema {
         let raw = crate::cli::read_at_or_stdin(s)?;
         let parsed: Value =
             serde_json::from_str(&raw).context("--params-schema is not valid JSON")?;
-        tool_args.insert("params_schema".into(), parsed);
+        augment.insert("params_schema".into(), parsed);
     }
     if let Some(t) = &args.render_template {
-        tool_args.insert(
+        augment.insert(
             "render_template".into(),
             Value::String(crate::cli::read_at_or_stdin(t)?),
         );
     }
+    if args.append_mode {
+        augment.insert("append_mode".into(), Value::Bool(true));
+    }
+    if let Some(cap) = args.history_cap {
+        augment.insert("history_cap".into(), Value::Number(cap.into()));
+    }
+
+    let mut tool_args = serde_json::Map::new();
+    tool_args.insert("id".into(), Value::String(args.id.clone()));
     if args.merge {
         tool_args.insert("merge".into(), Value::Bool(true));
     }
-    if args.append_mode {
-        tool_args.insert("append_mode".into(), Value::Bool(true));
-    }
-    if let Some(cap) = args.history_cap {
-        tool_args.insert("history_cap".into(), Value::Number(cap.into()));
-    }
-
-    // `augment::call` is a free function (folded into `doc(action="augment")` by
-    // Task 5) — call it directly, bypassing the `doc` dispatcher (`Artifact::call`)
-    // that normally stamps the audit verb. Stamp it here instead of inside
-    // `augment::call` itself: two OTHER in-crate callers (`audit_doc_refs`,
-    // `legibility_scan`) also call `augment::call` directly, from inside their own
-    // `librarian.<action>`-stamped call, and a stamp inside `augment::call` would
-    // clobber that outer verb — a regression for both.
-    //
-    // The verb is `doc.augment`, matching `Artifact::call`'s `format!("doc.{action}")`
-    // exactly. It read `artifact_augment` between Task 5 and Task 11, which split the
-    // audit trail by ORIGIN: one operation recorded as `doc.augment` from MCP and
-    // `artifact_augment` from the CLI, so a query for either name silently missed the
-    // other half. Task 5's fix round deferred this to Task 11 by name; this is that.
-    //
-    // Historical rows keep the old string and must not be rewritten — `src/usage/db.rs`
-    // classifies pre-collapse audit rows carrying `artifact_augment`, and those describe
-    // events that really happened under that name.
-    if let Err(e) = ctx.catalog.lock().set_audit_verb("doc.augment") {
-        tracing::warn!("audit verb stamp failed: {e}");
-    }
-    crate::librarian::tools::augment::call(ctx, Value::Object(tool_args)).await
+    tool_args.insert("augment".into(), Value::Object(augment));
+    Ok(Value::Object(tool_args))
 }
 
 #[cfg(test)]
@@ -157,26 +153,23 @@ mod tests {
         }
     }
 
-    // F2: `doc_augment.rs`'s `run` calls `augment::call` directly, bypassing
-    // the `doc` dispatcher (`Artifact::call` in `doc.rs`) that normally
-    // stamps `doc.<action>` into `audit_ctx`. Without an explicit stamp on this
-    // path, a CLI-driven augmentation write is recorded with a NULL verb —
-    // indistinguishable in the audit trail from a call whose stamping failed
-    // outright. This asserts the CLI path stamps its own verb.
+    // F2: the CLI's `run_with_ctx` goes through the `doc` dispatcher (`Artifact::call`), which
+    // stamps `doc.<action>` into `audit_ctx`. Without a stamp on this path a CLI-driven
+    // augmentation write would be recorded with a NULL verb, indistinguishable in the audit trail
+    // from a call whose stamping failed outright.
     //
-    // The exact VALUE is load-bearing, not incidental: it must equal what
-    // `Artifact::call` stamps for the same action (`format!("doc.{action}")`).
-    // A merely non-null verb — which is what this test asserted, and was named
-    // for, until Task 11 — satisfies the name while leaving the audit trail split
-    // by ORIGIN, one operation under two names. Assert equality with the MCP
-    // path's value, not non-nullness.
+    // The exact VALUE is load-bearing, not incidental: it must equal what `Artifact::call` stamps
+    // for the same action (`format!("doc.{action}")`), and a merely non-null verb would leave the
+    // audit trail split by ORIGIN, one operation under two names.
+    //
+    // The id is 16-hex so `resolve_doc_refs` returns it without a catalog lookup; any other text
+    // is a key and needs an active project (a refused key leaves no stamp, pinned in
+    // `tests/cli_doc.rs`). The target need not exist: the stamp lands at dispatch, before the tool
+    // looks anything up, so a failure below it does not hide the bug.
     #[tokio::test]
     async fn cli_path_stamps_the_same_audit_verb_as_the_mcp_path() {
         let ctx = mk_ctx();
-        // Target artifact need not exist for the stamp to land — `augment::call`
-        // stamps unconditionally at dispatch, mirroring `dispatch_stamps_the_audit_verb`
-        // in `doc.rs`, so a lookup failure below the stamp doesn't hide the bug.
-        let _ = run_with_ctx(&ctx, args("nonexistent", Some("prompt text"), false)).await;
+        let _ = run_with_ctx(&ctx, args("0123456789abcdef", Some("prompt text"), false)).await;
         let verb: Option<String> = ctx
             .catalog
             .lock()
@@ -184,5 +177,46 @@ mod tests {
             .query_row("SELECT verb FROM audit_ctx", [], |r| r.get(0))
             .unwrap();
         assert_eq!(verb.as_deref(), Some("doc.augment"));
+    }
+
+    // `Artifact::call` validates nothing and `augment::Args` is `deny_unknown_fields`, so the CLI
+    // must send the MCP shape: `id` and `merge` at the top, the augmentation's own fields inside
+    // `augment`. The old direct call sent them all flat.
+    #[test]
+    fn augment_sends_the_mcp_shape() {
+        let mut a = args("0123456789abcdef", Some("prompt text"), true);
+        a.params = Some(r#"{"k":1}"#.into());
+        a.params_schema = Some(r#"{"type":"object"}"#.into());
+        a.render_template = Some("tpl".into());
+        a.append_mode = true;
+        a.history_cap = Some(3);
+        let v = build_augment_tool_args(&a).unwrap();
+        assert_eq!(
+            v,
+            serde_json::json!({
+                "id": "0123456789abcdef",
+                "merge": true,
+                "augment": {
+                    "prompt": "prompt text",
+                    "params": {"k": 1},
+                    "params_schema": {"type": "object"},
+                    "render_template": "tpl",
+                    "append_mode": true,
+                    "history_cap": 3,
+                },
+            })
+        );
+        let mut with_action = v.clone();
+        with_action["action"] = serde_json::json!("augment");
+        crate::librarian::tools::artifact::preflight(&with_action)
+            .expect("the dispatcher accepts the CLI's augment input");
+    }
+
+    #[test]
+    fn augment_without_a_prompt_or_merge_keeps_its_refusal() {
+        let err = build_augment_tool_args(&args("0123456789abcdef", None, false)).unwrap_err();
+        assert!(
+            format!("{err:#}").contains("--prompt (or --prompt-file) is required unless --merge")
+        );
     }
 }

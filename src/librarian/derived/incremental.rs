@@ -1,9 +1,10 @@
 //! The incremental update of the derived index, and the parse cache it rests on.
 //!
-//! [`update`] brings the index to a commit by the same write path as a full build
-//! ([`super::build::build_full`]); the only difference is that it may take a document's parse
-//! products from `parse_cache` instead of parsing the document again. The cache is a pure
-//! optimisation, and the index it leaves is the one a full build gives:
+//! [`update`] brings the index to a commit through `refresh::refresh`: the documents a
+//! change can reach are reread and their rows rewritten, or, when the plan says so, every table is
+//! rewritten by the same write path as a full build ([`super::build::build_full`]), which may take
+//! a document's parse products from `parse_cache` instead of parsing the document again. The cache
+//! is a pure optimisation, and the index either leaves is the one a full build gives:
 //!
 //! - A row is read only for the exact `(sha256, rel_path, rules_hash, parser_version)` of the
 //!   document being indexed. The path is in the key because classification and chunk ids depend
@@ -11,22 +12,28 @@
 //!   committed `librarian.toml` and the built-in defaults); [`PARSER_VERSION`] names the parse
 //!   logic.
 //! - A row that does not read back is a miss, never an error.
-//! - Resolution is not cached. The key index is built over the whole tree and every document's
-//!   citations are resolved against it on every update.
-//! - After each build the cache holds exactly that build's documents.
+//! - Resolution is not cached. A full rewrite builds the key index over the whole tree and
+//!   resolves every document's citations against it; a proportional one builds the same key
+//!   index, stores the reread documents against it and, when a reread document changes what the
+//!   key index is built from, re-resolves the rows of the unchanged documents that it decides
+//!   (`refresh::reresolve`).
+//! - After each build or refresh the cache holds exactly the index's documents (`sync_cache` on
+//!   a full rewrite, `sync_cache_of_paths` on a proportional one).
 //!
 //! [`PARSER_VERSION`]: super::build::PARSER_VERSION
 
-use std::collections::HashSet;
+use std::collections::{BTreeSet, HashSet};
 
 use rusqlite::{params, Connection, OptionalExtension};
 use serde::{Deserialize, Serialize};
 use sha2::{Digest, Sha256};
 
 use super::build::{
-    rebuild, AugmentationDecl, BuildInput, BuildReport, ChangeCounts, DerivedEventRow, DocMetadata,
+    AugmentationDecl, BuildInput, BuildReport, ChangeCounts, DerivedEventRow, DocMetadata,
     EntryDoc, EntryDocRow, EntryRow, ParsedDocument, Parser,
 };
+use super::refresh::refresh;
+use super::worktree::Layer;
 use crate::git::{diff_tree_to_tree, DiffStatus};
 use crate::librarian::catalog::chunk::ChunkRow;
 use crate::librarian::classify::CompiledRule;
@@ -537,27 +544,68 @@ pub(super) fn sync_cache(tx: &Connection, parsed: &[Parsed]) -> anyhow::Result<(
     let keep: HashSet<&CacheKey> = parsed.iter().map(|p| &p.key).collect();
     let held: Vec<CacheKey> = tx
         .prepare("SELECT sha256, rel_path, rules_hash, parser_version FROM parse_cache")?
-        .query_map([], |r| {
-            Ok(CacheKey {
-                sha256: r.get(0)?,
-                rel_path: r.get(1)?,
-                rules_hash: r.get(2)?,
-                parser_version: r.get(3)?,
-            })
-        })?
+        .query_map([], cache_key)?
         .collect::<Result<_, _>>()?;
     for key in held.iter().filter(|key| !keep.contains(key)) {
-        tx.prepare_cached(
-            "DELETE FROM parse_cache \
-             WHERE sha256 = ?1 AND rel_path = ?2 AND rules_hash = ?3 AND parser_version = ?4",
-        )?
-        .execute(params![
-            key.sha256,
-            key.rel_path,
-            key.rules_hash,
-            key.parser_version
-        ])?;
+        delete_cache_row(tx, key)?;
     }
+    write_cache_rows(tx, parsed)
+}
+
+/// Make the cache rows of `paths` hold exactly what a proportional refresh read there
+/// (E4b1-R18): a row of one of `paths` whose key is not that of a document in `parsed` is deleted
+/// (the path was edited, removed or became a skip), and each row the refresh parsed is written.
+/// A row of any other path stays as it is, where [`sync_cache`] deletes every row not in the list
+/// it is given. `parsed` holds documents of `paths` alone. Run inside the refresh's own
+/// transaction.
+pub(super) fn sync_cache_of_paths(
+    tx: &Connection,
+    paths: &BTreeSet<String>,
+    parsed: &[Parsed],
+) -> anyhow::Result<()> {
+    let keep: HashSet<&CacheKey> = parsed.iter().map(|p| &p.key).collect();
+    for rel_path in paths {
+        let held: Vec<CacheKey> = tx
+            .prepare_cached(
+                "SELECT sha256, rel_path, rules_hash, parser_version FROM parse_cache \
+                 WHERE rel_path = ?1",
+            )?
+            .query_map([rel_path], cache_key)?
+            .collect::<Result<_, _>>()?;
+        for key in held.iter().filter(|key| !keep.contains(key)) {
+            delete_cache_row(tx, key)?;
+        }
+    }
+    write_cache_rows(tx, parsed)
+}
+
+/// The key of a `parse_cache` row selected as `sha256, rel_path, rules_hash, parser_version`.
+fn cache_key(r: &rusqlite::Row<'_>) -> rusqlite::Result<CacheKey> {
+    Ok(CacheKey {
+        sha256: r.get(0)?,
+        rel_path: r.get(1)?,
+        rules_hash: r.get(2)?,
+        parser_version: r.get(3)?,
+    })
+}
+
+fn delete_cache_row(tx: &Connection, key: &CacheKey) -> rusqlite::Result<()> {
+    tx.prepare_cached(
+        "DELETE FROM parse_cache \
+         WHERE sha256 = ?1 AND rel_path = ?2 AND rules_hash = ?3 AND parser_version = ?4",
+    )?
+    .execute(params![
+        key.sha256,
+        key.rel_path,
+        key.rules_hash,
+        key.parser_version
+    ])?;
+    Ok(())
+}
+
+/// Write the cache row of each of `parsed` that this build or refresh parsed (one taken from the
+/// cache is there already).
+fn write_cache_rows(tx: &Connection, parsed: &[Parsed]) -> anyhow::Result<()> {
     for (key, stored) in parsed
         .iter()
         .filter_map(|p| p.stored.as_ref().map(|s| (&p.key, s)))
@@ -588,12 +636,16 @@ pub(super) fn sync_cache(tx: &Connection, parsed: &[Parsed]) -> anyhow::Result<(
 /// `from_commit` is: the result dumps equal to [`build_full`](super::build::build_full) at the
 /// same commit.
 ///
-/// The commit is scanned in full. A document whose `(sha256, rel_path, rules_hash,
-/// PARSER_VERSION)` is in the parse cache is not parsed again; every other document is, and the
-/// cache is made to hold exactly this build's documents. The key index is rebuilt over the whole
-/// tree and every document's citations are resolved against it afresh, since a document that did
-/// not change can still change what its citations point at (a new document defines a key, two
-/// documents come to share one). The rows are written in one transaction.
+/// It runs `refresh::refresh` with no working-tree layer: the plan names the documents
+/// the change from the stored commit can reach, and only those are read again, parsed (unless
+/// their `(sha256, rel_path, rules_hash, PARSER_VERSION)` is in the parse cache) and rewritten.
+/// The whole commit is scanned and every table rewritten instead when the plan finds no stored
+/// commit to diff from, other inputs, an unreadable stored commit or a path it cannot spell. When
+/// a reread document changes what the key index is built from (a document added, removed or
+/// skipped, a changed set of entry tokens), the refresh stays proportional: a document that did
+/// not change can still change what its citations point at, so the rows the key index decides
+/// (every `owner_key`, the edges it resolves, the problems with no `origin`) are re-resolved and
+/// only those that differ are written. The rows are written in one transaction.
 ///
 /// `from_commit` is used for [`ChangeCounts`] alone, taken from a git diff of the two commits.
 /// Nothing the update stores depends on it, so it need not be an ancestor, nor even the commit
@@ -613,7 +665,13 @@ pub(super) fn update_with(
     from_commit: &git2::Commit,
     parser: &Parser,
 ) -> anyhow::Result<BuildReport> {
-    rebuild(conn, input, parser, true, change_counts(input, from_commit))
+    refresh(
+        conn,
+        input,
+        parser,
+        &Layer::default(),
+        change_counts(input, from_commit),
+    )
 }
 
 /// What git says changed in markdown files between `from_commit` and `input.commit`; `None` when
@@ -654,7 +712,7 @@ mod tests {
     use crate::librarian::catalog::event_text::{render_event_section, EventSource, EventText};
     use crate::librarian::classify::load_rules;
     use crate::librarian::derived::build::{
-        build_full, parse_document, rules_from_commit, PARSER_VERSION,
+        build_full, parse_document, rebuild, rules_from_commit, HistoryWork, PARSER_VERSION,
     };
     use crate::librarian::derived::schema::{dump_all, open, open_in_memory};
     use crate::librarian::derived::testkit::{commit_files, repo_with, FILE};
@@ -777,6 +835,28 @@ mod tests {
         };
         let report = with_input(&h.repo, &h.commit(to), |input| {
             update_with(conn, input, &h.commit(from), &parser)
+        })
+        .unwrap();
+        (report, sorted(&parsed))
+    }
+
+    /// The full write path with the parse cache at commit `i` (what a refresh that goes full runs),
+    /// with a parser of the given version that records what it parses. A refresh to the commit the
+    /// index holds rereads no document (E4b1-R7), so a test of what a cache read gives runs this.
+    fn rebuild_recording(
+        conn: &mut Connection,
+        h: &History,
+        i: usize,
+        version: &str,
+    ) -> (BuildReport, Vec<String>) {
+        let parsed = RefCell::new(Vec::new());
+        let parse = recording(&parsed);
+        let parser = Parser {
+            version,
+            parse: &parse,
+        };
+        let report = with_input(&h.repo, &h.commit(i), |input| {
+            rebuild(conn, input, &parser, true, None)
         })
         .unwrap();
         (report, sorted(&parsed))
@@ -1141,8 +1221,9 @@ mod tests {
         )
         .unwrap();
 
-        // Control: the update reads the poisoned row, so the poison is where a read would look.
-        update_at(&mut conn, &h, 0, 0);
+        // Control: the full path with the cache reads the poisoned row, so the poison is where a
+        // read would look.
+        rebuild_recording(&mut conn, &h, 0, PARSER_VERSION);
         assert_eq!(
             doc_cell(&conn, "docs/a.md", "kind").as_deref(),
             Some("poisoned")
@@ -1218,12 +1299,112 @@ mod tests {
         build_at(&mut conn, &h, 0);
         assert_eq!(history_authors(&conn), ["Test"], "build_full always walks");
 
-        // An update to the next commit walks again, and records that commit.
+        // An update to the next commit extends the stored history by the new segment. The planted
+        // sentinel surviving checks that the stored rows were spliced, not that the extension
+        // equals a walk (the tests of `extend` check that). The new commit's rows are walked, and
+        // the record names that commit.
         plant_sentinel(&conn);
-        update_at(&mut conn, &h, 0, 1);
-        assert_eq!(history_authors(&conn), ["Test"], "another commit");
+        let report = update_at(&mut conn, &h, 0, 1);
+        assert_eq!(report.history, HistoryWork::Extended { commits: 1 });
+        assert_eq!(
+            history_authors(&conn),
+            ["Test", "sentinel"],
+            "another commit"
+        );
         assert_eq!(history_meta_of(&conn).0, h.ids[1].to_string());
         assert_eq!(count(&conn, "doc_history"), 2);
+    }
+
+    // mutation: report `Walked` for an extension, never extend (a full walk every update), or
+    // write the extension without the shifted positions: the dump then differs from the oracle's.
+    #[test]
+    fn an_update_to_a_descendant_extends_the_history_and_dumps_equal_to_build_full() {
+        let h = history(&[
+            &[("docs/a.md", "# A\n")],
+            &[("docs/a.md", "# A changed\n")],
+            &[("docs/a.md", "# A changed\n"), ("docs/b.md", "# B\n")],
+            &[("docs/a.md", "# A changed again\n"), ("docs/b.md", "# B\n")],
+        ]);
+        let mut conn = open_in_memory().unwrap();
+        let report = build_at(&mut conn, &h, 1);
+        assert_eq!(
+            report.history,
+            HistoryWork::Walked,
+            "build_full always walks"
+        );
+
+        let report = update_at(&mut conn, &h, 1, 3);
+        assert_eq!(report.history, HistoryWork::Extended { commits: 2 });
+        assert_eq!(dump_all(&conn), {
+            let mut fresh = open_in_memory().unwrap();
+            build_at(&mut fresh, &h, 3);
+            dump_all(&fresh)
+        });
+        assert_eq!(history_meta_of(&conn).0, h.ids[3].to_string());
+
+        let report = update_at(&mut conn, &h, 3, 3);
+        assert_eq!(report.history, HistoryWork::Reused);
+        assert_eq!(dump_all(&conn), fresh_dump(&h, 3));
+    }
+
+    // mutation: extend when the stored commit is a descendant of the new one (a reset): the
+    // positions are then counted the wrong way round.
+    #[test]
+    fn a_reset_head_walks_in_full_and_equals_walk() {
+        let h = history(&[
+            &[("docs/a.md", "# A\n")],
+            &[("docs/a.md", "# A changed\n")],
+            &[("docs/a.md", "# A changed\n"), ("docs/b.md", "# B\n")],
+            &[("docs/a.md", "# A changed again\n"), ("docs/b.md", "# B\n")],
+        ]);
+        let mut conn = open_in_memory().unwrap();
+        build_at(&mut conn, &h, 3);
+        let report = update_at(&mut conn, &h, 3, 1);
+        assert_eq!(report.history, HistoryWork::Walked);
+        assert_eq!(history_meta_of(&conn).0, h.ids[1].to_string());
+        assert_eq!(dump_all(&conn), fresh_dump(&h, 1));
+    }
+
+    // mutation: extend past a name with a `\`: the stored walk tracks neither `x/y.md` nor the
+    // root file `x\y.md` (one spelling), and the walk from the head that deleted one of them
+    // tracks the other, so the extension would lack that document's rows.
+    #[test]
+    fn a_spelling_collision_at_the_stored_commit_is_walked_in_full_by_an_update() {
+        let both = &[
+            ("x/y.md", "# The directory one\n"),
+            ("x\\y.md", "# The root one, with a backslash\n"),
+        ];
+        let h = history(&[both, &[("x/y.md", "# The directory one\n")]]);
+        let mut conn = open_in_memory().unwrap();
+        build_at(&mut conn, &h, 0);
+        assert_eq!(count(&conn, "doc_history"), 0);
+        let report = update_at(&mut conn, &h, 0, 1);
+        assert_eq!(report.history, HistoryWork::Walked);
+        assert_eq!(
+            count(&conn, "doc_history"),
+            1,
+            "x/y.md is `added` at the stored commit"
+        );
+        assert_eq!(dump_all(&conn), fresh_dump(&h, 1));
+    }
+
+    // mutation: extend when the new tree holds a name with a `\` that the stored tree lacks.
+    #[test]
+    fn an_update_past_a_backslash_name_walks_in_full_and_equals_build_full() {
+        let h = history(&[
+            &[("docs/a.md", "# A\n")],
+            &[("docs/a.md", "# A\n"), ("docs/b\\c.md", "# B and C\n")],
+            &[
+                ("docs/a.md", "# A changed\n"),
+                ("docs/b\\c.md", "# B and C\n"),
+            ],
+        ]);
+        let mut conn = open_in_memory().unwrap();
+        build_at(&mut conn, &h, 0);
+        assert_eq!(update_at(&mut conn, &h, 0, 1).history, HistoryWork::Walked);
+        assert_eq!(dump_all(&conn), fresh_dump(&h, 1));
+        assert_eq!(update_at(&mut conn, &h, 1, 2).history, HistoryWork::Walked);
+        assert_eq!(dump_all(&conn), fresh_dump(&h, 2));
     }
 
     // mutation: compare only the commit and the parse version (no shallow guard): a shallow
@@ -1356,7 +1537,7 @@ mod tests {
         );
         assert_eq!(dump_all(&conn), fresh_dump(&h, 1));
 
-        let (_, parsed) = update_recording(&mut conn, &h, 1, 1, PARSER_VERSION);
+        let (_, parsed) = rebuild_recording(&mut conn, &h, 1, PARSER_VERSION);
         assert!(parsed.is_empty(), "the same rules again hit the cache");
     }
 
@@ -1471,7 +1652,7 @@ mod tests {
         let mut conn = open_in_memory().unwrap();
         build_at(&mut conn, &h, 0);
 
-        let (_, parsed) = update_recording(&mut conn, &h, 0, 0, PARSER_VERSION);
+        let (_, parsed) = rebuild_recording(&mut conn, &h, 0, PARSER_VERSION);
         assert!(parsed.is_empty(), "control: the same version hits");
 
         let (_, parsed) = update_recording(&mut conn, &h, 0, 0, "a later version");
@@ -1654,11 +1835,11 @@ mod tests {
         )
         .unwrap();
 
-        let (_, parsed) = update_recording(&mut conn, &h, 0, 0, PARSER_VERSION);
+        let (_, parsed) = rebuild_recording(&mut conn, &h, 0, PARSER_VERSION);
 
         assert_eq!(parsed, strings(&["docs/a.md", "docs/b.md"]));
         assert_eq!(dump_all(&conn), fresh_dump(&h, 0));
-        let (_, parsed) = update_recording(&mut conn, &h, 0, 0, PARSER_VERSION);
+        let (_, parsed) = rebuild_recording(&mut conn, &h, 0, PARSER_VERSION);
         assert!(parsed.is_empty(), "the bad rows were replaced by good ones");
     }
 
@@ -1699,7 +1880,7 @@ mod tests {
         )
         .unwrap();
 
-        let (_, parsed) = update_recording(&mut conn, &h, 0, 0, PARSER_VERSION);
+        let (_, parsed) = rebuild_recording(&mut conn, &h, 0, PARSER_VERSION);
 
         assert_eq!(parsed, strings(&["docs/notes.md"]));
         assert_eq!(dump_all(&conn), fresh_dump(&h, 0));
@@ -1737,7 +1918,7 @@ mod tests {
         )
         .unwrap();
 
-        let (_, parsed) = update_recording(&mut conn, &h, 0, 0, PARSER_VERSION);
+        let (_, parsed) = rebuild_recording(&mut conn, &h, 0, PARSER_VERSION);
 
         assert_eq!(parsed, strings(&["docs/a.md"]));
         assert_eq!(dump_all(&conn), fresh_dump(&h, 0));
@@ -1797,7 +1978,7 @@ mod tests {
         cut.as_object_mut().unwrap().remove("entry_doc");
         put_entry_facts(&conn, &cut);
 
-        let (_, parsed) = update_recording(&mut conn, &h, 0, 0, PARSER_VERSION);
+        let (_, parsed) = rebuild_recording(&mut conn, &h, 0, PARSER_VERSION);
 
         assert_eq!(parsed, strings(&["docs/e.md"]));
         assert_eq!(dump_all(&conn), fresh_dump(&h, 0));
@@ -1830,7 +2011,7 @@ mod tests {
                 .remove(key);
             put_entry_facts(&conn, &cut);
 
-            let (_, parsed) = update_recording(&mut conn, &h, 0, 0, PARSER_VERSION);
+            let (_, parsed) = rebuild_recording(&mut conn, &h, 0, PARSER_VERSION);
 
             assert_eq!(parsed, strings(&["docs/e.md"]), "without `{key}`");
             assert_eq!(dump_all(&conn), fresh_dump(&h, 0), "without `{key}`");
@@ -1839,7 +2020,7 @@ mod tests {
         let mut nulled = whole.clone();
         nulled["entry_doc"]["Parsed"]["closed"] = serde_json::Value::Null;
         put_entry_facts(&conn, &nulled);
-        let (_, parsed) = update_recording(&mut conn, &h, 0, 0, PARSER_VERSION);
+        let (_, parsed) = rebuild_recording(&mut conn, &h, 0, PARSER_VERSION);
         assert!(parsed.is_empty(), "a null `closed` reads back: {parsed:?}");
     }
 
@@ -1934,7 +2115,7 @@ mod tests {
         cut.as_object_mut().unwrap().remove("augmentation");
         put_entry_facts(&conn, &cut);
 
-        let (_, parsed) = update_recording(&mut conn, &h, 0, 0, PARSER_VERSION);
+        let (_, parsed) = rebuild_recording(&mut conn, &h, 0, PARSER_VERSION);
 
         assert_eq!(parsed, strings(&["docs/e.md"]));
         assert_eq!(dump_all(&conn), fresh_dump(&h, 0));
@@ -1964,12 +2145,12 @@ mod tests {
             .remove("sidecar");
         put_entry_facts(&conn, &cut);
 
-        let (_, parsed) = update_recording(&mut conn, &h, 0, 0, PARSER_VERSION);
+        let (_, parsed) = rebuild_recording(&mut conn, &h, 0, PARSER_VERSION);
 
         assert_eq!(parsed, strings(&["docs/e.md"]));
         assert_eq!(entry_facts(&conn), whole, "the miss rewrote the row");
 
-        let (_, parsed) = update_recording(&mut conn, &h, 0, 0, PARSER_VERSION);
+        let (_, parsed) = rebuild_recording(&mut conn, &h, 0, PARSER_VERSION);
         assert!(
             parsed.is_empty(),
             "an explicit `null` reads back: {parsed:?}"
@@ -2051,7 +2232,7 @@ mod tests {
             )
             .unwrap();
 
-            let (_, parsed) = update_recording(&mut conn, &h, 0, 0, PARSER_VERSION);
+            let (_, parsed) = rebuild_recording(&mut conn, &h, 0, PARSER_VERSION);
 
             assert_eq!(parsed, strings(&["docs/notes.md"]), "without `{key}`");
             assert_eq!(dump_all(&conn), fresh_dump(&h, 0), "without `{key}`");
@@ -2065,7 +2246,7 @@ mod tests {
             [nulled.to_string()],
         )
         .unwrap();
-        let (_, parsed) = update_recording(&mut conn, &h, 0, 0, PARSER_VERSION);
+        let (_, parsed) = rebuild_recording(&mut conn, &h, 0, PARSER_VERSION);
         assert!(parsed.is_empty(), "a null `parent` reads back: {parsed:?}");
     }
 

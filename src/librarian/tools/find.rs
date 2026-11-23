@@ -79,11 +79,14 @@ fn default_limit() -> usize {
 /// chunks of one ledger genuinely share its augmentation and its overlay
 /// status, so a lookup by id is correct there and a per-hit copy would only
 /// duplicate it.
-struct PageItem {
-    row: crate::librarian::catalog::artifact::ArtifactRow,
+pub(super) struct PageItem {
+    pub(super) row: crate::librarian::catalog::artifact::ArtifactRow,
     /// `None` on the non-semantic path, which has no distance to report.
-    distance: Option<f32>,
-    chunk: Option<crate::librarian::catalog::find::ChunkHit>,
+    pub(super) distance: Option<f32>,
+    pub(super) chunk: Option<crate::librarian::catalog::find::ChunkHit>,
+    /// What a document of the checkout's derived index adds to its row (E4a-R9); `None` on the
+    /// old catalog's paths. Rendering reads its `updated_at_ms`, not the row's `updated_at`.
+    pub(super) derived: Option<super::find_derived::DerivedFacts>,
 }
 
 fn merge_kind_status(
@@ -178,11 +181,13 @@ fn claim_hint(items: &[Value], self_session: Option<&str>, today: &str) -> Optio
     // claim on finished work trains the reader to dismiss the hint.
     const CLAIMABLE: [&str; 3] = ["open", "investigating", "zombie"];
 
-    let unclaimed: Vec<&str> = items
+    // Each bug by the reference a follow-up call takes: its `id` when the item keeps one, else
+    // its `key` (a derived item drops `id` where the key addresses the document, E4c2-R3).
+    let unclaimed: Vec<String> = items
         .iter()
         .filter(|i| i["kind"].as_str() == Some("bug"))
         .filter(|i| i["status"].as_str().is_some_and(|s| CLAIMABLE.contains(&s)))
-        .filter_map(|i| i["id"].as_str())
+        .filter_map(super::derived_read::reference_of)
         .collect();
     if unclaimed.is_empty() {
         return None;
@@ -255,9 +260,11 @@ fn build_hints(
     offset: usize,
     exclude_worktrees: &[String],
     deduped_main_ids: &[String],
+    derived: Option<super::find_derived::DerivedCounts>,
     cutoff_ms: i64,
 ) -> Result<Value> {
     let mut hints = serde_json::Map::new();
+    let derived_total = derived.map(|counts| counts.total);
 
     if scope_fallback {
         hints.insert(
@@ -275,7 +282,8 @@ fn build_hints(
     // counted there too: the subtraction never over-subtracts. Before this closure only `here`
     // was corrected, and the other counts over-reported by the number of twins (bug
     // 3da0c4251d56a2b9): `hidden_archived` and `more_in_repo` named a row the caller could never
-    // be shown.
+    // be shown. The closure reads the old catalog, so it is called off the derived path only
+    // (E4a-R9, plan review I-6): no dedup runs there.
     let post_dedup_count = |filter: Option<&FilterNode>, scope: Scope| -> Result<usize> {
         let raw = count_for_scope(
             cat,
@@ -298,14 +306,25 @@ fn build_hints(
         )?;
         Ok(raw.saturating_sub(twins))
     };
-    let here = post_dedup_count(base, applied.scope)?;
+    // The old catalog's count of this scope is taken off the derived path only: there
+    // `more_in_scope` is the page's own total, `more_in_repo` the index's own count, and the
+    // widening hints that compare with the old catalog (`more_in_umbrella`, `more_in_workspace`)
+    // are not computed at all, for any filter (E4b2-R11): two stores are never mixed in one
+    // answer.
+    let here = if derived_total.is_none() {
+        post_dedup_count(base, applied.scope)?
+    } else {
+        0
+    };
 
     // More matched in THIS scope than were returned on this page? The result
     // set is capped by `limit`/`offset`; without this signal an agent reads the
     // returned page as the complete set (silent-cap bug — see
     // docs/issues/archive/2026-07-10-silent-cap-missing-overflow-signals-audit.md).
+    // On the derived path the page's own total is the count of this scope (E4a-R9); `here` is
+    // the old catalog's and is not taken there.
     let shown_through = offset.saturating_add(returned_count);
-    let more_in_scope = here.saturating_sub(shown_through);
+    let more_in_scope = derived_total.unwrap_or(here).saturating_sub(shown_through);
     if more_in_scope > 0 {
         hints.insert("more_in_scope".into(), json!(more_in_scope));
         hints.insert(
@@ -317,10 +336,17 @@ fn build_hints(
         );
     }
 
+    // On the derived path `more_in_repo` is counted from the same index as the page (E4b2-R11):
+    // the matches of the whole checkout less this scope's, so following `expand` to `repo`
+    // delivers it, for any filter (a `key` one too). A linked worktree's index holds its own
+    // documents only, so no main twin is counted there (bug 3da0c4251d56a2b9 is the old path's).
     if !matches!(applied.scope, Scope::Repo | Scope::All) && current.is_some() {
-        let in_repo = post_dedup_count(base, Scope::Repo)?;
-        let extra = in_repo.saturating_sub(here);
-        if extra > 0 {
+        let extra = match derived {
+            Some(counts) => Some(counts.in_repo.saturating_sub(counts.total)),
+            // Off the derived path: the old catalog's post-dedup count, less `here`.
+            None => Some(post_dedup_count(base, Scope::Repo)?.saturating_sub(here)),
+        };
+        if let Some(extra) = extra.filter(|&n| n > 0) {
             hints.insert("more_in_repo".into(), json!(extra));
         }
     }
@@ -348,7 +374,12 @@ fn build_hints(
     // which held at umbrella scope (where its test lives) and left the repo-scope
     // twin reporting an unreachable total. See
     // docs/issues/archive/2026-08-17-find-more-in-workspace-hint-counts-rows-the-alias-cannot-reach.md.
-    if !matches!(applied.scope, Scope::Umbrella | Scope::All)
+    //
+    // Both are the old catalog's. The derived path emits neither, at any scope, for any filter
+    // (E4b2-R11): counting them would open every member to print a hint, and they would mix two
+    // stores. It says `widen_to_umbrella` instead (below).
+    if derived.is_none()
+        && !matches!(applied.scope, Scope::Umbrella | Scope::All)
         && current.and_then(|c| c.umbrella.as_deref()).is_some()
     {
         let in_umbrella = post_dedup_count(base, Scope::Umbrella)?;
@@ -371,17 +402,41 @@ fn build_hints(
         }
     }
 
-    if !user_constrains_status && !include_archived {
-        let stripped = base.cloned().map(strip_status_clause);
-        let with_archived = post_dedup_count(stripped.as_ref(), applied.scope)?;
-        let hidden = with_archived.saturating_sub(here);
-        if hidden > 0 {
-            hints.insert("hidden_archived".into(), json!(hidden));
+    // On the derived path a project or repo scope offers the umbrella, as one call and the number
+    // of members the umbrella has (E4b2-R11). The count is the length of the `[[umbrella]]`
+    // block in `workspace.toml`: no git read and no failure path, so it costs the call nothing and
+    // a sibling repository git cannot read cannot fail it. It is not a count of documents, and it
+    // counts a member whatever store the widened call would be answered from. Scope `umbrella` and
+    // `all` already read the umbrella; a project with no umbrella, or one whose umbrella the
+    // widened call would refuse, has nothing to widen to. No `expand` entry: `expand` lists rungs
+    // whose rows were counted, and nothing here says the umbrella holds more matches.
+    if derived.is_some() && matches!(applied.scope, Scope::Project | Scope::Repo) {
+        if let Some(members) = super::scope::umbrella_member_count(ws, current) {
             hints.insert(
-                "include_archived_hint".into(),
-                json!("pass include_archived=true to surface archived/superseded rows"),
+                "widen_to_umbrella".into(),
+                json!({"members": members, "call": "scope=\"umbrella\""}),
             );
         }
+    }
+
+    // On the derived path the count is the derived set's, like `more_in_scope`: the documents the
+    // caller's filter matches without the archived-hide, less the page's total (`derived_page`).
+    // The old catalog's count is not taken there: it would describe rows the page cannot show.
+    let hidden = match derived {
+        Some(counts) => counts.hidden_archived.unwrap_or(0),
+        None if !user_constrains_status && !include_archived => {
+            let stripped = base.cloned().map(strip_status_clause);
+            let with_archived = post_dedup_count(stripped.as_ref(), applied.scope)?;
+            with_archived.saturating_sub(here)
+        }
+        None => 0,
+    };
+    if hidden > 0 {
+        hints.insert("hidden_archived".into(), json!(hidden));
+        hints.insert(
+            "include_archived_hint".into(),
+            json!("pass include_archived=true to surface archived/superseded rows"),
+        );
     }
 
     // Unindexed-on-disk staleness signal. `find` answers from the catalog,
@@ -400,8 +455,9 @@ fn build_hints(
     // directly, so a worktree-rooted disk count and the (overlay) catalog
     // count are not the same quantity — comparing them would be a category
     // error, not a staleness signal. Cheap because the walk is bounded by
-    // this ONE root's own file count, not the workspace's.
-    if matches!(applied.scope, Scope::Project | Scope::Repo) {
+    // this ONE root's own file count, not the workspace's. Not computed on the derived path
+    // (E4a-R9): its working-tree layer covers the tree.
+    if derived_total.is_none() && matches!(applied.scope, Scope::Project | Scope::Repo) {
         if let Some(cp) = current {
             if cp.main_root.is_none() {
                 let disk_root = match applied.scope {
@@ -696,6 +752,19 @@ fn unresolved_hint_text(unresolved: usize) -> String {
     )
 }
 
+/// The `unresolved_hint` of a semantic page over the checkout's derived index (E5a-R6): unlike the
+/// old catalog's ([`unresolved_hint_text`]), a derived `reindex` removes the vectors of chunks that
+/// are gone from the index, so the remedy is named.
+fn derived_unresolved_hint_text(unresolved: usize) -> String {
+    format!(
+        "{unresolved} of this query's candidate vector(s) belong to chunks that are no longer in \
+         this checkout's derived index (their documents changed since they were embedded) and \
+         were discarded before ranking. This count is per query, not a store total. Run \
+         librarian(action=\"reindex\", scope=\"project\"): it removes the vectors of the chunks \
+         that are gone and embeds the current ones."
+    )
+}
+
 /// The text of `semantic_exhausted_hint`, for a semantic page that came back short.
 ///
 /// `capped` is `SemanticPage::candidates_capped`: the search stopped at its candidate budget, so
@@ -856,6 +925,10 @@ pub async fn call(ctx: &ToolContext, args: Value) -> Result<Value> {
             .as_ref()
             .map(filter_mentions_status)
             .unwrap_or(false);
+    // The caller's filter without the archived-hide, kept for the derived path's
+    // `hidden_archived` count: `Some` exactly when the hide below is applied.
+    let unhidden_filter: Option<Option<FilterNode>> =
+        (!a.include_archived && !user_constrains_status).then(|| user_filter.clone());
     let base =
         combine_user_with_archived_hide(user_filter, a.include_archived, user_constrains_status);
 
@@ -888,6 +961,99 @@ pub async fn call(ctx: &ToolContext, args: Value) -> Result<Value> {
         &exclude_worktrees,
     )?;
 
+    // E4a-R9: a structured `find` at effective scope `project` lists the checkout's committed
+    // files and working tree from its derived index when the call reads it; at scope `repo` it
+    // lists the whole checkout from the same index (E4b2-R9). A `semantic` call reads it at both
+    // only through the checkout's vector store (E5a-R6, below). The page is filtered by `base`, not
+    // `scoped_filter`: the scope's `abs_path` prefixes and worktree exclusion describe the old
+    // catalog's rows, and the index holds this checkout's documents only. Built here, before any
+    // catalog lock is taken: a refresh can take seconds (E4a-R20).
+    let derived_project =
+        if a.semantic.is_none() && matches!(effective_scope, Scope::Project | Scope::Repo) {
+            super::derived_checkout(ctx)?
+        } else {
+            None
+        };
+    // E5a-R6: a semantic `find` at scope `project` or `repo` reads the checkout's vector store beside
+    // its derived index when the call reads that index and has a derived vector store and an
+    // embedder. A semantic call at scope `umbrella` or `all` reads the members' stores
+    // (`semantic_members`, below), and every other one (a context without all three) stays on the
+    // old catalog, unchanged. A checkout whose store lacks vectors answers from what it
+    // has, with its coverage: never from the old catalog. A checkout whose opt-in git cannot read
+    // takes the old path too, as one that has not opted in. Decided before any catalog lock is
+    // taken.
+    let derived_semantic = if semantic_vec.is_some()
+        && matches!(effective_scope, Scope::Project | Scope::Repo)
+        && ctx.derived_vectors.is_some()
+        && ctx.embedding.is_some()
+    {
+        super::derived_checkout_for_semantic(ctx)
+    } else {
+        None
+    };
+    // E4b2-R9: at scope `umbrella` (which `all` is aliased to when the project has one) a call of
+    // a context that reads derived reads the indexes of the umbrella's member checkouts, when every
+    // one of them has opted in. One that has not (no git, an unborn `HEAD`, no committed ignore
+    // line) sends the whole call to the old catalog, which the response says, naming those
+    // members: pages never mix stores.
+    // E5c-R1: a semantic call reads them too, through the members' vector stores, when the context
+    // has a derived vector store and an embedder; the same rule sends it to the old catalog when a
+    // member has not opted in.
+    let umbrella_semantic =
+        semantic_vec.is_some() && ctx.derived_vectors.is_some() && ctx.embedding.is_some();
+    let (opted_in_members, not_opted_in) =
+        if matches!(effective_scope, Scope::Umbrella | Scope::All)
+            && (a.semantic.is_none() || umbrella_semantic)
+        {
+            match super::scope::derived_members(ctx, effective_scope)? {
+                Some(members) if members.not_opted_in.is_empty() => (Some(members), None),
+                Some(members) => (None, Some((members.not_opted_in, members.no_git))),
+                None => (None, None),
+            }
+        } else {
+            (None, None)
+        };
+    let (derived_members, semantic_members) = if a.semantic.is_some() {
+        (None, opted_in_members)
+    } else {
+        (opted_in_members, None)
+    };
+    let archived = match &unhidden_filter {
+        Some(unhidden) => super::find_derived::ArchivedCount::Hidden(unhidden.as_ref()),
+        None => super::find_derived::ArchivedCount::NotHidden,
+    };
+    let mut fanout_notes: Option<super::find_derived::FanoutNotes> = None;
+    let mut derived_page = match (derived_project, &derived_members) {
+        (Some(project), _) => Some(
+            super::find_derived::derived_page(
+                ctx,
+                project,
+                effective_scope,
+                base.as_ref(),
+                archived,
+                limit,
+                offset,
+            )
+            .await?,
+        ),
+        (None, Some(members)) => {
+            let (page, notes) = super::find_derived::derived_page_scoped(
+                ctx,
+                members,
+                base.as_ref(),
+                archived,
+                limit,
+                offset,
+            )
+            .await?;
+            fanout_notes = Some(notes);
+            Some(page)
+        }
+        (None, None) => None,
+    };
+    let derived_counts = derived_page.as_ref().map(|page| page.counts);
+    let derived_total = derived_counts.map(|counts| counts.total);
+
     // No scan of the catalog for refused rows (review round 3, R3-8): the reindex judges every
     // stored row of its root (the walk through the read door, reclamation through the same door
     // and `stored_path_is_risky`) and clears or removes, with the audit elision, every row whose
@@ -895,9 +1061,56 @@ pub async fn call(ctx: &ToolContext, args: Value) -> Result<Value> {
     // still answers a filter and counts (the accepted window, stated in the issue); the page
     // below drops such a row as before, which costs one judgement per row on the page.
 
+    // The derived semantic page (E5a-R6): filtered by `base`, as the derived structured page is, and
+    // capped at the same two chunks per document as the old path below (BL-72).
+    let mut member_coverage: Vec<super::find_semantic_derived::MemberCoverage> = Vec::new();
+    let derived_semantic_page = match (&semantic_vec, derived_semantic, &semantic_members) {
+        (Some(vec), Some(project), _) => Some(
+            super::find_semantic_derived::semantic_page(
+                ctx,
+                project,
+                effective_scope,
+                vec,
+                base.as_ref(),
+                2,
+                limit,
+                offset,
+            )
+            .await?,
+        ),
+        (Some(vec), None, Some(members)) => {
+            let (page, notes, coverage) = super::find_semantic_derived::semantic_page_scoped(
+                ctx,
+                members,
+                vec,
+                base.as_ref(),
+                2,
+                limit,
+                offset,
+            )
+            .await?;
+            fanout_notes = Some(notes);
+            member_coverage = coverage;
+            Some(page)
+        }
+        _ => None,
+    };
+    let semantic_scoped = semantic_members.is_some();
+    let mixed_metrics = derived_semantic_page
+        .as_ref()
+        .is_some_and(|page| page.mixed_metrics);
+    let semantic_coverage = derived_semantic_page
+        .as_ref()
+        .map(|page| (page.embedded, page.chunks));
+    let derived_store_empty = derived_semantic_page
+        .as_ref()
+        .is_some_and(|page| page.store_empty);
+
     // Semantic path runs the async store-backed coordinator (it manages its own
     // catalog locking); the sync `find` below handles the non-semantic case.
-    let semantic_page = if let Some(vec) = semantic_vec {
+    let semantic_page = if let Some(vec) =
+        semantic_vec.filter(|_| derived_semantic.is_none() && !semantic_scoped)
+    {
         let store = ctx.artifact_store.as_ref().ok_or_else(|| {
             LibrarianRecoverableError::new(
                 "artifact semantic search backend unavailable — the configured Qdrant is \
@@ -972,12 +1185,17 @@ pub async fn call(ctx: &ToolContext, args: Value) -> Result<Value> {
         // unexpected one, and it is the reader's cheapest substrate check.
         let catalog_value: Option<serde_json::Value> = if is_cold_call || no_augmentations_anywhere
         {
-            let summary = catalog_summary(&cat, scoped_filter.as_ref(), cutoff_ms)?;
-            Some(serde_json::json!({
-                "total": summary.total,
-                "by_kind": summary.by_kind,
-                "augmented": summary.augmented,
-            }))
+            match &derived_page {
+                Some(page) => Some(page.catalog_summary(&cat)?),
+                None => {
+                    let summary = catalog_summary(&cat, scoped_filter.as_ref(), cutoff_ms)?;
+                    Some(serde_json::json!({
+                        "total": summary.total,
+                        "by_kind": summary.by_kind,
+                        "augmented": summary.augmented,
+                    }))
+                }
+            }
         } else {
             None
         };
@@ -992,44 +1210,62 @@ pub async fn call(ctx: &ToolContext, args: Value) -> Result<Value> {
         //
         // This replaces two `HashMap<artifact_id, _>` side maps that were only
         // correct while this caller passed `max_per_artifact = 1`; see `PageItem`.
-        let (semantic_items, starvation, cap_suppressed, unresolved) = match semantic_page {
-            Some(page) => {
-                let starvation = (page.widenings, page.exhausted, page.candidates_capped);
-                let cap_suppressed = page.cap_suppressed;
-                let unresolved = page.unresolved;
-                let items: Vec<PageItem> = page
-                    .hits
-                    .into_iter()
-                    .map(|hit| PageItem {
-                        row: hit.row,
-                        distance: Some(hit.distance),
-                        chunk: hit.chunk,
-                    })
-                    .collect();
-                (Some(items), Some(starvation), cap_suppressed, unresolved)
-            }
-            None => (None, None, 0usize, 0usize),
-        };
+        let (semantic_items, starvation, cap_suppressed, unresolved) =
+            match (semantic_page, derived_semantic_page) {
+                (Some(page), _) => {
+                    let starvation = (page.widenings, page.exhausted, page.candidates_capped);
+                    let cap_suppressed = page.cap_suppressed;
+                    let unresolved = page.unresolved;
+                    let items: Vec<PageItem> = page
+                        .hits
+                        .into_iter()
+                        .map(|hit| PageItem {
+                            row: hit.row,
+                            distance: Some(hit.distance),
+                            chunk: hit.chunk,
+                            derived: None,
+                        })
+                        .collect();
+                    (Some(items), Some(starvation), cap_suppressed, unresolved)
+                }
+                (None, Some(page)) => (
+                    Some(page.items),
+                    Some((
+                        page.widenings as usize,
+                        page.exhausted,
+                        page.candidates_capped,
+                    )),
+                    page.cap_suppressed,
+                    page.unresolved,
+                ),
+                (None, None) => (None, None, 0usize, 0usize),
+            };
 
         // The (main id, shadow id) pairs of THIS worktree session; `None` outside one, so a plain
         // session builds no exclusion and its query is unchanged. The non-semantic page below
         // leaves the twins out in SQL, so `limit`, `offset` and the count `build_hints` reports
-        // against are all in one frame (bug 1e665fdadfd8bf4d).
-        let worktree_pairs: Option<Vec<(String, String)>> =
-            match current.filter(|c| c.main_root.is_some()) {
-                Some(cp) => {
-                    let wt = crate::util::fs::RepoPath::from(cp.git_root.as_path()).into_string();
-                    Some(crate::librarian::tools::worktree::shadow_main_pairs(
-                        &cat, &wt,
-                    )?)
-                }
-                None => None,
-            };
+        // against are all in one frame (bug 1e665fdadfd8bf4d). `None` on the derived path too
+        // (E4a-R9), structured or semantic (E5a-R6): there a worktree is its own checkout, whose
+        // index holds its own documents only, so there is no main twin to drop.
+        let worktree_pairs: Option<Vec<(String, String)>> = match current
+            .filter(|c| c.main_root.is_some())
+            .filter(|_| derived_total.is_none() && semantic_coverage.is_none())
+        {
+            Some(cp) => {
+                let wt = crate::util::fs::RepoPath::from(cp.git_root.as_path()).into_string();
+                Some(crate::librarian::tools::worktree::shadow_main_pairs(
+                    &cat, &wt,
+                )?)
+            }
+            None => None,
+        };
 
         let rows: Vec<PageItem> = if no_augmentations_anywhere {
             // The "match nothing" filter the engine refuses to compile, applied here
             // instead. Everything downstream — scope, hints, catalog — still runs.
             Vec::new()
+        } else if let Some(page) = derived_page.take() {
+            page.items
         } else {
             match semantic_items {
                 Some(r) => r,
@@ -1055,6 +1291,7 @@ pub async fn call(ctx: &ToolContext, args: Value) -> Result<Value> {
                     row,
                     distance: None,
                     chunk: None,
+                    derived: None,
                 })
                 .collect(),
             }
@@ -1066,7 +1303,9 @@ pub async fn call(ctx: &ToolContext, args: Value) -> Result<Value> {
         // survivors carrying a shadow are flagged `overlay: true` below. Gated
         // on `main_root.is_some()` — a plain (non-worktree) session never runs
         // this query and its find results are unaffected. `shadow_main_pairs`
-        // (shared with get.rs) wildcard-escapes the worktree-root LIKE pattern.
+        // (shared with get.rs) wildcard-escapes the worktree-root LIKE pattern. Not on the
+        // derived path (E4a-R9): there a worktree is its own checkout, whose index holds its
+        // own documents only, so there is no main twin to drop.
         let mut rows = rows;
         // What the page held when it was filled; the two filters below drop rows from it, and the
         // caller is told how many (`dropped_after_page`), because a page shorter than its `limit`
@@ -1112,16 +1351,42 @@ pub async fn call(ctx: &ToolContext, args: Value) -> Result<Value> {
                     row: r,
                     distance,
                     chunk,
+                    derived,
                 } = it;
                 let refusal = door.refusal(&r.abs_path);
+                // On the derived path `updated_at` is a value of the history CACHE (E4a-R15):
+                // milliseconds of the newest `doc_history.committed_at`, `null` without history.
+                let updated_at = match &derived {
+                    Some(facts) => json!(facts.updated_at_ms),
+                    None => json!(r.updated_at),
+                };
                 let mut item = json!({
                     "id": r.id,
                     "kind": r.kind,
                     "status": r.status,
                     "title": r.title,
                     "abs_path": r.abs_path.display().to_string(),
-                    "updated_at": r.updated_at,
+                    "updated_at": updated_at,
                 });
+                if let Some(facts) = derived {
+                    // `key` (`null` when the file name gives none) and the `rel_path` relative to
+                    // the item's own checkout (E4c1-R4); no `abs_path`, and `id` only where the
+                    // key cannot address the document (E4c2-R3).
+                    if let Some(obj) = item.as_object_mut() {
+                        // `shared`: another document holds the key, so at least two do.
+                        let holders = if facts.shared { 2 } else { 1 };
+                        super::derived_read::DocNames::new(facts.rel_path, facts.key)
+                            .shared(holders)
+                            .foreign(facts.foreign)
+                            .put(obj);
+                    }
+                    if facts.uncommitted {
+                        item["uncommitted"] = json!(true);
+                    }
+                    if let Some(repo) = facts.repo {
+                        item["repo"] = json!(repo);
+                    }
+                }
                 if let Some(e) = &refusal {
                     crate::librarian::read_door::withhold_row_fields(&mut item, e);
                 }
@@ -1194,10 +1459,12 @@ pub async fn call(ctx: &ToolContext, args: Value) -> Result<Value> {
                     // it survives every edit above it — which is exactly the class
                     // of change that breaks a line number. Cheap, too: no title
                     // text, so this is ~55 chars whatever the entry is called.
+                    // Named as the item names its document: the old id, or on the derived path
+                    // the key where the item drops `id` for it (E4c2-R3).
                     if let Some(tok) = &chunk.entry_token {
                         item["matched"]["retrieve"] = json!(format!(
                             "doc(action=\"get\", id=\"{}\", heading=\"{tok}\")",
-                            item["id"].as_str().unwrap_or_default()
+                            super::derived_read::reference_of(&item).unwrap_or_default()
                         ));
                     }
                 }
@@ -1266,10 +1533,12 @@ pub async fn call(ctx: &ToolContext, args: Value) -> Result<Value> {
             // where to look rather than what to retype.
             if unresolved > 0 {
                 h.insert("unresolved".into(), json!(unresolved));
-                h.insert(
-                    "unresolved_hint".into(),
-                    json!(unresolved_hint_text(unresolved)),
-                );
+                let text = if semantic_coverage.is_some() {
+                    derived_unresolved_hint_text(unresolved)
+                } else {
+                    unresolved_hint_text(unresolved)
+                };
+                h.insert("unresolved_hint".into(), json!(text));
             }
             Value::Object(h)
         } else {
@@ -1286,6 +1555,7 @@ pub async fn call(ctx: &ToolContext, args: Value) -> Result<Value> {
                 offset,
                 &exclude_worktrees,
                 &deduped_main_ids,
+                derived_counts,
                 cutoff_ms,
             )?
         };
@@ -1308,7 +1578,9 @@ pub async fn call(ctx: &ToolContext, args: Value) -> Result<Value> {
 
     // When a rel_path filter returns nothing, scan the filesystem for unindexed
     // matching files so the caller gets an actionable error instead of silent empty.
-    if items.is_empty() && a.semantic.is_none() {
+    // Not on the derived path (E4a-R9): the working-tree layer covers the tree, so a file the
+    // page lacks is no stale catalog's, and its refusals never name `reindex` (E4a-R10).
+    if items.is_empty() && a.semantic.is_none() && derived_total.is_none() {
         if let Some(ref hint) = rel_path_filter_hint {
             if let Some(ref cp) = ctx.current_project {
                 let unindexed =
@@ -1339,6 +1611,85 @@ pub async fn call(ctx: &ToolContext, args: Value) -> Result<Value> {
     });
     if let Some(cat_val) = catalog_value {
         response["catalog"] = cat_val;
+    }
+    // E5a-R6: a derived semantic page carries the coverage of the checkout's store, and names the
+    // remedy when the store lacks vectors for some chunks under the current model: those chunks
+    // are left out of the page or ranked by an earlier model's vector, so a short or empty page is
+    // not the checkout's whole answer (negative results name their scope, ADR 2026-08-27). Silent
+    // when every chunk is embedded.
+    if let Some((embedded, chunks)) = semantic_coverage {
+        response["semantic_coverage"] = json!({"embedded": embedded, "chunks": chunks});
+        if semantic_scoped {
+            response["semantic_coverage_members"] = json!(member_coverage
+                .iter()
+                .map(
+                    |c| json!({"checkout": c.checkout, "embedded": c.embedded, "chunks": c.chunks})
+                )
+                .collect::<Vec<_>>());
+        }
+        let (whose, remedy_scope) = if semantic_scoped {
+            ("the answering member checkouts'", "umbrella")
+        } else {
+            ("this checkout's", "project")
+        };
+        if embedded < chunks {
+            response["hints"]["semantic_coverage_hint"] = json!(format!(
+                "{embedded} of the {chunks} chunks of {whose} derived index have a \
+                 vector made by the current embedding model in its vector store; the other {} \
+                 have none, so this page either leaves them out or ranks them by a vector an \
+                 earlier embedding model made. Run librarian(action=\"reindex\", \
+                 scope=\"{remedy_scope}\") to embed them under the current model.",
+                chunks - embedded
+            ));
+        }
+        // A store that answers no candidate while the markers record embedded chunks has lost
+        // its vectors (a wiped volume, a deleted collection): the empty page is the store's, not
+        // the corpus's, and a plain reindex trusts the markers and embeds nothing. Silent when
+        // the store answered or when no chunk is marked (the coverage hint speaks there).
+        if derived_store_empty && embedded > 0 {
+            let scope = match effective_scope {
+                Scope::Repo => "repo",
+                Scope::Umbrella | Scope::All => "umbrella",
+                _ => "project",
+            };
+            response["hints"]["semantic_store_empty_hint"] = json!(format!(
+                "{whose} derived vector store returned no vector for this semantic \
+                 search (scope `{scope}`), though its markers record {embedded} of the {chunks} \
+                 chunks as embedded under the current embedding model: the page is empty because \
+                 the store holds no vectors, not because no document matches. A plain reindex \
+                 trusts the markers and embeds nothing; run librarian(action=\"reindex\", \
+                 scope=\"{remedy_scope}\", reembed=true) to re-embed every chunk into the store."
+            ));
+        }
+        if mixed_metrics {
+            response["hints"]["semantic_mixed_metrics_hint"] = json!(
+                "the member checkouts of this scope keep their vectors in stores that measure \
+                 distance differently, so the `distance` of one member's item cannot be compared \
+                 with another's: this page lists the members' items by rank, the closest of each \
+                 member first, then the second of each, and not by distance. Within one \
+                 `repo` the order is by distance."
+            );
+        }
+    }
+    // E4b2-R9: an umbrella answered by the old catalog because a member has not opted in says
+    // so, and names those members by repo name (a member with no git by its directory name). A
+    // member with no git repository at all is told to run `git init`.
+    if let Some((names, no_git)) = not_opted_in {
+        super::find_derived::mark_old_catalog(&mut response, &names, &no_git);
+    }
+    // E4b2-R10: a member left out of the page by the deadline or a failure makes the answer
+    // partial, and the hints name those members and the scope the counts cover (negative results
+    // name their scope, ADR 2026-08-27). Silent when every member answered.
+    if let Some(partial) = fanout_notes.as_ref().and_then(|n| {
+        if semantic_scoped {
+            n.partial_hints_covering(
+                "`count`, the items, `semantic_coverage` and `semantic_coverage_members`",
+            )
+        } else {
+            n.partial_hints()
+        }
+    }) {
+        super::find_derived::mark_partial(&mut response, partial);
     }
     // `augmented=true` matched nothing, but the catalog DOES hold augmentations —
     // they are simply outside the filter or the scope. Say the count out loud: it is
@@ -1459,12 +1810,16 @@ mod tests {
             rules: Arc::new(vec![]),
             temp_guard: crate::librarian::tools::TempGuardEnv::from_env(),
             progress: None,
+            derived: crate::librarian::tools::DerivedSource::Absent,
+            tool_timeout_secs: crate::config::project::DEFAULT_TOOL_TIMEOUT_SECS,
+            derived_writes_off: false,
             embedding: Some(svc),
             // Exercise the semantic path against the in-memory artifact_vec_v2 via
             // the sqlite-vec backend (no Qdrant daemon in tests).
             artifact_store: Some(Arc::new(
                 crate::librarian::artifact_store::SqliteVecArtifactStore::new(Arc::clone(&catalog)),
             )),
+            derived_vectors: None,
             current_project: None,
         }
     }

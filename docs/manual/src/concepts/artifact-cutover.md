@@ -347,9 +347,18 @@ of this checkout. It builds from the committed files of `HEAD`, not from the wor
 tree. It prints the number of documents, entries, edges, chunks, skipped files, and
 problems it stored.
 
-Each checkout has one `derived.db`: its own. A linked worktree and a clone each build
+Each checkout has one `derived.db`: its own. A linked worktree and a clone each keep
 their own file, and a build in one checkout does not change the file of another. Run
 `build` in each checkout that needs one.
+
+codescout brings a checkout's `derived.db` up to date with `HEAD` and the working tree
+when it reads it: a refresh. A new linked worktree copies the main checkout's
+`derived.db` before its first refresh, so that refresh reads only what differs between
+the two checkouts. When the copy cannot be taken, for any reason, the worktree builds
+its own file as a clone does. A refresh whose change touches a path name that is not
+UTF-8, or that holds `\` or U+FFFD, rebuilds the whole file. That costs about as much
+as a build from nothing: a few seconds for a repository the size of codescout's own.
+While such a file is uncommitted, every refresh rebuilds the whole file.
 
 A second `build` rebuilds the same file in place. A `-wal`, `-shm` or `-journal` file
 that a killed build left is not an error: SQLite recovers it. A `derived.db` that
@@ -394,6 +403,462 @@ The vector cache is `vector-cache.db` in the librarian directory of the machine:
 directory of `LIBRARIAN_DB` when it is set, else the `librarian` directory of the
 local data directory. Every checkout shares it. An old codescout binary never opens
 `.codescout/derived.db`.
+
+## Reading through the derived index
+
+The MCP server reads a checkout's documents from `.codescout/derived.db` once the root
+`.gitignore` committed at `HEAD` holds the line `/.codescout/derived.db*`. The committed
+line is the switch. The same line in `info/exclude` or in a global excludes file lets
+`build` run, but it does not switch the reads. A repository without the committed line
+reads the old catalog, as before.
+
+| Call | What it reads from the derived index |
+|---|---|
+| `doc(get)` | The document, its latest event and its freshness; with `links`, the citations its file writes and the citations of it. |
+| `doc(event_list)` | The event sections of the file. |
+| `doc(graph)` | The resolved citations; with `include_events`, the event sections of each document it visits. |
+| `doc(state_at)` | The file in the tree of the cutoff commit. |
+| `librarian(workspace_state_at)` | The tree of the cutoff commit, at scope `project`, `repo`, `umbrella` or `all`. |
+| `doc(find)` | A structured find at scope `project`, `repo`, `umbrella` or `all`. |
+| `librarian(doctor)` | The documents of each checkout of the scope and the key problems of the index; the catalog-row checks still read the old catalog. |
+| `librarian(link_scan)` | The citation edges of the index, plus the legacy citation forms of the files. |
+| `librarian(audit_doc_refs)` | The key of a document that a 16-hex id names, for the remedy. |
+
+These read the old catalog: `doc(find)` with `semantic`, `librarian(status)` and
+`librarian(context)`. The CLI (`codescout doc …` and `codescout call doc`) reads the
+derived index in a repository that has opted in, and the old catalog elsewhere: see
+[The CLI and `rel_path`](#the-cli-and-rel_path).
+
+The per-document readers (`get`, `event_list`, `graph`, `state_at`) resolve their `id` in
+the session's own checkout only. A key names a document of this checkout; a
+`[[repo/key]]` of another repository is refused. A 16-hex id whose old-catalog row lies
+outside this checkout (another umbrella member, another worktree) is answered from the
+old catalog, with the events the old catalog replays; an id the old catalog does not
+hold and no document of this checkout has is refused as not among this checkout's
+committed files. So a derived `find` at scope `umbrella` and a `get` of one of its items
+from another member can read two different stores.
+
+### The order of the cutover steps
+
+Commit the files that `cutover export` wrote **before** you commit the `.gitignore` line,
+or in the same commit. The line alone switches every derived reader (`get`,
+`event_list`, `graph`, `state_at`, `workspace_state_at` and `find`) to the derived index
+of the files. A repository that carries the line but has not committed its exported
+events shows no events on the derived path: the old catalog's events are not read there.
+
+### Events
+
+When a call reads a document of this checkout's derived index, its events are the event
+sections of its file. A call whose subject the old catalog serves (a 16-hex id of a row
+outside this checkout, or of a file of this checkout the index skips: outside the key
+space, a symlink, not UTF-8) shows the old catalog's replayed events instead. On the
+derived index these are not shown:
+
+- events of the kinds `field_patch`, `status_change`, `superseded_by`, `worktree_fork`
+  and `worktree_merge`. The cutover writes no section for them; the report lists them
+  as skipped.
+- an event that has no section in the file, such as one that `event_create` recorded
+  with `text_twin: "skipped: …"` and that no committed export wrote.
+- the events of a document that is no longer in the tree. A call that names it is
+  refused.
+
+`mutates_artifacts` in `event_list`, and the `mutates` edges of `graph`, mix two forms.
+A form `[[key]]` (or `[[repo/key]]` with the name committed in this checkout's
+`.codescout/repo.toml`) that names exactly one document of the index shows that
+document's key. Any other form shows its own text: a key that no document has or
+that several share, an entry `[[key:TOKEN]]`, another repository. `graph` adds no node
+for any `mutates` target: the edge's `dst` is a node only when the walk visits that
+document for another reason.
+
+### `state_at`
+
+`state_at` reads git, not events. It parses the file at the document's current path in
+the tree of the cutoff commit. It does not follow a rename: a document with no file at
+that path in that commit is refused. `commit` is a hash prefix of at least four
+hexadecimal characters that names one commit reachable from `HEAD`. `timestamp` names
+the newest first-parent commit of `HEAD` at or before it. `as_of` is the committer time
+of that commit in milliseconds, and `as_of_commit` is its hash.
+
+For an entry document, the status is the last item of its `log` dated on or before the
+UTC date of the cutoff. The log is read from the file at `HEAD`, which keeps the history
+that a squash merge erases from git. When `HEAD` holds no file at that path, the log is
+read from the cutoff commit. `status_note` says that log dates are UTC days, or that no
+item is that early (the status is then the frontmatter status at the cutoff commit).
+
+`freshness_at_as_of` is `superseded` whenever the status at the cutoff is `superseded`.
+Otherwise it comes from the history rows the index keeps. When none can be used, it is
+`unknown`, and `freshness_note` is `history is bounded` or `no history row at or before
+the cutoff`.
+
+### `workspace_state_at`
+
+`workspace_state_at` lists the documents of the tree at the cutoff commit, not today's:
+a document deleted since is listed, a document added since is not. `kinds` reads each
+document's metadata at the cutoff. `include_archived` reads the status the item reports
+(`status_at_as_of`): for an entry, the status its log gives at the cutoff (as for
+`state_at`), else the frontmatter status in that commit. The answer keeps the first 200
+by repository, then `rel_path`; `more_in_scope` counts the rest. `freshness_now` comes
+from the current index. A document that is gone now has `present_now: false` and
+`freshness_now: "unknown"`.
+
+At scope `umbrella` the cutoff is resolved in the session's own checkout first, so a
+`commit` must be a hash of that checkout: a hash from another member's history is
+refused with the same text as any other commit this checkout does not hold. Each other
+member reads its newest first-parent commit at or before that commit's time (or the
+`timestamp` given). `cutoffs` names the commit of each member that answered. A member
+with no commit that early is in `hints.checkouts_failed`.
+
+### Wider scopes
+
+`scope="repo"` reads the index of the whole checkout. `scope="umbrella"`, and
+`scope="all"` (an alias of it when the project has an umbrella), read the index of each
+member checkout. The members are the entries of the `[[umbrella]]` block in the global
+`workspace.toml`, not a scan of repository names. Members with one git root are one
+checkout.
+
+A wider scope reads the derived index only when every member has opted in. One member
+that has not sends the whole call to the old catalog. The answer then has
+`hints.scope_store = "old_catalog"`, and `hints.not_opted_in` names those members. A
+member with no git repository is named by its directory, and `hints.not_opted_in_hint`
+tells you to run `git init` in it and commit its files. A page never mixes the two
+stores. `librarian(doctor)` is the exception: it serves each member from its own store
+(see [Doctor](#doctor)).
+
+`doc(find)` at scope `project` or `repo` adds
+`widen_to_umbrella: {"members": N, "call": "scope=\"umbrella\""}` when the project has an
+umbrella. `N` is the number of entries in the umbrella's `members`, whatever they hold.
+The call spells `scope="umbrella"`; the `expand` hint of the old catalog spells
+`scope="all"`. `more_in_umbrella`, `more_in_workspace` and `more_in_workspace_hint` are
+not given on the derived path.
+
+### Partial answers
+
+The members open at the same time, each on its own thread, against one deadline: half
+of the project's `tool_timeout_secs` (30 seconds at the default of 60). A member that is
+still opening at the deadline is left out. The answer then has `partial: true` at the
+top level, `hints.checkouts_pending` with the members' names, and `hints.partial_hint`.
+A member whose open fails is in `hints.checkouts_failed`, a list of `{repo, message}`.
+The counts cover the members that answered. The open of a pending member goes on: repeat
+the call to include it.
+
+A member with no `derived.db` yet builds it on its first open: 6 to 10 seconds alone for
+a repository the size of codescout's own. In a measurement on one 64-thread machine, 16
+to 17 such members opened at once answered within the 30 seconds. With 18 or more, at
+most one answered: the builds share the processors and finish together.
+
+### Doctor
+
+`librarian(doctor)` on a checkout that reads its derived index checks the documents of
+each checkout of the scope:
+
+- `project`: the session's checkout and, in a linked worktree, the main checkout;
+- `repo`: every checkout of the repository (each linked worktree whose directory exists);
+- `umbrella`, and `all`: every member of the umbrella.
+
+The members of the umbrella are read at every scope, for the count of citations from
+outside a document. Each checkout is served from its own store, and
+`summary.served` lists them as `{member, source}`. `source` is `derived` (its index
+answered), `old_catalog` (it has not opted in, or it has no git repository), `pending`
+(its index was not open at the fan-out deadline) or `failed` (its index could not be
+read). A `pending` or `failed` checkout is checked from the old catalog. The main
+checkout of a worktree session is named `<name> (main checkout)`.
+
+The checks of catalog rows (path forms, worktree rows, frontmatter ids, augmentations)
+read the old catalog as before. The checks of documents read the documents of each
+`derived` checkout. A row about such a document has `path` relative to its checkout,
+`key`, and `checkout` when the document is not in the session's checkout.
+`artifact_id` is given only where the key does not name the document alone, for example
+no key, a key that several documents share, or a document of another repository. A file outside
+the key space is not a document of the index, so these checks do not read it.
+
+Two checks exist only here. `duplicate_key` gives one row for each document that holds a
+shared key, so `summary.by_check.duplicate_key` counts the holders, not the keys.
+`invalid_key` gives one row for each file whose name gives no key. Each runs once for
+each `derived` checkout of the scope. Each is a key of `summary.by_check` when it ran on
+at least one checkout. A `pending` or `failed` checkout of the scope, which they did not run
+on, is listed in `summary.not_run` as `{check, reason, scope}`, where `scope` is the
+checkout's name. A checkout served from the old catalog is not listed there: `summary.served`
+names it as `old_catalog`, and the key checks did not run on it either. `summary.not_run` is
+`[]` when no checkout of the scope was `pending` or `failed`. When the session's own index
+cannot be read (it does not open, git cannot read the repository, or the build is not done
+by the deadline), the report is still given: the document checks read the old catalog, and
+both key checks are in `summary.not_run`.
+
+`summary.served` and `summary.not_run` are given only on a run that tried the derived
+index. A repository that has not opted in gets the report it got before, and
+`summary.by_check` has neither key check.
+
+`catalog_health.cross_root_cites_edges` counts the `[[repo/key]]` citations from a
+document inside the scope whose `repo` is a checkout the report reads and whose key
+exactly one document of that checkout holds, outside the scope.
+
+### Link scan
+
+`librarian(link_scan, write=true)` is refused: the index derives every citation edge
+from the files each time it is read, so there is no row to write. To change an edge,
+edit the citing file. A `scope` other than `project` is refused, and `limit` is not
+used.
+
+The report reads the edges of the index:
+
+- `dangling`: `unknown_key` and `undefined_token` edges, and 16-hex ids that a
+  non-empty old catalog does not hold (`counts.dangling_dead_ids` gives their share);
+- `ambiguous`: `ambiguous_token` and `key_collision` edges;
+- `cross_repo`: `[[repo/key]]` citations;
+- `malformed`: citations the grammar refuses.
+
+Each finding names its citing document by `key` and `rel_path`. `legacy_forms` counts
+the citation forms the grammar does not take: `hex_id` (a 16-hex id the old catalog
+holds; `cite_as` gives its `[[key]]` where one document holds that key), `dead_id`,
+`path_link` (a Markdown link to a document of the index), `stem_token`
+(`<stem>:TOKEN`) and `double_qualified` (`<a>:<b>:TOKEN`). An empty or unreadable old
+catalog calls no id dead.
+
+The old report's fields for writing are not given: `edges_missing`, `edges_stale`,
+`edges_added`, `edges_pruned` and `prefix_conflicts`. Do not compare `counts.dangling`
+across a run before and a run after the repository opted in: the two count different
+things. Both count a dead 16-hex id; the old scanner also counts a bare token whose prefix
+is known but that no document defines, and with an empty catalog every 16-hex id, while
+here a bare token is never dangling and an empty catalog calls no id dead.
+
+### Hex ids in `audit_doc_refs`
+
+On a repository that has opted in, a 16-hex id is the old identity of a document. When
+the old catalog holds it, or the old catalog is empty or cannot be read, the finding is
+`legacy_id` at `Low`: `--fail-on` does not count it, and the tracker opens no issue for
+it. Its `notes` give the `[[key]]` to cite where the document has a key. An id that a
+non-empty old catalog does not hold stays `artifact_missing` at `High`. A document that
+quotes its own id is not a finding.
+
+### Links in `doc(get)`
+
+`links` and `entry_links` come from the edges of the index. An item is
+`{key, rel_path, rel, kind, line}` (`entry_links` adds `token`), with `id` only where
+the key does not name the document alone. Links that only the old catalog holds are not
+shown until the cutover writes them into the files: for example links made with
+`doc(link)`, entry citations written by `append_entry`, and citations by a 16-hex id, a
+Markdown path link or `<stem>:TOKEN`. `links_note` in the answer says so.
+
+## Writing through the derived index
+
+In a repository that has opted in, `doc(update)`, `doc(delete)` and the box writes resolve
+their key over the derived index, as the reads do, and edit files in the session's own
+checkout. From a linked worktree that is the worktree's file: nothing forks, so no shadow
+row, `worktree_fork` event or `worktree_of` link appears. A key the index does not hold is
+refused with a message that names the key and no absolute path; a 16-hex id that only the old
+catalog holds still goes to the old arm. `delete` refuses an id whose file is gone.
+
+The only write to the old catalog is the existing row whose path is the file's: `update`
+refreshes its status, title, owners, tags, hash and times, and `delete` removes it with its
+events, links and vectors. Neither creates a row, and in a worktree neither touches the main
+checkout's row. A body write records no `field_patch` event. `create` (so a box `add`, `supersede` and `promote`), typed
+events, `params`, link rows and the typed actions still write the old catalog. From a worktree,
+`params`, `commit_refresh` and an entry-prefix claim of `update` are refused; the main checkout
+applies them to the document's existing row and refuses when it has none.
+
+A box write from a linked worktree runs there, in the worktree's own folder, for a box that is
+not batched. A batched box is written only from the main checkout. An unbatched
+`commit: new-entries` add made in a worktree commits on the worktree's branch.
+
+`CODESCOUT_DERIVED_WRITES=0` in the environment of the server, read once when it starts (once
+per CLI process), sends `update`, `delete` and the box writes back to the old arm.
+
+## The CLI and `rel_path`
+
+`codescout doc <verb>` and `codescout call doc` both send the verb through the dispatcher
+of the MCP `doc` tool. A key (`conventions` or `[[conventions]]`) works in the id argument
+of every verb: `get`, `update`, `move`, `link`, `augment`, `event create` and
+`event list` included. A key that two files hold, or that no file holds, is refused as
+it is on MCP, and a refused key leaves no audit stamp.
+
+### Where `key` and `rel_path` appear
+
+| Output | `key` | `rel_path` |
+|---|---|---|
+| `doc(get)`, read from the derived index | string, or `null` when the file name gives none | path of the document |
+| each item of `doc(find)`, read from the derived index | string, or `null` | path of the item |
+| each item of `librarian(workspace_state_at)`, read from the derived index | string, or `null` | path of the document in the tree of the cutoff commit |
+| `doc(create)` result, in every repository | string, or `null` when the name gives none | path of the new file |
+
+`rel_path` is relative to the git root, with `/` separators. At scope `umbrella` and
+`all` it is relative to the git root of the item's own `repo`. In a write result
+(`create`, `link`, `augment`, `append_entry`, `update_entry`) it is relative to the first
+managed root that contains the file: the session's git root, then its project root, then
+the workspace roots. In an ordinary session that is the git root. It is left out when no
+managed root holds the file. Where no index is derived, a `create` result is
+`{id, abs_path, rel_path, key}`; when no managed root holds the new file, `rel_path` is left
+out and `key` is `null`. A create of an entry in a collection adds `collection`.
+A read of the old catalog gains no field. On the derived path, [Keys in output](#keys-in-output)
+says which outputs drop `id` and `abs_path`.
+
+`doc(link)`, `doc(augment)`, `doc(append_entry)` and `doc(update_entry)` name the file they
+wrote: on the derived path by `key` and `rel_path` (see Keys in output), elsewhere by
+`abs_path` and `rel_path`. The rest of this paragraph describes the answers where no index is
+derived. `link` and `augment` answered the
+bare string `"ok"`; the answer is now `{"status": "ok", "abs_path": …, "rel_path": …}`, and in
+`codescout doc link --json` and `codescout doc augment --json` that replaces the string
+`"ok"`. `append_entry` and `update_entry` already answered with an object (`id` or `entry_id`,
+`artifact_id`, …), and the two paths are added to it. A `link` names its source's file; a
+`supersedes` link names the destination's file, whose `status` it changes, and answers its own
+object (`ok`, `superseded`, `text_twin`) with the paths added. `rel_path` is left out when no
+managed root holds the file. `requested_id` is added only when the write landed on another row
+than the id passed: a session in a linked worktree that writes to a main-checkout id lands on
+the worktree's own copy, a row with another id, and the answer names the id that was passed.
+A write that lands on the row it named adds none, and an answer that has a `requested_id` of
+its own keeps it. A `link` whose text twin was skipped
+answers `{"ok": true, "text_twin": …, "abs_path": …, "rel_path": …}`. The human mode of
+the CLI still prints `ok`.
+
+### What the CLI reads
+
+In a repository that has opted in, the CLI reads the derived index of the checkout, as
+the server does. A read may write `<git root>/.codescout/derived.db`. In a directory
+with no git repository, and in a repository without the committed ignore line, a CLI
+read answers from the old catalog as before and creates no `derived.db`. A write answers by
+`key` in a repository that has opted in and by `abs_path` elsewhere (see Keys in output).
+
+Three things differ from a server call:
+
+- **The project.** The CLI's current project is the canonicalised working directory of
+  the process, or `--project`. Run from a subdirectory of a checkout, `find` is scoped
+  to that subdirectory, while `rel_path` stays relative to the git root and the index
+  is the repository's. `--project` naming another repository reads that repository.
+  From a linked worktree the CLI gives the ids and paths the server gives.
+- **Umbrellas.** The CLI takes umbrellas from the global registry only. The server also
+  reads the project's own `.codescout/workspace.toml`, but only to name the project's
+  umbrella: the members of an umbrella are looked up in the global registry on the server
+  too. A project that declares its umbrella only in its own file has no umbrella in the
+  CLI, and `scope="umbrella"` is refused ("scope=umbrella but no umbrella declared"). On
+  the server it has an umbrella name that nothing can serve, and the same scope is refused
+  ("umbrella `<name>` not found"). Both doors refuse; the record is
+  `docs/issues/2026-11-20-scope-umbrella-cannot-find-an-umbrella-the-project-declares-only-in-its-own-workspace-toml.md`.
+- **The timeout.** The CLI does not read the project's `tool_timeout_secs`; it uses the
+  default, 60 seconds. At scope `umbrella` or `all` the member opens share a deadline of
+  half of it: 30 seconds (see Partial answers).
+
+### Cost of the first read
+
+This section describes the cold build of a checkout's own index. A checkout with no
+`.codescout/derived.db` builds it on the first read. A read that builds or refreshes
+the index logs one INFO line, `derived index refreshed`, on stderr. The first read in a
+linked worktree that has no index of its own is seeded from the main checkout's index. It
+logs `derived index current after seeding` when the seed is current, `derived index not
+seeded` when no seed could be taken, and the refresh line when a refresh follows the
+seed. Standard output stays JSON in `--json` mode, and a read of a current index logs no
+refresh line.
+
+Measured on 2026-11-19 in a release build, on a clone of this repository (about
+10,500 commits, 6,800 tracked files): the first read took 5.5 to 5.6 seconds, a read of
+a current index 0.07 to 0.08 seconds, and a read after one uncommitted edit 0.13 to 0.14
+seconds (medians of `get` and `find`). Earlier
+measurements of a first build gave 5 to 18 seconds (the 6 to 10 seconds above is one of
+them). The 5.5 seconds and the 5 to 18 seconds do not agree, and neither is a bound. A
+process that a hook runs on a fresh checkout can pay the first build; whether that
+hook's timeout covers it is not checked here.
+
+Several processes that start together on a checkout with no `derived.db` each build
+the whole index and then wait for one write lock. SQLite does not queue the waiters: it
+polls for the lock, so a process can be passed over again and again. One that waits longer
+than 5 seconds exits 1 with `database is locked` and prints no answer. Measured on this
+repository, in a release build: 25 runs of 2 or 3 processes had no failure; 3 of 15 runs
+of 5 processes had one failed process each (3 of 75 processes); 2 of 2 runs of 8 processes
+had 3 failed processes each (the runs of 8 used a copy of the binary with statement names
+added to its errors, not the release binary itself). In a dev build, which is the build the tests use: 3 runs of 3
+processes had no failure, and 3 of 3 runs of 5 processes had 2 failed processes each. A
+repeat call succeeds, because the index exists by then; run one read first when you
+start many. The remedy is not decided. The record is
+`docs/issues/2026-11-19-concurrent-cold-doc-reads-on-one-checkout-fail-with-database-is-locked.md`,
+and the probe is `scripts/probe-cli-derived-timing.py`.
+
+## Keys in output
+
+In this section, "derived" means a repository that has opted in: its root `.gitignore`
+at `HEAD` holds `/.codescout/derived.db*` (see
+[Reading through the derived index](#reading-through-the-derived-index)).
+
+On the derived path an output object that names a document carries `key` (a string, or
+`null` when the file name gives none) and `rel_path`, and no `abs_path`. It carries the
+16-hex `id` too exactly when the key cannot address the document:
+
+- the key is `null`;
+- another document of the same checkout holds the key;
+- the document belongs to another repository than the session's (an item at scope
+  `umbrella` or `all`, or a `create` into a root outside the session's git root);
+- the check could not run, or could not tell that the key addresses the document. For a
+  write result this is: the written file's path below the git root is not UTF-8; git
+  cannot list the checkout to count the key's holders; git lists the checkout but not the
+  written file (git ignores it, or it lies in a nested repository); or, for a lifecycle
+  `create`, which has already refused every other holder of the key and so asks only
+  git's ignore rules, the rules say the new file is ignored, or the repository or its
+  rules cannot be read. For a read it is a document of a past tree in
+  `workspace_state_at` that is not held under that key now. The lifecycle check does not
+  see a nested repository: a lifecycle `create` into one drops `id` although git does not
+  list the file
+  (`docs/issues/2026-11-20-a-lifecycle-create-in-a-nested-repository-drops-id-so-its-key-addresses-nothing.md`).
+
+The rule covers `doc(get)`, the items of a structured `doc(find)` and the bugs its claim
+hint lists, the items of `librarian(workspace_state_at)`, `doc(state_at)`, `doc(graph)`,
+`doc(event_list)`, and the results of `doc(create)`, `doc(update)`, `doc(link)`,
+`doc(augment)`, `doc(append_entry)` and `doc(update_entry)`:
+
+- A field that holds references holds one string per document: the key where the
+  document's object would drop its `id`, else the id. These are the `src` and `dst` of a
+  `graph` edge, the `artifact_id` of a `graph` event node, and `supersession_chain` in
+  `state_at` and `workspace_state_at`, which lists only superseded documents whose key
+  one document holds (`supersession_keys` lists every key the relation names). A `graph`
+  artifact node is `{node_type, key}`, with `id` by the rule.
+- A `mutates` form, in `event_list`'s `mutates_artifacts` and in `graph`'s `mutates`
+  edges, shows the bare key when exactly one document holds it, else the form's own text.
+- `state_at` names its subject by `key`, and by `id` by the rule; it has no `rel_path`.
+- `update` answers `{key, updated}`, with `id` by the rule. With the write gate closed (a
+  checkout that has not opted in, or `CODESCOUT_DERIVED_WRITES=0`), a write to a main-checkout
+  id from a linked worktree keeps the hex `requested_id` it was given; so does a `link` or
+  `augment` there.
+- `link` and `augment` answer `{status, key, rel_path}`, with `id` by the rule. A
+  `supersedes` link names the destination the same way, at the top level and in
+  `superseded`.
+- In an `append_entry` answer `id` is the entry token, and `update_entry` names its entry
+  by `entry_id`; both keep `artifact_id` (the ledger's 16-hex id) only where the key cannot
+  address the ledger.
+- `get` by a 16-hex id adds `id_note`, which names the key to pass instead, when the key
+  addresses the document.
+
+Every `id` field also takes a key or `[[key]]` as input. `update` and `delete` resolve a key over
+the derived index (see [Writing through the derived index](#writing-through-the-derived-index)).
+Every other write (every action that takes
+a key except `get`, `graph`, `state_at`, `event_list` and `gather`, and the keys in
+`event_create`'s `event`) resolves a key over the old catalog, on the derived path too. It
+is refused, with a remedy that names `reindex` and the 16-hex id, when the old catalog
+holds no row with the key, holds the key in two or more rows (a stale row beside the live
+one), or holds it in one row whose file is not on disk, neither at the row's path nor at
+that path in the session's checkout. The derived read showed no id for that document: run
+`reindex`, then retry the write by key. A lone stale row whose file still exists at the
+row's path is not caught: the write goes to that file, not to the one the derived index
+names. A read by key is not refused for a missing file: on the old path `get` answers
+with `body_error`. Write resolution over the old catalog is the open part of
+`docs/issues/2026-11-20-a-lone-stale-old-catalog-row-resolves-a-key-to-the-stale-id-so-a-write-by-key-reaches-a-dead-row.md`
+(bug 9cc05c1207754967).
+
+**The old path.** A repository that has not opted in reads the old catalog. Its outputs
+keep `id` and `abs_path` wherever they have them, and its reads gain no `key` or
+`rel_path`.
+
+**What still shows a 16-hex id or an absolute path on the derived path**, and the plan
+that removes it:
+
+| Output | Plan |
+|---|---|
+| `doc(find)` with `semantic`, and `matched.retrieve` | E5 |
+| `librarian(context)` and its `anchor_id` | E5 |
+| `doc(get)` `links` (`src_id`, `dst_id`) and the hex echo in `id_note` | E6 |
+| `artifact_id` in `gather`, `refresh` and `list_stale`; `delete` results of an id only the old catalog holds; `goal_aggregation` | E6 |
+| `move`, `graft` and `rekey_prefix` results; `requested_id`; `shadow_id` | E7 |
+| `doctor` and `audit_log` ids | E8 |
+| `tracker_id` in `constitution-check` | no plan names it |
+| the `scope` block of `doc(find)` and `librarian(workspace_state_at)`: the session's project folder and git root as absolute paths, a checkout and not a document | no plan names it |
+
+A document whose key is `null` or shared keeps its `id` in every output until it is
+renamed: `codescout key-gate` lists those names, and step 2 of the cutover renames them.
 
 ## Exit codes
 

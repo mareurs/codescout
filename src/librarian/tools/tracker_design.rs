@@ -169,7 +169,7 @@ fn archetype_failure_table() -> Value {
             }
         },
         "render_template_example": "**Suite:** `{{ suite }}` — {{ failures|selectattr(\"status\",\"equalto\",\"fail\")|list|length }} failing / {{ failures|length }} total\n\n| id | status | owner | last seen | notes |\n|----|--------|-------|-----------|-------|\n{% for f in failures %}| {{ f.id }} | {{ f.status }} | {{ f.owner or \"—\" }} | {{ f.last_seen or \"—\" }} | {{ f.notes or \"\" }} |\n{% endfor %}",
-        "body_skeleton": "## Suite methodology\n\n_What the suite tests, how it runs, where results live._\n\n## F-N — <title>\n\n_One section per failure, and NOT optional: this heading is the only thing that makes `F-N` citable — link_scan binds a token to `## <ID> — <title>` and a params row or a rendered table defines nothing. The render_template table is a reading surface in librarian(context), never a definition._\n\n## History\n\n_### YYYY-MM-DD — <event>_",
+        "body_skeleton": "## Suite methodology\n\n_What the suite tests, how it runs, where results live._\n\n## F-N — <title>\n\n_One section per failure, and NOT optional: this heading is the only thing that makes `F-N` citable — a token binds only to `## <ID> — <title>` and a params row or a rendered table defines nothing. The render_template table is a reading surface in librarian(context), never a definition._\n\n## History\n\n_### YYYY-MM-DD — <event>_",
         "prompt_template": "Maintain the F-N failure list. After each suite run (gather_from: file pointing at the latest junit/json report), update each failure's status, last_seen, and notes. Add new F-N entries for new failures (next free integer). Never delete an entry — mark fixed entries as pass with a notes line citing the commit. Body holds methodology and per-failure deep dives.",
         "entry_collection": "failures"
     })
@@ -257,7 +257,7 @@ fn archetype_audit_issues() -> Value {
             }
         },
         "render_template_example": "| id | Issue | Severity | Status | Owner |\n|----|-------|:--------:|:------:|-------|\n{% for i in issues %}| {{ i.id }} | {{ i.title }} | {{ i.severity }} | {{ i.status }} | {{ i.owner or \"—\" }} |\n{% endfor %}",
-        "body_skeleton": "## Audit scope and methodology\n\n_What was audited, when, by whom._\n\n## AI-N — <title>\n\n_One section per issue, and NOT optional: this heading is the only thing that makes `AI-N` citable — link_scan binds a token to `## <ID> — <title>` and neither a params row nor the render_template table defines one. For each issue: Symptom / Root cause / Fix / Predicted impact._\n\n## History\n\n_### YYYY-MM-DD — <event>_",
+        "body_skeleton": "## Audit scope and methodology\n\n_What was audited, when, by whom._\n\n## AI-N — <title>\n\n_One section per issue, and NOT optional: this heading is the only thing that makes `AI-N` citable — a token binds only to `## <ID> — <title>` and neither a params row nor the render_template table defines one. For each issue: Symptom / Root cause / Fix / Predicted impact._\n\n## History\n\n_### YYYY-MM-DD — <event>_",
         "prompt_template": "Maintain the numbered issue table. Status flips drive updates: as issues are fixed, mark `fixed` with a body note. Never renumber — new issues get a fresh `AI-N` id, and each also needs its own `## AI-N — <title>` section, which is what makes it citable. Body has per-issue Symptom/RootCause/Fix sections — update those when status changes.",
         "entry_collection": "issues"
     })
@@ -311,7 +311,7 @@ fn archetype_task_list() -> Value {
             }
         },
         "render_template_example": "## Phase status\n\n| Phase | Title | Status |\n|------:|-------|--------|\n{% for p in phases %}| {{ p.n }} | {{ p.title }} | {{ p.status }} |\n{% endfor %}\n## Tasks\n\n| ID | Task | Status | Phase |\n|---:|------|--------|------:|\n{% for t in tasks %}| {{ t.id }} | {{ t.task }} | {{ t.status }} | {{ t.phase if t.phase is defined else \"—\" }} |\n{% endfor %}",
-        "body_skeleton": "## Why this initiative exists\n\n_Brief context._\n\n## Phase descriptions\n\n_For each phase: Why / Shape / Open questions / Acceptance._\n\n## T-N — <title>\n\n_One section per task. This heading is the only thing that makes `T-N` citable — link_scan binds a token to `## <ID> — <title>`, and neither a params row nor the rendered table above defines one. A task list whose entries live only in rows has entries nothing can ever reference._\n\n## History\n\n_### YYYY-MM-DD — <event>_",
+        "body_skeleton": "## Why this initiative exists\n\n_Brief context._\n\n## Phase descriptions\n\n_For each phase: Why / Shape / Open questions / Acceptance._\n\n## T-N — <title>\n\n_One section per task. This heading is the only thing that makes `T-N` citable — a token binds only to `## <ID> — <title>`, and neither a params row nor the rendered table above defines one. A task list whose entries live only in rows has entries nothing can ever reference._\n\n## History\n\n_### YYYY-MM-DD — <event>_",
         "prompt_template": "Maintain the phase + task tables. Mark tasks done as commits land (gather_from: git_log filtered by relevant paths). Add new tasks under the right phase as scope expands. Don't delete completed tasks — they're part of the record. Phase descriptions live in body, individual task one-liners stay in params — but every task also gets its own `## T-N — <title>` section, which is what makes it citable.",
         "entry_collection": "tasks"
     })
@@ -553,7 +553,7 @@ Set `entry_collection` to the params key holding your array of entry objects (e.
 ## Step 6 — Sketch the body skeleton
 
 - Each archetype has a `body_skeleton`. Use it.
-- **A `PREFIX-N` namespace means every entry needs its own `## <ID> — <title>` section** — the only shape `link_scan` reads as a definition. A params row, a `## T-4` missing the dash-and-title, and the `render_template` table (which renders into `librarian(context)`, never the file) all define nothing, so entries written that way can never be cited. `doctor` reports the gap; `get_guide("tracker-conventions")` has the measurements.
+- **A `PREFIX-N` namespace means every entry needs its own `## <ID> — <title>` section** — the only shape a citation binds to. A params row, a `## T-4` missing the dash-and-title, and the `render_template` table (which renders into `librarian(context)`, never the file) all define nothing, so entries written that way can never be cited. `doctor` reports the gap; `get_guide("tracker-conventions")` has the measurements.
 - Body sections are written by humans (or AI in `doc(action="gather")` synthesis), edited rarely.
 - Always include a **History** section for dated session blocks (`### YYYY-MM-DD — <event>`). This is the universal cross-project pattern.
 

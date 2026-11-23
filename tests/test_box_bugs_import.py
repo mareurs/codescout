@@ -160,6 +160,21 @@ def test_a_missing_file_is_refused(world, monkeypatch, capsys, tmp_path):
     assert world.creates == []
 
 
+def test_rows_named_by_rel_path_and_key_are_read(world, monkeypatch, capsys, tmp_path):
+    # On an opted-in checkout `find` names a row by `rel_path` and `key` and may carry no
+    # `abs_path` or `id` (E4c-2): the readme is still not an entry, and an equal title is still
+    # refused naming the row's path.
+    title = "`memory(action=\"delete\")` answers OK and it's wrong!"
+    world.rows = [{"title": title, "rel_path": f"{BOX_DIR}/readme.md", "key": None}]
+    code, out = run(world, monkeypatch, capsys, legacy(tmp_path))
+    assert code == 0 and len(world.creates) == 1, out
+    world.creates.clear()
+    world.rows = [{"title": title, "rel_path": f"{BOX_DIR}/2026-11-18-a.md", "key": "2026-11-18-a"}]
+    code, out = run(world, monkeypatch, capsys, legacy(tmp_path))
+    assert code == 2 and f"{BOX_DIR}/2026-11-18-a.md" in out, out
+    assert world.creates == []
+
+
 def test_a_title_a_live_entry_already_has_is_refused(world, monkeypatch, capsys, tmp_path):
     world.rows = [{"title": "`memory(action=\"delete\")` answers OK and it's wrong!", "abs_path": "/x/a.md"}]
     code, out = run(world, monkeypatch, capsys, legacy(tmp_path))

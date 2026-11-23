@@ -17,16 +17,16 @@ Every artifact is a markdown file with YAML frontmatter stored under the project
 
 | Field | Type | Description |
 |-------|------|-------------|
-| `id` | string (16-hex) | Auto-assigned; `move` re-mints it. Input also takes a key or `[[key]]` |
+| `id` | string (16-hex) | `move` re-mints it. Input takes a key or `[[key]]`; derived `create`/`get`/`find` give `key` and `rel_path`, `id` only where a key cannot name it |
 | `kind` | string | `spec`, `plan`, `adr`, `tracker`, or any custom kind |
 | `status` | string | `draft`, `active`, `done`, `archived` — or any custom value |
 | `title` | string | Human-readable title |
 | `owners` | list | Owner names or handles |
 | `tags` | list | Free-form tags for filtering |
 | `topic` | string | Semantic topic for `librarian(action="context")` grouping |
-| `rel_path` | string | Path relative to repo root (e.g. `docs/plans/foo.md`) |
+| `rel_path` | string | Path relative to repo root |
 
-**Important:** use `id` for stable references (links, events) and `rel_path`
+**Important:** use `key` for stable references (links, events) and `rel_path`
 (catalog-only, not in frontmatter) for filesystem lookups.
 
 **Required fields for `action="create"`:**
@@ -40,7 +40,7 @@ doc(
   body="...",          ← markdown body (optional but recommended)
   tags=[...],          ← optional
   owners=[...],        ← optional
-  topic="...",         ← optional — used by librarian(action="context") grouping
+  topic="...",         ← optional
 )
 ```
 The file at `rel_path` must not exist; `doc(action="find")` first.
@@ -291,41 +291,48 @@ Accepted keys: `status, title, owners, tags, topic, time_scope, extra, body, bod
 
 | Action | What it does |
 |--------|-------------|
-| `context` | Packs a semantic bundle of relevant artifacts around a `topic` or `anchor_id`. Call first before any artifact task. |
-| `reindex` | Re-scan and classify markdown artifacts in the project. Run after bulk file moves or renames. |
-| `link_scan` | Derive `rel="cites"` edges from prose citations (entry tokens, ids, markdown links). Default reports only; `write=true` materialises and prunes cites edges. |
-| `tracker_design` | Returns teaching prompt + archetype library. Call BEFORE creating a tracker. |
-| `workspace_state_at` | Time-travel snapshot of all artifacts at a commit or timestamp. |
-| `audit_doc_refs` | Lint markdown for stale code refs (paths, symbols, link targets, line refs). Manual — run before doc-heavy merges or when drift is suspected. Emits an `audit_issues` tracker. |
-| `legibility_scan` | Rank code-legibility refactor candidates from usage.db friction + the symbol index. Writes the `legibility-backlog` tracker (open targets by observed cost; auto-closes refactored ones). `write=false` for dry-run. |
-| `doctor` | Read-only checks across four families — catalog drift (path form, ADS colons, `..` segments, missing files), statement validity (stale/undefined/duplicate entries), bug records (`claim_liveness`), and augmentation (declared-but-absent, sidecar/params drift). Manual — run after large refactors or when LIKE queries return empty. Per-check JSON report; read-only. |
+| `context` | Packs a semantic bundle around a `topic` or `anchor_id`; call it before any artifact task. |
+| `reindex` | Re-scan and classify the project's markdown; run after bulk moves or renames. |
+| `link_scan` | Report prose citations (dangling, ambiguous, cross-repo); `write=true` materialises and prunes `rel="cites"` edges. On a derived-index checkout (root `.gitignore` commits `/.codescout/derived.db*`) it reports edges by kind, `malformed` and `legacy_forms`, and refuses `write=true`. |
+| `tracker_design` | Teaching prompt + archetypes; call BEFORE creating a tracker. |
+| `workspace_state_at` | Snapshot of all artifacts at a commit or timestamp. |
+| `audit_doc_refs` | Lint markdown for stale code refs (paths, symbols, link targets, line refs). Manual — run before doc-heavy merges. Emits an `audit_issues` tracker. On a derived-index checkout a 16-hex id is Low `legacy_id`; one a non-empty catalog lacks stays High `artifact_missing`. |
+| `legibility_scan` | Rank legibility refactor candidates from usage.db friction + the symbol index. Writes the `legibility-backlog` tracker, auto-closing refactored ones. `write=false` for dry-run. |
+| `doctor` | Read-only checks — catalog drift (path form, ADS colons, `..` segments, missing files), statement validity (stale/undefined/duplicate entries), bug records (`claim_liveness`), augmentation (declared-but-absent, sidecar/params drift) and, on a derived-index checkout, keys. Per-check JSON report. |
 | `merge_worktree` | Fold a worktree session's shadow rows onto their main twins (delta-only) and close the registration. See § Worktree overlay below. |
-| `audit_log` | Query the catalog audit trail — who mutated what, when; actor 'unknown' = an unidentified writer. Also merges other hosts' committed shard files (`.codescout/audit/*.jsonl`) for the repo, so a clone can answer for another host's history. `export=true` writes this host's new rows to its shard — commit it to share. `prune_before_ms`+`confirm` prunes (dry-run by default; excludes `export`). |
+| `audit_log` | Query the catalog audit trail — who mutated what, when; actor 'unknown' = an unidentified writer. Also merges other hosts' committed shards (`.codescout/audit/*.jsonl`). `export=true` writes this host's shard; commit it. `prune_before_ms`+`confirm` prunes (dry-run by default; excludes `export`). |
 
 **context params:**
 ```
-librarian(action="context", topic="auth middleware")          ← semantic search
+librarian(action="context", topic="auth middleware")  ← semantic search
 librarian(action="context", anchor_id="<id>", max_tokens=N)  ← link-graph neighbourhood
 ```
-
----
 
 ### doctor repairs — what each `fix=` mode does
 <!-- serves: librarian.doctor -->
 
 Every mode WRITES and is a **dry run until `confirm=true`**. Every mode but `mint_slugs` is scoped (`root=` or the
-active project); that one is corpus-wide by design and its row says why. The
+active project); its row says why. The
 report these repair is project-scoped by default too; a foreign finding
 surfaces only when a local artifact cites it (umbrella siblings only).
+
+On a derived-index checkout, file checks read each scope checkout (`project` adds a worktree's
+main checkout, `repo` every checkout, `umbrella` every member) from its own store; catalog-row
+checks stay on the old catalog. `summary.served` names each checkout's source (`derived`,
+`old_catalog`, `pending`, `failed`); all but `derived` are checked on the old catalog.
+Rows name documents by `key`, relative `path` (+ `checkout`). `duplicate_key` (one row per
+holder: `by_check` counts holders) and `invalid_key` run per `derived` checkout and are `by_check`
+keys once they ran on at least one checkout; `summary.not_run` lists the `pending` and `failed`
+checkouts, not `old_catalog`.
 
 | `fix=` | what it does |
 |---|---|
 | `prune_missing` | Drops `artifact` + `commits` rows under a dead/renamed root. |
-| `reseat_worktree` | Reseats no-collision worktree-scoped catalog rows to their main-repo path. Takes the same `scope` as the report. Collisions are **reported, not reseated** — resolve those with `doc(action="graft")`. A dry run lists candidates under `would_reseat`; `confirm=true` applies them and lists them under `reseated`. |
+| `reseat_worktree` | Reseats no-collision worktree-scoped catalog rows to their main-repo path. Takes the same `scope` as the report. Collisions are **reported, not reseated** — resolve those with `doc(action="graft")`. A dry run lists candidates under `would_reseat`; `confirm=true` applies and lists them under `reseated`. |
 | `rehome` | Migrates a moved repo's rows from `old_root` to `new_root`, preserving ids and history. |
-| `repair_frontmatter_id` | Rewrites every `frontmatter_id_mismatch` file's `id:` to its catalog row's id, for every artifact under one root. A file with **no** frontmatter id is left alone rather than stamped — stamping one would newly subject it to the librarian guard. |
+| `repair_frontmatter_id` | Rewrites every `frontmatter_id_mismatch` file's `id:` to its catalog row's id, for every artifact under one root. A file with **no** frontmatter id is left alone rather than stamped, which would subject it to the librarian guard. |
 | `mint_slugs` | Backfills `artifact.slug` where NULL. **Corpus-wide — the one mode `scope` and `root` do not narrow**: it writes only machine-local catalog rows, never files. Expect its dry run to name OTHER repos' artifacts — that is the mode working, not a scope leak — and note a slug is immutable once minted. |
-| `export_augmentations` | Exports each augmentation's **shape** (never its `params`) to a committed sidecar and stamps `expects_augmentation:` to name it, so another machine's `reindex` re-attaches it. It can only export rows THIS catalog holds — run it on the machine that still has them. |
+| `export_augmentations` | Exports each augmentation's **shape** (never its `params`) to a committed sidecar and stamps `expects_augmentation:` to name it, so another machine's `reindex` re-attaches it. It exports only rows THIS catalog holds: run it on the machine that has them. |
 
 ## doc — Event Log
 <!-- serves: doc.event_create, doc.event_list -->
@@ -347,12 +354,14 @@ the body. The text goes in before the row commits, and the response names the ou
 `text_twin`: `written`, or `skipped: <reason>`. A failed text write is an error and records
 no row. A ledger and an entry document ignore the flag.
 
-**`field_patch` is where body forensics live.** Every body write records one, with
-`payload={field: "body", prev_bytes, new_bytes, edits_count, mode, forced,
-replaced_subsections}`. `prev_bytes`/`new_bytes` are whole-file aggregates, so a
-`replace` that destroyed a child while growing the file reads as a benign append —
-**`replaced_subsections` is the only field that reveals it.** Query the history with
-`doc(action="event_list", id=X)`.
+**`field_patch` is where body forensics live on a checkout that has not opted in.** Every
+body write there records one, with `payload={field: "body", prev_bytes, new_bytes,
+edits_count, mode, forced, replaced_subsections}`. `prev_bytes`/`new_bytes` are whole-file
+aggregates, so a `replace` that destroyed a child while growing the file reads as a benign
+append — **`replaced_subsections` is the only field that reveals it.** Query the history with
+`doc(action="event_list", id=X)`. On an opted-in checkout a body write records no
+`field_patch` event: the file and git are the record, and the only catalog write is the
+refresh of an existing row at the same path.
 
 ---
 
@@ -367,9 +376,11 @@ Returns BFS traversal of linked artifacts up to `depth` (1–3).
 
 `doc(action="link")` also writes one line `**<Label>:** [[key]]` under a `## Relations`
 heading at the end of the source document. The label is the rel in sentence case:
-`depends_on` gives `Depends on`. The line goes in before the row. A plain link whose line is
-written returns `"ok"`. A skipped line returns `{ok: true, text_twin: "skipped: <reason>"}`,
-and a `supersedes` link always returns an object with `text_twin`. The same link twice
+`depends_on` gives `Depends on`. The line goes in before the row. The result names the file
+written by `key` and `rel_path`, `id` too where the key cannot name it (`abs_path` where no
+index is derived): a plain link returns
+`{status: "ok", ...}`, a skipped line `{ok: true, text_twin: "skipped: <reason>", ...}`, and
+a `supersedes` link an object with `text_twin`. The same link twice
 leaves one line and one row.
 
 ---
@@ -383,7 +394,7 @@ main checkout's catalog instead of a wholesale fork:
 - **Overlay reads:** a worktree session sees main-repo artifacts live until
   it writes one. `find`/`get` dedup shadow vs. main — where both exist for
   the same lineage, the shadow wins and is annotated `"overlay": true`.
-- **Fork-on-first-write:** the first mutating call (`update`,
+- **Fork-on-first-write:** the first mutating call (`update` unless the checkout opted in,
   `doc(event_create)`, `doc(action="augment")`, `link`) against a main-root artifact
   from a worktree session forks it — seeds a shadow row at the worktree path,
   a `worktree_fork` event carrying the fork-time base params/frontmatter, and
@@ -413,6 +424,26 @@ main checkout's catalog instead of a wholesale fork:
   registered row's violation carries `"registered": true` and a hint
   pointing at `merge_worktree`; `reseat_worktree` skips those rows rather
   than reseating them.
+
+### Opted-in checkout
+<!-- serves: librarian.merge_worktree -->
+
+On an opted-in checkout `update` and `delete` take `id` as a key and resolve it over the derived
+index. They edit the file in the session's own checkout: from a linked worktree that is the
+worktree's file, and nothing forks (no shadow row, `worktree_fork` event or `worktree_of`
+link). Their only catalog write keeps an existing old row at that path in step (`delete` drops
+it with its cascade), and they record no `field_patch`. `create` (so a box `add`, `supersede` and `promote`), typed
+events, `params`, link rows and the typed actions still use the old catalog: `params`,
+`commit_refresh` and an entry-prefix claim apply in the main checkout to the document's existing
+row and are refused when it has none, and a worktree refuses them (run them in the main
+checkout). `delete` refuses an id whose file is gone.
+`CODESCOUT_DERIVED_WRITES=0`, read once at server start (once per CLI process), sends all of
+this back to the old arm.
+
+Box writes (`add`, `now`, `edit`, `close`, `supersede`, `reaffirm`, `promote`, `end`) also run
+from a linked worktree there, in its own folder, for an unbatched box only. A batched
+box needs the main checkout. An unbatched `commit: new-entries` add made in a
+worktree commits on the worktree's branch.
 
 ## Archiving / Moving Trackers
 <!-- serves: doc.move, doc.delete -->
@@ -452,9 +483,9 @@ the next `reindex` mints a fresh id for the new one — with no graft, so the ev
 with the old row.
 
 To remove an artifact entirely, `doc(action="delete", id=...)` deletes the file **and**
-the catalog row in one step, cascading (FK `ON DELETE CASCADE`) to its augmentation,
+the catalog row, cascading (FK `ON DELETE CASCADE`) to its augmentation,
 links, observations and events — no orphaned rows. The artifact must live under a managed
-workspace root; a missing file is tolerated (the row is still dropped). Prefer `move` for relocation — `delete` is irreversible.
+workspace root; a missing file is tolerated (row dropped) unless the checkout opted in. Prefer `move` for relocation — `delete` is irreversible.
 ## Common Mistakes
 
 | Mistake | Fix |

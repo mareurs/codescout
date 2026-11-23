@@ -36,6 +36,7 @@ fn mk_ctx(tmp_root: std::path::PathBuf) -> ToolContext {
         rules: Arc::new(vec![]),
         embedding: None,
         artifact_store: None,
+        derived_vectors: None,
         current_project: None,
         // The four fields below postdate this file's last compilation (2026-05-16).
         // They are the out-of-crate construction seam: `TestToolContextBuilder` is
@@ -46,6 +47,9 @@ fn mk_ctx(tmp_root: std::path::PathBuf) -> ToolContext {
         // env is correct here because this test writes only under its own TempDir.
         temp_guard: codescout::librarian::tools::TempGuardEnv::from_env(),
         progress: None,
+        derived: codescout::librarian::tools::DerivedSource::Absent,
+        tool_timeout_secs: codescout::config::project::DEFAULT_TOOL_TIMEOUT_SECS,
+        derived_writes_off: false,
     }
 }
 

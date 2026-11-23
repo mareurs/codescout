@@ -6,7 +6,9 @@
 //! terminal (a status the readme does not declare counts as not terminal), an entry file that does
 //! not parse, a file that cannot be read, a nested readme or a second readme each refuse it, and the
 //! refusal names the file. An empty stream ends. A ledger and a scratch box are not ended here, a
-//! folder already at the archive path is never replaced, and a linked worktree is refused.
+//! folder already at the archive path is never replaced, and a linked worktree is refused where the
+//! write gate is closed or the box is batched ([`worktree_write_refusal`]); on a checkout whose gate
+//! is open the stream moves in the worktree's own folder.
 //!
 //! A `fixed` or `mitigated` bug entry that declares no fix pair refuses too: the door's `move` and
 //! `update` refuse to archive it (`refuse_unanchored_archive`), and the archive path takes it out of
@@ -14,12 +16,25 @@
 //!
 //! The move is one `std::fs::rename` of the folder, under the project write lock, so a stream moves
 //! whole or not at all. The door's `move` moves one catalogued file by id; it cannot move a folder.
-//! The key of every file stays the same (the archive path gives the same keys, see `layout::place`),
-//! but the catalog is not told: the artifact id is `sha256(absolute path)`, so each moved file has
-//! its row under the old id with its events, links and vectors, and a reindex makes a new, empty row
-//! under the new id. Each moved file needs `doc(action="graft", from_id=<old id>, into_id=<new id>)`
-//! to carry its history over. The answer says how many files moved, how many of them have a catalog
-//! row and how many of those hold events ([`catalog_counts`]).
+//! The key of every file stays the same (the archive path gives the same keys, see `layout::place`).
+//! What the move leaves behind depends on the checkout.
+//!
+//! On a checkout that has not opted in to the derived index the catalog is not told: the artifact
+//! id is `sha256(absolute path)`, so each moved file has its row under the old id with its events,
+//! links and vectors, and a reindex makes a new, empty row under the new id. Each moved file needs
+//! `doc(action="graft", from_id=<old id>, into_id=<new id>)` to carry its history over. The answer
+//! says how many files moved, how many of them have a catalog row and how many of those hold
+//! events ([`catalog_counts`]).
+//!
+//! On a checkout whose write gate is open (E6a-R8) the derived index reads the files and needs no
+//! row, so the answer has no row count and no reindex step. Typed events stay keyed by the hash of
+//! the old path until events have a file home, so the answer keeps one count: the moved files
+//! whose old id holds typed events ([`typed_event_files`]), each listed with its old and new id and
+//! the sentence that they stay under the old id. In a linked worktree the old id of a file is the one
+//! a derived read gives it: the id of the worktree's own row where the old catalog holds one at the
+//! worktree's path, else the hash of the path under the main checkout. It offers no `graft` step: `doc(graft)` needs a
+//! row at the new id, which nothing creates on this checkout (a test runs it and pins the
+//! refusal). A move with no such file says nothing about the catalog.
 //!
 //! Nothing is committed. The answer is the new path, then the two lines that stage and commit the
 //! move (`git add -A -- <old> <new>`, `git commit -m … -- <old> <new>`; a stream git never tracked
@@ -33,7 +48,7 @@ use chrono::NaiveDate;
 use serde_json::json;
 
 use super::promote::quoted;
-use super::write::{context_of, project_flag, refused, worktree_refusal, Refusal};
+use super::write::{context_of, project_flag, refused, worktree_write_refusal, Refusal};
 use crate::cli::hot_view::Outcome;
 use crate::librarian::catalog::{artifact, events, Catalog};
 use crate::librarian::ids::artifact_id_from_abs;
@@ -44,9 +59,9 @@ use crate::librarian::lifecycle::entry::class_of;
 use crate::librarian::lifecycle::layout::{Lifecycle, ARCHIVE_DIR, TRACKERS_DIR};
 use crate::librarian::lifecycle::schema::StatusClass;
 use crate::librarian::lifecycle::tree::TreeProblem;
+use crate::librarian::tools::doc_ref::{old_ids, OldIds};
 use crate::librarian::tools::doctor::refuse_unanchored_archive;
 use crate::librarian::tools::LibrarianRecoverableError;
-use crate::memory::intent::boxes::linked_worktree;
 
 /// How many names a refusal lists before it counts the rest.
 const NAMED: usize = 3;
@@ -230,33 +245,63 @@ fn parse(args: &[String]) -> Result<(), Refusal> {
     }
 }
 
-/// `codescout box <key> end` in the checkout `root`: refuse a linked worktree and an argument, take
-/// the project write lock and end the stream ([`end_in`]).
+/// `codescout box <key> end` in the checkout `root`: refuse a linked worktree where the write
+/// cannot run there ([`worktree_write_refusal`]) and an argument, take the project write lock and
+/// end the stream ([`end_in`]).
 pub async fn end(root: &Path, key: &str, args: &[String], json: bool) -> Result<Outcome> {
-    if let Some(wt) = linked_worktree(root) {
-        return Ok(refused(json, &worktree_refusal(key, "end", &wt)));
+    if let Some(r) = worktree_write_refusal(root, key, "end") {
+        return Ok(refused(json, &r));
     }
     if let Err(r) = parse(args) {
         return Ok(refused(json, &r));
     }
     let ctx = context_of(root).await?;
     let _lock = crate::cli::write_lock::take(&ctx, &format!("box {key} end")).await?;
-    Ok(end_in(root, key, json, Some(&*ctx.catalog)))
+    Ok(end_in(root, key, json, Some(catalog_ask(&ctx))))
+}
+
+/// What `end` asks of the catalog about the files that moved, and through which handle: the
+/// context's catalog (`ctx.catalog`) and nothing else.
+enum CatalogAsk<'a> {
+    /// The old arm: which moved files have a row at the old path, and which of those hold events
+    /// ([`catalog_counts`]); the answer then names the reindex and graft steps.
+    Rows(&'a parking_lot::Mutex<Catalog>),
+    /// A checkout whose write gate is open (E6a-R8): the derived index does not need a row, so the
+    /// row count, the reindex step and the graft step go. Typed events stay keyed by the hash of
+    /// the old path until events have a file home, so the one question is which moved files hold
+    /// them ([`typed_event_files`]); the answer lists them and says they stay under the old id.
+    TypedEvents(&'a parking_lot::Mutex<Catalog>, Result<OldIds, String>),
+}
+
+/// The question `end` asks of `ctx`'s catalog: [`CatalogAsk::TypedEvents`] when the write gate is
+/// open ([`derived_writes_open`](crate::librarian::tools::derived_writes_open)), else
+/// [`CatalogAsk::Rows`].
+fn catalog_ask(ctx: &crate::librarian::tools::ToolContext) -> CatalogAsk<'_> {
+    match crate::librarian::tools::derived_writes_open(ctx) {
+        Ok(Some(project)) => CatalogAsk::TypedEvents(
+            &ctx.catalog,
+            old_ids(ctx, project).map_err(|e| format!("{e:#}")),
+        ),
+        _ => CatalogAsk::Rows(&ctx.catalog),
+    }
 }
 
 /// Move the stream `key` to its archive path, when nothing stands in the way ([`ended`] says what the
-/// checks are). `catalog`, when given, is asked which moved files have a row ([`catalog_counts`]).
-fn end_in(
-    root: &Path,
-    key: &str,
-    json: bool,
-    catalog: Option<&parking_lot::Mutex<Catalog>>,
-) -> Outcome {
+/// checks are). `catalog`, when given, is asked about the files that moved ([`CatalogAsk`]); the
+/// lock is held for the queries alone, never across the move or a git call.
+fn end_in(root: &Path, key: &str, json: bool, catalog: Option<CatalogAsk<'_>>) -> Outcome {
     match ended(root, key) {
-        Ok(moved) => {
-            let counts = catalog.map(|c| catalog_counts(&c.lock(), root, &moved));
-            answer(json, key, &moved, counts.as_ref())
-        }
+        Ok(moved) => match catalog {
+            Some(CatalogAsk::TypedEvents(c, ids)) => {
+                let kept = ids.and_then(|ids| typed_event_files(&c.lock(), &ids, &moved));
+                derived_answer(json, key, &moved, &kept)
+            }
+            Some(CatalogAsk::Rows(c)) => {
+                let counts = catalog_counts(&c.lock(), root, &moved);
+                answer(json, key, &moved, Some(&counts))
+            }
+            None => answer(json, key, &moved, None),
+        },
         Err(r) => refused(json, &r),
     }
 }
@@ -490,6 +535,105 @@ fn catalog_counts(cat: &Catalog, root: &Path, moved: &Moved) -> Result<CatalogCo
     Ok(counts)
 }
 
+/// `(path, old id, new id)` of a moved file whose old id holds typed events.
+type KeptFile = (String, String, String);
+
+/// Which moved files hold typed events under their old id, as `(path, old id, new id)` (E6a-R8):
+/// the old id is the one `ids` gives the old path ([`OldIds::id_for`]; the move does not change the
+/// catalog), and the new id is the one it gives the new path.
+///
+/// `ids` is the session's: in a linked worktree (an unbatched box on a checkout whose write gate is
+/// open) an old path has the id of the worktree's own row where the old catalog holds one at the
+/// worktree's path, else the hash of the path under the main checkout (E4a-R8), the id a derived
+/// read gives the same document; elsewhere the hash of the path under the git root. So the count of
+/// files with typed events is the one a read of those files would see.
+///
+/// A file holds typed events when the catalog has at least one for that id
+/// ([`events::latest_for_artifact`]). A file with no event is not listed, whether or not the
+/// catalog has a row for it: the derived index needs no row, so a row is not a fact `end` reports.
+///
+/// A read error of the catalog is an error of the whole call: an event it could not read is not an
+/// event that is not there.
+fn typed_event_files(cat: &Catalog, ids: &OldIds, moved: &Moved) -> Result<Vec<KeptFile>, String> {
+    let mut kept = Vec::new();
+    for rel in &moved.files {
+        let old_id = ids.id_for(rel);
+        let event = events::latest_for_artifact(cat, &old_id).map_err(|e| e.to_string())?;
+        if event.is_none() {
+            continue;
+        }
+        let new_rel = format!("{}{}", moved.new, &rel[moved.old.len()..]);
+        kept.push((rel.clone(), old_id, ids.id_for(&new_rel)));
+    }
+    Ok(kept)
+}
+
+/// The sentence when moved files hold typed events: they stay keyed by the hash of the old path
+/// until events have a file home. It offers no `graft`: that call needs a row at the new id, and
+/// nothing creates one on this checkout.
+const TYPED_EVENTS_STEP: &str =
+    "typed events of these files stay under the id of the old path, where they can still be read \
+     by that id; no step on this checkout carries them to the new path yet";
+
+/// The sentence when the catalog could not be read, so no file was checked for typed events.
+const TYPED_EVENTS_UNREADABLE: &str =
+    "typed events not counted: the catalog could not be read; the typed events of a moved file stay \
+     under the id of the old path (the hash of its old path), and no step on this checkout \
+     carries them to the new path yet";
+
+/// The answer of an end on a checkout whose write gate is open (E6a-R8): the new folder, the two
+/// commit lines and how many files moved, then, only when the catalog holds typed events for moved
+/// files (or could not be read), the sentence that they stay under the old id and one line per file;
+/// under `--json` one object with the same (`kept_under_old_id`). A move with no such file says
+/// nothing about the catalog.
+fn derived_answer(
+    json: bool,
+    key: &str,
+    moved: &Moved,
+    kept: &Result<Vec<KeptFile>, String>,
+) -> Outcome {
+    let (add, commit) = commit_lines(key, &moved.old, &moved.new, moved.old_tracked);
+    let files = count(moved.files.len(), "file", "files");
+    let (moved_line, note) = match kept {
+        Ok(k) if k.is_empty() => (format!("{files} moved"), None),
+        Ok(k) => (
+            format!("{files} moved; {} with typed events", k.len()),
+            Some(TYPED_EVENTS_STEP),
+        ),
+        Err(_) => (format!("{files} moved"), Some(TYPED_EVENTS_UNREADABLE)),
+    };
+    let stdout = if json {
+        let mut v = json!({
+            "done": true, "box": key, "from": moved.old, "to": moved.new,
+            "add": add, "commit": commit, "files": moved.files.len(),
+        });
+        match kept {
+            Ok(k) if k.is_empty() => {}
+            Ok(k) => {
+                v["typed_events"] = json!(k.len());
+                v["kept_under_old_id"] = json!(k
+                    .iter()
+                    .map(|(path, old, new)| json!({"path": path, "old_id": old, "new_id": new}))
+                    .collect::<Vec<_>>());
+            }
+            Err(why) => v["catalog_error"] = json!(why),
+        }
+        format!("{v}\n")
+    } else {
+        let mut text = format!("{}\n{add}\n{commit}\n{moved_line}\n", moved.new);
+        if let Some(note) = note {
+            text.push_str(note);
+            text.push('\n');
+        }
+        // One line per file whose typed events stay under the old id.
+        for (path, old, new) in kept.iter().flatten() {
+            text.push_str(&format!("  {path}: old_id={old} new_id={new}\n"));
+        }
+        text
+    };
+    Outcome { code: 0, stdout }
+}
+
 /// The two lines that stage and commit the move of `old` to `new`; a folder git never tracked
 /// is not a path of either (`git add` refuses a pathspec that matches nothing).
 fn commit_lines(key: &str, old: &str, new: &str, old_tracked: bool) -> (String, String) {
@@ -572,6 +716,7 @@ mod tests {
     use super::*;
     use crate::librarian::identity::key::key_of;
     use crate::librarian::lifecycle::collection::load_collection_dir;
+    use crate::librarian::tools::ToolContext;
     use serde_json::Value;
 
     fn readme_text(extra: &str) -> String {
@@ -1423,6 +1568,308 @@ mod tests {
         );
     }
 
+    // ---- The derived arm (E6a Task 4, R8) ----------------------------------------------------
+
+    const ONE: &str = "2026-11-17-one";
+    const TWO: &str = "2026-11-18-two";
+
+    fn done_entry(name: &str) -> String {
+        format!(
+            "---\nentry_kind: f\ntitle: {name}\nstatus: done\nstatus_since: 2026-11-17\ncreated: 2026-11-17\n---\nBody of {name}.\n"
+        )
+    }
+
+    /// The id the old catalog keys the file `name` of the stream `s` by (the hash of its path).
+    fn old_id_of(root: &Path, name: &str) -> String {
+        artifact_id_from_abs(&root.join(format!("{}/{name}.md", stream_dir("s"))))
+    }
+
+    /// A committed checkout holding the done stream `s` (a readme and two entries) and a context
+    /// over it, whose old catalog holds a row for each of the three files and one typed event, on
+    /// the file `ONE` only. `variant`: `open` (opted in, write gate open), `switch` (opted in,
+    /// rollback switch set) or `not opted in` (no derived index).
+    fn stream_fixture(variant: &str) -> (tempfile::TempDir, std::path::PathBuf, ToolContext) {
+        use crate::librarian::catalog::artifact::{upsert, TestArtifactRowBuilder};
+        use crate::librarian::catalog::events::{insert, EventRow};
+        use crate::librarian::derived::testkit::{committed_checkout, opted_in};
+        use crate::librarian::tools::testfixture::plain;
+        use crate::librarian::tools::TestToolContextBuilder;
+        use crate::librarian::workspace::Root;
+
+        let readme = readme_text("");
+        let (one, two) = (done_entry(ONE), done_entry(TWO));
+        let readme_path = format!("{}/readme.md", stream_dir("s"));
+        let (one_path, two_path) = (
+            format!("{}/{ONE}.md", stream_dir("s")),
+            format!("{}/{TWO}.md", stream_dir("s")),
+        );
+        let files = [
+            (readme_path.as_str(), readme.as_str()),
+            (one_path.as_str(), one.as_str()),
+            (two_path.as_str(), two.as_str()),
+        ];
+        let (tmp, root) = if variant == "not opted in" {
+            let tmp = tempfile::tempdir().unwrap();
+            let root = std::fs::canonicalize(tmp.path()).unwrap().join("checkout");
+            committed_checkout(&root, &files);
+            (tmp, root)
+        } else {
+            opted_in(&files)
+        };
+        let cat = Catalog::open_in_memory().unwrap();
+        for name in ["readme", ONE, TWO] {
+            let id = old_id_of(&root, name);
+            upsert(&cat, &TestArtifactRowBuilder::new(&id).build()).unwrap();
+        }
+        insert(
+            &cat,
+            &EventRow {
+                id: "01H".into(),
+                artifact_id: old_id_of(&root, ONE),
+                kind: "note".into(),
+                payload: "{}".into(),
+                anchor_commit: None,
+                head_commit: None,
+                author: None,
+                created_at: 1,
+            },
+        )
+        .unwrap();
+        let mut builder = TestToolContextBuilder::new(cat)
+            .with_root(Root {
+                name: "r".into(),
+                path: root.clone(),
+            })
+            .with_current_project(std::sync::Arc::new(plain(&root)));
+        if variant != "not opted in" {
+            builder = builder.with_derived_reads();
+        }
+        if variant == "switch" {
+            builder = builder.with_derived_writes_off();
+        }
+        let ctx = builder.build();
+        assert_eq!(
+            crate::librarian::tools::derived_writes_open(&ctx)
+                .unwrap()
+                .is_some(),
+            variant == "open",
+            "precondition: the write gate ({variant})"
+        );
+        (tmp, root, ctx)
+    }
+
+    /// R8: on a checkout whose write gate is open `end` reports no row count and no reindex step;
+    /// it lists the moved files whose old id holds typed events, and those only (here `ONE`, not
+    /// the readme or `TWO`, which have rows but no events), and offers no graft step.
+    #[test]
+    fn end_on_a_derived_checkout_reports_no_row_counts_and_lists_the_old_id_only_for_files_with_typed_events(
+    ) {
+        let (_tmp, root, ctx) = stream_fixture("open");
+        let one = old_id_of(&root, ONE);
+        let new_one = artifact_id_from_abs(&root.join(format!("{}/{ONE}.md", archive_dir("s"))));
+
+        let out = end_in(&root, "s", false, Some(catalog_ask(&ctx)));
+
+        assert_eq!(out.code, 0, "{out:?}");
+        assert!(archived_dir_exists(&root) && !root.join(stream_dir("s")).exists());
+        let text = &out.stdout;
+        assert!(text.contains("3 files moved"), "{text}");
+        for gone in ["have a catalog row", "reindex", "catalog rows", "graft"] {
+            assert!(!text.contains(gone), "{gone:?} is not said: {text}");
+        }
+        assert!(
+            text.contains("1 with typed events")
+                && text.contains("stay under the id of the old path")
+                && text.contains("no step on this checkout carries them to the new path yet"),
+            "{text}"
+        );
+        assert!(
+            text.contains(&format!(
+                "  {}/{ONE}.md: old_id={one} new_id={new_one}",
+                stream_dir("s")
+            )),
+            "the line of ONE names both ids: {text}"
+        );
+        for other in ["readme", TWO] {
+            assert!(
+                !text.contains(&old_id_of(&root, other)),
+                "{other} holds no typed events: {text}"
+            );
+        }
+
+        // The same, under --json.
+        let (_tmp, root, ctx) = stream_fixture("open");
+        let out = end_in(&root, "s", true, Some(catalog_ask(&ctx)));
+        let v: Value = serde_json::from_str(&out.stdout).unwrap();
+        for gone in [
+            "catalog_rows",
+            "catalog_rows_with_events",
+            "catalog_error",
+            "graft",
+            "next",
+        ] {
+            assert!(v.get(gone).is_none(), "{gone}: {v}");
+        }
+        assert_eq!(v["files"], 3, "{v}");
+        assert_eq!(v["typed_events"], 1, "{v}");
+        assert_eq!(
+            v["kept_under_old_id"],
+            json!([{"path": format!("{}/{ONE}.md", stream_dir("s")),
+                    "old_id": old_id_of(&root, ONE),
+                    "new_id": artifact_id_from_abs(
+                        &root.join(format!("{}/{ONE}.md", archive_dir("s"))))}]),
+            "{v}"
+        );
+    }
+
+    /// The premise of the derived answer: `doc(graft)` from the old id to the id of the new path
+    /// refuses, because nothing creates a row at the new path on this checkout. This is why the
+    /// answer offers no graft step. When a later slice makes the step possible, this test fails
+    /// loudly and the answer should offer it again.
+    #[tokio::test]
+    async fn doc_graft_from_the_old_id_to_the_new_path_refuses_on_a_derived_checkout() {
+        let (_tmp, root, ctx) = stream_fixture("open");
+        let from = old_id_of(&root, ONE);
+        let into = artifact_id_from_abs(&root.join(format!("{}/{ONE}.md", archive_dir("s"))));
+        let out = end_in(&root, "s", false, Some(catalog_ask(&ctx)));
+        assert!(out.stdout.contains(&from), "{out:?}");
+        let doc = crate::librarian::tools::all_tools()
+            .into_iter()
+            .find(|t| t.name() == "doc")
+            .unwrap();
+
+        let dry = doc
+            .call(
+                &ctx,
+                json!({"action": "graft", "from_id": from, "into_id": into}),
+            )
+            .await;
+
+        let why = format!("{:#}", dry.expect_err("the graft has no row to move into"));
+        assert!(why.contains("unknown into_id"), "{why}");
+    }
+
+    fn archived_dir_exists(root: &Path) -> bool {
+        root.join(archive_dir("s")).is_dir()
+    }
+
+    /// R8: with no moved file holding a typed event the answer says nothing about the catalog: the
+    /// new folder, the two commit lines and the count of files, and under --json no catalog key
+    /// and no `next`.
+    #[test]
+    fn end_on_a_derived_checkout_without_typed_events_says_nothing_about_the_catalog() {
+        let (_tmp, root, ctx) = stream_fixture("open");
+        ctx.catalog
+            .lock()
+            .conn
+            .execute_batch("DELETE FROM events")
+            .unwrap();
+
+        let out = end_in(&root, "s", false, Some(catalog_ask(&ctx)));
+
+        assert_eq!(out.code, 0, "{out:?}");
+        let (old, new) = (stream_dir("s"), archive_dir("s"));
+        let (add, commit) = commit_lines("s", &old, &new, true);
+        assert_eq!(
+            out.stdout,
+            format!("{new}\n{add}\n{commit}\n3 files moved\n")
+        );
+
+        let (_tmp, root, ctx) = stream_fixture("open");
+        ctx.catalog
+            .lock()
+            .conn
+            .execute_batch("DELETE FROM events")
+            .unwrap();
+        let out = end_in(&root, "s", true, Some(catalog_ask(&ctx)));
+        let v: Value = serde_json::from_str(&out.stdout).unwrap();
+        assert_eq!(
+            v,
+            json!({"done": true, "box": "s", "from": old, "to": new,
+                   "add": add, "commit": commit, "files": 3}),
+            "{v}"
+        );
+    }
+
+    /// A catalog that cannot be read is not "no typed events": the answer says the events were not
+    /// counted and that they stay under the old id, with no reindex and no graft step.
+    #[test]
+    fn a_derived_end_whose_catalog_cannot_be_read_says_so() {
+        let (_tmp, root, ctx) = stream_fixture("open");
+        ctx.catalog
+            .lock()
+            .conn
+            .execute_batch("DROP TABLE events")
+            .unwrap();
+
+        let out = end_in(&root, "s", false, Some(catalog_ask(&ctx)));
+
+        assert_eq!(out.code, 0, "{out:?}");
+        assert!(out.stdout.contains("3 files moved"), "{out:?}");
+        assert!(
+            out.stdout.contains("typed events not counted")
+                && out.stdout.contains("stay under the id of the old path")
+                && out.stdout.contains("no step on this checkout carries them"),
+            "{out:?}"
+        );
+        for gone in ["reindex", "graft"] {
+            assert!(!out.stdout.contains(gone), "{gone:?} is not said: {out:?}");
+        }
+        let (_tmp, root, ctx) = stream_fixture("open");
+        ctx.catalog
+            .lock()
+            .conn
+            .execute_batch("DROP TABLE events")
+            .unwrap();
+        let v: Value =
+            serde_json::from_str(&end_in(&root, "s", true, Some(catalog_ask(&ctx))).stdout)
+                .unwrap();
+        assert!(
+            v["catalog_error"].is_string()
+                && v.get("graft").is_none()
+                && v.get("kept_under_old_id").is_none()
+                && v.get("next").is_none(),
+            "{v}"
+        );
+    }
+
+    /// A checkout that has not opted in, and an opted-in one with the rollback switch set, end as
+    /// before: the whole answer (text and --json) equals what `catalog_counts` and `answer` make of
+    /// the same moved files, row count, reindex step and all.
+    #[test]
+    fn end_on_a_checkout_that_has_not_opted_in_is_unchanged() {
+        for variant in ["not opted in", "switch"] {
+            for json in [false, true] {
+                let (_tmp, root, ctx) = stream_fixture(variant);
+                let moved = Moved {
+                    old: stream_dir("s"),
+                    new: archive_dir("s"),
+                    files: [format!("{ONE}.md"), format!("{TWO}.md"), "readme.md".into()]
+                        .iter()
+                        .map(|n| format!("{}/{n}", stream_dir("s")))
+                        .collect(),
+                    old_tracked: true,
+                };
+                let counts = catalog_counts(&ctx.catalog.lock(), &root, &moved);
+                let before = answer(json, "s", &moved, Some(&counts));
+                assert!(before.stdout.contains("reindex"), "the base: {before:?}");
+
+                let out = end_in(&root, "s", json, Some(catalog_ask(&ctx)));
+
+                assert_eq!(out.stdout, before.stdout, "{variant} (json: {json})");
+                assert_eq!(out.code, before.code);
+                if !json {
+                    assert!(
+                        out.stdout.contains(
+                            "3 files moved; 3 have a catalog row, 1 of those with events"
+                        ),
+                        "{out:?}"
+                    );
+                }
+            }
+        }
+    }
+
     #[test]
     fn a_failed_move_keeps_an_empty_archive_folder_that_was_there_before() {
         let r = Repo::new();
@@ -1440,5 +1887,94 @@ mod tests {
             "an empty archive folder that existed stays"
         );
         assert!(from.join("readme.md").is_file());
+    }
+
+    /// E6a-R7 and R8: `end` in a linked worktree of an opted-in checkout moves the worktree's
+    /// folder and leaves the main checkout's as it was, and counts the typed events by the old ids
+    /// a derived read gives (E4a-R8): events under the id of the path in the main checkout are
+    /// counted for a file the worktree holds no row for, events under the id of a row at the
+    /// worktree's own path for a file it does; the new id of both is the main checkout's path.
+    // mutation: hash the old ids from `root.join(rel)` (the worktree's path) in `typed_event_files`.
+    #[test]
+    fn end_in_a_linked_worktree_moves_the_worktrees_folder_and_counts_typed_events_by_the_derived_old_ids(
+    ) {
+        use super::super::door::worktree_testkit::snapshot;
+        use crate::librarian::catalog::artifact::{upsert, TestArtifactRowBuilder};
+        use crate::librarian::catalog::events::{insert, EventRow};
+        use crate::librarian::tools::testfixture::derived_ctx;
+
+        let readme = readme_text("");
+        let (one, two) = (done_entry(ONE), done_entry(TWO));
+        let (readme_path, one_path, two_path) = (
+            format!("{}/readme.md", stream_dir("s")),
+            format!("{}/{ONE}.md", stream_dir("s")),
+            format!("{}/{TWO}.md", stream_dir("s")),
+        );
+        let (_tmp, main, wt, project) = crate::librarian::derived::testkit::linked_worktree(&[
+            (readme_path.as_str(), readme.as_str()),
+            (one_path.as_str(), one.as_str()),
+            (two_path.as_str(), two.as_str()),
+        ]);
+        let ctx = derived_ctx(project, &[]);
+        let event = |id: &str, artifact: String| EventRow {
+            id: id.into(),
+            artifact_id: artifact,
+            kind: "note".into(),
+            payload: "{}".into(),
+            anchor_commit: None,
+            head_commit: None,
+            author: None,
+            created_at: 1,
+        };
+        {
+            let cat = ctx.catalog.lock();
+            // ONE: its events sit under the id of the main checkout's path (the row there is the
+            // main checkout's), with no row at the worktree's path.
+            let one_id = artifact_id_from_abs(&main.join(&one_path));
+            upsert(
+                &cat,
+                &TestArtifactRowBuilder::new(&one_id)
+                    .with_abs_path(main.join(&one_path))
+                    .build(),
+            )
+            .unwrap();
+            insert(&cat, &event("01A", one_id)).unwrap();
+            // TWO: the worktree holds a row at its own path, and the events sit under that id.
+            let two_id = artifact_id_from_abs(&wt.join(&two_path));
+            upsert(
+                &cat,
+                &TestArtifactRowBuilder::new(&two_id)
+                    .with_abs_path(wt.join(&two_path))
+                    .build(),
+            )
+            .unwrap();
+            insert(&cat, &event("01B", two_id)).unwrap();
+        }
+        let main_before = snapshot(&main);
+
+        let out = end_in(&wt, "s", true, Some(catalog_ask(&ctx)));
+
+        assert_eq!(out.code, 0, "{out:?}");
+        assert!(wt.join(archive_dir("s")).is_dir() && !wt.join(stream_dir("s")).exists());
+        assert_eq!(
+            snapshot(&main),
+            main_before,
+            "the main checkout is as it was"
+        );
+        let v: Value = serde_json::from_str(&out.stdout).unwrap();
+        let new_of = |name: &str| {
+            artifact_id_from_abs(&main.join(format!("{}/{name}.md", archive_dir("s"))))
+        };
+        assert_eq!(v["typed_events"], 2, "{v}");
+        assert_eq!(
+            v["kept_under_old_id"],
+            json!([
+                {"path": one_path, "old_id": artifact_id_from_abs(&main.join(&one_path)),
+                 "new_id": new_of(ONE)},
+                {"path": two_path, "old_id": artifact_id_from_abs(&wt.join(&two_path)),
+                 "new_id": new_of(TWO)},
+            ]),
+            "{v}"
+        );
     }
 }

@@ -1673,4 +1673,288 @@ mod with_a_doc_tool {
             .await;
         assert_worktree_refusal("now", &main, now);
     }
+    /// The path of the committed entry "Lock wait" of the box `notes`, relative to a checkout.
+    const LOCK_WAIT: &str = "docs/trackers/ledgers/notes/2026-11-01-lock-wait.md";
+    const NOTES_README: &str = "docs/trackers/ledgers/notes/readme.md";
+
+    /// A linked worktree of an opted-in checkout (E6a-R7): the main checkout commits the box
+    /// `notes` and the entry "Lock wait", the worktree holds the same files, and the session is in
+    /// the worktree with a `doc` tool that reads the derived index. `batched` makes the readme say
+    /// `commit: batched`; `writes_off` sets the rollback switch of the `doc` tool's context. Returns
+    /// the temp dir, the main checkout, the worktree and the worktree session's context.
+    async fn opted_in_worktree(
+        batched: bool,
+        writes_off: bool,
+    ) -> (
+        tempfile::TempDir,
+        std::path::PathBuf,
+        std::path::PathBuf,
+        ToolContext,
+    ) {
+        let readme = format!(
+            "---\nkind: collection\ntitle: Box notes\nentry_kinds: [finding]\n\
+             statuses: {{open: open, done: terminal}}\ninitial_status: open\n{}---\nA box.\n",
+            if batched { "commit: batched\n" } else { "" }
+        );
+        let entry = "---\nentry_kind: finding\ntitle: Lock wait\nstatus: open\n\
+                     status_since: 2026-11-01\ncreated: 2026-11-01\n---\nmain body\n";
+        let (tmp, main, wt, _project) = crate::librarian::derived::testkit::linked_worktree(&[
+            (NOTES_README, readme.as_str()),
+            (LOCK_WAIT, entry),
+        ]);
+        let mut builder = TestToolContextBuilder::new(Catalog::open_in_memory().unwrap())
+            .with_root(Root {
+                name: "r".into(),
+                path: wt.clone(),
+            })
+            .with_embedding(Arc::new(EmbeddingService::new(Arc::new(UnitEmbedder))))
+            .with_artifact_store(Arc::new(InMemoryArtifactStore::default()))
+            .with_derived_reads();
+        if writes_off {
+            builder = builder.with_derived_writes_off();
+        }
+        let doc = adapters_for(Arc::new(builder.build()))
+            .into_iter()
+            .find(|t| t.name() == "doc")
+            .expect("the `doc` tool must be registered");
+        let agent = Agent::new(Some(wt.clone())).await.unwrap();
+        agent.set_box_doc(doc);
+        (tmp, main, wt, call_ctx(agent, None))
+    }
+
+    /// The text of the file `rel` under `root`.
+    fn text_of(root: &std::path::Path, rel: &str) -> String {
+        std::fs::read_to_string(root.join(rel)).unwrap()
+    }
+
+    /// E6a-R7: with the write gate open a box write in a linked worktree resolves in the worktree:
+    /// `now` changes the worktree's entry and the main checkout's file stays as it was, and a
+    /// `list` from the worktree lists the worktree's folder.
+    // mutation: keep `refuse_box_write_in_a_worktree` refusing whatever the gate says; or leave
+    // `box_root` mapping a worktree root to the main checkout.
+    #[tokio::test]
+    async fn now_in_a_linked_worktree_writes_the_worktree_entry_and_lists_it() {
+        let (_tmp, main, wt, session) = opted_in_worktree(false, false).await;
+        let main_before = text_of(&main, LOCK_WAIT);
+
+        let done = Memory
+            .call(
+                json!({ "action": "now", "box": "notes", "subject": "Lock wait", "content": "measuring" }),
+                &session,
+            )
+            .await
+            .unwrap_or_else(|e| panic!("now in a worktree of an opted-in checkout: {e:#}"));
+
+        assert!(
+            text_of(&wt, LOCK_WAIT).contains("## Now\n\nmeasuring"),
+            "the worktree's entry took the write: {done}"
+        );
+        assert_eq!(
+            text_of(&main, LOCK_WAIT),
+            main_before,
+            "the main checkout's entry is as it was"
+        );
+        let listed = Memory
+            .call(json!({ "action": "list", "box": "notes" }), &session)
+            .await
+            .unwrap_or_else(|e| panic!("list from the worktree: {e:#}"));
+        assert_eq!(listed["count"], json!(1), "{listed}");
+        assert!(
+            listed["entries"][0]["path"]
+                .as_str()
+                .unwrap()
+                .starts_with(&wt.display().to_string()),
+            "the list names the worktree's file: {listed}"
+        );
+    }
+
+    /// E6a-R7: `add`, `edit` and `close` run in the worktree too; the entry `add` files lands in the
+    /// worktree's folder and the next `list` there shows it, and the main checkout's folder holds
+    /// no new file.
+    #[tokio::test]
+    async fn add_in_a_linked_worktree_lands_in_the_worktree_and_a_list_there_shows_it() {
+        let (_tmp, main, wt, session) = opted_in_worktree(false, false).await;
+        let main_files = box_files(&main);
+
+        let added = Memory
+            .call(
+                json!({
+                    "action": "add", "box": "notes", "kind": "finding",
+                    "subject": "Born here", "content": "x\n"
+                }),
+                &session,
+            )
+            .await
+            .unwrap_or_else(|e| panic!("add in a worktree of an opted-in checkout: {e:#}"));
+        let born = wt.join(added["entry"]["path"].as_str().unwrap());
+        assert!(
+            born.is_file(),
+            "the entry is a file of the worktree: {added}"
+        );
+
+        let listed = Memory
+            .call(json!({ "action": "list", "box": "notes" }), &session)
+            .await
+            .unwrap();
+        let titles: Vec<&str> = listed["entries"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .map(|e| e["title"].as_str().unwrap())
+            .collect();
+        assert!(titles.contains(&"Born here"), "{listed}");
+        assert_eq!(box_files(&main), main_files, "main's folder is as it was");
+
+        for input in [
+            json!({
+                "action": "edit", "box": "notes", "subject": "Born here",
+                "old_string": "x", "new_string": "y"
+            }),
+            json!({
+                "action": "close", "box": "notes", "subject": "Born here",
+                "status": "done", "content": "seen"
+            }),
+        ] {
+            let action = input["action"].as_str().unwrap().to_string();
+            Memory
+                .call(input, &session)
+                .await
+                .unwrap_or_else(|e| panic!("`{action}` in the worktree: {e:#}"));
+        }
+        assert!(text_of(&wt, LOCK_WAIT).contains("main body"));
+        assert_eq!(
+            box_files(&main),
+            main_files,
+            "main's folder is still as it was"
+        );
+    }
+
+    /// E6a-R7: reads follow the writes: with the gate open `list` from the worktree reads the
+    /// worktree's folder, so an entry only the worktree holds is listed and the main checkout's
+    /// folder does not hold it.
+    #[tokio::test]
+    async fn box_reads_in_a_linked_worktree_see_the_worktrees_folder() {
+        let (_tmp, main, wt, session) = opted_in_worktree(false, false).await;
+        std::fs::write(
+            wt.join("docs/trackers/ledgers/notes/2026-11-02-wt-only.md"),
+            "---\nentry_kind: finding\ntitle: Worktree only\nstatus: open\n\
+             status_since: 2026-11-02\ncreated: 2026-11-02\n---\nbody\n",
+        )
+        .unwrap();
+
+        let listed = Memory
+            .call(json!({ "action": "list", "box": "notes" }), &session)
+            .await
+            .unwrap_or_else(|e| panic!("list from the worktree: {e:#}"));
+
+        let dir = listed["dir"].as_str().unwrap();
+        assert!(
+            dir.starts_with(&wt.display().to_string()),
+            "the box folder is the worktree's: {listed}"
+        );
+        assert_eq!(listed["count"], json!(2), "{listed}");
+        assert!(
+            !main
+                .join("docs/trackers/ledgers/notes/2026-11-02-wt-only.md")
+                .exists(),
+            "the main checkout does not hold it"
+        );
+    }
+
+    /// E6a-R7: a batched box keeps the refusal, with the gate open: its pending records live in
+    /// the checkout's state directory and only the main checkout flushes. The refusal is the one
+    /// that names the main checkout; nothing is written in either checkout.
+    // mutation: drop the batched test from `refuse_box_write_in_a_worktree`.
+    #[tokio::test]
+    async fn a_batched_box_in_a_linked_worktree_is_still_refused() {
+        let (_tmp, main, wt, session) = opted_in_worktree(true, false).await;
+        let (main_before, wt_before) = (text_of(&main, LOCK_WAIT), text_of(&wt, LOCK_WAIT));
+        let (main_files, wt_files) = (box_files(&main), box_files(&wt));
+
+        for input in [
+            json!({ "action": "now", "box": "notes", "subject": "Lock wait", "content": "m" }),
+            json!({
+                "action": "add", "box": "notes", "kind": "finding",
+                "subject": "Born here", "content": "x\n"
+            }),
+        ] {
+            let action = input["action"].as_str().unwrap().to_string();
+            let result = Memory.call(input, &session).await;
+            assert_worktree_refusal(&action, &main, result);
+        }
+        assert_eq!(text_of(&main, LOCK_WAIT), main_before);
+        assert_eq!(text_of(&wt, LOCK_WAIT), wt_before);
+        assert_eq!(box_files(&main), main_files);
+        assert_eq!(box_files(&wt), wt_files);
+    }
+
+    /// E6a-R7 with the rollback switch set: the gate is closed, so the refusal is the one a
+    /// checkout that has not opted in gets, word for word.
+    #[tokio::test]
+    async fn a_linked_worktree_on_a_checkout_that_has_not_opted_in_is_still_refused_naming_the_main_checkout(
+    ) {
+        let (_tmp, main, wt, session) = opted_in_worktree(false, true).await;
+        let wt_before = text_of(&wt, LOCK_WAIT);
+
+        let result = Memory
+            .call(
+                json!({ "action": "now", "box": "notes", "subject": "Lock wait", "content": "m" }),
+                &session,
+            )
+            .await;
+
+        let err = result.expect_err("the closed gate refuses");
+        let r = refusal(&err);
+        let slash = crate::util::fs::to_forward_slash;
+        let (checkout, main) = (slash(&wt), slash(&main));
+        assert_eq!(
+            r.message,
+            format!(
+                "memory(action=\"now\", box=\"notes\") writes a box entry, and this call's \
+                 checkout {checkout} is a linked worktree of the main checkout {main}: a box entry \
+                 written from a worktree is not reachable from the next call, so box writes are \
+                 refused here"
+            )
+        );
+        assert_eq!(text_of(&wt, LOCK_WAIT), wt_before);
+    }
+
+    /// E6a-R1 through the box route: a worktree whose derived index cannot be read refuses the box
+    /// writes that resolve a document (`now`, `edit`, `close`) and never falls back to the main
+    /// checkout or the old catalog; nothing is written. (`add` resolves no document: `doc(create)`
+    /// reads no index, on a main checkout as in a worktree, so it is not tested here.)
+    #[tokio::test]
+    async fn a_broken_index_refuses_a_box_write_in_a_worktree() {
+        let (_tmp, main, wt, session) = opted_in_worktree(false, false).await;
+        crate::librarian::tools::testfixture::break_derived_index(&wt);
+        let (main_before, wt_before) = (text_of(&main, LOCK_WAIT), text_of(&wt, LOCK_WAIT));
+        let wt_files = box_files(&wt);
+
+        for input in [
+            json!({ "action": "now", "box": "notes", "subject": "Lock wait", "content": "m" }),
+            json!({
+                "action": "edit", "box": "notes", "subject": "Lock wait",
+                "old_string": "main body", "new_string": "changed"
+            }),
+            json!({
+                "action": "close", "box": "notes", "subject": "Lock wait",
+                "status": "done", "content": "seen"
+            }),
+        ] {
+            let action = input["action"].as_str().unwrap().to_string();
+            let err = Memory
+                .call(input, &session)
+                .await
+                .expect_err("a broken index refuses the write");
+            let r = refusal(&err);
+            assert!(
+                format!("{r:?}")
+                    .contains(crate::librarian::tools::testfixture::BROKEN_INDEX_REFUSAL),
+                "`{action}`: {r:?}"
+            );
+        }
+        assert_eq!(text_of(&main, LOCK_WAIT), main_before);
+        assert_eq!(text_of(&wt, LOCK_WAIT), wt_before);
+        assert_eq!(box_files(&wt), wt_files);
+    }
 }

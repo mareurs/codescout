@@ -141,4 +141,22 @@ mod tests {
         assert!(!names_path_containing(&unrelated, "docs/issues/"));
         assert!(!names_path_containing(&unrelated, "docs/trackers/"));
     }
+
+    /// A result that names only `rel_path` routes by it: the router reads `rel_path` beside
+    /// `abs_path`, so a result may lose `abs_path` (E4c-2) without moving a guide. Pinned before
+    /// `create` gains `rel_path` (E4c-1 Task 2): it passes before and after.
+    #[test]
+    fn the_guide_router_routes_on_rel_path_alone() {
+        let create = json!({"id": "0123456789abcdef", "rel_path": "myproj/docs/trackers/t.md",
+                            "key": "t"});
+        assert!(names_path_containing(&create, "docs/trackers/"));
+        assert!(!names_path_containing(&create, "docs/issues/"));
+        let bug = json!({"rel_path": "docs/issues/b.md"});
+        assert!(names_path_containing(&bug, "docs/issues/"));
+        // A result that names no path routes nowhere.
+        assert!(!names_path_containing(
+            &json!({"id": "x", "updated": true}),
+            "docs/trackers/"
+        ));
+    }
 }

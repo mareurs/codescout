@@ -286,7 +286,7 @@ fn parse_args(args: Value) -> Result<Args> {
             e,
             "augment",
             "doc(action=\"augment\") requires 'id'",
-            "e.g. doc(action=\"augment\", id=\"<16-hex>\", augment={prompt: \"...\"}). Get an id from doc(action=\"find\", ...). Pass merge=true to patch an existing augmentation — merge=false (the default) REPLACES all seven shape fields, silently resetting any you omit.",
+            "e.g. doc(action=\"augment\", id=\"<key>\", augment={prompt: \"...\"}). Get the key from doc(action=\"find\", ...), which shows the id only where a key cannot name the document. Pass merge=true to patch an existing augmentation — merge=false (the default) REPLACES all seven shape fields, silently resetting any you omit.",
         )
     })
 }

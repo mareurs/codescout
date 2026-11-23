@@ -101,7 +101,9 @@ def tag_findings(docs, known):
 def main(argv=None):
     root = os.environ.get("CODESCOUT_PROJECT", "")
     try:
-        docs = [codescout.doc.get(id=r["id"], full=True) for r in admit.entry_rows(root)]
+        docs = [
+            codescout.doc.get(id=admit.note.ref_of(r), full=True) for r in admit.entry_rows(root)
+        ]
         found = findings(docs) + tag_findings(docs, admit.note.known_tags(root))
     except codescout.CodescoutError as e:
         print(f"{REFUSAL}codescout failed: {e}")

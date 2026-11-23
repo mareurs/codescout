@@ -92,6 +92,10 @@ pub struct ToolContext {
     /// hatch. `None` when no backend could be constructed (e.g. the configured
     /// Qdrant is unreachable); artifact semantic search is then unavailable.
     pub artifact_store: Option<Arc<dyn crate::librarian::artifact_store::ArtifactVectorStore>>,
+    /// The vector stores of the checkouts' derived indexes (E5a-R5): `Some` exactly when
+    /// `artifact_store` is. The backend of each checkout is resolved at `for_checkout`, and
+    /// nothing is opened or connected before a store's first operation.
+    pub derived_vectors: Option<Arc<dyn crate::librarian::derived_vectors::DerivedVectorsFactory>>,
     /// Resolved at server startup from the process cwd. `None` when the cwd
     /// lies outside every configured workspace root; tools then fall back to
     /// workspace-wide scope and surface a hint in their response.
@@ -130,7 +134,118 @@ pub struct ToolContext {
     /// call `ctx.progress.as_ref()`"*, which was true of core tools and impossible here
     /// until this field existed.
     pub progress: Option<Arc<crate::tools::progress::ProgressReporter>>,
+    /// Whether a read may come from the checkout's derived index (E4a-R4). Chosen by
+    /// construction, never by a fallback after a failure: `Checkout` in every production
+    /// context, the MCP server's and the CLI's (E4c1-R7), `Absent` by default in tests.
+    /// [`derived_checkout`] says whether a call reads the derived index.
+    pub derived: DerivedSource,
+    /// The `tool_timeout_secs` of the project this call resolves to (`config/project.rs`), the
+    /// server's own bound on the call: a fan-out over the member checkouts of a wider scope waits
+    /// half of it (E4b2-R10, `derived::fanout::fanout_budget`). The adapter sets it per call from
+    /// the project the server reads its timeout from; the default where none resolves.
+    pub tool_timeout_secs: u64,
+    /// The rollback switch of the derived write arm (E6a-R1): `true` closes [`derived_writes_open`]
+    /// for every call of this context, so a write takes the old arm. Resolved once from
+    /// `CODESCOUT_DERIVED_WRITES` where the production context is built
+    /// ([`LibrarianEnv::from_env`](crate::librarian::LibrarianEnv::from_env), through
+    /// [`derived_writes_switch_is_off`]) and never re-read per call; `false` by default.
+    pub derived_writes_off: bool,
 }
+
+/// Where a librarian read may come from, fixed when the [`ToolContext`] is built.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum DerivedSource {
+    /// The current project's checkout, when its repository has opted in ([`derived_checkout`]).
+    Checkout,
+    /// The old catalog only.
+    Absent,
+}
+
+/// The current project, when a read of `ctx` comes from its checkout's derived index: `ctx` was
+/// built with [`DerivedSource::Checkout`], there is a current project, its `git_root` opens as a
+/// git repository, and the root `.gitignore` committed at `HEAD` has a line equal to
+/// [`IGNORE_LINE`] once its trailing whitespace is trimmed (E4a-R4, E4a-R17). Otherwise `None`,
+/// and the call reads the old catalog: a repository that has not committed the line (no cutover
+/// has run there) has not opted in, and neither has one with an unborn `HEAD`, no `.gitignore` at
+/// `HEAD`, or one that is not UTF-8. A `git_root` with no repository at it (git2's `NotFound`;
+/// the repository is not searched for upward) is no checkout.
+///
+/// The opt-in is the committed line, not what git ignores: libgit2's ignore rules also read the
+/// repository's `info/exclude` and the machine's global excludes, so two clones at one commit
+/// could disagree on which store answers. The checkout guard in `open_fresh` still refuses a
+/// catalog path that git does not ignore.
+///
+/// A repository that git cannot open, or whose `HEAD` or committed `.gitignore` git cannot read,
+/// for any other reason is a recoverable refusal that names no absolute path, never a switch to
+/// the old catalog; a write result ([`derived_checkout_for_result`]) and a semantic read
+/// ([`derived_checkout_for_semantic`]) read that error as the old path instead. Takes no catalog
+/// lock. The opt-in itself is [`opted_in`], which the members of a wider scope share (E4b2-R9).
+///
+/// [`IGNORE_LINE`]: crate::librarian::derived::guard::IGNORE_LINE
+/// [`opted_in`]: crate::librarian::derived::guard::opted_in
+pub(crate) fn derived_checkout(
+    ctx: &ToolContext,
+) -> Result<Option<&crate::librarian::current_project::CurrentProject>> {
+    if ctx.derived != DerivedSource::Checkout {
+        return Ok(None);
+    }
+    let Some(project) = ctx.current_project.as_deref() else {
+        return Ok(None);
+    };
+    Ok(crate::librarian::derived::guard::opted_in(&project.git_root)?.then_some(project))
+}
+
+/// The value of `CODESCOUT_DERIVED_WRITES` that closes the derived write arm: `0`, and nothing else
+/// (E6a-R1). Pure over its argument so the rule is a unit test and no test mutates the process
+/// environment; [`LibrarianEnv::from_env`](crate::librarian::LibrarianEnv::from_env) reads the
+/// variable once and stores the answer in [`ToolContext::derived_writes_off`].
+pub(crate) fn derived_writes_switch_is_off(value: Option<&str>) -> bool {
+    value == Some("0")
+}
+
+/// The write gate (E6a-R1): the current project when a write of `ctx` takes the derived arm.
+///
+/// `Some` exactly when the rollback switch is not set ([`ToolContext::derived_writes_off`]) and
+/// [`derived_checkout`] is `Some`. A checkout whose opt-in cannot be read (git cannot open the
+/// repository, or read its `HEAD` or committed `.gitignore`) has not shown an opt-in: the error is
+/// logged and the write reads it as "not opted in", so it takes the old arm as before this gate
+/// existed. A read refuses instead (`derived_checkout`), because a read has no old arm to fall back
+/// on that agrees with the derived one; a write that cannot tell leaves the checkout as it was.
+/// Takes no catalog lock.
+///
+/// Once the gate is open, a derived index that cannot be read refuses the write
+/// ([`write_target::resolve_for_write`]) and never falls back: a fallback would mix stores.
+pub(crate) fn derived_writes_open(
+    ctx: &ToolContext,
+) -> Result<Option<&crate::librarian::current_project::CurrentProject>> {
+    if ctx.derived_writes_off {
+        return Ok(None);
+    }
+    match derived_checkout(ctx) {
+        Ok(project) => Ok(project),
+        Err(e) => {
+            tracing::warn!("a write takes the old arm: the opt-in could not be read: {e:#}");
+            Ok(None)
+        }
+    }
+}
+
+/// Refuse a tracker `id`, found by `find` at `rel_path`, that the old catalog holds no row for: a
+/// document of the checkout's derived index that no reindex has recorded yet. The scans that call
+/// this (`legibility_scan`, `audit_doc_refs`) read and write the tracker's augmentation, which
+/// lives in the old catalog, so the remedy is `reindex` (E4a-R10). The catalog lock is held for
+/// the one lookup only, never across an `.await`.
+pub(crate) fn refuse_without_old_row(ctx: &ToolContext, id: &str, rel_path: &str) -> Result<()> {
+    let has_row = crate::librarian::catalog::artifact::get(&ctx.catalog.lock(), id)?.is_some();
+    if has_row {
+        return Ok(());
+    }
+    Err(LibrarianRecoverableError::new(format!(
+        "{rel_path} is a document of this checkout, but the catalog this scan writes has no row \
+         for it yet; run librarian(action=\"reindex\"), then retry"
+    )))
+}
+
 #[cfg(test)]
 pub(crate) struct TestToolContextBuilder {
     catalog: Catalog,
@@ -139,11 +254,15 @@ pub(crate) struct TestToolContextBuilder {
     umbrellas: Vec<crate::librarian::workspace::Umbrella>,
     embedding: Option<Arc<crate::librarian::embedding::EmbeddingService>>,
     artifact_store: Option<Arc<dyn crate::librarian::artifact_store::ArtifactVectorStore>>,
+    derived_vectors: Option<Arc<dyn crate::librarian::derived_vectors::DerivedVectorsFactory>>,
     current_project: Option<Arc<crate::librarian::current_project::CurrentProject>>,
     /// `None` means "inherit the machine's", which is right for the ~100 tests that
     /// do not care. The temp-guard wiring tests set it, because inheriting is
     /// exactly what made them fail from a cwd under `/tmp`.
     temp_guard: Option<crate::librarian::tools::temp_write_guard::TempGuardEnv>,
+    derived: DerivedSource,
+    tool_timeout_secs: u64,
+    derived_writes_off: bool,
 }
 
 #[cfg(test)]
@@ -156,8 +275,12 @@ impl TestToolContextBuilder {
             umbrellas: vec![],
             embedding: None,
             artifact_store: None,
+            derived_vectors: None,
             current_project: None,
             temp_guard: None,
+            derived: DerivedSource::Absent,
+            tool_timeout_secs: crate::config::project::DEFAULT_TOOL_TIMEOUT_SECS,
+            derived_writes_off: false,
         }
     }
 
@@ -202,6 +325,26 @@ impl TestToolContextBuilder {
         self
     }
 
+    /// Build the context with [`DerivedSource::Checkout`], as the MCP server builds it. A test that
+    /// sets this reads the current project's derived index, so its project must be a temp directory
+    /// that is its own git repository: anything else can index whatever repository lies above it.
+    pub(crate) fn with_derived_reads(mut self) -> Self {
+        self.derived = DerivedSource::Checkout;
+        self
+    }
+    /// Close the derived write gate, as `CODESCOUT_DERIVED_WRITES=0` does in production (E6a-R1): a
+    /// value on the context, so no test touches the process environment.
+    pub(crate) fn with_derived_writes_off(mut self) -> Self {
+        self.derived_writes_off = true;
+        self
+    }
+
+    /// The project's `tool_timeout_secs` instead of the default: a fan-out waits half of it.
+    pub(crate) fn with_tool_timeout_secs(mut self, secs: u64) -> Self {
+        self.tool_timeout_secs = secs;
+        self
+    }
+
     /// The fields existed from the start; only these setters were missing, which is
     /// why `reindex`'s embedding paths had no coverage at this layer — its own test
     /// says so: *"`TestToolContextBuilder` has no `with_embedding` setter today"*.
@@ -227,6 +370,15 @@ impl TestToolContextBuilder {
         self.artifact_store = Some(store);
         self
     }
+    /// The derived-vector factory, set apart from `with_artifact_store`: a test that wants one
+    /// need not build the other.
+    pub(crate) fn with_derived_vectors(
+        mut self,
+        factory: Arc<dyn crate::librarian::derived_vectors::DerivedVectorsFactory>,
+    ) -> Self {
+        self.derived_vectors = Some(factory);
+        self
+    }
 
     pub(crate) fn build(self) -> ToolContext {
         ToolContext {
@@ -241,6 +393,7 @@ impl TestToolContextBuilder {
             rules: Arc::new(self.rules),
             embedding: self.embedding,
             artifact_store: self.artifact_store,
+            derived_vectors: self.derived_vectors,
             current_project: self.current_project,
             temp_guard: self
                 .temp_guard
@@ -249,6 +402,9 @@ impl TestToolContextBuilder {
             // `ProgressReporter::with_sink` and set this field; the ~100 that do not
             // care get the production shape for a client that sent no token.
             progress: None,
+            derived: self.derived,
+            tool_timeout_secs: self.tool_timeout_secs,
+            derived_writes_off: self.derived_writes_off,
         }
     }
 }
@@ -347,24 +503,36 @@ pub(crate) fn arm_write_roots(
 ///
 /// On Unix `\` is a legal filename byte, so only the trailing separator is
 /// trimmed there — rewriting separators would corrupt real names.
+// One `let` per platform, then the value: a tail block cannot carry a `cfg`.
+#[allow(clippy::let_and_return)]
 fn comparable_path(path: &std::path::Path) -> Vec<u8> {
     #[cfg(windows)]
-    let normalized: Vec<u8> = windows_comparable(&path.to_string_lossy()).into_bytes();
+    let out = windows_comparable_bytes(path);
     // On Unix the comparison is over the RAW bytes: a lossy UTF-8 conversion maps every invalid
     // byte to U+FFFD, so the roots `n\xff` and `n\xfe` compared equal and one "contained" the
     // other's rows.
     #[cfg(not(windows))]
-    let normalized: Vec<u8> = {
+    let out = {
         use std::os::unix::ffi::OsStrExt;
-        path.as_os_str().as_bytes().to_vec()
+        trim_trailing_separators(path.as_os_str().as_bytes().to_vec())
     };
-
-    // Trim trailing separators so `C:/proj/` and `C:/proj` compare equal.
-    let mut out = normalized;
-    while out.last() == Some(&b'/') {
-        out.pop();
-    }
     out
+}
+
+/// What [`comparable_path`] runs on Windows, as a plain function so a test on any host checks the
+/// Windows spellings through the code production runs (E4d Task 3c): [`windows_comparable`] over
+/// the lossy string, trailing separators trimmed.
+#[cfg(any(windows, test))]
+fn windows_comparable_bytes(path: &std::path::Path) -> Vec<u8> {
+    trim_trailing_separators(windows_comparable(&path.to_string_lossy()).into_bytes())
+}
+
+/// `bytes` with its trailing `/` removed, so `C:/proj/` and `C:/proj` compare equal.
+fn trim_trailing_separators(mut bytes: Vec<u8>) -> Vec<u8> {
+    while bytes.last() == Some(&b'/') {
+        bytes.pop();
+    }
+    bytes
 }
 
 /// The Windows half of [`comparable_path`], on a string: `\` becomes `/` and a leading `//?/`
@@ -478,6 +646,151 @@ fn rel_path_below(root: &str, full: &str, windows: bool) -> Option<String> {
         .strip_prefix(root.trim_end_matches('/'))?
         .strip_prefix('/')?;
     (!rel.is_empty()).then(|| rel.to_string())
+}
+
+/// Where the document at `full` sits, as a write result names it: the root that holds it and its
+/// path below that root (`/`-separated; E4c1-R4). The root is the first of `managed_roots` that
+/// holds the file: the session's git root, then its project path, then the workspace roots, so
+/// in an ordinary session `rel_path` is git-root-relative. Read as every other write reads it
+/// (`root_and_rel_path`). `None` when no managed root holds the path or its spelling is not
+/// UTF-8 (the answer is advisory: a write that has already happened is never refused for it).
+pub(crate) fn written_location(
+    ctx: &ToolContext,
+    full: &std::path::Path,
+) -> Option<(std::path::PathBuf, String)> {
+    root_and_rel_path(&managed_roots(ctx), full).ok().flatten()
+}
+
+/// The key of the document at `rel_path` below the git root `root`, `None` when its file name
+/// gives none or the repository's key-space file puts it outside the key space (the scanner
+/// skips such a file, so no read could answer with a key). The grammar is
+/// `identity::key::key_of`'s alone. An unreadable key-space file leaves the key out: this
+/// answer follows a write that has happened and cannot refuse it.
+pub(crate) fn key_below(root: &std::path::Path, rel_path: &str) -> Option<String> {
+    use crate::librarian::identity::{key::key_of, key_space};
+    let space = key_space::load(root).ok()?;
+    if space.is_outside(rel_path) {
+        return None;
+    }
+    key_of(rel_path).ok().map(|k| k.as_str().to_owned())
+}
+/// The project whose derived path a write result follows (E4c2-R6): [`derived_checkout`], asked
+/// after the write has landed. An error (git cannot open the repository, or read its `HEAD` or
+/// committed `.gitignore`) is logged and read as the old path: a landed write is never refused for
+/// its answer, and the old names (`id`, `abs_path`) stay true when the rule cannot be applied.
+pub(crate) fn derived_checkout_for_result(
+    ctx: &ToolContext,
+) -> Option<&crate::librarian::current_project::CurrentProject> {
+    match derived_checkout(ctx) {
+        Ok(project) => project,
+        Err(e) => {
+            tracing::warn!("a write result names its document the old way: {e:#}");
+            None
+        }
+    }
+}
+/// The project whose derived vectors a semantic read takes (`find` with `semantic`, `context` with
+/// a `topic`): [`derived_checkout`], with an error (git cannot open the repository, or read its
+/// `HEAD` or committed `.gitignore`) logged and read as not derived. The call then answers on the
+/// old catalog's semantic path, as for a checkout that has not opted in, where a refusal would
+/// leave the caller with no answer at all.
+pub(crate) fn derived_checkout_for_semantic(
+    ctx: &ToolContext,
+) -> Option<&crate::librarian::current_project::CurrentProject> {
+    match derived_checkout(ctx) {
+        Ok(project) => project,
+        Err(e) => {
+            tracing::warn!("a semantic read takes the old catalog's vectors: {e:#}");
+            None
+        }
+    }
+}
+
+/// The names a write result shows on the derived path of `project` for the document it wrote at
+/// `full` (E4c2-R3, R6): its `rel_path` below the first managed root that holds it
+/// ([`written_location`]), the key the scanner gives it ([`key_below`]), and whether the result
+/// keeps `id`. It does when the key is null (a); when the file lies outside the session's git root,
+/// so it belongs to another repository (c); and otherwise by one listing of the key's holders over
+/// `project.git_root` ([`key_holders_in_checkout`], never the project folder, which git refuses to
+/// list from). The result drops `id` only when the written file, by its path below the git root,
+/// is the one holder: another holder (b), a listing that fails, or a listing the written file is
+/// not in (git ignores it, or it lies in a nested repository, so no read finds it by its key and
+/// the key names another document or none) keeps it (d).
+///
+/// `key_is_unique`: the caller has already refused every other listed holder of the key (the
+/// lifecycle entry and collection creates, `check_key`; a parallel create can pass the same check,
+/// docs/issues/2026-11-14-lifecycle-create-checks-key-uniqueness-then-writes-so-parallel-creates-can-share-a-key.md),
+/// so nothing is listed; the one question
+/// left, whether git lists the new file at all, is asked of the ignore rules in process
+/// ([`git_ignores`]), and an ignored file keeps `id`. `None` when no managed root holds `full`; the
+/// result then keeps its old names.
+///
+/// [`key_holders_in_checkout`]: crate::librarian::lifecycle::scan::key_holders_in_checkout
+pub(crate) fn written_names(
+    ctx: &ToolContext,
+    project: &crate::librarian::current_project::CurrentProject,
+    full: &std::path::Path,
+    key_is_unique: bool,
+) -> Option<derived_read::DocNames> {
+    use crate::librarian::identity::key::{components, Key};
+    use crate::librarian::lifecycle::scan::key_holders_in_checkout;
+    let (root, rel_path) = written_location(ctx, full)?;
+    let key = key_below(&root, &rel_path);
+    let names =
+        derived_read::DocNames::new(rel_path, key).foreign(!full.starts_with(&project.git_root));
+    if names.needs_id {
+        return Some(names);
+    }
+    let Some(key) = names.key.as_deref().and_then(|k| Key::parse(k).ok()) else {
+        return Some(names.unsure());
+    };
+    // The path git lists the written file under: relative to the git root, `/`-separated. The
+    // managed-root-relative `rel_path` is not it when a workspace root sits below the git root.
+    let Some(own) = full
+        .strip_prefix(&project.git_root)
+        .ok()
+        .and_then(std::path::Path::to_str)
+        .map(|rel| components(rel).join("/"))
+    else {
+        return Some(names.unsure());
+    };
+    if key_is_unique {
+        return Some(match git_ignores(&project.git_root, &own) {
+            Some(false) => names,
+            _ => names.unsure(),
+        });
+    }
+    Some(match key_holders_in_checkout(&project.git_root, &key) {
+        Ok(holders) if holders.contains(&own) => names.shared(holders.len()),
+        Ok(_) => names.unsure(),
+        Err(e) => {
+            tracing::warn!(
+                "a write result keeps `id`: the holders of the key `{key}` cannot be listed: {e:#}"
+            );
+            names.unsure()
+        }
+    })
+}
+
+/// Whether the repository at `git_root` ignores the untracked file at `rel_path` (below the git
+/// root, `/`-separated), by libgit2's ignore rules: the `.gitignore` files, `info/exclude` and the
+/// configured excludes file, as `git ls-files --exclude-standard` reads them. In process: no git
+/// child and no listing. `None` when the repository cannot be opened or the rules cannot be read,
+/// with the error logged. For a file a write has just created (so untracked), "not ignored" is
+/// "git lists it", except inside a nested repository, which git does not descend into and this
+/// does not see (docs/issues/2026-11-20-a-lifecycle-create-in-a-nested-repository-drops-id-so-its-key-addresses-nothing.md).
+fn git_ignores(git_root: &std::path::Path, rel_path: &str) -> Option<bool> {
+    let ignored = git2::Repository::open(git_root)
+        .and_then(|repo| repo.is_path_ignored(std::path::Path::new(rel_path)));
+    match ignored {
+        Ok(ignored) => Some(ignored),
+        Err(e) => {
+            tracing::warn!(
+                "a write result keeps `id`: the ignore rules for `{rel_path}` cannot be read: {e}"
+            );
+            None
+        }
+    }
 }
 
 /// The actions a tool's callable schema accepts: its `action` enum (the full callable list,
@@ -645,6 +958,19 @@ pub(crate) mod lifecycle_anchors;
 // Not a registered `Tool`: the entry table of `get` on a lifecycle collection readme, called from
 // `get::call`.
 pub(crate) mod get_table;
+// Not a registered `Tool`: the subject of `get` over the checkout's derived index, called from
+// `get::call`.
+pub(crate) mod get_derived;
+// Not a registered `Tool`: the subject of a derived read that takes a document key (`event_list`,
+// `graph`, `state_at`), called from those tools; `reference_of` is also read by the consumers
+// outside `librarian` that name a document from a result (`memory`'s boxes, the CLI's renderers).
+pub(crate) mod derived_read;
+// Not a registered `Tool`: the page of a structured `find` at scope `project` over the checkout's
+// derived index, called from `find::call`.
+pub(crate) mod find_derived;
+// Not a registered `Tool`: the page of a semantic `find` at scope `project` or `repo` over the
+// checkout's derived index and its vector store (E5a-R6), called from `find::call`.
+pub(crate) mod find_semantic_derived;
 pub mod update;
 
 pub mod link;
@@ -663,6 +989,8 @@ pub mod workspace_state_at;
 pub mod timeline;
 
 pub mod reindex;
+/// The derived phase of `reindex`: the checkout's derived chunks into its vector store.
+pub mod reindex_derived;
 /// Reader for the progress `reindex` publishes. Ships with it, never after it —
 /// a published counter nothing can read is the "alarm nothing reaches" defect.
 pub mod status;
@@ -698,6 +1026,13 @@ pub mod librarian;
 pub mod merge_worktree;
 pub(crate) mod worktree;
 
+// Not a registered `Tool`: the write-key resolver of the derived write arm (E6a-R2, R3), called by
+// each verb that has a derived arm once `derived_writes_open` says it runs.
+pub(crate) mod write_target;
+// Not a registered `Tool`: the one old-catalog row a derived write keeps in step (E6a-R4), called by
+// each derived write that has a file to refresh.
+pub(crate) mod old_row;
+
 // Not a registered `Tool` — an internal prevention guard (refuse
 // temp-workspace writes into the real catalog) consumed by `create`/`reindex`.
 pub(crate) mod temp_write_guard;
@@ -730,8 +1065,21 @@ pub(crate) mod testfixture;
 /// Entry mode of `create` (see `create_lifecycle`).
 #[cfg(test)]
 mod create_lifecycle_tests;
+
+/// `create` results and the routed writes name the document by location (E4c-1 Task 2).
+#[cfg(test)]
+mod create_rel_path_tests;
 #[cfg(test)]
 mod readme_extra_key_tests;
+/// On the derived path the write results name a document by key, keeping `id` only where the key
+/// cannot address it (E4c-2 Task 5).
+#[cfg(test)]
+mod write_result_derived_tests;
+
+/// The G6 sweep: no derived-path output names a document by a 16-hex id or an absolute path
+/// outside its allowlist (E4c-2 Task 7).
+#[cfg(test)]
+mod g6_sweep_tests;
 
 /// `update` on a lifecycle entry (see `lifecycle_update`).
 #[cfg(test)]
@@ -740,6 +1088,14 @@ mod lifecycle_update_tests;
 /// `update` by a main-checkout id in a worktree session names the row it wrote.
 #[cfg(test)]
 mod update_worktree_target_tests;
+
+/// The derived arm of `doc(update)`: the file, the row at its path, the worktree, `field_patch`.
+#[cfg(test)]
+mod update_derived_tests;
+
+/// The derived arm of `doc(delete)`: the file, the row at its own path, the worktree, the vectors.
+#[cfg(test)]
+mod delete_derived_tests;
 
 /// The dispatcher's write actions, by a main-checkout id in a worktree session, name the id passed.
 #[cfg(test)]
@@ -1203,7 +1559,7 @@ mod required_param_routing_tests {
             mode: Option<Mode>,
         }
         const REQUIRED: &str = "doc(action=\"probe\") requires 'id'";
-        const HINT: &str = "e.g. doc(action=\"probe\", id=\"<16-hex>\").";
+        const HINT: &str = "e.g. doc(action=\"probe\", id=\"<key>\").";
         let refuse = |args: serde_json::Value, required: &str| -> RecoverableError {
             let e = serde_json::from_value::<Probe>(args).unwrap_err();
             deser_error(e, "probe", required, HINT)
@@ -1264,6 +1620,147 @@ mod required_param_routing_tests {
         assert!(r
             .to_string()
             .starts_with("doc(action=\"probe\"): invalid type"));
+    }
+    /// E4c2-R9: every corrected call a refusal shows for an action that takes a document shows a
+    /// key, `id="<key>"` (`src_id`/`dst_id` for `link`), never `<16-hex>`, and says that `find`
+    /// gives the key where it sends the caller there; `graft` takes 16-hex ids only and keeps its
+    /// example (I8). One row per hint text: the deserialisation hints, the second `state_at` hint,
+    /// and the two flatteners of `artifact.rs`.
+    #[tokio::test]
+    async fn deser_hints_show_a_key_example_except_graft() {
+        use crate::librarian::tools::artifact::Artifact;
+        let c = TestToolContextBuilder::new(Catalog::open_in_memory().unwrap()).build();
+        const ID: &str = "0000000000000000";
+        let hint_of = |name: &str, e: anyhow::Error| -> String {
+            if let Some(r) = e.downcast_ref::<RecoverableError>() {
+                return r.hint().unwrap_or_default().to_string();
+            }
+            match e.downcast_ref::<LibrarianRecoverableError>() {
+                Some(r) => r.hint.clone().unwrap_or_default(),
+                None => panic!("{name}: not a recoverable refusal: {e:#}"),
+            }
+        };
+
+        // (the action, the field its example fills, the refusal)
+        let cases: Vec<(&str, &[&str], anyhow::Error)> = vec![
+            ("get", &["id"], get::call(&c, json!({})).await.unwrap_err()),
+            (
+                "graph",
+                &["id"],
+                graph::call(&c, json!({})).await.unwrap_err(),
+            ),
+            (
+                "state_at",
+                &["id"],
+                state_at::call(&c, json!({})).await.unwrap_err(),
+            ),
+            (
+                "state_at",
+                &["id"],
+                state_at::call(&c, json!({"id": ID})).await.unwrap_err(),
+            ),
+            (
+                "event_list",
+                &["id"],
+                timeline::call(&c, json!({})).await.unwrap_err(),
+            ),
+            (
+                "append_entry",
+                &["id"],
+                append_entry::call(&c, json!({"id": ID})).await.unwrap_err(),
+            ),
+            (
+                "augment",
+                &["id"],
+                augment::call(&c, json!({})).await.unwrap_err(),
+            ),
+            (
+                "delete",
+                &["id"],
+                delete::call(&c, json!({})).await.unwrap_err(),
+            ),
+            (
+                "event_create",
+                &["id"],
+                event_create::call(&c, json!({"artifact_id": ID}))
+                    .await
+                    .unwrap_err(),
+            ),
+            (
+                "link",
+                &["src_id", "dst_id"],
+                link::call(&c, json!({"src_id": ID})).await.unwrap_err(),
+            ),
+            ("move", &["id"], mv::call(&c, json!({})).await.unwrap_err()),
+            (
+                "gather",
+                &["id"],
+                refresh::call(&c, json!({})).await.unwrap_err(),
+            ),
+            (
+                "rekey_prefix",
+                &["id"],
+                rekey_prefix::call(&c, json!({"id": ID})).await.unwrap_err(),
+            ),
+            (
+                "update",
+                &["id"],
+                update::call(&c, json!({})).await.unwrap_err(),
+            ),
+            (
+                "update_entry",
+                &["id"],
+                update_entry::call(&c, json!({"id": ID})).await.unwrap_err(),
+            ),
+            (
+                "event_create",
+                &["id"],
+                Artifact
+                    .call(&c, json!({"action": "event_create"}))
+                    .await
+                    .unwrap_err(),
+            ),
+            (
+                "augment",
+                &["id"],
+                Artifact
+                    .call(&c, json!({"action": "augment"}))
+                    .await
+                    .unwrap_err(),
+            ),
+        ];
+        assert_eq!(cases.len(), 17, "anti-vacuity: every row was built");
+
+        for (action, fields, e) in cases {
+            let hint = hint_of(action, e);
+            assert!(
+                hint.contains(&format!("doc(action=\"{action}\"")),
+                "{action}: the example is this action's: {hint}"
+            );
+            for field in fields {
+                assert!(
+                    hint.contains(&format!("{field}=\"<key>\"")),
+                    "{action}: the example fills {field} with a key: {hint}"
+                );
+            }
+            assert!(!hint.contains("<16-hex>"), "{action}: {hint}");
+            assert!(
+                !hint.to_lowercase().contains("get an id"),
+                "{action}: {hint}"
+            );
+            if hint.contains("doc(action=\"find\"") {
+                assert!(
+                    hint.contains("key from doc(action=\"find\""),
+                    "{action}: find is named as the source of the key: {hint}"
+                );
+            }
+        }
+
+        let graft = hint_of("graft", graft::call(&c, json!({})).await.unwrap_err());
+        assert!(
+            graft.contains("from_id=\"<16-hex>\"") && graft.contains("into_id=\"<16-hex>\""),
+            "graft takes 16-hex ids only: {graft}"
+        );
     }
 
     /// The case that gave `deser_error` its `duplicate field` branch, through a real action:

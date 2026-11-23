@@ -10,6 +10,11 @@ use crate::librarian::reindex_progress::{self, ReindexProgress};
 
 use super::ToolContext;
 
+/// How many entries the `embed_errors` sample shows (in the response and in the persisted
+/// `last_reindex_embed_errors_sample`), and the derived phase's `errors` with it, so the two caps
+/// cannot drift. The count beside each sample is exact.
+pub(super) const ERROR_SAMPLE: usize = 20;
+
 #[derive(Deserialize)]
 struct Args {
     repo: Option<String>,
@@ -280,7 +285,7 @@ fn project_root(ctx: &ToolContext) -> Option<std::path::PathBuf> {
 /// Scoping the lock inside this function is load-bearing, not style — the
 /// caller is an `async` loop, and a `parking_lot` guard held across an `.await`
 /// does not compile. Keeping the guard here makes that impossible by shape.
-fn publish_progress(ctx: &ToolContext, p: &ReindexProgress) {
+pub(super) fn publish_progress(ctx: &ToolContext, p: &ReindexProgress) {
     let cat = ctx.catalog.lock();
     if let Err(e) = reindex_progress::publish(&cat.conn, p) {
         tracing::warn!("publishing reindex progress failed: {e}");
@@ -828,7 +833,7 @@ pub async fn call(ctx: &ToolContext, args: Value) -> Result<Value> {
     // docs/issues/archive/2026-08-26-catalog-reindex-fails-closed-on-embedding-error.md
     if want_embeddings {
         let cat = ctx.catalog.lock();
-        let embed_error_sample: Vec<&String> = embed_errors.iter().take(20).collect();
+        let embed_error_sample: Vec<&String> = embed_errors.iter().take(ERROR_SAMPLE).collect();
         crate::librarian::catalog::gc::set_meta(
             &cat.conn,
             "last_reindex_embed_error_count",
@@ -840,6 +845,43 @@ pub async fn call(ctx: &ToolContext, args: Value) -> Result<Value> {
             &serde_json::to_string(&embed_error_sample)?,
         )?;
     }
+
+    // The derived phase (E5a): after the old phase, which it leaves exactly as it was. It runs for
+    // a checkout that has opted in to the derived index, at a scope that names that one checkout,
+    // with an embedder and a derived store attached; at scope `umbrella` it runs for each opted-in
+    // member in turn (E5c-R4, `derived_embed` is then `{members, not_opted_in}`), and scope `all`
+    // has none (its targets are the workspace roots, not checkouts); otherwise `derived_embed` is
+    // absent and the output is the old phase's alone. A phase that cannot start, and an opt-in that cannot be
+    // read (git cannot open the repository, or read its `HEAD` or committed `.gitignore`), are
+    // reported in `derived_embed.errors`, never as a failed reindex: the old phase's writes are
+    // committed by now, and its counts must reach the caller (the reason `embed_errors` collects
+    // rather than propagates).
+    let derived_embed = match (
+        effective_scope,
+        ctx.embedding.as_ref(),
+        ctx.derived_vectors.as_ref(),
+    ) {
+        (Scope::Project | Scope::Repo, Some(svc), Some(_)) => match super::derived_checkout(ctx) {
+            Ok(Some(project)) => Some(serde_json::to_value(
+                super::reindex_derived::run(ctx, project, svc, a.reembed.unwrap_or(false))
+                    .await
+                    .unwrap_or_else(|e| {
+                        super::reindex_derived::DerivedEmbedReport::did_not_run(&e)
+                    }),
+            )?),
+            Ok(None) => None,
+            Err(e) => Some(serde_json::to_value(
+                super::reindex_derived::DerivedEmbedReport::did_not_run(&e),
+            )?),
+        },
+        (Scope::Umbrella, Some(svc), Some(_)) => {
+            match super::reindex_derived::run_umbrella(ctx, svc, a.reembed.unwrap_or(false)).await {
+                Some(report) => Some(serde_json::to_value(report)?),
+                None => None,
+            }
+        }
+        _ => None,
+    };
 
     let unknown_count = all_unknown_ids.len();
     const UNKNOWN_SAMPLE: usize = 20;
@@ -915,7 +957,7 @@ pub async fn call(ctx: &ToolContext, args: Value) -> Result<Value> {
             svc.cache_status()
         });
 
-    Ok(json!({
+    let mut out = json!({
         "added": total_added,
         "updated": total_updated,
         "removed": total_removed,
@@ -1001,7 +1043,7 @@ pub async fn call(ctx: &ToolContext, args: Value) -> Result<Value> {
         "embed_error_count": embed_errors.len(),
         // Capped at the same 20 as `unknown_sample`, and for the same reason: one
         // entry per queued artifact could be thousands. The COUNT is exact.
-        "embed_errors": embed_errors.iter().take(20).collect::<Vec<_>>(),
+        "embed_errors": embed_errors.iter().take(ERROR_SAMPLE).collect::<Vec<_>>(),
         "vector_delete_error_count": vector_delete_errors.len(),
         // Capped at 20 like `embed_errors`; the COUNT is exact.
         "vector_delete_errors": vector_delete_errors.iter().take(20).collect::<Vec<_>>(),
@@ -1061,7 +1103,11 @@ pub async fn call(ctx: &ToolContext, args: Value) -> Result<Value> {
             Scope::All => "all",
         },
         "targets": targets.iter().map(|p| p.display().to_string()).collect::<Vec<_>>(),
-    }))
+    });
+    if let Some(report) = derived_embed {
+        out["derived_embed"] = report;
+    }
+    Ok(out)
 }
 
 #[cfg(test)]
@@ -3935,8 +3981,12 @@ mod tests {
             rules: ctx_all.rules.clone(),
             temp_guard: ctx_all.temp_guard.clone(),
             progress: None,
+            derived: crate::librarian::tools::DerivedSource::Absent,
+            tool_timeout_secs: crate::config::project::DEFAULT_TOOL_TIMEOUT_SECS,
+            derived_writes_off: false,
             embedding: None,
             artifact_store: None,
+            derived_vectors: None,
             current_project: Some(Arc::new(
                 crate::librarian::current_project::CurrentProject {
                     abs_path: root.join("p1"),
@@ -4171,5 +4221,182 @@ mod tests {
                 .unwrap()
         };
         assert_eq!(min_order, 0, "oldest commit should have topo_order=0");
+    }
+    // ---------------------------------------------------------------------------------------------
+    // E5c Task 3: `reindex` at scope `umbrella` runs the derived phase per opted-in member (R4).
+    // ---------------------------------------------------------------------------------------------
+
+    /// A factory with one in-memory store per checkout root, recording which roots asked, and
+    /// refusing the roots in `refuse`.
+    struct PerRootFactory {
+        stores: parking_lot::Mutex<
+            Vec<(
+                std::path::PathBuf,
+                Arc<crate::librarian::derived_vectors::test_support::InMemoryDerivedStore>,
+            )>,
+        >,
+        refuse: Vec<std::path::PathBuf>,
+    }
+
+    impl PerRootFactory {
+        fn new(refuse: Vec<std::path::PathBuf>) -> Arc<Self> {
+            Arc::new(Self {
+                stores: parking_lot::Mutex::new(Vec::new()),
+                refuse,
+            })
+        }
+
+        fn roots(&self) -> Vec<std::path::PathBuf> {
+            self.stores.lock().iter().map(|(r, _)| r.clone()).collect()
+        }
+
+        fn stored(&self, root: &std::path::Path) -> usize {
+            self.stores
+                .lock()
+                .iter()
+                .find(|(r, _)| r == root)
+                .map_or(0, |(_, s)| s.chunk_ids().len())
+        }
+    }
+
+    impl crate::librarian::derived_vectors::DerivedVectorsFactory for PerRootFactory {
+        fn for_checkout(
+            &self,
+            root: &std::path::Path,
+        ) -> anyhow::Result<Arc<dyn crate::librarian::derived_vectors::DerivedVectorStore>>
+        {
+            if self.refuse.iter().any(|r| r == root) {
+                anyhow::bail!("the derived store of {} is unreadable", root.display());
+            }
+            let store = Arc::new(
+                crate::librarian::derived_vectors::test_support::InMemoryDerivedStore::new(),
+            );
+            self.stores.lock().push((root.to_path_buf(), store.clone()));
+            Ok(store)
+        }
+    }
+
+    /// An umbrella `u` of `alpha` and `beta` (opted in, directories `a-dir` and `b-dir`) and
+    /// `gamma` (not opted in), the session in `alpha`; an embedder and `factory` attached.
+    fn umbrella_fixture(
+        derived: bool,
+        factory: Option<Arc<PerRootFactory>>,
+        refuse: &[&str],
+    ) -> (
+        TempDir,
+        ToolContext,
+        Arc<PerRootFactory>,
+        Vec<std::path::PathBuf>,
+    ) {
+        use crate::librarian::tools::find_derived::find_derived_tests::{
+            base_of, in_umbrella, md, member, member_not_opted_in, umbrella_ctx,
+        };
+        let tmp = TempDir::new().unwrap();
+        let base = base_of(&tmp);
+        let doc = md("plan", "active", "A", "");
+        let alpha = member(&base, "a-dir", "alpha", &[("docs/a.md", &doc)]);
+        let beta = member(&base, "b-dir", "beta", &[("docs/b.md", &doc)]);
+        let gamma = member_not_opted_in(&base, "g-dir", "gamma");
+        let refused: Vec<_> = refuse.iter().map(|d| base.join(d)).collect();
+        let factory = factory.unwrap_or_else(|| PerRootFactory::new(refused));
+        let mut ctx = umbrella_ctx(in_umbrella(&alpha), &[&alpha, &beta, &gamma], &[], derived);
+        ctx.embedding = Some(Arc::new(
+            crate::librarian::embedding::EmbeddingService::new(
+                crate::librarian::embedding::test_support::CountingEmbedder::new(4),
+            ),
+        ));
+        ctx.derived_vectors = Some(factory.clone());
+        (tmp, ctx, factory, vec![alpha, beta, gamma])
+    }
+
+    #[tokio::test]
+    async fn an_umbrella_reindex_embeds_every_opted_in_member() {
+        let (_tmp, ctx, factory, roots) = umbrella_fixture(true, None, &[]);
+        let out = call(&ctx, json!({"scope": "umbrella"})).await.unwrap();
+        let d = &out["derived_embed"];
+        let members = d["members"].as_array().unwrap_or_else(|| panic!("{out}"));
+        let names: Vec<&str> = members
+            .iter()
+            .map(|m| m["checkout"].as_str().unwrap())
+            .collect();
+        assert_eq!(names, ["alpha", "beta"], "named by repo name: {d}");
+        for m in members {
+            let chunks = m["chunks"].as_u64().unwrap();
+            assert!(chunks > 0, "{m}");
+            assert_eq!(m["embedded"].as_u64().unwrap(), chunks, "{m}");
+            assert_eq!(m["error_count"].as_u64().unwrap(), 0, "{m}");
+        }
+        assert_eq!(d["not_opted_in"], json!(["gamma"]), "{d}");
+        let mut seen = factory.roots();
+        seen.sort();
+        let mut want = vec![roots[0].clone(), roots[1].clone()];
+        want.sort();
+        assert_eq!(
+            seen, want,
+            "the factory saw both opted-in member roots only"
+        );
+        assert!(factory.stored(&roots[0]) > 0 && factory.stored(&roots[1]) > 0);
+        assert!(
+            !d.to_string().contains('/'),
+            "no path in derived_embed: {d}"
+        );
+    }
+
+    #[tokio::test]
+    async fn an_umbrella_reindex_with_no_opted_in_member_has_no_derived_embed() {
+        use crate::librarian::tools::find_derived::find_derived_tests::{
+            base_of, in_umbrella, member_not_opted_in, umbrella_ctx,
+        };
+        let tmp = TempDir::new().unwrap();
+        let base = base_of(&tmp);
+        let one = member_not_opted_in(&base, "one", "one");
+        let two = member_not_opted_in(&base, "two", "two");
+        let build = |derived: bool| {
+            let mut ctx = umbrella_ctx(in_umbrella(&one), &[&one, &two], &[], derived);
+            ctx.embedding = Some(Arc::new(
+                crate::librarian::embedding::EmbeddingService::new(
+                    crate::librarian::embedding::test_support::CountingEmbedder::new(4),
+                ),
+            ));
+            ctx.derived_vectors = Some(PerRootFactory::new(vec![]));
+            ctx
+        };
+        let with = call(&build(true), json!({"scope": "umbrella"}))
+            .await
+            .unwrap();
+        let base_out = call(&build(false), json!({"scope": "umbrella"}))
+            .await
+            .unwrap();
+        assert!(with.get("derived_embed").is_none(), "{with}");
+        assert_eq!(with, base_out, "the output is the base's, byte for byte");
+    }
+
+    #[tokio::test]
+    async fn a_member_that_cannot_start_is_its_entrys_error() {
+        let (_tmp, ctx, factory, roots) = umbrella_fixture(true, None, &["a-dir"]);
+        let out = call(&ctx, json!({"scope": "umbrella"})).await.unwrap();
+        let members = out["derived_embed"]["members"].as_array().unwrap();
+        assert_eq!(members.len(), 2, "{out}");
+        let alpha = &members[0];
+        assert_eq!(alpha["checkout"], "alpha");
+        assert_eq!(alpha["embedded"], 0, "{alpha}");
+        assert_eq!(alpha["error_count"], 1, "{alpha}");
+        assert!(
+            alpha["errors"][0].as_str().unwrap().contains("did not run"),
+            "{alpha}"
+        );
+        let beta = &members[1];
+        assert_eq!(beta["checkout"], "beta");
+        assert!(beta["embedded"].as_u64().unwrap() > 0, "{beta}");
+        assert_eq!(beta["error_count"], 0, "{beta}");
+        assert!(factory.stored(&roots[1]) > 0, "beta is embedded");
+    }
+
+    #[tokio::test]
+    async fn scope_all_runs_no_derived_phase() {
+        let (_tmp, ctx, factory, _roots) = umbrella_fixture(true, None, &[]);
+        let out = call(&ctx, json!({"scope": "all"})).await.unwrap();
+        assert!(out.get("derived_embed").is_none(), "{out}");
+        assert!(factory.roots().is_empty(), "no store was asked for");
     }
 }

@@ -120,25 +120,41 @@ fn normalised(rel_path: &str) -> String {
 }
 
 impl KeyIndex {
+    /// The index of `docs`, each a path and its text, of which only the entry tokens it defines
+    /// count: [`KeyIndex::from_tokens`] of `(rel_path, defined_tokens(&text))`, so the two agree by
+    /// construction.
     pub fn build(this_repo: RepoName, docs: impl IntoIterator<Item = DocInput>) -> KeyIndex {
+        KeyIndex::from_tokens(
+            this_repo,
+            docs.into_iter()
+                .map(|d| (d.rel_path, defined_tokens(&d.text))),
+        )
+    }
+
+    /// The index of `docs` given as `(rel_path, tokens)`: the entry tokens each document defines,
+    /// in any order and with repeats, as [`defined_tokens`] gives them. A caller that holds the
+    /// tokens and not the text (the derived index's stored `entry` rows) builds the index
+    /// [`KeyIndex::build`] builds over the texts. The precondition of [`DocInput`] holds for the
+    /// paths.
+    pub fn from_tokens(
+        this_repo: RepoName,
+        docs: impl IntoIterator<Item = (String, Vec<String>)>,
+    ) -> KeyIndex {
         let mut invalid: Vec<(String, KeyError)> = Vec::new();
         // The tokens a document with no valid key defines: it is no candidate to cite, but it is
         // an owner, and a token with several owners is not rewritten to one of them.
         let mut invalid_tokens: Vec<(String, HashSet<String>)> = Vec::new();
         let mut valid: Vec<Doc> = Vec::new();
-        for d in docs {
-            match key_of(&d.rel_path) {
+        for (rel_path, tokens) in docs {
+            match key_of(&rel_path) {
                 Ok(key) => valid.push(Doc {
-                    tokens: defined_tokens(&d.text).into_iter().collect(),
-                    rel_path: d.rel_path,
+                    tokens: tokens.into_iter().collect(),
+                    rel_path,
                     key,
                 }),
                 Err(e) => {
-                    invalid_tokens.push((
-                        d.rel_path.clone(),
-                        defined_tokens(&d.text).into_iter().collect(),
-                    ));
-                    invalid.push((d.rel_path, e));
+                    invalid_tokens.push((rel_path.clone(), tokens.into_iter().collect()));
+                    invalid.push((rel_path, e));
                 }
             }
         }

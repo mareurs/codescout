@@ -24,7 +24,7 @@ use serde_json::Value;
 use crate::librarian::adapter::bridge_recoverable_error;
 use crate::librarian::lifecycle::anchor::Anchor;
 use crate::librarian::tools::lifecycle_anchors::write_anchors;
-use crate::librarian::tools::{all_tools, Tool, ToolContext};
+use crate::librarian::tools::{all_tools, derived_writes_open, Tool, ToolContext};
 use crate::memory::intent::boxes::DocDoor;
 
 /// The librarian `doc` tool on a command-line context, as a [`DocDoor`].
@@ -71,11 +71,109 @@ impl DocDoor for LibrarianDoor<'_> {
         &self.root
     }
     /// The in-crate writer of the anchors ([`write_anchors`]) on this door's context. Its refusal
-    /// is bridged to the host `RecoverableError`, as [`DocDoor::call`] bridges `doc`'s.
+    /// is bridged to the host `RecoverableError`, as [`DocDoor::call`] bridges `doc`'s. `id` is a
+    /// key (or a hex id) where [`DocDoor::addresses_by_key`], else an old catalog id.
     async fn set_anchors(&self, id: &str, anchors: &[Anchor]) -> Result<Value> {
         write_anchors(self.ctx, id, anchors)
             .await
             .map_err(bridge_recoverable_error)
+    }
+
+    /// `true` while the write gate of the door's context is open: the checkout has opted in to the
+    /// derived index and the rollback switch is not set ([`derived_writes_open`]).
+    fn addresses_by_key(&self) -> bool {
+        derived_writes_open(self.ctx).is_ok_and(|open| open.is_some())
+    }
+}
+
+/// Fixtures of the box verbs' tests in a linked worktree (E6a-R7): an opted-in checkout with the box
+/// `k`, a linked worktree of it, and a librarian context whose session is in the worktree and
+/// reads its derived index, as `open_ctx` builds one there.
+#[cfg(test)]
+pub(super) mod worktree_testkit {
+    use std::collections::BTreeMap;
+    use std::path::{Path, PathBuf};
+
+    use crate::librarian::tools::testfixture::derived_ctx;
+    use crate::librarian::tools::ToolContext;
+
+    /// The readme of the box `k`.
+    pub(in crate::cli::boxes) const README: &str = "docs/trackers/ledgers/k/readme.md";
+    /// The entry "Lock wait" of the box `k`, a finding.
+    pub(in crate::cli::boxes) const LOCK_WAIT: &str =
+        "docs/trackers/ledgers/k/2026-11-01-lock-wait.md";
+
+    /// The text of [`LOCK_WAIT`].
+    pub(in crate::cli::boxes) const LOCK_WAIT_TEXT: &str =
+        "---\nentry_kind: finding\ntitle: Lock wait\nstatus: open\nstatus_since: 2026-11-01\n\
+         created: 2026-11-01\n---\nmain body\n";
+
+    /// A decision of the box `k`, anchored to `src/a.rs`.
+    pub(in crate::cli::boxes) fn decision(title: &str) -> String {
+        let hash = crate::librarian::lifecycle::anchor::hash_text("pub fn a() {}\n");
+        format!(
+            "---\nentry_kind: decision\ntitle: {title}\nstatus: open\nstatus_since: 2026-11-01\n\
+             created: 2026-11-01\nanchors:\n- \"src/a.rs sha256:{hash}\"\n---\nWe chose it.\n"
+        )
+    }
+
+    /// The readme of the box `key` (`kinds` entry kinds), with `commit: <commit>` when given.
+    pub(in crate::cli::boxes) fn readme(key: &str, kinds: &str, commit: Option<&str>) -> String {
+        format!(
+            "---\nkind: collection\ntitle: {key}\nentry_kinds: [{kinds}]\n\
+             statuses: {{open: open, done: terminal, superseded: terminal, promoted: terminal}}\n\
+             initial_status: open\n{}---\nThe readme body.\n",
+            commit.map(|c| format!("commit: {c}\n")).unwrap_or_default()
+        )
+    }
+
+    pub(in crate::cli::boxes) struct Session {
+        pub(in crate::cli::boxes) _tmp: tempfile::TempDir,
+        pub(in crate::cli::boxes) main: PathBuf,
+        pub(in crate::cli::boxes) wt: PathBuf,
+        pub(in crate::cli::boxes) ctx: ToolContext,
+    }
+
+    /// An opted-in checkout that commits the box `k` (kinds `finding` and `decision`, `commit:
+    /// <commit>` when given), the anchor target `src/a.rs` and `files`, its linked worktree `feat`
+    /// (which holds the same files) and the worktree session's context.
+    pub(in crate::cli::boxes) fn session(commit: Option<&str>, files: &[(&str, &str)]) -> Session {
+        let readme = readme("k", "finding, decision", commit);
+        let mut all = vec![(README, readme.as_str()), ("src/a.rs", "pub fn a() {}\n")];
+        all.extend_from_slice(files);
+        let (tmp, main, wt, project) = crate::librarian::derived::testkit::linked_worktree(&all);
+        Session {
+            _tmp: tmp,
+            main,
+            wt,
+            ctx: derived_ctx(project, &[]),
+        }
+    }
+
+    /// Every file under `root` but the git folder, `.codescout` and `.worktrees`, by relative path:
+    /// what a checkout holds, to compare before and after a write.
+    pub(in crate::cli::boxes) fn snapshot(root: &Path) -> BTreeMap<String, Vec<u8>> {
+        fn walk(root: &Path, dir: &Path, out: &mut BTreeMap<String, Vec<u8>>) {
+            for e in std::fs::read_dir(dir).unwrap().flatten() {
+                let path = e.path();
+                let rel = path
+                    .strip_prefix(root)
+                    .unwrap()
+                    .to_string_lossy()
+                    .into_owned();
+                if [".git", ".codescout", ".worktrees"].contains(&rel.as_str()) {
+                    continue;
+                }
+                if path.is_dir() {
+                    walk(root, &path, out);
+                } else {
+                    out.insert(rel, std::fs::read(&path).unwrap());
+                }
+            }
+        }
+        let mut out = BTreeMap::new();
+        walk(root, root, &mut out);
+        out
     }
 }
 
@@ -164,6 +262,256 @@ mod tests {
                 .contains("(box `probe` declares entry_kinds: finding, question)"),
             "{refusal:?}"
         );
+    }
+    /// An opted-in checkout (a committed root `.gitignore` that holds `/.codescout/derived.db*`)
+    /// with the box `log` (a decision and a finding kind) written by hand, and a librarian context
+    /// that reads its derived index, as `open_ctx` builds one for this repository.
+    fn opted_in_checkout_with_a_box() -> (TempDir, PathBuf, ToolContext) {
+        let (tmp, root) = crate::librarian::derived::testkit::opted_in(&[(
+            "docs/trackers/ledgers/log/readme.md",
+            "---\nkind: collection\ntitle: Log\nentry_kinds: [decision, finding]\n\
+             statuses: {open: open, done: terminal}\ninitial_status: open\n---\nA box.\n",
+        )]);
+        let project = current_project::resolve(&root, &WorkspaceConfig::default()).unwrap();
+        let ctx = TestToolContextBuilder::new(Catalog::open_in_memory().unwrap())
+            .with_root(Root {
+                name: "r".into(),
+                path: root.clone(),
+            })
+            .with_current_project(Arc::new(project))
+            .with_derived_reads()
+            .build();
+        assert!(
+            crate::librarian::tools::derived_checkout(&ctx)
+                .unwrap()
+                .is_some(),
+            "precondition: the context reads the checkout's derived index"
+        );
+        (tmp, root, ctx)
+    }
+
+    /// On an opted-in checkout `doc(create)` names a new entry by `key` and `rel_path` and leaves
+    /// out `id` and `abs_path` (E4c-2). The box writes of the command line still reach it: `add`
+    /// files it and names it by its key, `now` and `close` rewrite it, `list` lists it, and the
+    /// anchors of a decision are written by the old catalog's id that `created_old_id` gives.
+    // mutation: `created_path` reads only `abs_path`; `created_old_id` reads only `id`.
+    #[tokio::test]
+    async fn box_writes_through_the_librarian_door_work_on_an_opted_in_checkout() {
+        use crate::memory::intent::boxes::{
+            box_close, created_old_id, created_path, file_entry, NewBoxEntry,
+        };
+        let (_tmp, root, ctx) = opted_in_checkout_with_a_box();
+        let door = LibrarianDoor::new(&ctx).unwrap();
+
+        let added = box_add(&door, "log", "finding", "Saw Y", "## Now\n\nold\n", None)
+            .await
+            .unwrap_or_else(|e| panic!("add on an opted-in checkout: {e:#}"));
+        let key = added["entry"]["key"].as_str().unwrap().to_string();
+        assert_eq!(
+            added["entry"]["id"],
+            json!(key),
+            "named by its key: {added}"
+        );
+        let path = root.join(added["entry"]["path"].as_str().unwrap());
+        assert!(path.is_file(), "{added}");
+
+        box_now(&door, "log", "Saw Y", "measuring")
+            .await
+            .unwrap_or_else(|e| panic!("now on an opted-in checkout: {e:#}"));
+        assert!(std::fs::read_to_string(&path)
+            .unwrap()
+            .contains("## Now\n\nmeasuring"));
+        let listed = box_list(&door, "log").await.unwrap();
+        assert_eq!(listed["count"], json!(1), "{listed}");
+        box_close(&door, "log", "Saw Y", "done", "seen")
+            .await
+            .unwrap_or_else(|e| panic!("close on an opted-in checkout: {e:#}"));
+        assert!(std::fs::read_to_string(&path)
+            .unwrap()
+            .contains("status: done"));
+
+        let created = file_entry(
+            &door,
+            "log",
+            &NewBoxEntry {
+                kind: Some("decision"),
+                title: "Pick X",
+                body: "Body.\n",
+                status: None,
+                fields: None,
+            },
+        )
+        .await
+        .unwrap();
+        assert!(
+            created.get("abs_path").is_none() && created.get("id").is_none(),
+            "precondition: the derived answer names no abs_path and no id: {created}"
+        );
+        let file = created_path(door.root(), &created);
+        assert!(Path::new(&file).is_file(), "{file}: {created}");
+        let anchor = Anchor::parse(&format!("src/a.rs#f sha256:{}", "c".repeat(64))).unwrap();
+        let done = door
+            .set_anchors(&created_old_id(door.root(), &created), &[anchor])
+            .await
+            .unwrap_or_else(|e| panic!("anchors by the old id of a derived answer: {e:#}"));
+        assert_eq!(done["anchors"], json!(1), "{done}");
+    }
+    /// An opted-in checkout with the decision box `log` and the committed file `src/a.rs` (an
+    /// anchor target), and a librarian context that reads its derived index; `writes_off` sets the
+    /// rollback switch, which closes the write gate.
+    fn anchor_checkout(writes_off: bool) -> (TempDir, PathBuf, ToolContext) {
+        let (tmp, root) = crate::librarian::derived::testkit::opted_in(&[
+            (
+                "docs/trackers/ledgers/log/readme.md",
+                "---\nkind: collection\ntitle: Log\nentry_kinds: [decision, finding]\n\
+                 statuses: {open: open, done: terminal}\ninitial_status: open\n---\nA box.\n",
+            ),
+            ("src/a.rs", "fn f() {}\n"),
+        ]);
+        let project = current_project::resolve(&root, &WorkspaceConfig::default()).unwrap();
+        let mut builder = TestToolContextBuilder::new(Catalog::open_in_memory().unwrap())
+            .with_root(Root {
+                name: "r".into(),
+                path: root.clone(),
+            })
+            .with_current_project(Arc::new(project))
+            .with_derived_reads();
+        if writes_off {
+            builder = builder.with_derived_writes_off();
+        }
+        let ctx = builder.build();
+        assert_eq!(
+            crate::librarian::tools::derived_writes_open(&ctx)
+                .unwrap()
+                .is_some(),
+            !writes_off,
+            "precondition: the write gate"
+        );
+        (tmp, root, ctx)
+    }
+
+    fn row_count(ctx: &ToolContext) -> i64 {
+        ctx.catalog
+            .lock()
+            .conn
+            .query_row("SELECT count(*) FROM artifact", [], |r| r.get(0))
+            .unwrap()
+    }
+
+    /// E6a-R4 through the real door: on an opted-in checkout the box verbs that write anchors
+    /// address the entry by the key `create` names, the file takes the anchors, and the anchor
+    /// write inserts no catalog row. `add --anchor` files the decision (its handle is the key
+    /// because the derived answer has no `id`); `reaffirm` re-writes the list by the key `find`
+    /// lists.
+    // mutation: `created_anchor_handle` returns `created_old_id` whatever the door says.
+    #[tokio::test]
+    async fn the_door_writes_anchors_by_key_on_an_opted_in_checkout() {
+        use crate::memory::intent::boxes::{created_anchor_handle, file_entry, NewBoxEntry};
+        use crate::memory::intent::decisions::{box_reaffirm, file_decision};
+        let (_tmp, root, ctx) = anchor_checkout(false);
+        let door = LibrarianDoor::new(&ctx).unwrap();
+        assert!(
+            door.addresses_by_key(),
+            "an open write gate addresses by key"
+        );
+
+        // The handle `add --anchor` and `supersede` write by: the key, since the answer has no id.
+        let created = file_entry(
+            &door,
+            "log",
+            &NewBoxEntry {
+                kind: Some("decision"),
+                title: "Pick X",
+                body: "Body.\n",
+                status: None,
+                fields: None,
+            },
+        )
+        .await
+        .unwrap();
+        assert!(created.get("id").is_none(), "precondition: {created}");
+        let key = created["key"].as_str().unwrap().to_string();
+        assert_eq!(created_anchor_handle(&door, &created), key);
+        let rows = row_count(&ctx);
+        let anchor = Anchor::parse(&format!("src/a.rs#f sha256:{}", "c".repeat(64))).unwrap();
+        let done = door
+            .set_anchors(&created_anchor_handle(&door, &created), &[anchor])
+            .await
+            .unwrap_or_else(|e| panic!("anchors by the key of a derived answer: {e:#}"));
+        assert_eq!(
+            done,
+            json!({"key": key, "rel_path": created["rel_path"], "anchors": 1}),
+            "the answer names the entry by key and rel_path"
+        );
+        assert_eq!(row_count(&ctx), rows, "the anchor write inserted no row");
+
+        // The verbs: file a second decision with an anchor, then reaffirm it with another one.
+        let filed = file_decision(
+            &door,
+            "log",
+            &NewBoxEntry {
+                kind: Some("decision"),
+                title: "Pick Y",
+                body: "Body.\n",
+                status: None,
+                fields: None,
+            },
+            &["src/a.rs".to_string()],
+        )
+        .await
+        .unwrap_or_else(|e| panic!("add --anchor on an opted-in checkout: {e:#}"));
+        assert_eq!(filed["anchors"], json!(1), "{filed}");
+        let file = root.join(filed["rel_path"].as_str().unwrap());
+        let text = std::fs::read_to_string(&file).unwrap();
+        assert!(text.contains("src/a.rs"), "{text}");
+
+        let rows = row_count(&ctx);
+        box_reaffirm(
+            &door,
+            "log",
+            "Pick Y",
+            Some(&["src/a.rs".to_string()]),
+            None,
+        )
+        .await
+        .unwrap_or_else(|e| panic!("reaffirm on an opted-in checkout: {e:#}"));
+        assert_eq!(
+            row_count(&ctx),
+            rows,
+            "reaffirm's anchor write inserted no row"
+        );
+    }
+
+    /// The twin with the write gate closed (the rollback switch): the door still addresses the
+    /// entry by the old catalog's id, as before E6a.
+    #[tokio::test]
+    async fn the_door_writes_anchors_by_the_old_id_while_the_write_gate_is_closed() {
+        use crate::memory::intent::boxes::{
+            created_anchor_handle, created_old_id, file_entry, NewBoxEntry,
+        };
+        let (_tmp, _root, ctx) = anchor_checkout(true);
+        let door = LibrarianDoor::new(&ctx).unwrap();
+        assert!(!door.addresses_by_key());
+
+        let created = file_entry(
+            &door,
+            "log",
+            &NewBoxEntry {
+                kind: Some("decision"),
+                title: "Pick X",
+                body: "Body.\n",
+                status: None,
+                fields: None,
+            },
+        )
+        .await
+        .unwrap();
+        let handle = created_anchor_handle(&door, &created);
+        assert_eq!(handle, created_old_id(door.root(), &created));
+        let anchor = Anchor::parse(&format!("src/a.rs#f sha256:{}", "c".repeat(64))).unwrap();
+        let done = door.set_anchors(&handle, &[anchor]).await.unwrap();
+        assert_eq!(done["id"], json!(handle), "the old answer: {done}");
+        assert_eq!(done["anchors"], json!(1), "{done}");
     }
 
     /// The anchor seam on the command-line door: a decision of a box takes the list, and an entry of

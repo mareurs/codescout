@@ -17,7 +17,7 @@ struct Args {
 /// [`preflight`] runs it alone so the worktree write guard can sit behind it.
 fn parse_args(args: Value) -> Result<Args> {
     serde_json::from_value(args).map_err(|e| {
-        super::deser_error(e, "link", "doc(action=\"link\") requires 'src_id', 'dst_id' and 'rel'", "e.g. doc(action=\"link\", src_id=\"<16-hex>\", dst_id=\"<16-hex>\", rel=\"supersedes\"). Both ids are 16-hex artifact ids from find/get. Most citations need no manual link - link_scan derives rel=\"cites\" from prose.")
+        super::deser_error(e, "link", "doc(action=\"link\") requires 'src_id', 'dst_id' and 'rel'", "e.g. doc(action=\"link\", src_id=\"<key>\", dst_id=\"<key>\", rel=\"supersedes\"). Each takes a key from find/get, or the 16-hex id where a key cannot name the document. Most citations need no manual link - a citation written in the prose is a rel=\"cites\" edge: a checkout with a derived index reads it from the file, any other once link_scan(write=true) materializes it.")
     })
 }
 
@@ -315,18 +315,27 @@ pub async fn call(ctx: &ToolContext, args: Value) -> Result<Value> {
                 created_at: now,
             },
         );
+        // The names below may run git; the catalog lock is not held across it.
+        drop(cat);
 
         // Deliberately not the bare `json!("ok")` of a no-echo write. The status moved on
         // a SECOND artifact that the caller never named, as a side effect of a different
         // verb — "genuinely new info" by the write-response rule, and the absence of it is
         // why this divergence went unnoticed for the length of a session.
+        let mut superseded = serde_json::Map::new();
+        superseded.insert("id".into(), json!(a.dst_id));
+        superseded.insert("status".into(), json!("superseded"));
+        superseded.insert("previous_status".into(), json!(previous_status));
+        // On the derived path the destination is named by key, with `id` only where the key
+        // cannot address it (E4c2-R6).
+        if let Some(names) = super::derived_checkout_for_result(ctx)
+            .and_then(|project| super::written_names(ctx, project, &dst.abs_path, false))
+        {
+            names.put(&mut superseded);
+        }
         return Ok(json!({
             "ok": true,
-            "superseded": {
-                "id": a.dst_id,
-                "status": "superseded",
-                "previous_status": previous_status,
-            },
+            "superseded": superseded,
             "text_twin": text_twin,
         }));
     }
@@ -463,6 +472,28 @@ mod tests {
             "the main row is merge_worktree's to move, not the link's"
         );
     }
+
+    /// E4d Task 5 (t4m4): the deser hint is static, so it must be true on both paths: a prose
+    /// citation is an edge on a derived-index checkout as written, and elsewhere only after
+    /// `link_scan(write=true)` materializes it.
+    // mutation: drop the clause naming link_scan(write=true) for a checkout without a derived index.
+    #[test]
+    fn the_deser_hint_says_when_a_prose_citation_becomes_an_edge_on_each_path() {
+        let Err(err) = parse_args(serde_json::json!({})) else {
+            panic!("an empty link call is refused");
+        };
+        let text = err
+            .downcast::<crate::tools::RecoverableError>()
+            .expect("the host RecoverableError")
+            .hint()
+            .unwrap_or_default()
+            .to_string();
+        assert!(
+            text.contains("derived index") && text.contains("link_scan(write=true)"),
+            "{text}"
+        );
+    }
+
     /// docs/issues/2026-10-24-a-worktree-supersedes-of-a-main-file-the-worktree-lacks-fails-after-forking-shadow-rows.md
     ///
     /// The destination exists in the main checkout only (untracked there, or added after the

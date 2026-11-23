@@ -126,7 +126,15 @@ def words(title):
 
 
 def relative(row):
-    """The row's path relative to the checkout; the row id when the path lies outside it."""
+    """The row's path relative to the checkout; the row id when the path lies outside it.
+
+    `rel_path` is the checkout-relative path of a row without `repo`; a row of another repository
+    (umbrella and all scopes name it in `repo`) has a `rel_path` relative to that repository, so it
+    never answers here. The old `abs_path` is the fallback, then the id.
+    """
+    rel = row.get("rel_path")
+    if isinstance(rel, str) and rel and not row.get("repo"):
+        return rel
     path = row.get("abs_path")
     if isinstance(path, str):
         for root in roots():
@@ -146,7 +154,9 @@ def citation(row):
 
 
 def is_entry(row):
-    path = row.get("abs_path")
+    path = row.get("rel_path")
+    if not (isinstance(path, str) and path):
+        path = row.get("abs_path")
     name = os.path.basename(path if isinstance(path, str) else relative(row))
     return name not in NOT_ENTRIES
 

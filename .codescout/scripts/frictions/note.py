@@ -339,18 +339,56 @@ def words(title):
     return {w for w in re.findall(r"[a-z0-9]+", title.lower()) if len(w) >= 3 and w not in STOPWORDS}
 
 
+def git_root(start):
+    """The nearest folder at or above `start` that holds `.git` (a folder, or the file of a linked
+    worktree), as `lookup_git_root` finds it in the core; `start` itself when there is none."""
+    start = os.path.realpath(start) if start else start
+    cur = start
+    while cur:
+        if os.path.exists(os.path.join(cur, ".git")):
+            return cur
+        parent = os.path.dirname(cur)
+        if parent == cur:
+            break
+        cur = parent
+    return start
+
+
+def file_path(row, root):
+    """Where the row's file is: its `abs_path`, else its `rel_path` under the git root of `root`
+    (the derived read of an opted-in checkout names a file by `rel_path`, relative to the git root,
+    and drops `abs_path`; a project can be a subfolder of its repository); None when it names
+    neither."""
+    path = row.get("abs_path")
+    if isinstance(path, str) and path:
+        return path
+    rel = row.get("rel_path")
+    if isinstance(rel, str) and rel and not row.get("repo"):
+        return os.path.join(git_root(root), rel) if root else rel
+    return None
+
+
+def ref_of(row):
+    """What names the row in the next `doc` call: its `id`, else its `key` (the derived read drops
+    `id` where the key addresses the document)."""
+    return row.get("id") or row.get("key")
+
+
 def relative(row, root):
-    """The row's path relative to the checkout; the row id when the path lies outside it."""
+    """The row's path relative to the checkout; the row id (else key) when the path lies outside it."""
+    rel = row.get("rel_path")
+    if isinstance(rel, str) and rel and not row.get("abs_path") and not row.get("repo"):
+        return rel
     path = row.get("abs_path")
     if isinstance(path, str):
         for r in roots(root):
             if path.startswith(r + "/"):
                 return path[len(r) + 1 :]
-    return str(row.get("id", "?"))
+    return str(ref_of(row) or "?")
 
 
 def is_entry(row, root):
-    path = row.get("abs_path")
+    path = file_path(row, root)
     name = os.path.basename(path if isinstance(path, str) else relative(row, root))
     return name not in NOT_ENTRIES
 

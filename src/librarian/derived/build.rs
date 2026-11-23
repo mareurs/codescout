@@ -33,7 +33,9 @@
 //!   path first in `rel_paths`: `entry_unparsed` (an entry document that does not parse as one),
 //!   `augmentation_unparseable` (an `expects_augmentation:` that does not parse), and
 //!   `sidecar_missing` and `sidecar_invalid` (a declared sidecar the commit does not hold, or one
-//!   that is refused or does not read; the sidecar's path follows the document's).
+//!   that is refused or does not read; the sidecar's path follows the document's). `origin` is
+//!   the document's `rel_path` for each of those four and NULL for `invalid_key` and
+//!   `duplicate_key`, which the whole key index decides.
 //! - `event`: one row per event section (a `###` heading followed by an event comment that reads
 //!   back), with its span: `heading_line` to `end_line`, inclusive.
 //! - `entry_doc`: one row per entry document (a frontmatter with an `entry_kind` that is present
@@ -42,7 +44,8 @@
 //!   path as read and the shape it holds (NULL columns for a bare `true`).
 //! - `skipped`: one row per `(rel_path, reason)`; a repeated pair is stored once.
 //! - `checkout`: one row; `rules_source` is always `committed+builtin`, because
-//!   `BuildInput::from_commit` is the only way outside `derived` to build an input.
+//!   `BuildInput::from_commit` is the only way outside `derived` to build an input;
+//!   `inputs_digest` is `BuildInput::inputs_digest` of the build, with the parser it ran with.
 //! - `doc_history` and `history_meta`: the history walk of the commit, and what it was walked
 //!   from (`super::history`).
 //! - `worktree_layer`: empty after every build of a commit alone;
@@ -64,6 +67,7 @@ use sha2::{Digest, Sha256};
 use super::history;
 use super::incremental::{self, CacheKey, Parsed};
 use super::scan::{blob_text, scan_commit, ScannedFile};
+use super::schema::SCHEMA_VERSION;
 use super::worktree::LayerRow;
 use crate::librarian::augmentation_sidecar::{refuse_lexical_escape, AugmentationSidecar};
 use crate::librarian::catalog::chunk::{build_chunks, ChunkRow};
@@ -74,7 +78,7 @@ use crate::librarian::classify::{
 use crate::librarian::frontmatter::{self, Frontmatter};
 use crate::librarian::identity::grammar::{extract, Citation, Reference};
 use crate::librarian::identity::index::{DocInput, IndexProblem, KeyIndex, Resolution};
-use crate::librarian::identity::key::{key_of, KeyError};
+use crate::librarian::identity::key::{key_of, Key, KeyError};
 use crate::librarian::identity::key_space::{KeySpace, KEY_SPACE_FILE_REL};
 use crate::librarian::identity::repo_name::{self, RepoName, REPO_FILE_REL};
 use crate::librarian::indexer::first_h1;
@@ -100,6 +104,14 @@ use crate::librarian::tools::link_scan::extract::entry_sections;
 /// rule of the history walk, or to `RENAME_THRESHOLD` or `RENAME_LIMIT` of `git::diff_trees`,
 /// leaves history walked under the old rule in place at the same commit unless it is bumped.
 ///
+/// The derived reader treats it as its only check of the code that wrote an index
+/// (`reader::open_fresh` rebuilds an index whose `history_meta.parser_version` differs, and
+/// otherwise keeps it at the same commit). So bump it on any change to a value the derived index
+/// stores: the parse, the history walk, the key index's problem rules, `store_document`, the
+/// `document.owner_key` column, the entry fields. A change that alters no stored value needs no
+/// bump. A stored value changed without a bump now survives every proportional refresh, until the
+/// next full build.
+///
 /// Reserving a frontmatter key (`log`, 2026-11-17) changes what an entry stores, so it needed a bump.
 pub const PARSER_VERSION: &str = "3";
 
@@ -109,7 +121,8 @@ const CHUNK_CHARS: usize = 2048;
 
 /// The repo name used when the commit holds no `.codescout/repo.toml`.
 const UNCONFIRMED_NAME: &str = "repo";
-const NAME_COMMITTED: &str = "committed";
+/// The `checkout.name_source` of a name the commit's `.codescout/repo.toml` gave.
+pub(crate) const NAME_COMMITTED: &str = "committed";
 const NAME_UNCONFIRMED: &str = "unconfirmed";
 
 /// Where the rules came from: the commit's own file, then the compiled-in defaults.
@@ -122,7 +135,7 @@ pub(super) const PARSE_NOTE_FRONTMATTER_ERROR: &str = "frontmatter_error";
 /// The tables a build rewrites. `parse_cache` is not here: it caches parse products and is no
 /// part of the answer. The history tables (`history_meta`, `doc_history`) are not here either:
 /// the history walk owns them.
-const DERIVED_TABLES: [&str; 11] = [
+pub(super) const DERIVED_TABLES: [&str; 11] = [
     "checkout",
     "document",
     "entry",
@@ -200,6 +213,88 @@ impl<'a> BuildInput<'a> {
     pub fn rules(&self) -> &[CompiledRule] {
         &self.rules
     }
+
+    /// The digest of everything besides the documents' own text that decides what a build stores:
+    /// the SHA-256 (lowercase hex) of these fields in this order, each followed by a NUL byte: the
+    /// schema version, `parser_version` (the one of the [`Parser`] the build runs with), the hash of
+    /// the rules ([`incremental::rules_hash`]), `present:<text>` or `absent` for the commit's
+    /// `.codescout/key-space.toml`, the repo name and its name source (`committed` or
+    /// `unconfirmed`). `.codescout/repo.toml` and `.codescout/librarian.toml` enter through the
+    /// name and the rules they give, and the key space through its own text, so a comment edit of
+    /// it counts as a change (the cost is one full build).
+    ///
+    /// Two inputs with one digest store the same rows from the same documents; a refresh that keeps
+    /// rows built under an older digest would keep rows built under other inputs (E4b1-R6). No path
+    /// of a clone and no commit id is part of it: two clones of one commit digest equal.
+    pub(super) fn inputs_digest(&self, parser_version: &str) -> anyhow::Result<String> {
+        let space = match blob_text(self.repo, self.commit, KEY_SPACE_FILE_REL)? {
+            Some(text) => format!("present:{text}"),
+            None => "absent".to_owned(),
+        };
+        let (name, name_source) = repo_name_of(self.repo, self.commit)?;
+        let mut hasher = Sha256::new();
+        for field in [
+            SCHEMA_VERSION.to_string().as_str(),
+            parser_version,
+            incremental::rules_hash(&self.rules).as_str(),
+            space.as_str(),
+            name.as_str(),
+            name_source,
+        ] {
+            hasher.update(field.as_bytes());
+            hasher.update([0_u8]);
+        }
+        Ok(format!("{:x}", hasher.finalize()))
+    }
+}
+
+/// How an update got the git history it stored.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
+pub enum HistoryWork {
+    /// A full walk of the first-parent line. A full build always does this.
+    #[default]
+    Walked,
+    /// The stored history was walked from this commit and kept as it is.
+    Reused,
+    /// The stored history was extended by the `commits` first-parent commits between the stored
+    /// commit and this one.
+    Extended { commits: usize },
+}
+/// Why a refresh rewrote every table instead of rereading the changed documents.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum FullReason {
+    /// A build of a commit from scratch ([`build_full`]), which never plans.
+    Build,
+    /// The index holds no `checkout` row: nothing was built into it yet.
+    NoCheckout,
+    /// The stored inputs digest ([`BuildInput::inputs_digest`]) is not the new one: the rows were
+    /// built under other rules, another key space, another repo name, schema or parser.
+    InputsChanged,
+    /// The stored commit, or its tree, or an object the diff from it reads, is not in the object
+    /// database (garbage-collected, or a partial clone).
+    CommitUnreadable,
+    /// A path of the change (either side of the diff, either working-tree layer, or a document a
+    /// changed sidecar marks) is not valid UTF-8, or holds `\` or U+FFFD: the scan spells such
+    /// names lossily, so one spelling can name two files and a reread by spelling would be wrong.
+    UnspellablePath,
+    /// The stored base changed between the plan and the write (another refresh wrote first).
+    BaseMoved,
+}
+
+/// How a refresh got the rows it stored: every table rewritten, or the changed documents reread.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum RefreshWork {
+    /// Every table rewritten, and why.
+    Full(FullReason),
+    /// The `reread` documents' paths read again; the other rows kept.
+    Incremental { reread: usize },
+}
+
+impl Default for RefreshWork {
+    /// A full build: what [`build_full`] does.
+    fn default() -> Self {
+        RefreshWork::Full(FullReason::Build)
+    }
 }
 
 /// What one build stored: the rows of each table.
@@ -215,6 +310,11 @@ pub struct BuildReport {
     /// `None` for a full build, and for an update whose diff could not be taken. Nothing stored
     /// depends on it.
     pub changes: Option<ChangeCounts>,
+    /// How the git history was obtained. Nothing stored depends on it.
+    pub history: HistoryWork,
+    /// How the rows were obtained: every table rewritten, and why, or the changed documents
+    /// reread. Nothing stored depends on it.
+    pub work: RefreshWork,
 }
 
 /// The `.md` files a git diff between two commits reports, by kind of change. A rename counts
@@ -295,9 +395,9 @@ impl Parser<'static> {
     };
 }
 
-/// The one write path of `build_full` and of the incremental update: they differ only in whether
-/// a document's parse products may come from the cache (`reuse_cache`) and in `changes`, the
-/// counts the update reports.
+/// The full write path (every table rewritten) of `build_full` and of a refresh that goes full:
+/// they differ only in whether a document's parse products may come from the cache
+/// (`reuse_cache`) and in `changes`, the counts an update reports.
 ///
 /// The key index is built over the whole tree and every document's citations are resolved
 /// against it on every call, so a document that did not change still gets the edges the new
@@ -323,8 +423,10 @@ pub(super) fn rebuild(
 /// [`rebuild`] with the scan of the commit passed in, so that a test can hand the build the same
 /// files in another order and see that nothing stored depends on it. `scan` runs once, after the
 /// repo name is read, as the scan always did; production passes [`scan_commit`] and nothing else,
-/// except [`update_with_working_tree`](super::worktree::update_with_working_tree), which passes
-/// the commit's scan with the working tree's changed markdown laid over it.
+/// except a refresh that goes full (`refresh::refresh`), which passes the commit's scan with its
+/// working-tree layer (empty for a refresh to the commit alone) laid over it.
+///
+/// It reports `work = Full(Build)`; a refresh that goes full sets its own reason on the report.
 ///
 /// `layer` is what `worktree_layer` stores: one row per working-tree file laid over the commit,
 /// and empty for a build of the commit alone.
@@ -339,9 +441,86 @@ pub(super) fn rebuild_from(
 ) -> anyhow::Result<BuildReport> {
     let (name, name_source) = repo_name_of(input.repo, input.commit)?;
 
+    // Every parse, every cache read and every sidecar read happens here and not inside the write
+    // transaction: the write lock is held for the deletes and inserts alone.
+    let prepared = prepare(conn, input, parser, reuse_cache, scan()?)?;
+
+    // `build` keeps no text, so one document's copy lives only while it is read.
+    let index = KeyIndex::build(
+        name.clone(),
+        prepared.documents.iter().map(|d| DocInput {
+            rel_path: d.rel_path.clone(),
+            text: d.text.clone(),
+        }),
+    );
+
+    let (walked, history_work) = history_step(conn, input, reuse_cache)?;
+
+    // What the rows were built under: the digest of the inputs besides the documents' own text,
+    // with the parser this build runs (a test parser has its own version).
+    let inputs_digest = input
+        .inputs_digest(parser.version)
+        .context("digesting the build's inputs")?;
+
+    let tx = conn.transaction()?;
+    for table in DERIVED_TABLES {
+        tx.execute(&format!("DELETE FROM {table}"), [])?;
+    }
+    tx.execute(
+        "INSERT INTO checkout (root, repo_name, name_source, rules_source, commit_sha, \
+         inputs_digest) VALUES (?1, ?2, ?3, ?4, ?5, ?6)",
+        params![
+            input.root.to_string_lossy(),
+            name.as_str(),
+            name_source,
+            RULES_SOURCE,
+            input.commit.id().to_string(),
+            inputs_digest
+        ],
+    )?;
+    store_layer(&tx, layer)?;
+
+    let mut report = BuildReport {
+        changes,
+        history: history_work,
+        work: RefreshWork::Full(FullReason::Build),
+        ..BuildReport::default()
+    };
+    store_prepared(&tx, &prepared, &index, true, &mut report)?;
+    incremental::sync_cache(&tx, &prepared.parsed).context("writing the parse cache")?;
+    // Under the write lock the reuse is checked again: another writer may have stored another
+    // commit's history since the check above.
+    history::settle(&tx, input.repo, input.commit, walked.as_ref())
+        .context("writing the git history")?;
+    tx.commit()?;
+    Ok(report)
+}
+
+/// What a write stores of some scanned files, made before its write transaction opens: the
+/// documents (in the order given) with their parse products, the skips (sorted), each document's
+/// augmentation row, and the problems its sidecar gives.
+pub(super) struct Prepared {
+    pub(super) documents: Vec<Document>,
+    pub(super) skipped: Vec<(String, &'static str)>,
+    /// One per document, in its order.
+    pub(super) parsed: Vec<Parsed>,
+    augmentations: Vec<Option<AugmentationRow>>,
+    sidecar_problems: Vec<ProblemRow>,
+}
+
+/// Split `files` into documents and skips, take each document's parse products from the cache
+/// (when `reuse_cache`) or parse it, and read each document's sidecar from the commit. It reads
+/// `conn` and writes nothing, so it runs before the write transaction opens.
+pub(super) fn prepare(
+    conn: &Connection,
+    input: &BuildInput,
+    parser: &Parser,
+    reuse_cache: bool,
+    files: Vec<ScannedFile>,
+) -> anyhow::Result<Prepared> {
     let mut documents: Vec<Document> = Vec::new();
     let mut skipped: Vec<(String, &'static str)> = Vec::new();
-    for file in scan()? {
+    for file in files {
         match file.text {
             Ok(text) => documents.push(Document {
                 rel_path: file.rel_path,
@@ -354,17 +533,6 @@ pub(super) fn rebuild_from(
     // Sorted by the pair: two reasons for one lossy path are two rows, in a fixed order.
     skipped.sort();
 
-    // `build` keeps no text, so one document's copy lives only while it is read.
-    let index = KeyIndex::build(
-        name.clone(),
-        documents.iter().map(|d| DocInput {
-            rel_path: d.rel_path.clone(),
-            text: d.text.clone(),
-        }),
-    );
-
-    // Every parse, and every cache read, happens here and not inside the write transaction: the
-    // write lock is held for the deletes and inserts alone.
     let rules_hash = incremental::rules_hash(&input.rules);
     let mut parsed: Vec<Parsed> = Vec::with_capacity(documents.len());
     for doc in &documents {
@@ -390,10 +558,10 @@ pub(super) fn rebuild_from(
         });
     }
 
-    // The sidecars are read here too, from the commit, before the write transaction opens: the
-    // shape is not cached (a sidecar is another blob, so an edit to it alone must be seen), and
-    // the problems this finds join the list the entry documents' problems are pushed onto below.
-    let mut document_problems: Vec<ProblemRow> = Vec::new();
+    // The sidecars are read from the commit: the shape is not cached (a sidecar is another blob,
+    // so an edit to it alone must be seen), and the problems this finds join the entry documents'
+    // problems when the rows are stored.
+    let mut sidecar_problems: Vec<ProblemRow> = Vec::new();
     let augmentations: Vec<Option<AugmentationRow>> = documents
         .iter()
         .zip(&parsed)
@@ -403,37 +571,95 @@ pub(super) fn rebuild_from(
                 input.commit,
                 doc,
                 &parsed.products.augmentation,
-                &mut document_problems,
+                &mut sidecar_problems,
             )
         })
         .collect();
+    Ok(Prepared {
+        documents,
+        skipped,
+        parsed,
+        augmentations,
+        sidecar_problems,
+    })
+}
 
-    // The git history is walked here too, before the write transaction: a walk reads the object
-    // database and takes as long as the repository is deep. An update at the commit, parse
-    // version and shallow state the stored history was walked from keeps it; `build_full` never
-    // reuses anything.
-    let walked = if reuse_cache && history::reusable(conn, input.repo, input.commit)? {
-        None
-    } else {
-        Some(history::walk(input.repo, input.commit).context("walking the git history")?)
-    };
-
-    let tx = conn.transaction()?;
-    for table in DERIVED_TABLES {
-        tx.execute(&format!("DELETE FROM {table}"), [])?;
+/// Store the rows of `prepared` and count them: each document's rows ([`store_document`], its
+/// citations resolved against `index`) and its augmentation row, the key index's own problems
+/// when `index_problems`, the problems one document alone decides, and the skips. A refresh that
+/// keeps the key index's problem rows passes `index_problems = false`.
+pub(super) fn store_prepared(
+    tx: &Connection,
+    prepared: &Prepared,
+    index: &KeyIndex,
+    index_problems: bool,
+    report: &mut BuildReport,
+) -> anyhow::Result<()> {
+    let mut document_problems = prepared.sidecar_problems.clone();
+    for ((doc, parsed), augmentation) in prepared
+        .documents
+        .iter()
+        .zip(&prepared.parsed)
+        .zip(&prepared.augmentations)
+    {
+        store_document(tx, doc, &parsed.products, index, report)
+            .with_context(|| format!("storing {}", doc.rel_path))?;
+        if let Some(row) = augmentation {
+            store_augmentation(tx, row)
+                .with_context(|| format!("storing the augmentation of {}", doc.rel_path))?;
+        }
+        document_problems.extend(entry_problem(doc, &parsed.products));
     }
-    tx.execute(
-        "INSERT INTO checkout (root, repo_name, name_source, rules_source, commit_sha) \
-         VALUES (?1, ?2, ?3, ?4, ?5)",
-        params![
-            input.root.to_string_lossy(),
-            name.as_str(),
-            name_source,
-            RULES_SOURCE,
-            input.commit.id().to_string()
-        ],
-    )?;
+    if index_problems {
+        for problem in index.problems() {
+            insert_problem(tx, report, problem_row(problem))?;
+        }
+    }
+    // The problems that one document alone decides (not the key index): one list, sorted by
+    // `(kind, key, rel_paths)` so that the order does not depend on the scan, stored after the
+    // index's own rows. A later source of such a problem pushes its rows onto this list.
+    document_problems.sort();
+    for problem in document_problems {
+        insert_problem(tx, report, problem)?;
+    }
+    for (rel_path, reason) in &prepared.skipped {
+        // `OR IGNORE`: the same pair twice is one row, and only a stored row is counted.
+        report.skipped += tx
+            .prepare_cached("INSERT OR IGNORE INTO skipped (rel_path, reason) VALUES (?1, ?2)")?
+            .execute(params![rel_path, reason])?;
+    }
+    Ok(())
+}
 
+/// The git history step of a write, run before its write transaction: a walk reads the object
+/// database and takes as long as the repository is deep. A refresh (`reuse_cache`) at the commit,
+/// parse version and shallow state the stored history was walked from keeps it (`None`); one
+/// whose stored commit is on the first-parent line behind this commit extends it by the new
+/// segment; any other walks in full, and `build_full` (`!reuse_cache`) never reuses anything.
+/// `history::extend` opens its own read transaction on `conn`, so this cannot run inside a write
+/// transaction; `history::settle` finishes the step under the write lock.
+pub(super) fn history_step(
+    conn: &Connection,
+    input: &BuildInput,
+    reuse_cache: bool,
+) -> anyhow::Result<(Option<history::History>, HistoryWork)> {
+    let walk = || history::walk(input.repo, input.commit).context("walking the git history");
+    Ok(if !reuse_cache {
+        (Some(walk()?), HistoryWork::Walked)
+    } else if history::reusable(conn, input.repo, input.commit)? {
+        (None, HistoryWork::Reused)
+    } else if let Some((extended, commits)) =
+        history::extend(conn, input.repo, input.commit).context("extending the git history")?
+    {
+        (Some(extended), HistoryWork::Extended { commits })
+    } else {
+        (Some(walk()?), HistoryWork::Walked)
+    })
+}
+
+/// Insert the `worktree_layer` rows `layer`; the caller holds the write transaction and has
+/// emptied the table.
+pub(super) fn store_layer(tx: &Connection, layer: &[LayerRow]) -> anyhow::Result<()> {
     for row in layer {
         tx.prepare_cached(
             "INSERT INTO worktree_layer (rel_path, state, sha256) VALUES (?1, ?2, ?3)",
@@ -441,50 +667,14 @@ pub(super) fn rebuild_from(
         .execute(params![row.rel_path, row.state, row.sha256])
         .with_context(|| format!("storing the working-tree layer row of {}", row.rel_path))?;
     }
-
-    let mut report = BuildReport {
-        changes,
-        ..BuildReport::default()
-    };
-    for ((doc, parsed), augmentation) in documents.iter().zip(&parsed).zip(&augmentations) {
-        store_document(&tx, doc, &parsed.products, &index, &mut report)
-            .with_context(|| format!("storing {}", doc.rel_path))?;
-        if let Some(row) = augmentation {
-            store_augmentation(&tx, row)
-                .with_context(|| format!("storing the augmentation of {}", doc.rel_path))?;
-        }
-        document_problems.extend(entry_problem(doc, &parsed.products));
-    }
-    for problem in index.problems() {
-        insert_problem(&tx, &mut report, problem_row(problem))?;
-    }
-    // The problems that one document alone decides (not the key index): one list, sorted by
-    // `(kind, key, rel_paths)` so that the order does not depend on the scan, stored after the
-    // index's own rows. A later source of such a problem pushes its rows onto this list.
-    document_problems.sort();
-    for problem in document_problems {
-        insert_problem(&tx, &mut report, problem)?;
-    }
-    for (rel_path, reason) in &skipped {
-        // `OR IGNORE`: the same pair twice is one row, and only a stored row is counted.
-        report.skipped += tx
-            .prepare_cached("INSERT OR IGNORE INTO skipped (rel_path, reason) VALUES (?1, ?2)")?
-            .execute(params![rel_path, reason])?;
-    }
-    incremental::sync_cache(&tx, &parsed).context("writing the parse cache")?;
-    // Under the write lock the reuse is checked again: another writer may have stored another
-    // commit's history since the check above.
-    history::settle(&tx, input.repo, input.commit, walked.as_ref())
-        .context("writing the git history")?;
-    tx.commit()?;
-    Ok(report)
+    Ok(())
 }
 
-/// One indexed markdown file of the commit.
-struct Document {
-    rel_path: String,
-    sha256: String,
-    text: String,
+/// One indexed markdown file of the commit (or of the working tree laid over it).
+pub(super) struct Document {
+    pub(super) rel_path: String,
+    pub(super) sha256: String,
+    pub(super) text: String,
 }
 
 /// The repo name of `commit`: its `.codescout/repo.toml` blob (`committed`), or the literal
@@ -626,16 +816,22 @@ pub enum EntryDoc {
     Parsed(EntryDocRow),
 }
 
+/// Whether a frontmatter makes its document an entry document: a non-null `entry_kind`. One rule
+/// for the build's [`EntryDoc`] and for `at_commit::entry_log_at`.
+pub(super) fn is_entry_frontmatter(fm: &Frontmatter) -> bool {
+    !matches!(
+        fm.extra.get("entry_kind"),
+        None | Some(serde_json::Value::Null)
+    )
+}
+
 /// The [`EntryDoc`] of a document's frontmatter (`None`: no frontmatter, or one that did not
 /// parse). A ledger has no `entry_kind`, so it is no entry document whatever its `status`.
 fn entry_doc_of(fm: Option<&Frontmatter>) -> EntryDoc {
     let Some(fm) = fm else {
         return EntryDoc::NotAnEntry;
     };
-    if matches!(
-        fm.extra.get("entry_kind"),
-        None | Some(serde_json::Value::Null)
-    ) {
+    if !is_entry_frontmatter(fm) {
         return EntryDoc::NotAnEntry;
     }
     let Ok(meta) = parse_entry(fm) else {
@@ -735,6 +931,16 @@ fn relation_rels(text: &str, spans: &[EventSpan]) -> BTreeMap<u32, String> {
         .map(|(line, label)| (line, rel_of_label(&label)))
         .collect()
 }
+/// [`relation_rels`] of `text` over its own event sections: the `rel` the index gives each line of
+/// a relation paragraph. For a reader that judges a line of a document's text as the build does
+/// (the derived `link_scan`'s dead ids on a `**Rests on:**` paragraph, E4d t4m11).
+pub(crate) fn line_rels(text: &str) -> BTreeMap<u32, String> {
+    let spans: Vec<EventSpan> = parse_event_sections_spanned(text)
+        .iter()
+        .map(|(_, span)| *span)
+        .collect();
+    relation_rels(text, &spans)
+}
 
 /// The row of one event section. The source and the payload are stored as `serde_json::to_string`
 /// of the parsed values (key order as written, `preserve_order`), the `mutates` forms as a list
@@ -793,7 +999,7 @@ fn chunk_id(rel_path: &str, chunk_ix: usize, content_hash: &str) -> String {
 /// - a file whose frontmatter fails to parse gets its title from the first H1 of its whole text
 ///   (it is indexed with no frontmatter and its whole text as the body). The old indexer parsed
 ///   an empty body for such a file, so its title was NULL.
-fn derive_metadata(
+pub(crate) fn derive_metadata(
     rel_path: &str,
     fm: Option<&Frontmatter>,
     body: &str,
@@ -1003,7 +1209,7 @@ fn store_document(
 
 /// The `edge.kind` of a resolution; `None` for a bare token that names nothing in its own
 /// document (not a citation, so no edge). Exhaustive, so a new resolution cannot go unstored.
-fn edge_kind(resolution: &Resolution) -> Option<&'static str> {
+pub(super) fn edge_kind(resolution: &Resolution) -> Option<&'static str> {
     Some(match resolution {
         Resolution::File { .. } => "file",
         Resolution::Entry { .. } => "entry",
@@ -1020,7 +1226,7 @@ fn edge_kind(resolution: &Resolution) -> Option<&'static str> {
 /// The key of the document a citation resolved to: `file` and `entry` have one. For an entry
 /// cited through a folder index it is the owned document that defines the token. Exhaustive, so
 /// a new resolution has to say whether it names a document.
-fn edge_dst_key(resolution: &Resolution) -> Option<&str> {
+pub(super) fn edge_dst_key(resolution: &Resolution) -> Option<&str> {
     match resolution {
         Resolution::File { dst } | Resolution::Entry { dst, .. } => Some(dst.as_str()),
         Resolution::Local { .. }
@@ -1053,46 +1259,84 @@ fn edge_target(reference: &Reference) -> (Option<&str>, Option<&str>, Option<&st
     }
 }
 
-/// `(kind, key, rel_paths)` of a `problem` row, before it is stored.
-type ProblemRow = (&'static str, Option<String>, Vec<String>);
+/// The `File` or `Entry` citation a stored edge was written from: the inverse of [`edge_target`]
+/// on those two (`target_token` NULL is `File`). A stored `target_repo` reads back as written, so
+/// a citation qualified with this repository's own name resolves as the unqualified one does. A
+/// `Bare` or `Malformed` citation is never read back: its edge does not depend on the key index.
+/// A row that does not read back (no key, a key or repo name outside the grammar) is an error:
+/// this module wrote it.
+pub(super) fn reference_of_edge(
+    target_repo: Option<&str>,
+    target_key: Option<&str>,
+    target_token: Option<&str>,
+) -> anyhow::Result<Reference> {
+    let repo = target_repo
+        .map(RepoName::parse)
+        .transpose()
+        .context("the stored target_repo of an edge")?;
+    let key = Key::parse(target_key.context("a stored edge of a cited key has no target_key")?)
+        .context("the stored target_key of an edge")?;
+    Ok(match target_token {
+        None => Reference::File { repo, key },
+        Some(token) => Reference::Entry {
+            repo,
+            key,
+            token: token.to_owned(),
+        },
+    })
+}
 
-/// The `problem` row of an index problem.
-fn problem_row(problem: &IndexProblem) -> ProblemRow {
+/// `(kind, key, rel_paths, origin)` of a `problem` row, before it is stored. `origin` is the
+/// `rel_path` of the document that alone decides the problem, and `None` for a problem of the key
+/// index (which every document's path and text can change).
+type ProblemRow = (&'static str, Option<String>, Vec<String>, Option<String>);
+
+/// The `problem` row of an index problem: no origin.
+pub(super) fn problem_row(problem: &IndexProblem) -> ProblemRow {
     match problem {
         IndexProblem::InvalidKey(KeyError::NotMarkdown(rel_path)) => {
-            ("invalid_key", None, vec![rel_path.clone()])
+            ("invalid_key", None, vec![rel_path.clone()], None)
         }
         IndexProblem::InvalidKey(
             KeyError::NonCanonical { rel_path, key } | KeyError::HexShaped { rel_path, key },
-        ) => ("invalid_key", Some(key.clone()), vec![rel_path.clone()]),
+        ) => (
+            "invalid_key",
+            Some(key.clone()),
+            vec![rel_path.clone()],
+            None,
+        ),
         IndexProblem::DuplicateKey { key, rel_paths } => (
             "duplicate_key",
             Some(key.as_str().to_owned()),
             rel_paths.clone(),
+            None,
         ),
     }
 }
 
 /// Store one `problem` row and count it: every stored row is counted, whatever decided it.
-fn insert_problem(
+pub(super) fn insert_problem(
     conn: &Connection,
     report: &mut BuildReport,
-    (kind, key, rel_paths): ProblemRow,
+    (kind, key, rel_paths, origin): ProblemRow,
 ) -> rusqlite::Result<()> {
-    conn.prepare_cached("INSERT INTO problem (kind, \"key\", rel_paths) VALUES (?1, ?2, ?3)")?
-        .execute(params![kind, key, json_array(&rel_paths)])?;
+    conn.prepare_cached(
+        "INSERT INTO problem (kind, \"key\", rel_paths, origin) VALUES (?1, ?2, ?3, ?4)",
+    )?
+    .execute(params![kind, key, json_array(&rel_paths), origin])?;
     report.problems += 1;
     Ok(())
 }
 
 /// The problem row of an entry document that does not read as an entry (`entry_unparsed`): its
-/// key (NULL when the path has none) and its path.
+/// key (NULL when the path has none), its path, and the document as its origin.
 fn entry_problem(doc: &Document, parsed: &ParsedDocument) -> Option<ProblemRow> {
     (parsed.entry_doc == EntryDoc::Unparsed).then(|| {
         (
             "entry_unparsed",
             problem_key(doc),
             vec![doc.rel_path.clone()],
+            Some(doc.rel_path.clone()),
         )
     })
 }
@@ -1131,7 +1375,12 @@ fn read_augmentation(
     let mut problem = |kind: &'static str, sidecar: Option<String>| {
         let mut rel_paths = vec![doc.rel_path.clone()];
         rel_paths.extend(sidecar);
-        problems.push((kind, problem_key(doc), rel_paths));
+        problems.push((
+            kind,
+            problem_key(doc),
+            rel_paths,
+            Some(doc.rel_path.clone()),
+        ));
     };
     let declared = match decl {
         AugmentationDecl::None => return None,
@@ -1209,7 +1458,7 @@ fn store_augmentation(conn: &Connection, row: &AugmentationRow) -> anyhow::Resul
 }
 
 /// A compact JSON array of strings: `["a","b"]`.
-fn json_array(items: &[String]) -> String {
+pub(super) fn json_array(items: &[String]) -> String {
     serde_json::Value::from(items.to_vec()).to_string()
 }
 
@@ -1318,6 +1567,287 @@ mod tests {
         let report = build_commit(&mut conn, repo).unwrap();
         assert_report_matches_tables(&conn, &report);
         (conn, report)
+    }
+
+    /// The inputs digest of `commit` of `repo`, as the production parser would store it.
+    fn digest_at(repo: &git2::Repository, commit: git2::Oid, parser_version: &str) -> String {
+        let commit = repo.find_commit(commit).unwrap();
+        BuildInput::from_commit(repo, &commit, Path::new(ROOT))
+            .unwrap()
+            .inputs_digest(parser_version)
+            .unwrap()
+    }
+
+    // mutation: leave one input out of the digest (the rules, the key space, the repo name, its
+    // source or the parser version), or fold a document's text into it.
+    #[test]
+    fn the_inputs_digest_follows_each_input() {
+        use crate::librarian::derived::testkit::commit_files;
+        let dir = tempfile::tempdir().unwrap();
+        let repo = git2::Repository::init(dir.path()).unwrap();
+        let doc: &[u8] = b"# A\n";
+        let root = commit_files(&repo, &[("docs/a.md", doc)], &[], "root");
+        let root_commit = repo.find_commit(root).unwrap();
+        let child = |files: &[(&str, &[u8])]| commit_files(&repo, files, &[&root_commit], "child");
+        let rules: &[u8] = b"[[rule]]\nglob = \"**/*.md\"\nkind = \"worktree\"\n";
+        let rules_other: &[u8] = b"[[rule]]\nglob = \"**/*.md\"\nkind = \"another\"\n";
+        let space: &[u8] = b"exclude = [\"contrib\"]\n";
+        let space_commented: &[u8] = b"# the same rule\nexclude = [\"contrib\"]\n";
+        let space_other: &[u8] = b"exclude = [\"docs\"]\n";
+        let name: &[u8] = b"name = \"committed-name\"\n";
+        let name_other: &[u8] = b"name = \"other-name\"\n";
+        let config =
+            |path: &'static str, bytes: &'static [u8]| child(&[("docs/a.md", doc), (path, bytes)]);
+        let moved = [
+            ("a rule file", config(".codescout/librarian.toml", rules)),
+            (
+                "another rule file",
+                config(".codescout/librarian.toml", rules_other),
+            ),
+            ("a key space", config(".codescout/key-space.toml", space)),
+            (
+                "the same key space, commented",
+                config(".codescout/key-space.toml", space_commented),
+            ),
+            (
+                "another key space",
+                config(".codescout/key-space.toml", space_other),
+            ),
+            (
+                "a committed repo name",
+                config(".codescout/repo.toml", name),
+            ),
+            (
+                "another committed repo name",
+                config(".codescout/repo.toml", name_other),
+            ),
+        ];
+        let kept = [
+            (
+                "a document edited",
+                child(&[("docs/a.md", b"# A, edited\n")]),
+            ),
+            (
+                "a document added",
+                child(&[("docs/a.md", doc), ("docs/b.md", b"# B\n")]),
+            ),
+        ];
+
+        let base = digest_at(&repo, root, PARSER_VERSION);
+        assert_eq!(
+            base,
+            digest_at(&repo, root, PARSER_VERSION),
+            "a pure function"
+        );
+        assert_eq!(base.len(), 64, "{base}");
+        assert!(
+            base.bytes()
+                .all(|b| b.is_ascii_digit() || (b'a'..=b'f').contains(&b)),
+            "lowercase hex: {base}"
+        );
+        for (what, id) in &kept {
+            assert_eq!(
+                base,
+                digest_at(&repo, *id, PARSER_VERSION),
+                "{what} keeps it"
+            );
+        }
+        let mut seen = std::collections::BTreeSet::from([base.clone()]);
+        for (what, id) in &moved {
+            let digest = digest_at(&repo, *id, PARSER_VERSION);
+            assert!(
+                seen.insert(digest),
+                "{what} gives a digest another input set gave"
+            );
+        }
+        // The parser version is an input too.
+        assert_ne!(base, digest_at(&repo, root, "another-parser-version"));
+        assert_ne!(
+            digest_at(&repo, moved[0].1, PARSER_VERSION),
+            digest_at(&repo, moved[0].1, "another-parser-version")
+        );
+    }
+
+    // The recipe of E4b1-R6, recomputed here field by field: a change of the order, a separator or
+    // a spelling of an input is seen, not only a change of what the inputs are.
+    #[test]
+    fn the_inputs_digest_is_the_documented_recipe() {
+        use crate::librarian::derived::schema::SCHEMA_VERSION;
+        use crate::librarian::derived::testkit::commit_files;
+        let dir = tempfile::tempdir().unwrap();
+        let repo = git2::Repository::init(dir.path()).unwrap();
+        let space = "exclude = [\"contrib\"]\n";
+        let bare = commit_files(&repo, &[("a.md", b"# A\n")], &[], "bare");
+        let full = commit_files(
+            &repo,
+            &[
+                ("a.md", b"# A\n"),
+                (".codescout/key-space.toml", space.as_bytes()),
+                (".codescout/repo.toml", b"name = \"committed-name\"\n"),
+            ],
+            &[],
+            "full",
+        );
+        let recipe = |id: git2::Oid, space: &str, name: &str, source: &str| {
+            let commit = repo.find_commit(id).unwrap();
+            let input = BuildInput::from_commit(&repo, &commit, Path::new(ROOT)).unwrap();
+            let mut hasher = Sha256::new();
+            for field in [
+                SCHEMA_VERSION.to_string(),
+                "the-parser".to_owned(),
+                incremental::rules_hash(input.rules()),
+                space.to_owned(),
+                name.to_owned(),
+                source.to_owned(),
+            ] {
+                hasher.update(field.as_bytes());
+                hasher.update([0_u8]);
+            }
+            format!("{:x}", hasher.finalize())
+        };
+        assert_eq!(
+            digest_at(&repo, bare, "the-parser"),
+            recipe(bare, "absent", "repo", "unconfirmed")
+        );
+        assert_eq!(
+            digest_at(&repo, full, "the-parser"),
+            recipe(
+                full,
+                &format!("present:{space}"),
+                "committed-name",
+                "committed"
+            )
+        );
+    }
+
+    // mutation: store the digest of `PARSER_VERSION` whatever parser the build was given.
+    #[test]
+    fn every_build_stores_the_digest_of_the_parser_it_was_given() {
+        let (_dir, repo) = fixture(&[("docs/a.md", "# A\n")]);
+        let commit = open_commit(&repo, "HEAD").unwrap();
+        let input = BuildInput::from_commit(&repo, &commit, Path::new(ROOT)).unwrap();
+        let stored = |conn: &Connection| -> String {
+            conn.query_row("SELECT inputs_digest FROM checkout", [], |r| r.get(0))
+                .unwrap()
+        };
+        let mut conn = open_in_memory().unwrap();
+        build_full(&mut conn, &input).unwrap();
+        assert_eq!(stored(&conn), input.inputs_digest(PARSER_VERSION).unwrap());
+
+        let other = Parser {
+            version: "test-parser",
+            parse: &parse_document,
+        };
+        rebuild(&mut conn, &input, &other, false, None).unwrap();
+        assert_eq!(stored(&conn), input.inputs_digest("test-parser").unwrap());
+        assert_ne!(stored(&conn), input.inputs_digest(PARSER_VERSION).unwrap());
+    }
+
+    // mutation: an index problem gets an origin, or a document problem gets none, or the origin
+    // is the sidecar's path (`rel_paths[1]`) and not the document's.
+    #[test]
+    fn every_problem_row_names_its_origin() {
+        let unparsed = entry_text("entry_kind: finding\ntitle: X\n");
+        let broken = declaring("ture");
+        let missing = declaring("docs/augmentations/gone.yaml");
+        let escaping = declaring("/docs/augmentations/t.yaml");
+        let bad_sidecar = declaring("docs/augmentations/bad.yaml");
+        let (_dir, repo) = fixture(&[
+            ("docs/Bad_Name.md", "# Bad\n"),
+            ("idx/same.md", "# S\n"),
+            ("other/same.md", "# S\n"),
+            ("docs/x.md", &unparsed),
+            ("docs/missing.md", &missing),
+            ("docs/escaping.md", &escaping),
+            ("docs/broken.md", &broken),
+            ("docs/badsidecar.md", &bad_sidecar),
+            ("docs/augmentations/bad.yaml", "prompt: [\n"),
+        ]);
+        let (conn, report) = built(&repo);
+        assert_eq!(report.problems, 7);
+        let rows: Vec<(String, Option<String>, String)> = conn
+            .prepare("SELECT kind, origin, rel_paths FROM problem ORDER BY kind, rel_paths")
+            .unwrap()
+            .query_map([], |r| Ok((r.get(0)?, r.get(1)?, r.get(2)?)))
+            .unwrap()
+            .collect::<Result<_, _>>()
+            .unwrap();
+        let row = |kind: &str, origin: Option<&str>, rel_paths: &str| {
+            (
+                kind.to_owned(),
+                origin.map(str::to_owned),
+                rel_paths.to_owned(),
+            )
+        };
+        assert_eq!(
+            rows,
+            [
+                row(
+                    "augmentation_unparseable",
+                    Some("docs/broken.md"),
+                    r#"["docs/broken.md"]"#
+                ),
+                row("duplicate_key", None, r#"["idx/same.md","other/same.md"]"#),
+                row("entry_unparsed", Some("docs/x.md"), r#"["docs/x.md"]"#),
+                row("invalid_key", None, r#"["docs/Bad_Name.md"]"#),
+                row(
+                    "sidecar_invalid",
+                    Some("docs/badsidecar.md"),
+                    r#"["docs/badsidecar.md","docs/augmentations/bad.yaml"]"#
+                ),
+                row(
+                    "sidecar_invalid",
+                    Some("docs/escaping.md"),
+                    r#"["docs/escaping.md","/docs/augmentations/t.yaml"]"#
+                ),
+                row(
+                    "sidecar_missing",
+                    Some("docs/missing.md"),
+                    r#"["docs/missing.md","docs/augmentations/gone.yaml"]"#
+                ),
+            ]
+        );
+    }
+
+    // mutation: read a NULL `target_token` as an `Entry`, or drop the stored repo: a citation does
+    // not read back as the one that was stored.
+    #[test]
+    fn a_stored_edge_target_reads_back_as_its_citation() {
+        let key = Key::parse("a-doc-2").unwrap();
+        let home = RepoName::parse("home").unwrap();
+        let citations = [
+            Reference::File {
+                repo: None,
+                key: key.clone(),
+            },
+            Reference::File {
+                repo: Some(home.clone()),
+                key: key.clone(),
+            },
+            Reference::Entry {
+                repo: None,
+                key: key.clone(),
+                token: "T-1".to_owned(),
+            },
+            Reference::Entry {
+                repo: Some(RepoName::parse("elsewhere").unwrap()),
+                key,
+                token: "FR-22".to_owned(),
+            },
+        ];
+        for citation in citations {
+            let (repo, key, token) = edge_target(&citation);
+            assert_eq!(
+                reference_of_edge(repo, key, token).unwrap(),
+                citation,
+                "{citation:?}"
+            );
+        }
+        assert!(
+            reference_of_edge(None, None, Some("T-1")).is_err(),
+            "a bare token has no key"
+        );
+        assert!(reference_of_edge(None, Some("Not A Key"), None).is_err());
     }
 
     /// An event as a committed section, rendered by the writer.
@@ -3502,9 +4032,9 @@ mod tests {
             }
         }
         // The dump leaves `checkout.root` and `checkout.commit_sha` out: the one row it shows has
-        // the other three columns.
+        // the other four columns (the inputs digest is the fourth).
         assert_eq!(dump["checkout"].len(), 1);
-        assert_eq!(dump["checkout"][0].len(), 3);
+        assert_eq!(dump["checkout"][0].len(), 4);
 
         // What the dump leaves out is searched too: `parse_cache` and `checkout.commit_sha`.
         let leftovers: Vec<String> = {

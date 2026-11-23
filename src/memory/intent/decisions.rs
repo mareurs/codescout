@@ -228,7 +228,8 @@ async fn resolve_olds(door: &dyn DocDoor, olds: &[&str], new_dir: &str) -> Resul
                 "a box that holds decisions declares `superseded: terminal`",
             ));
         }
-        let id = crate::librarian::ids::artifact_id_from_abs(&root.join(&path));
+        let id =
+            super::boxes::entry_handle(super::boxes::names_entries_by_key(door), &root.join(&path));
         door.call(json!({ "action": "get", "id": id }))
             .await
             .map_err(|e| without_a_catalog_row(placement.collection.as_str(), &path, e))?;
@@ -381,11 +382,16 @@ pub(crate) async fn box_supersede_tracked(
                 Err(e) => e,
             })?;
     // From here on a write was made.
-    let abs = created["abs_path"].as_str().unwrap_or_default();
-    let new_rel = rel_of(root, abs);
+    // The derived path of an opted-in checkout names the file by `rel_path` and leaves out `id`
+    // and `abs_path` where the key addresses it (E4c-2); the anchors are written by the key on a
+    // door whose write gate is open (the id the answer gives a keyless document), else by the old
+    // catalog's id.
+    let abs = super::boxes::created_path(root, &created);
+    let new_rel = rel_of(root, &abs);
     written.new = Some((box_key.to_string(), new_rel.clone()));
     let new_key = key_of_created(&created, &new_rel);
-    let id = created["id"].as_str().unwrap_or_default();
+    let id = super::boxes::created_anchor_handle(door, &created);
+    let id = id.as_str();
     let all: Vec<&Old> = resolved.iter().collect();
     if !hashed.is_empty() {
         door.set_anchors(id, &hashed).await.map_err(|e| {
@@ -724,7 +730,9 @@ pub(crate) async fn file_decision(
     let hashed = prepared(door.root(), anchors, COMMIT_THE_TARGET)?;
     let mut created = file_entry(door, box_key, entry).await?;
     if !hashed.is_empty() {
-        let id = created["id"].as_str().unwrap_or_default().to_string();
+        // The key (or the id of a keyless document) where the door addresses by key; else the old
+        // catalog's id: the derived path may leave `id` out (E4c-2).
+        let id = super::boxes::created_anchor_handle(door, &created);
         let key = created["key"].as_str().unwrap_or_default().to_string();
         door.set_anchors(&id, &hashed).await.map_err(|e| {
             refuse(

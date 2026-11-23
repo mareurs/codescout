@@ -107,7 +107,9 @@ class Parser(argparse.ArgumentParser):
 
 
 def key_of(row):
-    return Path(row["abs_path"]).stem
+    """The entry key: the stem of the row's file (`abs_path`, else `rel_path`), else its `key`."""
+    path = row.get("abs_path") or row.get("rel_path")
+    return Path(path).stem if path else str(row.get("key") or "")
 
 
 def entry_rows(root):
@@ -119,7 +121,7 @@ def entry_rows(root):
 def numbered_docs(root):
     """Every entry that can hold an `FR-N` (not `inbox`), read in full."""
     return [
-        codescout.doc.get(id=r["id"], full=True)
+        codescout.doc.get(id=note.ref_of(r), full=True)
         for r in entry_rows(root)
         if r.get("status") != "inbox"
     ]
@@ -133,10 +135,10 @@ def admit(argv):
 
     rows = entry_rows(root)
     wanted = args.key.removesuffix(".md")
-    target_row = next((r for r in rows if key_of(r) == wanted or r.get("id") == wanted), None)
+    target_row = next((r for r in rows if key_of(r) == wanted or note.ref_of(r) == wanted), None)
     if target_row is None:
         raise Refusal(f"no entry has the key {args.key}; run `codescout box frictions` to list them")
-    target = codescout.doc.get(id=target_row["id"], full=True)
+    target = codescout.doc.get(id=note.ref_of(target_row), full=True)
     key = key_of(target_row)
     if target.get("status") != "inbox":
         raise Refusal(f"{key} is {target.get('status')}, not inbox; only an inbox entry is admitted")
@@ -154,13 +156,13 @@ def admit(argv):
     tries = 0
     while True:
         tries += 1
-        codescout.doc.update(id=target["id"], patch=patch)
+        codescout.doc.update(id=note.ref_of(target), patch=patch)
         docs = numbered_docs(root)
-        rivals = [d for d in docs if d.get("id") != target["id"] and fr in tokens(d)]
+        rivals = [d for d in docs if key_of(d) != key and fr in tokens(d)]
         if not rivals:
             break
         if tries == MAX_TRIES:
-            rival = Path(rivals[0]["abs_path"]).stem
+            rival = key_of(rivals[0])
             raise Refusal(
                 f"{key} and {rival} both hold {fr} after {tries} tries; "
                 "`codescout box frictions check` lists the clash, fix one number by hand"

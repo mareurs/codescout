@@ -3,7 +3,7 @@
     from codescout import doc
     bugs = doc.find(kind="bug", filter={"status": {"eq": "open"}})
     for row in doc.find_iter(kind="spec"):
-        print(row["id"])
+        print(row.get("id") or row["key"])
 
 Every call runs one `codescout` subprocess and returns the tool's JSON unchanged, envelope and
 `hints` included. A failed call raises `CodescoutError` with `exit_code`, `error`, `hint` (or None),
@@ -562,14 +562,21 @@ def _record_created(result):
     """Append the repository-relative path of a file `doc.create` made to `$CODESCOUT_BOX_CREATED`.
 
     Only when that variable is set (`codescout box <key> <verb>` sets it) and the result names the
-    file in `abs_path`. A failed create raises before this runs.
+    file: in `rel_path` (git-root-relative), else in `abs_path` (made relative to the project
+    root). A failed create raises before this runs.
     """
     target = os.environ.get("CODESCOUT_BOX_CREATED")
-    path = result.get("abs_path") if isinstance(result, dict) else None
-    if not target or not isinstance(path, str):
+    if not target or not isinstance(result, dict):
         return
-    root = os.path.realpath(_environment("CODESCOUT_PROJECT"))
-    relative = os.path.relpath(os.path.realpath(path), root).replace(os.sep, "/")
+    relative = result.get("rel_path")
+    if isinstance(relative, str) and relative:
+        relative = relative.replace(os.sep, "/")
+    else:
+        path = result.get("abs_path")
+        if not isinstance(path, str):
+            return
+        root = os.path.realpath(_environment("CODESCOUT_PROJECT"))
+        relative = os.path.relpath(os.path.realpath(path), root).replace(os.sep, "/")
     with open(target, "a", encoding="utf-8") as f:
         f.write(relative + "\n")
 

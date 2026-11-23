@@ -149,6 +149,11 @@ fn run_cmd(tmp: &TempDir) -> Command {
     // outside the developer's session, and, unless a test names its own `current_dir`, in the
     // scratch directory instead of the package root (which resolves to the real checkout's
     // database). `tests/cli_write_lock.rs` and `tests/cli_call.rs` do the same.
+    //
+    // The CLI also reads the derived index of the repository it runs in (E4c1-R7): a process
+    // left in the cargo test's cwd would build and write `<this checkout>/.codescout/derived.db`,
+    // and three of them at once lock each other out. The scratch directory is a plain tempdir,
+    // no repository, so the old catalog is read.
     cmd.env_remove("CLAUDE_CODE_SESSION_ID");
     cmd.env_remove("CODESCOUT_SESSION_ID");
     cmd.env("XDG_STATE_HOME", tmp.path().join("state"));
@@ -224,6 +229,9 @@ fn doc_get_missing_id_errors_and_names_both_recovery_paths() {
     // This test previously asserted `.success()` and carried a comment stating the
     // null return as the contract, so it went red when 9a71357e fixed the tool.
     // That is the CLI-side half of the same fix, not a separate regression.
+    // `doc get <id>`: a 16-hex id that no row holds. (A key-shaped text such as
+    // `definitely-not-a-real-id` is now resolved as a key by the dispatcher and refused with the
+    // key resolver's text; the unknown-id text below is the one a 16-hex id reaches.)
     let assert = run_cmd(&tmp)
         .args(["doc", "get", "0123456789abcdef", "--json"])
         .assert()
@@ -253,7 +261,7 @@ fn doc_graph_missing_id_runs() {
     // Tool emits a graph with a single seed node and no edges for an unknown id —
     // it doesn't error. Smoke confirms clap + dispatch + JSON shape.
     let assert = run_cmd(&tmp)
-        .args(["doc", "graph", "definitely-not-a-real-id", "--json"])
+        .args(["doc", "graph", "0123456789abcdef", "--json"])
         .assert()
         .success();
     let out = String::from_utf8(assert.get_output().stdout.clone()).unwrap();
@@ -290,17 +298,18 @@ fn the_old_artifact_subcommand_is_gone() {
         .stderr(predicate::str::contains("unrecognized subcommand"));
 }
 
-/// Parse the `id` field out of a `doc create` JSON envelope. The tool
-/// returns `{"id":"...","abs_path":"...","tracker_hint":...?}` — adjust this
-/// helper if the envelope shape changes.
+/// Parse the name of the new document out of a `doc create` JSON envelope: its `id` (the old
+/// catalog's create result carries one), else its `key` (a derived write result names the document
+/// by key where a key can address it, E4c-2). The tool returns
+/// `{"id":"...","abs_path":"...","tracker_hint":...?}` — adjust this helper if the envelope shape
+/// changes.
 fn extract_created_id(stdout: &str) -> String {
     let parsed: serde_json::Value = serde_json::from_str(stdout)
         .unwrap_or_else(|e| panic!("create stdout is not JSON: {stdout}\nerror: {e}"));
-    parsed
-        .get("id")
-        .and_then(|v| v.as_str())
+    reference(&parsed)
+        .as_str()
         .map(|s| s.to_string())
-        .unwrap_or_else(|| panic!("create envelope has no 'id' field: {parsed}"))
+        .unwrap_or_else(|| panic!("create envelope has no 'id' or 'key' field: {parsed}"))
 }
 
 #[test]
@@ -467,10 +476,7 @@ fn doc_event_list_empty_catalog_runs() {
 }
 
 /// Observable-effect test for the `doc event create` / `doc event list`
-/// pair — IC-15 means a wrong internal JSON key (e.g. sending `id` where
-/// `event_create::Args`/`timeline::Args` require `artifact_id`, which these
-/// two functions require because the CLI calls them directly and bypasses
-/// `Artifact::call`'s key-translation layer) would be silently swallowed
+/// pair — IC-15 means a wrong internal JSON key would be silently swallowed
 /// rather than rejected, so exit-status alone proves nothing about wiring.
 /// This asserts the created event's payload marker round-trips through list.
 #[test]
@@ -539,8 +545,7 @@ fn doc_refresh_list_stale_empty_catalog_succeeds() {
 }
 
 /// Observable-effect test for `doc refresh gather` — confirms the CLI's
-/// `{"id": ...}` shape (built directly, `refresh::call` has no `action`
-/// discriminant) actually resolves the artifact rather than silently
+/// `{"id": ...}` input resolves the artifact rather than silently
 /// gathering nothing for an unrecognized key.
 #[test]
 fn doc_refresh_gather_on_augmented_artifact_returns_its_prompt() {
@@ -633,5 +638,1354 @@ fn doc_augment_then_get_shows_the_prompt() {
     assert!(
         get_out.contains("cli-doc-augment-marker"),
         "the augmentation prompt must be readable back via `doc get`; got: {get_out}"
+    );
+}
+
+// --- keys and the dispatcher ---------------------------------------------
+//
+// `codescout doc <verb>` goes through `Artifact::call` (`via_artifact` in `src/cli/doc.rs`), so a
+// document key works in every `id` field and the results carry what the dispatcher adds.
+
+/// A throwaway repository: a `.git` directory and a project file, so the CLI resolves an active
+/// project and a key has a repository to resolve in. The documents are created through the CLI.
+fn keyed_project(tmp: &TempDir) -> std::path::PathBuf {
+    let work = tmp.path().join("project");
+    std::fs::create_dir_all(work.join(".git")).unwrap();
+    std::fs::create_dir_all(work.join(".codescout")).unwrap();
+    std::fs::write(
+        work.join(".codescout/project.toml"),
+        "[project]\nname = \"t\"\n",
+    )
+    .unwrap();
+    work
+}
+
+/// Run `codescout doc <args> --json` in `work`; returns the finished assertion.
+fn doc_in(tmp: &TempDir, work: &std::path::Path, args: &[&str]) -> assert_cmd::assert::Assert {
+    run_cmd(tmp)
+        .current_dir(work)
+        .arg("doc")
+        .args(args)
+        .arg("--json")
+        .assert()
+}
+
+/// Run a verb that must succeed and parse its `--json` stdout.
+fn doc_json(tmp: &TempDir, work: &std::path::Path, args: &[&str]) -> serde_json::Value {
+    let out = doc_in(tmp, work, args).success();
+    let stdout = String::from_utf8(out.get_output().stdout.clone()).unwrap();
+    serde_json::from_str(&stdout).unwrap_or_else(|e| {
+        panic!(
+            "`doc {}` stdout is not JSON ({e}): {stdout}",
+            args.join(" ")
+        )
+    })
+}
+
+/// Create a note at `rel_path` through the CLI and return its `create` result.
+fn create_note(tmp: &TempDir, work: &std::path::Path, rel_path: &str) -> serde_json::Value {
+    doc_json(
+        tmp,
+        work,
+        &[
+            "create",
+            "--kind",
+            "note",
+            "--title",
+            rel_path,
+            "--rel-path",
+            rel_path,
+            "--body",
+            "body",
+        ],
+    )
+}
+
+fn stderr_of(a: &assert_cmd::assert::Assert) -> String {
+    String::from_utf8_lossy(&a.get_output().stderr).into_owned()
+}
+
+#[test]
+fn doc_get_by_key_works_through_the_cli() {
+    let tmp = TempDir::new().unwrap();
+    let work = keyed_project(&tmp);
+    let created = create_note(&tmp, &work, "docs/conventions.md");
+    assert_eq!(created["key"], "conventions", "{created}");
+
+    for form in ["conventions", "[[conventions]]"] {
+        let got = doc_json(&tmp, &work, &["get", form]);
+        assert_eq!(got["id"], created["id"], "`doc get {form}`: {got}");
+    }
+}
+
+#[test]
+fn doc_update_by_key_works_through_the_cli() {
+    let tmp = TempDir::new().unwrap();
+    let work = keyed_project(&tmp);
+    let created = create_note(&tmp, &work, "docs/conventions.md");
+
+    // Refused before this change: the CLI sent the key to `update::call` as if it were an id.
+    let updated = doc_json(&tmp, &work, &["update", "conventions", "--status", "done"]);
+    assert_eq!(updated["id"], created["id"], "{updated}");
+    let got = doc_json(&tmp, &work, &["get", created["id"].as_str().unwrap()]);
+    assert_eq!(got["status"], "done", "{got}");
+}
+
+#[test]
+fn doc_move_link_augment_event_create_and_event_list_accept_a_key() {
+    let tmp = TempDir::new().unwrap();
+    let work = keyed_project(&tmp);
+    create_note(&tmp, &work, "docs/alpha.md");
+    create_note(&tmp, &work, "docs/beta.md");
+
+    // link: both ends by key.
+    doc_in(
+        &tmp,
+        &work,
+        &[
+            "link",
+            "--src",
+            "alpha",
+            "--dst",
+            "[[beta]]",
+            "--rel",
+            "implements",
+        ],
+    )
+    .success();
+    // augment, then gather (a read of the augmentation) by key.
+    doc_in(
+        &tmp,
+        &work,
+        &["augment", "alpha", "--prompt", "key-augment-marker"],
+    )
+    .success();
+    let gathered = doc_json(&tmp, &work, &["refresh", "gather", "alpha"]);
+    assert!(
+        gathered.to_string().contains("key-augment-marker"),
+        "gather by key reads the augmentation: {gathered}"
+    );
+    // event create, then event list, by key.
+    doc_in(
+        &tmp,
+        &work,
+        &[
+            "event",
+            "create",
+            "--id",
+            "alpha",
+            "--kind",
+            "note",
+            "--payload",
+            r#"{"text":"key-event-marker"}"#,
+        ],
+    )
+    .success();
+    let listed = doc_json(&tmp, &work, &["event", "list", "--id", "alpha"]);
+    assert!(
+        listed.to_string().contains("key-event-marker"),
+        "event list by key shows the event: {listed}"
+    );
+    // move last: it changes the key.
+    let moved = doc_json(
+        &tmp,
+        &work,
+        &["move", "alpha", "--new-rel-path", "docs/gamma.md"],
+    );
+    assert!(moved.to_string().contains("gamma.md"), "{moved}");
+    let got = doc_json(&tmp, &work, &["get", "gamma"]);
+    assert!(
+        got["abs_path"]
+            .as_str()
+            .is_some_and(|p| p.ends_with("docs/gamma.md")),
+        "the moved document answers to its new key: {got}"
+    );
+}
+
+/// The CLI sends the MCP shape: `event create` an `{id, event: {..}}` object and `augment` an
+/// `{id, augment: {..}}` one, because `Artifact::call` validates nothing and the tools refuse
+/// unknown fields. Each field of the event and of the augmentation must come back out.
+#[test]
+fn doc_event_create_and_augment_send_the_mcp_shape() {
+    let tmp = TempDir::new().unwrap();
+    let work = keyed_project(&tmp);
+    let id = create_note(&tmp, &work, "docs/shape.md")["id"]
+        .as_str()
+        .unwrap()
+        .to_owned();
+
+    doc_in(
+        &tmp,
+        &work,
+        &[
+            "event",
+            "create",
+            "--id",
+            &id,
+            "--kind",
+            "note",
+            "--author",
+            "shape-author",
+            "--payload",
+            r#"{"text":"shape-payload"}"#,
+        ],
+    )
+    .success();
+    let listed = doc_json(
+        &tmp,
+        &work,
+        &["event", "list", "--id", &id, "--kinds", "note"],
+    );
+    let listed = listed.to_string();
+    assert!(
+        listed.contains("shape-payload") && listed.contains("shape-author"),
+        "event fields round-trip: {listed}"
+    );
+
+    doc_in(
+        &tmp,
+        &work,
+        &[
+            "augment",
+            &id,
+            "--prompt",
+            "shape-prompt",
+            "--params",
+            r#"{"shape_param":7}"#,
+        ],
+    )
+    .success();
+    let got = doc_json(&tmp, &work, &["get", &id]).to_string();
+    assert!(
+        got.contains("shape-prompt") && got.contains("shape_param"),
+        "augment fields round-trip: {got}"
+    );
+}
+
+/// Two files with one key: a key naming both is refused naming both holders, on every verb that
+/// takes one, in every field the verb reads (`link` reads two); the 16-hex id of either still
+/// works.
+#[test]
+fn a_shared_key_is_refused_by_the_cli_naming_both_holders() {
+    let tmp = TempDir::new().unwrap();
+    let work = keyed_project(&tmp);
+    let a = create_note(&tmp, &work, "docs/a/notes.md");
+    create_note(&tmp, &work, "docs/b/notes.md");
+    let a_id = a["id"].as_str().unwrap();
+
+    // Each case: the verb's arguments and the field the refusal must name (`id` where the verb
+    // reads one document, `src_id` / `dst_id` for the two ends of a link).
+    for (args, field) in [
+        (vec!["get", "notes"], "id"),
+        (vec!["update", "notes", "--status", "done"], "id"),
+        (
+            vec!["move", "notes", "--new-rel-path", "docs/c/moved.md"],
+            "id",
+        ),
+        (vec!["refresh", "gather", "notes"], "id"),
+        (vec!["event", "list", "--id", "notes"], "id"),
+        (
+            vec![
+                "event",
+                "create",
+                "--id",
+                "notes",
+                "--kind",
+                "note",
+                "--payload",
+                r#"{"text":"shared-key-marker"}"#,
+            ],
+            "id",
+        ),
+        (
+            vec!["augment", "notes", "--prompt", "shared-key-marker"],
+            "id",
+        ),
+        (
+            vec![
+                "link",
+                "--src",
+                "notes",
+                "--dst",
+                a_id,
+                "--rel",
+                "implements",
+            ],
+            "src_id",
+        ),
+        (
+            vec![
+                "link",
+                "--src",
+                a_id,
+                "--dst",
+                "notes",
+                "--rel",
+                "implements",
+            ],
+            "dst_id",
+        ),
+    ] {
+        let out = doc_in(&tmp, &work, &args).failure();
+        let err = stderr_of(&out);
+        assert!(
+            err.contains("docs/a/notes.md") && err.contains("docs/b/notes.md"),
+            "`doc {}` must name both holders; got: {err}",
+            args.join(" ")
+        );
+        assert!(
+            err.contains(&format!("`{field}`")),
+            "`doc {}` must name the field `{field}`; got: {err}",
+            args.join(" ")
+        );
+    }
+    // The id of one of them is not ambiguous.
+    let got = doc_json(&tmp, &work, &["get", a_id]);
+    assert_eq!(got["id"], a["id"]);
+    // And nothing the refused verbs name was written: no status change, no augmentation, no event.
+    assert_ne!(got["status"], "done", "{got}");
+    let all =
+        doc_json(&tmp, &work, &["event", "list", "--id", a_id]).to_string() + &got.to_string();
+    assert!(!all.contains("shared-key-marker"), "{all}");
+}
+
+/// A key that no file holds is refused with the resolver's text, which names the scope the key was
+/// looked up in ("of this repository"), on every verb and in every field that takes one. A key the
+/// repository does hold still works in the same project.
+#[test]
+fn a_key_nobody_holds_is_refused_by_the_cli_naming_the_scope() {
+    let tmp = TempDir::new().unwrap();
+    let work = keyed_project(&tmp);
+    let held = create_note(&tmp, &work, "docs/held.md");
+    let held_id = held["id"].as_str().unwrap();
+
+    for (args, field) in [
+        (vec!["get", "nobody-holds-this"], "id"),
+        (
+            vec!["update", "nobody-holds-this", "--status", "done"],
+            "id",
+        ),
+        (
+            vec!["move", "nobody-holds-this", "--new-rel-path", "docs/m.md"],
+            "id",
+        ),
+        (vec!["refresh", "gather", "nobody-holds-this"], "id"),
+        (vec!["event", "list", "--id", "nobody-holds-this"], "id"),
+        (
+            vec![
+                "event",
+                "create",
+                "--id",
+                "nobody-holds-this",
+                "--kind",
+                "note",
+                "--payload",
+                r#"{"text":"x"}"#,
+            ],
+            "id",
+        ),
+        (vec!["augment", "nobody-holds-this", "--prompt", "p"], "id"),
+        (
+            vec![
+                "link",
+                "--src",
+                "nobody-holds-this",
+                "--dst",
+                held_id,
+                "--rel",
+                "implements",
+            ],
+            "src_id",
+        ),
+        (
+            vec![
+                "link",
+                "--src",
+                held_id,
+                "--dst",
+                "[[nobody-holds-this]]",
+                "--rel",
+                "implements",
+            ],
+            "dst_id",
+        ),
+    ] {
+        let out = doc_in(&tmp, &work, &args).failure();
+        let err = stderr_of(&out);
+        assert!(
+            err.contains(
+                "no catalogued document of this repository has the key `nobody-holds-this`"
+            ),
+            "`doc {}` must name the scope and the key; got: {err}",
+            args.join(" ")
+        );
+        assert!(
+            err.contains(&format!("`{field}`")),
+            "`doc {}` must name the field `{field}`; got: {err}",
+            args.join(" ")
+        );
+    }
+    let got = doc_json(&tmp, &work, &["get", "held"]);
+    assert_eq!(got["id"], held["id"], "{got}");
+}
+
+/// `codescout doc event list --id <not a key>`: the dispatcher's text, which names the field and what
+/// it takes.
+#[test]
+fn input_that_is_neither_hex_nor_a_key_is_refused_with_the_resolve_text() {
+    let tmp = TempDir::new().unwrap();
+    let work = keyed_project(&tmp);
+    let out = doc_in(&tmp, &work, &["event", "list", "--id", "docs/x.md"]).failure();
+    let err = stderr_of(&out);
+    assert!(
+        err.contains("neither a document key nor a 16-hex id"),
+        "got: {err}"
+    );
+}
+
+/// `link` and `augment` answer a bare `ok`; the dispatcher names the path they landed on. The human
+/// view prints `ok` and `--json` shows the path.
+#[test]
+fn doc_link_and_augment_print_ok_in_human_mode_and_json_shows_the_landed_path() {
+    let tmp = TempDir::new().unwrap();
+    let work = keyed_project(&tmp);
+    create_note(&tmp, &work, "docs/alpha.md");
+    create_note(&tmp, &work, "docs/beta.md");
+
+    let human = |args: &[&str]| -> String {
+        let out = run_cmd(&tmp)
+            .current_dir(&work)
+            .arg("doc")
+            .args(args)
+            .assert()
+            .success();
+        String::from_utf8(out.get_output().stdout.clone()).unwrap()
+    };
+    assert_eq!(
+        human(&["augment", "alpha", "--prompt", "p"]),
+        "ok\n",
+        "augment, human mode"
+    );
+    assert_eq!(
+        human(&[
+            "link",
+            "--src",
+            "alpha",
+            "--dst",
+            "beta",
+            "--rel",
+            "implements"
+        ]),
+        "ok\n",
+        "link, human mode"
+    );
+
+    let augmented = doc_json(&tmp, &work, &["augment", "beta", "--prompt", "q"]);
+    assert_eq!(augmented["status"], "ok", "{augmented}");
+    assert_eq!(augmented["rel_path"], "docs/beta.md", "{augmented}");
+    assert!(
+        augmented["abs_path"]
+            .as_str()
+            .is_some_and(|p| p.ends_with("docs/beta.md")),
+        "{augmented}"
+    );
+    let linked = doc_json(
+        &tmp,
+        &work,
+        &[
+            "link", "--src", "beta", "--dst", "alpha", "--rel", "see-also",
+        ],
+    );
+    assert_eq!(linked["rel_path"], "docs/beta.md", "{linked}");
+}
+
+/// The same document and the same call give the same keys and values through the two doors,
+/// `codescout doc` and `codescout call doc`, for `get` and `find`; `create` and `update` agree on
+/// their key sets (their ids and paths differ per call).
+#[test]
+fn doc_and_call_doc_give_the_same_key_set_and_values_for_get_and_find() {
+    let tmp = TempDir::new().unwrap();
+    let work = keyed_project(&tmp);
+    let created = create_note(&tmp, &work, "docs/twin.md");
+    let id = created["id"].as_str().unwrap();
+
+    let call = |input: serde_json::Value| -> serde_json::Value {
+        let out = run_cmd(&tmp)
+            .current_dir(&work)
+            .args(["call", "doc", &input.to_string()])
+            .assert()
+            .success();
+        let stdout = String::from_utf8(out.get_output().stdout.clone()).unwrap();
+        serde_json::from_str(&stdout).unwrap_or_else(|e| panic!("call doc: {e}: {stdout}"))
+    };
+    let keys =
+        |v: &serde_json::Value| -> Vec<String> { v.as_object().unwrap().keys().cloned().collect() };
+
+    let via_doc = doc_json(&tmp, &work, &["get", id]);
+    let via_call = call(serde_json::json!({"action": "get", "id": id}));
+    assert_eq!(via_doc, via_call, "get: the two doors answer alike");
+
+    let via_doc = doc_json(&tmp, &work, &["find", "--kind", "note"]);
+    let via_call = call(serde_json::json!({
+        "action": "find", "filter": {"kind": {"eq": "note"}}, "scope": "project",
+        "limit": 50, "offset": 0, "include_archived": false,
+    }));
+    assert_eq!(via_doc, via_call, "find: the two doors answer alike");
+
+    // create and update: the key sets.
+    let via_call = call(serde_json::json!({
+        "action": "create", "kind": "note", "title": "t2", "rel_path": "docs/twin2.md", "body": "b",
+    }));
+    assert_eq!(
+        keys(&created)
+            .iter()
+            .collect::<std::collections::BTreeSet<_>>(),
+        keys(&via_call)
+            .iter()
+            .collect::<std::collections::BTreeSet<_>>(),
+        "create: {created} vs {via_call}"
+    );
+    let via_doc = doc_json(&tmp, &work, &["update", id, "--status", "done"]);
+    let via_call = call(serde_json::json!({
+        "action": "update", "id": id, "patch": {"status": "active"},
+    }));
+    assert_eq!(
+        keys(&via_doc)
+            .iter()
+            .collect::<std::collections::BTreeSet<_>>(),
+        keys(&via_call)
+            .iter()
+            .collect::<std::collections::BTreeSet<_>>(),
+        "update: {via_doc} vs {via_call}"
+    );
+}
+
+/// Argument errors and `--semantic` without an embedder keep their exact text: they are raised
+/// before the dispatcher is reached.
+#[test]
+fn codescout_doc_flags_and_errors_are_unchanged() {
+    let tmp = TempDir::new().unwrap();
+    let work = keyed_project(&tmp);
+
+    let semantic = doc_in(&tmp, &work, &["find", "--semantic", "anything"]).failure();
+    let err = stderr_of(&semantic);
+    assert!(
+        err.contains(
+            "--semantic requires the embedding service. Set LIBRARIAN_EMBED_MODEL, \
+             or CODESCOUT_EMBEDDING_MODEL (the librarian now falls back to it"
+        ),
+        "{err}"
+    );
+    let depth = doc_in(&tmp, &work, &["graph", "0123456789abcdef", "--depth", "0"]).failure();
+    assert!(
+        stderr_of(&depth).contains("--depth must be in 1..=3 (got 0)"),
+        "{}",
+        stderr_of(&depth)
+    );
+    let state = doc_in(&tmp, &work, &["state-at", "0123456789abcdef"]).failure();
+    assert!(
+        stderr_of(&state)
+            .contains("state-at requires exactly one of --commit <sha> or --timestamp <ms>"),
+        "{}",
+        stderr_of(&state)
+    );
+    let filter = doc_in(&tmp, &work, &["find", "--filter", "{not-json"]).failure();
+    assert!(stderr_of(&filter).contains("--filter is not valid JSON: {not-json"));
+    let source = doc_in(
+        &tmp,
+        &work,
+        &[
+            "event",
+            "create",
+            "--id",
+            "0123456789abcdef",
+            "--kind",
+            "note",
+            "--source-uri",
+            "u",
+        ],
+    )
+    .failure();
+    assert!(stderr_of(&source).contains("--source-uri and --source-kind must be passed together"));
+    let prompt = doc_in(&tmp, &work, &["augment", "0123456789abcdef"]).failure();
+    assert!(stderr_of(&prompt)
+        .contains("--prompt (or --prompt-file) is required unless --merge is passed"));
+}
+
+// --- the CLI reads the derived index (E4c1-R7) ----------------------------
+//
+// An opted-in repository is one whose root `.gitignore` carries the derived index's ignore line
+// at `HEAD` (`derived_checkout`). The CLI then reads `<git root>/.codescout/derived.db`, building
+// it on the first read, like the server. A repository that has not opted in, or has no git, reads
+// the old catalog and writes no `derived.db`.
+
+/// The ignore line a repository commits to opt in (`IGNORE_LINE` in `derived::guard`, which is
+/// crate-private). If it drifts, every test below that expects the derived index fails: the
+/// repository reads the old catalog and writes no `derived.db`.
+const OPT_IN_LINE: &str = "/.codescout/derived.db*";
+
+/// A committed document with the frontmatter the derived items show.
+const PLAN: &str = "---\nkind: spec\nstatus: active\ntitle: Plan A\n---\n# Plan A\n\nbody\n";
+
+/// `git` with the machine's own configuration out of the way.
+fn git(dir: &std::path::Path, args: &[&str]) {
+    let out = std::process::Command::new("git")
+        .current_dir(dir)
+        .args(args)
+        .env("GIT_CONFIG_GLOBAL", "/dev/null")
+        .env("GIT_CONFIG_NOSYSTEM", "1")
+        .env("GIT_TERMINAL_PROMPT", "0")
+        .env_remove("GIT_DIR")
+        .env_remove("GIT_WORK_TREE")
+        .env_remove("GIT_INDEX_FILE")
+        .output()
+        .expect("run git");
+    assert!(
+        out.status.success(),
+        "git {args:?} in {}: {}",
+        dir.display(),
+        String::from_utf8_lossy(&out.stderr)
+    );
+}
+
+/// A git repository at `<tmp>/<name>` (canonical), `files` committed in one commit, and the
+/// ignore line committed too when `opted_in`.
+fn repo_in(
+    tmp: &TempDir,
+    name: &str,
+    opted_in: bool,
+    files: &[(&str, &str)],
+) -> std::path::PathBuf {
+    let root = std::fs::canonicalize(tmp.path()).unwrap().join(name);
+    std::fs::create_dir_all(&root).unwrap();
+    git(&root, &["init", "--quiet"]);
+    git(&root, &["config", "core.autocrlf", "false"]);
+    git(&root, &["config", "core.excludesFile", "/dev/null"]);
+    let ignore = format!("{OPT_IN_LINE}\n");
+    let mut all: Vec<(&str, &str)> = files.to_vec();
+    if opted_in {
+        all.push((".gitignore", &ignore));
+    }
+    // A repository must have something to commit.
+    if all.is_empty() {
+        all.push(("README.md", "# r\n"));
+    }
+    for (rel, text) in &all {
+        let path = root.join(rel);
+        std::fs::create_dir_all(path.parent().unwrap()).unwrap();
+        std::fs::write(path, text).unwrap();
+    }
+    git(&root, &["add", "-A"]);
+    git(
+        &root,
+        &[
+            "-c",
+            "user.name=T",
+            "-c",
+            "user.email=t@example.invalid",
+            "-c",
+            "commit.gpgsign=false",
+            "commit",
+            "--quiet",
+            "-m",
+            "fixture",
+        ],
+    );
+    root
+}
+
+fn opted_in_repo(tmp: &TempDir, files: &[(&str, &str)]) -> std::path::PathBuf {
+    repo_in(tmp, "checkout", true, files)
+}
+
+fn derived_db(root: &std::path::Path) -> std::path::PathBuf {
+    root.join(".codescout/derived.db")
+}
+
+fn items_of(v: &serde_json::Value) -> &Vec<serde_json::Value> {
+    v["items"]
+        .as_array()
+        .unwrap_or_else(|| panic!("no items: {v}"))
+}
+
+/// The `rel_path` of every item, in page order.
+fn rel_paths(v: &serde_json::Value) -> Vec<String> {
+    items_of(v)
+        .iter()
+        .map(|i| {
+            i["rel_path"]
+                .as_str()
+                .unwrap_or_else(|| panic!("no rel_path: {i}"))
+                .to_owned()
+        })
+        .collect()
+}
+
+/// The two names every derived read gives a document: its `key` and its `rel_path`. A test that
+/// asks "is this the same document" compares them, so it holds whether or not the output carries an
+/// `id` (the derived path leaves it out where a key can address the document, E4c-2).
+fn names_of(v: &serde_json::Value) -> (serde_json::Value, serde_json::Value) {
+    (v["key"].clone(), v["rel_path"].clone())
+}
+
+/// What names the document an object stands for, as a follow-up call takes it: its `id` when it has
+/// one, else its `key`.
+fn reference(v: &serde_json::Value) -> serde_json::Value {
+    match v.get("id") {
+        Some(id) if id.as_str().is_some_and(|s| !s.is_empty()) => id.clone(),
+        _ => v["key"].clone(),
+    }
+}
+
+/// The old id of the file `rel` under `root`: the id the old catalog keys it by, which a derived
+/// read shows as `id` while it shows one.
+fn id_at(root: &std::path::Path, rel: &str) -> String {
+    codescout::librarian::ids::artifact_id_from_abs(&root.join(rel))
+}
+
+#[test]
+fn cli_get_and_find_read_the_derived_index_in_an_opted_in_repository() {
+    let tmp = TempDir::new().unwrap();
+    let root = opted_in_repo(&tmp, &[("docs/plan.md", PLAN)]);
+    assert!(!derived_db(&root).exists(), "precondition: no index yet");
+
+    let found = doc_json(&tmp, &root, &["find"]);
+    assert_eq!(rel_paths(&found), ["docs/plan.md"], "{found}");
+    assert_eq!(found["items"][0]["key"], "plan", "{found}");
+    assert!(
+        derived_db(&root).is_file(),
+        "a derived read writes <git root>/.codescout/derived.db"
+    );
+
+    let by_key = doc_json(&tmp, &root, &["get", "plan"]);
+    // The `get` head and the `find` item name one document: the same `key` and `rel_path`. These
+    // are what a consumer addresses it by wherever the derived path leaves `id` out (E4c-2).
+    assert_eq!(
+        names_of(&by_key),
+        (serde_json::json!("plan"), serde_json::json!("docs/plan.md")),
+        "{by_key}"
+    );
+    assert_eq!(names_of(&by_key), names_of(&found["items"][0]), "{by_key}");
+    let by_form = doc_json(&tmp, &root, &["get", "[[plan]]"]);
+    assert_eq!(names_of(&by_form), names_of(&by_key), "{by_form}");
+    // The old id, computed from the path, reaches the same document, and an output that carries
+    // an `id` carries that one.
+    let old_id = id_at(&root, "docs/plan.md");
+    let by_id = doc_json(&tmp, &root, &["get", old_id.as_str()]);
+    assert_eq!(names_of(&by_id), names_of(&by_key), "{by_id}");
+    for named in [&by_key, &by_form, &found["items"][0]] {
+        if let Some(id) = named.get("id") {
+            assert_eq!(id, &serde_json::json!(old_id), "{named}");
+        }
+    }
+}
+
+#[test]
+fn cli_in_a_repository_that_is_not_opted_in_reads_the_old_catalog_and_creates_no_derived_db() {
+    let tmp = TempDir::new().unwrap();
+    // A real git repository that never committed the ignore line, and one with no git at all.
+    let plain_repo = repo_in(&tmp, "plain", false, &[("README.md", "# r\n")]);
+    let no_git = keyed_project(&tmp);
+    for work in [&plain_repo, &no_git] {
+        let created = create_note(&tmp, work, "docs/old.md");
+        let found = doc_json(&tmp, work, &["find"]);
+        let item = &items_of(&found)[0];
+        assert_eq!(item["id"], created["id"], "{found}");
+        // The old catalog's `find` item: today's key set, no `key`, no `rel_path`.
+        let keys: std::collections::BTreeSet<&str> = item
+            .as_object()
+            .unwrap()
+            .keys()
+            .map(String::as_str)
+            .collect();
+        assert_eq!(
+            keys,
+            std::collections::BTreeSet::from([
+                "abs_path",
+                "id",
+                "kind",
+                "status",
+                "title",
+                "updated_at"
+            ]),
+            "{found}"
+        );
+        let got = doc_json(&tmp, work, &["get", created["id"].as_str().unwrap()]);
+        assert!(
+            got.get("rel_path").is_none() && got.get("key").is_none(),
+            "{got}"
+        );
+        assert!(
+            !derived_db(work).exists(),
+            "{} is not opted in: no derived.db",
+            work.display()
+        );
+    }
+}
+
+/// A CLI call from a subfolder of the repository answers for the repository: the process cwd
+/// walks up to the nearest `.git` (as the server resolves a call, and as the box verbs rely on),
+/// so `find` lists every document, each `rel_path` relative to the git root, and the index is the
+/// repository's. `LIBRARIAN_CWD` is taken as given, so it is the explicit way to scope a call to the
+/// subfolder.
+#[test]
+fn cli_in_a_subdirectory_answers_for_the_repository_and_librarian_cwd_scopes_it() {
+    let tmp = TempDir::new().unwrap();
+    let root = opted_in_repo(
+        &tmp,
+        &[
+            ("docs/top.md", PLAN),
+            ("sub/docs/inner.md", PLAN),
+            ("sub-x/other.md", PLAN),
+        ],
+    );
+    let all_three = ["docs/top.md", "sub-x/other.md", "sub/docs/inner.md"];
+
+    let from_root = doc_json(&tmp, &root, &["find"]);
+    let mut all = rel_paths(&from_root);
+    all.sort();
+    assert_eq!(all, all_three, "{from_root}");
+
+    let sub = root.join("sub");
+    let from_sub = doc_json(&tmp, &sub, &["find"]);
+    let mut listed = rel_paths(&from_sub);
+    listed.sort();
+    assert_eq!(
+        listed, all_three,
+        "the repository, from its subfolder: {from_sub}"
+    );
+    // The index belongs to the repository, not to the directory the CLI ran in.
+    assert!(derived_db(&root).is_file());
+    assert!(!derived_db(&sub).exists());
+
+    // `LIBRARIAN_CWD` is taken as given: the call is scoped to the subfolder, and `rel_path` is
+    // still relative to the git root.
+    let out = run_cmd(&tmp)
+        .current_dir(&root)
+        .env("LIBRARIAN_CWD", &sub)
+        .args(["doc", "find", "--json"])
+        .assert()
+        .success();
+    let scoped: serde_json::Value =
+        serde_json::from_slice(&out.get_output().stdout).expect("find --json answers JSON");
+    assert_eq!(rel_paths(&scoped), ["sub/docs/inner.md"], "{scoped}");
+    assert_eq!(scoped["items"][0]["key"], "inner", "{scoped}");
+    assert!(!derived_db(&sub).exists());
+}
+
+#[tokio::test]
+async fn cli_in_a_linked_worktree_gives_the_keys_the_server_context_gives() {
+    use codescout::librarian::tools::{artifact::Artifact, Tool};
+
+    let tmp = TempDir::new().unwrap();
+    let main = opted_in_repo(&tmp, &[("docs/plan.md", PLAN), ("docs/gone.md", PLAN)]);
+    let wt = main.join(".worktrees/feat");
+    git(
+        &main,
+        &[
+            "worktree",
+            "add",
+            "--quiet",
+            "-b",
+            "feat",
+            wt.to_str().unwrap(),
+        ],
+    );
+    let wt = std::fs::canonicalize(&wt).unwrap();
+    // The worktree's own state: an edit and a deletion the main checkout does not have.
+    std::fs::write(wt.join("docs/new.md"), PLAN).unwrap();
+    std::fs::remove_file(wt.join("docs/gone.md")).unwrap();
+
+    let cli_find = doc_json(&tmp, &wt, &["find"]);
+    let cli_get = doc_json(&tmp, &wt, &["get", "plan"]);
+
+    // The server's context, built by the shared bootstrap from this process's environment: the
+    // CLI's own `LIBRARIAN_DB`, `LIBRARIAN_WORKSPACE` and cwd.
+    let env = codescout::librarian::LibrarianEnv {
+        workspace: Some(tmp.path().join("workspace.toml")),
+        db: Some(tmp.path().join("cat.db")),
+        cwd: Some(wt.clone()),
+        ..Default::default()
+    };
+    let ctx =
+        codescout::librarian::build_tool_context_with(codescout::lsp::LspManager::new_arc(), &env)
+            .await
+            .unwrap();
+    let server_find = Artifact
+        .call(&ctx, serde_json::json!({"action": "find"}))
+        .await
+        .unwrap();
+    let server_get = Artifact
+        .call(&ctx, serde_json::json!({"action": "get", "id": "plan"}))
+        .await
+        .unwrap();
+
+    // What a consumer addresses a document by: its key and its repository-relative path. The
+    // derived path leaves `id` out where a key can address the document (E4c-2).
+    let names = |v: &serde_json::Value| -> Vec<(String, String)> {
+        items_of(v)
+            .iter()
+            .map(|i| {
+                (
+                    i["key"].as_str().unwrap().to_owned(),
+                    i["rel_path"].as_str().unwrap().to_owned(),
+                )
+            })
+            .collect()
+    };
+    let cli_names = names(&cli_find);
+    assert_eq!(
+        cli_names.iter().map(|t| t.1.as_str()).collect::<Vec<_>>(),
+        ["docs/new.md", "docs/plan.md"],
+        "the worktree's own files: {cli_find}"
+    );
+    assert_eq!(
+        cli_names,
+        names(&server_find),
+        "find: CLI {cli_find} vs server {server_find}"
+    );
+    assert_eq!(
+        names_of(&cli_get),
+        names_of(&server_get),
+        "{cli_get} vs {server_get}"
+    );
+    assert_eq!(
+        names_of(&cli_get),
+        (serde_json::json!("plan"), serde_json::json!("docs/plan.md")),
+        "{cli_get}"
+    );
+    // A worktree document is addressed by the main checkout's id (E4a-R8): the CLI run in the
+    // main checkout names plan the same way, and the main checkout's id, computed from the path,
+    // reaches it from the worktree. An output that carries an `id` carries that one.
+    let main_get = doc_json(&tmp, &main, &["get", "plan"]);
+    assert_eq!(
+        names_of(&cli_get),
+        names_of(&main_get),
+        "{cli_get} vs {main_get}"
+    );
+    let main_id = id_at(&main, "docs/plan.md");
+    let by_main_id = doc_json(&tmp, &wt, &["get", main_id.as_str()]);
+    assert_eq!(names_of(&by_main_id), names_of(&cli_get), "{by_main_id}");
+    for named in [&cli_get, &server_get, &main_get] {
+        if let Some(id) = named.get("id") {
+            assert_eq!(id, &serde_json::json!(main_id), "{named}");
+        }
+    }
+    for (item, (_, rel)) in items_of(&cli_find).iter().zip(&cli_names) {
+        if let Some(id) = item.get("id") {
+            assert_eq!(id, &serde_json::json!(id_at(&main, rel)), "{rel}: {item}");
+        }
+    }
+}
+
+#[test]
+fn cli_with_project_naming_another_repository_reads_that_repository() {
+    let tmp = TempDir::new().unwrap();
+    let here = repo_in(&tmp, "here", true, &[("docs/here.md", PLAN)]);
+    let there = repo_in(&tmp, "there", true, &[("docs/there.md", PLAN)]);
+
+    let found = doc_json(&tmp, &here, &["find", "--project", there.to_str().unwrap()]);
+    assert_eq!(rel_paths(&found), ["docs/there.md"], "{found}");
+    assert!(derived_db(&there).is_file(), "the named repository's index");
+    assert!(
+        !derived_db(&here).exists(),
+        "the repository the CLI ran in is not read"
+    );
+}
+
+/// R7: the CLI's project takes umbrellas from the global registry only. A project that declares
+/// an umbrella in its own `.codescout/workspace.toml` has one in a server call (the lib test
+/// `a_project_local_umbrella_is_the_servers_and_not_the_clis` pins that side) and none here, so
+/// scope `umbrella` is refused. The server's umbrella is only a name: it cannot serve it either
+/// (docs/issues/2026-11-20-scope-umbrella-cannot-find-an-umbrella-the-project-declares-only-in-its-own-workspace-toml.md).
+#[test]
+fn cli_ignores_a_project_local_umbrella_and_refuses_scope_umbrella() {
+    let tmp = TempDir::new().unwrap();
+    let root = opted_in_repo(&tmp, &[("docs/plan.md", PLAN)]);
+    std::fs::create_dir_all(root.join(".codescout")).unwrap();
+    std::fs::write(
+        root.join(".codescout/workspace.toml"),
+        format!(
+            "[[umbrella]]\nname = \"local\"\nmembers = [\"{}\"]\n",
+            root.display()
+        ),
+    )
+    .unwrap();
+
+    let out = doc_in(&tmp, &root, &["find", "--scope", "umbrella"]).failure();
+    let err = stderr_of(&out);
+    assert!(
+        err.contains("scope=umbrella but no umbrella declared"),
+        "{err}"
+    );
+}
+
+#[test]
+fn cli_first_read_of_an_opted_in_repository_builds_the_index_and_logs_only_the_refresh_line() {
+    // What every CLI process logs to stderr, derived read or not: the startup env-file notice (this
+    // harness points `CODESCOUT_ENV_FILE` at a file that does not exist) and the project line. A
+    // derived read adds one more, the reader's own `derived index refreshed` INFO line (it has
+    // `refresh_ms` in it), the same line the server logs; anything else would be new.
+    fn beyond_the_usual(stderr: &str) -> Vec<&str> {
+        stderr
+            .lines()
+            .filter(|l| !l.contains("CODESCOUT_ENV_FILE set to"))
+            .filter(|l| !l.contains("current project resolved"))
+            .filter(|l| !(l.contains("INFO") && l.contains("derived index refreshed")))
+            .collect()
+    }
+
+    let tmp = TempDir::new().unwrap();
+    // The control: the old catalog's read has nothing beyond the usual, so the filter hides nothing.
+    let plain_repo = repo_in(&tmp, "plain", false, &[("README.md", "# r\n")]);
+    let control = doc_in(&tmp, &plain_repo, &["find"]).success();
+    assert_eq!(
+        beyond_the_usual(&stderr_of(&control)),
+        Vec::<&str>::new(),
+        "{}",
+        stderr_of(&control)
+    );
+
+    let root = opted_in_repo(&tmp, &[("docs/plan.md", PLAN)]);
+    for (round, verb) in [
+        ["find"].as_slice(),
+        ["get", "plan"].as_slice(),
+        ["find"].as_slice(),
+    ]
+    .into_iter()
+    .enumerate()
+    {
+        let out = doc_in(&tmp, &root, verb).success();
+        let stderr = stderr_of(&out);
+        assert_eq!(
+            beyond_the_usual(&stderr),
+            Vec::<&str>::new(),
+            "round {round} (`doc {}`; the first builds the index): {stderr}",
+            verb.join(" ")
+        );
+        let stdout = String::from_utf8(out.get_output().stdout.clone()).unwrap();
+        serde_json::from_str::<serde_json::Value>(&stdout)
+            .unwrap_or_else(|e| panic!("stdout is the JSON and nothing else ({e}): {stdout}"));
+    }
+    assert!(derived_db(&root).is_file());
+}
+
+#[test]
+fn cli_audit_doc_refs_on_an_opted_in_repository_finds_its_tracker() {
+    let tmp = TempDir::new().unwrap();
+    let root = opted_in_repo(&tmp, &[("docs/spec.md", "See `gone/missing.py`.\n")]);
+    let audit = || -> serde_json::Value {
+        let out = run_cmd(&tmp)
+            .current_dir(&root)
+            .args(["audit-doc-refs", "--paths", "docs/**/*.md", "--json"])
+            .assert()
+            .success();
+        let stdout = String::from_utf8(out.get_output().stdout.clone()).unwrap();
+        serde_json::from_str(&stdout).unwrap_or_else(|e| panic!("audit-doc-refs: {e}: {stdout}"))
+    };
+
+    let first = audit();
+    let id = first["tracker_id"]
+        .as_str()
+        .unwrap_or_else(|| panic!("the first audit created a tracker: {first}"))
+        .to_owned();
+    assert!(root.join("docs/trackers/doc-ref-audit.md").is_file());
+    assert!(
+        derived_db(&root).is_file(),
+        "the audit read the derived index"
+    );
+
+    // The second audit finds the tracker through the derived index (an uncommitted file) and
+    // updates it: the same id, and no refusal.
+    let second = audit();
+    assert_eq!(second["tracker_id"], id.as_str(), "{second}");
+}
+/// `scripts/pre-commit-dead-artifact-ids.sh` on an opted-in repository, with the real binary and a real
+/// old-catalog row (E4d-R8): a staged citation of an id the non-empty catalog does not resolve is
+/// refused, and the remedy teaches the `[[key]]` form; a staged citation of an id it does resolve is a
+/// legacy form (`legacy_id`, `low`), which the hook's filter never matches, so the commit passes.
+///
+/// The hook passes open and says so on stderr (`SKIPPED`, `NOT CHECKED`) whenever it cannot ask its
+/// question, and that is also exit 0: the control asserts neither word, so a pass is the audit's.
+/// `tests/pre-commit-dead-artifact-ids.sh` drives the hook's filter and wording through a stub.
+#[test]
+fn the_dead_id_hook_refuses_a_dead_id_on_an_opted_in_fixture() {
+    let tmp = TempDir::new().unwrap();
+    let root = opted_in_repo(&tmp, &[("docs/plan.md", PLAN)]);
+    // A row in the old catalog: only a non-empty catalog can call an id dead.
+    let created = doc_json(
+        &tmp,
+        &root,
+        &[
+            "create",
+            "--kind",
+            "note",
+            "--title",
+            "evt",
+            "--rel-path",
+            "docs/evt.md",
+            "--body",
+            "body",
+        ],
+    );
+    assert_eq!(created["key"], "evt", "{created}");
+    let live = id_at(&root, "docs/evt.md");
+    let dead = "0123456789abcdef";
+    assert_ne!(live, dead);
+
+    let hook = |text: &str| -> std::process::Output {
+        std::fs::write(root.join("docs/cite.md"), text).unwrap();
+        git(&root, &["add", "docs/cite.md"]);
+        let mut cmd = std::process::Command::new("bash");
+        cmd.arg(concat!(
+            env!("CARGO_MANIFEST_DIR"),
+            "/scripts/pre-commit-dead-artifact-ids.sh"
+        ))
+        .current_dir(&root)
+        .env("CODESCOUT_BIN", pinned_binary())
+        .env("LIBRARIAN_DB", tmp.path().join("cat.db"))
+        .env("LIBRARIAN_WORKSPACE", tmp.path().join("workspace.toml"))
+        .env("CODESCOUT_ENV_FILE", tmp.path().join("no-startup.env"))
+        .env("CODESCOUT_QDRANT_URL", "http://127.0.0.1:1")
+        .env_remove("CLAUDE_CODE_SESSION_ID")
+        .env_remove("GIT_DIR")
+        .env_remove("GIT_WORK_TREE")
+        .env_remove("GIT_INDEX_FILE")
+        .env_remove("LIBRARIAN_EMBED_MODEL")
+        .env_remove("LIBRARIAN_EMBED_URL")
+        .env_remove("LIBRARIAN_EMBED_API_KEY");
+        for name in codescout::config::embedding_env::all_names() {
+            cmd.env_remove(name);
+        }
+        cmd.output().expect("bash runs the hook")
+    };
+    let stderr_of = |out: &std::process::Output| String::from_utf8_lossy(&out.stderr).into_owned();
+
+    let refused = hook(&format!("# Cite\n\nSee `{dead}`.\n"));
+    let stderr = stderr_of(&refused);
+    assert_eq!(refused.status.code(), Some(1), "{stderr}");
+    assert!(stderr.contains("REFUSED"), "{stderr}");
+    assert!(
+        stderr.contains(&format!("docs/cite.md:3  {dead}")),
+        "{stderr}"
+    );
+    assert!(
+        stderr.contains("[[key]]"),
+        "the remedy teaches the key form: {stderr}"
+    );
+    // A dead id has no document to name, so no key is read: the index is not opened for it.
+    assert!(
+        !derived_db(&root).exists(),
+        "a dead id needs no key, so the audit builds no derived index"
+    );
+
+    let passed = hook(&format!("# Cite\n\nSee `{live}`.\n"));
+    let stderr = stderr_of(&passed);
+    assert_eq!(passed.status.code(), Some(0), "{stderr}");
+    for word in ["REFUSED", "SKIPPED", "NOT CHECKED"] {
+        assert!(!stderr.contains(word), "{word}: {stderr}");
+    }
+    assert!(
+        derived_db(&root).is_file(),
+        "a legacy id the catalog resolves needs its document's key, read from the derived index"
+    );
+}
+
+#[test]
+fn cli_event_list_on_an_opted_in_repository_lists_dual_written_notes() {
+    let tmp = TempDir::new().unwrap();
+    let root = opted_in_repo(&tmp, &[("docs/seed.md", PLAN)]);
+    // A single-writer document takes a note's text twin. `create` writes the file and the old
+    // catalog's row (the event needs it); the derived index lists the file.
+    let created = doc_json(
+        &tmp,
+        &root,
+        &[
+            "create",
+            "--kind",
+            "note",
+            "--title",
+            "evt",
+            "--rel-path",
+            "docs/evt.md",
+            "--body",
+            "body",
+            "--extra",
+            r#"{"single_writer": true}"#,
+        ],
+    );
+    assert_eq!(created["key"], "evt", "{created}");
+
+    let event = doc_json(
+        &tmp,
+        &root,
+        &[
+            "event",
+            "create",
+            "--id",
+            "evt",
+            "--kind",
+            "note",
+            "--payload",
+            r#"{"text":"dual-marker"}"#,
+        ],
+    );
+    assert_eq!(event["text_twin"], "written", "{event}");
+    // Dual-written: the text is in the document's event section ...
+    let file = std::fs::read_to_string(root.join("docs/evt.md")).unwrap();
+    assert!(file.contains("dual-marker"), "the section holds it: {file}");
+    // ... and `event list` reads it back from the event sections, not from the catalog: the old
+    // catalog and the index are both removed, so only the file can answer, and the read rebuilds the
+    // index.
+    for suffix in ["", "-wal", "-shm", "-journal"] {
+        let _ = std::fs::remove_file(tmp.path().join(format!("cat.db{suffix}")));
+        let _ = std::fs::remove_file(root.join(format!(".codescout/derived.db{suffix}")));
+    }
+    assert!(!derived_db(&root).exists(), "precondition: no index");
+    let list = doc_json(&tmp, &root, &["event", "list", "--id", "evt"]);
+    assert!(list.to_string().contains("dual-marker"), "{list}");
+    assert!(
+        derived_db(&root).is_file(),
+        "`event list` reads the checkout's event sections"
+    );
+}
+
+/// Through the CLI in an opted-in repository, `update <key>` and `link <key>` resolve the key,
+/// write, and answer the dispatcher's shape. The other key tests run in a repository with no
+/// opt-in (`keyed_project`), where every verb reads the old catalog. A verb that is not a derived
+/// read (`update`, `link`) resolves its key over the old catalog's rows even here, so the two
+/// documents are created through the CLI, which writes both the file and the row.
+#[test]
+fn cli_update_and_link_by_key_in_an_opted_in_repository_write_and_answer() {
+    let tmp = TempDir::new().unwrap();
+    let root = opted_in_repo(&tmp, &[("docs/seed.md", PLAN)]);
+    let alpha = create_note(&tmp, &root, "docs/alpha.md");
+    let beta = create_note(&tmp, &root, "docs/beta.md");
+    assert_eq!(alpha["key"], "alpha", "{alpha}");
+    assert_eq!(alpha["rel_path"], "docs/alpha.md", "{alpha}");
+    assert_eq!(beta["key"], "beta", "{beta}");
+    // A uniquely keyed new document is named by its key alone (E4c2-R6).
+    for created in [&alpha, &beta] {
+        assert!(
+            created.get("id").is_none() && created.get("abs_path").is_none(),
+            "{created}"
+        );
+    }
+
+    // `update <key>`: the write lands in the file, and the answer is the update result: it names the
+    // document the way `create` named it (`id`, else `key`).
+    let updated = doc_json(&tmp, &root, &["update", "alpha", "--status", "done"]);
+    assert_eq!(reference(&updated), reference(&alpha), "{updated}");
+    // An output that carries an `id` carries the old id of the file.
+    for named in [&alpha, &updated] {
+        if let Some(id) = named.get("id") {
+            assert_eq!(
+                id,
+                &serde_json::json!(id_at(&root, "docs/alpha.md")),
+                "{named}"
+            );
+        }
+    }
+    let file = std::fs::read_to_string(root.join("docs/alpha.md")).unwrap();
+    assert!(file.contains("status: done"), "the file holds it: {file}");
+    // The same document is read back through the derived index, by key.
+    let got = doc_json(&tmp, &root, &["get", "alpha"]);
+    assert_eq!(got["status"], "done", "{got}");
+    assert_eq!(got["rel_path"], "docs/alpha.md", "{got}");
+    assert!(
+        derived_db(&root).is_file(),
+        "the get read the derived index"
+    );
+
+    // `link <key>` with a key at each end: the answer names the file written (the source's) by key
+    // and path (E4c2-R6: no `abs_path` on the derived path), the relation line is in that file, and
+    // the derived graph shows the edge.
+    let linked = doc_json(
+        &tmp,
+        &root,
+        &[
+            "link",
+            "--src",
+            "alpha",
+            "--dst",
+            "[[beta]]",
+            "--rel",
+            "implements",
+        ],
+    );
+    assert_eq!(linked["status"], "ok", "{linked}");
+    assert_eq!(linked["key"], "alpha", "{linked}");
+    assert_eq!(linked["rel_path"], "docs/alpha.md", "{linked}");
+    assert_eq!(
+        linked.as_object().unwrap().len(),
+        3,
+        "status, key and rel_path, nothing else: {linked}"
+    );
+    let file = std::fs::read_to_string(root.join("docs/alpha.md")).unwrap();
+    assert!(
+        file.contains("**Implements:** [[beta]]"),
+        "the relation line is written: {file}"
+    );
+    let graph = doc_json(&tmp, &root, &["graph", "alpha", "--depth", "1"]);
+    // The nodes are `alpha` and `beta`, and the edge's ends name them by the reference the `create`
+    // results gave (E4c2-R7: `id` when present, else `key`): what one tool names, the next one
+    // matches.
+    let nodes = graph["nodes"].as_array().unwrap();
+    assert_eq!(
+        nodes.iter().map(|n| n["key"].clone()).collect::<Vec<_>>(),
+        [serde_json::json!("alpha"), serde_json::json!("beta")],
+        "{graph}"
+    );
+    assert_eq!(
+        graph["edges"],
+        serde_json::json!([{
+            "src": reference(&alpha), "dst": reference(&beta), "rel": "implements"
+        }]),
+        "{graph}"
+    );
+}
+/// On an opted-in checkout `link` and `augment` answer `{status:"ok", key, rel_path}`: the
+/// dispatcher names the written file by key and path (E4c2-R6). That is still only an
+/// acknowledgement, so the human view prints `ok`, not the JSON.
+#[test]
+fn doc_link_and_augment_print_ok_in_human_mode_in_an_opted_in_repository() {
+    let tmp = TempDir::new().unwrap();
+    let root = opted_in_repo(&tmp, &[("docs/seed.md", PLAN)]);
+    create_note(&tmp, &root, "docs/alpha.md");
+    create_note(&tmp, &root, "docs/beta.md");
+
+    let human = |args: &[&str]| -> String {
+        let out = run_cmd(&tmp)
+            .current_dir(&root)
+            .arg("doc")
+            .args(args)
+            .assert()
+            .success();
+        String::from_utf8(out.get_output().stdout.clone()).unwrap()
+    };
+    assert_eq!(
+        human(&["augment", "alpha", "--prompt", "p"]),
+        "ok\n",
+        "augment, human mode"
+    );
+    assert_eq!(
+        human(&[
+            "link",
+            "--src",
+            "alpha",
+            "--dst",
+            "beta",
+            "--rel",
+            "implements"
+        ]),
+        "ok\n",
+        "link, human mode"
+    );
+    // The same answer in `--json` is the derived shape the human view collapsed.
+    let augmented = doc_json(&tmp, &root, &["augment", "beta", "--prompt", "q"]);
+    assert_eq!(
+        augmented,
+        serde_json::json!({"status": "ok", "key": "beta", "rel_path": "docs/beta.md"}),
+        "{augmented}"
     );
 }

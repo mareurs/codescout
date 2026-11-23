@@ -150,6 +150,89 @@ pub(crate) fn clone_repo(src: &std::path::Path, dst: &std::path::Path) {
     );
 }
 
+/// A git repository with a working tree at `root` (created), its config pinned (no line-ending
+/// conversion, no global ignore file, so what libgit2's status and ignore checks see does not
+/// depend on the machine), and `files` (`path`, `text`) written and committed in one commit on
+/// its `HEAD` branch. `root` is its own repository, so a temp project made this way is never read
+/// through a `.git` that lies above the temp directory.
+pub(crate) fn committed_checkout(root: &std::path::Path, files: &[(&str, &str)]) {
+    std::fs::create_dir_all(root).unwrap();
+    git(root, &["init", "--quiet"]);
+    git(root, &["config", "core.autocrlf", "false"]);
+    git(root, &["config", "core.excludesFile", "/dev/null"]);
+    for (rel, text) in files {
+        let path = root.join(rel);
+        std::fs::create_dir_all(path.parent().unwrap()).unwrap();
+        std::fs::write(path, text).unwrap();
+    }
+    git(root, &["add", "-A"]);
+    git(
+        root,
+        &[
+            "-c",
+            "user.name=T",
+            "-c",
+            "user.email=t@example.invalid",
+            "commit",
+            "--quiet",
+            "-m",
+            "fixture",
+        ],
+    );
+}
+/// A temp project that is its own git repository, `files` committed with a `.gitignore` that
+/// holds the catalog's ignore line, so the repository has opted in to the derived read
+/// (E4a-R17). The root is `<canonical temp dir>/checkout`.
+pub(crate) fn opted_in(files: &[(&str, &str)]) -> (tempfile::TempDir, std::path::PathBuf) {
+    use super::guard::IGNORE_LINE;
+
+    let tmp = tempfile::tempdir().unwrap();
+    let root = std::fs::canonicalize(tmp.path()).unwrap().join("checkout");
+    let ignore = format!("{IGNORE_LINE}\n");
+    let mut all = vec![(".gitignore", ignore.as_str())];
+    all.extend_from_slice(files);
+    committed_checkout(&root, &all);
+    (tmp, root)
+}
+
+/// A linked worktree of an [`opted_in`] repository, made by `git worktree add` at
+/// `<main>/.worktrees/feat`, and the session's project in it as production resolves it: returns
+/// the temp dir, the main checkout, the worktree and the project.
+pub(crate) fn linked_worktree(
+    files: &[(&str, &str)],
+) -> (
+    tempfile::TempDir,
+    std::path::PathBuf,
+    std::path::PathBuf,
+    crate::librarian::current_project::CurrentProject,
+) {
+    let (tmp, main) = opted_in(files);
+    let wt = main.join(".worktrees/feat");
+    git(
+        &main,
+        &[
+            "worktree",
+            "add",
+            "--quiet",
+            "-b",
+            "feat",
+            wt.to_str().unwrap(),
+        ],
+    );
+    let wt = std::fs::canonicalize(&wt).unwrap();
+    let project = crate::librarian::current_project::resolve(
+        &wt,
+        &crate::librarian::workspace::WorkspaceConfig::default(),
+    )
+    .unwrap();
+    assert_eq!(
+        (project.git_root.as_path(), project.main_root.as_deref()),
+        (wt.as_path(), Some(main.as_path())),
+        "precondition: a linked-worktree session"
+    );
+    (tmp, main, wt, project)
+}
+
 /// A repo whose root tree is built by hand, so an entry name can be raw bytes.
 pub(crate) fn repo_with_raw_tree(
     dir: &std::path::Path,
@@ -168,6 +251,15 @@ pub(crate) fn repo_with_raw_tree(
             .unwrap();
     }
     repo
+}
+/// Remove the loose object file of `oid` from `repo`'s object database: a partial clone's absent
+/// object, or a garbage-collected one. Every object of these fixtures is loose: libgit2 writes
+/// loose objects and nothing here packs. A handle that read the object before may still hold it in
+/// its cache, so a test reopens the repository after the removal.
+pub(crate) fn delete_loose_object(repo: &git2::Repository, oid: git2::Oid) {
+    let hex = oid.to_string();
+    let file = repo.path().join("objects").join(&hex[..2]).join(&hex[2..]);
+    std::fs::remove_file(&file).unwrap_or_else(|e| panic!("removing {}: {e}", file.display()));
 }
 
 /// The tables of a hand-built "old" catalog, with only the columns the shadow diff reads. The

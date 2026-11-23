@@ -28,6 +28,8 @@ behaviour — the CLI is a thin wrapper that calls the same code paths.
 
 ### `codescout doc ...` — CRUD and queries
 
+A key works wherever the table says `<id>`.
+
 | Subcommand | Mirrors MCP action | Purpose |
 |---|---|---|
 | `find` | `doc(action="find")` | Filter + semantic search |
@@ -61,7 +63,9 @@ Mirrors the `doc(action="augment")` MCP tool. Accepts `--prompt`, `--params`
 ## Text in the document
 
 `link` and `event create` write to the document as well as to the catalog.
-The catalog row stays the source of reads. The text is written first, and a
+In a repository that has not opted in to the derived index, the catalog row stays the
+source of reads; [Artifact Cutover](artifact-cutover.md#the-cli-and-rel_path) says what
+the CLI reads in one that has. The text is written first, and a
 failed text write is an error that records no row.
 
 A link adds one relation line to the source document, under a `## Relations`
@@ -100,7 +104,8 @@ is a blockquote for a `note` whose payload is only text, and a fenced
 `event-payload` JSON block for every other event.
 
 Both commands report a skipped text in `text_twin` as `skipped: <reason>`.
-A plain `link` returns the bare string `ok` when the line was written. `event create`
+A plain `link` prints `ok` when the line was written; `--json` shows
+`{"status": "ok", "abs_path": …, "rel_path": …}`. `event create`
 skips with `not a single-writer document`, `document unreadable: <why>` or
 `kind has no text twin`. It also skips with `ledger or entry document` or
 `target not nameable: <why>`. `link` skips with
@@ -113,7 +118,7 @@ skips with `not a single-writer document`, `document unreadable: <why>` or
 codescout doc find --kind tracker --status active
 
 # Machine-readable JSON (forced with --json; the default for the four short verbs when piped)
-codescout doc find --kind tracker --status active --json | jq '.[] | .id'
+codescout doc find --kind tracker --status active --json | jq '.items[] | .id'
 
 # Body of one artifact
 codescout doc get abc123 --full

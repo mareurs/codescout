@@ -1,0 +1,121 @@
+# E5c Task 5 measurement: umbrella semantic `doc(find)` on the derived stores, 2026-11-23
+
+Instrument: a 10-call wall-clock timer around one MCP `tools/call` over stdio (`codescout start -p <project>`), measured in
+a Python driver (perf_counter around write-request / read-response). `codescout call` exposes only `doc`, not `librarian
+reindex`, so every call here, finds and reindexes, goes through the MCP driver. The wall time includes the JSON-RPC
+round trip, the query embedding (HTTP to the local embedder at 127.0.0.1:48081, CodeRankEmbed Q4_K_M, 768 dims), the KNN,
+hydration and rendering. It is a measurement of this machine at that moment, not a benchmark.
+
+Binary: release build of commit 254554ab9 (E5c Task 4 fix round 1; `codescout version` git_dirty=false), built in the scratch
+worktree .worktrees/e5c-measure-20261123 with `CARGO_TARGET_DIR=~/.cache/e5c-target TMPDIR=/dev/shm cargo build --release`
+(1 m 38 s). (A first build through scripts/with-slot.sh finished in 1 m 52 s but its leased target dir was not located; the
+rebuild with an explicit CARGO_TARGET_DIR is the binary measured.) The default release build was used, no server-stack feature.
+
+## What was and was not reachable
+
+REAL umbrella: `codescout-ecosystem`, declared in ~/.config/librarian/workspace.toml (LIBRARIAN_WORKSPACE default), members
+  codescout, prompt-engineering, claude-plugins, researcher, llm-proxy.
+  Checked with `git -C <member> show HEAD:.gitignore | grep derived.db`: only codescout commits `/.codescout/derived.db*`
+  (line 89); prompt-engineering, claude-plugins, researcher and llm-proxy have not opted in. So the derived path was NOT
+  reachable at umbrella scope on this machine: a semantic `find` at scope umbrella answers from the old catalog
+  (response hints: scope_store "old_catalog", not_opted_in ["prompt-engineering","claude-plugins","researcher","llm-proxy"]).
+  Also, the codescout checkout has no .codescout/derived.db.vectors sidecar (ls .codescout | grep -c vectors = 0), so even its
+  own derived embed has not run on the operator's checkout.
+  Not run on the real umbrella: `reindex scope=umbrella`. It would run the old phase over five repositories into the
+  operator's real catalog and embedding cache, which the task forbade. The real umbrella was only READ (find), with the real
+  catalog, and nothing in any real checkout was written except what starting a server writes (usage/diagnostic files).
+Therefore the derived umbrella path was exercised on a SYNTHETIC umbrella (below), and the derived path at repo scale on a
+shallow scratch clone of this repository (below).
+
+## Isolation
+All reindexes ran with LIBRARIAN_DB and LIBRARIAN_WORKSPACE pointing at scratch files under /dev/shm, so the operator's
+catalog and workspace config were not touched. The embedding cache (embed_cache, status "on") is machine-shared and is NOT
+isolated: the runs added entries (6303 chunks for the synthetic umbrella, 49388 for the repo clone). No .gitignore of a real
+checkout was changed; the opt-in line was toggled only in the scratch checkouts, by commit.
+
+## Machine load (uptime, 1-min/5-min/15-min load averages; machine shared with other sessions, 125 GB RAM)
+Real umbrella finds:           before 26.90 19.50 20.08, after 36.49 21.71 20.79
+Synthetic umbrella reindex:    before 8.48 15.01 18.72 (find old), 11.04 15.32 18.79 (reindex 2)
+Synthetic umbrella finds:      10.70 15.11 18.68 before derived finds; 35.98 20.58 20.43 after the B runs
+Repo clone reindex:            before 29.64 20.93 20.54, after 18.13 17.47 19.38
+Repo clone finds:              before 25.55 19.08 19.88, after 30.84 20.43 20.31
+The load moved between about 8 and 36 inside this session. Absolute numbers below move with it.
+
+## Synthetic umbrella (scratch checkouts a and b in /dev/shm/e5c-umb)
+Each is a git repo of 150 markdown files copied from docs/superpowers/plans (a: files 1-150 by name, b: files 151-300), one
+commit. umbrella `e5c` = [a, b] declared in a scratch workspace.toml. a commits `/.codescout/derived.db*` in .gitignore;
+b did not at first (empty .gitignore), then did (a second commit).
+Counts: 300 artifacts, 6303 chunks (a 3025, b 3278), all embedded.
+
+### reindex scope=umbrella, b not opted in (cold: empty scratch catalog)
+wall 93.4 s. Old phase: added 300, embedded 6303 (91.7 s embedding), embed_cache hits 0, stored 6303.
+derived_embed: {"members":[{"checkout":"a","chunks":3025,"embedded":24,"from_cache":3001,"up_to_date":0,"removed":0,"error_count":0}],
+"not_opted_in":["b"]}   (a's derived chunks were 3001 cache hits because the old phase had just filled the cache)
+
+### reindex scope=umbrella, both opted in
+wall 0.70 s (the warm run: the stores were already filled by the runs above). derived_embed.members: a {chunks 3025, embedded 0, from_cache 0, up_to_date 3025}, b {chunks 3278, embedded 0,
+from_cache 3278, up_to_date 0}, not_opted_in [].
+rerun: 0.13 s, both members up_to_date (3025, 3278), embedded 0.
+`status` after (idle): running [], note says the derived embed publishes into the vectors sidecar which the call also read.
+NOT exercised live: a `status` call while a derived embed is running (no derived row was ever observed with "store":"derived"
+in this run; that is covered by the Task 2 tests, not by this measurement).
+
+### semantic find, scope umbrella, limit 5, 10 distinct queries (set A), one server process, calls in sequence
+Old path (b not opted in; answered from the old catalog; hints scope_store old_catalog, not_opted_in ["b"]):
+  s: 0.025 0.023 0.024 0.022 0.021 0.021 0.024 0.021 0.020 0.020   p50 0.021  p90 0.024  (first call of the process 0.025)
+Derived path (both opted in; no scope_store hint; semantic_coverage {embedded 6303, chunks 6303}, semantic_coverage_members
+ a {3025/3025}, b {3278/3278}):
+  s: 0.039 0.029 0.028 0.027 0.028 0.030 0.030 0.027 0.027 0.027   p50 0.028  p90 0.030  (first call 0.039)
+Order check with a second query set (B, 10 other queries), derived first on novel queries, then old on the now-seen ones:
+  derived B: 0.055 0.030 0.028 0.027 0.028 0.027 0.026 0.027 0.028 0.028   p50 0.028  p90 0.030
+  old B:     0.035 0.021 0.020 0.022 0.020 0.020 0.020 0.022 0.022 0.020   p50 0.020  p90 0.022
+p50/p90 computed as the 5th and 9th smallest of the 10 values (nearest rank).
+Result agreement (query 1 of each set): the old and the derived path returned the same 5 items in the same order with the same
+distances (set A 0.986, 0.989, 0.998, 1.004, 1.011; set B 0.815, 0.937, 1.073, 1.079, 1.096). Only the path form of b's items
+differs (old catalog: absolute path under /dev/shm/e5c-umb/b; derived: relative to the member).
+Reading: on this corpus size (6303 chunks) the derived umbrella call took about 7 to 8 ms more than the old catalog call at
+p50, in both query orders; both are below 0.06 s here.
+
+## Repo scale: shallow clone of this repository (/dev/shm/e5c-repo, `git clone --depth 1`, HEAD 07d1c90, opted in by its
+committed .gitignore line 89), scope repo (the derived path at repo scope already existed; this is the scale reference)
+reindex scope=repo, empty scratch catalog: 695.3 s wall. Old phase: added 3117, embedded 49388, embed_cache hits 68.
+derived_embed: chunks 48925, embedded 81, from_cache 48844, up_to_date 0, error_count 0 (cache-warm because the old phase
+ran first: this is NOT a cold derived embed cost).
+rerun: 1.31 s, up_to_date 48925.
+find, scope repo, limit 5, the same 10 queries (set A):
+  derived (opted in, semantic_coverage {48925/48925}):  s: 0.321 0.322 0.363 0.383 0.418 0.375 0.405 0.440 0.316 0.354
+      p50 0.363  p90 0.418
+  old catalog (the clone's .gitignore line removed by a commit; no semantic_coverage field):
+      s: 0.207 0.206 0.130 0.137 0.158 0.143 0.172 0.219 0.164 0.145   p50 0.158  p90 0.207
+Order: the derived runs went before the old-catalog runs and the order was not reversed, so any warm-up of the embedder or the OS cache
+favours the old runs here. At this size the derived path was about 0.2 s slower than the old catalog at p50. Not traced: whether the time sits in the
+sqlite-vec KNN, the hydration from derived.db, or the fan-out machinery.
+
+## Real umbrella, old path (read-only, the real catalog; same query set A, scope umbrella, codescout checkout as project)
+  s: 2.079 0.440 0.711 0.581 0.819 0.928 1.060 0.926 0.187 0.986   p50 0.819  p90 1.060
+Answered from the old catalog (scope_store old_catalog, 4 members named in not_opted_in). Load average was 27-36 during these
+calls, so this is a loaded-machine number, with a spread of 0.19 to 2.08 s.
+
+## Blind spots (docs/PROBES.md spirit)
+- 10 runs, one process, one machine, one moment: p50/p90 of 10 is not a distribution; p90 of 10 is the 9th value and rests on
+  one sample. The synthetic numbers are tens of milliseconds, within the jitter a load average of 8 to 36 can produce; the
+  7 to 8 ms gap held in both query orders but was not repeated across processes or times.
+- Process-cold and cache-cold: each driver run is one fresh server, so call 1 carries embedder connection setup (see the first
+  calls above); sqlite page cache and OS page cache were warm after reindex; the cold-start umbrella call (first call after a
+  fresh checkout) was not measured.
+- The query embedding is inside every timing; the embedder is shared with other sessions on this machine. Set A queries were
+  new to the derived run only if the embedder or a query cache does not memoise: set B shows the same gap with the order
+  reversed, but no cache behaviour was inspected.
+- Repo scale: the derived find runs went before the old-catalog runs and the order was not reversed (the synthetic sets were
+  run in both orders); the 0.2 s gap at p50 is not separated from an order effect. The 0.70 s umbrella reindex is the warm
+  run, not a cold one.
+- The old and derived paths read different stores of the same documents, but the synthetic corpora are 300 markdown files, not
+  the real members; member sizes, kinds (all "unknown"), structured filters and the fan-out over 5 real members were not
+  measured. The real umbrella's derived path was unreachable (4 of 5 members have not opted in).
+- /dev/shm is tmpfs: disk latency of derived.db and its vectors sidecar is not represented.
+- The repo clone is a depth-1 clone: history-dependent derived reads (state-at, graph over history) are not represented. Its
+  derived embed cost is cache-warm; a cold derived embed cost was not measured (the 2026-11-22 e5a file has 348 s).
+- `semantic_coverage_members` and `not_opted_in` were read from single full responses; the mixed-metrics hint
+  (semantic_mixed_metrics_hint) was not exercised (all members sqlite-vec, same metric).
+- Dimension recovery (a store of another embedding dimension recreated by reindex) was not exercised here; it is covered by
+  the Task 1/3 tests.

@@ -117,9 +117,13 @@ use crate::librarian::catalog::graft;
 use crate::librarian::catalog::worktree;
 use crate::librarian::{current_project, ids};
 
+use super::derived_read::DocNames;
 use super::{LibrarianRecoverableError, ToolContext};
 
+mod population;
 mod scope;
+
+use population::{read_derived_checks, DerivedChecks, DerivedDoc, DocSource, ScanDoc};
 
 /// Declares every check `doctor` can emit, generating the enum and its `ALL`
 /// list from ONE list so the two cannot drift apart.
@@ -190,6 +194,20 @@ pub fn defect_count(violations: &[Violation]) -> usize {
 }
 
 impl Check {
+    /// Whether this check exists only on the derived path (E4d-R10): it reads the checkout's
+    /// derived `problem` table, so a run that does not read the derived index has not run it.
+    /// `summary.by_check` leaves such a check out on that run, which keeps the key set of an
+    /// old-path report byte-identical to what it was before the check existed. On a run that tried
+    /// the derived path the check is a key when it ran (`0` means it ran and found nothing);
+    /// otherwise it is in `summary.not_run`.
+    ///
+    /// Both are defects (neither is in [`Check::is_informational`]): a key two documents hold
+    /// names neither alone, and a file name that gives no key leaves the document unaddressable by
+    /// one.
+    pub(super) fn is_derived_path_only(self) -> bool {
+        matches!(self, Check::DuplicateKey | Check::InvalidKey)
+    }
+
     /// Whether this check reports something that is **not a defect**.
     ///
     /// `Violation` has no severity axis and deliberately still does not: its serialized
@@ -415,6 +433,7 @@ declare_checks! {
     ClaimWithoutClaimant => "claim_without_claimant",
     DeclaredRootMissing => "declared_root_missing",
     DotdotSegmentInAbsPath => "dotdot_segment_in_abs_path",
+    DuplicateKey => "duplicate_key",
     EntryCitedFromOutsideButUndeclared => "entry_cited_from_outside_but_undeclared",
     EntryConditionalPastDue => "entry_conditional_past_due",
     EntryDatedStale => "entry_dated_stale",
@@ -425,6 +444,7 @@ declare_checks! {
     FrontmatterIdIsNotACatalogId => "frontmatter_id_is_not_a_catalog_id",
     FrontmatterIdMismatch => "frontmatter_id_mismatch",
     FrontmatterStatusMismatch => "frontmatter_status_mismatch",
+    InvalidKey => "invalid_key",
     LedgerDefinesNothing => "ledger_defines_nothing",
     MissingFile => "missing_file",
     NonTerminalStatusWithFixAnchor => "non_terminal_status_with_fix_anchor",
@@ -469,6 +489,17 @@ pub struct Violation {
     /// Human-readable detail (position of the offending byte, segment,
     /// etc.). Empty string when the check name alone is sufficient.
     pub detail: String,
+    /// The key that names the document, on a row of the derived path (E4d-R3); absent on every
+    /// old-path and catalog-only row, so those serialize byte for byte as they did before the
+    /// field existed. `Deserialize` is derived too, hence the `default`.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub key: Option<String>,
+    /// The member checkout `path` is relative to, on a derived-path row about a document of a
+    /// checkout other than the session's own (the main checkout of a linked-worktree session, an
+    /// umbrella member; E4d Task 3c), by the name `summary.served` gives it. Absent on every other
+    /// row, so those serialize as they did before the field existed.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub checkout: Option<String>,
 }
 
 impl Violation {
@@ -493,7 +524,42 @@ impl Violation {
             artifact_id,
             path: path.into(),
             detail: detail.into(),
+            key: None,
+            checkout: None,
         }
+    }
+
+    /// A row of the derived path about the document `names` stands for: the one adapter from a
+    /// [`DocNames`] and the old id (`OldIds::id_for`) to the three naming fields (E4d-R3).
+    /// `path` is the repo-relative `rel_path`, `key` the document's key (`None` when the file
+    /// name gives none), and `artifact_id` the old id exactly where
+    /// [`DocNames::needs_id`] says the key cannot address the document: a key `None`, shared
+    /// ([`DocNames::shared`]), of another repository ([`DocNames::foreign`]) or unconfirmed
+    /// ([`DocNames::unsure`]).
+    ///
+    /// Not [`DocNames::put`], which edits a JSON map under the key names of `get` and `find`
+    /// (`rel_path`, no `path`); these rows are typed.
+    pub(super) fn derived(
+        check: &str,
+        names: &DocNames,
+        old_id: &str,
+        detail: impl Into<String>,
+    ) -> Self {
+        let mut row = Self::new(
+            check,
+            names.needs_id.then(|| old_id.to_owned()),
+            names.rel_path.clone(),
+            detail,
+        );
+        row.key = names.key.clone();
+        row
+    }
+
+    /// This row, its `path` relative to the member checkout `checkout` names (`None`: the
+    /// session's own checkout, or an old-path row).
+    pub(super) fn in_checkout(mut self, checkout: Option<String>) -> Self {
+        self.checkout = checkout;
+        self
     }
 }
 
@@ -947,14 +1013,17 @@ pub async fn call(ctx: &ToolContext, args: Value) -> Result<Value> {
     // Backend state, and it AWAITS — so it must run before the `parking_lot` catalog lock below,
     // never inside it. See `scan_retired_vector_collections`.
     let retired_vector_violations = scan_retired_vector_collections(ctx).await;
-
-    // Task 7 (review round 1, Commit B): `DoctorScope::new` no longer locks
-    // `ctx.catalog` internally — its cross-root-cites query takes a `&Connection`
-    // directly instead, so the catalog is locked exactly once, here, and the
-    // connection is threaded into `DoctorScope::new`. The earlier form locked
-    // twice (once inside `DoctorScope::new`, once here) relying on hoisting the
-    // first lock above the second to dodge `parking_lot::Mutex`'s non-reentrancy;
-    // this form has only one lock, so there is nothing to dodge.
+    // The derived checks read the derived index, which is opened (and refreshed, when the checkout
+    // has moved) on a blocking thread, so they run here, before the catalog lock below, never under
+    // it (E4d-R17): a refresh behind that lock would block every other catalog user. They never
+    // refuse the report (E4d-R14): what could not run is named in `summary.not_run`, and the
+    // catalog checks below run either way. `OldPath` is a repository that has not opted in, and it
+    // is also what keeps the derived checks out of `summary.by_check` (E4d-R10).
+    let derived_checks = read_derived_checks(ctx, effective_scope).await;
+    // `DoctorScope::new` takes the connection rather than locking `ctx.catalog` itself, so the
+    // report holds the catalog lock once, from here to the `drop` below. In a linked-worktree
+    // session `old_ids` (inside `read_derived_checks`) took and released its own short lock before
+    // this one; `parking_lot::Mutex` is not reentrant, so no lock may be held across that call.
     let cat = ctx.catalog.lock();
     let mut doctor_scope = scope::DoctorScope::new(effective_scope, ctx, &cat.conn)?;
     // A report only reads, and its ~25 scans read the same files again and again.
@@ -969,6 +1038,23 @@ pub async fn call(ctx: &ToolContext, args: Value) -> Result<Value> {
     all_violations.extend(unregistered_worktree_violations);
     all_violations.extend(scan_active_registrations_with_missing_root(ctx, &cat.conn)?);
     all_violations.extend(retired_vector_violations);
+    // The derived checks' rows, and which checks ran and which did not (E4d-R10, R14).
+    let (derived_rows, derived_ran, not_run, served) = match derived_checks {
+        DerivedChecks::OldPath => (Vec::new(), Vec::new(), None, None),
+        DerivedChecks::Tried {
+            rows,
+            ran,
+            not_run,
+            docs,
+            served,
+        } => {
+            // Scans 25-44 read each member checkout from its own store (E4d-R16): its derived
+            // index when it was read, the old catalog otherwise.
+            doctor_scope.serve(docs, &cat.conn)?;
+            (rows, ran, Some(not_run), Some(served))
+        }
+    };
+    all_violations.extend(derived_rows);
     // Roots that belong to a workspace this machine knows about but is not
     // managing this session — the discriminator that lets the outside-roots check
     // separate "another workspace's row" from "orphan". Needs the connection, so
@@ -1063,7 +1149,7 @@ pub async fn call(ctx: &ToolContext, args: Value) -> Result<Value> {
     // even though the three checks below now scope their REPORTED population to the
     // active project: narrowing the metric itself would understate real cross-repo
     // exposure and manufacture false negatives.
-    let indegree = entry_indegree(doctor_scope.door(), &cat.conn)?;
+    let indegree = entry_indegree_of(&doctor_scope, &cat.conn)?;
     let conditional_violations =
         scan_conditional_past_due(&mut doctor_scope, &cat.conn, &indegree)?;
     all_violations.extend(conditional_violations);
@@ -1395,8 +1481,11 @@ pub async fn call(ctx: &ToolContext, args: Value) -> Result<Value> {
     //
     // `total == by_check.values().sum()` still holds — zeros add nothing —
     // which `summary_total_partitions_by_check` asserts.
+    // E4d-R10, R14: a derived check is a key only when it ran; one that tried and could not is in
+    // `summary.not_run` instead, and the old path's key set is what it was before they existed.
     let mut by_check: std::collections::BTreeMap<String, usize> = Check::ALL
         .iter()
+        .filter(|c| !c.is_derived_path_only() || derived_ran.contains(c))
         .map(|c| (c.as_str().to_string(), 0usize))
         .collect();
     for v in &all_violations {
@@ -1634,6 +1723,20 @@ pub async fn call(ctx: &ToolContext, args: Value) -> Result<Value> {
     // the same reading forever, not because the remedy failed but because the query
     // still never ran. So `None` gets a distinct, remedy-free note instead.
     match doctor_scope.cross_root_cites_edges() {
+        // On the derived path the count reads the derived `cross_repo` edges (`DocSource::
+        // cross_root_cites`), not the catalog tables, and a write-mode link_scan is refused there.
+        Some(0) if matches!(doctor_scope.doc_source(), DocSource::Derived { .. }) => {
+            hint_parts.push(
+                "0 cross_root_cites_edges: no derived cross_repo edge crosses this scope's root \
+                 boundary, so DoctorScope::admit's relevance exemption has nothing to admit right \
+                 now — inert, not broken. To create one, cite a document of a checkout outside \
+                 this scope (at `scope=project`, an umbrella sibling) from one inside it as \
+                 [[repo/key]], using that \
+                 repository's committed name (.codescout/repo.toml) and a key exactly one of its \
+                 documents holds; the derived index reads the citation from the file."
+                    .to_string(),
+            );
+        }
         Some(0) => {
             hint_parts.push(
                 "0 cross_root_cites_edges: no cites edge (artifact_link or entry_cite) \
@@ -1844,7 +1947,7 @@ pub async fn call(ctx: &ToolContext, args: Value) -> Result<Value> {
     catalog_health.insert("audit".to_string(), audit_health);
     catalog_health.insert("hint".to_string(), json!(health_hint));
 
-    Ok(json!({
+    let mut report = json!({
         "violations": all_violations,
         "summary": {
             "total": total_violations,
@@ -1880,7 +1983,18 @@ pub async fn call(ctx: &ToolContext, args: Value) -> Result<Value> {
         }
         .to_json(),
         "scope_fallback": scope_fallback,
-    }))
+    });
+    // Present exactly on a run that tried the derived path (E4d-R14): `[]` when every derived
+    // check ran. Inserted after the object is built, so the old path's summary is untouched.
+    if let Some(not_run) = not_run {
+        report["summary"]["not_run"] = json!(not_run);
+    }
+    // Beside it, and on the same runs: the store each member checkout was served from (E4d-R16),
+    // so a count can be read for the checkouts it covers.
+    if let Some(served) = served {
+        report["summary"]["served"] = json!(served);
+    }
+    Ok(report)
 }
 
 /// `doctor(fix="rehome", old_root=<old>, new_root=<new>)`, the call a move-candidate hint tells the
@@ -4617,14 +4731,101 @@ fn entry_indegree(
     door: &crate::librarian::read_door::ReadDoor,
     conn: &rusqlite::Connection,
 ) -> Result<std::collections::BTreeMap<(String, String), usize>> {
-    use crate::librarian::tools::link_scan::extract::{
-        entry_sections_memoized as entry_sections, extract_memoized as extract, CitationKind,
-    };
-
     let mut stmt = conn.prepare("SELECT abs_path, status FROM artifact ORDER BY abs_path")?;
     let rows: Vec<(String, String)> = stmt
         .query_map([], |r| Ok((r.get(0)?, r.get(1)?)))?
         .collect::<rusqlite::Result<_>>()?;
+    entry_indegree_over(
+        door,
+        rows.into_iter()
+            .map(|(path, status)| (path, status, None))
+            .collect(),
+    )
+}
+
+/// The exposure corpus of a report (Ruling 17, E4d-R4): [`entry_indegree`] over the old catalog on
+/// the old path; on the derived path over the population scans 25-44 read, NOT narrowed by the
+/// requested scope: every member checkout from its own store (the derived documents of each one
+/// served from its index, which every umbrella member is read for at every scope) and the old
+/// catalog's rows of every other checkout. A document the old catalog does not hold is priced,
+/// and so reaches the validity checks, like any other. A row of a checkout of the session's
+/// repository (the session's own, its main checkout, a linked worktree at `scope=repo`) carries
+/// its [`RepoCopy`]: those checkouts hold copies of one repository's documents, and the exposure
+/// count treats the copies of one document as one definer ([`entry_indegree_over`]).
+fn entry_indegree_of(
+    scope: &scope::DoctorScope,
+    conn: &rusqlite::Connection,
+) -> Result<std::collections::BTreeMap<(String, String), usize>> {
+    match scope.doc_source() {
+        DocSource::Old => entry_indegree(scope.door(), conn),
+        DocSource::Derived { .. } => {
+            let corpus = scope.documents(
+                conn,
+                "SELECT id, abs_path, status FROM artifact ORDER BY abs_path",
+                |_| true,
+            )?;
+            entry_indegree_over(
+                scope.door(),
+                corpus
+                    .into_iter()
+                    .map(|d| {
+                        let copy = repo_copy(scope.doc_source(), &d);
+                        (d.abs_path, d.status, copy)
+                    })
+                    .collect(),
+            )
+        }
+    }
+}
+
+/// One copy of a document of the session's repository in the exposure corpus (E4d Task 3c): the
+/// member checkout it is in, its path below that checkout, and whether that checkout is the
+/// session's own.
+struct RepoCopy {
+    checkout: usize,
+    rel_path: String,
+    session: bool,
+}
+
+/// The [`RepoCopy`] of a corpus row, when it belongs to a member checkout of the session's
+/// repository; `None` for every other row, and on the old path.
+fn repo_copy(docs: &DocSource, doc: &ScanDoc) -> Option<RepoCopy> {
+    let checkout = doc.member?;
+    let member = docs.member(checkout)?;
+    if !member.session_repository {
+        return None;
+    }
+    let rel_path = match &doc.names {
+        Some(names) => names.rel_path.clone(),
+        None => {
+            super::rel_path_below(&member.root.to_string_lossy(), &doc.abs_path, cfg!(windows))?
+        }
+    };
+    Some(RepoCopy {
+        checkout,
+        rel_path,
+        session: member.session,
+    })
+}
+
+/// [`entry_indegree`] over the corpus `rows`, each `(abs_path, status, copy)`, in `abs_path`
+/// order. `copy` names a row that is one copy of a document of the session's repository
+/// ([`RepoCopy`]; `None` on the old path).
+///
+/// Copies of one document are one definer (E4d Task 3c, review I2): a linked worktree and its
+/// main checkout define the same entries, and counting both copies would make every shared entry
+/// Ambiguous, for a citer in either copy and for a citer in another repository alike. Among the
+/// copies of one `rel_path` that define a token, the citer's own copy counts, else the session's,
+/// else the first. Definers in different repositories are left as they are: two repositories
+/// defining a token stay Ambiguous, as on the old path, whatever the citer's repository or
+/// qualifier. The old path carries no copies and resolves exactly as before.
+fn entry_indegree_over(
+    door: &crate::librarian::read_door::ReadDoor,
+    rows: Vec<(String, String, Option<RepoCopy>)>,
+) -> Result<std::collections::BTreeMap<(String, String), usize>> {
+    use crate::librarian::tools::link_scan::extract::{
+        entry_sections_memoized as entry_sections, extract_memoized as extract, CitationKind,
+    };
 
     // Which paths DEFINE which tokens, gathered up front so a same-file citation can
     // be excluded before it is counted rather than filtered back out after the fact.
@@ -4646,7 +4847,12 @@ fn entry_indegree(
     // (path, text, citable) — `citable` is false for archived rows, so a citation FROM
     // one of them is gathered here but never counted below.
     let mut bodies: Vec<(String, String, bool)> = Vec::new();
-    for (path, status) in rows {
+    // Path -> the copy of a session-repository document it is (empty on the old path).
+    let mut copy_of: std::collections::HashMap<String, RepoCopy> = Default::default();
+    for (path, status, copy) in rows {
+        if let Some(copy) = copy {
+            copy_of.insert(path.clone(), copy);
+        }
         if let Some(stem) = Path::new(&path).file_stem().and_then(|s| s.to_str()) {
             by_stem
                 .entry(stem.to_string())
@@ -4666,16 +4872,50 @@ fn entry_indegree(
         bodies.push((path, text, citable));
     }
 
+    // `paths` with the copies of one session-repository document collapsed to one, as seen by
+    // `citer`: its own copy, else the session's, else the first. Sorted; every other path kept.
+    let collapse = |paths: &mut dyn Iterator<Item = &String>, citer: &String| -> Vec<String> {
+        let home = copy_of.get(citer).map(|c| c.checkout);
+        let mut out: Vec<String> = Vec::new();
+        let mut copies: std::collections::BTreeMap<&str, Vec<&String>> = Default::default();
+        for path in paths {
+            match copy_of.get(path) {
+                Some(copy) => copies.entry(copy.rel_path.as_str()).or_default().push(path),
+                None => out.push(path.clone()),
+            }
+        }
+        for group in copies.into_values() {
+            let pick = group
+                .iter()
+                .find(|p| Some(copy_of[p.as_str()].checkout) == home)
+                .or_else(|| group.iter().find(|p| copy_of[p.as_str()].session))
+                .unwrap_or(&group[0]);
+            out.push((*pick).clone());
+        }
+        out.sort();
+        out.dedup();
+        out
+    };
+
     // Bare-token resolution — `resolve`'s `EntryToken` arm, and the fallback every
     // unresolvable qualified form lands on. `None` means "contributes no exposure":
     // undefined, self-cited, or ambiguous.
     let resolve_bare = |token: &str, citer: &String| -> Option<String> {
         // Zero definers is `scan_undefined_entries`' question, not this one's — and
         // there would be no definer to key on regardless.
-        let defs = definer.get(token)?;
-        if defs.contains(citer) {
+        let all = definer.get(token)?;
+        if all.contains(citer) {
             return None; // the local definition wins — SelfCite, never exposure
         }
+        // Copies of one session-repository document are one definer (see the doc comment);
+        // the old path has no copies and keeps every definer.
+        let collapsed: std::collections::BTreeSet<String>;
+        let defs = if copy_of.is_empty() {
+            all
+        } else {
+            collapsed = collapse(&mut all.iter(), citer).into_iter().collect();
+            &collapsed
+        };
         let mut it = defs.iter();
         match (it.next(), it.next()) {
             // Exactly one definer resolves even when archived — archived is not
@@ -4712,8 +4952,18 @@ fn entry_indegree(
                     // A qualifier naming exactly one local file that DEFINES the token is
                     // a within-repo qualified citation, and resolves precisely. This one
                     // row is the whole change; every other shape falls through.
-                    let precise = match by_stem.get(qualifier).map(Vec::as_slice) {
-                        Some([only]) if definer.get(token).is_some_and(|d| d.contains(only)) => {
+                    // Copies of one session-repository file are one file here too.
+                    let collapsed: Vec<String>;
+                    let named: &[String] = match by_stem.get(qualifier) {
+                        Some(paths) if !copy_of.is_empty() => {
+                            collapsed = collapse(&mut paths.iter(), path);
+                            &collapsed
+                        }
+                        Some(paths) => paths,
+                        None => &[],
+                    };
+                    let precise = match named {
+                        [only] if definer.get(token).is_some_and(|d| d.contains(only)) => {
                             Some(only.clone())
                         }
                         _ => None,
@@ -4933,17 +5183,16 @@ fn scan_entry_defined_twice(
     scope: &mut scope::DoctorScope,
     conn: &rusqlite::Connection,
 ) -> Result<Vec<Violation>> {
-    let mut stmt = conn.prepare(
+    let rows = scope.documents(
+        conn,
         "SELECT a.id, a.abs_path FROM artifact a \
          WHERE a.missing_since IS NULL ORDER BY a.abs_path",
+        |_| true,
     )?;
-    let rows: Vec<(String, String)> = stmt
-        .query_map([], |r| Ok((r.get::<_, String>(0)?, r.get::<_, String>(1)?)))?
-        .collect::<std::result::Result<_, _>>()?;
 
     let mut out = Vec::new();
-    for (id, abs_path) in rows {
-        let Some(text) = scope.read_text(&abs_path) else {
+    for doc in rows {
+        let Some(text) = scope.read_text(&doc.abs_path) else {
             continue;
         };
         let prefixes = crate::util::librarian_guard::declared_entry_prefixes(&text);
@@ -4962,7 +5211,7 @@ fn scan_entry_defined_twice(
                     .map(|(t, l)| (t, l, " (as `| PREFIX-N |` index-table rows)")),
             );
         for (token, lines, surface) in found {
-            if !scope.admit("entry_defined_twice", &id, &abs_path) {
+            if !scope.admit_doc("entry_defined_twice", &doc) {
                 continue;
             }
             let lines_str = lines
@@ -4970,10 +5219,8 @@ fn scan_entry_defined_twice(
                 .map(|l| l.to_string())
                 .collect::<Vec<_>>()
                 .join(", ");
-            out.push(Violation::new(
+            out.push(doc.violation(
                 "entry_defined_twice",
-                Some(id.clone()),
-                abs_path.clone(),
                 format!(
                     "`{token}` is defined {} times{surface} in this ledger, at lines {lines_str}. \
                          Every citation of `{token}` binds the EARLIER of these definitions — \
@@ -5022,19 +5269,18 @@ fn scan_entry_prefix_declared_twice(
 ) -> Result<Vec<Violation>> {
     use crate::librarian::catalog::augmentation::{claimed_prefixes, SHARED_ENTRY_PREFIXES};
 
-    let mut stmt = conn.prepare(
+    let rows = scope.documents(
+        conn,
         "SELECT a.id, a.abs_path FROM artifact a \
          WHERE a.missing_since IS NULL ORDER BY a.abs_path",
+        |_| true,
     )?;
-    let rows: Vec<(String, String)> = stmt
-        .query_map([], |r| Ok((r.get::<_, String>(0)?, r.get::<_, String>(1)?)))?
-        .collect::<std::result::Result<_, _>>()?;
 
-    // (repository root, prefix) -> every (id, abs_path) claiming it there.
-    let mut owners: std::collections::BTreeMap<(PathBuf, String), Vec<(String, String)>> =
+    // (repository root, prefix) -> every document claiming it there.
+    let mut owners: std::collections::BTreeMap<(PathBuf, String), Vec<ScanDoc>> =
         std::collections::BTreeMap::new();
-    for (id, abs_path) in rows {
-        let Some(text) = scope.read_text(&abs_path) else {
+    for doc in rows {
+        let Some(text) = scope.read_text(&doc.abs_path) else {
             continue;
         };
         let Ok((Some(fm), _)) = crate::librarian::frontmatter::parse(&text) else {
@@ -5047,13 +5293,13 @@ fn scan_entry_prefix_declared_twice(
         if claimed.is_empty() {
             continue;
         }
-        let dir = Path::new(&abs_path).parent().unwrap_or(Path::new("."));
+        let dir = Path::new(&doc.abs_path).parent().unwrap_or(Path::new("."));
         let root = crate::librarian::current_project::lookup_git_root(dir)
             .unwrap_or_else(|| dir.to_path_buf());
         for prefix in claimed {
             let list = owners.entry((root.clone(), prefix)).or_default();
-            if !list.iter().any(|(i, _)| i == &id) {
-                list.push((id.clone(), abs_path.clone()));
+            if !list.iter().any(|d| d.id == doc.id) {
+                list.push(doc.clone());
             }
         }
     }
@@ -5063,20 +5309,20 @@ fn scan_entry_prefix_declared_twice(
         if claimants.len() < 2 {
             continue;
         }
-        for (id, abs_path) in &claimants {
-            if !scope.admit("entry_prefix_declared_twice", id, abs_path) {
+        for doc in &claimants {
+            if !scope.admit_doc("entry_prefix_declared_twice", doc) {
                 continue;
             }
+            // Ruling P15: each rival as a detail names a document, by its `rel_path` on the
+            // derived path (G6) and by its absolute path on the old one, as it did.
             let rivals = claimants
                 .iter()
-                .filter(|(i, _)| i != id)
-                .map(|(_, p)| p.as_str())
+                .filter(|d| d.id != doc.id)
+                .map(ScanDoc::shown_path)
                 .collect::<Vec<_>>()
                 .join(", ");
-            out.push(Violation::new(
+            out.push(doc.violation(
                 "entry_prefix_declared_twice",
-                Some(id.clone()),
-                abs_path.clone(),
                 format!(
                     "`{prefix}` is also claimed in this repository by {rivals}. A prefix has \
                      one owner per repository: a bare `{prefix}-N` citation binds whichever \
@@ -5140,10 +5386,11 @@ fn scan_conditional_past_due(
     // text is extracted once however many scans read it; anywhere else they are the plain calls.
     use crate::librarian::tools::link_scan::extract::entry_sections_memoized as entry_sections;
 
-    let mut stmt = conn.prepare("SELECT id, abs_path, status FROM artifact ORDER BY abs_path")?;
-    let rows: Vec<(String, String, String)> = stmt
-        .query_map([], |r| Ok((r.get(0)?, r.get(1)?, r.get(2)?)))?
-        .collect::<rusqlite::Result<_>>()?;
+    let rows = scope.documents(
+        conn,
+        "SELECT id, abs_path, status FROM artifact ORDER BY abs_path",
+        |_| true,
+    )?;
 
     let mut out = Vec::new();
     // `(file, entry id)` pairs already tallied as withheld. A file with a duplicated heading
@@ -5151,7 +5398,8 @@ fn scan_conditional_past_due(
     // rows are deliberately NOT deduplicated here (that is `scan_entry_defined_twice`'s
     // finding), but the withheld COUNT is of entries, so each is counted once.
     let mut withheld_seen = std::collections::HashSet::<(String, String)>::new();
-    for (aid, path, status) in rows {
+    for doc in &rows {
+        let (path, status) = (doc.abs_path.clone(), doc.status.clone());
         // An archived row is excluded from the REPORTED population, mirroring what
         // `entry_indegree` already does on the citing side (Ruling 15/16) — otherwise
         // an archived definer is reported here carrying the exposure its active twin
@@ -5185,7 +5433,7 @@ fn scan_conditional_past_due(
             // in/out of scope by `would_admit` — see `summary.below_exposure_floor`.
             if exposure < EXPOSURE_THRESHOLD {
                 if withheld_seen.insert((path.clone(), s.id.clone())) {
-                    scope.note_below_floor("entry_conditional_past_due", &aid, &path);
+                    scope.note_below_floor_doc("entry_conditional_past_due", doc);
                 }
                 continue;
             }
@@ -5197,13 +5445,11 @@ fn scan_conditional_past_due(
             // Violation, so `summary.total` cannot count it — announced instead via
             // `catalog_health.entry_validity_scoped_by_project`, folded from
             // `scope.scoped_out()` at the call site.
-            if !scope.admit("entry_conditional_past_due", &aid, &path) {
+            if !scope.admit_doc("entry_conditional_past_due", doc) {
                 continue;
             }
-            out.push(Violation::new(
+            out.push(doc.violation(
                 "entry_conditional_past_due",
-                Some(aid.clone()),
-                path.clone(),
                 format!(
                     "{} (exposure {exposure}) is conditional on: {condition} — check \
                      whether that has happened; this is a worklist, not a verdict",
@@ -5301,10 +5547,11 @@ fn scan_dated_stale(
     // text is extracted once however many scans read it; anywhere else they are the plain calls.
     use crate::librarian::tools::link_scan::extract::entry_sections_memoized as entry_sections;
 
-    let mut stmt = conn.prepare("SELECT id, abs_path, status FROM artifact ORDER BY abs_path")?;
-    let rows: Vec<(String, String, String)> = stmt
-        .query_map([], |r| Ok((r.get(0)?, r.get(1)?, r.get(2)?)))?
-        .collect::<rusqlite::Result<_>>()?;
+    let rows = scope.documents(
+        conn,
+        "SELECT id, abs_path, status FROM artifact ORDER BY abs_path",
+        |_| true,
+    )?;
 
     // Named to satisfy `clippy::type_complexity` — the tuple itself is the point: a
     // TOTAL sort key so no two rows can ever compare equal.
@@ -5313,7 +5560,8 @@ fn scan_dated_stale(
     // Withheld entries already tallied, keyed `(file, entry id)` — see
     // `scan_conditional_past_due` for why the count is deduplicated and the rows are not.
     let mut withheld_seen = std::collections::HashSet::<(String, String)>::new();
-    for (aid, path, status) in rows {
+    for doc in &rows {
+        let (path, status) = (doc.abs_path.clone(), doc.status.clone());
         // An archived row is excluded from the REPORTED population — same guard as
         // `scan_conditional_past_due` and `scan_cited_but_undeclared`; MF-2, 2026-08-20.
         if row_is_archived(&path, &status) {
@@ -5349,21 +5597,19 @@ fn scan_dated_stale(
             // `scan_conditional_past_due` for why the count is catalog-wide.
             if exposure < EXPOSURE_THRESHOLD {
                 if withheld_seen.insert((path.clone(), s.id.clone())) {
-                    scope.note_below_floor("entry_dated_stale", &aid, &path);
+                    scope.note_below_floor_doc("entry_dated_stale", doc);
                 }
                 continue;
             }
             // Exposure stays global; only the emitted worklist is scoped. See
             // `scan_conditional_past_due` for the full reasoning.
-            if !scope.admit("entry_dated_stale", &aid, &path) {
+            if !scope.admit_doc("entry_dated_stale", doc) {
                 continue;
             }
             scored.push((
                 (std::cmp::Reverse(exposure), path.clone(), s.id.clone()),
-                Violation::new(
+                doc.violation(
                     "entry_dated_stale",
-                    Some(aid.clone()),
-                    path.clone(),
                     format!(
                         "{} dated {iso} ({age}d old, exposure {exposure}) — re-run the \
                              measurement and record the new figure; this is a worklist, not \
@@ -5431,13 +5677,15 @@ fn scan_cited_but_undeclared(
     // text is extracted once however many scans read it; anywhere else they are the plain calls.
     use crate::librarian::tools::link_scan::extract::entry_sections_memoized as entry_sections;
 
-    let mut stmt = conn.prepare("SELECT id, abs_path, status FROM artifact ORDER BY abs_path")?;
-    let rows: Vec<(String, String, String)> = stmt
-        .query_map([], |r| Ok((r.get(0)?, r.get(1)?, r.get(2)?)))?
-        .collect::<rusqlite::Result<_>>()?;
+    let rows = scope.documents(
+        conn,
+        "SELECT id, abs_path, status FROM artifact ORDER BY abs_path",
+        |_| true,
+    )?;
 
     let mut out = Vec::new();
-    for (aid, path, status) in rows {
+    for doc in &rows {
+        let (path, status) = (doc.abs_path.clone(), doc.status.clone());
         // An archived row is excluded from the REPORTED population — same guard as
         // `scan_conditional_past_due` and `scan_dated_stale`; MF-2, 2026-08-20.
         if row_is_archived(&path, &status) {
@@ -5482,18 +5730,16 @@ fn scan_cited_but_undeclared(
             // the honest answer to "how much of the undeclared population does this
             // worklist leave out". See `scan_conditional_past_due` for its scope.
             if exposure < EXPOSURE_THRESHOLD {
-                scope.note_below_floor("entry_cited_from_outside_but_undeclared", &aid, &path);
+                scope.note_below_floor_doc("entry_cited_from_outside_but_undeclared", doc);
                 continue;
             }
             // Exposure stays global; only the emitted worklist is scoped. See
             // `scan_conditional_past_due` for the full reasoning.
-            if !scope.admit("entry_cited_from_outside_but_undeclared", &aid, &path) {
+            if !scope.admit_doc("entry_cited_from_outside_but_undeclared", doc) {
                 continue;
             }
-            out.push(Violation::new(
+            out.push(doc.violation(
                 "entry_cited_from_outside_but_undeclared",
-                Some(aid.clone()),
-                path.clone(),
                 format!(
                     "{} is cited {exposure}× from other files and declares no \
                          **Valid:** class — add one of: {}; this is a worklist, not a verdict",
@@ -5552,13 +5798,15 @@ fn scan_validity_unparseable(
     // text is extracted once however many scans read it; anywhere else they are the plain calls.
     use crate::librarian::tools::link_scan::extract::entry_sections_memoized as entry_sections;
 
-    let mut stmt = conn.prepare("SELECT id, abs_path, status FROM artifact ORDER BY abs_path")?;
-    let rows: Vec<(String, String, String)> = stmt
-        .query_map([], |r| Ok((r.get(0)?, r.get(1)?, r.get(2)?)))?
-        .collect::<rusqlite::Result<_>>()?;
+    let rows = scope.documents(
+        conn,
+        "SELECT id, abs_path, status FROM artifact ORDER BY abs_path",
+        |_| true,
+    )?;
 
     let mut out = Vec::new();
-    for (aid, path, status) in rows {
+    for doc in &rows {
+        let (path, status) = (doc.abs_path.clone(), doc.status.clone());
         // An archived row is excluded from the REPORTED population — same guard as
         // the other three validity checks; MF-2, 2026-08-20.
         if row_is_archived(&path, &status) {
@@ -5574,13 +5822,11 @@ fn scan_validity_unparseable(
             let Err(err) = parse_validity(&declared) else {
                 continue;
             };
-            if !scope.admit("validity_unparseable", &aid, &path) {
+            if !scope.admit_doc("validity_unparseable", doc) {
                 continue;
             }
-            out.push(Violation::new(
+            out.push(doc.violation(
                 "validity_unparseable",
-                Some(aid.clone()),
-                path.clone(),
                 format!(
                     "{} declares a malformed **Valid:** line: {}.{} — this is a worklist, \
                          not a verdict",
@@ -6059,10 +6305,21 @@ fn scan_cited_prefix_with_no_definer(
     const DISPERSION_NUM: usize = 5;
     const DISPERSION_DEN: usize = 4;
 
-    let mut stmt = conn.prepare("SELECT abs_path FROM artifact ORDER BY abs_path")?;
-    let paths: Vec<String> = stmt
-        .query_map([], |r| r.get(0))?
-        .collect::<rusqlite::Result<_>>()?;
+    let corpus = scope.documents(
+        conn,
+        "SELECT abs_path FROM artifact ORDER BY abs_path",
+        |_| true,
+    )?;
+    let paths: Vec<String> = corpus.iter().map(|d| d.abs_path.clone()).collect();
+    // How a detail names a corpus file, and the row a finding is about: `rel_path` on the
+    // derived path, the absolute path on the old one (`ScanDoc`).
+    let by_path: std::collections::HashMap<&str, &ScanDoc> =
+        corpus.iter().map(|d| (d.abs_path.as_str(), d)).collect();
+    let shown = |path: &str| {
+        by_path
+            .get(path)
+            .map_or_else(|| path.to_string(), |d| d.shown_path().into_owned())
+    };
 
     let mut known_prefixes: std::collections::BTreeSet<String> = std::collections::BTreeSet::new();
     // prefix -> (citing path -> count in that file). Corpus-wide: this is the metric.
@@ -6103,7 +6360,12 @@ fn scan_cited_prefix_with_no_definer(
                 .push((path.clone(), authority));
         }
 
-        if scope.contains(Path::new(path)) {
+        // The report's own test for a document (a member the report takes whole counts at
+        // `scope=repo`); on the old path this is `scope.contains`.
+        let reported = by_path
+            .get(path.as_str())
+            .map_or_else(|| scope.contains(Path::new(path)), |d| scope.reports(d));
+        if reported {
             in_project.insert(path.clone());
         }
 
@@ -6145,7 +6407,7 @@ fn scan_cited_prefix_with_no_definer(
                             Path::new(declaring),
                             authority,
                         )
-                        .map(|why| format!("{declaring} → {why}"))
+                        .map(|why| format!("{} → {why}", shown(declaring)))
                     })
                     .collect();
                 if verdicts.iter().any(Option::is_none) {
@@ -6233,7 +6495,7 @@ fn scan_cited_prefix_with_no_definer(
 
         let citing = files
             .iter()
-            .map(|f| f.as_str())
+            .map(|f| shown(f))
             .collect::<Vec<_>>()
             .join(", ");
         let detail = match broken_declarations {
@@ -6264,12 +6526,9 @@ fn scan_cited_prefix_with_no_definer(
             ),
         };
 
-        out.push(Violation::new(
-            "cited_prefix_with_no_definer",
-            None,
-            files[0].clone(),
-            detail,
-        ));
+        out.push(
+            by_path[files[0].as_str()].violation_without_id("cited_prefix_with_no_definer", detail),
+        );
     }
     Ok(out)
 }
@@ -6334,10 +6593,12 @@ fn scan_premature_archive_citation(
     conn: &rusqlite::Connection,
     scope: &mut scope::DoctorScope,
 ) -> Result<Vec<Violation>> {
-    let mut stmt = conn.prepare("SELECT abs_path FROM artifact ORDER BY abs_path")?;
-    let paths: Vec<String> = stmt
-        .query_map([], |r| r.get(0))?
-        .collect::<rusqlite::Result<_>>()?;
+    let corpus = scope.documents(
+        conn,
+        "SELECT abs_path FROM artifact ORDER BY abs_path",
+        |_| true,
+    )?;
+    let paths: Vec<String> = corpus.iter().map(|d| d.abs_path.clone()).collect();
 
     // Partition catalogued bug files by basename. Archive is tested FIRST because
     // `/docs/issues/archive/x.md` also contains `/docs/issues/`.
@@ -6356,7 +6617,8 @@ fn scan_premature_archive_citation(
     }
 
     let mut out = Vec::new();
-    for path in &paths {
+    for doc in &corpus {
+        let path = &doc.abs_path;
         if path.contains("/archive/") {
             continue;
         }
@@ -6387,13 +6649,11 @@ fn scan_premature_archive_citation(
             // check is deliberately NOT on `admits_relevance_exemption`'s allow-list (same
             // reasoning as `backslash_in_git_root`), so the relevance-exemption branch never
             // fires and the id is inert; only `scope.contains(abs_path)` gates this check.
-            if !scope.admit("premature_archive_citation", "", path) {
+            if !scope.admit_doc("premature_archive_citation", doc) {
                 continue;
             }
-            out.push(Violation::new(
+            out.push(doc.violation_without_id(
                 "premature_archive_citation",
-                None,
-                path.clone(),
                 format!(
                     "cites `docs/issues/archive/{name}`, which holds no artifact, while \
                          `docs/issues/{name}` does — the bug is still open and the citation names \
@@ -6870,6 +7130,23 @@ fn tracked_home(caveat: &str) -> Option<Option<&str>> {
     Some(id)
 }
 
+/// The word a `TRACKED` caveat names its home by, whatever its shape: `None` when the caveat is
+/// not a `TRACKED` one or names nothing. Trimmed as [`tracked_home`] trims it. On the derived path
+/// a word that is not a 16-hex id is tried as a key (ruling P14); the old path reads ids only.
+fn tracked_word(caveat: &str) -> Option<&str> {
+    let mut words = caveat.split_whitespace();
+    let first = words
+        .next()?
+        .trim_matches(|c: char| !c.is_ascii_alphabetic());
+    if first != "TRACKED" {
+        return None;
+    }
+    words
+        .next()
+        .map(|w| w.trim_matches(|c: char| !c.is_ascii_alphanumeric()))
+        .filter(|w| !w.is_empty())
+}
+
 /// `terminal_status_with_caveat`: a bug file whose `status` is terminal *and* whose
 /// `unverified:` field is non-empty.
 ///
@@ -6912,23 +7189,17 @@ fn scan_terminal_status_with_caveat(
     // NOT catalog-indexed, so the file has to be parsed. Ordered by abs_path for the same
     // reason as every other scan here — a report nobody can diff against a prior run is
     // half a report.
-    let mut stmt = conn.prepare(
+    let rows = scope.documents(
+        conn,
         "SELECT id, abs_path, status FROM artifact \
          WHERE kind = 'bug' AND status IN ('fixed', 'mitigated', 'wontfix') \
          ORDER BY abs_path",
+        |d| d.kind == "bug" && ["fixed", "mitigated", "wontfix"].contains(&d.status.as_str()),
     )?;
-    let rows: Vec<(String, String, String)> = stmt
-        .query_map([], |r| {
-            Ok((
-                r.get::<_, String>(0)?,
-                r.get::<_, String>(1)?,
-                r.get::<_, String>(2)?,
-            ))
-        })?
-        .collect::<rusqlite::Result<_>>()?;
 
     let mut out = Vec::new();
-    for (id, abs_path, status) in &rows {
+    for doc in &rows {
+        let (abs_path, status) = (&doc.abs_path, &doc.status);
         // Best-effort per file: an unreadable or unparseable bug file is `missing_file`'s
         // finding or nobody's, never a silent caveat.
         // `content` is bound to a local first because `parse` borrows it — the same shape
@@ -6965,44 +7236,78 @@ fn scan_terminal_status_with_caveat(
         // A routed residual (`tracked_home`): silent while its home is open, reported with its
         // own message once the home is closed, gone, or unnamed. Resolved before `scope.admit`
         // for the same reason as a discharge — an open home silences in every scope.
+        //
+        // Terminal for a HOME: the bug vocabulary's three plus the lifecycle states a
+        // tracker or plan ends in. An archived home has stopped carrying the work.
+        const CLOSED: [&str; 6] = [
+            "fixed",
+            "mitigated",
+            "wontfix",
+            "archived",
+            "done",
+            "superseded",
+        ];
+        let derived = scope.doc_source();
         let lost_home = match tracked_home(&caveat) {
             None => None,
-            Some(None) => Some(
-                "its caveat opens with `TRACKED` but names no 16-hex artifact id, so the residual \
-                 it routes has no home"
-                    .to_string(),
-            ),
+            // Ruling P14, on the derived path: a home named by a word that is not a 16-hex id
+            // may be a key, resolved through the derived index (the one document holding it).
+            Some(None) => match tracked_word(&caveat).and_then(|key| {
+                derived
+                    .status_of_key(key, doc.member)
+                    .map(|s| (key.to_string(), s.to_string()))
+            }) {
+                Some((key, s)) if CLOSED.contains(&s.as_str()) => Some(format!(
+                    "its residual is `TRACKED` to `{key}`, whose status is `{s}` — the \
+                     home closed, so the work lost it"
+                )),
+                Some(_) => continue,
+                None => Some(
+                    "its caveat opens with `TRACKED` but names no 16-hex artifact id, so the residual \
+                     it routes has no home"
+                        .to_string(),
+                ),
+            },
             Some(Some(home)) => {
-                // Terminal for a HOME: the bug vocabulary's three plus the lifecycle states a
-                // tracker or plan ends in. An archived home has stopped carrying the work.
-                const CLOSED: [&str; 6] = [
-                    "fixed",
-                    "mitigated",
-                    "wontfix",
-                    "archived",
-                    "done",
-                    "superseded",
-                ];
-                let home_status: Option<Option<String>> = conn
-                    .query_row("SELECT status FROM artifact WHERE id = ?1", [home], |r| {
-                        r.get(0)
-                    })
-                    .optional()?;
+                // Ruling P14: a 16-hex id is an old id by definition. On the derived path it
+                // resolves first to the document with that old id (`OldIds`) in the record's own
+                // checkout (`doc.member`; in a worktree session both copies of a document have one
+                // old id), then in another member, and failing that through the old catalog by
+                // id, which is all the old path asks (a home in another checkout, or a row whose
+                // id is not its path's). Found by neither, the home is gone on both paths.
+                // A home found among the derived documents is named by its key too, beside the
+                // hex the caveat holds (the old path names it by the hex alone).
+                let mut home_key = String::new();
+                let home_status: Option<Option<String>> = match derived
+                    .doc_of_old_id(home, doc.member)
+                {
+                    Some((s, key)) => {
+                        if let Some(key) = key {
+                            home_key = format!(" (`{key}`)");
+                        }
+                        Some(Some(s.to_string()))
+                    }
+                    None => conn
+                        .query_row("SELECT status FROM artifact WHERE id = ?1", [home], |r| {
+                            r.get(0)
+                        })
+                        .optional()?,
+                };
                 match home_status {
                     None => Some(format!(
                         "its residual is `TRACKED` to `{home}`, which resolves to no artifact — \
                          the home was moved or deleted, so the work lost it"
                     )),
                     Some(Some(s)) if CLOSED.contains(&s.as_str()) => Some(format!(
-                        "its residual is `TRACKED` to `{home}`, whose status is `{s}` — the \
-                         home closed, so the work lost it"
+                        "its residual is `TRACKED` to `{home}`{home_key}, whose status is `{s}` — \
+                         the home closed, so the work lost it"
                     )),
                     _ => continue,
                 }
             }
         };
 
-        if !scope.admit("terminal_status_with_caveat", id, abs_path) {
+        if !scope.admit_doc("terminal_status_with_caveat", doc) {
             continue;
         }
 
@@ -7015,10 +7320,8 @@ fn scan_terminal_status_with_caveat(
             caveat
         };
 
-        out.push(Violation::new(
+        out.push(doc.violation(
             "terminal_status_with_caveat",
-            Some(id.clone()),
-            abs_path.clone(),
             match lost_home {
                 Some(problem) => format!(
                     "status is `{status}` (terminal) and {problem}. Re-home it — `TRACKED \
@@ -7867,16 +8170,16 @@ fn scan_archived_fix_sha_unresolvable(
         ));
     };
 
-    let mut stmt =
-        conn.prepare("SELECT id, abs_path FROM artifact WHERE kind = 'bug' ORDER BY abs_path")?;
-    let rows: Vec<(String, String)> = stmt
-        .query_map([], |r| Ok((r.get::<_, String>(0)?, r.get::<_, String>(1)?)))?
-        .collect::<rusqlite::Result<_>>()?;
+    let rows = scope.documents(
+        conn,
+        "SELECT id, abs_path FROM artifact WHERE kind = 'bug' ORDER BY abs_path",
+        |d| d.kind == "bug",
+    )?;
 
     let (mut scanned, mut skipped, mut cross_repo, mut out) = (0usize, 0usize, 0usize, Vec::new());
-    for (id, abs_path) in &rows {
-        let path = Path::new(abs_path);
-        if !scope.admit("archived_fix_sha_unresolvable", id, abs_path) {
+    for doc in &rows {
+        let path = Path::new(&doc.abs_path);
+        if !scope.admit_doc("archived_fix_sha_unresolvable", doc) {
             continue;
         }
         let Some(content) = scope.read_text(path) else {
@@ -7921,10 +8224,8 @@ fn scan_archived_fix_sha_unresolvable(
                      ambiguous candidates when measured. Record the pair on future fixes."
                     .to_string(),
             };
-            out.push(Violation::new(
+            out.push(doc.violation(
                 "archived_fix_sha_unresolvable",
-                Some(id.clone()),
-                abs_path.clone(),
                 format!(
                     "declared fix SHA `{sha}` no longer names an object in this repo. A SHA is \
                  positional and dies when `experiments` is rebased, which happens after every \
@@ -8045,23 +8346,17 @@ fn scan_terminal_status_without_fix_anchor(
     scope: &mut scope::DoctorScope,
     conn: &rusqlite::Connection,
 ) -> Result<Vec<Violation>> {
-    let mut stmt = conn.prepare(
+    let rows = scope.documents(
+        conn,
         "SELECT id, abs_path, status FROM artifact \
          WHERE kind = 'bug' AND status IN ('fixed', 'mitigated') \
          ORDER BY abs_path",
+        |d| d.kind == "bug" && ["fixed", "mitigated"].contains(&d.status.as_str()),
     )?;
-    let rows: Vec<(String, String, String)> = stmt
-        .query_map([], |r| {
-            Ok((
-                r.get::<_, String>(0)?,
-                r.get::<_, String>(1)?,
-                r.get::<_, String>(2)?,
-            ))
-        })?
-        .collect::<rusqlite::Result<_>>()?;
 
     let mut out = Vec::new();
-    for (id, abs_path, status) in &rows {
+    for doc in &rows {
+        let (abs_path, status) = (&doc.abs_path, &doc.status);
         let path = Path::new(abs_path);
         // Archived records are out of scope. Match a path COMPONENT rather than a substring,
         // so a repo that happens to live under a directory named `archive` does not silence
@@ -8079,17 +8374,15 @@ fn scan_terminal_status_without_fix_anchor(
         // absent-anchor population above does not move and the state is queryable by name.
         // docs/issues/archive/2026-09-20-the-fix-anchor-check-accepts-a-sha-with-no-patch-id.md
         if declares_fix_anchor(&content) {
-            if !scope.admit("fix_anchor_missing_patch_id", id, abs_path) {
+            if !scope.admit_doc("fix_anchor_missing_patch_id", doc) {
                 continue;
             }
             let shas: Vec<String> = structured_fix_pointers(&content)
                 .into_iter()
                 .map(|(sha, _)| format!("`{sha}`"))
                 .collect();
-            out.push(Violation::new(
+            out.push(doc.violation(
                 "fix_anchor_missing_patch_id",
-                Some(id.clone()),
-                abs_path.clone(),
                 format!(
                     "status is `{status}` and a fix SHA is declared ({}) but no patch-id parses \
                      next to it. The SHA is positional and orphans when `experiments` is rebased, \
@@ -8106,7 +8399,7 @@ fn scan_terminal_status_without_fix_anchor(
             continue;
         }
 
-        if !scope.admit("terminal_status_without_fix_anchor", id, abs_path) {
+        if !scope.admit_doc("terminal_status_without_fix_anchor", doc) {
             continue;
         }
         // Two branches, because two different states reached this line. The decoy sentence
@@ -8163,12 +8456,7 @@ fn scan_terminal_status_without_fix_anchor(
                      commit, say that in `no_fix_commit:` rather than leaving it ambiguous."
             )
         };
-        out.push(Violation::new(
-            "terminal_status_without_fix_anchor",
-            Some(id.clone()),
-            abs_path.clone(),
-            detail,
-        ));
+        out.push(doc.violation("terminal_status_without_fix_anchor", detail));
     }
     Ok(out)
 }
@@ -8249,23 +8537,17 @@ fn scan_non_terminal_status_with_fix_anchor(
     scope: &mut scope::DoctorScope,
     conn: &rusqlite::Connection,
 ) -> Result<Vec<Violation>> {
-    let mut stmt = conn.prepare(
+    let rows = scope.documents(
+        conn,
         "SELECT id, abs_path, status FROM artifact \
          WHERE kind = 'bug' AND status IN ('open', 'taken', 'investigating') \
          ORDER BY abs_path",
+        |d| d.kind == "bug" && ["open", "taken", "investigating"].contains(&d.status.as_str()),
     )?;
-    let rows: Vec<(String, String, String)> = stmt
-        .query_map([], |r| {
-            Ok((
-                r.get::<_, String>(0)?,
-                r.get::<_, String>(1)?,
-                r.get::<_, String>(2)?,
-            ))
-        })?
-        .collect::<rusqlite::Result<_>>()?;
 
     let mut out = Vec::new();
-    for (id, abs_path, status) in &rows {
+    for doc in &rows {
+        let (abs_path, status) = (&doc.abs_path, &doc.status);
         let path = Path::new(abs_path);
         // Same path-COMPONENT test as the sibling: a repo living under a directory named
         // `archive` must not silence its whole issue tree.
@@ -8304,13 +8586,11 @@ fn scan_non_terminal_status_with_fix_anchor(
                 None => format!("`{sha}`"),
             })
             .collect();
-        if !scope.admit("non_terminal_status_with_fix_anchor", id, abs_path) {
+        if !scope.admit_doc("non_terminal_status_with_fix_anchor", doc) {
             continue;
         }
-        out.push(Violation::new(
+        out.push(doc.violation(
             "non_terminal_status_with_fix_anchor",
-            Some(id.clone()),
-            abs_path.clone(),
             format!(
                 "status is `{status}` but the body DECLARES {} structured fix pointer(s) — {} \
                  — in the `- **SHA:**` / `- **patch-id:**` shape that \
@@ -8570,33 +8850,25 @@ fn scan_open_bug_cited_from_source_walking(
         ));
     };
 
-    let mut stmt = conn.prepare(
+    let rows = scope.documents(
+        conn,
         "SELECT id, abs_path, status FROM artifact \
          WHERE kind = 'bug' AND status IN ('open', 'taken', 'investigating') \
          ORDER BY abs_path",
+        |d| d.kind == "bug" && ["open", "taken", "investigating"].contains(&d.status.as_str()),
     )?;
-    let rows: Vec<(String, String, String)> = stmt
-        .query_map([], |r| {
-            Ok((
-                r.get::<_, String>(0)?,
-                r.get::<_, String>(1)?,
-                r.get::<_, String>(2)?,
-            ))
-        })?
-        .collect::<rusqlite::Result<_>>()?;
 
     // Repo-relative path -> the live bug at it. Keyed this way because that is the form a
     // source comment writes, and the form the walk will hand back.
-    let mut live_by_rel: std::collections::HashMap<String, (String, String, String)> =
-        Default::default();
-    for (id, abs_path, status) in rows {
-        let path = Path::new(&abs_path);
+    let mut live_by_rel: std::collections::HashMap<String, ScanDoc> = Default::default();
+    for doc in rows {
+        let path = Path::new(&doc.abs_path);
         // BOTH checks this scan emits must record the refusal. They share one population, so
         // a row scoped out is scoped out of both; admitting under only the older name would
         // leave `open_bug_under_live_edit` reporting a zero that means "nothing was looked
         // at" in exactly the same bytes as "nothing was found".
-        let admit_cited = scope.admit("open_bug_cited_from_source", &id, &abs_path);
-        let admit_live_edit = scope.admit("open_bug_under_live_edit", &id, &abs_path);
+        let admit_cited = scope.admit_doc("open_bug_cited_from_source", &doc);
+        let admit_live_edit = scope.admit_doc("open_bug_under_live_edit", &doc);
         if !admit_cited || !admit_live_edit {
             continue;
         }
@@ -8609,7 +8881,7 @@ fn scan_open_bug_cited_from_source_walking(
             continue;
         };
         let rel = rel.to_string_lossy().replace('\\', "/");
-        live_by_rel.insert(rel, (id, abs_path, status));
+        live_by_rel.insert(rel, doc);
     }
     let live_bug_count = live_by_rel.len();
 
@@ -8720,9 +8992,10 @@ fn scan_open_bug_cited_from_source_walking(
             unsettled += 1;
             continue;
         }
-        let Some((id, abs_path, status)) = live_by_rel.get(bug_rel) else {
+        let Some(doc) = live_by_rel.get(bug_rel) else {
             continue;
         };
+        let status = &doc.status;
         let shown: Vec<String> = settled.iter().take(2).map(|f| format!("`{f}`")).collect();
         let more = settled.len().saturating_sub(shown.len());
         let tail = if more > 0 {
@@ -8730,10 +9003,8 @@ fn scan_open_bug_cited_from_source_walking(
         } else {
             String::new()
         };
-        out.push(Violation::new(
+        out.push(doc.violation(
             "open_bug_cited_from_source",
-            Some(id.clone()),
-            abs_path.clone(),
             format!(
                 "status is `{status}` but {} source file(s) cite this bug by path — {}{} — and \
                  none has been edited or committed against for {SETTLE_DAYS} days. Code that \
@@ -8765,9 +9036,10 @@ fn scan_open_bug_cited_from_source_walking(
     // a working tree, which no `doc(action="find")` can see.
     let mut under_live_edit = 0usize;
     for (bug_rel, citing) in &slug_citations {
-        let Some((id, abs_path, status)) = live_by_rel.get(bug_rel) else {
+        let Some(doc) = live_by_rel.get(bug_rel) else {
             continue;
         };
+        let status = &doc.status;
         if status == "taken" {
             continue;
         }
@@ -8788,10 +9060,8 @@ fn scan_open_bug_cited_from_source_walking(
         } else {
             String::new()
         };
-        out.push(Violation::new(
+        out.push(doc.violation(
             "open_bug_under_live_edit",
-            Some(id.clone()),
-            abs_path.clone(),
             format!(
                 "informational: status is `{status}` and no claimant is recorded, but {} \
                  source file(s) citing this bug have UNCOMMITTED changes — {}{}. A session is \
@@ -8888,14 +9158,15 @@ fn scan_unterminated_fence(
     scope: &mut scope::DoctorScope,
     conn: &rusqlite::Connection,
 ) -> Result<Vec<Violation>> {
-    let mut stmt = conn.prepare("SELECT id, abs_path FROM artifact ORDER BY abs_path")?;
-    let rows: Vec<(String, String)> = stmt
-        .query_map([], |r| Ok((r.get::<_, String>(0)?, r.get::<_, String>(1)?)))?
-        .collect::<rusqlite::Result<_>>()?;
+    let rows = scope.documents(
+        conn,
+        "SELECT id, abs_path FROM artifact ORDER BY abs_path",
+        |_| true,
+    )?;
 
     let mut out = Vec::new();
-    for (id, abs_path) in &rows {
-        let path = Path::new(abs_path);
+    for doc in &rows {
+        let path = Path::new(&doc.abs_path);
         if path.extension().and_then(|e| e.to_str()) != Some("md") {
             continue;
         }
@@ -8927,13 +9198,11 @@ fn scan_unterminated_fence(
             None => "an unlocatable line".to_string(),
         };
 
-        if !scope.admit("unterminated_fence", id, abs_path) {
+        if !scope.admit_doc("unterminated_fence", doc) {
             continue;
         }
-        out.push(Violation::new(
+        out.push(doc.violation(
             "unterminated_fence",
-            Some(id.clone()),
-            abs_path.clone(),
             format!(
                 "a fence opened at {line_note} is never closed, so every line below it is \
                  read as code by line-anchored scans — `- **SHA:**`, `**Valid:**`, \
@@ -8994,14 +9263,13 @@ fn scan_claim_liveness(
 ) -> Result<Vec<Violation>> {
     use crate::librarian::session_registry::{ClaimLiveness, DeadReason, SessionRegistry};
 
-    let mut stmt = conn.prepare(
+    let rows = scope.documents(
+        conn,
         "SELECT id, abs_path FROM artifact \
          WHERE kind = 'bug' AND status = 'taken' \
          ORDER BY abs_path",
+        |d| d.kind == "bug" && d.status == "taken",
     )?;
-    let rows: Vec<(String, String)> = stmt
-        .query_map([], |r| Ok((r.get::<_, String>(0)?, r.get::<_, String>(1)?)))?
-        .collect::<rusqlite::Result<_>>()?;
     if rows.is_empty() {
         return Ok(Vec::new());
     }
@@ -9009,8 +9277,8 @@ fn scan_claim_liveness(
     let registry = SessionRegistry::load(profile_dirs);
 
     let mut out = Vec::new();
-    for (id, abs_path) in &rows {
-        let path = Path::new(abs_path);
+    for doc in &rows {
+        let path = Path::new(&doc.abs_path);
         let Some(content) = scope.read_text(path) else {
             continue;
         };
@@ -9035,19 +9303,19 @@ fn scan_claim_liveness(
             // row, decides which check name applies — a live session, a dead one, an
             // unresolvable-here host, and a claim naming nobody are four different findings
             // about the same row, not one finding reported four ways.
-            if !scope.admit("claim_without_claimant", id, abs_path) {
+            if !scope.admit_doc("claim_without_claimant", doc) {
                 continue;
             }
-            out.push(Violation::new(
-                "claim_without_claimant",
-                Some(id.clone()),
-                abs_path.clone(),
-                "status is `taken` but no readable `claimed_by:` is set, so the claim names \
+            out.push(
+                doc.violation(
+                    "claim_without_claimant",
+                    "status is `taken` but no readable `claimed_by:` is set, so the claim names \
                  nobody and nothing can check it. Either add the claiming session's id, or \
                  demote to `investigating`. See the repo's bug template (codescout: \
                  docs/issues/_TEMPLATE.md)."
-                    .to_string(),
-            ));
+                        .to_string(),
+                ),
+            );
             continue;
         };
 
@@ -9061,13 +9329,11 @@ fn scan_claim_liveness(
             } => {
                 let who = name.unwrap_or_else(|| "unnamed".to_string());
                 let where_ = cwd.unwrap_or_else(|| "unknown cwd".to_string());
-                if !scope.admit("claim_held_by_live_session", id, abs_path) {
+                if !scope.admit_doc("claim_held_by_live_session", doc) {
                     continue;
                 }
-                out.push(Violation::new(
+                out.push(doc.violation(
                     "claim_held_by_live_session",
-                    Some(id.clone()),
-                    abs_path.clone(),
                     format!(
                         "informational, not a defect: session `{sid}` (pid {pid}, currently \
                          named `{who}`, working in {where_}) holds this bug and is running. \
@@ -9094,13 +9360,11 @@ fn scan_claim_liveness(
                     }
                 };
                 let who = name.unwrap_or_else(|| "unnamed".to_string());
-                if !scope.admit("claim_held_by_dead_session", id, abs_path) {
+                if !scope.admit_doc("claim_held_by_dead_session", doc) {
                     continue;
                 }
-                out.push(Violation::new(
+                out.push(doc.violation(
                     "claim_held_by_dead_session",
-                    Some(id.clone()),
-                    abs_path.clone(),
                     format!(
                         "status is `taken`, claimed by session `{sid}` (pid {pid}, last known as \
                          `{who}`), but {why} — so the claim is unbacked and every triage query \
@@ -9133,13 +9397,11 @@ fn scan_claim_liveness(
                         profiles_searched.join(", ")
                     )
                 };
-                if !scope.admit("claim_unresolvable_here", id, abs_path) {
+                if !scope.admit_doc("claim_unresolvable_here", doc) {
                     continue;
                 }
-                out.push(Violation::new(
+                out.push(doc.violation(
                     "claim_unresolvable_here",
-                    Some(id.clone()),
-                    abs_path.clone(),
                     format!(
                         "status is `taken`, claimed by session `{sid}`: {scope_desc}. This is NOT \
                          evidence the claim is dead — a claim made on another host is \
@@ -9182,6 +9444,12 @@ fn check_abs_path_must_be_absolute(id: &str, abs_path: &str) -> Option<Violation
 }
 
 #[cfg(test)]
+mod derived_tests;
+
+#[cfg(test)]
+mod umbrella_tests;
+
+#[cfg(test)]
 mod tests {
     use super::*;
     use crate::librarian::catalog::artifact::{self, upsert as art_upsert, TestArtifactRowBuilder};
@@ -9195,7 +9463,7 @@ mod tests {
     use crate::librarian::tools::TestToolContextBuilder;
     use rusqlite::params;
 
-    fn seed_artifact(cat: &Catalog, id: &str, abs_path: &str) {
+    pub(super) fn seed_artifact(cat: &Catalog, id: &str, abs_path: &str) {
         cat.conn
             .execute(
                 "INSERT INTO artifact \
@@ -15191,46 +15459,6 @@ mod tests {
              total={total}, shown={shown}"
         );
     }
-
-    /// A check that RAN and found nothing must appear in `by_check` with `0`,
-    /// never be absent.
-    ///
-    /// `by_check` is built by iterating the violations that exist, so a check
-    /// contributes a key only if it fired. That makes absence carry three
-    /// different meanings at once — ran clean, never wired in, or held back by
-    /// its own threshold gate — and it resolves them in the one direction that
-    /// reads as a clean bill of health. The report is most reassuring exactly
-    /// when it is least informative.
-    ///
-    /// The fixture seeds a row whose file EXISTS, so `missing_file` genuinely
-    /// executes and genuinely finds nothing; an empty catalog would leave the
-    /// per-artifact loop unentered and prove only that a check nobody ran is
-    /// absent, which is the thing already true today.
-    ///
-    /// Mutation that must kill this: drop the zero-seeding of `by_check` and
-    /// the key disappears — the current behaviour.
-    #[tokio::test]
-    async fn by_check_names_a_clean_check_with_zero_rather_than_omitting_it() {
-        let tmp = tempfile::tempdir().unwrap();
-        let file = tmp.path().join("doc.md");
-        std::fs::write(&file, "---\nkind: tracker\nstatus: active\n---\n# doc\n").unwrap();
-        let path = crate::util::fs::RepoPath::from_path(&file).into_string();
-
-        let cat = Catalog::open_in_memory().unwrap();
-        seed_artifact(&cat, "1111111111111111", &path);
-        let ctx = TestToolContextBuilder::new(cat).build();
-
-        let report = call(&ctx, json!({})).await.unwrap();
-        let by_check = report["summary"]["by_check"].as_object().unwrap();
-
-        assert_eq!(
-            by_check.get("missing_file").and_then(|v| v.as_u64()),
-            Some(0),
-            "a check that ran and found nothing must report 0, not be omitted — \
-             absence is the only signal left for 'did not run'. by_check={by_check:?}"
-        );
-    }
-
     /// Seed an augmented tracker: a real file with `body`, plus an augmentation
     /// row whose `entry_collection` holds `ids`.
     fn seed_tracker(cat: &Catalog, id: &str, dir: &std::path::Path, body: &str, ids: &[&str]) {
@@ -16821,7 +17049,9 @@ mod tests {
             .expect("doctor.rs must have a #[cfg(test)] test module");
         let production_src = &src[..test_mod_start];
 
-        let literal_re = regex::Regex::new(r#"scope\.admit\(\s*"([a-z_]+)""#).unwrap();
+        // `admit_doc` is the same gate for a scan 25-44 row about a document (E4d Task 3b): it
+        // calls `admit` on the old path and `admit_rel` on the derived one, under its literal.
+        let literal_re = regex::Regex::new(r#"scope\.admit(?:_doc)?\(\s*"([a-z_]+)""#).unwrap();
         let mut admitting: std::collections::BTreeSet<String> = literal_re
             .captures_iter(production_src)
             .map(|c| c[1].to_string())
@@ -16926,6 +17156,12 @@ mod tests {
     ///   have read in the first place. Stronger than "some path that need not exist": the
     ///   `abs_path` on every finding here is a path this check itself just opened and read.
     ///
+    /// - `DuplicateKey` / `InvalidKey` (E4d Task 2) — `read_key_violations` reads only the
+    ///   session's own checkout's derived `problem` table and emits rows that name a document of
+    ///   that checkout by `rel_path`; it calls no `admit()`, because nothing in that table
+    ///   belongs to another project. They are also absent from `by_check` on a repository that
+    ///   has not opted in (`Check::is_derived_path_only`).
+    ///
     /// Both no-overlap (via the plain `+` length sum below, checked before the sets are
     /// unioned) and no-leftover (`accounted == all`) are asserted, so a variant double-
     /// counted across two buckets is caught exactly like one counted in zero.
@@ -16997,6 +17233,15 @@ mod tests {
             // is no foreign-repo row for a scope gate to refuse. The subject is the shared
             // backend itself, which no project owns.
             Check::RetiredVectorCollectionPresent.as_str(),
+            // The two key checks (E4d Task 2) read the SESSION'S OWN checkout's derived `problem`
+            // table (`read_key_violations`) and never a catalog row, so they call no `admit()`:
+            // the table holds the problems of one checkout, which is the project this report is
+            // about, and no other project's row can reach them. Their rows name a document of
+            // that checkout by `rel_path`. A wider scope's member checkouts are each read for
+            // their own table (a later task), which selects the checkout by scope and does not
+            // filter a row.
+            Check::DuplicateKey.as_str(),
+            Check::InvalidKey.as_str(),
         ]
         .into_iter()
         .collect();
@@ -17065,6 +17310,11 @@ mod tests {
     /// 2026-10-05: 3 to 4 with `Check::UnregisteredWorktreeDir`, excluded for the same reason as
     /// `RetiredObjectStillPresent` — it emits `id: None` for a directory it listed itself, so
     /// there is no artifact for relevance to be a property of.
+    ///
+    /// E4d Task 2: 6 to 8 with `Check::DuplicateKey` and `Check::InvalidKey`, excluded because
+    /// they call no `admit()` at all: they read the derived `problem` table of the session's own
+    /// checkout and name a document by `rel_path`, so the relevance exemption has no call site
+    /// to apply to.
     #[test]
     fn admits_relevance_exemption_allow_list_stays_exhaustive_over_check_all() {
         let allow_listed = Check::ALL
@@ -17105,9 +17355,16 @@ mod tests {
              registration it read itself, so there is no artifact for relevance to be a \
              property OF"
         );
+        assert!(
+            !Check::DuplicateKey.admits_relevance_exemption()
+                && !Check::InvalidKey.admits_relevance_exemption(),
+            "the key checks must stay excluded — they read the derived `problem` table of the \
+             session's own checkout, call no admit(), and name a document by rel_path, so there \
+             is no catalogued artifact id for relevance to be a property OF"
+        );
         assert_eq!(
             Check::ALL.len() - allow_listed,
-            6,
+            8,
             "Check::ALL grew or shrank without a matching, deliberate update to \
              admits_relevance_exemption's matches! arms — a new check defaults to \
              EXCLUDED (the safe polarity), but that exclusion must be a choice this \
@@ -24311,7 +24568,7 @@ body
     // ---- claim_liveness ---------------------------------------------------------------
 
     /// Seeds one profile dir holding one session row; returns the dir to pass in.
-    fn seed_session(
+    pub(super) fn seed_session(
         root: &std::path::Path,
         session_id: &str,
         pid: i64,
@@ -24339,9 +24596,9 @@ body
     /// places: `a_live_claim_…` (equal to the row's `procStart`, which is what makes the
     /// claim Live) and `a_recycled_pid_…` (deliberately unequal, which is what makes it
     /// `PidReused` rather than `SocketAbsent`).
-    struct TestProbe {
-        live_pid: Option<i64>,
-        starttime: String,
+    pub(super) struct TestProbe {
+        pub(super) live_pid: Option<i64>,
+        pub(super) starttime: String,
     }
     impl crate::librarian::session_registry::ProcProbe for TestProbe {
         fn starttime(&self, pid: i64) -> Option<String> {

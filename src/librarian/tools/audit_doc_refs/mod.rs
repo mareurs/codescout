@@ -86,13 +86,23 @@ pub enum Verdict {
     /// `doc(action="move")` re-keys the artifact and every citation of the old id
     /// goes dead without changing shape.
     ///
-    /// Deliberately lands in the **`Med`** band in [`severity::default_severity`]
-    /// rather than beside `Missing`, so the check reports before it gates. The live
-    /// corpus held 110 of these in 41 files the day it shipped, and the job it runs
-    /// in gates at `--fail-on high`. Tightening to `High` is a one-arm change, and
-    /// it is owed once that set is reconciled — the same sequence `ci.yml` records
-    /// for this gate's own `never` → `high` move.
+    /// Lands in the **`High`** band in [`severity::default_severity`], beside `Missing`
+    /// and `FileMissing`, so a dead id gates at `--fail-on high`. It shipped in the `Med`
+    /// band, because the live corpus held 110 of these in 41 files the day it shipped and
+    /// the job it runs in gates at `--fail-on high`; the arm moved to `High` on 2026-09-14,
+    /// once that set was reconciled to zero gating instances. The location drops
+    /// (archive, issues, memory, code block, gitignored) still lower a given finding.
     ArtifactMissing,
+    /// A 16-hex artifact id cited on the derived path (E4d-R7). The id is the old
+    /// identity, `sha256(abs_path)`, and the derived index addresses a document by its
+    /// `key`, so the citation is a form to migrate and not a defect to gate.
+    ///
+    /// `Low`, in the `Resolved` bucket: `--fail-on` never counts it and the tracker merger
+    /// never opens an issue for it. Produced only where the old catalog cannot call the
+    /// id dead: an empty or unreadable catalog (CI's case), or a catalog that resolves
+    /// it. A non-empty catalog that does not resolve the id keeps [`Self::ArtifactMissing`].
+    /// `notes` holds the remedy, with the `[[key]]` form when the document has a key.
+    LegacyId,
     Unknown,
     External,
 }
@@ -556,6 +566,48 @@ fn live_ids_or_disabled(
     (!ids.is_empty()).then_some(ids)
 }
 
+/// Every id the old catalog keys, machine-wide, or `None` when the catalog is empty or cannot be
+/// read ([`live_ids_or_disabled`]; fails open, see the call site in `call_with_index_cap`). The
+/// catalog lock is held for this one read. The derived `link_scan` report reads the same set to
+/// split its 16-hex hits by [`resolver::legacy_id_verdict`] (E4d-P1).
+pub(crate) fn live_artifact_ids(ctx: &ToolContext) -> Option<std::collections::HashSet<String>> {
+    let cat = ctx.catalog.lock();
+    cat.conn
+        .prepare("SELECT id FROM artifact")
+        .and_then(|mut st| {
+            st.query_map([], |r| r.get::<_, String>(0))?
+                .collect::<std::result::Result<std::collections::HashSet<_>, _>>()
+        })
+        .ok()
+        .and_then(live_ids_or_disabled)
+}
+
+/// For each of `ids` that the catalog `cat` holds a row for under one of `roots`, the row's path
+/// below the first root that holds it (forward slashes): the document a resolved 16-hex id stands
+/// for in this checkout. An id with no row, or with a row outside every root, is left out.
+/// `name_legacy_ids` passes the session's git root; the derived `link_scan` report also passes
+/// the main checkout of a linked-worktree session, whose rows the prose's ids name.
+pub(crate) fn rel_paths_of_ids<'a>(
+    cat: &crate::librarian::catalog::Catalog,
+    roots: &[&std::path::Path],
+    ids: impl IntoIterator<Item = &'a str>,
+) -> std::collections::HashMap<String, String> {
+    ids.into_iter()
+        .filter_map(|id| {
+            let row = crate::librarian::catalog::artifact::get(cat, id)
+                .ok()
+                .flatten()?;
+            let rel = roots
+                .iter()
+                .find_map(|root| row.abs_path.strip_prefix(root).ok())?;
+            Some((
+                id.to_string(),
+                crate::util::fs::RepoPath::from(rel).as_str().to_owned(),
+            ))
+        })
+        .collect()
+}
+
 pub async fn call(ctx: &ToolContext, args: Value) -> Result<Value> {
     let max_indexed = std::env::var("LIBRARIAN_AUDIT_MAX_INDEXED_FILES")
         .ok()
@@ -595,6 +647,11 @@ async fn call_with_index_cap(
         })?
         .abs_path
         .clone();
+
+    // `Some` when this checkout has opted in to the derived index (E4d-R7): a 16-hex citation is
+    // then linted as a legacy form, not judged by the old catalog alone. A repository that has
+    // not opted in is `None` and is audited exactly as before.
+    let derived = super::derived_checkout(ctx)?;
 
     let (globs, excludes): (Vec<String>, Vec<String>) = match args.paths.clone() {
         Some(p) => (p, Vec::new()),
@@ -644,17 +701,7 @@ async fn call_with_index_cap(
     // Deliberately unscoped. The catalog is machine-wide, and an id minted in a
     // sibling repo is a LIVE id — narrowing this to the current project would invent
     // dangling citations out of cross-repo references that resolve perfectly well.
-    let live_artifact_ids: Option<std::collections::HashSet<String>> = {
-        let cat = ctx.catalog.lock();
-        cat.conn
-            .prepare("SELECT id FROM artifact")
-            .and_then(|mut st| {
-                st.query_map([], |r| r.get::<_, String>(0))?
-                    .collect::<std::result::Result<std::collections::HashSet<_>, _>>()
-            })
-            .ok()
-            .and_then(live_ids_or_disabled)
-    };
+    let live_artifact_ids = live_artifact_ids(ctx);
 
     let resolve_ctx = resolver::ResolveCtx {
         repo_root: &repo_root,
@@ -665,6 +712,7 @@ async fn call_with_index_cap(
         basename_index_truncated,
         gitignore,
         live_artifact_ids,
+        legacy_id_lint: derived.is_some(),
     };
 
     let mut all_findings: Vec<Finding> = Vec::new();
@@ -727,6 +775,16 @@ async fn call_with_index_cap(
     // Free the memo here, on the thread that filled it, not at the end of the function.
     drop(_doc_symbols);
 
+    if let Some(project) = derived {
+        name_legacy_ids(
+            ctx,
+            project,
+            resolve_ctx.live_artifact_ids.as_ref(),
+            &mut all_findings,
+        )
+        .await;
+    }
+
     // Split the (language, cause) pairs into the two shapes the surfaces want: the flat
     // language list the tracker template renders, and the per-language cause map that
     // makes `degraded` actionable — `lsp_behind_index` means re-running helps, `no_server`
@@ -753,6 +811,10 @@ async fn call_with_index_cap(
         }
     };
 
+    // Why the tracker was not written, when it was asked for and the write failed. The scan's
+    // findings are returned either way; a failed write used to be a log line and two `null`s.
+    // (Bug `dc9264faa2ac6fc7` is a different defect: the CLI writes without an audit verb.)
+    let mut tracker_error: Option<String> = None;
     let (tracker_id, tracker_path) = if args.emit_tracker {
         let now = chrono::Utc::now();
         let commit = git_head_commit(&repo_root).unwrap_or_else(|| "unknown".to_string());
@@ -771,6 +833,8 @@ async fn call_with_index_cap(
             Ok((id, path)) => (Some(id), Some(path)),
             Err(e) => {
                 tracing::warn!("audit_doc_refs: tracker upsert failed: {e:#}");
+                // The outermost message only: an inner one can name an absolute path.
+                tracker_error = Some(format!("the tracker was not written: {e}"));
                 (None, None)
             }
         }
@@ -778,7 +842,7 @@ async fn call_with_index_cap(
         (None, None)
     };
 
-    let response = build_response(
+    let mut response = build_response(
         &all_findings,
         &all_warnings,
         &degradation,
@@ -787,8 +851,97 @@ async fn call_with_index_cap(
         tracker_path.as_deref(),
         &args.fail_on,
     )?;
+    // Only on a failure: the answer of a run whose write landed keeps its old shape.
+    if let Some(reason) = tracker_error {
+        response["tracker_error"] = json!(reason);
+    }
     Ok(response)
 }
+/// Give each `LegacyId` finding whose id the old catalog resolves the `[[key]]` form of its
+/// document, in `notes` (E4d-R7).
+///
+/// The old catalog names the document an id stands for (`artifact.abs_path`); the derived index
+/// names its key. Both reads are skipped unless some finding needs them: a `LegacyId` finding
+/// whose id the catalog does not hold (an empty or unreadable catalog, CI's case) has no document
+/// to name, so a run with none of the other kind opens neither the catalog's row nor the index.
+/// A document outside this checkout, one the index gives no key, or one whose key another document
+/// also holds keeps the plain remedy.
+///
+/// Best effort, and that is the contract: the finding is already `LegacyId`, `Low`, and resolved,
+/// and a failed index read must not fail the audit over a hint. The cause is logged at `warn`.
+/// The catalog lock is released before the index is opened (E4a-R20).
+async fn name_legacy_ids(
+    ctx: &ToolContext,
+    project: &crate::librarian::current_project::CurrentProject,
+    live: Option<&std::collections::HashSet<String>>,
+    findings: &mut [Finding],
+) {
+    use std::collections::{BTreeSet, HashMap};
+
+    let Some(live) = live else { return };
+    let ids: BTreeSet<&str> = findings
+        .iter()
+        .filter(|f| f.resolution.verdict == Verdict::LegacyId)
+        .map(|f| f.candidate.raw_ref.as_str())
+        .filter(|id| live.contains(*id))
+        .collect();
+    if ids.is_empty() {
+        return;
+    }
+
+    // id -> the document's path below the git root, for the ids that name one in this checkout.
+    let rel_of: HashMap<String, String> = rel_paths_of_ids(
+        &ctx.catalog.lock(),
+        &[&project.git_root],
+        ids.iter().copied(),
+    );
+    if rel_of.is_empty() {
+        return;
+    }
+
+    let rels: Vec<String> = rel_of
+        .values()
+        .collect::<BTreeSet<_>>()
+        .into_iter()
+        .cloned()
+        .collect();
+    let keys = super::get_derived::read_fresh(project, move |fresh| {
+        // A key another document also holds names neither document alone: such a document keeps
+        // the plain remedy, as `link_scan` gives it no `cite_as` and `NodeNames` no key.
+        let shared = crate::librarian::derived::query::shared_keys(&fresh.conn)?;
+        let mut keys: HashMap<String, String> = HashMap::new();
+        for rel in rels {
+            if let Some(key) = crate::librarian::derived::query::document_at(&fresh.conn, &rel)?
+                .and_then(|d| d.key)
+                .filter(|key| !shared.contains(key))
+            {
+                keys.insert(rel, key);
+            }
+        }
+        Ok(keys)
+    })
+    .await;
+    let keys = match keys {
+        Ok(keys) => keys,
+        Err(e) => {
+            tracing::warn!("audit_doc_refs: the legacy ids' keys were not read: {e:#}");
+            return;
+        }
+    };
+
+    for f in findings
+        .iter_mut()
+        .filter(|f| f.resolution.verdict == Verdict::LegacyId)
+    {
+        if let Some(key) = rel_of
+            .get(&f.candidate.raw_ref)
+            .and_then(|rel| keys.get(rel))
+        {
+            f.resolution.notes = Some(resolver::legacy_id_note(key));
+        }
+    }
+}
+
 fn git_head_commit(repo_root: &std::path::Path) -> Option<String> {
     let repo = git2::Repository::open(repo_root).ok()?;
     let head = repo.head().ok()?;
@@ -911,33 +1064,17 @@ fn build_tracked_dirs(repo_root: &std::path::Path) -> std::collections::HashSet<
 async fn ensure_default_tracker(ctx: &ToolContext) -> Result<(String, String)> {
     let tracker_rel_path = "docs/trackers/doc-ref-audit.md";
 
-    // Check if tracker already exists in catalog — search by path suffix
+    // Check if tracker already exists in catalog — search by path suffix. A failed find fails the
+    // upsert: read as "no tracker", `create` would refuse the existing file, or a missing row
+    // would start the issues' history from nothing.
     let find_args = json!({
         "action": "find",
         "filter": { "rel_path": { "contains": tracker_rel_path } },
         "include_archived": true
     });
-    if let Ok(v) = crate::librarian::tools::find::call(ctx, find_args).await {
-        if let Some(items) = v.get("items").and_then(|x| x.as_array()) {
-            if let Some(first) = items.first() {
-                if let (Some(id), Some(abs)) = (
-                    first.get("id").and_then(|x| x.as_str()),
-                    first.get("abs_path").and_then(|x| x.as_str()),
-                ) {
-                    // Derive rel_path from abs_path relative to project root
-                    let project_root = ctx
-                        .current_project
-                        .as_ref()
-                        .map(|p| p.abs_path.clone())
-                        .unwrap_or_default();
-                    let rel = std::path::Path::new(abs)
-                        .strip_prefix(&project_root)
-                        .map(|p| p.to_string_lossy().into_owned())
-                        .unwrap_or_else(|_| tracker_rel_path.to_string());
-                    return Ok((id.to_string(), rel));
-                }
-            }
-        }
+    let v = crate::librarian::tools::find::call(ctx, find_args).await?;
+    if let Some(found) = tracker_of_hit(ctx, &v, tracker_rel_path)? {
+        return Ok(found);
     }
 
     // Create the tracker file on disk first (create::call needs the parent dir)
@@ -968,11 +1105,14 @@ async fn ensure_default_tracker(ctx: &ToolContext) -> Result<(String, String)> {
         }
     });
     let created = crate::librarian::tools::create::call(ctx, create_args).await?;
-    let id = created
-        .get("id")
-        .and_then(|x| x.as_str())
-        .ok_or_else(|| anyhow::anyhow!("artifact create did not return id — got: {created}"))?
-        .to_string();
+    // The tracker's augmentation lives in the old catalog, so the scan needs the old id, which the
+    // result names (or the path it gives yields, once the derived path leaves `id` out).
+    let id =
+        crate::librarian::tools::derived_read::old_id_of_item(ctx, &created)?.ok_or_else(|| {
+            anyhow::anyhow!(
+                "artifact create returned neither an id nor a rel_path — got: {created}"
+            )
+        })?;
 
     // Attach render_template separately (AugmentSpec in create doesn't carry it)
     let augment_args = json!({
@@ -989,16 +1129,55 @@ async fn ensure_default_tracker(ctx: &ToolContext) -> Result<(String, String)> {
     Ok((id, tracker_rel_path.to_string()))
 }
 
-async fn load_tracker_params(ctx: &ToolContext, tracker_id: &str) -> Option<TrackerParams> {
+/// The tracker the first item of a `find` answer names, as `(old id, rel_path)`, or `None` when
+/// the answer has no item. The old id is the item's `id`, else the one the session gives the
+/// document at the item's `rel_path` (E4c2-R4: the derived path leaves `id` out where a key can
+/// address the document). A hit that the old catalog has no row for is refused naming `reindex`
+/// (E4a-R10). The `rel_path` is relative to the project root: the item's `abs_path` made relative
+/// to it, else `tracker_rel_path`, which the `find` matched.
+fn tracker_of_hit(
+    ctx: &ToolContext,
+    found: &Value,
+    tracker_rel_path: &str,
+) -> Result<Option<(String, String)>> {
+    let Some(first) = found
+        .get("items")
+        .and_then(|x| x.as_array())
+        .and_then(|items| items.first())
+    else {
+        return Ok(None);
+    };
+    let Some(id) = crate::librarian::tools::derived_read::old_id_of_item(ctx, first)? else {
+        return Ok(None);
+    };
+    crate::librarian::tools::refuse_without_old_row(ctx, &id, tracker_rel_path)?;
+    let project_root = ctx
+        .current_project
+        .as_ref()
+        .map(|p| p.abs_path.clone())
+        .unwrap_or_default();
+    let rel = first
+        .get("abs_path")
+        .and_then(|x| x.as_str())
+        .and_then(|abs| std::path::Path::new(abs).strip_prefix(&project_root).ok())
+        .map(|p| p.to_string_lossy().into_owned())
+        .unwrap_or_else(|| tracker_rel_path.to_string());
+    Ok(Some((id, rel)))
+}
+
+/// The tracker's params, `None` when it has no augmentation or its params do not parse. A failed
+/// `get` is an error, never "no params": the merge would otherwise rebuild the issues' history
+/// from nothing and the write that follows would replace it.
+async fn load_tracker_params(ctx: &ToolContext, tracker_id: &str) -> Result<Option<TrackerParams>> {
     let get_args = json!({
         "action": "get",
         "id": tracker_id,
     });
-    let v = crate::librarian::tools::get::call(ctx, get_args)
-        .await
-        .ok()?;
-    let params_value = v.get("augmentation").and_then(|a| a.get("params"))?;
-    serde_json::from_value::<TrackerParams>(params_value.clone()).ok()
+    let v = crate::librarian::tools::get::call(ctx, get_args).await?;
+    let Some(params_value) = v.get("augmentation").and_then(|a| a.get("params")) else {
+        return Ok(None);
+    };
+    Ok(serde_json::from_value::<TrackerParams>(params_value.clone()).ok())
 }
 
 async fn write_tracker_params(
@@ -1037,7 +1216,7 @@ async fn upsert_tracker(
     };
 
     let prior = load_tracker_params(ctx, &tracker_id)
-        .await
+        .await?
         .unwrap_or_default();
     let n_refs_found = findings.len() as u32;
     let mut new_params = merger::merge_into_tracker(findings, &prior, now, commit);
@@ -1226,6 +1405,11 @@ fn bucket(verdict: Verdict) -> Bucket {
         // Counting it as unresolved made `--fail-on low`/`any` exit 1 on a working
         // reference — 3 of 44 findings on `docs/RELEASE.md` alone.
         Verdict::Resolved | Verdict::ResolvedBasename | Verdict::External => Bucket::Resolved,
+        // `LegacyId` sits here by decision (E4d-R7). A hex id on the derived path is the old
+        // identity of a document that exists, a form to migrate to `[[key]]`, not a reader
+        // landing nowhere. `--fail-on` reads this bucket, so it never counts, whatever band
+        // the finding carries.
+        Verdict::LegacyId => Bucket::Resolved,
         // `AmbiguousBasename` is a doc defect the author fixes by adding a path prefix,
         // and `default_severity` already bands it `Med` alongside every other verdict
         // here — so this is where it was implicitly grouped all along.
@@ -1404,6 +1588,9 @@ fn finding_to_json(f: &Finding) -> Value {
 }
 
 #[cfg(test)]
+mod legacy_id_tests;
+
+#[cfg(test)]
 mod tests {
     use super::*;
     use crate::librarian::catalog::Catalog;
@@ -1517,6 +1704,7 @@ mod tests {
             Verdict::LineOob,
             Verdict::AnchorMissing,
             Verdict::AmbiguousBasename,
+            Verdict::LegacyId,
             Verdict::Unknown,
         ];
         let findings: Vec<Finding> = all.iter().map(|v| mk_finding(*v, Severity::Low)).collect();
@@ -2364,7 +2552,7 @@ mod tests {
 
         let capped = call_with_index_cap(&ctx, args.clone(), 1).await.unwrap();
         let id = capped["tracker_id"].as_str().unwrap().to_string();
-        let params = load_tracker_params(&ctx, &id).await.unwrap();
+        let params = load_tracker_params(&ctx, &id).await.unwrap().unwrap();
         assert!(
             params.scan_meta.basename_index_truncated,
             "the persisted scan_meta must record the truncation: {params:?}"
@@ -2384,10 +2572,153 @@ mod tests {
         call_with_index_cap(&ctx, args, MAX_INDEXED_FILES_DEFAULT)
             .await
             .unwrap();
-        let params = load_tracker_params(&ctx, &id).await.unwrap();
+        let params = load_tracker_params(&ctx, &id).await.unwrap().unwrap();
         assert!(!params.scan_meta.basename_index_truncated);
         assert!(!render(&params).contains("basename index truncated"));
     }
+    /// The default tracker's params as the old catalog stores them (raw JSON text).
+    fn stored_tracker_params(ctx: &ToolContext, id: &str) -> String {
+        crate::librarian::catalog::augmentation::get(&ctx.catalog.lock(), id)
+            .unwrap()
+            .expect("the tracker has an augmentation")
+            .params
+    }
+
+    /// C1 (E4a fix wave): a `get` or `find` that fails on the derived path is not "no tracker yet".
+    /// Before the fix `load_tracker_params` read the error as empty params, and the merge that
+    /// followed rewrote the issues' history from nothing; `ensure_default_tracker` fell through to
+    /// `create`, which refused with "path exists: <absolute path>". The upsert's failure is still
+    /// only a warning of the audit (its findings are returned), so the call itself succeeds.
+    // mutation: `load_tracker_params` maps the `get` error to `Ok(None)`; `ensure_default_tracker`
+    // reads a failed `find` as no hit.
+    #[tokio::test]
+    async fn a_failed_derived_read_keeps_the_tracker_params() {
+        use crate::librarian::derived::testkit::opted_in;
+        use crate::librarian::tools::testfixture::{
+            break_derived_index, derived_ctx, plain, BROKEN_INDEX_REFUSAL,
+        };
+
+        let (_tmp, root) = opted_in(&[("docs/spec.md", "See `gone/missing.py`.\n")]);
+        let ctx = derived_ctx(plain(&root), &[]);
+        let args = serde_json::json!({"emit_tracker": true, "paths": ["docs/**/*.md"]});
+        let first = call(&ctx, args).await.unwrap();
+        let id = first["tracker_id"]
+            .as_str()
+            .unwrap_or_else(|| panic!("no tracker_id: {first}"))
+            .to_string();
+        let tracker = root.join("docs/trackers/doc-ref-audit.md");
+        let bytes = std::fs::read(&tracker).unwrap();
+        let params = stored_tracker_params(&ctx, &id);
+        assert!(
+            params.contains("gone/missing.py"),
+            "precondition: the tracker holds an issue's history: {params}"
+        );
+
+        break_derived_index(&root);
+
+        let err = load_tracker_params(&ctx, &id)
+            .await
+            .expect_err("a failed get must not read as empty params");
+        assert!(err.to_string().contains(BROKEN_INDEX_REFUSAL), "{err:#}");
+
+        let err = ensure_default_tracker(&ctx)
+            .await
+            .expect_err("a failed find must fail");
+        assert!(
+            err.to_string().contains(BROKEN_INDEX_REFUSAL),
+            "the find's refusal, not a fall-through to create: {err:#}"
+        );
+
+        for args in [
+            serde_json::json!({"emit_tracker": true, "paths": ["docs/**/*.md"]}),
+            serde_json::json!({"emit_tracker": true, "paths": ["docs/**/*.md"], "tracker_id": id}),
+        ] {
+            let out = call(&ctx, args.clone()).await.unwrap();
+            assert!(out["tracker_id"].is_null(), "the upsert succeeded: {out}");
+            assert_eq!(
+                stored_tracker_params(&ctx, &id),
+                params,
+                "the params were rewritten by {args}"
+            );
+            assert_eq!(std::fs::read(&tracker).unwrap(), bytes);
+        }
+    }
+
+    /// C1: a tracker that the derived index holds but the old catalog this audit writes does not is
+    /// refused naming `reindex` (E4a-R10). Before the fix its id was returned, and the upsert went on
+    /// to an augment of an id with no row.
+    // mutation: drop the old-row check in `ensure_default_tracker`.
+    #[tokio::test]
+    async fn a_tracker_the_old_catalog_lacks_is_refused_naming_reindex() {
+        use crate::librarian::derived::testkit::opted_in;
+        use crate::librarian::tools::testfixture::{derived_ctx, plain};
+
+        let rel = "docs/trackers/doc-ref-audit.md";
+        let body = "---\nkind: tracker\ntitle: Doc Ref Audit\n---\nAuto-managed.\n";
+        let (_tmp, root) = opted_in(&[(rel, body)]);
+        let ctx = derived_ctx(plain(&root), &[]);
+        let err = ensure_default_tracker(&ctx)
+            .await
+            .expect_err("the tracker must be refused");
+        let refusal = err
+            .downcast_ref::<LibrarianRecoverableError>()
+            .unwrap_or_else(|| panic!("not a recoverable refusal: {err:#}"));
+        assert!(refusal.message.contains("reindex"), "{}", refusal.message);
+        assert!(refusal.message.contains(rel), "{}", refusal.message);
+        assert_eq!(std::fs::read_to_string(root.join(rel)).unwrap(), body);
+    }
+
+    /// E4c-2: the derived path leaves `id` and `abs_path` out of a `find` item where a key can
+    /// address the document. The tracker is still found: its old id is the one the session gives
+    /// the document at the item's `rel_path`, and the answer is the one an item with an `id` gives.
+    // mutation: `old_id_of_item` reads only the item's `id`.
+    #[tokio::test]
+    async fn audit_doc_refs_finds_its_tracker_from_an_item_without_id() {
+        use crate::librarian::derived::testkit::opted_in;
+        use crate::librarian::tools::testfixture::{derived_ctx, id_at, plain};
+
+        let rel = "docs/trackers/doc-ref-audit.md";
+        let (_tmp, root) = opted_in(&[]);
+        let ctx = derived_ctx(plain(&root), &[]);
+        let (created_id, created_rel) = ensure_default_tracker(&ctx).await.unwrap();
+        assert_eq!(
+            (created_id.as_str(), created_rel.as_str()),
+            (id_at(&root, rel).as_str(), rel)
+        );
+        let found = crate::librarian::tools::find::call(
+            &ctx,
+            json!({
+                "action": "find",
+                "filter": { "rel_path": { "contains": rel } },
+                "include_archived": true
+            }),
+        )
+        .await
+        .unwrap();
+        assert!(
+            found["items"][0].get("id").is_none() && found["items"][0].get("abs_path").is_none(),
+            "precondition: the tracker's key is unique, so the derived item names it by key and \
+             rel_path only (E4c2-R3): {found}"
+        );
+        // The shape of an item that keeps its id (a shared key, or the old catalog's item).
+        let mut with_old_id = found.clone();
+        with_old_id["items"][0]["id"] = json!(created_id);
+
+        let with_id = tracker_of_hit(&ctx, &with_old_id, rel).unwrap();
+        let without_id = tracker_of_hit(&ctx, &found, rel).unwrap();
+
+        assert_eq!(with_id, Some((created_id.clone(), rel.to_string())));
+        assert_eq!(
+            without_id, with_id,
+            "the item's key and rel_path find it too"
+        );
+        assert_eq!(
+            ensure_default_tracker(&ctx).await.unwrap(),
+            (created_id, rel.to_string()),
+            "the next run finds the tracker it made"
+        );
+    }
+
     #[tokio::test]
     async fn single_indexed_copy_on_truncated_index_does_not_give_a_false_line_oob() {
         // `a/x.py` (3 lines) is the one indexed file under a sorted walk with cap 1; `b/x.py`

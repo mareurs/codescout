@@ -133,6 +133,18 @@ fn a_session_id_adds_the_guide_to_the_first_call_of_a_shape_only() {
     );
 }
 
+/// What names the document a printed result stands for, as the next call takes it: its `id`, else
+/// its `key` (the derived path leaves `id` out where a key can address the document, E4c-2). Not
+/// for an `id` that is an entry token (the result of `append_entry`).
+fn named(v: &Value) -> String {
+    ["id", "key"]
+        .iter()
+        .filter_map(|field| v[*field].as_str())
+        .find(|text| !text.is_empty())
+        .unwrap_or_else(|| panic!("the result names no document by `id` or `key`: {v}"))
+        .to_owned()
+}
+
 /// Create a spec through the door and return its id.
 fn create_spec(fx: &Fixture, rel_path: &str, title: &str) -> String {
     let out = door(
@@ -141,10 +153,7 @@ fn create_spec(fx: &Fixture, rel_path: &str, title: &str) -> String {
                 "rel_path": rel_path, "body": "door body"}),
     );
     assert_eq!(out.status.code(), Some(0), "create: {}", printed(&out));
-    printed(&out)["id"]
-        .as_str()
-        .unwrap_or_else(|| panic!("create printed no id: {}", printed(&out)))
-        .to_owned()
+    named(&printed(&out))
 }
 
 /// Take the project's OS-level flock from this process, then write a holder record naming
@@ -285,7 +294,7 @@ fn append_entry_through_the_door_allocates_an_id() {
                 "body": format!("# Ledger\n\n{anchor}\n\nboilerplate\n")}),
     );
     assert_eq!(created.status.code(), Some(0), "{}", printed(&created));
-    let ledger = printed(&created)["id"].as_str().unwrap().to_owned();
+    let ledger = named(&printed(&created));
 
     let out = door(
         &fx,
@@ -409,7 +418,7 @@ fn a_scoped_miss_carries_scoped_miss_tier_like_the_mcp_body() {
                 "body": "# Edits\n\n## Section A\n\nthe real text\n"}),
     );
     assert_eq!(created.status.code(), Some(0), "{}", printed(&created));
-    let id = printed(&created)["id"].as_str().unwrap().to_owned();
+    let id = named(&printed(&created));
 
     let out = door(
         &fx,

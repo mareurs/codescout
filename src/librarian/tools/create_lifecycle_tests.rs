@@ -118,9 +118,14 @@ async fn creates_an_entry_from_the_schema_and_template() {
     let rel = pick_x_rel();
     let mut keys: Vec<&str> = v.as_object().unwrap().keys().map(String::as_str).collect();
     keys.sort_unstable();
-    assert_eq!(keys, ["abs_path", "collection", "id", "key"], "{v}");
+    assert_eq!(
+        keys,
+        ["abs_path", "collection", "id", "key", "rel_path"],
+        "{v}"
+    );
     assert_eq!(v["collection"], json!("d"));
     assert_eq!(v["key"], json!(pick_x_key()));
+    assert_eq!(v["rel_path"], json!(rel));
     assert!(
         v["abs_path"].as_str().unwrap().ends_with(&rel),
         "{v} should name {rel}"
@@ -150,6 +155,111 @@ async fn creates_an_entry_from_the_schema_and_template() {
         })
         .unwrap();
     assert!(slug.is_some(), "an entry row has a slug");
+}
+/// The derived-path twin of [`creates_an_entry_from_the_schema_and_template`] (E4c2-R6): in an
+/// opted-in checkout the entry's result is `{collection, key, rel_path}`, with no `abs_path` and,
+/// the key being unique by construction (`check_key` refused any holder), no `id`, and the call
+/// asks `key_holders_in_checkout` nothing. The file and the row are the ones the old path writes.
+#[tokio::test]
+async fn a_lifecycle_entry_create_on_the_derived_path_lists_nothing_and_drops_id() {
+    use crate::librarian::derived::testkit::opted_in;
+    use crate::librarian::lifecycle::scan::key_listings_of;
+    use crate::librarian::tools::testfixture::{derived_ctx, id_at, plain};
+    let readme = ledger();
+    let (_tmp, root) = opted_in(&[(README, readme.as_str())]);
+    let ctx = derived_ctx(plain(&root), &[]);
+    let listed = key_listings_of(&root);
+
+    let v = call(&ctx, pick_x(json!({}))).await.unwrap();
+
+    let rel = pick_x_rel();
+    let mut keys: Vec<&str> = v.as_object().unwrap().keys().map(String::as_str).collect();
+    keys.sort_unstable();
+    assert_eq!(keys, ["collection", "key", "rel_path"], "{v}");
+    assert_eq!(v["collection"], json!("d"));
+    assert_eq!(v["key"], json!(pick_x_key()));
+    assert_eq!(v["rel_path"], json!(rel));
+    assert_eq!(
+        key_listings_of(&root),
+        listed,
+        "an entry create lists nothing"
+    );
+    let text = std::fs::read_to_string(root.join(&rel)).unwrap();
+    let (fm, body) = frontmatter::parse(&text).unwrap();
+    let fm = fm.unwrap();
+    assert_eq!(fm.id, None, "an entry carries no id: {text}");
+    assert_eq!(fm.kind.as_deref(), Some("entry"));
+    assert_eq!(fm.status.as_deref(), Some("open"), "the initial_status");
+    assert_eq!(body.trim(), TEMPLATE);
+    let row = artifact::get(&ctx.catalog.lock(), &id_at(&root, &rel))
+        .unwrap()
+        .expect("the row is at the id the path gives");
+    assert_eq!(row.kind, "entry");
+    assert_eq!(row.status, "open");
+    assert_eq!(row.title.as_deref(), Some("Pick X"));
+}
+/// A lifecycle create into a folder git ignores: nothing refuses it (`load_collection` walks the
+/// folder, `check_key` compares listed paths only), and the new file is not listed, so its key
+/// addresses nothing and the result keeps `id`. The ignore rules are asked in process, so the
+/// create still lists nothing. Entries are ignored by a name pattern here (the readme is listed),
+/// the collection by its folder.
+#[tokio::test]
+async fn a_lifecycle_create_into_a_folder_git_ignores_keeps_id_and_lists_nothing() {
+    use crate::librarian::derived::testkit::opted_in;
+    use crate::librarian::lifecycle::scan::{key_listings_of, list_checkout_paths};
+    use crate::librarian::tools::testfixture::{derived_ctx, id_at, plain};
+    let sorted_keys = |v: &Value| {
+        let mut keys: Vec<String> = v.as_object().unwrap().keys().cloned().collect();
+        keys.sort_unstable();
+        keys
+    };
+
+    let readme = ledger();
+    let (_tmp, root) = opted_in(&[
+        (README, readme.as_str()),
+        ("docs/trackers/ledgers/d/.gitignore", "2*.md\n"),
+    ]);
+    let ctx = derived_ctx(plain(&root), &[]);
+    let listed = key_listings_of(&root);
+    let v = call(&ctx, pick_x(json!({}))).await.unwrap();
+    assert!(
+        !list_checkout_paths(&root).unwrap().contains(&pick_x_rel()),
+        "precondition: git does not list the entry"
+    );
+    assert_eq!(
+        sorted_keys(&v),
+        ["collection", "id", "key", "rel_path"],
+        "{v}"
+    );
+    assert_eq!(v["id"], json!(id_at(&root, &pick_x_rel())), "{v}");
+    assert_eq!(
+        key_listings_of(&root),
+        listed,
+        "an entry create lists nothing"
+    );
+
+    let (_tmp, root) = opted_in(&[("docs/trackers/ledgers/.gitignore", "frictions/\n")]);
+    let ctx = derived_ctx(plain(&root), &[]);
+    let listed = key_listings_of(&root);
+    let v = call(&ctx, new_ledger(ledger_schema())).await.unwrap();
+    assert!(
+        !list_checkout_paths(&root)
+            .unwrap()
+            .contains(&NEW_README.to_owned()),
+        "precondition: git does not list the readme"
+    );
+    // The readme names its own collection (as the entry above does), whatever `id` says.
+    assert_eq!(
+        sorted_keys(&v),
+        ["collection", "id", "key", "rel_path"],
+        "{v}"
+    );
+    assert_eq!(v["id"], json!(id_at(&root, NEW_README)), "{v}");
+    assert_eq!(
+        key_listings_of(&root),
+        listed,
+        "a collection create lists nothing"
+    );
 }
 
 #[tokio::test]
@@ -516,7 +626,11 @@ async fn creates_a_ledger_collection_that_load_collection_reads() {
 
     let mut keys: Vec<&str> = v.as_object().unwrap().keys().map(String::as_str).collect();
     keys.sort_unstable();
-    assert_eq!(keys, ["abs_path", "collection", "id", "key"], "{v}");
+    assert_eq!(
+        keys,
+        ["abs_path", "collection", "id", "key", "rel_path"],
+        "{v}"
+    );
     assert_eq!(v["key"], json!("frictions"));
     // A collection readme names its own collection, as an entry does: the key keeps the flat-tracker
     // guide sections, which describe augmentations and prefix ledgers, from matching a path under
@@ -547,6 +661,63 @@ async fn creates_a_ledger_collection_that_load_collection_reads() {
     .await
     .unwrap();
     assert!(entry["abs_path"].as_str().unwrap().contains(NEW_DIR));
+}
+/// The derived-path twin of [`creates_a_ledger_collection_that_load_collection_reads`]
+/// (E4c2-R6): the readme's result is `{key, rel_path, collection}`, the entry made in it at once names its
+/// path by `rel_path` and not `abs_path`, and neither call asks `key_holders_in_checkout`.
+#[tokio::test]
+async fn creates_a_ledger_collection_that_load_collection_reads_on_the_derived_path() {
+    use crate::librarian::derived::testkit::opted_in;
+    use crate::librarian::lifecycle::collection::load_collection_dir;
+    use crate::librarian::lifecycle::scan::key_listings_of;
+    use crate::librarian::tools::testfixture::{derived_ctx, id_at, plain};
+    let (_tmp, root) = opted_in(&[]);
+    let ctx = derived_ctx(plain(&root), &[]);
+    let listed = key_listings_of(&root);
+
+    let v = call(&ctx, new_ledger(ledger_schema())).await.unwrap();
+
+    let mut keys: Vec<&str> = v.as_object().unwrap().keys().map(String::as_str).collect();
+    keys.sort_unstable();
+    assert_eq!(keys, ["collection", "key", "rel_path"], "{v}");
+    assert_eq!(v["key"], json!("frictions"));
+    assert_eq!(v["rel_path"], json!(NEW_README));
+    // As on the legacy path: the readme names its own collection, so its `rel_path` under
+    // `docs/trackers/` does not route the flat-tracker guide sections to it.
+    assert_eq!(v["collection"], json!("frictions"));
+    assert!(!crate::util::librarian_response::names_path_containing(
+        &v,
+        "docs/trackers/"
+    ));
+    let loaded = load_collection_dir(&root, NEW_DIR).unwrap();
+    assert_eq!(loaded.key.as_str(), "frictions");
+    assert_eq!(loaded.schema().entry_kinds, ["friction"]);
+    let row = artifact::get(&ctx.catalog.lock(), &id_at(&root, NEW_README))
+        .unwrap()
+        .expect("the row is at the id the path gives");
+    assert_eq!(row.kind, "collection");
+    assert_eq!(row.status, "active", "P-R8");
+    assert_eq!(row.title.as_deref(), Some("Frictions"));
+
+    let entry = call(
+        &ctx,
+        json!({"repo": "r", "collection": "frictions", "kind": "friction", "title": "Slow gate"}),
+    )
+    .await
+    .unwrap();
+    assert!(
+        entry.get("abs_path").is_none() && entry.get("id").is_none(),
+        "{entry}"
+    );
+    assert!(
+        entry["rel_path"].as_str().unwrap().contains(NEW_DIR),
+        "{entry}"
+    );
+    assert_eq!(
+        key_listings_of(&root),
+        listed,
+        "lifecycle creates list nothing"
+    );
 }
 
 #[tokio::test]

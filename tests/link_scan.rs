@@ -36,8 +36,12 @@ fn mk_ctx(root: std::path::PathBuf) -> ToolContext {
         rules: Arc::new(vec![]),
         temp_guard: codescout::librarian::tools::TempGuardEnv::from_env(),
         progress: None,
+        derived: codescout::librarian::tools::DerivedSource::Absent,
+        tool_timeout_secs: codescout::config::project::DEFAULT_TOOL_TIMEOUT_SECS,
+        derived_writes_off: false,
         embedding: None,
         artifact_store: None,
+        derived_vectors: None,
         current_project: Some(Arc::new(CurrentProject {
             abs_path: root.clone(),
             git_root: root,

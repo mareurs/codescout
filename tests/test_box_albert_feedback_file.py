@@ -394,6 +394,46 @@ def test_a_candidate_outside_the_roots_is_named_by_its_id_not_its_path(world, mo
     assert code == 0, out
     assert "/home/other" not in out
     assert "- main-bug: Edit tool drops the final newline" in out.splitlines()
+def test_box_scripts_find_by_rel_path_and_by_key(world, monkeypatch, capsys):
+    # A derived row names its file in `rel_path` (git-root-relative) and may carry no `abs_path`.
+    assert world.verb.relative({"id": "r", "rel_path": "docs/issues/a.md", "key": "a"}) == "docs/issues/a.md"
+    # `rel_path` wins over an `abs_path` that lies outside the roots, as it names the checkout's file.
+    assert world.verb.relative(
+        {"id": "r", "rel_path": "docs/a.md", "abs_path": "/home/other/docs/a.md"}
+    ) == "docs/a.md"
+    # An item of another repository (umbrella and all scopes name it in `repo`) has a `rel_path`
+    # relative to that repository: it is not a path of this checkout, so the old rule applies.
+    other = {"id": "o1", "repo": "sibling", "rel_path": "docs/a.md", "abs_path": "/home/other/docs/a.md"}
+    assert world.verb.relative(other) == "o1"
+    inside = {"id": "o2", "repo": "sibling", "rel_path": "docs/a.md", "abs_path": f"{ROOT}/docs/b.md"}
+    assert world.verb.relative(inside) == "docs/b.md"
+    # The readme is not an entry by `rel_path` alone.
+    assert not world.verb.is_entry({"id": "r", "rel_path": f"{BOX_DIR}/readme.md", "key": None})
+    assert world.verb.is_entry({"id": "r", "rel_path": f"{BOX_DIR}/a.md", "key": "a"})
+    # A duplicate is refused naming the `rel_path`; the new entry's key is printed.
+    world.box_rows = [
+        {"id": "e1", "title": "Edit tool drops the final newline", "status": "open",
+         "rel_path": f"{BOX_DIR}/2026-11-17-edit.md", "key": "2026-11-17-edit"}
+    ]
+    code, out = run(world, monkeypatch, capsys, good())
+    assert code == 2 and f"{BOX_DIR}/2026-11-17-edit.md" in out, out
+    world.box_rows = []
+    code, out = run(world, monkeypatch, capsys, good())
+    assert code == 0 and out.splitlines()[0] == "2026-11-18-a-finding", out
+
+
+def test_box_scripts_survive_a_null_key(world, monkeypatch, capsys):
+    # A row whose file name gives no key has `key: null`; the scans do not read it and the answer
+    # of `create` with a null key is a refusal, not a print.
+    world.bug_rows = [
+        {"id": "b1", "title": "Edit tool newline", "status": "open", "rel_path": "docs/issues/b1.md", "key": None}
+    ]
+    code, out = run(world, monkeypatch, capsys, good())
+    assert code == 0, out
+    assert "- docs/issues/b1.md: Edit tool newline" in out.splitlines()
+    world.create_result = {"key": None, "id": "x", "rel_path": f"{BOX_DIR}/b.md"}
+    code, out = run(world, monkeypatch, capsys, good())
+    assert code == 2 and out.startswith(REFUSAL + "the entry was created but the answer names no key"), out
 
 
 

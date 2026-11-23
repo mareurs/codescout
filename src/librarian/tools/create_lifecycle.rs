@@ -231,8 +231,10 @@ fn check_key(root: &Path, rel_path: &str, key: &Key, owner: KeyOwner) -> Result<
 
 /// Create an entry in the collection `a.collection` names: load the collection from the
 /// session's checkout, render the entry with `new_entry`, check its key, then write it with
-/// [`write_new`] in exclusive mode. Returns `{"id", "abs_path", "key", "collection"}`; the
-/// `collection` field also keeps the flat-tracker guide sections from matching the entry.
+/// [`write_new`] in exclusive mode. Returns `{"id", "abs_path", "rel_path", "key", "collection"}`
+/// (on the derived path `{"key", "rel_path", "collection"}`, plus `id` where the key cannot
+/// address the entry; no holders are counted, `check_key` refused them all);
+/// the `collection` field also keeps the flat-tracker guide sections from matching the entry.
 pub(super) async fn entry_mode(ctx: &ToolContext, a: &Args) -> Result<Value> {
     let Some(collection) = a.collection.as_deref() else {
         return Err(anyhow::anyhow!(
@@ -288,6 +290,9 @@ pub(super) async fn entry_mode(ctx: &ToolContext, a: &Args) -> Result<Value> {
         extra: &a.extra,
         body_for_checks: body,
         augment: None,
+        // `check_key` above refused every other holder of the document's key. Not across a
+        // parallel create, which can pass the same check: docs/issues/2026-11-14-lifecycle-create-checks-key-uniqueness-then-writes-so-parallel-creates-can-share-a-key.md
+        key_is_unique: true,
     };
     let mut result = write_new(ctx, a.repo.as_deref(), art, WriteMode::Exclusive).await?;
     result["key"] = json!(entry.key.as_str());
@@ -476,9 +481,11 @@ fn check_folder_is_free(root: &Path, dir: &str) -> Result<()> {
 /// collection in a free folder, render the readme from `title`, the schema keys in `extra` and
 /// the prose in `body`, check the collection's key against every key of the checkout, then write
 /// it with [`write_new`] in exclusive mode. The catalog row has kind `collection` and status
-/// `active`; the file carries no `id:`. Returns `{"id", "abs_path", "key", "collection"}`: the
-/// readme names its own collection, so the flat-tracker guide sections (which describe
-/// augmentations and prefix ledgers) do not match its path under `docs/trackers/`, as for an entry.
+/// `active`; the file carries no `id:`. Returns `{"id", "abs_path", "rel_path", "key",
+/// "collection"}`, on the derived path `{"key", "rel_path", "collection"}` plus `id` where the key
+/// cannot address the readme. The readme names its own collection, so the flat-tracker guide
+/// sections (which describe augmentations and prefix ledgers) do not match its path under
+/// `docs/trackers/`, as for an entry.
 pub(super) async fn collection_mode(ctx: &ToolContext, a: &Args) -> Result<Value> {
     let input = collection_args(a)?;
     let (placement, rel_path) = place_readme(input.rel_path)?;
@@ -506,6 +513,9 @@ pub(super) async fn collection_mode(ctx: &ToolContext, a: &Args) -> Result<Value
         extra: &a.extra,
         body_for_checks: body,
         augment: None,
+        // `check_key` above refused every other holder of the document's key. Not across a
+        // parallel create, which can pass the same check: docs/issues/2026-11-14-lifecycle-create-checks-key-uniqueness-then-writes-so-parallel-creates-can-share-a-key.md
+        key_is_unique: true,
     };
     let mut result = write_new(ctx, a.repo.as_deref(), art, WriteMode::Exclusive).await?;
     result["key"] = json!(placement.collection.as_str());

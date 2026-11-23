@@ -81,8 +81,20 @@ pub async fn open_ctx(opts: &CommonOpts) -> Result<crate::librarian::tools::Tool
     if let Some(p) = opts.project.as_ref() {
         std::env::set_var("LIBRARIAN_CWD", p);
     }
+    open_ctx_with(&crate::librarian::LibrarianEnv::from_env()).await
+}
+
+/// The CLI's context for `env`: the shared bootstrap's, as the MCP server builds it, so the CLI
+/// reads a checkout's derived index in a repository that has opted in (E4c1-R7) and the old catalog
+/// elsewhere. Two things differ from a server call and are the CLI's own: `current_project` is
+/// resolved from the process's canonicalised `cwd` (or `--project`) rather than the host's active
+/// project, with umbrellas from the global registry only (the server also reads the project's own
+/// `.codescout/workspace.toml`), and `tool_timeout_secs` is the default.
+pub(crate) async fn open_ctx_with(
+    env: &crate::librarian::LibrarianEnv,
+) -> Result<crate::librarian::tools::ToolContext> {
     let lsp = crate::lsp::LspManager::new_arc();
-    crate::librarian::build_tool_context(lsp)
+    crate::librarian::build_tool_context_with(lsp, env)
         .await
         .context("opening librarian tool context")
 }
@@ -134,5 +146,59 @@ mod tests {
         // Anything not starting with `@` (and not equal to `-`) is treated as the literal value.
         let got = read_at_or_stdin("plain value").unwrap();
         assert_eq!(got, "plain value");
+    }
+
+    /// The CLI reads the derived index where the MCP server, built from the same environment, does
+    /// (E4c1-R7): the session's project is a repository that has opted in, and `open_ctx` adds nothing
+    /// of its own to what the shared bootstrap built. Two things stay the CLI's own, and are pinned
+    /// here so a change to either is a decision: the current project is resolved from the process's
+    /// `cwd` (the same project the server resolves from that directory), and `tool_timeout_secs` is
+    /// the default, the one a server context has before `derive_ctx` sets a call's.
+    #[tokio::test]
+    async fn open_ctx_yields_checkout() {
+        use crate::librarian::derived::guard::IGNORE_LINE;
+        use crate::librarian::derived::testkit::committed_checkout;
+        use crate::librarian::tools::{derived_checkout, DerivedSource};
+
+        let tmp = tempfile::tempdir().unwrap();
+        let base = std::fs::canonicalize(tmp.path()).unwrap();
+        let root = base.join("checkout");
+        let ignore = format!("{IGNORE_LINE}\n");
+        committed_checkout(&root, &[(".gitignore", &ignore), ("docs/a.md", "# A\n")]);
+        let workspace = base.join("workspace.toml");
+        std::fs::write(&workspace, "").unwrap();
+        let env = crate::librarian::LibrarianEnv {
+            workspace: Some(workspace),
+            db: Some(base.join("catalog.db")),
+            cwd: Some(root.clone()),
+            ..Default::default()
+        };
+
+        let server =
+            crate::librarian::build_tool_context_with(crate::lsp::LspManager::new_arc(), &env)
+                .await
+                .unwrap();
+        assert_eq!(server.derived, DerivedSource::Checkout);
+        assert!(
+            derived_checkout(&server).unwrap().is_some(),
+            "precondition: the MCP context reads this project's checkout"
+        );
+
+        let cli = open_ctx_with(&env).await.unwrap();
+        assert_eq!(cli.derived, DerivedSource::Checkout);
+        assert!(
+            derived_checkout(&cli).unwrap().is_some(),
+            "the CLI reads the checkout's derived index in an opted-in repository"
+        );
+        assert_eq!(
+            cli.current_project.as_deref().map(|p| p.git_root.clone()),
+            Some(root),
+            "the same project the server resolves from this cwd"
+        );
+        assert_eq!(
+            cli.tool_timeout_secs,
+            crate::config::project::DEFAULT_TOOL_TIMEOUT_SECS,
+            "the CLI keeps the default tool timeout"
+        );
     }
 }

@@ -1,12 +1,13 @@
 //! The CLI doc write verbs name themselves in the audit trail, as the MCP tool does.
 //!
-//! `codescout doc create|update|move|link|event create` call the tool functions directly and
-//! bypass `Artifact::call`, which stamps `doc.<action>` into `audit_ctx`. Without a stamp of
-//! their own the audit rows carry `verb` NULL. The unit tests in `src/cli/doc.rs` pin each
-//! `*_call` seam; this test pins what they cannot reach: that each `run_*` goes through its
-//! seam, and that the stamp lands BEFORE the write (the unit tests read `audit_ctx` after the
-//! call, so a stamp placed after the write would pass them while the rows carry NULL). It spawns
-//! the real binary against a throwaway project and reads `catalog_audit` back, row by row.
+//! `codescout doc create|update|move|link|event create` go through `Artifact::call` (by
+//! `via_artifact` in `src/cli/doc.rs`), which stamps `doc.<action>` into `audit_ctx`; a verb that
+//! called the tool directly would leave the audit rows with `verb` NULL. The unit tests in
+//! `src/cli/doc.rs` pin each `*_call` seam; this test pins what they cannot reach: that each
+//! `run_*` goes through its seam, and that the stamp lands BEFORE the write (the unit tests read
+//! `audit_ctx` after the call, so a stamp placed after the write would pass them while the rows
+//! carry NULL). It spawns the real binary against a throwaway project and reads `catalog_audit`
+//! back, row by row.
 //!
 //! mutation: make `run_create` (or `run_update`, `run_move`, `run_link`, and `run_create` in
 //! `doc_event.rs`) call the tool function directly; its row below then has no `doc.<action>` verb.

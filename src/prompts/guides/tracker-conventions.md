@@ -82,9 +82,9 @@ in its live directory is never repaired by the sweep.
 ### Why a green gate proves nothing about the sweep
 <!-- serves: doc.move(path~docs/trackers/) -->
 
-Be precise about *why* a green run proves nothing here: `audit_doc_refs` finds the citation,
-but reports it at `Med` on purpose, so `--fail-on high` passes. The gate is silent by design;
-the grep is the check.
+Be precise about *why* a green run proves nothing here: `audit_doc_refs` finds a stale path
+citation at `High`, but drops it to `Med` in a tracker, plan, issue record or archive, so
+`--fail-on high` passes there. The grep is the check.
 
 ## Tracker artifacts (docs/trackers/)
 <!-- serves: doc.create(path~docs/trackers/) -->
@@ -249,7 +249,8 @@ An entry is defined by a heading of exactly this shape:
 | `### A-9 Addendum` (no dash) | **no** |
 | `\| R-91 \| … \|` (table row) | **no** — rows never define |
 
-An undefined-but-cited id is **dangling**.
+Without a derived index, an undefined-but-cited id is **dangling**. With one, only an undefined
+`[[key:TOKEN]]` is; an undefined bare token is no finding.
 
 ### Entry headings — a prefix with no definer, or owned outside markdown
 
@@ -267,23 +268,27 @@ The check stays silent only while that file exists and holds a `TC-<n>` id.
 ### Citing an entry — bare, or qualified
 <!-- serves: doc.update_entry(path~docs/trackers/) -->
 
-Cite by **bare token** when the prefix has one ledger: `R-98`, `HY-10`. Cite **qualified by
-file stem** when several files share it:
+Cite by **bare token**, without a derived index, when the prefix has one ledger: `R-98`.
+Qualify it **by file stem** when several files share it:
 
 ```
-bug-fix-session-log:F-33      → resolves to that log's F-33
-F-33                          → several definers, Ambiguous, resolves to nothing
+bug-fix-session-log:F-33 → that log's F-33
+F-33 → several definers: Ambiguous, unresolved
 ```
 
-A qualifier naming no file in this repo is a cross-repo reference (`codescout:A-11`): reported,
-never an edge. One naming a file that lacks the entry is **dangling**, not ambiguous.
+Without a derived index, a qualifier naming no file here is cross-repo (`codescout:A-11`):
+reported, no edge; one naming a file lacking the entry is **dangling**. With one,
+`<stem>:TOKEN` is lint, not dangling; a bare token cites only an entry of its own document:
+cite another's as `[[<key>:F-33]]` (`[[<repo>/<key>:F-33]]` across repos); a bare one is no
+edge, no finding.
 
 ### Citing an entry — a third shape, and mentioning without citing
 <!-- serves: doc.update_entry(path~docs/trackers/) -->
 
-`<repo>:<file-stem>:<TOKEN>` has no grammar: `link_scan` reports it and never resolves it.
-**Mentioning an id without citing it:** `link_scan` derives a `cites` edge from any entry token
-in prose, inline backticks included. Only a fenced code block is literal.
+`<repo>:<file-stem>:<TOKEN>` has no grammar: reported, never resolved.
+**Mentioning an id without citing it:** without a derived index, `link_scan` derives a `cites`
+edge from any entry token in prose, inline code included; only a fenced block is literal.
+With one, all code is literal.
 
 ### One entry format, never two
 
@@ -357,13 +362,15 @@ Deeper mechanics: `get_guide("librarian")`; trackers that carry cross-session be
 ## Cross-linking (edges are derived — cite in prose)
 <!-- serves: doc.link(path~docs/trackers/) -->
 
-- **Cite by ID in prose.** Entry IDs (`A-11`, `F-3`, `BUG-40`), artifact ids (16-hex) or
-  rel_paths, `<repo>:<ID>` across repos. Citations are written in prose or by `append_entry`
-  `cites=` (its own `**Cites:**` line); never hand-create `cites` edges.
-  **Entry IDs are stable; artifact ids are not** (a 16-hex id changes
-  when the file moves), so prefer an entry ID or rel_path for a target likely to be archived.
+- **Cite by ID in prose.** Entry IDs (`A-11`, `BUG-40`), artifact ids (16-hex) or rel_paths,
+  `<repo>:<ID>` across repos. Write them in prose or by `append_entry` `cites=` (its own
+  `**Cites:**` line); never hand-create `cites` edges.
+  **Entry IDs are stable; a 16-hex id changes when its file moves**: prefer an entry ID or
+  rel_path for a target likely to be archived.
 - **`link_scan` derives the edges:** `librarian(action="link_scan")` reports, `write=true`
-  applies. It is idempotent and heals what bypasses `doc(action="move")`.
+  applies; idempotent, it heals what bypasses `doc(action="move")`. On a derived-index checkout
+  the index reads the files and `write=true` is refused; cite `[[key]]` or `[[key:TOKEN]]`
+  there: a bare token cites only an entry of its own document, and a 16-hex id is legacy.
 - **Manual rels are few and deliberate:** `evidence-for`, `promoted-to`, `refutes`.
   `supersedes` flips the destination's status: archiving a tracker that has a successor
   REQUIRES a `supersedes` edge through `doc(action="link")`, never a bare status edit.

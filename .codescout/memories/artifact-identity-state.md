@@ -42,7 +42,7 @@ Plan E scout `02d716631c64e393` splits E into E1..E8 (storage location; derived 
 
 
 - A full gate runs only on an UNTOUCHED tree (no implementer holds an open round); see session-log F-16.
-- `TOOL_SURFACE_CHAR_BUDGET` is exactly 57_664 with zero headroom: any advertised description or schema edit is character-neutral or smaller, or re-measured with a log entry.
+- `TOOL_SURFACE_CHAR_BUDGET` is 57_574 (`server.rs`, `tool_surface_under_budget`); measured 53,999 on 2026-11-21 (`tool_surface_report_lengths`), 3,575 headroom. Re-measure after any advertised description or schema edit; a budget move needs the log entry the test's red names. The `librarian` description has its own 1,800 cap (1,793 used).
 - SDD ledgers are git-ignored inside the worktree and die with it; the research doc holds the committed copy of rulings.
 - Never merge into `experiments` or push without the user's answer. Landing route: merge `experiments` into the branch in its worktree, gate that tree, check peers' staged files, `git merge --ff-only` in the shared checkout, `scripts/worktree-remove.sh`, `git branch -d`.
 - Session log id `abff63149e3c24e8`; B1/B2 rulings docs `8721253ab393c824`, `4c82d96fc9952e98`.

@@ -636,3 +636,16 @@ def test_the_tag_lines_come_before_the_candidates(world, monkeypatch, capsys, tm
     assert lines[1].startswith("evidence:")
     assert lines[2] == "tags: system (known)"
     assert lines[3].startswith("candidates:")
+
+
+def test_a_row_named_by_rel_path_is_found_under_the_git_root_of_a_subfolder_project(world, tmp_path):
+    # On an opted-in checkout `find` names a file by its git-root-relative `rel_path`, with no
+    # `abs_path` (E4c-2); a project can be a subfolder of its repository, so the file is under the
+    # git root, not under the project. A row with `abs_path` keeps it.
+    (tmp_path / ".git").mkdir()
+    project = tmp_path / "sub"
+    project.mkdir()
+    row = {"key": "a", "rel_path": "docs/a.md"}
+    assert world.verb.file_path(row, str(project)) == str(tmp_path.resolve() / "docs" / "a.md")
+    assert world.verb.file_path({"abs_path": "/x/a.md", "rel_path": "a.md"}, str(project)) == "/x/a.md"
+    assert world.verb.file_path({"key": "a"}, str(project)) is None

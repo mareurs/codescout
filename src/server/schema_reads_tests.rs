@@ -259,3 +259,96 @@ async fn every_schema_property_of_every_tool_is_read_by_its_call() {
         "ALLOWED entries that match nothing: {stale:?}"
     );
 }
+
+/// The files a source-text test cuts at their first `#[cfg(test)]` (`served_text` here, the
+/// retired-call-forms scan in `prompts`, `doctor.rs`'s own `row_checks_scoped_by_project…`) and
+/// whose production code those tests must see: the final E4d review's table. Relative to `src/`.
+const CUT_FILES: &[&str] = &[
+    "librarian/tools/audit_doc_refs/mod.rs",
+    "librarian/tools/link_scan/mod.rs",
+    "librarian/tools/mod.rs",
+    "librarian/tools/doctor.rs",
+    "librarian/tools/doctor/scope.rs",
+    "librarian/tools/derived_read.rs",
+    "librarian/tools/audit_doc_refs/resolver.rs",
+    "librarian/tools/get_derived.rs",
+];
+
+/// The first `#[cfg(test)]` module of `text` (a `mod name;` declaration or a `mod name { … }`
+/// block) that sits above a top-level item no `#[cfg(test)]` gates: `(module line, item line)`,
+/// 1-based. A test that cuts the file at that module reads none of the items below it.
+fn test_mod_above_production(text: &str) -> Option<(usize, usize)> {
+    let cfg_test = regex::Regex::new(r"^#\[cfg\((all\()?test\b").unwrap();
+    let a_mod = regex::Regex::new(r"^(pub(\([a-z]+\))?\s+)?mod\s").unwrap();
+    let mut module: Option<usize> = None;
+    // The attribute lines above the current item include `#[cfg(test)]`.
+    let mut gated = false;
+    // Inside the body of a gated item opened on its first line (`mod tests {`, `fn x() {`).
+    let mut in_gated_body = false;
+    for (i, line) in text.lines().enumerate() {
+        if in_gated_body {
+            in_gated_body = !line.starts_with('}');
+            continue;
+        }
+        let closes = line.starts_with(['}', ')', ']']);
+        if line.is_empty()
+            || line.starts_with(char::is_whitespace)
+            || line.starts_with("//")
+            || closes
+        {
+            continue;
+        }
+        if line.starts_with("#[") || line.starts_with("#![") {
+            gated |= cfg_test.is_match(line);
+            continue;
+        }
+        let head = line.trim_end();
+        if gated {
+            if a_mod.is_match(head) {
+                module.get_or_insert(i + 1);
+            }
+            in_gated_body = head.ends_with('{');
+        } else if let Some(at) = module {
+            return Some((at, i + 1));
+        }
+        gated = false;
+    }
+    None
+}
+
+/// The guard's own witness: it finds a test-module declaration above production code, and passes
+/// a file whose test modules all come last.
+#[test]
+fn the_guard_finds_a_test_module_above_production_code() {
+    let above =
+        "use x;\n\n#[cfg(test)]\nmod legacy_tests;\n\n/// doc\npub fn served() {\n    body();\n}\n";
+    assert_eq!(test_mod_above_production(above), Some((4, 7)));
+    let last = "pub fn served() {\n}\n\n#[cfg(test)]\nmod a_tests;\n\n#[cfg(test)]\n#[cfg(unix)]\nmod b {\n    fn t() {}\n}\n\n#[cfg(test)]\nfn helper() {}\n";
+    assert_eq!(test_mod_above_production(last), None);
+    let gated_items = "#[cfg(test)]\nmod a_tests;\n#[cfg(test)]\nstatic S: u8 =\n    1;\n#[cfg(not(test))]\nfn served() {}\n";
+    assert_eq!(test_mod_above_production(gated_items), Some((2, 7)));
+}
+
+/// No file a source-text test cuts at its first `#[cfg(test)]` holds a test module above its
+/// production code, so each cut sees all of it. The class the gate found on 2026-11-21: a
+/// `#[cfg(test)] mod …_tests;` written near the top hid the code that reads three schema
+/// properties from `every_schema_property_of_every_tool_is_read_by_its_call`.
+// mutation (run): move `#[cfg(test)] mod derived_report_tests;` in `link_scan/mod.rs` to the top.
+#[test]
+fn no_cut_file_declares_a_test_module_above_its_production_code() {
+    let src = Path::new(env!("CARGO_MANIFEST_DIR")).join("src");
+    let mut bad = Vec::new();
+    for rel in CUT_FILES {
+        let text = std::fs::read_to_string(src.join(rel))
+            .unwrap_or_else(|e| panic!("CUT_FILES names a file that is gone: {rel}: {e}"));
+        if let Some((module, item)) = test_mod_above_production(&text) {
+            bad.push(format!(
+                "src/{rel}:{module}: a #[cfg(test)] module sits above the non-test item at line \
+                 {item}, so a test that cuts this file at its first #[cfg(test)] does not see that \
+                 item. Remedy: move the declaration down, next to `mod tests`, below all \
+                 production code."
+            ));
+        }
+    }
+    assert!(bad.is_empty(), "{}", bad.join("\n"));
+}

@@ -3330,10 +3330,10 @@ mod tests {
         assert_eq!(calls.len(), 1, "{calls:?}");
         assert_eq!(calls[0]["action"], "find", "{calls:?}");
         assert_eq!(calls[0]["semantic"], "how retries end", "{calls:?}");
-        assert!(
-            calls[0]["filter"]["rel_path"]["contains"]
-                .as_str()
-                .is_some_and(|p| p.ends_with("/docs/trackers/ledgers/k/")),
+        // The folder is repository-relative: the derived index compares a `rel_path` filter with
+        // the repository-relative path, the old catalog with the absolute one (both match it).
+        assert_eq!(
+            calls[0]["filter"]["rel_path"]["contains"], "docs/trackers/ledgers/k/",
             "{calls:?}"
         );
         assert_eq!(files_of_k(&r), before, "a query writes nothing");

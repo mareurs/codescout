@@ -585,6 +585,30 @@ fn pack_entry_anchor(
     Ok(Some(out))
 }
 
+/// Which of `ids` name a row of the old catalog. It deliberately skips the old catalog's
+/// visibility predicate (`gc::visibility_sql`, the `missing_since` grace): the document exists in
+/// the checkout's derived index, which is why it is a hit, so a row the old catalog still holds
+/// (hidden or not) is enough to pack; the old catalog's own visibility rules apply to the old
+/// catalog's candidates, not to the index's.
+fn existing_ids(
+    cat: &crate::librarian::catalog::Catalog,
+    ids: &[String],
+) -> Result<std::collections::HashSet<String>> {
+    if ids.is_empty() {
+        return Ok(Default::default());
+    }
+    let placeholders = vec!["?"; ids.len()].join(", ");
+    let mut stmt = cat.conn.prepare(&format!(
+        "SELECT id FROM artifact WHERE id IN ({placeholders})"
+    ))?;
+    let found = stmt
+        .query_map(rusqlite::params_from_iter(ids.iter()), |r| {
+            r.get::<_, String>(0)
+        })?
+        .collect::<Result<_, _>>()?;
+    Ok(found)
+}
+
 pub async fn call(ctx: &ToolContext, args: Value) -> Result<Value> {
     use crate::librarian::catalog::find::{find, FindOpts};
     use std::collections::HashMap;
@@ -650,9 +674,71 @@ pub async fn call(ctx: &ToolContext, args: Value) -> Result<Value> {
             None
         };
 
+    // E5a-R9: a topic at scope `project` takes its candidates from the checkout's derived vectors
+    // when the call reads the checkout's derived index and has a derived vector store and an
+    // embedder (the gate `find` uses for its semantic page). Every other call stays on the old
+    // catalog, unchanged, a checkout whose opt-in git cannot read among them. Decided before any
+    // catalog lock is taken: the derived call awaits.
+    let mut derived_without_old_id: Option<usize> = None;
+    let derived_candidate_ids: Option<Vec<String>> = match (&topic_vec, a.anchor_id.is_none()) {
+        (Some(vec), true)
+            if effective_scope == Scope::Project
+                && ctx.derived_vectors.is_some()
+                && ctx.embedding.is_some() =>
+        {
+            match crate::librarian::tools::derived_checkout_for_semantic(ctx) {
+                Some(project) => {
+                    let archived_clause = if a.include_archived {
+                        None
+                    } else {
+                        Some(FilterNode::Leaf(
+                            [("status".to_string(), json!({"nin": HIDDEN_STATUSES}))]
+                                .into_iter()
+                                .collect(),
+                        ))
+                    };
+                    // One chunk per document and 51 to see whether the 50 are capped, as the old
+                    // path below. The filter is the archived hide alone, as `find`'s `base`: the
+                    // scope's path prefixes and the worktree exclusions describe the old
+                    // catalog's rows, not the index's.
+                    let page = crate::librarian::tools::find_semantic_derived::semantic_page(
+                        ctx,
+                        project,
+                        effective_scope,
+                        vec,
+                        archived_clause.as_ref(),
+                        1,
+                        51,
+                        0,
+                    )
+                    .await?;
+                    let mut ids: Vec<String> = page.items.into_iter().map(|i| i.row.id).collect();
+                    // A hit whose old id names no row of the old catalog has nothing to pack: it
+                    // is dropped and counted, so the pack does not hide that the index holds more.
+                    // Dropped before the cap is read, as the old path's `semantic_find` drops
+                    // inside its loop: a dropped hit frees its slot of the 50.
+                    let known = {
+                        let cat = ctx.catalog.lock();
+                        existing_ids(&cat, &ids)?
+                    };
+                    let before = ids.len();
+                    ids.retain(|id| known.contains(id));
+                    derived_without_old_id = Some(before - ids.len());
+                    candidates_capped = ids.len() > 50 || page.candidates_capped;
+                    ids.truncate(50);
+                    Some(ids)
+                }
+                None => None,
+            }
+        }
+        _ => None,
+    };
+
     // Semantic topic path: the async store-backed coordinator (manages its own
     // catalog locking), hoisted out of the sync candidate_ids block below.
-    let semantic_candidate_ids: Option<Vec<String>> = if a.anchor_id.is_none() {
+    let semantic_candidate_ids: Option<Vec<String>> = if derived_candidate_ids.is_some() {
+        derived_candidate_ids
+    } else if a.anchor_id.is_none() {
         if let Some(vec) = topic_vec {
             let store = ctx.artifact_store.as_ref().ok_or_else(|| {
                 crate::librarian::tools::LibrarianRecoverableError::new(
@@ -1025,12 +1111,17 @@ pub async fn call(ctx: &ToolContext, args: Value) -> Result<Value> {
         }
         overflow["hint"] = json!(hint.trim_end());
     }
-    Ok(json!({
+    let mut out = json!({
         "markdown": markdown,
         "included_ids": included_ids,
         "overflow": overflow,
         "scope": scope_summary(effective_scope, current, scope_fallback),
-    }))
+    });
+    // Present only when the candidates came from the derived vectors.
+    if let Some(n) = derived_without_old_id {
+        out["derived_candidates_without_old_id"] = json!(n);
+    }
+    Ok(out)
 }
 
 #[cfg(test)]
@@ -2986,3 +3077,7 @@ mod tests {
         assert_eq!(included[1], "plain");
     }
 }
+
+#[cfg(test)]
+#[path = "context_derived_tests.rs"]
+mod derived_tests;

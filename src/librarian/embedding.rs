@@ -242,6 +242,16 @@ impl EmbeddingService {
             .ok_or_else(|| anyhow::anyhow!("embedder returned an empty batch for one input"))
     }
 
+    /// The width of the vectors this service makes. A remote embedder reports 0 until its first
+    /// response, so then `probe` is embedded and its length is the answer; the probe vector is
+    /// compatibility information only, never stored. `Ok(0)` when even the probe came back empty.
+    pub async fn probe_dimensions(&self, probe: &str) -> Result<usize> {
+        match self.embedder.dimensions() {
+            0 => Ok(self.embed_artifact(None, probe).await?.len()),
+            known => Ok(known),
+        }
+    }
+
     /// Embed an artifact, segmenting and mean-pooling when it exceeds the budget.
     ///
     /// Below the budget this is exactly one call — the common case is untouched. Above it,
@@ -1172,14 +1182,15 @@ mod tests {
     }
 
     /// No production code embeds a chunk around the vector cache. `embed_artifact` is the
-    /// uncached embed; the one caller outside the seam is the dimension probe of the backfill,
-    /// which is compatibility information and never a vector worth keeping. Every other site
-    /// calls `embed_artifact_cached`.
+    /// uncached embed; the one caller outside the seam is the shared dimension probe,
+    /// `EmbeddingService::probe_dimensions` (called by the backfill and by the reindex's
+    /// dimension recovery), which is compatibility information and never a vector worth
+    /// keeping. Every other site calls `embed_artifact_cached`.
     ///
     /// The bare calls are exactly the seam's two (the pass-through of a service without a cache,
-    /// and the miss path) and the probe. The cached calls are the reindex tool's drain and the
-    /// two sites of the indexer (the backfill and `index_repo`), so a site that loses its call
-    /// cannot pass: the absence check on bare calls alone is monotone under removal.
+    /// and the miss path) and the one inside `probe_dimensions`, all three in `embedding.rs`. The cached calls are the reindex tool's drain, its
+    /// derived phase and the two sites of the indexer (the backfill and `index_repo`), so a site
+    /// that loses its call cannot pass: the absence check on bare calls alone is monotone under removal.
     ///
     /// Named blind spots:
     /// - Production code that sits after an inline `mod tests {` is not scanned. The behavioural
@@ -1189,16 +1200,16 @@ mod tests {
     /// - A file that is test-only and has no `mod tests {` line (for example
     ///   `src/librarian/tools/read_door_tests.rs`) is scanned as production, so an
     ///   `embed_artifact` call in it would be counted.
-    /// - The two bare calls counted in `embedding.rs` are not checked to sit inside
-    ///   `embed_artifact_cached`: a third bare call in another function there would fail the
-    ///   count, but moving one of the two out of the seam would pass.
+    /// - The probe is pinned to the body of `probe_dimensions`. The seam's two bare calls are not
+    ///   checked to sit inside `embed_artifact_cached`: a fourth bare call anywhere fails the
+    ///   count, but moving one of the seam's two to another function in `embedding.rs` would pass.
     #[test]
     fn every_embed_call_outside_the_seam_is_the_dimension_probe() {
         use std::collections::BTreeMap;
         let root = std::path::Path::new(env!("CARGO_MANIFEST_DIR"));
         let mut bare: BTreeMap<String, usize> = BTreeMap::new();
         let mut cached: BTreeMap<String, usize> = BTreeMap::new();
-        let mut indexer_bare_lines: Vec<String> = Vec::new();
+        let mut probe_body_bare = 0usize;
         for entry in walkdir::WalkDir::new(root.join("src"))
             .into_iter()
             .filter_map(|e| e.ok())
@@ -1213,6 +1224,16 @@ mod tests {
                 .unwrap()
                 .to_string_lossy()
                 .replace('\\', "/");
+            if rel == "src/librarian/embedding.rs" {
+                let prod = production_lines(&text).join("\n");
+                let start = prod
+                    .find("pub async fn probe_dimensions")
+                    .expect("probe_dimensions lives in embedding.rs");
+                let rest = &prod[start + 1..];
+                let end = rest.find("\n    pub ").map_or(rest.len(), |i| i + 1);
+                let body = &prod[start..start + end];
+                probe_body_bare = body.matches(".embed_artifact(").count();
+            }
             for line in production_lines(&text) {
                 let n_bare = line.matches(".embed_artifact(").count()
                     + line.matches("::embed_artifact(").count();
@@ -1220,9 +1241,6 @@ mod tests {
                     + line.matches("::embed_artifact_cached(").count();
                 if n_bare > 0 {
                     *bare.entry(rel.clone()).or_default() += n_bare;
-                    if rel == "src/librarian/indexer.rs" {
-                        indexer_bare_lines.push(line.to_string());
-                    }
                 }
                 if n_cached > 0 {
                     *cached.entry(rel.clone()).or_default() += n_cached;
@@ -1230,37 +1248,29 @@ mod tests {
             }
         }
 
-        let want_bare: BTreeMap<String, usize> = [
-            ("src/librarian/embedding.rs".to_string(), 2),
-            ("src/librarian/indexer.rs".to_string(), 1),
-        ]
-        .into();
+        let want_bare: BTreeMap<String, usize> =
+            [("src/librarian/embedding.rs".to_string(), 3)].into();
         assert_eq!(
             bare, want_bare,
             "a production `embed_artifact` call outside the seam skips the vector cache: use \
              `embed_artifact_cached` and flush with `flush_cache`. Only the seam's two calls and \
-             the backfill's dimension probe may stay bare"
+             the shared dimension probe in `EmbeddingService::probe_dimensions` may stay bare"
         );
         assert_eq!(
-            indexer_bare_lines.len(),
-            1,
-            "{indexer_bare_lines:?}: the one bare call in the indexer"
-        );
-        assert!(
-            indexer_bare_lines[0].contains("\"codescout backfill dimension probe\""),
-            "the one bare call in the indexer is the dimension probe, not: {}",
-            indexer_bare_lines[0]
+            probe_body_bare, 1,
+            "the one bare call besides the seam's two sits inside `probe_dimensions`"
         );
 
         let want_cached: BTreeMap<String, usize> = [
             ("src/librarian/indexer.rs".to_string(), 2),
             ("src/librarian/tools/reindex.rs".to_string(), 1),
+            ("src/librarian/tools/reindex_derived.rs".to_string(), 1),
         ]
         .into();
         assert_eq!(
             cached, want_cached,
-            "the three embed sites that go through the vector cache: the reindex drain, the \
-             backfill and `index_repo`. A site that loses its call embeds around the cache"
+            "the four embed sites that go through the vector cache: the reindex drain, the \
+             derived reindex phase, the backfill and `index_repo`. A site that loses its call embeds around the cache"
         );
     }
 }

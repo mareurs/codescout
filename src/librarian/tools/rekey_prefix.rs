@@ -21,7 +21,7 @@ fn parse_args(args: Value) -> Result<Args> {
             e,
             "rekey_prefix",
             "doc(action=\"rekey_prefix\") requires 'id', 'from' and 'to'",
-            "e.g. doc(action=\"rekey_prefix\", id=\"<16-hex>\", from=\"T\", to=\"SRI\"). \
+            "e.g. doc(action=\"rekey_prefix\", id=\"<key>\", from=\"T\", to=\"SRI\"). \
              Dry run by default — read the report, then pass force=true to apply.",
         )
     })
@@ -56,6 +56,9 @@ pub async fn call(ctx: &ToolContext, args: Value) -> Result<Value> {
     } else {
         RekeyMode::Preview
     };
+    // Read before the catalog lock (it takes none), for the `next_step` text only: a repository
+    // git cannot read keeps the old text rather than failing a call whose writes have landed.
+    let reads_derived_index = matches!(super::derived_checkout(ctx), Ok(Some(_)));
     let mut cat = ctx.catalog.lock();
     let _armed = super::arm_write_roots(ctx, &cat);
     let target = super::worktree::resolve_write_target(&mut cat, ctx, &a.id)?;
@@ -81,11 +84,16 @@ pub async fn call(ctx: &ToolContext, args: Value) -> Result<Value> {
         // may be other sessions' live work, and across an umbrella they may be other REPOS.
         // `link_scan` re-derives the scan-origin edges from prose, so until that prose is
         // repointed the citations are genuinely unresolved and `doctor` will say so. That is
-        // the honest intermediate state, not a defect to paper over.
-        out["next_step"] = json!(
+        // the honest intermediate state, not a defect to paper over. On a checkout that reads
+        // its derived index there is no scan row to re-derive: the index reads the edges from
+        // the files, and `link_scan(write=true)` is refused there (E4d-R5).
+        out["next_step"] = json!(if reads_derived_index {
+            "Citing files outside this ledger were not touched. Repoint them; this checkout's \
+             derived index reads citation edges from the files, so nothing else needs running."
+        } else {
             "Citing files outside this ledger were not touched. Repoint them, then run \
              librarian(action=\"link_scan\", write=true) to re-derive the citation edges."
-        );
+        });
     }
     Ok(out)
 }

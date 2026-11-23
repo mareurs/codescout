@@ -1058,6 +1058,13 @@ mod tests {
         ),
         ("catalog/audit/host.rs", "/etc/hostname", 1, "the host name"),
         (
+            "tools/context_derived_tests.rs",
+            "std::fs::read_to_string(root.join(rel))",
+            1,
+            "a test helper reads a fixture file the test wrote itself into a temp directory; the \
+             file is declared with `#[path]`, which the scan's `#[cfg(test)] mod x;` pass does not \
+             follow, so it is scanned as production",
+        ),        (
             "catalog/audit/shard.rs",
             "std::fs::OpenOptions::new()",
             1,
@@ -1077,6 +1084,19 @@ mod tests {
             1,
             "the exclusive create of a new artifact's file (write side, create_new; no content is \
              read)",
+        ),
+        (
+            "derived/seed.rs",
+            "std::fs::OpenOptions::new()",
+            1,
+            "the exclusive create of a seed's temporary copy beside the derived index (write side, \
+             create_new; SQLite writes the copy, no content is read)",
+        ),
+        (
+            "derived/seed.rs",
+            "std::fs::File::open(dir)",
+            1,
+            "an fsync of the worktree's .codescout directory after the seed is linked; no content",
         ),
     ];
 

@@ -183,6 +183,19 @@ pub fn adapters_for(ctx: Arc<LibToolContext>) -> Vec<Arc<dyn crate::tools::Tool>
         .collect()
 }
 
+/// The server's own bound on a librarian call, read as `dispatch_tool_call` reads it: the
+/// `tool_timeout_secs` of the project the call resolves to (its `workspace=` pin, else the active
+/// project). A fan-out over member checkouts waits half of it (E4b2-R10). The default where no
+/// project resolves.
+async fn call_tool_timeout_secs(ctx: &crate::tools::ToolContext) -> u64 {
+    ctx.agent
+        .with_project_at(ctx.workspace_override.as_deref(), |p| {
+            Ok(p.config.project.tool_timeout_secs)
+        })
+        .await
+        .unwrap_or(crate::config::project::DEFAULT_TOOL_TIMEOUT_SECS)
+}
+
 /// `Some("$.body")` when a buffered librarian result is a **scoped** read, `None` to leave
 /// the general heuristic in place.
 ///
@@ -499,19 +512,12 @@ impl crate::tools::Tool for LibrarianAdapter {
         // the session project and returned the wrong repo's rows (fails
         // silent-wrong). An unresolvable pin surfaces loudly instead of falling
         // back. See docs/issues/archive/2026-07-17-artifact-find-ignores-workspace-pin.md.
-        let active_root: Option<std::path::PathBuf> =
-            if let Some(pin) = ctx.workspace_override.as_deref() {
-                Some(
-                    ctx.agent
-                        .require_project_root_for(Some(pin))
-                        .await
-                        .map_err(bridge_recoverable_error)?,
-                )
-            } else {
-                let inner = ctx.agent.inner.read().await;
-                inner.active_project().map(|p| p.root.clone())
-            };
-        let lib_ctx = self.derive_ctx(active_root.as_deref(), ctx.progress.clone());
+        let active_root = self.active_root(ctx).await?;
+        let lib_ctx = self.derive_ctx(
+            active_root.as_deref(),
+            ctx.progress.clone(),
+            call_tool_timeout_secs(ctx).await,
+        );
         // Best-effort, throttled (24h) catalog GC reconcile — piggybacks on the
         // first librarian call per session/interval rather than the literal
         // `workspace(activate)` call, since the shared catalog handle only
@@ -527,6 +533,24 @@ impl crate::tools::Tool for LibrarianAdapter {
             .call(&lib_ctx, input)
             .await
             .map_err(bridge_recoverable_error)
+    }
+
+    /// The write gate of this tool's context for the call `ctx` makes ([`derived_writes_open`]):
+    /// the context [`LibrarianAdapter::derive_ctx`] builds for a call, over the root the call
+    /// resolves to. `false` when the root cannot be resolved (no project, an unresolvable pin): the
+    /// caller then keeps the refusal it has for a closed gate.
+    ///
+    /// [`derived_writes_open`]: crate::librarian::tools::derived_writes_open
+    async fn derived_writes_open(&self, ctx: &crate::tools::ToolContext) -> bool {
+        let Ok(active_root) = self.active_root(ctx).await else {
+            return false;
+        };
+        let lib_ctx = self.derive_ctx(
+            active_root.as_deref(),
+            None,
+            crate::config::project::DEFAULT_TOOL_TIMEOUT_SECS,
+        );
+        crate::librarian::tools::derived_writes_open(&lib_ctx).is_ok_and(|open| open.is_some())
     }
 
     fn is_write(&self, input: &Value) -> bool {
@@ -653,14 +677,36 @@ impl crate::tools::Tool for LibrarianAdapter {
 }
 
 impl LibrarianAdapter {
+    /// The root a call of this tool resolves against: the call's `workspace` pin (resolved the way
+    /// every pinnable tool resolves it, so an unresolvable pin is a refusal and never a fall back to
+    /// the session's project), else the active project's root, else `None`.
+    async fn active_root(
+        &self,
+        ctx: &crate::tools::ToolContext,
+    ) -> Result<Option<std::path::PathBuf>> {
+        if let Some(pin) = ctx.workspace_override.as_deref() {
+            return Ok(Some(
+                ctx.agent
+                    .require_project_root_for(Some(pin))
+                    .await
+                    .map_err(bridge_recoverable_error)?,
+            ));
+        }
+        let inner = ctx.agent.inner.read().await;
+        Ok(inner.active_project().map(|p| p.root.clone()))
+    }
+
     /// Build a fresh `LibToolContext` for a single tool call, using the
     /// host's currently-active project to derive `current_project`. The
-    /// catalog/workspace/rules/embedding stay shared with the boot-time ctx.
+    /// catalog/workspace/rules/embedding stay shared with the boot-time ctx; `tool_timeout_secs` is
+    /// the call's own bound ([`call_tool_timeout_secs`] in `call`), a parameter so no caller can
+    /// leave the boot context's in place.
     fn derive_ctx(
         &self,
         active: Option<&std::path::Path>,
         progress: Option<Arc<crate::tools::progress::ProgressReporter>>,
-    ) -> Arc<LibToolContext> {
+        tool_timeout_secs: u64,
+    ) -> LibToolContext {
         let current_project = active.and_then(|p| match std::fs::canonicalize(p) {
             Ok(abs_path) => {
                 let git_root = crate::librarian::current_project::lookup_git_root(&abs_path)
@@ -697,12 +743,13 @@ impl LibrarianAdapter {
             }
         });
 
-        Arc::new(LibToolContext {
+        LibToolContext {
             catalog: Arc::clone(&self.ctx.catalog),
             workspace: Arc::clone(&self.ctx.workspace),
             rules: Arc::clone(&self.ctx.rules),
             embedding: self.ctx.embedding.clone(),
             artifact_store: self.ctx.artifact_store.clone(),
+            derived_vectors: self.ctx.derived_vectors.clone(),
             current_project,
             lsp: Arc::clone(&self.ctx.lsp),
             // Carried over rather than re-resolved: this rebuilds a per-call context from
@@ -713,7 +760,13 @@ impl LibrarianAdapter {
             // context types meet, and the progress reporter is per-call state that only
             // the core side receives. `None` when the client sent no progress token.
             progress,
-        })
+            // Carried over like `temp_guard`: a per-call context rebuilt without it would read
+            // the old catalog on every MCP call while every test of the constructor passed.
+            derived: self.ctx.derived,
+            tool_timeout_secs,
+            // Carried over like `derived`: the switch is resolved once at startup, never per call.
+            derived_writes_off: self.ctx.derived_writes_off,
+        }
     }
 }
 
@@ -779,7 +832,10 @@ fn names_tracker_path(result: &Value) -> bool {
 ///
 /// 1. **Incompleteness.** First any **cut finding array** (`counts.truncated`), named as
 ///    `name[shown of total]` — see [`finding_truncation_summary`] for why the warning
-///    cannot live in the emitting tool's own `hint`. Then the `doc(get)` body cap
+///    cannot live in the emitting tool's own `hint`. Then `doctor`'s elided rows
+///    ([`elided_rows_summary`]), the checks it did not run ([`not_run_summary`]) and the
+///    checkouts it served from another store than their derived index ([`served_summary`]).
+///    Then the `doc(get)` body cap
 ///    (`$.overflow.shown_lines`), then any other action's own `$.overflow.hint`. A body large enough to trip the cap also
 ///    exceeds the inline budget, so without promotion the warning is buffered away and an
 ///    agent extracts `$.body`, sees ~500 lines and never learns it was truncated — that
@@ -814,6 +870,12 @@ fn librarian_compact_summary(inner_name: &str, result: &Value) -> Option<String>
     }
     if let Some(elided) = elided_rows_summary(result) {
         lines.push(elided);
+    }
+    if let Some(not_run) = not_run_summary(result) {
+        lines.push(not_run);
+    }
+    if let Some(served) = served_summary(result) {
+        lines.push(served);
     }
 
     // Tracks whether `$.overflow` has already been fully described by one of the two
@@ -1024,6 +1086,74 @@ fn elided_rows_summary(result: &Value) -> Option<String> {
     ))
 }
 
+/// The checks a `doctor` report tried and could not run (`summary.not_run`, E4d-R14), named so
+/// a buffered report still says so. An opted-in report whose derived index will not open runs
+/// its catalog checks and lists the derived checks here; buffered away, the envelope reads like
+/// a complete report, and "not_run says so" is the whole of R14's mitigation.
+///
+/// Silent on an absent or empty list (the old path, and a derived run where every check ran).
+/// One line: each distinct check, then each distinct `scope: reason` once, so a report that lists
+/// several checks for one checkout, or one check for several, stays short.
+fn not_run_summary(result: &Value) -> Option<String> {
+    fn field<'a>(entry: &'a Value, name: &str) -> &'a str {
+        entry.get(name).and_then(Value::as_str).unwrap_or("?")
+    }
+    let entries = result.get("summary")?.get("not_run")?.as_array()?;
+    if entries.is_empty() {
+        return None;
+    }
+    let mut checks: Vec<&str> = Vec::new();
+    for check in entries.iter().map(|e| field(e, "check")) {
+        if !checks.contains(&check) {
+            checks.push(check);
+        }
+    }
+    let mut causes: Vec<String> = Vec::new();
+    for e in entries {
+        let cause = format!("{}: {}", field(e, "scope"), field(e, "reason"));
+        if !causes.contains(&cause) {
+            causes.push(cause);
+        }
+    }
+    Some(format!(
+        "NOT RUN: {} ({}) — a zero cannot come from a check that did not run; see $.summary.not_run.",
+        checks.join(", "),
+        causes.join("; ")
+    ))
+}
+
+/// The member checkouts a `doctor` report served from somewhere other than their derived index
+/// (`summary.served`, E4d-R16): each by name and source (`old_catalog`, `pending`, `failed`), so
+/// a buffered report still says which counts read the old catalog. Silent when `served` is
+/// absent (the old path) or every member was served from its index.
+fn served_summary(result: &Value) -> Option<String> {
+    let entries = result.get("summary")?.get("served")?.as_array()?;
+    let source = |e: &Value| {
+        e.get("source")
+            .and_then(Value::as_str)
+            .unwrap_or("?")
+            .to_string()
+    };
+    let others: Vec<String> = entries
+        .iter()
+        .filter(|e| source(e) != "derived")
+        .map(|e| {
+            let member = e.get("member").and_then(Value::as_str).unwrap_or("?");
+            format!("{member} ({})", source(e))
+        })
+        .collect();
+    if others.is_empty() {
+        return None;
+    }
+    Some(format!(
+        "SERVED: {} of {} checkouts from their derived index; {} from the old catalog — see \
+         $.summary.served.",
+        entries.len() - others.len(),
+        entries.len(),
+        others.join(", ")
+    ))
+}
+
 /// The largest string field, previewed by its head.
 ///
 /// Shape alone is not an answer. `librarian(context)` described itself as
@@ -1076,7 +1206,10 @@ fn matched_items_summary(result: &Value) -> Option<String> {
 
     let mut out = format!("{} matched:", items.len());
     for item in items.iter().take(MAX_ITEMS) {
-        let id = item.get("id").and_then(Value::as_str).unwrap_or("?");
+        // The name a follow-up call takes: the item's `id`, else its `key` (the derived path
+        // leaves `id` out where a key can address the document, E4c-2).
+        let id = crate::librarian::tools::derived_read::reference_of(item)
+            .unwrap_or_else(|| "?".to_string());
         let status = item.get("status").and_then(Value::as_str).unwrap_or("-");
         let title = item
             .get("title")
@@ -1232,6 +1365,7 @@ pub(crate) fn bridge_recoverable_error(e: anyhow::Error) -> anyhow::Error {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::config::project::DEFAULT_TOOL_TIMEOUT_SECS;
     use crate::tools::Tool as _;
     use serde_json::json;
 
@@ -2040,6 +2174,35 @@ mod tests {
         );
     }
 
+    /// E4c-2: a derived `find` item has no `id` where a key can address the document. The summary
+    /// names such an item by its `key`; an item with an `id` is named exactly as it was; an item
+    /// with neither (or an empty `id` and no key) shows `?`.
+    // mutation: `matched_items_summary` reads only the item's `id`.
+    #[test]
+    fn matched_items_summary_names_an_item_by_id_else_key() {
+        let result = json!({
+            "count": 4,
+            "items": [
+                { "id": "0694a4a9946e10fe", "key": "append-entry", "kind": "bug",
+                  "status": "open", "title": "With an id", "rel_path": "docs/issues/a.md" },
+                { "kind": "bug", "status": "open", "title": "With a key only",
+                  "key": "2026-11-20-run-command", "rel_path": "docs/issues/b.md" },
+                { "key": null, "kind": "bug", "status": "open", "title": "With neither" },
+                { "id": "", "key": "", "title": "Empty names" },
+            ],
+        });
+
+        assert_eq!(
+            matched_items_summary(&result).as_deref(),
+            Some(
+                "4 matched:\n    0694a4a9946e10fe [open] With an id\
+                 \n    2026-11-20-run-command [open] With a key only\
+                 \n    ? [open] With neither\
+                 \n    ? [-] Empty names"
+            )
+        );
+    }
+
     /// The `get` half. `title` and `status` already survive via the generic shape
     /// describer (they are short scalars), but the section headings do not — and
     /// headings are what tell the caller which narrower `heading=` call to make
@@ -2398,6 +2561,114 @@ mod tests {
         );
     }
 
+    /// E4d-R14 in the buffered envelope (Task 3a review m4): a doctor report that lists checks in
+    /// `summary.not_run` says so in the compact view, each check named and the checkout's reason
+    /// given once; an empty list (every derived check ran) and an absent one (the old path) add
+    /// nothing.
+    // mutation: drop the `not_run_summary` line from `librarian_compact_summary`; list only the
+    // first check.
+    #[test]
+    fn compact_summary_names_the_checks_a_doctor_report_did_not_run() {
+        let reason = "the derived index cannot be opened";
+        let result = json!({
+            "violations": [ { "check": "missing_file" } ],
+            "summary": {
+                "total": 1, "shown": 1, "by_check": { "missing_file": 1 },
+                "not_run": [
+                    { "check": "duplicate_key", "reason": reason, "scope": "fg-repo" },
+                    { "check": "invalid_key", "reason": reason, "scope": "fg-repo" },
+                ],
+            },
+            "catalog_health": {},
+        });
+
+        let summary = librarian_compact_summary("librarian", &result)
+            .expect("checks that did not run are an incompleteness signal and must surface");
+        let line = summary
+            .lines()
+            .find(|l| l.contains("NOT RUN"))
+            .unwrap_or_else(|| panic!("no not-run line: {summary}"));
+        assert!(
+            line.contains("duplicate_key, invalid_key"),
+            "every check that did not run is named: {line}"
+        );
+        assert_eq!(
+            line.matches(reason).count(),
+            1,
+            "one checkout's reason is given once: {line}"
+        );
+        assert!(line.contains("fg-repo: "), "the checkout is named: {line}");
+
+        for not_run in [json!([]), Value::Null] {
+            let mut quiet = result.clone();
+            quiet["summary"]["not_run"] = not_run.clone();
+            if not_run.is_null() {
+                quiet["summary"].as_object_mut().unwrap().remove("not_run");
+            }
+            assert!(
+                librarian_compact_summary("librarian", &quiet).is_none(),
+                "not_run {not_run}: nothing to add"
+            );
+        }
+    }
+
+    /// E4d-R16 in the buffered envelope: a doctor report that served a member checkout from the
+    /// old catalog (not opted in, pending or failed) names each such member and its source, and
+    /// counts the members served from their index; a report whose every member was served from
+    /// its index, and the old path (no `served`), add nothing. A check two members did not run is
+    /// named once in the `NOT RUN` line.
+    // mutation: drop the `served_summary` line; list the members served from their index too;
+    // repeat a check once per member in `NOT RUN`.
+    #[test]
+    fn compact_summary_names_the_members_a_doctor_report_did_not_serve_from_their_index() {
+        let result = json!({
+            "violations": [ { "check": "missing_file" } ],
+            "summary": {
+                "total": 1, "shown": 1, "by_check": { "missing_file": 1 },
+                "not_run": [
+                    { "check": "duplicate_key", "reason": "r1", "scope": "broken" },
+                    { "check": "invalid_key", "reason": "r1", "scope": "broken" },
+                    { "check": "duplicate_key", "reason": "r2", "scope": "slow" },
+                    { "check": "invalid_key", "reason": "r2", "scope": "slow" },
+                ],
+                "served": [
+                    { "member": "alpha", "source": "derived" },
+                    { "member": "plugins", "source": "old_catalog" },
+                    { "member": "broken", "source": "failed" },
+                    { "member": "slow", "source": "pending" },
+                ],
+            },
+        });
+        let summary = librarian_compact_summary("librarian", &result).expect("a summary");
+        let served = summary
+            .lines()
+            .map(str::trim_start)
+            .find(|l| l.starts_with("SERVED:"))
+            .unwrap_or_else(|| panic!("no SERVED line: {summary}"));
+        assert_eq!(
+            served,
+            "SERVED: 1 of 4 checkouts from their derived index; plugins (old_catalog), broken \
+             (failed), slow (pending) from the old catalog — see $.summary.served."
+        );
+        let not_run = summary
+            .lines()
+            .map(str::trim_start)
+            .find(|l| l.starts_with("NOT RUN:"))
+            .unwrap_or_else(|| panic!("no NOT RUN line: {summary}"));
+        assert!(
+            not_run.starts_with("NOT RUN: duplicate_key, invalid_key (broken: r1; slow: r2)"),
+            "{not_run}"
+        );
+
+        let mut all_derived = result.clone();
+        all_derived["summary"]["served"] = json!([{ "member": "alpha", "source": "derived" }]);
+        all_derived["summary"]["not_run"] = json!([]);
+        assert!(librarian_compact_summary("librarian", &all_derived).is_none());
+        let mut old = all_derived.clone();
+        old["summary"].as_object_mut().unwrap().remove("served");
+        assert!(librarian_compact_summary("librarian", &old).is_none());
+    }
+
     /// BL-19 fix 3, second half. Shape alone is not an answer: `librarian(context)`
     /// described itself as `"4 keys: markdown, included_ids, overflow, scope"` while
     /// `markdown` *was* the entire answer. Name the field and show its head.
@@ -2613,7 +2884,7 @@ mod tests {
             ctx,
         };
 
-        let derived = adapter.derive_ctx(Some(&wt), None);
+        let derived = adapter.derive_ctx(Some(&wt), None, DEFAULT_TOOL_TIMEOUT_SECS);
         let cp = derived
             .current_project
             .as_deref()
@@ -2644,7 +2915,7 @@ mod tests {
             ctx,
         };
 
-        let derived = adapter.derive_ctx(Some(tmp.path()), None);
+        let derived = adapter.derive_ctx(Some(tmp.path()), None, DEFAULT_TOOL_TIMEOUT_SECS);
         let cp = derived
             .current_project
             .as_deref()
@@ -2653,6 +2924,92 @@ mod tests {
             cp.main_root.is_none(),
             "plain repo must not get a main_root"
         );
+    }
+
+    /// `derive_ctx` rebuilds the context for every MCP call, so the boot context's `derived` must
+    /// reach it: dropped there, every call would read the old catalog while every test of the
+    /// constructor stayed green. Both values are checked, so a constant in `derive_ctx` fails one.
+    #[test]
+    fn derive_ctx_carries_the_boot_contexts_derived_source() {
+        use crate::librarian::tools::DerivedSource;
+
+        let tmp = tempfile::TempDir::new().unwrap();
+        for (builder, expected) in [
+            (
+                crate::librarian::tools::TestToolContextBuilder::new(
+                    crate::librarian::catalog::Catalog::open_in_memory().unwrap(),
+                )
+                .with_derived_reads(),
+                DerivedSource::Checkout,
+            ),
+            (
+                crate::librarian::tools::TestToolContextBuilder::new(
+                    crate::librarian::catalog::Catalog::open_in_memory().unwrap(),
+                ),
+                DerivedSource::Absent,
+            ),
+        ] {
+            let adapter = LibrarianAdapter {
+                inner: lib_all_tools()
+                    .into_iter()
+                    .next()
+                    .expect("at least one librarian tool registered"),
+                ctx: Arc::new(builder.build()),
+            };
+            assert_eq!(adapter.ctx.derived, expected);
+            assert_eq!(
+                adapter
+                    .derive_ctx(Some(tmp.path()), None, DEFAULT_TOOL_TIMEOUT_SECS)
+                    .derived,
+                expected,
+                "the per-call context carries the boot context's source"
+            );
+            assert_eq!(
+                adapter
+                    .derive_ctx(None, None, DEFAULT_TOOL_TIMEOUT_SECS)
+                    .derived,
+                expected
+            );
+        }
+    }
+
+    /// The rollback switch of the derived write arm is resolved once into the boot context and must
+    /// reach every per-call context `derive_ctx` builds: a constant there would leave the switch
+    /// set in the environment without effect, as `derived` once was. Both values are checked.
+    #[test]
+    fn derive_ctx_carries_the_boot_contexts_derived_writes_switch() {
+        let tmp = tempfile::TempDir::new().unwrap();
+        for (off, expected) in [(true, true), (false, false)] {
+            let builder = crate::librarian::tools::TestToolContextBuilder::new(
+                crate::librarian::catalog::Catalog::open_in_memory().unwrap(),
+            );
+            let builder = if off {
+                builder.with_derived_writes_off()
+            } else {
+                builder
+            };
+            let adapter = LibrarianAdapter {
+                inner: lib_all_tools()
+                    .into_iter()
+                    .next()
+                    .expect("at least one librarian tool registered"),
+                ctx: Arc::new(builder.build()),
+            };
+            assert_eq!(adapter.ctx.derived_writes_off, expected);
+            assert_eq!(
+                adapter
+                    .derive_ctx(Some(tmp.path()), None, DEFAULT_TOOL_TIMEOUT_SECS)
+                    .derived_writes_off,
+                expected,
+                "the per-call context carries the boot context's switch"
+            );
+            assert_eq!(
+                adapter
+                    .derive_ctx(None, None, DEFAULT_TOOL_TIMEOUT_SECS)
+                    .derived_writes_off,
+                expected
+            );
+        }
     }
 
     #[test]
@@ -2694,7 +3051,7 @@ mod tests {
             ctx,
         };
 
-        let derived = adapter.derive_ctx(Some(&wt), None);
+        let derived = adapter.derive_ctx(Some(&wt), None, DEFAULT_TOOL_TIMEOUT_SECS);
         let cp = derived
             .current_project
             .as_deref()
@@ -2703,6 +3060,60 @@ mod tests {
             cp.umbrella.as_deref(),
             Some("wto-umbrella"),
             "derive_ctx must resolve umbrella membership against main_root for a worktree session"
+        );
+    }
+
+    /// R7: the CLI's `current_project` takes umbrellas from the global registry only, while the
+    /// server's `derive_ctx` also reads the project's own `.codescout/workspace.toml`
+    /// (`load_project_umbrellas`). A project that declares an umbrella only locally therefore has
+    /// one in a server call and none in a CLI call. Both are pinned so that changing either is a
+    /// decision.
+    ///
+    /// This pins the NAME only. It is not a feature: the server cannot serve that umbrella either,
+    /// because `umbrella_of` looks the name up in the global registry alone
+    /// (docs/issues/2026-11-20-scope-umbrella-cannot-find-an-umbrella-the-project-declares-only-in-its-own-workspace-toml.md).
+    #[tokio::test]
+    async fn a_project_local_umbrella_is_the_servers_and_not_the_clis() {
+        use crate::librarian::derived::testkit::opted_in;
+
+        let (tmp, root) = opted_in(&[]);
+        std::fs::create_dir_all(root.join(".codescout")).unwrap();
+        std::fs::write(
+            root.join(".codescout/workspace.toml"),
+            format!(
+                "[[umbrella]]\nname = \"local\"\nmembers = [\"{}\"]\n",
+                root.display()
+            ),
+        )
+        .unwrap();
+        let workspace = tmp.path().join("workspace.toml");
+        std::fs::write(&workspace, "").unwrap();
+
+        let adapter = adapter_for_test();
+        let server = adapter.derive_ctx(Some(&root), None, DEFAULT_TOOL_TIMEOUT_SECS);
+        assert_eq!(
+            server
+                .current_project
+                .as_deref()
+                .unwrap()
+                .umbrella
+                .as_deref(),
+            Some("local"),
+            "precondition: the server reads the project's own umbrella"
+        );
+
+        let env = crate::librarian::LibrarianEnv {
+            workspace: Some(workspace),
+            db: Some(tmp.path().join("catalog.db")),
+            cwd: Some(root.clone()),
+            ..Default::default()
+        };
+        let cli = crate::cli::open_ctx_with(&env).await.unwrap();
+        let project = cli.current_project.as_deref().unwrap();
+        assert_eq!(project.git_root, root);
+        assert_eq!(
+            project.umbrella, None,
+            "the CLI reads umbrellas from the global registry only"
         );
     }
 
@@ -2757,7 +3168,8 @@ mod tests {
             Arc::new(NullSink),
             rmcp::model::NumberOrString::Number(7),
         );
-        let derived = adapter.derive_ctx(Some(tmp.path()), Some(reporter));
+        let derived =
+            adapter.derive_ctx(Some(tmp.path()), Some(reporter), DEFAULT_TOOL_TIMEOUT_SECS);
         assert!(
             derived.progress.is_some(),
             "derive_ctx must carry the caller's progress reporter onto the librarian \
@@ -2769,7 +3181,7 @@ mod tests {
         // notification, which crashed Claude Code 2.x. `None` in must stay `None` out —
         // never synthesized from the request id.
         // docs/issues/archive/2026-06-14-progress-notifications-unsolicited-token.md
-        let derived_none = adapter.derive_ctx(Some(tmp.path()), None);
+        let derived_none = adapter.derive_ctx(Some(tmp.path()), None, DEFAULT_TOOL_TIMEOUT_SECS);
         assert!(
             derived_none.progress.is_none(),
             "a caller that sent no progress token must yield no reporter"
@@ -2898,6 +3310,103 @@ mod tests {
             );
         }
     }
+    /// E4b2-R10: a librarian call carries the `tool_timeout_secs` of the project it resolves to,
+    /// the value the server bounds the call with, so a fan-out waits half of the project's own.
+    // mutation: return the default whatever the project says.
+    #[tokio::test]
+    async fn a_call_carries_the_projects_tool_timeout() {
+        let tmp = tempfile::tempdir().unwrap();
+        let root = tmp.path().join("p");
+        std::fs::create_dir_all(root.join(".codescout")).unwrap();
+        std::fs::write(
+            root.join(".codescout/project.toml"),
+            "[project]\nname = \"p\"\ntool_timeout_secs = 7\n",
+        )
+        .unwrap();
+        let ctx = core_ctx_for_guard(&root).await;
+        assert_eq!(call_tool_timeout_secs(&ctx).await, 7);
+    }
+
+    /// E4b2-R10 through `call`: the fan-out of an umbrella `find` waits half of the project's
+    /// `tool_timeout_secs` (2 s here, so 1 s), not half of the default: a member whose open is held
+    /// is pending in well under the 20 s it is held, where the default's 30 s would wait it out.
+    // mutation: build the per-call context with the default timeout (or 60) instead of the project's.
+    #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+    async fn a_calls_fanout_budget_follows_the_projects_tool_timeout() {
+        use crate::librarian::derived::reader::{open_fresh, Fresh};
+        use crate::librarian::tools::find_derived::find_derived_tests as fdt;
+        use crate::librarian::tools::find_derived::MEMBER_OPENER;
+        use std::sync::atomic::{AtomicBool, Ordering};
+
+        static RELEASED: AtomicBool = AtomicBool::new(false);
+        struct Release;
+        impl Drop for Release {
+            fn drop(&mut self) {
+                RELEASED.store(true, Ordering::SeqCst);
+            }
+        }
+        /// `open_fresh`, held for the member at a directory named `slow` until released (at most
+        /// 20 s, so a failing test still ends).
+        fn open_slow(root: &std::path::Path) -> anyhow::Result<Fresh> {
+            if root.file_name() == Some(std::ffi::OsStr::new("slow")) {
+                let started = std::time::Instant::now();
+                while !RELEASED.load(Ordering::SeqCst)
+                    && started.elapsed() < std::time::Duration::from_secs(20)
+                {
+                    std::thread::sleep(std::time::Duration::from_millis(10));
+                }
+            }
+            open_fresh(root)
+        }
+
+        let _release = Release;
+        let tmp = tempfile::tempdir().unwrap();
+        let base = fdt::base_of(&tmp);
+        let alpha = fdt::member(&base, "alpha", "alpha", &[("docs/plan.md", fdt::PLAN)]);
+        let slow = fdt::member(&base, "slow", "slow", &[("docs/s.md", fdt::PLAN)]);
+        std::fs::write(
+            alpha.join(".codescout/project.toml"),
+            "[project]\nname = \"alpha\"\ntool_timeout_secs = 2\n",
+        )
+        .unwrap();
+        open_fresh(&alpha).unwrap();
+        let adapter = LibrarianAdapter {
+            inner: lib_all_tools()
+                .into_iter()
+                .next()
+                .expect("at least one librarian tool registered"),
+            ctx: Arc::new(
+                crate::librarian::tools::TestToolContextBuilder::new(
+                    crate::librarian::catalog::Catalog::open_in_memory().unwrap(),
+                )
+                .with_umbrellas(vec![crate::librarian::workspace::Umbrella {
+                    name: "u".into(),
+                    members: vec![alpha.clone(), slow.clone()],
+                }])
+                .with_derived_reads()
+                .build(),
+            ),
+        };
+        let ctx = core_ctx_for_guard(&alpha).await;
+        assert_eq!(call_tool_timeout_secs(&ctx).await, 2, "precondition");
+
+        let started = std::time::Instant::now();
+        let v = MEMBER_OPENER
+            .scope(
+                open_slow,
+                adapter.call(json!({"action": "find", "scope": "umbrella"}), &ctx),
+            )
+            .await
+            .unwrap();
+        let waited = started.elapsed();
+        assert_eq!(v["partial"], true, "{v}");
+        assert_eq!(v["hints"]["checkouts_pending"], json!(["slow"]), "{v}");
+        assert!(
+            waited < std::time::Duration::from_secs(10),
+            "the call waited {waited:?}, not half of the project's 2 s"
+        );
+    }
+
     /// The text of a call's outcome, whichever way the adapter reports a refusal. The worktree
     /// guard and an inner tool's own refusal both surface as an error here, so a test that only
     /// checks `is_err()` cannot tell which one fired — which is the whole point of these tests.

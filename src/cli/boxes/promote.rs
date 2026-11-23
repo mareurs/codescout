@@ -31,14 +31,14 @@ use super::read::{resolve, rows};
 use super::record::commit_line;
 use super::write::{
     context_of, lands_elsewhere, project_flag, refusal_of, refused, text_arg, unknown_box,
-    worktree_refusal, Refusal,
+    worktree_write_refusal, Refusal,
 };
 use crate::cli::hot_view::Outcome;
 use crate::cli::text_fields::read_source;
 use crate::librarian::lifecycle::collection::load_collection_lenient;
 use crate::librarian::lifecycle::schema::StatusClass;
 use crate::memory::intent::boxes::{
-    box_close_with, file_entry, linked_worktree, DocDoor, LiveDuplicate, NewBoxEntry,
+    box_close_with, file_entry, DocDoor, LiveDuplicate, NewBoxEntry,
 };
 use crate::util::text::shell_quote;
 
@@ -166,9 +166,9 @@ fn parse(args: &[String], stdin: &mut dyn Read) -> Result<PromoteArgs, Refusal> 
     })
 }
 
-/// `codescout box <key> promote <args>` in the checkout `root`: refuse a linked worktree, read the
-/// input, open the context, take the project write lock once for both writes and promote
-/// ([`promote_in`]).
+/// `codescout box <key> promote <args>` in the checkout `root`: refuse a linked worktree where the
+/// write cannot run there ([`worktree_write_refusal`]), read the input, open the context, take the
+/// project write lock once for both writes and promote ([`promote_in`]).
 pub async fn promote(
     root: &Path,
     key: &str,
@@ -176,8 +176,8 @@ pub async fn promote(
     json: bool,
     stdin: &mut dyn Read,
 ) -> Result<Outcome> {
-    if let Some(wt) = linked_worktree(root) {
-        return Ok(refused(json, &worktree_refusal(key, "promote", &wt)));
+    if let Some(r) = worktree_write_refusal(root, key, "promote") {
+        return Ok(refused(json, &r));
     }
     if let Some(r) = unknown_box(root, key) {
         return Ok(refused(json, &r));
@@ -455,7 +455,10 @@ async fn steps(door: &dyn DocDoor, key: &str, args: &PromoteArgs) -> Result<Done
             let created = file_entry(door, to, &new)
                 .await
                 .map_err(|e| target_refused(e, args, &source, root, key, to))?;
-            let abs = created["abs_path"].as_str().unwrap_or_default();
+            // `abs_path` (the old catalog) or the git-root-relative `rel_path` (the derived path
+            // of an opted-in checkout, E4c-2): `created_path` reads either.
+            let abs = crate::memory::intent::boxes::created_path(root, &created);
+            let abs = abs.as_str();
             let rel = Path::new(abs)
                 .strip_prefix(root)
                 .map(crate::util::fs::to_forward_slash)
@@ -1083,6 +1086,55 @@ mod tests {
         );
         assert!(v["commit"].as_str().unwrap().contains(&target_rel), "{v}");
     }
+    /// [`PromoteDoor`] answering `create` as the derived path of an opted-in checkout does (E4c-2):
+    /// `key` and the git-root-relative `rel_path`, with no `id` and no `abs_path`.
+    struct DerivedPromoteDoor(PromoteDoor);
+
+    #[async_trait::async_trait]
+    impl DocDoor for DerivedPromoteDoor {
+        async fn call(&self, input: Value) -> Result<Value> {
+            let is_create = input["action"] == "create";
+            let answer = self.0.call(input).await?;
+            if !is_create {
+                return Ok(answer);
+            }
+            let abs = answer["abs_path"].as_str().unwrap();
+            let rel = Path::new(abs)
+                .strip_prefix(&self.0.root)
+                .map(crate::util::fs::to_forward_slash)
+                .unwrap();
+            Ok(json!({"key": answer["key"], "rel_path": rel, "collection": answer["collection"]}))
+        }
+
+        fn root(&self) -> &Path {
+            self.0.root()
+        }
+    }
+
+    /// On an opted-in checkout `doc(create)` names the target entry by `key` and `rel_path` only:
+    /// `promote` still names the target by its key and its path, in the label, the commit line and
+    /// the `--json` target.
+    // mutation: read the target's path from `created["abs_path"]` only (the path is empty).
+    #[tokio::test]
+    async fn promote_on_an_opted_in_checkout_names_the_target_the_answer_gives_by_rel_path() {
+        let r = boxes();
+        let door = DerivedPromoteDoor(PromoteDoor::new(&r));
+        let out = run(&door, "s", &["cache", "--to", "t"], "", true).await;
+        let v: Value = serde_json::from_str(&out.stdout).unwrap();
+        let target_key = "2026-11-22-cache-policy";
+        let target_rel = format!("docs/trackers/ledgers/t/{target_key}.md");
+        assert_eq!(v["done"], true, "{v}");
+        assert_eq!(
+            v["target"],
+            json!({"box": "t", "key": target_key, "path": target_rel}),
+            "{v}"
+        );
+        assert!(v["commit"].as_str().unwrap().contains(&target_rel), "{v}");
+        assert!(
+            text_of(&r, SRC).contains(&format!("**Promoted to:** [[{target_key}]]")),
+            "the source names the target by its key"
+        );
+    }
 
     #[tokio::test]
     async fn a_failed_source_write_after_the_target_write_leaves_the_source_unchanged_and_names_the_orphan(
@@ -1349,5 +1401,56 @@ mod tests {
                 "{spell}: the path is the repo-relative one, not the one typed: {source}"
             );
         }
+    }
+
+    /// E6a-R7: `promote` in a linked worktree of an opted-in checkout files the lesson in the
+    /// worktree's target box and closes the source there; the main checkout's files stay as they
+    /// were.
+    #[tokio::test]
+    async fn promote_in_a_linked_worktree_writes_the_worktree_files() {
+        use super::super::door::worktree_testkit::{
+            readme, session, snapshot, LOCK_WAIT, LOCK_WAIT_TEXT,
+        };
+        let lessons = readme("lessons", "lesson", None);
+        let s = session(
+            None,
+            &[
+                (LOCK_WAIT, LOCK_WAIT_TEXT),
+                ("docs/trackers/ledgers/lessons/readme.md", lessons.as_str()),
+            ],
+        );
+        let door = LibrarianDoor::new(&s.ctx).unwrap();
+        let main_before = snapshot(&s.main);
+
+        let out = promote_in(
+            &door,
+            "k",
+            &PromoteArgs {
+                entry: "Lock wait".to_string(),
+                target: Target::Box("lessons".to_string()),
+                kind: None,
+                title: None,
+                body: None,
+            },
+            false,
+        )
+        .await;
+
+        assert_eq!(out.code, 0, "{out:?}");
+        let source = std::fs::read_to_string(s.wt.join(LOCK_WAIT)).unwrap();
+        assert!(source.contains("status: promoted"), "{source}");
+        let lessons_dir = s.wt.join("docs/trackers/ledgers/lessons");
+        let filed: Vec<String> = std::fs::read_dir(&lessons_dir)
+            .unwrap()
+            .flatten()
+            .map(|e| e.file_name().to_string_lossy().into_owned())
+            .filter(|n| n != "readme.md")
+            .collect();
+        assert_eq!(filed.len(), 1, "one lesson in the worktree: {filed:?}");
+        assert_eq!(
+            snapshot(&s.main),
+            main_before,
+            "the main checkout is as it was"
+        );
     }
 }

@@ -31,7 +31,7 @@ fn flatten_event_args(args: &Value) -> Result<Value> {
         args,
         "event_create",
         "doc(action=\"event_create\") requires 'id'",
-        "e.g. doc(action=\"event_create\", id=\"<16-hex>\", event={kind: \"note\", payload: {text: \"…\"}})",
+        "e.g. doc(action=\"event_create\", id=\"<key>\", event={kind: \"note\", payload: {text: \"…\"}})",
     )?;
     let mut flat = match args.get("event") {
         Some(Value::Object(m)) => m.clone(),
@@ -56,7 +56,7 @@ fn flatten_augment_args(args: &Value) -> Result<Value> {
         args,
         "augment",
         "doc(action=\"augment\") requires 'id'",
-        "e.g. doc(action=\"augment\", id=\"<16-hex>\", augment={prompt: \"…\"})",
+        "e.g. doc(action=\"augment\", id=\"<key>\", augment={prompt: \"…\"})",
     )?;
     let mut flat = match args.get("augment") {
         Some(Value::Object(m)) => m.clone(),
@@ -230,7 +230,12 @@ fn write_target_id(action: &str, args: &Value) -> Option<WriteTarget> {
 /// hold the path, the same promotion `annotate_write_path` makes for every other write
 /// (`docs/trackers/ledgers/adr/2026-11-23-a-write-response-names-the-path-it-wrote.md`, amended 2026-10-17).
 /// Only when the id resolves and the result names no path of its own: a failed lookup leaves
-/// the result exactly as the tool returned it.
+/// the result exactly as the tool returned it. The path is named twice, `abs_path` and the
+/// path relative to the first managed root that holds the file (`root_and_rel_path`), which in
+/// an ordinary session is the git root (omitted when no managed root holds the file). On the
+/// derived path it is named by `key` and `rel_path` instead, with the 16-hex `id` where the key
+/// cannot address the file, and a ledger `artifact_id` follows the reference rule
+/// (`super::written_names`, E4c2-R3, R6).
 ///
 /// The catalog lock is taken again here, after the write. A `merge_worktree` or abandon that
 /// lands in that window makes the result name the main row's path, or none: cosmetic, the
@@ -260,13 +265,67 @@ fn name_the_target(ctx: &ToolContext, target: Option<&WriteTarget>, mut out: Val
     if landed_id != target.id && !obj.contains_key("requested_id") {
         obj.insert("requested_id".to_string(), json!(target.id));
     }
-    if !(obj.contains_key("abs_path") || obj.contains_key("rel_path")) {
+    let names_no_path = !(obj.contains_key("abs_path") || obj.contains_key("rel_path"));
+    // On the derived path the file is named by `key` and `rel_path`, never `abs_path`, and the
+    // ledger `artifact_id` (`append_entry`, `update_entry`) goes where the key addresses the file
+    // (E4c2-R3, R6). The `id` of an `append_entry` answer is the entry token and stays. A
+    // `supersedes` link has already named its destination, the file it wrote, in `superseded`:
+    // those names are taken, so the key's holders are counted once per write.
+    if names_no_path || obj.contains_key("artifact_id") {
+        if let Some(project) = super::derived_checkout_for_result(ctx) {
+            let names = names_of_superseded(obj)
+                .or_else(|| super::written_names(ctx, project, &landed, false));
+            if let Some(names) = names {
+                if names_no_path {
+                    obj.insert("key".to_string(), json!(names.key));
+                    obj.insert("rel_path".to_string(), json!(names.rel_path));
+                    // Where the key cannot address the file, the answer names it by its
+                    // 16-hex id too; a ledger `artifact_id` already does, and an entry
+                    // token holds `id` (E4c2-R3).
+                    if names.needs_id && !obj.contains_key("artifact_id") && !obj.contains_key("id")
+                    {
+                        obj.insert("id".to_string(), json!(landed_id));
+                    }
+                }
+                if !names.needs_id {
+                    obj.remove("artifact_id");
+                }
+                return out;
+            }
+        }
+    }
+    if names_no_path {
         obj.insert(
             "abs_path".to_string(),
             json!(crate::util::fs::to_forward_slash(&landed)),
         );
+        // Beside it, the path below the first managed root that holds the file (E4c1-R3, R5), so
+        // a result keeps a location once `abs_path` goes. A path no managed root holds has none
+        // to give.
+        if let Some((_, rel)) = super::written_location(ctx, &landed) {
+            obj.insert("rel_path".to_string(), json!(rel));
+        }
     }
     out
+}
+
+/// The names a `supersedes` link's answer already gives the destination it wrote, in its
+/// `superseded` object (`link::call` applies the reference rule there): its `key`, its `rel_path`,
+/// and whether it kept `id`. `None` for any other answer, or one whose `superseded` names no
+/// `rel_path` (the old path).
+fn names_of_superseded(
+    obj: &serde_json::Map<String, Value>,
+) -> Option<super::derived_read::DocNames> {
+    let superseded = obj.get("superseded")?.as_object()?;
+    let rel_path = superseded.get("rel_path")?.as_str()?.to_owned();
+    Some(super::derived_read::DocNames {
+        key: superseded
+            .get("key")
+            .and_then(Value::as_str)
+            .map(str::to_owned),
+        rel_path,
+        needs_id: superseded.contains_key("id"),
+    })
 }
 
 pub struct Artifact;
@@ -447,7 +506,7 @@ impl Tool for Artifact {
                 },
                 "patch": {
                     "type": "object",
-                    "description": "update: the fields to change. Accepted keys: status, title, owners, tags, topic, time_scope, extra, body, body_edits, params (any other key returns RecoverableError). Top-level status/title/owners/tags/topic/time_scope/extra are lifted into patch automatically and reported under `corrections`; an update that changes nothing is refused. Body editing — three modes: (1) `body_edits: [{heading, action, content?|old_string+new_string?, at?, occurrence?, replace_all?, include_subsections?}]` for surgical per-section edits — edit_file's heading items, including its action semantics and occurrence rule — every item needs `heading` (no text-only items); applied atomically, RECOMMENDED for tracker maintenance; `heading` also takes `\"^\"` for the PREAMBLE (action `edit` only); (2) `body` for total overwrite, gated by the 50% shrink guard unless `force=true` is passed at top level; (3) frontmatter-only changes via status/title/owners/tags/topic/time_scope. `body` and `body_edits` are mutually exclusive. `params` is RFC 7396 merge-patched into the augmentation params — arrays are REPLACED whole, so use update_entry to change one row. Body mutations emit `field_patch` events (kind=field_patch, payload.field=body)."
+                    "description": "update: the fields to change. Accepted keys: status, title, owners, tags, topic, time_scope, extra, body, body_edits, params (any other key returns RecoverableError). Top-level status/title/owners/tags/topic/time_scope/extra are lifted into patch automatically and reported under `corrections`; an update that changes nothing is refused. Body editing — three modes: (1) `body_edits: [{heading, action, content?|old_string+new_string?, at?, occurrence?, replace_all?, include_subsections?}]` for surgical per-section edits — edit_file's heading items, including its action semantics and occurrence rule — every item needs `heading` (no text-only items); applied atomically, RECOMMENDED for tracker maintenance; `heading` also takes `\"^\"` for the PREAMBLE (action `edit` only); (2) `body` for total overwrite, gated by the 50% shrink guard unless `force=true` is passed at top level; (3) frontmatter-only changes via status/title/owners/tags/topic/time_scope. `body` and `body_edits` are mutually exclusive. `params` is RFC 7396 merge-patched into the augmentation params — arrays are REPLACED whole, so use update_entry to change one row. A body mutation records a `field_patch` event (payload.field=body) unless the checkout opted in."
                 },
                 "force": {
                     "type": "boolean",
@@ -544,7 +603,7 @@ impl Tool for Artifact {
                         "head_commit": { "type": "string", "description": "HEAD commit at write time — pass it explicitly when the task produces no commit of its own" },
                         "parent_event_id": { "type": "string", "description": "parent event id for threading" },
                         "resolves_intent_event_id": { "type": "string", "description": "intent event id this verdict resolves" },
-                        "also_mutates": { "type": "array", "items": { "type": "string" }, "description": "additional document ids mutated by this event" },
+                        "also_mutates": { "type": "array", "items": { "type": "string" }, "description": "additional documents mutated by this event, each a key or 16-hex id" },
                         "source": {
                             "type": "object",
                             "description": "external signal source",
@@ -1208,6 +1267,15 @@ pub(crate) mod tests {
                 "`{name}` description must name a key: {d}"
             );
         }
+        // E4c2-R8: `event.also_mutates` takes a key too.
+        let also_mutates = schema["properties"]["event"]["properties"]["also_mutates"]
+            ["description"]
+            .as_str()
+            .expect("`event.also_mutates` must have a description");
+        assert!(
+            also_mutates.contains("key"),
+            "`event.also_mutates` description must name a key: {also_mutates}"
+        );
     }
 
     /// Probe site for `doc`, forward direction. The rationale that used to live here — why two calls are compared rather
