@@ -16,7 +16,7 @@ follow the links for the controlling convention.
 
 > **Reading the `doc` calls** — Where `doc` is not an MCP tool (`[librarian] doc_over_mcp = false`,
 > the setting in this repo), send a call as JSON: `codescout call doc '{"action": …}'`. The command
-> `codescout call doc --schema` lists the fields. Every call on this page is written as
+> `codescout call doc help [<action>]` lists the actions or one action's fields. Every call on this page is written as
 > `doc(action=…)`, which gives those fields. Where `doc` is an MCP tool, call it by that name.
 
 ## Main taxonomy

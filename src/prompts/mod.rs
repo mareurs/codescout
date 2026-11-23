@@ -1053,7 +1053,8 @@ pub fn refusal_predicate(err_family: &str) -> Option<&'static str> {
 pub fn door_note(refusal_text: &str, doc_over_mcp: bool) -> Option<&'static str> {
     const DOOR_NOTE: &str = "`doc` is not an MCP tool in this project, so every `doc(action=...)` above is the \
         same fields sent through the shell: `codescout call doc '{\"action\": ..., ...}'` (inline JSON, \
-        `@file`, or `-` with a heredoc; `codescout call doc --schema` lists the fields).";
+        `@file`, or `-` with a heredoc; `codescout call doc help [<action>]` lists the actions or one \
+        action's fields, `codescout call doc --schema` prints the schema).";
     (!doc_over_mcp && refusal_text.contains("doc(action=")).then_some(DOOR_NOTE)
 }
 
@@ -1780,6 +1781,10 @@ mod tests {
             note.contains("--schema"),
             "the note says where the fields are listed: {note}"
         );
+        assert!(
+            note.contains("codescout call doc help"),
+            "the note names the help form that lists the actions and an action's fields: {note}"
+        );
         assert!(note.contains("not an MCP tool"), "{note}");
     }
 
@@ -2347,6 +2352,7 @@ mod tests {
             "CodescoutError",
             "help(doc)",
             "codescout call doc --schema",
+            "codescout call doc help [<action>]",
             "A one-off script goes on stdin; a script worth keeping is committed in the repository.",
             "Exit code 70 marks a runner failure",
             "bad command line",

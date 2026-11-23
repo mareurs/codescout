@@ -20,7 +20,7 @@ print(len(hits), *(d["id"] for d in hits))
 - A failed call raises `CodescoutError` with `error` and `hint`. Pass no `workspace`.
 - A doc body goes in a raw string (`r"""..."""`) or is read from a file: `"C:\temp"` holds a TAB in a Python literal.
 - Exit code 70 marks a runner failure and 2 a bad command line; any other code is the script's own, or 128+n when signal n stopped the run. Stderr lines starting `codescout py:` are the runner's.
-- `help(doc)` lists the `doc` methods. `codescout call doc --schema` prints the `doc` input schema, every action; MCP lists only the common ones. `graft`, `state_at`, `rekey_prefix`, `gather`, `link`, `graph`, `list_stale`, `event_list` and `augment` work too.
+- `help(doc)` lists the `doc` methods. `codescout call doc help [<action>]` lists the actions or one action's fields; `codescout call doc --schema` prints the full schema. MCP lists only the common actions; the others work too.
 
 The first run installs the packages its committed manifest declares: in a checkout you do not trust, read `.codescout/py/requirements.txt` first. A manifest cannot include files: an `-r` or `-c` line is refused (exit 70). A first run or an `add` can pass `run_command`'s 30 s default: give it a `timeout_secs`; a killed setup or `add` restarts from nothing. Outside `run_command`, call `codescout` by absolute path unless it is on PATH.
 
