@@ -240,6 +240,12 @@ fn try_preserving_frontmatter_patch(doc: &str, patch: &UpdatePatch) -> Option<St
 /// the catalog write failed.
 /// docs/issues/archive/2026-09-11-doc-update-writes-the-file-then-fails-the-catalog-and-reports-only-the-failure.md
 fn file_written_but_catalog_failed(e: anyhow::Error, full: &std::path::Path) -> anyhow::Error {
+    file_written_but_catalog_failed_naming(e, &full.display().to_string())
+}
+
+/// [`file_written_but_catalog_failed`] naming the file by `shown` (the derived arm names it by its
+/// path below the git root, never an absolute path).
+fn file_written_but_catalog_failed_naming(e: anyhow::Error, shown: &str) -> anyhow::Error {
     let is_locked = e.downcast_ref::<rusqlite::Error>().is_some_and(|re| {
         matches!(re, rusqlite::Error::SqliteFailure(inner, _)
             if inner.code == rusqlite::ErrorCode::DatabaseBusy)
@@ -252,7 +258,7 @@ fn file_written_but_catalog_failed(e: anyhow::Error, full: &std::path::Path) -> 
              confirm whether the edit already landed (it did), then either re-run with just the \
              catalog-affecting fields (e.g. commit_refresh=true) or wait and retry the whole \
              call only if the file shows no change. Underlying error: {e}",
-            full.display()
+            shown
         )
     } else {
         format!(
@@ -261,7 +267,7 @@ fn file_written_but_catalog_failed(e: anyhow::Error, full: &std::path::Path) -> 
              same patch blind — re-applying body_edits against a file that already has them \
              duplicates the change. Read the file first to confirm what landed. Underlying \
              error: {e}",
-            full.display()
+            shown
         )
     };
     super::LibrarianRecoverableError::with_hint(
@@ -574,6 +580,27 @@ pub async fn call(ctx: &ToolContext, args: Value) -> Result<Value> {
         ));
     }
 
+    // E6a: with the write gate open, `id` is the text the caller typed (the door left it, E6a-R2)
+    // and the derived index names the document. A refusal here is the answer: the old arm is never
+    // tried, so the two stores are never mixed (E6a-R1).
+    if let Some(project) = super::derived_writes_open(ctx)? {
+        match super::write_target::resolve_for_write(ctx, project, "id", &a.id).await? {
+            super::write_target::WriteResolution::Derived(target) => {
+                return call_derived(ctx, project, a, target, corrections).await;
+            }
+            // A hex id only the old catalog holds: the old arm runs unchanged, on the id the door
+            // would have given it (a hex id is only trimmed).
+            super::write_target::WriteResolution::OldArm => {
+                a.id = super::doc_ref::resolve_one(
+                    ctx,
+                    "id",
+                    &a.id,
+                    crate::librarian::catalog::cite_text::KeyUse::Write,
+                )?;
+            }
+        }
+    }
+
     let requested_id = a.id.clone();
     let mut a = {
         let mut cat = ctx.catalog.lock();
@@ -758,6 +785,193 @@ pub async fn call(ctx: &ToolContext, args: Value) -> Result<Value> {
         // The old path: say which id was passed and which file changed.
         out["requested_id"] = json!(requested_id);
         out["abs_path"] = json!(full.to_string_lossy());
+    }
+    add_report(
+        &mut out,
+        Report {
+            fix_anchor_advisory,
+            committed,
+            params_merge,
+            corrections,
+            consumed_subsections,
+            untouched_rows,
+        },
+    );
+    Ok(out)
+}
+/// The patch fields of `a` that live in the old catalog and have no home in the file: `params`,
+/// the refresh record `commit_refresh` makes, and an entry-prefix claim of `extra` (checked
+/// against the other owners the catalog knows). The derived arm applies them to the old row at the
+/// document's path, and refuses them when there is none or in a linked worktree (E6a-R13).
+fn catalog_only_fields(a: &Args) -> Vec<&'static str> {
+    let mut fields = Vec::new();
+    if a.patch.params.is_some() {
+        fields.push("params");
+    }
+    if a.commit_refresh {
+        fields.push("commit_refresh");
+    }
+    let claims = |extra: &std::collections::BTreeMap<String, Value>| {
+        crate::librarian::catalog::augmentation::claimed_prefixes(extra)
+            .iter()
+            .any(|p| {
+                !crate::librarian::catalog::augmentation::SHARED_ENTRY_PREFIXES
+                    .contains(&p.as_str())
+            })
+    };
+    if a.patch.extra.as_ref().is_some_and(claims) {
+        fields.push("extra (an entry-prefix claim)");
+    }
+    fields
+}
+
+/// The derived arm of `update` (E6a): the document is a [`WriteTarget`] of the checkout's derived
+/// index, and the call edits its file in the session's own checkout.
+///
+/// - The file edit is [`prepare_file_edit`] over the index's facts of the document; the frontmatter
+///   `id:` the file already holds stays, and none is minted or seeded from a row id.
+/// - The old catalog is touched in one place: the row whose `abs_path` is the file, if there is one
+///   ([`old_row::refresh_old_row_if_present`](super::old_row::refresh_old_row_if_present)). No row is
+///   inserted, forked or deleted; in a linked-worktree session nothing is forked (no shadow row,
+///   `worktree_fork` event or `worktree_of` link), and a shadow row from before is refreshed.
+/// - `params`, `commit_refresh` and an entry-prefix claim have no home in the file: the main
+///   checkout applies them to the existing row and refuses when there is none, and a linked
+///   worktree refuses naming the main checkout, before anything is written (E6a-R13).
+/// - A body change writes no `field_patch` event: the file and git are the record, and the write
+///   leaves no audit rows (E6a-R5).
+///
+/// The answer names the document by its key, and by `id` only where a key cannot address it
+/// ([`written_names`](super::written_names)). A refusal names no absolute path and no `reindex`.
+async fn call_derived(
+    ctx: &ToolContext,
+    project: &crate::librarian::current_project::CurrentProject,
+    mut a: Args,
+    target: super::write_target::WriteTarget,
+    corrections: Vec<String>,
+) -> Result<Value> {
+    use super::old_row;
+    let rel = target.rel_path.as_str();
+    let row_id = {
+        let cat = ctx.catalog.lock();
+        old_row::row_id_at(&cat, &target.abs_path)?
+    };
+
+    let catalog_fields = catalog_only_fields(&a);
+    if !catalog_fields.is_empty() {
+        let named = catalog_fields.join(", ");
+        if project.main_root.is_some() {
+            return Err(super::LibrarianRecoverableError::with_hint(
+                format!(
+                    "doc(action=\"update\") on `{rel}` from a linked worktree cannot apply {named}: \
+                     it is kept in the old catalog, which a worktree session does not write"
+                ),
+                "Run the update in the main checkout, where the document's catalog record is. \
+                 Nothing has been written.",
+            ));
+        }
+        let Some(id) = row_id.as_deref() else {
+            return Err(super::LibrarianRecoverableError::with_hint(
+                format!(
+                    "doc(action=\"update\") on `{rel}` cannot apply {named}: it is kept in the old \
+                     catalog, which holds no record of this document"
+                ),
+                "The patch's other fields apply without it: send them alone. Nothing has been written.",
+            ));
+        };
+        if a.patch.params.is_some()
+            && crate::librarian::catalog::augmentation::get(&ctx.catalog.lock(), id)?.is_none()
+        {
+            return Err(super::LibrarianRecoverableError::with_hint(
+                format!(
+                    "doc(action=\"update\") on `{rel}` cannot apply params: the document has no \
+                     augmentation to merge them into"
+                ),
+                "Nothing has been written.",
+            ));
+        }
+    }
+
+    let facts = DocFacts {
+        abs_path: target.abs_path.clone(),
+        kind: target.row.kind.clone(),
+        status: target.row.status.clone(),
+        title: target.row.title.clone(),
+        owners: target.row.owners.clone(),
+        tags: target.row.tags.clone(),
+        frontmatter_id: None,
+    };
+    let FileEdit {
+        new_content,
+        fix_anchor_advisory,
+        consumed_subsections,
+        untouched_rows,
+        ..
+    } = {
+        let guard = row_id.is_some().then(|| ctx.catalog.lock());
+        let probe = match (guard.as_deref(), row_id.as_deref()) {
+            (Some(cat), Some(id)) => Some(CatalogProbe { cat, id }),
+            _ => None,
+        };
+        prepare_file_edit(ctx, &facts, rel, probe, &mut a.patch, a.force)?
+    };
+
+    crate::librarian::util::write_catalogued_file(
+        &super::managed_roots(ctx),
+        &target.abs_path,
+        &new_content,
+    )?;
+
+    // From here the file has changed: a failure of the catalog half says so (`rel` names the file).
+    old_row::refresh_old_row_if_present(ctx, &target)
+        .map_err(|e| file_written_but_catalog_failed_naming(e, rel))?;
+    let (params_merge, committed) = match row_id.as_deref() {
+        Some(id) if a.patch.params.is_some() || a.commit_refresh => {
+            let cat = ctx.catalog.lock();
+            let params_merge = match &a.patch.params {
+                Some(params_patch) => Some(
+                    crate::librarian::catalog::augmentation::merge_params(&cat, id, params_patch)
+                        .map_err(|e| file_written_but_catalog_failed_naming(e, rel))?,
+                ),
+                None => None,
+            };
+            let committed = if a.commit_refresh {
+                let head = {
+                    let git_root = crate::util::fs::RepoPath::from(&project.git_root).into_string();
+                    crate::librarian::catalog::commits::head_commit(&cat, &git_root)
+                        .ok()
+                        .flatten()
+                };
+                Some(
+                    crate::librarian::catalog::augmentation::commit_refresh(
+                        &cat,
+                        id,
+                        head.as_deref(),
+                    )
+                    .map_err(|e| file_written_but_catalog_failed_naming(e, rel))?,
+                )
+            } else {
+                None
+            };
+            (params_merge, committed)
+        }
+        _ => (None, None),
+    };
+
+    // No catalog lock is held past this point: the names may run git.
+    let mut out = json!({"updated": true});
+    match super::written_names(ctx, project, &target.abs_path, false) {
+        Some(names) => {
+            out["key"] = json!(names.key);
+            if names.needs_id {
+                out["id"] = json!(target.old_id);
+            }
+        }
+        None => {
+            out["key"] = json!(target.key);
+            if target.key.is_none() {
+                out["id"] = json!(target.old_id);
+            }
+        }
     }
     add_report(
         &mut out,
@@ -4418,6 +4632,9 @@ text
 
     // ── Layer 4: auto-emit body_patch event ─────────────────────────────
 
+    /// The old arm's pin: `mk_ctx` has no current project, so the write gate is closed and the call
+    /// takes the old arm, which records a `field_patch` on a body change. The derived arm records
+    /// none (`update_derived_tests::a_body_update_writes_no_field_patch_event_on_a_derived_checkout`).
     #[tokio::test]
     async fn body_patch_event_emitted_on_body_change() {
         use crate::librarian::catalog::events;

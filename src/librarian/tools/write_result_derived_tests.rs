@@ -325,10 +325,11 @@ async fn update_on_the_derived_path_returns_key_and_updated_and_no_path() {
     assert_eq!(out["key"], json!("beta"), "{out}");
 }
 
-/// A worktree session's update by a main-checkout id lands on the worktree's copy: the answer
-/// keeps the hex `requested_id` it was given, names the copy by key, and carries no `abs_path`.
+/// A worktree session's update by a main-checkout id lands on the worktree's copy and forks
+/// nothing (E6a-R3): the id never changes, so the answer is `{key, updated}` with no
+/// `requested_id` and no `abs_path`, and the copy is named by its key.
 #[tokio::test]
-async fn update_in_a_worktree_session_drops_abs_path_and_keeps_requested_id() {
+async fn update_in_a_worktree_session_names_the_copy_by_key_without_requested_id_or_abs_path() {
     let alpha = spec_text("Alpha");
     let (_tmp, main, wt, project) = linked_worktree(&[("docs/alpha.md", alpha.as_str())]);
     let main_id = id_at(&main, "docs/alpha.md");
@@ -337,12 +338,7 @@ async fn update_in_a_worktree_session_drops_abs_path_and_keeps_requested_id() {
     let out = update::call(&ctx, json!({"id": main_id, "patch": {"title": "New"}}))
         .await
         .unwrap();
-    assert_eq!(
-        sorted_keys(&out),
-        ["key", "requested_id", "updated"],
-        "{out}"
-    );
-    assert_eq!(out["requested_id"], json!(main_id), "{out}");
+    assert_eq!(sorted_keys(&out), ["key", "updated"], "{out}");
     assert_eq!(out["key"], json!("alpha"), "{out}");
     let text = std::fs::read_to_string(wt.join("docs/alpha.md")).unwrap();
     assert!(

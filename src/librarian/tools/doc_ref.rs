@@ -46,6 +46,14 @@ use std::path::{Path, PathBuf};
 /// a document the old catalog holds.
 const DERIVED_READ_ACTIONS: [&str; 4] = ["get", "event_list", "graph", "state_at"];
 
+/// The actions whose verb has a derived arm (E6a-R2): when the write gate is open
+/// ([`derived_writes_open`](super::derived_writes_open)), their `id` is left as given by
+/// [`resolve_doc_refs`] and the verb resolves it over the checkout's derived index
+/// (`write_target::resolve_for_write`). A write action joins this list in the commit that gives its
+/// verb a derived arm, not before: a listed action whose verb has none would receive an unresolved
+/// key.
+pub(crate) const DERIVED_WRITE_ACTIONS: [&str; 1] = ["update"];
+
 /// The top-level `doc` arguments of `action` that name a document and so take a key: `id` for
 /// the actions the schema's `id` description lists, `src_id` and `dst_id` for `link`, and none for
 /// any other action. A field an action does not read is passed on as it came, so a stray one
@@ -80,7 +88,8 @@ pub(crate) fn key_fields(action: &str) -> &'static [&'static str] {
 ///
 /// When the call reads the checkout's derived index ([`derived_checkout`](super::derived_checkout)
 /// is `Some`), the `id` of a derived-read action ([`DERIVED_READ_ACTIONS`]) is left as given: the
-/// action resolves it over the index (E4a-R14, E4b2-R3).
+/// action resolves it over the index (E4a-R14, E4b2-R3). So is the `id` of a derived-write action
+/// ([`DERIVED_WRITE_ACTIONS`]) when the write gate is open (E6a-R2).
 ///
 /// The catalog lock is held only inside the resolver and released before this returns: the verbs
 /// lock the catalog themselves and the mutex is not reentrant.
@@ -106,6 +115,15 @@ pub(crate) fn resolve_doc_refs(ctx: &ToolContext, args: &mut Value) -> Result<()
         if (field == "id" || id_aliases(&action).contains(&field))
             && DERIVED_READ_ACTIONS.contains(&action.as_str())
             && super::derived_checkout(ctx)?.is_some()
+        {
+            continue;
+        }
+        // E6a-R2: with the write gate open, a write action that has a derived arm resolves its own
+        // `id` over the index (`write_target::resolve_for_write`), and takes the old arm for a hex
+        // id the index does not hold. A closed gate resolves here, as before.
+        if field == "id"
+            && DERIVED_WRITE_ACTIONS.contains(&action.as_str())
+            && super::derived_writes_open(ctx)?.is_some()
         {
             continue;
         }
@@ -220,7 +238,12 @@ fn key_use_of(action: &str) -> KeyUse {
 
 /// The id `text` names, for the argument `field`, read from the old catalog: [`classify`], then
 /// the session's view of the repository (`document_id_of`), for a read or a write (`key_use`).
-fn resolve_one(ctx: &ToolContext, field: &str, text: &str, key_use: KeyUse) -> Result<String> {
+pub(crate) fn resolve_one(
+    ctx: &ToolContext,
+    field: &str,
+    text: &str,
+    key_use: KeyUse,
+) -> Result<String> {
     let reference = match classify(field, text)? {
         Input::Hex(id) => return Ok(id),
         Input::Document(reference) => reference,
@@ -2047,6 +2070,16 @@ mod tests {
     /// A context plain in `root` whose old catalog holds `rows` (`id`, stored `abs_path`); it reads
     /// the derived index when `derived` is true.
     fn ctx_at(root: &Path, rows: &[(&str, String)], derived: bool) -> ToolContext {
+        ctx_at_with(root, rows, derived, false)
+    }
+
+    /// [`ctx_at`], with the derived write gate closed when `writes_off` (the rollback switch).
+    fn ctx_at_with(
+        root: &Path,
+        rows: &[(&str, String)],
+        derived: bool,
+        writes_off: bool,
+    ) -> ToolContext {
         let cat = Catalog::open_in_memory().unwrap();
         for (id, abs_path) in rows {
             upsert(
@@ -2058,6 +2091,11 @@ mod tests {
             .unwrap();
         }
         let builder = TestToolContextBuilder::new(cat).with_current_project(Arc::new(plain(root)));
+        let builder = if writes_off {
+            builder.with_derived_writes_off()
+        } else {
+            builder
+        };
         if derived {
             builder.with_derived_reads().build()
         } else {
@@ -2153,50 +2191,64 @@ mod tests {
             "precondition: the stale row's file is gone"
         );
 
-        let with_stale = ctx_at(
-            &root,
-            &[
-                (&live, abs(&root, "docs/plan.md")),
-                (&stale, abs(&root, "docs/old/plan.md")),
-            ],
-            true,
-        );
-        let no_row = ctx_at(&root, &[], true);
-        let lone_stale = ctx_at(&root, &[(&stale, abs(&root, "docs/old/plan.md"))], true);
-        for ctx in [&with_stale, &no_row, &lone_stale] {
-            assert!(derived_checkout(ctx).unwrap().is_some(), "precondition");
-            assert_eq!(
-                read_at(ctx, &fresh_of(&root), "plan").unwrap(),
-                in_checkout("docs/plan.md", &live, false),
-                "precondition: the derived index holds the key once"
+        // `update` has a derived arm (E6a): with the write gate open the door leaves its key to the
+        // verb, so the old resolver's refusals below are pinned for it with the gate closed.
+        for writes_off in [false, true] {
+            let with_stale = ctx_at_with(
+                &root,
+                &[
+                    (&live, abs(&root, "docs/plan.md")),
+                    (&stale, abs(&root, "docs/old/plan.md")),
+                ],
+                true,
+                writes_off,
             );
-        }
+            let no_row = ctx_at_with(&root, &[], true, writes_off);
+            let lone_stale = ctx_at_with(
+                &root,
+                &[(&stale, abs(&root, "docs/old/plan.md"))],
+                true,
+                writes_off,
+            );
+            for ctx in [&with_stale, &no_row, &lone_stale] {
+                assert!(derived_checkout(ctx).unwrap().is_some(), "precondition");
+                assert_eq!(
+                    read_at(ctx, &fresh_of(&root), "plan").unwrap(),
+                    in_checkout("docs/plan.md", &live, false),
+                    "precondition: the derived index holds the key once"
+                );
+            }
 
-        for action in ["update", "append_entry", "event_create", "delete"] {
-            assert_eq!(
-                refusal(&with_stale, json!({"action": action, "id": "plan"})),
-                "`id`: the key `plan` does not name one document: the key plan is held by 2 \
+            let actions: &[&str] = if writes_off {
+                &["update", "append_entry", "event_create", "delete"]
+            } else {
+                &["append_entry", "event_create", "delete"]
+            };
+            for action in actions {
+                assert_eq!(
+                    refusal(&with_stale, json!({"action": action, "id": "plan"})),
+                    "`id`: the key `plan` does not name one document: the key plan is held by 2 \
                  documents (docs/old/plan.md, docs/plan.md); rename all but one, or exclude a \
                  subtree in .codescout/key-space.toml; name the one you mean by its 16-hex id \
                  instead, and if one of these files was moved or deleted, run \
                  librarian(action=\"reindex\") and retry",
-                "{action}"
-            );
-            assert_eq!(
+                    "{action}"
+                );
+                assert_eq!(
                 refusal(&no_row, json!({"action": action, "id": "plan"})),
                 "`id`: no catalogued document of this repository has the key `plan`; if the file \
                  exists, run librarian(action=\"reindex\") and retry, or pass its 16-hex id",
                 "{action}"
             );
-            assert_eq!(
+                assert_eq!(
                 refusal(&lone_stale, json!({"action": action, "id": "plan"})),
                 "`id`: the key `plan` names a catalogued document whose file docs/old/plan.md is \
                  not on disk; if it was moved or deleted, run librarian(action=\"reindex\") and \
                  retry, or pass the 16-hex id of the document you mean",
                 "{action}"
             );
-        }
-        assert_eq!(
+            }
+            assert_eq!(
             refusal(
                 &no_row,
                 json!({"action": "link", "src_id": live, "dst_id": "plan", "rel": "cites"})
@@ -2204,11 +2256,54 @@ mod tests {
             "`dst_id`: no catalogued document of this repository has the key `plan`; if the file \
              exists, run librarian(action=\"reindex\") and retry, or pass its 16-hex id"
         );
-        // `gather` reads, and it resolves over the old catalog on the derived path too: a read is
-        // not refused for the gone file.
+            // `gather` reads, and it resolves over the old catalog on the derived path too: a read is
+            // not refused for the gone file.
+            assert_eq!(
+                resolved(&lone_stale, json!({"action": "gather", "id": "plan"})).unwrap()["id"],
+                json!(stale)
+            );
+        }
+    }
+
+    /// E6a-R2: with the write gate open, a key (or a bracketed key, or a hex id) in the `id` of
+    /// `update` reaches the verb as typed, with no old row to resolve it; a write action that has no
+    /// derived arm is still resolved by the door, and so is `update` once the gate is closed (the
+    /// rollback switch) or the checkout has not opted in.
+    #[test]
+    fn a_write_by_key_on_an_opted_in_checkout_reaches_the_verb_unresolved() {
+        let (_tmp, root) = opted_in(&[("docs/plan.md", "# Plan\n")]);
+        let live = id_at(&root, "docs/plan.md");
+        let rows = [(live.as_str(), abs(&root, "docs/plan.md"))];
+
+        let open = ctx_at(&root, &rows, true);
+        assert!(super::super::derived_writes_open(&open).unwrap().is_some());
+        for typed in ["plan", "[[plan]]", " plan ", live.as_str()] {
+            let args = resolved(&open, json!({"action": "update", "id": typed})).unwrap();
+            assert_eq!(args["id"], json!(typed), "{typed}: left as typed");
+        }
+        // No row at all: the door still has nothing to refuse.
+        let no_row = ctx_at(&root, &[], true);
         assert_eq!(
-            resolved(&lone_stale, json!({"action": "gather", "id": "plan"})).unwrap()["id"],
-            json!(stale)
+            resolved(&no_row, json!({"action": "update", "id": "plan"})).unwrap()["id"],
+            json!("plan")
+        );
+        // An action without a derived arm resolves, as before.
+        assert_eq!(
+            resolved(&open, json!({"action": "append_entry", "id": "plan"})).unwrap()["id"],
+            json!(live)
+        );
+
+        // The rollback switch and a checkout that has not opted in resolve `update` at the door.
+        let off = ctx_at_with(&root, &rows, true, true);
+        assert!(super::super::derived_writes_open(&off).unwrap().is_none());
+        assert_eq!(
+            resolved(&off, json!({"action": "update", "id": "plan"})).unwrap()["id"],
+            json!(live)
+        );
+        let reads_old = ctx_at(&root, &rows, false);
+        assert_eq!(
+            resolved(&reads_old, json!({"action": "update", "id": "plan"})).unwrap()["id"],
+            json!(live)
         );
     }
 
@@ -2412,9 +2507,9 @@ mod tests {
     }
 
     /// E4a-R14: `get` resolves its own `id` when the derived read is active, so `resolve_doc_refs`
-    /// leaves it as given there, and only there: `update`'s `id` is still resolved through the old
-    /// catalog, and a context without the derived read, or in a repository that has not opted in,
-    /// resolves `get`'s key as E3 did.
+    /// leaves it as given there, and only there (and in `update`, which has a derived arm): the `id`
+    /// of an action with neither is still resolved through the old catalog, and a context without
+    /// the derived read, or in a repository that has not opted in, resolves `get`'s key as E3 did.
     #[test]
     fn resolve_doc_refs_leaves_gets_id_alone_only_when_the_derived_read_is_active() {
         use crate::librarian::derived::testkit::committed_checkout;
@@ -2430,9 +2525,13 @@ mod tests {
             let out = resolved(&derived, json!({"action": "get", "id": text})).unwrap();
             assert_eq!(out["id"], text, "get's id is left as given: {text:?}");
         }
+        // `update` has a derived arm: its key is left to the verb while the write gate is open
+        // (E6a-R2). `append_entry` has none, so it is resolved through the old catalog.
         for text in ["conventions", " [[conventions]]"] {
             let out = resolved(&derived, json!({"action": "update", "id": text})).unwrap();
-            assert_eq!(out["id"], "id-conv", "update {text:?}");
+            assert_eq!(out["id"], text, "update {text:?}");
+            let out = resolved(&derived, json!({"action": "append_entry", "id": text})).unwrap();
+            assert_eq!(out["id"], "id-conv", "append_entry {text:?}");
         }
 
         // Without the derived read, the same repository resolves get's key as E3 did.
@@ -2492,7 +2591,7 @@ mod tests {
     /// E4b2-R3: every action of `DERIVED_READ_ACTIONS` takes its `id` as given when the call reads
     /// the derived index, where the old resolver refuses a key of a document it has no row for. An
     /// action that is not in the list is resolved by the old resolver in a derived context too: that
-    /// holds for `update`. An action joins the list in the commit that makes its call `with_subject`
+    /// holds for `append_entry`; `update`, which has a derived arm, is in `DERIVED_WRITE_ACTIONS`. An action joins the list in the commit that makes its call `with_subject`
     /// (the pin below then fails, and its author moves the action's assertion to the listed half).
     #[test]
     fn only_the_listed_actions_keep_their_id_as_given_in_a_derived_context() {
@@ -2535,9 +2634,9 @@ mod tests {
         // row for the document, the old resolver gives it in a derived context too.
         let row = [("id-plan", abs(&root, "docs/plan.md"))];
         let derived_with_row = ctx_at(&root, &row, true);
-        let action = "update";
+        let action = "append_entry";
         assert!(
-            !DERIVED_READ_ACTIONS.contains(&action),
+            !DERIVED_READ_ACTIONS.contains(&action) && !DERIVED_WRITE_ACTIONS.contains(&action),
             "{action} is listed: move its assertion here to the listed half, with its own test"
         );
         assert!(

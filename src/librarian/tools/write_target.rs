@@ -35,8 +35,6 @@ use crate::librarian::derived::reader::Fresh;
 use crate::librarian::identity::grammar::Reference;
 
 /// The document a derived write changes, resolved by [`resolve_for_write`].
-// Task 2 removes this allow: `update` is the first reader of the fields.
-#[allow(dead_code)]
 #[derive(Debug, Clone, PartialEq)]
 pub(crate) struct WriteTarget {
     /// The document's path relative to the session's git root, as the index holds it.
@@ -58,10 +56,9 @@ pub(crate) struct WriteTarget {
 }
 
 /// Which arm a write takes ([`resolve_for_write`]).
-// Task 2 removes the `dead_code` allow: `update` is the first caller. One value lives per write call
-// and is matched at once, so the size of the variant costs nothing worth a `Box` in every caller's
-// pattern.
-#[allow(dead_code, clippy::large_enum_variant)]
+// One value lives per write call and is matched at once, so the size of the variant costs nothing
+// worth a `Box` in every caller's pattern.
+#[allow(clippy::large_enum_variant)]
 #[derive(Debug, Clone, PartialEq)]
 pub(crate) enum WriteResolution {
     /// A document of the checkout's derived index: the derived arm runs.
@@ -85,8 +82,6 @@ pub(crate) enum WriteResolution {
 ///   a document the working tree deleted is refused naming the cause.
 ///
 /// A derived index that cannot be opened or refreshed is a refusal (E6a-R1), never the old arm.
-// Task 2 removes this allow: `update` is the first caller.
-#[allow(dead_code)]
 pub(crate) async fn resolve_for_write(
     ctx: &ToolContext,
     project: &CurrentProject,

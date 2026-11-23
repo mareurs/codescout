@@ -354,12 +354,14 @@ the body. The text goes in before the row commits, and the response names the ou
 `text_twin`: `written`, or `skipped: <reason>`. A failed text write is an error and records
 no row. A ledger and an entry document ignore the flag.
 
-**`field_patch` is where body forensics live.** Every body write records one, with
-`payload={field: "body", prev_bytes, new_bytes, edits_count, mode, forced,
-replaced_subsections}`. `prev_bytes`/`new_bytes` are whole-file aggregates, so a
-`replace` that destroyed a child while growing the file reads as a benign append —
-**`replaced_subsections` is the only field that reveals it.** Query the history with
-`doc(action="event_list", id=X)`.
+**`field_patch` is where body forensics live on a checkout that has not opted in.** Every
+body write there records one, with `payload={field: "body", prev_bytes, new_bytes,
+edits_count, mode, forced, replaced_subsections}`. `prev_bytes`/`new_bytes` are whole-file
+aggregates, so a `replace` that destroyed a child while growing the file reads as a benign
+append — **`replaced_subsections` is the only field that reveals it.** Query the history with
+`doc(action="event_list", id=X)`. On an opted-in checkout a body write records no
+`field_patch` event: the file and git are the record, and a derived write leaves no audit
+rows.
 
 ---
 
@@ -392,7 +394,7 @@ main checkout's catalog instead of a wholesale fork:
 - **Overlay reads:** a worktree session sees main-repo artifacts live until
   it writes one. `find`/`get` dedup shadow vs. main — where both exist for
   the same lineage, the shadow wins and is annotated `"overlay": true`.
-- **Fork-on-first-write:** the first mutating call (`update`,
+- **Fork-on-first-write:** the first mutating call (`update` unless the checkout opted in,
   `doc(event_create)`, `doc(action="augment")`, `link`) against a main-root artifact
   from a worktree session forks it — seeds a shadow row at the worktree path,
   a `worktree_fork` event carrying the fork-time base params/frontmatter, and
@@ -422,6 +424,15 @@ main checkout's catalog instead of a wholesale fork:
   registered row's violation carries `"registered": true` and a hint
   pointing at `merge_worktree`; `reseat_worktree` skips those rows rather
   than reseating them.
+
+### Opted-in checkout
+<!-- serves: librarian.merge_worktree -->
+
+`update` takes `id` as a key and edits the file in the session's own checkout: from a linked
+worktree it edits the worktree's file and forks nothing, with no shadow row, `worktree_fork`
+event or `worktree_of` link. `params`, `commit_refresh` and an entry-prefix claim live in the
+old catalog, so the main checkout applies them to the document's existing row and refuses when
+it has none, and a worktree refuses them (run them in the main checkout).
 
 ## Archiving / Moving Trackers
 <!-- serves: doc.move, doc.delete -->

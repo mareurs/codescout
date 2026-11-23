@@ -214,8 +214,6 @@ pub(crate) fn derived_writes_switch_is_off(value: Option<&str>) -> bool {
 ///
 /// Once the gate is open, a derived index that cannot be read refuses the write
 /// ([`write_target::resolve_for_write`]) and never falls back: a fallback would mix stores.
-// Task 2 removes this allow: `update` is the first caller.
-#[allow(dead_code)]
 pub(crate) fn derived_writes_open(
     ctx: &ToolContext,
 ) -> Result<Option<&crate::librarian::current_project::CurrentProject>> {
@@ -1030,6 +1028,9 @@ pub(crate) mod worktree;
 // Not a registered `Tool`: the write-key resolver of the derived write arm (E6a-R2, R3), called by
 // each verb that has a derived arm once `derived_writes_open` says it runs.
 pub(crate) mod write_target;
+// Not a registered `Tool`: the one old-catalog row a derived write keeps in step (E6a-R4), called by
+// each derived write that has a file to refresh.
+pub(crate) mod old_row;
 
 // Not a registered `Tool` — an internal prevention guard (refuse
 // temp-workspace writes into the real catalog) consumed by `create`/`reindex`.
@@ -1086,6 +1087,10 @@ mod lifecycle_update_tests;
 /// `update` by a main-checkout id in a worktree session names the row it wrote.
 #[cfg(test)]
 mod update_worktree_target_tests;
+
+/// The derived arm of `doc(update)`: the file, the row at its path, the worktree, `field_patch`.
+#[cfg(test)]
+mod update_derived_tests;
 
 /// The dispatcher's write actions, by a main-checkout id in a worktree session, name the id passed.
 #[cfg(test)]
