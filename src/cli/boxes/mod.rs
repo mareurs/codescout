@@ -214,7 +214,7 @@ fn help_stdout(json: bool, text: String) -> String {
 }
 
 /// The help of the core, or of one verb of the box `key` (`None`: the root box). An unknown verb
-/// is a `NOT DONE` refusal that names the verbs the box has.
+/// is answered with the verbs the box has, exit 0.
 fn help(json: bool, root: &Path, key: Option<&str>, verb: Option<&str>) -> Result<Outcome> {
     match core::help_text(root, key, verb) {
         Ok(text) => Ok(Outcome {
@@ -1788,6 +1788,7 @@ mod tests {
     fn a_refusal_of_a_core_verb_under_a_json_argument_is_json() {
         let r = Repo::new();
         r.ledger("l");
+        // The help of an unknown verb is an answer, and under `--json` it is one object.
         let out = call(
             &r,
             Some("l"),
@@ -1796,6 +1797,15 @@ mod tests {
             false,
             false,
         );
+        assert_eq!(out.code, 0, "{out:?}");
+        let v = parse(&out);
+        assert_eq!(v["shown"], true, "{out:?}");
+        assert!(
+            v["help"].as_str().unwrap().contains("no verb \"nope\""),
+            "{v}"
+        );
+        // A core verb that is refused is JSON too: a write asked of `evaluate`.
+        let out = call(&r, Some("l"), Some("add"), &["--json"], false, false);
         assert_eq!(out.code, 2, "{out:?}");
         assert_eq!(parse(&out)["done"], false, "{out:?}");
     }
@@ -2394,11 +2404,8 @@ mod tests {
         let r = Repo::new();
         r.ledger("k");
         let none = call(&r, Some("k"), Some("help"), &["new"], false, false);
-        assert_eq!(none.code, 2, "{none:?}");
-        assert!(
-            none.stdout.starts_with("NOT DONE — no verb \"new\""),
-            "{none:?}"
-        );
+        assert_eq!(none.code, 0, "{none:?}");
+        assert!(none.stdout.starts_with("no verb \"new\""), "{none:?}");
         r.write(
             ".codescout/scripts/k/new.py",
             "\"\"\"Makes a new thing.\"\"\"\n",
@@ -2574,13 +2581,14 @@ mod tests {
     }
 
     #[test]
-    fn help_of_an_unknown_verb_is_not_done_and_names_the_verbs() {
+    fn help_of_an_unknown_verb_names_the_verbs_and_is_not_a_refusal() {
         let r = Repo::new();
         r.ledger("k");
         r.write(".codescout/scripts/k/note.py", "\"\"\"N.\"\"\"\n");
+        // An answer that lists what the box has, not a refusal.
         let out = call(&r, Some("k"), Some("help"), &["nope"], false, false);
-        assert_eq!(out.code, 2, "{out:?}");
-        assert!(out.stdout.starts_with("NOT DONE — "), "{out:?}");
+        assert_eq!(out.code, 0, "{out:?}");
+        assert!(out.stdout.starts_with("no verb \"nope\""), "{out:?}");
         assert!(
             out.stdout.contains("list") && out.stdout.contains("note"),
             "{out:?}"

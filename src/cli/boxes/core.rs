@@ -13,7 +13,6 @@ use anyhow::{Context, Result};
 
 use super::names;
 use super::new::NEW_USAGE;
-use super::run_verb::NotDone;
 use crate::tools::guide_ledger::GuideLedger;
 
 /// The topic the session's box ledger records once the card is printed.
@@ -283,11 +282,12 @@ pub fn help_text(root: &Path, key: Option<&str>, verb: Option<&str>) -> Result<S
             .collect::<Vec<_>>()
             .join(" ")
     };
-    Err(NotDone(format!(
-        "no verb {verb:?} in {scope}; core verbs: {}; verbs of the box: {own}",
+    // A help for a verb that does not exist is a read that finds nothing: it answers with what
+    // the box has, as an answer and not a refusal.
+    Ok(format!(
+        "no verb {verb:?} in {scope}; core verbs: {}; verbs of the box: {own}\n",
         core_names()
     ))
-    .into())
 }
 
 #[cfg(test)]
@@ -476,9 +476,10 @@ mod tests {
     fn help_of_new_is_its_usage_at_the_root_only() {
         let dir = tempfile::tempdir().unwrap();
         assert_eq!(help_text(dir.path(), None, Some("new")).unwrap(), NEW_USAGE);
-        // `new` is reserved at the key position: in a box it is a script verb to look up.
-        let err = help_text(dir.path(), Some("k"), Some("new")).unwrap_err();
-        assert!(err.downcast_ref::<NotDone>().is_some(), "{err:#}");
+        // `new` is reserved at the key position: in a box it is a script verb to look up, and a box
+        // that has none answers with the verbs it has.
+        let text = help_text(dir.path(), Some("k"), Some("new")).unwrap();
+        assert!(text.starts_with("no verb \"new\" in box \"k\""), "{text}");
     }
 
     #[test]
@@ -507,15 +508,10 @@ mod tests {
     #[test]
     fn help_of_an_unknown_verb_names_the_verbs_of_the_box() {
         let dir = repo_with_script("k", "note", "\"\"\"N.\"\"\"\n");
-        let err = help_text(dir.path(), Some("k"), Some("nope")).unwrap_err();
-        let text = err.to_string();
+        // A read that finds nothing answers with what there is: the text, not an error.
+        let text = help_text(dir.path(), Some("k"), Some("nope")).unwrap();
         assert!(text.contains("list") && text.contains("note"), "{text}");
-        assert!(text.contains("nope"), "{text}");
-        assert!(
-            err.downcast_ref::<crate::cli::boxes::run_verb::NotDone>()
-                .is_some(),
-            "a refusal, not a failure: {text}"
-        );
+        assert!(text.starts_with("no verb \"nope\" in box \"k\""), "{text}");
     }
 
     #[test]
