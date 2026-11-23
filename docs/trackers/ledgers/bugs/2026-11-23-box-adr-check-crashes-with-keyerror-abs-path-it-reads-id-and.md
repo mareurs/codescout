@@ -1,11 +1,13 @@
 ---
 kind: entry
-status: open
+status: fixed
 title: 'box adr check crashes with KeyError abs_path: it reads id and abs_path off a find row, and a project-scope find row carries only key and rel_path'
+closed: 2026-11-23
 created: 2026-11-23
 entry_kind: bug
 log:
 - '2026-11-23 open created codescout:c49182f2-8453-42a6-ac0e-5ec4bc58f43a'
+- '2026-11-23 open -> fixed codescout:c49182f2-8453-42a6-ac0e-5ec4bc58f43a'
 status_since: 2026-11-23
 ---
 
@@ -24,3 +26,14 @@ status_since: 2026-11-23
 **Tests added:** none yet.
 
 **Resume:** fix `check.py` and `heal.py` with a fake that returns the real row shape, then run `codescout box adr check` once on the real checkout and read the output. Safe on the real row shape, by reading: `albert-feedback/file.py`, `frictions/note.py`, `frictions/admit.py`, `bugs/import.py`, `repoint.py`.
+
+## Fix provenance
+
+- **SHA:** `6156e47910b1ef29d7723a29df6c2fd3b5d4eb9c` (`experiments`)
+- **patch-id:** `b607b4054893c90cd70659522cb2216717f310eb`
+- **SHA:** `d874784dc435b896e7a0808b9a595e760c36a65a` (`experiments`)
+- **patch-id:** `9ba5e1e304658ab8d7b4f32a5a019545d00b478e`
+
+## Closed
+
+Fixed on experiments by 6156e4791 (the rows and documents of the real shape) and d874784dc (id before key, the key of a document from its rel_path, a body that doc.get cut is left unhealed), merged 2026-11-23. Checked on the real helper: `codescout box adr check` runs and reports its findings (exit 1 for them, no crash), `codescout box adr heal --dry-run` says nothing to heal and writes nothing, and `doc.update(id=<key>, ...)` with an unchanged body answers updated and leaves the file as it was. The tests build rows and documents of the real shape; five mutations of the new rules each fail a test. Open, by the review: the guard of `heal` for a cut body rests on a reading of update.rs, not on a write to a long entry (no adr entry is longer than 89 lines); the scripts still read the old-catalog shape (a row with an id and an abs_path) as well, because a checkout that has not opted in returns it.
