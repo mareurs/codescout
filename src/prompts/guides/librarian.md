@@ -473,7 +473,7 @@ verdict straddling git's 50% cutoff either way, present when stale.**
 Two consequences:
 
 - **Re-point prose that cites the old id**, in the same commit as the move.
-  `inbound_id_citations` names them.
+  `inbound_id_citations` lists up to 20; `inbound_id_citation_count` gives the total.
 - **Do not cache an id across a move.** The old id stops resolving immediately;
   a later call with it returns `unknown id`.
 

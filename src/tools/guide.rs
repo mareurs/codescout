@@ -70,7 +70,7 @@ impl Tool for GetGuide {
                 "summaries": {
                     "librarian": "artifact model, filter syntax, trackers, augmentations",
                     "librarian-runtime": "caps, scope hints, SQL filter semantics, gather sources, catalog DB location, classifier overrides, event-authorship",
-                    "tracker-conventions": "trackers are boxes; citation grammar; Valid and Rests on",
+                    "tracker-conventions": "boxes; citation grammar; Valid and Rests on",
                     "progressive-disclosure": "MAX_INLINE_TOKENS, @ref buffer, overflow patterns",
                     "error-handling": "RecoverableError vs anyhow::bail, is_error routing",
                     "workspace-state": "workspace(action=activate) semantics, home/foreign, per-session reset, subagent inheritance",
