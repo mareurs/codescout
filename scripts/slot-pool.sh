@@ -624,6 +624,7 @@ slot_evict_foreign_members() {
             done
         done < <(find "$tree" -maxdepth 3 -type d -name .fingerprint -prune -print 2>/dev/null)
         [ "$n" -eq 0 ] || echo "$who: evicted $n compiled units of workspace crates from $tree: it was last leased for ${owner:-no recorded checkout}, not for $checkout" >&2
+        slot_drop_incremental "$who" "$tree"
     fi
     mkdir -p "$tree" 2>/dev/null && printf '%s\n' "$checkout" > "$stamp"
 }
@@ -788,6 +789,45 @@ ram_tier_report() {
     printf 'gate.sh: tier RAM (%s): %s\n' "$RAM_DEV" "$(ram_tier_figures)"
 }
 
+# slot_drop_incremental <who> <tree> — call it where the lessee of <tree> has just changed, before the
+# new stamp is written. It removes every `incremental` directory that sits next to a `.fingerprint`
+# (`<profile>` and `<triple>/<profile>`, depth 3, as in the eviction above). It leaves `deps`, `build`
+# and `.fingerprint`: a registry crate is meant to be shared.
+#
+# WHY. The incremental state of rustc belongs to the absolute path of the source. A new checkout does
+# not use it: the first build of a new lessee took 140.7 s with the state of another path, against
+# 31.0 s at an unchanged path (2026-11-23, experiments E4 and E5). E12 ran two plain slots at the
+# same time on the same commits, one with the old `incremental` and one without: 554 s against 549 s,
+# and 458 s against 456 s with the roles swapped. What it keeps is 9.3 GB to 22.3 GB of a slot that
+# nobody uses. A slot of the constant-path mode (scripts/in-canon-ns.sh) is the exception, because
+# its next lessee builds at the same path and does use the state: it carries the marker
+# `.codescout-canon-path`, and nothing is removed there. CODESCOUT_SLOT_GC=off keeps everything.
+slot_drop_incremental() {
+    local who="$1" tree="$2" d n=0
+    [ "${CODESCOUT_SLOT_GC:-on}" != off ] || return 0
+    [ ! -e "$tree/.codescout-canon-path" ] || return 0
+    while IFS= read -r d; do
+        [ -d "${d%/incremental}/.fingerprint" ] || continue
+        rm -rf -- "$d"; n=$((n + 1))
+    done < <(find "$tree" -maxdepth 3 -type d -name incremental -prune -print 2>/dev/null)
+    [ "$n" -eq 0 ] || echo "$who: removed the incremental state of $tree (directories: $n): its lessee changed, and a new checkout does not use it (CODESCOUT_SLOT_GC=off keeps it)" >&2
+}
+
+# slot_drop_pins <who> <tree> — call it holding a lease. tests/cli_doc.rs links the `codescout` binary
+# of its run to `.cli_doc-pin-<pid>` in the binary's directory, so that a peer's build cannot replace
+# the file under the test, and removes only the links older than 6 hours. A lease makes the slot
+# single-run, so no pin that exists at lease time belongs to a run that is still going: a day of gates
+# left 192 of them, 11 distinct binaries, 4.30 GB (10.6% of a slot, 2026-11-23, E7).
+# CODESCOUT_SLOT_GC=off keeps them.
+slot_drop_pins() {
+    local who="$1" tree="$2" p n=0
+    [ "${CODESCOUT_SLOT_GC:-on}" != off ] || return 0
+    while IFS= read -r -d '' p; do
+        rm -f -- "$p"; n=$((n + 1))
+    done < <(find "$tree" -maxdepth 3 -type f -name '.cli_doc-pin-*' -print0 2>/dev/null)
+    [ "$n" -eq 0 ] || echo "$who: removed test pin links of $tree (links: $n): no other run holds this slot (CODESCOUT_SLOT_GC=off keeps them)" >&2
+}
+
 # lease_evict_lessee <who> — call it holding a lease. The lessee is whichever checkout the command
 # will build, which is the cwd's, not the one this script lives in. Outside a git tree there is
 # none, and nothing is evicted.
@@ -796,4 +836,5 @@ lease_evict_lessee() {
         "$(git rev-parse --show-toplevel 2>/dev/null)" "${CARGO_HOME:-$HOME/.cargo}"
     slot_evict_foreign_members "$1" "$SLOT_DIR" \
         "$(git rev-parse --show-toplevel 2>/dev/null)" "${CARGO_HOME:-$HOME/.cargo}"
+    slot_drop_pins "$1" "$SLOT_DIR"
 }

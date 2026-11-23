@@ -32,6 +32,10 @@
 # FALLBACK. When unprivileged user namespaces are not allowed, it prints one line on stderr and
 # runs the command as it is, at the real path. It never changes the exit status of the command.
 #
+# THE MARKER. Before it starts the command it writes `.codescout-canon-path` in $CARGO_TARGET_DIR.
+# scripts/slot-pool.sh removes the incremental state of a plain slot when its lessee changes, and
+# leaves a slot with this marker alone: here the next lessee builds at the same path and uses it.
+#
 # CODESCOUT_NS_BASE moves the base (default ~/.cache/codescout-gate-canon).
 
 set -u
@@ -50,6 +54,9 @@ fi
 
 export CODESCOUT_NS_BASE_DIR="$base" HOST_UID="$(id -u)" HOST_GID="$(id -g)"
 export SCCACHE_SERVER_PORT="${SCCACHE_SERVER_PORT:-$((20000 + RANDOM % 20000))}"
+# The marker tells scripts/slot-pool.sh that this slot builds at one constant path, so the incremental
+# state of its last lessee is still of use to the next one and is not removed when the lessee changes.
+: > "$CARGO_TARGET_DIR/.codescout-canon-path" || echo "in-canon-ns.sh: could not write the marker $CARGO_TARGET_DIR/.codescout-canon-path; the next lease may remove the incremental state" >&2
 
 exec unshare -Urm bash -c '
     set -eu

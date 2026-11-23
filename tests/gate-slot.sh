@@ -864,6 +864,46 @@ direct "$POOL/slot-0" "" "$WORK/home/.cargo"
 eq "with no checkout nothing is evicted" "$(fp_p codescout-embed-aaaa111122223333)" "kept"
 eq "and the previous owner's stamp is removed" "$([ -e "$POOL/slot-0/.codescout-lessee" ] && echo stamped || echo none)" "none"
 
+echo "R5. the incremental state and the test pins: removed when the lessee changes, kept where a later lessee uses them"
+mk_inc() { # mk_inc <slot dir>: an incremental directory per profile, a pin link, and a stray `incremental` that no .fingerprint sits beside
+    mkdir -p "$1/debug/incremental/codescout-abc/s-1" "$1/x86_64-unknown-linux-gnu/debug/incremental/codescout-def/s-1" "$1/other/incremental/keep-me"
+    echo data > "$1/debug/incremental/codescout-abc/s-1/dep-graph.bin"
+    echo bin > "$1/debug/codescout"; ln "$1/debug/codescout" "$1/debug/.cli_doc-pin-111"
+}
+inc_p() { state "$POOL/slot-0/debug/incremental"; }
+POOL="$WORK/pool-r5"; fixture_p "$POOL/slot-0"; mk_inc "$POOL/slot-0"; echo "/elsewhere/checkout" > "$POOL/slot-0/.codescout-lessee"
+direct "$POOL/slot-0" "$REPO" "$WORK/home/.cargo"
+eq "R5 a lessee that changed: the incremental state of the profile goes" "$(inc_p)" "gone"
+eq "R5 and the one under a --target <triple> layout" "$(state "$POOL/slot-0/x86_64-unknown-linux-gnu/debug/incremental")" "gone"
+eq "R5 an incremental directory with no .fingerprint beside it stays" "$(state "$POOL/slot-0/other/incremental/keep-me")" "kept"
+eq "R5 the shared dependency units stay" "$(state "$POOL/slot-0/debug/deps/serde-cccc111122223333.d")$(fp_p serde-cccc111122223333)" "keptkept"
+eq "R5 the pins are not the business of the eviction" "$(state "$POOL/slot-0/debug/.cli_doc-pin-111")" "kept"
+POOL="$WORK/pool-r5b"; fixture_p "$POOL/slot-0"; mk_inc "$POOL/slot-0"; echo "$REPO" > "$POOL/slot-0/.codescout-lessee"
+direct "$POOL/slot-0" "$REPO" "$WORK/home/.cargo"
+eq "R5 the same lessee keeps its incremental state" "$(inc_p)" "kept"
+POOL="$WORK/pool-r5c"; fixture_p "$POOL/slot-0"; mk_inc "$POOL/slot-0"; echo "/elsewhere/checkout" > "$POOL/slot-0/.codescout-lessee"; : > "$POOL/slot-0/.codescout-canon-path"
+direct "$POOL/slot-0" "$REPO" "$WORK/home/.cargo"
+eq "R5 a constant-path slot keeps its incremental state when the lessee changes" "$(inc_p)" "kept"
+eq "R5 though its foreign units are evicted all the same" "$(fp_p codescout-embed-aaaa111122223333)" "gone"
+POOL="$WORK/pool-r5d"; fixture_p "$POOL/slot-0"; mk_inc "$POOL/slot-0"; echo "/elsewhere/checkout" > "$POOL/slot-0/.codescout-lessee"
+direct "$POOL/slot-0" "$REPO" "$WORK/home/.cargo" 'export CODESCOUT_SLOT_GC=off'
+eq "R5 CODESCOUT_SLOT_GC=off keeps the incremental state" "$(inc_p)" "kept"
+eq "R5 and still evicts the foreign units" "$(fp_p codescout-embed-aaaa111122223333)" "gone"
+POOL="$WORK/pool-r5e"; fixture_p "$POOL/slot-0"; mk_inc "$POOL/slot-0"; echo "/elsewhere/checkout" > "$POOL/slot-0/.codescout-lessee"
+run_gate r5e sid-r5e
+eq "R5 through a lease: the changed lessee loses the incremental state" "$(inc_p)" "gone"
+eq "R5 and the lease says so in one line" "$(grep -c 'removed the incremental state of .* (directories: 2): its lessee changed' "$WORK/out-r5e")" "1"
+eq "R5 a lease removes the pin links of a slot nobody else holds" "$(state "$POOL/slot-0/debug/.cli_doc-pin-111")" "gone"
+eq "R5 and the binary they linked to stays" "$(state "$POOL/slot-0/debug/codescout")" "kept"
+eq "R5 and says so in one line" "$(grep -c 'removed test pin links of .* (links: 1)' "$WORK/out-r5e")" "1"
+mk_inc "$POOL/slot-0"
+run_gate r5f sid-r5f
+eq "R5 a second lease of the same lessee keeps the new incremental state" "$(inc_p)" "kept"
+eq "R5 and still removes the new pin" "$(state "$POOL/slot-0/debug/.cli_doc-pin-111")" "gone"
+POOL="$WORK/pool-r5g"; fixture_p "$POOL/slot-0"; mk_inc "$POOL/slot-0"
+run_gate r5g sid-r5g CODESCOUT_SLOT_GC=off
+eq "R5 through a lease with CODESCOUT_SLOT_GC=off nothing is removed" "$(inc_p)$(state "$POOL/slot-0/debug/.cli_doc-pin-111")" "keptkept"
+
 echo "S. the opt-in RAM tier: a config is parsed, and a mount is admitted only if it is a capped zram"
 # Admission is observed through what `lease_gate_target` says on stderr (case T pins the lease
 # itself, and its order against the disk pool). Every fixture
