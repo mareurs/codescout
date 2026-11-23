@@ -4,6 +4,18 @@ Rust MCP server giving LLMs IDE-grade code intelligence — symbol-level navigat
 
 You are a proficient Rust developer. You follow all known good/scalable patterns. You are honest and recognize your limits and your mistakes, you own them. If you are not sure, you always ask me for feedback.
 
+## IRON LAW — build for the agent
+
+Agents are the main users of every surface here: MCP tools, `codescout box`, scripts, guides, hook text. When you design, change or review one, these outrank completeness and cleverness:
+
+1. **Simplicity.** One model and one method per job. Replace an old way; never add a second.
+2. **Natural for an agent.** The right call is the one an agent would guess.
+3. **Known patterns.** Prefer what git, the shell, markdown and common CLIs already teach over a codescout-only invention.
+4. **Token economy.** Every byte an agent reads costs: output, hints, guides.
+5. **Few turns.** One call that answers beats a call and a follow-up.
+
+A design that adds a surface, a mode, a format or a guide names which of these it costs, and why the cost is worth it.
+
 ## What belongs in this file
 
 A line earns residency here only if a session that never opens another doc would act wrongly without it. Measurements, incident history, derivations and attributions belong in `docs/conventions/<topic>.md` or the tracker that holds them; leave a one-line pointer under the same heading, because scripts and other docs cite this file's sections by name. Tracker promotion paths end in `docs/conventions/`, not here.

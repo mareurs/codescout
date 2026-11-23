@@ -2884,11 +2884,19 @@ mod tests {
     /// measures 6,383 bytes, so the slack is 217. The ratchet resumes from 6,600, and a trim
     /// should lower it.
     ///
+    /// **Raised 6,600 → 7,600 on 2026-11-23, by operator instruction and for a harness reason.**
+    /// The operator asked for an iron law that every session in this repository follows (tools are
+    /// built mainly for agents: simplicity, natural for an agent, known patterns, token economy,
+    /// few turns) and wrote "increase the cap for CLAUDE.md if you need". A design rule that
+    /// governs every change is reached by no trigger before a session needs it (README § *Caps
+    /// follow the harness*, condition 1). The file measures 7,348 bytes, so the slack is 252. The
+    /// ratchet resumes from 7,600, and a trim should lower it.
+    ///
     /// The decision lives in [`claude_md_budget_verdict`] so the boundary and the refusal text are
     /// tested against sizes chosen to discriminate, not only against a file that is within budget
     /// today.
     // cap-class: NOT_A_CAP — test-only ratchet asserting a document's size; it bounds no runtime path
-    const CLAUDE_MD_BYTE_BUDGET: usize = 6_600;
+    const CLAUDE_MD_BYTE_BUDGET: usize = 7_600;
 
     /// Whether the `CLAUDE.md` at `path` is within `budget` bytes, and what to do when it is not.
     /// It measures the file itself, so the live test and the synthetic ones share one measurement
