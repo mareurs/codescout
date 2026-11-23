@@ -139,7 +139,7 @@ Two tiers. **Do the first regardless; the second is the one that needs a decisio
 ### Tier 1 — name the scope at every read surface (cheap, no new capture)
 
 This is `IC-18`'s tool-facing remedy and the ADR it promotes to
-(`docs/adrs/2026-08-27-negative-results-name-their-scope.md`, Accepted): a suspicious negative
+(`docs/trackers/ledgers/adr/2026-11-23-a-negative-result-names-the-scope-it-examined-and-stays.md`, Accepted): a suspicious negative
 must name the scope it examined. Every surface that reads `tool_calls` — `/analyze-usage`, the
 `usage` tool, `doctor://tool-usage`, the dashboard — should state *"codescout MCP calls only;
 native harness tools are not recorded"* beside any count or zero. It does not fix the
@@ -259,7 +259,7 @@ Status stays `open`: needs an owner decision on Tier 2, or a close as `mitigated
 
 - `docs/trackers/codescout-usage-hookify.md` § `H-8` — the recorder proposal and its measurement
 - `docs/trackers/codescout-usage-hookify.md` § `H-7` — why no gate ships before a base rate
-- `docs/adrs/2026-08-27-negative-results-name-their-scope.md` — Tier 1's Accepted remedy
+- `docs/trackers/ledgers/adr/2026-11-23-a-negative-result-names-the-scope-it-examined-and-stays.md` — Tier 1's Accepted remedy
 - `docs/trackers/issue-clusters.md` § `IC-18` — the defect class this instantiates
 - `src/usage/db.rs:15` (create), `:59` (migrations), `:191` (insert)
 - `claude-plugins/codescout-companion/hooks/hooks.json` — the `PostToolUse` surface
