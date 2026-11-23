@@ -303,7 +303,10 @@ pub fn open_db(project_root: &Path) -> Result<Connection> {
     // - `output_bytes` is the size of the text the caller received: the sum of the text blocks
     //   of an answer, or the length of the error text. NULL only on a row written before this
     //   migration or by an older build.
-    // - `command_exit` is the `exit_code` of a `run_command` result. NULL for every other tool,
+    // - `command_exit` is the `exit_code` of a `run_command` result. A door row (`call:<tool>`)
+    //   stores its process exit instead: 0 for a success, the run's own number for a
+    //   `codescout box` or `codescout py` run that exits non-zero, NULL for any other door error.
+    //   NULL for every other tool,
     //   for a `run_command` answer that carries none (a refusal) and for a
     //   command killed by a signal, whose result says `exit_code: null`. A background start
     //   carries none either, but its row gets the JOB's exit later (`usage::job_ends`), when the
@@ -317,7 +320,8 @@ pub fn open_db(project_root: &Path) -> Result<Connection> {
     // - `client_name` is the `clientInfo.name` of the MCP client that made the call (for example
     //   `claude-code` or `codex`), from the `initialize` handshake. It names the HARNESS, which no
     //   other column does: a row cannot otherwise be split by client, and whether a server ran
-    //   with `--debug` depends on how its client launched it. NULL on a row written before this
+    //   with `--debug` depends on how its client launched it. A door row (`call:<tool>`) stores
+    //   the label `door`: it is not an MCP call, and no handshake names a client for it. NULL on a row written before this
     //   migration, by an older build, or by an exit that never reached the recorder (a refused
     //   `workspace=` pin).
     // A command failed when `command_exit` is non-zero or `command_timed_out` is 1. NULL is
@@ -475,15 +479,17 @@ pub struct MeasurementLinkage<'a> {
     /// of the error text. Recorded with or without `--debug`. See the `output_bytes`
     /// migration in `open_db`.
     pub output_bytes: Option<i64>,
-    /// The `exit_code` of a `run_command` result; `None` for every other tool and for a result
-    /// that carries none. `None` is "not recorded", never "passed".
+    /// The `exit_code` of a `run_command` result, or the process exit of a door run
+    /// (`usage::door::record_call`); `None` for every other tool and for a result that
+    /// carries none. `None` is "not recorded", never "passed".
     pub command_exit: Option<i64>,
     /// The `timed_out` of a `run_command` result; `None` when the result has no such key.
     pub command_timed_out: Option<bool>,
     /// `Some(true)` when a `run_command` answer was a `pending_ack` (held, nothing ran); `None`
     /// otherwise. See the `command_held` note in `open_db`.
     pub command_held: Option<bool>,
-    /// The `clientInfo.name` of the MCP client that made the call; `None` when the call did
+    /// The `clientInfo.name` of the MCP client that made the call, or `door` for a door row;
+    /// `None` when the call did
     /// not reach the recorder with a handshake. See the `client_name` note in `open_db`.
     pub client_name: Option<&'a str>,
 }

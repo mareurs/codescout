@@ -152,6 +152,13 @@ pub fn record_call(
         let input_json = serde_json::to_string(input).ok();
         let project_root_str = root.to_string_lossy().to_string();
         let session_id = format!("door-{}", std::process::id());
+        // The process exit, when it is known: a success is 0, a run says its own number, and
+        // any other error (a `codescout call` failure) leaves it NULL, which reads "not
+        // recorded", never "passed".
+        let exit = match result {
+            Ok(_) => Some(0),
+            Err(e) => e.downcast_ref::<RunExit>().map(|r| i64::from(r.code)),
+        };
 
         db::insert_record(
             &conn,
@@ -175,7 +182,11 @@ pub fn record_call(
             None,
             db::BufferLinkage::default(),
             None,
-            db::MeasurementLinkage::default(),
+            db::MeasurementLinkage {
+                command_exit: exit,
+                client_name: Some("door"),
+                ..db::MeasurementLinkage::default()
+            },
         )?;
         // Best effort: the row is written, so nothing here fails the call. The log is the one the
         // connection has open, so a symbolic link to the database gives the target's log; a
@@ -279,9 +290,30 @@ pub fn record_run(
     )
 }
 
-/// The result a finished run hands [`record_call`]: `Ok` for exit code 0, else an error that reads
-/// `exit code <N>: <reason>`, or `exit code <N>` when the reason is blank. The reason is one line
-/// (whitespace runs become one space) of at most 400 characters.
+/// The error a run that exits non-zero hands [`record_call`]. Its text is `exit code <N>: <reason>`,
+/// or `exit code <N>` when the reason is blank, and that text is what the row stores in
+/// `error_msg`. The type exists so that [`record_call`] reads the number from `code` and does not
+/// parse it back out of the text.
+#[derive(Debug)]
+pub struct RunExit {
+    pub code: i32,
+    pub reason: String,
+}
+
+impl std::fmt::Display for RunExit {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        if self.reason.is_empty() {
+            write!(f, "exit code {}", self.code)
+        } else {
+            write!(f, "exit code {}: {}", self.code, self.reason)
+        }
+    }
+}
+
+impl std::error::Error for RunExit {}
+
+/// The result a finished run hands [`record_call`]: `Ok` for exit code 0, else a [`RunExit`]. The
+/// reason is one line (whitespace runs become one space) of at most 400 characters.
 pub fn run_result(code: i32, reason: &str) -> anyhow::Result<Value> {
     if code == 0 {
         return Ok(serde_json::json!({ "code": 0 }));
@@ -293,11 +325,7 @@ pub fn run_result(code: i32, reason: &str) -> anyhow::Result<Value> {
         .chars()
         .take(REASON_CAP)
         .collect();
-    if reason.is_empty() {
-        Err(anyhow::anyhow!("exit code {code}"))
-    } else {
-        Err(anyhow::anyhow!("exit code {code}: {reason}"))
-    }
+    Err(anyhow::Error::new(RunExit { code, reason }))
 }
 
 /// The arguments of a run as its row keeps them. An argument of more than 1,000 characters is cut
@@ -347,6 +375,7 @@ mod tests {
         started_at: Option<String>,
         client_name: Option<String>,
         overflowed: i64,
+        command_exit: Option<i64>,
     }
 
     /// A root with a real `.codescout/usage.db` in it: the door writes only into a database a
@@ -374,7 +403,8 @@ mod tests {
         let mut stmt = conn
             .prepare(
                 "SELECT tool_name, outcome, error_msg, err_family, input_json, cc_session_id, \
-                 session_id, project_root, latency_ms, started_at, client_name, overflowed \
+                 session_id, project_root, latency_ms, started_at, client_name, overflowed, \
+                 command_exit \
                  FROM tool_calls ORDER BY id",
             )
             .unwrap();
@@ -392,6 +422,7 @@ mod tests {
                 started_at: r.get(9)?,
                 client_name: r.get(10)?,
                 overflowed: r.get(11)?,
+                command_exit: r.get(12)?,
             })
         })
         .unwrap()
@@ -455,7 +486,11 @@ mod tests {
         );
         assert_eq!(r.latency_ms, 7);
         assert_eq!(r.started_at.as_deref(), Some("2026-11-18 10:00:00.000"));
-        assert_eq!(r.client_name, None, "the door has no MCP client");
+        assert_eq!(
+            r.client_name.as_deref(),
+            Some("door"),
+            "the door names itself"
+        );
         assert_eq!(r.overflowed, 0);
     }
 
@@ -757,6 +792,61 @@ mod tests {
         assert_eq!(reason.chars().count(), 400, "{third}");
         assert!(!reason.contains('\n'), "{third}");
         assert!(reason.starts_with(&"a".repeat(200)), "{third}");
+    }
+
+    // mutation: store no exit, or store the code of one run on the row of another.
+    #[test]
+    fn a_run_stores_its_exit_code_in_command_exit() {
+        let dir = git_fixture();
+        for (code, reason) in [(2, "NOT DONE — x"), (1, "  "), (0, "")] {
+            record_run(
+                dir.path(),
+                "box",
+                &json!({}),
+                "2026-11-21 10:00:00.000",
+                1,
+                None,
+                &run_result(code, reason),
+            )
+            .unwrap();
+        }
+        let rows = rows(dir.path());
+        assert_eq!(
+            rows.iter().map(|r| r.command_exit).collect::<Vec<_>>(),
+            vec![Some(2), Some(1), Some(0)],
+            "{rows:?}"
+        );
+        assert_eq!(
+            rows[0].error_msg.as_deref(),
+            Some("exit code 2: NOT DONE — x")
+        );
+        assert_eq!(rows[1].error_msg.as_deref(), Some("exit code 1"));
+        assert_eq!(rows[2].error_msg, None);
+    }
+
+    // mutation: store 0 for every error, or NULL for a success.
+    #[test]
+    fn a_door_error_that_is_not_a_run_has_no_exit() {
+        let dir = fixture();
+        call(dir.path(), None, Err(anyhow::anyhow!("boom")));
+        call(dir.path(), None, Ok(json!({})));
+        let rows = rows(dir.path());
+        assert_eq!(rows[0].command_exit, None, "not recorded, never passed");
+        assert_eq!(rows[1].command_exit, Some(0));
+    }
+
+    // mutation: leave the client label out of the INSERT.
+    #[test]
+    fn a_door_row_names_the_door_as_its_client() {
+        let dir = fixture();
+        call(dir.path(), None, Ok(json!({})));
+        call(dir.path(), None, Err(anyhow::anyhow!("boom")));
+        let rows = rows(dir.path());
+        assert!(
+            rows.iter()
+                .all(|r| r.client_name.as_deref() == Some("door")),
+            "{rows:?}"
+        );
     }
 
     // mutation: return the arguments unchanged, or cut at a different length.
