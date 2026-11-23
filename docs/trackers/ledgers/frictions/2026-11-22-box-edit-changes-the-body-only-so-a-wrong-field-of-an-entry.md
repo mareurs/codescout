@@ -13,6 +13,8 @@ status_since: 2026-11-22
 tool: box
 ---
 
+Same request as [[2026-11-23-no-verb-of-the-adr-box-changes-a-field-of-an-entry-edit]], which carries the full text.
+
 ## Evidence (auto)
 
 - row 418101 · call:box debug/edit · - · 2026-11-22 23:20:06.059 · exit code 2: `needs` is not a key of `edit`; the keys are: old, new

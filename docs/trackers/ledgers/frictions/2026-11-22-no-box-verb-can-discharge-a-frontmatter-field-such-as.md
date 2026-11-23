@@ -13,6 +13,8 @@ status_since: 2026-11-22
 tool: box
 ---
 
+Same request as [[2026-11-23-no-verb-of-the-adr-box-changes-a-field-of-an-entry-edit]], which carries the full text.
+
 ## Evidence (auto)
 
 - row 413510 · call:box bugs/edit · - · 2026-11-22 16:23:17.129 · exit code 2: in entry `<project>/docs/trackers/ledgers/bugs/2026-11-22-some-section-verb-refusals-name-a-cause-that-is-false-for.md` of box `bugs`: `old_string` was not found 

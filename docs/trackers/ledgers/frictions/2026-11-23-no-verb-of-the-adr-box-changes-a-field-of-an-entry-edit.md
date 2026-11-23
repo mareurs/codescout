@@ -13,6 +13,8 @@ status_since: 2026-11-23
 tool: box adr edit
 ---
 
+Same request as [[2026-11-22-box-edit-changes-the-body-only-so-a-wrong-field-of-an-entry]] and [[2026-11-22-no-box-verb-can-discharge-a-frontmatter-field-such-as]]; this entry is the one that carries the full text, the other two close with it.
+
 Seen 2026-11-23 while closing the gate build-cache proposal. `codescout box adr edit <entry> {"fields":{"confidence":"medium"}}` and `... {"fields":{"revisit_by":"2026-12-14"}}` both end in `NOT DONE — `fields` is not a key of `edit`; the keys are: old, new`, and `--text confidence -` ends in the same refusal with `confidence`. The body of a decision in force can be edited (old/new worked), and `close` and `reaffirm` change status and anchors, but no verb changes a frontmatter field. Cases that need it in the adr box: a proposal whose revisit date must move (the date is only given at filing, and `close` drops it); a wrong `confidence` or `source` after filing; a `title` with a typo. Today the only way is a hand edit of the file, which skips the log line the verbs write. Same class as the general friction d71dc2b92470 (no box verb can discharge a frontmatter field such as unverified); this one adds the adr fields and that `add` does not take the JSON as @file either (`NOT DONE — unexpected argument(s): @<path>`). Wanted: an `edit` form that sets one declared field of the readme and writes the log line, or a `set <entry> <field> <value>` verb.
 
 ## Evidence (auto)
