@@ -28,7 +28,7 @@ status_since: 2026-11-23
 
 **Consequences:**
 - Easier: the first gate in a new worktree of a reused slot costs about a diff, not a full rebuild.
-- Harder: one more script to keep; one `sccache` server per run, which the wrapper stops at the end; the constant path `~/.cache/codescout-gate-canon/` is shared by every run of the wrapper, so two wrapper runs in two checkouts at the same time each have their own mount namespace (E10 ran two at the same time in two slots).
+- Harder: one more script to keep; one `sccache` server per run, which the wrapper stops at the end; the constant path `~/.cache/codescout-gate-canon/` is shared by every run of the wrapper, so two wrapper runs in two checkouts at the same time each have their own mount namespace. Not measured: E10 ran one wrapper run beside one plain run, never two wrapper runs at once.
 
 **Open points, kept on purpose:**
 - E10 had one red test in one wrapper run: `worktree_remove_script::the_worktree_remove_suite_passes`, case `stop_ends_a_c_compile_child_and_removes` (exit 5). The suite alone did not fail in 40 runs, 20 of them with the wrapper (E11). One failure in twelve wrapper test-lane runs is not explained, and it is not cleared.
