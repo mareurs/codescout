@@ -40,15 +40,15 @@ class SignaturesAreKeyedByTopic(unittest.TestCase):
         )
 
     def test_another_topics_heading_does_not_make_a_topic_measurable(self):
-        # `Querying with the librarian` is a tracker-conventions heading with rules. A guide of a
+        # `Filter Syntax` is a librarian heading with rules. A guide of a
         # DIFFERENT topic that happens to carry the same heading must not inherit them: under the
         # old heading-only key it did, and the run would have scored it with another topic's rules.
-        self._write("error-handling", "Querying with the librarian")
-        self._write("tracker-conventions", "Querying with the librarian")
+        self._write("error-handling", "Filter Syntax")
+        self._write("librarian", "Filter Syntax")
 
-        self.assertEqual(["tracker-conventions"], probe.topics_with_rules())
+        self.assertEqual(["librarian"], probe.topics_with_rules())
         self.assertIsNotNone(probe.refusal_for_topic("error-handling"))
-        self.assertIsNone(probe.refusal_for_topic("tracker-conventions"))
+        self.assertIsNone(probe.refusal_for_topic("librarian"))
 
     def test_a_heading_shared_by_two_topics_is_ruled_only_where_a_rule_is_keyed(self):
         probe.SECTION_SIGNATURES["error-handling"] = {}
@@ -89,7 +89,7 @@ class EveryRegisteredTopicIsAccountedFor(unittest.TestCase):
         for topic, why in probe.UNMEASURABLE_TOPICS.items():
             self.assertIn(topic, probe.TOPICS)
             self.assertTrue(
-                why.startswith(("NO POPULATION", "OUT OF SCOPE")),
+                why.startswith(("NO POPULATION", "OUT OF SCOPE", "NO SECTIONS")),
                 f"{topic}: a reason must open with its kind, got {why[:40]!r}",
             )
             self.assertGreater(len(why), 80, topic)
@@ -117,7 +117,10 @@ class EveryRegisteredTopicIsAccountedFor(unittest.TestCase):
         self.assertIn(probe.UNMEASURABLE_TOPICS["iron-laws-detail"], with_reason)
         # Twin: a ruled topic is not refused at all, so the reason cannot leak onto it.
         self.assertIsNone(probe.refusal_for_topic("librarian"))
-        self.assertIsNone(probe.refusal_for_topic("tracker-conventions"))
+        # And a topic with no signatures carries its own recorded reason, not another's.
+        why = probe.UNMEASURABLE_TOPICS["tracker-conventions"]
+        self.assertIn(why, probe.refusal_for_topic("tracker-conventions"))
+        self.assertNotIn(why, with_reason)
 
 
 class ScanUsesThePerTopicRules(unittest.TestCase):
