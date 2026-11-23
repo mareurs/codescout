@@ -6918,6 +6918,25 @@ fn keyless_flags_after_the_first_argument_are_taken_by_box() {
     assert_eq!(stdout, "Say hi.\n");
 }
 
+// A root verb is a script that parses its own flags: a flag that `box` does not know reaches it, so
+// the script says what it does not take, and the call costs the agent no extra step (adr
+// 2026-11-23-a-box-verb-does-what-the-agent-meant-and-says-what-it).
+#[test]
+fn a_root_verb_sees_a_flag_that_box_does_not_know() {
+    let fx = fixture();
+    runtime_box(
+        &fx,
+        &[(
+            "hello",
+            "\"\"\"Say hi.\"\"\"\nimport sys\nprint('args', sys.argv[1:])\n",
+        )],
+    );
+    let out = boxed(&fx, &["hello", "--foo", "x"]);
+    let stdout = text(&out.stdout);
+    assert_eq!(out.status.code(), Some(0), "{stdout}{}", text(&out.stderr));
+    assert!(stdout.contains("args ['--foo', 'x']"), "{stdout}");
+}
+
 // The root `check` reports the ledger's findings, then the four root findings and the box
 // candidates. `codescout box runtime check` keeps the ledger's own findings only.
 #[test]
