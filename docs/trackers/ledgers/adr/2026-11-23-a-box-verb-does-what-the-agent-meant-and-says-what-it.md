@@ -35,7 +35,7 @@ status_since: 2026-11-23
 
 **Still refused, and why:** a flag the verb has not, in a write (its value would be read as text and written); `--to` with `--to-file`; no entry, no target, an empty query, a date that is no `YYYY-MM-DD`, a second key of `new`, a status that fits none (nothing can be read); `--text` without field and source, `--anchor` without target (the content is the point); `reaffirm` of an archived decision (restore and supersede are two readings); `end`, which moves files to the archive; `flush`, which a hook calls. A name that is no verb (`box k adds`) is refused with the verbs the box has.
 
-**Not covered yet:** `promote` of an entry filed the same day with its default title (the key collides), and the unknown verb of a box. Both stay refusals until a reading is chosen.
+**Also built:** `promote` of an entry filed the same day takes the title of the source, so its key collides with the source; `steps` in `src/cli/boxes/promote.rs` files the target again once, titled by the source title and `(from <box>)`, and says so (b70a06a51). A `--title` that was given is never changed. **Refused on purpose:** the unknown verb of a box. The refusal names the verbs the box has, and a prefix or a case match would guess a name an agent got wrong, which costs more than the one line that lists them.
 
 ## Reaffirmed
 
