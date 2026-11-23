@@ -29,4 +29,4 @@ Seen 2026-11-23 while closing the gate build-cache proposal. `codescout box adr 
 
 ## Closed
 
-Fixed by 5f9f63a9e (box edit sets the title and the declared fields of an entry). Checked 2026-11-23: `codescout box adr edit <entry> {"fields":{"confidence":"low"}}` set the field, `{"fields":{"confidence":"medium"}}` set it back, and `git diff` of the entry was empty afterwards. The second half of this friction, that `add` does not take its JSON as @file, was not checked here.
+Fixed by 5f9f63a9e (box edit sets the title and the declared fields of an entry). Checked 2026-11-23: `codescout box adr edit <entry> {"fields":{"confidence":"low"}}` set the field, `{"fields":{"confidence":"medium"}}` set it back, and `git diff` of the entry was empty afterwards. The second half of this friction, that `add` does not take its JSON as @file, is fixed by 933b24ba5: `add`, `edit` and `supersede` read `@<path>`, pinned by the tests `add_takes_its_json_from_a_file_named_with_an_at_sign` and `edit_takes_its_json_from_a_file_named_with_an_at_sign`. The MCP route `memory(action="edit")` takes the same field form since a7621a18a.
