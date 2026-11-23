@@ -152,7 +152,7 @@ pub const CARD: &str = concat!(
     "  help [verb]   this card or one verb\n",
     "  decisions timeline supersede reaffirm (codescout box help decisions)\n",
     "<entry>: key or fragment of key/title.\n",
-    "Input: JSON arg/stdin, --text FIELD SOURCE (raw, - = stdin), --encoded (program JSON).\n",
+    "Input: JSON arg, @file (a file that holds the JSON) or stdin; --text FIELD SOURCE (raw, - = stdin), --encoded (program JSON).\n",
     "now, edit, close, promote, end print the git line to run and commit nothing. A linked worktree refuses writes.\n",
     "Exit 2: refused, nothing written (NOT DONE/NOT SHOWN). --json: one object.\n",
 );

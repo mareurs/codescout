@@ -15,8 +15,8 @@ use super::super::record::{
     changed_files, record_or_commit, say_not_recorded, Landing, Lock, Recorder, Step, Writes,
 };
 use super::{
-    changed, context_of, input_of, pending_answer, project_flag, refusal_of, refused, text_arg,
-    unknown_box, worktree_refusal, Flag, Refusal, Source,
+    changed, context_of, input_of, is_json_arg, pending_answer, project_flag, refusal_of, refused,
+    text_arg, unknown_box, worktree_refusal, Flag, Refusal, Source,
 };
 use crate::cli::hot_view::Outcome;
 use crate::cli::text_fields::TextArg;
@@ -153,7 +153,7 @@ fn rewrite_flags(verb: RewriteVerb, args: &[String]) -> Result<RewriteArgs, Stri
             }
         }
     }
-    if let Some(at) = rest.iter().position(|r| r.trim_start().starts_with('{')) {
+    if let Some(at) = rest.iter().position(|r| is_json_arg(r)) {
         a.json = Some(rest.remove(at).to_string());
     }
     if !rest.is_empty() {
@@ -1045,6 +1045,43 @@ mod tests {
         )
         .await;
         assert_eq!(out.code, 0, "{out:?}");
+    }
+
+    #[tokio::test]
+    async fn edit_takes_its_json_from_a_file_named_with_an_at_sign() {
+        let r = box_with_cache(GOAL_AND_NOW);
+        let door = FakeDoor::new(&r);
+        let dir = tempfile::TempDir::new().unwrap();
+        let file = dir.path().join("change.json");
+        std::fs::write(
+            &file,
+            r#"{"title": "Cache policy v2", "fields": {"revisit_by": "2026-12-14"}}"#,
+        )
+        .unwrap();
+        let arg = format!("@{}", file.display());
+
+        let (out, notes) = rewrite_as(
+            &door,
+            &rec("s1"),
+            "edit",
+            &["cache", arg.as_str()],
+            "",
+            false,
+        )
+        .await;
+
+        assert_eq!(out.code, 0, "{out:?} {notes}");
+        let updates: Vec<Value> = door
+            .calls()
+            .into_iter()
+            .filter(|c| c["action"] == "update")
+            .collect();
+        assert_eq!(updates.len(), 1, "one write: {updates:?}");
+        assert_eq!(
+            updates[0]["patch"],
+            json!({"title": "Cache policy v2", "extra": {"revisit_by": "2026-12-14"}}),
+            "the file gave the same change as the text would"
+        );
     }
 
     // mutation: `edit` with `title` or `fields` writes the body, or sends the fields outside `extra`.

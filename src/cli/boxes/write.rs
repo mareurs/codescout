@@ -269,6 +269,14 @@ pub(super) fn project_flag(verb: &str) -> String {
     )
 }
 
+/// Whether `arg` is the JSON slot of a write verb: the JSON itself (it starts with `{`) or the
+/// path of a file that holds it (it starts with `@`, as `codescout call` takes it). An entry named
+/// by a fragment that starts with `@` cannot be given as a bare argument.
+pub(super) fn is_json_arg(arg: &str) -> bool {
+    let t = arg.trim_start();
+    t.starts_with('{') || t.starts_with('@')
+}
+
 /// Read the arguments of `add`. A flag given twice, a flag without its value, `--project` (a flag
 /// of `box`, which goes before the key) and any other argument are refused.
 fn add_args(args: &[String]) -> Result<AddArgs, String> {
@@ -312,10 +320,7 @@ fn add_args(args: &[String]) -> Result<AddArgs, String> {
             }
         }
     }
-    if rest
-        .first()
-        .is_some_and(|r| r.trim_start().starts_with('{'))
-    {
+    if rest.first().is_some_and(|r| is_json_arg(r)) {
         a.json = Some(rest.remove(0).to_string());
     }
     if !rest.is_empty() {
@@ -329,6 +334,8 @@ fn parse_object(raw: &str, origin: &str) -> Result<Map<String, Value>, Refusal> 
     let value: Value = serde_json::from_str(raw).map_err(|e| Refusal {
         reason: if origin == "stdin" {
             format!("the input on stdin is not JSON ({e}); send one JSON object")
+        } else if let Some(path) = origin.strip_prefix('@') {
+            format!("the file `{path}` is not JSON ({e}); give one JSON object")
         } else {
             format!(
                 "the first argument starts with `{{` but is not JSON ({e}); give one JSON \
@@ -349,7 +356,18 @@ fn parse_object(raw: &str, origin: &str) -> Result<Map<String, Value>, Refusal> 
 fn input_of(src: &Source<'_>, stdin: &mut dyn Read) -> Result<Map<String, Value>, Refusal> {
     check_stdin_use(src.json_on_stdin, src.texts)?;
     let mut obj = match src.json {
-        Some(raw) => parse_object(raw, "argument")?,
+        Some(raw) => match raw.trim_start().strip_prefix('@') {
+            // A path: the file holds the JSON, as `codescout call` reads `@file`.
+            Some(path) => {
+                let text = std::fs::read_to_string(path).map_err(|e| {
+                    Refusal::new(format!(
+                        "cannot read the file `{path}` ({e}); give the path of a JSON file after `@`"
+                    ))
+                })?;
+                parse_object(&text, raw.trim_start())?
+            }
+            None => parse_object(raw, "argument")?,
+        },
         None if src.json_on_stdin => {
             let raw = read_source("-", stdin)?;
             if raw.trim().is_empty() {
@@ -807,7 +825,7 @@ fn decision_args(supersede: bool, args: &[String]) -> Result<DecisionArgs, Strin
             flag if flag.starts_with("--") => {
                 return Err(format!("`{flag}` is not a flag of `{name}`"));
             }
-            _ if supersede && arg.trim_start().starts_with('{') && a.json.is_none() => {
+            _ if supersede && is_json_arg(arg) && a.json.is_none() => {
                 a.json = Some(arg.to_string());
                 i += 1;
             }
@@ -1867,6 +1885,48 @@ mod tests {
         .await
         .unwrap();
         assert!(out.stdout.contains("is not a collection key"), "{out:?}");
+    }
+
+    #[tokio::test]
+    async fn add_takes_its_json_from_a_file_named_with_an_at_sign() {
+        let r = box_k(&["residual", "finding"], false);
+        let payload =
+            r#"{"entry_kind":"residual","title":"T","body":"b","fields":{"direction":"box"}}"#;
+        let want = json!({
+            "action": "create", "collection": "k", "kind": "residual", "title": "T", "body": "b",
+            "extra": {"direction": "box"},
+        });
+        let dir = tempfile::TempDir::new().unwrap();
+        let file = dir.path().join("entry.json");
+        std::fs::write(&file, payload).unwrap();
+        let arg = format!("@{}", file.display());
+
+        // The file stands for the JSON argument: the door sees the same call as with the text.
+        let door = FakeDoor::new(&r);
+        let (out, _) = add_through(&door, &[arg.as_str()], "", false).await;
+        assert_eq!(out.code, 0, "{out:?}");
+        assert_eq!(door.calls(), vec![want]);
+
+        // A file that is not there, and one that is not JSON, are refused and name the file;
+        // nothing reaches the door.
+        let missing = format!("@{}", dir.path().join("none.json").display());
+        let bad = dir.path().join("bad.json");
+        std::fs::write(&bad, "not json").unwrap();
+        let bad_arg = format!("@{}", bad.display());
+        for (arg, starts) in [
+            (missing.as_str(), "cannot read the file"),
+            (bad_arg.as_str(), "the file"),
+        ] {
+            let door = FakeDoor::new(&r);
+            let (out, _) = add_through(&door, &[arg], "", false).await;
+            assert_eq!(out.code, 2, "{arg}: {out:?}");
+            assert!(
+                out.stdout.starts_with(&format!("NOT DONE — {starts}")),
+                "{arg}: {out:?}"
+            );
+            assert!(out.stdout.contains(&arg[1..]), "names the file: {out:?}");
+            assert!(door.calls().is_empty(), "{arg}: {:?}", door.calls());
+        }
     }
 
     #[tokio::test]
