@@ -500,8 +500,8 @@ pub(super) enum WriteMode {
 pub(super) enum Content {
     /// The file's bytes, given whole; they carry no `id:` (entry and collection create).
     Rendered(String),
-    /// `write_new` builds the frontmatter from the [`NewArtifact`] fields plus `id: Some(id)`, and
-    /// appends `body` (plain create).
+    /// `write_new` builds the frontmatter from the [`NewArtifact`] fields plus `id: Some(id)` on the
+    /// old arm (none on the derived arm, O-1), and appends `body` (plain create).
     Compose { body: String },
 }
 
@@ -584,9 +584,11 @@ fn finalize_in_tx(
 ///
 /// Returns `{"id", "abs_path", "rel_path", "key"}`: `rel_path` is relative to the first managed
 /// root that holds the file (the git root in an ordinary session; see `written_location`) and
-/// `key` is the file's key, `null` when its name and the key space give none. On the derived path
-/// (`derived_checkout_for_result`) it is `{"key", "rel_path"}`, with `id` only where the key cannot
-/// address the file (`written_names`, E4c2-R6).
+/// `key` is the file's key, `null` when its name and the key space give none. On an opted-in
+/// checkout, unless `repo` is given, the derived arm writes ([`write_new_derived`]: the file first,
+/// then its row through `ensure_old_row`, E6b-R24). On the derived path
+/// (`derived_checkout_for_result`) the answer is `{"key", "rel_path"}`, with `id` only where the
+/// key cannot address the file (`written_names`, E4c2-R6).
 pub(super) async fn write_new(
     ctx: &ToolContext,
     repo: Option<&str>,
@@ -594,7 +596,12 @@ pub(super) async fn write_new(
     mode: WriteMode,
 ) -> Result<Value> {
     let base_dir = resolve_base_dir(ctx, repo)?;
-
+    // E6b-R24: an opted-in checkout takes the derived arm, unless `repo` names the root, which can
+    // be another repository (the old arm, as E6a-R2).
+    let derived = match repo {
+        None => super::derived_writes_open(ctx)?,
+        Some(_) => None,
+    };
     // Prevention: refuse writing a temp-dir-rooted artifact into the real shared
     // catalog. See docs/issues/archive/2026-07-17-tmp-probe-artifacts-pollute-global-catalog.md.
     super::temp_write_guard::guard_temp_workspace_write(
@@ -611,9 +618,10 @@ pub(super) async fn write_new(
     let key_is_unique = art.key_is_unique;
     let full = base_dir.join(&rel_path);
     if full.exists() {
-        return Err(LibrarianRecoverableError::new(match mode {
-            WriteMode::Plain => format!("path exists: {}", full.display()),
-            WriteMode::Exclusive => format!("path exists: {rel_path}"),
+        // The derived arm names no absolute path (E4a-R10).
+        return Err(LibrarianRecoverableError::new(match (&mode, derived) {
+            (WriteMode::Plain, None) => format!("path exists: {}", full.display()),
+            _ => format!("path exists: {rel_path}"),
         }));
     }
     // `exists()` follows a link and answers `false` for a DANGLING one, which used to send a
@@ -638,12 +646,17 @@ pub(super) async fn write_new(
     let id = crate::librarian::ids::artifact_id_from_abs(&full);
     reject_reserved_extra_keys(art.extra, ExtraKeySurface::Create)?;
     // One owner per prefix per repository. Checked before anything is written, so a refusal
-    // leaves no second owner on disk for the next reindex to catalog.
-    crate::librarian::catalog::augmentation::refuse_taken_prefixes(
-        &ctx.catalog.lock().conn,
-        &full,
-        &crate::librarian::catalog::augmentation::claimed_prefixes(art.extra),
-    )?;
+    // leaves no second owner on disk for the next reindex to catalog. The derived arm reads the
+    // owners from the checkout's index, so a file the catalog has no row for still owns its prefix.
+    let prefixes = crate::librarian::catalog::augmentation::claimed_prefixes(art.extra);
+    match derived {
+        None => crate::librarian::catalog::augmentation::refuse_taken_prefixes(
+            &ctx.catalog.lock().conn,
+            &full,
+            &prefixes,
+        )?,
+        Some(project) => refuse_taken_prefixes_in_index(project, &full, &prefixes).await?,
+    }
     reject_body_leading_frontmatter(art.body_for_checks)?;
     // The project's own write-time requirements (`.codescout/requirements.toml`). Checked here, with the
     // other validators and BEFORE the file and the catalog row are written, so a refusal leaves neither.
@@ -675,7 +688,8 @@ pub(super) async fn write_new(
                 }
             }
             let fm = Frontmatter {
-                id: Some(id.clone()),
+                // O-1: the derived arm writes no `id:`, in the main checkout and in a worktree.
+                id: derived.is_none().then(|| id.clone()),
                 kind: Some(art.kind.clone()),
                 status: Some(art.status.clone()),
                 title: Some(art.title.clone()),
@@ -695,6 +709,17 @@ pub(super) async fn write_new(
     // row exists. Measured: `rel_path = ".codescout/project.toml"` was written.
     crate::config::protected_files::check_write(&full, &content)
         .map_err(|msg| anyhow::anyhow!(msg))?;
+    if let Some(project) = derived {
+        return write_new_derived(
+            ctx,
+            project,
+            &full,
+            &rel_path,
+            &content,
+            art.augment,
+            key_is_unique,
+        );
+    }
     let now = chrono::Utc::now().timestamp_millis();
     let row = ArtifactRow {
         id: id.clone(),
@@ -752,7 +777,7 @@ pub(super) async fn write_new(
                 // The file is this call's own: `write_new_utf8` published it only because the path
                 // was free. It goes, so a failed commit leaves neither row nor file; a file that
                 // cannot go is part of the error ([`commit_failed`]).
-                return Err(commit_failed(e, &full));
+                return Err(commit_failed(e.into(), &full, &full.display().to_string()));
             }
         }
         WriteMode::Exclusive => {
@@ -794,21 +819,153 @@ pub(super) async fn write_new(
     Ok(out)
 }
 
-/// The error of a plain create whose catalog commit failed with `commit` after `write_new_utf8`
-/// published `full`. The file is this call's own, so it is removed here; the commit error stays the
-/// cause. A file that is already gone (`NotFound`) needs no word. Any other failure of the removal
-/// leaves the file on disk with no catalog row, where nothing lists, records or commits it, so the
-/// message says so, names the file and carries the io error.
-fn commit_failed(commit: rusqlite::Error, full: &std::path::Path) -> anyhow::Error {
+/// The error of a create whose catalog write failed with `cause` after `write_new_utf8` published
+/// `full`. The file is this call's own, so it is removed here; `cause` stays the error. A file that
+/// is already gone (`NotFound`) needs no word. Any other failure of the removal leaves the file on
+/// disk with no catalog row, where nothing lists, records or commits it, so the message says so,
+/// names the file as `shown` (its absolute path on the old arm, its `rel_path` on the derived arm)
+/// and carries the io error.
+fn commit_failed(cause: anyhow::Error, full: &std::path::Path, shown: &str) -> anyhow::Error {
     match std::fs::remove_file(full) {
-        Ok(()) => commit.into(),
-        Err(removal) if removal.kind() == std::io::ErrorKind::NotFound => commit.into(),
-        Err(removal) => anyhow::Error::from(commit).context(format!(
-            "the catalog commit failed, and the new file {} stays on disk with no catalog row: \
-             it could not be removed ({removal}); remove it by hand before retrying",
-            full.display()
+        Ok(()) => cause,
+        Err(removal) if removal.kind() == std::io::ErrorKind::NotFound => cause,
+        Err(removal) => cause.context(format!(
+            "the catalog commit failed, and the new file {shown} stays on disk with no catalog row: \
+             it could not be removed ({removal}); remove it by hand before retrying"
         )),
     }
+}
+
+/// The derived arm of [`write_new`] (E6b-R24), once every refusal that needs no row has run: the
+/// file is published first with `write_new_utf8` (no clobber, in both write modes, so the first
+/// writer of a path wins and a loser writes no row), then rowed by [`record_created_row`] under the
+/// catalog lock. A failure after the publish removes the call's own file with no catalog lock held
+/// ([`commit_failed`]) and refuses naming `rel_path`; no text names an absolute path.
+///
+/// The row facts are read from the published file at its path below the git root (a monorepo
+/// subproject's file lies below the project folder), so the row holds the indexer's formula
+/// (`derive_metadata`), not the create's fields. The answer is `{"key", "rel_path"}`, with `id` (the
+/// row's) only where the key cannot address the file ([`super::written_names`]).
+fn write_new_derived(
+    ctx: &ToolContext,
+    project: &crate::librarian::current_project::CurrentProject,
+    full: &std::path::Path,
+    rel_path: &str,
+    content: &str,
+    augment: Option<&AugmentSpec>,
+    key_is_unique: bool,
+) -> Result<Value> {
+    let below_git_root = full
+        .strip_prefix(&project.git_root)
+        .map(|rel| crate::util::fs::RepoPath::from(rel).into_string())
+        .unwrap_or_else(|_| rel_path.to_string());
+    if let Err(e) = crate::util::fs::write_new_utf8(full, content) {
+        // `AlreadyExists` with the leaf present is a path another writer took first; any other
+        // `AlreadyExists` is a file where a directory is needed.
+        if e.kind() == std::io::ErrorKind::AlreadyExists && full.symlink_metadata().is_ok() {
+            return Err(LibrarianRecoverableError::new(format!(
+                "path exists: {rel_path}"
+            )));
+        }
+        // The io error can name an absolute path: it is logged, and only its kind is shown.
+        tracing::warn!("doc(create) could not write {rel_path}: {e}");
+        return Err(LibrarianRecoverableError::with_hint(
+            format!("could not write {rel_path}; nothing was written"),
+            format!("The file system answered: {}.", e.kind()),
+        ));
+    }
+
+    // From here the file is this call's own: `write_new_utf8` published it only because the path
+    // was free.
+    let recorded = super::old_row::OldRowFacts::read(ctx, full, &below_git_root, "generated")
+        .and_then(|facts| {
+            let mut cat = ctx.catalog.lock();
+            record_created_row(&mut cat, ctx, project, &facts, augment)
+        });
+    let id = match recorded {
+        Ok(id) => id,
+        Err(e) => {
+            // `ensure_old_row`'s refusals name the file by its path already; any other failure is
+            // given the name here.
+            let e = if e.downcast_ref::<LibrarianRecoverableError>().is_some() {
+                e
+            } else {
+                e.context(format!(
+                    "recording the new file {rel_path} in the catalog failed"
+                ))
+            };
+            return Err(commit_failed(e, full, rel_path));
+        }
+    };
+
+    // Asked after the write, with no catalog lock held (the names may run git): neither answer can
+    // refuse it.
+    let names = super::written_names(ctx, project, full, key_is_unique)
+        .unwrap_or_else(|| super::derived_read::DocNames::new(below_git_root, None).unsure());
+    let mut out = serde_json::Map::new();
+    out.insert("id".into(), json!(id));
+    names.put(&mut out);
+    Ok(Value::Object(out))
+}
+
+/// The row work of a derived create, on the catalog the caller holds and with no transaction open
+/// (E6b-R17, R19): [`super::old_row::ensure_old_row`] (its own transaction), then the augmentation
+/// and the registration in one short transaction ([`finalize_in_tx`]). When the second fails, a row
+/// the first inserted is taken back (`artifact::delete_inserted`); a row it found or forked names a
+/// file that existed before and stays. Returns the row's id.
+fn record_created_row(
+    cat: &mut crate::librarian::catalog::Catalog,
+    ctx: &ToolContext,
+    project: &crate::librarian::current_project::CurrentProject,
+    facts: &super::old_row::OldRowFacts,
+    augment: Option<&AugmentSpec>,
+) -> Result<String> {
+    let ensured = super::old_row::ensure_old_row(cat, ctx, facts)?;
+    let finalized = (|| -> Result<()> {
+        let tx = cat.conn.unchecked_transaction()?;
+        finalize_in_tx(cat, &ensured.id, augment, Some(project))?;
+        tx.commit()?;
+        Ok(())
+    })();
+    let Err(e) = finalized else {
+        return Ok(ensured.id);
+    };
+    if let super::old_row::RowMade::Inserted(row) = &ensured.made {
+        if let Err(back) = artifact::delete_inserted(cat, row) {
+            return Err(e.context(format!(
+                "the new catalog row could not be taken back either ({back:#})"
+            )));
+        }
+    }
+    Err(e)
+}
+
+/// [`crate::librarian::catalog::augmentation::refuse_taken_prefixes`] for the derived arm
+/// (E6b-R24): the owners are the documents of `project`'s index that declare a prefix, read from
+/// their files under the git root (`prefix_owners_among`), so a file the old catalog has no row
+/// for still owns its prefix; each owner is named below the git root. A claim of the shared family
+/// alone reads no index, so such a create writes on an index that cannot be read.
+async fn refuse_taken_prefixes_in_index(
+    project: &crate::librarian::current_project::CurrentProject,
+    declaring: &std::path::Path,
+    prefixes: &[String],
+) -> Result<()> {
+    use crate::librarian::catalog::augmentation;
+    if !augmentation::claims_an_owned_prefix(prefixes) {
+        return Ok(());
+    }
+    let git_root = project.git_root.clone();
+    let paths = super::get_derived::read_fresh(project, move |fresh| {
+        Ok(crate::librarian::derived::query::documents(&fresh.conn)?
+            .into_iter()
+            .map(|doc| git_root.join(doc.rel_path))
+            .collect::<Vec<_>>())
+    })
+    .await?;
+    let owners = augmentation::prefix_owners_among(paths, &project.git_root)?;
+    augmentation::refuse_taken_prefixes_among(&owners, declaring, prefixes, &|owner| {
+        super::update::shown_below(&project.git_root, owner)
+    })
 }
 
 /// Shape an exclusive create's failure for the caller. A clash with an existing row, or a file
@@ -2058,13 +2215,13 @@ mod tests {
         let full = tmp.path().join("x.md");
         std::fs::write(&full, "new").unwrap();
 
-        let err = commit_failed(a_failed_commit(), &full);
+        let err = commit_failed(a_failed_commit().into(), &full, &full.display().to_string());
         assert!(!full.exists(), "the file is removed");
         assert!(err.downcast_ref::<rusqlite::Error>().is_some(), "{err:#}");
         assert!(!format!("{err:#}").contains("stays on disk"), "{err:#}");
 
         // The file is gone already: the same, with no word of a removal.
-        let err = commit_failed(a_failed_commit(), &full);
+        let err = commit_failed(a_failed_commit().into(), &full, &full.display().to_string());
         assert!(err.downcast_ref::<rusqlite::Error>().is_some(), "{err:#}");
         assert!(!format!("{err:#}").contains("stays on disk"), "{err:#}");
     }
@@ -2088,7 +2245,7 @@ mod tests {
             return;
         }
 
-        let err = commit_failed(a_failed_commit(), &full);
+        let err = commit_failed(a_failed_commit().into(), &full, &full.display().to_string());
 
         assert!(
             full.exists(),

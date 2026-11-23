@@ -1100,7 +1100,7 @@ struct CatalogProbe<'a> {
 
 /// `stored` (an `abs_path` as the catalog spells it) shown below `root`; a path outside `root`
 /// is shown by its file name, so no refusal of the derived arm names an absolute path.
-fn shown_below(root: &std::path::Path, stored: &str) -> String {
+pub(super) fn shown_below(root: &std::path::Path, stored: &str) -> String {
     let root = crate::util::fs::RepoPath::from(root).into_string();
     match stored.strip_prefix(root.trim_end_matches('/')) {
         Some(rest) if rest.starts_with('/') => rest.trim_start_matches('/').to_string(),

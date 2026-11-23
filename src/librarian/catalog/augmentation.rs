@@ -1480,13 +1480,24 @@ pub(crate) fn prefix_owners_under(
     let paths: Vec<String> = stmt
         .query_map([], |r| r.get(0))?
         .collect::<rusqlite::Result<_>>()?;
+    prefix_owners_among(paths.into_iter().map(std::path::PathBuf::from), root)
+}
+
+/// [`prefix_owners_under`] over the documents at `paths` instead of the catalog's rows: every
+/// prefix the files under `root` among them declare, mapped to the declaring paths (spelled as the
+/// catalog spells an `abs_path`). The derived arm passes the documents of the checkout's index, so a
+/// file the catalog has no row for still owns its prefix.
+pub(crate) fn prefix_owners_among(
+    paths: impl IntoIterator<Item = std::path::PathBuf>,
+    root: &std::path::Path,
+) -> Result<std::collections::BTreeMap<String, Vec<String>>> {
     let mut owners: std::collections::BTreeMap<String, Vec<String>> = Default::default();
     let door = crate::librarian::read_door::ReadDoor::new(vec![root.to_path_buf()]);
     for path in paths {
-        if !std::path::Path::new(&path).starts_with(root) {
+        if !path.starts_with(root) {
             continue;
         }
-        let Ok(text) = door.text(std::path::Path::new(&path)) else {
+        let Ok(text) = door.text(&path) else {
             continue;
         };
         // Cheap pre-filter: nearly every artifact declares neither key, and a YAML parse per
@@ -1498,6 +1509,7 @@ pub(crate) fn prefix_owners_under(
             .ok()
             .and_then(|(fm, _)| fm);
         let Some(fm) = fm else { continue };
+        let path = crate::util::fs::RepoPath::from(&path).into_string();
         for prefix in claimed_prefixes(&fm.extra) {
             let list = owners.entry(prefix).or_default();
             if !list.contains(&path) {
@@ -1539,6 +1551,34 @@ pub(crate) fn refuse_taken_prefixes_shown(
     prefixes: &[String],
     show: &dyn Fn(&str) -> String,
 ) -> Result<()> {
+    if !claims_an_owned_prefix(prefixes) {
+        return Ok(());
+    }
+    let dir = declaring.parent().unwrap_or(std::path::Path::new("."));
+    let root = crate::librarian::current_project::lookup_git_root(dir)
+        .unwrap_or_else(|| dir.to_path_buf());
+    let owners = prefix_owners_under(conn, &root)?;
+    refuse_taken_prefixes_among(&owners, declaring, prefixes, show)
+}
+
+/// Whether `prefixes` hold a claim with one owner per repository: a prefix outside
+/// [`SHARED_ENTRY_PREFIXES`]. Only such a claim needs the owners read; an uncitable prefix is never
+/// a shared one, so it counts too.
+pub(crate) fn claims_an_owned_prefix(prefixes: &[String]) -> bool {
+    prefixes
+        .iter()
+        .any(|p| !SHARED_ENTRY_PREFIXES.contains(&p.as_str()))
+}
+
+/// [`refuse_taken_prefixes_shown`] against `owners` already read ([`prefix_owners_under`] over the
+/// catalog's rows, or [`prefix_owners_among`] over a derived index's documents): the same refusals
+/// and texts, each owner named by `show(owner)`. Reads nothing.
+pub(crate) fn refuse_taken_prefixes_among(
+    owners: &std::collections::BTreeMap<String, Vec<String>>,
+    declaring: &std::path::Path,
+    prefixes: &[String],
+    show: &dyn Fn(&str) -> String,
+) -> Result<()> {
     let uncitable: Vec<&String> = prefixes
         .iter()
         .filter(|p| !crate::util::librarian_guard::is_citable_entry_prefix(p))
@@ -1552,10 +1592,6 @@ pub(crate) fn refuse_taken_prefixes_shown(
     if claimed.is_empty() {
         return Ok(());
     }
-    let dir = declaring.parent().unwrap_or(std::path::Path::new("."));
-    let root = crate::librarian::current_project::lookup_git_root(dir)
-        .unwrap_or_else(|| dir.to_path_buf());
-    let owners = prefix_owners_under(conn, &root)?;
     // The catalog's WRITE normalization, so any spelling a caller passes compares equal to
     // the stored row. Raw `to_string_lossy` was native on Windows (`C:\…\docs/x.md`)
     // against an all-forward-slash `abs_path`, and refused an owner as a conflict with
@@ -1579,7 +1615,7 @@ pub(crate) fn refuse_taken_prefixes_shown(
                     .filter(char::is_ascii_alphabetic)
                     .map(|c| c.to_ascii_uppercase())
                     .collect();
-                let free = free_prefix_suggestions(&letters, &owners);
+                let free = free_prefix_suggestions(&letters, owners);
                 format!(
                     "instead of `{p}`: {}",
                     free.iter()
@@ -1636,7 +1672,7 @@ pub(crate) fn refuse_taken_prefixes_shown(
     let suggestions = taken
         .iter()
         .map(|(p, _)| {
-            let free = free_prefix_suggestions(p, &owners);
+            let free = free_prefix_suggestions(p, owners);
             format!(
                 "instead of `{p}`: {}",
                 free.iter()

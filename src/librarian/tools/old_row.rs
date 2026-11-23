@@ -238,8 +238,6 @@ pub(crate) struct EnsuredRow {
 ///
 /// In every case a declared sidecar is attached when the row has no augmentation
 /// ([`attach_declared_augmentation`]).
-// The typed verbs of E6b (Tasks 8 to 14) are its first callers.
-#[allow(dead_code)]
 pub(crate) fn ensure_old_row(
     cat: &mut Catalog,
     ctx: &ToolContext,

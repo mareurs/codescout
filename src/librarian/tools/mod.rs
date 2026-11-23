@@ -1115,6 +1115,10 @@ mod update_derived_tests;
 #[cfg(test)]
 mod delete_derived_tests;
 
+/// The derived arm of `doc(create)`: the file first, then its row through `ensure_old_row`.
+#[cfg(test)]
+mod create_derived_tests;
+
 /// The dispatcher's write actions, by a main-checkout id in a worktree session, name the id passed.
 #[cfg(test)]
 mod artifact_requested_id_tests;
