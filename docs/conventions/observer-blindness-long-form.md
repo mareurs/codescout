@@ -34,9 +34,15 @@ prevented none of the four. A standing policy caught one.
 3. **The check that runs when nobody is worried.** Best shape is making the correct path end in a
    safe state, so compliance leaves nothing armed (`73066479` — the lean lane runs third precisely
    so the gate cannot be *followed correctly* and still arm the next session). Next best is an
-   unconditional policy tied to a trigger that happens anyway. And for any published claim, ship its
-   **derivation** rather than its value, so a reader re-checks it instead of re-deriving it under a
-   counting rule of their own choosing. **And ship its POPULATION in the same place.** A bound
+   unconditional policy tied to a trigger that happens anyway. For a durable claim, first **state a
+   property, not a measurement**, wherever a property will carry the argument: a property holds on
+   every corpus and cannot expire, while a dated count expires with its credential intact — the
+   date, the method and the word *verified* are the most quotable part of the sentence, so they
+   survive copying and foreclose the re-check (`docs/trackers/claim-decay.md` DC-6: a test's
+   justification counted a corpus, and the corpus moved 38 hours later). Where only a measurement
+   will do, ship its **derivation** rather than its value, so a reader re-checks it instead of
+   re-deriving it under a counting rule of their own choosing. **And ship its POPULATION in the
+   same place.** A bound
    that lives in the *enforcement* layer — a test module header, a gate script, a hook — is
    correctly published to an audience that never reads the number, and the author cannot perceive
    the gap because they are the party holding the bound. So when a tracker's number and its scope

@@ -17,9 +17,43 @@ topic: how to change a hook, a gate or a refusal
 # Changing an enforcement gate — the procedure
 
 **Audience:** anyone about to add, tighten, loosen or reword a hook, a pre-commit check, a CI test
-that refuses something, or a refusal message. The principle behind it is
-`docs/adrs/2026-10-16-a-rule-lives-where-the-agent-already-acts.md`. This page is the order of work.
+that refuses something, or a refusal message. The principle behind it is the next section. The
+rest of this page is the order of work.
 Each step carries the failure that earned it, from the 2026-10-16 attempt to tighten `CHECK 3` of
+`scripts/pre-commit-ledger-counts.py`.
+
+## The principle: a rule lives where the agent already acts
+
+A rule changes what an agent does only if the agent meets it at the moment it acts. So a rule
+lives in the channel the agent already reads at that moment. Choose the channel from the table,
+and use prose last.
+
+| Channel | Fires | Context cost | Enforces | Use it for |
+|---|---|---|---|---|
+| A refusal in the write path, inside an existing tool, with the remedy | at the write | none unless violated | yes | an invariant of one artifact |
+| The template the agent fills | at authoring | none | no, but followed | the structure |
+| Project config read by the write path | at the write | none | — | the policy, so the mechanism stays generic |
+| A one-file CI test | at push | none | yes, and `--no-verify` cannot skip it | doors the write path cannot see: a native `Write`, a `cp` |
+| A commit hook | at commit | none | bypassable | an invariant across two artifacts, and only until it is restructured into one |
+| Prose in `CLAUDE.md` or a guide | never | every session | no | the reason, never the rule |
+
+- An invariant of **one** artifact is checked at the write path, and again in a one-file CI test.
+- A rule about **two** artifacts, such as a count and its member, is a design smell. Restructure so
+  the fact lives in one artifact, and use a hook only until then.
+- Every refusal prints the remedy and the valid values. The text costs context only when the
+  mistake is made. Step 5 makes the text and the check one thing.
+- Prose may explain why. It never carries the rule.
+- The policy is data. The server holds only the generic mechanism, so a project that uses codescout
+  is not given this repository's conventions.
+
+**Why:** a new tool or parameter adds its description to the context of every session of every
+project; a refusal adds text only to the session that makes the mistake. And the channels were
+measured on 2026-10-16: a prose mandate with no trigger had 0 uptake across 77 dated claims; a rule
+stated only in a refusal drifted (the `**Members:**` refusal named one shape, the check tested a
+substring, and a replay found at least four shapes in use); the `## Summary`, `## References` and
+`## Resume` headings of the bug template were present in 84% to 96% of 1,131 bug files. The first
+use is `.codescout/requirements.toml`: the policy, read at `doc(create)` by the generic mechanism in
+`src/librarian/requirements.rs`, and mirrored for the files that bypass that door by CHECK 3 of
 `scripts/pre-commit-ledger-counts.py`.
 
 ## 0. Look for the instrument before you measure

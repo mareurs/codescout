@@ -206,3 +206,20 @@ premise that every addition falsifies.
   rots into false coverage if the fix is abandoned. Remove the marker in the fix commit. A
   `///` doc comment does not count: an observer reading a red never sees it. Record and
   derivation → `docs/issues/2026-09-14-a-reproduction-first-red-is-a-true-red-no-observer-can-attribute.md`.
+- **A plausible value is not a verification: before an irreversible or outward-facing step, verify
+  with an instrument that can tell "checked and clean" from "did not check that".** A zero invites a
+  second look; a confident, non-empty value suppresses one. So the failure grows with diligence: the
+  person who skips the check stays uncertain, and the person who runs the wrong one gains false
+  confidence and stops searching. Three clauses. **State the question first, and use an instrument
+  whose output could differ between the two answers you care about** — `git diff --cached --stat`
+  cannot vary with authorship, so it is no evidence about whose lines you commit. **Prefer the
+  instrument that reads the artifact you are about to act on** — `git diff --cached` reads the index
+  that becomes the commit; a working-tree read can be raced by a peer, and mtimes record your own
+  `touch`. **A result that looks the same as "the work did not run" needs a completion marker before
+  it counts** — a cached green, a mid-run total and a test filter that matched nothing are each
+  byte-identical to the real result; without the marker (`test exit=`, a forced recheck, a non-zero
+  match count) the answer is *unknown*, never *clean*. Where two instruments cost the same, prefer
+  the one that can return an error: its silence is informative. Measured 2026-08-30, in one day
+  across four sessions: a green `cargo test` (4819 passed) on a tree where `clippy -D warnings`
+  exits 101; a mid-run log reading `passed: 4686` of a 4819-test run; and a `--stat` check that ran
+  and passed while two of a peer's lines went into `7930e0b70` under the wrong author.
