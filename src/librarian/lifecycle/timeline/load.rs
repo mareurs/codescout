@@ -184,6 +184,27 @@ impl DocSet {
         }
     }
 
+    /// The document a supersession chain follows for `key`: the document of [`DocSet::doc_of`] when
+    /// the key names one document, and when other files (a plan, a spec) share the key's stem, the
+    /// one decision among the loaded documents it names. `None` when the key names no loaded
+    /// document, or when it names several decisions or none of them. A reader of a supersession
+    /// chain needs this, because a decision is often named like the plan it carries out, and a
+    /// refusal of the shared key would end the walk as a dangling link does.
+    pub fn decision_of(&self, key: &Key) -> Option<&Doc> {
+        match self.index.resolve(key) {
+            Resolution::One(path) => self.docs.get(path),
+            Resolution::Many(paths) => {
+                let mut decisions = paths
+                    .into_iter()
+                    .filter_map(|path| self.docs.get(path))
+                    .filter(|doc| DocSet::is_decision(doc));
+                let first = decisions.next()?;
+                decisions.next().is_none().then_some(first)
+            }
+            Resolution::None => None,
+        }
+    }
+
     /// Why the file at `path` could not be read, when the loader tried and failed.
     pub fn unreadable(&self, path: &str) -> Option<&str> {
         self.unreadable.get(path).map(String::as_str)

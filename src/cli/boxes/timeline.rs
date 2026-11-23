@@ -705,8 +705,7 @@ impl Row {
             ItemKind::SupersededBy { by } => What::SupersededBy {
                 by: by.to_string(),
                 by_box: set
-                    .doc_of(by)
-                    .ok()
+                    .decision_of(by)
                     .and_then(|d| d.placement.as_ref())
                     .map(|p| p.collection.to_string()),
             },
@@ -1492,6 +1491,66 @@ mod tests {
         assert_eq!(json["items"][2]["kind"], "superseded_by");
         assert_eq!(json["items"][2]["by_box"], "b");
         assert_eq!(json["items"][1]["from"], "open");
+    }
+
+    // mutation: `Row::of` finds the successor with `doc_of`, which refuses a key that a plan shares.
+    #[test]
+    fn a_supersession_keeps_the_box_of_a_successor_whose_key_is_also_a_plan_stem() {
+        let all = [
+            (
+                path("a", "2026-11-01-old"),
+                decision(
+                    "Old",
+                    "superseded",
+                    "2026-11-01",
+                    "closed: 2026-11-10\n",
+                    "**Superseded by:** [[2026-11-10-new]]",
+                ),
+            ),
+            (
+                path("b", "2026-11-10-new"),
+                decision(
+                    "New",
+                    "open",
+                    "2026-11-10",
+                    "",
+                    "**Supersedes:** [[2026-11-01-old]]",
+                ),
+            ),
+            (
+                "docs/plans/2026-11-10-new.md".to_string(),
+                "---\ntitle: plan\n---\nthe plan\n".to_string(),
+            ),
+        ];
+        let loaded = set(&all);
+        // In a real `timeline --entry` the plan is in the index and never loaded.
+        let mut unloaded = loaded.clone();
+        unloaded.docs.retain(|p, _| !p.starts_with("docs/plans/"));
+        for (docs, how) in [(loaded, "loaded"), (unloaded, "indexed only")] {
+            let new = Key::parse("2026-11-10-new").unwrap();
+            assert!(
+                docs.doc_of(&new).is_err(),
+                "the setup ({how}): the successor's key names two files"
+            );
+            let rows: Vec<Row> = judge::items(&docs, None, None)
+                .iter()
+                .map(|i| Row::of(&docs, i))
+                .collect();
+            let text = timeline_text(&Span::Everything, None, &rows);
+            assert!(
+                text.contains("superseded by [[2026-11-10-new]] (b)\n"),
+                "{how}: {text}"
+            );
+            let json = timeline_json(&Span::Everything, None, &rows);
+            let by: Vec<&Value> = json["items"]
+                .as_array()
+                .unwrap()
+                .iter()
+                .filter(|i| i["kind"] == "superseded_by")
+                .collect();
+            assert_eq!(by.len(), 1, "{how}: {json}");
+            assert_eq!(by[0]["by_box"], "b", "{how}");
+        }
     }
 
     #[test]

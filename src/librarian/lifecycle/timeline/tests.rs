@@ -604,12 +604,10 @@ fn chain_runs_oldest_first_through_both_labels() {
     assert_eq!(successor(docs.doc_of(&k("2026-11-09-n")).unwrap()), None);
 }
 
-// mutation: `chain` resolves a key with `doc_of`, which refuses a key that other files share.
-#[test]
-fn chain_follows_decisions_whose_keys_are_also_a_plan_files_stem() {
-    // m supersedes o1; n supersedes m. A plan file shares the stem of each of the three decisions,
-    // so each key names two documents.
-    let docs = set(&[
+/// m supersedes o1; n supersedes m. A plan file shares the stem of each of the three decisions, so
+/// each key names two documents.
+fn plan_stem_chain_set() -> DocSet {
+    set(&[
         (
             &p("2026-11-01-o1"),
             &dec(
@@ -644,7 +642,14 @@ fn chain_follows_decisions_whose_keys_are_also_a_plan_files_stem() {
             "docs/plans/2026-11-09-n.md",
             "---\ntitle: plan\n---\nthe plan\n",
         ),
-    ]);
+    ])
+}
+
+// mutation: `chain` resolves a key with `doc_of`, which refuses a key that other files share; or
+// `decision_of` picks a document that is not a decision (the plan loaded here is one).
+#[test]
+fn chain_follows_decisions_whose_keys_are_also_a_plan_files_stem() {
+    let docs = plan_stem_chain_set();
     for key in ["2026-11-01-o1", "2026-11-05-m", "2026-11-09-n"] {
         assert!(
             matches!(docs.index.resolve(&k(key)), Resolution::Many(_)),
@@ -657,7 +662,36 @@ fn chain_follows_decisions_whose_keys_are_also_a_plan_files_stem() {
     }
 }
 
-// mutation: `decision_of` picks a document that is not a decision, or one of two decisions.
+// mutation: `decision_of` requires every path a key names to be loaded (the `filter_map` drop of
+// unloaded paths becomes a collect into `Option<Vec<_>>`). In a real `timeline --entry` the plan
+// files are in the index and never loaded.
+#[test]
+fn chain_follows_decisions_whose_plan_stem_files_are_indexed_but_not_loaded() {
+    let mut docs = plan_stem_chain_set();
+    docs.docs.retain(|path, _| !path.starts_with("docs/plans/"));
+    for key in ["2026-11-01-o1", "2026-11-05-m", "2026-11-09-n"] {
+        assert!(
+            matches!(docs.index.resolve(&k(key)), Resolution::Many(_)),
+            "the setup: {key} is ambiguous"
+        );
+        assert!(
+            matches!(docs.doc_of(&k(key)), Err(Resolution::Many(_))),
+            "the setup: {key} is refused by doc_of"
+        );
+    }
+    assert_eq!(
+        docs.docs.len(),
+        3,
+        "the setup: only the decisions are loaded"
+    );
+    let want = vec![k("2026-11-01-o1"), k("2026-11-05-m"), k("2026-11-09-n")];
+    for from in ["2026-11-01-o1", "2026-11-05-m", "2026-11-09-n"] {
+        assert_eq!(chain(&docs, &k(from)), want, "from {from}");
+    }
+}
+
+// mutation: the uniqueness check of `decision_of` is removed (it takes the first decision of a key
+// that names two).
 #[test]
 fn chain_stops_at_a_key_that_names_two_decisions() {
     // `2026-11-05-m` exists in two boxes: the walk cannot tell which one n replaced.

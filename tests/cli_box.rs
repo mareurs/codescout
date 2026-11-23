@@ -2898,6 +2898,103 @@ fn timeline_entry_follows_a_chain_across_two_boxes() {
         text(&out.stdout)
     );
 }
+/// Three decisions in a chain over two boxes (`a` -> `b` -> `a`), and a plan file under
+/// `docs/superpowers/plans/` that shares the stem of each of them.
+fn plan_stem_chain_repo() -> Fixture {
+    let fx = repo_fixture();
+    put(&fx, "docs/trackers/ledgers/a/readme.md", DECISION_BOX);
+    put(&fx, "docs/trackers/ledgers/b/readme.md", DECISION_BOX);
+    put(
+        &fx,
+        "docs/trackers/ledgers/a/2026-11-01-old.md",
+        &decision_file(
+            "Old",
+            "superseded",
+            "2026-11-01",
+            &superseded_on("2026-11-01", "2026-11-05"),
+            "**Superseded by:** [[2026-11-05-mid]]",
+        ),
+    );
+    put(
+        &fx,
+        "docs/trackers/ledgers/b/2026-11-05-mid.md",
+        &decision_file(
+            "Mid",
+            "superseded",
+            "2026-11-05",
+            &superseded_on("2026-11-05", "2026-11-09"),
+            "**Supersedes:** [[2026-11-01-old]]\n\n**Superseded by:** [[2026-11-09-new]]",
+        ),
+    );
+    put(
+        &fx,
+        "docs/trackers/ledgers/a/2026-11-09-new.md",
+        &decision_file(
+            "New",
+            "open",
+            "2026-11-09",
+            "",
+            "**Supersedes:** [[2026-11-05-mid]]",
+        ),
+    );
+    for stem in ["2026-11-01-old", "2026-11-05-mid", "2026-11-09-new"] {
+        put(
+            &fx,
+            &format!("docs/superpowers/plans/{stem}.md"),
+            "# the plan\n\nWhat the decision carries out.\n",
+        );
+    }
+    commit_all(&fx);
+    fx
+}
+
+#[test]
+fn timeline_entry_follows_a_chain_whose_keys_are_also_plan_file_stems() {
+    let fx = plan_stem_chain_repo();
+    let chain = "[[2026-11-01-old]] -> [[2026-11-05-mid]] -> [[2026-11-09-new]]";
+    for (boxname, entry) in [
+        ("a", "2026-11-01-old"),
+        ("b", "2026-11-05-mid"),
+        ("a", "2026-11-09-new"),
+    ] {
+        let out = boxed(&fx, &[boxname, "timeline", "--entry", entry]);
+        let shown = text(&out.stdout);
+        assert_eq!(out.status.code(), Some(0), "{shown}{}", text(&out.stderr));
+        assert!(
+            shown.starts_with(&format!("timeline: chain {chain}: 7 items\n")),
+            "from {entry}: {shown}"
+        );
+        // The row of a supersession names the box of its successor, though a plan shares the key.
+        assert!(
+            shown.contains("(a) superseded by [[2026-11-05-mid]] (b)\n"),
+            "from {entry}: {shown}"
+        );
+        assert!(
+            shown.contains("(b) superseded by [[2026-11-09-new]] (a)\n"),
+            "from {entry}: {shown}"
+        );
+        let out = boxed(&fx, &[boxname, "timeline", "--entry", entry, "--json"]);
+        let v: serde_json::Value =
+            serde_json::from_str(&text(&out.stdout)).expect("one JSON object");
+        let items = v["items"].as_array().expect("items");
+        assert_eq!(items.len(), 7, "from {entry}: {v}");
+        let by_box: Vec<(&str, &str)> = items
+            .iter()
+            .filter(|i| i["kind"] == "superseded_by")
+            .map(|i| {
+                (
+                    i["by"].as_str().unwrap(),
+                    i["by_box"].as_str().unwrap_or("-"),
+                )
+            })
+            .collect();
+        assert_eq!(
+            by_box,
+            vec![("2026-11-05-mid", "b"), ("2026-11-09-new", "a")],
+            "from {entry}: {v}"
+        );
+    }
+}
 
 #[test]
 fn the_root_decisions_and_timeline_cover_every_box_and_an_archived_stream() {

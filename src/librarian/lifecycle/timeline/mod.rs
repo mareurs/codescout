@@ -272,34 +272,15 @@ pub fn successor(doc: &Doc) -> Option<Key> {
     labelled_targets(doc, SUPERSEDED_BY).next().cloned()
 }
 
-/// The decision the key names: the document of [`DocSet::doc_of`] when the key names one, and when
-/// other files (a plan, a spec) share the key's stem, the one decision among the documents it names.
-/// `None` when the key names no loaded document, or when it names several decisions or none of them.
-/// A reader of a supersession chain needs this, because a decision is often named like the plan it
-/// carries out, and a refusal of the shared key would end the walk as a dangling link does.
-fn decision_of<'a>(set: &'a DocSet, key: &Key) -> Option<&'a Doc> {
-    match set.index.resolve(key) {
-        Resolution::One(path) => set.docs.get(path),
-        Resolution::Many(paths) => {
-            let mut decisions = paths
-                .into_iter()
-                .filter_map(|path| set.docs.get(path))
-                .filter(|doc| DocSet::is_decision(doc));
-            let first = decisions.next()?;
-            decisions.next().is_none().then_some(first)
-        }
-        Resolution::None => None,
-    }
-}
-
 /// What `key` replaced, what replaced it, and so on: predecessors through `**Supersedes:**`, then
-/// `key`, then successors through `**Superseded by:**`, oldest first, each key once. Only a key
-/// that names one decision is followed ([`decision_of`]: a plan that shares a decision's stem does
-/// not hide it), so a dangling or ambiguous link ends the walk there.
+/// `key`, then successors through `**Superseded by:**`, oldest first, each key once. A key that
+/// names one document is followed as before; when several documents share the key, the one
+/// decision among them is followed ([`DocSet::decision_of`]: a plan that shares a decision's stem
+/// does not hide it). A dangling or ambiguous link ends the walk there.
 pub fn chain(set: &DocSet, key: &Key) -> Vec<Key> {
     let mut seen: BTreeSet<Key> = BTreeSet::from([key.clone()]);
     let mut out = Vec::new();
-    let start = decision_of(set, key);
+    let start = set.decision_of(key);
     if let Some(doc) = start {
         predecessors(set, doc, &mut seen, &mut out);
     }
@@ -309,7 +290,7 @@ pub fn chain(set: &DocSet, key: &Key) -> Vec<Key> {
         if !seen.insert(next.clone()) {
             break;
         }
-        let Some(doc) = decision_of(set, &next) else {
+        let Some(doc) = set.decision_of(&next) else {
             break;
         };
         out.push(next);
@@ -324,7 +305,7 @@ fn predecessors(set: &DocSet, doc: &Doc, seen: &mut BTreeSet<Key>, out: &mut Vec
         if seen.contains(target) {
             continue;
         }
-        if let Some(older) = decision_of(set, target) {
+        if let Some(older) = set.decision_of(target) {
             seen.insert(target.clone());
             predecessors(set, older, seen, out);
             out.push(target.clone());
