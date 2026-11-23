@@ -276,14 +276,20 @@ fn unique_paths<'a, 'r>(
         .collect()
 }
 
-/// The paths a document's `**Superseded by:**` lines name that resolve to exactly one file.
+/// The paths a document's `**Superseded by:**` lines name. A key that several files share (a
+/// decision and a plan with one stem) names all of them: the reader of the chain picks the
+/// decision among them ([`DocSet::decision_of`]), so every one is loaded.
 fn successor_paths<'a>(doc: &Doc, index: &'a KeyIndex) -> Vec<&'a str> {
-    unique_paths(
-        doc.relations
-            .iter()
-            .filter(|r| r.label.eq_ignore_ascii_case(SUPERSEDED_BY)),
-        index,
-    )
+    doc.relations
+        .iter()
+        .filter(|r| r.label.eq_ignore_ascii_case(SUPERSEDED_BY))
+        .filter_map(local_target)
+        .flat_map(|key| match index.resolve(key) {
+            Resolution::One(path) => vec![path],
+            Resolution::Many(paths) => paths,
+            Resolution::None => Vec::new(),
+        })
+        .collect()
 }
 
 /// Reads and parses files one batch at a time, and remembers what became of each path.
@@ -365,8 +371,9 @@ fn is_under(path: &str, dir: &str) -> bool {
 /// then every document those cite, then every document the cited decisions cite (one level
 /// further), then the successor each loaded document's `**Superseded by:**` line names. Only a
 /// citation with no repo qualifier is followed, and a cited key that names two files or none adds
-/// no document; the returned index holds every listed path whose file exists, so a reader can say
-/// why a key did not resolve. Only the files named above are parsed.
+/// no document (a successor key that names several files loads every one of them); the returned
+/// index holds every listed path whose file exists, so a reader can say why a key did not resolve.
+/// Only the files named above are parsed.
 pub fn load_for_box(root: &Path, box_dirs: &[String]) -> anyhow::Result<DocSet> {
     load_with(root, repo_markdown(root)?, box_dirs)
 }
@@ -668,6 +675,31 @@ mod tests {
         let set = load_for_box(r.root(), &["docs/trackers/ledgers/l".to_string()]).unwrap();
         assert!(set.doc_of(&k("new")).is_ok(), "{:?}", paths(&set));
     }
+    #[test]
+    fn a_successor_whose_key_is_also_a_plan_stem_is_loaded() {
+        let r = Repo::new();
+        r.track("docs/trackers/ledgers/l/readme.md", README);
+        r.track(
+            "docs/trackers/ledgers/l/old.md",
+            &decision("", "## Closed\n\n**Superseded by:** [[new]]\n"),
+        );
+        // The successor sits in another box and a plan file shares its stem.
+        r.track("docs/trackers/ledgers/m/readme.md", README);
+        r.track(
+            "docs/trackers/ledgers/m/new.md",
+            &decision("", "**Supersedes:** [[old]]\n"),
+        );
+        r.track("docs/plans/new.md", "# a plan\n");
+        let set = load_for_box(r.root(), &["docs/trackers/ledgers/l".to_string()]).unwrap();
+        let held = set.decision_of(&k("new"));
+        assert_eq!(
+            held.map(|d| d.rel_path.as_str()),
+            Some("docs/trackers/ledgers/m/new.md"),
+            "{:?}",
+            paths(&set)
+        );
+    }
+
     #[test]
     fn an_untracked_markdown_file_that_git_does_not_ignore_is_in_the_index() {
         let r = Repo::new();
