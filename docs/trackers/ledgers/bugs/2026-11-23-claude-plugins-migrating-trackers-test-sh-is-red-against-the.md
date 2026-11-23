@@ -8,7 +8,7 @@ log:
 - '2026-11-23 open created codescout:d4d7bd93-855c-47ad-ae28-78c029869c34'
 severity: medium
 status_since: 2026-11-23
-unverified: 'which side is wrong: the binary apply JSON (written/deleted lists) or the test expectation of six paths; not investigated'
+unverified: the claude-plugins fix is not committed or released; whether inventory still reports a sidecar the source does not declare (see the context-migration friction)
 ---
 
 **Summary:** the claude-plugins suite `./tests/run-all.sh` ends with `✗ Failed suites: migrating-trackers.test.sh`. The suite drives the real `codescout trackers` binary, so every claude-plugins release run (`release.sh` step 0 runs `run-all.sh`) stops here.
@@ -27,11 +27,11 @@ The assertion is `[ "$(wc -l < "$NAMES")" -eq 6 ]` (`migrating-trackers.test.sh:
 
 **Reproduction:** claude-plugins `main` at `c3515bc`, codescout binary `0.15.0`, `git_sha c655a9881`, dirty (`codescout version`), resolved from `/home/marius/.cache/codescout/self-bin/df0e72e5e42bba4c8b2b339836bb844e/codescout`. Run the command above.
 
-**Root cause:** not investigated. The names file is built from the apply JSON (Step 8, `migrating-trackers.test.sh:221`), so either `trackers apply` now lists one path fewer than before, or the test's count of six is stale.
+**Root cause (2026-11-23, verified by running `apply` on the fixture):** the test's count of six is stale. Codescout commits `970827aa6` and `8d0deb18b` make `sidecar = "retire"` delete only a sidecar the source declares with `expects_augmentation:`; the fixture does not declare its sidecar, so `apply` reports 5 paths. Not a codescout bug. Details and follow-ups: [[2026-11-23-a-plugin-test-that-pins-how-many-files-trackers-apply]], [[2026-11-23-trackers-apply-leaves-a-sidecar-the-source-does-not-declare]].
 
 **Evidence:** the output above, 2026-11-23.
 
-**Fix:** not started.
+**Fix:** in the claude-plugins working tree on 2026-11-23, not committed and not released: the test derives its expected count from the apply JSON. 90 passed, 0 failed with `~/.cargo/bin/codescout` and with the self-bin. Close this entry when that commit lands.
 
 **Tests added:** none.
 
