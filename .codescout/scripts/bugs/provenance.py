@@ -71,21 +71,23 @@ def provenance_section(pairs, branch, kept=None):
     return "\n".join(lines)
 
 
-def backticked(line):
-    """The text of the first backtick pair in `line`, else None."""
-    parts = line.split("`")
-    return parts[1] if len(parts) >= 3 else None
+def bullet_value(line, prefix):
+    """The value a pair bullet records: the first word after `prefix`, backticks stripped (the readme
+    writes it bare, the verb writes it in backticks), else None."""
+    words = line.lstrip()[len(prefix):].split()
+    return words[0].strip("`") if words else None
 
 
 def kept_bullets(lines):
-    """`{sha: (sha line, patch-id line, patch-id)}` for each pair of bullets in `lines`."""
+    """`{sha: (sha line, patch-id line, patch-id)}` for each pair of bullets in `lines`, bare or in
+    backticks."""
     kept = {}
     for i, line in enumerate(lines):
         if line.lstrip().startswith(SHA_PREFIX):
-            sha = backticked(line)
+            sha = bullet_value(line, SHA_PREFIX)
             following = lines[i + 1] if i + 1 < len(lines) else ""
             if sha and following.lstrip().startswith(PATCH_PREFIX):
-                kept[sha] = (line, following, backticked(following))
+                kept[sha] = (line, following, bullet_value(following, PATCH_PREFIX))
     return kept
 
 
@@ -202,10 +204,12 @@ def parse(argv):
 
 
 def find_entry(key):
+    """The catalog row of the entry `key` of this box. A row names its file by `abs_path`, else by
+    `rel_path` (the derived read of a project-scope find carries only the second)."""
     tail = f"{codescout.box.dir().rstrip('/')}/{key}.md"
     rows = codescout.doc.find_iter(filter={"rel_path": {"contains": tail}})
     for row in rows:
-        if str(row.get("abs_path", "")).endswith(tail):
+        if str(row.get("abs_path") or row.get("rel_path") or "").endswith(tail):
             return row
     box = codescout.box.key()
     raise Refusal(
@@ -230,7 +234,8 @@ def resolve(shas):
 def write_provenance(argv):
     key, shas, branch, replace = parse(argv)
     row = find_entry(key)
-    entry = codescout.doc.get(id=row["id"], full=True)
+    # The next `doc` call names the row by its `id`, else by its `key` (the derived read drops `id`).
+    entry = codescout.doc.get(id=row.get("id") or row.get("key"), full=True)
     if (entry.get("extra") or {}).get("entry_kind") != "bug":
         raise Refusal(f"{key} is not a bug entry; only a bug entry has a fix provenance")
     pairs = resolve(shas)
