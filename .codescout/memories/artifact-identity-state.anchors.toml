@@ -16,3 +16,23 @@ hash = "044dfdddaba5eddc51e91236df176da9509ad3e2ba77d9aa0a315d52fbc656dd"
 [[anchors]]
 path = "src/librarian/util.rs"
 hash = "97c6c4f8cd654640de965e3bb80fabd791065002eb308e6c162948b2b76d0e81"
+
+[[anchors]]
+path = "docs/research/2026-11-22-artifact-identity-e6-e8-remeasure.md"
+hash = "6c3621cc69d91f086c325898a69e41be8e0060caa367bde25b7b21d377e33253"
+
+[[anchors]]
+path = "docs/superpowers/plans/2026-11-22-artifact-identity-plan-e5c-umbrella-status.md"
+hash = "70fcd99e0ce19c3ee5502e411ecce8f311f4900e2049ce47113e08ca9810e167"
+
+[[anchors]]
+path = "docs/superpowers/plans/2026-11-23-artifact-identity-plan-e6-derived-writes.md"
+hash = "c3d1111391a38f594d1a2984aa343226b4b05a4a6c36e46a4563c2b85600c035"
+
+[[anchors]]
+path = "docs/research/data/2026-11-23-e6-seams-e6a.md"
+hash = "b9034893e7fdee6d76f9c811472d33c748374251e1338e8cc12c2839833d482f"
+
+[[anchors]]
+path = "docs/research/data/2026-11-23-e6a-derived-writes.txt"
+hash = "83091509fbec5137bd4de540ca0ef433b6355209a7fa87f532e6cb0d469e622d"
