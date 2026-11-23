@@ -738,6 +738,8 @@ impl LibrarianAdapter {
             // the old catalog on every MCP call while every test of the constructor passed.
             derived: self.ctx.derived,
             tool_timeout_secs,
+            // Carried over like `derived`: the switch is resolved once at startup, never per call.
+            derived_writes_off: self.ctx.derived_writes_off,
         }
     }
 }

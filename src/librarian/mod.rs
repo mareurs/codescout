@@ -91,6 +91,10 @@ pub struct LibrarianEnv {
     /// test that builds a `LibrarianEnv` without a `workspace` path never writes into the
     /// real config directory. It has no effect when `workspace` names an explicit path.
     pub init_default_workspace: bool,
+    /// `CODESCOUT_DERIVED_WRITES=0` — the rollback switch of the derived write arm (E6a-R1):
+    /// `true` makes every write of the built context take the old arm. `false` (also `Default`)
+    /// leaves the derived arm to the opt-in check. See [`tools::derived_writes_switch_is_off`].
+    pub derived_writes_off: bool,
 }
 
 /// `explicit` (the `LIBRARIAN_EMBED_*` value) wins if set; otherwise falls back to
@@ -196,6 +200,9 @@ impl LibrarianEnv {
             },
             cwd: std::env::var_os("LIBRARIAN_CWD").map(PathBuf::from),
             init_default_workspace: true,
+            derived_writes_off: tools::derived_writes_switch_is_off(
+                std::env::var("CODESCOUT_DERIVED_WRITES").ok().as_deref(),
+            ),
         }
     }
     /// The machine's catalog and vector cache paths for this environment.
@@ -580,6 +587,9 @@ pub async fn build_tool_context_with(
         derived: tools::DerivedSource::Checkout,
         // The boot context answers no call; `derive_ctx` sets each call's from its project.
         tool_timeout_secs: crate::config::project::DEFAULT_TOOL_TIMEOUT_SECS,
+        // The rollback switch of the derived write arm, as `from_env` read it; `derive_ctx`
+        // carries it into each call's context.
+        derived_writes_off: env.derived_writes_off,
     })
 }
 

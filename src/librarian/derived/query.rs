@@ -197,6 +197,33 @@ pub(crate) fn is_skipped(conn: &Connection, rel_path: &str) -> rusqlite::Result<
         .query_row(params![rel_path], |r| r.get(0))
 }
 
+/// Whether `skipped` holds `rel_path` with reason `outside_key_space`: a file the key space keeps
+/// out of the index, as opposed to a symlink or a file that is not UTF-8.
+pub(crate) fn is_outside_key_space(conn: &Connection, rel_path: &str) -> rusqlite::Result<bool> {
+    conn.prepare_cached(
+        "SELECT EXISTS (SELECT 1 FROM skipped WHERE rel_path = ?1 AND reason = ?2)",
+    )?
+    .query_row(params![rel_path, Skip::OutsideKeySpace.reason()], |r| {
+        r.get(0)
+    })
+}
+
+/// The paths of the working-tree layer that git reports deleted and whose key would be `key`,
+/// sorted: committed documents the working tree no longer holds. The index keeps no `document` row
+/// for such a path.
+pub(crate) fn deleted_with_key(conn: &Connection, key: &str) -> rusqlite::Result<Vec<String>> {
+    let paths: Vec<String> = conn
+        .prepare_cached(
+            "SELECT rel_path FROM worktree_layer WHERE state = 'deleted' ORDER BY rel_path",
+        )?
+        .query_map([], |r| r.get(0))?
+        .collect::<rusqlite::Result<_>>()?;
+    Ok(paths
+        .into_iter()
+        .filter(|path| key_of(path).is_ok_and(|k| k.as_str() == key))
+        .collect())
+}
+
 /// The repository name the index was built with and its source: `committed` when the commit's
 /// `.codescout/repo.toml` gave it, `unconfirmed` for the literal `repo` (`build::repo_name_of`).
 pub(crate) fn checkout_name(conn: &Connection) -> rusqlite::Result<(String, String)> {

@@ -42,6 +42,7 @@ fn mk_ctx(root: PathBuf) -> ToolContext {
         progress: None,
         derived: codescout::librarian::tools::DerivedSource::Absent,
         tool_timeout_secs: codescout::config::project::DEFAULT_TOOL_TIMEOUT_SECS,
+        derived_writes_off: false,
         embedding: None,
         artifact_store: None,
         derived_vectors: None,

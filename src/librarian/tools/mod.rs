@@ -143,6 +143,12 @@ pub struct ToolContext {
     /// half of it (E4b2-R10, `derived::fanout::fanout_budget`). The adapter sets it per call from
     /// the project the server reads its timeout from; the default where none resolves.
     pub tool_timeout_secs: u64,
+    /// The rollback switch of the derived write arm (E6a-R1): `true` closes [`derived_writes_open`]
+    /// for every call of this context, so a write takes the old arm. Resolved once from
+    /// `CODESCOUT_DERIVED_WRITES` where the production context is built
+    /// ([`LibrarianEnv::from_env`](crate::librarian::LibrarianEnv::from_env), through
+    /// [`derived_writes_switch_is_off`]) and never re-read per call; `false` by default.
+    pub derived_writes_off: bool,
 }
 
 /// Where a librarian read may come from, fixed when the [`ToolContext`] is built.
@@ -188,6 +194,43 @@ pub(crate) fn derived_checkout(
     Ok(crate::librarian::derived::guard::opted_in(&project.git_root)?.then_some(project))
 }
 
+/// The value of `CODESCOUT_DERIVED_WRITES` that closes the derived write arm: `0`, and nothing else
+/// (E6a-R1). Pure over its argument so the rule is a unit test and no test mutates the process
+/// environment; [`LibrarianEnv::from_env`](crate::librarian::LibrarianEnv::from_env) reads the
+/// variable once and stores the answer in [`ToolContext::derived_writes_off`].
+pub(crate) fn derived_writes_switch_is_off(value: Option<&str>) -> bool {
+    value == Some("0")
+}
+
+/// The write gate (E6a-R1): the current project when a write of `ctx` takes the derived arm.
+///
+/// `Some` exactly when the rollback switch is not set ([`ToolContext::derived_writes_off`]) and
+/// [`derived_checkout`] is `Some`. A checkout whose opt-in cannot be read (git cannot open the
+/// repository, or read its `HEAD` or committed `.gitignore`) has not shown an opt-in: the error is
+/// logged and the write reads it as "not opted in", so it takes the old arm as before this gate
+/// existed. A read refuses instead (`derived_checkout`), because a read has no old arm to fall back
+/// on that agrees with the derived one; a write that cannot tell leaves the checkout as it was.
+/// Takes no catalog lock.
+///
+/// Once the gate is open, a derived index that cannot be read refuses the write
+/// ([`write_target::resolve_for_write`]) and never falls back: a fallback would mix stores.
+// Task 2 removes this allow: `update` is the first caller.
+#[allow(dead_code)]
+pub(crate) fn derived_writes_open(
+    ctx: &ToolContext,
+) -> Result<Option<&crate::librarian::current_project::CurrentProject>> {
+    if ctx.derived_writes_off {
+        return Ok(None);
+    }
+    match derived_checkout(ctx) {
+        Ok(project) => Ok(project),
+        Err(e) => {
+            tracing::warn!("a write takes the old arm: the opt-in could not be read: {e:#}");
+            Ok(None)
+        }
+    }
+}
+
 /// Refuse a tracker `id`, found by `find` at `rel_path`, that the old catalog holds no row for: a
 /// document of the checkout's derived index that no reindex has recorded yet. The scans that call
 /// this (`legibility_scan`, `audit_doc_refs`) read and write the tracker's augmentation, which
@@ -220,6 +263,7 @@ pub(crate) struct TestToolContextBuilder {
     temp_guard: Option<crate::librarian::tools::temp_write_guard::TempGuardEnv>,
     derived: DerivedSource,
     tool_timeout_secs: u64,
+    derived_writes_off: bool,
 }
 
 #[cfg(test)]
@@ -237,6 +281,7 @@ impl TestToolContextBuilder {
             temp_guard: None,
             derived: DerivedSource::Absent,
             tool_timeout_secs: crate::config::project::DEFAULT_TOOL_TIMEOUT_SECS,
+            derived_writes_off: false,
         }
     }
 
@@ -288,6 +333,13 @@ impl TestToolContextBuilder {
         self.derived = DerivedSource::Checkout;
         self
     }
+    /// Close the derived write gate, as `CODESCOUT_DERIVED_WRITES=0` does in production (E6a-R1): a
+    /// value on the context, so no test touches the process environment.
+    pub(crate) fn with_derived_writes_off(mut self) -> Self {
+        self.derived_writes_off = true;
+        self
+    }
+
     /// The project's `tool_timeout_secs` instead of the default: a fan-out waits half of it.
     pub(crate) fn with_tool_timeout_secs(mut self, secs: u64) -> Self {
         self.tool_timeout_secs = secs;
@@ -353,6 +405,7 @@ impl TestToolContextBuilder {
             progress: None,
             derived: self.derived,
             tool_timeout_secs: self.tool_timeout_secs,
+            derived_writes_off: self.derived_writes_off,
         }
     }
 }
@@ -973,6 +1026,10 @@ pub mod librarian;
 // fork-on-first-write) consumed by mutating tool call sites.
 pub mod merge_worktree;
 pub(crate) mod worktree;
+
+// Not a registered `Tool`: the write-key resolver of the derived write arm (E6a-R2, R3), called by
+// each verb that has a derived arm once `derived_writes_open` says it runs.
+pub(crate) mod write_target;
 
 // Not a registered `Tool` — an internal prevention guard (refuse
 // temp-workspace writes into the real catalog) consumed by `create`/`reindex`.

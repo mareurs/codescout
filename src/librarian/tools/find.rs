@@ -1794,6 +1794,7 @@ mod tests {
             progress: None,
             derived: crate::librarian::tools::DerivedSource::Absent,
             tool_timeout_secs: crate::config::project::DEFAULT_TOOL_TIMEOUT_SECS,
+            derived_writes_off: false,
             embedding: Some(svc),
             // Exercise the semantic path against the in-memory artifact_vec_v2 via
             // the sqlite-vec backend (no Qdrant daemon in tests).
