@@ -13,7 +13,7 @@ intent from a malformed input, it repairs the input, runs, returns the result,
 and attaches an advisory `corrections` note — it does NOT return
 `RecoverableError`. RecoverableError is reserved for input that is genuinely
 missing or ambiguous. Decided 2026-07-10; ADR
-`docs/adrs/2026-07-10-repair-and-continue-input-handling.md`; commits
+`docs/trackers/ledgers/adr/2026-11-23-a-tool-repairs-an-input-with-one-correct-reading-runs-it-and.md`; commits
 `e92529e8` + `19fb6b88`.
 
 **Why:** Every RecoverableError forces the agent to retry, which is a SECOND

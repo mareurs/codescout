@@ -68,7 +68,7 @@ When a tool can **deterministically** infer intent from a malformed input, repai
 - **Error + teaching hint** (never guess): absent input ("no implicit current file"), unknown-not-op field, uncoercible/ambiguous value.
 - **Writes get a higher bar than reads:** accept an *explicit* write target; never auto-*guess* one (a wrong guess on a write is unrecoverable).
 - Repair at the tool's input boundary; keep core validators strict (defense-in-depth). Notes ride only on object-shaped responses; `json!("ok")` tools repair silently.
-- Helpers: `crate::fs::PATH_PARAM_ALIASES`, `require_str_param_or_hint`, `filter::repair_inverted_leaves`. Full rationale: ADR `docs/adrs/2026-07-10-repair-and-continue-input-handling.md`. No prompt-surface change needed — the correction note is self-describing at the moment of the mistake.
+- Helpers: `crate::fs::PATH_PARAM_ALIASES`, `require_str_param_or_hint`, `filter::repair_inverted_leaves`. Full rationale: ADR `docs/trackers/ledgers/adr/2026-11-23-a-tool-repairs-an-input-with-one-correct-reading-runs-it-and.md`. No prompt-surface change needed — the correction note is self-describing at the moment of the mistake.
 
 ## MCP Entry Point
 
