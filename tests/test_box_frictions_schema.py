@@ -28,7 +28,7 @@ def entries():
 def test_the_readme_declares_the_inbox_tier():
     front = frontmatter(README)
     assert re.search(r"^initial_status: inbox$", front, re.M)
-    assert re.search(r"^commit: new-entries$", front, re.M)
+    assert re.search(r"^commit: batched$", front, re.M)
     assert re.search(r"^  inbox: open$", front, re.M)
     assert re.search(r"^  duplicate: terminal$", front, re.M)
     # Two-space indent: a field name under `fields:` (nothing else in the frontmatter is named so).
