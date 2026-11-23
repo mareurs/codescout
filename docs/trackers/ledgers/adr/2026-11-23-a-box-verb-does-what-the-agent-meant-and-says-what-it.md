@@ -26,4 +26,8 @@ status_since: 2026-11-23
 
 **Revisit-when:** A usage row or a session shows an agent that acted on a wrong reading of a repaired input: tighten that case to a refusal and name it here.
 
-**Unanchored:** the verbs are being changed phase by phase (reads first, then writes, then the root verbs); the anchors are added when the last phase lands.
+**Built:** `with_notes` (`src/cli/boxes/read.rs`) puts the notes after the answer, as `note:` lines or a `notes` field under `--json`; `lift_project` (`src/cli/boxes/mod.rs`) moves a `--project <dir>` after the key to the project of the call; `take_last` (`src/cli/boxes/write.rs`) keeps the last of a flag given twice. Commits: 222c07c26 (list, show, find), 6f875fe83 (add, now, edit, close, supersede, reaffirm, promote), 88121c512 (timeline, decisions, new).
+
+**Still refused, and why:** a flag the verb has not, in a write (its value would be read as text and written); `--to` with `--to-file`; no entry, no target, an empty query, a date that is no `YYYY-MM-DD`, a second key of `new`, a status that fits none (nothing can be read); `--text` without field and source, `--anchor` without target (the content is the point); `reaffirm` of an archived decision (restore and supersede are two readings); `end`, which moves files to the archive; `flush`, which a hook calls. A name that is no verb (`box k adds`) is refused with the verbs the box has.
+
+**Not covered yet:** `promote` of an entry filed the same day with its default title (the key collides), and the unknown verb of a box. Both stay refusals until a reading is chosen.
