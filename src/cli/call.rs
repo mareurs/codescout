@@ -69,6 +69,9 @@ pub struct CallArgs {
     /// The tool's argument object, as the MCP tool takes it: a JSON object, `@<file>` to read it
     /// from a file, or `-` to read it from stdin. A markdown field goes after it, raw, with `--text`.
     pub input: Option<String>,
+    /// Read only after the input `help`: the action to explain, as in `codescout call doc help
+    /// create`.
+    pub topic: Option<String>,
     /// Print the tool's input schema (a JSON object) and exit 0. Needs no project.
     #[arg(long)]
     pub schema: bool,
@@ -348,6 +351,9 @@ pub(crate) async fn call_tool(
             ),
         );
     }
+    if input.get("action").and_then(Value::as_str) == Some("help") {
+        return help_outcome(tool, input.get("topic").and_then(Value::as_str));
+    }
     // What a refused row records under `_door.text`: every field the call asked for, as a pointer
     // (the raw string when it is not a valid field), whether or not its source was reached.
     let requested: Vec<String> = texts
@@ -579,6 +585,19 @@ fn schema_outcome(tool: &str) -> Outcome {
         None => failure(format!("`{tool}` is not a registered tool"), None),
     }
 }
+/// The text help of `tool` (`help`), or of one of its actions (`help <action>`).
+fn help_outcome(tool: &str, action: Option<&str>) -> Outcome {
+    if let Some(refusal) = refuse_uncallable(tool) {
+        return refusal;
+    }
+    match all_tools().into_iter().find(|t| t.name() == tool) {
+        Some(t) => {
+            let (code, stdout) = super::call_help::render(tool, &t.input_schema(), action);
+            Outcome { code, stdout }
+        }
+        None => failure(format!("`{tool}` is not a registered tool"), None),
+    }
+}
 
 async fn outcome_of(args: &CallArgs) -> Outcome {
     if args.schema {
@@ -586,6 +605,15 @@ async fn outcome_of(args: &CallArgs) -> Outcome {
     }
     if let Some(refusal) = refuse_uncallable(&args.tool) {
         return refusal;
+    }
+    if args.input.as_deref() == Some("help") {
+        return help_outcome(&args.tool, args.topic.as_deref());
+    }
+    if args.topic.is_some() {
+        return failure(
+            "a third argument is read only after the input `help`",
+            Some(format!("codescout call {} help <action>", args.tool)),
+        );
     }
     let Some(raw) = args.input.as_deref() else {
         return failure(
@@ -806,6 +834,53 @@ mod annotated_tests {
     }
 }
 #[cfg(test)]
+mod help_route_tests {
+    use super::*;
+
+    fn args(input: Option<&str>, topic: Option<&str>, project: Option<PathBuf>) -> CallArgs {
+        CallArgs {
+            tool: "doc".into(),
+            input: input.map(str::to_string),
+            topic: topic.map(str::to_string),
+            schema: false,
+            project,
+            text: vec![],
+            encoded: false,
+        }
+    }
+
+    #[tokio::test]
+    async fn help_needs_no_project() {
+        let empty = tempfile::tempdir().unwrap();
+        let out = outcome_of(&args(Some("help"), None, Some(empty.path().to_path_buf()))).await;
+        assert_eq!(out.code, 0, "{}", out.stdout);
+        assert!(
+            out.stdout.starts_with("codescout call doc:"),
+            "{}",
+            out.stdout
+        );
+        assert!(
+            std::fs::read_dir(empty.path()).unwrap().next().is_none(),
+            "help must not create project state"
+        );
+    }
+
+    #[tokio::test]
+    async fn a_topic_after_help_names_the_action_to_explain() {
+        let out = outcome_of(&args(Some("help"), Some("get"), None)).await;
+        assert_eq!(out.code, 0, "{}", out.stdout);
+        assert!(out.stdout.starts_with("get: parameters"), "{}", out.stdout);
+    }
+
+    #[tokio::test]
+    async fn a_topic_after_json_input_is_refused() {
+        let out = outcome_of(&args(Some(r#"{"action":"find"}"#), Some("get"), None)).await;
+        assert_eq!(out.code, 1, "{}", out.stdout);
+        assert!(out.stdout.contains("help"), "{}", out.stdout);
+    }
+}
+
+#[cfg(test)]
 mod uncallable_tool_tests {
     use super::*;
 
@@ -863,5 +938,15 @@ mod uncallable_tool_tests {
             assert_eq!(rows(&dir), 0, "{tool}: no usage row");
             assert!(!ledger.exists(), "{tool}: no guide ledger file");
         }
+    }
+    /// `{"action":"help","topic":X}` is answered like `help X`, before the tool runs and without a row.
+    #[tokio::test]
+    async fn json_help_action_gets_the_same_text_as_the_bare_word() {
+        let (dir, ctx) = project_with_usage_db();
+        let input = r#"{"action":"help","topic":"get"}"#;
+        let out = call_tool(&ctx, "doc", input, &[], false, &mut std::io::empty()).await;
+        assert_eq!(out.code, 0, "{}", out.stdout);
+        assert!(out.stdout.starts_with("get: parameters"), "{}", out.stdout);
+        assert_eq!(rows(&dir), 0, "a help answer leaves no usage row");
     }
 }
