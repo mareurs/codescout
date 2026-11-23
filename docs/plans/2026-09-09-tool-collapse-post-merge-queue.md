@@ -15,7 +15,7 @@ preference — `append_entry` and `doc(move|delete)` are **refused by code** fro
 checkout"*). That refusal is why these items are a handoff rather than done.
 
 > ⚠ **Before staging ANY file under `docs/trackers/` or `docs/issues/`, run
-> `scripts/file-provenance.py`.** Every owed item below is a write to a shared ledger, and the
+> `bundled/file-provenance.py`.** Every owed item below is a write to a shared ledger, and the
 > main checkout runs several sessions concurrently. **A path-scoped commit is not protection:**
 > `git add <path>` stages that path's entire current content, so a commit naming exactly the one
 > file you edited still captures every peer edit sitting in it. Measured 2026-09-09 — `d71f0aac`

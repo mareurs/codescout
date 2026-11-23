@@ -315,7 +315,7 @@ catalog scout and its review; session log F-11):
 - `rekey_prefix` stays as a file rewrite of one prefix's headings and `[[…]]` citations.
 - `scope=repo|umbrella|all` stays, resolved over the checkouts that the name scan finds.
 - Consumers that read hex ids or `catalog.db` move with the read flip: the companion
-  `goal-stop-hook`, the `constitution-check` CLI and its hooks, `scripts/file-provenance.py`
+  `goal-stop-hook`, the `constitution-check` CLI and its hooks, `bundled/file-provenance.py`
   (used by `fmt-mine.sh`, a companion hook and CI), and `audit_doc_refs` with its own
   resolver.
 

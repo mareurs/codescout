@@ -51,7 +51,7 @@ Four pathspec commits of one Claude Code session were refused by the foreign-ind
 
 - All four ids have the shape of Codex thread ids. Within minutes of each, the committing session had started a Codex app-server thread on the REAL `~/.codex` config as a probe; that config launches `codescout start` as an MCP server for the thread (`[mcp_servers.codescout]`).
 - For the last row the accused id is EQUAL to the `session_id` of such a probe thread: it appears as the `session_id` of the PostToolUse event of that probe in the capture log of the `codescout-wake` hook (the log is in the committing session's scratchpad, not kept).
-- `scripts/file-provenance.py` on the first file ended with `written by THIS session (claude-code:74fdade4)` after hundreds of coverage gaps, among them `relative write has ambiguous shared MCP workspace`.
+- `bundled/file-provenance.py` on the first file ended with `written by THIS session (claude-code:74fdade4)` after hundreds of coverage gaps, among them `relative write has ambiguous shared MCP workspace`.
 - Not a controlled comparison: a commit made while no such probe thread had recently run (`4836fece6`) passed with no refusal. Few cases.
 - MEASURED 2026-11-10 in `.codescout/usage.db` (read-only, table `tool_calls`; `session_id` is the server session, `cc_session_id` the stamped identity). On both shared-server sessions of the committing session the stamp starts as its own id, then moves to a Codex thread id and STAYS there for every later call, of every tool, until the server session ends:
 

@@ -4,7 +4,7 @@
 
 **Goal:** Make the warm `scan_provenance` of the real corpus measurably faster, with an identical `ProvenanceScan` for every input.
 
-**Architecture:** Two changes in `scripts/file-provenance.py` and nothing else: `normalize` uses a string prefix test instead of `Path.relative_to`, `scan_provenance` reuses `normalize` results within one call, and `write_targets` returns at once for tools that can never write. Equivalence is proved with the old code as an oracle in unit tests, and with an old-versus-new digest comparison on the real corpus in ONE process.
+**Architecture:** Two changes in `bundled/file-provenance.py` and nothing else: `normalize` uses a string prefix test instead of `Path.relative_to`, `scan_provenance` reuses `normalize` results within one call, and `write_targets` returns at once for tools that can never write. Equivalence is proved with the old code as an oracle in unit tests, and with an old-versus-new digest comparison on the real corpus in ONE process.
 
 **Tech Stack:** Python 3 standard library, pytest (`tests/`), `scripts/gate.sh`.
 
@@ -31,7 +31,7 @@
 ### Task 1: `normalize` with a string prefix test
 
 **Files:**
-- Modify: `scripts/file-provenance.py` (function `normalize`, about lines 531-549)
+- Modify: `bundled/file-provenance.py` (function `normalize`, about lines 531-549)
 - Create: `tests/test_policy_loop_speedup.py`
 
 **Interfaces:**
@@ -43,12 +43,12 @@
 - [ ] **Step 3: Implement.** In `normalize`, replace the `try: return str(q.resolve().relative_to(root)) except ValueError: return None` with a string test on `str(q.resolve())` against `str(root)`: equal gives `"."`; starts with `str(root)` plus a separator (no doubled separator when `root` is `/`) gives the remainder; otherwise `None`. Keep the rest of the function as it is.
 - [ ] **Step 4: Run the tests and the existing provenance tests.** Run: `cd tests && python3 -m pytest -q test_policy_loop_speedup.py test_harness_provenance.py test_harness_history.py test_history_cache.py`. Expected: all pass.
 - [ ] **Step 5: Mutant.** Change the separator test so `root-other` passes as under `root` (for example a bare `startswith(str(root))`). Run Step 4's first command. Expected: `test_a_sibling_directory_sharing_a_prefix_is_outside` fails. Revert with the exact inverse edit.
-- [ ] **Step 6: Commit** by pathspec (`scripts/file-provenance.py`, `tests/test_policy_loop_speedup.py`) after Task 5's gate, not before.
+- [ ] **Step 6: Commit** by pathspec (`bundled/file-provenance.py`, `tests/test_policy_loop_speedup.py`) after Task 5's gate, not before.
 
 ### Task 2: a memo local to one scan
 
 **Files:**
-- Modify: `scripts/file-provenance.py` (function `scan_provenance`, the call `rel = normalize(raw, root, base)`)
+- Modify: `bundled/file-provenance.py` (function `scan_provenance`, the call `rel = normalize(raw, root, base)`)
 - Test: `tests/test_policy_loop_speedup.py`
 
 **Interfaces:**
@@ -64,7 +64,7 @@
 ### Task 3: `write_targets` exits early for tools that cannot write
 
 **Files:**
-- Modify: `scripts/file-provenance.py` (constant near `NATIVE_WRITE_TOOLS`; function `write_targets`)
+- Modify: `bundled/file-provenance.py` (constant near `NATIVE_WRITE_TOOLS`; function `write_targets`)
 - Test: `tests/test_policy_loop_speedup.py`
 
 **Interfaces:**

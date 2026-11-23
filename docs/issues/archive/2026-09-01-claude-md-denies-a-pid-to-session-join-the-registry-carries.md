@@ -21,7 +21,7 @@ severity: medium
 
 **Found:** 2026-09-01, while routing a shared-checkout commit question.
 **Affects:** `CLAUDE.md` § *Observer Blindness* (final sentence of the authorship
-paragraph), and `scripts/file-provenance.py`, which stops one join short of an address.
+paragraph), and `bundled/file-provenance.py`, which stops one join short of an address.
 
 ## Summary
 
@@ -41,7 +41,7 @@ best available identifier precisely because the cheaper one is declared not to e
 
 ## Symptom (Effect)
 
-`scripts/file-provenance.py` names writers as **session ids**:
+`bundled/file-provenance.py` names writers as **session ids**:
 
 ```
 SHARED    docs/trackers/issue-clusters.md
@@ -262,7 +262,7 @@ sessions — part 1 had already landed before this fix was picked up.
    per-profile scope rule attached and the caveat that the registry row is still self-asserted —
    one level short of proof, one full level above a self-report. Nothing was owed here.
 
-2. **Done.** `scripts/file-provenance.py` now joins each named sessionId against every profile's
+2. **Done.** `bundled/file-provenance.py` now joins each named sessionId against every profile's
    live registry and prints `[LIVE]` with the `uds:` socket to `SendMessage`, or
    `[not live — cannot be asked]`.
 
@@ -331,7 +331,7 @@ the kernel reuses it, and the case would then pass for the wrong reason instead 
 
 ### The observed reds — 13 mutations of the production path, 0 survivors
 
-Run against `scripts/file-provenance.py` itself, not against a re-implementation in the fixture.
+Run against `bundled/file-provenance.py` itself, not against a re-implementation in the fixture.
 Each killed a **named** assertion rather than collapsing the suite:
 
 | mutation | result |

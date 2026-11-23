@@ -129,8 +129,8 @@ was never pointed at them, so it stayed `open` after its defect was gone. Closed
 after re-deriving each anchor (all three reachable from `experiments`; patch-ids recomputed,
 and the two already recorded elsewhere matched).
 
-- **Mode 1 — `fmt` reaches peers' files.** `2caf55c5` added `scripts/fmt-mine.sh`, which
-  formats only what `scripts/file-provenance.py` attributes to the running session and refuses
+- **Mode 1 — `fmt` reaches peers' files.** `2caf55c5` added `bundled/fmt-mine.sh`, which
+  formats only what `bundled/file-provenance.py` attributes to the running session and refuses
   the rest (the *scope* direction above, implemented as a mechanism rather than the *check
   first* policy). `02a86104` then made it step 1 of the documented gate, closing the last step
   that left the sibling bug `mitigated`. `scripts/gate.sh` runs it today.
@@ -184,7 +184,7 @@ Nothing left. Closed as fixed; see § *Fix* and § *Fix provenance*.
 - **SHA:** `02a86104` (on `experiments`)
 - **patch-id:** `9660b6ca0767622206ed721bee6d39ac982740fc`
 
-`docs(gate): step 1 is ./scripts/fmt-mine.sh, not bare cargo fmt` — puts mode 1's fix on the path the gate actually follows.
+`docs(gate): step 1 is ./bundled/fmt-mine.sh, not bare cargo fmt` — puts mode 1's fix on the path the gate actually follows.
 
 - **SHA:** `074b749e` (on `experiments`)
 - **patch-id:** `4c3958557408b19cdf60354a5f8288167e4342e4`

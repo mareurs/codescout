@@ -3664,7 +3664,7 @@ mod taxonomy_recipes {
                  is YOURS: declare it before appending, as docs/templates/session-log.md says \
                  (doc(action=\"update\", id=<its artifact id>, patch={{extra: {{\"entry_prefix\": \
                  [\"{p}\", \"W\"]}}}})). If it is NOT yours, it is likely a peer's log in progress — this \
-                 test reads the working tree: attribute it with scripts/file-provenance.py and ask \
+                 test reads the working tree: attribute it with bundled/file-provenance.py and ask \
                  them; do not declare it for them. If its owner is no longer live \
                  (scripts/peer-sessions.sh lists who is), declaring it is safe — a declaration adds no \
                  definers (context-injection-session-log:F-1) — or ask the operator; never add it to \
@@ -3711,7 +3711,7 @@ mod taxonomy_recipes {
             "{} TAXONOMY append_entry recipe finding(s) — each would be refused, or the gate cannot read \
          it:\n  {}\n\nThis test reads the WORKING TREE of a shared checkout. If a file a finding names \
          is not yours — a peer's in-progress row or tracker — attribute it (python3 \
-         scripts/file-provenance.py <path>) and tell its owner; do not repair it for them. If it is \
+         bundled/file-provenance.py <path>) and tell its owner; do not repair it for them. If it is \
          yours, apply the repair its line names.\n\n{population}",
             failures.len(),
             failures.join("\n  ")
@@ -4094,7 +4094,7 @@ mod taxonomy_recipes {
         // who owns it, and the case where the owner is gone and nobody is left to ask.
         assert!(joined.contains("If this log is YOURS"), "{joined}");
         assert!(
-            joined.contains("scripts/file-provenance.py")
+            joined.contains("bundled/file-provenance.py")
                 && joined.contains("do not declare it for them"),
             "{joined}"
         );
@@ -4160,7 +4160,7 @@ mod taxonomy_recipes {
         );
         assert!(out.contains("docs/TAXONOMY.md:1 (X-N): something"), "{out}");
         assert!(
-            out.contains("scripts/file-provenance.py") && out.contains("do not repair it for them"),
+            out.contains("bundled/file-provenance.py") && out.contains("do not repair it for them"),
             "{out}"
         );
         assert!(out.contains("examined 1 row"), "{out}");
@@ -4468,7 +4468,7 @@ mod taxonomy_recipes {
             "{} sidecar-prompt append_entry finding(s) — each would be refused, or the gate cannot read \
          it:\n  {}\n\nThis test reads the WORKING TREE of a shared checkout. If a file a finding names \
          is not yours — a peer's in-progress sidecar or ledger — attribute it (python3 \
-         scripts/file-provenance.py <path>) and tell its owner; do not repair it for them. If it is \
+         bundled/file-provenance.py <path>) and tell its owner; do not repair it for them. If it is \
          yours, apply the repair its line names.\n\n{population}",
             failures.len(),
             failures.join("\n  ")
@@ -5097,7 +5097,7 @@ mod taxonomy_recipes {
             "{} ledger append_entry finding(s) — each would be refused, or the gate cannot read \
          it:\n  {}\n\nThis test reads the WORKING TREE of a shared checkout. If a file a finding names \
          is not yours — a peer's in-progress ledger — attribute it (python3 \
-         scripts/file-provenance.py <path>) and tell its owner; do not repair it for them. If it is \
+         bundled/file-provenance.py <path>) and tell its owner; do not repair it for them. If it is \
          yours, apply the repair its line names.\n\n{population}",
             failures.len(),
             failures.join("\n  ")

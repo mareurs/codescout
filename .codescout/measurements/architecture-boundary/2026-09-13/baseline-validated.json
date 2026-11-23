@@ -7533,7 +7533,7 @@
           "src/prompts/mod.rs"
         ],
         "sha": "02a86104d3450922af326fdcf51c08869b4a4cce",
-        "subject": "docs(gate): step 1 is ./scripts/fmt-mine.sh, not bare cargo fmt",
+        "subject": "docs(gate): step 1 is ./bundled/fmt-mine.sh, not bare cargo fmt",
         "unclassified_rust_paths": []
       },
       {

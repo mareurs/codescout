@@ -1,6 +1,6 @@
 #!/usr/bin/env bash
 #
-# Discrimination matrix for scripts/attribute-red.py.
+# Discrimination matrix for bundled/attribute-red.py.
 #
 # WHY THIS EXISTS
 # ---------------

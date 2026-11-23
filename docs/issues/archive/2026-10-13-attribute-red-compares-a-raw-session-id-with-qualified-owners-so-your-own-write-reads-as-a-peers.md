@@ -18,7 +18,7 @@ unverified: 'STANDING — two limits remain that no action here settles. A Codex
 
 ## Summary
 
-Since `eed25579` (2026-10-11) the provenance scan returns owners as qualified principals, `claude-code:<id>` or `codex:<id>`. `scripts/attribute-red.py` still builds its own identity from the raw `CLAUDE_CODE_SESSION_ID` and its live-session map from raw ids. So "is this write mine" is always false, and the live-session lookup always misses. A session's own dirty file is reported as written by a peer, with the "ask before editing" advice. A Codex session has no identity on this path at all.
+Since `eed25579` (2026-10-11) the provenance scan returns owners as qualified principals, `claude-code:<id>` or `codex:<id>`. `bundled/attribute-red.py` still builds its own identity from the raw `CLAUDE_CODE_SESSION_ID` and its live-session map from raw ids. So "is this write mine" is always false, and the live-session lookup always misses. A session's own dirty file is reported as written by a peer, with the "ask before editing" advice. A Codex session has no identity on this path at all.
 
 Reported 2026-10-13 by a user auditing the `experiments` branch at `18a007aa`. Re-verified at `5ae71b35` by reading the code. Not reproduced against a real transcript history.
 
@@ -36,10 +36,10 @@ Linux, Python 3.12, branch `experiments`, `5ae71b35`.
 
 ## Root cause
 
-- `scripts/claude_history.py:116,146` and `scripts/codex_history.py:180,244` build every principal with `principal_key(<harness>, <sid>)`, and `scripts/session_context.py:40-41` defines it as `harness + ":" + session_id`. `scan_provenance` (`scripts/file-provenance.py`) stores that principal as the owner.
-- `scripts/attribute-red.py:220` sets `me = os.environ.get("CLAUDE_CODE_SESSION_ID", "")`, the raw id, and `:248` compares `peers = [w for w in who if w != me]` against the qualified owner.
-- `scripts/attribute-red.py:219` takes `live` from `fp.live_sessions()`, which is keyed by raw session id (`file-provenance.py:415`). Line 259 then calls `fp.address_lines(w, live, …)` with a qualified `w`, so no live row matches.
-- `scripts/file-provenance.py:1164-1170`, the sibling consumer, does it right: `me = principal_key(resolution.context.harness, resolution.context.session_id)` from `resolve_context`, and `live` re-keyed with `principal_key("claude-code", sid)`.
+- `bundled/claude_history.py:116,146` and `bundled/codex_history.py:180,244` build every principal with `principal_key(<harness>, <sid>)`, and `bundled/session_context.py:40-41` defines it as `harness + ":" + session_id`. `scan_provenance` (`bundled/file-provenance.py`) stores that principal as the owner.
+- `bundled/attribute-red.py:220` sets `me = os.environ.get("CLAUDE_CODE_SESSION_ID", "")`, the raw id, and `:248` compares `peers = [w for w in who if w != me]` against the qualified owner.
+- `bundled/attribute-red.py:219` takes `live` from `fp.live_sessions()`, which is keyed by raw session id (`file-provenance.py:415`). Line 259 then calls `fp.address_lines(w, live, …)` with a qualified `w`, so no live row matches.
+- `bundled/file-provenance.py:1164-1170`, the sibling consumer, does it right: `me = principal_key(resolution.context.harness, resolution.context.session_id)` from `resolve_context`, and `live` re-keyed with `principal_key("claude-code", sid)`.
 - The `me` line dates from `de546287` (2026-09-08), when owners were raw ids. `eed25579` changed the producer and left this consumer.
 
 Measured 2026-10-13: read at the lines above; `git log -S` places the producer change at `eed25579`. Inferred from the code, not measured: the visible effect on a real red.
@@ -58,7 +58,7 @@ Source lines above. No transcript run.
 
 Implemented 2026-10-13 and committed. Fix commit: `3fb612b9` on `experiments` (experiments only), patch-id `b2b2d7bb9849ea740821942f91193b33d6404b8a` (`git show 3fb612b9 | git patch-id --stable`; one commit that also fixes the two sibling bugs).
 
-In `scripts/attribute-red.py`, stage 3:
+In `bundled/attribute-red.py`, stage 3:
 
 1. `me` is now `principal_key(harness, session_id)` from `resolve_context(root, os.environ)`, the same two lines `file-provenance.py` `main()` uses. When the context does not resolve, `me` stays empty, as it did when the environment variable was absent.
 2. `live` is re-keyed with `principal_key("claude-code", sid)`, and the contact line uses `fp.owner_contact`, which also answers for a non-Claude principal (`[contact unknown; liveness unknown]`).
@@ -86,7 +86,7 @@ No case covers a Codex session's OWN write, because that needs a Codex transcrip
 
 ## Workarounds
 
-Run `scripts/file-provenance.py` directly. It resolves the identity correctly.
+Run `bundled/file-provenance.py` directly. It resolves the identity correctly.
 
 ## Resume
 
@@ -96,6 +96,6 @@ Found while fixing, kept here as the record: `tests/attribute-red.sh` has no run
 
 ## References
 
-- `scripts/attribute-red.py`, `scripts/file-provenance.py`, `scripts/session_context.py`
+- `bundled/attribute-red.py`, `bundled/file-provenance.py`, `bundled/session_context.py`
 - Commits `eed25579`, `de546287`
 - `docs/issues/2026-09-19-file-provenance-answers-at-session-grain-so-sibling-subagents-are-one-writer.md` — the open neighbour on the same consumer.

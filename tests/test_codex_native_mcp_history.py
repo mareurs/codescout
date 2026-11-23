@@ -9,8 +9,8 @@ import pytest
 from test_harness_provenance import checkout, invoke, verdicts
 from test_harness_formatter import project, run_fmt, snapshot
 
-SCRIPTS = Path(__file__).resolve().parents[1] / "scripts"
-sys.path.insert(0, str(SCRIPTS))
+BUNDLED = Path(__file__).resolve().parents[1] / "bundled"
+sys.path.insert(0, str(BUNDLED))
 codex = importlib.import_module("codex_history")
 
 

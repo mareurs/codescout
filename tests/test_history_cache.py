@@ -10,15 +10,15 @@ import pytest
 
 from test_harness_provenance import add_writes, checkout  # noqa: F401  (checkout is a fixture)
 
-SCRIPTS = Path(__file__).resolve().parents[1] / "scripts"
-sys.path.insert(0, str(SCRIPTS))
+BUNDLED = Path(__file__).resolve().parents[1] / "bundled"
+sys.path.insert(0, str(BUNDLED))
 
 import history_cache as hc  # noqa: E402
 from provenance_records import CoverageGap, HistoryBatch  # noqa: E402
 
 
 def _fp(name="fp_cache"):
-    spec = importlib.util.spec_from_file_location(name, SCRIPTS / "file-provenance.py")
+    spec = importlib.util.spec_from_file_location(name, BUNDLED / "file-provenance.py")
     module = importlib.util.module_from_spec(spec)
     spec.loader.exec_module(module)
     return module
@@ -210,5 +210,5 @@ def test_the_cache_location_follows_the_environment(tmp_path):
 
 def test_the_digest_covers_files_that_exist():
     for name in hc._CODE_FILES:
-        assert (SCRIPTS / name).is_file(), f"{name} is hashed into every key but does not exist"
+        assert (BUNDLED / name).is_file(), f"{name} is hashed into every key but does not exist"
     assert hc.code_digest()

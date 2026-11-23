@@ -17,7 +17,7 @@ status_since: 2026-11-23
 **Symptom:** `cargo check --no-default-features` in the unpacked crate exits 101 with 29 lines like:
 
 ```
-error: couldn't read `.../codescout-0.15.0/scripts/attribute-red.py`: No such file or directory (os error 2)
+error: couldn't read `.../codescout-0.15.0/bundled/attribute-red.py`: No such file or directory (os error 2)
 ```
 
 **Reproduction:** at HEAD `9c4c68f08412a9b51adfaee6b21a5939176a4dbf`:

@@ -10,7 +10,7 @@ session typing the four commands itself still shares `target/` — and a targete
 slot with `scripts/with-slot.sh cargo test …`
 (`docs/issues/2026-09-14-the-gate-ordering-guarantee-is-false-under-concurrency.md`):
 
-1. `./scripts/fmt-mine.sh` — NOT bare `cargo fmt`, which rewrites every peer's
+1. `./bundled/fmt-mine.sh` — NOT bare `cargo fmt`, which rewrites every peer's
    uncommitted Rust on a shared checkout. Formats only what this session wrote and
    refuses the rest, naming the owner. Without a resolvable session context it exits 2 and asks
    for `--context <absolute file>` or an operator-declared `--exclusive-checkout <absolute Git

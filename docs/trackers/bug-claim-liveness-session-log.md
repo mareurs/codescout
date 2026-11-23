@@ -598,7 +598,7 @@ session being refused**:
    `**Members:**` line did not name it. The coupling lives in a *different file* the commit did
    not touch. The refusal pointed at the exact path and warned that grepping the roster returns
    0 — *"that zero means WRONG FILE, not no such class"*.
-2. **`./scripts/fmt-mine.sh` refusing to format `src/tools/guide_rearm.rs`.** A peer's
+2. **`./bundled/fmt-mine.sh` refusing to format `src/tools/guide_rearm.rs`.** A peer's
    uncommitted file, attributed by sessionId, with the socket to reach them printed. Not mine,
    and deliberately no `--force`.
 3. **`every_open_bug_file_declares_one_known_defect_class` reddening both test lanes.** A
@@ -641,7 +641,7 @@ for new guards: **a refusal on a shared tree must name the author — by session
 fault.**
 
 **Rests on:** the three refusal texts as emitted 2026-09-11 between 09:30 and 12:30, HEADs
-`15cbe5e6` → `1fe07709`; `scripts/file-provenance.py` output for (2) and (3); the three
+`15cbe5e6` → `1fe07709`; `bundled/file-provenance.py` output for (2) and (3); the three
 name observations above, each read from the surface named beside it.
 
 ## F-5 — a merge kills the RELEASE.md ladder, and the ladder's own precheck returns the green answer for a rung that can never be pushed

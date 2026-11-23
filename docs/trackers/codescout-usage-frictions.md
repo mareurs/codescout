@@ -662,7 +662,7 @@ Its own Stale-when says archive when Option A, B or C ships, or when concurrent 
 
 **Observed:** 2026-09-01, twice in one hour, by two sessions, on the same affordance.
 
-**What happened.** `scripts/file-provenance.py <path>` answers *"who wrote this uncommitted
+**What happened.** `bundled/file-provenance.py <path>` answers *"who wrote this uncommitted
 file?"* over a window whose floor is **the path's last commit** (`file-provenance.py:325`:
 *"Default is 'since this path was last committed'"*). That floor **moves**. Committing the
 file pushes it past every write that constituted the evidence, so the identical command
@@ -717,7 +717,7 @@ had changed.
 anchoring commit
 
 **Rests on:** the default window remaining commit-relative, stated at
-`scripts/file-provenance.py:325`, which is the whole mechanism.
+`bundled/file-provenance.py:325`, which is the whole mechanism.
 
 ### U-52 — Subagents natively `Read` source files 3.47 times per 100 calls, against 0.14 for parent sessions, mostly ranged reads in two worktrees
 
@@ -895,14 +895,14 @@ anchoring commit
 
 **Batch fix in `4b27398d5`:** `edit_broke_syntax(path, before, after)` applies the same rule as the single edit (a parse error the file did not have, or newly broken Python indentation). The batch keeps a copy of the original, checks before the write, writes anyway, and adds `warning` to the answer next to the `replaced` counts when `replace_all` was used. One `SYNTAX_WARNING` text serves both paths. Tests, red before the change: `a_batch_that_breaks_a_bash_file_that_parsed_warns_and_still_writes` and `a_batch_warning_keeps_the_replaced_counts_of_its_replace_all_edits`; guard `a_batch_on_a_file_tree_sitter_already_cannot_parse_stays_silent`. Not done: the batch does not try the escape-decoding repair that the single edit tries (`finalize_edit_content`), so a batch whose `new_string` holds literal `\n` escapes is written as given.
 
-### U-60 — The commit guard's own provenance tool, `scripts/file-provenance.py`, answers `UNKNOWN` with 61,000 lines of coverage gaps and treats `--help` as a path
+### U-60 — The commit guard's own provenance tool, `bundled/file-provenance.py`, answers `UNKNOWN` with 61,000 lines of coverage gaps and treats `--help` as a path
 
 **Valid:** dated 2026-11-21
 
-**When:** 2026-11-21, session `22ef6ed8`. A pathspec commit was refused as carrying content another session wrote. The refusal text says to identify one's own work positively with `scripts/file-provenance.py`.
+**When:** 2026-11-21, session `22ef6ed8`. A pathspec commit was refused as carrying content another session wrote. The refusal text says to identify one's own work positively with `bundled/file-provenance.py`.
 
 **Observed:**
-- `python3 scripts/file-provenance.py --help` read `--help` as a path: the first line is `UNKNOWN   --help`, then 61,006 lines, almost all `coverage gap: "Claude inherited history has an unverified native root enqueue boundary"`.
+- `python3 bundled/file-provenance.py --help` read `--help` as a path: the first line is `UNKNOWN   --help`, then 61,006 lines, almost all `coverage gap: "Claude inherited history has an unverified native root enqueue boundary"`.
 - With four real paths the first line was `UNKNOWN   scripts/gate_pool_log.py` and the output was 61,008 lines. Three gaps read `unreadable Claude history directory`.
 - No verdict for any of the four files.
 

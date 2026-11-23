@@ -111,7 +111,7 @@ Companion plugin consumers (`/home/marius/work/claude/claude-plugins`, read only
 | `codescout-companion/hooks/goal-stop-hook.mjs` | `doc find` → `items[0].id` (hex); `doc get` → `augmentation.params.{status,criterion,blocked_reason}` and `augmentation.last_refreshed_at`; `doc event list` → a `note` whose payload tag is `gate_check` | `:64`, `:86`, `:92-101`, the `done` arm after `:107` |
 | `hooks/constitution-guard.mjs`, `hooks/constitution-brief.mjs` | `codescout constitution-check` output; dedup key `${tracker_id}/${id}` | `constitution-guard.mjs:32`, `:65`; `constitution-brief.mjs:51` |
 | `codescout constitution-check` (CLI, codescout repo) | `augmentation.params.rules` of active constitution trackers; emits `tracker_id` (hex) | `src/librarian/tools/constitution_check.rs:16-73`, `src/cli/constitution_check.rs:28-37` |
-| `scripts/file-provenance.py` (codescout repo; used by `fmt-mine.sh`, a hook, CI) | `SELECT id, abs_path FROM artifact` read-only, to turn the hex ids in **past** transcripts into paths | `scripts/file-provenance.py:125-139`, `:448-462` |
+| `bundled/file-provenance.py` (codescout repo; used by `fmt-mine.sh`, a hook, CI) | `SELECT id, abs_path FROM artifact` read-only, to turn the hex ids in **past** transcripts into paths | `bundled/file-provenance.py:125-139`, `:448-462` |
 | `hooks/pre-edit-dirty-check.mjs` | no catalog read; it names `file-provenance.py` in its advice | `:124` |
 | `hooks/session-start.mjs` | a legacy sqlite drift check, marked inert | `:312-325` |
 

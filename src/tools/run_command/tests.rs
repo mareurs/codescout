@@ -4629,7 +4629,7 @@ async fn following_the_stderr_marker_reads_the_whole_stream_back() {
 }
 // ---- wip_authors is bounded: files x peers is the only thing that sized it ----
 //
-// Measured 2026-10-05 against scripts/attribute-red.py: a red naming 5 dirty files answers in
+// Measured 2026-10-05 against bundled/attribute-red.py: a red naming 5 dirty files answers in
 // 1,466 B, 150 in 35,976 B. Nothing capped the field, and the backstop in `call_content` says the
 // tool's own buffer holds what it cuts, which is false for a diagnostic computed from the streams.
 

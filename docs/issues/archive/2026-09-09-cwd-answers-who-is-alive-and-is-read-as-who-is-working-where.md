@@ -113,7 +113,7 @@ so it neither decays like a pid nor answers a different question like a cwd. `53
 retracted "unoccupied" on that worktree.
 
 **Consequence for anything downstream of `file-provenance.py`**, including
-`scripts/fmt-mine.sh`, which the gate now runs first: if a refusal names an owner via a
+`bundled/fmt-mine.sh`, which the gate now runs first: if a refusal names an owner via a
 cwd-derived route, that is the layer to check before doubting the attribution. Provenance's
 own authorship path reads transcripts rather than cwd, so it is not implicated — but the
 distinction is exactly the kind that gets collapsed under time pressure.

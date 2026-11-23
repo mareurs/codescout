@@ -17,7 +17,7 @@ topic: authorship attribution on a shared checkout
 
 ## Summary
 
-`scripts/file-provenance.py` prints `window: writes at or after <floor>` on `MINE`, `SHARED`
+`bundled/file-provenance.py` prints `window: writes at or after <floor>` on `MINE`, `SHARED`
 and `PEER`, and **not** on `UNKNOWN` — the single verdict whose entire meaning is the window.
 The default floor is *"since this path was last committed"* (`:599-608`), so a **clean file
 always returns UNKNOWN**, correctly and uninformatively.
@@ -74,7 +74,7 @@ computed for them* — *invisible by construction*, because nothing they did was
 
 ```
 git commit -- <path>                       # any path, any session
-python3 scripts/file-provenance.py <path>
+python3 bundled/file-provenance.py <path>
   -> UNKNOWN   <path>
      no record of any session writing this path in the window. ...
      (N write(s) exist but predate the window; re-run with --all to see them)
@@ -86,7 +86,7 @@ reader can see immediately what was excluded.
 
 ## Root cause
 
-Read, not inferred. `scripts/file-provenance.py:623-640` versus `:642-647`:
+Read, not inferred. `bundled/file-provenance.py:623-640` versus `:642-647`:
 
 ```python
 if not who_set:                       # UNKNOWN
@@ -276,7 +276,7 @@ while adjacent, and that the inserted line moved between them. The antecedent si
 inserted *above* cannot move it; the binding was correct throughout. **The error came from the
 same instrument this defect is about** — a mechanism asserted off the *diff*, about a defect
 that exists only in the *rendering*, when rendering the prior state was one command away
-(`git show <sha>:scripts/file-provenance.py` to a file, then run it). That command was run only
+(`git show <sha>:bundled/file-provenance.py` to a file, then run it). That command was run only
 after `9e022ef0` withdrew a framing of their own and forced the re-check. Their weaker-sounding
 original diagnosis — *"the hedge reads as negating the clearance"* — was the correct one, and
 it had been rejected in writing for *naming a symptom and leaving the cause open*.
@@ -338,7 +338,7 @@ deletion and survives rewording.
 
 ## References
 
-- `scripts/file-provenance.py:599-608` (floor), `:617-620` (the sibling harmonisation and its
+- `bundled/file-provenance.py:599-608` (floor), `:617-620` (the sibling harmonisation and its
   stated reason), `:623-640` (UNKNOWN), `:642-647` (the branch that prints the window).
 - `docs/trackers/ledgers/adr/2026-11-23-a-negative-result-names-the-scope-it-examined-and-stays.md` — a zero owes its scope. This one
   names the scope *word* and withholds the scope *value*, on the branch where the value is the

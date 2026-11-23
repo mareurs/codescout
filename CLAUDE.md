@@ -25,7 +25,7 @@ A line earns residency here only if a session that never opens another doc would
 
 ## Development Commands
 
-**Run `./scripts/gate.sh`: Python tests, then `./scripts/fmt-mine.sh`, `cargo clippy --workspace --all-targets --features local-embed -- -D warnings` (and with `--no-default-features`), `cargo nextest run --workspace --no-default-features`, `cargo nextest run --workspace` (each then `cargo test --doc`, same flags) in a leased `target/`, before completing any task.** Use `--check` without identity; [context/modes](docs/conventions/harness-neutral-session-context.md). Worktree: targeted tests (`scripts/with-slot.sh cargo test`), the gate once at integration ([RELEASE.md](docs/RELEASE.md)). [Order and limits](docs/conventions/gate-ordering.md). Release: `./scripts/rb.sh`, then `/mcp` (memory `development-commands`).
+**Run `./scripts/gate.sh`: Python tests, then `./bundled/fmt-mine.sh`, `cargo clippy --workspace --all-targets --features local-embed -- -D warnings` (and with `--no-default-features`), `cargo nextest run --workspace --no-default-features`, `cargo nextest run --workspace` (each then `cargo test --doc`, same flags) in a leased `target/`, before completing any task.** Use `--check` without identity; [context/modes](docs/conventions/harness-neutral-session-context.md). Worktree: targeted tests (`scripts/with-slot.sh cargo test`), the gate once at integration ([RELEASE.md](docs/RELEASE.md)). [Order and limits](docs/conventions/gate-ordering.md). Release: `./scripts/rb.sh`, then `/mcp` (memory `development-commands`).
 
 ## Testing Discipline — what a green suite is evidence for
 

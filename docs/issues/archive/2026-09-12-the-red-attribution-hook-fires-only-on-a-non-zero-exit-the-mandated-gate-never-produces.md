@@ -13,7 +13,7 @@ claimed_by: 05841db2-4ba0-4cb2-a22f-c0bc2f771e20
 
 ## Summary
 
-`run_command` runs `scripts/attribute-red.py` **on every non-zero exit** and attaches the
+`run_command` runs `bundled/attribute-red.py` **on every non-zero exit** and attaches the
 answer as `wip_authors`. CLAUDE.md § *Reaching a Peer Session* builds a standing
 instruction on that: *"read the `wip_authors` line the failure already carries"* rather
 than *"think to go looking"*, and names exactly one ceiling — native `Bash` bypasses
@@ -274,7 +274,7 @@ disagree, they must disagree in that direction.
 **The Rust/Python duplication is guarded, not trusted** — the shape `build.rs`'s hand-copied
 `extract_surface` already cost this repo once. Two tests hold it: one fixture per engine pattern
 asserting the pre-filter admits it, and a count of `re.compile(` entries **read out of
-`scripts/attribute-red.py` at test time** — derived, never stored — so adding a sixth pattern
+`bundled/attribute-red.py` at test time** — derived, never stored — so adding a sixth pattern
 reds with a message naming the file to edit rather than silently narrowing coverage.
 
 **Not fixed, and stated rather than glossed:** the explicit `run_in_background: true` form
@@ -332,7 +332,7 @@ not the fix.
 Read `exit_code` **and** the echoed text. On the mandated gate the real lane statuses are
 in stdout as `LEAN exit=N` / `DEFAULT exit=N`; a `0` in the envelope alongside a non-zero
 there means the hook did not run and the silence carries no information. Then run the
-manual route: `scripts/file-provenance.py` intersected with the socket enumeration.
+manual route: `bundled/file-provenance.py` intersected with the socket enumeration.
 
 ## Resume
 
@@ -398,7 +398,7 @@ a backticked identifier vanishes from stdout and adds a `command not found` line
 Harmless — the `-->` still trips the filter — but escape them if you want a clean transcript.)
 ## References
 
-- `scripts/attribute-red.py` — `DIAGNOSTIC_PATH`, `named_paths`, `dirty_paths`
+- `bundled/attribute-red.py` — `DIAGNOSTIC_PATH`, `named_paths`, `dirty_paths`
 - `CLAUDE.md` § *Development Commands* (the `;`-chained gate) and § *Reaching a Peer
   Session* (the hook and its one named ceiling)
 - `docs/issues/archive/2026-09-08-the-author-of-a-tree-reddening-write-is-the-one-party-never-told.md`

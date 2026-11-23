@@ -35,7 +35,7 @@ topic: taxonomy-recipe-gate
 - Params recipes: do NOT assert `entry_prefix` (`bug-fix-session-log:F-176`).
 - Targeted test runs: `scripts/with-slot.sh cargo test --lib taxonomy_recipes`. Never the path a gate printed, never the shared `target/`.
 - Never mutate the shared tree to watch a test fail — every observed red goes through `./scripts/mutation-probe.sh` (isolated worktree).
-- After any `edit_code` insert, run `./scripts/fmt-mine.sh`. `edit_code` has been observed to over-indent an inserted body by one level. If `fmt-mine.sh` refuses the file as another session's, read `git diff -- src/librarian/tools/append_entry.rs`; only if every dirty hunk is yours, run `rustfmt --edition 2021 src/librarian/tools/append_entry.rs`.
+- After any `edit_code` insert, run `./bundled/fmt-mine.sh`. `edit_code` has been observed to over-indent an inserted body by one level. If `fmt-mine.sh` refuses the file as another session's, read `git diff -- src/librarian/tools/append_entry.rs`; only if every dirty hunk is yours, run `rustfmt --edition 2021 src/librarian/tools/append_entry.rs`.
 - Commits on this shared checkout: `git add -- <paths>`, then `git diff --cached --name-only`, then `git commit -m "…" -- <paths>` — three SEPARATE calls, never chained with `&&`, never `git add -A`, never `git reset` a peer's staged path. Before committing a shared tracker file, read its `git diff`; if it carries hunks you did not write, do not commit it — ask its owner.
 - Bug files and trackers are written through `doc(...)`; archive with `doc(action="move")`, never `git mv`.
 - In any `docs/` prose, backtick only paths that exist — `audit_doc_refs` treats a backticked path as a live citation and a dead one is `high`.
@@ -84,7 +84,7 @@ doc(action="append_entry", id="1b770cb6462acde6", id_prefix="DWF",
     index_row="| {id} | <today> | workflow | enrichment | <session-prefix>:taxonomy-recipes-test |")
 ```
 
-- [ ] **Step 3: Write the failing scanner tests.** Append this module to the end of `src/librarian/tools/append_entry.rs` (after `mod tests`'s closing brace) with `edit_code(action="insert", symbol="tests", position="after", path="src/librarian/tools/append_entry.rs", body=…)`, then run `./scripts/fmt-mine.sh`. The module is tests only for now — Step 5 adds the implementation into it. The fence below is FOUR backticks because the fixture contains a three-backtick fence.
+- [ ] **Step 3: Write the failing scanner tests.** Append this module to the end of `src/librarian/tools/append_entry.rs` (after `mod tests`'s closing brace) with `edit_code(action="insert", symbol="tests", position="after", path="src/librarian/tools/append_entry.rs", body=…)`, then run `./bundled/fmt-mine.sh`. The module is tests only for now — Step 5 adds the implementation into it. The fence below is FOUR backticks because the fixture contains a three-backtick fence.
 
 ````rust
 /// Doc-to-code gate: every `append_entry` recipe in `docs/TAXONOMY.md`'s *Main taxonomy* table
@@ -214,7 +214,7 @@ mod taxonomy_recipes {
 Run: `scripts/with-slot.sh cargo test --lib taxonomy_recipes`
 Expected: compile error — `cannot find value CALL_OPENER`, `cannot find function call_args` / `scan_main_taxonomy` / `parse_row` / `top_level_arg`, `cannot find type Shape`.
 
-- [ ] **Step 5: Implement the scanner.** Insert these items at the top of `mod taxonomy_recipes`, directly after its `use crate::util::markdown_fence::FenceState;` line (use `edit_code(action="insert", symbol="taxonomy_recipes/FIXTURE", position="before", …)`, then `./scripts/fmt-mine.sh`):
+- [ ] **Step 5: Implement the scanner.** Insert these items at the top of `mod taxonomy_recipes`, directly after its `use crate::util::markdown_fence::FenceState;` line (use `edit_code(action="insert", symbol="taxonomy_recipes/FIXTURE", position="before", …)`, then `./bundled/fmt-mine.sh`):
 
 ```rust
     const CALL_OPENER: &str = "doc(action=\"append_entry\"";
@@ -423,7 +423,7 @@ follow in the next commit. Residual 96b2b1b9a25bb1b0." -- src/librarian/tools/ap
 - Consumes (Task 1): `Shape`, `Recipe`, `Scan`, `at`, `scan_main_taxonomy`, `SECTION`.
 - Produces: `const TEMPLATE_EXEMPT: &[&str]`, `impl Recipe { fn at(&self) -> String }`, `fn read_fm(path: &Path) -> Result<Option<Frontmatter>, String>`, `fn check_prose(root: &Path, r: &Recipe) -> Option<String>`, `fn check_params(root: &Path, r: &Recipe, collection: &str) -> Option<String>`, `fn check_template(root: &Path, r: &Recipe, exempt: &[&str]) -> Vec<String>`, test `every_taxonomy_append_entry_recipe_is_one_the_code_accepts`.
 
-- [ ] **Step 1: Write the failing check tests.** Insert after `taxonomy_recipes/crlf_scans_like_lf` (`edit_code(action="insert", symbol="taxonomy_recipes/crlf_scans_like_lf", position="after", …)`, then `./scripts/fmt-mine.sh`):
+- [ ] **Step 1: Write the failing check tests.** Insert after `taxonomy_recipes/crlf_scans_like_lf` (`edit_code(action="insert", symbol="taxonomy_recipes/crlf_scans_like_lf", position="after", …)`, then `./bundled/fmt-mine.sh`):
 
 ```rust
     fn recipe(target: &str, id_prefix: &str, shape: Shape) -> Recipe {
@@ -499,7 +499,7 @@ follow in the next commit. Residual 96b2b1b9a25bb1b0." -- src/librarian/tools/ap
 Run: `scripts/with-slot.sh cargo test --lib taxonomy_recipes`
 Expected: compile error — `cannot find function check_prose` / `check_params` / `check_template`, `cannot find type Path`.
 
-- [ ] **Step 3: Implement the checks and the corpus test.** Replace the module's single `use` line with the block below, and insert the items after `taxonomy_recipes/scan_main_taxonomy` (`edit_code(action="insert", symbol="taxonomy_recipes/scan_main_taxonomy", position="after", …)`; `edit_file` for the `use` lines). Then `./scripts/fmt-mine.sh`.
+- [ ] **Step 3: Implement the checks and the corpus test.** Replace the module's single `use` line with the block below, and insert the items after `taxonomy_recipes/scan_main_taxonomy` (`edit_code(action="insert", symbol="taxonomy_recipes/scan_main_taxonomy", position="after", …)`; `edit_file` for the `use` lines). Then `./bundled/fmt-mine.sh`.
 
 ```rust
     use crate::librarian::catalog::augmentation::declared_prefixes_from_frontmatter;
@@ -654,7 +654,7 @@ Expected: compile error — `cannot find function check_prose` / `check_params` 
                      is YOURS: declare it before appending, as docs/templates/session-log.md says \
                      (doc(action=\"update\", id=<its artifact id>, patch={{extra: {{\"entry_prefix\": \
                      [\"F\", \"W\"]}}}})). If it is NOT yours, it is likely a peer's log in progress — this \
-                     test reads the working tree: attribute it with scripts/file-provenance.py and ask \
+                     test reads the working tree: attribute it with bundled/file-provenance.py and ask \
                      them; do not declare it for them.",
                     r.at()
                 )),

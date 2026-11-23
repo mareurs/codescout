@@ -66,7 +66,7 @@ Unchanged: a run that states a verdict, and a producer that succeeded, are typed
 - `a_failed_producer_with_no_test_verdict_is_not_typed_as_a_test_run` (`src/tools/run_command/tests.rs`): red before the change with exactly the reply above, green after. It also pins two controls: a run with a verdict stays `test`, and a producer that exited 0 stays `test`.
 - `a_test_summary_states_a_verdict_only_when_it_counted_something` (`src/tools/command_summary.rs`): the predicate on an empty text, a compile error, a result line of zeros, and two counted results.
 
-Gate on 2026-11-12: clippy, LEAN and DEFAULT green in one run. The format lane was red in that run because a peer's file was transiently unformatted. A separate `./scripts/fmt-mine.sh --check` was green afterwards.
+Gate on 2026-11-12: clippy, LEAN and DEFAULT green in one run. The format lane was red in that run because a peer's file was transiently unformatted. A separate `./bundled/fmt-mine.sh --check` was green afterwards.
 
 ## Workarounds
 

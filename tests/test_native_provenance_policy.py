@@ -2,7 +2,7 @@ import copy
 from pathlib import Path
 import sys
 import unittest
-sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "scripts"))
+sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "bundled"))
 from native_provenance import VerifiedPrefix, ProofError
 from native_provenance_policy import certify_execution
 
@@ -58,6 +58,11 @@ class ExecutionPolicyTests(unittest.TestCase):
     def test_only_exact_formatter_is_exempt_from_pending(self):
         self.events[13][1]["arguments"]["command"]="bash bundled/fmt-mine.sh; touch peer.rs"
         with self.assertRaises(ProofError): self.certify()
+    def test_the_retired_scripts_formatter_command_is_not_the_foreground_formatter(self):
+        for command in ("bash scripts/fmt-mine.sh", "./scripts/fmt-mine.sh"):
+            with self.subTest(command=command):
+                self.events[13][1]["arguments"]["command"]=command
+                with self.assertRaises(ProofError): self.certify()
     def test_unjournaled_history_wrapper_and_external_lineage_refuse(self):
         self.rows.append((3,{"type":"response_item","payload":{"type":"function_call","name":"exec","call_id":"old","arguments":"{}"}}))
         with self.assertRaises(ProofError): self.certify()

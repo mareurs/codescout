@@ -42,9 +42,9 @@ alarm (CLAUDE.md § Testing Discipline). The ceiling is named here, at the site,
 cross-repo and inert until its version bumps in all three profiles.
 
 USAGE
-    cargo test 2>&1 | ./scripts/attribute-red.py          # reads the red from stdin
-    ./scripts/attribute-red.py --paths src/foo.rs         # or name the paths directly
-    ./scripts/attribute-red.py --explain                  # why it stayed silent
+    cargo test 2>&1 | ./bundled/attribute-red.py          # reads the red from stdin
+    ./bundled/attribute-red.py --paths src/foo.rs         # or name the paths directly
+    ./bundled/attribute-red.py --explain                  # why it stayed silent
 """
 from __future__ import annotations
 

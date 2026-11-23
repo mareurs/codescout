@@ -130,7 +130,7 @@ correctly:
 |---|---|---|
 | `git log origin/<branch>..HEAD --stat` | what am I about to send | may it be sent |
 | `%an` / `%ae` / a `Session-Id` trailer | who wrote it | whether they may publish it |
-| `scripts/file-provenance.py` | who touched a path | whether they may publish it |
+| `bundled/file-provenance.py` | who touched a path | whether they may publish it |
 | asking the peer | anything they know | requires knowing to ask, and who |
 
 So the diligent path and the negligent path produce the same outcome, which is

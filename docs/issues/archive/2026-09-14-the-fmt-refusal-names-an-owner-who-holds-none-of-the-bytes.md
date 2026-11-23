@@ -14,7 +14,7 @@ tags:
 
 ## Summary
 
-`scripts/fmt-mine.sh` refuses to format files it cannot attribute to this session, and prints
+`bundled/fmt-mine.sh` refuses to format files it cannot attribute to this session, and prints
 an owner list so the reader can ask whoever holds them. The remedy text is explicit that the
 named party **can act**:
 
@@ -53,7 +53,7 @@ them cannot.
 ## Reproduction
 
 ```
-./scripts/file-provenance.py <a path whose uncommitted delta is entirely a peer's>
+./bundled/file-provenance.py <a path whose uncommitted delta is entirely a peer's>
 git diff -- <same path>          # the delta is someone else's
 ```
 
@@ -63,8 +63,8 @@ disagreement reaches the reader as a list of people to ask.
 
 ## Environment
 
-`experiments`, 2026-09-14. `scripts/fmt-mine.sh` (the gate's mandated step 1),
-`scripts/file-provenance.py`.
+`experiments`, 2026-09-14. `bundled/fmt-mine.sh` (the gate's mandated step 1),
+`bundled/file-provenance.py`.
 
 ## Root cause
 
@@ -137,7 +137,7 @@ false here.
 
 ## Fix
 
-Not implemented. This lands in `scripts/fmt-mine.sh` or `scripts/file-provenance.py`, both of
+Not implemented. This lands in `bundled/fmt-mine.sh` or `bundled/file-provenance.py`, both of
 which every session's gate runs through, and a defect there blocks peers mid-work. Held for
 an operator's go-ahead, and the shape should be argued before it is built:
 
@@ -208,8 +208,8 @@ them. A bug carries exactly one `cluster/` tag, so the choice was forced; it was
 judgement that the other reading is wrong.
 ## References
 
-- `scripts/fmt-mine.sh` — `refuse_not_mine`, and the `[LIVE] peer` / `SHARED` legend
-- `scripts/file-provenance.py` — `last_commit_time`, and the window line it prints
+- `bundled/fmt-mine.sh` — `refuse_not_mine`, and the `[LIVE] peer` / `SHARED` legend
+- `bundled/file-provenance.py` — `last_commit_time`, and the window line it prints
 - `docs/trackers/observer-blindness.md` — `OB-20`, and its measured answerability ceiling
 - `docs/issues/archive/2026-09-09-the-documented-gates-first-command-rewrites-every-peers-uncommitted-rust.md` — why `fmt-mine.sh` exists at all
 

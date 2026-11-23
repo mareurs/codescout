@@ -16,7 +16,7 @@ closed: 2026-09-08
 
 ## Summary
 
-`scripts/file-provenance.py` answers *"is this working-tree file mine?"* by scanning Claude Code
+`bundled/file-provenance.py` answers *"is this working-tree file mine?"* by scanning Claude Code
 transcripts for tool calls whose input names a write target. Its dispatch has four branches —
 `CS_WRITE_TOOLS`, the artifact tools, `NATIVE_WRITE_TOOLS`, and `elif name == "Bash"`.
 **`mcp__codescout__run_command` is in none of them**, and the string does not occur anywhere in
@@ -35,7 +35,7 @@ Reproduced 2026-09-07 against a file whose author is known with certainty, becau
 the reporter:
 
 ```
-$ ./scripts/file-provenance.py --since 2026-04-24T08:17:07+03:00 src/agent/write_guard.rs
+$ ./bundled/file-provenance.py --since 2026-04-24T08:17:07+03:00 src/agent/write_guard.rs
 UNKNOWN   src/agent/write_guard.rs
           no record of any session writing this path in the window. That is a statement about
           coverage, NOT about ownership — Bash writes this tool's heuristics miss look
@@ -186,7 +186,7 @@ its control.
 
 ## References
 
-- `scripts/file-provenance.py` — `write_targets`' dispatch; `CS_WRITE_TOOLS`;
+- `bundled/file-provenance.py` — `write_targets`' dispatch; `CS_WRITE_TOOLS`;
   `BASH_WRITE_PATTERNS`.
 - `docs/issues/archive/2026-09-01-un-wired-function-reds-the-shared-build-with-no-author.md` — the bug
   this instrument was built for; its § *Implementation* documents the 2.8% residual this file

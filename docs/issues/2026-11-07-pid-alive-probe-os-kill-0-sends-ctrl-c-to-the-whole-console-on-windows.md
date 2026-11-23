@@ -15,11 +15,11 @@ unverified: 'The Ctrl+C broadcast half was verified on Windows only (one control
 # BUG: _pid_alive probes liveness with os.kill(pid, 0), which on Windows sends Ctrl+C to every process on the console and reports dead pids as alive
 
 ## Summary
-`scripts/file-provenance.py::_pid_alive` tests whether a process exists with `os.kill(int(pid), 0)`.
+`bundled/file-provenance.py::_pid_alive` tests whether a process exists with `os.kill(int(pid), 0)`.
 That is the POSIX idiom. On Windows `signal.CTRL_C_EVENT` is `0`, so the same call asks the console to
 deliver Ctrl+C, and every process attached to the caller's console receives it. The same call also never
 raises for a process that is gone, so the function answers `True` for dead pids.
-`run_command` runs this helper (through `scripts/attribute-red.py`) on every result with a non-zero exit.
+`run_command` runs this helper (through `bundled/attribute-red.py`) on every result with a non-zero exit.
 
 ## Class fit
 A signal addressed to one pid reaches every process on the console: the effect is wider than the set
@@ -36,7 +36,7 @@ that finished red (exit 101). Every red result carried
 Isolated, in a console of its own, signalling only sentinels the probe created (Windows 11, Python 3.11):
 1. sentinel in the SAME console, `os.kill(sentinel_pid, 0)` returns `None`; the sentinel logs SIGINT and so does the prober;
 2. sentinel in its OWN console: no SIGINT delivered; own process group (`CREATE_NEW_PROCESS_GROUP`): none delivered;
-3. the real `_pid_alive`, loaded from `scripts/file-provenance.py`, on a live same-console sentinel: returns `True`, sentinel receives SIGINT;
+3. the real `_pid_alive`, loaded from `bundled/file-provenance.py`, on a live same-console sentinel: returns `True`, sentinel receives SIGINT;
 4. the real `_pid_alive` on a dead pid: returns `True` (expected `False`).
 
 ## Environment
@@ -70,7 +70,7 @@ Not established: the exact route by which a Ctrl+C on that console ends the agen
 
 - **SHA:** `b5c67ecdef6dc5b7e55d51b9e2e78e2a12cbe65d` (`experiments`)
 - **patch-id:** `d41fa914791321e4d5f13802bdbeff107a668729`
-`scripts/file-provenance.py`: `_pid_alive` dispatches on `sys.platform`. Windows goes to the new
+`bundled/file-provenance.py`: `_pid_alive` dispatches on `sys.platform`. Windows goes to the new
 `_pid_alive_windows`: `OpenProcess(PROCESS_QUERY_LIMITED_INFORMATION)` then `GetExitCodeProcess == STILL_ACTIVE`;
 access denied counts as alive; a non-numeric or out-of-DWORD-range pid is dead (ctypes truncates silently).
 POSIX keeps the previous `os.kill(pid, 0)` body unchanged. Known residual: a process that exited with code 259
@@ -112,5 +112,5 @@ Wine does NOT reproduce the Ctrl+C broadcast: on the mutant `sentinel_interrupte
 Still open: watch further red `run_command` results on a fixed image. Only a run of reds with no session lost, in a session that still has live peers on its console, would link the old call to the session losses.
 
 ## References
-- `scripts/file-provenance.py`, `src/tools/run_command/attribution.rs`
+- `bundled/file-provenance.py`, `src/tools/run_command/attribution.rs`
 - `docs/issues/2026-08-31-peer-commit-captures-another-sessions-working-tree.md` (same engine, different harm)

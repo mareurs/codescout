@@ -80,7 +80,7 @@ who ran it. The party who could notice is not the party who acts.
 
 ## The documented escape hatch has a narrowed form that LOOKS scoped and is not (2026-09-10)
 
-This file's mitigation is `scripts/fmt-mine.sh` plus the documented escape hatch: when it refuses,
+This file's mitigation is `bundled/fmt-mine.sh` plus the documented escape hatch: when it refuses,
 *"ask the named owner, or if you have decided it is safe, run `cargo fmt` yourself."* That hatch is
 correct and it has a trap one step in.
 
@@ -148,7 +148,7 @@ reformat of an already-dirty file does not change its dirty status — it silent
 So *"git status shows only unrelated files"* is not evidence of no cross-session write, and this
 file's central blind spot is exactly that.
 
-**What is actually owed.** Either `scripts/fmt-mine.sh`'s refusal text should name the correct
+**What is actually owed.** Either `bundled/fmt-mine.sh`'s refusal text should name the correct
 narrowed form (`rustfmt <file>` formats one file; `cargo fmt` cannot), or `CLAUDE.md`'s escape-hatch
 sentence should say that the hatch has no narrowed form. The refusal text is the better site: it is
 read at the moment the decision is made, by the party making it. That is a change to a served
@@ -180,7 +180,7 @@ reaches the same write with nothing to defeat.
 
 ## Fix
 
-**Option 2 BUILT, 2026-09-09: `scripts/fmt-mine.sh`, guarded by `tests/fmt-mine.sh`
+**Option 2 BUILT, 2026-09-09: `bundled/fmt-mine.sh`, guarded by `tests/fmt-mine.sh`
 (29 assertions) in its own CI job `fmt-mine-tests`.** Status is `mitigated` and not
 `fixed` on purpose — see § Resume: the tool exists and the documented gate still names
 the unsafe command, so anyone following `CLAUDE.md` literally still reaches bare
@@ -189,7 +189,7 @@ the unsafe command, so anyone following `CLAUDE.md` literally still reaches bare
 What it does: stage 1 is `cargo fmt -- --check`, which the gate pays for anyway, and on a
 tree needing no reformatting it exits there having spent nothing extra. Only when something
 WOULD be rewritten does it pay for stage 2, the transcript scan. It then formats only the
-files `scripts/file-provenance.py` attributes to this session and refuses the rest, naming
+files `bundled/file-provenance.py` attributes to this session and refuses the rest, naming
 the owner's sessionId, their `[LIVE]` marker and the `uds:` socket to reach them.
 
 `SHARED` and `UNKNOWN` are refused alongside `PEER`. `UNKNOWN` in particular is never read
@@ -226,10 +226,10 @@ nothing. Replaced with a marker file the script cannot swallow.
 ### The instruction and the script are separately versioned, and only one arrival order announces itself
 
 Adopting this created a two-part change: `CLAUDE.md`'s step 1 (`02a86104`) and
-`scripts/fmt-mine.sh` itself (`2caf55c5`). They are separate commits, so on a checkout with
+`bundled/fmt-mine.sh` itself (`2caf55c5`). They are separate commits, so on a checkout with
 worktrees they can arrive in either order, and the two orders fail very differently.
 
-**Instruction without script** — you read the new step 1, run `./scripts/fmt-mine.sh`, and
+**Instruction without script** — you read the new step 1, run `./bundled/fmt-mine.sh`, and
 get `no such file`. Loud, self-diagnosing, and impossible to proceed past by accident. This
 is the one I warned peers about.
 
@@ -263,8 +263,8 @@ call. Options, cheapest first:
    a peer can dirty the tree between the two — but it closes the case that actually
    happened. Requires moving the pinning test with the sentence.
 2. **Make the safe path the only path**, per § *Observer Blindness* position 3: a
-   `scripts/fmt-mine.sh` that formats only paths this session authored
-   (`scripts/file-provenance.py` already answers that), so compliance cannot reach a
+   `bundled/fmt-mine.sh` that formats only paths this session authored
+   (`bundled/file-provenance.py` already answers that), so compliance cannot reach a
    peer's file.
 3. **Do nothing and say so at the refusal site**, which the corpus prefers to a silent
    limitation — but there is no refusal site here, because there is no refusal.
@@ -283,7 +283,7 @@ yours.
 
 ## Resume
 
-**One step left, and it is not a session's to take.** `scripts/fmt-mine.sh` exists, is
+**One step left, and it is not a session's to take.** `bundled/fmt-mine.sh` exists, is
 tested and is CI-enforced, but `CLAUDE.md` § *Development Commands* still opens the gate
 with bare `cargo fmt` — so the documented path still reaches the unsafe command and this
 stays `mitigated`. Making it gate step 1 edits a project instruction whose sentence is
@@ -312,6 +312,6 @@ rather than deleting it, as § *Development Commands* instructs.
 - **patch-id:** `35f0ccc37590baafad49fcc4c8f5519877b23853` — content hash of the diff; survives rebase and cherry-pick.
 
 `feat(scripts): fmt-mine.sh formats only this session's Rust and refuses the rest` — adds
-`scripts/fmt-mine.sh` and `tests/fmt-mine.sh`. Status is `mitigated`, not `fixed`, and this
+`bundled/fmt-mine.sh` and `tests/fmt-mine.sh`. Status is `mitigated`, not `fixed`, and this
 pointer does not change that: `unverified:` names the reason, and CLAUDE.md's gate has since
 been changed to call the script, which is a separate commit and a separate decision.

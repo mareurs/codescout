@@ -18,7 +18,7 @@ severity: med
 
 ## Summary
 
-`scripts/file-provenance.py` attributes a **write** from read-only commands, and the
+`bundled/file-provenance.py` attributes a **write** from read-only commands, and the
 attributed path need not be the one that triggered it. Two compounding defects in one
 regex:
 
@@ -51,7 +51,7 @@ no commit of theirs had ever touched it.
 Against the production function, via `importlib`, with controls:
 
 ```python
-spec = importlib.util.spec_from_file_location('fp', 'scripts/file-provenance.py')
+spec = importlib.util.spec_from_file_location('fp', 'bundled/file-provenance.py')
 m = importlib.util.module_from_spec(spec); spec.loader.exec_module(m)
 list(m.relocation_targets(cmd))
 ```
@@ -80,7 +80,7 @@ is not simply broken.
 
 ## Root cause
 
-`scripts/file-provenance.py`, the `RELOCATORS` pattern — cited by name and not by line,
+`bundled/file-provenance.py`, the `RELOCATORS` pattern — cited by name and not by line,
 because the fix below moved it and a line ref would already point at a comment:
 
 ```python
@@ -129,7 +129,7 @@ measures"*, `codescout:R-51`, reached here through a different subsystem.)
 
 **FIXED 2026-09-15** in `b59a035d` — patch-id `574120f8573a2f60aa00f6fd64d312d75b3bbbf7`.
 
-Both prescribed halves shipped. The `RELOCATORS` pattern in `scripts/file-provenance.py`
+Both prescribed halves shipped. The `RELOCATORS` pattern in `bundled/file-provenance.py`
 now reads:
 
 ```python

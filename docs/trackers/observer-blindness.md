@@ -1280,11 +1280,11 @@ For the harness-scoped half add a fourth move, from `post_compact`'s design note
 
 - **The positive-identification remedy inherits `OB-3`'s defect, and that is a dependency between two classes rather than a caveat on one.** `CLAUDE.md` § *Observer Blindness* now carries the procedure for uncommitted state — **ask the session and have it quote its scratchpad path**, since the harness makes the session id a path component, so the id is *given* rather than inferred. It is the right remedy and it has a precondition nobody stated when it landed: **asking only works once the candidate set contains the owner.** Constructing that set is an *enumeration*, and `OB-3` is the entry recording that our enumerations are arbitrary with respect to the real population. So `OB-8`'s remedy rests on `OB-3`'s known-broken instrument — read them together, not separately.
 
-- **Measured 2026-09-01, and the failure is on the routing side rather than the attribution side, which is new.** Fifth instance in `docs/issues/archive/2026-09-01-un-wired-function-reds-the-shared-build-with-no-author.md`: a gate reddened on uncommitted tracker content, two sessions were plausibly responsible, and the responder — having filed the *fourth* instance an hour earlier — **correctly declined to pick**, broadcasting the same message to both live peers and saying why. **Both were innocent.** `scripts/file-provenance.py`, run independently by two sessions and agreeing, named two writers, **neither among `ListAgents`' three live rows**. So every routing decision available was wrong: choosing either peer would have misattributed, broadcasting to both was *also* wrong, merely harmlessly so. **Broadcasting widens the guess; it does not close it** — its correctness is about not asserting a falsehood, never about reaching the answer, and it still costs each recipient a turn establishing a negative about work they did not do.
+- **Measured 2026-09-01, and the failure is on the routing side rather than the attribution side, which is new.** Fifth instance in `docs/issues/archive/2026-09-01-un-wired-function-reds-the-shared-build-with-no-author.md`: a gate reddened on uncommitted tracker content, two sessions were plausibly responsible, and the responder — having filed the *fourth* instance an hour earlier — **correctly declined to pick**, broadcasting the same message to both live peers and saying why. **Both were innocent.** `bundled/file-provenance.py`, run independently by two sessions and agreeing, named two writers, **neither among `ListAgents`' three live rows**. So every routing decision available was wrong: choosing either peer would have misattributed, broadcasting to both was *also* wrong, merely harmlessly so. **Broadcasting widens the guess; it does not close it** — its correctness is about not asserting a falsehood, never about reaching the answer, and it still costs each recipient a turn establishing a negative about work they did not do.
 
 - **The rule that follows, CORRECTED within the hour by running the instrument that already existed.** This bullet first read *"when the write-derived set contains no reachable session, positive identification is UNAVAILABLE — record the question unresolved."* **That was a claim about the world when it was a fact about the instrument.** `ListAgents` reads `$CLAUDE_CONFIG_DIR/sessions/*.json` and is **per-profile**; `SendMessage` delivers over `/run/user/<uid>/cc-socks/<pid>.sock` and is **per-user, shared**. Measured 2026-09-01: `ListAgents` reported **2** peers; socket enumeration found **16 live sessions across 3 profiles**, and — unit stated, because this line got it wrong once — **six sessions with `cwd` in this checkout, being five peers plus the counting session**. So *"both live peers"* reached **two of the five peers**, and the two write-derived names sat among the three this-checkout sessions `ListAgents` omitted — **reachable throughout** by `uds:/run/user/<uid>/cc-socks/<PID>.sock`. Identification was available the whole time. *(First written as "five of them in this checkout" — a subset of the 16 **sessions**, which is six — beside a clause counting **peers**, which is five. Two units, one sentence, neither named; caught by a peer re-deriving at 6. The units law firing inside a correction of a counting error.)*
 
-- **The sequence, stated so it cannot be reached for in the wrong order:** enumerate over **sockets** (all profiles) → intersect with the **write-derived** set (`scripts/file-provenance.py`) → **ask** the survivors. `ListAgents` belongs nowhere in an authorship question; it answers a narrower one fluently, which is what makes it the attractive wrong tool. Only a write-derived name absent from a **socket-scoped** enumeration makes the question genuinely unresolvable, and that was never established here. **Broadcasting widens the guess rather than closing it** — and on a 16-session machine *"tell everyone plausible"* is not a bounded action, which is a second argument for identifying over broadcasting.
+- **The sequence, stated so it cannot be reached for in the wrong order:** enumerate over **sockets** (all profiles) → intersect with the **write-derived** set (`bundled/file-provenance.py`) → **ask** the survivors. `ListAgents` belongs nowhere in an authorship question; it answers a narrower one fluently, which is what makes it the attractive wrong tool. Only a write-derived name absent from a **socket-scoped** enumeration makes the question genuinely unresolvable, and that was never established here. **Broadcasting widens the guess rather than closing it** — and on a 16-session machine *"tell everyone plausible"* is not a bounded action, which is a second argument for identifying over broadcasting.
 
 - **The two instruments that "agreed" were not independent — corrected by `codescout-09` 2026-09-01, and it is the sharper half of this whole exchange.** `CLAUDE.md`'s worked example of a *valid* elimination cited `ListAgents`' session list and a filesystem transcript-write set *"both returning the same three"*. **Both were per-profile.** The transcript glob only ever ran under `~/.claude-sdd/projects/…`; re-measured across all three profiles, `~/.claude` held **3 more freshly-written transcripts it never looked at**. So the two instruments shared a scope and agreed **because** of it — **one blind spot counted twice, which is indistinguishable from corroboration at the point of use.** The sentence defining the defect as *"a profile-scoped glob mistaken for the whole"* was itself that defect, in the clause defining it. **Independence is the property to check, not agreement**: two instruments returning the same number is evidence only if their scopes differ, and scope is exactly what a count does not carry.
 
@@ -1631,7 +1631,7 @@ before `That is` — so a line inserted **above** cannot move it, and the bindin
 before and after. **The error was produced by exactly the instrument this sub-pattern is
 about:** the mechanism was asserted from the *diff*, about a defect that exists only in the
 *rendering*, when rendering the prior state was one command away (`git show
-<sha>:scripts/file-provenance.py` to a file, then run it). It was run only after a peer
+<sha>:bundled/file-provenance.py` to a file, then run it). It was run only after a peer
 withdrew a framing and forced the re-check. The earlier, weaker-sounding diagnosis — sessionId
 `9e022ef0`'s *"the hedge reads as negating the clearance"* — was the correct one, and it was
 rejected in writing for *naming a symptom and leaving the cause open*. The shipped repair is
@@ -1641,7 +1641,7 @@ its author had not established.
 **A second substrate, and it is worse than "no dependency edges".** The instances above are
 markdown sections co-located in one file, where the adjacency at least *exists* to be noticed.
 Here the colliding lines are separate `print` calls about ten source lines apart in different
-`if` branches of `scripts/file-provenance.py`. **A reader of the source never sees them
+`if` branches of `bundled/file-provenance.py`. **A reader of the source never sees them
 adjacent at all** — the adjacency is *produced by the renderer*, conditionally, for one
 combination of verdict and git state. So the defect is absent from the artifact the author
 edits AND absent from the diff: every changed byte sat inside the inserted line, and the
@@ -2397,7 +2397,7 @@ the remedy.** Tonight's failure ran with all three of these already in place:
 
 1. **A documented convention.** `docs/conventions/shared-checkout-commit-sequence.md`
    § 2, *Identify your own work positively* — *"By the `Session-Id` trailer, or
-   `scripts/file-provenance.py` — **never by a commit range**."* Already written,
+   `bundled/file-provenance.py` — **never by a commit range**."* Already written,
    in the right file, in the right words.
 2. **A shipped mechanism.** `scripts/prepare-commit-msg-session-id.sh`, installed
    2026-09-04 13:50, stamps the trailer unconditionally: **74 of 74** commits
@@ -3307,7 +3307,7 @@ is that a name is never the evidence."* The real owner of that path (`a3bf229c`)
 running, so the correct route existed and was unreachable by any name-based instrument.
 
 **It generalised the same day, which is the argument for a class rather than an incident:**
-the same peer filed that `scripts/file-provenance.py` answers at **session** grain, so N
+the same peer filed that `bundled/file-provenance.py` answers at **session** grain, so N
 parallel subagents are one writer and `fmt-mine.sh` cannot refuse any of them — it reported
 *"formatted 5 file(s) written by this session"* to an agent that wrote three. Same shape: an
 identifier that is true and not identifying.

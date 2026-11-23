@@ -7,8 +7,8 @@ import sys
 
 import pytest
 
-SCRIPTS = Path(__file__).resolve().parents[1] / "scripts"
-sys.path.insert(0, str(SCRIPTS))
+BUNDLED = Path(__file__).resolve().parents[1] / "bundled"
+sys.path.insert(0, str(BUNDLED))
 
 
 def claude_call(name="Edit", inp=None, call="call-1", sid="root-1", cwd=None, timestamp="2026-10-10T12:00:00Z"):
@@ -36,7 +36,7 @@ def history(path, rows):
 
 @pytest.fixture
 def claude():
-    assert (SCRIPTS / "claude_history.py").is_file(), "Claude normalized reader is absent"
+    assert (BUNDLED / "claude_history.py").is_file(), "Claude normalized reader is absent"
     return importlib.import_module("claude_history")
 
 
@@ -309,7 +309,7 @@ def codex_result(call="call-1", output="done", ordinal=11, **patch):
 
 @pytest.fixture
 def codex():
-    assert (SCRIPTS / "codex_history.py").is_file(), "Codex normalized reader is absent"
+    assert (BUNDLED / "codex_history.py").is_file(), "Codex normalized reader is absent"
     return importlib.import_module("codex_history")
 
 
@@ -526,7 +526,7 @@ def test_codex_bad_root_override_does_not_fall_back_to_live_profiles(codex, tmp_
 
 def test_codex_patch_target_extraction_preserves_both_move_ends_and_spaces(tmp_path):
     import importlib.util
-    spec = importlib.util.spec_from_file_location("patch_provenance", SCRIPTS / "file-provenance.py")
+    spec = importlib.util.spec_from_file_location("patch_provenance", BUNDLED / "file-provenance.py")
     fp = importlib.util.module_from_spec(spec)
     spec.loader.exec_module(fp)
     assert hasattr(fp, "patch_write_targets"), "native patch targeting is not implemented"

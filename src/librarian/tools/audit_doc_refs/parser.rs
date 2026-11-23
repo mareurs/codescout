@@ -1363,7 +1363,7 @@ A 200-char cut leaves a truncated path (`src/serve`, `src/lsp/m`); the real prob
      would silence every real ref below it. -->
 
 A 200-char cut leaves a truncated path (`src/serve`); the real probe is
-`scripts/peer-sessions.sh` and the gate is `scripts/fmt-mine.sh`.
+`scripts/peer-sessions.sh` and the gate is `bundled/fmt-mine.sh`.
 ";
         let (refs, _) = parse_refs(md, Path::new("d.md"), PathSyntax::DottedModules);
         let got: Vec<&str> = refs.iter().map(|r| r.raw_ref.as_str()).collect();
@@ -1372,7 +1372,7 @@ A 200-char cut leaves a truncated path (`src/serve`); the real probe is
             "the named target must still be suppressed, got {got:?}"
         );
         assert!(
-            got.contains(&"scripts/peer-sessions.sh") && got.contains(&"scripts/fmt-mine.sh"),
+            got.contains(&"scripts/peer-sessions.sh") && got.contains(&"bundled/fmt-mine.sh"),
             "a marker must survive its own explanation: quoting the bare form inside a \
              scoped marker must not widen it to Suppression::All, got {got:?}"
         );
@@ -1395,9 +1395,9 @@ A 200-char cut leaves a truncated path (`src/serve`); the real probe is
         let md = "\
 ## Examples
 
-<!-- audit-doc-refs:ignore-refs `src/serve` — kept because `scripts/fmt-mine.sh` explains it -->
+<!-- audit-doc-refs:ignore-refs `src/serve` — kept because `bundled/fmt-mine.sh` explains it -->
 
-Here `src/serve` is an example, and `scripts/fmt-mine.sh` is a real citation.
+Here `src/serve` is an example, and `bundled/fmt-mine.sh` is a real citation.
 ";
         let (refs, _) = parse_refs(md, Path::new("d.md"), PathSyntax::DottedModules);
         let got: Vec<&str> = refs.iter().map(|r| r.raw_ref.as_str()).collect();
@@ -1406,7 +1406,7 @@ Here `src/serve` is an example, and `scripts/fmt-mine.sh` is a real citation.
             "the leading token is a real target and must be suppressed, got {got:?}"
         );
         assert!(
-            got.contains(&"scripts/fmt-mine.sh"),
+            got.contains(&"bundled/fmt-mine.sh"),
             "a path quoted in the marker's EXPLANATION must still be audited — the \
              target list ends at the first non-backtick, got {got:?}"
         );

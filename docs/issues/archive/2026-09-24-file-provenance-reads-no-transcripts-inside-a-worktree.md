@@ -33,7 +33,7 @@ Work in a linked worktree from a session whose cwd is the main checkout; edit a 
 formatted; run `./scripts/gate.sh`.
 
 ## Root cause
-`scripts/file-provenance.py:265` — `slug = "-" + str(root).lstrip("/").replace("/", "-")`, with
+`bundled/file-provenance.py:265` — `slug = "-" + str(root).lstrip("/").replace("/", "-")`, with
 `root` from `git rev-parse --show-toplevel` (`:233`). measured 2026-09-24:
 `ls -d ~/.claude*/projects/*fix-lessons-friction*` → nothing; the session's transcripts are under
 `~/.claude-mar/projects/-home-scurtuecaterina-Documents-Project-Codescout`.
@@ -52,7 +52,7 @@ Two effects, not one: `fmt-mine` over-refuses (loud, recoverable), and `wip_auth
 
 ## Fix
 
-`scripts/file-provenance.py`:
+`bundled/file-provenance.py`:
 
 - `claude_slug` — Claude's rule, `[^A-Za-z0-9]` → `-`.
 - `main_checkout` + `transcript_roots` — in a linked worktree, also read the main checkout's
@@ -103,7 +103,7 @@ mutations killed (old slug, no main scan, base ignored, `workspace=` ignored, ac
 `Bash` resolved as active). Dependent suites green: `tests/fmt-mine.sh`, `tests/attribute-red.sh`
 (41), `tests/pre-commit-ledger-divergence.sh`.
 
-On real transcripts, 2026-09-24: from the worktree, `scripts/file-provenance.py` and
+On real transcripts, 2026-09-24: from the worktree, `bundled/file-provenance.py` and
 `tests/file-provenance.sh` → `MINE ... written by THIS session`; the same paths from the main
 checkout (`REPO_ROOT=` main) → `UNKNOWN`, correctly — that copy was never edited.
 ## Workarounds

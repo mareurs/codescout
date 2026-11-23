@@ -7267,7 +7267,7 @@ mod tests {
     /// The same drift guard as `prompt_surfaces_reference_only_real_tools`, one directory
     /// over, for the PROBES — which were outside its population until 2026-09-08.
     ///
-    /// `scripts/file-provenance.py` answers *"which session wrote this working-tree file?"*
+    /// `bundled/file-provenance.py` answers *"which session wrote this working-tree file?"*
     /// by matching tool names in Claude Code transcripts — the positive identifier
     /// `CLAUDE.md` § *Reaching a Peer Session* sends you to when a shared-`target/` red
     /// carries no author. On 2026-09-02 `ceb5b57a` renamed the `artifact` tool to `doc`. The

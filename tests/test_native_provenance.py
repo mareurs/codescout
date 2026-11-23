@@ -9,8 +9,8 @@ import sys
 import tempfile
 import unittest
 
-SCRIPTS = Path(__file__).resolve().parents[1] / "scripts"
-sys.path.insert(0, str(SCRIPTS))
+BUNDLED = Path(__file__).resolve().parents[1] / "bundled"
+sys.path.insert(0, str(BUNDLED))
 from native_provenance import ProofError, verify_checkpoint
 
 def encoded(value):

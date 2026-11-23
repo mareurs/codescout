@@ -2634,7 +2634,7 @@ fn no_index_row_stores_a_mechanism() {
          IF YOU DID NOT TOUCH THAT FILE this is not your defect and the fix above is not yours \
          to make — a peer is mid-migration on a shared checkout. Ask them; the question has an \
          answer they can give:\n    \
-         python3 scripts/file-provenance.py docs/trackers/issue-clusters.md",
+         python3 bundled/file-provenance.py docs/trackers/issue-clusters.md",
         rows.join("\n  ")
     );
 

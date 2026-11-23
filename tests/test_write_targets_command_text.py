@@ -2,7 +2,7 @@
 
 A document body passed in a heredoc, a commit message and any other quoted text can hold `echo x >
 src/main.rs`. That is data. It must not name a target, because a false target makes the scan credit a
-session with a file it never wrote, and `scripts/fmt-mine.sh` formats the files the scan calls MINE.
+session with a file it never wrote, and `bundled/fmt-mine.sh` formats the files the scan calls MINE.
 """
 from __future__ import annotations
 

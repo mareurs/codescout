@@ -18,7 +18,7 @@ severity: high
 A Claude Code session registry row (`$CLAUDE_CONFIG_DIR/sessions/<pid>.json`) is rewritten
 periodically by its own process. If a write lands while the filesystem is full, the file is
 left **zero bytes**. The session keeps running and its socket stays open, but every
-provenance instrument that reads that file — `scripts/file-provenance.py`, `ListAgents`,
+provenance instrument that reads that file — `bundled/file-provenance.py`, `ListAgents`,
 and any hand-rolled socket walk — now reports the session as absent.
 
 The instruments treat a missing or empty row as **"not live"** rather than **"unknown"**,
@@ -169,7 +169,7 @@ itself, which is the whole repair.
 
 ## References
 
-- `scripts/file-provenance.py` — the attributing instrument
+- `bundled/file-provenance.py` — the attributing instrument
 - `CLAUDE.md` § *Reaching a Peer Session*, § *Observer Blindness* — both route to the
   registry row as the positive identifier
 - Found while reclaiming disk during a 100%-full incident, by a dry run whose output named

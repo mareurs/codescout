@@ -100,7 +100,7 @@ weak in the way this repo has paid for before:
 The shape that would actually close it is probably the one used elsewhere here: make the
 correct path the one that ends in a safe state — e.g. a `scripts/` wrapper for the
 reset-and-repair sequence that defaults to `--soft` and says why, in the same way
-`scripts/fmt-mine.sh` replaced "remember to run `--check` first".
+`bundled/fmt-mine.sh` replaced "remember to run `--check` first".
 
 **Not started.** Filed on notice, per CLAUDE.md § *Bug Tracking*.
 

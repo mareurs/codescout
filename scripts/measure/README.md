@@ -28,7 +28,7 @@ than re-deriving it.
   reproductions ($5.3861 on session `23b22760`, $108.4389 on `55515bc5`) as a positive control
   before being trusted on the frozen corpus.
 
-- **`scripts/file-provenance.py`**. Scans transcripts across every discovered `~/.claude*`
+- **`bundled/file-provenance.py`**. Scans transcripts across every discovered `~/.claude*`
   profile for tool-call inputs naming a write target, discovering profiles at run time rather
   than from a fixed list. **Declined** as a dependency for `freeze()` — it answers "who wrote
   this file", a different predicate and output shape than "list every transcript". **Reuse the

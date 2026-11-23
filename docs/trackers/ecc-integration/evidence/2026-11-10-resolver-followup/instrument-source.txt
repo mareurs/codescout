@@ -41,7 +41,7 @@
 #   * `src/agent/build_check.rs` gates on `checkout_is_shared(&live_sessions(),
 #     root)` — in a worktree only you are present, so it returns false and the
 #     code under test never runs.
-#   * `scripts/fmt-mine.sh` refuses based on OTHER live sessions owning files.
+#   * `bundled/fmt-mine.sh` refuses based on OTHER live sessions owning files.
 #
 # For those, `--shared` mutates the real tree and the window is genuinely open.
 # It is the one path where the marker below is load-bearing.
@@ -55,7 +55,7 @@
 # invocation that arms — so it cannot be defeated by anyone's compliance, and it
 # does not depend on the arming session remembering a separate step.
 #
-# Read by `scripts/attribute-red.py`, which `src/tools/run_command/attribution.rs`
+# Read by `bundled/attribute-red.py`, which `src/tools/run_command/attribution.rs`
 # already materializes and runs on every failure-shaped command. A marker nothing
 # reads is decoration.
 set -uo pipefail

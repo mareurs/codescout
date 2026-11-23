@@ -8,7 +8,7 @@ import sys
 
 import pytest
 
-SCRIPT = Path(__file__).resolve().parents[1] / "scripts" / "session_context.py"
+SCRIPT = Path(__file__).resolve().parents[1] / "bundled" / "session_context.py"
 
 
 @pytest.fixture

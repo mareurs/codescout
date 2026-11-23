@@ -22,7 +22,7 @@
 ## Review Focus
 
 1. **The commit that moves the files must pass its own hooks.** `scripts/publish-identity.py:9` runs `from session_context import …` and every git hook calls it through `scripts/publish-identity.sh`. Expect: the move commit's hooks run clean. Pinned in Task 2, Step 6.
-2. **An agent types `./scripts/fmt-mine.sh` from habit.** Expect: the command fails with "No such file", and `is_foreground_formatter` no longer trusts the old string. Pinned in Task 2, Step 1.
+2. **An agent types `./bundled/fmt-mine.sh` from habit.** Expect: the command fails with "No such file", and `is_foreground_formatter` no longer trusts the old string. Pinned in Task 2, Step 1.
 3. **A local test run leaves `bundled/__pycache__/`.** Expect: the membership test ignores untracked files (it lists `git ls-files bundled/`), and `trusted_formatter::verify` still refuses a `__pycache__` beside the helpers, as it did in `scripts/`. Pinned in Task 4, Step 1.
 4. **A 19th embedded file added later under `scripts/` or any other excluded path.** Expect: the gate goes red and names the site. Pinned in Task 1, Step 1, and Task 4, Step 1.
 5. **A peer session edits a file that cites an old path while the repoint runs.** Expect: `repoint_files.py` skips and reports it, and the integration step repoints it after the peer commits. Pinned in Task 3, Step 4, and Task 5, Step 2.
@@ -103,7 +103,7 @@ fn only_the_bundled_formatter_command_is_the_foreground_formatter() {
     for cmd in ["bash bundled/fmt-mine.sh", "./bundled/fmt-mine.sh"] {
         assert!(is_foreground_formatter("run_command", &json!({"command": cmd})), "{cmd}");
     }
-    for cmd in ["bash scripts/fmt-mine.sh", "./scripts/fmt-mine.sh"] {
+    for cmd in ["bash bundled/fmt-mine.sh", "./bundled/fmt-mine.sh"] {
         assert!(!is_foreground_formatter("run_command", &json!({"command": cmd})), "{cmd}");
     }
 }

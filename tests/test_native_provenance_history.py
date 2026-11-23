@@ -5,7 +5,7 @@ import os
 from pathlib import Path
 import sys
 import unittest
-sys.path.insert(0,str(Path(__file__).resolve().parents[1]/"scripts"))
+sys.path.insert(0,str(Path(__file__).resolve().parents[1]/"bundled"))
 import test_native_provenance_policy as policy_fixture
 from codex_history import read_codex_history
 from native_provenance_history import apply_checkpoint
@@ -99,7 +99,7 @@ class HistoryCheckpointTests(unittest.TestCase):
         self.assertEqual(apply_checkpoint(foreign,batch,self.env,self.root),batch)
     def test_real_scanner_consumes_live_proof_but_does_not_cache_clearance(self):
         import fcntl
-        script=Path(__file__).resolve().parents[1]/"scripts/file-provenance.py"
+        script=Path(__file__).resolve().parents[1]/"bundled/file-provenance.py"
         spec=importlib.util.spec_from_file_location("native_scanner_test",script)
         scanner=importlib.util.module_from_spec(spec)
         spec.loader.exec_module(scanner)
@@ -119,8 +119,8 @@ class HistoryCheckpointTests(unittest.TestCase):
         import fcntl
         import shutil
         import subprocess
-        scripts=Path(__file__).resolve().parents[1]/"scripts"
-        shutil.copytree(scripts,self.root/"scripts",ignore=shutil.ignore_patterns("__pycache__"))
+        bundled=Path(__file__).resolve().parents[1]/"bundled"
+        shutil.copytree(bundled,self.root/"bundled",ignore=shutil.ignore_patterns("__pycache__"))
         (self.root/"Cargo.toml").write_text('[package]\nname="native-proof-fixture"\nversion="0.1.0"\nedition="2021"\n[lib]\npath="a.rs"\n')
         path=self.root/"a.rs"
         path.write_text("pub fn sample() {}\n")
@@ -138,7 +138,7 @@ class HistoryCheckpointTests(unittest.TestCase):
         FILE_PROVENANCE_ROOTS=str(self.root/"absent-claude"),
             FILE_PROVENANCE_CODEX_ROOTS_JSON=json.dumps([str(self.history)]),
             FILE_PROVENANCE_CACHE_DIR="")
-        command=["bash","scripts/fmt-mine.sh"]
+        command=["bash","bundled/fmt-mine.sh"]
         refused=subprocess.run(command,cwd=self.root,env=env,pass_fds=(self.fence.fd,self.fence.coordination_fd),capture_output=True,text=True)
         self.assertNotEqual(refused.returncode,0)
         self.assertEqual(path.read_text(),raw)

@@ -233,7 +233,7 @@ evaluated against telemetry that does not.
   giving the value one resolution site instead of two that drifted." The present bug is that
   sentence one axis short.
 - `docs/issues/2026-09-19-file-provenance-answers-at-session-grain-so-sibling-subagents-are-one-writer.md`
-  — **the same grain error in a different subsystem** (`scripts/file-provenance.py`, attribution)
+  — **the same grain error in a different subsystem** (`bundled/file-provenance.py`, attribution)
   rather than telemetry. Both answer at session grain where the unit of interest is
   `(session, agent)`, and both are correct for the parent. Two subsystems, so `IC-23`'s spread
   bar is met by this pair; the count is the `n` column of that ledger's Index, not restated here.

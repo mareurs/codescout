@@ -18,9 +18,9 @@ unverified: 'CLEARED 2026-10-14. Was: a helper failure was still silent by desig
 
 ## Summary
 
-`run_command` embeds only `scripts/attribute-red.py` and `scripts/file-provenance.py` and writes those two to a temp directory. Since `eed25579` (2026-10-11) `file-provenance.py` also imports four sibling modules that are not embedded. In the temp directory the import fails, `attribute-red.py` exits `0` with empty stdout, and the Rust caller reads that as "nothing to say". A red that should name the dirty file's author names nobody, and nothing says why.
+`run_command` embeds only `bundled/attribute-red.py` and `bundled/file-provenance.py` and writes those two to a temp directory. Since `eed25579` (2026-10-11) `file-provenance.py` also imports four sibling modules that are not embedded. In the temp directory the import fails, `attribute-red.py` exits `0` with empty stdout, and the Rust caller reads that as "nothing to say". A red that should name the dirty file's author names nobody, and nothing says why.
 
-Reported 2026-10-13 by a user auditing the `experiments` branch at `18a007aa`. Re-verified here at `5ae71b35`, which differs from `18a007aa` only in `scripts/codex_history.py`, one test file and one doc.
+Reported 2026-10-13 by a user auditing the `experiments` branch at `18a007aa`. Re-verified here at `5ae71b35`, which differs from `18a007aa` only in `bundled/codex_history.py`, one test file and one doc.
 
 ## Symptom (Effect)
 
@@ -39,7 +39,7 @@ In production the same message is lost: the spawn at `src/tools/run_command/attr
 ## Reproduction
 
 1. `git rev-parse HEAD` is `5ae71b35` (or `18a007aa`).
-2. `mkdir D && cp scripts/attribute-red.py scripts/file-provenance.py D/`.
+2. `mkdir D && cp bundled/attribute-red.py bundled/file-provenance.py D/`.
 3. `cd D && python3 -B attribute-red.py --explain </dev/null; echo $?`.
 4. Expected by the design: the helper imports and runs. Observed: the message above, exit `0`.
 
@@ -52,18 +52,18 @@ Linux, Python 3.12, branch `experiments`. Platform-independent: the failure is a
 ## Root cause
 
 - `src/tools/run_command/attribution.rs:96-103` embeds exactly two scripts with `include_str!`, and `materialize_into` (`:200-227`) writes exactly those two. The directory name is a hash of those two bodies only.
-- `scripts/file-provenance.py:92-96` imports `claude_history`, `provenance_records`, `codex_history` and `session_context`. Line 91 puts the script's own directory first on `sys.path`, so the imports resolve only if the siblings sit beside it.
-- `scripts/claude_history.py:9-10` and `scripts/codex_history.py:9-10` import `provenance_records` and `session_context` in turn, so the closure is 6 files, not 2.
-- `scripts/attribute-red.py:62-76` (`_load_provenance`) catches every exception from `exec_module` and returns `None`. `main` then returns `0` after printing to stderr only when `--explain` is given (`:185-191`).
+- `bundled/file-provenance.py:92-96` imports `claude_history`, `provenance_records`, `codex_history` and `session_context`. Line 91 puts the script's own directory first on `sys.path`, so the imports resolve only if the siblings sit beside it.
+- `bundled/claude_history.py:9-10` and `bundled/codex_history.py:9-10` import `provenance_records` and `session_context` in turn, so the closure is 6 files, not 2.
+- `bundled/attribute-red.py:62-76` (`_load_provenance`) catches every exception from `exec_module` and returns `None`. `main` then returns `0` after printing to stderr only when `--explain` is given (`:185-191`).
 - The Rust side discards stderr and treats empty stdout as no message.
 
-Measured 2026-10-13: the isolated reproduction above. Introduced by `eed25579` (`git log -S"from claude_history import" -- scripts/file-provenance.py`, 2026-10-11). Inferred from the code, not measured: the production hook output is absent on a real red.
+Measured 2026-10-13: the isolated reproduction above. Introduced by `eed25579` (`git log -S"from claude_history import" -- bundled/file-provenance.py`, 2026-10-11). Inferred from the code, not measured: the production hook output is absent on a real red.
 
 Why no test caught it: `embedded_scripts_are_the_repo_copies` and `materialize_writes_both_scripts_beside_each_other` (`attribution.rs` tests) both assert exactly the two files. Both pass while the closure is wrong. Inferred, not checked: `tests/attribute-red.sh` runs the scripts from `scripts/`, where every sibling exists, so the repro environment is not the production environment (the `repro-env-diverges-from-gate-env` class).
 
 ## Evidence
 
-The reproduction output is quoted under Symptom. The imports are at `scripts/file-provenance.py:92-96`, `scripts/claude_history.py:9-10`, `scripts/codex_history.py:9-10`.
+The reproduction output is quoted under Symptom. The imports are at `bundled/file-provenance.py:92-96`, `bundled/claude_history.py:9-10`, `bundled/codex_history.py:9-10`.
 
 ## Hypotheses tried
 
@@ -96,7 +96,7 @@ Measured 2026-10-13: before the fix 7 passed / 4 failed; after it 11 of 11 pass 
 
 ## Workarounds
 
-Run `scripts/file-provenance.py` from the repository directly, where all siblings exist.
+Run `bundled/file-provenance.py` from the repository directly, where all siblings exist.
 
 ## Resume
 
@@ -105,6 +105,6 @@ Complete. Fixed in `3fb612b9`, public on `origin/experiments`. Making a helper f
 ## References
 
 - `src/tools/run_command/attribution.rs`
-- `scripts/attribute-red.py`, `scripts/file-provenance.py`
+- `bundled/attribute-red.py`, `bundled/file-provenance.py`
 - Commit `eed25579` (2026-10-11)
 - `docs/issues/archive/2026-09-12-the-red-attribution-hook-fires-only-on-a-non-zero-exit-the-mandated-gate-never-produces.md` — the earlier case where silence from this hook was read as an answer.

@@ -82,7 +82,7 @@ rather than this section's position-two marker.
 mutations whose SUBJECT is the shared checkout — `build_check.rs`'s `checkout_is_shared` returns
 false when only you are present, and `fmt-mine.sh` refuses based on other live sessions owning
 files. Neither can be tested alone in a worktree. On that path the script writes a passive
-marker at arm time, read by `scripts/attribute-red.py`, which `run_command` already materializes
+marker at arm time, read by `bundled/attribute-red.py`, which `run_command` already materializes
 on every failure-shaped command. The marker satisfies both constraints below without being a
 separate mechanism: written unconditionally by the arming invocation, and passive in wording.
 
@@ -215,7 +215,7 @@ reasoning, and reasoning is exactly what makes a red look legitimate rather than
 
 **A better routing instrument was used, and the file's thesis held anyway — which is the value of
 the datapoint.** `59112612` reached `git grep HEAD` and inferred. `8bd791df` had
-`scripts/file-provenance.py` via `fmt-mine`, which named me **positively**: `PEER, window from
+`bundled/file-provenance.py` via `fmt-mine`, which named me **positively**: `PEER, window from
 2026-09-12T09:05:58Z, sessionId f3c594ce…, LIVE`. They also checked that none of their own three
 touched files appeared among the 45 — a real independent check, not an elimination. Correct
 identification, first try, no inference. **And it still carried no information about which kind of
@@ -292,7 +292,7 @@ this file's own conclusion holding one layer up, against its own proposed remedy
 
 **The refinement that follows, and where it lands.** The reading half becomes unconditional
 only if it rides an instrument that already fires on the red — which exists: `run_command` runs
-`scripts/attribute-red.py` on failure-shaped output (`02e61230`), so a marker read there
+`bundled/attribute-red.py` on failure-shaped output (`02e61230`), so a marker read there
 reaches the observer without anyone deciding to look. At which point both halves reduce to one
 prior question, because that instrument carries the channel gap this same instance established:
 a `Bash` gate never reaches it. So *"build the marker"* and *"instrument the second channel"*

@@ -46,7 +46,7 @@ All notable changes to codescout are documented here.
 ### Changed — `fmt-mine` is no longer refused by a process that keeps an inherited lease
 
 - **Only a formatter with a native proof takes the provenance leases exclusively.** Before,
-  every foreground `bash scripts/fmt-mine.sh` / `./scripts/fmt-mine.sh` call did, from the
+  every foreground `bash bundled/fmt-mine.sh` / `./bundled/fmt-mine.sh` call did, from the
   command text alone. Any process that had inherited a lease and outlived its call (a dev
   server, a detached script, an `adb` server, the rust-analyzer mux) then refused it, often
   for hours, on every checkout of the account. A 160-minute census found such a holder in

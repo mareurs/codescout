@@ -19,14 +19,14 @@ unverified: 'STANDING — a helper that TIMES OUT still ends silent, by design: 
 
 ## Summary
 
-`run_command` runs `scripts/attribute-red.py` to name the author of a dirty file at a red. When the helper cannot work, it exits `0` with empty stdout, and the Rust caller discards stderr and an empty answer alike. The red then carries no author line and nothing says why. This hid `docs/issues/archive/2026-10-13-embedded-attribution-helper-ships-two-of-its-six-modules-so-a-red-loses-its-author-silently.md` in production. The 2026-10-13 fix removed that cause and added tests; the silent-on-failure design is unchanged. It was step 4 of the original plan and was not done.
+`run_command` runs `bundled/attribute-red.py` to name the author of a dirty file at a red. When the helper cannot work, it exits `0` with empty stdout, and the Rust caller discards stderr and an empty answer alike. The red then carries no author line and nothing says why. This hid `docs/issues/archive/2026-10-13-embedded-attribution-helper-ships-two-of-its-six-modules-so-a-red-loses-its-author-silently.md` in production. The 2026-10-13 fix removed that cause and added tests; the silent-on-failure design is unchanged. It was step 4 of the original plan and was not done.
 
 ## Symptom (Effect)
 
 Measured 2026-10-14 by reading the code:
 
-- `scripts/attribute-red.py:186-191`: if `file-provenance.py` cannot be imported, `main` prints its message only `if explain:` and returns `0`.
-- `scripts/attribute-red.py:76-77`: `_load_provenance` catches every `Exception` from `exec_module` and returns `None`.
+- `bundled/attribute-red.py:186-191`: if `file-provenance.py` cannot be imported, `main` prints its message only `if explain:` and returns `0`.
+- `bundled/attribute-red.py:76-77`: `_load_provenance` catches every `Exception` from `exec_module` and returns `None`.
 - `src/tools/run_command/attribution.rs:377`: `.stderr(std::process::Stdio::null())`.
 - `src/tools/run_command/attribution.rs:393-394`: an empty stdout becomes `None`.
 
@@ -56,7 +56,7 @@ None.
 
 Done 2026-10-14.
 
-- `scripts/attribute-red.py`: `_load_provenance` returns `(module, reason)` instead of swallowing the exception. When the import fails, `main` prints `[codescout] red attribution is unavailable: file-provenance.py could not be imported (<exception>). This is a tooling failure, NOT evidence that the red is nobody's.` to STDOUT on every run, not only under `--explain`.
+- `bundled/attribute-red.py`: `_load_provenance` returns `(module, reason)` instead of swallowing the exception. When the import fails, `main` prints `[codescout] red attribution is unavailable: file-provenance.py could not be imported (<exception>). This is a tooling failure, NOT evidence that the red is nobody's.` to STDOUT on every run, not only under `--explain`.
 - `src/tools/run_command/attribution.rs`: the helper's stderr is piped, not nulled. The new `engine_outcome` turns a non-zero exit (an uncaught exception, or a signal) into the same kind of notice, with the last stderr line as the cause. A zero exit keeps its old behaviour: empty stdout is silence, text is text. A timeout is still silence.
 - The test `the_materialized_engine_imports_in_an_empty_directory` read stderr only, and the notice now lives on stdout, so it could no longer fail. It reads both streams.
 
@@ -76,7 +76,7 @@ Measured 2026-10-14: `cargo test --lib tools::run_command::attribution` 14 passe
 
 ## Workarounds
 
-Run `scripts/attribute-red.py --explain` by hand when a red should have named an author and did not.
+Run `bundled/attribute-red.py --explain` by hand when a red should have named an author and did not.
 
 ## Resume
 
@@ -84,5 +84,5 @@ Complete. No next action.
 
 ## References
 
-- `scripts/attribute-red.py`, `src/tools/run_command/attribution.rs`
+- `bundled/attribute-red.py`, `src/tools/run_command/attribution.rs`
 - `docs/issues/archive/2026-10-13-embedded-attribution-helper-ships-two-of-its-six-modules-so-a-red-loses-its-author-silently.md`

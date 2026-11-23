@@ -24,7 +24,7 @@ title: Declaration header from tree-sitter Implementation Plan
 - No new dependency and no change to `Cargo.toml`.
 - `check_callers`, `count_calls_named`, `classifies_calls` and the `CallersCheck` variants keep their behavior and signatures, except that `check_callers` passes `language_id` to `declaration_changed`.
 - A false `Some(true)` on a body-only edit is the worst outcome. A `Some(false)` on a real header change, or a `None` where a header could be read, are acceptable losses and are listed as known limits.
-- Format with `rustfmt --edition 2021` (the worktree refuses `scripts/fmt-mine.sh`); `cargo clippy -D warnings`; run cargo through `scripts/with-slot.sh`.
+- Format with `rustfmt --edition 2021` (the worktree refuses `bundled/fmt-mine.sh`); `cargo clippy -D warnings`; run cargo through `scripts/with-slot.sh`.
 
 ## Review Focus
 

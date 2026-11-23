@@ -196,7 +196,7 @@ difference between a discipline gap and an information gap, and only the second 
 provenance channel to exist.
 
 **Datapoint on the mechanism — corrected 2026-09-01, hours after it was written, by its own
-source.** `scripts/file-provenance.py` (shipped `0e657dc5`, same evening) is the channel this
+source.** `bundled/file-provenance.py` (shipped `0e657dc5`, same evening) is the channel this
 instance needed, and it existed — unknown to me — while I was inferring.
 
 This paragraph first recorded *"two correct positives within the hour"* as `codescout-68`'s
@@ -436,7 +436,7 @@ misattributions had. `cs_tool_log.jsonl` supports the distinction — it is a pe
 "no session's log names this path" is directly checkable rather than inferred.
 ## Implementation — built 2026-09-01, and the calibration's substrate was rejected
 
-`scripts/file-provenance.py`, 43 cases in `tests/file-provenance.sh`.
+`bundled/file-provenance.py`, 43 cases in `tests/file-provenance.sh`.
 
 ### The calibration above reached the right verdict on the wrong substrate
 
@@ -495,7 +495,7 @@ Replaying the incident's own window — floor at the previous `doctor.rs` commit
 — returns exactly one session:
 
 ```
-$ ./scripts/file-provenance.py --since 2026-08-31T22:27:01+03:00 src/librarian/tools/doctor.rs
+$ ./bundled/file-provenance.py --since 2026-08-31T22:27:01+03:00 src/librarian/tools/doctor.rs
 PEER      src/librarian/tools/doctor.rs
           window: writes at or after 2026-08-31T19:27:01+00:00
           written by c2a08c22-21ba-4ee3-b0fe-f1cadef1632a
@@ -542,8 +542,8 @@ unavailable**, and the row can now be filled.
 ## Fix
 **FIXED — verified 2026-09-24 against HEAD `436a8ff6`** (open-bug sweep, `deep-agent-workflow-observations:DWF-7`). The defect this file names is the missing *attribution channel*: a red with no answer to "whose dirty file is this?". Both halves of that channel now exist:
 
-- `0e657dc5` added `scripts/file-provenance.py`, which answers "is this dirty file mine?" by session.
-- `de546287` made `run_command` attach that answer to any failing or failure-shaped output (`scripts/attribute-red.py`, the `wip_authors` line).
+- `0e657dc5` added `bundled/file-provenance.py`, which answers "is this dirty file mine?" by session.
+- `de546287` made `run_command` attach that answer to any failing or failure-shaped output (`bundled/attribute-red.py`, the `wip_authors` line).
 
 Checked live: piping a fake `--> <dirty path>:10:4` diagnostic into `attribute-red.py` named the author session, with its scope caveat. A shared build going red on a peer's WIP is correct by design; what was wrong was that nobody could say whose WIP it was. The remaining limits are documented in the scripts' headers and are not open work: non-Claude writers are invisible, `UNKNOWN` never means "not mine", and native `Bash` bypasses the hook (now denied at harness level).
 

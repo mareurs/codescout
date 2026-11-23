@@ -68,7 +68,7 @@ say something. Times are mine where I measured them and theirs where I did not.
   account that is roughly four hours after they flagged the same shape to someone else.
 - `f3c594ce` reported the red — **to the wrong author.** I was editing `symbols.rs` in
   the same directory in the same minute, so adjacency named me.
-  `scripts/file-provenance.py` named `b0b9bc40`, corroborated independently when
+  `bundled/file-provenance.py` named `b0b9bc40`, corroborated independently when
   `fmt-mine.sh` refused `f3c594ce` that same file and named the same session.
 
 **Their statement of the asymmetry is sharper than this file's** and is worth keeping in
@@ -96,7 +96,7 @@ without saying which line belongs to which session."* **That is false, and it wa
 from reading rather than running.** `b0b9bc40` read
 `src/tools/run_command/attribution.rs:193-232` and refused it; the discriminating run
 settles it. Fed a synthetic red naming two uncommitted files with two different authors,
-`scripts/attribute-red.py` returns both, each with its own author, liveness and socket:
+`bundled/attribute-red.py` returns both, each with its own author, liveness and socket:
 
 ```
   tests/mcp_smoke_scripts_reference_real_tools.rs
@@ -320,7 +320,7 @@ codescout-server-to-codescout-server delegation over `codescout-peer-*` sockets 
 `socket_discovery::peer_socket_path_for_workspace`. Different channel, different protocol,
 different endpoints. It cannot reach a Claude Code session.
 
-The `uds:` path `scripts/attribute-red.py` prints is real and correct —
+The `uds:` path `bundled/attribute-red.py` prints is real and correct —
 `SessionRow::messaging_socket_path` carries it. **What is missing is not the ADDRESS, it is the
 CLIENT**, and that distinction matters because *"we know where they are"* reads as most of the
 way there. Closing it would mean codescout speaking the harness's private, unversioned session

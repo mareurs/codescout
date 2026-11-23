@@ -70,7 +70,7 @@ Scope, chosen with the owner on 2026-11-12: code only, as `ad5fbcfc9`. Not done:
 
 Not tested: the `no retrieval client` and `statistics call failed` arms. They use the same helper as the tested arm. Forcing them needs the retrieval configuration, which a test cannot change without mutating the environment.
 
-Gate on 2026-11-12: clippy, LEAN and DEFAULT green in one run. The format lane refused a peer's file in that run, and a separate `./scripts/fmt-mine.sh --check` was green afterwards.
+Gate on 2026-11-12: clippy, LEAN and DEFAULT green in one run. The format lane refused a peer's file in that run, and a separate `./bundled/fmt-mine.sh --check` was green afterwards.
 
 ## Workarounds
 

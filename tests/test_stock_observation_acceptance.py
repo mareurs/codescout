@@ -12,7 +12,7 @@ import time
 
 import pytest
 
-sys.path.insert(0,str(Path(__file__).resolve().parents[1]/"scripts"))
+sys.path.insert(0,str(Path(__file__).resolve().parents[1]/"bundled"))
 from observation_store import read_observations
 from operation_observations import reconcile_observations
 

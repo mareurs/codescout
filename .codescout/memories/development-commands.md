@@ -4,7 +4,7 @@
 
 Run `./scripts/gate.sh` before completing any task (CLAUDE.md § Development Commands is the
 canonical statement). It runs, in this order: the light Python lane
-(`python3 ./scripts/python-tests.py --lane light`), `./scripts/fmt-mine.sh`, and then the three
+(`python3 ./scripts/python-tests.py --lane light`), `./bundled/fmt-mine.sh`, and then the three
 Cargo commands below, inside a `target/` **leased from a pool for that one run**
 (`~/.cache/codescout-gate`, `scripts/slot-pool.sh`). `docs/conventions/gate-ordering.md`
 carries the full evidence for each command; this is the executable summary.
@@ -16,7 +16,7 @@ before `git merge --ff-only`. Steps: `docs/RELEASE.md` § Integrating a Branch i
 How often that gate is red: `python3 -I scripts/gate_runs.py --kind linked` (the pool log, one machine).
 
 ```bash
-./scripts/fmt-mine.sh                           # replaces bare `cargo fmt`: formats only own/CLEAN paths
+./bundled/fmt-mine.sh                           # replaces bare `cargo fmt`: formats only own/CLEAN paths
 cargo clippy --workspace --all-targets --features local-embed -- -D warnings
 cargo clippy --workspace --all-targets --no-default-features -- -D warnings   # same CLIPPY lane: lints the lean set (no default feature on)
 cargo nextest run --workspace --no-default-features --no-fail-fast   # LEAN lane — runs THIRD

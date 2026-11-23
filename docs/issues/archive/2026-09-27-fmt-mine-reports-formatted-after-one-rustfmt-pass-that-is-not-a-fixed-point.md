@@ -16,11 +16,11 @@ tags:
 
 ## Summary
 
-`scripts/fmt-mine.sh` ends with one `rustfmt --edition 2021 $MINE` and prints `fmt-mine: formatted N file(s) written by this session.` It never re-checks. rustfmt 1.9.0 is **not idempotent** on at least one construct — a match arm `Err(e) => { return Some(format!(<over-long string literal>, …)) }` — so after that one pass the file still fails `rustfmt --check` with the same invocation. The script's own success line is therefore a completion it did not verify; the pre-commit `rustfmt --check (committed bytes)` hook is what caught it, and the gate's stage 1 (`cargo fmt -- --check`) would red on the next run.
+`bundled/fmt-mine.sh` ends with one `rustfmt --edition 2021 $MINE` and prints `fmt-mine: formatted N file(s) written by this session.` It never re-checks. rustfmt 1.9.0 is **not idempotent** on at least one construct — a match arm `Err(e) => { return Some(format!(<over-long string literal>, …)) }` — so after that one pass the file still fails `rustfmt --check` with the same invocation. The script's own success line is therefore a completion it did not verify; the pre-commit `rustfmt --check (committed bytes)` hook is what caught it, and the gate's stage 1 (`cargo fmt -- --check`) would red on the next run.
 
 ## Symptom (Effect)
 
-A session that ran `./scripts/fmt-mine.sh` (reported formatted), then committed, had the commit refused by the pre-commit rustfmt check on a hunk it had just formatted. The natural reading is "my edit broke formatting after I formatted", not "the formatter stopped halfway".
+A session that ran `./bundled/fmt-mine.sh` (reported formatted), then committed, had the commit refused by the pre-commit rustfmt check on a hunk it had just formatted. The natural reading is "my edit broke formatting after I formatted", not "the formatter stopped halfway".
 
 ## Reproduction
 
@@ -55,7 +55,7 @@ Two parts. rustfmt's non-idempotence on an over-long literal inside a returned m
 
 ## Fix
 
-Fixed in `5487b52f` (patch-id `d29ab890e40ccc067186143c5f880acf1987839b`, `git show <sha> | git patch-id --stable`). `scripts/fmt-mine.sh` now runs `rustfmt` then `rustfmt --check` in a loop bounded at 3 passes. It prints `formatted` only after a clean check, and otherwise prints `NOT a fixed point after N pass(es)`, names the files still dirty, and exits 1. rc > 1 from `--check` reads as still-dirty, which can only withhold the word `formatted`.
+Fixed in `5487b52f` (patch-id `d29ab890e40ccc067186143c5f880acf1987839b`, `git show <sha> | git patch-id --stable`). `bundled/fmt-mine.sh` now runs `rustfmt` then `rustfmt --check` in a loop bounded at 3 passes. It prints `formatted` only after a clean check, and otherwise prints `NOT a fixed point after N pass(es)`, names the files still dirty, and exits 1. rc > 1 from `--check` reads as still-dirty, which can only withhold the word `formatted`.
 
 ## Tests added
 
@@ -68,5 +68,5 @@ Fixed in `5487b52f` (patch-id `d29ab890e40ccc067186143c5f880acf1987839b`, `git s
 
 ## References
 
-- `scripts/fmt-mine.sh` — the single pass and its success line
+- `bundled/fmt-mine.sh` — the single pass and its success line
 - `docs/issues/2026-09-19-file-provenance-answers-at-session-grain-so-sibling-subagents-are-one-writer.md` — states the idempotence premise

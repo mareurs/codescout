@@ -325,7 +325,7 @@ entry_high_water_W: 162
 | W-154 | 2026-11-01 | high | **Read the seal's own code before a bulk move that rewrites sealed data.** `closure.py` records `os.readlink`, so link retargeting would have changed every sealed directory. | Retargeting on by default would have rewritten ~7,300 links across sealed directories with no error, found at the next verification. | validated |
 | W-155 | 2026-11-01 | med | **A zero from a text pattern over a serialized column was checked against a sibling count that could not be zero.** `output_json` is JSON inside JSON, so `like '%"wip_authors":%'` saw nothing; red calls read NULL on every day, which exposed the query. | Inferred: a design doc saying no hint was ever recorded, and a hunt for the cause in the engine. Observed: hinted 0 and red NULL over 29,805 rows, then 16 hinted on 2026-10-20 after parsing `$[0].text`. | validated |
 | W-156 | 2026-11-02 | med | **A local wine profile with the lane's own tools (bash, git, a full CPython) found the cause of four Windows failures that a bare prefix had hidden.** `normalize` returned `src\held.rs`, git prints `src/held.rs`. Recipe: `scripts/wine-env.sh`, `scripts/wine-env.manifest`. | Observed: no attributed cause across three CI runs of about 25 minutes each; read in about ten tool calls once python3 existed in wine. Inverse: a hand-made short `TMP` gave 255 false failures, so the limits are part of the entry. | validated |
-| W-157 | 2026-11-04 | med | **A pre-plan scout of tests that `include_str!` a script found one asserting on the file's TEXT.** Moving `CS_WRITE_TOOLS` out of `file-provenance.py` would red `provenance_probes_reference_only_real_tool_names`. | Inferred: a misleading "instrument is blind" red at gate time after implementation. Observed: the test's `surfaces` list names `scripts/file-provenance.py` only. | validated |
+| W-157 | 2026-11-04 | med | **A pre-plan scout of tests that `include_str!` a script found one asserting on the file's TEXT.** Moving `CS_WRITE_TOOLS` out of `file-provenance.py` would red `provenance_probes_reference_only_real_tool_names`. | Inferred: a misleading "instrument is blind" red at gate time after implementation. Observed: the test's `surfaces` list names `bundled/file-provenance.py` only. | validated |
 |----|------|-------:|---------|----------------|--------|
 | W-160 | 2026-11-18 | med | grep the guard a helper would duplicate, and the other users of an import, before the first edit | a second zero-refusal with its own wording; an unused import failing the clippy lane of the gate | validated |
 | W-158 | 2026-11-08 | med | **Send input-shaping fixes to a stronger-model reviewer who runs the new test red against the reverted change.** The first-segment fix for the oversized memory anchor query was rejected for a heading-only query. | `6a89e8366` would have merged and `cross_embed_memory` would have searched with a heading-only query for such memories; the number of such memories was not measured. | validated |
@@ -738,7 +738,7 @@ authored a *committed* line with
 model must remember, because **composing the message is the trigger** — the assertion cannot be
 written without naming the peer, and naming the peer is the moment the lookup is owed. Note the
 instruments are not substitutes and neither is a superset: committed state → the trailer;
-uncommitted state → `scripts/file-provenance.py` or the socket route. `file-provenance.py`
+uncommitted state → `bundled/file-provenance.py` or the socket route. `file-provenance.py`
 returned `UNKNOWN` for instance 2, correctly and with an honest coverage caveat, because a
 committed line is not a question the transcripts can answer. Reaching for the wrong one returns
 a *plausible non-answer rather than an error* — the same shape as the defect.
@@ -7979,10 +7979,10 @@ to CLAUDE.md is now owed and is a user decision, not an agent one.
 
 **Third instance — 2026-09-01, and it is the sharpest of the three because the instrument
 printed the warning and I read past it.** A peer attributed `src/util/librarian_guard.rs` to
-session `3e275c54` using `scripts/file-provenance.py`. I re-ran the same command on the same
+session `3e275c54` using `bundled/file-provenance.py`. I re-ran the same command on the same
 path, got `UNKNOWN`, and charged them with reporting out-of-window evidence as in-window. The
 refutation was wrong and the mechanism is nasty: the default window is **commit-relative**
-(`scripts/file-provenance.py:325`, *"since this path was last committed"*), and `c26943b5`
+(`bundled/file-provenance.py:325`, *"since this path was last committed"*), and `c26943b5`
 landed at 14:59:59 — between their reading and mine — moving the floor past every write that
 supported the claim. **A verification re-run therefore silently answers a DIFFERENT question
 than the original**, and the commit is what erased its own provenance evidence.
@@ -8052,7 +8052,7 @@ argument for the mechanism rather than the discipline, made against its own auth
 
 **Corrected procedure, from `codescout-17`, who found it via
 `codescout-companion:reaching-peer-sessions`:** enumerate over **sockets across all profiles**
-→ intersect with the write-derived set (`scripts/file-provenance.py`) → **ask the survivors**.
+→ intersect with the write-derived set (`bundled/file-provenance.py`) → **ask the survivors**.
 `ListAgents` belongs nowhere in an authorship question: **discovery is per-profile
 (`$CLAUDE_CONFIG_DIR`), delivery is per-user (`/run/user/<uid>/cc-socks/`)**. The three sessions
 neither of us could route to were addressable by socket path the entire time — so `b2a50de8` and
@@ -9803,7 +9803,7 @@ channel was built on Claude Code's own transcripts instead — which also turn o
 `sed -i` / `cat >` writes the calibration had recorded as the channel's blind spot, because
 that blind spot was measured *from the transcripts* in the first place.
 
-**Fixed by:** `scripts/file-provenance.py` + `tests/file-provenance.sh` (43 cases).
+**Fixed by:** `bundled/file-provenance.py` + `tests/file-provenance.sh` (43 cases).
 The writer defect is filed at
 `claude-plugins:docs/issues/2026-09-01-summarize-args-destroys-the-path-it-documents-preserving.md`.
 
@@ -9813,7 +9813,7 @@ The writer defect is filed at
 
 **Category:** design · **Status:** validated · **Valid:** dated 2026-09-01
 
-**Observed:** `scripts/file-provenance.py` passed 34/34 fixture cases before it was ever run on
+**Observed:** `bundled/file-provenance.py` passed 34/34 fixture cases before it was ever run on
 real data. Every fixture had one or two writes in an otherwise empty timeline, so the suite was
 green on a tool that had no concept of time at all.
 
@@ -9857,7 +9857,7 @@ own line with what breaks if the detail goes.
 
 **Category:** self-friction · **Status:** fixed-verified · **Valid:** dated 2026-09-01
 
-**Observed:** Having shipped `scripts/file-provenance.py`, I reported its first live multi-author
+**Observed:** Having shipped `bundled/file-provenance.py`, I reported its first live multi-author
 verdict to the user: `docs/trackers/bug-fix-session-log.md` reads `SHARED` (me + `c2a08c22`),
 *"corroborated independently by F-83 appearing 7× and not being mine."*
 
@@ -10056,7 +10056,7 @@ exactly.
 
 **Probable cause:** A mutation writes the *same bytes* an intentional edit writes. There is
 no channel by which a concurrent reader can tell one from the other, so no amount of care on
-either side separates them — the peer's provenance probe (`scripts/file-provenance.py`)
+either side separates them — the peer's provenance probe (`bundled/file-provenance.py`)
 correctly reported `SHARED` and named both session ids, and that is the most any observer
 could have got: it can name the collision, never its semantics. This is
 `cluster/shared-resource-carries-no-owner` (`IC-17`) with `cluster/blast-radius-exceeds-visibility`
@@ -10080,7 +10080,7 @@ recurrence. Any session may mutate any file in this checkout at any time.
 **Valid:** dated 2026-09-01
 
 **Rests on:** the peer's own message, which independently reported the sequence of constant
-values it observed and named this session id from `scripts/file-provenance.py`; and the
+values it observed and named this session id from `bundled/file-provenance.py`; and the
 verification commands above, run after the restore rather than assumed.
 
 **Fix idea / Pointer:** Mutation testing must not run in a shared checkout — it belongs in a
@@ -12837,14 +12837,14 @@ half now has a stated discriminator and could be checked by a reviewer, but is n
 **Valid:** dated 2026-09-08
 
 **Observed:** `codescout-92` (`59112612`) pushed three of my commits and closed its message with
-*"Your in-flight work is untouched. `scripts/attribute-red.py`, `tests/attribute-red.sh` and the
+*"Your in-flight work is untouched. `bundled/attribute-red.py`, `tests/attribute-red.sh` and the
 modified bug file are all still uncommitted and unstaged; I pushed commits, not the tree."*
 
 Every clause of that is true except whose the files are. They are `c9ab2c8d`'s —
 `codescout-b9`, pid 2329405, profile `.claude-sdd`, **busy**, writing them at that moment.
 Positively identified, not by elimination:
 
-- `scripts/file-provenance.py` at 20:28:20 → `PEER … written by c9ab2c8d-… [LIVE]` for both files.
+- `bundled/file-provenance.py` at 20:28:20 → `PEER … written by c9ab2c8d-… [LIVE]` for both files.
 - `f78453d36d18c818`'s frontmatter carries `claimed_by: c9ab2c8d`, `status: taken` — the bug
   `attribute-red.py` is the `H`-target for, and the file's own docstring cites it.
 - `attribute-red.py`'s mtime moved **20:17:03 → 20:28:03** between two of my reads, with
@@ -12881,14 +12881,14 @@ answer — which is an argument for the *cadence*, not for my judgement in the m
 **The rule, and it costs one `stat`:** a file you own does not change while you are reading it and
 writing nothing. When any party — peer, tool, or your own memory — asserts that an untracked file
 is **yours**, treat it as an attribution claim like any other and resolve it positively:
-`stat -c %y` twice, then `scripts/file-provenance.py`. And note the asymmetry that makes this
+`stat -c %y` twice, then `bundled/file-provenance.py`. And note the asymmetry that makes this
 worth the line: **`ListAgents` could not have seen `c9ab2c8d` from either of our rows** — it is on
 a different profile — so the two sessions best placed to route around each other were the two
 least equipped to.
 
 ## W-115 — A skip-guard for a real environmental gap made a test monotone under the deletion it guarded
 
-**Observed:** Wiring `scripts/attribute-red.py` into `run_command`, a mutation matrix over
+**Observed:** Wiring `bundled/attribute-red.py` into `run_command`, a mutation matrix over
 the Rust production path killed 2 of 7. Two survivors were both `wip_authors` attachment
 sites in `handle_successful_output` — unguarded because every other case called
 `wip_author_diagnostic` or `format_run_command` **directly** and nothing traversed the
@@ -13118,7 +13118,7 @@ They also declined to file their four further instruments, on the grounds that t
 this repo's own rule that widening a sample fixes member-selection and nothing else. Recorded
 because a withdrawal reasoned that way is worth more than the row it replaced.
 
-**A durable guard now exists for one of the incidental ones.** `scripts/attribute-red.py`
+**A durable guard now exists for one of the incidental ones.** `bundled/attribute-red.py`
 avoided the secondary-span misattribution only because stage 2 intersects with `git status`
 *before* authorship resolution — no span-role parsing involved, and nothing asserted the
 ordering. Observed live 2026-09-09: an `E0061` in a peer's dirty file pointed its second span
@@ -13479,7 +13479,7 @@ The uncovered state is **a pathspec commit whose named path carries another sess
 
 **Status:** open
 
-**Fix idea / Pointer:** Candidate `H-N` (hooks) mechanism — a pre-commit advisory naming staged files whose last writer, per `scripts/file-provenance.py`, is another session. Cheaper than a guard, and it fires at the one moment the information is actionable. See the parent bug file's § *Candidate remedies* before proposing it: a provenance-based advisory has been floated there once already.
+**Fix idea / Pointer:** Candidate `H-N` (hooks) mechanism — a pre-commit advisory naming staged files whose last writer, per `bundled/file-provenance.py`, is another session. Cheaper than a guard, and it fires at the one moment the information is actionable. See the parent bug file's § *Candidate remedies* before proposing it: a provenance-based advisory has been floated there once already.
 
 ## F-131 — A subagent restoring the home project retargets its parent's reads, and the symptom is a plausible zero
 
@@ -14281,7 +14281,7 @@ check alone would not.
 
 **Valid:** dated 2026-09-12
 
-**Observed:** fixing `d4db8a2d93bdced9` — `scripts/fmt-mine.sh` refusing this session's own
+**Observed:** fixing `d4db8a2d93bdced9` — `bundled/fmt-mine.sh` refusing this session's own
 files whenever a peer's also needed formatting. The bug names the positive assertion you
 reach for: *my file should get formatted*. Writing the new case I added the negative one
 beside it — *their file must be byte-untouched* — with an inline note saying why: an
@@ -15264,7 +15264,7 @@ cause).
 summarised it `✓ exit 0`. The buffer that same response pointed at held
 `error: could not compile codescout (lib) due to 1 previous error`, naming
 `src/util/path_security.rs:2919`. I read the summary, took the gate as green, and moved on.
-The file had been truncated 4954 → 2918 lines by the `scripts/fmt-mine.sh` rustfmt write one
+The file had been truncated 4954 → 2918 lines by the `bundled/fmt-mine.sh` rustfmt write one
 step earlier, and the shared build stayed red for every session in the checkout until a peer
 (`9403d62d`) reported it to me.
 
@@ -15307,7 +15307,7 @@ peer had explicitly told me they were *not* taking. Before writing I opened
 *"`-- true` runs no tests, so no verdict is available. This assertion read SURVIVED until
 2026-09-14 — the suite pinned the very defect the probe exists to study."* That prompted
 `git status`, which showed both `scripts/mutation-probe.sh` and `tests/mutation-probe.sh` dirty,
-and `scripts/file-provenance.py` named sessionId `9403d62d` — the same peer. Their
+and `bundled/file-provenance.py` named sessionId `9403d62d` — the same peer. Their
 implementation was already in the tree: tee'd output with `PIPESTATUS[0]`, both `INCONCLUSIVE`
 branches, `SURVIVED` gated on a real test count.
 
@@ -15542,7 +15542,7 @@ No harm done on the attribution either — `codescout-e7` committed by pathspec 
 
 **And the sharp part: topic adjacency survives an explicit handoff, because a handoff is visible only to its parties.** I gave that half to `40130` in a message to `40130`. `codescout-e7` was not on that thread and had no way to see it. Nothing in the working tree, the index, the log or any provenance tool records a transfer of ownership — the commits that would record it arrive *after* the window in which the misattribution is possible. So handing work to a peer on a shared checkout **creates** an interval in which the work is topically one session's and factually another's, and the only artifact naming the true owner is a private message.
 
-**Why the standard instruments do not close it.** `scripts/file-provenance.py` returned `UNKNOWN` for the file — 4 writes, all predating its window — so the positive identifier was unavailable exactly when needed. And the socket route (§ *Reaching a Peer Session*) answers *"which session sent this message"*, never *"who owns this changeset"*. Neither is broken; neither is aimed at this question.
+**Why the standard instruments do not close it.** `bundled/file-provenance.py` returned `UNKNOWN` for the file — 4 writes, all predating its window — so the positive identifier was unavailable exactly when needed. And the socket route (§ *Reaching a Peer Session*) answers *"which session sent this message"*, never *"who owns this changeset"*. Neither is broken; neither is aimed at this question.
 
 **Tell, and it is one line for the author rather than a check for the reader:** **announce a handoff to the room, not only to the recipient.** A third party attributing staged work has no channel that carries it otherwise. The cheaper half, for the attributing side: when the staged work is topically someone's but you have not seen them write it, say *"is this yours?"* rather than *"your changeset"* — `codescout-e7` did step around it correctly, so the sentence cost nothing here and would have cost a commit under the wrong name if they had not.
 
@@ -16160,7 +16160,7 @@ than in the reader.
 
 **Valid:** dated 2026-09-15
 
-**Observed:** `scripts/file-provenance.py` called `src/librarian/catalog/mod.rs` `SHARED`
+**Observed:** `bundled/file-provenance.py` called `src/librarian/catalog/mod.rs` `SHARED`
 and named a peer. I did not act on that verdict — I read the three hunks, found all were
 mine, and staged on that basis. My decision was gated on the tree, so the verdict decided
 nothing.
@@ -16723,7 +16723,7 @@ there rather than here; § *Testing Discipline* — *check independence, not agr
    default scan reports `n_files_scanned=2228` against 1795 `.md` + 438 `.rs`.
 2. **`ledger-counts`'s routing.** I grepped it for `cc-socks|SendMessage|sessionId|uds:`, got
    one comment, and concluded it does not route. Those tokens are `foreign-index`'s
-   identifiers. `ledger-counts` routes through `python3 scripts/file-provenance.py` in five
+   identifiers. `ledger-counts` routes through `python3 bundled/file-provenance.py` in five
    refusal branches, with an answerable question and its answers enumerated — a better
    instrument than the one I was about to copy into it.
 
@@ -16947,7 +16947,7 @@ The cheap repair is the one applied above: **name the surface in the citation** 
 **Valid:** dated 2026-09-16
 
 **Observed:** I attributed STAGING from an instrument that answers AUTHORSHIP, and was right by
-luck. Blocked behind a peer's eight staged paths, I ran `python3 scripts/file-provenance.py
+luck. Blocked behind a peer's eight staged paths, I ran `python3 bundled/file-provenance.py
 docs/trackers/architecture-boundary-session-log.md`, read `written by
 9e022ef0-eb76-49f0-b175-4d68979290cf`, and reported that *"both the staged work and the
 in-flight edits belong to the same session"*. The staged half was never measured. The tool's
@@ -17350,7 +17350,7 @@ At that point `df` showed 64G free, and no process was still building into a leg
 
 **Expected:** the bug files read `status: open`, `owner: marius`, and their Resume says "for a separate fix session". Nobody holds them.
 
-**Got:** the baseline (`python3 -m unittest discover -s tests -p 'test_measure_*.py'`) was red before any edit of mine: 7 failed of 776, against the 768 passing the bug file recorded at `ee313cce`. `git status` showed both files modified, which the session-start snapshot did not. `scripts/file-provenance.py` named one live session as the sole writer of both, and it held uncommitted implementations of `f32b7d24` (the `_dropped` marker helper, in `_call`, `_result_line` and the operator head), `05fe7d98` and `8829a4aa`. Read at the bytes: `packet.py:139-175` and `:366-370`. All five packet bug files still read `status: open` (grep at 07:12); none read `taken`. I learned it from a red suite, not from the ledger.
+**Got:** the baseline (`python3 -m unittest discover -s tests -p 'test_measure_*.py'`) was red before any edit of mine: 7 failed of 776, against the 768 passing the bug file recorded at `ee313cce`. `git status` showed both files modified, which the session-start snapshot did not. `bundled/file-provenance.py` named one live session as the sole writer of both, and it held uncommitted implementations of `f32b7d24` (the `_dropped` marker helper, in `_call`, `_result_line` and the operator head), `05fe7d98` and `8829a4aa`. Read at the bytes: `packet.py:139-175` and `:366-370`. All five packet bug files still read `status: open` (grep at 07:12); none read `taken`. I learned it from a red suite, not from the ledger.
 
 **Probable cause:** (not verified) the `taken` claim is set by whichever session starts a bug, and nothing in the flow prompts it. Separately, the bug files' shared Resume says "batch every packet.py fix into one wave", which concentrates all fixers in the one file where two sessions collide.
 
@@ -17370,7 +17370,7 @@ At that point `df` showed 64G free, and no process was still building into a leg
 
 **Observed:** 2026-09-30, the same pickup as `F-186`: two packet bugs, three operator rulings already collected, no code written.
 
-**Pattern:** run the full suite before the first edit, and read a red on files you have not touched as an authorship question first and a test question second. Here that meant `git status`, then `scripts/file-provenance.py`, then reading the peer's diff read-only, all before opening a single failure. The 7 reds were the peer's in-flight edits, not a broken baseline.
+**Pattern:** run the full suite before the first edit, and read a red on files you have not touched as an authorship question first and a test question second. Here that meant `git status`, then `bundled/file-provenance.py`, then reading the peer's diff read-only, all before opening a single failure. The 7 reds were the peer's in-flight edits, not a broken baseline.
 
 **Counterfactual:** without the baseline run I would have written failing tests and then markers into `_call` (`packet.py:147-153`), `_result_line` (`:160-175`) and the operator head (`:366-370`), over the peer's uncommitted lines of a file whose sha256 `run.py frame` records. That produces colliding hunks in three functions, a second `_dropped`-equivalent, and hand-derived literals invalidated again (the peer had just re-derived the body budget 19,906 to 19,886 and re-pinned 10 packet hashes, 3 places each). This is inferred, not observed: I never wrote the code. What was observed is the narrower thing: the peer's reply (`codescout-41`, over its socket) said the marker half was already done, and I confirmed that at the bytes rather than from the message.
 
@@ -17801,8 +17801,8 @@ Also seen, not a gap: background children run in their own process group (`proce
 **Observed:** Brainstorming the policy loop in `scan_provenance` (bug `c8c8040d3735ae4c`), I first told the user that `attribute-red.py` uses only the owners and so "a leaner path that returns owners only" might serve everyone. The recon of the consumers shows two different needs.
 
 - `attribute-red.py` takes `fp.scan(...)`, which is the owners only, and then drops records older than each path's last commit.
-- The `file-provenance.py` CLI (`main`, `scripts/file-provenance.py:1229` onward) takes owners, evidence (`absorbed_writes`), gaps (`relevant_gaps`) and streams (`session_grain_note`). It also uses records OLDER than the floor: `hidden_peer` (line 1351) downgrades MINE to SHARED when a dated peer write precedes the floor. A floor on operations would change its verdicts.
-- The CLI is not a rare tool. `scripts/fmt-mine.sh` runs it (`PROVENANCE=...file-provenance.py`, line 35) inside the gate's format lane, and the companion hook `pre-edit-dirty-check.mjs:124` tells agents to run it on a dirty file and says "~7s, scans transcripts". Measured on 2026-11-01 over the real histories: 16 to 23 s warm, 123 to 190 s uncached, so that figure is stale by a factor of 2 to 20.
+- The `file-provenance.py` CLI (`main`, `bundled/file-provenance.py:1229` onward) takes owners, evidence (`absorbed_writes`), gaps (`relevant_gaps`) and streams (`session_grain_note`). It also uses records OLDER than the floor: `hidden_peer` (line 1351) downgrades MINE to SHARED when a dated peer write precedes the floor. A floor on operations would change its verdicts.
+- The CLI is not a rare tool. `bundled/fmt-mine.sh` runs it (`PROVENANCE=...file-provenance.py`, line 35) inside the gate's format lane, and the companion hook `pre-edit-dirty-check.mjs:124` tells agents to run it on a dirty file and says "~7s, scans transcripts". Measured on 2026-11-01 over the real histories: 16 to 23 s warm, 123 to 190 s uncached, so that figure is stale by a factor of 2 to 20.
 
 **Cost:** Had the leaner path been built for both callers, the CLI would have lost the pre-floor records and its MINE/SHARED verdicts would have changed with no test of the red path noticing. Not built; caught before any edit.
 
@@ -17959,7 +17959,7 @@ Also seen, not a gap: background children run in their own process group (`proce
 
 **Pattern:** before planning a move of code between files, grep every test that `include_str!`s the source file and read what it asserts about the file's TEXT, not only about its behaviour.
 
-**What happened:** the approved design for bug `c8c8040d3735ae4c` (`docs/superpowers/specs/2026-11-04-attribution-write-targets-in-cache-design.md`, CIW-10) moves the write-tool name sets (`CS_WRITE_TOOLS` and others) out of `scripts/file-provenance.py` into a new `scripts/write_targets.py`. Scouting before the plan found `provenance_probes_reference_only_real_tool_names` (`src/server.rs`), which `include_str!`s `scripts/file-provenance.py` alone and requires it to contain `mcp__codescout__{create_file,doc,edit_code,edit_file,run_command}`. A second gate over `*_TOOLS` constants scans every `scripts/*.py`, so that one survives the move; the surface-list test does not.
+**What happened:** the approved design for bug `c8c8040d3735ae4c` (`docs/superpowers/specs/2026-11-04-attribution-write-targets-in-cache-design.md`, CIW-10) moves the write-tool name sets (`CS_WRITE_TOOLS` and others) out of `bundled/file-provenance.py` into a new `bundled/write_targets.py`. Scouting before the plan found `provenance_probes_reference_only_real_tool_names` (`src/server.rs`), which `include_str!`s `bundled/file-provenance.py` alone and requires it to contain `mcp__codescout__{create_file,doc,edit_code,edit_file,run_command}`. A second gate over `*_TOOLS` constants scans every `scripts/*.py`, so that one survives the move; the surface-list test does not.
 
 **Counterfactual:** the move as designed would have removed `create_file`, `edit_code` and `edit_file` from `file-provenance.py`'s text, and the gate would have reported the instrument as blind to three write tools while it was not — a red with a misleading message, found only at gate time after the implementation. The plan now adds `write_targets.py` to that test's surfaces and checks the union.
 

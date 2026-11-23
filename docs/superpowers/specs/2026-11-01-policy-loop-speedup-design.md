@@ -4,14 +4,14 @@ Date: 2026-11-01. Size: a small change. Bug: `c8c8040d3735ae4c`. Tracker entry: 
 
 ## Intent and why
 
-`scan_provenance` in `scripts/file-provenance.py` decodes every Claude and Codex history file, then
+`scan_provenance` in `bundled/file-provenance.py` decodes every Claude and Codex history file, then
 runs one loop over every operation to find who wrote which path. After the history cache
 (`e8b9935c4`), the loop is most of what remains: a warm scan of the real corpus takes 16 to 23 s
 (28.4 s with profiler overhead). The red-attribution hint is killed at 30 s, so the margin is thin
 under load. Three callers pay the same cost:
 
 - `attribute-red.py`, which needs the owners only.
-- The `file-provenance.py` CLI, which `scripts/fmt-mine.sh` runs in the gate's format lane and which
+- The `file-provenance.py` CLI, which `bundled/fmt-mine.sh` runs in the gate's format lane and which
   the companion hook `pre-edit-dirty-check.mjs` tells agents to run. It uses owners, evidence, gaps,
   streams and records older than the floor.
 - Tests.
@@ -51,7 +51,7 @@ The user chose: speed up the loop for every caller, with output kept identical.
 
 ## The design
 
-Two changes in `scripts/file-provenance.py`, and nothing else.
+Two changes in `bundled/file-provenance.py`, and nothing else.
 
 1. `normalize(p, root, base)`:
    - Replace `str(q.resolve().relative_to(root))` by a string test on the resolved path: equal to

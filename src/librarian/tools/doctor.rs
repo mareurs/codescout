@@ -9069,7 +9069,7 @@ fn scan_open_bug_cited_from_source_walking(
                  `doc(action=\"find\", kind=\"bug\", filter={{\"status\": …}})` reads the \
                  catalog, and this signal is in a working tree the catalog cannot see. ASK \
                  before you claim it — resolve the writer with \
-                 `python3 scripts/file-provenance.py <path>`, which names the session and the \
+                 `python3 bundled/file-provenance.py <path>`, which names the session and the \
                  socket. Do NOT mark it `taken` yourself: the claim belongs to whoever holds \
                  the edit, and claiming their work is the failure this exists to prevent. \
                  Measured 2026-09-16: a session reached an `open`, unclaimed bug whose filer \

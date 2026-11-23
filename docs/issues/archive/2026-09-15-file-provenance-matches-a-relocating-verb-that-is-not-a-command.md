@@ -18,7 +18,7 @@ severity: low
 
 ## Summary
 
-`RELOCATORS` in `scripts/file-provenance.py` decides a token is a relocating verb from its
+`RELOCATORS` in `bundled/file-provenance.py` decides a token is a relocating verb from its
 **shape alone**, with no notion of command **position**. Two consequences, both measured: a
 verb that is a *subcommand of another program* (`cargo install`, `apt install`) is read as a
 relocation, and a **heredoc body** — text whose entire purpose is to mean *"this is data, not
@@ -37,7 +37,7 @@ nobody wrote, and the `run_command` hook that attaches authorship to a build red
 At `b59a035d`, against the production function, via `importlib`:
 
 ```python
-spec = importlib.util.spec_from_file_location('fp', 'scripts/file-provenance.py')
+spec = importlib.util.spec_from_file_location('fp', 'bundled/file-provenance.py')
 m = importlib.util.module_from_spec(spec); spec.loader.exec_module(m)
 list(m.relocation_targets(cmd))
 ```
@@ -60,7 +60,7 @@ this a discrimination — a real `install` invocation must keep resolving.
 
 ## Root cause
 
-`scripts/file-provenance.py`, the `RELOCATORS` pattern. Its only left anchor is `\b`, which
+`bundled/file-provenance.py`, the `RELOCATORS` pattern. Its only left anchor is `\b`, which
 is satisfied anywhere a word begins — including after `cargo `, and including inside quoted
 string data in a heredoc body. Nothing in the scanner distinguishes *text that a shell will
 execute* from *text a shell will pass through as data*.
@@ -200,7 +200,7 @@ it — which is the class stated almost verbatim.
 N/A — fixed. Two things a later reader should not re-derive:
 
 - The wrapper-word loss and the heredoc-line-start residue are **known and deliberate**, each
-  named at the pattern in `scripts/file-provenance.py` and asserted or documented in the
+  named at the pattern in `bundled/file-provenance.py` and asserted or documented in the
   suite. Neither is an oversight to re-file.
 - If a fourth bound is ever added here, **re-run the full per-site mutation set, not just one
   for the new bound**. This fix is the measured instance of why: a new bound can subsume an

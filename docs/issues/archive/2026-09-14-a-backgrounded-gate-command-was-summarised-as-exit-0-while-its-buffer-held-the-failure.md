@@ -152,7 +152,7 @@ The bracket is worth more than the headline, because it is a **positive** identi
 than an elimination, and it re-dates a separate incident:
 
 1. `cargo test --lib util::path_security` → **216 passed**. The file compiled here.
-2. `scripts/fmt-mine.sh` → `formatted 1 file(s) written by this session` — rustfmt wrote
+2. `bundled/fmt-mine.sh` → `formatted 1 file(s) written by this session` — rustfmt wrote
    `src/util/path_security.rs`.
 3. `cargo clippy … run_in_background: true` → summary `✓ exit 0`; **buffer holds the compile
    error**. The file was already truncated (4954 → 2918 lines) at this point.
@@ -392,7 +392,7 @@ direction the corpus calls vacuous.
 § *Reaching a Peer Session* records that `run_in_background: true` returns before an exit
 status exists to hook on, so the `attribute-red` hook never fires either. Confirmed live the
 same day by a second session from the other side — they ran the gate backgrounded, got no
-attribution, and had to run `scripts/file-provenance.py` by hand.
+attribution, and had to run `bundled/file-provenance.py` by hand.
 
 That ceiling and this defect are **different failures that share a trigger**: backgrounding
 costs you the attribution channel (measured, documented), and — once — also handed back a green

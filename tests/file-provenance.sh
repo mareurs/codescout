@@ -1,6 +1,6 @@
 #!/usr/bin/env bash
 #
-# Discrimination matrix for scripts/file-provenance.py.
+# Discrimination matrix for bundled/file-provenance.py.
 #
 # WHY THIS EXISTS
 # ---------------

@@ -115,7 +115,7 @@ substring hit from the Python LSP:
 ```
 scripts/probe_guide_section_use.py   MECHANISM_TOOLS, is_mechanism_tool, tool_uses, want_tool
 scripts/probe_tool_surface.py        fetch_tools, tools, tool, tools
-scripts/file-provenance.py           CS_WRITE_TOOLS, NATIVE_WRITE_TOOLS
+bundled/file-provenance.py           CS_WRITE_TOOLS, NATIVE_WRITE_TOOLS
 ```
 
 `symbol_name_matches(sym, "Tool")` — the predicate the path-restricted and tree-sitter

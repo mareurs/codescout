@@ -74,11 +74,11 @@ the asker's own writes always stay counted.
 All three narrow the false-POSITIVE side only. A call with no result on record, and every shell
 call whatever its exit status, still counts; UNKNOWN is still never "not mine"; and a path git
 cannot vouch for (untracked) keeps its transcript verdict. Verdict tokens, first column:
-MINE SHARED PEER UNKNOWN CLEAN. scripts/fmt-mine.sh partitions on that column.
+MINE SHARED PEER UNKNOWN CLEAN. bundled/fmt-mine.sh partitions on that column.
 
 USAGE
-    ./scripts/file-provenance.py <path> [<path>...]
-    ./scripts/file-provenance.py $(git diff --name-only)
+    ./bundled/file-provenance.py <path> [<path>...]
+    ./bundled/file-provenance.py $(git diff --name-only)
 
 OPTIONS
     --since <iso-time>    window floor: count writes at or after it (default: the path's last commit)
@@ -1416,7 +1416,7 @@ def main(argv: list[str]) -> int:
         # (docs/issues/archive/2026-09-13-file-provenance-conflates-touched-once-with-bytes-at-risk.md).
         # This is the FALSE-POSITIVE direction only: UNKNOWN is still never rendered as "not
         # mine", MINE is untouched, and a dirty or untracked path keeps its transcript verdict.
-        # `CLEAN` is a NEW first-column token; scripts/fmt-mine.sh partitions on that column.
+        # `CLEAN` is a NEW first-column token; bundled/fmt-mine.sh partitions on that column.
         if verdict in ("SHARED", "PEER") and dirty is False:
             verdict = "CLEAN"
         observed_peers = observed_foreign_principals(scan_result, rel, root, me)

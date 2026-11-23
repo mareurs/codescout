@@ -368,7 +368,7 @@ pub(crate) fn dispatch_at(root: &Path) {
         );
     });
 }
-/// Same refusal sentinels as scripts/provenance_records.py::result_refused.
+/// Same refusal sentinels as bundled/provenance_records.py::result_refused.
 /// Keep legacy usage outcome policy separate: this observer cannot change a guard's permissions.
 fn semantic_refused(value: &Value) -> bool {
     crate::usage::recoverable_message(value).is_some()

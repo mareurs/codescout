@@ -29,7 +29,7 @@ topic: tool parameter surface
 - **Register is `corrections`**, shaped `{keyed, hint}` as `src/librarian/tools/find.rs:1290` shapes it. NOT `warning` — see the ADR amendment. `Guidance`/`warning` belongs to the `RecoverableError` path, which this is definitionally not.
 - **Cadence is every affected call, stateless.** No per-session suppression.
 - **Canonical wins on conflict**, and the ignored key is named.
-- **Gate order for every commit:** `./scripts/fmt-mine.sh`, then `cargo clippy --workspace --all-targets --features local-embed -- -D warnings`, then `cargo test --workspace --no-default-features`, then `cargo test --workspace`. Chain the two test lanes with `;`, never `&&`.
+- **Gate order for every commit:** `./bundled/fmt-mine.sh`, then `cargo clippy --workspace --all-targets --features local-embed -- -D warnings`, then `cargo test --workspace --no-default-features`, then `cargo test --workspace`. Chain the two test lanes with `;`, never `&&`.
 - **Every task that adds a guard must observe a RED by mutating the production path**, and record what it mutated in the commit message. An assertion's existence is not evidence.
 - `TOOL_SURFACE_CHAR_BUDGET` is ratcheted **once**, in Task 8, to the exact measured total.
 
@@ -310,7 +310,7 @@ Expected: FAIL naming the list mismatch. **Revert the mutation.**
 - [ ] **Step 7: Run the full gate**
 
 ```bash
-./scripts/fmt-mine.sh
+./bundled/fmt-mine.sh
 cargo clippy --workspace --all-targets --features local-embed -- -D warnings
 cargo test --workspace --no-default-features ; cargo test --workspace
 ```

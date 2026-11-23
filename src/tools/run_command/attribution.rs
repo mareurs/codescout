@@ -14,7 +14,7 @@
 //!
 //! # Two stages, because the answer is not cheap
 //!
-//! The engine is `scripts/attribute-red.py`; the ordering and its measurements live
+//! The engine is `bundled/attribute-red.py`; the ordering and its measurements live
 //! there. In one line: `git status` costs 0.01 s and usually ends it, the transcript
 //! scan costs about 13 s warm (measured 2026-11-01) and runs only when a red actually names a dirty path. This module
 //! adds the outermost gate — a zero exit never spawns anything at all.
@@ -493,7 +493,7 @@ fn materialize_into(base: &Path) -> Option<PathBuf> {
 
 /// The opening words of the engine's own failure notice, shared by [`engine_outcome`] (which
 /// builds one when the engine crashes) and [`finished_outcome`] (which must also recognise the
-/// one `scripts/attribute-red.py` prints and exits 0 on when `file-provenance.py` cannot be
+/// one `bundled/attribute-red.py` prints and exits 0 on when `file-provenance.py` cannot be
 /// imported). The script's copy is a Python string; a test keeps the two in step.
 const ENGINE_UNAVAILABLE_PREFIX: &str = "[codescout] red attribution is unavailable";
 
@@ -573,7 +573,7 @@ fn engine_outcome(
 /// **This duplicates knowledge that lives in Python, and the duplication is guarded rather
 /// than trusted.** `the_prefilter_admits_every_shape_the_engine_matches` carries one
 /// fixture per engine pattern, and `the_engine_pattern_count_matches_the_prefilters_fixtures`
-/// reds when a sixth pattern is added to `scripts/attribute-red.py` without a fixture here
+/// reds when a sixth pattern is added to `bundled/attribute-red.py` without a fixture here
 /// — so drift surfaces as a failing test naming the file to edit, not as a silent
 /// narrowing. (The same shape as `build.rs`'s hand-copied `extract_surface`, which this
 /// repo has already paid for once.)
@@ -592,7 +592,7 @@ fn names_a_diagnostic(text: &str) -> bool {
 /// `None` whenever there is nothing to say, and — deliberately — also whenever the tool
 /// could not find out. The two are indistinguishable here on purpose: the alternative is
 /// emitting a diagnostic about the diagnostic into a failure the reader is already trying
-/// to parse. `scripts/attribute-red.py --explain` is where the distinction lives, and it
+/// to parse. `bundled/attribute-red.py --explain` is where the distinction lives, and it
 /// is a thing a human runs, not a thing this path prints.
 ///
 /// What this NEVER does is turn silence into an exoneration. The engine refuses to render
@@ -802,7 +802,7 @@ mod tests {
     }
 
     /// The embedded copies must BE the files on disk, or the gate that keeps
-    /// `scripts/file-provenance.py`'s tool-name lists current
+    /// `bundled/file-provenance.py`'s tool-name lists current
     /// (`provenance_probes_reference_only_real_tool_names`) is checking a surface this
     /// module does not ship. `include_str!` makes that true at compile time; this asserts
     /// the constants are wired to the paths that gate actually reads, which a typo in
@@ -2098,7 +2098,7 @@ mod tests {
             "the hint must name the dirty file the red is about; got: {got}"
         );
     }
-    /// One fixture per `DIAGNOSTIC_PATH` pattern in `scripts/attribute-red.py`, asserting
+    /// One fixture per `DIAGNOSTIC_PATH` pattern in `bundled/attribute-red.py`, asserting
     /// the cheap Rust pre-filter admits every shape the Python engine can match.
     ///
     /// This is the half of the coupling that can be checked directly. The pre-filter is
@@ -2133,7 +2133,7 @@ mod tests {
             per_pattern.len(),
             engine_pattern_count(),
             "the fixture set above must hold exactly one entry per DIAGNOSTIC_PATH \
-             pattern in scripts/attribute-red.py"
+             pattern in bundled/attribute-red.py"
         );
     }
 
