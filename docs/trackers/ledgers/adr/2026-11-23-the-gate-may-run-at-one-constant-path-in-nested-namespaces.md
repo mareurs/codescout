@@ -3,12 +3,13 @@ kind: entry
 status: accepted
 title: The gate may run at one constant path in nested namespaces through scripts/in-canon-ns.sh, as an opt-in
 anchors:
-- scripts/in-canon-ns.sh sha256:c16d0dae28c145693249ea31dc1e01c2812c8d9fa3df3c21513e8fc6fa52bf24
+- scripts/in-canon-ns.sh sha256:81d22f8fc80d942be69fc4d6ce9fa10c06f0a79bcb846977895279f97dffbfec
 confidence: medium
 created: 2026-11-23
 entry_kind: decision
 log:
 - '2026-11-23 accepted created codescout:8ad21061-c9f3-4a3a-8d6a-8f7d4017da16'
+- '2026-11-23 accepted confirmed codescout:8ad21061-c9f3-4a3a-8d6a-8f7d4017da16'
 status_since: 2026-11-23
 ---
 
@@ -36,3 +37,7 @@ status_since: 2026-11-23
 - The cause "the source path keys the incremental state" is the probable one, and E4 and E5e had different target histories.
 
 **Revisit when:** the `worktree_remove` case fails again under the wrapper; a distribution disables unprivileged user namespaces; someone proposes the wrapper as the default of `scripts/gate.sh`; the `codescout` crate is split.
+
+## Amendments
+
+- 2026-11-23: `scripts/in-canon-ns.sh` now writes the marker `.codescout-canon-path` in the target directory before it starts the command (4a2c57503). The slot pool reads it and keeps the incremental state of such a slot when its lessee changes; a plain slot loses that state (see [[2026-11-23-a-lease-of-a-gate-slot-removes-the-test-pins-and-a-plain]]). The reason for the change: without the marker the main gain of the wrapper, the reuse of that state at the constant path, would be removed at each change of lessee. The decision stands: the wrapper is still opt-in and nothing else of it changed.
