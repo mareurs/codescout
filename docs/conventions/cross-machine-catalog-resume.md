@@ -337,9 +337,10 @@ Watch for decoy tables: that same file has `| BL-` rows at six other line ranges
 all inside `## History` sections. Diff against the *live* snapshot, not the first
 table that matches.
 
-**Do not restore every tracker to full params.** Since 2026-08-18 the params-rendered-index
-pattern is not how a tracker is kept (`get_guide("librarian")` § *Reach for augmentation*):
-no `render_template` writes a body, and a table row defines no citable token. Restore
+**Do not restore every tracker to full params.** A params-rendered index is not a tracker's body:
+`render_template` projects params into `librarian(action="context")` only and writes nothing to
+disk, and a table row defines no citable token (`get_guide("librarian")` § *Reach for
+augmentation*). Restore
 in two tiers:
 
 - **Tier 0 — the augmentation is CODE. Restore it verbatim; check for this first.**
@@ -497,7 +498,7 @@ and the **catalog**. Both bit during the 2026-08-28 pass.
 
 ## Related
 
-- `get_guide("tracker-conventions")` — trackers are boxes, the citation grammar, the two entry lines (`**Valid:**`, `**Rests on:**`)
+- `get_guide("tracker-conventions")` — what a box is, the citation grammar, the two entry lines (`**Valid:**`, `**Rests on:**`)
 - `get_guide("librarian")` — augmentation lifecycle, `merge` semantics, `params_path`
 - `docs/conventions/retrofitting-trackers-for-filtering.md` — Tier-A mechanics
 - `docs/issues/archive/2026-07-02-tool-usage-patterns-augmentation-lost.md` — the precedent restore

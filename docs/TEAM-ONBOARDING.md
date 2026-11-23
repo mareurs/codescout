@@ -193,7 +193,7 @@ first-class citizens in the defect taxonomy here.
 | Question | Place |
 |---|---|
 | Which tracker/prefix takes my observation? | `docs/TAXONOMY.md` |
-| How do bug files / trackers / statuses work? | `get_guide("tracker-conventions")` |
+| How do bug files / trackers / statuses work? | Bug files: `docs/issues/_TEMPLATE.md` and `codescout box bugs`. A box's rules and statuses: `codescout box <key>`. Citation grammar: `get_guide("tracker-conventions")` |
 | Is there already an instrument for the number I need? | `docs/PROBES.md` |
 | How do I add or change a tool? | `docs/PROGRESSIVE_DISCOVERABILITY.md` |
 | Build/test gate, release flow | `CLAUDE.md`, `docs/RELEASE.md` |
