@@ -18651,7 +18651,7 @@ mod guide_hint_tests {
         let whole = crate::prompts::topic_body("tracker-conventions").unwrap();
         let create = json!({
             "action": "create",
-            "rel_path": "docs/trackers/whole-guide-probe.md",
+            "rel_path": "docs/trackers/ledgers/whole-guide-probe/2026-11-23-probe.md",
             "kind": "tracker",
             "title": "whole guide probe",
             "body": "probe body"
@@ -18685,7 +18685,7 @@ mod guide_hint_tests {
         let got = call_tool(&server, "doc", json!({"action": "get", "id": id})).await;
         let guide = guide_blocks(&got).join("");
         assert!(
-            !guide.contains("tracker-conventions"),
+            !content_carries_guide_body(&got, "tracker-conventions"),
             "the spent topic must not ship again, got {} B: {}",
             guide.len(),
             guide.chars().take(300).collect::<String>()
@@ -18827,6 +18827,37 @@ mod guide_hint_tests {
         assert!(
             !after.contains(librarian_hold) && !after.contains(guide_marker),
             "the librarian section was spent at the hold and the guide at the create"
+        );
+
+        // A session whose first tracker-path call is the move: the create names no tracker
+        // path, so the guide is unspent and the executed move ships it, whole and once.
+        let (held, after, created) = create_then_move(
+            "spec",
+            "docs/specs/archive-probe.md",
+            "docs/trackers/archive/archive-probe.md",
+        )
+        .await;
+        assert!(
+            !created.contains(guide_marker),
+            "premise: a spec outside docs/trackers/ ships no tracker guide, got {} B",
+            created.len()
+        );
+        assert!(
+            held.contains(librarian_hold),
+            "premise: the hold serves the librarian, got {} B: {}",
+            held.len(),
+            held.chars().take(300).collect::<String>()
+        );
+        assert!(
+            after.contains(guide_marker) && after.contains(whole.trim()),
+            "the executed move into docs/trackers/ ships the whole guide, got {} B: {}",
+            after.len(),
+            after.chars().take(300).collect::<String>()
+        );
+        assert_eq!(
+            after.matches(guide_marker).count(),
+            1,
+            "the guide ships once, not per path in the result"
         );
     }
     /// A bug file's create, get and find ship nothing from `tracker-conventions`. The guide holds

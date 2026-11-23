@@ -7918,8 +7918,9 @@ pub(crate) fn fix_anchor_gap(content: &str) -> Option<FixAnchorGap> {
 }
 
 /// Where the fix anchor is explained. It is the repo's bug template, not a shipped guide: the
-/// bug-file procedure is one repo's pattern (until 2026-11-11 `tracker-conventions` held it). A test pins the template to the tokens this check enforces, so the pointer
-/// cannot outlive the explanation.
+/// bug-file procedure is one repo's pattern (until 2026-11-11 `tracker-conventions` held it).
+/// A test pins the template to the tokens this check enforces, so the pointer cannot outlive
+/// the explanation.
 pub(crate) const CLOSING_SECTION: &str =
     "the repo's bug template (codescout: docs/issues/_TEMPLATE.md)";
 
@@ -8511,7 +8512,7 @@ fn scan_terminal_status_without_fix_anchor(
 /// file. What IS given up: an author who records a real fix in PROSE and forgets to flip status
 /// used to fire here and no longer does. They are still caught the moment status goes terminal,
 /// by the sibling. **And the shape is reachable rather than decoration** — 167 of 833 archived
-/// bug records carry it, `get_guide("tracker-conventions")` prescribes it at archive time, and
+/// bug records carry it, `docs/issues/_TEMPLATE.md` prescribes it at archive time, and
 /// [`scan_terminal_status_without_fix_anchor`] refuses a terminal record that omits it — so the
 /// window this check watches is *provenance written, status not yet flipped*, and a corpus-wide
 /// **0** today means that window is empty, not that the check is unreachable.
@@ -15730,11 +15731,14 @@ mod tests {
     /// `Compaction and archival`) no longer exist, and a doctor result is read by an agent
     /// that cannot follow a pointer to nowhere. Every message that used to carry one is
     /// built here on the fixture that reaches it: `ledger_defines_nothing`, the three
-    /// `entry_without_definition` branches (cited-and-broken, resolved elsewhere, uncited)
-    /// and `non_terminal_status_with_fix_anchor`.
+    /// `entry_without_definition` branches (cited-and-broken, resolved elsewhere, uncited),
+    /// `non_terminal_status_with_fix_anchor`, `entry_defined_twice` and
+    /// `cited_prefix_with_no_definer`.
     ///
     /// Each message is asserted on twice: no `§` and no `get_guide(` (the pointer is gone),
-    /// and its own remedy text is present (the rule moved inline, it was not just deleted).
+    /// and a phrase only its own remedy carries is present (the rule stands inline, it was
+    /// not just deleted). The phrase is not one the message repeats elsewhere, or deleting
+    /// the remedy would leave the assert green.
     #[tokio::test]
     async fn doctor_remedies_cite_no_guide_section() {
         fn unscoped_scan(cat: &Catalog) -> Vec<Violation> {
@@ -15764,7 +15768,7 @@ mod tests {
         details.push((
             "ledger_defines_nothing",
             v[0].detail.clone(),
-            "## <ID> — <title>",
+            "(the token, whitespace, a dash, whitespace, the title)",
         ));
 
         // entry_without_definition, cited and defined nowhere.
@@ -15778,7 +15782,7 @@ mod tests {
         details.push((
             "entry_without_definition/broken",
             v[0].detail.clone(),
-            "## <ID> — <title>",
+            "the only shape `link_scan` binds a token to",
         ));
 
         // entry_without_definition, cited and defined in a sibling.
@@ -15815,7 +15819,66 @@ mod tests {
         details.push((
             "entry_without_definition/uncited",
             v[0].detail.clone(),
-            "## <ID> — <title>",
+            "An entry is defined by a `## <ID> — <title>` heading.",
+        ));
+
+        // entry_defined_twice: one heading allocated twice.
+        let dup = tmp.path().join("dup.md");
+        std::fs::write(
+            &dup,
+            "---\nentry_prefix: [BL]\n---\n# L\n\n## BL-1 — first\n\ntext\n\n## BL-1 — second\n",
+        )
+        .unwrap();
+        let cat = Catalog::open_in_memory().unwrap();
+        seed_artifact(
+            &cat,
+            "dup",
+            &crate::util::fs::RepoPath::from(dup.as_path()).into_string(),
+        );
+        let v = {
+            let mut ds = scope::DoctorScope::new(
+                super::super::scope::Scope::All,
+                &unscoped_ctx(),
+                &unscoped_conn(),
+            )
+            .unwrap();
+            scan_entry_defined_twice(&mut ds, &cat.conn).unwrap()
+        };
+        assert_eq!(v.len(), 1, "{v:?}");
+        details.push((
+            "entry_defined_twice",
+            v[0].detail.clone(),
+            "give the LATER entry a fresh id",
+        ));
+
+        // cited_prefix_with_no_definer: a prefix cited in two files that nothing defines.
+        let cat = Catalog::open_in_memory().unwrap();
+        seed_ledger(
+            &cat,
+            "a",
+            &tmp.path().join("a.md"),
+            "See T-1 and T-2 for the plan.\n",
+        );
+        seed_ledger(
+            &cat,
+            "b",
+            &tmp.path().join("b.md"),
+            "T-1 is still open; so is T-3.\n",
+        );
+        let v = {
+            let mut ds = scope::DoctorScope::new(
+                super::super::scope::Scope::All,
+                &unscoped_ctx(),
+                &unscoped_conn(),
+            )
+            .unwrap();
+            scan_cited_prefix_with_no_definer(&mut ds, &cat.conn).unwrap()
+        };
+        assert_eq!(v.len(), 1, "{v:?}");
+        details.push((
+            "cited_prefix_with_no_definer",
+            v[0].detail.clone(),
+            "Either define the namespace",
         ));
 
         // non_terminal_status_with_fix_anchor.
