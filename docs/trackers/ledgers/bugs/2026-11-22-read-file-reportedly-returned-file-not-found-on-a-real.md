@@ -126,7 +126,7 @@ never occurred to verify it against):
   mechanism by which "untracked" as such could cause a false "file not
   found" — which is consistent with the failed reproduction.
 - A different, already-known mechanism produces the *same error string* for
-  a different reason: `docs/trackers/ledgers/adr/2026-11-23-a-negative-result-names-the-scope-it-examined-and-stays.md`
+  a different reason: `docs/adrs/2026-08-27-negative-results-name-their-scope.md (deleted; git log --all -- docs/adrs/2026-08-27-negative-results-name-their-scope.md finds it)`
   and `docs/trackers/bug-fix-session-log.md:7199` both cite a prior incident
   (fix `76e287f8`) where `read_file` → `file not found` because **a subagent
   had reassigned `default_workspace_root`**, so the tree actually searched
