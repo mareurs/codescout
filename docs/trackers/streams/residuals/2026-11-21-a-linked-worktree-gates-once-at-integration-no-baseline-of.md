@@ -3,15 +3,16 @@ kind: entry
 status: open
 title: 'A linked worktree gates once, at integration: no baseline of integration-gate reds exists, so count them before keeping, extending or reverting it'
 anchors:
-- docs/conventions/gate-ordering.md sha256:e6f4678c044cc26b06d122ef1d61bc37eedd42f797a46d58659673da0a6b11e8
+- docs/conventions/gate-ordering.md sha256:74364e4ab92cbcf64e6829b5bece07fc5ba9c4129393a82e1b93dcbd955f7985
 created: 2026-11-21
 direction: box
 entry_kind: decision
 log:
 - '2026-11-21 open created codescout:b6cd198c-8280-4006-a34f-b121939c5779'
 - '2026-11-22 open confirmed codescout:c49182f2-8453-42a6-ac0e-5ec4bc58f43a'
+- '2026-11-23 open confirmed codescout:c49182f2-8453-42a6-ac0e-5ec4bc58f43a'
 source: operator decision 2026-11-21, f7852c214 and ac236872e
-status_since: 2026-11-22
+status_since: 2026-11-23
 ---
 
 **Decision, operator 2026-11-21, "for now".** A linked worktree commits on the targeted tests (`scripts/with-slot.sh cargo test`). It runs the full gate once, at integration, on the branch rebased onto the current `experiments` tip, before `git merge --ff-only`. The shared checkout is unchanged. Landed on `experiments` in `f7852c214` and `ac236872e`.
@@ -47,3 +48,7 @@ status_since: 2026-11-22
 Why: the log of 2026-11-22 held 49 runs, 42 of them first runs of a linked checkout and 17 of those red, but sessions gate a linked worktree before they rebase it, so "first run" is not "integration gate". The count of four green integrations above was read without that split and must be redone once lines with a position exist.
 
 Still owed: the cause of each red, read from its gate output, and the count of ten integrations or 2026-12-21, whichever comes first.
+
+## Reaffirmed
+
+2026-11-23: Re-read after the anchor docs/conventions/gate-ordering.md changed in b5415a8c1 (2026-11-23). That commit adds one section, "Name what failed: the GATE FAILURES block" (8 lines added, none removed), which describes how gate.sh prints the names of a red lane. The decision rests on the section "A linked worktree gates once, at integration", its cost figures and its instrument (gate_runs.py and the result line of the pool log); none of them changed, and the result line that the counting reads is still printed. The decision holds. The count owed in the Now section is still open.
