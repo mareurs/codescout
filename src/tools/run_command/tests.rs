@@ -12178,10 +12178,21 @@ async fn follow_pager_to_the_end(ctx: &ToolContext, query: &str) -> Vec<String> 
             !page.is_empty() || next.is_none(),
             "`{q}` printed nothing and still names a route: {hint}"
         );
+        let last_len = page.len();
         all.extend(page);
         match next {
             Some(n) => q = n,
-            None => return all,
+            None => {
+                // On a red run nextest prints this with the failure: the page that carried no
+                // route, how many lines it held, and its hint. A walk that ends short is otherwise
+                // seen only as "returned 700 lines, want 3000" (bug
+                // 2026-11-22-adversarial-query-shapes-test-failed-once-in-the-lean-lane).
+                eprintln!(
+                    "walk of `{query}` ended at `{q}` after {} lines; last page held {last_len} lines, hint: {hint}",
+                    all.len()
+                );
+                return all;
+            }
         }
     }
     panic!("`{query}`: no end after 1,000 pages")
