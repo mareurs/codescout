@@ -4,6 +4,10 @@ Written 2026-11-23, read-only research. Nothing in either repo was changed. Line
 
 New guide (1,021 B): `/home/marius/work/claude/codescout/src/prompts/guides/tracker-conventions.md`. Its headings are `# Tracker Conventions`, `## Citing`, `## Two entry lines the server reads`. It holds: what a box is, `[[key]]` / `[[key:TOKEN]]` / `[[repo/key]]`, `**Valid:**`, `**Rests on:**`. Nothing else.
 
+## Status
+
+Rows 1-9 are applied in claude-plugins `d4fae4c` (local, not pushed; 58 + 80 + 38 + 9 + 57 + 90 tests pass). Row 3 differs from the text in 1.2: the parenthetical is deleted, because the manual section named there holds the counter rule, and step 4 already states the heading rule in full. Row 8 names the manual page in prose, so link scanning reads no cross-repo token. Rows 16-24, 26, 28, 30-32 and 34 wait for D-1 to D-5. The E6b session was told which line ranges to leave alone (session-bridge notices 204 and 206).
+
 ## 0. Findings in five lines
 
 1. `reconnaissance/SKILL.md`, `references/`, `spec-drift/` and `migrating-trackers/SKILL.md` contain no `tracker-conventions` citation (`git grep` over the repo). The cut hits `tracker-hygiene/SKILL.md` (4 cites + 1 claim the cut left unsupported), one test comment, and `docs/trackers/INDEX.md` (3).
