@@ -13,6 +13,7 @@ Agents are the main users of every surface here: MCP tools, `codescout box`, scr
 3. **Known patterns.** Prefer what git, the shell, markdown and common CLIs already teach over a codescout-only invention.
 4. **Token economy.** Every byte an agent reads costs: output, hints, guides.
 5. **Few turns.** One call that answers beats a call and a follow-up.
+6. **Lenient.** Do what the agent meant, and say in one line what you understood. Refuse only what you cannot read or undo ([adr](docs/trackers/ledgers/adr/2026-11-23-a-box-verb-does-what-the-agent-meant-and-says-what-it.md)).
 
 A design that adds a surface, a mode, a format or a guide names which of these it costs, and why the cost is worth it.
 
