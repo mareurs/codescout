@@ -8,7 +8,9 @@ environment: the two variables the module reads are set through `monkeypatch`.
 import importlib.util
 import io
 import json
+import os
 import stat
+import subprocess
 import sys
 from pathlib import Path
 
@@ -867,3 +869,128 @@ def test_a_note_without_a_line_break_is_ended_with_one(module, in_box, capsys):
     in_box.reply({**_written("r-1", commit=COMMIT), "stderr": "committed abc: 1 new file(s)"})
     module.box.close("r-1", "fixed")
     assert capsys.readouterr().err == "committed abc: 1 new file(s)\n" + COMMIT + "\n"
+
+
+# --- codescout.git: read-only git answers for a box verb -------------------------------------
+#
+# A verb under `.codescout/scripts/` may not import `subprocess`
+# (`test_box_verbs_write_only_through_the_door.py`), so the patch-id of a fix comes from here.
+# These tests run the real `git` in a repository of `tmp_path`: the oracle for a patch-id is git's
+# own `git show <sha> | git patch-id --stable`, never a value the module computed.
+
+
+def _git(repo, *args, **env):
+    done = subprocess.run(
+        ["git", "-C", str(repo), *args],
+        check=True,
+        capture_output=True,
+        text=True,
+        env={**os.environ, **env},
+    )
+    return done.stdout.strip()
+
+
+def _oracle_patch_id(repo, sha):
+    # Bytes in and out: a patch with a non-UTF-8 line must reach `git patch-id` unchanged.
+    shown = subprocess.run(
+        ["git", "-C", str(repo), "show", sha], check=True, capture_output=True
+    ).stdout
+    done = subprocess.run(
+        ["git", "-C", str(repo), "patch-id", "--stable"],
+        input=shown,
+        check=True,
+        capture_output=True,
+    )
+    return done.stdout.split()[0].decode("ascii")
+
+
+@pytest.fixture
+def repo(tmp_path, monkeypatch):
+    for name, value in {
+        "GIT_AUTHOR_NAME": "t",
+        "GIT_AUTHOR_EMAIL": "t@example.invalid",
+        "GIT_COMMITTER_NAME": "t",
+        "GIT_COMMITTER_EMAIL": "t@example.invalid",
+        "GIT_CONFIG_GLOBAL": os.devnull,
+        "GIT_CONFIG_SYSTEM": os.devnull,
+    }.items():
+        monkeypatch.setenv(name, value)
+    path = tmp_path / "repo"
+    path.mkdir()
+    _git(path, "init", "-q", "-b", "main")
+    (path / "a.txt").write_text("one\n")
+    _git(path, "add", "a.txt")
+    _git(path, "commit", "-q", "-m", "one")
+    (path / "a.txt").write_text("one\ntwo\n")
+    _git(path, "commit", "-q", "-a", "-m", "two")
+    monkeypatch.setenv("CODESCOUT_PROJECT", str(path))
+    return path
+
+
+def test_git_patch_id_equals_git_patch_id_stable(module, repo):
+    sha = _git(repo, "rev-parse", "HEAD")
+    full, patch_id = module.git.patch_id(sha)
+    assert full == sha
+    assert len(full) == 40 and len(patch_id) == 40
+    assert patch_id == _oracle_patch_id(repo, sha)
+
+
+def test_git_patch_id_resolves_a_short_sha_and_a_revision(module, repo):
+    sha = _git(repo, "rev-parse", "HEAD")
+    by_short = module.git.patch_id(sha[:8])
+    assert by_short == module.git.patch_id("HEAD")
+    assert by_short[0] == sha
+
+
+def test_git_patch_id_is_the_same_for_the_same_patch_on_another_commit(module, repo):
+    second = _git(repo, "rev-parse", "HEAD")
+    _git(repo, "checkout", "-q", "-b", "side", "HEAD~1")
+    _git(repo, "cherry-pick", second, GIT_COMMITTER_DATE="2001-01-01T00:00:00Z")
+    copy = _git(repo, "rev-parse", "HEAD")
+    assert copy != second
+    assert module.git.patch_id(copy)[1] == module.git.patch_id(second)[1]
+
+
+def test_git_patch_id_raises_for_an_unknown_sha(module, repo):
+    with pytest.raises(module.CodescoutError) as caught:
+        module.git.patch_id("deadbeef" * 5)
+    assert "deadbeef" in str(caught.value)
+
+
+def test_git_patch_id_raises_for_a_merge_commit_that_carries_no_patch(module, repo):
+    _git(repo, "checkout", "-q", "-b", "side", "HEAD~1")
+    (repo / "b.txt").write_text("b\n")
+    _git(repo, "add", "b.txt")
+    _git(repo, "commit", "-q", "-m", "side")
+    _git(repo, "checkout", "-q", "main")
+    _git(repo, "merge", "-q", "--no-ff", "-m", "merge", "side")
+    merge = _git(repo, "rev-parse", "HEAD")
+    with pytest.raises(module.CodescoutError) as caught:
+        module.git.patch_id(merge)
+    assert "no patch-id" in str(caught.value)
+    assert merge[:12] in str(caught.value)
+
+
+def test_git_patch_id_refuses_an_argument_that_looks_like_an_option(module, repo):
+    for argument in ("--help", "-p", "--output=/dev/null"):
+        with pytest.raises(module.CodescoutError) as caught:
+            module.git.patch_id(argument)
+        assert argument in str(caught.value)
+
+
+def test_git_branch_names_the_branch_and_refuses_a_detached_head(module, repo):
+    assert module.git.branch() == "main"
+    _git(repo, "checkout", "-q", "--detach")
+    with pytest.raises(module.CodescoutError) as caught:
+        module.git.branch()
+    assert "detached" in str(caught.value)
+
+
+def test_git_patch_id_of_a_commit_with_non_utf8_bytes_equals_gits(module, repo):
+    # A text-mode read with `errors="replace"` turns the byte below into U+FFFD and sums another
+    # patch: the id would be wrong with no error.
+    (repo / "latin.txt").write_bytes(b"caf\xe9\n")
+    _git(repo, "add", "latin.txt")
+    _git(repo, "commit", "-q", "-m", "latin-1")
+    sha = _git(repo, "rev-parse", "HEAD")
+    assert module.git.patch_id(sha)[1] == _oracle_patch_id(repo, sha)

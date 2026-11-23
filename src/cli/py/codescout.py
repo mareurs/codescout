@@ -772,7 +772,76 @@ class _Doc:
                     f"clamp; {more} more rows match: narrow the filter",
                     exit_code=-1,
                 )
+class _Git:
+    """Read-only git answers for a verb, which may not import `subprocess` itself.
+
+    Each call runs `git` in the project folder (`CODESCOUT_PROJECT`) and raises `CodescoutError`
+    with the reason when git refuses. Nothing here writes.
+    """
+
+    def _run(self, *args, stdin=None):
+        # Bytes in and out: a patch with a non-UTF-8 line must reach `git patch-id` unchanged, and
+        # the text-mode `_execute` would replace the byte and sum another patch.
+        argv = ["git", "-C", _environment("CODESCOUT_PROJECT"), *args]
+        try:
+            return subprocess.run(argv, input=stdin, capture_output=True)
+        except OSError as e:
+            raise CodescoutError(f"cannot run git: {e}", exit_code=-1) from e
+
+    @staticmethod
+    def _text(data):
+        return data.decode("utf-8", errors="replace")
+
+    def patch_id(self, sha):
+        """Return `(full commit sha, 40-hex patch-id)` of `git show <sha> | git patch-id --stable`.
+
+        `sha` is any revision git resolves to a commit (a short sha, `HEAD~1`, a branch name); a
+        value that starts with `-` is refused, so it cannot reach git as an option. A commit with
+        no patch of its own (a merge, an empty commit) has no patch-id and raises.
+        """
+        if not isinstance(sha, str) or not sha or sha.startswith("-"):
+            raise CodescoutError(
+                f"{sha!r} is not a commit: a revision is not empty and does not start with `-`",
+                exit_code=-1,
+            )
+        resolved = self._run("rev-parse", "--verify", "--quiet", f"{sha}^{{commit}}")
+        full = self._text(resolved.stdout).strip()
+        if resolved.returncode != 0 or not full:
+            raise CodescoutError(
+                f"{sha} does not name a commit in this repository",
+                exit_code=-1,
+                stderr=self._text(resolved.stderr),
+            )
+        shown = self._run("show", full)
+        if shown.returncode != 0:
+            reason = self._text(shown.stderr).strip()
+            raise CodescoutError(
+                f"git show {full[:12]} failed: {reason}", exit_code=-1, stderr=reason
+            )
+        summed = self._run("patch-id", "--stable", stdin=shown.stdout)
+        words = self._text(summed.stdout).split()
+        if summed.returncode != 0 or not words:
+            raise CodescoutError(
+                f"commit {full[:12]} has no patch-id: it carries no patch of its own "
+                "(a merge or an empty commit)",
+                exit_code=-1,
+                stderr=self._text(summed.stderr),
+            )
+        return full, words[0]
+
+    def branch(self):
+        """Return the name of the current branch; raise when HEAD is detached."""
+        done = self._run("symbolic-ref", "--short", "-q", "HEAD")
+        name = self._text(done.stdout).strip()
+        if done.returncode != 0 or not name:
+            raise CodescoutError(
+                "HEAD is detached, so there is no current branch name", exit_code=-1
+            )
+        return name
+
+
 
 
 doc = _Doc()
 box = _Box()
+git = _Git()
