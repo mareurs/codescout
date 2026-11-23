@@ -1,7 +1,7 @@
 ---
 id: c60eb46a0dad14a6
 kind: spec
-status: approved
+status: done
 title: 'CLI help grammar: one help form on every codescout command'
 ---
 
@@ -48,7 +48,8 @@ Agents learn the `codescout` CLI by asking it. The help forms that work are used
 
 1. **Leaf-command rewrite** in `src/cli/help_grammar.rs`: a pure function over `&clap::Command` and the argv, called from `src/main.rs` before parsing (`Cli::parse_from(rewrite(&Cli::command(), args))`). Walk argv through `find_subcommand` while each token names a subcommand. If the walk ends on a command with no subcommands whose help flag is enabled (`!is_disable_help_flag_set()`), and the last token is `help`, replace it with `--help`. No rewrite when a `--` comes before `help`, or when the token before `help` is an option that takes a value (`--project help`).
    - The exemption is structural, not a name list: a command that disabled clap's help flag owns its `help` word. Today that is `box` only (`src/cli/boxes/mod.rs:82`), whose `box help` prints the core card, not `box --help`.
-   - `call` is a leaf with the help flag on, so `codescout call help` becomes `codescout call --help`, which names the callable tools and gives an example. No special case.
+   - `call` is a leaf with the help flag on, so `codescout call help` becomes `codescout call --help`, which names the callable tools and gives an example.
+   - A positional word between the leaf and `help` blocks the rewrite (final review, 2026-11-23): in `codescout call doc help` the `help` is the door's own word (item 2), and a `py` script reads its own arguments, so `codescout py - help` hands `help` to the script. Options and their values do not block it (`index --force help`, `call --project . help`).
    - Escapes for a real argument named `help`: `codescout hot-view -- help`, `codescout py ./help`.
 2. **`codescout call <tool> help [<action>]`**: when INPUT is the bare word `help`, `call.rs` prints a text help and exits 0, with no project needed (like `--schema`). The action list is the schema's `action` enum; each action's parameters come from the `a/b/c:` labels of the property descriptions, with enum values. Required parameters are not marked (session log F-1). An unknown action exits 2 and lists the actions. JSON `{"action":"help","topic":X}` gets the same answer.
    - The label parser lives next to the schema's producer, in `librarian::tools`, as a `pub(crate)` function. It reads EVERY label segment that opens a sentence, keeping a segment only when all its tokens are action names: 6 of 64 properties have several (`kind`, `status`, `limit`, `title`, `body`, `augment`). `advertised.rs::strip_label` keeps its own first-label contract (session log F-2).

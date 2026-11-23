@@ -97,8 +97,8 @@ entry_high_water_F: 2
 
 | ID | Date | Severity | Category | Status | Title |
 |----|------|---------:|----------|--------|-------|
-| F-2 | 2026-11-23 | med | plan-drift | open | **A first-label parser would drop kind, title and body from the create help** — 6 of 64 doc properties carry several label segments |
-| F-1 | 2026-11-23 | med | plan-drift | open | **The CLI help spec names two sources the code does not have in production** — required params live only in a test probe table; no reusable label parser |
+| F-2 | 2026-11-23 | med | plan-drift | fixed-verified | **A first-label parser would drop kind, title and body from the create help** — 6 of 64 doc properties carry several label segments |
+| F-1 | 2026-11-23 | med | plan-drift | fixed-verified | **The CLI help spec names two sources the code does not have in production** — required params live only in a test probe table; no reusable label parser |
 | F-<n> | YYYY-MM-DD | low/med/high | <category> | open | <one-line title> |
 
 ## Wins Index
