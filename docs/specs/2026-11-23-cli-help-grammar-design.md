@@ -47,12 +47,12 @@ Agents learn the `codescout` CLI by asking it. The help forms that work are used
 
 1. **Leaf-command rewrite** (`src/main.rs`, a pure function with tests). Walk argv through `Cli::command()` while each token names a subcommand. If the walk ends on a command with no subcommands, the next token is `help`, and it is the last token, replace it with `--help`. `box` and `call` are skipped (they own `help`). A `--` before `help` stops the rewrite, so `codescout hot-view -- help` still reads a collection named `help` (the escape the namespace rule owes).
 2. **`codescout call help`** lists the callable tools and the form `codescout call <tool> help [<action>]`.
-3. **`codescout call <tool> help [<action>]`**: when INPUT is the bare word `help`, `call.rs` prints a text help and exits 0, with no project needed (like `--schema`). The action list comes from the schema's `action` enum; each action's parameters come from the `a/b/c:` labels in the property descriptions (reuse the label parser of `advertised.rs`). An unknown action exits 2 and lists the actions. JSON `{"action":"help","topic":X}` gets the same answer.
+3. **`codescout call <tool> help [<action>]`**: when INPUT is the bare word `help`, `call.rs` prints a text help and exits 0, with no project needed (like `--schema`). The action list comes from the schema's `action` enum; each action's parameters come from the `a/b/c:` labels in the property descriptions, read by a small `pub(crate)` label parser that `advertised.rs::strip_label` also uses (today the parse is two inline lines there). An unknown action exits 2 and lists the actions. JSON `{"action":"help","topic":X}` gets the same answer.
 4. **`see:` line**: every refusal of `codescout call` (unknown action, not valid JSON, unknown field) carries the hint `see: codescout call <tool> help [<action>]`, naming the action when the input names one.
 
 ## Left to the builder
 
-- Where the parameters a given action requires are recorded (a test in `advertised.rs` reads them); mark required ones in the per-action help if that source is reachable, else leave them unmarked and say so in the help text.
+- Required parameters are not marked. The only per-action table, `artifact::tests::probe_required`, is test-only and holds probe values, not a declaration (session log F-1, b9c8460f83b0117b). The per-action help says so in one line.
 - The exact line layout of the help text, kept close to `box help` output.
 - The prompt surfaces: the `call` usage line in `.codescout/system-prompt.md` and the `onboarding` slice. Bump `ONBOARDING_VERSION` only if an `onboarding_prompt` slice changes.
 
