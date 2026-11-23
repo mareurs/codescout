@@ -12,7 +12,7 @@ entry_prefix:
 - F
 - W
 snapshot_anchor: '| ID | Date | Severity | Category | Status | Title |'
-entry_high_water_F: 6
+entry_high_water_F: 7
 ---
 
 # Memory Architecture — Session Log
@@ -31,6 +31,7 @@ Frictions (F-N) and wins (W-N) of the work stream that designs where memories li
 | F-4 | 2026-11-23 | med | architectural | open | **No size cap, exact-title duplicate check only, and the bare name list sent three times** |
 | F-5 | 2026-11-23 | high | plan-drift | open | **The worktree tracker asks a question that E6 ruling R7 already decided and E6a Task 5 already implements** |
 | F-6 | 2026-11-23 | high | plan-drift | open | **The semantic index lacks entries filed since its last refresh; the meaning layer of the duplicate check is blind to same-day duplicates** |
+| F-7 | 2026-11-23 | med | plan-drift | open | **B1 as planned would stay red: a test of decisions.rs imports the CLI, four more callers move, the test to move needs a CLI fixture** |
 
 ## Wins Index
 
@@ -207,6 +208,18 @@ R7 is option B of the tracker, with option D's split reduced to one existing key
 **Proposed change (not applied; the operator decides):** replace layer 3 "by meaning" with "by words": the normalised title tokens of the new entry against those of each live entry, as a token overlap (Jaccard) over the title, with a threshold fixed on the pairs of the 340 live entries by reading the folders offline (plan Task A3, with no index). Keep the anchor layer. The semantic layer can come back as an addition when the index is shown to be fresh. This follows the repository's Iron Law for agents: one model, one method per job, no extra call, no dependency on a running embedder.
 
 **Valid:** dated 2026-11-23
+
+## F-7 — B1 as planned would stay red: a test of decisions.rs imports the CLI, four more callers move, and the test to move needs a CLI fixture
+
+**Valid:** dated 2026-11-23
+
+**Observed:** Scout of B1 on `experiments` at 30075a045, after E6a Task 5 (5c91e69a2) reached it. The three call sites in `src/memory/intent/boxes.rs` (482, 517, 1023) and the four items in `src/cli/boxes/read.rs` (`Row`, `rows`, `unparsed_only`, `unread_json`) are where the plan says. Three differences from the plan:
+
+1. The guard test `memory_intent_imports_nothing_from_the_cli` bans `crate::cli::` in every file under `src/memory/`. `src/memory/intent/decisions.rs:762`, inside its `mod tests`, imports `crate::cli::boxes::door::LibrarianDoor`. The guard would stay red after the move.
+2. The plan names `read.rs` and `boxes.rs` as the only files to repoint. `Row` and `rows` are also used in `src/cli/boxes/write/rewrite.rs:13`, `unparsed_only` in `src/cli/boxes/write.rs:1413` and `1439`, and `unread_json` in `src/cli/boxes/check.rs:27`.
+3. The test `rows_run_newest_created_first_and_key_breaks_a_tie` uses `Repo` from `cli::boxes::tests`. A moved test would import the CLI again.
+
+**Resolution:** The guard scans non-test code only: the text before `#[cfg(test)]` + `mod tests`, and no file named `*tests.rs`. `read.rs` re-exports the four items with `pub(crate) use`, so the other callers keep their paths and the plan stays one definition per item. The moved test is rebuilt on a tempdir, as `root.rs` `ledger` does.
 
 ## Template for new entries
 
