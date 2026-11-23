@@ -340,6 +340,13 @@ impl Tool for ActivateProject {
         }
 
         let had_home = ctx.agent.home_root().await.is_some();
+        // The access mode before `Agent::activate` may change it: re-activating the home project
+        // with another `read_only` moves no root, yet it is not "nothing changed".
+        let mode_before = ctx
+            .agent
+            .with_project_at(ctx.workspace_override.as_deref(), |p| Ok(p.read_only))
+            .await
+            .ok();
         let mut timer = crate::perf::PhaseTimer::start("activate_project");
 
         ctx.agent.activate(root.clone(), read_only).await?;
@@ -368,6 +375,7 @@ impl Tool for ActivateProject {
         } else {
             HintScenario::SwitchAway
         };
+        let already_home = matches!(scenario, HintScenario::AlreadyHome);
 
         let caller = crate::tools::session_key::current_caller();
         let concurrent_warning = ctx.agent.note_activation(&root, caller.as_deref()).await;
@@ -376,6 +384,18 @@ impl Tool for ActivateProject {
         timer.lap("auto_register_deps");
         let mut resp = build_activation_response(ctx, scenario, &auto_registered).await?;
         timer.lap("build_response");
+        if already_home {
+            let now = resp["read_only"].as_bool();
+            if let (Some(before), Some(now)) = (mode_before, now) {
+                if before != now {
+                    let root_str = resp["project_root"]
+                        .as_str()
+                        .unwrap_or_default()
+                        .to_string();
+                    resp["hint"] = json!(mode_change_hint(now, &root_str));
+                }
+            }
+        }
         if let Some(w) = concurrent_warning {
             if let Some(obj) = resp.as_object_mut() {
                 obj.insert("concurrent_activation_warning".to_string(), json!(w));
@@ -771,6 +791,19 @@ enum HintScenario {
     AlreadyHome,
     /// Switching to a non-home project
     SwitchAway,
+}
+
+/// The hint for re-activating the home project with another access mode: the root did not move,
+/// but the mode did, so "nothing changed" would be false.
+fn mode_change_hint(now_read_only: bool, project_root: &str) -> String {
+    let (from, to) = if now_read_only {
+        ("read-write", "read-only")
+    } else {
+        ("read-only", "read-write")
+    };
+    format!(
+        "Already the active home project; the access mode changed from {from} to {to}. CWD: {project_root}. Run workspace(action='status') to check memory staleness."
+    )
 }
 
 /// Opt-in: append the per-call `workspace=` pin to the switch-away hint.

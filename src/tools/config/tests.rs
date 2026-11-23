@@ -1325,6 +1325,53 @@ async fn activate_hint_says_already_home_when_the_root_did_not_change() {
     assert!(hint.contains(&crate::util::fs::to_forward_slash(&root1)));
 }
 
+/// Re-activating the home project with another `read_only` changes the access mode, so the hint
+/// must not say "nothing changed". The same mode a second time still moves nothing.
+#[tokio::test]
+async fn activate_hint_names_a_mode_change_on_the_home_project() {
+    let dir1 = tempdir().unwrap();
+    std::fs::create_dir_all(dir1.path().join(".codescout")).unwrap();
+    let root1 = std::fs::canonicalize(dir1.path()).unwrap();
+    let agent = Agent::new(Some(root1.clone())).await.unwrap();
+    let ctx = ToolContext {
+        agent,
+        lsp: lsp(),
+        output_buffer: Arc::new(crate::tools::output_buffer::OutputBuffer::new(20)),
+        progress: None,
+        peer: None,
+        section_coverage: std::sync::Arc::new(std::sync::Mutex::new(
+            crate::tools::section_coverage::SectionCoverage::new(),
+        )),
+        guide_hints_emitted: std::sync::Arc::new(parking_lot::Mutex::new(Default::default())),
+        workspace_override: None,
+    };
+    let path = root1.to_str().unwrap();
+    let hint_of = |result: Value| result["hint"].as_str().unwrap().to_string();
+
+    let to_ro = ActivateProject
+        .call(json!({ "path": path, "read_only": true }), &ctx)
+        .await
+        .unwrap();
+    let hint = hint_of(to_ro);
+    assert!(!hint.contains("nothing changed"), "hint: {hint}");
+    assert!(hint.contains("read-only"), "hint: {hint}");
+
+    let to_rw = ActivateProject
+        .call(json!({ "path": path, "read_only": false }), &ctx)
+        .await
+        .unwrap();
+    let hint = hint_of(to_rw);
+    assert!(!hint.contains("nothing changed"), "hint: {hint}");
+    assert!(hint.contains("read-write"), "hint: {hint}");
+
+    let same = ActivateProject
+        .call(json!({ "path": path, "read_only": false }), &ctx)
+        .await
+        .unwrap();
+    let hint = hint_of(same);
+    assert!(hint.contains("nothing changed"), "hint: {hint}");
+}
+
 #[tokio::test]
 async fn project_status_shows_workspace_projects() {
     let dir = tempdir().unwrap();
