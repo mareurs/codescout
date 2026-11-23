@@ -12,7 +12,7 @@ entry_prefix:
 - F
 - W
 snapshot_anchor: '| ID | Date | Severity | Category | Status | Title |'
-entry_high_water_F: 2
+entry_high_water_F: 4
 ---
 
 # Memory Architecture — Session Log
@@ -27,6 +27,8 @@ Frictions (F-N) and wins (W-N) of the work stream that designs where memories li
 |----|------|---------:|----------|--------|-------|
 | F-1 | 2026-11-23 | med | plan-drift | open | **Option C asked for a fifth status class; deferred + revisit_by already does it** |
 | F-2 | 2026-11-23 | med | architectural | open | **The SessionStart name list has its own JS reader of the memory layout** |
+| F-3 | 2026-11-23 | high | measurement | open | **Baseline: memories are read by name at session start and almost never at the edit they are about** |
+| F-4 | 2026-11-23 | med | architectural | open | **No size cap, exact-title duplicate check only, and the bare name list sent three times** |
 
 ## Wins Index
 
@@ -62,6 +64,105 @@ Frictions (F-N) and wins (W-N) of the work stream that designs where memories li
 **Consequence for the design:** the described index needs one renderer in the binary (a CLI command, like `codescout hot-view`), and the hook calls it. This is the same shape as the hot view (`hooks/hot-view.mjs:56` spawns `codescout hot-view <key> --project <root>`).
 
 **Second finding, same scout:** `extract_title` (`src/tools/memory/mod.rs:105-119`) takes the first sentence up to 80 characters. It serves the legacy `remember` records, not topic files. A topic description has no existing source, so the design must choose one (the `# title` line, or a declared first line).
+
+## F-3 — Baseline: memories are read by name at session start and almost never at the edit they are about
+
+**Observed:** The use of memories in `.codescout/usage.db`, window 2026-10-24 to 2026-11-23 (the whole retained table, 208,465 rows). This is the baseline that the steps of the memory-architecture proposal in the `adr` box are measured against.
+
+| Measure | Value |
+|---|---|
+| `memory` reads | 815; 804 name a topic, **13 carry a `query`** (1.6%) |
+| Reads with `sections` | 79 (average output 1,294 B); without: 736 (average 2,873 B, max 9,631 B) |
+| Main sessions (cc_session_id, no agent_id, at least 20 calls) with at least one memory read | 74 of 116 (63.8%), 5.82 reads on average |
+| **Subagents** (agent_id set, at least 20 calls) with at least one memory read | **59 of 666 (8.9%)**, 0.2 reads on average |
+| (session, agent) pairs that edit a file that a topic anchors | 164; 38 of them read at least one anchoring topic (23%) |
+| (pair, anchoring topic) combinations | 1,061; **the topic was read in 100 (9.4%)** |
+| Most-missed anchoring topics | `research/python-script-runner-state-20261117` 71, `project-overview` 68, `architecture` 66, `system-prompt` 56, `research/rust-toolchain-upgrade-20261105` 54, `conventions` 52, `domain-glossary` 46, `gotchas` 44 |
+| Topics never read in the window | 11 of 80, most of them `research/setup-ab-*` |
+
+**Limits of these numbers:**
+- A topic anchor covers the whole topic (`.anchors.toml`), so "a topic anchors this file" does not prove that the topic was relevant to the edit. The 9.4% is a lower bound on real use and an upper bound on the misses.
+- A subagent can receive memory text in its brief; `usage.db` cannot see that.
+- 456 `memory` rows have no `input_json`, so the counts by action are lower bounds.
+- An edit is a call of `edit_code`, `edit_file` or `create_file` whose `path` equals an anchor path exactly.
+
+**Queries (sqlite3 on `.codescout/usage.db`):**
+
+```sql
+-- sessions with a memory read, main vs subagent
+with s as (select cc_session_id sid, agent_id is not null sub, count(*) n,
+  sum(tool_name='memory' and json_extract(input_json,'$.action')='read') mr
+  from tool_calls where cc_session_id is not null group by cc_session_id, agent_id is not null having n>=20)
+select sub, count(*), sum(mr>0), round(100.0*sum(mr>0)/count(*),1), round(avg(mr),2) from s group by sub;
+-- reads by query, and sectioned vs whole
+select count(*), sum(json_extract(input_json,'$.query') is not null) from tool_calls
+ where tool_name='memory' and json_extract(input_json,'$.action')='read';
+```
+
+**Anchor join (run with `python3 -I <script> <repo root>`):**
+
+```python
+import sqlite3, json, sys, tomllib, pathlib, collections
+root = pathlib.Path(sys.argv[1]); mem = root/".codescout/memories"
+anch = collections.defaultdict(set)
+for f in mem.rglob("*.anchors.toml"):
+    if ".history" in f.parts: continue
+    topic = str(f.relative_to(mem))[:-len(".anchors.toml")]
+    try: d = tomllib.loads(f.read_text())
+    except Exception: continue
+    for a in d.get("anchors", []): anch[a["path"]].add(topic)
+db = sqlite3.connect(root/".codescout/usage.db")
+rows = db.execute("select cc_session_id, agent_id, tool_name, input_json from tool_calls where cc_session_id is not null and tool_name in ('edit_code','edit_file','create_file','memory')").fetchall()
+reads = collections.defaultdict(set); edits = collections.defaultdict(set)
+for sid, aid, tool, inp in rows:
+    try: j = json.loads(inp or "{}")
+    except Exception: continue
+    if tool == "memory":
+        t = j.get("topic")
+        if t: reads[(sid, aid)].add(t.split("/")[0] if t.startswith("research/effort") else t)
+    else:
+        p = j.get("path") or j.get("file_path")
+        if p and p in anch: edits[(sid, aid)].add(p)
+tot = hit = 0; miss = collections.Counter(); any_read = 0
+for key, paths in edits.items():
+    topics = set().union(*(anch[p] for p in paths)); r = reads.get(key, set())
+    any_read += bool(topics & r)
+    for t in topics:
+        tot += 1; hit += t in r
+        if t not in r: miss[t] += 1
+print(len(edits), any_read, tot, hit, miss.most_common(8))
+```
+
+**Valid:** dated 2026-11-23
+
+## F-4 — The write path has no size cap and an exact-title duplicate check only, and the delivery path sends the bare name list three times
+
+**Observed (2026-11-23):** the facts that the three write rules and the delivery steps of the memory-architecture proposal (`adr` box) rest on.
+
+**Size:**
+- No size cap exists for a memory topic or for a box entry. The only size constant under `src/memory` and `src/tools/memory` is `MAX_HASHED_FILE_BYTES` (`src/memory/hash.rs:17`), which is about anchor hashing. A topic write has a shrink guard only (`shrink_guard_error`, `src/tools/memory/mod.rs:181`).
+- Topics: 80 live (`.codescout/memories`, `.history/` excluded), 672,938 B; 41 over 4 KB, 26 over 8 KB, 9 over 16 KB. Largest: `eval-design` 71,533 B, `artifact-identity-state` 52,108 B, `gotchas` 40,957 B.
+- Box entries: 340 live (`docs/trackers/{ledgers,streams}`, readmes and `archive/` excluded); median 2,722 B, p90 7,618 B, max 90,812 B; 96 over 4 KB.
+- `INLINE_BYTE_BUDGET` is 9,000 B (guide `progressive-disclosure`), so an 8 KB entry fits in one inline read.
+
+**Duplicates:**
+- `file_entry` (`src/memory/intent/boxes.rs`, the one `add` of the CLI and MCP routes) refuses only a title that a live entry has after `normalise` (lowercase, punctuation removed, whitespace collapsed): `LiveDuplicate` (`boxes.rs:166`, check at `:212-223`). No check by meaning or by anchor exists.
+- `find --meaning` works in one box only; the key-less form refuses it (`src/cli/boxes/mod.rs:649-653`).
+
+**Stores and retrieval:**
+- A topic has no frontmatter and no owner or box field. `SemanticMemory` holds `project_id`, `bucket`, `title`, `content`, `anchors`, `created_at`, `updated_at` (`src/retrieval/memory_payload.rs:33-40`); `cross_embed_memory` writes `bucket: "structured"` always (`src/tools/memory/mod.rs:363`). Private topics are never embedded (`mod.rs:1257`, `:1432`).
+- `MemoryFilter.anchor_path` exists on both backends (`src/memory/semantic_store.rs:36-45`); no action of the `memory` tool uses it.
+- Topic queries use `SemanticMemoryStore`; box queries use `doc(find, semantic=…)` in the librarian catalog (`box_query`, `boxes.rs:869-894`).
+
+**Delivery:**
+- At session start the full list of names arrives three times: the SessionStart hook (`codescout MEMORIES:`, built by the JS walk in `hooks/detect.mjs`, see F-2), the `memories` array of `workspace(activate)`, and the "Project Status (details)" block of the first tool response (`build_status_response_block`, `src/prompts/mod.rs:299`). About 7 KB each, about 14 KB duplicated. Each subagent gets another copy through `hooks/subagent-guidance.mjs`.
+- No copy has a description line, so the model chooses from slugs.
+- The hot view hook (`hooks/hot-view.mjs`, `MAX_COLLECTIONS = 8`) checks collections in alphabetical order, so `runtime` and `work-streams` fall off in this repository.
+- Doc drift: `src/prompts/README.md` and the comments at `src/prompts/mod.rs:42-45` imply that the name list is in the server instructions; `persistent_status_segments` filters it out (`mod.rs:263-269`).
+
+**Layering:** `file_entry` sits in `src/memory/intent/boxes.rs`, one end of the open cycle with `src/cli/boxes/read.rs` (residual `2026-11-22-the-box-domain-module-memory-intent-boxes-depends-on-the-cli`).
+
+**Valid:** dated 2026-11-23
 
 ## Template for new entries
 
