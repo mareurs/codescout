@@ -190,6 +190,16 @@ Interim text, for a project whose session log is still a flat file or whose sess
 
 ## 4. Operator decisions
 
+**Decided 2026-11-23.**
+
+- **D-1: `new-entries`.** Each session log is a per-topic `worklog` stream box with `commit: new-entries`. The operator first chose `batched`, then changed it: a batched box keeps the worktree refusal on an opted-in checkout (`5c91e69a2`; the `codescout box help` card), and SDD sessions log from worktrees.
+- **D-2: drop the columns.** `Severity`, `Category`, `Impact` and the Wins Index go. Entries use the worklog fields (`What happened`, `What I did`, `Worth keeping`). The same change updates the three scenario fixtures under `buddy/tests/reconnaissance-eval/` (`instrument/green-report-control`, `precision/no-decision-edit`, `seam-contact/gap-capture`) and `tracker-hygiene/SKILL.md:256`. `docs/evals/reconnaissance-output.md` and `reconnaissance-trigger.md` contain no `Severity` or `Category` text (grep).
+- **D-3 and D-4: reconnaissance only.** tracker-hygiene (hygiene log, banner, D10), passovers, pika's U-N and H-N files, the sdd-init constitution and the R-N patterns ledger stay flat in this release. Each moves when a box template for it exists.
+- **D-5: opt in first.** `claude-plugins` opts in to the derived index as its own step, before the skill change. A real `box add` from a linked worktree then verifies the call shape that section 5 lists as not run.
+
+Order of work: (1) opt in and verify `box add` from a worktree; (2) the reconnaissance change with its tests and the three fixtures, in one commit; (3) `migrating-trackers` row 28 after it; (4) the E6b session's rows. The decisions below are the question text as asked.
+
+
 - **D-1.** Per-topic `worklog` stream with `commit: new-entries` (recommended), or `batched`? `new-entries` commits each entry and works in an opted-in worktree; `batched` cuts commits and refuses in every worktree.
 - **D-2.** Drop `Severity`, `Category`, `Impact` and the Wins Index (recommended), or add a body line to the worklog entry template? The `reconnaissance-output` eval and `recon-patterns` evidence rows may read them; `docs/evals/reconnaissance-output.md` was not read.
 - **D-3.** Hygiene redesign: the spec's sketch says detectors become `codescout box check` per box and the cadence moves into a hygiene box readme. `box check` today reports findings per box and box candidates at the root (`codescout box check` returned "no findings" here); it has no D1-D5 or D10 equivalent verified. Decide whether the skill is redesigned in this release or keeps the flat model until migration. The hot view caps at 8 collections: 13 flat session logs as 13 boxes would not all show.
