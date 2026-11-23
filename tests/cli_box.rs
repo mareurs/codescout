@@ -88,7 +88,8 @@ fn box_command_with(
         .env_remove("LIBRARIAN_EMBED_API_KEY")
         .env_remove("CODESCOUT_EMBEDDING_MODEL")
         .env_remove("CODESCOUT_EMBEDDER_MODEL")
-        .env_remove("CODESCOUT_EMBED_MODEL");
+        .env_remove("CODESCOUT_EMBED_MODEL")
+        .env_remove("CODESCOUT_DERIVED_WRITES");
     for (name, value) in extra {
         cmd.env(name, value);
     }
@@ -6957,5 +6958,94 @@ fn a_batched_box_in_a_linked_worktree_of_an_opted_in_checkout_is_still_refused_t
         box_l_files(&fx.root),
         main_before,
         "nothing was written in main"
+    );
+}
+
+// mutation: make `librarian::derived_writes_off_in_env` return `false`; the first two writes then run
+// in the worktree (exit 0) instead of being refused.
+#[test]
+fn the_rollback_switch_refuses_a_box_write_in_an_opted_in_linked_worktree_through_the_binary() {
+    let (fx, wt) = opted_in_worktree("");
+    let main_before = box_l_files(&fx.root);
+    let wt_before = box_l_files(&wt);
+    let slash = |p: &std::path::Path| {
+        std::fs::canonicalize(p)
+            .unwrap()
+            .to_str()
+            .unwrap()
+            .to_string()
+    };
+    let (wt_path, main_path) = (slash(&wt), slash(&fx.root));
+    let off = [("CODESCOUT_DERIVED_WRITES", std::path::Path::new("0"))];
+
+    for (verb, args) in [
+        (
+            "add",
+            vec![
+                "l",
+                "add",
+                r#"{"title": "Born here", "kind": "f", "body": "x\n"}"#,
+            ],
+        ),
+        (
+            "now",
+            vec!["l", "now", "retries", r#"{"text": "measuring"}"#],
+        ),
+    ] {
+        let out = boxed_at_with(&fx, &wt, None, &args, &off);
+        let stdout = text(&out.stdout);
+        assert_eq!(
+            out.status.code(),
+            Some(2),
+            "{verb}: {stdout}{}",
+            text(&out.stderr)
+        );
+        // The refusal of a closed gate, word for word (the one a checkout that has not opted in gets).
+        assert_eq!(
+            stdout,
+            format!(
+                "NOT DONE — `codescout box l {verb}` writes a box entry, and the checkout {wt_path} is a linked \
+                 worktree of the main checkout {main_path}: an entry written from a worktree is not \
+                 reachable from the next call, so box writes are refused here\n\
+                 run it in the main checkout: codescout box --project {main_path} l {verb} …; list, show \
+                 and `find <text>` read this worktree's box folder\n"
+            ),
+            "{verb}"
+        );
+    }
+    assert_eq!(
+        box_l_files(&wt),
+        wt_before,
+        "nothing was written in the worktree"
+    );
+    assert_eq!(
+        box_l_files(&fx.root),
+        main_before,
+        "nothing was written in main"
+    );
+
+    // The same commands without the variable run: the refusal above is the switch's, not a world
+    // that always refuses.
+    for args in [
+        vec![
+            "l",
+            "add",
+            r#"{"title": "Born here", "kind": "f", "body": "x\n"}"#,
+        ],
+        vec!["l", "now", "retries", r#"{"text": "measuring"}"#],
+    ] {
+        let out = boxed_at(&fx, &wt, None, &args);
+        let stdout = text(&out.stdout);
+        assert_eq!(
+            out.status.code(),
+            Some(0),
+            "{args:?}: {stdout}{}",
+            text(&out.stderr)
+        );
+    }
+    assert_ne!(
+        box_l_files(&wt),
+        wt_before,
+        "the unswitched add wrote in the worktree"
     );
 }
