@@ -52,7 +52,7 @@ const DERIVED_READ_ACTIONS: [&str; 4] = ["get", "event_list", "graph", "state_at
 /// (`write_target::resolve_for_write`). A write action joins this list in the commit that gives its
 /// verb a derived arm, not before: a listed action whose verb has none would receive an unresolved
 /// key.
-pub(crate) const DERIVED_WRITE_ACTIONS: [&str; 2] = ["update", "delete"];
+pub(crate) const DERIVED_WRITE_ACTIONS: [&str; 3] = ["update", "delete", "append_entry"];
 
 /// The top-level `doc` arguments of `action` that name a document and so take a key: `id` for
 /// the actions the schema's `id` description lists, `src_id` and `dst_id` for `link`, and none for
@@ -2191,8 +2191,9 @@ mod tests {
             "precondition: the stale row's file is gone"
         );
 
-        // `update` has a derived arm (E6a): with the write gate open the door leaves its key to the
-        // verb, so the old resolver's refusals below are pinned for it with the gate closed.
+        // `update` and `append_entry` have a derived arm (E6a, E6b Task 9): with the write gate
+        // open the door leaves their key to the verb, so the old resolver's refusals below are
+        // pinned for them with the gate closed.
         for writes_off in [false, true] {
             let with_stale = ctx_at_with(
                 &root,
@@ -2222,7 +2223,7 @@ mod tests {
             let actions: &[&str] = if writes_off {
                 &["update", "append_entry", "event_create", "delete"]
             } else {
-                &["append_entry", "event_create"]
+                &["event_create"]
             };
             for action in actions {
                 assert_eq!(
@@ -2290,10 +2291,13 @@ mod tests {
                 "{action}"
             );
         }
-        assert_eq!(DERIVED_WRITE_ACTIONS, ["update", "delete"]);
+        assert_eq!(
+            DERIVED_WRITE_ACTIONS.as_slice(),
+            ["update", "delete", "append_entry"]
+        );
         // An action without a derived arm resolves, as before.
         assert_eq!(
-            resolved(&open, json!({"action": "append_entry", "id": "plan"})).unwrap()["id"],
+            resolved(&open, json!({"action": "event_create", "id": "plan"})).unwrap()["id"],
             json!(live)
         );
 
@@ -2311,6 +2315,34 @@ mod tests {
                 resolved(&reads_old, json!({"action": action, "id": "plan"})).unwrap()["id"],
                 json!(live),
                 "{action}"
+            );
+        }
+    }
+
+    /// E6b Task 9, R26: with the write gate open, `append_entry`'s `id` reaches the verb as typed (a
+    /// key, a bracketed key, a hex id), with or without an old row; the rollback switch and a context
+    /// that does not read the derived index resolve it at the door, as before.
+    #[test]
+    fn append_entry_keys_reach_the_verb_unresolved_when_the_gate_is_open() {
+        let (_tmp, root) = opted_in(&[("docs/log.md", "# Log\n")]);
+        let live = id_at(&root, "docs/log.md");
+        let rows = [(live.as_str(), abs(&root, "docs/log.md"))];
+
+        for ctx in [ctx_at(&root, &rows, true), ctx_at(&root, &[], true)] {
+            assert!(super::super::derived_writes_open(&ctx).unwrap().is_some());
+            for typed in ["log", "[[log]]", " log ", live.as_str()] {
+                let args = resolved(&ctx, json!({"action": "append_entry", "id": typed})).unwrap();
+                assert_eq!(args["id"], json!(typed), "{typed}: left as typed");
+            }
+        }
+
+        let off = ctx_at_with(&root, &rows, true, true);
+        let reads_old = ctx_at(&root, &rows, false);
+        for ctx in [&off, &reads_old] {
+            assert!(super::super::derived_writes_open(ctx).unwrap().is_none());
+            assert_eq!(
+                resolved(ctx, json!({"action": "append_entry", "id": "log"})).unwrap()["id"],
+                json!(live)
             );
         }
     }
@@ -2533,13 +2565,17 @@ mod tests {
             let out = resolved(&derived, json!({"action": "get", "id": text})).unwrap();
             assert_eq!(out["id"], text, "get's id is left as given: {text:?}");
         }
-        // `update` has a derived arm: its key is left to the verb while the write gate is open
-        // (E6a-R2). `append_entry` has none, so it is resolved through the old catalog.
+        // `update` and `append_entry` have a derived arm: their key is left to the verb while the
+        // write gate is open (E6a-R2, E6b Task 9), and resolved through the old catalog once the
+        // rollback switch closes it.
+        let writes_off = ctx_at_with(&root, &rows, true, true);
         for text in ["conventions", " [[conventions]]"] {
             let out = resolved(&derived, json!({"action": "update", "id": text})).unwrap();
             assert_eq!(out["id"], text, "update {text:?}");
             let out = resolved(&derived, json!({"action": "append_entry", "id": text})).unwrap();
-            assert_eq!(out["id"], "id-conv", "append_entry {text:?}");
+            assert_eq!(out["id"], text, "append_entry {text:?}");
+            let out = resolved(&writes_off, json!({"action": "append_entry", "id": text})).unwrap();
+            assert_eq!(out["id"], "id-conv", "append_entry, writes off {text:?}");
         }
 
         // Without the derived read, the same repository resolves get's key as E3 did.
@@ -2599,7 +2635,7 @@ mod tests {
     /// E4b2-R3: every action of `DERIVED_READ_ACTIONS` takes its `id` as given when the call reads
     /// the derived index, where the old resolver refuses a key of a document it has no row for. An
     /// action that is not in the list is resolved by the old resolver in a derived context too: that
-    /// holds for `append_entry`; `update` and `delete`, which have a derived arm, are in `DERIVED_WRITE_ACTIONS`. An action joins the list in the commit that makes its call `with_subject`
+    /// holds for `event_create`; `update`, `delete` and `append_entry`, which have a derived arm, are in `DERIVED_WRITE_ACTIONS`. An action joins the list in the commit that makes its call `with_subject`
     /// (the pin below then fails, and its author moves the action's assertion to the listed half).
     #[test]
     fn only_the_listed_actions_keep_their_id_as_given_in_a_derived_context() {
@@ -2642,7 +2678,7 @@ mod tests {
         // row for the document, the old resolver gives it in a derived context too.
         let row = [("id-plan", abs(&root, "docs/plan.md"))];
         let derived_with_row = ctx_at(&root, &row, true);
-        let action = "append_entry";
+        let action = "event_create";
         assert!(
             !DERIVED_READ_ACTIONS.contains(&action) && !DERIVED_WRITE_ACTIONS.contains(&action),
             "{action} is listed: move its assertion here to the listed half, with its own test"

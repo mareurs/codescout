@@ -2051,3 +2051,153 @@ fn two_processes_with_different_project_locks_never_lose_an_update() {
     }
     assert!(lost.is_empty(), "lost updates {lost:?} in:\n{text}");
 }
+
+/// The answer of one `codescout call doc` with `input`, run in `project`: refused by the test
+/// unless the process exits 0 with no `"error"` in its output.
+fn call_doc_in(tmp: &TempDir, project: &std::path::Path, input: &serde_json::Value, what: &str) {
+    let out = run_cmd(tmp)
+        .current_dir(project)
+        .env("LIBRARIAN_CWD", project)
+        .args(["call", "doc", &input.to_string()])
+        .output()
+        .expect("run codescout");
+    let stdout = String::from_utf8_lossy(&out.stdout);
+    assert!(
+        out.status.success() && !stdout.contains("\"error\""),
+        "{what}: {stdout}{}",
+        String::from_utf8_lossy(&out.stderr)
+    );
+}
+
+/// An opted-in repository holding `files`, whose root and `sub/` are two projects with two project
+/// write locks (each has its own `.codescout/project.toml`). Returns the root and `sub/`.
+fn two_project_locks(
+    tmp: &TempDir,
+    files: &[(&str, &str)],
+) -> (std::path::PathBuf, std::path::PathBuf) {
+    let project_toml = "[project]\nname = \"t\"\n\n[security]\nwrite_lock_timeout_secs = 60\n";
+    let mut all = files.to_vec();
+    all.push((".codescout/project.toml", project_toml));
+    all.push(("sub/.codescout/project.toml", project_toml));
+    let root = opted_in_repo(tmp, &all);
+    let sub = root.join("sub");
+    (root, sub)
+}
+
+/// E6b-R9, R22, M-6: two CLI processes whose project write locks are different files append to
+/// one prose ledger of their opted-in checkout, ten sequential calls each: every id is issued once
+/// (`F-1`..`F-20`, each defined by one section), and the mark holds the last.
+#[test]
+fn two_processes_with_different_project_locks_never_share_an_entry_id() {
+    let tmp = TempDir::new().unwrap();
+    let ledger =
+        "---\nkind: tracker\ntitle: Log\nstatus: active\nentry_prefix: F\n---\n\n# Log\n\n\
+                  | ID | Title |\n|----|-------|\n\n## Archive\n";
+    let (root, sub) = two_project_locks(&tmp, &[("docs/log.md", ledger)]);
+
+    let stream = |name: &str, project: &std::path::Path| {
+        for i in 0..10 {
+            let input = serde_json::json!({
+                "action": "append_entry", "id": "log", "id_prefix": "F",
+                "title": format!("{name}-{i}"), "body": "b", "anchor_heading": "## Archive",
+                "index_row": "| {id} | x |", "index_after_line": "|----|-------|",
+            });
+            call_doc_in(&tmp, project, &input, &format!("{name}-{i}"));
+        }
+    };
+    std::thread::scope(|s| {
+        s.spawn(|| stream("a", &root));
+        s.spawn(|| stream("b", &sub));
+    });
+
+    let text = std::fs::read_to_string(root.join("docs/log.md")).unwrap();
+    let mut wrong = Vec::new();
+    for n in 1..=21 {
+        let sections = text.matches(&format!("## F-{n} — ")).count();
+        let rows = text.matches(&format!("| F-{n} | x |\n")).count();
+        let want = usize::from(n <= 20);
+        if (sections, rows) != (want, want) {
+            wrong.push(format!("F-{n}: {sections} sections, {rows} rows"));
+        }
+    }
+    assert!(wrong.is_empty(), "{wrong:?} in:\n{text}");
+    assert!(text.contains("entry_high_water_F: 20\n"), "{text}");
+}
+
+/// E6b I-5, M-6: one process appends to a params ledger while another, through a different
+/// project lock, runs `update_entry` on an entry of the same ledger: both writes are kept, every
+/// appended section, index row and the final mark in the file, the last patch in the params.
+#[test]
+fn an_update_entry_and_an_append_from_two_project_locks_keep_both_writes() {
+    let tmp = TempDir::new().unwrap();
+    let ledger = "---\nkind: tracker\ntitle: Tasks\nstatus: active\nentry_prefix: T\n\
+                  expects_augmentation: docs/augmentations/tasks.yaml\n---\n\n# Tasks\n\n\
+                  | ID | Title |\n|----|-------|\n\n## Archive\n";
+    let (root, sub) = two_project_locks(
+        &tmp,
+        &[
+            ("docs/tasks.md", ledger),
+            (
+                "docs/augmentations/tasks.yaml",
+                "prompt: Track tasks.\nentry_collection: items\n",
+            ),
+        ],
+    );
+    let append = |title: &str| {
+        serde_json::json!({
+            "action": "append_entry", "id": "tasks", "id_prefix": "T",
+            "entry_collection": "items", "entry": {"title": title},
+            "title": title, "body": "b", "anchor_heading": "## Archive",
+            "index_row": "| {id} | x |", "index_after_line": "|----|-------|",
+        })
+    };
+    call_doc_in(&tmp, &root, &append("seed"), "seed");
+
+    std::thread::scope(|s| {
+        s.spawn(|| {
+            for i in 0..10 {
+                call_doc_in(&tmp, &root, &append(&format!("a-{i}")), &format!("a-{i}"));
+            }
+        });
+        s.spawn(|| {
+            for i in 0..10 {
+                let input = serde_json::json!({
+                    "action": "update_entry", "id": "tasks", "entry_collection": "items",
+                    "entry_id": "T-1", "fields": {"note": format!("b-{i}")},
+                });
+                call_doc_in(&tmp, &sub, &input, &format!("b-{i}"));
+            }
+        });
+    });
+
+    let text = std::fs::read_to_string(root.join("docs/tasks.md")).unwrap();
+    let mut missing = Vec::new();
+    if !text.contains("## T-1 — seed\n") {
+        missing.push("T-1 is the seed".to_string());
+    }
+    for title in std::iter::once("seed".to_string()).chain((0..10).map(|i| format!("a-{i}"))) {
+        if text.matches(&format!(" — {title}\n")).count() != 1 {
+            missing.push(format!("section {title}"));
+        }
+    }
+    for n in 1..=11 {
+        if text.matches(&format!("| T-{n} | x |\n")).count() != 1 {
+            missing.push(format!("row T-{n}"));
+        }
+    }
+    assert!(missing.is_empty(), "{missing:?} in:\n{text}");
+    assert!(text.contains("entry_high_water_T: 11\n"), "{text}");
+
+    let db = rusqlite::Connection::open(tmp.path().join("cat.db")).unwrap();
+    let params: String = db
+        .query_row("SELECT params FROM artifact_augmentation", [], |r| r.get(0))
+        .unwrap();
+    let params: serde_json::Value = serde_json::from_str(&params).unwrap();
+    let items = params["items"].as_array().unwrap();
+    assert_eq!(items.len(), 11, "{params}");
+    let first = items
+        .iter()
+        .find(|e| e["id"] == "T-1")
+        .unwrap_or_else(|| panic!("{params}"));
+    assert_eq!(first["note"], "b-9", "the last patch is kept: {params}");
+}

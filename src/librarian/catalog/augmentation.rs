@@ -1383,6 +1383,39 @@ pub(crate) fn declared_prefixes_from_frontmatter(
         .collect()
 }
 
+/// The refusal of an allocation under `id_prefix` that the ledger does not declare, one of the
+/// allocators' two texts: a ledger whose frontmatter declares no prefix at all (`declared` empty),
+/// or one that declares others. `label` names the ledger as output may name it (never an absolute
+/// path) and `address` is the `id` by which the hint's `doc(update)` call reaches it. Both
+/// allocators give these texts: the old arm's prose allocator with the row id, the derived arm's
+/// (`entry_alloc::allocate`) with the ledger's key.
+pub(crate) fn refuse_undeclared_prefix(
+    label: &str,
+    id_prefix: &str,
+    declared: &[String],
+    address: &str,
+) -> anyhow::Error {
+    if declared.is_empty() {
+        return LibrarianRecoverableError::with_hint(
+            format!("allocate_entry_id: {label} does not declare an entry_prefix"),
+            format!(
+                "A ledger declares its id namespace in FRONTMATTER, so the declaration is \
+                 committed and survives a fresh clone: doc(action=\"update\", id=\"{address}\", \
+                 patch={{extra: {{\"{ENTRY_PREFIX_KEY}\": \"{id_prefix}\"}}}}). Pass a list for a \
+                 ledger owning two namespaces. No augmentation and no entry_collection are needed."
+            ),
+        );
+    }
+    LibrarianRecoverableError::with_hint(
+        format!("allocate_entry_id: `{id_prefix}` is not declared by this ledger"),
+        format!(
+            "{label} declares `{ENTRY_PREFIX_KEY}: {}` — pass one of those, or add \
+             `{id_prefix}` to the list.",
+            declared.join(", ")
+        ),
+    )
+}
+
 /// Every non-empty `entry_prefix` value as written, citable or not — what a declaration
 /// SAYS, for the paths that must see a bad one in order to refuse or report it.
 pub(crate) fn raw_declared_prefixes(
@@ -1953,25 +1986,12 @@ pub fn allocate_entry_id_with_cites(
     // counters stay independent either way.
     let declared = declared_prefixes_from_frontmatter(fm.as_ref());
 
-    if declared.is_empty() {
-        return Err(LibrarianRecoverableError::with_hint(
-            format!("allocate_entry_id: {label} does not declare an entry_prefix"),
-            format!(
-                "A ledger declares its id namespace in FRONTMATTER, so the declaration is \
-                 committed and survives a fresh clone: doc(action=\"update\", id=\"{artifact_id}\", \
-                 patch={{extra: {{\"{ENTRY_PREFIX_KEY}\": \"{id_prefix}\"}}}}). Pass a list for a \
-                 ledger owning two namespaces. No augmentation and no entry_collection are needed."
-            ),
-        ));
-    }
     if !declared.iter().any(|d| d == id_prefix) {
-        return Err(LibrarianRecoverableError::with_hint(
-            format!("allocate_entry_id: `{id_prefix}` is not declared by this ledger"),
-            format!(
-                "{label} declares `{ENTRY_PREFIX_KEY}: {}` — pass one of those, or add \
-                 `{id_prefix}` to the list.",
-                declared.join(", ")
-            ),
+        return Err(refuse_undeclared_prefix(
+            &label,
+            id_prefix,
+            &declared,
+            artifact_id,
         ));
     }
 
@@ -2029,11 +2049,7 @@ pub fn allocate_entry_id_with_cites(
     // the whole property: each source is unreliable in a different way, and none of
     // them is ever wrong in the *high* direction.
     let next = adopted_n.unwrap_or_else(|| {
-        body_max
-            .map_or(0, |m| m + 1)
-            .max(reserved_max.map_or(0, |m| m + 1))
-            .max(frontmatter_max.map_or(0, |m| m + 1))
-            .max(1)
+        crate::librarian::entry_alloc::next_id(&[body_max, reserved_max, frontmatter_max])
     });
 
     tx.execute(
@@ -2583,7 +2599,7 @@ fn today_iso() -> String {
 /// Accepts: a 16-hex artifact id that exists; a `<slug>:<local>` whose slug is a
 /// known artifact and whose local exists in that artifact's entry_collection; or a
 /// rel_path (suffix of exactly one artifact's abs_path). Rejects anything else.
-fn resolve_cite_ref(conn: &rusqlite::Connection, raw: &str) -> Result<String> {
+pub(crate) fn resolve_cite_ref(conn: &rusqlite::Connection, raw: &str) -> Result<String> {
     // 1. artifact id (16 lowercase hex chars).
     let is_hex16 = raw.len() == 16 && raw.bytes().all(|b| b.is_ascii_hexdigit());
     if is_hex16 {
@@ -2646,17 +2662,26 @@ fn resolve_cite_ref(conn: &rusqlite::Connection, raw: &str) -> Result<String> {
         .collect::<Result<Vec<_>, _>>()?;
     match ids.len() {
         1 => Ok(ids.into_iter().next().unwrap()),
-        0 => Err(LibrarianRecoverableError::with_hint(
-            format!("append_entry: cite `{raw}` did not resolve"),
-            "Use a 16-hex artifact id, a `<slug>:<local>` entry id, or a unique rel_path."
-                .to_string(),
-        )),
-        _ => Err(LibrarianRecoverableError::new(format!(
-            "append_entry: cite `{raw}` is ambiguous ({} artifacts match)",
-            ids.len()
-        ))),
+        0 => Err(cite_did_not_resolve(raw)),
+        n => Err(cite_is_ambiguous(raw, n)),
     }
 }
+
+/// The refusal of a cite that no form resolves: the text both arms of `append_entry` give.
+pub(crate) fn cite_did_not_resolve(raw: &str) -> anyhow::Error {
+    LibrarianRecoverableError::with_hint(
+        format!("append_entry: cite `{raw}` did not resolve"),
+        "Use a 16-hex artifact id, a `<slug>:<local>` entry id, or a unique rel_path.".to_string(),
+    )
+}
+
+/// The refusal of a path cite that `n` documents match: the text both arms of `append_entry` give.
+pub(crate) fn cite_is_ambiguous(raw: &str, n: usize) -> anyhow::Error {
+    LibrarianRecoverableError::new(format!(
+        "append_entry: cite `{raw}` is ambiguous ({n} artifacts match)"
+    ))
+}
+
 /// The cites of one `append_entry` call after resolution.
 struct ResolvedCites {
     /// Each ref's `entry_cite.dst_ref`, in input order (what the `origin='write'` rows key on).
@@ -2715,7 +2740,7 @@ fn resolve_cites(
 /// and their bare tokens resolve inside it, but `[[key:TOKEN]]` has no key to name it by until the
 /// file is renamed. `None` when the name is a key, and when the ledger has no git root to judge
 /// the name against. Names the file by its name, never by a path.
-fn ledger_key_note(ledger_path: &str, entry_id: &str) -> Option<String> {
+pub(crate) fn ledger_key_note(ledger_path: &str, entry_id: &str) -> Option<String> {
     let root =
         crate::librarian::current_project::lookup_git_root(std::path::Path::new(ledger_path))?;
     let Scope::Inside(rel) = scope_of(&root, ledger_path) else {

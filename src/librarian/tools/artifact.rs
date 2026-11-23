@@ -195,13 +195,13 @@ fn refuse_dry_run(action: &str, args: &Value) -> Result<()> {
 /// named) is the destination's shadow.
 ///
 /// docs/trackers/ledgers/bugs/2026-11-22-tracker-conventions-sections-that-a-write-needs-are-declared.md
-struct WriteTarget {
+struct NamedTarget {
     /// The id the caller passed; `name_the_target` resolves it through the worktree overlay
     /// (`peek_write_target`) before naming it.
     id: String,
 }
 
-fn write_target_id(action: &str, args: &Value) -> Option<WriteTarget> {
+fn write_target_id(ctx: &ToolContext, action: &str, args: &Value) -> Option<NamedTarget> {
     let key = match action {
         "append_entry" | "update_entry" | "augment" => "id",
         "link"
@@ -215,9 +215,16 @@ fn write_target_id(action: &str, args: &Value) -> Option<WriteTarget> {
         "link" => "src_id",
         _ => return None,
     };
+    // E6b-R26: with the write gate open, an action that has a derived arm names its own result,
+    // and its `id` is the text the caller typed, which the overlay cannot resolve.
+    if super::doc_ref::DERIVED_WRITE_ACTIONS.contains(&action)
+        && matches!(super::derived_writes_open(ctx), Ok(Some(_)))
+    {
+        return None;
+    }
     args.get(key)
         .and_then(Value::as_str)
-        .map(|id| WriteTarget { id: id.to_string() })
+        .map(|id| NamedTarget { id: id.to_string() })
 }
 
 /// Put the path of the artifact a write LANDED ON on its result, so the guide router can read
@@ -240,7 +247,7 @@ fn write_target_id(action: &str, args: &Value) -> Option<WriteTarget> {
 /// The catalog lock is taken again here, after the write. A `merge_worktree` or abandon that
 /// lands in that window makes the result name the main row's path, or none: cosmetic, the
 /// answer is advisory and routing does not depend on which of the two it names.
-fn name_the_target(ctx: &ToolContext, target: Option<&WriteTarget>, mut out: Value) -> Value {
+fn name_the_target(ctx: &ToolContext, target: Option<&NamedTarget>, mut out: Value) -> Value {
     let Some(target) = target else { return out };
     let landed = {
         let cat = ctx.catalog.lock();
@@ -661,7 +668,7 @@ impl Tool for Artifact {
             tracing::warn!("audit verb stamp failed: {e}");
         }
         // Taken before `args` moves into an arm: which artifact will this call write?
-        let target = write_target_id(action, &args);
+        let target = write_target_id(ctx, action, &args);
         let out = match action {
             "find" => super::find::call(ctx, args).await,
             "get" => super::get::call(ctx, args).await,
@@ -1018,15 +1025,16 @@ pub(crate) mod tests {
     #[test]
     fn an_update_that_changes_status_names_no_path_in_either_spelling() {
         let id = "b00000000000000a";
+        let ctx = mk_ctx();
         for args in [
             json!({"id": id, "patch": {"status": "investigating"}}),
             json!({"id": id, "status": "open"}),
             json!({"id": id, "patch": {"title": "t"}}),
         ] {
-            assert!(write_target_id("update", &args).is_none(), "{args}");
+            assert!(write_target_id(&ctx, "update", &args).is_none(), "{args}");
         }
         // And the actions that ARE named still are, so the control above is not vacuous.
-        let named = |action: &str, args: Value| write_target_id(action, &args).map(|t| t.id);
+        let named = |action: &str, args: Value| write_target_id(&ctx, action, &args).map(|t| t.id);
         assert_eq!(
             named("append_entry", json!({"id": id})),
             Some(id.to_string())
@@ -1059,6 +1067,35 @@ pub(crate) mod tests {
                 named("link", json!({"src_id": id, "dst_id": "d", "rel": rel})),
                 Some(want.to_string()),
                 "rel {rel:?}"
+            );
+        }
+    }
+
+    /// E6b-R26: with the write gate open, `append_entry` (an action with a derived arm) names no
+    /// target, so `name_the_target` does not re-resolve the text the caller typed; the derived arm
+    /// names its own result. With the gate closed it is named as before, and an action without a
+    /// derived arm is named either way.
+    #[test]
+    fn an_action_with_a_derived_arm_names_no_target_while_the_write_gate_is_open() {
+        use crate::librarian::tools::testfixture::{derived_ctx, plain};
+        let (_tmp, root) =
+            crate::librarian::derived::testkit::opted_in(&[("docs/log.md", "# L\n")]);
+        let open = derived_ctx(plain(&root), &[]);
+        let closed = TestToolContextBuilder::new(Catalog::open_in_memory().unwrap())
+            .with_current_project(std::sync::Arc::new(plain(&root)))
+            .with_derived_reads()
+            .with_derived_writes_off()
+            .build();
+        let args = json!({"id": "log"});
+        assert!(write_target_id(&open, "append_entry", &args).is_none());
+        assert_eq!(
+            write_target_id(&closed, "append_entry", &args).map(|t| t.id),
+            Some("log".to_string())
+        );
+        for ctx in [&open, &closed] {
+            assert_eq!(
+                write_target_id(ctx, "update_entry", &args).map(|t| t.id),
+                Some("log".to_string())
             );
         }
     }

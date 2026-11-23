@@ -992,6 +992,9 @@ pub mod update;
 pub mod link;
 
 pub mod append_entry;
+// Not a registered `Tool`: the derived arm of `append_entry` (E6b Task 9): the ledger and its cites
+// resolved over the index, the id allocated from the file.
+pub(crate) mod append_entry_derived;
 pub mod delete;
 pub mod graft;
 pub mod mv;
@@ -1118,6 +1121,10 @@ mod delete_derived_tests;
 /// The derived arm of `doc(create)`: the file first, then its row through `ensure_old_row`.
 #[cfg(test)]
 mod create_derived_tests;
+
+/// The derived arm of `doc(append_entry)`: the id allocated from the ledger's file.
+#[cfg(test)]
+mod append_entry_derived_tests;
 
 /// The dispatcher's write actions, by a main-checkout id in a worktree session, name the id passed.
 #[cfg(test)]

@@ -97,8 +97,6 @@ pub(crate) async fn resolve_for_write(
 /// read, and hand that read back for the caller's further lookups. Every text is classified before
 /// the index is read; a refusal is the first refused ref's, led by its field (a refusal of the
 /// classification comes before one of the index).
-// The typed verbs of E6b (`link`'s two refs, `event_create`'s nested refs) are its first callers.
-#[allow(dead_code)]
 pub(crate) async fn resolve_many(
     ctx: &ToolContext,
     project: &CurrentProject,

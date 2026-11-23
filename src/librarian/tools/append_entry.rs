@@ -146,7 +146,7 @@ fn params_section_refusal(missing: &[&str]) -> anyhow::Error {
 }
 
 pub async fn call(ctx: &ToolContext, args: Value) -> Result<Value> {
-    let a = parse_args(args)?;
+    let mut a = parse_args(args)?;
     // Above the branch, so the params path and the prose path refuse alike: the params
     // allocator checks no declaration at all, so this is the only place both reach. A
     // ledger can still carry such a prefix — hand-written, or declared before the write
@@ -287,6 +287,34 @@ pub async fn call(ctx: &ToolContext, args: Value) -> Result<Value> {
         return Err(params_section_refusal(&["title", "body", "anchor_heading"]));
     }
 
+    // E6b (R9, R21, R23, R26): with the write gate open, `id` is the text the caller typed (the
+    // door left it) and the checkout's derived index names the ledger: the derived arm allocates
+    // from the file, or applies a params entry to the row `ensure_old_row` gives it. A refusal there
+    // is the answer; only a ledger the index does not hold (a hex id only the old catalog holds)
+    // comes back here for the old arm.
+    if let Some(project) = super::derived_writes_open(ctx)? {
+        let request = super::append_entry_derived::Request {
+            id: &a.id,
+            id_prefix: &a.id_prefix,
+            entry_collection: a.entry_collection.as_deref(),
+            entry: a.entry.clone(),
+            cites: &a.cites,
+            section: section.as_ref(),
+        };
+        if let Some(out) = super::append_entry_derived::call(ctx, project, request).await? {
+            return Ok(out);
+        }
+    }
+    // The old arm resolves its own `id` (R26): a hex id is only trimmed, so the id the door
+    // resolved is unchanged, and a key that reached here unresolved (the gate closed since the
+    // door, a direct caller) gets the old resolver's answer.
+    a.id = super::doc_ref::resolve_one(
+        ctx,
+        "id",
+        &a.id,
+        crate::librarian::catalog::cite_text::KeyUse::Write,
+    )?;
+
     // PROSE-LEDGER PATH. Nine of the ten numeric prefixes in `docs/TAXONOMY.md`
     // keep entries as `## PREFIX-N` body sections, not params rows, and so could
     // not reach the allocator at all — which is why they were allocated by hand,
@@ -297,14 +325,7 @@ pub async fn call(ctx: &ToolContext, args: Value) -> Result<Value> {
     // the race) — see `augmentation::allocate_entry_id`.
     if a.entry_collection.is_none() {
         if a.entry.as_object().is_some_and(|o| !o.is_empty()) {
-            return Err(LibrarianRecoverableError::with_hint(
-                "append_entry: `entry` fields cannot be stored without an `entry_collection`"
-                    .to_string(),
-                "This ledger has no params collection, so those fields would be silently \
-                 dropped. Omit `entry` to reserve an id, then write the fields into the \
-                 markdown body yourself."
-                    .to_string(),
-            ));
+            return Err(entry_without_collection_refusal());
         }
         let mut cat = ctx.catalog.lock();
         let _armed = super::arm_write_roots(ctx, &cat);
@@ -313,15 +334,7 @@ pub async fn call(ctx: &ToolContext, args: Value) -> Result<Value> {
         // `cites` are written into the section, so a call without one has nowhere to put them.
         // After the worktree refusal, which wins, and before any allocation.
         if !a.cites.is_empty() && section.is_none() {
-            return Err(LibrarianRecoverableError::with_hint(
-                "append_entry: `cites` on a prose ledger is written into the entry's section, so \
-                 the call needs `title`, `body` and `anchor_heading` with it"
-                    .to_string(),
-                "Add `title`, `body` and `anchor_heading`: the server writes the section with a \
-                 `**Cites:**` line of grammar citations. To reserve an id only, omit `cites`. \
-                 Nothing has been allocated."
-                    .to_string(),
-            ));
+            return Err(cites_without_section_refusal());
         }
         //
         // ALLOCATE OPTIMISTICALLY — this used to refuse when `ledger_unpushed_commits`
@@ -355,23 +368,7 @@ pub async fn call(ctx: &ToolContext, args: Value) -> Result<Value> {
             section.as_ref(),
             &a.cites,
         )?;
-        // Phrase the hint in the LEDGER'S shape, never in one we picked. The hard-coded
-        // `##` here told the `###` U-N ledger to write H2 — against its 36 siblings, its
-        // own augmentation prompt, and docs/TAXONOMY.md, all three of which say H3. When
-        // the body heads nothing there is no observation to report, and saying so is the
-        // point: a default announced as a default is not a lie; a default announced as a
-        // convention is. U-40 in docs/trackers/codescout-usage-frictions.md.
-        let (heading, level_note) = match outcome.heading_level {
-            Some(n) => (
-                "#".repeat(n),
-                " That is the level this ledger's existing entries use.",
-            ),
-            None => (
-                "##".to_string(),
-                " That level is a DEFAULT — this ledger heads no entry yet, so match the \
-                 surrounding entries if any turn up.",
-            ),
-        };
+        // Phrase the hint in the LEDGER'S shape (see `prose_next_step`).
         // Which input governed is the diagnostic the caller could not see. Only one
         // relation earns words: the committed mark leading BOTH the live body and this
         // machine's reservation table, so the mark alone accounts for the number.
@@ -404,44 +401,13 @@ pub async fn call(ctx: &ToolContext, args: Value) -> Result<Value> {
             }
             _ => String::new(),
         };
-        // Two different outcomes, and the response must not describe one as the other.
-        // A caller told to "write the section" after the server already wrote it would
-        // write a duplicate heading — two active definers for one token, which is worse
-        // than the dangling case this path exists to prevent.
-        let next_step = if outcome.adopted {
-            // The section was already in the file (a failed earlier call wrote it and persisted
-            // no id), so this call wrote no second one: saying "wrote" would be false and
-            // "reserved" would send the caller to write a duplicate. This call may still have
-            // raised the frontmatter mark, so it does not claim to have written nothing. No
-            // `compaction_note`: that note attributes the id to the committed mark, and an
-            // adopted id came from the section already in the file.
-            format!(
-                "{id} was already in the file under this title, body and cites, so it is now \
-                 recorded and no second section was written. The heading is \
-                 `{heading} {id} — <title>`, so the entry is citable. Do NOT write the section \
-                 again.",
-                id = outcome.id
-            )
-        } else if outcome.section_written {
-            format!(
-                "Wrote {id} and recorded the ledger's high-water mark, in one file write. \
-                 The heading is `{heading} {id} — <title>`, which is the shape link_scan \
-                 requires to define the token, so the entry is already citable. Do NOT \
-                 write the section again.{compaction_note}",
-                id = outcome.id
-            )
-        } else {
-            format!(
-                "Reserved {id} and recorded the ledger's high-water mark in frontmatter; the \
-                 entry itself is yours to write. Add the section as \
-                 `{heading} {id} — <title>` — link_scan defines an entry token only \
-                 in that shape, so a heading without the dash-and-title defines nothing and \
-                 every citation of {id} dangles.{level_note} Next time, pass `title`, `body` \
-                 and `anchor_heading` to have the server write it and remove that \
-                 failure mode entirely.{compaction_note}",
-                id = outcome.id
-            )
-        };
+        let next_step = prose_next_step(
+            &outcome.id,
+            outcome.heading_level,
+            outcome.adopted,
+            outcome.section_written,
+            &compaction_note,
+        );
         let mut out = json!({
             "id": outcome.id,
             "artifact_id": target,
@@ -485,6 +451,102 @@ pub async fn call(ctx: &ToolContext, args: Value) -> Result<Value> {
         // params caller no longer gets `Ok` with nothing written.
         section.as_ref(),
     )?;
+    Ok(params_answer(outcome, &target))
+}
+
+/// The refusal of `entry` fields on a prose ledger (no `entry_collection`): both arms give it.
+pub(super) fn entry_without_collection_refusal() -> anyhow::Error {
+    LibrarianRecoverableError::with_hint(
+        "append_entry: `entry` fields cannot be stored without an `entry_collection`".to_string(),
+        "This ledger has no params collection, so those fields would be silently \
+         dropped. Omit `entry` to reserve an id, then write the fields into the \
+         markdown body yourself."
+            .to_string(),
+    )
+}
+
+/// The refusal of `cites` on a prose ledger without a section to write them into: both arms give
+/// it.
+pub(super) fn cites_without_section_refusal() -> anyhow::Error {
+    LibrarianRecoverableError::with_hint(
+        "append_entry: `cites` on a prose ledger is written into the entry's section, so \
+         the call needs `title`, `body` and `anchor_heading` with it"
+            .to_string(),
+        "Add `title`, `body` and `anchor_heading`: the server writes the section with a \
+         `**Cites:**` line of grammar citations. To reserve an id only, omit `cites`. \
+         Nothing has been allocated."
+            .to_string(),
+    )
+}
+
+/// The `next_step` of a prose allocation of `id`, on both arms: an adopted section, a written
+/// section, or a reserved id the caller writes. `compaction_note` is the arm's note that the
+/// committed mark alone accounts for the id (empty when it does not).
+///
+/// Phrased in the LEDGER'S shape, never in one we picked: `heading_level` is the level the
+/// ledger's existing entries use. The hard-coded `##` here told the `###` U-N ledger to write H2 —
+/// against its 36 siblings, its own augmentation prompt, and docs/TAXONOMY.md, all three of which
+/// say H3. When the body heads nothing there is no observation to report, and saying so is the
+/// point: a default announced as a default is not a lie; a default announced as a convention is.
+/// U-40 in docs/trackers/codescout-usage-frictions.md.
+pub(super) fn prose_next_step(
+    id: &str,
+    heading_level: Option<usize>,
+    adopted: bool,
+    section_written: bool,
+    compaction_note: &str,
+) -> String {
+    let (heading, level_note) = match heading_level {
+        Some(n) => (
+            "#".repeat(n),
+            " That is the level this ledger's existing entries use.",
+        ),
+        None => (
+            "##".to_string(),
+            " That level is a DEFAULT — this ledger heads no entry yet, so match the \
+             surrounding entries if any turn up.",
+        ),
+    };
+    // Two different outcomes, and the response must not describe one as the other.
+    // A caller told to "write the section" after the server already wrote it would
+    // write a duplicate heading — two active definers for one token, which is worse
+    // than the dangling case this path exists to prevent.
+    if adopted {
+        // The section was already in the file (a failed earlier call wrote it and persisted
+        // no id), so this call wrote no second one: saying "wrote" would be false and
+        // "reserved" would send the caller to write a duplicate. This call may still have
+        // raised the frontmatter mark, so it does not claim to have written nothing. No
+        // `compaction_note`: that note attributes the id to the committed mark, and an
+        // adopted id came from the section already in the file.
+        format!(
+            "{id} was already in the file under this title, body and cites, so it is now \
+             recorded and no second section was written. The heading is \
+             `{heading} {id} — <title>`, so the entry is citable. Do NOT write the section \
+             again."
+        )
+    } else if section_written {
+        format!(
+            "Wrote {id} and recorded the ledger's high-water mark, in one file write. \
+             The heading is `{heading} {id} — <title>`, which is the shape link_scan \
+             requires to define the token, so the entry is already citable. Do NOT \
+             write the section again.{compaction_note}"
+        )
+    } else {
+        format!(
+            "Reserved {id} and recorded the ledger's high-water mark in frontmatter; the \
+             entry itself is yours to write. Add the section as \
+             `{heading} {id} — <title>` — link_scan defines an entry token only \
+             in that shape, so a heading without the dash-and-title defines nothing and \
+             every citation of {id} dangles.{level_note} Next time, pass `title`, `body` \
+             and `anchor_heading` to have the server write it and remove that \
+             failure mode entirely.{compaction_note}"
+        )
+    }
+}
+
+/// The answer of a params append (`augmentation::append_entry`'s `outcome`) on the row
+/// `artifact_id`, on both arms.
+pub(super) fn params_answer(outcome: augmentation::AppendOutcome, artifact_id: &str) -> Value {
     // `section_written` mirrors the prose path's field, and it is what tells a caller the
     // server already wrote the heading. Without it the fix is invisible to exactly the
     // caller it serves: the two hints below tell you to write a section and a row, and a
@@ -492,7 +554,7 @@ pub async fn call(ctx: &ToolContext, args: Value) -> Result<Value> {
     // dropped — which is the shape of the bug this wiring closes.
     let mut out = json!({
         "id": outcome.id,
-        "artifact_id": target,
+        "artifact_id": artifact_id,
         "section_written": outcome.section_written,
     });
     if let Some(w) = outcome.warning {
@@ -532,7 +594,7 @@ pub async fn call(ctx: &ToolContext, args: Value) -> Result<Value> {
     if let Some(note) = outcome.key_note {
         out["key_note"] = json!(note);
     }
-    Ok(out)
+    out
 }
 
 #[cfg(test)]
@@ -622,9 +684,13 @@ mod tests {
     }
 
     /// `seed` for a test whose call reaches the section write: the row points at a real ledger
-    /// file in `dir` (frontmatter and anchor heading), returned.
+    /// file in `dir` (frontmatter and anchor heading), returned. The file of the test id
+    /// `a00000000000000<N>` is `art<N>.md`, so a cite can name it by a path whose key is `art<N>`.
     fn seed_on_disk(ctx: &ToolContext, id: &str, dir: &std::path::Path) -> std::path::PathBuf {
-        let path = dir.join(format!("{id}.md"));
+        let stem = id
+            .strip_prefix("a00000000000000")
+            .map_or_else(|| id.to_string(), |n| format!("art{n}"));
+        let path = dir.join(format!("{stem}.md"));
         std::fs::write(&path, ledger_text("# Ledger\n")).unwrap();
         seed(ctx, id);
         ctx.catalog
@@ -719,7 +785,7 @@ mod tests {
         // Body renders F-1..F-3; params already ran ahead with F-4.
         seed_with_body(
             &ctx,
-            "art1",
+            "a000000000000001",
             &path,
             "# Q\n\n| ID |\n| F-1 |\n| F-2 |\n| F-3 |\n",
             &["F-1", "F-2", "F-3", "F-4"],
@@ -727,8 +793,10 @@ mod tests {
 
         let result = call(
             &ctx,
-            with_section(json!({"id": "art1", "entry_collection": "failures",
-                   "id_prefix": "F", "entry": {"status": "fail"}})),
+            with_section(
+                json!({"id": "a000000000000001", "entry_collection": "failures",
+                   "id_prefix": "F", "entry": {"status": "fail"}}),
+            ),
         )
         .await
         .unwrap();
@@ -764,12 +832,14 @@ mod tests {
         let tmp = tempfile::tempdir().unwrap();
         let path = tmp.path().join("queue.md");
         let ctx = mk_ctx();
-        seed_with_body(&ctx, "art1", &path, "# Q\n", &[]);
+        seed_with_body(&ctx, "a000000000000001", &path, "# Q\n", &[]);
 
         let err = call(
             &ctx,
-            with_section(json!({"id": "art1", "entry_collection": "failures",
-                   "id_prefix": "DCTX", "entry": {"status": "fail"}})),
+            with_section(
+                json!({"id": "a000000000000001", "entry_collection": "failures",
+                   "id_prefix": "DCTX", "entry": {"status": "fail"}}),
+            ),
         )
         .await
         .expect_err("an uncitable id_prefix must be refused on the params path");
@@ -777,8 +847,10 @@ mod tests {
 
         let ok = call(
             &ctx,
-            with_section(json!({"id": "art1", "entry_collection": "failures",
-                   "id_prefix": "DCX", "entry": {"status": "fail"}})),
+            with_section(
+                json!({"id": "a000000000000001", "entry_collection": "failures",
+                   "id_prefix": "DCX", "entry": {"status": "fail"}}),
+            ),
         )
         .await
         .expect("a three-letter prefix on the same ledger must allocate");
@@ -801,7 +873,7 @@ mod tests {
         let ctx = mk_ctx();
         seed_with_body(
             &ctx,
-            "art1",
+            "a000000000000001",
             &path,
             "# Q\n\n| ID |\n| F-1 |\n| F-2 |\n| F-3 |\n",
             &["F-1", "F-2", "F-3"],
@@ -809,8 +881,10 @@ mod tests {
 
         let result = call(
             &ctx,
-            with_section(json!({"id": "art1", "entry_collection": "failures",
-                   "id_prefix": "F", "entry": {"status": "fail"}})),
+            with_section(
+                json!({"id": "a000000000000001", "entry_collection": "failures",
+                   "id_prefix": "F", "entry": {"status": "fail"}}),
+            ),
         )
         .await
         .unwrap();
@@ -845,12 +919,20 @@ mod tests {
         let tmp = tempfile::tempdir().unwrap();
         let path = tmp.path().join("prose.md");
         let ctx = mk_ctx();
-        seed_with_body(&ctx, "art1", &path, "# Notes\n\nprose only.\n", &["F-1"]);
+        seed_with_body(
+            &ctx,
+            "a000000000000001",
+            &path,
+            "# Notes\n\nprose only.\n",
+            &["F-1"],
+        );
 
         let result = call(
             &ctx,
-            with_section(json!({"id": "art1", "entry_collection": "failures",
-                   "id_prefix": "F", "entry": {"status": "fail"}})),
+            with_section(
+                json!({"id": "a000000000000001", "entry_collection": "failures",
+                   "id_prefix": "F", "entry": {"status": "fail"}}),
+            ),
         )
         .await
         .unwrap();
@@ -865,12 +947,12 @@ mod tests {
     async fn call_assigns_and_returns_next_id() {
         let dir = tempfile::tempdir().unwrap();
         let ctx = mk_ctx();
-        let path = seed_on_disk(&ctx, "art1", dir.path());
+        let path = seed_on_disk(&ctx, "a000000000000001", dir.path());
 
         let result = call(
             &ctx,
             with_section(json!({
-                "id": "art1",
+                "id": "a000000000000001",
                 "entry_collection": "failures",
                 "id_prefix": "F",
                 "entry": {"status": "fail"}
@@ -948,9 +1030,9 @@ mod tests {
         std::fs::write(&md, original).unwrap();
 
         let ctx = mk_ctx();
-        seed_prose(&ctx, "art1", &md);
+        seed_prose(&ctx, "a000000000000001", &md);
 
-        let result = call(&ctx, json!({"id": "art1", "id_prefix": "R"}))
+        let result = call(&ctx, json!({"id": "a000000000000001", "id_prefix": "R"}))
             .await
             .unwrap();
 
@@ -979,7 +1061,7 @@ mod tests {
         // The reservation has to survive the read, or the tool re-issues the
         // same id to the next caller — which is the collision this exists to
         // prevent.
-        let again = call(&ctx, json!({"id": "art1", "id_prefix": "R"}))
+        let again = call(&ctx, json!({"id": "a000000000000001", "id_prefix": "R"}))
             .await
             .unwrap();
         assert_eq!(again["id"], "R-43");
@@ -1008,9 +1090,9 @@ mod tests {
         .unwrap();
 
         let ctx = mk_ctx();
-        seed_prose(&ctx, "art1", &md);
+        seed_prose(&ctx, "a000000000000001", &md);
 
-        let result = call(&ctx, json!({"id": "art1", "id_prefix": "U"}))
+        let result = call(&ctx, json!({"id": "a000000000000001", "id_prefix": "U"}))
             .await
             .unwrap();
         let hint = result["next_step"].as_str().unwrap();
@@ -1037,9 +1119,9 @@ mod tests {
         .unwrap();
 
         let ctx = mk_ctx();
-        seed_prose(&ctx, "art1", &md);
+        seed_prose(&ctx, "a000000000000001", &md);
 
-        let result = call(&ctx, json!({"id": "art1", "id_prefix": "F"}))
+        let result = call(&ctx, json!({"id": "a000000000000001", "id_prefix": "F"}))
             .await
             .unwrap();
         let hint = result["next_step"].as_str().unwrap();
@@ -1071,9 +1153,9 @@ mod tests {
         .unwrap();
 
         let ctx = mk_ctx();
-        seed_prose(&ctx, "art1", &md);
+        seed_prose(&ctx, "a000000000000001", &md);
 
-        let first = call(&ctx, json!({"id": "art1", "id_prefix": "R"}))
+        let first = call(&ctx, json!({"id": "a000000000000001", "id_prefix": "R"}))
             .await
             .unwrap();
         assert_eq!(first["body_max"], 41);
@@ -1089,7 +1171,7 @@ mod tests {
 
         // The second call is where all three are populated: the first wrote the
         // committed mark and recorded the reservation.
-        let second = call(&ctx, json!({"id": "art1", "id_prefix": "R"}))
+        let second = call(&ctx, json!({"id": "a000000000000001", "id_prefix": "R"}))
             .await
             .unwrap();
         assert_eq!(second["id"], "R-43");
@@ -1115,9 +1197,9 @@ mod tests {
         .unwrap();
 
         let ctx = mk_ctx();
-        seed_prose(&ctx, "art1", &md);
+        seed_prose(&ctx, "a000000000000001", &md);
 
-        let result = call(&ctx, json!({"id": "art1", "id_prefix": "HY"}))
+        let result = call(&ctx, json!({"id": "a000000000000001", "id_prefix": "HY"}))
             .await
             .unwrap();
 
@@ -1143,11 +1225,11 @@ mod tests {
         let md = dir.path().join("ledger.md");
         std::fs::write(&md, "---\nentry_prefix: R\n---\n\n## R-1 — x\n").unwrap();
         let ctx = mk_ctx();
-        seed_prose(&ctx, "art1", &md);
+        seed_prose(&ctx, "a000000000000001", &md);
 
         let err = call(
             &ctx,
-            json!({"id": "art1", "id_prefix": "R", "entry": {"status": "open"}}),
+            json!({"id": "a000000000000001", "id_prefix": "R", "entry": {"status": "open"}}),
         )
         .await
         .unwrap_err();
@@ -1167,14 +1249,14 @@ mod tests {
         let before = "---\nentry_prefix: R\n---\n\n## R-1 — x\n\n## Template for new entries\n";
         std::fs::write(&md, before).unwrap();
         let ctx = mk_ctx();
-        seed_prose(&ctx, "art1", &md);
-        seed_on_disk(&ctx, "art2", dir.path());
+        seed_prose(&ctx, "a000000000000001", &md);
+        seed_on_disk(&ctx, "a000000000000002", dir.path());
 
         // Without a section the cites have no place to land: refused, naming the fields to add,
         // and nothing is reserved or written.
         let err = call(
             &ctx,
-            json!({"id": "art1", "id_prefix": "R", "cites": ["art2.md"]}),
+            json!({"id": "a000000000000001", "id_prefix": "R", "cites": ["art2.md"]}),
         )
         .await
         .unwrap_err();
@@ -1187,7 +1269,7 @@ mod tests {
             "{msg}"
         );
         assert!(
-            !msg.contains(&dir.path().display().to_string()) && !msg.contains("art2"),
+            !msg.contains(&dir.path().display().to_string()) && !msg.contains("a000000000000002"),
             "no path and no id: {msg}"
         );
         assert_eq!(std::fs::read_to_string(&md).unwrap(), before);
@@ -1203,7 +1285,7 @@ mod tests {
         let out = call(
             &ctx,
             json!({
-                "id": "art1", "id_prefix": "R", "cites": ["art2.md"],
+                "id": "a000000000000001", "id_prefix": "R", "cites": ["art2.md"],
                 "title": "t", "body": "b", "anchor_heading": "## Template for new entries"
             }),
         )
@@ -1244,12 +1326,12 @@ mod tests {
         .unwrap();
 
         let ctx = mk_ctx();
-        seed(&ctx, "art1");
+        seed(&ctx, "a000000000000001");
         {
             let cat = ctx.catalog.lock();
             cat.conn
                 .execute(
-                    "UPDATE artifact SET abs_path = ?1 WHERE id = 'art1'",
+                    "UPDATE artifact SET abs_path = ?1 WHERE id = 'a000000000000001'",
                     [path.to_str().unwrap()],
                 )
                 .unwrap();
@@ -1258,7 +1340,7 @@ mod tests {
         let result = call(
             &ctx,
             with_section(json!({
-                "id": "art1",
+                "id": "a000000000000001",
                 "entry_collection": "failures",
                 "id_prefix": "F",
                 "entry": {"status": "fail"}
@@ -1279,12 +1361,12 @@ mod tests {
     async fn call_omits_warning_when_params_is_current() {
         let dir = tempfile::tempdir().unwrap();
         let ctx = mk_ctx();
-        seed_on_disk(&ctx, "art1", dir.path());
+        seed_on_disk(&ctx, "a000000000000001", dir.path());
 
         let result = call(
             &ctx,
             with_section(json!({
-                "id": "art1",
+                "id": "a000000000000001",
                 "entry_collection": "failures",
                 "id_prefix": "F",
                 "entry": {"status": "fail"}
@@ -1300,12 +1382,12 @@ mod tests {
     #[tokio::test]
     async fn call_rejects_non_object_entry() {
         let ctx = mk_ctx();
-        seed(&ctx, "art1");
+        seed(&ctx, "a000000000000001");
 
         let err = call(
             &ctx,
             with_section(json!({
-                "id": "art1",
+                "id": "a000000000000001",
                 "entry_collection": "failures",
                 "id_prefix": "F",
                 "entry": "not an object"
@@ -1328,7 +1410,7 @@ mod tests {
         let err = call(
             &ctx,
             with_section(json!({
-                "id": "nope",
+                "id": "0000000000000bad",
                 "entry_collection": "failures",
                 "id_prefix": "F",
                 "entry": {}
@@ -1353,12 +1435,12 @@ mod tests {
     async fn a_params_append_without_a_section_is_refused_and_allocates_nothing() {
         let dir = tempfile::tempdir().unwrap();
         let ctx = mk_ctx();
-        let path = seed_on_disk(&ctx, "art1", dir.path());
+        let path = seed_on_disk(&ctx, "a000000000000001", dir.path());
         let before = std::fs::read_to_string(&path).unwrap();
 
         let err = call(
             &ctx,
-            json!({"id": "art1", "entry_collection": "failures", "id_prefix": "F", "entry": {}}),
+            json!({"id": "a000000000000001", "entry_collection": "failures", "id_prefix": "F", "entry": {}}),
         )
         .await
         .unwrap_err();
@@ -1372,7 +1454,7 @@ mod tests {
 
         let partial = call(
             &ctx,
-            json!({"id": "art1", "entry_collection": "failures", "id_prefix": "F", "entry": {},
+            json!({"id": "a000000000000001", "entry_collection": "failures", "id_prefix": "F", "entry": {},
                    "title": "t"}),
         )
         .await
@@ -1385,7 +1467,7 @@ mod tests {
              absent: {text}"
         );
 
-        let params = augmentation::get(&ctx.catalog.lock(), "art1")
+        let params = augmentation::get(&ctx.catalog.lock(), "a000000000000001")
             .unwrap()
             .unwrap()
             .params;
@@ -1396,7 +1478,7 @@ mod tests {
         // not the not-found one.
         let unknown = call(
             &ctx,
-            json!({"id": "nope", "entry_collection": "failures", "id_prefix": "F", "entry": {}}),
+            json!({"id": "0000000000000bad", "entry_collection": "failures", "id_prefix": "F", "entry": {}}),
         )
         .await
         .unwrap_err();
@@ -2094,12 +2176,12 @@ mod tests {
         std::fs::create_dir_all(dir.path().join(".git")).unwrap();
         let ctx = mk_ctx();
         // an augmented tracker with entry_collection "failures" and a real file
-        let path = seed_on_disk(&ctx, "art1", dir.path());
-        seed_on_disk(&ctx, "art2", dir.path());
+        let path = seed_on_disk(&ctx, "a000000000000001", dir.path());
+        seed_on_disk(&ctx, "a000000000000002", dir.path());
         let out = call(
             &ctx,
             with_section(json!({
-                "id": "art1", "entry_collection": "failures", "id_prefix": "F",
+                "id": "a000000000000001", "entry_collection": "failures", "id_prefix": "F",
                 "entry": {"status": "fail"}, "cites": ["art2.md"]
             })),
         )
@@ -2118,13 +2200,15 @@ mod tests {
         // slug minted on art1; one entry_cite row; zero artifact_link rows.
         let slug: String = cat
             .conn
-            .query_row("SELECT slug FROM artifact WHERE id='art1'", [], |r| {
-                r.get(0)
-            })
+            .query_row(
+                "SELECT slug FROM artifact WHERE id='a000000000000001'",
+                [],
+                |r| r.get(0),
+            )
             .unwrap();
         let ec = crate::librarian::catalog::entry_cite::outgoing(&cat, &slug).unwrap();
         assert_eq!(ec.len(), 1);
-        assert_eq!(ec[0].dst_ref, "art2");
+        assert_eq!(ec[0].dst_ref, "a000000000000002");
         let al: i64 = cat
             .conn
             .query_row("SELECT COUNT(*) FROM artifact_link", [], |r| r.get(0))
@@ -2138,12 +2222,12 @@ mod tests {
         let dir = tempfile::tempdir().unwrap();
         std::fs::create_dir_all(dir.path().join(".git")).unwrap();
         let ctx = mk_ctx();
-        let path = seed_on_disk(&ctx, "art1", dir.path());
+        let path = seed_on_disk(&ctx, "a000000000000001", dir.path());
         let before = std::fs::read_to_string(&path).unwrap();
         let err = call(
             &ctx,
             with_section(json!({
-                "id": "art1", "entry_collection": "failures", "id_prefix": "F",
+                "id": "a000000000000001", "entry_collection": "failures", "id_prefix": "F",
                 "entry": {"status": "fail"}, "cites": ["no-such-target"]
             })),
         )
@@ -2152,7 +2236,9 @@ mod tests {
         assert!(err.downcast_ref::<LibrarianRecoverableError>().is_some());
         let cat = ctx.catalog.lock();
         // atomic: entry NOT appended.
-        let aug = augmentation::get(&cat, "art1").unwrap().unwrap();
+        let aug = augmentation::get(&cat, "a000000000000001")
+            .unwrap()
+            .unwrap();
         assert!(
             !aug.params.contains("F-1"),
             "entry must not be written when a cite is bad"
@@ -2172,7 +2258,7 @@ mod tests {
         let ctx = mk_ctx();
         seed_with_body(
             &ctx,
-            "art1",
+            "a000000000000001",
             &dir.path().join("Ledger_One.md"),
             "# Ledger\n",
             &[],
@@ -2181,7 +2267,7 @@ mod tests {
         let out = call(
             &ctx,
             with_section(json!({
-                "id": "art1", "entry_collection": "failures", "id_prefix": "F",
+                "id": "a000000000000001", "entry_collection": "failures", "id_prefix": "F",
                 "entry": {"status": "fail"}
             })),
         )
@@ -2213,11 +2299,11 @@ mod tests {
             )
             .unwrap();
             let ctx = mk_ctx();
-            seed_prose(&ctx, "art1", &md);
+            seed_prose(&ctx, "a000000000000001", &md);
 
             let out = call(
                 &ctx,
-                json!({"id": "art1", "id_prefix": "R", "anchor_heading": "## Template",
+                json!({"id": "a000000000000001", "id_prefix": "R", "anchor_heading": "## Template",
                        "title": "t", "body": "b"}),
             )
             .await
@@ -2300,10 +2386,10 @@ mod tests {
         let root = tmp.path().join("mine");
         std::fs::create_dir_all(root.join(".git")).unwrap();
         let ctx = scan_ctx(&root);
-        seed_on_disk(&ctx, "art1", &root);
+        seed_on_disk(&ctx, "a000000000000001", &root);
         seed_target(
             &ctx,
-            "art2",
+            "a000000000000002",
             "target-slug",
             &root.join("target.md"),
             "## F-3 — t\n\nbody\n",
@@ -2311,7 +2397,7 @@ mod tests {
         let out = call(
             &ctx,
             with_section(json!({
-                "id": "art1", "entry_collection": "failures", "id_prefix": "F",
+                "id": "a000000000000001", "entry_collection": "failures", "id_prefix": "F",
                 "entry": {}, "cites": ["target-slug:F-3"]
             })),
         )
@@ -2351,7 +2437,7 @@ mod tests {
         let root = tmp.path().join("mine");
         std::fs::create_dir_all(root.join(".git")).unwrap();
         let ctx = scan_ctx(&root);
-        seed_on_disk(&ctx, "art1", &root);
+        seed_on_disk(&ctx, "a000000000000001", &root);
         let (foreign, new_id) = cross_repository_append(&ctx, tmp.path()).await;
         assert!(foreign.join("docs/xtarget.md").exists());
 
@@ -2382,7 +2468,7 @@ mod tests {
         let root = tmp.path().join("mine");
         std::fs::create_dir_all(root.join(".git")).unwrap();
         let ctx = scan_ctx(&root);
-        seed_on_disk(&ctx, "art1", &root);
+        seed_on_disk(&ctx, "a000000000000001", &root);
         seed_target(
             &ctx,
             "art3",
@@ -2425,7 +2511,7 @@ mod tests {
         .unwrap();
         seed_target(
             ctx,
-            "art2",
+            "a000000000000002",
             "xslug",
             &foreign.join("docs/xtarget.md"),
             "## F-3 — t\n",
@@ -2433,7 +2519,7 @@ mod tests {
         let out = call(
             ctx,
             with_section(json!({
-                "id": "art1", "entry_collection": "failures", "id_prefix": "F",
+                "id": "a000000000000001", "entry_collection": "failures", "id_prefix": "F",
                 "entry": {}, "cites": ["xslug:F-3"]
             })),
         )
@@ -2611,12 +2697,12 @@ mod tests {
         commit_path(&work, "ledger.md", "add ledger, deliberately left unpushed");
 
         let ctx = mk_ctx();
-        seed_prose(&ctx, "led", &ledger);
+        seed_prose(&ctx, "1ed0000000000000", &ledger);
 
         let result = call(
             &ctx,
             json!({
-                "id": "led", "id_prefix": "R",
+                "id": "1ed0000000000000", "id_prefix": "R",
                 "anchor_heading": "## L", "title": "t", "body": "b"
             }),
         )
@@ -2649,12 +2735,12 @@ mod tests {
         )
         .unwrap();
         let ctx = mk_ctx();
-        seed_prose(&ctx, "led", &ledger);
+        seed_prose(&ctx, "1ed0000000000000", &ledger);
 
         let out = call(
             &ctx,
             json!({
-                "id": "led", "id_prefix": "R",
+                "id": "1ed0000000000000", "id_prefix": "R",
                 "anchor_heading": "## L", "title": "t", "body": "b",
                 "index_row": "| {id} |", "index_after_line": "|----|"
             }),
@@ -2693,7 +2779,7 @@ mod tests {
         let ctx = mk_ctx();
         seed_with_body(
             &ctx,
-            "art1",
+            "a000000000000001",
             &path,
             "# Q\n\n| ID |\n|----|\n| F-1 |\n\n## Template\n",
             &["F-1"],
@@ -2701,7 +2787,7 @@ mod tests {
 
         let result = call(
             &ctx,
-            json!({"id": "art1", "entry_collection": "failures",
+            json!({"id": "a000000000000001", "entry_collection": "failures",
                    "id_prefix": "F", "entry": {"status": "fail"},
                    "anchor_heading": "## Template", "title": "t", "body": "b",
                    "index_row": "| {id} |", "index_after_line": "|----|"}),
@@ -2744,13 +2830,13 @@ mod tests {
         let ctx = mk_ctx();
         seed_with_body(
             &ctx,
-            "art1",
+            "a000000000000001",
             &path,
             "# Q\n\n## F-1 — t\n\n**Valid:** dated 2026-01-01\n\nb\n\n## Template\n",
             &[],
         );
         let args = || {
-            json!({"id": "art1", "entry_collection": "failures",
+            json!({"id": "a000000000000001", "entry_collection": "failures",
                    "id_prefix": "F", "entry": {"status": "fail"},
                    "anchor_heading": "## Template", "title": "t", "body": "b"})
         };
@@ -2792,11 +2878,11 @@ mod tests {
         )
         .unwrap();
         let ctx = mk_ctx();
-        seed_prose(&ctx, "art1", &md);
+        seed_prose(&ctx, "a000000000000001", &md);
 
         let result = call(
             &ctx,
-            json!({"id": "art1", "id_prefix": "R", "anchor_heading": "## Template",
+            json!({"id": "a000000000000001", "id_prefix": "R", "anchor_heading": "## Template",
                    "title": "t", "body": "b"}),
         )
         .await
@@ -2838,11 +2924,11 @@ mod tests {
         )
         .unwrap();
         let ctx = mk_ctx();
-        seed_prose(&ctx, "art1", &md);
+        seed_prose(&ctx, "a000000000000001", &md);
 
         let result = call(
             &ctx,
-            json!({"id": "art1", "id_prefix": "R", "anchor_heading": "## Template",
+            json!({"id": "a000000000000001", "id_prefix": "R", "anchor_heading": "## Template",
                    "title": "t", "body": "b"}),
         )
         .await
@@ -2872,7 +2958,7 @@ mod tests {
         let ctx = mk_ctx();
         seed_with_body(
             &ctx,
-            "art1",
+            "a000000000000001",
             &path,
             "# Q\n\n| ID |\n| F-1 |\n| F-2 |\n| F-3 |\n\n## F-4 — t\n\n\
              **Valid:** dated 2026-01-01\n\nb\n\n## Template\n",
@@ -2881,7 +2967,7 @@ mod tests {
 
         let result = call(
             &ctx,
-            json!({"id": "art1", "entry_collection": "failures",
+            json!({"id": "a000000000000001", "entry_collection": "failures",
                    "id_prefix": "F", "entry": {"status": "fail"},
                    "anchor_heading": "## Template", "title": "t", "body": "b",
                    "index_row": "| {id} |", "index_after_line": "| ID |"}),
@@ -2925,7 +3011,7 @@ mod tests {
         let ctx = mk_ctx();
         seed_with_body(
             &ctx,
-            "art1",
+            "a000000000000001",
             &path,
             "---\nkind: tracker\nsnapshot_anchor: '| ID |'\n---\n\n# Q\n\n| ID |\n|----|\n| F-1 |\n\n## Template\n",
             &["F-1"],
@@ -2933,7 +3019,7 @@ mod tests {
 
         let result = call(
             &ctx,
-            json!({"id": "art1", "entry_collection": "failures",
+            json!({"id": "a000000000000001", "entry_collection": "failures",
                    "id_prefix": "F", "entry": {"status": "fail"},
                    "anchor_heading": "## Template", "title": "t", "body": "b",
                    "index_row": "| {id} |"}),
@@ -2970,11 +3056,11 @@ mod tests {
         let path = tmp.path().join("queue.md");
         let ctx = mk_ctx();
         let before = "---\nkind: tracker\n---\n\n# Q\n\n| ID |\n|----|\n| F-1 |\n\n## Template\n";
-        seed_with_body(&ctx, "art1", &path, before, &["F-1"]);
+        seed_with_body(&ctx, "a000000000000001", &path, before, &["F-1"]);
 
         let err = call(
             &ctx,
-            json!({"id": "art1", "entry_collection": "failures",
+            json!({"id": "a000000000000001", "entry_collection": "failures",
                    "id_prefix": "F", "entry": {"status": "fail"},
                    "anchor_heading": "## Template", "title": "t", "body": "b",
                    "index_row": "| {id} |"}),
@@ -3006,7 +3092,7 @@ mod tests {
         let ctx = mk_ctx();
         seed_with_body(
             &ctx,
-            "art1",
+            "a000000000000001",
             &path,
             "---\nkind: tracker\nsnapshot_anchor: '| ID |'\n---\n\n# Q\n\n| ID |\n|----|\n| F-1 |\n\n## Template\n",
             &["F-1"],
@@ -3014,7 +3100,7 @@ mod tests {
 
         call(
             &ctx,
-            json!({"id": "art1", "entry_collection": "failures",
+            json!({"id": "a000000000000001", "entry_collection": "failures",
                    "id_prefix": "F", "entry": {"status": "fail"},
                    "anchor_heading": "## Template", "title": "t", "body": "b",
                    "index_row": "| {id} |", "index_after_line": "|----|"}),
@@ -3052,12 +3138,12 @@ mod tests {
         let ledger = work.join("ledger.md");
         std::fs::write(&ledger, "---\nentry_prefix: R\n---\n\n## L\n\n## R-1 — a\n").unwrap();
         let ctx = mk_ctx();
-        seed_prose(&ctx, "led", &ledger);
+        seed_prose(&ctx, "1ed0000000000000", &ledger);
 
         let err = call(
             &ctx,
             json!({
-                "id": "led", "id_prefix": "R",
+                "id": "1ed0000000000000", "id_prefix": "R",
                 "anchor_heading": "## L", "title": "t", "body": "b",
                 "index_row": "| {id} |"
             }),
