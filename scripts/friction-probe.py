@@ -51,7 +51,9 @@ Usage:
 from __future__ import annotations
 
 import argparse
+import itertools
 import json
+import re
 import sqlite3
 import sys
 from collections import defaultdict
@@ -66,6 +68,13 @@ ERROR_OUTCOMES = ("error", "recoverable_error")
 # of its own. A door-only view is a different question.
 MCP_ROWS = "tool_name NOT LIKE 'call:%'"
 
+# The door view (`--rows door`) is the other population: the `call:<tool>` rows. They are measured
+# on their own terms. The unit replaces the tool name (a verb or a script is the thing a person
+# fixes), the session key is the conversation (`cc_session_id`, since `door-<pid>` is one process
+# for one call), and a row that a verb's own helper call wrote inside the verb's run is nested and
+# left out by default (see `mark_nested`).
+DOOR_ROWS = "tool_name LIKE 'call:%'"
+
 DEFAULT_DB = Path(".codescout/usage.db")
 
 # TU-7, docs/trackers/2026-08-15-tool-usage-investigation.md, measured 2026-08-15 over a
@@ -78,7 +87,97 @@ TU7_IMMEDIATE_REPEAT = {
 }
 
 
-def load_rows(db: Path, days: int | None, session_key: str):
+def door_unit(tool_name: str, input_json: str | None) -> str:
+    """The thing a person fixes, for a door row: `call:box/<key>/<verb>`, `call:py/<script>` or
+    `call:doc/<action>`. A root verb (no key) has `-` for the key. A row whose input is missing or
+    not an object with the fields the unit needs keeps its plain `tool_name`.
+    """
+    try:
+        data = json.loads(input_json) if input_json else None
+    except ValueError:
+        data = None
+    if not isinstance(data, dict):
+        return tool_name
+    if tool_name == "call:box" and isinstance(data.get("verb"), str):
+        return f"call:box/{data.get('key') or '-'}/{data['verb']}"
+    if tool_name == "call:py" and isinstance(data.get("script"), str):
+        return f"call:py/{data['script']}"
+    if tool_name == "call:doc" and isinstance(data.get("action"), str):
+        return f"call:doc/{data['action']}"
+    return tool_name
+
+
+def door_class(outcome: str, error_msg: str | None) -> str:
+    """`ok`, `refusal`, `failure` or `other` for a door row.
+
+    The class comes from the exit code the recorder stored as text (`exit code N: ...`), never
+    from `NOT DONE`: the box contract says exit 2 means "refused, nothing written", and most
+    refusals carry no `NOT DONE` in the stored text (13 of 82 on 2026-11-23). Any other exit, or
+    an error with no prefix, is a failure. An outcome that is neither success nor an error
+    (`pending_ack`) is `other`.
+    """
+    if outcome == "success":
+        return "ok"
+    if outcome not in ERROR_OUTCOMES:
+        return "other"
+    found = re.match(r"exit code (\d+):", error_msg or "")
+    return "refusal" if found and found.group(1) == "2" else "failure"
+
+
+def door_message(error_msg: str | None, root: str | None) -> str:
+    """The error text without its `exit code N: ` prefix and with the project path as `<project>`,
+    so that two refusals of one cause have one signature."""
+    text = re.sub(r"^exit code \d+: ?", "", error_msg or "")
+    return text.replace(root, "<project>") if root else text
+
+
+def mark_nested(rows: list[dict]) -> int:
+    """Set `row["nested"]` on every row and return how many are nested.
+
+    A verb that calls the core through its helper writes a row for each such call, inside the
+    verb's own run (`edit` 08:51:46.518-.647 inside `provenance` 08:51:44.052-.671). A row is
+    nested when its `[started_at, called_at]` interval lies inside another row's interval of the
+    same conversation (`skey`). A row with no `started_at` has an unknown interval: it is never
+    nested and never a parent. Identical intervals are not nested.
+
+    KNOWN FALSE POSITIVE: a sibling call of the same conversation that lies strictly inside a
+    longer door call (two parallel `codescout` commands) is marked nested too.
+    """
+    for row in rows:
+        row["nested"] = False
+    by_conversation: dict = defaultdict(list)
+    for row in rows:
+        if row.get("started_at"):
+            by_conversation[row["skey"]].append(row)
+    for group in by_conversation.values():
+        group.sort(key=lambda r: r["called_at"], reverse=True)
+        group.sort(key=lambda r: r["started_at"])  # stable: equal starts keep the latest end first
+        furthest = None
+        for (_, called), same in itertools.groupby(
+                group, key=lambda r: (r["started_at"], r["called_at"])):
+            same = list(same)
+            if furthest is not None and furthest >= called:
+                for row in same:
+                    row["nested"] = True
+            furthest = called if furthest is None else max(furthest, called)
+    return sum(1 for row in rows if row["nested"])
+
+
+
+
+
+def load_rows(db: Path, days: int | None, session_key: str, rows: str = "mcp",
+              include_nested: bool = False, unit: str | None = None):
+    """The rows the analyses take: `id, tool_name, called_at, outcome, err_family, error_msg, skey`.
+
+    `rows="door"` reads the `call:<tool>` rows instead and normalises them: `tool_name` becomes the
+    unit (`door_unit`), the key is the conversation (`cc_session_id`, else `session_id`; the
+    `session_key` argument does not apply), `error_msg` loses its exit prefix and the project path,
+    and each row gets `unit`, `cls` (`door_class`), `started_at` and `nested`. Nested rows are left
+    out unless `include_nested`; `unit` keeps the units that start with it.
+    """
+    if rows == "door":
+        return _load_door_rows(db, days, include_nested, unit)
     key_col = "session_id" if session_key == "sid" else "cc_session_id"
     where = f"WHERE {MCP_ROWS}"
     params: list = []
@@ -95,6 +194,39 @@ def load_rows(db: Path, days: int | None, session_key: str):
         return [dict(r) for r in conn.execute(sql, params)]
     finally:
         conn.close()
+
+
+def _load_door_rows(db: Path, days: int | None, include_nested: bool, unit: str | None):
+    conn = sqlite3.connect(f"file:{db}?mode=ro", uri=True)
+    conn.row_factory = sqlite3.Row
+    try:
+        have = {r[1] for r in conn.execute("PRAGMA table_info(tool_calls)")}
+        optional = [c if c in have else f"NULL AS {c}" for c in ("started_at", "input_json", "cc_session_id")]
+        where = f"WHERE {DOOR_ROWS}"
+        params: list = []
+        if days is not None:
+            where += " AND called_at >= datetime('now', ?)"
+            params.append(f"-{days} days")
+        sql = (f"SELECT id, tool_name, called_at, outcome, err_family, error_msg, session_id, "
+               f"{', '.join(optional)} FROM tool_calls {where} ORDER BY id")
+        raw = [dict(r) for r in conn.execute(sql, params)]
+    finally:
+        conn.close()
+    # `.codescout/usage.db` lives in the project root; its path is what `<project>` replaces.
+    root = str(db.resolve().parent.parent) if db.resolve().parent.name == ".codescout" else None
+    out = []
+    for r in raw:
+        name = door_unit(r["tool_name"], r["input_json"])
+        out.append({
+            "id": r["id"], "tool_name": name, "unit": name, "called_at": r["called_at"],
+            "started_at": r["started_at"], "outcome": r["outcome"], "err_family": r["err_family"],
+            "cls": door_class(r["outcome"], r["error_msg"]),
+            "error_msg": door_message(r["error_msg"], root),
+            "skey": r["cc_session_id"] or r["session_id"],
+        })
+    mark_nested(out)
+    return [r for r in out
+            if (include_nested or not r["nested"]) and (unit is None or r["unit"].startswith(unit))]
 
 
 def signature(row) -> tuple[str, bool]:
