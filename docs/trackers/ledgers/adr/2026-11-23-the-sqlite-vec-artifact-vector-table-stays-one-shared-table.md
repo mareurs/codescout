@@ -4,13 +4,14 @@ status: accepted
 title: The sqlite-vec artifact vector table stays one shared table per catalog, with an opt-in rebuild
 anchors:
 - src/librarian/indexer.rs#rebuild_artifact_vec_v2_at_dim sha256:d55a9e607a13f0da32406f236eccd84bc4434c44ea567e51a42de5f40fd617af
-- src/librarian/indexer.rs#write_embeddings_v2_with sha256:97fa3d35c15b330d87947ff374e2ac84233ceec56543bff634fa27b3bdc49f94
+- src/librarian/indexer.rs#ensure_artifact_vec_v2_dim sha256:2f5d99c5cbe5c5ce43b5aa311904701a773a1ea23eea324a1c7de58e436a70bc
 - src/librarian/artifact_store.rs#ArtifactBackend sha256:2c45f579070b6071532829e438cc9a532c2164a970b64cef75f21eca35ba036c
 confidence: high
 created: 2026-11-23
 entry_kind: decision
 log:
 - '2026-11-23 accepted created codescout:85b4e250-2773-4d70-a678-6ed309250f04'
+- '2026-11-23 accepted confirmed codescout:85b4e250-2773-4d70-a678-6ed309250f04'
 source: migrated from docs/adrs/2026-07-20-artifact-vec-shared-catalog-boundary.md on 2026-11-23
 status_since: 2026-11-23
 ---
@@ -26,7 +27,7 @@ status_since: 2026-11-23
 - Migrate silently on a mismatch. Lost: a destructive operation across projects must never be silent.
 - Keep the hard `bail!` with no way through. Lost: every legitimate model change then needed undocumented manual SQL.
 
-**Consequences:** Now easier: changing the embedding model of an indexed sqlite-vec catalog has one documented, backed-up recovery. Now harder: one user who sets the variable to fix their own mismatch drops the vectors of every project in that catalog, and the warning says "every project sharing this catalog" without naming them. That open follow-up is a real gap: `artifact.abs_path` holds every indexed project's root, so a `SELECT DISTINCT` of root prefixes before the drop would let the warning name them. It is not built as of 2026-11-23.
+**Consequences:** Now easier: changing the embedding model of an indexed sqlite-vec catalog has one documented, backed-up recovery. Now harder: one user who sets the variable to fix their own mismatch drops the vectors of every project in that catalog, and the warning says "every project sharing this catalog" without naming them. That open follow-up is a real gap: `artifact.abs_path` holds every indexed project's root, so a `SELECT DISTINCT` of root prefixes before the drop would let the warning name them. It is not built as of 2026-11-23; the bug [[2026-11-23-the-artifact-vec-v2-dimension-rebuild-warns-about-every]] tracks it.
 
 **Change scenarios absorbed:** A change of embedding model or backend on an existing sqlite-vec catalog. Not absorbed: two projects that need two different models permanently, at the same time.
 
@@ -34,7 +35,7 @@ status_since: 2026-11-23
 
 **Evidence:** As of 2026-11-23:
 - `src/librarian/indexer.rs:2070`: `ARTIFACT_VEC_MIGRATE_ENV = "LIBRARIAN_ARTIFACT_VEC_MIGRATE"`.
-- `src/librarian/indexer.rs:1480-1516` (`write_embeddings_v2_with`): the dimension is read from a row, or from the declared width of an empty table (`vec0_table_dim`, `:1525`); without the opt-in the mismatch is a `bail!` that names the variable and the shared table; with it, the generic warning at `:1509-1513`, then the rebuild.
+- `src/librarian/indexer.rs:1478-1519` (`ensure_artifact_vec_v2_dim`, the guard, called by `write_embeddings_v2_with` at `:1454` and by the backfill at `:1827`): the dimension is read from a row, or from the declared width of an empty table (`vec0_table_dim`, `:1525`); without the opt-in the mismatch is a `bail!` (`:1496-1507`) that names the variable and the shared table; with it, the generic warning at `:1509-1513`, then the rebuild.
 - `src/librarian/indexer.rs:2102-2130` (`rebuild_artifact_vec_v2_at_dim`): a snapshot to `catalog.db.pre-vec-v2-dim-bak.<unix_ts>` for a file catalog, `DROP` and `CREATE VIRTUAL TABLE artifact_vec_v2 USING vec0(... FLOAT[<dim>])`, and the embed markers of `artifact_chunk` cleared.
 - `src/librarian/indexer.rs:1813-1827`: a backfill scoped to one root refuses a dimension change; it requires `backfill-chunks --all` with the opt-in.
 - `src/librarian/artifact_store.rs:22-32,42-43,81-84`: `ArtifactBackend { Qdrant, SqliteVec }`; Qdrant by default on the server build, one collection per project; sqlite-vec by default without `server-stack`.
