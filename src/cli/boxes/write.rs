@@ -6,7 +6,8 @@
 //! not batched stays on the commit line.
 //!
 //! A write goes through the `doc` door ([`DocDoor`]) and runs the box function that the memory route
-//! runs too ([`file_entry`], [`box_now`], [`box_edit`], [`box_close_with`]), so both routes write one
+//! runs too ([`file_entry`], [`box_now`], [`box_edit`], [`box_close_with`]; the frontmatter form of
+//! `edit`, [`box_set`], is only on the command line), so both routes write one
 //! way (`close` of an entry that is closed already is refused by [`box_close_with`], on both
 //! routes). The dispatcher runs a write in the async path of `run`
 //! (`src/cli/boxes/mod.rs`); each verb
@@ -18,7 +19,9 @@
 //! refused and listed), and the box function is given its title, so a write that would reach
 //! another entry than the one named (two entries of one title, an archived entry) is refused first
 //! ([`lands_elsewhere`]). `now` takes `--text body -` (raw) or `{"text": …}`; `edit` takes
-//! `--old T --new T` or `{"old": …, "new": …}`; `close` takes the status after the entry and
+//! `--old T --new T` or `{"old": …, "new": …}` for the body, or `{"title": …, "fields": {…}}` for
+//! the frontmatter (a `null` field is deleted; the box's readme decides which fields and values are
+//! accepted, and one call makes one kind of change); `close` takes the status after the entry and
 //! `--text reason -` or `{"status": …, "text": …}`, the reason being optional and an entry that is
 //! closed already being refused. All take `--text FIELD SOURCE` and `--encoded` as `add` does. None
 //! commits: the answer is the key and the one `git add -- <path> && git commit -m … -- <path>` line
@@ -1510,7 +1513,11 @@ mod tests {
                     })
                     .collect();
             }
-            let body = input["patch"]["body"].as_str().unwrap();
+            let body = match input["patch"]["body"].as_str() {
+                Some(body) => body.to_string(),
+                // A patch of the title or of `extra` leaves the body as it is.
+                None => FakeDoor::split(&text).1.to_string(),
+            };
             std::fs::write(&path, format!("{head}{body}")).unwrap();
             if self.archives && input["patch"]["status"].as_str() == Some("done") {
                 let to = self.root.join("docs/trackers/ledgers/k/archive");

@@ -51,7 +51,7 @@ pub const CORE: &[CoreVerb] = &[
     CoreVerb {
         name: "edit",
         usage: "codescout box <key> edit <entry> [--old T --new T] [--text FIELD SOURCE] [JSON]",
-        summary: "replace the one occurrence of old with new in the entry (none, or two or more, refuse and say how many); --text sources are raw text, not JSON; commits nothing and prints the git commit line to run",
+        summary: "replace the one occurrence of old with new in the entry (none, or two or more, refuse and say how many); or, with the JSON {\"title\": …, \"fields\": {…}}, set the title and the declared fields of its frontmatter (a declared field set to null is deleted; revisit_by can be moved, not deleted; the readme decides what is accepted; a body change and a frontmatter change are two calls; a refusal writes nothing; the entry keeps its file name); --text sources are raw text, not JSON; commits nothing and prints the git commit line to run",
     },
     CoreVerb {
         name: "end",
@@ -144,7 +144,7 @@ pub const CARD: &str = concat!(
     "  find <text>   title/body [--all|--meaning Q]\n",
     "  add           file an entry [--title T] [--kind K]\n",
     "  now <entry>   replace its Now [--text body -]\n",
-    "  edit <entry>  replace old by new [--old T --new T]\n",
+    "  edit <entry>  replace old by new, or set title/fields [--old T --new T] [JSON]\n",
     "  close <entry> <status>  to a terminal status [--text reason -]\n",
     "  promote <entry>  to another box [--to BOX|--to-file F]\n",
     "  end           move a finished stream to archive\n",

@@ -23,7 +23,7 @@ use crate::cli::text_fields::TextArg;
 use crate::librarian::lifecycle::collection::load_collection_lenient;
 use crate::librarian::lifecycle::schema::CommitMode;
 use crate::memory::intent::boxes::{
-    box_close_with, box_edit, box_now, linked_worktree, normalise, DocDoor,
+    box_close_with, box_edit, box_now, box_set, linked_worktree, normalise, DocDoor,
 };
 
 /// The verbs that change an entry that exists. Each place that depends on the verb matches it
@@ -71,6 +71,12 @@ pub(super) enum Change {
         old: String,
         new: String,
     },
+    /// Set the `title` and the declared `fields` of the entry, by `edit`; a `null` field is deleted.
+    /// It leaves the body as it is.
+    Set {
+        title: Option<String>,
+        fields: Map<String, Value>,
+    },
     /// Move the entry to the terminal status `status`, with the `reason` when one is given.
     Close {
         status: String,
@@ -83,7 +89,7 @@ impl Change {
     fn verb(&self) -> RewriteVerb {
         match self {
             Change::Now { .. } => RewriteVerb::Now,
-            Change::Edit { .. } => RewriteVerb::Edit,
+            Change::Edit { .. } | Change::Set { .. } => RewriteVerb::Edit,
             Change::Close { .. } => RewriteVerb::Close,
         }
     }
@@ -166,7 +172,10 @@ fn rewrite_flags(verb: RewriteVerb, args: &[String]) -> Result<RewriteArgs, Stri
 fn change_of(verb: RewriteVerb, obj: &Map<String, Value>) -> Result<Change, Refusal> {
     let (allowed, keys): (&[&str], &str) = match verb {
         RewriteVerb::Now => (&["text", "body"], "text (or body)"),
-        RewriteVerb::Edit => (&["old", "new"], "old, new"),
+        RewriteVerb::Edit => (
+            &["old", "new", "title", "fields"],
+            "old, new (the body), or title, fields (the frontmatter)",
+        ),
         RewriteVerb::Close => (&["status", "text", "reason"], "status, text (or reason)"),
     };
     if let Some(other) = obj.keys().find(|k| !allowed.contains(&k.as_str())) {
@@ -200,6 +209,44 @@ fn change_of(verb: RewriteVerb, obj: &Map<String, Value>) -> Result<Change, Refu
             }
         }
         RewriteVerb::Edit => {
+            let fields = match obj.get("fields") {
+                None | Some(Value::Null) => Map::new(),
+                Some(Value::Object(m)) => m.clone(),
+                Some(_) => {
+                    return Err(Refusal::new(
+                        "`fields` must be a JSON object such as {\"confidence\": \"medium\"}",
+                    ))
+                }
+            };
+            let title = match text("title")? {
+                Some(t) if t.trim().is_empty() => {
+                    return Err(Refusal::new(
+                        "`title` is empty; it must be a non-empty string",
+                    ))
+                }
+                t => t.map(|t| t.trim().to_string()),
+            };
+            let sets = title.is_some() || !fields.is_empty();
+            let body = obj.contains_key("old") || obj.contains_key("new");
+            if sets && body {
+                return Err(Refusal::new(
+                    "`old` and `new` change the body, `title` and `fields` change the frontmatter; \
+                     give one kind of change per call",
+                ));
+            }
+            if sets {
+                return Ok(Change::Set { title, fields });
+            }
+            if !body {
+                return Err(Refusal::new(
+                    if obj.contains_key("fields") || obj.contains_key("title") {
+                        "nothing to change: `title` and `fields` are empty or null"
+                    } else {
+                        "no change was given: give `old` and `new` (the body), or `title` and \
+                         `fields` (the frontmatter)"
+                    },
+                ));
+            }
             let old = match text("old")? {
                 Some(o) if !o.is_empty() => o,
                 _ => return Err(Refusal::new(
@@ -262,7 +309,8 @@ pub(super) fn rewrite_args(
                 Flag::new("--new", "new", None, &a.new),
             ],
             "no change was given: pass --old T --new T, or one JSON object {\"old\": …, \"new\": …} \
-             as an argument or on stdin",
+             (the body) or {\"title\": …, \"fields\": {…}} (the frontmatter) as an argument or on \
+             stdin",
         ),
         RewriteVerb::Now => (
             Vec::new(),
@@ -332,7 +380,7 @@ pub(in super::super) fn lands_elsewhere(all: &[Row<'_>], row: &Row<'_>) -> Optio
 
 /// `now`, `edit` or `close` (`change`) on the entry of the box `key` that `entry` names, through
 /// `door`. The entry is named as `show` names it ([`resolve`]: a key, a fragment of a key or a
-/// title), and the box function ([`box_now`], [`box_edit`], [`box_close_with`]) is given its title.
+/// title), and the box function ([`box_now`], [`box_edit`], [`box_set`], [`box_close_with`]) is given its title.
 /// `close` of an entry that is closed already is refused by [`box_close_with`], naming its status.
 /// A box that cannot be read whole is left to the box function, which refuses it in its own words.
 /// Nothing is committed: the answer is the key of the entry and the one `git add … && git commit …`
@@ -380,6 +428,9 @@ pub(super) async fn rewrite(
     let done = match change {
         Change::Now { text } => box_now(door, key, &subject, text).await,
         Change::Edit { old, new } => box_edit(door, key, &subject, old, new).await,
+        Change::Set { title, fields } => {
+            box_set(door, key, &subject, title.as_deref(), fields).await
+        }
         Change::Close { status, reason } => {
             box_close_with(door, key, &subject, status, reason.as_deref()).await
         }
@@ -520,7 +571,8 @@ pub async fn now(
     rewrite_run(root, key, RewriteVerb::Now, args, json, stdin, rec).await
 }
 
-/// `codescout box <key> edit <entry> …`: replace the one occurrence of `old` in the entry.
+/// `codescout box <key> edit <entry> …`: replace the one occurrence of `old` in the entry, or set its
+/// title and its declared fields ([`box_set`]).
 pub async fn edit(
     root: &Path,
     key: &str,
@@ -993,6 +1045,100 @@ mod tests {
         )
         .await;
         assert_eq!(out.code, 0, "{out:?}");
+    }
+
+    // mutation: `edit` with `title` or `fields` writes the body, or sends the fields outside `extra`.
+    #[tokio::test]
+    async fn edit_sets_the_title_and_the_fields_in_one_update_and_keeps_the_body() {
+        let r = box_with_cache(GOAL_AND_NOW);
+        let before = std::fs::read_to_string(r.path().join(CACHE)).unwrap();
+        let door = FakeDoor::new(&r);
+
+        let (out, notes) = rewrite_as(
+            &door,
+            &rec("s1"),
+            "edit",
+            &[
+                "cache",
+                "{\"title\": \"Cache policy v2\", \"fields\": {\"revisit_by\": \"2026-12-14\", \"confidence\": null}}",
+            ],
+            "",
+            false,
+        )
+        .await;
+
+        assert_eq!(out.code, 0, "{out:?} {notes}");
+        let updates: Vec<Value> = door
+            .calls()
+            .into_iter()
+            .filter(|c| c["action"] == "update")
+            .collect();
+        assert_eq!(updates.len(), 1, "one write: {updates:?}");
+        assert_eq!(
+            updates[0]["patch"],
+            json!({
+                "title": "Cache policy v2",
+                "extra": {"revisit_by": "2026-12-14", "confidence": null},
+            }),
+            "the title and the fields, and no body"
+        );
+        // The fake door does not apply a title or `extra`, so this only shows that the call did not
+        // rewrite the body; the real door's write is tested in `box_set_*` of `boxes.rs`.
+        assert_eq!(
+            std::fs::read_to_string(r.path().join(CACHE)).unwrap(),
+            before,
+            "the call sent no body"
+        );
+    }
+
+    #[tokio::test]
+    async fn edit_refuses_a_mix_of_body_and_frontmatter_and_a_bad_fields_value() {
+        let r = box_with_cache(GOAL_AND_NOW);
+        let door = FakeDoor::new(&r);
+        let cases: &[(&[&str], &str)] = &[
+            (
+                &[
+                    "cache",
+                    "{\"old\": \"a\", \"new\": \"b\", \"fields\": {\"x\": 1}}",
+                ],
+                "one kind of change per call",
+            ),
+            (
+                &[
+                    "cache",
+                    "{\"title\": \"t\", \"old\": \"a\", \"new\": \"b\"}",
+                ],
+                "one kind of change per call",
+            ),
+            (
+                &["cache", "{\"fields\": [1]}"],
+                "`fields` must be a JSON object",
+            ),
+            (&["cache", "{\"fields\": {}}"], "nothing to change"),
+            (&["cache", "{\"title\": null}"], "nothing to change"),
+            (
+                &["cache", "{}"],
+                "no change was given: give `old` and `new`",
+            ),
+            (&["cache", "{\"title\": \"  \"}"], "`title` is empty"),
+            (
+                &["cache", "{\"status\": \"done\"}"],
+                "`status` is not a key",
+            ),
+        ];
+        for (args, words) in cases {
+            let (out, _) = rewrite_as(&door, &rec("s1"), "edit", args, "", false).await;
+            assert_eq!(out.code, 2, "{args:?}: {out:?}");
+            assert!(
+                out.stdout.starts_with("NOT DONE — ") && out.stdout.contains(words),
+                "{words}: {out:?}"
+            );
+        }
+        assert!(
+            door.calls().iter().all(|c| c["action"] != "update"),
+            "a refusal of the grammar writes nothing: {:?}",
+            door.calls()
+        );
     }
 
     #[tokio::test]

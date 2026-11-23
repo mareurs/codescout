@@ -402,7 +402,7 @@ fn load_refusal(e: &CollectionLoadError, hint: Option<&str>) -> anyhow::Error {
     refuse(problem, hint.unwrap_or(remedy))
 }
 
-/// Adds what the box declares to a refusal of `doc(create)` that names a kind, a status or a field
+/// Adds what the box declares to a refusal of `doc(create)` or `doc(update)` that names a kind, a status or a field
 /// the readme does not declare without saying which ones it does. The refusal passes through; only
 /// its message gets the list appended, so the agent can correct the call at once.
 fn naming_the_declared(bx: &BoxInfo, mut e: anyhow::Error) -> anyhow::Error {
@@ -564,6 +564,63 @@ pub(crate) async fn box_edit(
         edit_in_entry(body, old_string, new_string)
     })
     .await?;
+    Ok(written(&bx, &entry))
+}
+/// Sets the `title` and the declared `fields` of the live entry titled `subject`, without touching its
+/// body. A declared field set to `null` is deleted. The box's own rules decide what is accepted:
+/// `doc(update)` checks every name and value against the readme's `fields`, accepts `valid` and
+/// `revisit_by` too (`revisit_by` can be moved to a date that is not past, only for a status that
+/// has one, and cannot be deleted), and refuses a reserved name (`status`, `created`, `entry_kind`, …)
+/// and a title that is not one line with a slug. A title that another live entry has is refused here,
+/// as `add` refuses it, because a write finds its entry by title and two live entries of one title
+/// can no longer be reached. The file keeps its name when the title changes, so the key of the entry
+/// stays. The set is one write: a refusal of any part writes nothing.
+pub(crate) async fn box_set(
+    door: &dyn DocDoor,
+    box_key: &str,
+    subject: &str,
+    title: Option<&str>,
+    fields: &serde_json::Map<String, Value>,
+) -> Result<Value> {
+    if title.is_none() && fields.is_empty() {
+        return Err(refuse(
+            "nothing to change: neither a title nor a field was given",
+            "give `title`, or `fields` such as {\"confidence\": \"medium\"}; `null` deletes a field",
+        ));
+    }
+    let bx = open_box(door, box_key, Opening::Write).await?;
+    let entry = find_entry(&bx, subject)?;
+    if let Some(title) = title {
+        let wanted = normalise(title);
+        if let Some(other) = live_entries(door, &bx, None)
+            .await?
+            .0
+            .into_iter()
+            .find(|e| e.id != entry.id && normalise(&e.title) == wanted)
+        {
+            return Err(refuse(
+                format!(
+                    "a live entry already has the title {title:?}: {} (`{}`)",
+                    other.path, other.title
+                ),
+                "give the entry a title that no other live entry has",
+            ));
+        }
+    }
+    // An entry file the catalog has no row for cannot be updated; say so as `rewrite_entry` does.
+    door.call(json!({ "action": "get", "id": entry.id }))
+        .await
+        .map_err(|e| without_a_catalog_row(box_key, &entry.path, e))?;
+    let mut patch = json!({});
+    if let Some(title) = title {
+        patch["title"] = json!(title);
+    }
+    if !fields.is_empty() {
+        patch["extra"] = Value::Object(fields.clone());
+    }
+    door.call(json!({ "action": "update", "id": entry.id, "patch": patch }))
+        .await
+        .map_err(|e| naming_the_declared(&bx, e))?;
     Ok(written(&bx, &entry))
 }
 
@@ -2223,6 +2280,236 @@ mod tests {
         );
         assert!(err.contains("not found"), "{err}");
         assert_eq!(read(&path), after, "a refused edit writes nothing");
+    }
+    /// A box `key` like [`make_box`] that also declares the enum field `severity` (low or high).
+    async fn make_box_with_severity(fx: &Fixture, key: &str) {
+        fx.doc
+            .call(
+                json!({
+                    "action": "create",
+                    "kind": "collection",
+                    "rel_path": format!("docs/trackers/ledgers/{key}/readme.md"),
+                    "title": format!("Box {key}"),
+                    "extra": {
+                        "entry_kinds": ["finding"],
+                        "fields": {"severity": {"type": "enum", "values": ["low", "high"]}},
+                        "statuses": {
+                            "open": "open", "parked": "blocked",
+                            "done": "terminal", "dropped": "terminal"
+                        },
+                        "initial_status": "open"
+                    },
+                    "body": "A box.\n"
+                }),
+                &fx.ctx,
+            )
+            .await
+            .unwrap_or_else(|e| panic!("making box {key}: {e:#}"));
+    }
+
+    /// `fields` as the map `box_set` takes.
+    fn field_map(fields: Value) -> serde_json::Map<String, Value> {
+        fields.as_object().expect("a JSON object").clone()
+    }
+
+    // mutation: `box_set` writes the body, or the title, or a field, and not the others.
+    #[tokio::test]
+    async fn box_set_changes_a_declared_field_and_the_title_and_keeps_the_body() {
+        let fx = fixture().await;
+        make_box_with_severity(&fx, "notes").await;
+        let answer = box_add(
+            &door(&fx).await,
+            "notes",
+            "finding",
+            "Cache policy",
+            SECTIONS,
+            Some(&json!({"severity": "low"})),
+        )
+        .await
+        .unwrap();
+        let path = path_of(&answer);
+        let before_text = read(&path);
+        let (_, body_before) = crate::librarian::frontmatter::parse(&before_text).unwrap();
+
+        box_set(
+            &door(&fx).await,
+            "notes",
+            "Cache policy",
+            Some("Cache policy, v2"),
+            &field_map(json!({"severity": "high"})),
+        )
+        .await
+        .unwrap_or_else(|e| panic!("box_set: {e:#}"));
+
+        let after = read(&path);
+        let (fm, body) = crate::librarian::frontmatter::parse(&after).unwrap();
+        let fm = fm.unwrap();
+        assert_eq!(fm.title.as_deref(), Some("Cache policy, v2"), "{after}");
+        assert_eq!(fm.extra.get("severity"), Some(&json!("high")), "{after}");
+        assert_eq!(body, body_before, "the body is as it was: {after}");
+
+        // `null` deletes a field.
+        box_set(
+            &door(&fx).await,
+            "notes",
+            "Cache policy, v2",
+            None,
+            &field_map(json!({"severity": null})),
+        )
+        .await
+        .unwrap_or_else(|e| panic!("box_set: {e:#}"));
+        assert!(!read(&path).contains("severity"), "{}", read(&path));
+    }
+
+    // mutation: `box_set` skips the box's declarations, or writes before it has refused.
+    #[tokio::test]
+    async fn box_set_refuses_what_the_box_does_not_declare_and_writes_nothing() {
+        let fx = fixture().await;
+        make_box_with_severity(&fx, "notes").await;
+        let path = path_of(&add(&fx, "notes", "Cache policy", SECTIONS).await);
+        let before = read(&path);
+
+        for (fields, word) in [
+            (json!({"bogus": 1}), "bogus"),
+            // A valid part beside a bad one: the set is one write, so the valid part is not written.
+            (json!({"severity": "high", "bogus": 1}), "bogus"),
+            (json!({"severity": "medium"}), "severity"),
+            (json!({"status": "done"}), "status"),
+            (json!({"entry_kind": "other"}), "entry_kind"),
+            (json!({"created": "2020-01-01"}), "created"),
+        ] {
+            let err = err_text(
+                box_set(
+                    &door(&fx).await,
+                    "notes",
+                    "Cache policy",
+                    None,
+                    &field_map(fields),
+                )
+                .await,
+            );
+            assert!(err.contains(word), "the refusal names `{word}`: {err}");
+            assert_eq!(read(&path), before, "a refused set writes nothing ({word})");
+        }
+
+        // A title that is not one line with a slug, and a set that changes nothing.
+        let err = err_text(
+            box_set(
+                &door(&fx).await,
+                "notes",
+                "Cache policy",
+                Some("a\nb"),
+                &Default::default(),
+            )
+            .await,
+        );
+        assert!(err.contains("title"), "{err}");
+        let err = err_text(
+            box_set(
+                &door(&fx).await,
+                "notes",
+                "Cache policy",
+                None,
+                &Default::default(),
+            )
+            .await,
+        );
+        assert!(err.contains("nothing to change"), "{err}");
+        assert_eq!(read(&path), before);
+    }
+
+    // mutation: `box_set` lets `revisit_by` through for a status that has none, or never re-dates one.
+    #[tokio::test]
+    async fn box_set_moves_the_revisit_date_of_a_blocked_entry_and_refuses_one_on_an_open_entry() {
+        let fx = fixture().await;
+        make_box_with_severity(&fx, "notes").await;
+        let blocked = file_entry(
+            &door(&fx).await,
+            "notes",
+            &NewBoxEntry {
+                kind: Some("finding"),
+                title: "Parked thing",
+                body: SECTIONS,
+                status: Some("parked"),
+                fields: Some(&json!({"revisit_by": "2099-01-01"})),
+            },
+        )
+        .await
+        .unwrap_or_else(|e| panic!("filing the blocked entry: {e:#}"));
+        let blocked_path = blocked["abs_path"].as_str().unwrap().to_string();
+
+        box_set(
+            &door(&fx).await,
+            "notes",
+            "Parked thing",
+            None,
+            &field_map(json!({"revisit_by": "2099-02-01"})),
+        )
+        .await
+        .unwrap_or_else(|e| panic!("moving the date: {e:#}"));
+        let after = read(&blocked_path);
+        assert!(after.contains("2099-02-01"), "{after}");
+        assert!(!after.contains("2099-01-01"), "{after}");
+
+        let open_path = path_of(&add(&fx, "notes", "Open thing", SECTIONS).await);
+        let before = read(&open_path);
+        let err = err_text(
+            box_set(
+                &door(&fx).await,
+                "notes",
+                "Open thing",
+                None,
+                &field_map(json!({"revisit_by": "2099-02-01"})),
+            )
+            .await,
+        );
+        assert!(err.contains("revisit_by"), "{err}");
+        assert_eq!(read(&open_path), before, "a refused set writes nothing");
+    }
+
+    // mutation: `box_set` lets a title through that another live entry has, or writes the valid title
+    // beside a bad field.
+    #[tokio::test]
+    async fn box_set_refuses_a_title_that_another_live_entry_has_and_a_valid_part_beside_a_bad_one()
+    {
+        let fx = fixture().await;
+        make_box_with_severity(&fx, "notes").await;
+        let a = path_of(&add(&fx, "notes", "Cache policy", SECTIONS).await);
+        let b = path_of(&add(&fx, "notes", "Retry budget", SECTIONS).await);
+        let (before_a, before_b) = (read(&a), read(&b));
+
+        // The title of the other live entry, in another spelling of the same words.
+        let err = err_text(
+            box_set(
+                &door(&fx).await,
+                "notes",
+                "Cache policy",
+                Some("retry  BUDGET"),
+                &Default::default(),
+            )
+            .await,
+        );
+        assert!(
+            err.contains(&b) && err.contains("already has the title"),
+            "the refusal names the entry that has the title: {err}"
+        );
+        // A valid title next to an undeclared field: nothing of the set is written.
+        let err = err_text(
+            box_set(
+                &door(&fx).await,
+                "notes",
+                "Cache policy",
+                Some("Cache policy v2"),
+                &field_map(json!({"bogus": 1})),
+            )
+            .await,
+        );
+        assert!(err.contains("bogus"), "{err}");
+        assert_eq!(
+            (read(&a), read(&b)),
+            (before_a, before_b),
+            "nothing was written"
+        );
     }
 
     #[tokio::test]
