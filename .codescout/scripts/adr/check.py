@@ -211,7 +211,10 @@ def tracked_paths(root):
 
 
 def key_of(doc):
-    """The key of an entry: the file stem of its path."""
+    """The key of an entry: the `key` of a `doc.get` result, else the file stem of its path."""
+    key = doc.get("key")
+    if key:
+        return key
     return os.path.splitext(os.path.basename(doc["abs_path"]))[0]
 
 
@@ -220,19 +223,29 @@ def _relative(abs_path, root):
     rel = os.path.relpath(os.path.realpath(abs_path), os.path.realpath(root))
     return rel.replace(os.sep, "/")
 
+
+def _row_path(row, root):
+    """The path of a find row relative to `root`, `/`-separated: its `rel_path` (a project-scope find
+    carries only that), else its `abs_path` made relative."""
+    rel = row.get("rel_path")
+    if rel:
+        return rel.replace(os.sep, "/")
+    return _relative(row["abs_path"], root)
+
+
 def entries(root):
     """Each entry of the box in full, the readme left out.
 
     The door's `rel_path` filter is a substring match, so it also finds copies of the box under
-    `.worktrees/`; only a path that starts with the box folder, relative to `root`, is kept."""
+    `.worktrees/`; only a path that starts with the box folder, relative to `root`, is kept. A row is
+    named in the next call by its `id`, else by its `key` (the derived read drops `id`)."""
     box = _box_dir() + "/"
     rows = codescout.doc.find_iter(filter={"rel_path": {"contains": box}})
-    docs = [
-        codescout.doc.get(id=row["id"], full=True)
-        for row in rows
-        if _relative(row["abs_path"], root).startswith(box)
-        and os.path.basename(row["abs_path"]) != "readme.md"
-    ]
+    docs = []
+    for row in rows:
+        path = _row_path(row, root)
+        if path.startswith(box) and os.path.basename(path) != "readme.md":
+            docs.append(codescout.doc.get(id=row.get("id") or row["key"], full=True))
     return sorted(docs, key=key_of)
 
 

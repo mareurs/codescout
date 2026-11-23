@@ -21,6 +21,29 @@ ROOT = "/home/dev/checkout"
 BOX_DIR = "docs/trackers/ledgers/adr"
 
 
+def row_of(d):
+    """What a project-scope `doc find` returns for the document `d`: a key, a kind, a path relative to
+    the checkout, a status, a title and a time. No `id` and no `abs_path` (the derived read)."""
+    return {
+        "key": d["key"],
+        "kind": d.get("kind", "entry"),
+        "rel_path": d["rel_path"],
+        "status": d["status"],
+        "title": d["title"],
+        "updated_at": 1,
+    }
+
+
+README = {
+    "key": "readme",
+    "kind": "readme",
+    "rel_path": f"{BOX_DIR}/readme.md",
+    "status": "active",
+    "title": "adr",
+}
+
+
+
 class FakeCodescout(types.ModuleType):
     class CodescoutError(Exception):
         pass
@@ -35,13 +58,7 @@ class FakeCodescout(types.ModuleType):
             def find_iter(self, *, page=200, **filters):
                 if BOX_DIR not in json.dumps(filters):
                     raise AssertionError(f"unexpected find: {filters}")
-                rows = [
-                    {"id": "readme-id", "title": "adr", "status": "active",
-                     "abs_path": f"{ROOT}/{BOX_DIR}/readme.md"}
-                ]
-                rows += [
-                    {k: d[k] for k in ("id", "title", "status", "abs_path")} for d in fake.docs.values()
-                ]
+                rows = [row_of(README)] + [row_of(d) for d in fake.docs.values()]
                 return iter(rows)
 
             def get(self, **args):
@@ -101,10 +118,11 @@ def doc(key, kind="decision", status="accepted", anchors=(), body="**Scope:** al
     if anchors:
         fields["anchors"] = list(anchors)
     return {
-        "id": f"id-{key}",
+        "key": key,
+        "kind": "entry",
         "title": key,
         "status": status,
-        "abs_path": f"{ROOT}/{BOX_DIR}/{key}.md",
+        "rel_path": f"{BOX_DIR}/{key}.md",
         "extra": fields,
         "body": body,
     }
@@ -112,7 +130,7 @@ def doc(key, kind="decision", status="accepted", anchors=(), body="**Scope:** al
 
 def plant(verb, *docs):
     for d in docs:
-        verb.fake.docs[d["id"]] = d
+        verb.fake.docs[d["key"]] = d
 
 
 def run(verb, argv=None, capsys=None):
@@ -133,7 +151,7 @@ def test_a_missing_successor_link_is_written_once(verb, capsys):
     assert code == 0
     assert len(verb.fake.updates) == 1
     update = verb.fake.updates[0]
-    assert update["id"] == "id-old"
+    assert update["id"] == "old"
     assert update["patch"]["body"].endswith("**Superseded by:** [[new]]\n")
     assert update["patch"]["body"].startswith("**Scope:** x.\n")
     assert "healed old: Superseded by [[new]]" in out

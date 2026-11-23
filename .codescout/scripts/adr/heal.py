@@ -99,7 +99,7 @@ def main(argv=None):
                 continue
             body = doc.get("body") or ""
             codescout.doc.update(
-                id=doc["id"], patch={"body": f"{body}\n**Superseded by:** [[{successor}]]\n"}
+                id=doc.get("id") or doc["key"], patch={"body": f"{body}\n**Superseded by:** [[{successor}]]\n"}
             )
             print(f"healed {check.key_of(doc)}: Superseded by [[{successor}]]")
     except check.Refusal as e:
