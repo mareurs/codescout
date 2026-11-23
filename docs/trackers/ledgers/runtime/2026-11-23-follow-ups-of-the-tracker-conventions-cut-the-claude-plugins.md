@@ -20,7 +20,7 @@ claude-plugins handoff (design only, edit in that repo, never from here):
 
 Open decisions for the operator:
 1. Done (010cf1c2d): the reasons behind the four prefix rules are in `docs/conventions/tracker-conventions-derivations.md` § Why the prefix rules exist.
-2. Keep the 1 KB guide, or delete the topic and put its two grammar lines in `codescout box help`?
+2. Decided 2026-11-23: keep the 1 KB guide; no copy in `codescout box help`. In the last 24 h the guide reached 13 of 41 main sessions and `box help` 17 of 41, with 8 in both. Moving the grammar into the card saves about 200 B per main session, and a copy in both places only adds bytes.
 3. Two facts the E4d work had put in the old guide are held by code and tests only: a green `audit_doc_refs` run proves nothing about an archive move (the finding is `Med` in a tracker, so `--fail-on high` passes), and on a derived-index checkout `<stem>:TOKEN` is lint, not dangling. Restore the first one in `librarian.md` § Archiving / Moving Trackers (about 150 B; the p50 emission budget has almost no slack)?
 
 Related bug: 2026-11-23-the-first-augment-of-a-session-no-longer-ships-the-warning.
