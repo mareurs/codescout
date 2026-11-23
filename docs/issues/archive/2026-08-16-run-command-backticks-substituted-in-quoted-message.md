@@ -20,6 +20,7 @@ related:
 severity: medium
 ---
 
+
 # BUG: `run_command` passes the command to `sh -c` verbatim, so backticks in a quoted commit message are substituted — and the diagnostic names the wrong cause
 
 ## Summary

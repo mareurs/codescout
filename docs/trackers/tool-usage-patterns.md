@@ -13,6 +13,8 @@ entry_prefix: T
 expects_augmentation: docs/augmentations/docs-trackers-tool-usage-patterns.yaml
 ---
 
+
+
 # Tool Usage Patterns
 
 Our internal instrumentation for codescout tool decisions — analogous to Langfuse but for

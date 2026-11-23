@@ -14,6 +14,7 @@ related: []
 severity: medium
 ---
 
+
 # BUG: edit_markdown's closest-match diagnostic scores anchors against whole lines, so it goes silent exactly when the anchor is short
 
 ## Summary
