@@ -12,8 +12,9 @@ The removed text is verbatim from commit `4f444dd51`
   the server classifies `**/docs/trackers/**/*.md` as `kind=tracker` by default
   (`DEFAULT_RULES_TOML` in `src/librarian/classify.rs`).
 - **Headings.** Rename none. Tests and probes key on them (`src/server.rs`,
-  `src/prompts/guide_index.rs`, `scripts/probe_guide_section_use.py`), and
-  `librarian-runtime` § *Trackers as cross-session behavior* is cited by `tracker-conventions`.
+  `src/prompts/guide_index.rs`, `scripts/probe_guide_section_use.py`). No live surface cites
+  `librarian-runtime` § *Trackers as cross-session behavior*; the section itself points to
+  `get_guide("tracker-conventions")`.
 - **`serves:` lines.** `librarian.md` declares fourteen sections. Each must stay within
   `MAX_DECLARED_SECTION_BYTES` (2,500 B). `Reference` and `Filter Syntax` were 14 B and 71 B
   under the cap on 2026-11-11, so neither can grow. `librarian-runtime.md` declares none.
@@ -76,8 +77,9 @@ override, and "(`sidecar_write_through`, `augment.rs`)" after the sidecar write-
 **Kept in the guide:** one paragraph on the augmented tracker and the reflective tracker, and the
 pointer to `get_guide("tracker-conventions")`. No Rust code handles the passover tracker (`grep -rli
 passover src/` found only that guide's own pointer): it is a convention of the codescout-companion
-plugin. The pointer in `tracker-conventions` § *Querying with the librarian* read "the session-passover pattern:" and
-now reads "trackers that carry cross-session behavior:".
+plugin. `tracker-conventions` once held a pointer to this section in its § *Querying with the
+librarian* (it read "the session-passover pattern:", then "trackers that carry cross-session
+behavior:"); that section is gone and the guide holds no pointer to this one.
 
 **Pre-cut text — the opening:**
 

@@ -337,8 +337,8 @@ Watch for decoy tables: that same file has `| BL-` rows at six other line ranges
 all inside `## History` sections. Diff against the *live* snapshot, not the first
 table that matches.
 
-**Do not restore every tracker to full params.** Since 2026-08-18
-`get_guide("tracker-conventions")` has withdrawn the params-rendered-index pattern:
+**Do not restore every tracker to full params.** Since 2026-08-18 the params-rendered-index
+pattern is not how a tracker is kept (`get_guide("librarian")` § *Reach for augmentation*):
 no `render_template` writes a body, and a table row defines no citable token. Restore
 in two tiers:
 

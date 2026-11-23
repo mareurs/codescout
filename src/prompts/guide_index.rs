@@ -703,9 +703,9 @@ n body
         // never consulted. That is the exact failure mode section-grain delivery
         // exists to prevent, so it must not be reintroducible one level up.
         //
-        // Live, not vacuous: `progressive-disclosure.md` already declares `serves:`,
-        // and any second declaring topic is checked against it. The only pairs this
-        // test tolerates are the path-qualified narrowings `ambiguous_across_topics` documents. See
+        // Live, not vacuous: `librarian.md` and `progressive-disclosure.md` both declare
+        // `serves:`, and the test checks their shapes against each other. The only pairs it
+        // tolerates are the path-qualified narrowings `ambiguous_across_topics` documents. See
         // `docs/issues/archive/2026-08-31-a-served-section-can-be-unreachable-via-topic-routing.md`.
         let idx = GuideIndex::try_build().unwrap();
         let mut seen: Vec<(&str, &Shape)> = Vec::new();
@@ -1218,9 +1218,9 @@ Body Mu.
 
     #[test]
     fn a_citation_whose_call_is_wrapped_in_backticks_is_checked() {
-        // Four of the five citations in the guides are written `get_guide("t")` § *H*, with the
-        // closing backtick between the parenthesis and the section sign. A scanner that wants
-        // " § " straight after ")" checks only the unwrapped one and passes with the rest broken.
+        // The guides write a call citation as `get_guide("t")` § H, with the closing backtick
+        // between the parenthesis and the section sign (workspace-state.md does). A scanner that
+        // wants " § " straight after ")" skips every wrapped one and passes with them broken.
         let corpus = [
             ("a", "see `get_guide(\"t\")` § *Gone*.\n"),
             ("t", "## Present\nx\n"),

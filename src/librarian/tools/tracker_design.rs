@@ -788,11 +788,9 @@ mod tests {
         //
         // It said so, on 2026-08-18. Adding one Step 6 bullet about entry-defining
         // headings took the response to 10,096 and broke this test; the bullet was cut
-        // to its essential rule (the measurements moved to
-        // `get_guide("tracker-conventions")`, which is where overflow belongs) and it
-        // now measures **9,898 bytes — about 102 bytes of headroom.** (The prompt
-        // clause pointing at the guide for those measurements has since been
-        // dropped, which freed about 55 bytes; that figure is not re-measured.)
+        // to its essential rule and it then measured **9,898 bytes — about 102 bytes of
+        // headroom.** (A later edit dropped a prompt clause, which freed some bytes; the
+        // headroom is not re-measured.)
         //
         // Treat 102 bytes as zero. The next addition of any size to SYSTEM_PROMPT has
         // to pay for itself by cutting elsewhere, and the cut has to be argued rather
