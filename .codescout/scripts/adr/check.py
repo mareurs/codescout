@@ -76,6 +76,12 @@ NOT_CITATIONS = (
     "docs/evals/data/2026-09-24-review-model-vs-context/runs/s2-claude-cold-1.review.md",
     "docs/evals/data/2026-09-24-review-model-vs-context/runs/s2-claude-primed-0.review.md",
     "docs/evals/data/2026-09-24-review-model-vs-context/runs/s2-claude-primed-2.review.md",
+    # Eval `source:` fields are machine-read data naming the path as data: `scripts/measure/judge.py`
+    # parses the `source:` and `rule` fields (and the answer key) and reads each cited file with
+    # `git show <pinned sha>:<path>`, never from the working tree. The prose citations of these two
+    # files are in the deleted form.
+    "docs/evals/rule-tell-controls.md",
+    "docs/evals/rule-tell-detection.md",
 )
 
 ENDED = {"superseded", "dropped"}
