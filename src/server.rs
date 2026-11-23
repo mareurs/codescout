@@ -3349,34 +3349,82 @@ pub fn generate_auth_token() -> String {
     format!("{:016x}{:016x}", hi, lo)
 }
 
+/// The signals that ask this server to shut down, registered when the value is built.
+///
+/// On unix, registering a signal replaces its default action, which ends the process at once
+/// and leaves nothing on record. A signal that arrives after `install` and before the first
+/// `recv` is held, and that `recv` returns it. So a server that installs these before it can
+/// answer `initialize` handles every shutdown signal a client can send it once it is reachable.
+///
+/// SIGINT is `SignalKind::interrupt()`, the signal `tokio::signal::ctrl_c()` waits for on unix.
+/// On other targets only Ctrl-C is watched, and it is registered by the first `recv`.
+pub(crate) struct ShutdownSignals {
+    #[cfg(unix)]
+    sigterm: tokio::signal::unix::Signal,
+    #[cfg(unix)]
+    sighup: tokio::signal::unix::Signal,
+    #[cfg(unix)]
+    sigint: tokio::signal::unix::Signal,
+}
+
+impl ShutdownSignals {
+    /// Register SIGTERM, SIGHUP and SIGINT now (unix). Fails only when tokio cannot register a
+    /// handler for one of them.
+    pub(crate) fn install() -> std::io::Result<Self> {
+        #[cfg(unix)]
+        {
+            use tokio::signal::unix::{signal, SignalKind};
+            Ok(Self {
+                sigterm: signal(SignalKind::terminate())?,
+                sighup: signal(SignalKind::hangup())?,
+                sigint: signal(SignalKind::interrupt())?,
+            })
+        }
+
+        #[cfg(not(unix))]
+        {
+            Ok(Self {})
+        }
+    }
+
+    /// Wait for the next shutdown signal and return its name: "SIGTERM", "SIGHUP" or "SIGINT".
+    pub(crate) async fn recv(&mut self) -> &'static str {
+        #[cfg(unix)]
+        {
+            // `biased`: when two signals are waiting, the one recorded is the first listed, not a
+            // random one.
+            tokio::select! {
+                biased;
+                _ = self.sigterm.recv() => "SIGTERM",
+                _ = self.sighup.recv() => "SIGHUP",
+                _ = self.sigint.recv() => "SIGINT",
+            }
+        }
+
+        #[cfg(not(unix))]
+        {
+            tokio::signal::ctrl_c().await.ok();
+            "SIGINT"
+        }
+    }
+}
+
 /// Wait for SIGINT (Ctrl-C), SIGTERM, or SIGHUP and return the signal name.
 ///
 /// SIGHUP is sent when the parent process (e.g. Claude Code) exits abruptly without
 /// sending SIGTERM first. Without this handler, codescout dies silently with no log entry.
+///
+/// The signals are registered when this future is first polled, so a signal that arrives
+/// before then has its default action. A caller that must not lose an early signal installs
+/// [`ShutdownSignals`] itself before it becomes reachable.
+#[cfg(any(feature = "http", feature = "dashboard"))]
 pub(crate) async fn shutdown_signal() -> &'static str {
-    let ctrl_c = async {
-        tokio::signal::ctrl_c().await.ok();
-        "SIGINT"
-    };
-
-    #[cfg(unix)]
-    {
-        let mut sigterm = tokio::signal::unix::signal(tokio::signal::unix::SignalKind::terminate())
-            .expect("failed to install SIGTERM handler");
-        let mut sighup = tokio::signal::unix::signal(tokio::signal::unix::SignalKind::hangup())
-            .expect("failed to install SIGHUP handler");
-        tokio::select! {
-            v = ctrl_c => v,
-            _ = sigterm.recv() => "SIGTERM",
-            _ = sighup.recv() => "SIGHUP",
-        }
-    }
-
-    #[cfg(not(unix))]
-    {
-        ctrl_c.await
-    }
+    ShutdownSignals::install()
+        .expect("failed to install the SIGTERM, SIGHUP and SIGINT handlers")
+        .recv()
+        .await
 }
+
 /// The idle window after which a stdio server exits, parsed from
 /// `CODESCOUT_IDLE_SHUTDOWN_SECS`.
 ///
@@ -3426,6 +3474,23 @@ where
             "shutdown_deadline_exceeded_abandoning"
         );
     }
+}
+
+/// Shut down every LSP server, giving up after 20 s.
+///
+/// Bounded: a wedged LSP client must never keep this process alive past a signal that asked it
+/// to exit — see `shutdown_with_deadline`'s doc comment. The stdio transport calls this on every
+/// way out of `run` that is not an error.
+async fn shutdown_lsp_servers(lsp: &LspManager) {
+    const LSP_SHUTDOWN_DEADLINE: std::time::Duration = std::time::Duration::from_secs(20);
+    tracing::info!("Shutting down LSP servers...");
+    shutdown_with_deadline(
+        lsp.shutdown_all(),
+        LSP_SHUTDOWN_DEADLINE,
+        "lsp_shutdown_all",
+    )
+    .await;
+    tracing::info!("All LSP servers shut down");
 }
 
 /// Complete once no tool call has arrived for `limit`; never complete when `limit` is `None`.
@@ -3653,6 +3718,12 @@ pub async fn run(
 
     match transport {
         "stdio" => {
+            // Registered before the server can answer `initialize`, so a client that sends a
+            // shutdown signal as soon as it can reach this server never meets the signal's default
+            // action, which would end the process with no exit on record. A signal that arrives
+            // while `from_parts` runs is held and handled once the race below starts.
+            let mut signals = ShutdownSignals::install()
+                .context("failed to install the SIGTERM, SIGHUP and SIGINT handlers")?;
             if auth_token.is_some() {
                 tracing::warn!("--auth-token is ignored for stdio transport");
             }
@@ -3675,10 +3746,18 @@ pub async fn run(
             }
 
             let (stdin, stdout) = rmcp::transport::stdio();
-            let service = server
-                .serve((ResilientStdin::new(stdin), stdout))
-                .await
-                .map_err(|e| anyhow::anyhow!("MCP server error: {}", e))?;
+            // A signal during the handshake ends the server the way one after it does.
+            let service = tokio::select! {
+                served = server.serve((ResilientStdin::new(stdin), stdout)) => {
+                    served.map_err(|e| anyhow::anyhow!("MCP server error: {}", e))?
+                }
+                reason = signals.recv() => {
+                    tracing::info!(instance = %instance_tag, reason, "service_exit");
+                    crate::tools::rendezvous::mark_exit_for_this_server(reason);
+                    shutdown_lsp_servers(&lsp).await;
+                    return Ok(());
+                }
+            };
 
             // Wait for service to end OR shutdown signal OR the idle window to elapse. The reason is
             // also written into this server's slot on the way out, so a server that is later found
@@ -3697,7 +3776,7 @@ pub async fn run(
                         }
                     }
                 }
-                reason = shutdown_signal() => {
+                reason = signals.recv() => {
                     tracing::info!(instance = %instance_tag, reason, "service_exit");
                     reason.to_string()
                 }
@@ -3713,18 +3792,7 @@ pub async fn run(
             };
             crate::tools::rendezvous::mark_exit_for_this_server(&exit_reason);
 
-            // Gracefully shut down all LSP servers. Bounded: a wedged LSP client must
-            // never keep this process alive past a signal that asked it to exit — see
-            // shutdown_with_deadline's doc comment.
-            const LSP_SHUTDOWN_DEADLINE: std::time::Duration = std::time::Duration::from_secs(20);
-            tracing::info!("Shutting down LSP servers...");
-            shutdown_with_deadline(
-                lsp.shutdown_all(),
-                LSP_SHUTDOWN_DEADLINE,
-                "lsp_shutdown_all",
-            )
-            .await;
-            tracing::info!("All LSP servers shut down");
+            shutdown_lsp_servers(&lsp).await;
             Ok(())
         }
         #[cfg(feature = "http")]
