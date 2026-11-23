@@ -485,8 +485,9 @@ fn corrupt_list(box_key: &str, key: &str) -> anyhow::Error {
 
 /// Records that the decision `subject` of the box `box_key` still holds. `subject` is the key of
 /// an entry, or its title. Refused, with nothing written: an entry that is not a decision, a
-/// decision that has left force, a corrupt stored `anchors` list when no `anchors` are given, and
-/// an anchor that cannot be hashed at `HEAD`.
+/// decision that has left force, a blocked or deferred decision whose `revisit_by` has passed, a
+/// corrupt stored `anchors` list when no `anchors` are given, and an anchor that cannot be hashed
+/// at `HEAD`.
 ///
 /// `anchors` (targets, as `--anchor` gives them) replace the stored list, which also repairs one
 /// that does not read; without them the stored targets are hashed again. Then the status is
@@ -547,6 +548,32 @@ pub(crate) async fn box_reaffirm_tracked(
                  `add --kind decision`"
             ),
         ));
+    }
+    // The status step refuses a blocked or deferred decision whose `revisit_by` has passed. It
+    // comes after the anchors are written, so refuse here, before the first write: a repeat of the
+    // call cannot succeed until the date moves.
+    if let Some(due) = meta
+        .revisit_by
+        .filter(|due| *due < chrono::Utc::now().date_naive())
+    {
+        let class = box_declarations(door, box_key)
+            .await
+            .ok()
+            .and_then(|declared| declared.statuses.get(&meta.status).cloned());
+        if matches!(class.as_deref(), Some("blocked" | "deferred")) {
+            return Err(refuse(
+                format!(
+                    "`{}` is `{}` and its revisit_by {due} has passed, so its status cannot be \
+                         confirmed",
+                    at.key, meta.status
+                ),
+                format!(
+                    "move the date first: codescout box {box_key} edit {} \
+                         '{{\"fields\":{{\"revisit_by\":\"YYYY-MM-DD\"}}}}', then reaffirm",
+                    at.key
+                ),
+            ));
+        }
     }
     let given = anchors.unwrap_or(&[]);
     let (targets, stored) = if given.is_empty() {
@@ -1551,6 +1578,66 @@ mod tests {
             .await
             .unwrap_or_else(|e| panic!("a third reaffirm that changes nothing: {e:#}"));
         assert_eq!(read(&c.root, &rel), before);
+    }
+    // Probe of the residual `reaffirm-of-a-blocked-or-deferred-decision-past-its-revisit`: a
+    // blocked decision whose `revisit_by` has passed re-hashes its anchors, then fails at the status
+    // step, and the repeat fails the same way.
+    // mutation: check the passed `revisit_by` after `set_anchors`, or read the status class of a
+    // decision that is not blocked or deferred, and the refusal comes after a write.
+    #[tokio::test]
+    async fn reaffirm_of_a_blocked_decision_past_its_revisit_date_is_refused_before_any_write() {
+        let c = checkout();
+        put(
+            &c.root,
+            "docs/trackers/ledgers/p/readme.md",
+            "---\nkind: collection\ntitle: P\nentry_kinds: [decision]\n\
+             statuses: {open: open, parked: blocked, done: terminal}\n\
+             initial_status: open\n---\nA box.\n",
+        );
+        let rel = "docs/trackers/ledgers/p/2026-11-01-parked.md";
+        let entry = |revisit_by: &str| {
+            format!(
+                "---\nentry_kind: decision\ntitle: Parked\nstatus: parked\nstatus_since: 2026-11-01\n\
+                 created: 2026-11-01\nrevisit_by: {revisit_by}\nlog:\n  - \"2026-11-01 open created me\"\n\
+                 anchors:\n{}---\nWe wait.\n",
+                anchor_line(ALPHA_TARGET, LIB_RS)
+            )
+        };
+        put(&c.root, rel, &entry("2026-11-10"));
+        put(
+            &c.root,
+            "src/lib.rs",
+            &LIB_RS.replace("    1\n", "    100\n"),
+        );
+        commit_all(&c.root);
+        reindex(&c);
+        let door = LibrarianDoor::new(&c.ctx).unwrap();
+        let before = snapshot(&c.root);
+
+        for _ in 0..2 {
+            let err = box_reaffirm(&door, "p", "2026-11-01-parked", None, None)
+                .await
+                .expect_err("a passed revisit_by of a blocked decision is refused");
+            let text = refusal_text(&err);
+            assert!(text.contains("revisit_by 2026-11-10 has passed"), "{text}");
+            assert!(
+                text.contains("box p edit 2026-11-01-parked") && !text.contains("repeat the call"),
+                "the hint names the edit that moves the date, not a repeat: {text}"
+            );
+            assert_eq!(
+                snapshot(&c.root),
+                before,
+                "a refused reaffirm writes nothing"
+            );
+        }
+
+        // The date moves, and the same call succeeds and re-hashes the anchor.
+        put(&c.root, rel, &entry("2099-01-01"));
+        reindex(&c);
+        let done = box_reaffirm(&door, "p", "2026-11-01-parked", None, None)
+            .await
+            .unwrap_or_else(|e| panic!("reaffirm after the date moved: {e:#}"));
+        assert_eq!(done["anchors"], json!(1), "{done}");
     }
 
     #[tokio::test]
