@@ -87,3 +87,6 @@ Not built: task A3 (the thresholds of a meaning layer wait for title pairs that 
 
 
 **2026-11-23, after 22:16 — the live binary caught up.** `target/release/codescout` was rebuilt at 22:16, after B6 (22:01), and the MCP server reconnected. Verified: `codescout box help add` names `distinct_from`. So B2 to B6 are live, and the sentence above that they are not live until the next build no longer holds.
+
+
+**2026-11-23, task A3 measured (F-12 of the session log).** The plan asked for about 40 labelled title pairs to set a refusal threshold. Two rounds ran, labelled by Opus subagents from the entry bodies: 122 pairs from a pool of 885 records, 22 `same`, of which 10 are a feedback finding and the issue filed from it. Without those: the words hint has precision 0.17 and recall 0.67. A title embedding gives precision 0.16 at recall 0.92. Adding the first 200 characters of the body gives precision 0.21 at recall 0.92, or 0.31 at 0.67, but nine pairs were picked by a body link, so that signal is partly circular. So the rule above stands: the words hint never refuses, and no similarity threshold refuses an add. The refusal stays with the anchor check. A feedback finding links to its issue by key, so no similarity is needed. Both embedding scores used `all-MiniLM-L6-v2`, not the project model.
