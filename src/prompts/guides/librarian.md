@@ -51,8 +51,7 @@ The file at `rel_path` must not exist; `doc(action="find")` first.
 
 `docs/trackers/` is the librarian's backing store.
 **Never `read_file` a flat tracker file there.** The raw file lacks metadata that only the
-catalog holds: link graph, augmentation state, event history. Box entries are plain
-files: `codescout box show <entry>`.
+catalog holds: link graph, augmentation state, event history.
 
 Always enter via the catalog:
 ```
