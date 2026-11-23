@@ -759,6 +759,7 @@ pub(super) async fn write_new(
 
     Ok(json!({"id": id, "abs_path": crate::util::fs::to_forward_slash(&row.abs_path)}))
 }
+
 /// The error of a plain create whose catalog commit failed with `commit` after `write_new_utf8`
 /// published `full`. The file is this call's own, so it is removed here; the commit error stays the
 /// cause. A file that is already gone (`NotFound`) needs no word. Any other failure of the removal
@@ -1987,6 +1988,7 @@ mod tests {
             .unwrap();
         assert_eq!(rows, 0);
     }
+
     /// A real failure of `COMMIT`: a deferred foreign-key violation, which every statement before it
     /// survives.
     fn a_failed_commit() -> rusqlite::Error {

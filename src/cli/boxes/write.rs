@@ -2706,15 +2706,35 @@ mod tests {
         );
     }
 
-    /// The repository's own commit guards read the printed line as typed: the recorder of
-    /// `git add` compares the paths on its command line with the staged path as strings, and the
-    /// foreign-index guard refuses a pathspec commit that captures a path with no owner. A peer's
-    /// staged file is in the index when the line runs.
+    /// The line of a verb that wrote one file commits through the repository's own commit guards.
     // mutation: print `:(literal)<path>` in `commit_line`; the recorder then owns the path to no
     // one, and the guard refuses the commit.
     #[test]
     #[cfg(target_os = "linux")]
     fn the_printed_line_commits_through_the_repos_own_commit_guard() {
+        the_line_of_these_files_commits_through_the_repos_hooks(&["docs/k/2026-11-05-a.md"]);
+    }
+
+    /// The line of a verb that wrote two files (`supersede`) commits through the same guards: the
+    /// recorder reads each path of the `git add` command line, the guard finds both staged paths
+    /// owned, and the one commit holds both files.
+    // mutation: `git add` of `commit_line` names only the first path; git refuses the commit on the
+    // second (`pathspec ... did not match`).
+    #[test]
+    #[cfg(target_os = "linux")]
+    fn the_printed_line_of_two_files_commits_through_the_repos_own_commit_guard() {
+        the_line_of_these_files_commits_through_the_repos_hooks(&[
+            "docs/k/2026-11-05-a.md",
+            "docs/k/2026-11-05-b.md",
+        ]);
+    }
+
+    /// Commits the line `commit_line` prints for a verb that wrote `rels`, through the repository's
+    /// own commit guards, as typed: the recorder of `git add` compares the paths on its command line
+    /// with the staged paths as strings, and the foreign-index guard refuses a pathspec commit that
+    /// captures a path with no owner. A peer's staged file is in the index when the line runs.
+    #[cfg(target_os = "linux")]
+    fn the_line_of_these_files_commits_through_the_repos_hooks(rels: &[&str]) {
         let scripts = Path::new(env!("CARGO_MANIFEST_DIR")).join("scripts");
         let guard = scripts.join("pre-commit-foreign-index.sh");
         let recorder = scripts.join("post-index-change-stage-log.sh");
@@ -2767,13 +2787,14 @@ mod tests {
             }
             cmd.output().unwrap()
         };
-        let rel = "docs/k/2026-11-05-a.md";
-        r.write(rel, "text\n");
+        for rel in rels {
+            r.write(rel, "text\n");
+        }
         r.write("peer.txt", "a peer's file\n");
         let peer = as_session("sid-peer", "git add -- peer.txt");
         assert!(peer.status.success());
 
-        let line = commit_line("k", "now", "2026-11-05-a", &[rel]).unwrap();
+        let line = commit_line("k", "now", "2026-11-05-a", rels).unwrap();
         let out = as_session("sid-a", &line);
 
         assert!(
@@ -2783,7 +2804,7 @@ mod tests {
         );
         assert_eq!(
             git(root, &["show", "--name-only", "--format=", "HEAD"]),
-            rel
+            rels.join("\n")
         );
         assert_eq!(git(root, &["diff", "--cached", "--name-only"]), "peer.txt");
     }
@@ -3758,6 +3779,7 @@ mod tests {
             "{v}"
         );
     }
+
     // mutation: the refusal under `--json` keeps the written files inside the hint string only.
     #[tokio::test]
     async fn a_json_refusal_of_a_supersede_that_wrote_in_a_box_that_is_not_batched_lists_the_files_and_the_line(
