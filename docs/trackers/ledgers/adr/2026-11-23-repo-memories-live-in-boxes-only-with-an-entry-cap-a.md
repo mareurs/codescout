@@ -1,0 +1,56 @@
+---
+kind: entry
+status: proposed
+title: Repo memories live in boxes only, with an entry cap, a duplicate check at write time and delivery at the edit
+confidence: medium
+created: 2026-11-23
+entry_kind: proposal
+log:
+- '2026-11-23 proposed created codescout:0bed4486-6e89-40e4-a3bd-d29d9c5c4294'
+revisit_by: 2026-12-21
+source: architecture session 2026-11-23 (Snow Lion + reconnaissance), memory-architecture-session-log F-1 to F-4
+status_since: 2026-11-23
+---
+
+**Decision:** Repo-wide memory has one store, the boxes. A memory is an entry of a box, with a size cap (`entry_cap`, default 8 KB). An entry over the cap becomes an index entry with child entries. A write shows the agent its contract (box, kind, bytes against the cap) and the entries that may already hold what it writes. The server delivers the entries anchored at a file when a tool reads or edits that file, once per session. The memory topics in `.codescout/memories/` move into boxes step by step, and the topic store keeps only the private topics.
+
+**Evidence log for the implementor:** read [[memory-architecture-session-log]] (`docs/trackers/memory-architecture-session-log.md`) first. It holds the measurements and the code facts this proposal rests on, with the queries and the script to re-run the baseline:
+- `memory-architecture-session-log:F-1`: reference knowledge needs no new status class; a status of class `deferred` with `revisit_by` stays out of the hot view until the date.
+- `memory-architecture-session-log:F-2`: the SessionStart name list has its own JavaScript reader (`hooks/detect.mjs`), so the described index needs one renderer in the binary.
+- `memory-architecture-session-log:F-3`: the use baseline (9.4% of anchoring topics read at the edit; subagents 8.9%; 13 of 815 reads by meaning).
+- `memory-architecture-session-log:F-4`: no size cap, an exact-title duplicate check only, the name list sent three times, and the layering cycle where the write rules go.
+
+**Experiments:** in this order; each step is kept only if its rule passes.
+- **S1.** Make a ledger box for repo laws (proposed key `laws`, kinds `law` and `gotcha`, statuses `in-force: deferred` with `revisit_by`, `superseded: terminal`, `dropped: terminal`, `entry_cap: 8KB`). First solve the box write refusal in a linked worktree (`.codescout/harness.md`, § The core verbs), because a topic write works there today. Then split the topic `gotchas` (40,957 B) into anchored entries. Pass: each of the 44 missed (edit, `gotchas`) pairs of F-3 maps to at most 3 entries.
+- **S1.5.** Close the residual `2026-11-22-the-box-domain-module-memory-intent-boxes-depends-on-the-cli` first. Then add, in `file_entry` (`src/memory/intent/boxes.rs`): (a) the `entry_cap` check on `add`, `edit` and `now`, with the split by `##` headings when the body has them, else a refusal with the recipe; (b) the duplicate check in three layers: exact title (exists, `LiveDuplicate`), same anchor path, and the 3 nearest live entries by meaning when an embedder is available; a high match refuses with the entries and the routes `edit <key>` or re-send with `distinct_from`, a medium match writes and lists them as related; (c) one contract line in the open view and in `memory(box=…, action=list)`, and `<used> of <cap>` in every write answer. Pass: the similarity thresholds are fixed on the 340 live entries before use, so that the high threshold flags no pair that a person judges distinct in a sample of 30.
+- **S2.** In the server chokepoint `call_tool_inner`, when a tool reads or edits path P, add one line (key and title) for each `laws` entry anchored at P, once per entry per session, for main sessions and subagents alike. Pass: in the F-3 pair measure, the share of (pair, anchoring entry) combinations where the entry was delivered or read rises from 9.4% to at least 50%, with at most 2 KB added per session on average.
+- **S3.** Move the `*-state` topics to their stream boxes (the precedent is `box-pattern-state`, moved to `work-streams/2026-11-20-box-pattern-for-trackers` on 2026-11-20), and the `research/*` topics to a research ledger box with `reference: deferred` and `revisit_by`. Repoint the citations (`codescout box repoint`). Pass: no read of a moved topic ends without a route to its entry.
+- **S4.** Replace the three copies of the name list with one render from the binary that the hook calls (F-2), the box root view with its described entries. Order the hot view hook by priority, not by key. Pass: about 14 KB less at session start, and S2 still passes.
+- **S5.** A topic write that crosses 8 KB is refused and names its target box; the topics move from the largest down. Then `memory(topic=…)` becomes read-only and goes away. Pass: the topic store holds only the private topics.
+
+**Decides when:** S2 decides the proposal. If S2 fails its rule, delivery at the edit does not raise use, and S3 to S5 are dropped: the move of 673 KB of topics is then not worth its cost. S1 and S1.5 stay useful either way.
+
+**Scope:** Repo-wide memory of this repository: the shared topics, the box entries, the write path of both, and how both reach the model (session start, tool responses, subagents). Not covered: the private topics (`.codescout/private-memories/`, machine-local; they wait for the horizon entry `2026-11-22-a-local-box-the-box-structure-outside-git-with-a-local-git`), the memories of the workspace members (`.codescout/projects/<id>/`), and any store across repositories or profiles (the operator chose repo-wide on 2026-11-23).
+
+**Context:** 2026-11-23. The operator's problem: memories are not used well, the agent should get them more simply, and the stores should be fewer. Measured (F-3): of 815 reads, 804 name a topic; subagents read memory in 8.9% of their sessions; at an edit of an anchored file, the anchoring topic is read in 9.4% of the combinations. Today repo knowledge has two stores (topics and boxes), two retrieval stacks (`SemanticMemoryStore` and the librarian catalog), and two anchor mechanisms (`.anchors.toml` sidecars and entry anchors with `check` and `heal`). Topics are large (26 over 8 KB) and have no owner field. The design note of 2026-11-15 (`/home/marius/work/claude/plugins/notes/2026-11-15-memory-system-for-ledgers-design-note.md`) already decided that a hot tier is a rendered query and that a hook calls a CLI to load it.
+
+**Alternatives considered:**
+- A. Add a box owner to each topic (frontmatter, and the `bucket` of the semantic record). Lost: it keeps two stores and two retrieval stacks, and a topic can belong to one box only.
+- B. Move all topics into boxes at once. Lost: the rewrite trap; the topics have users that no one has listed (citations in boxes and docs, the hooks, the subagent block).
+- C without a size cap. Lost: a 40 KB unit can only be pulled, so delivery at the edit cannot work; the cap is what makes S2 possible.
+- A new status class for reference knowledge. Lost: `deferred` with `revisit_by` already does it (F-1).
+- A description parser in the hook. Lost: a second reader of the memory format (F-2).
+
+**Consequences:**
+- Now easier: one store, one retrieval stack, one anchor mechanism. A memory is small enough to arrive at the edit and to read in one call. Subagents get the rules that apply to the file without a brief. A duplicate is caught before it lands. Each piece of knowledge has a review date.
+- Now harder: a law becomes a lifecycle entry with a status and a date. The box write refusal in a worktree must be solved first. The meaning layer of the duplicate check needs an embedder. An automatic split can give weak child titles. One new schema key (`entry_cap`) in `SCHEMA_KEYS` (`src/librarian/lifecycle/schema.rs:192`), with a test that a readme with the key parses it.
+
+**Change scenarios absorbed:**
+- A work stream ends: its memory leaves with it (`box end`).
+- A memory grows: it becomes an index entry, then a candidate box (`candidate_min`), with no new mechanism.
+- A new harness or a new subagent type: delivery is in the server, so nothing changes per harness.
+- A store across repositories comes later: only the laws box gains a second home; the write and delivery rules stay.
+
+**Revisit-when:** S2 fails its rule; or reads by meaning rise above about 10% of memory reads, which makes one search across all boxes worth its cost; or the horizon entry on a local box is decided, which gives the private topics a home.
+
+**Unanchored:** a proposal; no code implements it yet.
