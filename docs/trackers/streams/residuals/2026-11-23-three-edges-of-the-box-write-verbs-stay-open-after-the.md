@@ -32,4 +32,4 @@ All three edges are done.
 - **SHA:** 1275927fd (experiments)
 - **patch-id:** de65ef6fe882b1c59fccfd47a05ccd20ac2ccaa3
 
-Not done: two other hints still give the MCP form `doc(action="update", …)`, in `src/memory/intent/boxes.rs` (the hint of a status that is not terminal, and the hint of an entry longer than one `doc` read). They are the same defect and were not in this entry.
+The two other hints that gave the MCP form `doc(action="update", …)` in `src/memory/intent/boxes.rs` (a closed entry that holds the key of a new one, and an entry longer than one `doc` read) were changed the same way in `b43813292` (patch-id d898dc8336a319ec0661b9c0301eb03eb910689b). Not looked for: other hints of the box code that name `doc(action=…)`.
