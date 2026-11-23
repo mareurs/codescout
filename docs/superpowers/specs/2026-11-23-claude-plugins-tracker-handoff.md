@@ -118,7 +118,7 @@ Reason: `_TEMPLATE.md:140` reads "Write the SHA and patch-id as a `## Fix proven
 - The companion SessionStart hook shows the hot view of every box whose readme declares `hot_cap` (`hooks/hot-view.mjs:1-9`), at most `MAX_COLLECTIONS = 8` (`:11`). Open entries of a worklog box reach the next session with no call. The old log needed a read.
 - `close` and `end` print the git line and commit nothing (`codescout box help close`, `help end`). `end` moves a finished stream to `streams/archive/<key>` with entry keys unchanged, which is the D10 distill-then-archive step without a rename.
 
-### 2.2 Recommendation (one)
+### 2.2 Recommendation (one) — superseded by the revision at the top of section 4
 
 One work stream is one `worklog` stream box with the key `<topic>-session-log` (the 13 flat logs of this repo, the writer table of `migrating-trackers` and the existing citations all use that stem). The first entry makes the box once; every entry is then one `box add` call.
 
@@ -189,6 +189,15 @@ Interim text, for a project whose session log is still a flat file or whose sess
 **Waits for D-3, D-4, D-5:** rows 24, 26, 30, 31, 32 (R-N ledger, hygiene log and its banner, passover, pika, sdd-init).
 
 ## 4. Operator decisions
+
+**Revised 2026-11-23 (operator): one `recon` box per repository, created by the skill at its first run.** This replaces the per-topic `<topic>-session-log` boxes of section 2.2 and drops D-5. It is not a codescout default box and needs no codescout change.
+
+- **Create (first run only).** The skill runs `codescout box` and, when it does not list `recon`, makes it from the built-in `worklog` template: `codescout box new worklog recon --title "Reconnaissance log" --exit-when "the repository stops using reconnaissance"`, then the commit lines the command prints. In a linked worktree it passes `--project <main checkout>` (the first line of `git worktree list`): `box new` is NOT refused in a worktree, it writes the box into the worktree where the main checkout cannot see it (friction filed in the `frictions` box of codescout).
+- **Entry.** `codescout box recon add --kind friction|win --title "<topic>: <one line>" --text body - <<'EOF'` with `**What happened:**`, `**What I did:**`, `**Worth keeping:**`. The title starts with the work-stream topic, because the worklog template has no `topics` field. In a linked worktree `add` is refused and the refusal prints the exact command with `--project <main>`. `close` prints its git line and commits nothing.
+- **Verified in a scratch repo with a linked worktree (2026-11-23):** `box new --project <main> worklog recon ...` from the worktree writes the readme in main and prints `git -C <main> add ...`; `add` from the worktree with `--project <main>` writes and commits in main; with every entry `done`, `box recon check` reports no findings and a new `add` still works; `end` refuses while one entry is open and names it. The stream stays open until someone runs `end`.
+- **Open detail.** The worklog readme body says "The log of one work stream. It ends: when every entry is terminal, the stream is archived whole." The box owns its readme after creation, so the skill may edit it with `codescout box edit`, or the text stays slightly wrong. Not decided.
+
+Unchanged: D-1 commit mode `new-entries`, D-2 drop the columns, D-3 and D-4 reconnaissance only. D-5 (opt in to the derived index) is dropped.
 
 **Decided 2026-11-23.**
 
