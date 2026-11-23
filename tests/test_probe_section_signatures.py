@@ -89,7 +89,7 @@ class EveryRegisteredTopicIsAccountedFor(unittest.TestCase):
         for topic, why in probe.UNMEASURABLE_TOPICS.items():
             self.assertIn(topic, probe.TOPICS)
             self.assertTrue(
-                why.startswith(("NO POPULATION", "OUT OF SCOPE", "NO SECTIONS")),
+                why.startswith(("NO POPULATION", "OUT OF SCOPE", "TOO SMALL")),
                 f"{topic}: a reason must open with its kind, got {why[:40]!r}",
             )
             self.assertGreater(len(why), 80, topic)

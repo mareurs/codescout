@@ -460,8 +460,8 @@ SECTION_SIGNATURES: dict[str, dict[str, list[tuple[str | None, list[str]]]]] = {
 #   NO POPULATION  -- the topic was never auto-injected, so no signature could be checked against a
 #                     real transcript. A rule nothing can fire against is a guess wearing a
 #                     measurement's name.
-#   NO SECTIONS    -- delivered whole and too small to split (`tracker-conventions`), so there is
-#                     no section a session could be credited with engaging apart from the rest.
+#   TOO SMALL      -- an undeclared topic of under 1 KB is delivered whole (`tracker-conventions`), so
+#                     no split decision is left for a section-use signature to inform.
 #   OUT OF SCOPE   -- injected, but its rules are carried by tools `scan_transcript` does not count.
 #                     That scope (only doc/librarian/artifact calls) is load-bearing: matching
 #                     signatures against any tool input once scored all six tracker-conventions
@@ -470,8 +470,8 @@ SECTION_SIGNATURES: dict[str, dict[str, list[tuple[str | None, list[str]]]]] = {
 #                     needs its own self-trigger control, and that work is not staffed.
 UNMEASURABLE_TOPICS: dict[str, str] = {
     "tracker-conventions": (
-        "NO SECTIONS: one undeclared topic of under 1 KB, delivered whole, so there is no "
-        "section-grain delivery for a signature to measure."
+        "TOO SMALL: an undeclared topic of under 1 KB is delivered whole, so no split decision "
+        "is left for a section-use signature to inform."
     ),
     "error-handling": (
         "NO POPULATION: 0 injections in 2,411 sessions; it is pull-only (PULL_ONLY_GUIDE_TOPICS: "
@@ -901,7 +901,8 @@ def report(
         )
     print(
         "  NOTE: 'delivered' = sessions x scored-section bytes, i.e. it ASSUMES whole-topic delivery. "
-        "A topic delivered by section (`librarian`) or by pointer received fewer bytes, so 'never engaged' is an upper bound "
+        "A topic delivered by section (`librarian`) or by pointer received fewer bytes, "
+        "so 'never engaged' is an upper bound "
         "on waste, not a measurement of it."
     )
 
