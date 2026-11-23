@@ -4596,7 +4596,7 @@ fn docs_files(fx: &Fixture) -> Vec<(String, Vec<u8>)> {
 // mutation: leave `meaning_run` out of `run`; the synchronous refusal of `--meaning` prints.
 // mutation: skip `record_box_run` for a `--meaning` call; the second assertion on the rows is red.
 #[test]
-fn find_meaning_with_no_semantic_index_refuses_and_names_what_was_searched() {
+fn find_meaning_with_no_semantic_index_searches_the_text_and_names_what_was_searched() {
     let fx = fixture();
     box_with_verb(&fx, "note", "print('RAN note')\n");
     std::fs::write(
@@ -4611,21 +4611,27 @@ fn find_meaning_with_no_semantic_index_refuses_and_names_what_was_searched() {
     let out = boxed(&fx, &["l", "find", "--meaning", "how do retries end"]);
     drop(lock);
     let stdout = text(&out.stdout);
-    // Nothing here has an embedding service or a semantic index: a refusal that says what was
-    // searched and that nothing was, never a bare "no results".
-    assert_eq!(out.status.code(), Some(2), "{stdout}{}", text(&out.stderr));
-    assert_eq!(stdout.lines().count(), 1, "one line: {stdout}");
-    let reason = stdout.strip_prefix("NOT DONE — ").expect(&stdout);
+    // Nothing here has an embedding service or a semantic index: the text is searched, and the notes
+    // say what was searched and that no index answered, never a bare "no results".
+    assert_eq!(out.status.code(), Some(0), "{stdout}{}", text(&out.stderr));
+    assert!(
+        stdout.contains("2026-11-05-retries  open  Retries end late"),
+        "the text search answers: {stdout}"
+    );
+    let notes: Vec<&str> = stdout
+        .lines()
+        .filter_map(|l| l.strip_prefix("note: "))
+        .collect();
+    let notes = notes.join("\n");
     for scope in [
-        "nothing was searched",
         "\"how do retries end\"",
-        "box l",
         "docs/trackers/ledgers/l",
         "semantic",
         "no semantic index answered",
-        "codescout box l find <text>",
+        "searched in the box folder",
+        "searched the longest word of the query, \"retries\"",
     ] {
-        assert!(reason.contains(scope), "{scope:?} missing: {reason}");
+        assert!(notes.contains(scope), "{scope:?} missing: {notes}");
     }
     assert!(
         !stdout.contains("sid-beta"),
@@ -4644,8 +4650,7 @@ fn find_meaning_with_no_semantic_index_refuses_and_names_what_was_searched() {
         "{stdout}"
     );
 
-    // One `call:box` row per run, both under the verb `find`; the flag is among the arguments, and
-    // the refusal keeps its text.
+    // One `call:box` row per run, both under the verb `find`; the flag is among the arguments.
     let rows = box_rows(&fx);
     assert_eq!(rows.len(), 2, "{rows:?}");
     assert_eq!(
@@ -4656,28 +4661,16 @@ fn find_meaning_with_no_semantic_index_refuses_and_names_what_was_searched() {
         "{:?}",
         rows[0]
     );
-    assert_eq!(rows[0].outcome, "error", "{:?}", rows[0]);
-    assert_eq!(
-        rows[0].error_msg.as_deref(),
-        Some(format!("exit code 2: {}", reason.lines().next().unwrap()).as_str()),
-        "{:?}",
-        rows[0]
-    );
+    assert_eq!(rows[0].outcome, "success", "{:?}", rows[0]);
     assert_eq!(rows[1].outcome, "success", "{:?}", rows[1]);
     assert_eq!(rows[1].input["verb"], "find", "{:?}", rows[1]);
 
-    // `--json`: one object with the same reason.
+    // `--json`: one object, the notes a field of it.
     let out = boxed(&fx, &["l", "find", "--meaning", "q", "--json"]);
-    assert_eq!(out.status.code(), Some(2), "{}", text(&out.stdout));
+    assert_eq!(out.status.code(), Some(0), "{}", text(&out.stdout));
     let v: serde_json::Value = serde_json::from_str(&text(&out.stdout)).expect("one JSON object");
-    assert_eq!(v["done"], false, "{v}");
-    assert!(
-        v["not_done"]
-            .as_str()
-            .unwrap()
-            .contains("nothing was searched"),
-        "{v}"
-    );
+    assert_eq!(v["shown"], true, "{v}");
+    assert!(v["notes"][0].as_str().unwrap().contains("semantic"), "{v}");
 }
 
 /// The box `l` of [`box_with_verb`] with one entry, `retries`, committed.
@@ -4712,7 +4705,8 @@ fn a_plain_find_needs_no_librarian_context_and_find_meaning_in_the_same_setup_do
         ),
         "{stdout}"
     );
-    // The same setup, `--meaning`: the context is needed, and its failure is a refusal.
+    // The same setup, `--meaning`: the context is needed, and when it cannot open the text is
+    // searched and a note says why.
     let out = boxed_at_with(
         &fx,
         &fx.root,
@@ -4721,43 +4715,55 @@ fn a_plain_find_needs_no_librarian_context_and_find_meaning_in_the_same_setup_do
         &env,
     );
     let stdout = text(&out.stdout);
-    assert_eq!(out.status.code(), Some(2), "{stdout}{}", text(&out.stderr));
-    assert!(stdout.starts_with("NOT SHOWN — "), "{stdout}");
+    assert_eq!(out.status.code(), Some(0), "{stdout}{}", text(&out.stderr));
+    assert!(
+        stdout.contains("2026-11-05-retries  open  Retries end late"),
+        "the text search answers: {stdout}"
+    );
+    assert!(stdout.contains("note: the semantic query"), "{stdout}");
     assert!(
         stdout.contains("opening librarian tool context"),
         "{stdout}"
     );
 }
 
-// mutation: remove the refusal of `--meaning=` and `--limit` from `read::find_args`; both are then
-// searched as text, and exit 0 with "no entry" for a text no one asked for.
+// mutation: make `read::find_args` take `--limit` and its number as words of the text; the text
+// searched is then "--limit 3 retries", nothing matches, and there is no note.
 #[test]
-fn find_refuses_a_meaning_equals_and_a_limit_without_meaning_and_searches_nothing() {
+fn find_reads_a_meaning_equals_and_ignores_a_limit_without_meaning_and_says_so() {
     let fx = fixture();
     box_with_an_entry(&fx);
+    // `--limit` is no flag of a text search: the text is searched, and a note says it was ignored.
     for args in [
-        &["l", "find", "--meaning=retries"][..],
         &["l", "find", "--limit", "3", "retries"][..],
         &["l", "find", "--limit=3", "retries"][..],
     ] {
         let out = boxed(&fx, args);
         let stdout = text(&out.stdout);
-        assert_eq!(out.status.code(), Some(2), "{args:?}: {stdout}");
+        assert_eq!(out.status.code(), Some(0), "{args:?}: {stdout}");
         assert!(
-            stdout.starts_with("NOT DONE — nothing was searched: "),
+            stdout.contains("2026-11-05-retries  open  Retries end late"),
             "{args:?}: {stdout}"
         );
         assert!(
-            stdout.contains("`--meaning \"<query>\"`"),
-            "{args:?}: the refusal names the right spelling: {stdout}"
+            stdout.contains("note: ignored --limit"),
+            "{args:?}: the note names what was ignored: {stdout}"
         );
     }
+    // `--meaning=retries` is the query of `--meaning`: with no index here, the text is searched.
+    let out = boxed(&fx, &["l", "find", "--meaning=retries"]);
+    let stdout = text(&out.stdout);
+    assert_eq!(out.status.code(), Some(0), "{stdout}");
+    assert!(
+        stdout.contains("note: read --meaning=retries as --meaning retries"),
+        "{stdout}"
+    );
 }
 
-// mutation: remove the `worktree_meaning_refusal` calls from `read::find_by_meaning` and
-// `read::find_through`; the worktree query then runs the index and exits 2 with another text.
+// mutation: remove the `worktree_meaning_note` calls from `read::find_by_meaning` and
+// `read::find_through`; the worktree query then runs the index and its note is another text.
 #[test]
-fn find_meaning_in_a_linked_worktree_refuses_and_names_the_scope_while_find_text_works() {
+fn find_meaning_in_a_linked_worktree_searches_the_text_and_names_the_scope() {
     let fx = fixture();
     box_with_an_entry(&fx);
     let wt = fx.state.path().join("wt");
@@ -4772,19 +4778,25 @@ fn find_meaning_in_a_linked_worktree_refuses_and_names_the_scope_while_find_text
         &["l", "find", "--meaning", "how do retries end"],
     );
     let stdout = text(&out.stdout);
-    assert_eq!(out.status.code(), Some(2), "{stdout}{}", text(&out.stderr));
-    assert_eq!(stdout.lines().count(), 1, "one line: {stdout}");
-    let reason = stdout.strip_prefix("NOT DONE — ").expect(&stdout);
+    assert_eq!(out.status.code(), Some(0), "{stdout}{}", text(&out.stderr));
+    assert!(
+        stdout.contains("hold \"retries\""),
+        "the text search answers: {stdout}"
+    );
+    let note = stdout
+        .lines()
+        .filter_map(|l| l.strip_prefix("note: "))
+        .collect::<Vec<_>>()
+        .join("\n");
     for scope in [
-        "nothing was searched",
         "\"how do retries end\"",
-        "box l",
+        "searched the longest word of the query, \"retries\"",
         &format!("main checkout {main}"),
         "linked worktree ",
-        "`codescout box l find <text>` reads this worktree's box folder",
-        &format!("codescout box --project {main} l find --meaning"),
+        "searched in this worktree's box folder",
+        &format!("codescout box --project {main} <key> find --meaning"),
     ] {
-        assert!(reason.contains(scope), "{scope:?} missing: {reason}");
+        assert!(note.contains(scope), "{scope:?} missing: {note}");
     }
 
     // The text search reads the worktree's own box.
@@ -4799,7 +4811,7 @@ fn find_meaning_in_a_linked_worktree_refuses_and_names_the_scope_while_find_text
     // The main checkout is not affected: its query is the one of a project with no index here.
     let out = boxed(&fx, &["l", "find", "--meaning", "how do retries end"]);
     let stdout = text(&out.stdout);
-    assert_eq!(out.status.code(), Some(2), "{stdout}");
+    assert_eq!(out.status.code(), Some(0), "{stdout}");
     assert!(stdout.contains("no semantic index answered"), "{stdout}");
     assert!(!stdout.contains("linked worktree"), "{stdout}");
 }
