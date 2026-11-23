@@ -29,12 +29,12 @@ The pre-cut guide (55,261 B; 16,545 B after the 2026-11-11 passes) held sections
 longer has: entry ids, entry headings, declaring an augmentation or a ledger, archive and
 compaction, querying, cross-linking and bug-file closing. Their rules now live in the box
 readmes (`codescout box <key>`), in `docs/manual/src/concepts/entry-citations.md` and
-`docs/manual/src/concepts/statement-validity.md`, and in the code that enforces them. The full
-text, with its derivations, is in git:
+`docs/manual/src/concepts/statement-validity.md`, and in the code that enforces them. The old text is in git history, found by path (a commit
+hash changes when a branch is rebased):
 
 ```
-git show c0e889186^:docs/conventions/tracker-conventions-derivations.md   # the derivations
-git show 8df4fd692a4de79118eaf1eb2d060862dc4188a1                         # the 55,261 B guide
+git log --follow -p -- docs/conventions/tracker-conventions-derivations.md   # the derivations, section by section
+git log --follow -p -- src/prompts/guides/tracker-conventions.md             # the old guide itself
 ```
 
 ## Size measurement that still holds
