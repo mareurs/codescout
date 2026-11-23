@@ -3466,6 +3466,13 @@ fn after_gets_a_blank_line_only_when_the_next_line_holds_text() {
     assert!(blank_follows_insert("after", &body, Some("fn next() {}")));
     assert!(!blank_follows_insert("after", &body, Some("   ")));
     assert!(!blank_follows_insert("after", &body, None));
+    // A closing delimiter ends the container: the new code is its last member.
+    for closer in ["}", "    }", ")", "  ]", "};"] {
+        assert!(
+            !blank_follows_insert("after", &body, Some(closer)),
+            "no blank line before {closer:?}"
+        );
+    }
     // An attribute body keeps the rule of `after`: it is not an `after` case at all.
     assert!(blank_follows_insert(
         "after",
@@ -11743,6 +11750,28 @@ async fn edit_code_insert_splices_the_body_as_written_when_reindent_is_false() {
     assert!(
         !has_line(&content, "    fn helper() {}"),
         "the body must not ALSO have been re-based:\n{content}"
+    );
+}
+/// An insert after the LAST member of an `impl` must not leave a blank line before the closing
+/// brace. The next line holds text (`}`), but it closes the container: it is not a following item,
+/// so nothing separates it from the new code. rustfmt removes such a blank line.
+#[tokio::test]
+async fn edit_code_insert_after_the_last_member_leaves_no_blank_before_the_closer() {
+    let (_dir, ctx, file) = reindent_fixture().await;
+    EditCode
+        .call(
+            json!({
+                "action": "insert", "symbol": "Point/a", "path": "src/lib.rs",
+                "body": "fn helper() {}", "position": "after",
+            }),
+            &ctx,
+        )
+        .await
+        .expect("insert after the last member must succeed");
+    let content = std::fs::read_to_string(&file).unwrap();
+    assert!(
+        content.ends_with("    fn helper() {}\n}\n"),
+        "the new member must sit directly above the closing brace:\n{content}"
     );
 }
 

@@ -658,10 +658,15 @@ pub fn find_ast_name_path(
 /// one exception. A body made only of attribute, decorator and doc-comment lines (`#[cfg(unix)]`,
 /// `@pytest.fixture`, `/// Doc.`) belongs to the symbol it precedes: a blank line would cut it off
 /// (and leave rustfmt a change to make). A multi-line attribute is not recognised and keeps the blank
-/// line. `after`: a blank line separates the new code from the next line when that line holds text.
+/// line. `after`: a blank line separates the new code from the next line when that line holds text
+/// and starts another item. A line that starts with a closing delimiter (`}`, `)` or `]`) ends the
+/// container the new code sits in, so no blank line goes before it (rustfmt would remove it).
 pub fn blank_follows_insert(position: &str, code: &[&str], next: Option<&str>) -> bool {
     if position != "before" {
-        return next.is_some_and(|l| !l.trim().is_empty());
+        return next.is_some_and(|l| {
+            let l = l.trim();
+            !l.is_empty() && !l.starts_with(['}', ')', ']'])
+        });
     }
     let mut text = code.iter().map(|l| l.trim()).filter(|l| !l.is_empty());
     let attached = |l: &str| l.starts_with("#[") || l.starts_with("///") || l.starts_with('@');
