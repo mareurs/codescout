@@ -211,6 +211,22 @@ The ADRs are still being written. The migration lists `docs/adrs/` again when it
 - The text of the class-fit bug.
 - Peer coordination before the commits that delete `docs/adrs/` (other sessions cite those paths): `session-bridge:coordinating-sessions`.
 
+## As built (2026-11-23)
+
+The build differs from the text above at these points.
+
+**`proposed` is class `deferred`.** § The template says so already. The core requires `revisit_by` only on a status of class `blocked` or `deferred` (`StatusClass::needs_revisit`, `src/librarian/lifecycle/schema.rs:37`; the requirement at `src/librarian/lifecycle/entry.rs:362`), and `add` refuses it on any other class (`RevisitNotNeeded`, `src/librarian/lifecycle/write.rs:646`). As `open`, a proposal could not carry the date at all. So check F4 reports only a proposal with no `revisit_by`, and a passed date is left to the core's `revisit_due`. The core refuses `revisit_by` on an `accepted` decision, so the second sentence of Check item 4 is not checked.
+
+**F9 is a pattern, not a fixed list.** `OLD_ADR` in `check.py` matches any path that ends in `adrs/<date>-<slug>.md`, relative links such as `../adrs/...` included, so it also finds a citation of an ADR that the migration table does not list. The folder globs `**/docs/adrs/*.md` do not match it. A path followed by `(deleted; git log --all -- <path> finds it)`, naming the same path, is accepted. `NOT_CITATIONS` lists the files that name such a path as data: the test fixture in `src/librarian/tools/audit_doc_refs/resolver.rs`, this spec, its plan, the tests of the check, recorded tool output in two archived bugs and one research note, three eval review runs, and the two eval documents whose `source:` fields `scripts/measure/judge.py` reads at a pinned SHA (`docs/evals/rule-tell-controls.md`, `docs/evals/rule-tell-detection.md`). Recorded evidence is never scanned, by the rule of § Check.
+
+**The amendment rule keeps its reason.** The template and the readme say "a dated paragraph under `## Amendments`, with the reason", as § The template does. A byte trim had dropped the clause; the final fix wave restored it.
+
+**Appendix item 21 miscounts.** It says 2 bugs-box entries carry `cluster/` tags. The true count is 0: no entry has a `tags:` key, and the 2 hits of `cluster/` are body text in `2026-11-22-edit-file-s-heading-grammar-was-reported-writing-to-the-main` and `2026-11-22-read-file-reportedly-returned-file-not-found-on-a-real`. The class-fit bug, `2026-11-23-the-class-fit-requirement-never-applies-to-bugs-box-entries`, records the 0. The appendix stays as written.
+
+**`created` is the migration date.** The door cannot set `created`, so the 18 migrated entries carry 2026-11-23 as `created`; each entry's own date opens its `**Context:**` ("Decided 2026-07-10."). `decisions --at` before 2026-11-23 lists none of them (`codescout box adr decisions --at 2026-11-22`: 0 in force). The box readme said this until the final fix wave; the sentence moved here, so that the readme body is the template body with its title again.
+
+**The build-cache ADR is a proposal.** Task 6 filed it (`34cda8a10`) from its text at commit `4cd546156`, its last change before `docs/adrs/` was removed: E8 measured (455 s against 660 s), E9 pending. Its key is `2026-11-23-the-gate-builds-at-one-constant-path-in-nested-namespaces-so`, and its `revisit_by` is 2026-12-07.
+
 ## Appendix: classification evidence of 2026-11-23
 
 A subagent wrote this read-only classification of the 22 ADRs of `docs/adrs/`. That count leaves out the build-cache ADR of 2026-11-23. The five claims named under Migration were re-checked. Every other claim is unverified, and the builder re-checks it. Inbound counts are files that cite the ADR's stem, found with `git grep -l`: A is code (src, tests, crates, scripts); B is live guidance (CLAUDE.md, docs/conventions, prompts, memories); C is recorded material (eval data, archives, evidence, CHANGELOG); O is everything else.
