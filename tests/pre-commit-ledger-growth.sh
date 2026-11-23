@@ -8,7 +8,7 @@
 # 2026-10-16 the same check asked for an entry on the class's shared `**Members:**` line, and it
 # tested that with a substring (`docs/issues/archive/2026-10-16-the-growth-gate-accepts-a-bare-stem-while-its-refusal-demands-the-plus-one-shape.md`).
 # The ADR that moved the reasoning into the member's own file:
-# `docs/adrs/2026-10-16-the-reasoning-for-a-class-member-lives-in-the-members-own-bug-file.md`.
+# `docs/trackers/ledgers/adr/2026-11-23-the-reasoning-for-a-class-member-lives-in-the-member-s-own.md`.
 #
 # EACH CASE NAMES THE PRODUCTION CHANGE THAT WOULD FAIL IT. They run in two directions on purpose:
 # the refuse cases prove the floor is real, and the accept cases prove it is not over-tight. An

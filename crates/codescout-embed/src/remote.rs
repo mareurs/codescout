@@ -113,7 +113,7 @@ pub fn is_https_or_loopback(url: &str) -> bool {
 /// in the same string it matches on, and matches the wrong half.
 ///
 /// Decided 2026-08-30 (`resume-embedding-transport-stages-1-3:ET-9` D1),
-/// upholding `docs/adrs/2026-07-25-embedding-transport-boundary.md`
+/// upholding `docs/trackers/ledgers/adr/2026-11-23-codescout-embed-owns-the-remote-dense-embedding-transport.md`
 /// § *The three contracts*: an unset `CODESCOUT_QUERY_PREFIX` maps to
 /// [`QueryPrefix::Suppressed`], never to [`QueryPrefix::Derive`]. Deriving there
 /// would silently cost ~3 benchmark points on the default deployment.

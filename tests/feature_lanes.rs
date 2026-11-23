@@ -670,7 +670,7 @@ fn every_exempt_feature_is_still_compiled_somewhere() {
 /// time
 /// with a hint naming both ways out, which
 /// `a_default_build_fails_on_the_default_model_with_both_remedies` (src/retrieval/client.rs)
-/// pins. `docs/adrs/2026-11-08-local-embed-is-opt-in.md` has the account.
+/// pins. `docs/trackers/ledgers/adr/2026-11-23-local-embed-is-opt-in-the-onnx-backends-stay-out-of-the.md` has the account.
 ///
 /// Without this, re-adding `local-embed` to `default` is a one-word edit that turns every
 /// lean lane's coverage of the failure contract off (that test is `cfg`-gated to builds with
@@ -711,7 +711,7 @@ fn the_onnx_backends_are_opt_in_not_default() {
              The ONNX backends are opt-in on purpose: a stripped release binary was 21.6 MiB \
              (53%) larger with `local-embed` (2026-11-08) and `ort` has no prebuilt for \
              x86_64-pc-windows-gnu. See the comment on `default` in Cargo.toml and \
-             docs/adrs/2026-11-08-local-embed-is-opt-in.md.\n\
+             docs/trackers/ledgers/adr/2026-11-23-local-embed-is-opt-in-the-onnx-backends-stay-out-of-the.md.\n\
              If you are reversing that decision, the doc comment on this test lists what \
              must change with it."
         );

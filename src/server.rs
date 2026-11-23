@@ -14722,7 +14722,7 @@ mod guide_hint_tests {
     /// Unlike the `_meta` tier, this path is **live**: measured 2026-09-14, a
     /// subagent's `PreToolUse` payload carries `agent_id` and `agent_type` while a
     /// parent's carries neither, so a companion hook can stamp a conversation-unique
-    /// token today. See `docs/adrs/2026-09-14-a-subagent-is-a-principal.md`.
+    /// token today. See `docs/trackers/ledgers/adr/2026-11-23-a-subagent-is-a-principal-its-identity-is-the-session-id.md`.
     #[tokio::test]
     async fn a_principal_stamped_into_the_arguments_rearms_the_ledger_once() {
         async fn call(server: &CodeScoutServer, principal: Option<&str>) -> Vec<String> {

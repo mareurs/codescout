@@ -33,7 +33,7 @@
 # which is F-6's own defect reproduced inside its own guard. So this script fetches
 # first, and when the fetch FAILS it refuses to answer rather than passing the stale
 # reading through. A zero from a ref nobody refreshed is "not looked at", never
-# "not behind" — `docs/adrs/2026-08-27-negative-results-name-their-scope.md`.
+# "not behind" — `docs/trackers/ledgers/adr/2026-11-23-a-negative-result-names-the-scope-it-examined-and-stays.md`.
 #
 # WHAT IT DOES NOT CHECK, said plainly so the green is not read as wider than it is:
 # whether the working tree equals origin. It answers "does my HEAD contain what origin has?"

@@ -1076,7 +1076,7 @@ def main() -> int:
     print(f"TOPIC: {args.topic}   sessions with >=1 injection: {n}")
     print(f"guide on disk NOW: {total_bytes:,} B across {len(sizes)} sections")
     # Name the rule-set's scope on EVERY run, not only when it is empty. Per
-    # docs/adrs/2026-08-27-negative-results-name-their-scope.md: a zero that is
+    # docs/trackers/ledgers/adr/2026-11-23-a-negative-result-names-the-scope-it-examined-and-stays.md: a zero that is
     # suspicious must name the scope examined. An unruled section reports zero
     # engagement whatever the sessions did, so the reader needs the denominator of
     # RULES beside the denominator of bytes.

@@ -17,7 +17,7 @@ use crate::tools::RecoverableError;
 /// `p` of box `k``), in place, so its guidance, extras and any context around it survive. Any other
 /// error passes through unchanged. The section functions never see their scope, so a refusal of
 /// theirs names only the section; this puts where they looked on it (the ADR
-/// `docs/adrs/2026-08-27-negative-results-name-their-scope.md`, mechanism 3).
+/// `docs/trackers/ledgers/adr/2026-11-23-a-negative-result-names-the-scope-it-examined-and-stays.md`, mechanism 3).
 pub(crate) fn in_scope(scope: &str, mut e: anyhow::Error) -> anyhow::Error {
     if let Some(refusal) = e.downcast_mut::<RecoverableError>() {
         refusal.message = format!("in {scope}: {}", refusal.message);

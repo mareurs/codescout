@@ -3647,7 +3647,7 @@ fn param_aliases_defaults_to_empty_so_a_tool_opts_in() {
 // ---- Task 3: wiring `normalize_params`/`correction_notice` into `call_content` ----
 //
 // .superpowers/sdd/2026-09-10-parameter-alias-collapse/task-3-brief.md,
-// docs/adrs/2026-07-10-repair-and-continue-input-handling.md § Amendment 2026-09-10.
+// docs/trackers/ledgers/adr/2026-11-23-a-tool-repairs-an-input-with-one-correct-reading-runs-it-and.md § Amendment 2026-09-10.
 
 /// A tool that declares an alias, echoes what `call()` actually received, and can
 /// be switched between the two OutputForms and a large payload. One fixture for

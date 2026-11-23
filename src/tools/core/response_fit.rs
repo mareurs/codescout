@@ -5,7 +5,7 @@
 //! `Tool::call_content` judges. A body measured in raw bytes, or a response measured before its
 //! last keys were added, is a different thing, and every tool that did that returned a response
 //! `call_content` then buffered a second time (see
-//! `docs/adrs/2026-10-07-one-measure-of-the-delivered-response.md`).
+//! `docs/trackers/ledgers/adr/2026-11-23-one-measure-of-the-delivered-response-outside-core-an-inline.md`).
 //!
 //! Code that decides "inline or buffered" builds the response it would return and asks one of
 //! these three questions of it:

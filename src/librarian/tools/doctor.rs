@@ -8952,7 +8952,7 @@ fn scan_unterminated_fence(
 /// `claim_unresolvable_here` is a separate check rather than a flavour of dead: it needs a
 /// different fix, and on any second machine EVERY foreign claim lands there, so reporting
 /// those as dead would be a confident wrong answer at scale. Per
-/// `docs/adrs/2026-08-27-negative-results-name-their-scope.md` it names the directories it
+/// `docs/trackers/ledgers/adr/2026-11-23-a-negative-result-names-the-scope-it-examined-and-stays.md` it names the directories it
 /// searched.
 ///
 /// **`claim_without_claimant` is a fourth CHECK, not a fourth liveness bucket.** A `taken`
@@ -9107,7 +9107,7 @@ fn scan_claim_liveness(
                 // is empty on any host with no `.claude*` directory (a CI runner, a
                 // container, a second machine), and the old `({searched})` rendered
                 // "… on this machine ()." — an empty parenthetical, in the one check that
-                // cites `docs/adrs/2026-08-27-negative-results-name-their-scope.md` by
+                // cites `docs/trackers/ledgers/adr/2026-11-23-a-negative-result-names-the-scope-it-examined-and-stays.md` by
                 // name. An unnamed scope is exactly what that ADR forbids.
                 let scope_desc = if profiles_searched.is_empty() {
                     "no Claude Code session registries (`<home>/.claude*/sessions`) exist on \

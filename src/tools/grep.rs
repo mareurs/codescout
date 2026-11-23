@@ -21,7 +21,7 @@ const DEFAULT_WALK_BUDGET_MS: u64 = 20_000;
 
 /// The walk's clock. `expired` is polled once per walk entry; when it fires the walk
 /// stops and `cut_notice` names where and why, so a partial result never reads as a
-/// complete one (docs/adrs/2026-08-27-negative-results-name-their-scope.md).
+/// complete one (docs/trackers/ledgers/adr/2026-11-23-a-negative-result-names-the-scope-it-examined-and-stays.md).
 struct WalkClock {
     start: std::time::Instant,
     budget: std::time::Duration,

@@ -79,7 +79,7 @@ pub struct UsageRecorder {
     /// and every client without the companion installed, and the two are not
     /// distinguishable here. The ADR accepts that plugin dependency as a product
     /// decision, so this degrades to the previous behaviour rather than erroring.
-    /// docs/adrs/2026-09-14-a-subagent-is-a-principal.md
+    /// docs/trackers/ledgers/adr/2026-11-23-a-subagent-is-a-principal-its-identity-is-the-session-id.md
     agent_id: Option<String>,
     /// The `claudecode/toolUseId` the server read from this request's `_meta`, if any.
     /// Record-only — see `db::MeasurementLinkage`.

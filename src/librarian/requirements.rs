@@ -1,6 +1,6 @@
 //! Write-time requirements for artifacts of a kind, read from the project's own policy file.
 //!
-//! Decision: `docs/adrs/2026-10-16-a-rule-lives-where-the-agent-already-acts.md`. A rule an agent must
+//! Decision: `docs/conventions/changing-an-enforcement-gate.md`. A rule an agent must
 //! follow belongs in the write path, as a refusal that carries its own remedy, not in a document the
 //! agent has to remember. The mechanism is generic and lives here. The POLICY is data, in
 //! [`REQUIREMENTS_REL`], so a project that has no such file is not touched at all.

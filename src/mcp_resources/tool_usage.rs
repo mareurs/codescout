@@ -546,7 +546,7 @@ mod tests {
         // Negative control: the scope belongs to the tool_calls readers. A
         // resource that never reads tool_calls must not claim it, or the field
         // would be noise attached to everything and stop being read
-        // (docs/adrs/2026-08-27-negative-results-name-their-scope.md, clause 2).
+        // (docs/trackers/ledgers/adr/2026-11-23-a-negative-result-names-the-scope-it-examined-and-stays.md, clause 2).
         let guide = crate::mcp_resources::tool_guide::ToolGuideProvider::new(vec![]);
         let ResourceBytes::Text(text) = guide.read("doc://codescout-tool-guide").await.unwrap()
         else {

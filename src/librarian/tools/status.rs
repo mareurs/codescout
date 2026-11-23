@@ -61,7 +61,7 @@ pub async fn call(ctx: &ToolContext, _args: Value) -> Result<Value> {
     // Negative results name their scope. An empty `running` is the answer a
     // reader is most likely to over-trust, and there are two ways it is true
     // while a reindex really is running — neither of them visible from here.
-    // docs/adrs/2026-08-27-negative-results-name-their-scope.md
+    // docs/trackers/ledgers/adr/2026-11-23-a-negative-result-names-the-scope-it-examined-and-stays.md
     let note = if !running.is_empty() {
         format!(
             "{} reindex run(s) publishing progress. Compare `done` across two calls — \

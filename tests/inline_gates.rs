@@ -1,4 +1,4 @@
-//! Source gate for ADR-2026-10-07 (`docs/adrs/2026-10-07-one-measure-of-the-delivered-response.md`):
+//! Source gate for ADR-2026-10-07 (`docs/trackers/ledgers/adr/2026-11-23-one-measure-of-the-delivered-response-outside-core-an-inline.md`):
 //! every inline-or-buffered decision OUTSIDE `src/tools/core/` that is made on a length the
 //! caller computed must say what unit that length is in.
 //!

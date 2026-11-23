@@ -51,7 +51,7 @@ pub(crate) const HEADINGS_HARD_CAP: usize = 40;
 /// body travels JSON-escaped inside a larger object, so every tool that gated on its raw body
 /// returned a response `call_content` then buffered a second time. Outside `core`, decide with
 /// `response_fits`, `response_room` or `body_alone_overflows` (module `response_fit`; see
-/// `docs/adrs/2026-10-07-one-measure-of-the-delivered-response.md`). `call_content` and the
+/// `docs/trackers/ledgers/adr/2026-11-23-one-measure-of-the-delivered-response-outside-core-an-inline.md`). `call_content` and the
 /// backstop use it on a string they have already serialized, which is a delivered response.
 #[cfg(not(test))]
 pub(super) fn exceeds_inline_limit(text: &str) -> bool {
@@ -666,7 +666,7 @@ fn annotate_write_root(val: &mut Value, root: &std::path::Path) {
 /// `call_content` refuses to clone its own input is that `edit_file`/`create_file`
 /// carry whole file bodies. A path is bounded, is already half-present as
 /// `wrote_to`, and tells the caller where the write landed. See
-/// `docs/adrs/2026-08-31-write-responses-name-the-path-they-wrote.md`.
+/// `docs/trackers/ledgers/adr/2026-11-23-a-write-response-names-the-path-it-wrote.md`.
 ///
 /// Keyed by absoluteness rather than always `abs_path`, because
 /// `names_path_containing` scans both and a relative path filed under `abs_path`
@@ -701,7 +701,7 @@ fn annotate_write_path(val: &mut Value, path: &str) {
 ///
 /// **Why nested under a dedicated key rather than merged key-by-key.** `c` is shaped
 /// `{params, hint}` (Ruling 9 of
-/// `docs/adrs/2026-07-10-repair-and-continue-input-handling.md`), deliberately
+/// `docs/trackers/ledgers/adr/2026-11-23-a-tool-repairs-an-input-with-one-correct-reading-runs-it-and.md`), deliberately
 /// mirroring `find.rs`'s `{filter, hint}` — one field name, one concept. That shared
 /// shape is why a flat per-key insert is wrong: `hint` collides with every in-tree
 /// writer of `corrections` (`find.rs`, and any future one following the convention),
@@ -972,7 +972,7 @@ impl ToolContext {
     /// identical for a parent and every subagent it spawns.
     ///
     /// To identify the calling principal, use the agent id the companion
-    /// injects per call — `docs/adrs/2026-09-14-a-subagent-is-a-principal.md`.
+    /// injects per call — `docs/trackers/ledgers/adr/2026-11-23-a-subagent-is-a-principal-its-identity-is-the-session-id.md`.
     /// A subagent's `PreToolUse` payload carries `agent_id` and `agent_type`;
     /// a parent's carries neither, measured 2026-09-14.
     pub fn client_can_spawn_subagents(&self) -> bool {
@@ -1826,7 +1826,7 @@ pub trait Tool: Send + Sync {
         // entirely if normalization ran later. Mutates `input` in place: never
         // clone `input` itself, which for `create_file`/`edit_file` carries a
         // whole file body.
-        // docs/adrs/2026-07-10-repair-and-continue-input-handling.md § Amendment 2026-09-10.
+        // docs/trackers/ledgers/adr/2026-11-23-a-tool-repairs-an-input-with-one-correct-reading-runs-it-and.md § Amendment 2026-09-10.
         let aliases = self.param_aliases();
         // Snapshot the raw value under each alias key BEFORE normalization can
         // remove it. This is needed only for the ambiguous-write escalation

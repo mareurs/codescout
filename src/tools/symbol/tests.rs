@@ -8925,7 +8925,7 @@ async fn edit_code_accepts_the_sibling_tools_names_for_symbol_and_body() {
 /// This test used to also assert that the SCHEMA prose (the `symbol` and `body`
 /// property descriptions) named `name_path` / `content` — "so a caller can
 /// discover them without first triggering a refusal." Amendment 2026-09-10 to
-/// `docs/adrs/2026-07-10-repair-and-continue-input-handling.md` did not FORBID that
+/// `docs/trackers/ledgers/adr/2026-11-23-a-tool-repairs-an-input-with-one-correct-reading-runs-it-and.md` did not FORBID that
 /// mention — the alias name sat in a trailing sentence inside the canonical
 /// property's OWN description, never as a separate schema property, so
 /// `required: ["symbol", "action"]` stayed true throughout and no top-level

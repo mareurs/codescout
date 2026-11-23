@@ -180,7 +180,7 @@ fn guard_with_oracle(
         // The `stamped` arm carried the empty string until 2026-09-01, so the one
         // reason most likely to fire UNINTENDED was also the only one that did not say
         // why. A refusal is a negative result, and
-        // `docs/adrs/2026-08-27-negative-results-name-their-scope.md` requires it to
+        // `docs/trackers/ledgers/adr/2026-11-23-a-negative-result-names-the-scope-it-examined-and-stays.md` requires it to
         // name its scope. Naming the mechanism is also what lets a reader judge whether
         // the refusal is protecting anything on THIS file.
         " (stamped — it carries a librarian `id:`, so its frontmatter is catalog-indexed \
@@ -727,7 +727,7 @@ mod tests {
     /// `kind` — measured that day: 57 of 120 tracked files under `docs/trackers/` and
     /// 206 across `docs/issues/` carry a stamp, a population selected by creation
     /// route rather than by any property of the file. A refusal is a negative result
-    /// and `docs/adrs/2026-08-27-negative-results-name-their-scope.md` requires it to
+    /// and `docs/trackers/ledgers/adr/2026-11-23-a-negative-result-names-the-scope-it-examined-and-stays.md` requires it to
     /// name its scope.
     ///
     /// The load-bearing fixture detail: the frontmatter carries an `id:` and **nothing
@@ -874,7 +874,7 @@ mod tests {
     /// Without this, the narrowing is invisible to the caller it was made for: they hit
     /// a refusal on a frontmatter write and have no way to learn that the read and the
     /// body edit they gave up on would both have worked. That is the shape
-    /// `docs/adrs/2026-08-27-negative-results-name-their-scope.md` is about — a negative
+    /// `docs/trackers/ledgers/adr/2026-11-23-a-negative-result-names-the-scope-it-examined-and-stays.md` is about — a negative
     /// result that under-claims its own scope.
     #[test]
     fn the_stamped_hint_names_the_catalog_route_and_says_body_edits_are_allowed() {

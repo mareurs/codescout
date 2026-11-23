@@ -217,7 +217,7 @@ jobs:
   # path)` and the librarian catalog is machine-wide, so a runner mints different ids
   # from every id the docs cite and can never resolve them — measured 2026-09-14, a
   # clone at a second path reported 50+ dead where the authors' path reported 9
-  # (docs/adrs/2026-09-14-an-id-keyed-on-an-absolute-path-cannot-be-checked-off-the-machine.md).
+  # (docs/trackers/ledgers/adr/2026-11-23-a-dead-artifact-id-citation-is-refused-at-commit-time-on-the.md).
   # The check therefore lives in pre-commit, on a developer machine.
   #
   # What THIS job can still verify is the half that is not about resolution: which
@@ -1107,7 +1107,7 @@ jobs:
   # `usage.db` (gitignored, absent on a clean checkout -- the probe already treats a
   # missing one as "unmeasured, not zero") or on any machine-local librarian catalog
   # (`id = sha256(abs_path)` would mint different ids per runner anyway, per
-  # docs/adrs/2026-09-14-an-id-keyed-on-an-absolute-path-cannot-be-checked-off-the-machine.md,
+  # docs/trackers/ledgers/adr/2026-11-23-a-dead-artifact-id-citation-is-refused-at-commit-time-on-the.md,
   # but this check never reads the catalog). Verified directly: with LIBRARIAN_WORKSPACE
   # and LIBRARIAN_DB both unset and HOME pointed at a fresh empty directory, the probe
   # still lists tools and reports zero unmodelled fields. The seed step below matches

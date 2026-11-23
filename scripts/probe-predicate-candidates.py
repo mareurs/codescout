@@ -148,8 +148,9 @@ def grep_zero(out_json: str | None) -> bool:
 def pattern_is_pathish(inp) -> bool:
     """Does the grep pattern look like it is reaching for a path?
 
-    The ADR this would mechanise (docs/adrs/2026-08-27-negative-results-name-
-    their-scope.md) is about a zero whose SCOPE is suspect. A pattern carrying
+    The ADR this would mechanise
+    (docs/trackers/ledgers/adr/2026-11-23-a-negative-result-names-the-scope-it-examined-and-stays.md)
+    is about a zero whose SCOPE is suspect. A pattern carrying
     a separator or glob metacharacter is the cheap tell.
     """
     if not isinstance(inp, dict):

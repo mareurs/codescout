@@ -167,7 +167,7 @@ fn compacted_fits(
 /// genuinely wanted substitution and got it emits no such marker, so this cannot fire on
 /// working substitution — and no repair is attempted, per the repair-and-continue rule that
 /// a write must never have its target guessed
-/// (`docs/adrs/2026-07-10-repair-and-continue-input-handling.md`).
+/// (`docs/trackers/ledgers/adr/2026-11-23-a-tool-repairs-an-input-with-one-correct-reading-runs-it-and.md`).
 ///
 /// See `docs/issues/archive/2026-08-16-run-command-backticks-substituted-in-quoted-message.md`.
 /// Name an empty test selection, which libtest reports with the same word and the same exit

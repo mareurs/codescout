@@ -1,6 +1,6 @@
 # Write-time requirements for artifacts, enforced by `doc(action="create")`.
 # Mechanism: `src/librarian/requirements.rs`. Why the rule is here and not in a document:
-# `docs/adrs/2026-10-16-a-rule-lives-where-the-agent-already-acts.md`.
+# `docs/conventions/changing-an-enforcement-gate.md`.
 #
 # This file is deliberately NOT part of `librarian.toml`. That file is parsed with
 # `deny_unknown_fields`, so a new table in it would break every session on an older server binary.

@@ -1297,7 +1297,7 @@ pub struct PendingIndexRow {
     /// Existing line to insert the row immediately AFTER. Explicit, never
     /// inferred: for a newest-first table this is the separator (`|---|---|`).
     /// Same law as [`PendingSection::anchor_heading`]
-    /// (`docs/adrs/2026-07-10-repair-and-continue-input-handling.md`) \u2014 a wrong
+    /// (`docs/trackers/ledgers/adr/2026-11-23-a-tool-repairs-an-input-with-one-correct-reading-runs-it-and.md`) \u2014 a wrong
     /// guess about placement on a WRITE needs manual repair.
     pub after_line: RowAnchor,
 }
@@ -1306,7 +1306,7 @@ pub struct PendingIndexRow {
 ///
 /// **Both variants name an EXPLICIT target; neither infers one.** That distinction is
 /// the whole reason this is an enum rather than `Option<String>`:
-/// `docs/adrs/2026-07-10-repair-and-continue-input-handling.md` § *The boundary*
+/// `docs/trackers/ledgers/adr/2026-11-23-a-tool-repairs-an-input-with-one-correct-reading-runs-it-and.md` § *The boundary*
 /// permits accepting an explicit write target and forbids guessing one, and
 /// `None` would have re-admitted exactly the state [`PendingIndexRow`]'s own doc
 /// says must stay unrepresentable — a row with no anchor at all.
@@ -1347,7 +1347,7 @@ pub struct PendingSection {
     /// Existing heading to insert BEFORE. Required rather than optional: a wrong
     /// guess about placement on a WRITE needs manual repair, and this project's
     /// input-handling law is that writes accept an explicit target and never infer
-    /// one (`docs/adrs/2026-07-10-repair-and-continue-input-handling.md`).
+    /// one (`docs/trackers/ledgers/adr/2026-11-23-a-tool-repairs-an-input-with-one-correct-reading-runs-it-and.md`).
     pub anchor_heading: String,
     /// Optional index-table row, written in the same `fs::write` as the section.
     /// `None` leaves the ledger's table alone, which is correct for the 28 of 49
@@ -1689,7 +1689,7 @@ fn free_prefix_suggestions(
 ///
 /// **Declared, never derived, and that is the whole point.** Locating the block by
 /// matching `render_template`'s static header instead would be auto-*guessing* a
-/// write target, which `docs/adrs/2026-07-10-repair-and-continue-input-handling.md`
+/// write target, which `docs/trackers/ledgers/adr/2026-11-23-a-tool-repairs-an-input-with-one-correct-reading-runs-it-and.md`
 /// § *The boundary* forbids: an absent `index_after_line` is absent input, not
 /// malformed input, and that ADR reserves the teaching error for absent. The
 /// derivation is also only safe because the header happens to be unique in today's
@@ -2137,7 +2137,7 @@ pub fn allocate_entry_id(
 /// Errors when the anchor is absent rather than appending somewhere plausible: a
 /// write accepts an explicit target and never infers one, and a missed anchor must
 /// abort BEFORE anything is written
-/// (`docs/adrs/2026-07-10-repair-and-continue-input-handling.md`). Returns the whole
+/// (`docs/trackers/ledgers/adr/2026-11-23-a-tool-repairs-an-input-with-one-correct-reading-runs-it-and.md`). Returns the whole
 /// document so the caller splices it into the same `fs::write` as everything else.
 fn insert_index_row(doc: &str, after_line: &str, row: &str) -> std::result::Result<String, String> {
     let needle = after_line.trim();
@@ -2417,7 +2417,7 @@ pub(crate) fn render_pending_section(id: &str, level: usize, s: &PendingSection)
     // rather than being joined by a second `**Valid:**` line, which would make the
     // malformed one authoritative under first-wins and leave the entry permanently
     // unparseable. Repair only when exactly one interpretation is correct
-    // (docs/adrs/2026-07-10-repair-and-continue-input-handling.md); a malformed date has
+    // (docs/trackers/ledgers/adr/2026-11-23-a-tool-repairs-an-input-with-one-correct-reading-runs-it-and.md); a malformed date has
     // none.
     let stamped = match crate::librarian::statements::parse_validity(prose)? {
         Some(_) => prose.to_string(),
@@ -5702,7 +5702,7 @@ mod tests {
     /// worse, not better, by reading one frontmatter block two ways. What is NOT
     /// acceptable is holding the agreement in a doc comment — this project has paid
     /// for prose-enforced co-change contracts before
-    /// (`docs/adrs/2026-07-25-embedding-transport-boundary.md`, where a duplicated
+    /// (`docs/trackers/ledgers/adr/2026-11-23-codescout-embed-owns-the-remote-dense-embedding-transport.md`, where a duplicated
     /// `reqwest` client carried "Mirrors the codescout-embed RemoteEmbedder guard" and
     /// cost 48 needlessly-compiled crates). This test is the mechanism that comment
     /// stood in for.
@@ -5849,7 +5849,7 @@ mod tests {
             "the placeholder must not survive into the file: {text}"
         );
         // Placement is explicit, never inferred — same law as `anchor_heading`
-        // (docs/adrs/2026-07-10-repair-and-continue-input-handling.md).
+        // (docs/trackers/ledgers/adr/2026-11-23-a-tool-repairs-an-input-with-one-correct-reading-runs-it-and.md).
         let sep = text.find("|----|-------|").unwrap();
         let new_row = text.find("| F-2 | second |").unwrap();
         let old_row = text.find("| F-1 | first |").unwrap();
@@ -7740,7 +7740,7 @@ mod tests {
     /// joining it with a stamped default would make the malformed line authoritative
     /// under first-wins (`parse_validity` takes the FIRST declaration), and
     /// permanently unparseable. Refusing outright is the only interpretation that has
-    /// exactly one reading (docs/adrs/2026-07-10-repair-and-continue-input-handling.md).
+    /// exactly one reading (docs/trackers/ledgers/adr/2026-11-23-a-tool-repairs-an-input-with-one-correct-reading-runs-it-and.md).
     /// Asserting the file is byte-identical pins "no id allocated, nothing written" —
     /// same shape as `a_bad_anchor_writes_nothing_at_all_not_even_the_high_water_mark`.
     #[test]

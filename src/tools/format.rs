@@ -750,7 +750,7 @@ mod tests {
     ///
     /// The marker is asserted on the `item keys:` line itself, so nothing else in the shape
     /// can satisfy it. An array of exactly 24 keys, below, must stay silent (ADR
-    /// `2026-08-27-negative-results-name-their-scope` clause 2).
+    /// `2026-11-23-a-negative-result-names-the-scope-it-examined-and-stays` clause 2).
     #[test]
     fn describe_payload_shape_counts_item_keys_past_the_cap() {
         let item_of = |n: usize| {
@@ -821,7 +821,7 @@ mod tests {
         );
     }
 
-    /// The marker is for a bitten line only (ADR `2026-08-27-negative-results-name-their-scope`
+    /// The marker is for a bitten line only (ADR `2026-11-23-a-negative-result-names-the-scope-it-examined-and-stays`
     /// clause 2): a payload whose every scalar fits, plus fields that are not scalars at all
     /// (an array, a null, an empty object), reports nothing — a marker on every payload
     /// stops being read.
