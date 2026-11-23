@@ -4,14 +4,15 @@ status: accepted
 title: The mux is the single owner of a workspace's language-server index
 anchors:
 - src/lsp/manager.rs#reap_orphan_index_holder sha256:d2f0f62a336851f43b00c3dfa93e70244878e0ea78c2d862670c804136176a0c
+- src/lsp/mux/process.rs#run sha256:cd555ad9d24649ef36784b6cebcf9db697f40c514f1c7daa3f0657e701bd62d7
 - src/lsp/mux/process.rs#kill_process_group sha256:0cf660f7a3faa4468e7bb32c0bde19b7e2e7c830259934c47e647f8d748ebdb9
 - src/lsp/manager.rs#LspManager/get_or_start sha256:3d93196513f34f7eba72a8e81e2125280a58f150dc06b65bf291c28821ac9f54
-- src/lsp/mux/mod.rs sha256:7735496d1094b56a926bc5157b491b3553682df688375d9a05cadd69139cd2bd
 confidence: high
 created: 2026-11-23
 entry_kind: decision
 log:
 - '2026-11-23 accepted created codescout:85b4e250-2773-4d70-a678-6ed309250f04'
+- '2026-11-23 accepted confirmed codescout:85b4e250-2773-4d70-a678-6ed309250f04'
 source: migrated from docs/adrs/2026-06-11-mux-single-owner-invariant.md on 2026-11-23
 status_since: 2026-11-23
 ---
