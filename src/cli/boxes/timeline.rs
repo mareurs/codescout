@@ -833,22 +833,79 @@ fn resolve_entry(views: &[BoxView<'_>], wanted: &str, scope: &str) -> Result<Key
             plural(all.len(), "decision")
         )),
         many => {
+            let twin = |h: &Held<'_>| many.iter().filter(|o| o.doc.key == h.doc.key).count() > 1;
             let shown: Vec<String> = many
                 .iter()
                 .take(TIE_LIST)
-                .map(|h| format!("{}  {}", h.doc.key, clipped(&h.meta.title)))
+                .map(|h| {
+                    // Two decisions of one key are told apart by their file and box.
+                    let name = match (twin(h), h.doc.placement.as_ref()) {
+                        (true, Some(p)) => format!("{} (box {})", h.doc.rel_path, p.collection),
+                        (true, None) => h.doc.rel_path.clone(),
+                        (false, _) => h.doc.key.to_string(),
+                    };
+                    format!("{name}  {}", clipped(&h.meta.title))
+                })
                 .collect();
             let more = match many.len().saturating_sub(TIE_LIST) {
                 0 => String::new(),
                 n => format!("; and {n} more"),
             };
+            let remedy = if many.iter().any(|h| twin(h)) {
+                "one key names several files: rename one of them so that its key is its own"
+            } else {
+                "name one by more of its key"
+            };
             Err(format!(
-                "{wanted:?} fits {} decisions equally well: {}{more}; name one by more of its key",
+                "{wanted:?} fits {} decisions equally well: {}{more}; {remedy}",
                 many.len(),
                 shown.join("; ")
             ))
         }
     }
+}
+
+/// The repo-relative paths of the decisions among the loaded documents that `key` names, in path
+/// order, each with the key of its box. A key that a plan or a spec shares names that file too,
+/// but a file that is no decision is not listed.
+fn decision_paths_named(set: &DocSet, key: &Key) -> Vec<(String, String)> {
+    let paths = match set.index.resolve(key) {
+        load::Resolution::One(path) => vec![path],
+        load::Resolution::Many(paths) => paths,
+        load::Resolution::None => Vec::new(),
+    };
+    paths
+        .into_iter()
+        .filter_map(|path| set.docs.get(path))
+        .filter(|doc| DocSet::is_decision(doc))
+        .map(|doc| {
+            let collection = doc
+                .placement
+                .as_ref()
+                .map_or_else(|| "-".to_string(), |p| p.collection.to_string());
+            (doc.rel_path.clone(), collection)
+        })
+        .collect()
+}
+
+/// The refusal of a key that names more than one decision of the loaded documents, with each
+/// colliding file and its box. A chain follows one decision, and `judge::chain` stops silently at
+/// a key that names two, so the command refuses where the walk would give a wrong answer.
+fn refuse_a_shared_key(set: &DocSet, key: &Key) -> Result<(), String> {
+    let named = decision_paths_named(set, key);
+    if named.len() < 2 {
+        return Ok(());
+    }
+    let files: Vec<String> = named
+        .iter()
+        .map(|(path, collection)| format!("{path} (box {collection})"))
+        .collect();
+    Err(format!(
+        "the key `{key}` names {} decisions: {}; a chain follows one decision, so rename one of \
+         the files so that its key is its own, then repeat the call",
+        named.len(),
+        files.join(", ")
+    ))
 }
 
 /// `timeline`: the history of the decisions of the box `key` (`None`: of every box, archived
@@ -873,6 +930,9 @@ pub fn timeline(root: &Path, key: Option<&str>, args: &[String], json: bool) -> 
                 Ok(entry) => entry,
                 Err(why) => return Ok(not_shown(json, &why)),
             };
+            if let Err(why) = refuse_a_shared_key(&set, &entry) {
+                return Ok(not_shown(json, &why));
+            }
             let chain = judge::chain(&set, &entry);
             let items: Vec<Item> = judge::items(&set, None, opts.since)
                 .into_iter()
@@ -1653,5 +1713,93 @@ mod tests {
             none.contains("no decision matches \"zzz\"") && none.contains("2 decisions"),
             "{none}"
         );
+    }
+    #[test]
+    fn two_decisions_of_one_key_are_told_apart_by_their_file_and_box() {
+        let docs = set(&[
+            (
+                path("a", "2026-11-01-twin"),
+                decision("Twin of a", "open", "2026-11-01", "", ""),
+            ),
+            (
+                path("b", "2026-11-01-twin"),
+                decision("Twin of b", "open", "2026-11-03", "", ""),
+            ),
+            (
+                path("b", "2026-11-02-other"),
+                decision("Other", "open", "2026-11-02", "", ""),
+            ),
+        ]);
+        let views = box_views(&docs, None);
+        let tie = resolve_entry(&views, "2026-11-01-twin", "every box").unwrap_err();
+        for named in [
+            "docs/trackers/streams/a/2026-11-01-twin.md (box a)  Twin of a",
+            "docs/trackers/streams/b/2026-11-01-twin.md (box b)  Twin of b",
+            "rename one of them",
+        ] {
+            assert!(tie.contains(named), "{named}: {tie}");
+        }
+        // A tie between different keys is still told apart by the keys.
+        let more = set(&[
+            (
+                path("a", "2026-12-01-p"),
+                decision("P", "open", "2026-12-01", "", ""),
+            ),
+            (
+                path("b", "2026-12-02-q"),
+                decision("Q", "open", "2026-12-02", "", ""),
+            ),
+        ]);
+        let tie = resolve_entry(&box_views(&more, None), "2026-12-0", "every box").unwrap_err();
+        assert!(
+            tie.contains("2026-12-02-q  Q") && tie.contains("name one by more of its key"),
+            "{tie}"
+        );
+    }
+
+    // mutation: the shared-key refusal looks at the decisions the box holds, so a `--box` scope
+    // hides the twin of another box.
+    #[test]
+    fn a_key_that_two_decisions_of_the_set_share_is_refused_with_each_file_and_box() {
+        let docs = set(&[
+            (
+                path("a", "2026-11-01-twin"),
+                decision("Twin of a", "open", "2026-11-01", "", ""),
+            ),
+            (
+                path("b", "2026-11-01-twin"),
+                decision("Twin of b", "open", "2026-11-03", "", ""),
+            ),
+            (
+                "docs/plans/2026-11-02-solo.md".to_string(),
+                "---\ntitle: plan\n---\nthe plan\n".to_string(),
+            ),
+            (
+                path("a", "2026-11-02-solo"),
+                decision("Solo", "open", "2026-11-02", "", ""),
+            ),
+        ]);
+        let twin = Key::parse("2026-11-01-twin").unwrap();
+        assert_eq!(
+            decision_paths_named(&docs, &twin),
+            vec![
+                (path("a", "2026-11-01-twin"), "a".to_string()),
+                (path("b", "2026-11-01-twin"), "b".to_string()),
+            ]
+        );
+        let why = refuse_a_shared_key(&docs, &twin).unwrap_err();
+        assert!(
+            why.contains("names 2 decisions")
+                && why.contains("docs/trackers/streams/a/2026-11-01-twin.md (box a)")
+                && why.contains("docs/trackers/streams/b/2026-11-01-twin.md (box b)"),
+            "{why}"
+        );
+        // A plan that shares the stem of one decision is no second decision.
+        let solo = Key::parse("2026-11-02-solo").unwrap();
+        assert_eq!(decision_paths_named(&docs, &solo).len(), 1);
+        assert_eq!(refuse_a_shared_key(&docs, &solo), Ok(()));
+        let ghost = Key::parse("2026-11-09-ghost").unwrap();
+        assert!(decision_paths_named(&docs, &ghost).is_empty());
+        assert_eq!(refuse_a_shared_key(&docs, &ghost), Ok(()));
     }
 }

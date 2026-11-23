@@ -2995,6 +2995,64 @@ fn timeline_entry_follows_a_chain_whose_keys_are_also_plan_file_stems() {
         );
     }
 }
+/// Two boxes, `a` and `b`, that each hold a decision named `2026-11-01-twin`, and one decision of
+/// `a` that no chain reaches.
+fn twin_key_repo() -> Fixture {
+    let fx = repo_fixture();
+    put(&fx, "docs/trackers/ledgers/a/readme.md", DECISION_BOX);
+    put(&fx, "docs/trackers/ledgers/b/readme.md", DECISION_BOX);
+    put(
+        &fx,
+        "docs/trackers/ledgers/a/2026-11-01-twin.md",
+        &decision_file("Twin of a", "open", "2026-11-01", "", ""),
+    );
+    put(
+        &fx,
+        "docs/trackers/ledgers/b/2026-11-01-twin.md",
+        &decision_file("Twin of b", "open", "2026-11-03", "", ""),
+    );
+    commit_all(&fx);
+    fx
+}
+
+#[test]
+fn timeline_entry_refuses_a_key_that_two_decisions_of_the_repository_share() {
+    let fx = twin_key_repo();
+    // Scoped to one box, the entry is held once there, but the repository holds it twice.
+    let out = boxed(&fx, &["a", "timeline", "--entry", "2026-11-01-twin"]);
+    let shown = text(&out.stdout);
+    assert_eq!(out.status.code(), Some(2), "{shown}{}", text(&out.stderr));
+    assert!(shown.starts_with("NOT SHOWN — "), "{shown}");
+    for named in [
+        "docs/trackers/ledgers/a/2026-11-01-twin.md (box a)",
+        "docs/trackers/ledgers/b/2026-11-01-twin.md (box b)",
+    ] {
+        assert!(shown.contains(named), "{named}: {shown}");
+    }
+    let out = boxed(
+        &fx,
+        &["a", "timeline", "--entry", "2026-11-01-twin", "--json"],
+    );
+    assert_eq!(out.status.code(), Some(2));
+    let v: serde_json::Value = serde_json::from_str(&text(&out.stdout)).expect("one JSON object");
+    assert_eq!(v["shown"], false, "{v}");
+    assert!(
+        v["not_shown"]
+            .as_str()
+            .is_some_and(|r| r.contains("ledgers/b/2026-11-01-twin.md (box b)")),
+        "{v}"
+    );
+    // Across every box, the two held decisions tie, and each candidate names its box and file.
+    let out = boxed(&fx, &["timeline", "--entry", "2026-11-01-twin"]);
+    let shown = text(&out.stdout);
+    assert_eq!(out.status.code(), Some(2), "{shown}");
+    for named in [
+        "docs/trackers/ledgers/a/2026-11-01-twin.md (box a)",
+        "docs/trackers/ledgers/b/2026-11-01-twin.md (box b)",
+    ] {
+        assert!(shown.contains(named), "{named}: {shown}");
+    }
+}
 
 #[test]
 fn the_root_decisions_and_timeline_cover_every_box_and_an_archived_stream() {
