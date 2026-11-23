@@ -1,13 +1,14 @@
 ---
 kind: entry
-status: proposed
+status: dropped
 title: The slot pool removes the pins of a leased slot and the incremental state of a plain slot whose lessee is gone
+closed: 2026-11-23
 confidence: medium
 created: 2026-11-23
 entry_kind: proposal
 log:
 - '2026-11-23 proposed created codescout:8ad21061-c9f3-4a3a-8d6a-8f7d4017da16'
-revisit_by: 2026-12-07
+- '2026-11-23 proposed -> dropped codescout:8ad21061-c9f3-4a3a-8d6a-8f7d4017da16'
 status_since: 2026-11-23
 ---
 
@@ -25,3 +26,7 @@ status_since: 2026-11-23
 - Removing `incremental/` when the lease changes lessee: it throws away the state that a returning lessee at the same path, or a constant-path lessee, can use.
 
 **Revisit when:** E12 shows the first build of a new lessee slower without the old `incremental/`; a lessee returns to a path whose state step 2 removed; the plain mode is no longer used.
+
+## Closed
+
+Replaced by [[2026-11-23-a-new-lessee-of-a-plain-gate-slot-starts-without-the-old]]. E12 showed that the first build of a new lessee does not use the old incremental state, so the trigger is the change of lessee, not the loss of the lessee directory, and the title of this entry no longer fits.
