@@ -50,12 +50,13 @@ def test_frontmatter_declares_the_schema():
         k, _, v = item.partition(":")
         statuses[k.strip()] = v.strip()
     assert statuses == {
-        "proposed": "open",
+        "proposed": "deferred",
         "accepted": "open",
         "adopted": "terminal",
         "superseded": "terminal",
         "dropped": "terminal",
     }
+    assert [k for k, v in statuses.items() if v == "deferred"] == ["proposed"]
     assert fm["initial_status"] == "accepted"
     assert fm["commit"] == "new-entries"
     assert fm["key_style"] == "dated"

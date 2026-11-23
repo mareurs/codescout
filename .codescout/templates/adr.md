@@ -6,7 +6,7 @@ entry_kinds:
 - decision
 - proposal
 statuses:
-  proposed: open
+  proposed: deferred
   accepted: open
   adopted: terminal
   superseded: terminal

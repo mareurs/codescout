@@ -18,7 +18,7 @@ hot_cap: 12
 initial_status: accepted
 key_style: dated
 statuses:
-  proposed: open
+  proposed: deferred
   accepted: open
   adopted: terminal
   superseded: terminal

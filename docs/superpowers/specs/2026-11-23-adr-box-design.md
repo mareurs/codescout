@@ -78,7 +78,7 @@ Frontmatter (the builder settles the exact YAML against `src/cli/boxes/templates
 
 - `lifetime: ledger`, `singleton: false`, a one-line `summary`.
 - `entry_kinds: [decision, proposal]`.
-- `statuses`: `proposed: open`, `accepted: open`, `adopted: terminal`, `superseded: terminal`, `dropped: terminal`. `initial_status: accepted`. A proposal is filed with `--status proposed`.
+- `statuses`: `proposed: deferred`, `accepted: open`, `adopted: terminal`, `superseded: terminal`, `dropped: terminal`. `initial_status: accepted`. A proposal is filed with `--status proposed`.
 - `fields`: `confidence` (enum `high`, `medium`, `low`), `source` (scalar). `revisit_by` is a reserved entry key (`src/librarian/lifecycle/entry.rs::RESERVED`), so the template does not declare it; entries use the built-in key.
 - `commit: new-entries`, `key_style: dated`, a `hot_cap`.
 - Template frontmatter refuses unknown keys, so the line limit of finding 3 lives in the readme body (a line such as `Anchor line limit: 500.`) and `check.py` reads it there.
