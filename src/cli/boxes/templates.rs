@@ -629,6 +629,35 @@ mod tests {
             .unwrap_or_else(|| panic!("no built-in template named {name}"))
     }
 
+    /// The `sprint` template of this repository is read by `load` as a stream with its verb and the
+    /// test of the verb. A typo in its header would otherwise show up only as a `broken` line in a
+    /// listing that exits 0.
+    #[test]
+    fn the_sprint_template_of_this_repository_loads_with_its_verb() {
+        let loaded = load(Path::new(env!("CARGO_MANIFEST_DIR")));
+        assert!(
+            loaded.broken.iter().all(|(entry, _)| entry != "sprint"),
+            "{:?}",
+            loaded.broken
+        );
+        let t = loaded
+            .templates
+            .iter()
+            .find(|t| t.name == "sprint")
+            .expect("the repository has a sprint template");
+        assert_eq!(
+            (t.lifetime, t.singleton, t.origin),
+            (Lifetime::Stream, false, Origin::Repo)
+        );
+        assert_eq!(
+            t.extra["entry_kinds"],
+            serde_json::json!(["note", "decision", "invariant", "lesson", "residual", "bug"])
+        );
+        let rels: Vec<&str> = t.files.iter().map(|f| f.rel.as_str()).collect();
+        assert_eq!(rels, ["sweep.py", "tests/test_sweep.py"]);
+        assert!(t.left_out.is_empty(), "{:?}", t.left_out);
+    }
+
     #[test]
     fn the_issues_template_is_a_ledger_of_bugs_with_the_fields_of_the_spec() {
         let t = builtin_named("issues");

@@ -14,7 +14,7 @@ A heavy plan, run with subagents over many tasks, produces details that are true
    - `residual`: work this plan leaves undone.
    - `bug`: a defect found on the way.
    Write more than you think you need. The sweep decides what lasts.
-3. **End.** The last task of every plan reads: run `codescout box <key> sweep`, run each command it prints (a `lesson` needs the name of a memory file in place of `TOPIC`), then run `codescout box <key> end` and its git lines. `end` refuses while an entry is open, so nothing is dropped by forgetting.
+3. **End.** The last task of every plan reads: run `codescout box <key> sweep`, run each command it prints, then run `codescout box <key> end` and its git lines, then remove what `end` leaves (`git rm -rq .codescout/box/scripts/<key> && rm -rf .codescout/box/state/<key>`; the sweep prints the line) and commit the `git rm`. `end` refuses while an entry is open, so nothing is dropped by forgetting.
 
 ## What stays as it was
 
@@ -26,7 +26,7 @@ A heavy plan, run with subagents over many tasks, produces details that are true
 |---|---|---|
 | `decision` | `promoted` to `adr` | `promote <entry> --to adr --kind decision` |
 | `invariant` | `promoted` to `laws` | `promote <entry> --to laws --kind law` |
-| `lesson` | `promoted` to a memory file | `promote <entry> --to-file .codescout/memories/TOPIC.md` |
+| `lesson` | `promoted` to `laws` (kind `gotcha`) | `promote <entry> --to laws --kind gotcha` |
 | `residual` | `promoted` to `residuals` | `promote <entry> --to residuals --kind residual` |
 | `bug` | `promoted` to `bugs` | `promote <entry> --to bugs --kind bug` |
 | `note` | `done` | `close <entry> done` |
@@ -38,9 +38,17 @@ The table lives in `.codescout/box/templates/sprint/sweep.py` (`COMMANDS`); a ne
 Checked on 2026-11-24: each command that `sweep` prints was run against a clone of this repository, one entry of each kind. All six were accepted, and each printed the `git add` and `git commit` lines to run. Notes:
 
 - A `promote` to `adr`, `residuals` or `bugs` files the entry with the title of the source, so its key gets the suffix `-from-plan-y` (the box key) and the verb says so; `edit` changes the title.
-- `--to-file` needs a file that exists; make the memory file first.
-- `promote` passes no fields, and `residuals` and `bugs` accepted that, and `box residuals check` and `box bugs check` reported nothing.
+- `promote --to-file` writes no target: it checks that the file exists and records its path, and no text moves (`src/cli/boxes/promote.rs`). A lesson therefore goes to `laws` as a `gotcha`, a box entry that holds the text.
+- `promote` passes no fields, and `residuals` and `bugs` accepted that, and `box residuals check` and `box bugs check` reported nothing about the promoted entries (both report findings of the base that this work did not touch).
 - `box adr check` flagged the promoted `decision`: F5 (no `**Scope:**` line) and F2 (no anchors and no `**Unanchored:**` line). A sprint `decision` therefore carries both lines in its body from the start; the readme of the template says so.
+
+## In a linked worktree
+
+Give every box command `--project <main>` (the first line of `git worktree list`), as for `recon`: `codescout box --project <main> <key> sweep`. The verb reads that project, not the folder it was started in.
+
+## After `end`
+
+`end` moves the entries and leaves `.codescout/box/scripts/<key>` (the copy of the verb and its test) and `.codescout/box/state/<key>` in place; the root view reports each as `box missing`, and the gate would run its copy of the test for ever. The last task removes it (step 3). The cleanup belongs in `end`; this page carries the step until it does.
 
 ## Revisit when
 

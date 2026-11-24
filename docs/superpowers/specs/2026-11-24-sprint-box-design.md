@@ -47,7 +47,7 @@ Entry kinds and where each ends:
 | `note` | a detail true only during the sprint | `done` |
 | `decision` | a choice with its reason | `promoted` to `adr` |
 | `invariant` | a rule the change must keep | `promoted` to `laws` (kind `law`) |
-| `lesson` | something learned about the code or the tools | `promoted` to a memory file (`--to-file`) |
+| `lesson` | something learned about the code or the tools | `promoted` to `laws` (kind `gotcha`); `--to-file` writes no target, so no text would move |
 | `residual` | work this plan leaves undone | `promoted` to `residuals` |
 | `bug` | a defect found on the way | `promoted` to `bugs` |
 
@@ -78,4 +78,4 @@ During a sprint, the `reconnaissance` skill still files frictions and wins in `r
 
 ## Left to the builder
 
-The exact wording of the readme, the output format of `sweep`, the name of the convention page, and how `--to-file` names the memory file.
+The exact wording of the readme and the output format of `sweep`, and the name of the convention page.

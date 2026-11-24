@@ -34,7 +34,7 @@ File one entry per fact with `codescout box <key> add`. Write more than you thin
 - `note`: a detail true only while the plan runs, or a deviation from the plan. It ends `done`.
 - `decision`: a choice between ways, with the reason. Its body also holds a `**Scope:**` line (what it covers and what it does not) and an `**Unanchored:** <why>` line, because `adr` flags a decision without them. It ends `promoted` to `adr`.
 - `invariant`: a rule the change must keep. It ends `promoted` to `laws`.
-- `lesson`: something the code or a tool taught. It ends `promoted` to a memory file.
+- `lesson`: something the code or a tool taught. It ends `promoted` to `laws`, as a `gotcha`.
 - `residual`: work this plan leaves undone. It ends `promoted` to `residuals`.
 - `bug`: a defect found on the way. It ends `promoted` to `bugs`.
 
@@ -46,7 +46,7 @@ File one entry per fact with `codescout box <key> add`. Write more than you thin
 
 ## The last task of the plan
 
-Run `codescout box <key> sweep`. It prints, for every open entry, the command that places it. Run those commands (a `lesson` needs the name of a memory file), then run `codescout box <key> end` and the git lines it prints.
+Run `codescout box <key> sweep`. It prints, for every open entry, the command that places it. Run those commands, then run `codescout box <key> end` and the git lines it prints. `end` leaves the copy of the verb in `.codescout/box/scripts/<key>` and the state folder `.codescout/box/state/<key>`, and the root view then reports both as folders with no box: run the removal line the sweep prints, and commit the `git rm`.
 
 ## Entry template
 

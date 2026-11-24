@@ -25,7 +25,6 @@ class FakeCodescout(types.ModuleType):
         self.answer = answer
         self.error = error
         self.calls = []
-        fake = self
 
         class Box:
             def key(self):
@@ -61,7 +60,7 @@ def load(monkeypatch):
 @pytest.mark.parametrize(("kind", "command"), [
     ("decision", f"promote {KEY} --to adr --kind decision"),
     ("invariant", f"promote {KEY} --to laws --kind law"),
-    ("lesson", f"promote {KEY} --to-file .codescout/memories/TOPIC.md"),
+    ("lesson", f"promote {KEY} --to laws --kind gotcha"),
     ("residual", f"promote {KEY} --to residuals --kind residual"),
     ("bug", f"promote {KEY} --to bugs --kind bug"),
     ("note", f"close {KEY} done"),
@@ -82,7 +81,10 @@ def test_the_groups_print_in_a_fixed_order(load):
 
 def test_nothing_open_prints_the_end_command(load):
     verb, _ = load()
-    expected = [f"nothing open in {BOX}; run: codescout box {BOX} end"]
+    expected = [
+        f"nothing open in {BOX}; run: codescout box {BOX} end, "
+        f"then git rm -rq .codescout/box/scripts/{BOX} && rm -rf .codescout/box/state/{BOX}"
+    ]
     assert verb.sweep_lines(BOX, []) == expected
     assert verb.sweep_lines(BOX, [entry("note", status="done")]) == expected
 
@@ -124,8 +126,26 @@ def test_a_failed_list_is_refused(load, capsys):
     assert capsys.readouterr().out.startswith("NOT DONE — ")
 
 
-def test_the_verb_lists_through_the_core_and_writes_nothing(load, capsys):
+def test_the_verb_lists_through_the_core_and_writes_nothing(load, capsys, monkeypatch):
+    monkeypatch.delenv("CODESCOUT_PROJECT", raising=False)
     verb, fake = load(answer={"entries": [entry("decision")]})
     assert verb.main([]) == 0
     assert fake.calls == [("box", BOX, "list", "--json")]
     assert "decision (1)" in capsys.readouterr().out
+
+def test_the_verb_reads_the_box_of_the_project_it_runs_in(load, monkeypatch):
+    # The core resolves a box from the working directory unless it is told the project; a verb run
+    # as `codescout box --project <main> <key> sweep` must read <main>, not where it was started.
+    monkeypatch.setenv("CODESCOUT_PROJECT", "/p")
+    verb, fake = load(answer={"entries": []})
+    assert verb.main([]) == 0
+    assert fake.calls == [("box", "--project", "/p", BOX, "list", "--json")]
+
+
+def test_a_decision_header_names_the_lines_adr_requires(load):
+    verb, _ = load()
+    lines = verb.sweep_lines(BOX, [entry("decision")])
+    assert lines[1] == (
+        "decision (1) — adr needs a **Scope:** line and an **Unanchored:** line; "
+        "check with codescout box adr check"
+    )
