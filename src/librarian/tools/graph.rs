@@ -385,13 +385,13 @@ mod tests {
         let ctx = mk_ctx_with_root(tmp.path().to_path_buf());
         {
             let cat = ctx.catalog.lock();
-            art_upsert(&cat, &mk_row("a")).unwrap();
+            art_upsert(&cat, &mk_row("aaaaaaaaaaaaaaaa")).unwrap();
         }
 
         let intent_res = crate::librarian::tools::event_create::call(
             &ctx,
             json!({
-                "artifact_id": "a",
+                "artifact_id": "aaaaaaaaaaaaaaaa",
                 "kind": "intent",
                 "payload": {"hypothesis": "h"}
             }),
@@ -403,7 +403,7 @@ mod tests {
         let verdict_res = crate::librarian::tools::event_create::call(
             &ctx,
             json!({
-                "artifact_id": "a",
+                "artifact_id": "aaaaaaaaaaaaaaaa",
                 "kind": "verdict",
                 "payload": {"outcome": "confirmed", "summary": "ok"},
                 "resolves_intent_event_id": intent_id.clone()
@@ -413,9 +413,12 @@ mod tests {
         .unwrap();
         let verdict_id = verdict_res["event_id"].as_str().unwrap().to_string();
 
-        let res = call(&ctx, json!({"id": "a", "depth": 2, "include_events": true}))
-            .await
-            .unwrap();
+        let res = call(
+            &ctx,
+            json!({"id": "aaaaaaaaaaaaaaaa", "depth": 2, "include_events": true}),
+        )
+        .await
+        .unwrap();
 
         let nodes = res["nodes"].as_array().unwrap();
         let node_ids: Vec<String> = nodes
@@ -451,13 +454,13 @@ mod tests {
         let ctx = mk_ctx_with_root(tmp.path().to_path_buf());
         {
             let cat = ctx.catalog.lock();
-            art_upsert(&cat, &mk_row("a")).unwrap();
+            art_upsert(&cat, &mk_row("aaaaaaaaaaaaaaaa")).unwrap();
         }
 
         crate::librarian::tools::event_create::call(
             &ctx,
             json!({
-                "artifact_id": "a",
+                "artifact_id": "aaaaaaaaaaaaaaaa",
                 "kind": "intent",
                 "payload": {"hypothesis": "h"}
             }),
@@ -465,7 +468,9 @@ mod tests {
         .await
         .unwrap();
 
-        let res = call(&ctx, json!({"id": "a", "depth": 2})).await.unwrap();
+        let res = call(&ctx, json!({"id": "aaaaaaaaaaaaaaaa", "depth": 2}))
+            .await
+            .unwrap();
 
         let nodes = res["nodes"].as_array().unwrap();
         for n in nodes {

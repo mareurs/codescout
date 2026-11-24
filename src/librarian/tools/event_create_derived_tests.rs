@@ -898,3 +898,50 @@ async fn a_checkout_that_has_not_opted_in_writes_exactly_as_before() {
         "the old arm forks the main row in a worktree: {out}"
     );
 }
+
+/// R26 (T10-C1): the old arm resolves its refs on entry, so keys that reach it unresolved (the
+/// gate closed between the door and the verb, or a direct caller of `event_create::call`) resolve to
+/// the rows' ids, never used as given: the document, an `also_mutates` item and a `superseded_by`
+/// target.
+#[tokio::test]
+async fn event_create_resolves_keys_that_reach_its_old_arm_unresolved() {
+    let [not_opted, switch, _worktree] = old_arm_legs(&[(PLAN, PLAN_TEXT), (A, A_TEXT)]);
+    for leg in [&not_opted, &switch] {
+        let (label, root, ctx) = (leg.label, &leg.root, &leg.ctx);
+        let (plan, a) = (id_at(root, PLAN), id_at(root, A));
+
+        let out = super::event_create::call(
+            ctx,
+            json!({"artifact_id": "plan", "kind": "note", "payload": {"text": "direct"},
+                   "also_mutates": ["[[a]]"]}),
+        )
+        .await
+        .unwrap_or_else(|e| panic!("{label}: {e:#}"));
+        let event_id = out["event_id"].as_str().unwrap();
+        assert_eq!(
+            event_row(ctx, event_id),
+            Some((plan.clone(), "note".to_string())),
+            "{label}"
+        );
+        assert_eq!(mutates_of(ctx, event_id), vec![a.clone()], "{label}");
+
+        super::event_create::call(
+            ctx,
+            json!({"artifact_id": "[[plan]]", "kind": "superseded_by",
+                   "payload": {"target_artifact_id": "a"}}),
+        )
+        .await
+        .unwrap_or_else(|e| panic!("{label}: {e:#}"));
+        let link: (String, String) = ctx
+            .catalog
+            .lock()
+            .conn
+            .query_row(
+                "SELECT src_id, dst_id FROM artifact_link WHERE rel = 'supersedes'",
+                [],
+                |r| Ok((r.get(0)?, r.get(1)?)),
+            )
+            .unwrap();
+        assert_eq!(link, (plan, a), "{label}");
+    }
+}

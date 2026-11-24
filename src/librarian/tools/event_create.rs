@@ -681,25 +681,18 @@ pub async fn call(ctx: &ToolContext, args: Value) -> Result<Value> {
             return Ok(out);
         }
     }
-    // The old arm resolves its own refs (R26) in a context that reads the derived index, the only
-    // one whose door can leave them as typed: a hex id is only trimmed, so an id the door resolved is
-    // unchanged, and a key that reached here unresolved (the gate closed since the door) gets the old
-    // resolver's answer. Any other context's door resolved them, and a direct caller's text is used
-    // as given, as before.
-    let a = if matches!(super::derived_checkout(ctx), Ok(Some(_))) {
-        let mut args = args;
-        super::doc_ref::resolve_event_fields(ctx, &mut args)?;
-        let mut a = parse_args(args)?;
-        a.artifact_id = super::doc_ref::resolve_one(
-            ctx,
-            "id",
-            &a.artifact_id,
-            crate::librarian::catalog::cite_text::KeyUse::Write,
-        )?;
-        a
-    } else {
-        a
-    };
+    // The old arm resolves its own refs (R26): a hex id is only trimmed, so an id the door resolved
+    // is unchanged, and a key that reached here unresolved (the gate closed since the door, a direct
+    // caller) gets the old resolver's answer.
+    let mut args = args;
+    super::doc_ref::resolve_event_fields(ctx, &mut args)?;
+    let mut a = parse_args(args)?;
+    a.artifact_id = super::doc_ref::resolve_one(
+        ctx,
+        "id",
+        &a.artifact_id,
+        crate::librarian::catalog::cite_text::KeyUse::Write,
+    )?;
 
     let a = {
         let mut cat = ctx.catalog.lock();
@@ -863,12 +856,12 @@ pub(crate) mod tests {
         let ctx = mk_ctx(tmp.path().to_path_buf());
         {
             let cat = ctx.catalog.lock();
-            art_insert(&cat, &art("a1")).unwrap();
+            art_insert(&cat, &art("aaaaaaaaaaaaaaa1")).unwrap();
         }
         let result = call(
             &ctx,
             json!({
-                "artifact_id": "a1",
+                "artifact_id": "aaaaaaaaaaaaaaa1",
                 "kind": "note",
                 "payload": {"text": "hi"}
             }),
@@ -886,13 +879,13 @@ pub(crate) mod tests {
         let ctx = mk_ctx(tmp.path().to_path_buf());
         {
             let cat = ctx.catalog.lock();
-            art_insert(&cat, &art("obs-art")).unwrap();
+            art_insert(&cat, &art("0b5a000000000000")).unwrap();
         }
 
         call(
             &ctx,
             json!({
-                "artifact_id": "obs-art",
+                "artifact_id": "0b5a000000000000",
                 "kind": "note",
                 "payload": {"text": "hello observation"}
             }),
@@ -901,7 +894,7 @@ pub(crate) mod tests {
         .unwrap();
 
         let cat = ctx.catalog.lock();
-        let obs = observations::list_for_artifact(&cat, "obs-art").unwrap();
+        let obs = observations::list_for_artifact(&cat, "0b5a000000000000").unwrap();
         assert_eq!(obs.len(), 1);
         assert_eq!(obs[0].text, "hello observation");
     }
@@ -913,7 +906,7 @@ pub(crate) mod tests {
         let err = call(
             &ctx,
             json!({
-                "artifact_id": "a1",
+                "artifact_id": "aaaaaaaaaaaaaaa1",
                 "kind": "bogus",
                 "payload": {}
             }),
@@ -929,14 +922,14 @@ pub(crate) mod tests {
         let ctx = mk_ctx(tmp.path().to_path_buf());
         {
             let cat = ctx.catalog.lock();
-            art_insert(&cat, &art("a2")).unwrap();
+            art_insert(&cat, &art("aaaaaaaaaaaaaaa2")).unwrap();
         }
 
         // Write intent event
         let intent_result = call(
             &ctx,
             json!({
-                "artifact_id": "a2",
+                "artifact_id": "aaaaaaaaaaaaaaa2",
                 "kind": "intent",
                 "payload": {"hypothesis": "X causes Y"}
             }),
@@ -949,7 +942,7 @@ pub(crate) mod tests {
         let verdict_result = call(
             &ctx,
             json!({
-                "artifact_id": "a2",
+                "artifact_id": "aaaaaaaaaaaaaaa2",
                 "kind": "verdict",
                 "payload": {"outcome": "confirmed"},
                 "resolves_intent_event_id": intent_id
@@ -975,14 +968,14 @@ pub(crate) mod tests {
         let ctx = mk_ctx(tmp.path().to_path_buf());
         {
             let cat = ctx.catalog.lock();
-            art_insert(&cat, &art("a3")).unwrap();
+            art_insert(&cat, &art("aaaaaaaaaaaaaaa3")).unwrap();
         }
 
         // Write intent event
         let intent_result = call(
             &ctx,
             json!({
-                "artifact_id": "a3",
+                "artifact_id": "aaaaaaaaaaaaaaa3",
                 "kind": "intent",
                 "payload": {"hypothesis": "P implies Q"}
             }),
@@ -995,7 +988,7 @@ pub(crate) mod tests {
         call(
             &ctx,
             json!({
-                "artifact_id": "a3",
+                "artifact_id": "aaaaaaaaaaaaaaa3",
                 "kind": "verdict",
                 "payload": {"outcome": "refuted"},
                 "resolves_intent_event_id": intent_id
@@ -1008,7 +1001,7 @@ pub(crate) mod tests {
         let err = call(
             &ctx,
             json!({
-                "artifact_id": "a3",
+                "artifact_id": "aaaaaaaaaaaaaaa3",
                 "kind": "verdict",
                 "payload": {"outcome": "confirmed"},
                 "resolves_intent_event_id": intent_id
@@ -1025,16 +1018,16 @@ pub(crate) mod tests {
         let ctx = mk_ctx(tmp.path().to_path_buf());
         {
             let cat = ctx.catalog.lock();
-            art_insert(&cat, &art("src-art")).unwrap();
-            art_insert(&cat, &art("dst-art")).unwrap();
+            art_insert(&cat, &art("5c00000000000000")).unwrap();
+            art_insert(&cat, &art("d500000000000000")).unwrap();
         }
 
         call(
             &ctx,
             serde_json::json!({
-                "artifact_id": "src-art",
+                "artifact_id": "5c00000000000000",
                 "kind": "superseded_by",
-                "payload": {"target_artifact_id": "dst-art"}
+                "payload": {"target_artifact_id": "d500000000000000"}
             }),
         )
         .await
@@ -1046,7 +1039,7 @@ pub(crate) mod tests {
             .lock()
             .conn
             .query_row(
-                "SELECT count(*) FROM artifact_link WHERE src_id='src-art' AND dst_id='dst-art' AND rel='supersedes'",
+                "SELECT count(*) FROM artifact_link WHERE src_id='5c00000000000000' AND dst_id='d500000000000000' AND rel='supersedes'",
                 [],
                 |r| r.get(0),
             )
@@ -1064,7 +1057,7 @@ pub(crate) mod tests {
         let err = call(
             &ctx,
             json!({
-                "artifact_id": "a1",
+                "artifact_id": "aaaaaaaaaaaaaaa1",
                 "kind": "bogus",
                 "payload": {}
             }),
@@ -1083,13 +1076,13 @@ pub(crate) mod tests {
         let ctx = mk_ctx(tmp.path().to_path_buf());
         {
             let cat = ctx.catalog.lock();
-            art_insert(&cat, &art("a-tx")).unwrap();
+            art_insert(&cat, &art("a7f0000000000000")).unwrap();
         }
         INJECT_FAIL_AFTER_EVENT_INSERT.with(|c| c.set(true));
         let err = call(
             &ctx,
             json!({
-                "artifact_id": "a-tx",
+                "artifact_id": "a7f0000000000000",
                 "kind": "note",
                 "payload": {"text": "should roll back"}
             }),
@@ -1105,7 +1098,7 @@ pub(crate) mod tests {
         let count: i64 = cat
             .conn
             .query_row(
-                "SELECT count(*) FROM events WHERE artifact_id='a-tx'",
+                "SELECT count(*) FROM events WHERE artifact_id='a7f0000000000000'",
                 [],
                 |r| r.get(0),
             )
@@ -1128,7 +1121,7 @@ pub(crate) mod tests {
         let ctx = mk_ctx(tmp.path().to_path_buf());
         {
             let cat = ctx.catalog.lock();
-            art_insert(&cat, &art("a-inp")).unwrap();
+            art_insert(&cat, &art("a1a0000000000000")).unwrap();
         }
         let inputs = json!([
             {"kind": "doc", "ref": "spec/foo.md"},
@@ -1137,7 +1130,7 @@ pub(crate) mod tests {
         let result = call(
             &ctx,
             json!({
-                "artifact_id": "a-inp",
+                "artifact_id": "a1a0000000000000",
                 "kind": "intent",
                 "payload": {"hypothesis": "X works", "inputs": inputs.clone()}
             }),
@@ -1168,7 +1161,7 @@ pub(crate) mod tests {
         let ctx = std::sync::Arc::new(mk_ctx(tmp.path().to_path_buf()));
         {
             let cat = ctx.catalog.lock();
-            art_insert(&cat, &art("conc")).unwrap();
+            art_insert(&cat, &art("c0c0000000000000")).unwrap();
         }
         let c1 = ctx.clone();
         let c2 = ctx.clone();
@@ -1176,7 +1169,7 @@ pub(crate) mod tests {
             call(
                 &c1,
                 json!({
-                    "artifact_id": "conc",
+                    "artifact_id": "c0c0000000000000",
                     "kind": "note",
                     "payload": {"text": "first"}
                 }),
@@ -1188,7 +1181,7 @@ pub(crate) mod tests {
             call(
                 &c2,
                 json!({
-                    "artifact_id": "conc",
+                    "artifact_id": "c0c0000000000000",
                     "kind": "note",
                     "payload": {"text": "second"}
                 }),
@@ -1219,7 +1212,7 @@ pub(crate) mod tests {
         let count: i64 = cat
             .conn
             .query_row(
-                "SELECT count(*) FROM events WHERE artifact_id='conc'",
+                "SELECT count(*) FROM events WHERE artifact_id='c0c0000000000000'",
                 [],
                 |r| r.get(0),
             )
@@ -1244,7 +1237,7 @@ pub(crate) mod tests {
                 &cat,
                 &ArtifactRow {
                     abs_path: std::path::PathBuf::from(format!("/test/r/{rel_path}")),
-                    ..art("a-fp")
+                    ..art("af00000000000000")
                 },
             )
             .unwrap();
@@ -1252,7 +1245,7 @@ pub(crate) mod tests {
         let err = call(
             &ctx,
             json!({
-                "artifact_id": "a-fp",
+                "artifact_id": "af00000000000000",
                 "kind": "field_patch",
                 "payload": {"field": "owners", "to": ["alice"]}
             }),
@@ -1272,7 +1265,7 @@ pub(crate) mod tests {
         let count: i64 = cat
             .conn
             .query_row(
-                "SELECT count(*) FROM events WHERE artifact_id='a-fp'",
+                "SELECT count(*) FROM events WHERE artifact_id='af00000000000000'",
                 [],
                 |r| r.get(0),
             )
@@ -1288,7 +1281,8 @@ pub(crate) mod tests {
 
     const FLAGGED: &str = "---\nsingle_writer: true\n---\n\n# Notes\n\nbody\n";
 
-    /// A real file under a fresh temp dir and an artifact row `doc1` whose `abs_path` is that file.
+    /// A real file under a fresh temp dir and an artifact row `d0c1000000000000` whose `abs_path`
+    /// is that file.
     fn twin_fixture(text: &str) -> (TempDir, ToolContext, std::path::PathBuf) {
         let tmp = TempDir::new().unwrap();
         let ctx = mk_ctx(tmp.path().to_path_buf());
@@ -1298,7 +1292,7 @@ pub(crate) mod tests {
             let cat = ctx.catalog.lock();
             art_insert(
                 &cat,
-                &TestArtifactRowBuilder::new("doc1")
+                &TestArtifactRowBuilder::new("d0c1000000000000")
                     .with_abs_path(path.clone())
                     .build(),
             )
@@ -1337,7 +1331,9 @@ pub(crate) mod tests {
     #[tokio::test]
     async fn a_note_on_a_single_writer_document_gets_a_section_and_a_row() {
         let (_tmp, ctx, path) = twin_fixture(FLAGGED);
-        let r = note(&ctx, "doc1", "first thought").await.unwrap();
+        let r = note(&ctx, "d0c1000000000000", "first thought")
+            .await
+            .unwrap();
         assert_eq!(r["text_twin"], "written");
         let id = r["event_id"].as_str().unwrap();
 
@@ -1351,9 +1347,9 @@ pub(crate) mod tests {
         assert_eq!(sections[0].id, id);
         assert_eq!(sections[0].kind, "note");
         assert_eq!(sections[0].payload, json!({"text": "first thought"}));
-        assert_eq!(event_rows(&ctx, "doc1"), 1);
+        assert_eq!(event_rows(&ctx, "d0c1000000000000"), 1);
         assert_eq!(
-            row_sha(&ctx, "doc1"),
+            row_sha(&ctx, "d0c1000000000000"),
             crate::librarian::util::sha_of_bytes(text.as_bytes()),
             "the row describes the bytes the call wrote"
         );
@@ -1411,13 +1407,13 @@ pub(crate) mod tests {
             ("no frontmatter", "# Plain\n"),
         ] {
             let (_tmp, ctx, path) = twin_fixture(text);
-            let r = note(&ctx, "doc1", "a thought").await.unwrap();
+            let r = note(&ctx, "d0c1000000000000", "a thought").await.unwrap();
             assert_eq!(
                 r["text_twin"], "skipped: not a single-writer document",
                 "{label}"
             );
             assert_eq!(std::fs::read_to_string(&path).unwrap(), text, "{label}");
-            assert_eq!(event_rows(&ctx, "doc1"), 1, "{label}");
+            assert_eq!(event_rows(&ctx, "d0c1000000000000"), 1, "{label}");
         }
     }
 
@@ -1434,13 +1430,13 @@ pub(crate) mod tests {
             ),
         ] {
             let (_tmp, ctx, path) = twin_fixture(text);
-            let r = note(&ctx, "doc1", "a thought").await.unwrap();
+            let r = note(&ctx, "d0c1000000000000", "a thought").await.unwrap();
             assert_eq!(
                 r["text_twin"], "skipped: ledger or entry document",
                 "{label}"
             );
             assert_eq!(std::fs::read_to_string(&path).unwrap(), text, "{label}");
-            assert_eq!(event_rows(&ctx, "doc1"), 1, "{label}");
+            assert_eq!(event_rows(&ctx, "d0c1000000000000"), 1, "{label}");
         }
     }
 
@@ -1479,7 +1475,7 @@ pub(crate) mod tests {
                 }
                 _ => {}
             }
-            let r = note(&ctx, "doc1", "a thought").await.unwrap();
+            let r = note(&ctx, "d0c1000000000000", "a thought").await.unwrap();
             rows += 1;
             let reason = r["text_twin"].as_str().unwrap_or_default();
             assert!(
@@ -1494,7 +1490,11 @@ pub(crate) mod tests {
                 !reason.contains(&tmp.path().display().to_string()),
                 "{label}: no path in the reason: {r}"
             );
-            assert_eq!(event_rows(&ctx, "doc1"), rows, "{label}: the row is kept");
+            assert_eq!(
+                event_rows(&ctx, "d0c1000000000000"),
+                rows,
+                "{label}: the row is kept"
+            );
             // Back to no file at the path for the next case.
             match std::fs::symlink_metadata(&path) {
                 Ok(m) if m.is_dir() => std::fs::remove_dir(&path).unwrap(),
@@ -1509,20 +1509,20 @@ pub(crate) mod tests {
         let (_tmp, ctx, path) = twin_fixture(FLAGGED);
         {
             let cat = ctx.catalog.lock();
-            art_insert(&cat, &art("other")).unwrap();
+            art_insert(&cat, &art("0e00000000000000")).unwrap();
         }
         let r = call(
             &ctx,
             json!({
-                "artifact_id": "doc1", "kind": "superseded_by",
-                "payload": {"target_artifact_id": "other"}
+                "artifact_id": "d0c1000000000000", "kind": "superseded_by",
+                "payload": {"target_artifact_id": "0e00000000000000"}
             }),
         )
         .await
         .unwrap();
         assert_eq!(r["text_twin"], "skipped: kind has no text twin");
         assert_eq!(std::fs::read_to_string(&path).unwrap(), FLAGGED);
-        assert_eq!(event_rows(&ctx, "doc1"), 1);
+        assert_eq!(event_rows(&ctx, "d0c1000000000000"), 1);
     }
 
     #[tokio::test]
@@ -1531,7 +1531,7 @@ pub(crate) mod tests {
         let intent = call(
             &ctx,
             json!({
-                "artifact_id": "doc1", "kind": "intent",
+                "artifact_id": "d0c1000000000000", "kind": "intent",
                 "payload": {"hypothesis": "X causes Y"}
             }),
         )
@@ -1542,7 +1542,7 @@ pub(crate) mod tests {
         let verdict = call(
             &ctx,
             json!({
-                "artifact_id": "doc1", "kind": "verdict",
+                "artifact_id": "d0c1000000000000", "kind": "verdict",
                 "payload": {"outcome": "confirmed"},
                 "resolves_intent_event_id": intent_id
             }),
@@ -1568,8 +1568,8 @@ pub(crate) mod tests {
     #[tokio::test]
     async fn two_notes_keep_one_events_heading_and_call_order() {
         let (_tmp, ctx, path) = twin_fixture(FLAGGED);
-        let first = note(&ctx, "doc1", "first").await.unwrap();
-        let second = note(&ctx, "doc1", "second").await.unwrap();
+        let first = note(&ctx, "d0c1000000000000", "first").await.unwrap();
+        let second = note(&ctx, "d0c1000000000000", "second").await.unwrap();
         let text = std::fs::read_to_string(&path).unwrap();
         assert_eq!(text.matches("## Events").count(), 1, "{text}");
         let sections = parse_event_sections(&text);
@@ -1599,7 +1599,7 @@ pub(crate) mod tests {
         let r = call(
             &ctx,
             json!({
-                "artifact_id": "doc1", "kind": "note", "payload": {"text": "seen"},
+                "artifact_id": "d0c1000000000000", "kind": "note", "payload": {"text": "seen"},
                 "source": {"kind": "manual", "uri": "https://example.org/a",
                            "payload": {"sha": "abc", "n": [1, 2]}}
             }),
@@ -1643,7 +1643,7 @@ pub(crate) mod tests {
             let err = call(
                 &ctx,
                 json!({
-                    "artifact_id": "doc1", "kind": "note", "payload": {"text": "seen"},
+                    "artifact_id": "d0c1000000000000", "kind": "note", "payload": {"text": "seen"},
                     "source": {"kind": "manual", "uri": uri}
                 }),
             )
@@ -1673,7 +1673,7 @@ pub(crate) mod tests {
             call(
                 &ctx,
                 json!({
-                    "artifact_id": "doc1", "kind": "note", "payload": {"text": "seen"},
+                    "artifact_id": "d0c1000000000000", "kind": "note", "payload": {"text": "seen"},
                     "source": {"kind": "manual", "uri": uri}
                 }),
             )
@@ -1686,7 +1686,7 @@ pub(crate) mod tests {
     #[tokio::test]
     async fn a_failed_commit_restores_the_file() {
         let (_tmp, ctx, path) = twin_fixture(FLAGGED);
-        let sha_before = row_sha(&ctx, "doc1");
+        let sha_before = row_sha(&ctx, "d0c1000000000000");
         // A deferred foreign-key violation raised by the `events` INSERT: every statement and the
         // file write succeed, and only the COMMIT fails.
         ctx.catalog
@@ -1703,15 +1703,21 @@ pub(crate) mod tests {
             )
             .unwrap();
 
-        let err = note(&ctx, "doc1", "never recorded").await.unwrap_err();
+        let err = note(&ctx, "d0c1000000000000", "never recorded")
+            .await
+            .unwrap_err();
 
         assert_eq!(
             std::fs::read_to_string(&path).unwrap(),
             FLAGGED,
             "the file is back to its old bytes"
         );
-        assert_eq!(event_rows(&ctx, "doc1"), 0, "no row remains");
-        assert_eq!(row_sha(&ctx, "doc1"), sha_before, "the row is untouched");
+        assert_eq!(event_rows(&ctx, "d0c1000000000000"), 0, "no row remains");
+        assert_eq!(
+            row_sha(&ctx, "d0c1000000000000"),
+            sha_before,
+            "the row is untouched"
+        );
         let msg = format!("{err:#}");
         assert!(msg.contains("put back as it was"), "{msg}");
         assert!(
@@ -1736,16 +1742,22 @@ pub(crate) mod tests {
             let cat = ctx.catalog.lock();
             art_insert(
                 &cat,
-                &TestArtifactRowBuilder::new("doc1")
+                &TestArtifactRowBuilder::new("d0c1000000000000")
                     .with_abs_path(link.clone())
                     .build(),
             )
             .unwrap();
         }
 
-        let err = note(&ctx, "doc1", "never recorded").await.unwrap_err();
+        let err = note(&ctx, "d0c1000000000000", "never recorded")
+            .await
+            .unwrap_err();
 
-        assert_eq!(event_rows(&ctx, "doc1"), 0, "no row remains: {err:#}");
+        assert_eq!(
+            event_rows(&ctx, "d0c1000000000000"),
+            0,
+            "no row remains: {err:#}"
+        );
         assert_eq!(
             std::fs::read_to_string(&real).unwrap(),
             FLAGGED,
@@ -1787,7 +1799,9 @@ pub(crate) mod tests {
             return;
         }
 
-        let err = note(&ctx, "doc1", "never recorded").await.unwrap_err();
+        let err = note(&ctx, "d0c1000000000000", "never recorded")
+            .await
+            .unwrap_err();
 
         let shown = format!("{err:#}");
         assert!(
@@ -1806,7 +1820,7 @@ pub(crate) mod tests {
             !shown.contains(&tmp.path().display().to_string()),
             "no path in the error: {shown}"
         );
-        assert_eq!(event_rows(&ctx, "doc1"), 0, "no row remains");
+        assert_eq!(event_rows(&ctx, "d0c1000000000000"), 0, "no row remains");
         assert_eq!(
             std::fs::read_to_string(&path).unwrap(),
             FLAGGED,
@@ -1851,15 +1865,17 @@ pub(crate) mod tests {
         // An unclosed code fence swallows the section: the event would not read back.
         let text = format!("{FLAGGED}\n```\nunclosed\n");
         let (_tmp, ctx, path) = twin_fixture(&text);
-        let err = note(&ctx, "doc1", "never recorded").await.unwrap_err();
+        let err = note(&ctx, "d0c1000000000000", "never recorded")
+            .await
+            .unwrap_err();
         assert!(format!("{err:#}").contains("nothing was added"), "{err:#}");
         assert_eq!(std::fs::read_to_string(&path).unwrap(), text);
-        assert_eq!(event_rows(&ctx, "doc1"), 0);
+        assert_eq!(event_rows(&ctx, "d0c1000000000000"), 0);
     }
 
     /// A git root `repo/` that excludes `contrib/**` from the key space, with the flagged
-    /// `docs/notes.md` (`doc1`), a nameable `docs/target.md` (`target`) and an excluded
-    /// `contrib/x.md` (`outside`).
+    /// `docs/notes.md` (`d0c1000000000000`), a nameable `docs/target.md` (`7a00000000000000`) and
+    /// an excluded `contrib/x.md` (`0d00000000000000`).
     fn repo_fixture() -> (TempDir, ToolContext, std::path::PathBuf) {
         let tmp = TempDir::new().unwrap();
         let repo = tmp.path().join("repo");
@@ -1880,9 +1896,9 @@ pub(crate) mod tests {
         {
             let cat = ctx.catalog.lock();
             for (id, rel) in [
-                ("doc1", "docs/notes.md"),
-                ("target", "docs/target.md"),
-                ("outside", "contrib/x.md"),
+                ("d0c1000000000000", "docs/notes.md"),
+                ("7a00000000000000", "docs/target.md"),
+                ("0d00000000000000", "contrib/x.md"),
             ] {
                 art_insert(
                     &cat,
@@ -1900,7 +1916,7 @@ pub(crate) mod tests {
         call(
             ctx,
             json!({
-                "artifact_id": "doc1", "kind": "note",
+                "artifact_id": "d0c1000000000000", "kind": "note",
                 "payload": {"text": "changed things"}, "also_mutates": targets
             }),
         )
@@ -1910,7 +1926,7 @@ pub(crate) mod tests {
     #[tokio::test]
     async fn a_mutates_target_inside_the_key_space_is_written_as_its_key() {
         let (_tmp, ctx, notes) = repo_fixture();
-        let r = note_mutating(&ctx, &["target"]).await.unwrap();
+        let r = note_mutating(&ctx, &["7a00000000000000"]).await.unwrap();
         assert_eq!(r["text_twin"], "written");
         let text = std::fs::read_to_string(&notes).unwrap();
         assert!(text.contains("**Mutates:** [[target]]"), "{text}");
@@ -1925,7 +1941,10 @@ pub(crate) mod tests {
     #[tokio::test]
     async fn a_mutates_target_outside_the_key_space_skips_the_twin_and_keeps_the_row() {
         let (_tmp, ctx, notes) = repo_fixture();
-        for targets in [&["outside"][..], &["target", "outside"][..]] {
+        for targets in [
+            &["0d00000000000000"][..],
+            &["7a00000000000000", "0d00000000000000"][..],
+        ] {
             let r = note_mutating(&ctx, targets).await.unwrap();
             let twin = r["text_twin"].as_str().unwrap();
             assert!(
@@ -1946,6 +1965,6 @@ pub(crate) mod tests {
                 "{targets:?}: the mutates edges stay"
             );
         }
-        assert_eq!(event_rows(&ctx, "doc1"), 2, "the rows stay");
+        assert_eq!(event_rows(&ctx, "d0c1000000000000"), 2, "the rows stay");
     }
 }

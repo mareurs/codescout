@@ -214,12 +214,12 @@ mod tests {
     async fn returns_events_newest_first() {
         let tmp = TempDir::new().unwrap();
         let ctx = mk_ctx(tmp.path().to_path_buf());
-        seed_artifact(&ctx, "a");
+        seed_artifact(&ctx, "aaaaaaaaaaaaaaaa");
         for i in 1..=3 {
             crate::librarian::tools::event_create::call(
                 &ctx,
                 json!({
-                    "artifact_id": "a",
+                    "artifact_id": "aaaaaaaaaaaaaaaa",
                     "kind": "note",
                     "payload": {"text": format!("n{i}")}
                 }),
@@ -227,7 +227,9 @@ mod tests {
             .await
             .unwrap();
         }
-        let res = call(&ctx, json!({"artifact_id": "a"})).await.unwrap();
+        let res = call(&ctx, json!({"artifact_id": "aaaaaaaaaaaaaaaa"}))
+            .await
+            .unwrap();
         let arr = res["items"].as_array().unwrap();
         assert_eq!(arr.len(), 3);
         // Newest first: payload.text == "n3" first
@@ -239,10 +241,10 @@ mod tests {
     async fn since_filter_excludes_older() {
         let tmp = TempDir::new().unwrap();
         let ctx = mk_ctx(tmp.path().to_path_buf());
-        seed_artifact(&ctx, "a");
+        seed_artifact(&ctx, "aaaaaaaaaaaaaaaa");
         crate::librarian::tools::event_create::call(
             &ctx,
-            json!({"artifact_id": "a", "kind": "note", "payload": {"text": "old"}}),
+            json!({"artifact_id": "aaaaaaaaaaaaaaaa", "kind": "note", "payload": {"text": "old"}}),
         )
         .await
         .unwrap();
@@ -251,13 +253,16 @@ mod tests {
         std::thread::sleep(std::time::Duration::from_millis(10));
         crate::librarian::tools::event_create::call(
             &ctx,
-            json!({"artifact_id": "a", "kind": "note", "payload": {"text": "new"}}),
+            json!({"artifact_id": "aaaaaaaaaaaaaaaa", "kind": "note", "payload": {"text": "new"}}),
         )
         .await
         .unwrap();
-        let res = call(&ctx, json!({"artifact_id": "a", "since": mid_ts}))
-            .await
-            .unwrap();
+        let res = call(
+            &ctx,
+            json!({"artifact_id": "aaaaaaaaaaaaaaaa", "since": mid_ts}),
+        )
+        .await
+        .unwrap();
         let arr = res["items"].as_array().unwrap();
         assert_eq!(arr.len(), 1);
         assert_eq!(arr[0]["payload"]["text"], "new");
@@ -267,11 +272,11 @@ mod tests {
     async fn intent_verdict_pair_flattens_resolves_edges() {
         let tmp = TempDir::new().unwrap();
         let ctx = mk_ctx(tmp.path().to_path_buf());
-        seed_artifact(&ctx, "a");
+        seed_artifact(&ctx, "aaaaaaaaaaaaaaaa");
         let intent_id = crate::librarian::tools::event_create::call(
             &ctx,
             json!({
-                "artifact_id": "a",
+                "artifact_id": "aaaaaaaaaaaaaaaa",
                 "kind": "intent",
                 "payload": {"hypothesis": "h"}
             }),
@@ -284,7 +289,7 @@ mod tests {
         let verdict_id = crate::librarian::tools::event_create::call(
             &ctx,
             json!({
-                "artifact_id": "a",
+                "artifact_id": "aaaaaaaaaaaaaaaa",
                 "kind": "verdict",
                 "payload": {"outcome": "confirmed", "summary": "s"},
                 "resolves_intent_event_id": intent_id.clone()
@@ -295,7 +300,9 @@ mod tests {
             .as_str()
             .unwrap()
             .to_string();
-        let res = call(&ctx, json!({"artifact_id": "a"})).await.unwrap();
+        let res = call(&ctx, json!({"artifact_id": "aaaaaaaaaaaaaaaa"}))
+            .await
+            .unwrap();
         let arr = res["items"].as_array().unwrap();
         // verdict (newest) first
         assert_eq!(arr[0]["id"], verdict_id);
@@ -312,16 +319,16 @@ mod tests {
         // history. docs/issues/archive/2026-07-10-silent-cap-missing-overflow-signals-audit.md
         let tmp = TempDir::new().unwrap();
         let ctx = mk_ctx(tmp.path().to_path_buf());
-        seed_artifact(&ctx, "a");
+        seed_artifact(&ctx, "aaaaaaaaaaaaaaaa");
         for i in 1..=3 {
             crate::librarian::tools::event_create::call(
                 &ctx,
-                json!({"artifact_id": "a", "kind": "note", "payload": {"text": format!("n{i}")}}),
+                json!({"artifact_id": "aaaaaaaaaaaaaaaa", "kind": "note", "payload": {"text": format!("n{i}")}}),
             )
             .await
             .unwrap();
         }
-        let res = call(&ctx, json!({"artifact_id": "a", "limit": 2}))
+        let res = call(&ctx, json!({"artifact_id": "aaaaaaaaaaaaaaaa", "limit": 2}))
             .await
             .unwrap();
         assert_eq!(
@@ -335,9 +342,12 @@ mod tests {
             "page capped to limit"
         );
         // Boundary: a page that holds everything must not flag truncation.
-        let full = call(&ctx, json!({"artifact_id": "a", "limit": 10}))
-            .await
-            .unwrap();
+        let full = call(
+            &ctx,
+            json!({"artifact_id": "aaaaaaaaaaaaaaaa", "limit": 10}),
+        )
+        .await
+        .unwrap();
         assert_eq!(
             full["truncated"],
             json!(false),

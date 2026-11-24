@@ -884,7 +884,7 @@ mod tests {
     async fn gate_check_note_event_emitted_on_autoclose() {
         let ctx = mk_ctx();
         // Seed goal with two done children + two met signals, status=active.
-        let goal_id = "g-pass";
+        let goal_id = "9a55000000000000";
         seed_artifact(&ctx, goal_id);
         let _ = call(
                 &ctx,
