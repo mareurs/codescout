@@ -1,7 +1,7 @@
 //! `codescout box new`: make a box from a template, or list the templates.
 //!
-//! Without arguments it lists the templates ([`list`]): the built-in ones and the files of
-//! `.codescout/templates/`, and each file that is not a template with the reason.
+//! Without arguments it lists the templates ([`list`]): the built-in ones and the folders of
+//! `.codescout/templates/`, and each entry that is not a template with the reason.
 
 use std::path::Path;
 
@@ -46,7 +46,7 @@ pub const NEW_USAGE: &str = concat!(
     "  [--exit-when \"<text>\"]   a stream's end condition, in place of the template's\n",
     "  [--json]                 one JSON object\n",
     "A --project <dir> goes before the template name: codescout box new --project <dir> <template> ...\n",
-    "A template is built in, or a file .codescout/templates/<name>.md of the repository.\n",
+    "A template is built in, or a folder .codescout/templates/<name>/ of the repository (readme.md, verbs, tests, version).\n",
     "A -h or --help after new asks for this help, also when it stands where a value would.\n",
     "A singleton template of a repository needs .codescout/templates under exclude in .codescout/key-space.toml.\n",
 );
@@ -401,12 +401,13 @@ async fn make(args: &BoxArgs, cwd: &Path, json: bool) -> Result<Outcome, String>
     let root = super::project_root(args, cwd).map_err(|e| format!("{e:#}"))?;
     let name = args.verb.as_deref().ok_or("`new` needs a template name")?;
     let loaded = templates::load(&root);
-    if let Some((file, reason)) = loaded
+    // A broken folder is `<name>/`, a stray file `<name>.md`: either one claims the name.
+    if let Some((entry, reason)) = loaded
         .broken
         .iter()
-        .find(|(f, _)| f == &format!("{name}.md"))
+        .find(|(f, _)| f == &format!("{name}/") || f == &format!("{name}.md"))
     {
-        return Err(format!("the template {name} is broken ({file}): {reason}; fix or delete that file in the templates folder of the repository"));
+        return Err(format!("the template {name} is broken ({entry}): {reason}; fix or delete it in the templates folder of the repository"));
     }
     let template = loaded
         .templates
@@ -660,16 +661,16 @@ mod tests {
             )
         };
         assert!(names_a_template_file(&door(
-            ".codescout/templates/notes.md"
+            ".codescout/templates/notes/readme.md"
         )));
         assert!(names_a_template_file(&door(
-            "docs/notes.md, .codescout/templates/notes.md"
+            "docs/notes.md, .codescout/templates/notes/readme.md"
         )));
         assert!(names_a_template_file(&door(
-            "\".codescout/templates/notes.md\""
+            "\".codescout/templates/notes/readme.md\""
         )));
         assert!(!names_a_template_file(&door(
-            "foo/.codescout/templates/notes.md"
+            "foo/.codescout/templates/notes/readme.md"
         )));
         assert!(!names_a_template_file(&door("docs/notes.md")));
         assert!(!names_a_template_file(
@@ -824,7 +825,7 @@ mod tests {
         );
     }
 
-    /// The text list shows a file name with its control characters written out: one line each.
+    /// The text list shows a folder name with its control characters written out: one line each.
     /// The JSON list keeps the raw name, and serde escapes it.
     #[cfg(unix)]
     #[test]
@@ -832,13 +833,14 @@ mod tests {
         let dir = tempfile::tempdir().unwrap();
         let t = dir.path().join(TEMPLATES_DIR);
         std::fs::create_dir_all(&t).unwrap();
-        let file = "bad\nname\u{1b}[31m.md";
-        std::fs::write(t.join(file), "no frontmatter\n").unwrap();
+        let file = "bad\nname\u{1b}[31m";
+        std::fs::create_dir_all(t.join(file)).unwrap();
+        std::fs::write(t.join(file).join("readme.md"), "no frontmatter\n").unwrap();
         let text = list(dir.path(), false).stdout;
         let broken: Vec<&str> = text.lines().filter(|l| l.starts_with("broken")).collect();
         assert_eq!(broken.len(), 1, "{text:?}");
         assert!(
-            broken[0].starts_with("broken: bad\\nname\\u{1b}[31m.md: "),
+            broken[0].starts_with("broken: bad\\nname\\u{1b}[31m/: "),
             "{text:?}"
         );
         assert!(!text.contains('\u{1b}'), "{text:?}");
@@ -848,7 +850,7 @@ mod tests {
             "{text:?}"
         );
         let json: Value = serde_json::from_str(&list(dir.path(), true).stdout).unwrap();
-        assert_eq!(json["broken"][0]["file"], file);
+        assert_eq!(json["broken"][0]["file"], format!("{file}/"));
     }
 
     #[test]

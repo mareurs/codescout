@@ -2152,7 +2152,7 @@ mod tests {
         let mut files = base_files();
         for i in 0..100 {
             files.push((
-                format!(".codescout/templates/t{i:03}.md"),
+                format!(".codescout/templates/t{i:03}/readme.md"),
                 template.as_bytes().to_vec(),
             ));
         }

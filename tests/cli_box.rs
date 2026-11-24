@@ -1959,7 +1959,7 @@ fn a_singleton_template_without_the_key_space_exclusion_is_refused_with_the_reme
     let mut lines = shown.lines();
     let first = lines.next().unwrap();
     assert!(
-        first.starts_with("NOT DONE — ") && first.contains(".codescout/templates/notes.md"),
+        first.starts_with("NOT DONE — ") && first.contains(".codescout/templates/notes/readme.md"),
         "{shown}"
     );
     assert_eq!(
@@ -1974,9 +1974,9 @@ fn a_singleton_template_without_the_key_space_exclusion_is_refused_with_the_reme
 /// The repository template `notes`: a ledger, and one per repository.
 fn singleton_notes_template(fx: &Fixture) {
     let dir = fx.root.join(".codescout/templates");
-    std::fs::create_dir_all(&dir).unwrap();
+    std::fs::create_dir_all(dir.join("notes")).unwrap();
     std::fs::write(
-        dir.join("notes.md"),
+        dir.join("notes/readme.md"),
         "---\nlifetime: ledger\nsingleton: true\nsummary: repo notes\nentry_kinds: [note]\nstatuses: {open: open, done: terminal}\ninitial_status: open\nkey_style: dated\n---\n\n# {title}\n",
     )
     .unwrap();
@@ -2178,16 +2178,21 @@ fn project_after_the_template_name_is_read_as_before_it_in_each_spelling_and_fro
     assert!(fx.root.join("docs/trackers/streams/k/readme.md").exists());
 }
 
-/// A broken `worklog.md` replaces the built-in: the list names it as broken only, and the make
-/// of the name refuses with the file and what to do; another valid template beside it still makes.
+/// A broken `worklog/` replaces the built-in: the list names it as broken only, and the make
+/// of the name refuses with the folder and what to do; another valid template beside it still makes.
 #[test]
-fn a_broken_worklog_file_is_listed_as_broken_only_and_another_template_still_makes() {
+fn a_broken_worklog_folder_is_listed_as_broken_only_and_another_template_still_makes() {
     let fx = repo_fixture();
     let dir = fx.root.join(".codescout/templates");
-    std::fs::create_dir_all(&dir).unwrap();
-    std::fs::write(dir.join("worklog.md"), "---\nsummary: no lifetime\n---\n").unwrap();
+    std::fs::create_dir_all(dir.join("worklog")).unwrap();
+    std::fs::create_dir_all(dir.join("ledgerish")).unwrap();
     std::fs::write(
-        dir.join("ledgerish.md"),
+        dir.join("worklog/readme.md"),
+        "---\nsummary: no lifetime\n---\n",
+    )
+    .unwrap();
+    std::fs::write(
+        dir.join("ledgerish/readme.md"),
         "---\nlifetime: ledger\nsummary: a ledger\nentry_kinds: [note]\nstatuses: {open: open, done: terminal}\ninitial_status: open\nkey_style: dated\n---\n\n# {title}\n",
     )
     .unwrap();
@@ -2200,18 +2205,18 @@ fn a_broken_worklog_file_is_listed_as_broken_only_and_another_template_still_mak
             .any(|l| l.trim_start().starts_with("worklog ")),
         "worklog is offered beside its broken file: {shown}"
     );
-    assert!(shown.contains("broken: worklog.md: "), "{shown}");
+    assert!(shown.contains("broken: worklog/: "), "{shown}");
     assert!(shown.contains("  ledgerish"), "{shown}");
 
     let refused = boxed(&fx, &["new", "worklog", "x", "--title", "T"]);
     let shown = text(&refused.stdout);
     assert_eq!(refused.status.code(), Some(2), "{shown}");
     assert!(
-        shown.starts_with("NOT DONE — the template worklog is broken (worklog.md): "),
+        shown.starts_with("NOT DONE — the template worklog is broken (worklog/): "),
         "{shown}"
     );
     assert!(
-        shown.contains("; fix or delete that file in the templates folder of the repository"),
+        shown.contains("; fix or delete it in the templates folder of the repository"),
         "{shown}"
     );
     assert_eq!(shown.lines().count(), 1, "{shown}");
@@ -2223,6 +2228,39 @@ fn a_broken_worklog_file_is_listed_as_broken_only_and_another_template_still_mak
         .root
         .join("docs/trackers/ledgers/my-ledger/readme.md")
         .is_file());
+}
+
+/// A stray `worklog.md` file in the templates folder is broken with the move remedy, and it
+/// claims its name: the list and the make agree, and the make names the file.
+#[test]
+fn a_stray_template_file_is_listed_as_broken_with_the_move_remedy_and_claims_its_name() {
+    let fx = repo_fixture();
+    let dir = fx.root.join(".codescout/templates");
+    std::fs::create_dir_all(&dir).unwrap();
+    std::fs::write(dir.join("worklog.md"), "---\nsummary: no lifetime\n---\n").unwrap();
+    let list = boxed(&fx, &["new"]);
+    let shown = text(&list.stdout);
+    assert_eq!(list.status.code(), Some(0), "{shown}");
+    assert!(
+        !shown
+            .lines()
+            .any(|l| l.trim_start().starts_with("worklog ")),
+        "worklog is offered beside its stray file: {shown}"
+    );
+    assert!(
+        shown
+            .contains("broken: worklog.md: a template is a folder; move it to worklog/readme.md\n"),
+        "{shown}"
+    );
+    let refused = boxed(&fx, &["new", "worklog", "x", "--title", "T"]);
+    let shown = text(&refused.stdout);
+    assert_eq!(refused.status.code(), Some(2), "{shown}");
+    assert!(
+        shown.starts_with("NOT DONE — the template worklog is broken (worklog.md): a template is a folder; move it to worklog/readme.md; "),
+        "{shown}"
+    );
+    assert_eq!(shown.lines().count(), 1, "{shown}");
+    assert!(!fx.root.join("docs/trackers").exists());
 }
 
 /// The refusal about a key that a template file holds is one `hint` key under `--json`.
@@ -2239,7 +2277,7 @@ fn the_key_space_hint_is_a_json_key_under_json() {
         v["not_done"]
             .as_str()
             .unwrap()
-            .contains(".codescout/templates/notes.md"),
+            .contains(".codescout/templates/notes/readme.md"),
         "{v}"
     );
     assert_eq!(

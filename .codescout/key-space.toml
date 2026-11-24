@@ -46,14 +46,14 @@ exclude = [
     # collide with documents elsewhere). A memory is keyed by its topic inside its own store.
     ".codescout/projects",
     ".codescout/memories",
-    # Box templates: `.codescout/templates/<name>.md` is a template file, read by `codescout box
-    # new`, and not a document. A singleton template makes a box whose key is the template's
-    # name, which its own file would otherwise hold.
+    # Box templates: `.codescout/templates/<name>/readme.md` is a template file, read by
+    # `codescout box new`, and not a document. A singleton template makes a box whose key is the
+    # template's name, which the folder of its readme would otherwise hold.
     ".codescout/templates",
-    # Built-in box templates: `src/cli/boxes/templates/<name>.md` is a template file, read by
-    # `codescout box new`, and not a document. Its stem is a template name, so a template named
-    # `issues` shares a key with `docs/trackers/ecc-integration/issues.md`, and `runtime.md` would
-    # otherwise hold the key of the singleton box `runtime` that it makes.
+    # Built-in box templates: `src/cli/boxes/templates/<name>/readme.md` is a template file, read
+    # by `codescout box new`, and not a document. Its folder is a template name, so a template
+    # named `issues` shares a key with `docs/trackers/ecc-integration/issues.md`, and `runtime`
+    # would otherwise hold the key of the singleton box `runtime` that it makes.
     "src/cli/boxes/templates",
     # Persona memory: `.buddy/memory/INDEX.md` shares the key `index` with three trackers.
     ".buddy",

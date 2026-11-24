@@ -2669,7 +2669,7 @@ mod tests {
     }
     #[test]
     fn box_template_issues_states_the_fix_anchor_grammar_doctor_enforces() {
-        let template = include_str!("../cli/boxes/templates/issues.md");
+        let template = include_str!("../cli/boxes/templates/issues/readme.md");
         // The same four literals as `bug_template_states_the_fix_anchor_grammar_doctor_enforces`,
         // for a box entry: a session closing one reads the readme of its box and never the check.
         for &token in &[
@@ -2680,7 +2680,7 @@ mod tests {
         ] {
             assert!(
                 template.contains(token),
-                "src/cli/boxes/templates/issues.md no longer states `{token}`, which the closing \
+                "src/cli/boxes/templates/issues/readme.md no longer states `{token}`, which the closing \
              check of doctor enforces for a box entry whose entry_kind is bug"
             );
         }

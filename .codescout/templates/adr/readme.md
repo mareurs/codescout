@@ -2,6 +2,7 @@
 lifetime: ledger
 singleton: false
 summary: decisions about the system, each with its alternatives, its cost and its anchors
+version: 1
 entry_kinds:
 - decision
 - proposal

@@ -251,7 +251,7 @@ enum Commands {
     /// `commit: new-entries`; `git config codescout.boxCommit false` forbids it in a checkout. Exit
     /// 1 when the commit step failed.
     ///
-    /// `codescout box new` lists the templates (built in, or a file `.codescout/templates/<name>.md`
+    /// `codescout box new` lists the templates (built in, or a folder `.codescout/templates/<name>/`
     /// of the repository); `codescout box new <template> <key> --title "<title>"` makes the box and
     /// prints the commit line. `codescout box new -h` prints its usage.
     ///

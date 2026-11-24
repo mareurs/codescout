@@ -2,6 +2,7 @@
 lifetime: stream
 singleton: false
 summary: frictions, wins and residuals of one work stream; ends when every entry is terminal
+version: 1
 entry_kinds:
 - friction
 - win

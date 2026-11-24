@@ -2,6 +2,7 @@
 lifetime: ledger
 singleton: false
 summary: bugs of a repository, from open to fixed, each fix with its anchor
+version: 1
 entry_kinds:
 - bug
 statuses:

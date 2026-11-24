@@ -31,7 +31,7 @@ A script with a core name never answers to that name, with one exception: `check
 ## Making a box
 
 `codescout box new` lists the templates. `codescout box new <template> <key> --title "<title>"` makes the box from one: it writes the readme and prints the commit line.
-A repository adds a template as `.codescout/templates/<name>.md`; a file of the same name replaces a built-in template.
+A repository adds a template as a folder `.codescout/templates/<name>/` (`readme.md`, optional verbs `<verb>.py`, the test of each `tests/test_<verb>.py`, and `version` in the readme frontmatter); a folder of the same name replaces a built-in template. A `<name>.md` file there is listed as broken: a template is a folder.
 A singleton template of a repository needs `.codescout/templates` under `exclude` in `key-space.toml`.
 A box owns its readme from then on: a change to the template changes no box that exists.
 

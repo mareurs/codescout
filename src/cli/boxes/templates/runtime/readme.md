@@ -2,6 +2,7 @@
 lifetime: ledger
 singleton: true
 summary: "the root box's own entries: what has no other box; never ends"
+version: 1
 entry_kinds:
 - note
 - question
