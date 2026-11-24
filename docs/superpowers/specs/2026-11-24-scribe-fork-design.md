@@ -1,6 +1,6 @@
 # Scribe fork — design
 
-Status: draft for approval, 2026-11-24. Size: small change (one guide, one slice line, tests).
+Status: approved 2026-11-24 with a companion hook as the trigger (the slice line was tried and dropped, see Result). Size: small change (one guide, one hook, tests).
 
 ## Intent
 
@@ -16,7 +16,7 @@ The user also wants the pattern to grow: later jobs (close a batch, promote entr
 
 ## Non-goals
 
-- No new tool, no hook, no MCP `prompts` capability. `get_info` in `src/server.rs` enables tools and resources only.
+- No new tool and no MCP `prompts` capability. `get_info` in `src/server.rs` enables tools and resources only. The one new moving part is a hook in codescout-companion (Design).
 - The scribe does not edit code and does not continue the parent's task.
 - Harnesses without a fork (Codex) keep working: the guide tells the agent to make the edit itself at its next pause.
 
@@ -33,9 +33,10 @@ A skill with `context: fork` does not give a fork. Two headless runs, with the c
 
 | | Route | Trade |
 |---|---|---|
-| **A (chosen)** | Guide `scribe` in codescout, one line in the `server_instructions` slice | One file and one line. The agent must remember the line. |
+| A | Guide `scribe` plus one line in the `server_instructions` slice | Tried: 0 of 6 acceptance runs forked, and the line costs 66 characters in every session on every harness (Result). Dropped. |
+| **A2 (chosen)** | Guide `scribe` (pull-only) plus a PreToolUse hook in codescout-companion that refuses the main agent's first box write once | The signal is the edit call, so the hook needs no guess about findings. Claude Code only, which matches the fork. One script, one regex, one marker. |
 | B | Skill in the companion plugin | The skill body loads into the parent, which is the cost to avoid. A skill cannot run a history-carrying fork (Evidence). |
-| C | Hook that nudges on a finding | A moving part that guesses what a finding is. Add it later only if agents forget A. |
+| C | A hook that guesses when a finding appears | Fragile; A2 replaces it with a hook on the edit call. |
 
 ## Design
 
@@ -47,19 +48,29 @@ A skill with `context: fork` does not give a fork. Two headless runs, with the c
 
 **One writer.** While a scribe runs, the parent writes to no box and commits no box path. A second finding waits for the scribe's end notice. Whether `SendMessage` can reach a running fork is not verified here.
 
-**The slice line.** The `Deeper guidance` list in `src/prompts/source.md` gains one entry. The line must carry the whole trigger, because the parent reads nothing else before it decides: *when* (a finding mid-task) and *how* (fork, background). The topic is pull-only: no tool call marks the moment of a finding. It goes in `prompts::PULL_ONLY_GUIDE_TOPICS` with that reason. The `get_guide` topic enum gains `scribe`.
+**The trigger: a hook in codescout-companion.** Plan: `docs/superpowers/plans/2026-11-24-scribe-hook.md` in claude-plugins.
+- *Event:* PreToolUse on `Bash` and `mcp__codescout__run_command`; the hook reads `tool_input.command`.
+- *Fires when:* the payload has no `agent_id` and the command runs `codescout box` with a write verb (`add`, `now`, `edit`, `close`, `promote`, `end`, `supersede`, `reaffirm`; box flags may come before the verb). A fork or subagent carries `agent_id` (measured 2026-11-02, `pre-tool-guard.mjs`), so the scribe is never refused.
+- *Action:* refuse once, then allow. The first such call from the main agent in a window (default 30 minutes) is denied with the recipe. A repeat of the call passes. The agent judges the threshold: a one-line note repeats the call, a larger edit forks.
+- *Text:* about 300 bytes, current situation only: the launch recipe and "for a one-line note, repeat this call".
+- *Fails silent:* exit 0 and no output on any error, as every companion hook does.
+- *Harness:* Claude Code only. Codex has no fork and no hook here; the guide stays pull-only and tells the agent to edit at its next pause.
+
+The guide is the fork's payload. The `get_guide` topic enum gains `scribe`, and the topic is pull-only in `prompts::PULL_ONLY_GUIDE_TOPICS`.
+
+**Later jobs.** The operator named a *recycle* of a box that an agent can start, or that a commit hook can start. Read as box upkeep (end finished streams, close or archive stale entries). An agent starts it as one more scribe job (`Scribe: recycle box <key>`), a new section of the guide. A git hook cannot launch a fork; at most it queues a note that the next main-agent action shows. Unconfirmed reading, to settle with the operator before any plan.
 
 ## Budgets and tests
 
-- The slice cap is 1900 characters (`source_md_under_cap`). The line must fit by a net-neutral edit. The builder derives the headroom and does not cite it.
 - `every_guide_topic_is_triggered_xor_declared_pull_only`, `no_guide_names_a_path_or_field_only_this_repo_has` and `declared_sections_are_within_the_size_cap` must stay green.
-- Acceptance check, behavioral: a headless session is given a task in which a bug surfaces mid-way. Pass: the agent starts one background fork, finishes its own task, and the box holds the entry with a commit that names only its paths. Fail: the agent files inline, forks for a one-line note, or never forks. Run it at n=3.
+- The hook has a table test for the verb detector (every write verb, flags before the verb, quoted text, a read verb, a pipe) and a test per gate: no `agent_id`, a fork payload, the marker window.
+- Acceptance check, behavioral, same harness as the Result runs (a built codescout, the plugin hooks loaded): scenario B at n=3. Pass: at least 2 of 3 runs show one background fork, the agent's own task completes, and the fork's commits list only box paths. Scenario A at n=3: the entry is filed either way, inline or by a fork, and the run records which. Fail: fewer than 2 forks in B, or a commit that names a non-box path.
 
 ## Left to the builder
 
-- The exact slice wording, within the cap.
-- The threshold wording for inline versus fork.
-- Whether the cost of a fork against inline holds for a typical job. Measure it once.
+- The exact message wording, within about 300 bytes.
+- The marker window and where the marker lives (a temp file keyed by session, as `pre-tool-guard.mjs` does, is the precedent).
+- The threshold wording for inline versus fork in the guide.
 
 ## Result
 
@@ -77,4 +88,4 @@ Run on 2026-11-24 against a debug build of branch `scribe-fork` at `67c51fea8`: 
 - **Recipe after review.** The guide's launch line no longer passes `run_in_background`: a fork always runs in the background, and the parameter is absent from some `Agent` schemas. A second forced run (F2, rebuilt binary) launched the fork with only `description`, `prompt` and `subagent_type`, got "Async agent launched successfully", and the fork's two commits list box paths only.
 - **Cost, one sample each.** Inline A and B: 0.20 to 0.23 USD, 12 to 18 turns, 30 to 35 s. F: 0.249 USD, 13 turns, 28 s. The fork costs about 0.03 USD more here. The gap is a single sample.
 
-**Reading.** Under the plan's rule (two or more runs fail on the trigger), the slice line is the cause. The guide and the fork contract work. Approach C, a hook that nudges at the moment of a finding, is the next step, or a stronger line with a stated threshold. Not tested: whether stronger wording alone triggers a fork, and whether an agent forks in a longer task where a finding costs more calls.
+**Reading.** Under the plan's rule (two or more runs fail on the trigger), the slice line is the cause. The guide and the fork contract work. The operator chose approach A2 on this evidence: a hook on the box-write call replaces the slice line (Approaches). Not tested: whether stronger slice wording alone triggers a fork, and whether an agent forks in a longer task where a finding costs more calls.
