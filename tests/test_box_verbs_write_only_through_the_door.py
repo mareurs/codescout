@@ -3,7 +3,7 @@
 `codescout box <key> <verb>` runs a script from `.codescout/scripts/<key>/`. A verb creates its
 entries with `codescout.doc.create`, which goes through the write door and records what it made.
 A verb that wrote a file itself would skip the door, the key check and the commit step. This test
-walks the syntax tree of every script and flags the calls that write. The scanner is a function
+walks the syntax tree of every script, outside the `tests/` folders, and flags the calls that write. The scanner is a function
 the test also runs on planted verbs, so a scanner that matches nothing cannot pass.
 
 Flagged: `open`, `io.open`, `codecs.open`, `Path.open` and any other `.open(` whose mode is not a
@@ -112,6 +112,8 @@ def scan(root):
     """Map each verb path under `root` to its violations; only the verbs with some are kept."""
     out = {}
     for path in sorted(Path(root).rglob("*.py")):
+        if "tests" in path.relative_to(root).parts[:-1]:
+            continue
         bad = violations(path.read_text(encoding="utf-8"))
         if bad:
             out[str(path)] = bad
@@ -192,6 +194,13 @@ def test_the_scanner_catches_a_planted_verb(tmp_path):
     verb.parent.mkdir()
     verb.write_text("from pathlib import Path\nPath('x').write_text('y')\n", encoding="utf-8")
     assert list(scan(tmp_path)) == [str(verb)]
+
+
+def test_a_test_folder_of_a_box_is_not_scanned(tmp_path):
+    for folder in (tmp_path / "k" / "tests", tmp_path / "tests"):
+        folder.mkdir(parents=True)
+        (folder / "test_x.py").write_text("open('f', 'w')\n", encoding="utf-8")
+    assert scan(tmp_path) == {}
 
 
 def test_the_scanner_catches_each_write_form():

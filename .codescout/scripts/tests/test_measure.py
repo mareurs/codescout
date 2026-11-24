@@ -13,7 +13,7 @@ from pathlib import Path
 
 import pytest
 
-VERB_PATH = Path(__file__).resolve().parents[1] / ".codescout" / "scripts" / "measure.py"
+VERB_PATH = Path(__file__).resolve().parent.parent / "measure.py"
 # A Sunday: the last day of ISO week 2026-W46.
 NOW = datetime.datetime(2026, 11, 15, 12, 0, tzinfo=datetime.timezone.utc)
 REFUSAL = "NOT DONE — "

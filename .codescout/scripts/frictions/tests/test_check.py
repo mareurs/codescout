@@ -1,7 +1,7 @@
 """Tests for `check.py` of the `frictions` box: the findings of the collection itself.
 
 The script is loaded by path, with a fake `codescout` module in `sys.modules` that holds the entries
-of the collection in a dict, as `test_box_frictions_admit.py` does.
+of the collection in a dict, as `test_admit.py` does.
 """
 import importlib.util
 import io
@@ -12,9 +12,7 @@ from pathlib import Path
 
 import pytest
 
-VERB_PATH = (
-    Path(__file__).resolve().parents[1] / ".codescout" / "scripts" / "frictions" / "check.py"
-)
+VERB_PATH = Path(__file__).resolve().parent.parent / "check.py"
 ROOT = "/home/dev/checkout"
 BOX_DIR = "docs/trackers/ledgers/frictions"
 

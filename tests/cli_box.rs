@@ -1822,15 +1822,15 @@ fn new_refuses_on_one_line_and_writes_nothing() {
         ),
         (
             &["new", "worklog", "new", "--title", "T"][..],
-            "the key \"new\" is reserved (batched, decisions, flush, help, new, scratch, timeline)",
+            "the key \"new\" is reserved (batched, decisions, flush, help, new, scratch, tests, timeline)",
         ),
         (
             &["new", "worklog", "help", "--title", "T"][..],
-            "the key \"help\" is reserved (batched, decisions, flush, help, new, scratch, timeline)",
+            "the key \"help\" is reserved (batched, decisions, flush, help, new, scratch, tests, timeline)",
         ),
         (
             &["new", "worklog", "scratch", "--title", "T"][..],
-            "the key \"scratch\" is reserved (batched, decisions, flush, help, new, scratch, timeline)",
+            "the key \"scratch\" is reserved (batched, decisions, flush, help, new, scratch, tests, timeline)",
         ),
         (
             &["new", "worklog", "Bad_Key", "--title", "T"][..],
@@ -2423,7 +2423,7 @@ fn a_refusal_under_json_is_one_not_done_object() {
     assert_eq!(v["done"], false);
     assert_eq!(
         v["not_done"].as_str().unwrap(),
-        "the key \"new\" is reserved (batched, decisions, flush, help, new, scratch, timeline); give another key",
+        "the key \"new\" is reserved (batched, decisions, flush, help, new, scratch, tests, timeline); give another key",
         "{v}"
     );
 }
@@ -3206,7 +3206,7 @@ fn a_box_named_decisions_or_timeline_is_refused_by_box_new() {
         assert_eq!(out.status.code(), Some(2), "{key}: {shown}");
         assert!(
             shown.starts_with(&format!(
-                "NOT DONE — the key \"{key}\" is reserved (batched, decisions, flush, help, new, scratch, timeline)"
+                "NOT DONE — the key \"{key}\" is reserved (batched, decisions, flush, help, new, scratch, tests, timeline)"
             )),
             "{shown}"
         );
@@ -5622,7 +5622,7 @@ fn flush_is_a_reserved_key() {
     assert_eq!(out.status.code(), Some(2), "{shown}");
     assert!(
         shown.starts_with(
-            "NOT DONE — the key \"flush\" is reserved (batched, decisions, flush, help, new, scratch, timeline)"
+            "NOT DONE — the key \"flush\" is reserved (batched, decisions, flush, help, new, scratch, tests, timeline)"
         ),
         "{shown}"
     );

@@ -1,7 +1,7 @@
 """Tests for `check.py` of the `adr` box: the defects of the decisions collection.
 
 The script is loaded by path, with a fake `codescout` module in `sys.modules` that holds the entries
-of the box in a dict, as `test_box_frictions_check.py` does. `findings` gets a `read` function over
+of the box in a dict, as `frictions/tests/test_check.py` does. `findings` gets a `read` function over
 a dict of absolute path to text, so no test touches the real checkout.
 """
 import hashlib
@@ -15,7 +15,7 @@ from pathlib import Path
 
 import pytest
 
-VERB_PATH = Path(__file__).resolve().parents[1] / ".codescout" / "scripts" / "adr" / "check.py"
+VERB_PATH = Path(__file__).resolve().parent.parent / "check.py"
 ROOT = "/home/dev/checkout"
 BOX_DIR = "docs/trackers/ledgers/adr"
 

@@ -13,9 +13,7 @@ from pathlib import Path
 
 import pytest
 
-VERB_PATH = (
-    Path(__file__).resolve().parents[1] / ".codescout" / "scripts" / "residuals" / "measure-usage.py"
-)
+VERB_PATH = Path(__file__).resolve().parent.parent / "measure-usage.py"
 NOW = datetime.datetime(2026, 11, 18, 12, 0, tzinfo=datetime.timezone.utc)
 REFUSAL = "NOT DONE — "
 

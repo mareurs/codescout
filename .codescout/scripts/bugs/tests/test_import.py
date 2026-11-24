@@ -13,8 +13,8 @@ from pathlib import Path
 
 import pytest
 
-VERB_PATH = Path(__file__).resolve().parents[1] / ".codescout" / "scripts" / "bugs" / "import.py"
-HELPER_PATH = Path(__file__).resolve().parents[1] / "src" / "cli" / "py" / "codescout.py"
+VERB_PATH = Path(__file__).resolve().parent.parent / "import.py"
+HELPER_PATH = Path(__file__).resolve().parents[4] / "src" / "cli" / "py" / "codescout.py"
 BOX_DIR = "docs/trackers/ledgers/bugs"
 REFUSAL = "NOT DONE — "
 

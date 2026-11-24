@@ -13,14 +13,8 @@ from pathlib import Path
 
 import pytest
 
-VERB_PATH = (
-    Path(__file__).resolve().parents[1]
-    / ".codescout"
-    / "scripts"
-    / "albert-feedback"
-    / "file.py"
-)
-HELPER_PATH = Path(__file__).resolve().parents[1] / "src" / "cli" / "py" / "codescout.py"
+VERB_PATH = Path(__file__).resolve().parent.parent / "file.py"
+HELPER_PATH = Path(__file__).resolve().parents[4] / "src" / "cli" / "py" / "codescout.py"
 ROOT = "/home/dev/checkout"
 BOX_DIR = "docs/trackers/ledgers/albert-feedback"
 REFUSAL = "NOT DONE — "

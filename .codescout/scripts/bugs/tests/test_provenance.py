@@ -13,8 +13,8 @@ from pathlib import Path
 
 import pytest
 
-ROOT = Path(__file__).resolve().parents[1]
-VERB_PATH = ROOT / ".codescout" / "scripts" / "bugs" / "provenance.py"
+ROOT = Path(__file__).resolve().parents[4]
+VERB_PATH = Path(__file__).resolve().parent.parent / "provenance.py"
 DOCTOR_PATH = ROOT / "src" / "librarian" / "tools" / "doctor.rs"
 BOX_DIR = "docs/trackers/ledgers/bugs"
 KEY = "2026-11-23-a-bug"

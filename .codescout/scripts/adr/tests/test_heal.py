@@ -16,7 +16,7 @@ from pathlib import Path
 
 import pytest
 
-VERB_PATH = Path(__file__).resolve().parents[1] / ".codescout" / "scripts" / "adr" / "heal.py"
+VERB_PATH = Path(__file__).resolve().parent.parent / "heal.py"
 ROOT = "/home/dev/checkout"
 BOX_DIR = "docs/trackers/ledgers/adr"
 

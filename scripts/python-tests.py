@@ -21,8 +21,11 @@ def main():
                         help="repository root (defaults to this script's repository)")
     args = parser.parse_args()
     root = args.root.resolve()
-    inventory = sorted(path.relative_to(root).as_posix()
-                       for path in (root / "tests").glob("test_*.py") if path.is_file())
+    # A verb's test lives inside its box: `.codescout/scripts/<key>/tests/test_<verb>.py`, or
+    # `.codescout/scripts/tests/test_<verb>.py` for a root verb.
+    candidates = [*(root / "tests").glob("test_*.py"),
+                  *(root / ".codescout" / "scripts").glob("**/tests/test_*.py")]
+    inventory = sorted(path.relative_to(root).as_posix() for path in candidates if path.is_file())
     missing = sorted(HEAVY_TESTS - set(inventory))
     if missing:
         print("Python test inventory is missing classified heavy files: " +
@@ -52,8 +55,13 @@ def main():
         return 2
     env = os.environ.copy()
     env["PYTHONDONTWRITEBYTECODE"] = "1"
+    # `--import-mode=importlib` leaves `tests/` off `sys.path`, and some suites import their
+    # siblings by name; two box tests named `test_check.py` need importlib mode to load at all.
+    env["PYTHONPATH"] = os.pathsep.join(
+        path for path in (str(root / "tests"), env.get("PYTHONPATH", "")) if path)
     return subprocess.run(
-        [sys.executable, "-m", "pytest", "-p", "no:cacheprovider", "-q", *selected],
+        [sys.executable, "-m", "pytest", "-p", "no:cacheprovider", "-q",
+         "--import-mode=importlib", *selected],
         cwd=root, env=env,
     ).returncode
 

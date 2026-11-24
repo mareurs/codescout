@@ -13,8 +13,8 @@ from pathlib import Path
 
 import pytest
 
-VERB_PATH = Path(__file__).resolve().parents[1] / ".codescout" / "scripts" / "repoint.py"
-HELPER_PATH = Path(__file__).resolve().parents[1] / "src" / "cli" / "py" / "codescout.py"
+VERB_PATH = Path(__file__).resolve().parent.parent / "repoint.py"
+HELPER_PATH = Path(__file__).resolve().parents[3] / "src" / "cli" / "py" / "codescout.py"
 REFUSAL = "NOT DONE — "
 
 OLD = "docs/issues/2026-11-19-a-bug.md"

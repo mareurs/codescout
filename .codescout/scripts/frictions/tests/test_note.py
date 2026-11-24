@@ -15,9 +15,7 @@ from pathlib import Path
 
 import pytest
 
-VERB_PATH = (
-    Path(__file__).resolve().parents[1] / ".codescout" / "scripts" / "frictions" / "note.py"
-)
+VERB_PATH = Path(__file__).resolve().parent.parent / "note.py"
 ROOT = "/home/dev/checkout"
 BOX_DIR = "docs/trackers/ledgers/frictions"
 BUGS_BOX_DIR = "docs/trackers/ledgers/bugs/"
