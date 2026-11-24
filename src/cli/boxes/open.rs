@@ -14,14 +14,16 @@ use super::end;
 use super::names::{
     folders, live_keys, plain_name, script, shadowed, verbs, Verb, SCRIPTS_DIR, STATE_DIR,
 };
-use super::read::{clipped_to, UNREAD_PATH_CLIP};
+use super::read::{clipped_to, rows, UNREAD_PATH_CLIP};
 use super::root::{candidates, Candidate, ROOT_LEDGER};
 use super::timeline::suspect_reasons;
 use crate::cli::hot_view::{self, HotViewArgs, Outcome};
 use crate::librarian::frontmatter;
 use crate::librarian::identity::key::is_folder_index;
 use crate::librarian::identity::repo_name;
-use crate::librarian::lifecycle::collection::{load_collection_lenient, CollectionLoadError};
+use crate::librarian::lifecycle::collection::{
+    load_collection_lenient, CollectionLoadError, LoadedCollection,
+};
 use crate::librarian::lifecycle::hot_view::{hot_view as build_hot_view, ArchivedCollection};
 use crate::librarian::lifecycle::layout::{Lifecycle, ARCHIVE_DIR, TRACKERS_DIR};
 use crate::librarian::lifecycle::schema::StatusClass;
@@ -62,7 +64,7 @@ fn lifecycle_word(l: Lifecycle) -> &'static str {
 }
 
 /// The word a schema uses for the status class `c`.
-fn class_word(c: StatusClass) -> &'static str {
+pub(super) fn class_word(c: StatusClass) -> &'static str {
     match c {
         StatusClass::Open => "open",
         StatusClass::Blocked => "blocked",
@@ -126,6 +128,43 @@ fn own_verbs(root: &Path, key: &str) -> Vec<(Verb, bool)> {
     list
 }
 
+/// The most memory titles the open view lists; the rest is one `find` away.
+const MEMORIES_SHOWN: usize = 20;
+
+/// The `(key, title)` of each live memory of the box `loaded`, in key order: an entry that is not
+/// archived, whose status class is not `terminal`, and whose kind the readme lists as a memory
+/// ([`CollectionSchema::memories`]).
+fn memory_rows(loaded: &LoadedCollection) -> Vec<(String, String)> {
+    let kinds = loaded.schema().memories();
+    let mut found: Vec<(String, String)> = rows(loaded)
+        .into_iter()
+        .filter(|r| r.live && kinds.contains(&r.node.meta.entry_kind.as_str()))
+        .map(|r| (r.node.key.as_str().to_string(), r.node.meta.title.clone()))
+        .collect();
+    found.sort();
+    found
+}
+
+/// The memory lines of the text open view: the count, the first [`MEMORIES_SHOWN`] titles and the
+/// line that names the call for the rest. Empty when the box has no live memory.
+fn memory_lines(key: &str, memories: &[(String, String)]) -> String {
+    if memories.is_empty() {
+        return String::new();
+    }
+    let mut text = format!("memories ({}):\n", memories.len());
+    for (_, title) in memories.iter().take(MEMORIES_SHOWN) {
+        let _ = writeln!(text, "  - {title}");
+    }
+    if memories.len() > MEMORIES_SHOWN {
+        let _ = writeln!(
+            text,
+            "  … {} more: codescout box {key} find \"<words>\"",
+            memories.len() - MEMORIES_SHOWN
+        );
+    }
+    text
+}
+
 /// Open the box of the collection `key`: what the box declares (its title, kinds, fields and
 /// statuses), its own verbs (its `check.py` among them, marked as running after the core `check`)
 /// and the scripts a core verb shadows, the hot view as `codescout
@@ -159,6 +198,7 @@ pub fn open_box(root: &Path, key: &str, today: NaiveDate, json: bool) -> Result<
         .then(|| super::timeline::box_decision_counts(root, &loaded.dir))
         .flatten();
     let pend = super::pending::read(root);
+    let memories = memory_rows(&loaded);
     let stdout = if json {
         let hot: Value = serde_json::from_str(&hot.stdout)?;
         let statuses: serde_json::Map<String, Value> = schema
@@ -188,6 +228,12 @@ pub fn open_box(root: &Path, key: &str, today: NaiveDate, json: bool) -> Result<
             "hot_view": hot,
             "readme": readme,
         });
+        if !memories.is_empty() {
+            value["memories"] = json!(memories
+                .iter()
+                .map(|(key, title)| json!({"key": key, "title": title}))
+                .collect::<Vec<_>>());
+        }
         if let Some((in_force, suspect)) = decisions {
             value["decisions"] = json!({"in_force": in_force, "suspect": suspect});
         }
@@ -282,6 +328,7 @@ pub fn open_box(root: &Path, key: &str, today: NaiveDate, json: bool) -> Result<
         if !text.ends_with('\n') {
             text.push('\n');
         }
+        text.push_str(&memory_lines(key, &memories));
         if !readme.is_empty() {
             text.push('\n');
             text.push_str(&readme);
@@ -1345,6 +1392,118 @@ mod tests {
     }
 
     const BAD: &[u8] = &[0xff, 0xfe, b'\n'];
+
+    const MEMORY_README: &str = "---\ntitle: S\nentry_kinds: [note, memory]\nstatuses: {open: open, done: terminal}\ninitial_status: open\nexit_when: it ships\n---\nThe readme body.\n";
+
+    /// An entry of `kind` titled `title`, in `status`, filed on `day`.
+    fn kinded(kind: &str, title: &str, status: &str) -> String {
+        format!(
+            "---\nentry_kind: {kind}\ntitle: {title}\nstatus: {status}\nstatus_since: 2026-11-17\ncreated: 2026-11-17\n---\nBody.\n"
+        )
+    }
+
+    fn memory_box(memories: usize) -> tempfile::TempDir {
+        let mut files: Vec<(String, Vec<u8>)> = vec![(
+            "docs/trackers/streams/s/readme.md".to_string(),
+            MEMORY_README.as_bytes().to_vec(),
+        )];
+        for n in 0..memories {
+            files.push((
+                format!("docs/trackers/streams/s/2026-11-17-m{n:02}.md"),
+                kinded("memory", &format!("Memory {n:02}"), "open").into_bytes(),
+            ));
+        }
+        let refs: Vec<(&str, &[u8])> = files
+            .iter()
+            .map(|(p, b)| (p.as_str(), b.as_slice()))
+            .collect();
+        checkout(&refs)
+    }
+
+    #[test]
+    fn the_open_view_lists_the_memories_by_title_after_the_hot_view() {
+        let d = checkout(&[
+            (
+                "docs/trackers/streams/s/readme.md",
+                MEMORY_README.as_bytes(),
+            ),
+            (
+                "docs/trackers/streams/s/2026-11-17-a.md",
+                kinded("memory", "Cache policy", "open").as_bytes(),
+            ),
+            (
+                "docs/trackers/streams/s/2026-11-17-b.md",
+                kinded("memory", "Retry budget", "open").as_bytes(),
+            ),
+            (
+                "docs/trackers/streams/s/2026-11-17-c.md",
+                kinded("memory", "Closed one", "done").as_bytes(),
+            ),
+            (
+                "docs/trackers/streams/s/2026-11-17-d.md",
+                kinded("note", "A plain note", "open").as_bytes(),
+            ),
+        ]);
+        let text = open_s(&d, false).stdout;
+        let at = |needle: &str| {
+            text.find(needle)
+                .unwrap_or_else(|| panic!("{needle}: {text}"))
+        };
+        assert!(
+            text.contains("memories (2):\n  - Cache policy\n  - Retry budget\n"),
+            "{text}"
+        );
+        assert!(
+            at("memories (2):") > at("hot"),
+            "after the hot view: {text}"
+        );
+        assert!(
+            at("memories (2):") < at("The readme body."),
+            "before the readme: {text}"
+        );
+        assert!(!text.contains("Closed one"), "{text}");
+        assert!(!text.contains("  - A plain note"), "{text}");
+    }
+
+    #[test]
+    fn the_memory_list_is_cut_at_20_with_the_find_line() {
+        let text = open_s(&memory_box(23), false).stdout;
+        assert!(text.contains("memories (23):"), "{text}");
+        assert_eq!(text.matches("\n  - Memory ").count(), 20, "{text}");
+        assert!(
+            text.contains("\n  … 3 more: codescout box s find \"<words>\"\n"),
+            "{text}"
+        );
+    }
+
+    #[test]
+    fn a_box_with_no_memory_prints_no_memory_line() {
+        let d = checkout(&[
+            (
+                "docs/trackers/streams/s/readme.md",
+                MEMORY_README.as_bytes(),
+            ),
+            (
+                "docs/trackers/streams/s/2026-11-17-d.md",
+                kinded("note", "A plain note", "open").as_bytes(),
+            ),
+        ]);
+        let text = open_s(&d, false).stdout;
+        assert!(!text.contains("memories ("), "{text}");
+        let v: Value = serde_json::from_str(&open_s(&d, true).stdout).unwrap();
+        assert!(v.get("memories").is_none(), "{v}");
+    }
+
+    #[test]
+    fn the_json_open_view_has_the_memories() {
+        let v: Value = serde_json::from_str(&open_s(&memory_box(23), true).stdout).unwrap();
+        let memories = v["memories"].as_array().unwrap();
+        assert_eq!(memories.len(), 23, "uncut");
+        assert_eq!(
+            memories[0],
+            json!({"key": "2026-11-17-m00", "title": "Memory 00"})
+        );
+    }
 
     #[test]
     fn the_open_view_of_a_box_with_a_file_that_is_not_utf8_says_so_in_one_line() {
