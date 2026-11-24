@@ -30,7 +30,7 @@ use std::process::{Command, Stdio};
 use anyhow::{Context, Result};
 
 use super::commit::CommitOutcome;
-use super::names::{plain_name, script, verbs, STATE_DIR};
+use super::names::{plain_name, script, verbs, SCRIPTS_DIR, STATE_DIR};
 use super::record::{
     record_or_commit, say_not_recorded, Landing, Lock, Recorder, Step, Writes, PENDING,
 };
@@ -170,8 +170,9 @@ pub fn run_verb_with(
                 .collect::<Vec<_>>()
                 .join(", ")
         };
+        let old = super::root::old_place_pointer(root, SCRIPTS_DIR);
         return Err(refuse(format!(
-            "box {key} has no verb {verb:?}; its verbs: {have}"
+            "box {key} has no verb {verb:?}; its verbs: {have}{old}"
         )));
     };
 

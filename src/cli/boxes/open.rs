@@ -1045,6 +1045,14 @@ fn root_tail(f: &RootFacts, root: &Path) -> String {
         );
     }
     tail.push('\n');
+    let old = super::root::old_folders_present(root);
+    if !old.is_empty() {
+        let _ = writeln!(
+            tail,
+            "old folders: {}; codescout box check names the move",
+            old.join(", ")
+        );
+    }
     let dirty = f.dirty.map_or("unknown".to_string(), |n| n.to_string());
     tail.push_str(&state_line(
         &f.repository,

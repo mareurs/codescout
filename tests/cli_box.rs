@@ -2272,7 +2272,7 @@ fn a_stray_template_file_is_listed_as_broken_with_the_move_remedy_and_claims_its
 }
 
 /// The remedy of a stray `worklog.md` with no folder of its name.
-const STRAY_REMEDY: &str = "a template is a folder; run git mv .codescout/box/templates/worklog.md .codescout/box/templates/worklog/readme.md";
+const STRAY_REMEDY: &str = "a template is a folder; run mkdir -p .codescout/box/templates/worklog && git mv .codescout/box/templates/worklog.md .codescout/box/templates/worklog/readme.md";
 
 /// A stray `notes.md` beside a good folder `notes/` leaves the folder the template: the box is
 /// made from it, and the file is listed as broken with the remedy to delete it.
@@ -8084,6 +8084,150 @@ fn root_check_names_the_move_of_an_old_folder() {
     }
     let out = boxed(&fx, &["check"]);
     assert_eq!(out.status.code(), Some(0), "{}", text(&out.stdout));
+}
+
+// An old folder that holds only ignored cache files (what a merge or a checkout leaves of the
+// scripts it removes) is removed whole, beside a new folder or alone; one real file keeps the
+// sentences of the move. A link at an old path is removed with `rm`, never `rm -rf`.
+#[test]
+fn root_check_says_to_remove_an_old_folder_of_cache_files_and_a_link() {
+    let fx = fixture();
+    runtime_box(&fx, &[]);
+    let root_problems = |fx: &Fixture| -> Vec<String> {
+        let out = boxed(fx, &["check", "--json"]);
+        let stdout = text(&out.stdout);
+        assert_eq!(out.status.code(), Some(1), "{stdout}");
+        let v: serde_json::Value = serde_json::from_str(&stdout).expect(&stdout);
+        v["root_problems"]
+            .as_array()
+            .expect(&stdout)
+            .iter()
+            .map(|p| p.as_str().unwrap().to_string())
+            .collect()
+    };
+    let cache = fx
+        .root
+        .join(".codescout/scripts/frictions/__pycache__/find.cpython-312.pyc");
+    std::fs::create_dir_all(cache.parent().unwrap()).unwrap();
+    std::fs::write(&cache, "x").unwrap();
+    // Alone, and beside a real new folder: the same sentence.
+    assert_eq!(
+        root_problems(&fx),
+        [".codescout/scripts holds only cache files; remove it: rm -rf .codescout/scripts"]
+    );
+    std::fs::create_dir_all(fx.root.join(".codescout/box/scripts/frictions")).unwrap();
+    std::fs::write(
+        fx.root.join(".codescout/box/scripts/frictions/find.py"),
+        "x\n",
+    )
+    .unwrap();
+    assert_eq!(
+        root_problems(&fx),
+        [".codescout/scripts holds only cache files; remove it: rm -rf .codescout/scripts"]
+    );
+    // One real file beside the cache keeps the merge by hand.
+    std::fs::write(fx.root.join(".codescout/scripts/frictions/old.py"), "x\n").unwrap();
+    assert_eq!(
+        root_problems(&fx),
+        [".codescout/scripts and .codescout/box/scripts both exist; merge them by hand"]
+    );
+    // The remedy of the cache-only sentence leaves the check clean.
+    std::fs::remove_dir_all(fx.root.join(".codescout/scripts")).unwrap();
+    let out = boxed(&fx, &["check"]);
+    assert_eq!(out.status.code(), Some(0), "{}", text(&out.stdout));
+    // A link at an old path: `rm`, with no `-rf` and no trailing slash.
+    std::os::unix::fs::symlink("box/scripts", fx.root.join(".codescout/scripts")).unwrap();
+    assert_eq!(
+        root_problems(&fx),
+        [".codescout/scripts is a link; remove it: rm .codescout/scripts"]
+    );
+}
+
+// A repository with no root ledger gets the refusal of `check` as it was, with one line more for
+// each old folder of the box system; with no old folder the refusal is unchanged.
+#[test]
+fn root_check_without_a_ledger_still_names_an_old_folder() {
+    let fx = repo_fixture();
+    let out = boxed(&fx, &["check"]);
+    let shown = text(&out.stdout);
+    assert_eq!(out.status.code(), Some(2), "{shown}");
+    assert_eq!(
+        shown,
+        "NOT DONE — this repository has no root ledger; make it with: codescout box new runtime --title Runtime\n"
+    );
+    std::fs::create_dir_all(fx.root.join(".codescout/scripts")).unwrap();
+    std::fs::write(fx.root.join(".codescout/scripts/a.py"), "x\n").unwrap();
+    std::fs::create_dir_all(fx.root.join(".codescout/state")).unwrap();
+    let out = boxed(&fx, &["check"]);
+    let shown = text(&out.stdout);
+    assert_eq!(out.status.code(), Some(2), "{shown}");
+    assert_eq!(
+        shown,
+        "NOT DONE — this repository has no root ledger; make it with: codescout box new runtime --title Runtime\n\
+         .codescout/scripts is the old place of .codescout/box/scripts; move it: mkdir -p .codescout/box && git mv .codescout/scripts .codescout/box/scripts\n\
+         .codescout/state is the old place of .codescout/box/state; move it: mkdir -p .codescout/box && mv .codescout/state .codescout/box/state\n"
+    );
+    // Another key-less call keeps its refusal as it was.
+    let out = boxed(&fx, &["list"]);
+    assert_eq!(
+        text(&out.stdout),
+        "NOT DONE — this repository has no root ledger; make it with: codescout box new runtime --title Runtime\n"
+    );
+}
+
+// The refusals of a verb and of a template name the old folder when it exists; otherwise they are
+// as they were, byte for byte.
+#[test]
+fn a_refusal_of_a_verb_or_a_template_points_at_the_old_folder() {
+    let fx = fixture();
+    box_with_verb(&fx, "file", "print('RAN file')\n");
+    let no_verb = "NOT DONE — box l has no verb \"nope\"; its verbs: file\n";
+    let no_template =
+        "NOT DONE — no template named \"nope\"; the templates are: issues, runtime, worklog\n";
+    let verb = |fx: &Fixture| text(&boxed(fx, &["l", "nope"]).stdout);
+    let template = |fx: &Fixture| text(&boxed(fx, &["new", "nope", "k", "--title", "T"]).stdout);
+    assert_eq!(verb(&fx), no_verb);
+    assert_eq!(template(&fx), no_template);
+    // An old templates folder changes the template refusal only.
+    std::fs::create_dir_all(fx.root.join(".codescout/templates")).unwrap();
+    assert_eq!(verb(&fx), no_verb);
+    assert_eq!(
+        template(&fx),
+        format!(
+            "{}; .codescout/templates is the old place of .codescout/box/templates: run codescout box check\n",
+            no_template.trim_end()
+        )
+    );
+    // An old scripts folder changes the verb refusal only.
+    std::fs::remove_dir_all(fx.root.join(".codescout/templates")).unwrap();
+    std::fs::create_dir_all(fx.root.join(".codescout/scripts")).unwrap();
+    assert_eq!(template(&fx), no_template);
+    assert_eq!(
+        verb(&fx),
+        format!(
+            "{}; .codescout/scripts is the old place of .codescout/box/scripts: run codescout box check\n",
+            no_verb.trim_end()
+        )
+    );
+}
+
+// The root view has one line for the old folders that exist, and none when there is none.
+#[test]
+fn the_root_view_names_the_old_folders() {
+    let fx = fixture();
+    let shown = text(&boxed(&fx, &[]).stdout);
+    assert!(!shown.contains("old folders"), "{shown}");
+    std::fs::create_dir_all(fx.root.join(".codescout/scripts")).unwrap();
+    std::fs::create_dir_all(fx.root.join(".codescout/state")).unwrap();
+    let shown = text(&boxed(&fx, &[]).stdout);
+    assert_eq!(
+        shown
+            .lines()
+            .filter(|l| l.starts_with("old folders"))
+            .collect::<Vec<_>>(),
+        ["old folders: .codescout/scripts, .codescout/state; codescout box check names the move"],
+        "{shown}"
+    );
 }
 
 // Candidates are a report, not a finding: a ledger whose only news is a candidate checks exit 0.

@@ -307,7 +307,7 @@ pub fn load(root: &Path) -> Loaded {
                 "a template is a folder; delete this file, {stem}/ is the template"
             ),
             Ok(_) => format!(
-                "a template is a folder; run git mv {TEMPLATES_DIR}/{stem}.md {TEMPLATES_DIR}/{stem}/readme.md"
+                "a template is a folder; run mkdir -p {TEMPLATES_DIR}/{stem} && git mv {TEMPLATES_DIR}/{stem}.md {TEMPLATES_DIR}/{stem}/readme.md"
             ),
             Err(e) => format!(
                 "the template name {stem:?} is not a key: {e}; a template is a folder named by a key, with readme.md in it"
@@ -1005,10 +1005,40 @@ mod tests {
             loaded.broken,
             [(
                 "notes.md".to_string(),
-                "a template is a folder; run git mv .codescout/box/templates/notes.md .codescout/box/templates/notes/readme.md".to_string()
+                "a template is a folder; run mkdir -p .codescout/box/templates/notes && git mv .codescout/box/templates/notes.md .codescout/box/templates/notes/readme.md".to_string()
             )]
         );
         assert_eq!(loaded.templates, builtin());
+    }
+
+    /// The remedy is a command that works: run in a repository where the file is tracked, it makes
+    /// the folder the template.
+    #[test]
+    fn the_remedy_of_a_template_file_runs_and_makes_the_folder_a_template() {
+        let (dir, t) = folder();
+        std::fs::write(t.join("notes.md"), LEDGER).unwrap();
+        let git = |args: &[&str]| {
+            let out = std::process::Command::new("git")
+                .args(args)
+                .current_dir(dir.path())
+                .output()
+                .unwrap();
+            assert!(out.status.success(), "{args:?}: {out:?}");
+        };
+        git(&["init", "-q"]);
+        git(&["add", "."]);
+        let loaded = load(dir.path());
+        let reason = &loaded.broken[0].1;
+        let command = reason.strip_prefix("a template is a folder; run ").unwrap();
+        let out = std::process::Command::new("sh")
+            .args(["-c", command])
+            .current_dir(dir.path())
+            .output()
+            .unwrap();
+        assert!(out.status.success(), "{command}: {out:?}");
+        let loaded = load(dir.path());
+        assert!(loaded.broken.is_empty(), "{:?}", loaded.broken);
+        assert!(loaded.templates.iter().any(|t| t.name == "notes"));
     }
 
     /// A stray file beside a good folder of its name does not disable the folder, and its remedy
@@ -1071,7 +1101,8 @@ mod tests {
         assert_eq!(loaded.broken.len(), 1, "{:?}", loaded.broken);
         assert_eq!(loaded.broken[0].0, "worklog.md");
         assert!(
-            loaded.broken[0].1.contains("; run git mv "),
+            loaded.broken[0].1.contains("; run mkdir -p ")
+                && loaded.broken[0].1.contains(" && git mv "),
             "{:?}",
             loaded.broken
         );

@@ -442,14 +442,14 @@ fn resolve(given: &str, cwd: &Path, root: &Path) -> Result<Template, String> {
     if is_path(given) {
         by_path(given, cwd, root, &loaded)
     } else {
-        by_name(given, cwd, &loaded)
+        by_name(given, cwd, root, &loaded)
     }
 }
 
 /// The template `name` of the built-in set or of the templates folder of the repository. A name
 /// that matches no template, beside a folder `./<name>/` with `readme.md` in the working directory
 /// of the call, says to give the folder as a path: a bare name is never read as one.
-fn by_name(name: &str, cwd: &Path, loaded: &Loaded) -> Result<Template, String> {
+fn by_name(name: &str, cwd: &Path, root: &Path, loaded: &Loaded) -> Result<Template, String> {
     // A good folder is the template, whatever else of its name is broken (a stray `<name>.md`).
     if let Some(found) = loaded.templates.iter().find(|t| t.name == name) {
         return Ok(found.clone());
@@ -472,8 +472,9 @@ fn by_name(name: &str, cwd: &Path, loaded: &Loaded) -> Result<Template, String> 
     } else {
         String::new()
     };
+    let old = super::root::old_place_pointer(root, TEMPLATES_DIR);
     Err(format!(
-        "no template named {name:?}; the templates are: {}{folder}",
+        "no template named {name:?}; the templates are: {}{folder}{old}",
         names.join(", ")
     ))
 }
