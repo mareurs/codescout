@@ -496,7 +496,7 @@ pub(super) enum DerivedChecks {
     /// The derived path was tried: the rows of the derived checks that ran, the checks that ran on
     /// at least one checkout, the checks that did not run on a checkout of the scope, each with
     /// its reason, where scans 25-44 take their documents from, how each member was served, and
-    /// the roots of the report's checkouts whose old-catalog rows are no longer kept (E6b-R20),
+    /// the roots of the members whose old-catalog rows are not kept (E6b-R20, T13-I1),
     /// whose rows the row-upkeep checks skip.
     Tried {
         rows: Vec<Violation>,
@@ -716,12 +716,12 @@ fn member_docs(
 /// key check, named by the member. A key check is a `by_check` key when it ran on at least one
 /// checkout (E4d-R10).
 ///
-/// A checkout of the report that has opted in and whose old-catalog rows are no longer kept
-/// (`old_rows_maintained`, E6b-R18) is stopped (E6b-R20): it gets a `not_run` entry per row-upkeep
-/// check ([`Check::is_row_upkeep`]) with [`ROWS_NOT_MAINTAINED`], and its root is in `stopped`,
-/// whose rows those checks skip. They ran when any other member is in the plan: a checkout of the
-/// report that is not stopped, or a member read for the exposure corpus whose rows the scope
-/// admits through the relevance exemption.
+/// A member that has opted in and whose old-catalog rows are not kept (`old_rows_maintained`,
+/// E6b-R18) is stopped (E6b-R20): its root is in `stopped`, whose rows the row-upkeep checks
+/// ([`Check::is_row_upkeep`]) skip, and a checkout of the report among them gets a `not_run` entry
+/// per row-upkeep check with [`ROWS_NOT_MAINTAINED`]. Those checks ran when a member of the plan
+/// keeps its rows: a checkout of the report, or a member read for the exposure corpus whose rows
+/// the scope admits through the relevance exemption.
 pub(super) async fn read_derived_checks(ctx: &ToolContext, scope: Scope) -> DerivedChecks {
     let derived: Vec<Check> = Check::ALL
         .iter()
@@ -772,14 +772,16 @@ pub(super) async fn read_derived_checks(ctx: &ToolContext, scope: Scope) -> Deri
     let mut stopped = Vec::new();
     let mut rows_ran = false;
     for (index, p) in planned.into_iter().enumerate() {
-        // E6b-R20: asked here, before the report's catalog lock, and only of a checkout of the
-        // report that reads its index; no other member's rows are skipped.
-        let rows_stopped =
-            p.report && matches!(p.state, OptIn::Read) && !old_rows_maintained(ctx, &p.root);
-        if rows_stopped {
-            stopped.push(p.root.clone());
-        } else {
+        // E6b-R20 (T13-I1): asked here, before the report's catalog lock, of every member that
+        // reads its index. A member whose rows are not kept has them skipped by the row-upkeep
+        // checks; a checkout of the report also lists those checks in `not_run`. A member whose
+        // rows are kept (one that has not opted in, or whose opt-in failed, among them) is where
+        // those checks ran.
+        let rows_kept = !matches!(p.state, OptIn::Read) || old_rows_maintained(ctx, &p.root);
+        if rows_kept {
             rows_ran = true;
+        } else {
+            stopped.push(p.root.clone());
         }
         let read = match p.state {
             OptIn::Read => {
@@ -831,7 +833,7 @@ pub(super) async fn read_derived_checks(ctx: &ToolContext, scope: Scope) -> Deri
                 (source, Vec::new(), Vec::new())
             }
         };
-        if rows_stopped {
+        if p.report && !rows_kept {
             not_run.extend(row_upkeep.iter().map(|c| NotRun {
                 check: c.as_str().to_string(),
                 reason: ROWS_NOT_MAINTAINED.to_string(),

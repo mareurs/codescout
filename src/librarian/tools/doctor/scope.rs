@@ -176,7 +176,7 @@ pub(super) struct DoctorScope {
     /// [`Self::admit_doc`], and none of the fifteen scans or their direct-call tests gains a
     /// parameter.
     docs: super::DocSource,
-    /// The roots of the report's checkouts whose old-catalog rows are no longer kept (E6b-R20,
+    /// The roots of the members whose old-catalog rows are not kept (E6b-R20, T13-I1,
     /// set by [`Self::skip_row_upkeep_under`]): a row of a [`super::Check::is_row_upkeep`] check
     /// under one is skipped, never admitted and never tallied. Empty on the old path.
     stopped: Vec<PathBuf>,
@@ -302,9 +302,10 @@ impl DoctorScope {
     }
 
     /// Skip, from here on, the rows of the [`super::Check::is_row_upkeep`] checks under `roots`:
-    /// the report's checkouts whose old-catalog rows are no longer kept (E6b-R20). Those checks
-    /// are `not_run` for such a checkout, so [`Self::admit`] answers `false` for such a row before
-    /// any scope tally: a skipped row is not a row the scope refused.
+    /// the members whose old-catalog rows are not kept (E6b-R20, T13-I1). Those checks do not run
+    /// on such a member (`not_run` when it is a checkout of the report), so [`Self::admit`]
+    /// answers `false` for such a row before any scope tally: a skipped row is not a row the
+    /// scope refused.
     pub(super) fn skip_row_upkeep_under(&mut self, roots: Vec<PathBuf>) {
         self.stopped = roots;
     }

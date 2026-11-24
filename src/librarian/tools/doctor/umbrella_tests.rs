@@ -616,37 +616,32 @@ async fn a_report_with_one_stopped_member_keys_the_row_checks_and_names_that_mem
     assert_eq!(not_run_of(&report), expected);
 }
 
-/// E6b-R20, T13-R2: the row scans skip only the rows under a stopped checkout of the report; a
-/// row the scope admits outside every one is still checked. `scope=all` resolves to `umbrella`
-/// whenever a project is active (`resolve_scope`), and a derived run always has one, so such a
-/// row is the relevance exemption's: at `scope=project`, a row of the umbrella sibling `sib`
-/// (read for the exposure corpus, not a checkout of the report) cited from the session's checkout
-/// `alpha`. `alpha` is stopped (its one umbrella has opted in whole); `sib`'s cited row whose file
-/// is gone is `missing_file`, so the eleven checks ran and are `by_check` keys, while `alpha`'s
-/// gone row is skipped and its eleven checks are `not_run`, named `alpha`.
-// mutation: skip every row of a row check once a report checkout is stopped; key the row checks
-// only when a checkout of the report is not stopped.
-#[tokio::test]
-async fn a_row_outside_every_stopped_checkout_is_still_checked() {
-    use super::derived_tests::{row_upkeep_in_check_order, ROW_UPKEEP_CHECKS};
+/// An umbrella `u` of `alpha` (the session) and `sib`, both opted in, the old catalog holding a
+/// gone row under each and a row of `alpha` that cites `sib`'s gone row (`rel = cites`), so
+/// the relevance exemption admits that row at `scope=project`. With `sib_kept`, `sib` is also in a
+/// second umbrella `v` with a member that has not opted in, which keeps `sib`'s rows (E6b-R18);
+/// `alpha`'s rows are not kept either way.
+fn cited_sibling_ctx(sib_kept: bool) -> (tempfile::TempDir, PathBuf, PathBuf, ToolContext) {
     use crate::librarian::catalog::links;
     use crate::librarian::tools::link_scan::diff::CITES_REL;
-    use crate::librarian::tools::row_upkeep::{old_rows_maintained, ROWS_NOT_MAINTAINED};
+    use crate::librarian::workspace::{Root, Umbrella};
 
     let tmp = tempfile::tempdir().unwrap();
     let base = base_of(&tmp);
     let alpha = member(&base, "alpha", "alpha", &[("docs/a.md", KEY_DOC)]);
     let sib = member(&base, "sib", "sib", &[("docs/s.md", KEY_DOC)]);
-    let catalog = [
+    let cat = crate::librarian::catalog::Catalog::open_in_memory().unwrap();
+    for row in [
         TestArtifactRowBuilder::new("f0000000000000c0")
             .with_abs_path(alpha.join("docs/a.md"))
             .build(),
         gone_row("f0000000000000a1", &alpha, "docs/gone.md"),
         gone_row("f0000000000000b1", &sib, "docs/gone.md"),
-    ];
-    let ctx = umbrella_ctx(in_umbrella(&alpha), &[&alpha, &sib], &catalog, true);
+    ] {
+        crate::librarian::catalog::artifact::upsert(&cat, &row).unwrap();
+    }
     links::insert(
-        &ctx.catalog.lock(),
+        &cat,
         &links::LinkRow {
             src_id: "f0000000000000c0".to_string(),
             dst_id: "f0000000000000b1".to_string(),
@@ -655,10 +650,68 @@ async fn a_row_outside_every_stopped_checkout_is_still_checked() {
         },
     )
     .unwrap();
-    assert!(
-        !old_rows_maintained(&ctx, &alpha),
-        "precondition: alpha's rows are not kept"
-    );
+    let mut umbrellas = vec![Umbrella {
+        name: "u".into(),
+        members: vec![alpha.clone(), sib.clone()],
+    }];
+    if sib_kept {
+        let other = member_not_opted_in(&base, "other", "other");
+        umbrellas.push(Umbrella {
+            name: "v".into(),
+            members: vec![sib.clone(), other],
+        });
+    }
+    let ctx = crate::librarian::tools::TestToolContextBuilder::new(cat)
+        .with_umbrellas(umbrellas)
+        .with_current_project(std::sync::Arc::new(in_umbrella(&alpha)))
+        .with_root(Root {
+            name: "m0".into(),
+            path: alpha.clone(),
+        })
+        .with_root(Root {
+            name: "m1".into(),
+            path: sib.clone(),
+        })
+        .with_derived_reads()
+        .build();
+    (tmp, alpha, sib, ctx)
+}
+
+/// `alpha`'s eleven `not_run` entries (E6b-R20), in `Check::ALL` order.
+fn alphas_row_checks_not_run() -> Vec<(String, String, String)> {
+    use super::derived_tests::row_upkeep_in_check_order;
+    use crate::librarian::tools::row_upkeep::ROWS_NOT_MAINTAINED;
+
+    row_upkeep_in_check_order()
+        .into_iter()
+        .map(|check| {
+            (
+                check.to_string(),
+                "alpha".to_string(),
+                ROWS_NOT_MAINTAINED.to_string(),
+            )
+        })
+        .collect()
+}
+
+/// E6b-R20, T13-R2: the row scans skip only the rows under a checkout whose rows are not kept; a
+/// row the scope admits outside every one is still checked. `scope=all` resolves to `umbrella`
+/// whenever a project is active (`resolve_scope`), and a derived run always has one, so such a
+/// row is the relevance exemption's: at `scope=project`, a row of the umbrella sibling `sib`
+/// (read for the exposure corpus, not a checkout of the report) cited from the session's checkout
+/// `alpha`. `alpha`'s rows are not kept; `sib`'s are (a second, mixed umbrella), so its cited row
+/// whose file is gone is `missing_file` and the eleven checks ran and are `by_check` keys, while
+/// `alpha`'s gone row is skipped and its eleven checks are `not_run`, named `alpha`.
+// mutation: skip every row of a row check once a report checkout is stopped; key the row checks
+// only when a checkout of the report is not stopped.
+#[tokio::test]
+async fn a_row_outside_every_stopped_checkout_is_still_checked() {
+    use super::derived_tests::ROW_UPKEEP_CHECKS;
+    use crate::librarian::tools::row_upkeep::old_rows_maintained;
+
+    let (_tmp, alpha, sib, ctx) = cited_sibling_ctx(true);
+    assert!(!old_rows_maintained(&ctx, &alpha), "precondition: alpha");
+    assert!(old_rows_maintained(&ctx, &sib), "precondition: sib");
 
     let report = call(&ctx, json!({"scope": "project"})).await.unwrap();
 
@@ -669,17 +722,38 @@ async fn a_row_outside_every_stopped_checkout_is_still_checked() {
     let missing = rows(&report, "missing_file");
     assert_eq!(missing.len(), 1, "{missing:?}");
     assert_eq!(missing[0]["artifact_id"], "f0000000000000b1");
-    let expected: Vec<(String, String, String)> = row_upkeep_in_check_order()
-        .into_iter()
-        .map(|check| {
-            (
-                check.to_string(),
-                "alpha".to_string(),
-                ROWS_NOT_MAINTAINED.to_string(),
-            )
-        })
-        .collect();
-    assert_eq!(not_run_of(&report), expected);
+    assert_eq!(not_run_of(&report), alphas_row_checks_not_run());
+}
+
+/// E6b-R20, T13-I1: a sibling read only for the exposure corpus whose rows are not kept has its
+/// rows skipped too. In one umbrella whose members have all opted in, at `scope=project`, `alpha`
+/// cites `sib`'s gone row: that row is in no violation, none of the eleven checks ran on any
+/// checkout (none is a `by_check` key), and `not_run` holds exactly `alpha`'s eleven entries; a
+/// checkout outside the report gets none.
+// mutation: ask `old_rows_maintained` of report members only (`p.report &&`).
+#[tokio::test]
+async fn a_cited_row_of_a_sibling_whose_rows_are_not_kept_is_skipped() {
+    use super::derived_tests::ROW_UPKEEP_CHECKS;
+    use crate::librarian::tools::row_upkeep::old_rows_maintained;
+
+    let (_tmp, alpha, sib, ctx) = cited_sibling_ctx(false);
+    assert!(!old_rows_maintained(&ctx, &alpha), "precondition: alpha");
+    assert!(!old_rows_maintained(&ctx, &sib), "precondition: sib");
+
+    let report = call(&ctx, json!({"scope": "project"})).await.unwrap();
+
+    let violations = report["violations"].as_array().unwrap();
+    assert!(
+        violations
+            .iter()
+            .all(|v| v["artifact_id"] != "f0000000000000b1"),
+        "sib's stale row is not reported: {violations:#?}"
+    );
+    let by_check = report["summary"]["by_check"].as_object().unwrap();
+    for check in ROW_UPKEEP_CHECKS {
+        assert!(!by_check.contains_key(check), "{check}: {by_check:?}");
+    }
+    assert_eq!(not_run_of(&report), alphas_row_checks_not_run());
 }
 
 /// Ruling P2: the key checks run once per checkout of the scope served from its index, each
