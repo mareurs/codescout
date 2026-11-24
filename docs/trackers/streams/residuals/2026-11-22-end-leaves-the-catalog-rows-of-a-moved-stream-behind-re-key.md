@@ -1,11 +1,12 @@
 ---
 kind: entry
 status: open
-title: 'end leaves the catalog rows of a moved stream behind: re-key them in the verb instead of printing one graft per file'
+title: 'end on a checkout that is not opted in leaves the catalog rows of a moved stream behind: the re-key in the verb serves only that arm'
 created: 2026-11-22
 entry_kind: residual
 log:
 - '2026-11-22 open created codescout:150acfa9-7af0-461a-b307-7948c276939a'
+- '2026-11-24 edited:title codescout:0f3e4e37-cd57-4998-b432-92250011c889'
 status_since: 2026-11-22
 ---
 
@@ -22,3 +23,9 @@ status_since: 2026-11-22
 **Not known:** whether this checkout is opted in, and whether a reader of the derived index would find events that were re-keyed to the new path id. Ask the owner of E6a (Task 7 or a later slice) before work starts, and start after E6a lands on `experiments`.
 
 **Measured 2026-11-23 for the citation scan of that work:** one `git grep --untracked -l -z -F -e <id>` over this checkout (7201 tracked files) took 0.12 s; 64 such scans in sequence would take about 7.7 s (computed, not run); one `git grep` with 64 `-e` patterns took 0.46 s (run once). `git grep -o -z -F` with several `-e` prints `<path>NUL<match>NL`, so one pass gives the pairs (file, old id). The timing is one machine under no special load and one run of the 64-pattern case. Plan: `docs/superpowers/plans/2026-11-22-box-promote-and-end.md`, `## Outcome`.
+
+## Now
+
+**Checked 2026-11-24 at the bytes.** E6a Task 4 and Task 5 are on `experiments` (`54703e85b` and `b06c91d15` are ancestors of `HEAD`). `end` has two arms, chosen by `derived_writes_open`, which reads the opt-in from the committed `.gitignore`. This checkout is opted in (the committed `.gitignore` holds `/.codescout/derived.db*` and `.codescout/derived.db` exists), so here `end` takes the typed-events arm of R8: no reindex step and no graft step. I did not run `end`, and the rollback switch `derived_writes_off` would force the old arm.
+
+The re-key described above therefore serves only a checkout that is not opted in, and no checkout of this repository is one. It would also undo R8 and fail the test `doc_graft_from_the_old_id_to_the_new_path_refuses_on_a_derived_checkout`. Decision of 2026-11-24 (operator, on the recommendation to write no code): do not build the re-key now. What stays broken on an opted-in checkout is filed as [[2026-11-24-after-box-end-typed-events-and-cited-hex-ids-stay-under-the]]. This entry stays open for the old arm only: close it as `wontfix` when the old arm is removed, or reopen the work if a checkout that is not opted in needs `end`.

@@ -1,12 +1,13 @@
 ---
 kind: entry
 status: open
-title: Build steps 1, 3, 4 and 5 of the box lifetimes spec have no plan; step 1 can start now
+title: Build steps 3, 4 and 5 of the box lifetimes spec have no plan; step 1 is built (2026-11-22) and its open items are filed on their own
 created: 2026-11-21
 direction: box
 entry_kind: residual
 log:
 - '2026-11-21 open created codescout:150acfa9-7af0-461a-b307-7948c276939a'
+- '2026-11-24 edited:title codescout:0f3e4e37-cd57-4998-b432-92250011c889'
 source: docs/superpowers/specs/2026-11-21-box-lifetimes-templates-promotion-design.md
 status_since: 2026-11-21
 ---
