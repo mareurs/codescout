@@ -362,7 +362,7 @@ fn blocker_of(
         let suggestion = suggestion_for(&rename.from, taken_paths, keys);
         return Some(blocked(&rename.from, REASON_COLLISION, detail, suggestion));
     }
-    if let Some(why) = refs.frozen(&rename.from) {
+    if let Some(why) = refs.rename_block(&rename.from) {
         return Some(blocked(
             &rename.from,
             &format!("frozen: {why}"),

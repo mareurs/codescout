@@ -26,7 +26,9 @@
 //! - [`apply`] writes a plan to the working tree for `cutover export`, one file at a time.
 //! - [`plan`] holds the plan types and [`plan::plan_export`].
 //! - [`code_refs`] finds the markdown files that code, a dot directory or an mdBook reads by
-//!   path: they are frozen (D-R26).
+//!   path. A path any of them names is never renamed; only a dot directory or an mdBook also
+//!   keeps the links in its text (D-R26, amended by D12 (1)): code that names a file blocks a
+//!   rename alone, and the report lists each edited file that code reads.
 //! - [`history`] recovers the path an old artifact id hashes from git history (D-R28).
 //! - [`rename`] renames the files whose names give no valid key, and reports each it cannot
 //!   (D-R14, D-R21).

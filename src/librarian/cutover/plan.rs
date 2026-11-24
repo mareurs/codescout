@@ -145,6 +145,9 @@ pub struct ExportPlan {
     pub items: Vec<Item>,
     /// The planned files, by final path.
     pub files: BTreeMap<String, FileChange>,
+    /// R2: `(path, reason)` of each file the plan edits that code reads by path, sorted by path.
+    /// The reason is the `code ...` text of [`CodeRefs::rename_block`].
+    pub edited_code_read: Vec<(String, String)>,
     pub out_of_scope: OutOfScope,
 }
 
@@ -250,16 +253,18 @@ pub fn plan_export(
         population: population_of(old),
         items: Vec::new(),
         files: BTreeMap::new(),
+        edited_code_read: Vec::new(),
         out_of_scope: old.out_of_scope.clone(),
     };
     let renames = plan_file_renames(&head, old, &code, &mut plan);
     plan_skipped_events(old, &renames.paths(), &mut plan);
     plan_write_cites(old, &mut plan);
-    let tables = CitationTables::build(repo, commit, old, &head, &code, &renames, plan.shallow)?;
+    let tables = CitationTables::build(repo, commit, old, &head, &renames, plan.shallow)?;
     plan_citations(&head, &code, &tables, &mut plan);
-    plan_augmentations(repo, commit, old, &head, &code, &tables, &mut plan)?;
-    plan_events_and_links(old, &head, &code, &tables, &mut plan);
+    plan_augmentations(repo, commit, old, &head, &tables, &mut plan)?;
+    plan_events_and_links(old, &head, &tables, &mut plan);
     plan_outside_links(repo, commit, &head, &renames, &mut plan)?;
+    plan.edited_code_read = edited_code_read(&code, &plan);
     Ok(plan)
 }
 
@@ -299,9 +304,28 @@ fn plan_file_renames(
     RenameSet { planned, in_head }
 }
 
-/// Rewrite the old citation forms of every in-space document (D-R5). A document that code,
-/// a dot directory or an mdBook reads by path is frozen (D-R26): its text stays, and each
-/// rewrite it would have had is an `unrecoverable` item.
+/// R2: each file of `plan` whose text differs from `HEAD` and that code reads by path, with the
+/// reason of [`CodeRefs::rename_block`]. A new file (a sidecar) is no edit, and a dot-directory
+/// or mdBook file is never edited.
+fn edited_code_read(code: &CodeRefs, plan: &ExportPlan) -> Vec<(String, String)> {
+    plan.files
+        .values()
+        .filter(|f| {
+            f.head_text
+                .as_deref()
+                .is_some_and(|head| head != f.new_text)
+        })
+        .filter_map(|f| {
+            let head_path = f.renamed_from.as_deref().unwrap_or(&f.path);
+            let why = code.rename_block(head_path)?;
+            why.starts_with("code ").then(|| (f.path.clone(), why))
+        })
+        .collect()
+}
+
+/// Rewrite the old citation forms of every in-space document (D-R5). A document under a dot
+/// directory or in an mdBook keeps its text (D12 (1), R1: [`CodeRefs::rewrite_block`]), and each
+/// rewrite it would have had is an `unrecoverable` item. A path that code names blocks no rewrite.
 ///
 /// The index, the stem table and the id targets all use the final paths (after the renames), so a
 /// form is rendered with the key the file has once the plan is applied. A renamed file is one
@@ -310,7 +334,7 @@ fn plan_citations(head: &Head, code: &CodeRefs, tables: &CitationTables, plan: &
     let resolver = tables.resolver(&head.repo_name);
     for (path, text) in &head.files {
         let now = final_path(&tables.moved, path);
-        let frozen = code.frozen(path);
+        let frozen = code.rewrite_block(path);
         let (new_text, findings) = rewrite_document(now, text, &resolver);
         for finding in &findings {
             plan.items
@@ -352,14 +376,13 @@ impl CitationTables {
         commit: &git2::Commit,
         old: &OldRows,
         head: &Head,
-        code: &CodeRefs,
         renames: &RenameSet,
         shallow: bool,
     ) -> anyhow::Result<CitationTables> {
         let moved = renames.paths();
         let index = KeyIndex::build(
             head.repo_name.clone(),
-            texts_with_entries(old, head, code, &moved)
+            texts_with_entries(old, head, &moved)
                 .into_iter()
                 .map(|(path, text)| DocInput {
                     rel_path: final_path(&moved, &path).to_owned(),
@@ -396,7 +419,7 @@ impl CitationTables {
 /// rewritten `after` and one citation item per form found in the added lines.
 pub type RewriteAdded<'a> = dyn Fn(&str, &str) -> (String, Vec<Item>) + 'a;
 
-/// The [`RewriteAdded`] of the document at `now` ([`rewrite_added`]). The document is not frozen:
+/// The [`RewriteAdded`] of the document at `now` ([`rewrite_added`]). The document is open:
 /// a step edits only a document [`open_document`] opened.
 fn added_text_rewrite<'a>(
     resolver: &'a Resolver<'a>,
@@ -464,8 +487,8 @@ fn augmentations_by_path<'a>(
 }
 
 /// The text of every in-space document of `HEAD`, keyed by its path in `HEAD`, with the sections
-/// [`plan_augmentations`] adds for its params entries (D-R13); a frozen document keeps its text
-/// (D-R26). The commit that holds the export defines each recovered token, so the citation index
+/// [`plan_augmentations`] adds for its params entries (D-R13); a document that code names gets them
+/// too (D12 (1), R1). The commit that holds the export defines each recovered token, so the citation index
 /// is built from these texts and the first plan resolves a token as the plan after the commit does
 /// (D-R20, D-R9).
 ///
@@ -478,7 +501,6 @@ fn augmentations_by_path<'a>(
 fn texts_with_entries(
     old: &OldRows,
     head: &Head,
-    code: &CodeRefs,
     moved: &BTreeMap<String, String>,
 ) -> BTreeMap<String, String> {
     let by_path = augmentations_by_path(old, moved);
@@ -487,11 +509,7 @@ fn texts_with_entries(
         .iter()
         .map(|(path, text)| {
             let now = final_path(moved, path);
-            let rows = by_path
-                .get(now)
-                .filter(|_| code.frozen(path).is_none())
-                .into_iter()
-                .flatten();
+            let rows = by_path.get(now).into_iter().flatten();
             let text = rows.fold(text.clone(), |text, row| {
                 recover_params_entries(now, &text, row, &unchanged).0
             });
@@ -511,7 +529,7 @@ fn texts_with_entries(
 /// planned (so it is `already_exported` or drift, never a second export), and every row reports its
 /// own other params. No params are lost and nothing is exported twice.
 ///
-/// A path that `HEAD` does not hold, one outside the key space, and a frozen document (D-R26) get
+/// A path that `HEAD` does not hold and one outside the key space get
 /// `unrecoverable` items for their entries and their shape; their other params are reported as
 /// everywhere else.
 ///
@@ -527,14 +545,13 @@ fn plan_augmentations(
     commit: &git2::Commit,
     old: &OldRows,
     head: &Head,
-    code: &CodeRefs,
     tables: &CitationTables,
     plan: &mut ExportPlan,
 ) -> anyhow::Result<()> {
     let moved = &tables.moved;
     let resolver = tables.resolver(&head.repo_name);
     let by_path = augmentations_by_path(old, moved);
-    let refusal_of = |plan: &ExportPlan, now: &str| document_refusal(head, code, plan, now);
+    let refusal_of = |plan: &ExportPlan, now: &str| document_refusal(head, plan, now);
 
     // Who names each sidecar path: a document with a shape to plan, by its name, and a document of
     // `HEAD`, by its declaration.
@@ -555,7 +572,7 @@ fn plan_augmentations(
     }
 
     for (now, rows) in by_path {
-        let document = match open_document(head, code, plan, &now) {
+        let document = match open_document(head, plan, &now) {
             Ok(document) => document,
             Err(reason) => {
                 for row in rows {
@@ -713,15 +730,13 @@ fn plan_augmentations(
 /// `None` when it may. The document's path in `HEAD` is the one it was renamed from.
 ///
 /// `HEAD` may not hold the path ([`REASON_NOT_IN_HEAD`]), the path may lie outside the key space
-/// ([`REASON_NOT_IN_SPACE`]), and code, a dot directory or an mdBook may read the file by path
-/// (`frozen: <why>`, D-R26).
-fn document_refusal(head: &Head, code: &CodeRefs, plan: &ExportPlan, now: &str) -> Option<String> {
+/// ([`REASON_NOT_IN_SPACE`]). A path that code names does not refuse an edit (D12 (1), R1).
+fn document_refusal(head: &Head, plan: &ExportPlan, now: &str) -> Option<String> {
     let head_path = head_path_of(plan, now);
-    match (head.files.get(&head_path), code.frozen(&head_path)) {
-        (None, _) if head.outside.contains(&head_path) => Some(REASON_NOT_IN_SPACE.to_owned()),
-        (None, _) => Some(REASON_NOT_IN_HEAD.to_owned()),
-        (Some(_), Some(why)) => Some(format!("frozen: {why}")),
-        (Some(_), None) => None,
+    match head.files.get(&head_path) {
+        None if head.outside.contains(&head_path) => Some(REASON_NOT_IN_SPACE.to_owned()),
+        None => Some(REASON_NOT_IN_HEAD.to_owned()),
+        Some(_) => None,
     }
 }
 
@@ -748,13 +763,8 @@ struct OpenDocument {
 
 /// The document at `now` for editing, or the reason the plan may not edit it
 /// ([`document_refusal`]).
-fn open_document(
-    head: &Head,
-    code: &CodeRefs,
-    plan: &ExportPlan,
-    now: &str,
-) -> Result<OpenDocument, String> {
-    if let Some(reason) = document_refusal(head, code, plan, now) {
+fn open_document(head: &Head, plan: &ExportPlan, now: &str) -> Result<OpenDocument, String> {
+    if let Some(reason) = document_refusal(head, plan, now) {
         return Err(reason);
     }
     let head_path = head_path_of(plan, now);
@@ -838,7 +848,7 @@ struct DocumentRows<'a> {
 /// and its citation items follow its own. A relation line holds a label and a `[[key]]` form only,
 /// so it has no old form to rewrite.
 ///
-/// A path `HEAD` does not hold, one outside the key space and a frozen document (D-R26) are never
+/// A path `HEAD` does not hold and one outside the key space are never
 /// edited: each of their rows is an `unrecoverable` item with that reason. The events of a kind
 /// that no text holds are reported by [`plan_skipped_events`]; the others are counted here, so
 /// every row of the three classes has one item.
@@ -848,7 +858,6 @@ struct DocumentRows<'a> {
 fn plan_events_and_links(
     old: &OldRows,
     head: &Head,
-    code: &CodeRefs,
     tables: &CitationTables,
     plan: &mut ExportPlan,
 ) {
@@ -903,7 +912,7 @@ fn plan_events_and_links(
     }
 
     for (now, rows) in by_path {
-        let document = match open_document(head, code, plan, &now) {
+        let document = match open_document(head, plan, &now) {
             Ok(document) => document,
             Err(reason) => {
                 plan.items.extend(refuse_events(
@@ -1570,18 +1579,18 @@ mod tests {
     }
 
     #[test]
-    fn every_in_space_document_is_rewritten_and_frozen_ones_are_reported() {
+    fn every_in_space_document_is_rewritten_and_mdbook_pages_are_reported() {
         let plan = plan_of_files(
             &[
                 ("docs/ledger.md", b"# L\n\n## F-9 \xe2\x80\x94 nine\n"),
                 ("docs/b.md", b"# B\n\nsee F-9.\n"),
-                ("docs/frozen.md", b"# Z\n\nsee F-9.\n"),
-                ("src/x.rs", b"const P: &str = \"../docs/frozen.md\";\n"),
+                ("docs/manual/book.toml", b"[book]\nsrc = \"src\"\n"),
+                ("docs/manual/src/frozen.md", b"# Z\n\nsee F-9.\n"),
             ],
             |_, _| {},
         );
         let changed: Vec<&str> = plan.files.keys().map(String::as_str).collect();
-        assert_eq!(changed, ["docs/b.md"], "the frozen file keeps its text");
+        assert_eq!(changed, ["docs/b.md"], "the mdBook page keeps its text");
         let b = &plan.files["docs/b.md"];
         assert_eq!(b.new_text, "# B\n\nsee [[ledger:F-9]].\n");
         assert_eq!(b.head_text.as_deref(), Some("# B\n\nsee F-9.\n"));
@@ -1596,10 +1605,10 @@ mod tests {
             .iter()
             .find(|i| i.status == Status::Unrecoverable)
             .unwrap();
-        assert_eq!(frozen.path.as_deref(), Some("docs/frozen.md"));
+        assert_eq!(frozen.path.as_deref(), Some("docs/manual/src/frozen.md"));
         assert_eq!(frozen.line, Some(3));
         assert!(frozen.reason.starts_with("frozen: "), "{}", frozen.reason);
-        assert!(frozen.reason.contains("src/x.rs:1"), "{}", frozen.reason);
+        assert!(frozen.reason.contains("mdBook"), "{}", frozen.reason);
     }
 
     #[test]
@@ -2485,7 +2494,7 @@ mod tests {
     }
 
     #[test]
-    fn a_frozen_document_gets_frozen_items_and_keeps_its_text() {
+    fn a_document_code_names_gets_its_entries_and_shape_and_no_frozen_item() {
         let plan = plan_of_files(
             &[
                 ("docs/ledger.md", LEDGER_MD.as_bytes()),
@@ -2501,16 +2510,15 @@ mod tests {
                 );
             },
         );
-        assert!(plan.files.is_empty(), "{:?}", plan.files.keys());
+        let files: Vec<&str> = plan.files.keys().map(String::as_str).collect();
+        assert_eq!(
+            files,
+            ["docs/augmentations/docs-ledger.yaml", "docs/ledger.md"]
+        );
         for class in [Class::ParamsEntry, Class::AugmentationShape] {
             let items = items_of(&plan, class);
             assert_eq!(items.len(), 1, "{class:?}");
-            assert_eq!(items[0].status, Status::Unrecoverable);
-            assert!(
-                items[0].reason.starts_with("frozen: "),
-                "{}",
-                items[0].reason
-            );
+            assert_eq!(items[0].status, Status::Moved, "{:?}", items[0]);
             assert_eq!(items[0].path.as_deref(), Some("docs/ledger.md"));
         }
         assert_eq!(
@@ -3287,9 +3295,9 @@ mod tests {
         assert_eq!(citation_reasons_in(&second, "docs/src.md"), ambiguous);
     }
 
-    /// A frozen ledger gets no section (D-R26), so its params entry defines nothing.
+    /// D12 (1): a ledger that code names gets its section, so its params entry defines a token.
     #[test]
-    fn the_entry_of_a_frozen_ledger_defines_no_token() {
+    fn the_entry_of_a_code_named_ledger_defines_its_token() {
         let (first, second) = recovered_entry_plans(
             &[
                 ("docs/src.md", "# Src\n\nsee F-2 here.\n"),
@@ -3297,8 +3305,184 @@ mod tests {
             ],
             None,
         );
-        assert!(first.files.is_empty(), "{:?}", first.files.keys());
-        assert_eq!(citation_reasons_in(&first, "docs/src.md"), []);
+        assert!(first.files["docs/ledger.md"]
+            .new_text
+            .contains("\n## F-2 — two\n"));
+        assert_fixed_point(&second);
+    }
+
+    /// D12 (1): `docs/t.md` is a ledger that code names; the plan still edits its text.
+    const CODE_NAMES_T: (&str, &[u8]) = ("src/x.rs", b"const P: &str = \"../docs/t.md\";\n");
+
+    fn plan_of_code_named_ledger() -> ExportPlan {
+        plan_of_files(
+            &[("docs/t.md", LEDGER_MD.as_bytes()), CODE_NAMES_T],
+            |cat, root| {
+                add_doc(cat, root, "led", "docs/t.md");
+                add_augmentation(
+                    cat,
+                    "led",
+                    r#"{"entries":[{"id":"F-2","title":"two"}]}"#,
+                    Some("entries"),
+                );
+            },
+        )
+    }
+
+    #[test]
+    fn a_params_entry_of_a_file_code_names_is_exported() {
+        let plan = plan_of_code_named_ledger();
+        let ledger = &plan.files["docs/t.md"];
+        assert!(
+            ledger.new_text.contains("\n## F-2 — two\n"),
+            "{}",
+            ledger.new_text
+        );
+        assert_eq!(ledger.renamed_from, None);
+        assert_eq!(
+            statuses_of(&plan, Class::ParamsEntry),
+            [Status::Moved],
+            "{:?}",
+            plan.items
+        );
+        let frozen: Vec<&Item> = plan
+            .items
+            .iter()
+            .filter(|i| i.reason.starts_with("frozen"))
+            .collect();
+        assert!(frozen.is_empty(), "{frozen:?}");
+    }
+
+    #[test]
+    fn a_citation_in_a_file_code_names_is_rewritten() {
+        let plan = plan_of_files(
+            &[
+                ("docs/ledger.md", b"# L\n\n## F-9 \xe2\x80\x94 nine\n"),
+                ("docs/frozen.md", b"# Z\n\nsee F-9.\n"),
+                ("src/x.rs", b"const P: &str = \"../docs/frozen.md\";\n"),
+            ],
+            |_, _| {},
+        );
+        assert_eq!(
+            plan.files["docs/frozen.md"].new_text,
+            "# Z\n\nsee [[ledger:F-9]].\n"
+        );
+        let items = citation_items(&plan);
+        assert_eq!(items.len(), 1, "{items:?}");
+        assert_eq!(items[0].status, Status::Moved);
+    }
+
+    #[test]
+    fn a_citation_in_an_mdbook_page_is_left_and_reported() {
+        let plan = plan_of_files(
+            &[
+                ("docs/ledger.md", b"# L\n\n## F-9 \xe2\x80\x94 nine\n"),
+                ("docs/manual/book.toml", b"[book]\nsrc = \"src\"\n"),
+                ("docs/manual/src/p.md", b"# P\n\nsee F-9.\n"),
+            ],
+            |_, _| {},
+        );
+        assert!(plan.files.is_empty(), "{:?}", plan.files.keys());
+        let items = citation_items(&plan);
+        assert_eq!(items.len(), 1, "{items:?}");
+        assert_eq!(items[0].status, Status::Unrecoverable);
+        assert_eq!(items[0].path.as_deref(), Some("docs/manual/src/p.md"));
+        assert!(
+            items[0].reason.starts_with("frozen: mdBook reads it"),
+            "{}",
+            items[0].reason
+        );
+    }
+
+    #[test]
+    fn a_file_code_names_is_still_not_renamed() {
+        let plan = plan_of_files(
+            &[
+                ("docs/ledger.md", b"# L\n\n## F-9 \xe2\x80\x94 nine\n"),
+                ("docs/My_Notes.md", b"# My\n\nsee F-9.\n"),
+                ("src/x.rs", b"const P: &str = \"../docs/My_Notes.md\";\n"),
+            ],
+            |_, _| {},
+        );
+        let paths: Vec<&str> = plan.files.keys().map(String::as_str).collect();
+        assert_eq!(paths, ["docs/My_Notes.md"], "edited in place, not renamed");
+        assert_eq!(plan.files["docs/My_Notes.md"].renamed_from, None);
+        let renames = rename_items(&plan);
+        assert_eq!(renames.len(), 1, "{renames:?}");
+        assert_eq!(renames[0].status, Status::Unrecoverable);
+        assert!(
+            renames[0].reason.starts_with("frozen: code names its path"),
+            "{}",
+            renames[0].reason
+        );
+    }
+
+    #[test]
+    fn an_edited_file_code_reads_is_listed_in_the_report() {
+        use crate::librarian::cutover::report::{render_json, render_markdown, ReportHeader};
+        let plan = plan_of_code_named_ledger();
+        let h = ReportHeader {
+            phase: "plan",
+            old_roots_given: 1,
+        };
+        let md = render_markdown(&plan, &h);
+        let section = md
+            .split("## Edited files that code reads\n")
+            .nth(1)
+            .expect("the section exists")
+            .split("\n## ")
+            .next()
+            .unwrap();
+        assert!(
+            section.contains("- docs/t.md — code names its path at src/x.rs:1"),
+            "{section}"
+        );
+        assert!(
+            !section.contains("docs/augmentations"),
+            "a new sidecar is no edit: {section}"
+        );
+        let json = render_json(&plan, &h);
+        let listed = json["edited_code_read"].as_array().expect("an array");
+        assert_eq!(listed.len(), 1, "{listed:?}");
+        assert_eq!(listed[0]["path"], "docs/t.md");
+        assert!(listed[0]["reason"].as_str().unwrap().contains("src/x.rs:1"));
+
+        // A plan that edits no such file says so.
+        let plain = plan_of_files(
+            &[("docs/ledger.md", b"# L\n\n## F-9 \xe2\x80\x94 nine\n")],
+            |_, _| {},
+        );
+        let md = render_markdown(&plain, &h);
+        assert!(
+            md.contains("## Edited files that code reads\n\nNone."),
+            "{md}"
+        );
+        assert_eq!(
+            render_json(&plain, &h)["edited_code_read"],
+            serde_json::json!([])
+        );
+    }
+
+    #[test]
+    fn the_plan_of_the_committed_export_writes_nothing() {
+        let (first, second) = plan_commit_and_replan(
+            &[
+                ("docs/t.md", LEDGER_MD.as_bytes()),
+                CODE_NAMES_T,
+                ("docs/b.md", b"# B\n\nsee F-9.\n"),
+                ("docs/ledger.md", b"# L\n\n## F-9 \xe2\x80\x94 nine\n"),
+            ],
+            |cat, root| {
+                add_doc(cat, root, "led", "docs/t.md");
+                add_augmentation(
+                    cat,
+                    "led",
+                    r#"{"entries":[{"id":"F-2","title":"two"}]}"#,
+                    Some("entries"),
+                );
+            },
+        );
+        assert!(first.files.contains_key("docs/t.md"));
         assert_fixed_point(&second);
     }
 
@@ -3480,7 +3664,7 @@ mod tests {
     }
 
     #[test]
-    fn events_and_links_of_a_frozen_or_missing_document_are_unrecoverable() {
+    fn events_and_links_of_a_missing_document_are_unrecoverable_and_a_code_named_one_is_written() {
         let plan = plan_of_files(
             &[
                 ("docs/frozen.md", SINGLE_WRITER_MD.as_bytes()),
@@ -3496,22 +3680,20 @@ mod tests {
                 }
             },
         );
-        assert!(plan.files.is_empty(), "{:?}", plan.files.keys());
+        assert!(plan.files.contains_key("docs/frozen.md"));
         for class in [Class::Event, Class::Observation, Class::ManualLink] {
             let items = items_of(&plan, class);
             assert_eq!(items.len(), 2, "{class:?}");
-            for item in &items {
-                assert_eq!(item.status, Status::Unrecoverable, "{item:?}");
-            }
-            let frozen = items
+            let named = items
                 .iter()
                 .find(|i| i.path.as_deref() == Some("docs/frozen.md"))
                 .unwrap();
-            assert!(frozen.reason.starts_with("frozen: "), "{}", frozen.reason);
+            assert_eq!(named.status, Status::Moved, "{named:?}");
             let gone = items
                 .iter()
                 .find(|i| i.path.as_deref() == Some("docs/gone.md"))
                 .unwrap();
+            assert_eq!(gone.status, Status::Unrecoverable, "{gone:?}");
             assert_eq!(gone.reason, "document not in HEAD");
         }
     }

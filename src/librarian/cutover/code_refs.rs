@@ -1,9 +1,10 @@
 //! Which markdown files a tool other than the markdown scanner reads by path (D-R26).
 //!
-//! The cutover never edits or renames such a file: code that reads `docs/x.md` by path would
-//! break, and a prompt surface edited by the tool would change what a model is told. A file is
-//! frozen when code of `HEAD` names it, when it lies under a dot directory, or when it is a page
-//! of an mdBook. Code means a source or configuration blob ([`is_code_evidence`]): data and log
+//! D12 (1): a path that code names blocks only a rename (`CodeRefs::rename_block`), because code
+//! that reads `docs/x.md` by path would break when the file moves. The text of such a file may
+//! change; the report lists it, since an edited `include_str!` file changes the binary. A file
+//! under a dot directory and a page of an mdBook also block a rewrite of their links
+//! (`CodeRefs::rewrite_block`), because another program parses them. Code means a source or configuration blob ([`is_code_evidence`]): data and log
 //! files, the audit trail and the subtrees the key space excludes name documents as data, so they
 //! freeze nothing.
 
@@ -88,24 +89,14 @@ impl CodeRefs {
         found
     }
 
-    /// D-R26: `Some(why)` when the markdown file at `rel_path` is frozen: it lies under a dot
-    /// directory, it is a page of an mdBook, or code of `HEAD` names its path.
-    pub fn frozen(&self, rel_path: &str) -> Option<String> {
-        let parts = components(rel_path);
-        let normal = parts.join("/");
-        let dirs = &parts[..parts.len().saturating_sub(1)];
-        if let Some(dot) = dirs.iter().find(|c| c.starts_with('.')) {
-            return Some(format!(
-                "it lies under the directory {dot}, whose files other tools read by name"
-            ));
+    /// D12 (1), R1: `Some(why)` when the markdown file at `rel_path` may not be renamed: it lies
+    /// under a dot directory, it is a page of an mdBook, or code of `HEAD` names its path. Code
+    /// that reads a path breaks when the file moves, so every reason of D-R26 blocks a rename.
+    pub fn rename_block(&self, rel_path: &str) -> Option<String> {
+        if let Some(why) = self.rewrite_block(rel_path) {
+            return Some(why);
         }
-        for (src, book_toml) in &self.book_srcs {
-            if src.is_empty() || normal.starts_with(&format!("{src}/")) {
-                return Some(format!(
-                    "mdBook reads it: {book_toml} names its folder as the book source"
-                ));
-            }
-        }
+        let normal = components(rel_path).join("/");
         let hits = self.mentions(&normal);
         let first = hits.first()?;
         let own_folder = folder_of(&normal);
@@ -121,6 +112,29 @@ impl CodeRefs {
         } else {
             format!("code names its path at {first}{more}")
         })
+    }
+
+    /// D12 (1), R1: `Some(why)` when the links inside the markdown file at `rel_path` may not be
+    /// rewritten: a program other than codescout parses them, as it does for a file under a dot
+    /// directory and for a page of an mdBook. A path that code names blocks no rewrite: the text
+    /// of the file may change, and the report lists it ([`CodeRefs::rename_block`]).
+    pub fn rewrite_block(&self, rel_path: &str) -> Option<String> {
+        let parts = components(rel_path);
+        let normal = parts.join("/");
+        let dirs = &parts[..parts.len().saturating_sub(1)];
+        if let Some(dot) = dirs.iter().find(|c| c.starts_with('.')) {
+            return Some(format!(
+                "it lies under the directory {dot}, whose files other tools read by name"
+            ));
+        }
+        for (src, book_toml) in &self.book_srcs {
+            if src.is_empty() || normal.starts_with(&format!("{src}/")) {
+                return Some(format!(
+                    "mdBook reads it: {book_toml} names its folder as the book source"
+                ));
+            }
+        }
+        None
     }
 }
 
@@ -272,10 +286,12 @@ mod tests {
             ("docs/X_Y.md", b"# X\n"),
             ("docs/other.md", b"# O\n"),
         ]);
-        let why = refs.frozen("docs/X_Y.md").expect("code names the path");
+        let why = refs
+            .rename_block("docs/X_Y.md")
+            .expect("code names the path");
         assert!(why.contains("src/server.rs:3"), "{why}");
         assert_eq!(refs.mentions("docs/X_Y.md"), ["src/server.rs:3"]);
-        assert_eq!(refs.frozen("docs/other.md"), None);
+        assert_eq!(refs.rename_block("docs/other.md"), None);
     }
 
     #[test]
@@ -288,7 +304,7 @@ mod tests {
             ),
         ]);
         let why = refs
-            .frozen("src/a/render_prompt.md")
+            .rename_block("src/a/render_prompt.md")
             .expect("the code of its folder names it");
         assert!(why.contains("src/a/mod.rs:1"), "{why}");
     }
@@ -299,7 +315,7 @@ mod tests {
             ("src/a/render_prompt.md", b"# P\n"),
             ("src/b/mod.rs", b"const P: &str = \"render_prompt.md\";\n"),
         ]);
-        assert_eq!(refs.frozen("src/a/render_prompt.md"), None);
+        assert_eq!(refs.rename_block("src/a/render_prompt.md"), None);
     }
 
     #[test]
@@ -311,17 +327,17 @@ mod tests {
                 b"const P: &str = include_str!(\"prompts/p.md\");\n",
             ),
         ]);
-        assert!(refs.frozen("src/a/prompts/p.md").is_some());
+        assert!(refs.rename_block("src/a/prompts/p.md").is_some());
     }
 
     #[test]
     fn a_dot_directory_file_is_frozen() {
         let refs = refs_of(&[(".github/ISSUE_TEMPLATE/bug_report.md", b"# Bug\n")]);
         let why = refs
-            .frozen(".github/ISSUE_TEMPLATE/bug_report.md")
+            .rename_block(".github/ISSUE_TEMPLATE/bug_report.md")
             .expect("a dot directory dictates its names");
         assert!(why.contains(".github"), "{why}");
-        assert_eq!(refs.frozen("docs/github/x.md"), None);
+        assert_eq!(refs.rename_block("docs/github/x.md"), None);
     }
 
     #[test]
@@ -335,16 +351,16 @@ mod tests {
             ("docs/manual/src/a/page.md", b"# P\n"),
             ("docs/manual/notes.md", b"# N\n"),
         ]);
-        assert!(refs.frozen("docs/manual/src/SUMMARY.md").is_some());
-        assert!(refs.frozen("docs/manual/src/a/page.md").is_some());
-        assert_eq!(refs.frozen("docs/manual/notes.md"), None);
+        assert!(refs.rename_block("docs/manual/src/SUMMARY.md").is_some());
+        assert!(refs.rename_block("docs/manual/src/a/page.md").is_some());
+        assert_eq!(refs.rename_block("docs/manual/notes.md"), None);
 
         // No `src` key: mdBook's default is `src`.
         let refs = refs_of(&[
             ("book/book.toml", b"[book]\ntitle = \"M\"\n"),
             ("book/src/x.md", b"# X\n"),
         ]);
-        assert!(refs.frozen("book/src/x.md").is_some());
+        assert!(refs.rename_block("book/src/x.md").is_some());
 
         // Another `src` names another tree.
         let refs = refs_of(&[
@@ -352,8 +368,8 @@ mod tests {
             ("pages/x.md", b"# X\n"),
             ("src/y.md", b"# Y\n"),
         ]);
-        assert!(refs.frozen("pages/x.md").is_some());
-        assert_eq!(refs.frozen("src/y.md"), None);
+        assert!(refs.rename_block("pages/x.md").is_some());
+        assert_eq!(refs.rename_block("src/y.md"), None);
     }
 
     #[test]
@@ -366,9 +382,21 @@ mod tests {
             ("docs/y.md", b"# Y\n"),
             ("docs/z.md", b"# Z\n"),
         ]);
-        assert_eq!(refs.frozen("docs/x.md"), None, "a markdown blob is no code");
-        assert_eq!(refs.frozen("docs/y.md"), None, "a NUL byte marks a binary");
-        assert_eq!(refs.frozen("docs/z.md"), None, "invalid UTF-8 is no text");
+        assert_eq!(
+            refs.rename_block("docs/x.md"),
+            None,
+            "a markdown blob is no code"
+        );
+        assert_eq!(
+            refs.rename_block("docs/y.md"),
+            None,
+            "a NUL byte marks a binary"
+        );
+        assert_eq!(
+            refs.rename_block("docs/z.md"),
+            None,
+            "invalid UTF-8 is no text"
+        );
     }
 
     /// I1: data, logs and the audit trail name documents without reading them by path. Only
@@ -390,7 +418,11 @@ mod tests {
                 (blob, b"{\"path\": \"docs/a.md\"}\n"),
                 ("docs/a.md", b"# A\n"),
             ]);
-            assert_eq!(refs.frozen("docs/a.md"), None, "{blob} is no code evidence");
+            assert_eq!(
+                refs.rename_block("docs/a.md"),
+                None,
+                "{blob} is no code evidence"
+            );
             assert!(refs.mentions("docs/a.md").is_empty(), "{blob}");
         }
     }
@@ -403,11 +435,46 @@ mod tests {
                 (blob, b"P = \"docs/a.md\"\n"),
                 ("docs/a.md", b"# A\n"),
             ]);
-            let why = refs.frozen("docs/a.md").unwrap_or_else(|| panic!("{blob}"));
+            let why = refs
+                .rename_block("docs/a.md")
+                .unwrap_or_else(|| panic!("{blob}"));
             assert!(why.contains(&format!("{blob}:1")), "{why}");
         }
         // The extension is read without case, so `RUN.JSONL` is data as well.
         let refs = refs_of(&[("RUN.JSONL", b"docs/a.md\n"), ("docs/a.md", b"# A\n")]);
-        assert_eq!(refs.frozen("docs/a.md"), None);
+        assert_eq!(refs.rename_block("docs/a.md"), None);
+    }
+
+    /// D12 (1): code that names a path blocks a rename of the file, never an edit of its text.
+    #[test]
+    fn a_path_named_by_code_blocks_the_rename_but_not_the_rewrite() {
+        let refs = refs_of(&[
+            ("src/server.rs", b"const P: &str = \"../docs/X_Y.md\";\n"),
+            ("docs/X_Y.md", b"# X\n"),
+        ]);
+        assert_eq!(refs.rewrite_block("docs/X_Y.md"), None);
+        let why = refs
+            .rename_block("docs/X_Y.md")
+            .expect("code names the path");
+        assert!(why.contains("src/server.rs:1"), "{why}");
+    }
+
+    /// The two cases where a reader other than codescout parses the links of the file stay blocked
+    /// for a rewrite, with the reason texts the rename block gives.
+    #[test]
+    fn a_dot_directory_and_an_mdbook_page_block_the_rewrite() {
+        let refs = refs_of(&[
+            (".github/ISSUE_TEMPLATE/bug_report.md", b"# Bug\n"),
+            ("docs/manual/book.toml", b"[book]\nsrc = \"src\"\n"),
+            ("docs/manual/src/a.md", b"# A\n"),
+        ]);
+        let dot = ".github/ISSUE_TEMPLATE/bug_report.md";
+        let why = refs.rewrite_block(dot).expect("a dot directory");
+        assert!(why.contains(".github"), "{why}");
+        assert_eq!(refs.rewrite_block(dot), refs.rename_block(dot));
+        let book = "docs/manual/src/a.md";
+        let why = refs.rewrite_block(book).expect("an mdBook page");
+        assert!(why.contains("mdBook reads it"), "{why}");
+        assert_eq!(refs.rewrite_block(book), refs.rename_block(book));
     }
 }

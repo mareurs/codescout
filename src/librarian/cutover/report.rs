@@ -142,6 +142,15 @@ pub fn render_markdown(plan: &ExportPlan, h: &ReportHeader) -> String {
     }
     out.push('\n');
 
+    let _ = writeln!(out, "## Edited files that code reads\n");
+    if plan.edited_code_read.is_empty() {
+        let _ = writeln!(out, "None.");
+    }
+    for (path, why) in &plan.edited_code_read {
+        let _ = writeln!(out, "- {path} — {why}");
+    }
+    out.push('\n');
+
     let _ = writeln!(out, "## Rows with no committed home\n");
     let homeless = homeless_rows(plan);
     if homeless.is_empty() {
@@ -182,6 +191,11 @@ pub fn render_json(plan: &ExportPlan, h: &ReportHeader) -> serde_json::Value {
         .values()
         .map(|f| serde_json::json!({ "path": f.path, "renamed_from": f.renamed_from }))
         .collect();
+    let edited_code_read: Vec<serde_json::Value> = plan
+        .edited_code_read
+        .iter()
+        .map(|(path, reason)| serde_json::json!({ "path": path, "reason": reason }))
+        .collect();
     serde_json::json!({
         "phase": h.phase,
         "repo_name": plan.repo_name,
@@ -192,6 +206,7 @@ pub fn render_json(plan: &ExportPlan, h: &ReportHeader) -> serde_json::Value {
         "tally": plan.tally(),
         "items": plan.items,
         "files": files,
+        "edited_code_read": edited_code_read,
     })
 }
 
@@ -371,6 +386,7 @@ mod tests {
                 .collect(),
             items,
             files,
+            edited_code_read: Vec::new(),
             out_of_scope: OutOfScope {
                 other_roots: 5,
                 worktrees: 3,
@@ -678,6 +694,7 @@ mod tests {
             population: BTreeMap::new(),
             items: Vec::new(),
             files: BTreeMap::new(),
+            edited_code_read: Vec::new(),
             out_of_scope: OutOfScope::default(),
         };
         let text = render_markdown(&plan, &header());
@@ -701,6 +718,7 @@ mod tests {
                 .collect(),
             items: Vec::new(),
             files: BTreeMap::new(),
+            edited_code_read: Vec::new(),
             out_of_scope: OutOfScope::default(),
         };
         let text = render_markdown(&plan, &header());

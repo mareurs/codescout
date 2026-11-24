@@ -331,7 +331,8 @@ fn inventory_at(
     let sidecar = sidecar.map(|(_, info)| info);
 
     // Spec § Path mentions: `CLAUDE.md` is frozen even when no code names it.
-    let frozen = |file: &str| code_refs.frozen(file).is_some() || file_name(file) == "CLAUDE.md";
+    let frozen =
+        |file: &str| code_refs.rename_block(file).is_some() || file_name(file) == "CLAUDE.md";
     let inventory = build_inventory(
         sources,
         status,

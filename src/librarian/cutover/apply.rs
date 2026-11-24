@@ -243,6 +243,7 @@ mod tests {
             population: BTreeMap::new(),
             items: Vec::new(),
             files: changes.into_iter().map(|c| (c.path.clone(), c)).collect(),
+            edited_code_read: Vec::new(),
             out_of_scope: OutOfScope::default(),
         }
     }

@@ -98,7 +98,7 @@ fn readers_repo() -> Fixture {
             ".codescout/key-space.toml",
             "exclude = [\".codescout/memories\"]\n",
         ),
-        // Under a dot directory: `CodeRefs::frozen` freezes it. Outside the key space.
+        // Under a dot directory: `CodeRefs::rename_block` freezes it. Outside the key space.
         (
             ".codescout/memories/m.md",
             "Read docs/trackers/obs-log.md.\n",
@@ -137,7 +137,7 @@ fn path_hit<'a>(v: &'a Value, file: &str) -> &'a Value {
         .unwrap_or_else(|| panic!("no path mention of {file} in {}", v["mentions"]["paths"]))
 }
 
-/// Spec § Path mentions names `CLAUDE.md` as frozen, and `CodeRefs::frozen` freezes it
+/// Spec § Path mentions names `CLAUDE.md` as frozen, and `CodeRefs::rename_block` freezes it
 /// only when code names it. Breaks if the CLI's frozen test drops the `CLAUDE.md` rule,
 /// or freezes every file (`docs/notes.md` must stay not frozen).
 #[test]
@@ -275,7 +275,7 @@ fn a_sidecar_the_source_does_not_declare_is_not_its_sidecar() {
 /// both searches find is reported as `grep` or twice; the grep reads the working tree
 /// (`scripts/wt.json` exists only there); markdown is grepped (`docs/notes.md` must be a
 /// path mention, not a code hit); the sidecar or its prompt is not read at HEAD; `frozen`
-/// is not taken from `CodeRefs::frozen` (the memory under `.codescout/` must be frozen).
+/// is not taken from `CodeRefs::rename_block` (the memory under `.codescout/` must be frozen).
 #[test]
 fn inventory_json_lists_a_json_reader_that_code_refs_misses() {
     let f = readers_repo();
