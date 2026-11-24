@@ -19,10 +19,10 @@ use super::root::{candidates, Candidate, ROOT_LEDGER};
 use super::timeline::suspect_reasons;
 use crate::cli::hot_view::{self, HotViewArgs, Outcome};
 use crate::librarian::frontmatter;
-use crate::librarian::identity::key::is_folder_index;
+use crate::librarian::identity::key::{is_folder_index, Key};
 use crate::librarian::identity::repo_name;
 use crate::librarian::lifecycle::collection::{
-    load_collection_lenient, CollectionLoadError, LoadedCollection,
+    live_dirs, load_collection_lenient, CollectionLoadError, LoadedCollection,
 };
 use crate::librarian::lifecycle::hot_view::{hot_view as build_hot_view, ArchivedCollection};
 use crate::librarian::lifecycle::layout::{Lifecycle, ARCHIVE_DIR, TRACKERS_DIR};
@@ -445,6 +445,10 @@ struct CollectionLine {
     stream: Option<end::StreamView>,
     /// The first sentence of its readme body, at most [`SUMMARY_BYTES`]; empty when it has none.
     summary: String,
+    /// The repo-relative folder of the collection; the folder that failed when it could not be loaded.
+    dir: String,
+    /// The collection's `hot_cap`; `None` when it has none or could not be loaded.
+    hot_cap: Option<u32>,
 }
 
 /// `1 file`, `2 files`.
@@ -467,6 +471,8 @@ fn collections(root: &Path, today: NaiveDate) -> Vec<CollectionLine> {
                 summary: readme_body(root, &loaded.dir)
                     .map(|body| first_sentence(&body, SUMMARY_BYTES))
                     .unwrap_or_default(),
+                hot_cap: loaded.schema().hot_cap,
+                dir: loaded.dir.clone(),
                 key,
                 problem: None,
             }),
@@ -477,12 +483,24 @@ fn collections(root: &Path, today: NaiveDate) -> Vec<CollectionLine> {
                 unread: 0,
                 stream: None,
                 summary: String::new(),
+                hot_cap: None,
+                dir: failed_dir(root, &key),
                 problem: Some(hot_view::one_line(&anyhow!(e))),
                 key,
             }),
         }
     }
     out
+}
+
+/// The folder that failed to load for `key`: the first of the sorted live folders that hold its
+/// readme. The load error is about one of them, and an ambiguous key names every one in its problem.
+/// A folder that vanishes between the load and this call leaves `docs/trackers/<key>`.
+fn failed_dir(root: &Path, key: &str) -> String {
+    Key::parse(key)
+        .ok()
+        .and_then(|k| live_dirs(root, &k).into_iter().next())
+        .unwrap_or_else(|| format!("{TRACKERS_DIR}/{key}"))
 }
 
 /// A stream with open entries and no commit on its folder for longer than its `stale_after`.
@@ -984,6 +1002,8 @@ fn root_json(f: &RootFacts) -> String {
             "problem": c.problem,
             "unread": c.unread,
             "summary": c.summary,
+            "dir": c.dir,
+            "hot_cap": c.hot_cap,
         })).collect::<Vec<_>>(),
         "can_end": f.can_end(),
         "stalled": f.stalled.iter().map(|s| json!({"key": s.key, "open": s.open, "days": s.days})).collect::<Vec<_>>(),
@@ -1327,6 +1347,33 @@ mod tests {
         let problem = c[0]["problem"].as_str().unwrap();
         assert!(problem.contains("readme.md"), "{problem}");
     }
+
+    #[test]
+    fn root_json_items_carry_dir_and_hot_cap() {
+        let capped = "---\ntitle: A\nentry_kinds: [f]\nstatuses: {open: open, done: terminal}\ninitial_status: open\nhot_cap: 5\n---\n";
+        let c = listed(&[
+            ("docs/trackers/ledgers/a/readme.md", capped),
+            ("docs/trackers/streams/b/readme.md", STREAM_README),
+            (
+                "docs/trackers/ledgers/bad/readme.md",
+                "---\ntitle: [unclosed\n---\n",
+            ),
+        ]);
+        let by_key = |k: &str| {
+            c.iter()
+                .find(|i| i["key"] == k)
+                .unwrap_or_else(|| panic!("{c:?}"))
+        };
+        assert!(by_key("a")["problem"].is_null(), "{c:?}");
+        assert_eq!(by_key("a")["dir"], "docs/trackers/ledgers/a", "{c:?}");
+        assert_eq!(by_key("a")["hot_cap"], 5, "{c:?}");
+        assert_eq!(by_key("b")["dir"], "docs/trackers/streams/b", "{c:?}");
+        assert!(by_key("b")["hot_cap"].is_null(), "{c:?}");
+        // A collection that cannot be loaded names the folder that failed and has no cap.
+        assert_eq!(by_key("bad")["dir"], "docs/trackers/ledgers/bad", "{c:?}");
+        assert!(by_key("bad")["hot_cap"].is_null(), "{c:?}");
+    }
+
     /// An open entry of kind `f` of `STREAM_README`'s collections.
     const OPEN_ENTRY: &str =
         "---\nentry_kind: f\ntitle: t\nstatus: open\nstatus_since: 2026-11-17\ncreated: 2026-11-17\n---\n";

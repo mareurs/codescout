@@ -164,7 +164,7 @@ fn load_collection_in(
 }
 
 /// The live folders (repo-relative, sorted) that hold a readme for `key`.
-fn live_dirs(root: &Path, key: &Key) -> Vec<String> {
+pub(crate) fn live_dirs(root: &Path, key: &Key) -> Vec<String> {
     let mut dirs: Vec<String> = LIFECYCLES
         .iter()
         .map(|l| format!("{TRACKERS_DIR}/{}/{key}", l.dir_name()))
