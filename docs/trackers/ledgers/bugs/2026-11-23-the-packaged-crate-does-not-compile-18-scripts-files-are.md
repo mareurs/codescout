@@ -48,3 +48,8 @@ The same build shows a second, separate cause (`codescout_embed::ceiling` and 5 
 **Tests added:** none yet. The gate fix needs a discrimination case: a `concat!` site whose target is excluded must make the gate red.
 
 **Resume:** get the operator's choice for Fix part 2, then fix the gate and the exclude list together, so the gate is never committed red on the shared checkout.
+
+## Fix provenance
+
+- **SHA:** `361ca1c55d01daf320cc33b7e5dbda159820e308` (`experiments`)
+- **patch-id:** `ce9a25c9259f905829b556a63bb7bfa25a763045`
