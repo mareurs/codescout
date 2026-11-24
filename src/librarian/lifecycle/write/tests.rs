@@ -56,7 +56,7 @@ use serde_json::{json, Value};
 use std::collections::BTreeMap;
 
 const SCHEMA_YAML: &str = "title: F\nlifetime: ledger\nentry_kinds: [friction, note]\nstatuses: {open: open, waiting: blocked, parked: deferred, fixed: terminal, wontfix: terminal}\ninitial_status: open\nfields:\n  severity: {type: enum, values: [low, high]}\n";
-const DIR: &str = "docs/trackers/ledgers/f";
+const DIR: &str = "docs/boxes/f/f";
 const ACTOR: &str = "codescout:test";
 
 fn schema() -> CollectionSchema {
@@ -107,10 +107,7 @@ fn invalid(problems: &[WriteProblem]) -> Vec<EntryProblem> {
 #[test]
 fn a_new_entry_reads_back_clean() {
     let file = make(&input("friction", "Wrong default")).unwrap();
-    assert_eq!(
-        file.rel_path,
-        "docs/trackers/ledgers/f/2026-11-14-wrong-default.md"
-    );
+    assert_eq!(file.rel_path, "docs/boxes/f/f/2026-11-14-wrong-default.md");
     assert_eq!(file.key.as_str(), "2026-11-14-wrong-default");
     let m = meta(&file.text);
     assert_eq!(m.status, "open");
@@ -900,8 +897,9 @@ fn table_only_names() -> Vec<&'static str> {
 #[test]
 fn a_table_column_name_is_reserved_when_set_on_either_write_path() {
     let names = table_only_names();
+    // `archived` is a table column and an entry key (`entry::RESERVED`), so it is not here.
     assert!(
-        names.contains(&"archived") && names.contains(&"class"),
+        names.contains(&"class") && !names.contains(&"archived"),
         "{names:?}"
     );
     for name in names {

@@ -1,41 +1,43 @@
 use super::*;
 use crate::librarian::lifecycle::entry::EntryError;
 use crate::librarian::lifecycle::schema::FieldType;
-use crate::librarian::lifecycle::testkit::{d, doc, entry, k, LEDGER, STREAM, STREAM_NO_EXIT};
+use crate::librarian::lifecycle::testkit::{
+    d, doc, entry, k, with_box_readmes, BOX, LEDGER, STREAM, STREAM_NO_EXIT,
+};
 use crate::librarian::lifecycle::tree::{DocInput, LifecycleTree};
 
 const BUG: &str = "---\nkind: bug\nstatus: fixed\nclosed: 2026-10-06\n---\n";
 
 fn tree() -> LifecycleTree {
-    LifecycleTree::build([
-        doc("docs/trackers/ledgers/l/readme.md", LEDGER),
+    LifecycleTree::build(with_box_readmes(vec![
+        doc("docs/boxes/l/l/readme.md", LEDGER),
         doc(
-            "docs/trackers/ledgers/l/2026-10-01-cites-a-fixed-bug.md",
+            "docs/boxes/l/l/2026-10-01-cites-a-fixed-bug.md",
             &entry("open", "", "**Rests on:** [[2026-10-05-the-bug]]\n"),
         ),
         doc(
-            "docs/trackers/ledgers/l/2026-10-01-waits.md",
+            "docs/boxes/l/l/2026-10-01-waits.md",
             &entry("waiting", "revisit_by: 2026-11-01\n", ""),
         ),
         doc(
-            "docs/trackers/ledgers/l/2026-10-01-fixed-long-ago.md",
+            "docs/boxes/l/l/2026-10-01-fixed-long-ago.md",
             &entry("fixed", "closed: 2026-10-02\n", ""),
         ),
         doc(
-            "docs/trackers/ledgers/l/archive/2026-10-01-archived-fixed.md",
-            &entry("fixed", "closed: 2026-10-02\n", ""),
+            "docs/boxes/l/l/2026-10-01-archived-fixed.md",
+            &entry("fixed", "closed: 2026-10-02\narchived: 2026-10-03\n", ""),
         ),
         doc("docs/issues/2026-10-05-the-bug.md", BUG),
-        doc("docs/trackers/streams/s/readme.md", STREAM),
+        doc("docs/boxes/s/s/readme.md", STREAM),
         doc(
-            "docs/trackers/streams/s/2026-10-01-done.md",
+            "docs/boxes/s/s/2026-10-01-done.md",
             &entry("done", "closed: 2026-11-10\n", ""),
         ),
         doc(
-            "docs/trackers/streams/no-readme/2026-10-01-lost.md",
+            "docs/boxes/no-readme/no-readme/2026-10-01-lost.md",
             &entry("open", "", ""),
         ),
-    ])
+    ]))
 }
 
 fn today() -> chrono::NaiveDate {
@@ -44,7 +46,7 @@ fn today() -> chrono::NaiveDate {
 
 fn run(docs: Vec<DocInput>) -> Vec<Finding> {
     check(
-        &LifecycleTree::build(docs),
+        &LifecycleTree::build(with_box_readmes(docs)),
         today(),
         &CheckPolicy::default(),
     )
@@ -200,12 +202,14 @@ fn each_check_fires_on_its_case() {
         closed: d("2026-10-02")
     }));
     assert!(!f.iter().any(|x| matches!(x, Finding::TerminalInLiveDir { entry, .. } if entry.as_str() == "2026-10-01-archived-fixed")));
-    assert!(f.contains(&Finding::StreamAllTerminal { collection: k("s") }));
+    assert!(f.contains(&Finding::StreamAllTerminal {
+        collection: k("s-s")
+    }));
     assert!(f.contains(&Finding::OrphanEntry {
-        rel_path: "docs/trackers/streams/no-readme/2026-10-01-lost.md".into()
+        rel_path: "docs/boxes/no-readme/no-readme/2026-10-01-lost.md".into()
     }));
     assert!(f.contains(&Finding::LedgerQuiet {
-        collection: k("l"),
+        collection: k("l-l"),
         last_activity: Some(d("2026-10-02"))
     }));
 }
@@ -213,16 +217,16 @@ fn each_check_fires_on_its_case() {
 #[test]
 fn reconfirming_an_open_entry_silences_cited_target_closed() {
     let mut docs: Vec<DocInput> = vec![
-        doc("docs/trackers/ledgers/l/readme.md", LEDGER),
+        doc("docs/boxes/l/l/readme.md", LEDGER),
         doc(
-            "docs/trackers/ledgers/l/2026-10-01-e.md",
+            "docs/boxes/l/l/2026-10-01-e.md",
             &entry("open", "", "**Rests on:** [[2026-10-05-the-bug]]\n")
                 .replace("status_since: 2026-10-01", "status_since: 2026-10-07"),
         ),
         doc("docs/issues/2026-10-05-the-bug.md", BUG),
     ];
     let f = check(
-        &LifecycleTree::build(docs.drain(..)),
+        &LifecycleTree::build(with_box_readmes(std::mem::take(&mut docs))),
         d("2026-11-11"),
         &CheckPolicy::default(),
     );
@@ -260,25 +264,25 @@ fn findings_come_in_variant_order() {
 #[test]
 fn an_archived_entry_does_not_nag_but_an_invalid_entry_is_found_wherever_it_sits() {
     let f = run(vec![
-        doc("docs/trackers/ledgers/l/readme.md", LEDGER),
+        doc("docs/boxes/l/l/readme.md", LEDGER),
         // Archived and blocked with a passed revisit_by: no RevisitDue.
         doc(
-            "docs/trackers/ledgers/l/archive/2026-10-01-old.md",
+            "docs/boxes/l/l/2026-10-01-old.md",
             &entry(
                 "waiting",
-                "revisit_by: 2026-11-01\n",
+                "revisit_by: 2026-11-01\narchived: 2026-10-03\n",
                 "**Rests on:** [[2026-10-05-the-bug]]\n",
             ),
         ),
         // Archived with a word the schema never declared: still found.
         doc(
-            "docs/trackers/ledgers/l/archive/2026-10-01-odd.md",
-            &entry("mystery", "", ""),
+            "docs/boxes/l/l/2026-10-01-odd.md",
+            &entry("mystery", "archived: 2026-10-03\n", ""),
         ),
         // Archived and terminal with no `closed`: still found.
         doc(
-            "docs/trackers/ledgers/l/archive/2026-10-01-open-ended.md",
-            &entry("fixed", "", ""),
+            "docs/boxes/l/l/2026-10-01-open-ended.md",
+            &entry("fixed", "archived: 2026-10-03\n", ""),
         ),
         doc("docs/issues/2026-10-05-the-bug.md", BUG),
     ]);
@@ -308,10 +312,14 @@ fn an_archived_entry_does_not_nag_but_an_invalid_entry_is_found_wherever_it_sits
 #[test]
 fn an_archived_deferred_entry_is_entry_invalid_too() {
     let f = run(vec![
-        doc("docs/trackers/ledgers/l/readme.md", LEDGER_DEFERRED),
+        doc("docs/boxes/l/l/readme.md", LEDGER_DEFERRED),
         doc(
-            "docs/trackers/ledgers/l/archive/2026-10-01-parked.md",
-            &entry("later", "revisit_by: 2026-12-01\n", ""),
+            "docs/boxes/l/l/2026-10-01-parked.md",
+            &entry(
+                "later",
+                "revisit_by: 2026-12-01\narchived: 2026-10-03\n",
+                "",
+            ),
         ),
     ]);
     // The archived `later` entry is entry_invalid: archived and not terminal.
@@ -326,14 +334,14 @@ fn an_archived_deferred_entry_is_entry_invalid_too() {
 #[test]
 fn an_unparsed_open_entry_keeps_its_stream_from_reading_as_all_terminal() {
     let f = run(vec![
-        doc("docs/trackers/streams/s/readme.md", STREAM),
+        doc("docs/boxes/s/s/readme.md", STREAM),
         doc(
-            "docs/trackers/streams/s/2026-10-01-done.md",
+            "docs/boxes/s/s/2026-10-01-done.md",
             &entry("done", "closed: 2026-10-03\n", ""),
         ),
         // Open, but its `created` is malformed, so it is in no `entries`.
         doc(
-            "docs/trackers/streams/s/2026-10-02-open.md",
+            "docs/boxes/s/s/2026-10-02-open.md",
             &entry("open", "", "").replace("created: 2026-10-01", "created: 2026-8-1"),
         ),
     ]);
@@ -352,16 +360,16 @@ fn an_unparsed_open_entry_keeps_its_stream_from_reading_as_all_terminal() {
 }
 
 #[test]
-fn an_unparsed_entry_in_the_archive_also_keeps_its_stream_from_reading_as_all_terminal() {
+fn an_unparsed_archived_entry_also_keeps_its_stream_from_reading_as_all_terminal() {
     let f = run(vec![
-        doc("docs/trackers/streams/s/readme.md", STREAM),
+        doc("docs/boxes/s/s/readme.md", STREAM),
         doc(
-            "docs/trackers/streams/s/2026-10-01-done.md",
+            "docs/boxes/s/s/2026-10-01-done.md",
             &entry("done", "closed: 2026-10-03\n", ""),
         ),
         doc(
-            "docs/trackers/streams/s/archive/2026-10-02-odd.md",
-            "---\nentry_kind: f\n---\n",
+            "docs/boxes/s/s/2026-10-02-odd.md",
+            "---\nentry_kind: f\narchived: 2026-10-03\n---\n",
         ),
     ]);
     assert!(!f
@@ -370,12 +378,12 @@ fn an_unparsed_entry_in_the_archive_also_keeps_its_stream_from_reading_as_all_te
 }
 
 #[test]
-fn a_loose_file_or_a_readme_in_a_lifecycle_folder_is_an_orphan_entry_once() {
+fn a_loose_file_or_a_readme_directly_in_docs_boxes_is_an_orphan_entry_once() {
     let f = run(vec![
-        doc("docs/trackers/temp/loose.md", &entry("open", "", "")),
-        doc("docs/trackers/ledgers/readme.md", LEDGER),
+        doc("docs/boxes/loose/loose.md", &entry("open", "", "")),
+        doc("docs/boxes/readme.md", LEDGER),
         doc(
-            "docs/trackers/streams/no-readme/2026-10-01-lost.md",
+            "docs/boxes/no-readme/no-readme/2026-10-01-lost.md",
             &entry("open", "", ""),
         ),
     ]);
@@ -390,9 +398,9 @@ fn a_loose_file_or_a_readme_in_a_lifecycle_folder_is_an_orphan_entry_once() {
     assert_eq!(
         orphans,
         [
-            "docs/trackers/ledgers/readme.md",
-            "docs/trackers/streams/no-readme/2026-10-01-lost.md",
-            "docs/trackers/temp/loose.md",
+            "docs/boxes/loose/loose.md",
+            "docs/boxes/no-readme/no-readme/2026-10-01-lost.md",
+            "docs/boxes/readme.md",
         ]
     );
 }
@@ -400,9 +408,9 @@ fn a_loose_file_or_a_readme_in_a_lifecycle_folder_is_an_orphan_entry_once() {
 #[test]
 fn an_entry_with_no_status_since_is_an_invalid_entry_finding() {
     let f = run(vec![
-        doc("docs/trackers/ledgers/l/readme.md", LEDGER),
+        doc("docs/boxes/l/l/readme.md", LEDGER),
         doc(
-            "docs/trackers/ledgers/l/2026-10-01-undated.md",
+            "docs/boxes/l/l/2026-10-01-undated.md",
             "---\nentry_kind: f\ntitle: t\nstatus: open\ncreated: 2026-10-01\n---\n",
         ),
     ]);
@@ -415,7 +423,7 @@ fn an_entry_with_no_status_since_is_an_invalid_entry_finding() {
 #[test]
 fn a_stream_with_an_unreadable_entry_file_is_never_all_terminal() {
     let done = doc(
-        "docs/trackers/streams/s/2026-10-01-done.md",
+        "docs/boxes/s/s/2026-10-01-done.md",
         &entry("done", "closed: 2026-10-03\n", ""),
     );
     let all_terminal = |docs: Vec<DocInput>| {
@@ -425,24 +433,21 @@ fn a_stream_with_an_unreadable_entry_file_is_never_all_terminal() {
     };
     // The guard is not always on: only valid terminal entries still read as all terminal.
     assert!(all_terminal(vec![
-        doc("docs/trackers/streams/s/readme.md", STREAM),
+        doc("docs/boxes/s/s/readme.md", STREAM),
         done.clone(),
     ]));
     // (i) an open entry file whose name is no key.
     assert!(!all_terminal(vec![
-        doc("docs/trackers/streams/s/readme.md", STREAM),
+        doc("docs/boxes/s/s/readme.md", STREAM),
         done.clone(),
-        doc(
-            "docs/trackers/streams/s/Bad_Stem.md",
-            &entry("open", "", "")
-        ),
+        doc("docs/boxes/s/s/Bad_Stem.md", &entry("open", "", "")),
     ]));
     // (ii) an open entry file whose frontmatter does not parse.
     assert!(!all_terminal(vec![
-        doc("docs/trackers/streams/s/readme.md", STREAM),
+        doc("docs/boxes/s/s/readme.md", STREAM),
         done,
         doc(
-            "docs/trackers/streams/s/2026-10-02-broken.md",
+            "docs/boxes/s/s/2026-10-02-broken.md",
             "---\nentry_kind: [unclosed\n---\n",
         ),
     ]));
@@ -450,14 +455,11 @@ fn a_stream_with_an_unreadable_entry_file_is_never_all_terminal() {
 
 #[test]
 fn a_stream_readme_without_exit_when_is_collection_invalid() {
-    let f = run(vec![doc(
-        "docs/trackers/streams/s/readme.md",
-        STREAM_NO_EXIT,
-    )]);
+    let f = run(vec![doc("docs/boxes/s/s/readme.md", STREAM_NO_EXIT)]);
     assert_eq!(
         f,
         [Finding::CollectionInvalid {
-            subject: "docs/trackers/streams/s/readme.md".into(),
+            subject: "docs/boxes/s/s/readme.md".into(),
             problem: CollectionProblem::Schema(SchemaError::ExitRequired)
         }]
     );
@@ -467,16 +469,16 @@ fn a_stream_readme_without_exit_when_is_collection_invalid() {
 fn a_readme_with_two_schema_errors_gives_one_finding_per_error_in_parse_order() {
     // `parse_schema` pushes `MissingKey("initial_status")` before it checks `exit_when`.
     let two_errors = STREAM_NO_EXIT.replace("initial_status: open\n", "");
-    let f = run(vec![doc("docs/trackers/streams/s/readme.md", &two_errors)]);
+    let f = run(vec![doc("docs/boxes/s/s/readme.md", &two_errors)]);
     assert_eq!(
         f,
         [
             Finding::CollectionInvalid {
-                subject: "docs/trackers/streams/s/readme.md".into(),
+                subject: "docs/boxes/s/s/readme.md".into(),
                 problem: CollectionProblem::Schema(SchemaError::MissingKey("initial_status"))
             },
             Finding::CollectionInvalid {
-                subject: "docs/trackers/streams/s/readme.md".into(),
+                subject: "docs/boxes/s/s/readme.md".into(),
                 problem: CollectionProblem::Schema(SchemaError::ExitRequired)
             }
         ]
@@ -499,13 +501,15 @@ fn one_of_each() -> [Finding; 8] {
             target: k("2026-10-05-the-bug"),
             closed: d("2026-10-06"),
         },
-        Finding::StreamAllTerminal { collection: k("s") },
+        Finding::StreamAllTerminal {
+            collection: k("s-s"),
+        },
         Finding::CollectionInvalid {
-            subject: "docs/trackers/streams/s/readme.md".into(),
+            subject: "docs/boxes/s/s/readme.md".into(),
             problem: CollectionProblem::Schema(SchemaError::ExitRequired),
         },
         Finding::LedgerQuiet {
-            collection: k("l"),
+            collection: k("l-l"),
             last_activity: Some(d("2026-10-02")),
         },
         Finding::TerminalInLiveDir {
@@ -513,7 +517,7 @@ fn one_of_each() -> [Finding; 8] {
             closed: d("2026-10-02"),
         },
         Finding::OrphanEntry {
-            rel_path: "docs/trackers/streams/no-readme/2026-10-01-lost.md".into(),
+            rel_path: "docs/boxes/no-readme/no-readme/2026-10-01-lost.md".into(),
         },
     ]
 }
@@ -532,11 +536,11 @@ fn display_is_one_line_naming_the_subject() {
         "2026-10-01-bad",
         "2026-10-01-waits",
         "2026-10-01-cites",
-        "s",
-        "docs/trackers/streams/s/readme.md",
-        "l",
+        "s-s",
+        "docs/boxes/s/s/readme.md",
+        "l-l",
         "2026-10-01-old",
-        "docs/trackers/streams/no-readme/2026-10-01-lost.md",
+        "docs/boxes/no-readme/no-readme/2026-10-01-lost.md",
     ];
     for (finding, subject) in one_of_each().iter().zip(subjects) {
         let text = finding.to_string();
@@ -561,7 +565,7 @@ fn display_escapes_control_characters_from_outside_text() {
     // an unknown-class word and also a status word the entry log cannot carry, so the readme
     // gives two findings: `UnknownClass` and `Malformed { statuses }`.
     let readme = "---\ntitle: S\nlifetime: stream\nentry_kinds: [f]\nstatuses: {open: open, done: terminal, \"a\\nb\": \"c\\nd\"}\ninitial_status: open\nexit_when: it ships\n---\n";
-    let f = run(vec![doc("docs/trackers/streams/s/readme.md", readme)]);
+    let f = run(vec![doc("docs/boxes/s/s/readme.md", readme)]);
     assert_eq!(f.len(), 2, "{f:?}");
     let unknown = f
         .iter()
@@ -611,7 +615,7 @@ fn display_escapes_control_characters_from_outside_text() {
     assert!(line.contains("a\\nb"), "{line}");
 
     let path = Finding::OrphanEntry {
-        rel_path: "docs/trackers/streams/x/a\nb\t\r\u{1b}.md".into(),
+        rel_path: "docs/boxes/x/x/a\nb\t\r\u{1b}.md".into(),
     };
     let line = path.to_string();
     assert!(!line.chars().any(char::is_control), "{line:?}");
@@ -750,12 +754,12 @@ fn serialized_findings_have_this_exact_json() {
         r#"{"check":"entry_invalid","entry":"2026-10-01-bad","problem":{"status_undeclared":"x"}}"#
     );
     let collection_invalid = Finding::CollectionInvalid {
-        subject: "docs/trackers/streams/s/readme.md".into(),
+        subject: "docs/boxes/s/s/readme.md".into(),
         problem: CollectionProblem::Schema(SchemaError::ExitRequired),
     };
     assert_eq!(
         serde_json::to_string(&collection_invalid).unwrap(),
-        r#"{"check":"collection_invalid","subject":"docs/trackers/streams/s/readme.md","problem":{"schema":"exit_required"}}"#
+        r#"{"check":"collection_invalid","subject":"docs/boxes/s/s/readme.md","problem":{"schema":"exit_required"}}"#
     );
     for finding in one_of_each() {
         let value = serde_json::to_value(&finding).unwrap();
@@ -766,17 +770,17 @@ fn serialized_findings_have_this_exact_json() {
 #[test]
 fn a_ledger_quiet_with_no_parsed_entry_serializes_null_and_says_why() {
     let quiet = Finding::LedgerQuiet {
-        collection: k("l"),
+        collection: k("l-l"),
         last_activity: None,
     };
     assert_eq!(
         serde_json::to_string(&quiet).unwrap(),
-        r#"{"check":"ledger_quiet","collection":"l","last_activity":null}"#
+        r#"{"check":"ledger_quiet","collection":"l-l","last_activity":null}"#
     );
     // Entries may exist and all fail to parse, so the line must not say there are none.
     assert_eq!(
         quiet.to_string(),
-        "ledger_quiet: l — no parsed entry has a created or closed date"
+        "ledger_quiet: l-l — no parsed entry has a created or closed date"
     );
 }
 
@@ -802,8 +806,8 @@ fn nested_problems_serialize_in_snake_case_with_default_tagging() {
         r#"{"unparsed":[{"missing":"created"},{"bad_date":{"field":"closed","value":"x"}}]}"#
     );
     assert_eq!(
-        serde_json::to_string(&CollectionProblem::NestedCollection).unwrap(),
-        r#""nested_collection""#
+        serde_json::to_string(&CollectionProblem::EmptyBox).unwrap(),
+        r#""empty_box""#
     );
     assert_eq!(
         serde_json::to_string(&CollectionProblem::DuplicateReadme).unwrap(),
@@ -818,11 +822,11 @@ fn nested_problems_serialize_in_snake_case_with_default_tagging() {
 #[test]
 fn a_ledger_readme_with_exit_when_is_collection_invalid() {
     let with_exit = LEDGER.replace("review_every: 30d\n", "exit_when: it ships\n");
-    let f = run(vec![doc("docs/trackers/ledgers/l/readme.md", &with_exit)]);
+    let f = run(vec![doc("docs/boxes/l/l/readme.md", &with_exit)]);
     assert_eq!(
         f,
         [Finding::CollectionInvalid {
-            subject: "docs/trackers/ledgers/l/readme.md".into(),
+            subject: "docs/boxes/l/l/readme.md".into(),
             problem: CollectionProblem::Schema(SchemaError::ExitRefused)
         }]
     );
@@ -831,14 +835,8 @@ fn a_ledger_readme_with_exit_when_is_collection_invalid() {
 #[test]
 fn a_readme_with_broken_yaml_is_reported_by_path_and_its_entries_are_not_orphans() {
     let f = run(vec![
-        doc(
-            "docs/trackers/ledgers/l/readme.md",
-            "---\ntitle: [unclosed\n---\n",
-        ),
-        doc(
-            "docs/trackers/ledgers/l/2026-10-01-a.md",
-            &entry("open", "", ""),
-        ),
+        doc("docs/boxes/l/l/readme.md", "---\ntitle: [unclosed\n---\n"),
+        doc("docs/boxes/l/l/2026-10-01-a.md", &entry("open", "", "")),
     ]);
     assert_eq!(f.len(), 1, "{f:?}");
     assert!(matches!(
@@ -846,7 +844,7 @@ fn a_readme_with_broken_yaml_is_reported_by_path_and_its_entries_are_not_orphans
         Finding::CollectionInvalid {
             subject,
             problem: CollectionProblem::Frontmatter(_)
-        } if subject == "docs/trackers/ledgers/l/readme.md"
+        } if subject == "docs/boxes/l/l/readme.md"
     ));
     assert!(!f.iter().any(|x| matches!(x, Finding::OrphanEntry { .. })));
 }
@@ -854,8 +852,8 @@ fn a_readme_with_broken_yaml_is_reported_by_path_and_its_entries_are_not_orphans
 #[test]
 fn a_second_readme_is_collection_invalid_naming_the_skipped_file() {
     let f = run(vec![
-        doc("docs/trackers/ledgers/l/README.md", LEDGER),
-        doc("docs/trackers/ledgers/l/readme.md", LEDGER),
+        doc("docs/boxes/l/l/README.md", LEDGER),
+        doc("docs/boxes/l/l/readme.md", LEDGER),
     ]);
     // `check` sorts by `Finding::sort_key`: the variant position first (`CollectionInvalid`
     // is 4, `LedgerQuiet` is 5), so the duplicate comes before the quiet ledger. The ledger
@@ -865,11 +863,11 @@ fn a_second_readme_is_collection_invalid_naming_the_skipped_file() {
         f,
         [
             Finding::CollectionInvalid {
-                subject: "docs/trackers/ledgers/l/readme.md".into(),
+                subject: "docs/boxes/l/l/readme.md".into(),
                 problem: CollectionProblem::DuplicateReadme,
             },
             Finding::LedgerQuiet {
-                collection: k("l"),
+                collection: k("l-l"),
                 last_activity: None,
             },
         ]
@@ -877,21 +875,21 @@ fn a_second_readme_is_collection_invalid_naming_the_skipped_file() {
 }
 
 #[test]
-fn a_readme_directly_in_a_lifecycle_folder_is_an_orphan_not_a_duplicate() {
-    // `place` gives a file directly below `docs/trackers/<lifecycle>/` no collection
+fn a_readme_directly_in_docs_boxes_is_an_orphan_not_a_duplicate() {
+    // `place` gives a file directly below `docs/boxes/` no collection
     // (`OutsideCollection`), so the two readmes are not in one collection folder.
     let f = run(vec![
-        doc("docs/trackers/temp/README.md", STREAM),
-        doc("docs/trackers/temp/readme.md", STREAM),
+        doc("docs/boxes/README.md", STREAM),
+        doc("docs/boxes/readme.md", STREAM),
     ]);
     assert_eq!(
         f,
         [
             Finding::OrphanEntry {
-                rel_path: "docs/trackers/temp/README.md".into()
+                rel_path: "docs/boxes/README.md".into()
             },
             Finding::OrphanEntry {
-                rel_path: "docs/trackers/temp/readme.md".into()
+                rel_path: "docs/boxes/readme.md".into()
             },
         ]
     );
@@ -907,43 +905,38 @@ fn a_readme_directly_in_a_lifecycle_folder_is_an_orphan_not_a_duplicate() {
 #[test]
 fn every_tree_problem_kind_is_reported() {
     let f = run(vec![
-        doc("docs/trackers/ledgers/l/readme.md", LEDGER),
+        doc("docs/boxes/l/l/readme.md", LEDGER),
         // Schema: one error (ExitRequired).
-        doc("docs/trackers/streams/noexit/readme.md", STREAM_NO_EXIT),
+        doc("docs/boxes/noexit/noexit/readme.md", STREAM_NO_EXIT),
         // Frontmatter: a block that is not YAML.
         doc(
-            "docs/trackers/ledgers/l/2026-10-01-broken.md",
+            "docs/boxes/l/l/2026-10-01-broken.md",
             "---\nentry_kind: [unclosed\n---\n",
         ),
         // Entry: YAML, but not an entry.
         doc(
-            "docs/trackers/ledgers/l/2026-10-01-not-an-entry.md",
+            "docs/boxes/l/l/2026-10-01-not-an-entry.md",
             "---\nentry_kind: f\n---\n",
         ),
-        // NestedCollection: a readme and a file below it.
-        doc("docs/trackers/ledgers/l/reports/readme.md", LEDGER),
-        doc(
-            "docs/trackers/ledgers/l/reports/2026-10-01-r.md",
-            &entry("open", "", ""),
-        ),
+        // BoxReadme: a box readme with no `kind: box`.
+        doc("docs/boxes/l/readme.md", "---\ntitle: L\n---\n"),
+        // EmptyBox: a box readme with no collection beside it.
+        doc("docs/boxes/empty/readme.md", BOX),
         // Placement(NotMarkdown).
-        doc("docs/trackers/ledgers/l/notes.txt", "plain"),
+        doc("docs/boxes/l/l/notes.txt", "plain"),
         // Placement(BadKey): an entry file name, and a collection folder name.
-        doc(
-            "docs/trackers/ledgers/l/Bad_Stem.md",
-            &entry("open", "", ""),
-        ),
-        doc("docs/trackers/ledgers/Bad_Name/readme.md", LEDGER),
+        doc("docs/boxes/l/l/Bad_Stem.md", &entry("open", "", "")),
+        doc("docs/boxes/b/Bad_Name/readme.md", LEDGER),
         // DuplicateReadme: a second readme in one folder. The `dup` ledger has no entry, so it
         // is also a `LedgerQuiet`, which this test does not count.
-        doc("docs/trackers/ledgers/dup/README.md", LEDGER),
-        doc("docs/trackers/ledgers/dup/readme.md", LEDGER),
+        doc("docs/boxes/dup/dup/README.md", LEDGER),
+        doc("docs/boxes/dup/dup/readme.md", LEDGER),
         // OrphanEntry: no readme above it, and a file directly in a lifecycle folder.
         doc(
-            "docs/trackers/streams/no-readme/2026-10-01-lost.md",
+            "docs/boxes/no-readme/no-readme/2026-10-01-lost.md",
             &entry("open", "", ""),
         ),
-        doc("docs/trackers/temp/loose.md", &entry("open", "", "")),
+        doc("docs/boxes/loose/loose.md", &entry("open", "", "")),
     ]);
     let subjects_of = |pick: fn(&CollectionProblem) -> bool| -> Vec<&str> {
         let mut subjects: Vec<&str> = f
@@ -960,33 +953,34 @@ fn every_tree_problem_kind_is_reported() {
     };
     assert_eq!(
         subjects_of(|p| matches!(p, CollectionProblem::Schema(_))),
-        ["docs/trackers/streams/noexit/readme.md"]
+        ["docs/boxes/noexit/noexit/readme.md"]
     );
     assert_eq!(
         subjects_of(|p| matches!(p, CollectionProblem::Frontmatter(_))),
-        ["docs/trackers/ledgers/l/2026-10-01-broken.md"]
+        ["docs/boxes/l/l/2026-10-01-broken.md"]
     );
     assert_eq!(
-        subjects_of(|p| matches!(p, CollectionProblem::NestedCollection)),
-        [
-            "docs/trackers/ledgers/l/reports/2026-10-01-r.md",
-            "docs/trackers/ledgers/l/reports/readme.md"
-        ]
+        subjects_of(|p| matches!(p, CollectionProblem::BoxReadme(_))),
+        ["docs/boxes/l/readme.md"]
+    );
+    assert_eq!(
+        subjects_of(|p| matches!(p, CollectionProblem::EmptyBox)),
+        ["docs/boxes/empty/readme.md"]
     );
     assert_eq!(
         subjects_of(|p| matches!(p, CollectionProblem::NotMarkdown)),
-        ["docs/trackers/ledgers/l/notes.txt"]
+        ["docs/boxes/l/l/notes.txt"]
     );
     assert_eq!(
         subjects_of(|p| matches!(p, CollectionProblem::BadName(_))),
         [
-            "docs/trackers/ledgers/Bad_Name/readme.md",
-            "docs/trackers/ledgers/l/Bad_Stem.md"
+            "docs/boxes/b/Bad_Name/readme.md",
+            "docs/boxes/l/l/Bad_Stem.md"
         ]
     );
     assert_eq!(
         subjects_of(|p| matches!(p, CollectionProblem::DuplicateReadme)),
-        ["docs/trackers/ledgers/dup/readme.md"]
+        ["docs/boxes/dup/dup/readme.md"]
     );
     let mut orphans: Vec<&str> = f
         .iter()
@@ -999,8 +993,8 @@ fn every_tree_problem_kind_is_reported() {
     assert_eq!(
         orphans,
         [
-            "docs/trackers/streams/no-readme/2026-10-01-lost.md",
-            "docs/trackers/temp/loose.md"
+            "docs/boxes/loose/loose.md",
+            "docs/boxes/no-readme/no-readme/2026-10-01-lost.md"
         ]
     );
     let unparsed: Vec<&Key> = f
@@ -1019,21 +1013,32 @@ fn every_tree_problem_kind_is_reported() {
         .iter()
         .filter(|x| matches!(x, Finding::CollectionInvalid { .. }))
         .count();
-    assert_eq!(total, 1 + 1 + 2 + 1 + 2 + 1, "{f:?}");
+    assert_eq!(total, 1 + 1 + 1 + 1 + 1 + 2 + 1, "{f:?}");
 }
 
 #[test]
 fn a_ledger_with_no_entries_is_quiet_and_only_when_it_asks_for_review() {
     let no_review = "---\ntitle: L\nlifetime: ledger\nentry_kinds: [f]\nstatuses: {open: open, fixed: terminal}\ninitial_status: open\n---\n";
     let f = run(vec![
-        doc("docs/trackers/ledgers/l/readme.md", LEDGER),
-        doc("docs/trackers/ledgers/plain/readme.md", no_review),
-        doc("docs/trackers/ledgers/archive/gone/readme.md", LEDGER),
+        doc("docs/boxes/l/l/readme.md", LEDGER),
+        doc("docs/boxes/plain/plain/readme.md", no_review),
+        // An ended stream is not judged, though every entry of it is terminal.
+        doc(
+            "docs/boxes/gone/gone/readme.md",
+            &STREAM.replace(
+                "exit_when: it ships\n",
+                "exit_when: it ships\nended: 2026-10-05\n",
+            ),
+        ),
+        doc(
+            "docs/boxes/gone/gone/2026-10-01-done.md",
+            &entry("done", "closed: 2026-10-02\n", ""),
+        ),
     ]);
     assert_eq!(
         f,
         [Finding::LedgerQuiet {
-            collection: k("l"),
+            collection: k("l-l"),
             last_activity: None
         }]
     );
@@ -1043,9 +1048,9 @@ fn a_ledger_with_no_entries_is_quiet_and_only_when_it_asks_for_review() {
 fn a_ledger_with_recent_activity_is_not_quiet() {
     // review_every 30d; today 2026-11-11; created 2026-10-20 is 22 days ago.
     let f = run(vec![
-        doc("docs/trackers/ledgers/l/readme.md", LEDGER),
+        doc("docs/boxes/l/l/readme.md", LEDGER),
         doc(
-            "docs/trackers/ledgers/l/2026-10-20-a.md",
+            "docs/boxes/l/l/2026-10-20-a.md",
             &entry("open", "", "").replace("created: 2026-10-01", "created: 2026-10-20"),
         ),
     ]);
@@ -1056,9 +1061,9 @@ fn a_ledger_with_recent_activity_is_not_quiet() {
 fn the_terminal_grace_is_a_policy_and_the_boundary_day_is_not_yet_late() {
     let docs = |closed: &str| {
         vec![
-            doc("docs/trackers/ledgers/l/readme.md", LEDGER),
+            doc("docs/boxes/l/l/readme.md", LEDGER),
             doc(
-                "docs/trackers/ledgers/l/2026-10-20-a.md",
+                "docs/boxes/l/l/2026-10-20-a.md",
                 &entry("fixed", &format!("closed: {closed}\n"), "")
                     .replace("created: 2026-10-01", "created: 2026-10-20"),
             ),
@@ -1109,27 +1114,15 @@ fn terminal_in_live_dir_findings(
 fn a_terminal_entry_of_a_live_stream_is_not_terminal_in_live_dir() {
     // A stream is archived whole and judged by `stream_all_terminal`; only a ledger's
     // terminal entries are expected to move to `archive/` one by one.
-    let stream = terminal_in_live_dir_findings(
-        "docs/trackers/streams/s/readme.md",
-        STREAM,
-        "done",
-        "2026-09-01",
-    );
+    let stream =
+        terminal_in_live_dir_findings("docs/boxes/s/s/readme.md", STREAM, "done", "2026-09-01");
     assert!(stream.is_empty(), "{stream:?}");
-    let temp = terminal_in_live_dir_findings(
-        "docs/trackers/temp/t/readme.md",
-        STREAM,
-        "done",
-        "2026-09-01",
-    );
+    let temp =
+        terminal_in_live_dir_findings("docs/boxes/t/t/readme.md", STREAM, "done", "2026-09-01");
     assert!(temp.is_empty(), "{temp:?}");
     // The same entry in a ledger fires, so the two assertions above are not vacuous.
-    let ledger = terminal_in_live_dir_findings(
-        "docs/trackers/ledgers/l/readme.md",
-        LEDGER,
-        "fixed",
-        "2026-09-01",
-    );
+    let ledger =
+        terminal_in_live_dir_findings("docs/boxes/l/l/readme.md", LEDGER, "fixed", "2026-09-01");
     assert_eq!(
         ledger,
         [Finding::TerminalInLiveDir {
@@ -1143,7 +1136,7 @@ fn a_terminal_entry_of_a_live_stream_is_not_terminal_in_live_dir() {
 fn the_default_grace_is_thirty_days() {
     assert_eq!(CheckPolicy::default().terminal_grace_days, 30);
     let ledger = |closed: &str| {
-        terminal_in_live_dir_findings("docs/trackers/ledgers/l/readme.md", LEDGER, "fixed", closed)
+        terminal_in_live_dir_findings("docs/boxes/l/l/readme.md", LEDGER, "fixed", closed)
     };
     // today is 2026-11-11: 2026-10-12 is exactly 30 days back, 2026-10-11 is 31.
     let on_the_boundary = ledger("2026-10-12");
@@ -1159,9 +1152,9 @@ fn cited_target_closed_covers_blocked_and_deferred_entries() {
     let cite = "**Rests on:** [[2026-10-05-the-bug]]\n";
     for (readme, status) in [(LEDGER, "waiting"), (LEDGER_DEFERRED, "later")] {
         let f: Vec<Finding> = run(vec![
-            doc("docs/trackers/ledgers/l/readme.md", readme),
+            doc("docs/boxes/l/l/readme.md", readme),
             doc(
-                "docs/trackers/ledgers/l/2026-10-01-e.md",
+                "docs/boxes/l/l/2026-10-01-e.md",
                 &entry(status, "revisit_by: 2026-12-01\n", cite),
             ),
             doc("docs/issues/2026-10-05-the-bug.md", BUG),
@@ -1184,9 +1177,9 @@ fn cited_target_closed_covers_blocked_and_deferred_entries() {
 #[test]
 fn a_citation_in_entry_form_fires_once_and_a_cross_repo_or_closed_source_one_does_not() {
     let f = run(vec![
-        doc("docs/trackers/ledgers/l/readme.md", LEDGER),
+        doc("docs/boxes/l/l/readme.md", LEDGER),
         doc(
-            "docs/trackers/ledgers/l/2026-10-01-twice.md",
+            "docs/boxes/l/l/2026-10-01-twice.md",
             &entry(
                 "open",
                 "",
@@ -1194,15 +1187,15 @@ fn a_citation_in_entry_form_fires_once_and_a_cross_repo_or_closed_source_one_doe
             ),
         ),
         doc(
-            "docs/trackers/ledgers/l/2026-10-01-elsewhere.md",
+            "docs/boxes/l/l/2026-10-01-elsewhere.md",
             &entry("open", "", "**Rests on:** [[other-repo/2026-10-05-the-bug]]\n"),
         ),
         doc(
-            "docs/trackers/ledgers/l/2026-10-01-done.md",
+            "docs/boxes/l/l/2026-10-01-done.md",
             &entry("fixed", "closed: 2026-10-30\n", "**Rests on:** [[2026-10-05-the-bug]]\n"),
         ),
         doc(
-            "docs/trackers/ledgers/l/2026-10-01-blocked.md",
+            "docs/boxes/l/l/2026-10-01-blocked.md",
             &entry("waiting", "revisit_by: 2026-12-01\n", "**Rests on:** [[2026-10-05-the-bug]]\n"),
         ),
         doc("docs/issues/2026-10-05-the-bug.md", BUG),
@@ -1233,9 +1226,9 @@ fn is_revisit_due(f: &Finding) -> bool {
 /// The findings for one ledger entry with `status` and a `revisit_by` date.
 fn revisit_findings(readme: &str, status: &str, revisit_by: &str) -> Vec<Finding> {
     run(vec![
-        doc("docs/trackers/ledgers/l/readme.md", readme),
+        doc("docs/boxes/l/l/readme.md", readme),
         doc(
-            "docs/trackers/ledgers/l/2026-10-01-e.md",
+            "docs/boxes/l/l/2026-10-01-e.md",
             &entry(status, &format!("revisit_by: {revisit_by}\n"), ""),
         ),
     ])
@@ -1244,22 +1237,19 @@ fn revisit_findings(readme: &str, status: &str, revisit_by: &str) -> Vec<Finding
 #[test]
 fn stream_all_terminal_needs_every_entry_terminal() {
     let f = run(vec![
-        doc("docs/trackers/streams/s/readme.md", STREAM),
+        doc("docs/boxes/s/s/readme.md", STREAM),
         doc(
-            "docs/trackers/streams/s/2026-10-01-done.md",
+            "docs/boxes/s/s/2026-10-01-done.md",
             &entry("done", "closed: 2026-11-10\n", ""),
         ),
-        doc(
-            "docs/trackers/streams/s/2026-10-02-open.md",
-            &entry("open", "", ""),
-        ),
+        doc("docs/boxes/s/s/2026-10-02-open.md", &entry("open", "", "")),
     ]);
     assert!(f.is_empty(), "{f:?}");
 }
 
 #[test]
 fn stream_all_terminal_needs_at_least_one_entry() {
-    let f = run(vec![doc("docs/trackers/streams/s/readme.md", STREAM)]);
+    let f = run(vec![doc("docs/boxes/s/s/readme.md", STREAM)]);
     assert!(f.is_empty(), "{f:?}");
 }
 
@@ -1302,9 +1292,9 @@ fn a_deferred_entry_with_a_passed_revisit_by_is_due() {
 /// (closed 2026-10-06); the `CitedTargetClosed` findings of that tree.
 fn cited_findings(since: &str, body: &str) -> Vec<Finding> {
     let f = run(vec![
-        doc("docs/trackers/ledgers/l/readme.md", LEDGER),
+        doc("docs/boxes/l/l/readme.md", LEDGER),
         doc(
-            "docs/trackers/ledgers/l/2026-10-01-e.md",
+            "docs/boxes/l/l/2026-10-01-e.md",
             &entry("open", "", body).replace(
                 "status_since: 2026-10-01",
                 &format!("status_since: {since}"),
@@ -1354,7 +1344,7 @@ fn a_backward_relation_to_a_closed_target_never_fires() {
 /// One live ledger entry created on `created`, plus extra documents; the `LedgerQuiet`
 /// findings (today is 2026-11-11, `review_every` 30d, so the cutoff is 2026-10-12).
 fn quiet_findings(extra: Vec<DocInput>) -> Vec<Finding> {
-    let mut docs = vec![doc("docs/trackers/ledgers/l/readme.md", LEDGER)];
+    let mut docs = vec![doc("docs/boxes/l/l/readme.md", LEDGER)];
     docs.extend(extra);
     run(docs)
         .into_iter()
@@ -1370,18 +1360,18 @@ fn created_on(created: &str) -> String {
 fn ledger_quiet_is_strictly_older_than_the_review_window() {
     // 2026-11-11 minus 30 days is 2026-10-12: activity on that day is not yet quiet.
     let on_the_cutoff = quiet_findings(vec![doc(
-        "docs/trackers/ledgers/l/2026-10-12-a.md",
+        "docs/boxes/l/l/2026-10-12-a.md",
         &created_on("2026-10-12"),
     )]);
     assert!(on_the_cutoff.is_empty(), "{on_the_cutoff:?}");
     let day_before = quiet_findings(vec![doc(
-        "docs/trackers/ledgers/l/2026-10-11-a.md",
+        "docs/boxes/l/l/2026-10-11-a.md",
         &created_on("2026-10-11"),
     )]);
     assert_eq!(
         day_before,
         [Finding::LedgerQuiet {
-            collection: k("l"),
+            collection: k("l-l"),
             last_activity: Some(d("2026-10-11"))
         }]
     );
@@ -1392,30 +1382,30 @@ fn an_archived_entry_counts_toward_ledger_activity() {
     // The live entry is older than the cutoff; the archived one was closed inside the window.
     let recent_archived = quiet_findings(vec![
         doc(
-            "docs/trackers/ledgers/l/2026-10-01-live.md",
+            "docs/boxes/l/l/2026-10-01-live.md",
             &created_on("2026-10-01"),
         ),
         doc(
-            "docs/trackers/ledgers/l/archive/2026-10-01-old.md",
-            &entry("fixed", "closed: 2026-11-05\n", ""),
+            "docs/boxes/l/l/2026-10-01-old.md",
+            &entry("fixed", "closed: 2026-11-05\narchived: 2026-10-03\n", ""),
         ),
     ]);
     assert!(recent_archived.is_empty(), "{recent_archived:?}");
     // The archived entry is the latest activity, though still outside the window.
     let latest_archived = quiet_findings(vec![
         doc(
-            "docs/trackers/ledgers/l/2026-09-01-live.md",
+            "docs/boxes/l/l/2026-09-01-live.md",
             &created_on("2026-09-01"),
         ),
         doc(
-            "docs/trackers/ledgers/l/archive/2026-10-01-old.md",
-            &entry("fixed", "closed: 2026-10-05\n", ""),
+            "docs/boxes/l/l/2026-10-01-old.md",
+            &entry("fixed", "closed: 2026-10-05\narchived: 2026-10-03\n", ""),
         ),
     ]);
     assert_eq!(
         latest_archived,
         [Finding::LedgerQuiet {
-            collection: k("l"),
+            collection: k("l-l"),
             last_activity: Some(d("2026-10-05"))
         }]
     );
@@ -1433,7 +1423,7 @@ fn is_entry_invalid(f: &Finding) -> bool {
 /// The `EntryInvalid` findings for one entry at `path` under the given readme.
 fn invalid_findings(readme: &str, path: &str, text: &str) -> Vec<Finding> {
     let f = run(vec![
-        doc("docs/trackers/ledgers/l/readme.md", readme),
+        doc("docs/boxes/l/l/readme.md", readme),
         doc(path, text),
     ]);
     f.into_iter().filter(is_entry_invalid).collect()
@@ -1446,7 +1436,7 @@ fn invalid(entry_key: &str, problem: EntryProblem) -> Finding {
     }
 }
 
-const E: &str = "docs/trackers/ledgers/l/2026-10-01-e.md";
+const E: &str = "docs/boxes/l/l/2026-10-01-e.md";
 
 #[test]
 fn entry_invalid_reports_an_undeclared_kind() {
@@ -1565,14 +1555,14 @@ fn every_problem_of_one_entry_is_a_finding_in_the_order_validate_entry_gives() {
 fn each_entry_is_validated_against_its_own_collections_schema() {
     // `waiting` is declared by the ledger but not by the stream.
     let f = run(vec![
-        doc("docs/trackers/ledgers/l/readme.md", LEDGER),
+        doc("docs/boxes/l/l/readme.md", LEDGER),
         doc(
-            "docs/trackers/ledgers/l/2026-10-01-in-ledger.md",
+            "docs/boxes/l/l/2026-10-01-in-ledger.md",
             &entry("waiting", "revisit_by: 2026-12-01\n", ""),
         ),
-        doc("docs/trackers/streams/s/readme.md", STREAM),
+        doc("docs/boxes/s/s/readme.md", STREAM),
         doc(
-            "docs/trackers/streams/s/2026-10-01-in-stream.md",
+            "docs/boxes/s/s/2026-10-01-in-stream.md",
             &entry("waiting", "revisit_by: 2026-12-01\n", ""),
         ),
     ]);
@@ -1587,11 +1577,11 @@ fn each_entry_is_validated_against_its_own_collections_schema() {
 }
 
 #[test]
-fn a_non_terminal_entry_in_archive_is_entry_invalid() {
-    let path = "docs/trackers/ledgers/l/archive/2026-10-01-x.md";
+fn a_non_terminal_archived_entry_is_entry_invalid() {
+    let path = "docs/boxes/l/l/2026-10-01-x.md";
     let f = run(vec![
-        doc("docs/trackers/ledgers/l/readme.md", LEDGER),
-        doc(path, &entry("open", "", "")),
+        doc("docs/boxes/l/l/readme.md", LEDGER),
+        doc(path, &entry("open", "archived: 2026-10-03\n", "")),
     ]);
     let got: Vec<&Finding> = f.iter().filter(|x| is_entry_invalid(x)).collect();
     assert_eq!(
@@ -1605,40 +1595,22 @@ fn a_non_terminal_entry_in_archive_is_entry_invalid() {
     );
     // The same file, terminal and closed, is fine.
     let f = run(vec![
-        doc("docs/trackers/ledgers/l/readme.md", LEDGER),
-        doc(path, &entry("fixed", "closed: 2026-10-02\n", "")),
+        doc("docs/boxes/l/l/readme.md", LEDGER),
+        doc(
+            path,
+            &entry("fixed", "closed: 2026-10-02\narchived: 2026-10-03\n", ""),
+        ),
     ]);
     assert!(!f.iter().any(is_entry_invalid), "{f:?}");
 }
 
 #[test]
-fn an_open_entry_of_a_stream_moved_to_streams_archive_is_reported() {
-    let f = run(vec![
-        doc("docs/trackers/streams/archive/s/readme.md", STREAM),
-        doc(
-            "docs/trackers/streams/archive/s/2026-10-01-x.md",
-            &entry("open", "", ""),
-        ),
-    ]);
-    let got: Vec<&Finding> = f.iter().filter(|x| is_entry_invalid(x)).collect();
-    assert_eq!(
-        got,
-        [&invalid(
-            "2026-10-01-x",
-            EntryProblem::NonTerminalArchived {
-                status: "open".into()
-            }
-        )]
-    );
-}
-
-#[test]
 fn an_archived_entry_with_an_undeclared_status_gives_only_status_undeclared() {
     let f = run(vec![
-        doc("docs/trackers/ledgers/l/readme.md", LEDGER),
+        doc("docs/boxes/l/l/readme.md", LEDGER),
         doc(
-            "docs/trackers/ledgers/l/archive/2026-10-01-x.md",
-            &entry("mystery", "", ""),
+            "docs/boxes/l/l/2026-10-01-x.md",
+            &entry("mystery", "archived: 2026-10-03\n", ""),
         ),
     ]);
     let got: Vec<&Finding> = f.iter().filter(|x| is_entry_invalid(x)).collect();
@@ -1648,5 +1620,38 @@ fn an_archived_entry_with_an_undeclared_status_gives_only_status_undeclared() {
             "2026-10-01-x",
             EntryProblem::StatusUndeclared("mystery".into())
         )]
+    );
+}
+
+#[test]
+fn a_box_or_collection_folder_that_is_no_plain_name_is_a_bad_name_finding() {
+    let f = run(vec![
+        doc("docs/boxes/.hidden/c/readme.md", LEDGER),
+        doc("docs/boxes/q/Bad_Name/readme.md", LEDGER),
+        doc(
+            "docs/boxes/Quality/bugs/2026-10-01-x.md",
+            &entry("open", "", ""),
+        ),
+    ]);
+    let mut bad: Vec<&str> = f
+        .iter()
+        .filter_map(|x| match x {
+            Finding::CollectionInvalid {
+                subject,
+                problem: CollectionProblem::BadName(_),
+            } => Some(subject.as_str()),
+            _ => None,
+        })
+        .collect();
+    bad.sort_unstable();
+    // Never lowercased into a valid key, never skipped: each file is named.
+    assert_eq!(
+        bad,
+        [
+            "docs/boxes/.hidden/c/readme.md",
+            "docs/boxes/Quality/bugs/2026-10-01-x.md",
+            "docs/boxes/q/Bad_Name/readme.md",
+        ],
+        "{f:?}"
     );
 }

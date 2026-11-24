@@ -5,6 +5,7 @@
 pub mod address;
 pub mod anchor;
 pub mod anchored;
+pub mod box_folder;
 pub mod checks;
 pub mod collection;
 pub mod entry;

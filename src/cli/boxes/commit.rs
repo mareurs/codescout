@@ -1020,7 +1020,7 @@ pub(super) mod tests {
     #[cfg(unix)]
     use std::os::unix::fs::PermissionsExt;
 
-    const DIR: &str = "docs/trackers/ledgers/l";
+    const DIR: &str = "docs/boxes/l/l";
 
     /// The process environment is not touched: a test that sets `GIT_INDEX_FILE` is global and racy,
     /// so the one builder is inspected, as `open::git_command` is.

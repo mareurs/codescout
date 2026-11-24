@@ -357,7 +357,7 @@ fn decisions<'a>(
         let meta = doc.meta.as_ref().filter(|m| m.entry_kind == DECISION)?;
         let place = doc.placement.as_ref().filter(|p| p.role == Role::Entry)?;
         boxes
-            .is_none_or(|keys| keys.contains(&place.collection))
+            .is_none_or(|keys| keys.contains(&place.address.collection))
             .then_some((doc, meta, place))
     })
 }
@@ -374,7 +374,7 @@ pub fn items(set: &DocSet, boxes: Option<&[Key]>, since: Option<NaiveDate>) -> V
         let item = |date: NaiveDate, kind: ItemKind| Item {
             date,
             key: doc.key.clone(),
-            collection: place.collection.clone(),
+            collection: place.address.collection.clone(),
             kind,
         };
         // A log may hold no creation item (a box that writes none, or a decision that predates

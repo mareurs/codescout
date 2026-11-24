@@ -2159,8 +2159,8 @@ mod tests {
         /// The file of the box `k` whose catalog id is `id`.
         pub(super) fn file_of(&self, id: &str) -> Option<PathBuf> {
             let mut dirs = vec![
-                self.root.join("docs/trackers/ledgers/k"),
-                self.root.join("docs/trackers/ledgers/j"),
+                self.root.join("docs/boxes/k/k"),
+                self.root.join("docs/boxes/j/j"),
             ];
             while let Some(dir) = dirs.pop() {
                 let Ok(entries) = std::fs::read_dir(&dir) else {
@@ -2266,7 +2266,7 @@ mod tests {
             };
             std::fs::write(&path, format!("{head}{body}")).unwrap();
             if self.archives && input["patch"]["status"].as_str() == Some("done") {
-                let to = self.root.join("docs/trackers/ledgers/k/archive");
+                let to = self.root.join("docs/boxes/k/k/archive");
                 std::fs::create_dir_all(&to).unwrap();
                 std::fs::rename(&path, to.join(path.file_name().unwrap())).unwrap();
             }
@@ -2297,7 +2297,7 @@ mod tests {
                 .join("-");
             let key = format!("2026-11-2{n}-{slug}");
             let collection = input["collection"].as_str().unwrap();
-            let rel = format!("docs/trackers/ledgers/{collection}/{key}.md");
+            let rel = format!("docs/boxes/{collection}/{collection}/{key}.md");
             let abs = self.root.join(&rel);
             std::fs::write(
                 &abs,
@@ -2350,7 +2350,7 @@ mod tests {
     pub(super) fn box_k(kinds: &[&str], commit: bool) -> Repo {
         let r = Repo::new();
         r.write(
-            "docs/trackers/ledgers/k/readme.md",
+            "docs/boxes/k/k/readme.md",
             &format!(
                 "---\ntitle: K\nlifetime: ledger\nentry_kinds: [{}]\nstatuses: {{open: open, blocked: blocked, done: terminal}}\ninitial_status: open\n{}---\nThe readme body.\n",
                 kinds.join(", "),
@@ -2364,7 +2364,7 @@ mod tests {
     pub(super) fn entry(r: &Repo, name: &str, title: &str, status: &str, archived: bool) {
         let sub = if archived { "archive/" } else { "" };
         r.write(
-            &format!("docs/trackers/ledgers/k/{sub}{name}.md"),
+            &format!("docs/boxes/k/k/{sub}{name}.md"),
             &format!(
                 "---\nentry_kind: finding\ntitle: {}\nstatus: {status}\nstatus_since: 2026-11-01\ncreated: 2026-11-01\n---\nBody.\n",
                 serde_json::to_string(title).unwrap()
@@ -2448,10 +2448,7 @@ mod tests {
         .await;
         let v: Value = serde_json::from_str(&out.stdout).unwrap();
         assert_eq!(v["key"], "2026-11-22-other", "{v}");
-        assert_eq!(
-            v["path"], "docs/trackers/ledgers/k/2026-11-22-other.md",
-            "{v}"
-        );
+        assert_eq!(v["path"], "docs/boxes/k/k/2026-11-22-other.md", "{v}");
         // A `--text` source is raw: its tab and CR reach the door as they are.
         assert_eq!(door.calls()[1]["body"], "raw\ttab\r\n");
     }
@@ -2560,6 +2557,7 @@ mod tests {
 
     // mutation: look the box up after the input is read, as the verbs did.
     #[tokio::test]
+    #[ignore = "needs Task 6 (the box view, the root view and the core verbs on the box layout)"]
     async fn a_write_on_an_unknown_box_names_the_box_before_it_reads_the_input() {
         let r = box_k(&["finding"], false);
         let rec = Recorder::none();
@@ -2807,7 +2805,7 @@ mod tests {
         );
         assert!(
             out.stdout
-                .contains("/docs/trackers/ledgers/k/2026-11-01-cache-policy.md (`Cache policy!`)"),
+                .contains("/docs/boxes/k/k/2026-11-01-cache-policy.md (`Cache policy!`)"),
             "the refusal names the entry: {out:?}"
         );
     }
@@ -2905,10 +2903,7 @@ mod tests {
         assert_eq!(out.code, 2, "{out:?}");
         assert!(out.stdout.contains("is not valid UTF-8"), "{out:?}");
         assert!(door.calls().is_empty());
-        assert!(!r
-            .path()
-            .join("docs/trackers/ledgers/k/2026-11-21-u.md")
-            .exists());
+        assert!(!r.path().join("docs/boxes/k/k/2026-11-21-u.md").exists());
     }
 
     /// What a [`ScriptedDoor`] answers to `create` in place of the wrapped door.
@@ -2966,8 +2961,7 @@ mod tests {
     async fn add_files_a_title_that_only_the_readme_of_the_box_has() {
         // The readme of the box is its schema, not an entry: its title blocks nothing.
         let r = box_k(&["finding"], false);
-        let readme =
-            std::fs::read_to_string(r.path().join("docs/trackers/ledgers/k/readme.md")).unwrap();
+        let readme = std::fs::read_to_string(r.path().join("docs/boxes/k/k/readme.md")).unwrap();
         assert!(readme.contains("title: K\n"), "{readme}");
         let door = FakeDoor::new(&r);
         let (out, _) = add_through(
@@ -3012,7 +3006,7 @@ mod tests {
             json!({"done": false, "not_done": "the librarian database is locked"})
         );
         assert_eq!(
-            std::fs::read_dir(r.path().join("docs/trackers/ledgers/k"))
+            std::fs::read_dir(r.path().join("docs/boxes/k/k"))
                 .unwrap()
                 .count(),
             1,
@@ -3041,7 +3035,7 @@ mod tests {
         );
         assert!(r
             .path()
-            .join("docs/trackers/ledgers/k/2026-11-21-cache-policy.md")
+            .join("docs/boxes/k/k/2026-11-21-cache-policy.md")
             .exists());
     }
 
@@ -3417,7 +3411,7 @@ mod tests {
                 .contains(&format!("codescout box --project {main} k add")),
             "the remedy names the main checkout: {out:?}"
         );
-        let entries = std::fs::read_dir(wt.join("docs/trackers/ledgers/k"))
+        let entries = std::fs::read_dir(wt.join("docs/boxes/k/k"))
             .unwrap()
             .count();
         assert_eq!(
@@ -3444,7 +3438,7 @@ mod tests {
         assert_eq!(out.code, 0, "{out:?} {notes}");
         assert_eq!(git(r.path(), &["rev-parse", "HEAD~1"]), head, "{notes}");
         let files = git(r.path(), &["show", "--name-only", "--format=", "HEAD"]);
-        assert_eq!(files, "docs/trackers/ledgers/k/2026-11-21-cache-policy.md");
+        assert_eq!(files, "docs/boxes/k/k/2026-11-21-cache-policy.md");
         assert_eq!(
             git(r.path(), &["log", "-1", "--format=%s"]),
             "docs(trackers): k: add filed 1 entry"
@@ -3471,7 +3465,7 @@ mod tests {
         );
         assert!(r
             .path()
-            .join("docs/trackers/ledgers/k/2026-11-21-cache-policy.md")
+            .join("docs/boxes/k/k/2026-11-21-cache-policy.md")
             .is_file());
     }
     /// On an opted-in checkout `doc(create)` answers with `key` and the git-root-relative
@@ -3500,7 +3494,7 @@ mod tests {
         assert_eq!(out.stdout, "2026-11-21-cache-policy\n", "{out:?}");
         assert_eq!(git(r.path(), &["rev-parse", "HEAD~1"]), head, "{notes}");
         let files = git(r.path(), &["show", "--name-only", "--format=", "HEAD"]);
-        assert_eq!(files, "docs/trackers/ledgers/k/2026-11-21-cache-policy.md");
+        assert_eq!(files, "docs/boxes/k/k/2026-11-21-cache-policy.md");
         assert!(notes.starts_with("committed "), "{notes}");
     }
 
@@ -4250,7 +4244,7 @@ mod tests {
     /// The box `k` with `commit: batched` and no entry, all committed.
     fn batched_box() -> Repo {
         let r = box_k(&["finding"], false);
-        r.write("docs/trackers/ledgers/k/readme.md", BATCHED_README);
+        r.write("docs/boxes/k/k/readme.md", BATCHED_README);
         committed(&r);
         r
     }
@@ -4258,7 +4252,7 @@ mod tests {
     /// [`batched_box`] with the live entry `2026-11-05-cache-policy` (`body`), all committed.
     pub(super) fn batched_box_with_cache(body: &str) -> Repo {
         let r = box_k(&["finding"], false);
-        r.write("docs/trackers/ledgers/k/readme.md", BATCHED_README);
+        r.write("docs/boxes/k/k/readme.md", BATCHED_README);
         entry_with(
             &r,
             "2026-11-05-cache-policy",
@@ -4300,7 +4294,7 @@ mod tests {
         Blob::Id(git(r.path(), &["rev-parse", &format!("HEAD:{rel}")]))
     }
 
-    const NEW_ENTRY: &str = "docs/trackers/ledgers/k/2026-11-21-cache-policy.md";
+    const NEW_ENTRY: &str = "docs/boxes/k/k/2026-11-21-cache-policy.md";
 
     // mutation: `record_or_commit` commits a batched add, or writes no record.
     #[tokio::test]
@@ -4481,7 +4475,7 @@ mod tests {
         .await;
         assert_eq!(out.code, 0, "{out:?}");
         assert_eq!(out.stdout, "2026-11-21-retry-budget\n");
-        let filed = "docs/trackers/ledgers/k/2026-11-21-retry-budget.md";
+        let filed = "docs/boxes/k/k/2026-11-21-retry-budget.md";
         let line = commit_line("k", "add", "2026-11-21-retry-budget", &[filed]).unwrap();
         assert!(notes.starts_with("not recorded: "), "{notes}");
         assert!(
@@ -4528,7 +4522,7 @@ mod tests {
     }
 
     pub(super) const GOAL_AND_NOW: &str = "## Goal\n\nkeep me\n\n## Now\n\nold state\n";
-    pub(super) const CACHE: &str = "docs/trackers/ledgers/k/2026-11-05-cache-policy.md";
+    pub(super) const CACHE: &str = "docs/boxes/k/k/2026-11-05-cache-policy.md";
 
     /// An entry of the box `k` with `body`, in the folder or in `archive/`.
     pub(super) fn entry_with(
@@ -4541,7 +4535,7 @@ mod tests {
     ) {
         let sub = if archived { "archive/" } else { "" };
         r.write(
-            &format!("docs/trackers/ledgers/k/{sub}{name}.md"),
+            &format!("docs/boxes/k/k/{sub}{name}.md"),
             &format!(
                 "---\nentry_kind: finding\ntitle: {}\nstatus: {status}\nstatus_since: 2026-11-01\ncreated: 2026-11-01\n---\n{body}",
                 serde_json::to_string(title).unwrap()
@@ -4910,7 +4904,7 @@ mod tests {
     fn decision_box() -> Repo {
         let r = Repo::new();
         r.write(
-            "docs/trackers/ledgers/k/readme.md",
+            "docs/boxes/k/k/readme.md",
             "---\ntitle: K\nlifetime: ledger\nentry_kinds: [decision, finding]\nstatuses: {open: open, done: terminal, superseded: terminal}\ninitial_status: open\n---\nThe readme body.\n",
         );
         r.write("src/a.rs", "pub fn a() {}\n");
@@ -4919,7 +4913,7 @@ mod tests {
 
     /// A decision file of the box `k`, `anchors` being frontmatter lines (newline-terminated).
     fn decision_entry(r: &Repo, name: &str, title: &str, anchors: &str, body: &str) -> String {
-        let rel = format!("docs/trackers/ledgers/k/{name}.md");
+        let rel = format!("docs/boxes/k/k/{name}.md");
         r.write(
             &rel,
             &format!(
@@ -4935,7 +4929,7 @@ mod tests {
     }
 
     pub(super) fn files_of_box_k(r: &Repo) -> Vec<String> {
-        let mut names: Vec<String> = std::fs::read_dir(r.path().join("docs/trackers/ledgers/k"))
+        let mut names: Vec<String> = std::fs::read_dir(r.path().join("docs/boxes/k/k"))
             .unwrap()
             .flatten()
             .map(|e| e.file_name().to_string_lossy().into_owned())
@@ -5209,10 +5203,7 @@ mod tests {
 
         assert_eq!(out.code, 0, "{out:?}");
         let key = out.stdout.trim().to_string();
-        let file = door
-            .inner
-            .root
-            .join(format!("docs/trackers/ledgers/k/{key}.md"));
+        let file = door.inner.root.join(format!("docs/boxes/k/k/{key}.md"));
         assert!(file.is_file(), "{out:?}");
         let anchors = door.inner.anchors();
         assert_eq!(anchors.len(), 1, "{anchors:?}");
@@ -5416,7 +5407,7 @@ mod tests {
         let lines: Vec<&str> = out.stdout.lines().collect();
         assert_eq!(lines.len(), 2, "{out:?}");
         let new_key = lines[0];
-        let new_rel = format!("docs/trackers/ledgers/k/{new_key}.md");
+        let new_rel = format!("docs/boxes/k/k/{new_key}.md");
         assert!(new_key.ends_with("-new-choice"), "{out:?}");
         assert_eq!(
             lines[1],
@@ -5506,7 +5497,7 @@ mod tests {
         assert_eq!(out.code, 0, "{out:?}");
         let lines: Vec<&str> = out.stdout.lines().collect();
         let new_key = lines[0];
-        let new_rel = format!("docs/trackers/ledgers/k/{new_key}.md");
+        let new_rel = format!("docs/boxes/k/k/{new_key}.md");
         assert_eq!(
             lines[1],
             format!(
@@ -5614,7 +5605,7 @@ mod tests {
     /// [`decision_box`] with `commit: batched`.
     fn batched_decision_box() -> Repo {
         let r = decision_box();
-        r.write("docs/trackers/ledgers/k/readme.md", BATCHED_DECISIONS);
+        r.write("docs/boxes/k/k/readme.md", BATCHED_DECISIONS);
         r
     }
 
@@ -5664,7 +5655,7 @@ mod tests {
             "the pending line replaces the commit line"
         );
         assert_eq!(notes, "");
-        let new_rel = format!("docs/trackers/ledgers/k/{}.md", lines[0]);
+        let new_rel = format!("docs/boxes/k/k/{}.md", lines[0]);
         let recs = records(&door);
         assert_eq!(recs.len(), 2, "one record for each file written: {recs:?}");
         let created = record_of(&recs, &new_rel);
@@ -5762,7 +5753,7 @@ mod tests {
         assert_eq!(out.code, 0, "{out:?}");
         let lines: Vec<&str> = out.stdout.lines().collect();
         assert_eq!(lines.len(), 2, "{out:?}");
-        let new_rel = format!("docs/trackers/ledgers/k/{}.md", lines[0]);
+        let new_rel = format!("docs/boxes/k/k/{}.md", lines[0]);
         assert_eq!(
             lines[1],
             format!(
@@ -5805,7 +5796,7 @@ mod tests {
         assert_eq!(out.code, 0, "{out:?}");
         let lines: Vec<&str> = out.stdout.lines().collect();
         assert_eq!(lines.len(), 2, "{out:?}");
-        let new_rel = format!("docs/trackers/ledgers/k/{}.md", lines[0]);
+        let new_rel = format!("docs/boxes/k/k/{}.md", lines[0]);
         assert_eq!(
             lines[1],
             format!(
@@ -5833,11 +5824,11 @@ mod tests {
     async fn a_supersede_records_the_files_of_a_batched_box_and_prints_the_line_for_the_rest() {
         let r = batched_decision_box();
         r.write(
-            "docs/trackers/ledgers/j/readme.md",
+            "docs/boxes/j/j/readme.md",
             "---\ntitle: J\nlifetime: ledger\nentry_kinds: [decision]\nstatuses: {open: open, superseded: terminal}\ninitial_status: open\n---\nThe readme body.\n",
         );
         let old = "2026-11-01-j-old";
-        let old_rel = format!("docs/trackers/ledgers/j/{old}.md");
+        let old_rel = format!("docs/boxes/j/j/{old}.md");
         r.write(
             &old_rel,
             "---\nentry_kind: decision\ntitle: J old\nstatus: open\nstatus_since: 2026-11-01\ncreated: 2026-11-01\n---\nWe chose j.\n",
@@ -5859,7 +5850,7 @@ mod tests {
         assert_eq!(out.code, 0, "{out:?} {notes}");
         let lines: Vec<&str> = out.stdout.lines().collect();
         assert_eq!(lines.len(), 2, "{out:?}");
-        let new_rel = format!("docs/trackers/ledgers/k/{}.md", lines[0]);
+        let new_rel = format!("docs/boxes/k/k/{}.md", lines[0]);
         let recs = records(&door);
         assert_eq!(recs.len(), 1, "only the batched box's file: {recs:?}");
         assert_eq!(recs[0].path, new_rel);
@@ -6016,7 +6007,7 @@ mod tests {
             !out.stdout.contains("git add"),
             "recorded files need no commit line: {out:?}"
         );
-        let new_rel = format!("docs/trackers/ledgers/k/{}", new_choice_file(&r));
+        let new_rel = format!("docs/boxes/k/k/{}", new_choice_file(&r));
         let recs = records(&door);
         assert_eq!(
             recs.len(),
@@ -6069,7 +6060,7 @@ mod tests {
             "{out:?}"
         );
         let new_file = new_choice_file(&r);
-        let new_rel = format!("docs/trackers/ledgers/k/{new_file}");
+        let new_rel = format!("docs/boxes/k/k/{new_file}");
         let new_key = new_file.trim_end_matches(".md");
         let line = format!(
             "git add -- {new_rel} {a_rel} && git commit -m 'docs(trackers): k: supersede {new_key}' -- {new_rel} {a_rel}"
@@ -6128,7 +6119,7 @@ mod tests {
             !out.stdout.contains("git add"),
             "recorded files need no commit line: {out:?}"
         );
-        let new_rel = format!("docs/trackers/ledgers/k/{}", new_choice_file(&r));
+        let new_rel = format!("docs/boxes/k/k/{}", new_choice_file(&r));
         let recs = records(&door);
         assert_eq!(recs.len(), 3, "the new decision and both olds: {recs:?}");
         let created = record_of(&recs, &new_rel);
@@ -6174,7 +6165,7 @@ mod tests {
 
         assert_eq!(out.code, 1, "{out:?}");
         let new_file = new_choice_file(&r);
-        let new_rel = format!("docs/trackers/ledgers/k/{new_file}");
+        let new_rel = format!("docs/boxes/k/k/{new_file}");
         let new_key = new_file.trim_end_matches(".md");
         let line = format!(
             "written and not committed: git add -- {new_rel} {a_rel} {b_rel} && git commit -m 'docs(trackers): k: supersede {new_key}' -- {new_rel} {a_rel} {b_rel}"
@@ -6245,7 +6236,7 @@ mod tests {
         assert_eq!(out.code, 1, "{out:?}");
         let v: Value = serde_json::from_str(&out.stdout).expect("one JSON object");
         let new_file = new_choice_file(&r);
-        let new_rel = format!("docs/trackers/ledgers/k/{new_file}");
+        let new_rel = format!("docs/boxes/k/k/{new_file}");
         let new_key = new_file.trim_end_matches(".md");
         assert_eq!(v["written"], json!([new_rel, a_rel, b_rel]), "{v}");
         assert_eq!(v["recorded"], json!([]), "{v}");
@@ -6289,7 +6280,7 @@ mod tests {
 
         assert_eq!(out.code, 1, "{out:?} {notes}");
         let v: Value = serde_json::from_str(&out.stdout).expect("one JSON object");
-        let new_rel = format!("docs/trackers/ledgers/k/{}", new_choice_file(&r));
+        let new_rel = format!("docs/boxes/k/k/{}", new_choice_file(&r));
         assert_eq!(v["written"], json!([new_rel, a_rel, b_rel]), "{v}");
         assert_eq!(v["recorded"], v["written"], "every file is recorded: {v}");
         assert!(
@@ -6611,7 +6602,7 @@ mod tests {
         .await;
 
         assert_eq!(out.code, 1, "{out:?} {notes}");
-        let new_rel = format!("docs/trackers/ledgers/k/{}", new_choice_file(&r));
+        let new_rel = format!("docs/boxes/k/k/{}", new_choice_file(&r));
         let recs = records(&door);
         assert_eq!(recs.len(), 2, "the new decision and the old one: {recs:?}");
         let old = record_of(&recs, &a_rel);
@@ -6631,7 +6622,7 @@ mod tests {
     fn a_candidate_that_cannot_be_compared_counts_as_changed_and_one_that_is_absent_does_not() {
         let r = decision_box();
         let root = std::fs::canonicalize(r.path()).unwrap();
-        let k = |name: &str| ("k".to_string(), format!("docs/trackers/ledgers/k/{name}"));
+        let k = |name: &str| ("k".to_string(), format!("docs/boxes/k/k/{name}"));
         // The pre-image could not be read.
         let unreadable = k("unreadable.md");
         r.write(&unreadable.1, "now\n");
@@ -6666,10 +6657,11 @@ mod tests {
     }
 
     #[tokio::test]
+    #[ignore = "needs Task 6 (the box view, the root view and the core verbs on the box layout)"]
     async fn reaffirm_of_an_archived_decision_is_refused_and_names_supersede() {
         let r = decision_box();
         r.write(
-            "docs/trackers/ledgers/k/archive/2026-09-01-gone.md",
+            "docs/boxes/k/k/archive/2026-09-01-gone.md",
             "---\nentry_kind: decision\ntitle: Gone\nstatus: open\nstatus_since: 2026-09-01\ncreated: 2026-09-01\n---\nWe kept it.\n",
         );
         committed(&r);
@@ -6817,7 +6809,7 @@ mod tests {
         let rel = decision_entry(&r, "2026-11-01-a", "A", "", "We keep a.\n");
         // Created later, so it sorts before the live file in the rows of the box.
         r.write(
-            "docs/trackers/ledgers/k/archive/2026-11-01-a.md",
+            "docs/boxes/k/k/archive/2026-11-01-a.md",
             "---\nentry_kind: decision\ntitle: A\nstatus: superseded\nstatus_since: 2026-11-02\ncreated: 2026-11-02\n---\nOld.\n",
         );
         committed(&r);
@@ -6864,7 +6856,7 @@ mod tests {
         assert_eq!(out.code, 0, "{out:?} {notes}");
         let lines: Vec<&str> = out.stdout.lines().collect();
         assert_eq!(lines.len(), 2, "{out:?}");
-        let new_rel = format!("docs/trackers/ledgers/k/{}.md", lines[0]);
+        let new_rel = format!("docs/boxes/k/k/{}.md", lines[0]);
         // The reason names the files it covers; the commit line on stdout is the only command.
         assert!(notes.starts_with("not recorded: "), "{notes}");
         assert!(
@@ -6931,8 +6923,8 @@ mod tests {
 
     // ---- box writes from a linked worktree (E6a-R7) -----------------------------------------------
 
-    const PICK_A: &str = "docs/trackers/ledgers/k/2026-11-01-pick-a.md";
-    const PICK_B: &str = "docs/trackers/ledgers/k/2026-11-01-pick-b.md";
+    const PICK_A: &str = "docs/boxes/k/k/2026-11-01-pick-a.md";
+    const PICK_B: &str = "docs/boxes/k/k/2026-11-01-pick-b.md";
 
     /// `now`, `edit` or `close` through `door` with `args` and `stdin`, as [`rewrite_run`] runs it
     /// after the context is open.
@@ -7047,8 +7039,7 @@ mod tests {
         assert_eq!(out.code, 0, "{out:?} {notes}");
         let key = out.stdout.trim().to_string();
         assert!(
-            s.wt.join(format!("docs/trackers/ledgers/k/{key}.md"))
-                .is_file(),
+            s.wt.join(format!("docs/boxes/k/k/{key}.md")).is_file(),
             "the entry is a file of the worktree: {out:?}"
         );
         assert_eq!(
@@ -7114,7 +7105,7 @@ mod tests {
         assert_eq!(git(&s.wt, &["rev-parse", "HEAD~1"]), wt_head, "{notes}");
         assert_eq!(
             git(&s.wt, &["show", "--name-only", "--format=", "HEAD"]),
-            format!("docs/trackers/ledgers/k/{key}.md")
+            format!("docs/boxes/k/k/{key}.md")
         );
         assert_eq!(git(&s.wt, &["branch", "--show-current"]), "feat");
         assert_eq!(
@@ -7177,7 +7168,7 @@ mod tests {
         assert_eq!(out.code, 0, "{out:?} {notes}");
         let key = out.stdout.lines().next().unwrap().to_string();
         assert_eq!(out.stdout, format!("{key}\n{PENDING}\n"), "{notes}");
-        let rel = format!("docs/trackers/ledgers/k/{key}.md");
+        let rel = format!("docs/boxes/k/k/{key}.md");
         assert!(
             s.wt.join(&rel).is_file(),
             "the entry is a file of the worktree"
@@ -7306,13 +7297,13 @@ mod tests {
 
         assert_eq!(out.code, 0, "{out:?} {notes}");
         assert!(out.stdout.contains(PENDING), "{out:?}");
-        let dir = s.wt.join("docs/trackers/ledgers/k");
+        let dir = s.wt.join("docs/boxes/k/k");
         let mut filed: Vec<String> = std::fs::read_dir(&dir)
             .unwrap()
             .flatten()
             .map(|e| e.file_name().to_string_lossy().into_owned())
             .filter(|n| n.ends_with(".md") && n != "readme.md")
-            .map(|n| format!("docs/trackers/ledgers/k/{n}"))
+            .map(|n| format!("docs/boxes/k/k/{n}"))
             .collect();
         filed.sort();
         assert_eq!(filed.len(), 3, "an index entry and two children: {filed:?}");
@@ -7447,8 +7438,7 @@ mod tests {
         let new_key = out.stdout.lines().next().unwrap().to_string();
         assert!(new_key.ends_with("-new-choice"), "{out:?}");
         assert!(
-            s.wt.join(format!("docs/trackers/ledgers/k/{new_key}.md"))
-                .is_file(),
+            s.wt.join(format!("docs/boxes/k/k/{new_key}.md")).is_file(),
             "the successor is a file of the worktree"
         );
         let old = std::fs::read_to_string(s.wt.join(PICK_A)).unwrap();

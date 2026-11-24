@@ -47,7 +47,7 @@ pub(super) fn readme_table(ctx: &ToolContext, full: &Path) -> Result<Option<Read
     };
     let loaded = load_collection_dir(&root, &placement.collection_dir)
         .map_err(|e| load_refusal(&e, &placement, &rel_path, &root))?;
-    let entries = rows(&loaded.tree, &loaded.key, true).ok_or_else(|| {
+    let entries = rows(&loaded.tree, &loaded.address, true).ok_or_else(|| {
         anyhow::anyhow!(
             "load_collection_dir returned a tree without its collection {}",
             loaded.dir
@@ -91,14 +91,13 @@ fn load_refusal(
             format!("{e}, reading the readme with full=true and no entry_filter")
         }
         CollectionLoadError::Unreadable(problem)
-            if !placement.archived
-                && load_collection_lenient(root, placement.collection.as_str()).is_ok() =>
+            if load_collection_lenient(root, &placement.address.to_string()).is_ok() =>
         {
             format!(
                 "{problem}; `codescout box {} list` reads the rest of the collection and names \
                  the file, or fix the file so that it can be read, a regular file inside the \
                  repository",
-                placement.collection
+                placement.address.collection
             )
         }
         other => other.to_string(),

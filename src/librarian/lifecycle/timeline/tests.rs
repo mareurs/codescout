@@ -14,7 +14,7 @@ fn p(key: &str) -> String {
 
 /// The path of the decision `key` in the box `boxname`.
 fn pb(boxname: &str, key: &str) -> String {
-    format!("docs/trackers/streams/{boxname}/{key}.md")
+    format!("docs/boxes/{boxname}/{boxname}/{key}.md")
 }
 
 /// A decision's file text created on `created`: `extra` is more frontmatter lines
@@ -697,11 +697,11 @@ fn chain_stops_at_a_key_that_names_two_decisions() {
     // `2026-11-05-m` exists in two boxes: the walk cannot tell which one n replaced.
     let docs = set(&[
         (
-            "docs/trackers/streams/a/2026-11-05-m.md",
+            "docs/boxes/a/a/2026-11-05-m.md",
             &dec("open", "2026-11-05", "", ""),
         ),
         (
-            "docs/trackers/streams/b/2026-11-05-m.md",
+            "docs/boxes/b/b/2026-11-05-m.md",
             &dec("open", "2026-11-05", "", ""),
         ),
         (
@@ -906,7 +906,7 @@ fn in_force_at_counts_creation_and_leaving_force() {
 fn an_archived_decision_in_force_stays_in_force() {
     let docs = set(&[
         (
-            "docs/trackers/streams/s/archive/2026-11-01-old.md",
+            "docs/boxes/s/s/2026-11-01-old.md",
             &dec("done", "2026-11-01", "closed: 2026-11-05\n", ""),
         ),
         (

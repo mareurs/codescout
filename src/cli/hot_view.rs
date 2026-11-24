@@ -197,14 +197,14 @@ mod tests {
         /// (deferred) and `fixed` (terminal).
         fn ledger(&self, key: &str) {
             self.write(
-                &format!("docs/trackers/ledgers/{key}/readme.md"),
+                &format!("docs/boxes/{key}/{key}/readme.md"),
                 "---\ntitle: L\nlifetime: ledger\nentry_kinds: [f]\nstatuses: {open: open, waiting: blocked, later: deferred, fixed: terminal}\ninitial_status: open\n---\n",
             );
         }
 
         fn entry(&self, key: &str, name: &str, status: &str, since: &str, extra: &str) {
             self.write(
-                &format!("docs/trackers/ledgers/{key}/{name}.md"),
+                &format!("docs/boxes/{key}/{key}/{name}.md"),
                 &format!(
                     "---\nentry_kind: f\ntitle: t\nstatus: {status}\nstatus_since: {since}\ncreated: {since}\n{extra}---\n"
                 ),
@@ -237,7 +237,7 @@ mod tests {
         let out = r.run("l", false);
         assert_eq!(out.code, 0, "{out:?}");
         assert!(
-            out.stdout.starts_with("hot view: l (docs/trackers/ledgers/l): 1 of 1 hot, 1 live. Scope: this collection only; revisit and stale flags; no doctor check ran.\n"),
+            out.stdout.starts_with("hot view: l (docs/boxes/l/l): 1 of 1 hot, 1 live. Scope: this collection only; revisit and stale flags; no doctor check ran.\n"),
             "{out:?}"
         );
         assert!(
@@ -320,10 +320,7 @@ mod tests {
         let r = Repo::new();
         r.ledger("l");
         r.entry("l", "good", "open", "2026-11-10", "");
-        r.write(
-            "docs/trackers/ledgers/l/broken.md",
-            "---\nentry_kind: [\n---\n",
-        );
+        r.write("docs/boxes/l/l/broken.md", "---\nentry_kind: [\n---\n");
         let out = r.run("l", false);
         assert_eq!(out.code, 0, "{out:?}");
         assert!(
@@ -345,7 +342,7 @@ mod tests {
         r.ledger("l");
         r.entry("l", "good", "open", "2026-11-10", "");
         std::fs::write(
-            r.path().join("docs/trackers/ledgers/l/bad.md"),
+            r.path().join("docs/boxes/l/l/bad.md"),
             [0xffu8, 0xfe, b'\n'],
         )
         .unwrap();
@@ -360,7 +357,7 @@ mod tests {
         let n = lines.len();
         assert_eq!(lines[n - 2], "1 file not read:", "{out:?}");
         assert!(
-            lines[n - 1].starts_with("  docs/trackers/ledgers/l/bad.md: "),
+            lines[n - 1].starts_with("  docs/boxes/l/l/bad.md: "),
             "{out:?}"
         );
     }
@@ -370,7 +367,7 @@ mod tests {
         let r = Repo::new();
         r.ledger("l");
         std::fs::write(
-            r.path().join("docs/trackers/ledgers/l/bad.md"),
+            r.path().join("docs/boxes/l/l/bad.md"),
             [0xffu8, 0xfe, b'\n'],
         )
         .unwrap();
@@ -378,7 +375,7 @@ mod tests {
         assert_eq!(v["problems"], 0, "{v}");
         let unread = v["unread"].as_array().unwrap();
         assert_eq!(unread.len(), 1, "{v}");
-        assert_eq!(unread[0]["path"], "docs/trackers/ledgers/l/bad.md");
+        assert_eq!(unread[0]["path"], "docs/boxes/l/l/bad.md");
         assert!(
             unread[0]["reason"].as_str().is_some_and(|s| !s.is_empty()),
             "{v}"
@@ -397,7 +394,7 @@ mod tests {
         r.ledger("l");
         let name = format!("a\u{2028}b\u{2029}c{}", "x".repeat(230));
         std::fs::write(
-            r.path().join(format!("docs/trackers/ledgers/l/{name}.md")),
+            r.path().join(format!("docs/boxes/l/l/{name}.md")),
             [0xffu8, 0xfe, b'\n'],
         )
         .unwrap();
@@ -415,7 +412,7 @@ mod tests {
         assert_eq!(footer.len(), 2, "the footer is two lines: {out:?}");
         let (path, reason) = footer[1].trim_start().split_once(": ").unwrap();
         assert!(
-            path.starts_with("docs/trackers/ledgers/l/a b c"),
+            path.starts_with("docs/boxes/l/l/a b c"),
             "separators read as spaces: {path:?}"
         );
         assert_eq!(path.chars().count(), 200, "{path:?}");
@@ -498,10 +495,7 @@ mod tests {
     fn json_success_counts_the_problems() {
         let r = Repo::new();
         r.ledger("l");
-        r.write(
-            "docs/trackers/ledgers/l/broken.md",
-            "---\nentry_kind: [\n---\n",
-        );
+        r.write("docs/boxes/l/l/broken.md", "---\nentry_kind: [\n---\n");
         let out = r.run("l", true);
         assert_eq!(out.code, 0, "{out:?}");
         assert_eq!(parse(&out)["problems"], 1, "{out:?}");
@@ -527,10 +521,7 @@ mod tests {
     #[test]
     fn a_broken_readme_exits_2_with_a_one_line_reason() {
         let r = Repo::new();
-        r.write(
-            "docs/trackers/ledgers/l/readme.md",
-            "---\ntitle: [unclosed\n---\n",
-        );
+        r.write("docs/boxes/l/l/readme.md", "---\ntitle: [unclosed\n---\n");
         let out = r.run("l", false);
         assert_eq!(out.code, 2, "{out:?}");
         assert!(out.stdout.starts_with("NOT SHOWN — "), "{out:?}");
@@ -571,7 +562,7 @@ mod tests {
         assert_eq!(out.stdout.trim_end().lines().count(), 1, "{out:?}");
     }
 
-    const GOOD_HEADER: &str = "hot view: l (docs/trackers/ledgers/l): 1 of 1 hot, 1 live.";
+    const GOOD_HEADER: &str = "hot view: l (docs/boxes/l/l): 1 of 1 hot, 1 live.";
 
     /// A repo with a ledger `l` holding one entry, and a plain `docs/` folder around it.
     fn repo_with_one_entry() -> Repo {

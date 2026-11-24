@@ -38,8 +38,8 @@ use crate::librarian::cutover::sidecars::declared_sidecar;
 use crate::librarian::frontmatter;
 use crate::librarian::identity::grammar::{extract, Reference};
 use crate::librarian::lifecycle::collection::collection_readme;
-use crate::librarian::lifecycle::layout::{place, Lifecycle, ARCHIVE_DIR, TRACKERS_DIR};
-use crate::librarian::lifecycle::naming::{archive_rel_path, entry_stem};
+use crate::librarian::lifecycle::layout::{place, TRACKERS_DIR};
+use crate::librarian::lifecycle::naming::entry_stem;
 use crate::librarian::lifecycle::schema::{
     parse_schema, CollectionSchema, FieldType, Lifetime, StatusClass, KEY_LIFETIME,
 };
@@ -166,7 +166,7 @@ pub fn plan_migration(input: &MigrationInput) -> MigrationPlan {
     let new_key = m.target.key.clone().unwrap_or_else(|| old_key.clone());
     let lifecycle = m.target.lifecycle.as_str();
     let target_dir = if m.target.archived {
-        format!("{TRACKERS_DIR}/{lifecycle}/{ARCHIVE_DIR}/{new_key}")
+        format!("{TRACKERS_DIR}/{lifecycle}/archive/{new_key}")
     } else {
         format!("{TRACKERS_DIR}/{lifecycle}/{new_key}")
     };
@@ -696,8 +696,11 @@ fn plan_entry(
     };
     let rel = if terminal {
         match place(&file.rel_path) {
-            Some(Ok(placement)) => archive_rel_path(&file.rel_path, &placement)
-                .unwrap_or_else(|| file.rel_path.clone()),
+            Some(Ok(placement)) => format!(
+                "{}/archive/{}",
+                placement.collection_dir,
+                file.rel_path.rsplit('/').next().unwrap_or_default()
+            ),
             _ => {
                 problems.push(format!(
                     "{n}: the entry path {} is not in a collection. Check target.",
@@ -1078,12 +1081,13 @@ fn new_readme(
     key: &str,
     body: &str,
 ) -> Result<(String, CollectionSchema), Vec<String>> {
-    let Some(lifecycle) = Lifecycle::from_dir(&m.target.lifecycle) else {
+    let lifecycle = m.target.lifecycle.as_str();
+    if !matches!(lifecycle, "ledgers" | "streams" | "temp") {
         return Err(vec![format!(
             "target.lifecycle \"{}\" is not a lifecycle folder. Use ledgers, streams or temp.",
             m.target.lifecycle
         )]);
-    };
+    }
     let mut extra: BTreeMap<String, Value> = match m.schema.as_ref().map(serde_json::to_value) {
         None => BTreeMap::new(),
         Some(Ok(Value::Object(map))) => map.into_iter().collect(),
@@ -1091,9 +1095,9 @@ fn new_readme(
     };
     // The target folder names the lifetime; a `schema.lifetime` of the mapping wins.
     let lifetime = match lifecycle {
-        Lifecycle::Ledger => Lifetime::Ledger,
-        Lifecycle::Stream => Lifetime::Stream,
-        Lifecycle::Temp => {
+        "ledgers" => Lifetime::Ledger,
+        "streams" => Lifetime::Stream,
+        _ => {
             return Err(vec![format!(
                 "target.lifecycle \"{}\" has no lifetime. Use ledgers or streams.",
                 m.target.lifecycle

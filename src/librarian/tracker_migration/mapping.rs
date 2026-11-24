@@ -16,7 +16,6 @@ use serde::{Deserialize, Deserializer};
 
 use super::inventory::{Inventory, SourceInventory};
 use crate::librarian::identity::key::Key;
-use crate::librarian::lifecycle::layout::Lifecycle;
 
 /// The values of `sources[].kind`.
 const SOURCE_KINDS: [&str; 4] = ["file", "sections", "whole", "files"];
@@ -254,7 +253,7 @@ pub fn parse_mapping(text: &str) -> Result<Mapping, Vec<String>> {
             ));
         }
     }
-    if Lifecycle::from_dir(&m.target.lifecycle).is_none() {
+    if !matches!(m.target.lifecycle.as_str(), "ledgers" | "streams" | "temp") {
         problems.push(format!(
             "target.lifecycle \"{}\" is not a lifecycle folder. Use ledgers, streams or temp.",
             m.target.lifecycle

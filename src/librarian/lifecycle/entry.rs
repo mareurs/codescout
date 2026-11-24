@@ -17,15 +17,19 @@ use super::schema::{CollectionSchema, FieldType, StatusClass};
 use crate::librarian::frontmatter::Frontmatter;
 use crate::librarian::statements::{parse_validity, Validity};
 
-/// Frontmatter keys `parse_entry` reads itself; every other `extra` key is a declared-field
-/// candidate and lands in `EntryMeta::fields`.
-pub(crate) const RESERVED: [&str; 8] = [
+/// The frontmatter key that marks an entry archived: `archived: <YYYY-MM-DD>`.
+pub const KEY_ARCHIVED: &str = "archived";
+
+/// Frontmatter keys the lifecycle reads itself (`archived` is read by the tree); every other
+/// `extra` key is a declared-field candidate and lands in `EntryMeta::fields`.
+pub(crate) const RESERVED: [&str; 9] = [
     "entry_kind",
     "status_since",
     "created",
     "closed",
     "revisit_by",
     "valid",
+    KEY_ARCHIVED,
     KEY_LOG,
     KEY_ANCHORS,
 ];

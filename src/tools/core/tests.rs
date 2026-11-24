@@ -4194,14 +4194,14 @@ fn write_anchored_box(root: &std::path::Path, entries: &[(&str, &str)]) {
     };
     write("src/a.rs", "fn a() {}\n");
     write(
-        "docs/trackers/ledgers/notes/readme.md",
+        "docs/boxes/notes/notes/readme.md",
         "---\ntitle: K\nlifetime: ledger\nentry_kinds: [note]\nstatuses: {open: open, done: terminal}\n\
          initial_status: open\n---\n",
     );
     let hash = "c".repeat(64);
     for (key, target) in entries {
         write(
-            &format!("docs/trackers/ledgers/notes/{key}.md"),
+            &format!("docs/boxes/notes/notes/{key}.md"),
             &format!(
                 "---\nentry_kind: note\ntitle: T\nstatus: open\nstatus_since: 2026-11-05\n\
                  created: 2026-11-05\nanchors:\n  - \"{target} sha256:{hash}\"\n---\n"
@@ -4241,7 +4241,7 @@ async fn a_read_of_an_anchored_file_carries_the_entry_line() {
     let tool = PathTool::new(0);
     let text = path_call(&tool, &ctx, "src/a.rs").await.unwrap();
     assert!(
-        text.contains(&format!("{ANCHORED_E2E_HEADER}\n- notes e1: T")),
+        text.contains(&format!("{ANCHORED_E2E_HEADER}\n- notes/notes e1: T")),
         "{text}"
     );
     assert!(
@@ -4262,7 +4262,7 @@ async fn an_absolute_path_under_the_root_is_matched() {
     let text = path_call(&PathTool::new(0), &ctx, &abs.to_string_lossy())
         .await
         .unwrap();
-    assert!(text.contains("- notes e1: T"), "{text}");
+    assert!(text.contains("- notes/notes e1: T"), "{text}");
     assert!(
         text.contains(ANCHORED_E2E_HEADER),
         "the header names the relative path: {text}"
@@ -4275,7 +4275,7 @@ async fn a_dot_slash_path_is_matched() {
     let text = path_call(&PathTool::new(0), &ctx, "./src/a.rs")
         .await
         .unwrap();
-    assert!(text.contains("- notes e1: T"), "{text}");
+    assert!(text.contains("- notes/notes e1: T"), "{text}");
     assert!(text.contains(ANCHORED_E2E_HEADER), "{text}");
 }
 
@@ -4298,7 +4298,7 @@ async fn a_buffer_ref_a_directory_or_a_path_outside_the_root_delivers_nothing() 
     }
     // The ledger was not spent by any of them.
     let text = path_call(&tool, &ctx, "src/a.rs").await.unwrap();
-    assert!(text.contains("- notes e1: T"), "{text}");
+    assert!(text.contains("- notes/notes e1: T"), "{text}");
 }
 
 /// A directory path passes the path rule but is not a file, so the lookup does not run: the
@@ -4331,9 +4331,9 @@ async fn a_pinned_call_matches_the_boxes_of_the_pinned_root() {
     ctx.workspace_override = Some(pinned.clone());
     let tool = PathTool::new(0);
     let text = path_call(&tool, &ctx, "src/a.rs").await.unwrap();
-    assert!(text.contains("- notes pinned: T"), "{text}");
+    assert!(text.contains("- notes/notes pinned: T"), "{text}");
     assert!(
-        !text.contains("- notes e1: T"),
+        !text.contains("- notes/notes e1: T"),
         "the default root's box must not answer a pinned call: {text}"
     );
     // A fresh ledger, so the absolute spelling under the pinned root is seen on its own.
@@ -4345,7 +4345,7 @@ async fn a_pinned_call_matches_the_boxes_of_the_pinned_root() {
         .await
         .unwrap();
     assert!(
-        text.contains("- notes pinned: T"),
+        text.contains("- notes/notes pinned: T"),
         "an absolute path under the pinned root is matched: {text}"
     );
 }
@@ -4356,11 +4356,13 @@ async fn a_failed_call_delivers_nothing_and_the_next_success_does() {
     let tool = PathTool::new(1);
     assert!(path_call(&tool, &ctx, "src/a.rs").await.is_err());
     assert!(
-        !ctx.guide_hints_emitted.lock().contains("anchored:notes/e1"),
+        !ctx.guide_hints_emitted
+            .lock()
+            .contains("anchored:notes/notes/e1"),
         "a failed call must not stamp the entry"
     );
     let text = path_call(&tool, &ctx, "src/a.rs").await.unwrap();
-    assert!(text.contains("- notes e1: T"), "{text}");
+    assert!(text.contains("- notes/notes e1: T"), "{text}");
 }
 
 /// The path rule on its own, so each clause has a test that reds when it goes.

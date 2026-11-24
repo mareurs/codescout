@@ -1212,7 +1212,7 @@ mod tests {
         }
 
         fn file_of(&self, id: &str) -> Option<PathBuf> {
-            let mut dirs = vec![self.root.join("docs/trackers/ledgers")];
+            let mut dirs = vec![self.root.join("docs/boxes")];
             while let Some(dir) = dirs.pop() {
                 for e in std::fs::read_dir(&dir).ok()?.flatten() {
                     let path = e.path();
@@ -1301,7 +1301,7 @@ mod tests {
             let collection = input["collection"].as_str().unwrap();
             let abs = self
                 .root
-                .join(format!("docs/trackers/ledgers/{collection}/{key}.md"));
+                .join(format!("docs/boxes/{collection}/{collection}/{key}.md"));
             std::fs::write(
                 &abs,
                 format!(
@@ -1325,12 +1325,12 @@ mod tests {
         }
     }
 
-    const SRC: &str = "docs/trackers/ledgers/s/2026-11-05-cache-policy.md";
+    const SRC: &str = "docs/boxes/s/s/2026-11-05-cache-policy.md";
     const SRC_KEY: &str = "2026-11-05-cache-policy";
 
     fn readme(r: &Repo, key: &str, kinds: &str, statuses: &str) {
         r.write(
-            &format!("docs/trackers/ledgers/{key}/readme.md"),
+            &format!("docs/boxes/{key}/{key}/readme.md"),
             &format!(
                 "---\ntitle: {key}\nlifetime: ledger\nentry_kinds: [{kinds}]\nstatuses: {{{statuses}}}\ninitial_status: open\n---\nThe readme body.\n"
             ),
@@ -1339,7 +1339,7 @@ mod tests {
 
     fn entry(r: &Repo, box_key: &str, name: &str, title: &str, status: &str) {
         r.write(
-            &format!("docs/trackers/ledgers/{box_key}/{name}.md"),
+            &format!("docs/boxes/{box_key}/{box_key}/{name}.md"),
             &format!(
                 "---\nentry_kind: finding\ntitle: {title}\nstatus: {status}\nstatus_since: 2026-11-05\ncreated: 2026-11-05\n---\nCache everything.\n"
             ),
@@ -1382,7 +1382,7 @@ mod tests {
 
     fn files_of(r: &Repo, box_key: &str) -> Vec<String> {
         let mut names: Vec<String> =
-            std::fs::read_dir(r.path().join(format!("docs/trackers/ledgers/{box_key}")))
+            std::fs::read_dir(r.path().join(format!("docs/boxes/{box_key}/{box_key}")))
                 .unwrap()
                 .map(|e| e.unwrap().file_name().to_string_lossy().into_owned())
                 .collect();
@@ -1417,7 +1417,7 @@ mod tests {
         let out = run(&door, "s", &["cache", "--to", "t"], "", false).await;
         assert_eq!(out.code, 0, "{out:?}");
         let target_key = out.stdout.lines().next().unwrap().to_string();
-        let target = text_of(&r, &format!("docs/trackers/ledgers/t/{target_key}.md"));
+        let target = text_of(&r, &format!("docs/boxes/t/t/{target_key}.md"));
         assert!(target.contains("Cache everything."), "{target}");
         assert!(
             target.ends_with(&format!("\n\n**Promoted from:** [[{SRC_KEY}]]\n")),
@@ -1472,7 +1472,7 @@ mod tests {
         .await;
         assert_eq!(out.code, 0, "{out:?}");
         assert_eq!(out.stdout.lines().next().unwrap(), "2026-11-22-cache-rule");
-        let target = text_of(&r, "docs/trackers/ledgers/t/2026-11-22-cache-rule.md");
+        let target = text_of(&r, "docs/boxes/t/t/2026-11-22-cache-rule.md");
         assert!(target.contains("title: \"Cache rule\""), "{target}");
         assert!(target.contains("Always cache.\n"), "{target}");
         assert!(!target.contains("Cache everything."), "{target}");
@@ -1574,13 +1574,13 @@ mod tests {
     #[tokio::test]
     async fn promote_refuses_when_the_source_readme_does_not_declare_promoted_terminal() {
         let r = boxes();
-        let before = text_of(&r, "docs/trackers/ledgers/n/2026-11-05-cache-policy.md");
+        let before = text_of(&r, "docs/boxes/n/n/2026-11-05-cache-policy.md");
         let door = PromoteDoor::new(&r);
         let out = run(&door, "n", &["cache", "--to", "t"], "", false).await;
         assert_eq!(out.code, 2, "{out:?}");
         assert!(out.stdout.contains("promoted: terminal"), "{out:?}");
         assert_eq!(
-            text_of(&r, "docs/trackers/ledgers/n/2026-11-05-cache-policy.md"),
+            text_of(&r, "docs/boxes/n/n/2026-11-05-cache-policy.md"),
             before
         );
         assert_eq!(files_of(&r, "t"), ["readme.md"], "no target was written");
@@ -1761,7 +1761,7 @@ mod tests {
         );
         assert_eq!(std::fs::read_to_string(wt.join(SRC)).unwrap(), before);
         assert_eq!(
-            std::fs::read_dir(wt.join("docs/trackers/ledgers/t"))
+            std::fs::read_dir(wt.join("docs/boxes/t/t"))
                 .unwrap()
                 .count(),
             1,
@@ -1779,7 +1779,7 @@ mod tests {
         let out = run(&door, "s", &["cache", "--to", "t"], "", false).await;
         assert_eq!(out.code, 0, "{out:?}");
         let target_key = "2026-11-22-cache-policy";
-        let target_rel = format!("docs/trackers/ledgers/t/{target_key}.md");
+        let target_rel = format!("docs/boxes/t/t/{target_key}.md");
         assert_eq!(
             out.stdout,
             format!(
@@ -1859,7 +1859,7 @@ mod tests {
         let out = run(&door, "s", &["cache", "--to", "t"], "", true).await;
         let v: Value = serde_json::from_str(&out.stdout).unwrap();
         let target_key = "2026-11-22-cache-policy";
-        let target_rel = format!("docs/trackers/ledgers/t/{target_key}.md");
+        let target_rel = format!("docs/boxes/t/t/{target_key}.md");
         assert_eq!(v["done"], true, "{v}");
         assert_eq!(
             v["target"],
@@ -1892,7 +1892,7 @@ mod tests {
         );
         assert!(
             r.path()
-                .join("docs/trackers/ledgers/t/2026-11-22-cache-policy.md")
+                .join("docs/boxes/t/t/2026-11-22-cache-policy.md")
                 .exists(),
             "the target was written"
         );
@@ -1925,7 +1925,7 @@ mod tests {
     async fn a_live_title_in_the_target_names_title_and_keeps_the_wording_of_add() {
         let r = boxes();
         r.write(
-            "docs/trackers/ledgers/t/2026-11-01-other.md",
+            "docs/boxes/t/t/2026-11-01-other.md",
             "---\nentry_kind: lesson\ntitle: Cache policy\nstatus: open\nstatus_since: 2026-11-01\ncreated: 2026-11-01\n---\nAnother lesson.\n",
         );
         let before = text_of(&r, SRC);
@@ -2183,7 +2183,7 @@ mod tests {
             None,
             &[
                 (LOCK_WAIT, LOCK_WAIT_TEXT),
-                ("docs/trackers/ledgers/lessons/readme.md", lessons.as_str()),
+                ("docs/boxes/lessons/lessons/readme.md", lessons.as_str()),
             ],
         );
         let door = LibrarianDoor::new(&s.ctx).unwrap();
@@ -2206,7 +2206,7 @@ mod tests {
         assert_eq!(out.code, 0, "{out:?}");
         let source = std::fs::read_to_string(s.wt.join(LOCK_WAIT)).unwrap();
         assert!(source.contains("status: promoted"), "{source}");
-        let lessons_dir = s.wt.join("docs/trackers/ledgers/lessons");
+        let lessons_dir = s.wt.join("docs/boxes/lessons/lessons");
         let filed: Vec<String> = std::fs::read_dir(&lessons_dir)
             .unwrap()
             .flatten()

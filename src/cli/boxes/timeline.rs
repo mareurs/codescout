@@ -211,7 +211,7 @@ fn box_views<'a>(set: &'a DocSet, only: Option<&Only>) -> Vec<BoxView<'a>> {
         views
             .entry(place.collection_dir.clone())
             .or_insert_with(|| BoxView {
-                key: place.collection.clone(),
+                key: place.address.collection.clone(),
                 dir: place.collection_dir.clone(),
                 held: Vec::new(),
             })
@@ -638,7 +638,7 @@ fn judge_box_with(
         return Ok(Vec::new());
     }
     let set = load_set()?;
-    let only: Only = (loaded.key.clone(), loaded.dir.clone());
+    let only: Only = (loaded.address.collection.clone(), loaded.dir.clone());
     let views = box_views(&set, Some(&only));
     let Some(view) = views.first() else {
         return Ok(Vec::new());
@@ -661,6 +661,7 @@ fn judge_box_with(
                         .decision_of(&target)?
                         .placement
                         .as_ref()?
+                        .address
                         .collection
                         .clone();
                     Some((target, holder))
@@ -736,7 +737,7 @@ impl Row {
                 by_box: set
                     .decision_of(by)
                     .and_then(|d| d.placement.as_ref())
-                    .map(|p| p.collection.to_string()),
+                    .map(|p| p.address.collection.to_string()),
             },
         };
         Row {
@@ -872,7 +873,7 @@ fn resolve_entry(views: &[BoxView<'_>], wanted: &str, scope: &str) -> Result<Key
                 .map(|h| {
                     // Two decisions of one key are told apart by their file and box.
                     let name = match (twin(h), h.doc.placement.as_ref()) {
-                        (true, Some(p)) => format!("{} (box {})", h.doc.rel_path, p.collection),
+                        (true, Some(p)) => format!("{} (box {})", h.doc.rel_path, p.address.collection),
                         (true, None) => h.doc.rel_path.clone(),
                         (false, _) => h.doc.key.to_string(),
                     };
@@ -914,7 +915,7 @@ fn decision_paths_named(set: &DocSet, key: &Key) -> Vec<(String, String)> {
             let collection = doc
                 .placement
                 .as_ref()
-                .map_or_else(|| "-".to_string(), |p| p.collection.to_string());
+                .map_or_else(|| "-".to_string(), |p| p.address.collection.to_string());
             (doc.rel_path.clone(), collection)
         })
         .collect()
@@ -1021,7 +1022,7 @@ mod tests {
     }
 
     fn path(boxname: &str, key: &str) -> String {
-        format!("docs/trackers/streams/{boxname}/{key}.md")
+        format!("docs/boxes/{boxname}/{boxname}/{key}.md")
     }
 
     fn set(docs: &[(String, String)]) -> DocSet {
@@ -1036,10 +1037,7 @@ mod tests {
     }
 
     fn only(key: &str) -> Only {
-        (
-            Key::parse(key).unwrap(),
-            format!("docs/trackers/streams/{key}"),
-        )
+        (Key::parse(key).unwrap(), format!("docs/boxes/{key}/{key}"))
     }
 
     const BOX_README: &str = "---\ntitle: S\nlifetime: ledger\nentry_kinds: [decision, note]\nstatuses: {open: open, done: terminal, superseded: terminal}\ninitial_status: open\n---\nBody.\n";
@@ -1047,7 +1045,7 @@ mod tests {
     /// The ledger `s` of a temp directory, loaded: `readme.md` and the files `(name, text)`.
     fn loaded_box(readme: &str, files: &[(&str, String)]) -> (tempfile::TempDir, LoadedCollection) {
         let dir = tempfile::tempdir().unwrap();
-        let folder = dir.path().join("docs/trackers/ledgers/s");
+        let folder = dir.path().join("docs/boxes/s/s");
         std::fs::create_dir_all(&folder).unwrap();
         std::fs::write(folder.join("readme.md"), readme).unwrap();
         for (name, text) in files {
@@ -1055,7 +1053,7 @@ mod tests {
         }
         let loaded = crate::librarian::lifecycle::collection::load_collection_dir(
             dir.path(),
-            "docs/trackers/ledgers/s",
+            "docs/boxes/s/s",
         )
         .unwrap();
         (dir, loaded)
@@ -1083,7 +1081,7 @@ mod tests {
             || {
                 loads.set(loads.get() + 1);
                 Ok(set(&[(
-                    "docs/trackers/ledgers/s/2026-11-01-d.md".to_string(),
+                    "docs/boxes/s/s/2026-11-01-d.md".to_string(),
                     decision("D", "open", "2026-11-01", "", ""),
                 )]))
             },
@@ -1108,11 +1106,8 @@ mod tests {
         let far = decision("Far", "open", "2026-11-01", "", "");
         let (_dir, loaded) = loaded_box(BOX_README, &[("2026-11-05-mine", mine.clone())]);
         let docs = set(&[
-            (
-                "docs/trackers/ledgers/s/2026-11-05-mine.md".to_string(),
-                mine,
-            ),
-            ("docs/trackers/ledgers/o/2026-11-01-far.md".to_string(), far),
+            ("docs/boxes/s/s/2026-11-05-mine.md".to_string(), mine),
+            ("docs/boxes/o/o/2026-11-01-far.md".to_string(), far),
         ]);
         // The anchor changed: a reason; the target in another box is still in force: a live target.
         let judged = judge_box_with(&loaded, || Ok(docs), &|_| hash_of('2')).unwrap();
@@ -1135,11 +1130,8 @@ mod tests {
         let far = decision("Far", "open", "2026-11-01", "", "");
         let (_dir, loaded) = loaded_box(BOX_README, &[("2026-11-05-mine", mine.clone())]);
         let docs = set(&[
-            (
-                "docs/trackers/ledgers/s/2026-11-05-mine.md".to_string(),
-                mine,
-            ),
-            ("docs/trackers/ledgers/o/2026-11-01-far.md".to_string(), far),
+            ("docs/boxes/s/s/2026-11-05-mine.md".to_string(), mine),
+            ("docs/boxes/o/o/2026-11-01-far.md".to_string(), far),
             (
                 "docs/plans/2026-11-01-far.md".to_string(),
                 "---\ntitle: plan\n---\nthe plan\n".to_string(),
@@ -1447,7 +1439,7 @@ mod tests {
         // Newest first. The superseded decision is hidden, the count says so.
         assert_eq!(
             decisions_text(&boxes),
-            "decisions: s (docs/trackers/streams/s): 4 in force, 1 suspect, 1 hidden (superseded or dropped)\n\
+            "decisions: s (docs/boxes/s/s): 4 in force, 1 suspect, 1 hidden (superseded or dropped)\n\
              - [[2026-11-05-new]] open since 2026-11-05, unanchored: New one\n\
              - [[2026-11-03-plain]] open since 2026-11-03, unanchored: Plain one\n\
              - [[2026-11-02-moved]] done since 2026-11-02, suspect: Moved one\n\
@@ -1473,7 +1465,7 @@ mod tests {
         let boxes = reports(&docs, &box_views(&docs, Some(&o)), &tree);
         assert_eq!(
             decisions_text(&boxes),
-            "decisions: s (docs/trackers/streams/s): 0 in force, 0 suspect, 0 hidden (superseded or dropped)\n"
+            "decisions: s (docs/boxes/s/s): 0 in force, 0 suspect, 0 hidden (superseded or dropped)\n"
         );
     }
 
@@ -1509,11 +1501,11 @@ mod tests {
         let root = reports(&docs, &box_views(&docs, None), &tree);
         let text = decisions_text(&root);
         assert!(
-            text.contains("decisions: a (docs/trackers/streams/a): 1 in force"),
+            text.contains("decisions: a (docs/boxes/a/a): 1 in force"),
             "{text}"
         );
         assert!(
-            text.contains("decisions: b (docs/trackers/streams/b): 1 in force"),
+            text.contains("decisions: b (docs/boxes/b/b): 1 in force"),
             "{text}"
         );
         let o = only("b");
@@ -1618,7 +1610,7 @@ mod tests {
         assert_eq!(moved["reasons"][0]["target"], "src/b.rs#g");
         assert_eq!(moved["reasons"][0]["text"], "anchor src/b.rs#g changed");
         assert_eq!(
-            moved["path"], "docs/trackers/streams/s/2026-11-02-moved.md",
+            moved["path"], "docs/boxes/s/s/2026-11-02-moved.md",
             "a repo-relative path, never an absolute one"
         );
     }
@@ -1734,11 +1726,11 @@ mod tests {
         let rows: Vec<Row> = items.iter().map(|i| Row::of(&docs, i)).collect();
         let span = Span::Box {
             key: "s".into(),
-            dir: "docs/trackers/streams/s".into(),
+            dir: "docs/boxes/s/s".into(),
         };
         assert_eq!(
             timeline_text(&span, None, &rows),
-            "timeline: s (docs/trackers/streams/s): 1 item\n2026-11-01 [[2026-11-01-plain]] (s) created done\n"
+            "timeline: s (docs/boxes/s/s): 1 item\n2026-11-01 [[2026-11-01-plain]] (s) created done\n"
         );
     }
 
@@ -1894,8 +1886,8 @@ mod tests {
         let views = box_views(&docs, None);
         let tie = resolve_entry(&views, "2026-11-01-twin", "every box").unwrap_err();
         for named in [
-            "docs/trackers/streams/a/2026-11-01-twin.md (box a)  Twin of a",
-            "docs/trackers/streams/b/2026-11-01-twin.md (box b)  Twin of b",
+            "docs/boxes/a/a/2026-11-01-twin.md (box a)  Twin of a",
+            "docs/boxes/b/b/2026-11-01-twin.md (box b)  Twin of b",
             "rename one of them",
         ] {
             assert!(tie.contains(named), "{named}: {tie}");
@@ -1951,8 +1943,8 @@ mod tests {
         let why = refuse_a_shared_key(&docs, &twin).unwrap_err();
         assert!(
             why.contains("names 2 decisions")
-                && why.contains("docs/trackers/streams/a/2026-11-01-twin.md (box a)")
-                && why.contains("docs/trackers/streams/b/2026-11-01-twin.md (box b)"),
+                && why.contains("docs/boxes/a/a/2026-11-01-twin.md (box a)")
+                && why.contains("docs/boxes/b/b/2026-11-01-twin.md (box b)"),
             "{why}"
         );
         // A plan that shares the stem of one decision is no second decision.

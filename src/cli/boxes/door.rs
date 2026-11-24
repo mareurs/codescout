@@ -112,10 +112,9 @@ pub(super) mod worktree_testkit {
     use crate::librarian::tools::ToolContext;
 
     /// The readme of the box `k`.
-    pub(in crate::cli::boxes) const README: &str = "docs/trackers/ledgers/k/readme.md";
+    pub(in crate::cli::boxes) const README: &str = "docs/boxes/k/k/readme.md";
     /// The entry "Lock wait" of the box `k`, a finding.
-    pub(in crate::cli::boxes) const LOCK_WAIT: &str =
-        "docs/trackers/ledgers/k/2026-11-01-lock-wait.md";
+    pub(in crate::cli::boxes) const LOCK_WAIT: &str = "docs/boxes/k/k/2026-11-01-lock-wait.md";
 
     /// The text of [`LOCK_WAIT`].
     pub(in crate::cli::boxes) const LOCK_WAIT_TEXT: &str =
@@ -221,7 +220,7 @@ mod tests {
         let root = std::fs::canonicalize(tmp.path()).unwrap().join("proj");
         std::fs::create_dir_all(root.join(".codescout")).unwrap();
         git2::Repository::init(&root).unwrap();
-        let dir = root.join("docs/trackers/ledgers/probe");
+        let dir = root.join("docs/boxes/probe/probe");
         std::fs::create_dir_all(&dir).unwrap();
         std::fs::write(
             dir.join("readme.md"),
@@ -251,7 +250,7 @@ mod tests {
             .unwrap_or_else(|e| panic!("add through the librarian door: {e:#}"));
         let path = added["entry"]["path"].as_str().unwrap().to_string();
         assert!(
-            path.starts_with(&format!("{}/docs/trackers/ledgers/probe/", root.display())),
+            path.starts_with(&format!("{}/docs/boxes/probe/probe/", root.display())),
             "the entry is filed in the box folder of the door's root: {added}"
         );
 
@@ -368,7 +367,7 @@ mod tests {
     /// that reads its derived index, as `open_ctx` builds one for this repository.
     fn opted_in_checkout_with_a_box() -> (TempDir, PathBuf, ToolContext) {
         let (tmp, root) = crate::librarian::derived::testkit::opted_in(&[(
-            "docs/trackers/ledgers/log/readme.md",
+            "docs/boxes/log/log/readme.md",
             "---\nkind: collection\ntitle: Log\nlifetime: ledger\nentry_kinds: [decision, finding]\n\
              statuses: {open: open, done: terminal}\ninitial_status: open\n---\nA box.\n",
         )]);
@@ -462,7 +461,7 @@ mod tests {
     fn anchor_checkout(writes_off: bool) -> (TempDir, PathBuf, ToolContext) {
         let (tmp, root) = crate::librarian::derived::testkit::opted_in(&[
             (
-                "docs/trackers/ledgers/log/readme.md",
+                "docs/boxes/log/log/readme.md",
                 "---\nkind: collection\ntitle: Log\nlifetime: ledger\nentry_kinds: [decision, finding]\n\
                  statuses: {open: open, done: terminal}\ninitial_status: open\n---\nA box.\n",
             ),
@@ -688,7 +687,7 @@ mod tests {
     #[tokio::test]
     async fn the_librarian_door_writes_anchors_on_a_decision_and_bridges_its_refusal() {
         let (_tmp, root, ctx) = checkout_with_a_box();
-        let dir = root.join("docs/trackers/ledgers/log");
+        let dir = root.join("docs/boxes/log/log");
         std::fs::create_dir_all(&dir).unwrap();
         std::fs::write(
             dir.join("readme.md"),

@@ -17,8 +17,9 @@ use super::create::{reject_reserved_extra_keys, ExtraKeySurface};
 use super::create_lifecycle::problems_text;
 use super::update::UpdatePatch;
 use super::LibrarianRecoverableError;
+use crate::librarian::frontmatter;
 use crate::librarian::lifecycle::collection::load_collection_dir;
-use crate::librarian::lifecycle::entry::parse_date;
+use crate::librarian::lifecycle::entry::{parse_date, KEY_ARCHIVED};
 use crate::librarian::lifecycle::layout::{place, Role};
 use crate::librarian::lifecycle::schema::StatusClass;
 use crate::librarian::lifecycle::write::{read_entry, update_entry, UpdateSpec, WriteProblem};
@@ -165,11 +166,10 @@ pub(super) fn entry_update(
             .statuses
             .get(status)
             .is_some_and(|class| *class != StatusClass::Terminal);
-        if placement.archived && reopens {
+        if archived(original) && reopens {
             return Err(refuse(format!(
-                "{rel_path} is archived, and status {status:?} reopens it; use \
-                 doc(action=\"move\") to move the entry out of its archive folder first, then \
-                 set the status"
+                "{rel_path} is archived, and status {status:?} reopens it; remove its \
+                 `{KEY_ARCHIVED}:` line first, then set the status"
             )));
         }
     }
@@ -199,4 +199,9 @@ pub(super) fn entry_update(
         title: meta.title,
         tags: meta.tags,
     }))
+}
+
+/// Whether the entry text carries an `archived:` key in its frontmatter.
+fn archived(text: &str) -> bool {
+    matches!(frontmatter::parse(text), Ok((Some(fm), _)) if fm.extra.contains_key(KEY_ARCHIVED))
 }

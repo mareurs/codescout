@@ -60,7 +60,7 @@ pub struct HotEntry {
 /// The hot view of one collection.
 #[derive(Clone, Debug, PartialEq, Serialize)]
 pub struct HotView {
-    /// The key of the collection.
+    /// The name of the collection within its box.
     #[serde(serialize_with = "super::table::key_as_str")]
     pub collection: Key,
     /// Repo-relative folder of the collection.
@@ -86,24 +86,24 @@ pub struct HotView {
     pub stale_after_days: Option<u32>,
 }
 
-/// An archived collection has no hot view.
+/// An ended collection has no hot view.
 #[derive(Clone, Debug, PartialEq, Eq)]
-pub struct ArchivedCollection {
-    /// Repo-relative folder of the archived collection.
+pub struct EndedCollection {
+    /// Repo-relative folder of the ended collection.
     pub dir: String,
 }
 
-impl fmt::Display for ArchivedCollection {
+impl fmt::Display for EndedCollection {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
         write!(
             f,
-            "the collection at {} is archived; an archived collection has no hot view",
+            "the collection at {} has ended; an ended collection has no hot view",
             self.dir
         )
     }
 }
 
-impl std::error::Error for ArchivedCollection {}
+impl std::error::Error for EndedCollection {}
 
 /// The hot view of `loaded` as of `today`.
 ///
@@ -121,16 +121,16 @@ pub fn hot_view(
     loaded: &LoadedCollection,
     today: NaiveDate,
     suspect: &BTreeMap<Key, String>,
-) -> Result<HotView, ArchivedCollection> {
+) -> Result<HotView, EndedCollection> {
     let node = loaded.node();
-    if node.archived {
-        return Err(ArchivedCollection {
+    if node.ended {
+        return Err(EndedCollection {
             dir: loaded.dir.clone(),
         });
     }
     let cap = node.schema.hot_cap;
     let stale_after_days = node.schema.stale_after_days;
-    let rows = table::rows(&loaded.tree, &loaded.key, false)
+    let rows = table::rows(&loaded.tree, &loaded.address, false)
         .expect("a LoadedCollection is only built from a tree that holds its collection");
     let live = rows.len();
 
@@ -201,7 +201,7 @@ pub fn hot_view(
         .filter(|e| e.stale || e.reason == HotReason::RevisitDue || e.suspect.is_some())
         .count();
     Ok(HotView {
-        collection: loaded.key.clone(),
+        collection: loaded.address.collection.clone(),
         dir: loaded.dir.clone(),
         entries,
         hot: hot_count,
@@ -294,7 +294,7 @@ mod tests {
     use crate::librarian::lifecycle::collection::{load_collection_dir, LoadedCollection};
     use crate::librarian::lifecycle::testkit::d;
 
-    const DIR: &str = "docs/trackers/ledgers/l";
+    const DIR: &str = "docs/boxes/l/l";
 
     fn today() -> NaiveDate {
         d("2026-11-11")
@@ -592,8 +592,8 @@ mod tests {
             &[
                 ("a-open", entry("open", "2026-10-20", "2026-10-20", "")),
                 (
-                    "archive/gone-open",
-                    entry("open", "2026-09-01", "2026-09-01", ""),
+                    "gone-open",
+                    entry("open", "2026-09-01", "2026-09-01", "archived: 2026-09-02\n"),
                 ),
             ],
         );
@@ -602,18 +602,20 @@ mod tests {
     }
 
     #[test]
-    fn an_archived_collection_has_no_hot_view() {
-        let dir = "docs/trackers/ledgers/archive/old";
+    fn an_ended_collection_has_no_hot_view() {
+        let dir = "docs/boxes/b/old";
+        let ended = readme("exit_when: it ships\nended: 2026-10-30\n")
+            .replace("lifetime: ledger", "lifetime: stream");
         let l = loaded_at(
             dir,
-            &readme(""),
+            &ended,
             &[("a-open", entry("open", "2026-10-20", "2026-10-20", ""))],
         );
         let err = hot_view(&l, today(), &BTreeMap::new()).unwrap_err();
-        assert_eq!(err, ArchivedCollection { dir: dir.into() });
+        assert_eq!(err, EndedCollection { dir: dir.into() });
         assert_eq!(
             err.to_string(),
-            "the collection at docs/trackers/ledgers/archive/old is archived; an archived collection has no hot view"
+            "the collection at docs/boxes/b/old has ended; an ended collection has no hot view"
         );
     }
 
@@ -660,7 +662,7 @@ mod tests {
             ],
         );
         let expected = "\
-hot view: l (docs/trackers/ledgers/l): 2 of 3 hot, 4 live. Scope: this collection only; revisit and stale flags; no doctor check ran.
+hot view: l (docs/boxes/l/l): 2 of 3 hot, 4 live. Scope: this collection only; revisit and stale flags; no doctor check ran.
 - [[due]] t: waiting, revisit was due 2026-11-01
 - [[old-stale]] t: open since 2026-09-01, STALE 71d
 (1 more hot entries hidden by hot_cap 2, 0 of them flagged)
@@ -676,7 +678,7 @@ hot view: l (docs/trackers/ledgers/l): 2 of 3 hot, 4 live. Scope: this collectio
         assert_eq!(
             render_markdown(&plain),
             "\
-hot view: l (docs/trackers/ledgers/l): 1 of 1 hot, 1 live. Scope: this collection only; revisit and stale flags; no doctor check ran.
+hot view: l (docs/boxes/l/l): 1 of 1 hot, 1 live. Scope: this collection only; revisit and stale flags; no doctor check ran.
 - [[new]] t: open since 2026-11-10
 "
         );

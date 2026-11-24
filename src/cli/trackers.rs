@@ -37,7 +37,7 @@ use crate::librarian::lifecycle::collection::{
     load_collection, load_collection_dir, CollectionLoadError,
 };
 use crate::librarian::lifecycle::hot_view::hot_view;
-use crate::librarian::lifecycle::layout::{ARCHIVE_DIR, TRACKERS_DIR};
+use crate::librarian::lifecycle::layout::TRACKERS_DIR;
 use crate::librarian::lifecycle::schema::CollectionSchema;
 use crate::librarian::read_door::{ReadDoor, ReadError};
 use crate::librarian::tracker_migration::check::{
@@ -1113,7 +1113,7 @@ fn plan_from_head(
 fn collection_dir(m: &Mapping, key: &str) -> String {
     let lifecycle = &m.target.lifecycle;
     if m.target.archived {
-        format!("{TRACKERS_DIR}/{lifecycle}/{ARCHIVE_DIR}/{key}")
+        format!("{TRACKERS_DIR}/{lifecycle}/archive/{key}")
     } else {
         format!("{TRACKERS_DIR}/{lifecycle}/{key}")
     }
@@ -1691,8 +1691,8 @@ fn check_run(req: &CheckRequest<'_>, cwd: &Path, today: NaiveDate) -> Result<Che
     let still_present = left_on_disk(&git_root, &mapping, &head);
     let loaded = load_collection_dir(&git_root, &plan.target_dir).map_err(|e| e.to_string());
     let hot = match &loaded {
-        Ok(l) if !l.node().archived && l.schema().hot_cap.is_some() => {
-            Some(hot_item(&git_root, l.key.as_str(), today))
+        Ok(l) if !l.node().ended && l.schema().hot_cap.is_some() => {
+            Some(hot_item(&git_root, l.address.collection.as_str(), today))
         }
         _ => None,
     };

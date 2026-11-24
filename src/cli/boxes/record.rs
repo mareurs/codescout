@@ -16,8 +16,6 @@ use super::commit::{
 };
 use super::flush::{liveness_of, Liveness};
 use super::run_verb::VerbRun;
-use crate::librarian::lifecycle::layout::place;
-use crate::librarian::lifecycle::naming::archive_rel_path;
 use crate::librarian::lifecycle::schema::{CollectionSchema, CommitMode};
 use crate::librarian::session_registry::{default_profile_dirs, RealProcProbe, SessionRegistry};
 use crate::util::text::shell_quote;
@@ -233,23 +231,10 @@ fn under_write_lock<T: Send>(
     })
 }
 
-/// The files that a changed entry `rel` leaves in the box: the file with the blob it held before,
-/// and, when it is gone and `archive/` beside it holds a file of its name, that file (new, so
-/// `Absent` before).
-pub(super) fn changed_files(root: &Path, rel: &str, pre: Blob) -> Vec<(String, Blob)> {
-    let gone = pre != Blob::Absent && !root.join(rel).exists();
-    let mut files = vec![(rel.to_string(), pre)];
-    if gone {
-        // The place the box rule archives an entry to (`archive/` of its tracker folder, grouping
-        // subfolders flattened); a path that is no tracker entry has none.
-        let moved = place(rel)
-            .and_then(Result::ok)
-            .and_then(|placement| archive_rel_path(rel, &placement));
-        if let Some(moved) = moved.filter(|m| root.join(m).is_file()) {
-            files.push((moved, Blob::Absent));
-        }
-    }
-    files
+/// The files that a changed entry `rel` leaves in the box: the file with the blob it held before.
+/// An entry is archived where it stands (an `archived:` key), so no write moves it.
+pub(super) fn changed_files(rel: &str, pre: Blob) -> Vec<(String, Blob)> {
+    vec![(rel.to_string(), pre)]
 }
 
 /// Say on `notes` that the write is done and its record is not, with the line that commits each of
@@ -366,10 +351,7 @@ mod tests {
         use crate::librarian::lifecycle::collection::load_collection;
         let t = repo_with_readme(&readme_line("commit: batched\n"));
         let root = t.repo.path();
-        let (a, b) = (
-            "docs/trackers/ledgers/l/a.md",
-            "docs/trackers/ledgers/l/b.md",
-        );
+        let (a, b) = ("docs/boxes/l/l/a.md", "docs/boxes/l/l/b.md");
         t.write(a, "a\n");
         // A symbolic link has no blob: the second path fails.
         std::os::unix::fs::symlink("a.md", root.join(b)).unwrap();
@@ -379,7 +361,7 @@ mod tests {
         let rec = Recorder::new(None, None);
         let landing = Landing {
             root,
-            dir: "docs/trackers/ledgers/l",
+            dir: "docs/boxes/l/l",
             schema: &schema,
             key: "l",
             verb: "close",

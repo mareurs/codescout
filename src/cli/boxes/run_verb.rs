@@ -515,11 +515,11 @@ mod tests {
         let dir = tempfile::tempdir().unwrap();
         for (rel, text) in [
             (
-                "docs/trackers/ledgers/l/readme.md",
+                "docs/boxes/l/l/readme.md",
                 "---\ntitle: L\nlifetime: ledger\nentry_kinds: [f]\nstatuses: {open: open, fixed: terminal}\ninitial_status: open\n---\n",
             ),
             (
-                "docs/trackers/ledgers/l/2026-11-10-one.md",
+                "docs/boxes/l/l/2026-11-10-one.md",
                 "---\nentry_kind: f\ntitle: t\nstatus: open\nstatus_since: 2026-11-10\ncreated: 2026-11-10\n---\n",
             ),
             (".codescout/box/scripts/l/file.py", "\"\"\"File.\"\"\"\n"),
@@ -544,8 +544,8 @@ mod tests {
                  echo KEY=$CODESCOUT_BOX_KEY; echo DIR=$CODESCOUT_BOX_DIR; \
                  echo STATE=$CODESCOUT_BOX_STATE; echo PYTHONPATH=${{PYTHONPATH-unset}}; \
                  echo SAFE=${{PYTHONSAFEPATH-unset}}; }} > \"$0.record\"\n\
-                 echo docs/trackers/ledgers/l/new-a.md >> \"$CODESCOUT_BOX_CREATED\"\n\
-                 echo docs/trackers/ledgers/l/new-b.md >> \"$CODESCOUT_BOX_CREATED\"\n\
+                 echo docs/boxes/l/l/new-a.md >> \"$CODESCOUT_BOX_CREATED\"\n\
+                 echo docs/boxes/l/l/new-b.md >> \"$CODESCOUT_BOX_CREATED\"\n\
                  exit {code}\n"
             ),
         )
@@ -609,16 +609,13 @@ mod tests {
         assert_eq!(run.code, 7);
         assert_eq!(
             run.created,
-            [
-                "docs/trackers/ledgers/l/new-a.md",
-                "docs/trackers/ledgers/l/new-b.md"
-            ]
+            ["docs/boxes/l/l/new-a.md", "docs/boxes/l/l/new-b.md"]
         );
         assert_eq!(
             run.before,
             BTreeSet::from([
-                "docs/trackers/ledgers/l/2026-11-10-one.md".to_string(),
-                "docs/trackers/ledgers/l/readme.md".to_string()
+                "docs/boxes/l/l/2026-11-10-one.md".to_string(),
+                "docs/boxes/l/l/readme.md".to_string()
             ]),
             "before is the files in the folder, taken before the run"
         );
@@ -632,7 +629,7 @@ mod tests {
         assert_eq!(lines[3], verb_path.display().to_string());
         assert_eq!(&lines[4..6], ["--flag", "two words"]);
         assert_eq!(lines[6], "KEY=l");
-        assert_eq!(lines[7], "DIR=docs/trackers/ledgers/l");
+        assert_eq!(lines[7], "DIR=docs/boxes/l/l");
         assert_eq!(
             lines[8],
             format!(
@@ -692,15 +689,15 @@ mod tests {
     #[test]
     fn before_holds_the_files_in_subfolders_too() {
         let r = repo();
-        let old = "docs/trackers/ledgers/l/archive/old.md";
-        std::fs::create_dir_all(r.path().join("docs/trackers/ledgers/l/archive")).unwrap();
+        let old = "docs/boxes/l/l/archive/old.md";
+        std::fs::create_dir_all(r.path().join("docs/boxes/l/l/archive")).unwrap();
         std::fs::write(r.path().join(old), "x").unwrap();
         let exe = stub(r.path(), 0);
         let run = run_verb(&exe, r.path(), "l", "file", &[]).unwrap();
         assert!(run.before.contains(old), "{:?}", run.before);
         // A verb can write any line into the channel; a line naming a file that already existed
         // is in `before`, which is how the commit step tells it from a new file.
-        let forged = "docs/trackers/ledgers/l/archive/old.md";
+        let forged = "docs/boxes/l/l/archive/old.md";
         let exe = r.path().join("forge.sh");
         std::fs::write(
             &exe,
@@ -716,7 +713,7 @@ mod tests {
     #[test]
     fn a_box_folder_that_cannot_be_read_is_an_error_and_not_an_empty_before() {
         let r = repo();
-        let sub = r.path().join("docs/trackers/ledgers/l/locked");
+        let sub = r.path().join("docs/boxes/l/l/locked");
         std::fs::create_dir_all(&sub).unwrap();
         std::fs::set_permissions(&sub, std::fs::Permissions::from_mode(0o000)).unwrap();
         let readable = std::fs::read_dir(&sub).is_ok();
@@ -763,7 +760,7 @@ mod tests {
     #[test]
     fn files_in_is_an_error_for_a_folder_that_does_not_exist() {
         let r = repo();
-        let err = files_in(r.path(), "docs/trackers/ledgers/ghost").unwrap_err();
+        let err = files_in(r.path(), "docs/boxes/ghost/ghost").unwrap_err();
         assert!(
             format!("{err:#}").contains("cannot read the box folder"),
             "{err:#}"
@@ -938,7 +935,7 @@ mod tests {
         let text = String::from_utf8(out).unwrap();
         assert!(text.contains("not committed: the verb exited 3"), "{text}");
         assert!(
-            text.contains("  docs/trackers/ledgers/l/new-a.md (left in the working tree)"),
+            text.contains("  docs/boxes/l/l/new-a.md (left in the working tree)"),
             "{text}"
         );
     }
@@ -1041,8 +1038,8 @@ mod tests {
     use super::super::batch::{self, Blob};
     use super::super::commit::tests::{readme_line, repo_with_readme, T};
 
-    const NEW_A: &str = "docs/trackers/ledgers/l/new-a.md";
-    const NEW_B: &str = "docs/trackers/ledgers/l/new-b.md";
+    const NEW_A: &str = "docs/boxes/l/l/new-a.md";
+    const NEW_B: &str = "docs/boxes/l/l/new-b.md";
 
     /// A stand-in for the `codescout` binary that really writes `files` (repo-relative) in the
     /// project it is given, reports each as created and exits with `code`. It lives in `dir`.

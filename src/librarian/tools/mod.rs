@@ -1589,7 +1589,7 @@ mod required_param_routing_tests {
                 ENTRY,
             ),
             (
-                json!({"kind": "collection", "rel_path": "docs/trackers/streams/k/readme.md", "title": 5}),
+                json!({"kind": "collection", "rel_path": "docs/boxes/k/k/readme.md", "title": 5}),
                 COLLECTION,
             ),
         ];

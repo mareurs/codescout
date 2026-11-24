@@ -12,7 +12,7 @@ use super::tree::EntryNode;
 /// One entry of a box and whether it is live.
 pub struct Row<'a> {
     pub node: &'a EntryNode,
-    /// Not archived, and its status class is not `terminal`.
+    /// Not archived, in a collection that has not ended, and its status class is not `terminal`.
     pub live: bool,
 }
 
@@ -26,7 +26,8 @@ pub fn rows(loaded: &LoadedCollection) -> Vec<Row<'_>> {
         .iter()
         .map(|entry| Row {
             node: entry,
-            live: !entry.archived
+            live: !node.ended
+                && !entry.archived
                 && node.schema.statuses.get(&entry.meta.status) != Some(&StatusClass::Terminal),
         })
         .collect();
@@ -64,7 +65,7 @@ mod tests {
     use super::*;
     use crate::librarian::lifecycle::collection::load_collection_dir;
 
-    const DIR: &str = "docs/trackers/ledgers/k";
+    const DIR: &str = "docs/boxes/k/k";
 
     /// A box `k` with statuses `open` and `done` (terminal), and the given `(stem, status,
     /// created)` entries.

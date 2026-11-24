@@ -13,8 +13,8 @@ use std::path::{Path, PathBuf};
 use std::sync::Mutex;
 use std::time::UNIX_EPOCH;
 
+use super::box_folder::collection_addresses;
 use super::collection::load_collection_dir_lenient;
-use super::layout::{Lifecycle, ARCHIVE_DIR, TRACKERS_DIR};
 use super::listing::rows;
 
 /// A live entry that anchors a file.
@@ -33,8 +33,6 @@ type Index = HashMap<String, Vec<AnchoredEntry>>;
 
 /// The index of each root seen, with the fingerprint of the files it was built from.
 static INDEX: Mutex<Option<HashMap<PathBuf, (u64, Index)>>> = Mutex::new(None);
-
-const LIFECYCLES: [Lifecycle; 3] = [Lifecycle::Ledger, Lifecycle::Stream, Lifecycle::Temp];
 
 /// Live entries of every box with an anchor on `rel_path` (forward slashes, relative to `root`),
 /// sorted by `(box_key, key)`. Never errors: an unreadable folder or file contributes nothing.
@@ -56,30 +54,12 @@ pub fn anchored_at(root: &Path, rel_path: &str) -> Vec<AnchoredEntry> {
     }
 }
 
-/// The collection folders (repo-relative) directly under the three live lifecycle folders, in
-/// path order. A folder without a readme is listed too: the loader refuses it and it adds nothing.
+/// The collection folders (repo-relative) under `docs/boxes/`, in address order.
 fn box_dirs(root: &Path) -> Vec<String> {
-    let mut dirs = Vec::new();
-    for lifecycle in LIFECYCLES {
-        let parent = format!("{TRACKERS_DIR}/{}", lifecycle.dir_name());
-        let Ok(read) = std::fs::read_dir(root.join(&parent)) else {
-            continue;
-        };
-        for entry in read.flatten() {
-            let Some(name) = entry.file_name().to_str().map(str::to_string) else {
-                continue;
-            };
-            if name != ARCHIVE_DIR && entry.file_type().is_ok_and(|t| t.is_dir()) {
-                dirs.push(format!("{parent}/{name}"));
-            }
-        }
-    }
-    dirs.sort();
-    dirs
+    collection_addresses(root).iter().map(|a| a.dir()).collect()
 }
 
-/// A hash of `(path, mtime, len)` of every `.md` file below the box folders, an `archive/` folder
-/// left out (an entry moved into one leaves its old path, which the hash sees). Stat only.
+/// A hash of `(path, mtime, len)` of every `.md` file below the collection folders. Stat only.
 fn fingerprint(root: &Path, boxes: &[String]) -> u64 {
     let mut files: Vec<(String, u128, u64)> = Vec::new();
     for dir in boxes {
@@ -104,9 +84,7 @@ fn stat_markdown(root: &Path, dir: &str, out: &mut Vec<(String, u128, u64)>) {
         };
         let rel = format!("{dir}/{name}");
         if kind.is_dir() {
-            if name != ARCHIVE_DIR {
-                stat_markdown(root, &rel, out);
-            }
+            stat_markdown(root, &rel, out);
         } else if name.to_ascii_lowercase().ends_with(".md") {
             if let Ok(meta) = entry.metadata() {
                 let mtime = meta
@@ -137,7 +115,7 @@ fn build(root: &Path, boxes: &[String]) -> Index {
         }
         for row in rows(&loaded).into_iter().filter(|r| r.live) {
             let entry = AnchoredEntry {
-                box_key: loaded.key.as_str().to_string(),
+                box_key: loaded.address.to_string(),
                 key: row.node.key.as_str().to_string(),
                 title: row.node.meta.title.clone(),
             };
@@ -167,8 +145,8 @@ mod tests {
         std::fs::write(path, text).unwrap();
     }
 
-    /// A box `key` under `lifecycle_dir` with statuses `open` and `done` (terminal); a stream or a
-    /// temp box names its exit.
+    /// The collection `<key>/<key>`, a ledger or (for any other `lifecycle_dir`) a stream, with
+    /// statuses `open` and `done` (terminal); a stream names its exit.
     fn write_box(root: &Path, lifecycle_dir: &str, key: &str) {
         let (lifetime, exit) = if lifecycle_dir == "ledgers" {
             ("ledger", "")
@@ -177,7 +155,7 @@ mod tests {
         };
         write(
             root,
-            &format!("docs/trackers/{lifecycle_dir}/{key}/readme.md"),
+            &format!("docs/boxes/{key}/{key}/readme.md"),
             &format!("---\ntitle: K\nlifetime: {lifetime}\nentry_kinds: [note]\nstatuses: {{open: open, done: terminal}}\ninitial_status: open\n{exit}---\n"),
         );
     }
@@ -212,10 +190,13 @@ mod tests {
         write_box(t.path(), "ledgers", "notes");
         write(
             t.path(),
-            "docs/trackers/ledgers/notes/e1.md",
+            "docs/boxes/notes/notes/e1.md",
             &entry_text("open", &["src/a.rs"]),
         );
-        assert_eq!(anchored_at(t.path(), "src/a.rs"), [found("notes", "e1")]);
+        assert_eq!(
+            anchored_at(t.path(), "src/a.rs"),
+            [found("notes/notes", "e1")]
+        );
         assert_eq!(anchored_at(t.path(), "src/b.rs"), []);
     }
 
@@ -225,10 +206,13 @@ mod tests {
         write_box(t.path(), "ledgers", "notes");
         write(
             t.path(),
-            "docs/trackers/ledgers/notes/e1.md",
+            "docs/boxes/notes/notes/e1.md",
             &entry_text("open", &["src/a.rs#f"]),
         );
-        assert_eq!(anchored_at(t.path(), "src/a.rs"), [found("notes", "e1")]);
+        assert_eq!(
+            anchored_at(t.path(), "src/a.rs"),
+            [found("notes/notes", "e1")]
+        );
     }
 
     #[test]
@@ -237,23 +221,24 @@ mod tests {
         write_box(t.path(), "ledgers", "notes");
         write(
             t.path(),
-            "docs/trackers/ledgers/notes/done-one.md",
+            "docs/boxes/notes/notes/done-one.md",
             &entry_text("done", &["src/a.rs"]),
         );
         write(
             t.path(),
-            "docs/trackers/ledgers/notes/archive/old-one.md",
-            &entry_text("open", &["src/a.rs"]),
+            "docs/boxes/notes/notes/old-one.md",
+            &entry_text("open", &["src/a.rs"])
+                .replace("status_since:", "archived: 2026-11-06\nstatus_since:"),
         );
         // The positive control: the box loaded, so the empty answer below is the status rule's.
         write(
             t.path(),
-            "docs/trackers/ledgers/notes/live-one.md",
+            "docs/boxes/notes/notes/live-one.md",
             &entry_text("open", &["src/b.rs"]),
         );
         assert_eq!(
             anchored_at(t.path(), "src/b.rs"),
-            [found("notes", "live-one")]
+            [found("notes/notes", "live-one")]
         );
         assert_eq!(anchored_at(t.path(), "src/a.rs"), []);
     }
@@ -265,17 +250,17 @@ mod tests {
         write_box(t.path(), "streams", "a");
         write(
             t.path(),
-            "docs/trackers/ledgers/b/e2.md",
+            "docs/boxes/b/b/e2.md",
             &entry_text("open", &["x.md"]),
         );
         write(
             t.path(),
-            "docs/trackers/streams/a/e1.md",
+            "docs/boxes/a/a/e1.md",
             &entry_text("open", &["x.md"]),
         );
         assert_eq!(
             anchored_at(t.path(), "x.md"),
-            [found("a", "e1"), found("b", "e2")]
+            [found("a/a", "e1"), found("b/b", "e2")]
         );
     }
 
@@ -285,16 +270,19 @@ mod tests {
         write_box(t.path(), "ledgers", "notes");
         write(
             t.path(),
-            "docs/trackers/ledgers/notes/e1.md",
+            "docs/boxes/notes/notes/e1.md",
             &entry_text("open", &[]),
         );
         assert_eq!(anchored_at(t.path(), "src/a.rs"), []);
         write(
             t.path(),
-            "docs/trackers/ledgers/notes/e1.md",
+            "docs/boxes/notes/notes/e1.md",
             &entry_text("open", &["src/a.rs"]),
         );
-        assert_eq!(anchored_at(t.path(), "src/a.rs"), [found("notes", "e1")]);
+        assert_eq!(
+            anchored_at(t.path(), "src/a.rs"),
+            [found("notes/notes", "e1")]
+        );
     }
 
     #[test]
@@ -303,15 +291,18 @@ mod tests {
         write_box(t.path(), "ledgers", "notes");
         write(
             t.path(),
-            "docs/trackers/ledgers/notes/bad.md",
+            "docs/boxes/notes/notes/bad.md",
             "---\nthis is: [not closed\n---\n",
         );
         write(
             t.path(),
-            "docs/trackers/ledgers/notes/good.md",
+            "docs/boxes/notes/notes/good.md",
             &entry_text("open", &["src/a.rs"]),
         );
-        assert_eq!(anchored_at(t.path(), "src/a.rs"), [found("notes", "good")]);
+        assert_eq!(
+            anchored_at(t.path(), "src/a.rs"),
+            [found("notes/notes", "good")]
+        );
     }
 
     /// An instrument, not a check: what the lookup costs on this repository (run it in release).

@@ -13,10 +13,10 @@
 //! - `RevisitDue`, `CitedTargetClosed` and `TerminalInLiveDir` look at un-archived entries
 //!   only: an archived entry is done and does not nag. `CitedTargetClosed` covers every
 //!   non-terminal entry, blocked and deferred ones included. `TerminalInLiveDir` looks at
-//!   entries of ledgers only (default grace 30 days): a stream or temp collection is archived
-//!   whole, and `StreamAllTerminal` judges it.
-//! - `StreamAllTerminal` and `LedgerQuiet` look at un-archived collections only. `LedgerQuiet`
-//!   counts every entry of such a ledger, archived ones too, as activity.
+//!   entries of ledgers only (default grace 30 days): a stream is ended whole, and
+//!   `StreamAllTerminal` judges it.
+//! - `StreamAllTerminal` and `LedgerQuiet` look only at collections that have not ended.
+//!   `LedgerQuiet` counts every entry of such a ledger, archived ones too, as activity.
 //! - `CollectionInvalid` (the eighth check) reports every collection-level problem: a readme whose
 //!   schema fails, a frontmatter block that does not parse, a nested collection, a second readme
 //!   in one collection folder (only the first in path order is the readme), a file that is not
@@ -29,7 +29,7 @@ use chrono::{Days, NaiveDate};
 use serde::Serialize;
 
 use super::entry::{class_of, revisit_due, validate_entry, EntryProblem};
-use super::layout::PlacementError;
+use super::layout::{PlacementError, BOXES_DIR};
 use super::relations::{is_backward, Relation};
 use super::schema::{Lifetime, SchemaError, StatusClass};
 use super::table::key_as_str;
@@ -54,10 +54,11 @@ impl Default for CheckPolicy {
     }
 }
 
-/// What `Finding::CollectionInvalid` found wrong. One variant per way a tracker file can fail
+/// What `Finding::CollectionInvalid` found wrong. One variant per way a box file can fail
 /// before any entry field is read: a readme whose schema fails, a frontmatter block that does
-/// not parse, a file in a place the layout does not allow (below a nested readme, a second readme
-/// in its folder, not Markdown), a name that is no key.
+/// not parse, a file in a place the layout does not allow (a second readme in its folder, not
+/// Markdown), a name that is no key, a box readme that is missing or wrong, a box with no
+/// collection.
 #[derive(Debug, Clone, PartialEq, Eq, thiserror::Error, Serialize)]
 #[serde(rename_all = "snake_case")]
 pub enum CollectionProblem {
@@ -68,10 +69,12 @@ pub enum CollectionProblem {
     /// parser's message, which already names the frontmatter (`malformed frontmatter YAML: ..`).
     #[error("{0}")]
     Frontmatter(String),
-    /// The file sits at or below a subfolder that holds its own readme (`README.md`, `readme.md`:
-    /// the name is matched without regard to case).
-    #[error("sits below a subfolder that holds its own readme")]
-    NestedCollection,
+    /// The box readme `docs/boxes/<box>/readme.md` is missing or does not parse: the reason.
+    #[error("{0}")]
+    BoxReadme(String),
+    /// The box readme has no collection folder beside it.
+    #[error("the box holds no collection folder; add a collection, or remove the box")]
+    EmptyBox,
     /// The file is another readme in its collection folder (a name `is_folder_index` reads as a
     /// readme in any case, such as `README.md` or `readme.md`); the first one in path order is
     /// the readme.
@@ -79,10 +82,10 @@ pub enum CollectionProblem {
         "is another readme in its collection folder; only the first one in path order is the readme"
     )]
     DuplicateReadme,
-    /// A file below a lifecycle folder that is not Markdown.
+    /// A file below `docs/boxes/` that is not Markdown.
     #[error("is not a Markdown file")]
     NotMarkdown,
-    /// A collection folder name or an entry file stem is no key: the `Display` text of the
+    /// A box or collection folder name or an entry file stem is no key: the `Display` text of the
     /// `KeyError`, which has no serializer.
     #[error("name is not a valid key: {0}")]
     BadName(String),
@@ -352,7 +355,7 @@ fn collection_invalid(subject: &str, problem: CollectionProblem) -> Finding {
 }
 
 fn check_collection(collection: &CollectionNode, today: NaiveDate, out: &mut Vec<Finding>) {
-    if collection.archived {
+    if collection.ended {
         return;
     }
     match collection.schema.lifetime {
@@ -365,7 +368,7 @@ fn check_collection(collection: &CollectionNode, today: NaiveDate, out: &mut Vec
                     .all(|e| class_of(&collection.schema, &e.meta) == Some(StatusClass::Terminal));
             if all_terminal {
                 out.push(Finding::StreamAllTerminal {
-                    collection: collection.key.clone(),
+                    collection: collection.address.readme_key(),
                 });
             }
         }
@@ -387,7 +390,7 @@ fn check_collection(collection: &CollectionNode, today: NaiveDate, out: &mut Vec
             };
             if quiet {
                 out.push(Finding::LedgerQuiet {
-                    collection: collection.key.clone(),
+                    collection: collection.address.readme_key(),
                     last_activity,
                 });
             }
@@ -409,9 +412,9 @@ pub fn check(tree: &LifecycleTree, today: NaiveDate, policy: &CheckPolicy) -> Ve
     for problem in &tree.problems {
         // No wildcard arm: a new `TreeProblem` or `PlacementError` variant must be mapped here.
         match problem {
-            // A file under a lifecycle folder with no collection readme above it arrives in
-            // one of two ways: an entry whose collection folder has no readme, or a file that
-            // sits directly in the lifecycle folder (`place` refuses it). One path, one finding.
+            // A file under `docs/boxes/` with no collection readme above it arrives in one of two
+            // ways: an entry whose collection folder has no readme, or a file that sits in no
+            // collection folder (`place` refuses it). One path, one finding.
             TreeProblem::OrphanEntry(rel_path)
             | TreeProblem::Placement(PlacementError::OutsideCollection(rel_path)) => {
                 if orphans.insert(rel_path.as_str()) {
@@ -423,13 +426,17 @@ pub fn check(tree: &LifecycleTree, today: NaiveDate, policy: &CheckPolicy) -> Ve
             TreeProblem::Placement(PlacementError::NotMarkdown(rel_path)) => {
                 out.push(collection_invalid(rel_path, CollectionProblem::NotMarkdown))
             }
-            // A bad collection folder name arrives here too, once per file in that folder.
+            // A bad box or collection folder name arrives here too, once per file in that folder.
             TreeProblem::Placement(PlacementError::BadKey { rel_path, error }) => out.push(
                 collection_invalid(rel_path, CollectionProblem::BadName(error.to_string())),
             ),
-            TreeProblem::NestedCollection(rel_path) => out.push(collection_invalid(
+            TreeProblem::BoxReadme { rel_path, error } => out.push(collection_invalid(
                 rel_path,
-                CollectionProblem::NestedCollection,
+                CollectionProblem::BoxReadme(error.clone()),
+            )),
+            TreeProblem::EmptyBox { box_key } => out.push(collection_invalid(
+                &format!("{BOXES_DIR}/{box_key}/readme.md"),
+                CollectionProblem::EmptyBox,
             )),
             TreeProblem::DuplicateReadme(rel_path) => out.push(collection_invalid(
                 rel_path,

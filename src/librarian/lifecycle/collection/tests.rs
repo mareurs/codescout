@@ -1,7 +1,9 @@
 use super::*;
+use crate::librarian::identity::key::Key;
+use crate::librarian::lifecycle::address::Target;
 use crate::librarian::lifecycle::layout::PlacementError;
-use crate::librarian::lifecycle::schema::{KeyStyle, SchemaError};
-use crate::librarian::lifecycle::testkit::{entry, k, LEDGER, STREAM, STREAM_NO_EXIT};
+use crate::librarian::lifecycle::schema::{KeyStyle, Lifetime, SchemaError};
+use crate::librarian::lifecycle::testkit::{entry, LEDGER, STREAM, STREAM_NO_EXIT};
 use crate::librarian::lifecycle::tree::TreeProblem;
 use std::fs;
 
@@ -20,72 +22,131 @@ fn ledger_with_template() -> String {
     format!("{LEDGER}# L\n\n## Entry template\nWrite what happened.\n\n## After\nx\n")
 }
 
+fn address(s: &str) -> Address {
+    match crate::librarian::lifecycle::address::parse_target(s) {
+        Ok(Target::Address(a)) => a,
+        other => panic!("{s}: {other:?}"),
+    }
+}
+
 #[test]
-fn finds_a_collection_in_each_lifecycle_folder() {
+fn finds_a_collection_by_its_address_and_by_its_bare_name() {
     let t = checkout(&[
-        ("docs/trackers/ledgers/a/readme.md", LEDGER),
-        ("docs/trackers/streams/b/readme.md", STREAM),
-        ("docs/trackers/temp/c/readme.md", STREAM),
+        ("docs/boxes/q/a/readme.md", LEDGER),
+        ("docs/boxes/q/b/readme.md", STREAM),
     ]);
-    for (key, lifecycle, dir) in [
-        ("a", Lifecycle::Ledger, "docs/trackers/ledgers/a"),
-        ("b", Lifecycle::Stream, "docs/trackers/streams/b"),
-        ("c", Lifecycle::Temp, "docs/trackers/temp/c"),
+    for (target, lifetime, dir) in [
+        ("a", Lifetime::Ledger, "docs/boxes/q/a"),
+        ("q/a", Lifetime::Ledger, "docs/boxes/q/a"),
+        ("b", Lifetime::Stream, "docs/boxes/q/b"),
     ] {
-        let loaded = load_collection(t.path(), key).unwrap();
-        assert_eq!(loaded.key, k(key));
-        assert_eq!(loaded.lifecycle, lifecycle);
+        let loaded = load_collection(t.path(), target).unwrap();
+        assert_eq!(
+            loaded.address,
+            address(dir.trim_start_matches("docs/boxes/"))
+        );
+        assert_eq!(loaded.schema().lifetime, lifetime);
         assert_eq!(loaded.dir, dir);
         assert_eq!(loaded.node().dir, dir);
-        assert!(!loaded.node().archived);
+        assert!(!loaded.node().ended);
         assert_eq!(loaded.template, None);
         assert_eq!(loaded.schema(), &loaded.node().schema);
     }
 }
 
 #[test]
-fn finds_an_archived_collection_by_its_dir() {
-    let t = checkout(&[("docs/trackers/streams/archive/old/readme.md", STREAM)]);
-    let loaded = load_collection_dir(t.path(), "docs/trackers/streams/archive/old").unwrap();
-    assert_eq!(loaded.key, k("old"));
-    assert_eq!(loaded.lifecycle, Lifecycle::Stream);
-    assert_eq!(loaded.dir, "docs/trackers/streams/archive/old");
-    assert!(loaded.node().archived);
-    // `load_collection` looks in the live folders only.
+fn an_ended_collection_loads_where_it_stands() {
+    let ended = STREAM.replace(
+        "exit_when: it ships\n",
+        "exit_when: it ships\nended: 2026-10-05\n",
+    );
+    let t = checkout(&[("docs/boxes/q/old/readme.md", &ended)]);
+    let loaded = load_collection(t.path(), "old").unwrap();
+    assert_eq!(loaded.dir, "docs/boxes/q/old");
+    assert!(loaded.node().ended);
+}
+
+#[test]
+fn a_bare_name_resolves_when_one_box_holds_it() {
+    let t = checkout(&[
+        ("docs/boxes/quality/bugs/readme.md", LEDGER),
+        ("docs/boxes/quality/inbox/readme.md", LEDGER),
+        // A folder with no readme is no collection, so `bugs` is still held by one box.
+        ("docs/boxes/runtime/bugs/2026-10-01-x.md", "x"),
+    ]);
+    assert_eq!(resolve(t.path(), "bugs").unwrap(), address("quality/bugs"));
+    assert_eq!(
+        resolve(t.path(), "quality/bugs").unwrap(),
+        address("quality/bugs")
+    );
+    assert!(is_live_collection(t.path(), "bugs"));
     assert!(matches!(
-        load_collection(t.path(), "old"),
-        Err(CollectionLoadError::NotFound(key)) if key == "old"
+        resolve(t.path(), "runtime/bugs"),
+        Err(CollectionLoadError::NotFound(target)) if target == "runtime/bugs"
+    ));
+    assert!(matches!(
+        resolve(t.path(), "nope"),
+        Err(CollectionLoadError::NotFound(target)) if target == "nope"
     ));
 }
 
 #[test]
+fn a_bare_name_two_boxes_hold_is_ambiguous_and_names_both() {
+    let t = checkout(&[
+        ("docs/boxes/runtime/inbox/readme.md", LEDGER),
+        ("docs/boxes/quality/inbox/readme.md", STREAM),
+    ]);
+    match load_collection(t.path(), "inbox") {
+        Err(e @ CollectionLoadError::Ambiguous { .. }) => {
+            let text = e.to_string();
+            let CollectionLoadError::Ambiguous { key, addresses } = e else {
+                unreachable!()
+            };
+            assert_eq!(key, "inbox");
+            assert_eq!(
+                addresses,
+                [address("quality/inbox"), address("runtime/inbox")]
+            );
+            assert!(
+                text.contains("quality/inbox, runtime/inbox") && text.contains("address"),
+                "{text}"
+            );
+        }
+        other => panic!("{other:?}"),
+    }
+    assert!(!is_live_collection(t.path(), "inbox"));
+}
+
+#[test]
+fn an_address_resolves_even_when_the_bare_name_is_ambiguous() {
+    let t = checkout(&[
+        ("docs/boxes/runtime/inbox/readme.md", LEDGER),
+        ("docs/boxes/quality/inbox/readme.md", STREAM),
+    ]);
+    let loaded = load_collection(t.path(), "runtime/inbox").unwrap();
+    assert_eq!(loaded.address, address("runtime/inbox"));
+    assert_eq!(loaded.schema().lifetime, Lifetime::Ledger);
+    assert!(is_live_collection(t.path(), "quality/inbox"));
+}
+
+#[test]
 fn a_dir_is_read_without_a_trailing_separator() {
-    let t = checkout(&[("docs/trackers/ledgers/a/readme.md", LEDGER)]);
-    for dir in [
-        "docs/trackers/ledgers/a/",
-        r"docs\trackers\ledgers\a",
-        "./docs/trackers/ledgers/a",
-    ] {
+    let t = checkout(&[("docs/boxes/a/a/readme.md", LEDGER)]);
+    for dir in ["docs/boxes/a/a/", r"docs\boxes\a\a", "./docs/boxes/a/a"] {
         let loaded = load_collection_dir(t.path(), dir).unwrap();
-        assert_eq!(loaded.dir, "docs/trackers/ledgers/a", "{dir}");
+        assert_eq!(loaded.dir, "docs/boxes/a/a", "{dir}");
     }
 }
 
 #[test]
 fn lists_live_and_archived_entries_and_the_template() {
     let t = checkout(&[
-        ("docs/trackers/ledgers/f/readme.md", &ledger_with_template()),
+        ("docs/boxes/f/f/readme.md", &ledger_with_template()),
+        ("docs/boxes/f/f/2026-10-01-a.md", &entry("open", "", "")),
+        ("docs/boxes/f/f/2026-10-02-b.md", &entry("open", "", "")),
         (
-            "docs/trackers/ledgers/f/2026-10-01-a.md",
-            &entry("open", "", ""),
-        ),
-        (
-            "docs/trackers/ledgers/f/2026-10-02-b.md",
-            &entry("open", "", ""),
-        ),
-        (
-            "docs/trackers/ledgers/f/archive/old.md",
-            &entry("fixed", "closed: 2026-09-02\n", ""),
+            "docs/boxes/f/f/old.md",
+            &entry("fixed", "closed: 2026-09-02\narchived: 2026-09-03\n", ""),
         ),
     ]);
     let loaded = load_collection(t.path(), "f").unwrap();
@@ -93,7 +154,7 @@ fn lists_live_and_archived_entries_and_the_template() {
     assert_eq!(node.entries.len(), 3);
     assert_eq!(node.entries.iter().filter(|e| e.archived).count(), 1);
     let archived = node.entries.iter().find(|e| e.archived).unwrap();
-    assert_eq!(archived.rel_path, "docs/trackers/ledgers/f/archive/old.md");
+    assert_eq!(archived.rel_path, "docs/boxes/f/f/old.md");
     assert_eq!(loaded.template.as_deref(), Some("Write what happened."));
     assert!(
         loaded.tree.problems.is_empty(),
@@ -105,11 +166,8 @@ fn lists_live_and_archived_entries_and_the_template() {
 #[test]
 fn a_readme_in_upper_case_is_found() {
     let t = checkout(&[
-        ("docs/trackers/ledgers/a/README.md", &ledger_with_template()),
-        (
-            "docs/trackers/ledgers/a/2026-10-01-x.md",
-            &entry("open", "", ""),
-        ),
+        ("docs/boxes/a/a/README.md", &ledger_with_template()),
+        ("docs/boxes/a/a/2026-10-01-x.md", &entry("open", "", "")),
     ]);
     let loaded = load_collection(t.path(), "a").unwrap();
     assert_eq!(loaded.node().entries.len(), 1);
@@ -119,26 +177,26 @@ fn a_readme_in_upper_case_is_found() {
 #[test]
 fn a_second_readme_is_a_tree_problem_and_not_a_failure() {
     let t = checkout(&[
-        ("docs/trackers/ledgers/a/README.md", &ledger_with_template()),
-        ("docs/trackers/ledgers/a/readme.md", LEDGER),
+        ("docs/boxes/a/a/README.md", &ledger_with_template()),
+        ("docs/boxes/a/a/readme.md", LEDGER),
     ]);
     let loaded = load_collection(t.path(), "a").unwrap();
     assert_eq!(loaded.template.as_deref(), Some("Write what happened."));
     assert!(loaded.tree.problems.iter().any(|p| matches!(
         p,
-        TreeProblem::DuplicateReadme(path) if path == "docs/trackers/ledgers/a/readme.md"
+        TreeProblem::DuplicateReadme(path) if path == "docs/boxes/a/a/readme.md"
     )));
 }
 
 #[test]
 fn an_unknown_key_is_not_found() {
-    let t = checkout(&[("docs/trackers/ledgers/a/readme.md", LEDGER)]);
+    let t = checkout(&[("docs/boxes/a/a/readme.md", LEDGER)]);
     assert!(matches!(
         load_collection(t.path(), "nope"),
         Err(CollectionLoadError::NotFound(key)) if key == "nope"
     ));
     // A folder with no readme is no collection.
-    let t = checkout(&[("docs/trackers/ledgers/a/2026-10-01-x.md", "x")]);
+    let t = checkout(&[("docs/boxes/a/a/2026-10-01-x.md", "x")]);
     assert!(matches!(
         load_collection(t.path(), "a"),
         Err(CollectionLoadError::NotFound(_))
@@ -149,7 +207,7 @@ fn an_unknown_key_is_not_found() {
 fn a_bad_key_is_refused_before_any_read() {
     // The root does not exist: a read would not give `BadKey`.
     let nowhere = Path::new("/nonexistent-collection-root");
-    for key in ["../x", "", "Bad", "a/b", "a_b", ".."] {
+    for key in ["../x", "", "Bad", "a/b/c", "A/b", "a_b", ".."] {
         assert!(
             matches!(load_collection(nowhere, key), Err(CollectionLoadError::BadKey(k)) if k == key),
             "{key:?}"
@@ -158,38 +216,13 @@ fn a_bad_key_is_refused_before_any_read() {
 }
 
 #[test]
-fn a_key_in_two_lifecycle_folders_is_ambiguous() {
-    let t = checkout(&[
-        ("docs/trackers/streams/a/readme.md", STREAM),
-        ("docs/trackers/ledgers/a/readme.md", LEDGER),
-        ("docs/trackers/temp/a/readme.md", STREAM),
-    ]);
-    match load_collection(t.path(), "a") {
-        Err(CollectionLoadError::Ambiguous { key, dirs }) => {
-            assert_eq!(key, "a");
-            assert_eq!(
-                dirs,
-                [
-                    "docs/trackers/ledgers/a",
-                    "docs/trackers/streams/a",
-                    "docs/trackers/temp/a"
-                ]
-            );
-        }
-        other => panic!("{other:?}"),
-    }
-    // The folder is unambiguous.
-    assert!(load_collection_dir(t.path(), "docs/trackers/streams/a").is_ok());
-}
-
-#[test]
 fn a_broken_schema_is_broken_with_a_readable_problem() {
-    let t = checkout(&[("docs/trackers/streams/s/readme.md", STREAM_NO_EXIT)]);
+    let t = checkout(&[("docs/boxes/s/s/readme.md", STREAM_NO_EXIT)]);
     match load_collection(t.path(), "s") {
         Err(CollectionLoadError::Broken(problems)) => {
             assert_eq!(problems.len(), 1, "{problems:?}");
             assert!(
-                problems[0].contains("docs/trackers/streams/s/readme.md"),
+                problems[0].contains("docs/boxes/s/s/readme.md"),
                 "{problems:?}"
             );
             assert!(problems[0].contains("exit_when"), "{problems:?}");
@@ -200,10 +233,7 @@ fn a_broken_schema_is_broken_with_a_readable_problem() {
 
 #[test]
 fn a_readme_whose_frontmatter_does_not_parse_is_broken() {
-    let t = checkout(&[(
-        "docs/trackers/ledgers/a/readme.md",
-        "---\ntitle: [unclosed\n---\n",
-    )]);
+    let t = checkout(&[("docs/boxes/a/a/readme.md", "---\ntitle: [unclosed\n---\n")]);
     assert!(matches!(
         load_collection(t.path(), "a"),
         Err(CollectionLoadError::Broken(p)) if p.len() == 1 && p[0].contains("readme.md")
@@ -213,9 +243,9 @@ fn a_readme_whose_frontmatter_does_not_parse_is_broken() {
 #[test]
 fn an_entry_problem_does_not_break_the_collection() {
     let t = checkout(&[
-        ("docs/trackers/ledgers/a/readme.md", LEDGER),
+        ("docs/boxes/a/a/readme.md", LEDGER),
         (
-            "docs/trackers/ledgers/a/2026-10-01-x.md",
+            "docs/boxes/a/a/2026-10-01-x.md",
             "---\nentry_kind: [unclosed\n---\n",
         ),
     ]);
@@ -230,14 +260,11 @@ fn an_entry_problem_does_not_break_the_collection() {
 fn a_sibling_collection_with_an_unreadable_file_does_not_affect_the_result() {
     use std::os::unix::fs::PermissionsExt;
     let t = checkout(&[
-        ("docs/trackers/ledgers/a/readme.md", LEDGER),
-        ("docs/trackers/ledgers/b/readme.md", LEDGER),
-        (
-            "docs/trackers/ledgers/b/2026-10-01-x.md",
-            &entry("open", "", ""),
-        ),
+        ("docs/boxes/a/a/readme.md", LEDGER),
+        ("docs/boxes/b/b/readme.md", LEDGER),
+        ("docs/boxes/b/b/2026-10-01-x.md", &entry("open", "", "")),
     ]);
-    let locked = t.path().join("docs/trackers/ledgers/b/2026-10-01-x.md");
+    let locked = t.path().join("docs/boxes/b/b/2026-10-01-x.md");
     fs::set_permissions(&locked, fs::Permissions::from_mode(0o000)).unwrap();
     if fs::read(&locked).is_ok() {
         // As root the mode does not stop a read, so the file is not unreadable here.
@@ -249,25 +276,19 @@ fn a_sibling_collection_with_an_unreadable_file_does_not_affect_the_result() {
     // The unreadable file is in the other folder: that collection reports it.
     assert!(matches!(
         load_collection(t.path(), "b"),
-        Err(CollectionLoadError::Unreadable(p)) if p.contains("docs/trackers/ledgers/b/2026-10-01-x.md")
+        Err(CollectionLoadError::Unreadable(p)) if p.contains("docs/boxes/b/b/2026-10-01-x.md")
     ));
 }
 
 /// A box of two good entries and a third entry file whose body holds the bytes `\xff\xfe`: not
 /// UTF-8, so the read door refuses it.
-const BAD_ENTRY: &str = "docs/trackers/ledgers/a/2026-10-03-bad.md";
+const BAD_ENTRY: &str = "docs/boxes/a/a/2026-10-03-bad.md";
 
 fn box_with_a_non_utf8_entry() -> tempfile::TempDir {
     let t = checkout(&[
-        ("docs/trackers/ledgers/a/readme.md", LEDGER),
-        (
-            "docs/trackers/ledgers/a/2026-10-01-one.md",
-            &entry("open", "", ""),
-        ),
-        (
-            "docs/trackers/ledgers/a/2026-10-02-two.md",
-            &entry("open", "", ""),
-        ),
+        ("docs/boxes/a/a/readme.md", LEDGER),
+        ("docs/boxes/a/a/2026-10-01-one.md", &entry("open", "", "")),
+        ("docs/boxes/a/a/2026-10-02-two.md", &entry("open", "", "")),
     ]);
     let mut bytes = entry("open", "", "").into_bytes();
     bytes.extend_from_slice(&[0xff, 0xfe]);
@@ -285,11 +306,11 @@ fn load_collection_still_refuses_a_collection_with_an_unreadable_entry_file() {
         other => panic!("{other:?}"),
     }
     assert!(matches!(
-        load_collection_dir(t.path(), "docs/trackers/ledgers/a"),
+        load_collection_dir(t.path(), "docs/boxes/a/a"),
         Err(CollectionLoadError::Unreadable(_))
     ));
     // The strict loader reports nothing as unread: it refuses instead.
-    let t = checkout(&[("docs/trackers/ledgers/a/readme.md", LEDGER)]);
+    let t = checkout(&[("docs/boxes/a/a/readme.md", LEDGER)]);
     assert!(load_collection(t.path(), "a").unwrap().unread.is_empty());
 }
 
@@ -314,8 +335,8 @@ fn load_collection_lenient_reads_the_rest_of_a_collection_with_an_unreadable_ent
     assert_eq!(
         got,
         [
-            "docs/trackers/ledgers/a/2026-10-01-one.md",
-            "docs/trackers/ledgers/a/2026-10-02-two.md"
+            "docs/boxes/a/a/2026-10-01-one.md",
+            "docs/boxes/a/a/2026-10-02-two.md"
         ]
     );
     assert_eq!(loaded.node().unparsed, [BAD_ENTRY]);
@@ -337,39 +358,14 @@ fn load_collection_lenient_reads_the_rest_of_a_collection_with_an_unreadable_ent
     );
     assert!(!loaded.unread[0].reason.contains("; "));
     // The folder-level loader has the same lenient twin.
-    let by_dir = load_collection_dir_lenient(t.path(), "docs/trackers/ledgers/a").unwrap();
+    let by_dir = load_collection_dir_lenient(t.path(), "docs/boxes/a/a").unwrap();
     assert_eq!(by_dir.unread, loaded.unread);
 }
 
 #[test]
-fn load_collection_lenient_reads_an_unreadable_archived_entry_file() {
-    let t = checkout(&[
-        ("docs/trackers/ledgers/a/readme.md", LEDGER),
-        (
-            "docs/trackers/ledgers/a/2026-10-01-one.md",
-            &entry("open", "", ""),
-        ),
-    ]);
-    let rel = "docs/trackers/ledgers/a/archive/2026-09-01-old.md";
-    fs::create_dir_all(t.path().join(rel).parent().unwrap()).unwrap();
-    fs::write(t.path().join(rel), [0xff, 0xfe]).unwrap();
-    let loaded = load_collection_lenient(t.path(), "a").unwrap();
-    assert_eq!(loaded.node().entries.len(), 1);
-    assert_eq!(loaded.node().unparsed, [rel]);
-    assert_eq!(loaded.unread.len(), 1);
-    assert_eq!(loaded.unread[0].rel_path, rel);
-}
-
-#[test]
 fn load_collection_lenient_still_refuses_an_unreadable_readme() {
-    for readme in [
-        "docs/trackers/ledgers/a/readme.md",
-        "docs/trackers/ledgers/a/README.md",
-    ] {
-        let t = checkout(&[(
-            "docs/trackers/ledgers/a/2026-10-01-one.md",
-            &entry("open", "", ""),
-        )]);
+    for readme in ["docs/boxes/a/a/readme.md", "docs/boxes/a/a/README.md"] {
+        let t = checkout(&[("docs/boxes/a/a/2026-10-01-one.md", &entry("open", "", ""))]);
         let mut bytes = LEDGER.as_bytes().to_vec();
         bytes.extend_from_slice(&[0xff, 0xfe]);
         fs::write(t.path().join(readme), bytes).unwrap();
@@ -380,7 +376,7 @@ fn load_collection_lenient_still_refuses_an_unreadable_readme() {
             other => panic!("{readme}: {other:?}"),
         }
         assert!(matches!(
-            load_collection_dir_lenient(t.path(), "docs/trackers/ledgers/a"),
+            load_collection_dir_lenient(t.path(), "docs/boxes/a/a"),
             Err(CollectionLoadError::Unreadable(_))
         ));
     }
@@ -392,13 +388,10 @@ fn load_collection_lenient_still_refuses_an_unreadable_second_readme() {
     // case, directly in the folder, the duplicate included) and the entry file. A second readme
     // that cannot be read is a readme, not an entry file: the lenient loader does not tolerate it.
     let t = checkout(&[
-        ("docs/trackers/ledgers/a/README.md", LEDGER),
-        (
-            "docs/trackers/ledgers/a/2026-10-01-one.md",
-            &entry("open", "", ""),
-        ),
+        ("docs/boxes/a/a/README.md", LEDGER),
+        ("docs/boxes/a/a/2026-10-01-one.md", &entry("open", "", "")),
     ]);
-    let rel = "docs/trackers/ledgers/a/readme.md";
+    let rel = "docs/boxes/a/a/readme.md";
     assert!(matches!(
         crate::librarian::lifecycle::layout::place(rel),
         Some(Ok(p)) if p.role == Role::CollectionReadme
@@ -413,13 +406,10 @@ fn load_collection_lenient_still_refuses_an_unreadable_second_readme() {
     // A file with a stem that is no key is still an entry file by `place`: the tree judges its
     // name, so the lenient loader tolerates its unreadable text like any entry file.
     let t = checkout(&[
-        ("docs/trackers/ledgers/a/readme.md", LEDGER),
-        (
-            "docs/trackers/ledgers/a/2026-10-01-one.md",
-            &entry("open", "", ""),
-        ),
+        ("docs/boxes/a/a/readme.md", LEDGER),
+        ("docs/boxes/a/a/2026-10-01-one.md", &entry("open", "", "")),
     ]);
-    let odd = "docs/trackers/ledgers/a/Bad_Name.md";
+    let odd = "docs/boxes/a/a/Bad_Name.md";
     assert!(matches!(
         crate::librarian::lifecycle::layout::place(odd),
         Some(Ok(p)) if p.role == Role::Entry
@@ -433,11 +423,8 @@ fn load_collection_lenient_still_refuses_an_unreadable_second_readme() {
 #[test]
 fn load_collection_lenient_has_no_unread_files_when_all_read() {
     let t = checkout(&[
-        ("docs/trackers/ledgers/f/readme.md", &ledger_with_template()),
-        (
-            "docs/trackers/ledgers/f/2026-10-01-a.md",
-            &entry("open", "", ""),
-        ),
+        ("docs/boxes/f/f/readme.md", &ledger_with_template()),
+        ("docs/boxes/f/f/2026-10-01-a.md", &entry("open", "", "")),
     ]);
     let lenient = load_collection_lenient(t.path(), "f").unwrap();
     assert!(lenient.unread.is_empty(), "{:?}", lenient.unread);
@@ -447,7 +434,7 @@ fn load_collection_lenient_has_no_unread_files_when_all_read() {
 
 #[test]
 fn load_collection_lenient_refuses_what_the_strict_loader_refuses_besides_unreadable_files() {
-    let t = checkout(&[("docs/trackers/ledgers/a/readme.md", LEDGER)]);
+    let t = checkout(&[("docs/boxes/a/a/readme.md", LEDGER)]);
     assert!(matches!(
         load_collection_lenient(t.path(), "nope"),
         Err(CollectionLoadError::NotFound(_))
@@ -460,7 +447,7 @@ fn load_collection_lenient_refuses_what_the_strict_loader_refuses_besides_unread
         load_collection_dir_lenient(t.path(), "docs/trackers/ledgers"),
         Err(CollectionLoadError::NotACollectionDir(_))
     ));
-    let t = checkout(&[("docs/trackers/streams/s/readme.md", STREAM_NO_EXIT)]);
+    let t = checkout(&[("docs/boxes/s/s/readme.md", STREAM_NO_EXIT)]);
     assert!(matches!(
         load_collection_lenient(t.path(), "s"),
         Err(CollectionLoadError::Broken(_))
@@ -503,9 +490,9 @@ fn an_unread_entry_file_is_an_unparsed_file_of_the_tree() {
 #[test]
 fn a_really_invalid_entry_file_keeps_its_problem_beside_an_unread_one() {
     let t = box_with_a_non_utf8_entry();
-    let invalid = "docs/trackers/ledgers/a/2026-10-04-invalid.md";
+    let invalid = "docs/boxes/a/a/2026-10-04-invalid.md";
     fs::write(t.path().join(invalid), "---\nentry_kind: [unclosed\n---\n").unwrap();
-    let no_fields = "docs/trackers/ledgers/a/2026-10-05-no-fields.md";
+    let no_fields = "docs/boxes/a/a/2026-10-05-no-fields.md";
     fs::write(t.path().join(no_fields), "---\ntitle: only a title\n---\n").unwrap();
     let loaded = load_collection_lenient(t.path(), "a").unwrap();
     assert_eq!(loaded.unread.len(), 1);
@@ -538,13 +525,10 @@ fn a_really_invalid_entry_file_keeps_its_problem_beside_an_unread_one() {
 #[test]
 fn load_collection_lenient_still_refuses_an_unreadable_nested_readme() {
     let t = checkout(&[
-        ("docs/trackers/ledgers/a/readme.md", LEDGER),
-        (
-            "docs/trackers/ledgers/a/2026-10-01-one.md",
-            &entry("open", "", ""),
-        ),
+        ("docs/boxes/a/a/readme.md", LEDGER),
+        ("docs/boxes/a/a/2026-10-01-one.md", &entry("open", "", "")),
     ]);
-    let nested = "docs/trackers/ledgers/a/sub/readme.md";
+    let nested = "docs/boxes/a/a/sub/readme.md";
     fs::create_dir_all(t.path().join(nested).parent().unwrap()).unwrap();
     fs::write(t.path().join(nested), [0xff, 0xfe]).unwrap();
     match load_collection_lenient(t.path(), "a") {
@@ -556,31 +540,22 @@ fn load_collection_lenient_still_refuses_an_unreadable_nested_readme() {
 }
 
 #[test]
-fn an_unreadable_entry_below_a_nested_readme_is_unread_and_a_nested_collection_problem() {
+fn an_unreadable_file_below_a_collection_folder_refuses_the_lenient_load() {
     let t = checkout(&[
-        ("docs/trackers/ledgers/a/readme.md", LEDGER),
-        ("docs/trackers/ledgers/a/sub/readme.md", LEDGER),
-        (
-            "docs/trackers/ledgers/a/2026-10-01-one.md",
-            &entry("open", "", ""),
-        ),
+        ("docs/boxes/a/a/readme.md", LEDGER),
+        ("docs/boxes/a/a/2026-10-01-one.md", &entry("open", "", "")),
     ]);
-    let below = "docs/trackers/ledgers/a/sub/2026-10-01-x.md";
+    // A file in a folder below the collection is in no collection, so it is no entry file that
+    // the lenient loader may leave unread.
+    let below = "docs/boxes/a/a/sub/2026-10-01-x.md";
+    fs::create_dir_all(t.path().join(below).parent().unwrap()).unwrap();
     fs::write(t.path().join(below), [0xff, 0xfe]).unwrap();
-    let loaded = load_collection_lenient(t.path(), "a").unwrap();
-    assert_eq!(loaded.unread.len(), 1);
-    assert_eq!(loaded.unread[0].rel_path, below);
-    // It is a `NestedCollection` problem and, as the tree builds, not an `unparsed` file.
-    assert!(!loaded.node().unparsed.iter().any(|p| p == below));
-    assert!(loaded.node().entries.iter().all(|e| e.rel_path != below));
-    assert!(
-        loaded
-            .tree
-            .problems
-            .contains(&TreeProblem::NestedCollection(below.to_string())),
-        "{:?}",
-        loaded.tree.problems
-    );
+    match load_collection_lenient(t.path(), "a") {
+        Err(CollectionLoadError::Unreadable(text)) => {
+            assert!(text.starts_with(&format!("{below}: ")), "{text}");
+        }
+        other => panic!("{other:?}"),
+    }
 }
 
 #[cfg(unix)]
@@ -588,12 +563,12 @@ fn an_unreadable_entry_below_a_nested_readme_is_unread_and_a_nested_collection_p
 fn a_readme_that_links_out_of_the_root_is_unreadable() {
     let outside = checkout(&[("secret.md", LEDGER)]);
     let t = tempfile::tempdir().unwrap();
-    let dir = t.path().join("docs/trackers/ledgers/x");
+    let dir = t.path().join("docs/boxes/x/x");
     fs::create_dir_all(&dir).unwrap();
     std::os::unix::fs::symlink(outside.path().join("secret.md"), dir.join("readme.md")).unwrap();
     match load_collection(t.path(), "x") {
         Err(CollectionLoadError::Unreadable(text)) => {
-            assert!(text.contains("docs/trackers/ledgers/x/readme.md"), "{text}");
+            assert!(text.contains("docs/boxes/x/x/readme.md"), "{text}");
             assert!(
                 !text.contains(&outside.path().display().to_string()),
                 "{text}"
@@ -606,20 +581,21 @@ fn a_readme_that_links_out_of_the_root_is_unreadable() {
 #[test]
 fn a_dir_that_is_not_a_collection_is_refused() {
     let t = checkout(&[
-        ("docs/trackers/ledgers/a/readme.md", LEDGER),
-        ("docs/trackers/ledgers/a/sub/readme.md", LEDGER),
-        ("docs/trackers/ledgers/entries-only/2026-10-01-x.md", "x"),
+        ("docs/boxes/a/a/readme.md", LEDGER),
+        ("docs/boxes/a/a/sub/readme.md", LEDGER),
+        ("docs/boxes/entries-only/entries-only/2026-10-01-x.md", "x"),
         ("docs/other/readme.md", LEDGER),
     ]);
     for dir in [
         "docs/trackers/ledgers",
         "docs/trackers",
-        "docs/trackers/ledgers/a/sub",
-        "docs/trackers/ledgers/a/archive",
-        "docs/trackers/ledgers/entries-only",
-        "docs/trackers/ledgers/missing",
-        "docs/trackers/ledgers/Bad_Name",
-        "docs/trackers/ledgers/a/..",
+        "docs/boxes/a/a/sub",
+        "docs/boxes/a/a/archive",
+        "docs/boxes/entries-only/entries-only",
+        "docs/boxes/missing/missing",
+        "docs/boxes/b/Bad_Name",
+        "docs/boxes/a",
+        "docs/boxes/a/a/..",
         "docs/other",
         "",
     ] {
@@ -638,11 +614,11 @@ fn every_load_error_text_names_its_remedy() {
     // Real inner texts: a schema error and a key error each carry a `; remedy` of their own.
     let inner: Vec<String> = [
         TreeProblem::Schema {
-            rel_path: "docs/trackers/ledgers/x/readme.md".into(),
+            rel_path: "docs/boxes/x/x/readme.md".into(),
             errors: vec![SchemaError::FieldNameReserved { name: "key".into() }],
         },
         TreeProblem::Placement(PlacementError::BadKey {
-            rel_path: "docs/trackers/ledgers/x/Bad_Name.md".into(),
+            rel_path: "docs/boxes/x/x/Bad_Name.md".into(),
             error: Key::parse("Bad_Name").unwrap_err(),
         }),
     ]
@@ -654,13 +630,10 @@ fn every_load_error_text_names_its_remedy() {
         CollectionLoadError::NotFound("x".into()),
         CollectionLoadError::Ambiguous {
             key: "x".into(),
-            dirs: vec![
-                "docs/trackers/ledgers/x".into(),
-                "docs/trackers/temp/x".into(),
-            ],
+            addresses: vec![address("a/x"), address("b/x")],
         },
         CollectionLoadError::NotACollectionDir("docs".into()),
-        CollectionLoadError::Unreadable("docs/trackers/ledgers/x/readme.md: denied".into()),
+        CollectionLoadError::Unreadable("docs/boxes/x/x/readme.md: denied".into()),
         CollectionLoadError::Broken(inner),
     ];
     // No wildcard: a new variant fails to compile here until a case is added above.
@@ -687,8 +660,8 @@ fn every_load_error_text_names_its_remedy() {
 
 #[test]
 fn a_readme_with_a_reserved_field_name_is_broken_with_one_separator() {
-    let readme = "---\ntitle: T\nentry_kinds: [k]\nstatuses: {open: open, done: terminal}\ninitial_status: open\nfields:\n  status: {type: scalar}\n---\n";
-    let t = checkout(&[("docs/trackers/ledgers/x/readme.md", readme)]);
+    let readme = "---\ntitle: T\nlifetime: ledger\nentry_kinds: [k]\nstatuses: {open: open, done: terminal}\ninitial_status: open\nfields:\n  status: {type: scalar}\n---\n";
+    let t = checkout(&[("docs/boxes/x/x/readme.md", readme)]);
     let err = load_collection(t.path(), "x").unwrap_err();
     let text = err.to_string();
     assert!(
@@ -869,10 +842,10 @@ fn an_unknown_key_in_extra_is_refused_naming_the_key() {
 fn the_rendered_readme_loads_through_load_collection_dir() {
     let body = "# Frictions\n\n## Entry template\nWrite what happened.\n\n## After\nx\n";
     let text = collection_readme("Frictions", &ledger_extra(), body).unwrap();
-    let t = checkout(&[("docs/trackers/ledgers/frictions/readme.md", &text)]);
-    let loaded = load_collection_dir(t.path(), "docs/trackers/ledgers/frictions").unwrap();
-    assert_eq!(loaded.key, k("frictions"));
-    assert_eq!(loaded.lifecycle, Lifecycle::Ledger);
+    let t = checkout(&[("docs/boxes/quality/frictions/readme.md", &text)]);
+    let loaded = load_collection_dir(t.path(), "docs/boxes/quality/frictions").unwrap();
+    assert_eq!(loaded.address, address("quality/frictions"));
+    assert_eq!(loaded.schema().lifetime, Lifetime::Ledger);
     assert_eq!(loaded.schema().title, "Frictions");
     assert_eq!(loaded.schema().review_every_days, Some(30));
     assert_eq!(loaded.template.as_deref(), Some("Write what happened."));

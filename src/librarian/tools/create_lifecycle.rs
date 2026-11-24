@@ -448,12 +448,6 @@ fn place_readme(rel_path: &str) -> Result<(Placement, String)> {
              or any other file is an entry's place); give {READMES_AT}"
         )));
     }
-    if placement.archived {
-        return Err(refuse(format!(
-            "rel_path {rel} is in an archive folder, and a collection is created live and \
-             archived by moving it; give {READMES_AT}"
-        )));
-    }
     // The canonical spelling (`collection_dir` drops `.` and empty components), so the file, its
     // id and its row are the ones a reindex of it gives.
     let rel = format!("{}/readme.md", placement.collection_dir);
@@ -503,7 +497,7 @@ pub(super) async fn collection_mode(ctx: &ToolContext, a: &Args) -> Result<Value
     check_key(
         &root,
         &rel_path,
-        &placement.collection,
+        &placement.address.collection,
         KeyOwner::Collection,
     )?;
     let art = NewArtifact {
@@ -524,7 +518,7 @@ pub(super) async fn collection_mode(ctx: &ToolContext, a: &Args) -> Result<Value
         key_is_unique: true,
     };
     let mut result = write_new(ctx, a.repo.as_deref(), art, WriteMode::Exclusive).await?;
-    result["key"] = json!(placement.collection.as_str());
-    result["collection"] = json!(placement.collection.as_str());
+    result["key"] = json!(placement.address.collection.as_str());
+    result["collection"] = json!(placement.address.collection.as_str());
     Ok(result)
 }

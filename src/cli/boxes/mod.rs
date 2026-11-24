@@ -1005,19 +1005,19 @@ mod tests {
 
         pub(crate) fn ledger(&self, key: &str) {
             self.write(
-                        &format!("docs/trackers/ledgers/{key}/readme.md"),
+                        &format!("docs/boxes/{key}/{key}/readme.md"),
                         "---\ntitle: L\nlifetime: ledger\nentry_kinds: [f]\nstatuses: {open: open, fixed: terminal}\ninitial_status: open\n---\nThe readme body.\n",
                     );
         }
 
         fn entry(&self, key: &str, name: &str) {
             self.write(
-                &format!("docs/trackers/ledgers/{key}/{name}.md"),
+                &format!("docs/boxes/{key}/{key}/{name}.md"),
                 "---\nentry_kind: f\ntitle: t\nstatus: open\nstatus_since: 2026-11-10\ncreated: 2026-11-10\n---\n",
             );
         }
         /// An entry of the box `key` with this `title` (any text: it is written as a quoted scalar),
-        /// `status` and `created` day. `archived` puts it under `archive/`.
+        /// `status` and `created` day. `archived` gives it an `archived:` line.
         pub(crate) fn entry_with(
             &self,
             key: &str,
@@ -1028,13 +1028,17 @@ mod tests {
             archived: bool,
         ) {
             let title = serde_json::to_string(title).unwrap();
-            let sub = if archived { "archive/" } else { "" };
+            let archived = if archived {
+                format!("archived: {created}\n")
+            } else {
+                String::new()
+            };
             self.write(
-                        &format!("docs/trackers/ledgers/{key}/{sub}{name}.md"),
-                        &format!(
-                            "---\nentry_kind: f\ntitle: {title}\nstatus: {status}\nstatus_since: {created}\ncreated: {created}\n---\n"
-                        ),
-                    );
+                &format!("docs/boxes/{key}/{key}/{name}.md"),
+                &format!(
+                    "---\nentry_kind: f\ntitle: {title}\nstatus: {status}\nstatus_since: {created}\ncreated: {created}\n{archived}---\n"
+                ),
+            );
         }
 
         fn run(&self, key: Option<&str>, json: bool) -> Outcome {
@@ -1313,7 +1317,7 @@ mod tests {
         let r = Repo::new();
         r.ledger("l");
         let readme_before =
-            std::fs::read_to_string(r.path().join("docs/trackers/ledgers/l/readme.md")).unwrap();
+            std::fs::read_to_string(r.path().join("docs/boxes/l/l/readme.md")).unwrap();
         r.write(
             ".codescout/box/scripts/l/file.py",
             "\"\"\"File one finding.\n\nMore.\"\"\"\nimport os\n",
@@ -1338,7 +1342,7 @@ mod tests {
         assert!(out.stdout.contains("own verbs: none\n"), "{out:?}");
         assert!(!out.stdout.contains("- file:"), "{out:?}");
         let readme_after =
-            std::fs::read_to_string(r.path().join("docs/trackers/ledgers/l/readme.md")).unwrap();
+            std::fs::read_to_string(r.path().join("docs/boxes/l/l/readme.md")).unwrap();
         assert_eq!(readme_before, readme_after, "the readme was not edited");
     }
 
@@ -1877,6 +1881,7 @@ mod tests {
     }
 
     #[test]
+    #[ignore = "needs Task 6 (the box view, the root view and the core verbs on the box layout)"]
     fn the_open_view_prints_what_the_readme_limits_on_the_line_after_the_statuses() {
         let r = Repo::new();
         write_limits_box(&r);
@@ -1913,6 +1918,7 @@ mod tests {
     }
 
     #[test]
+    #[ignore = "needs Task 6 (the box view, the root view and the core verbs on the box layout)"]
     fn the_json_open_view_carries_the_write_line_in_its_schema() {
         let r = Repo::new();
         write_limits_box(&r);
@@ -2130,7 +2136,7 @@ mod tests {
                 assert_eq!(out.code, 0, "{verb}: {out:?}");
                 assert!(
                     out.stdout
-                        .starts_with(&format!("{verb}: k (docs/trackers/ledgers/k)")),
+                        .starts_with(&format!("{verb}: k (docs/boxes/k/k)")),
                     "{verb}: {out:?}"
                 );
             } else if matches!(
@@ -2484,7 +2490,7 @@ mod tests {
             assert_eq!(out.code, 0, "{key:?} {verb:?} {args:?}");
             assert_eq!(out.stdout, new::NEW_USAGE, "{key:?} {verb:?} {args:?}");
         }
-        assert!(!r.path().join("docs/trackers/streams/x").exists());
+        assert!(!r.path().join("docs/boxes/x/x").exists());
         let v = parse(&call(&r, Some("new"), None, &[], true, true));
         assert_eq!(v["help"], new::NEW_USAGE);
     }

@@ -11,6 +11,7 @@ use chrono::NaiveDate;
 use serde::{Serialize, Serializer};
 use serde_json::Value;
 
+use super::address::Address;
 use super::entry::class_of;
 use super::schema::StatusClass;
 use super::tree::LifecycleTree;
@@ -43,18 +44,18 @@ pub(super) fn key_as_str<S: Serializer>(key: &Key, s: S) -> Result<S::Ok, S::Err
     s.serialize_str(key.as_str())
 }
 
-/// The entries of the collection keyed `collection`, newest `created` first and then by key;
-/// `None` when the tree has no such collection. Archived entries (every entry of an archived
-/// collection included) are left out unless `include_archived`.
+/// The entries of the collection at `collection`, newest `created` first and then by key;
+/// `None` when the tree has no such collection. Archived entries (an `archived:` key in the
+/// frontmatter) are left out unless `include_archived`.
 pub fn rows(
     tree: &LifecycleTree,
-    collection: &Key,
+    collection: &Address,
     include_archived: bool,
 ) -> Option<Vec<EntryRow>> {
     let mut nodes = tree
         .collections
         .iter()
-        .filter(|c| &c.key == collection)
+        .filter(|c| &c.address == collection)
         .peekable();
     nodes.peek()?;
     let mut out: Vec<EntryRow> = nodes
@@ -135,6 +136,14 @@ mod tests {
     use super::*;
     use crate::librarian::identity::grammar::{self, Reference};
     use crate::librarian::lifecycle::testkit::{doc, k, LEDGER};
+
+    /// The address `<c>/<c>` of the fixtures' collection `c`.
+    fn a(c: &str) -> Address {
+        Address {
+            box_key: k(c),
+            collection: k(c),
+        }
+    }
     use crate::librarian::lifecycle::tree::LifecycleTree;
 
     /// An entry of kind `f` whose status and created dates are `created`; `extra` is more
@@ -152,10 +161,10 @@ mod tests {
     /// The markdown table of a ledger `l` holding the one entry `text`.
     fn table_of(text: &str) -> String {
         let tree = LifecycleTree::build([
-            doc("docs/trackers/ledgers/l/readme.md", LEDGER),
-            doc("docs/trackers/ledgers/l/2026-10-01-old.md", text),
+            doc("docs/boxes/l/l/readme.md", LEDGER),
+            doc("docs/boxes/l/l/2026-10-01-old.md", text),
         ]);
-        render_markdown(&rows(&tree, &k("l"), false).unwrap())
+        render_markdown(&rows(&tree, &a("l"), false).unwrap())
     }
 
     /// Unescaped `|` in one table line: a backslash escapes the character after it.
@@ -185,21 +194,25 @@ mod tests {
     #[test]
     fn rows_sort_newest_first_and_hide_the_archive_by_default() {
         let tree = LifecycleTree::build([
-            doc("docs/trackers/ledgers/l/readme.md", LEDGER),
+            doc("docs/boxes/l/l/readme.md", LEDGER),
             doc(
-                "docs/trackers/ledgers/l/2026-10-01-old.md",
+                "docs/boxes/l/l/2026-10-01-old.md",
                 &entry_created("open", "2026-10-01", ""),
             ),
             doc(
-                "docs/trackers/ledgers/l/2026-11-01-new.md",
+                "docs/boxes/l/l/2026-11-01-new.md",
                 &entry_created("open", "2026-11-01", ""),
             ),
             doc(
-                "docs/trackers/ledgers/l/archive/2026-09-01-gone.md",
-                &entry_created("fixed", "2026-09-01", "closed: 2026-09-02\n"),
+                "docs/boxes/l/l/2026-09-01-gone.md",
+                &entry_created(
+                    "fixed",
+                    "2026-09-01",
+                    "closed: 2026-09-02\narchived: 2026-09-03\n",
+                ),
             ),
         ]);
-        let l = k("l");
+        let l = a("l");
         let live: Vec<String> = rows(&tree, &l, false)
             .unwrap()
             .iter()
@@ -207,19 +220,19 @@ mod tests {
             .collect();
         assert_eq!(live, ["2026-11-01-new", "2026-10-01-old"]);
         assert_eq!(rows(&tree, &l, true).unwrap().len(), 3);
-        assert!(rows(&tree, &k("nope"), false).is_none());
+        assert!(rows(&tree, &a("nope"), false).is_none());
     }
 
     #[test]
     fn the_markdown_table_cites_each_entry_in_the_grammar() {
         let tree = LifecycleTree::build([
-            doc("docs/trackers/ledgers/l/readme.md", LEDGER),
+            doc("docs/boxes/l/l/readme.md", LEDGER),
             doc(
-                "docs/trackers/ledgers/l/2026-10-01-old.md",
+                "docs/boxes/l/l/2026-10-01-old.md",
                 &entry_created("open", "2026-10-01", ""),
             ),
         ]);
-        let md = render_markdown(&rows(&tree, &k("l"), false).unwrap());
+        let md = render_markdown(&rows(&tree, &a("l"), false).unwrap());
         assert!(md.starts_with("| Entry | Kind | Status | Created | Closed | Archived |\n"));
         assert!(md.contains("[[2026-10-01-old]] t"));
         let cites = grammar::extract(&md);
@@ -230,13 +243,13 @@ mod tests {
     fn a_row_carries_status_since_apart_from_created() {
         let d = crate::librarian::lifecycle::testkit::d;
         let tree = LifecycleTree::build([
-            doc("docs/trackers/ledgers/l/readme.md", LEDGER),
+            doc("docs/boxes/l/l/readme.md", LEDGER),
             doc(
-                "docs/trackers/ledgers/l/2026-10-01-a.md",
+                "docs/boxes/l/l/2026-10-01-a.md",
                 "---\nentry_kind: f\ntitle: t\nstatus: open\nstatus_since: 2026-10-20\ncreated: 2026-10-01\n---\n",
             ),
         ]);
-        let r = rows(&tree, &k("l"), false).unwrap();
+        let r = rows(&tree, &a("l"), false).unwrap();
         let row = &r[0];
         assert_eq!(row.status_since, d("2026-10-20"));
         assert_eq!(row.created, d("2026-10-01"));
@@ -247,9 +260,9 @@ mod tests {
     #[test]
     fn a_row_carries_the_entry_and_its_class_and_serialises() {
         let tree = LifecycleTree::build([
-            doc("docs/trackers/ledgers/l/readme.md", LEDGER),
+            doc("docs/boxes/l/l/readme.md", LEDGER),
             doc(
-                "docs/trackers/ledgers/l/2026-10-01-w.md",
+                "docs/boxes/l/l/2026-10-01-w.md",
                 &entry_created(
                     "waiting",
                     "2026-10-01",
@@ -257,11 +270,11 @@ mod tests {
                 ),
             ),
             doc(
-                "docs/trackers/ledgers/l/2026-10-02-x.md",
+                "docs/boxes/l/l/2026-10-02-x.md",
                 &entry_created("fixed", "2026-10-02", "closed: 2026-10-03\n"),
             ),
         ]);
-        let r = rows(&tree, &k("l"), false).unwrap();
+        let r = rows(&tree, &a("l"), false).unwrap();
         let (x, w) = (&r[0], &r[1]);
         assert_eq!(x.key, k("2026-10-02-x"));
         assert_eq!(
@@ -302,13 +315,13 @@ mod tests {
     #[test]
     fn table_columns_match_the_serialised_row() {
         let tree = LifecycleTree::build([
-            doc("docs/trackers/ledgers/l/readme.md", LEDGER),
+            doc("docs/boxes/l/l/readme.md", LEDGER),
             doc(
-                "docs/trackers/ledgers/l/2026-10-01-w.md",
+                "docs/boxes/l/l/2026-10-01-w.md",
                 &entry_created("waiting", "2026-10-01", ""),
             ),
         ]);
-        let row = &rows(&tree, &k("l"), false).unwrap()[0];
+        let row = &rows(&tree, &a("l"), false).unwrap()[0];
         let json = serde_json::to_value(row).unwrap();
         let mut serialised: Vec<&str> = json
             .as_object()
@@ -325,17 +338,17 @@ mod tests {
     #[test]
     fn the_table_prints_the_closed_date_and_cites_each_row() {
         let tree = LifecycleTree::build([
-            doc("docs/trackers/ledgers/l/readme.md", LEDGER),
+            doc("docs/boxes/l/l/readme.md", LEDGER),
             doc(
-                "docs/trackers/ledgers/l/2026-10-01-b.md",
+                "docs/boxes/l/l/2026-10-01-b.md",
                 &entry_created("fixed", "2026-10-01", "closed: 2026-10-04\n"),
             ),
             doc(
-                "docs/trackers/ledgers/l/2026-10-01-a.md",
+                "docs/boxes/l/l/2026-10-01-a.md",
                 &entry_created("open", "2026-10-01", ""),
             ),
         ]);
-        let r = rows(&tree, &k("l"), false).unwrap();
+        let r = rows(&tree, &a("l"), false).unwrap();
         let md = render_markdown(&r);
         assert!(md.contains("| [[2026-10-01-a]] t | f | open | 2026-10-01 |  |  |\n"));
         assert!(md.contains("| [[2026-10-01-b]] t | f | fixed | 2026-10-01 | 2026-10-04 |  |\n"));
@@ -351,83 +364,78 @@ mod tests {
     fn rows_of_one_day_sort_by_key_not_by_path() {
         // Path order puts `...-a-b.md` before `...-a.md` (`-` is 0x2D, `.` is 0x2E); key order is the opposite.
         let tree = LifecycleTree::build([
-            doc("docs/trackers/ledgers/l/readme.md", LEDGER),
+            doc("docs/boxes/l/l/readme.md", LEDGER),
             doc(
-                "docs/trackers/ledgers/l/2026-10-01-a-b.md",
+                "docs/boxes/l/l/2026-10-01-a-b.md",
                 &entry_created("open", "2026-10-01", ""),
             ),
             doc(
-                "docs/trackers/ledgers/l/2026-10-01-a.md",
+                "docs/boxes/l/l/2026-10-01-a.md",
                 &entry_created("open", "2026-10-01", ""),
             ),
         ]);
-        let r = rows(&tree, &k("l"), false).unwrap();
+        let r = rows(&tree, &a("l"), false).unwrap();
         assert_eq!(keys(&r), ["2026-10-01-a", "2026-10-01-a-b"]);
     }
 
     #[test]
     fn a_live_and_an_archived_entry_of_one_day_sort_by_key_not_by_path() {
-        // Path order puts the live `l/2026-...` before `l/archive/2026-...`; key order is the opposite.
+        // The archived entry sorts by its key among the live ones.
         let tree = LifecycleTree::build([
-            doc("docs/trackers/ledgers/l/readme.md", LEDGER),
+            doc("docs/boxes/l/l/readme.md", LEDGER),
             doc(
-                "docs/trackers/ledgers/l/2026-10-01-z.md",
+                "docs/boxes/l/l/2026-10-01-z.md",
                 &entry_created("open", "2026-10-01", ""),
             ),
             doc(
-                "docs/trackers/ledgers/l/archive/2026-10-01-a.md",
-                &entry_created("fixed", "2026-10-01", "closed: 2026-10-02\n"),
+                "docs/boxes/l/l/2026-10-01-a.md",
+                &entry_created(
+                    "fixed",
+                    "2026-10-01",
+                    "closed: 2026-10-02\narchived: 2026-10-03\n",
+                ),
             ),
         ]);
-        let r = rows(&tree, &k("l"), true).unwrap();
+        let r = rows(&tree, &a("l"), true).unwrap();
         assert_eq!(keys(&r), ["2026-10-01-a", "2026-10-01-z"]);
         assert_eq!((r[0].archived, r[1].archived), (true, false));
     }
 
     #[test]
-    fn two_nodes_with_one_collection_key_both_contribute_and_each_keeps_its_own_classes() {
-        // The same word `parked` is `blocked` in the ledger `c` and `deferred` in the stream `c`.
+    fn two_collections_of_one_name_keep_their_own_rows_and_classes() {
+        // The same word `parked` is `blocked` in the ledger `a/c` and `deferred` in the stream
+        // `b/c`.
         let ledger = "---\ntitle: L\nlifetime: ledger\nentry_kinds: [f]\nstatuses: {open: open, parked: blocked, fixed: terminal}\ninitial_status: open\nreview_every: 30d\n---\n";
         let stream = "---\ntitle: S\nlifetime: stream\nentry_kinds: [f]\nstatuses: {open: open, parked: deferred, fixed: terminal}\ninitial_status: open\nexit_when: it ships\n---\n";
         let tree = LifecycleTree::build([
-            doc("docs/trackers/ledgers/c/readme.md", ledger),
+            doc("docs/boxes/a/c/readme.md", ledger),
             doc(
-                "docs/trackers/ledgers/c/2026-10-01-p.md",
+                "docs/boxes/a/c/2026-10-01-p.md",
                 &entry_created("parked", "2026-10-01", "revisit_by: 2026-12-01\n"),
             ),
-            doc("docs/trackers/streams/c/readme.md", stream),
+            doc("docs/boxes/b/c/readme.md", stream),
             doc(
-                "docs/trackers/streams/c/2026-10-02-q.md",
+                "docs/boxes/b/c/2026-10-02-q.md",
                 &entry_created("parked", "2026-10-02", "revisit_by: 2026-12-01\n"),
             ),
         ]);
         assert_eq!(tree.collections.len(), 2);
-        let r = rows(&tree, &k("c"), false).unwrap();
-        assert_eq!(keys(&r), ["2026-10-02-q", "2026-10-01-p"]);
+        let in_box = |b: &str| Address {
+            box_key: k(b),
+            collection: k("c"),
+        };
+        let r = rows(&tree, &in_box("a"), false).unwrap();
+        assert_eq!(keys(&r), ["2026-10-01-p"]);
+        assert_eq!(r[0].class, Some(StatusClass::Blocked));
+        let r = rows(&tree, &in_box("b"), false).unwrap();
+        assert_eq!(keys(&r), ["2026-10-02-q"]);
         assert_eq!(r[0].class, Some(StatusClass::Deferred));
-        assert_eq!(r[1].class, Some(StatusClass::Blocked));
-    }
-
-    #[test]
-    fn an_archived_collection_has_no_rows_until_the_archive_is_asked_for() {
-        let tree = LifecycleTree::build([
-            doc("docs/trackers/ledgers/archive/old/readme.md", LEDGER),
-            doc(
-                "docs/trackers/ledgers/archive/old/2026-10-01-a.md",
-                &entry_created("open", "2026-10-01", ""),
-            ),
-        ]);
-        let old = k("old");
-        assert_eq!(rows(&tree, &old, false).unwrap().len(), 0);
-        let all = rows(&tree, &old, true).unwrap();
-        assert_eq!(all.len(), 1);
-        assert!(all[0].archived);
     }
 
     #[test]
     fn an_empty_collection_renders_the_header_only() {
-        let tree = LifecycleTree::build([doc("docs/trackers/ledgers/l/readme.md", LEDGER)]);
-        let r = rows(&tree, &k("l"), false).unwrap();
+        let tree = LifecycleTree::build([doc("docs/boxes/l/l/readme.md", LEDGER)]);
+        let r = rows(&tree, &a("l"), false).unwrap();
         assert!(r.is_empty());
         let md = render_markdown(&r);
         assert_eq!(md.lines().count(), 2);
@@ -507,17 +515,21 @@ mod tests {
     #[test]
     fn the_archived_column_prints_yes_for_an_archived_row() {
         let tree = LifecycleTree::build([
-            doc("docs/trackers/ledgers/l/readme.md", LEDGER),
+            doc("docs/boxes/l/l/readme.md", LEDGER),
             doc(
-                "docs/trackers/ledgers/l/2026-10-02-live.md",
+                "docs/boxes/l/l/2026-10-02-live.md",
                 &entry_created("open", "2026-10-02", ""),
             ),
             doc(
-                "docs/trackers/ledgers/l/archive/2026-10-01-gone.md",
-                &entry_created("fixed", "2026-10-01", "closed: 2026-10-03\n"),
+                "docs/boxes/l/l/2026-10-01-gone.md",
+                &entry_created(
+                    "fixed",
+                    "2026-10-01",
+                    "closed: 2026-10-03\narchived: 2026-10-04\n",
+                ),
             ),
         ]);
-        let md = render_markdown(&rows(&tree, &k("l"), true).unwrap());
+        let md = render_markdown(&rows(&tree, &a("l"), true).unwrap());
         let lines: Vec<&str> = md.lines().collect();
         assert_eq!(
             lines[..2],
@@ -542,7 +554,7 @@ mod tests {
     #[test]
     #[ignore = "reads this repository's tracked markdown and prints; run by hand with --nocapture"]
     fn census_of_this_repo_under_the_lifecycle_model() {
-        use crate::librarian::lifecycle::layout::{place, Lifecycle, TRACKERS_DIR};
+        use crate::librarian::lifecycle::layout::{place, BOXES_DIR};
         use crate::librarian::lifecycle::tree::{DocInput, TreeProblem};
         use std::collections::BTreeMap;
 
@@ -564,7 +576,7 @@ mod tests {
             .collect();
 
         // Only files below the tracker root can be placed; the others are not read.
-        let prefix = format!("{TRACKERS_DIR}/");
+        let prefix = format!("{BOXES_DIR}/");
         let (mut docs, mut unreadable, mut flat_legacy, mut other_legacy) = (Vec::new(), 0, 0, 0);
         for p in paths.iter().filter(|p| p.starts_with(&prefix)) {
             if place(p).is_none() {
@@ -587,14 +599,15 @@ mod tests {
 
         let mut per_lifecycle: BTreeMap<&str, usize> = BTreeMap::new();
         for c in &tree.collections {
-            *per_lifecycle.entry(c.lifecycle.dir_name()).or_default() += 1;
+            *per_lifecycle.entry(c.schema.lifetime.name()).or_default() += 1;
         }
         let entries: usize = tree.collections.iter().map(|c| c.entries.len()).sum();
         let mut problems: BTreeMap<&str, usize> = BTreeMap::new();
         for p in &tree.problems {
             let name = match p {
                 TreeProblem::Placement(_) => "Placement",
-                TreeProblem::NestedCollection(_) => "NestedCollection",
+                TreeProblem::BoxReadme { .. } => "BoxReadme",
+                TreeProblem::EmptyBox { .. } => "EmptyBox",
                 TreeProblem::DuplicateReadme(_) => "DuplicateReadme",
                 TreeProblem::OrphanEntry(_) => "OrphanEntry",
                 TreeProblem::Schema { .. } => "Schema",
@@ -606,20 +619,16 @@ mod tests {
 
         println!("census: tracked .md files: {}", paths.len());
         println!("census: read {read} document(s) under {prefix} ({unreadable} unreadable)");
-        for lifecycle in [Lifecycle::Ledger, Lifecycle::Stream, Lifecycle::Temp] {
-            let n = per_lifecycle
-                .get(lifecycle.dir_name())
-                .copied()
-                .unwrap_or(0);
-            println!("census: collections in {}: {n}", lifecycle.dir_name());
+        for (lifetime, n) in &per_lifecycle {
+            println!("census: {lifetime} collections: {n}");
         }
         println!("census: entries: {entries}");
         println!("census: tree problems: {}", tree.problems.len());
         for (name, n) in &problems {
             println!("census:   {name}: {n}");
         }
-        println!("census: legacy docs/trackers/*.md outside the lifecycle folders: {flat_legacy}");
-        println!("census: legacy files below docs/trackers/<subfolder>/ outside the lifecycle folders: {other_legacy}");
+        println!("census: files directly in {prefix}: {flat_legacy}");
+        println!("census: box readmes and misplaced files below {prefix}: {other_legacy}");
         assert!(read > 0, "the walk read no document");
     }
 }

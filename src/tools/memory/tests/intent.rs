@@ -927,7 +927,7 @@ mod with_a_doc_tool {
                 json!({
                     "action": "create",
                     "kind": "collection",
-                    "rel_path": "docs/trackers/ledgers/notes/readme.md",
+                    "rel_path": "docs/boxes/notes/notes/readme.md",
                     "title": "Box notes",
                     "extra": {
                         "lifetime": "ledger",
@@ -1457,7 +1457,7 @@ mod with_a_doc_tool {
                 );
             }
         }
-        let dir = root.join("docs/trackers/ledgers/notes");
+        let dir = root.join("docs/boxes/notes/notes");
         let files: Vec<_> = std::fs::read_dir(&dir).unwrap().collect();
         assert_eq!(files.len(), 1, "only the readme: nothing was written");
 
@@ -1497,7 +1497,7 @@ mod with_a_doc_tool {
         let pinned = call_ctx(agent, Some(main.clone()));
         make_notes_box(&pinned).await;
         // The box is committed on the branch too: the worktree holds the same readme.
-        let readme = "docs/trackers/ledgers/notes/readme.md";
+        let readme = "docs/boxes/notes/notes/readme.md";
         std::fs::create_dir_all(wt.join(readme).parent().unwrap()).unwrap();
         std::fs::copy(main.join(readme), wt.join(readme)).unwrap();
         (tmp, main, wt, session, pinned)
@@ -1505,7 +1505,7 @@ mod with_a_doc_tool {
 
     /// The files of the box folder under `root`, sorted.
     fn box_files(root: &std::path::Path) -> Vec<String> {
-        let mut names: Vec<String> = std::fs::read_dir(root.join("docs/trackers/ledgers/notes"))
+        let mut names: Vec<String> = std::fs::read_dir(root.join("docs/boxes/notes/notes"))
             .map(|dir| {
                 dir.map(|e| e.unwrap().file_name().to_string_lossy().into_owned())
                     .collect()
@@ -1675,8 +1675,8 @@ mod with_a_doc_tool {
         assert_worktree_refusal("now", &main, now);
     }
     /// The path of the committed entry "Lock wait" of the box `notes`, relative to a checkout.
-    const LOCK_WAIT: &str = "docs/trackers/ledgers/notes/2026-11-01-lock-wait.md";
-    const NOTES_README: &str = "docs/trackers/ledgers/notes/readme.md";
+    const LOCK_WAIT: &str = "docs/boxes/notes/notes/2026-11-01-lock-wait.md";
+    const NOTES_README: &str = "docs/boxes/notes/notes/readme.md";
 
     /// A linked worktree of an opted-in checkout (E6a-R7): the main checkout commits the box
     /// `notes` and the entry "Lock wait", the worktree holds the same files, and the session is in
@@ -1837,7 +1837,7 @@ mod with_a_doc_tool {
     async fn box_reads_in_a_linked_worktree_see_the_worktrees_folder() {
         let (_tmp, main, wt, session) = opted_in_worktree(false, false).await;
         std::fs::write(
-            wt.join("docs/trackers/ledgers/notes/2026-11-02-wt-only.md"),
+            wt.join("docs/boxes/notes/notes/2026-11-02-wt-only.md"),
             "---\nentry_kind: finding\ntitle: Worktree only\nstatus: open\n\
              status_since: 2026-11-02\ncreated: 2026-11-02\n---\nbody\n",
         )
@@ -1856,7 +1856,7 @@ mod with_a_doc_tool {
         assert_eq!(listed["count"], json!(2), "{listed}");
         assert!(
             !main
-                .join("docs/trackers/ledgers/notes/2026-11-02-wt-only.md")
+                .join("docs/boxes/notes/notes/2026-11-02-wt-only.md")
                 .exists(),
             "the main checkout does not hold it"
         );

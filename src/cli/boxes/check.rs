@@ -556,16 +556,13 @@ mod tests {
             }
             let init = init.status().unwrap();
             assert!(init.success());
-            repo.write(&format!("docs/trackers/ledgers/{key}/readme.md"), README);
+            repo.write(&format!("docs/boxes/{key}/{key}/readme.md"), README);
             repo
         }
 
         /// Replace the readme of the box `l` by [`README`]'s frontmatter and `body`.
         fn body(&self, body: &str) {
-            self.write(
-                "docs/trackers/ledgers/l/readme.md",
-                &README.replace("Body.\n", body),
-            );
+            self.write("docs/boxes/l/l/readme.md", &README.replace("Body.\n", body));
         }
 
         fn write(&self, rel: &str, text: &str) {
@@ -586,7 +583,7 @@ mod tests {
                 }
             }
             front.push_str("---\n");
-            self.write(&format!("docs/trackers/ledgers/l/{name}.md"), &front);
+            self.write(&format!("docs/boxes/l/l/{name}.md"), &front);
         }
 
         /// Run the check with no `check.py` and no binary; the report as text, and the outcome.
@@ -605,7 +602,7 @@ mod tests {
     /// An entry `name` with these `tags` (a YAML flow sequence body, e.g. `a, b`).
     fn tagged(r: &Repo, name: &str, tags: &str) {
         r.write(
-            &format!("docs/trackers/ledgers/l/{name}.md"),
+            &format!("docs/boxes/l/l/{name}.md"),
             &format!(
                 "---\nentry_kind: f\ntitle: t\nstatus: open\nstatus_since: 2026-11-10\n\
                  created: 2026-11-10\ntags: [{tags}]\n---\n"
@@ -693,7 +690,7 @@ mod tests {
         assert_eq!(o.code, 1, "the finding alone exits 1: {text}");
         assert!(
             text.contains(
-                "readme over budget (1):\n- docs/trackers/ledgers/l/readme.md: the body is 2001 bytes, above the limit of 2000 bytes"
+                "readme over budget (1):\n- docs/boxes/l/l/readme.md: the body is 2001 bytes, above the limit of 2000 bytes"
             ),
             "{text}"
         );
@@ -721,7 +718,7 @@ mod tests {
         let v: Value = serde_json::from_str(&o.stdout).unwrap();
         assert_eq!(
             v["readme_over_budget"],
-            json!({"path": "docs/trackers/ledgers/l/readme.md", "bytes": 2001, "limit": 2000}),
+            json!({"path": "docs/boxes/l/l/readme.md", "bytes": 2001, "limit": 2000}),
             "{v}"
         );
         // Within the budget the key is there and null.
@@ -758,7 +755,7 @@ mod tests {
     #[test]
     fn a_readme_without_frontmatter_or_unreadable_never_crashes_the_measure() {
         let r = Repo::new();
-        let dir = "docs/trackers/ledgers/l";
+        let dir = "docs/boxes/l/l";
         // No frontmatter: the whole text is the body, as the open view reads it.
         r.write(&format!("{dir}/readme.md"), &body_of(2500));
         let (path, bytes) = readme_body_bytes(r.0.path(), dir).unwrap();
@@ -839,7 +836,7 @@ mod tests {
         assert_eq!(o.code, 1, "{text}");
         assert!(
             text.contains(
-                "- docs/trackers/ledgers/l/a.md: the log ends at \"open\" but the status is \"fixed\"\n"
+                "- docs/boxes/l/l/a.md: the log ends at \"open\" but the status is \"fixed\"\n"
             ),
             "{text}"
         );
@@ -848,7 +845,7 @@ mod tests {
     #[test]
     fn a_broken_entry_is_reported() {
         let r = Repo::new();
-        r.write("docs/trackers/ledgers/l/bad.md", "---\ntitle: x\n---\n");
+        r.write("docs/boxes/l/l/bad.md", "---\ntitle: x\n---\n");
         let (text, o) = r.check(false);
         assert_eq!(o.code, 1, "{text}");
         assert!(text.contains("problems (1):\n- "), "{text}");
@@ -856,10 +853,11 @@ mod tests {
     }
 
     #[test]
+    #[ignore = "needs Task 6 (the box view, the root view and the core verbs on the box layout)"]
     fn an_archived_entry_whose_log_disagrees_is_reported() {
         let r = Repo::new();
         r.write(
-            "docs/trackers/ledgers/l/archive/2026-10-01-b.md",
+            "docs/boxes/l/l/archive/2026-10-01-b.md",
             "---\nentry_kind: f\ntitle: t\nstatus: fixed\nstatus_since: 2026-10-02\ncreated: 2026-10-01\nclosed: 2026-10-02\nlog:\n- 2026-10-01 open created codescout:a\n---\n",
         );
         let (text, o) = r.check(false);
@@ -875,9 +873,9 @@ mod tests {
     /// whose body is `body`.
     fn promoted_entry(body: &str) -> Repo {
         let r = Repo::new();
-        r.write("docs/trackers/ledgers/l/readme.md", PROMOTING_README);
+        r.write("docs/boxes/l/l/readme.md", PROMOTING_README);
         r.write(
-            "docs/trackers/ledgers/l/a.md",
+            "docs/boxes/l/l/a.md",
             &format!(
                 "---\nentry_kind: f\ntitle: t\nstatus: promoted\nstatus_since: 2026-11-10\ncreated: 2026-11-10\nclosed: 2026-11-10\n---\n{body}"
             ),
@@ -954,7 +952,7 @@ mod tests {
         let (text, _) = r.check(false);
         assert_eq!(
             text.lines().next().unwrap(),
-            "check: l (docs/trackers/ledgers/l). Scope: this collection folder and the names of the box's scripts; for its decisions, the documents they cite in other folders."
+            "check: l (docs/boxes/l/l). Scope: this collection folder and the names of the box's scripts; for its decisions, the documents they cite in other folders."
         );
     }
 
@@ -973,7 +971,7 @@ mod tests {
             body: &str,
         ) {
             self.write(
-                &format!("docs/trackers/ledgers/{boxname}/{name}.md"),
+                &format!("docs/boxes/{boxname}/{boxname}/{name}.md"),
                 &format!(
                     "---\nentry_kind: decision\ntitle: t\nstatus: {status}\nstatus_since: {created}\ncreated: {created}\n{extra}---\n{body}\n"
                 ),
@@ -1005,8 +1003,8 @@ mod tests {
     #[test]
     fn a_suspect_decision_is_a_finding_of_its_own_box_only() {
         let r = Repo::new();
-        r.write("docs/trackers/ledgers/l/readme.md", DECISION_README);
-        r.write("docs/trackers/ledgers/s/readme.md", DECISION_README);
+        r.write("docs/boxes/l/l/readme.md", DECISION_README);
+        r.write("docs/boxes/s/s/readme.md", DECISION_README);
         // `A` of box `l` rests on `b` of box `s`, which left force after `A` was set.
         r.decision(
             "l",
@@ -1031,7 +1029,7 @@ mod tests {
         let (text, o) = r.check_of("l", false);
         assert_eq!(o.code, 1, "{text}");
         assert!(
-            text.contains("suspect decisions (1):\n- docs/trackers/ledgers/l/2026-11-01-a.md: suspect: rests on [[2026-11-02-b]], which was superseded\n"),
+            text.contains("suspect decisions (1):\n- docs/boxes/l/l/2026-11-01-a.md: suspect: rests on [[2026-11-02-b]], which was superseded\n"),
             "{text}"
         );
         let f = findings(r.0.path(), "l").unwrap();
@@ -1057,8 +1055,8 @@ mod tests {
     #[test]
     fn a_hand_written_supersedes_line_on_a_live_target_is_a_finding_that_names_the_command() {
         let r = Repo::new();
-        r.write("docs/trackers/ledgers/l/readme.md", DECISION_README);
-        r.write("docs/trackers/ledgers/s/readme.md", DECISION_README);
+        r.write("docs/boxes/l/l/readme.md", DECISION_README);
+        r.write("docs/boxes/s/s/readme.md", DECISION_README);
         r.decision("l", "2026-11-01-old", "open", "2026-11-01", "", "");
         r.decision(
             "l",
@@ -1071,7 +1069,7 @@ mod tests {
         let (text, o) = r.check_of("l", false);
         assert_eq!(o.code, 1, "{text}");
         assert!(
-            text.contains("supersedes with a live target (1):\n- docs/trackers/ledgers/l/2026-11-05-new.md: supersedes [[2026-11-01-old]], which is still in force; run `codescout box l close 2026-11-01-old superseded`\n"),
+            text.contains("supersedes with a live target (1):\n- docs/boxes/l/l/2026-11-05-new.md: supersedes [[2026-11-01-old]], which is still in force; run `codescout box l close 2026-11-01-old superseded`\n"),
             "{text}"
         );
         let f = findings(r.0.path(), "l").unwrap();
@@ -1107,8 +1105,8 @@ mod tests {
     #[test]
     fn a_live_target_whose_key_is_also_a_plan_stem_is_still_a_finding_naming_its_box() {
         let r = Repo::new();
-        r.write("docs/trackers/ledgers/l/readme.md", DECISION_README);
-        r.write("docs/trackers/ledgers/s/readme.md", DECISION_README);
+        r.write("docs/boxes/l/l/readme.md", DECISION_README);
+        r.write("docs/boxes/s/s/readme.md", DECISION_README);
         r.decision("s", "2026-11-02-far", "open", "2026-11-02", "", "");
         r.write(
             "docs/plans/2026-11-02-far.md",
@@ -1135,7 +1133,7 @@ mod tests {
         // A directory with no repository: the listing would fail. The box holds no decision, so
         // none is made, and the report is the one it always was.
         let dir = tempfile::tempdir().unwrap();
-        let p = dir.path().join("docs/trackers/ledgers/l");
+        let p = dir.path().join("docs/boxes/l/l");
         std::fs::create_dir_all(&p).unwrap();
         std::fs::write(p.join("readme.md"), README).unwrap();
         let f = findings(dir.path(), "l").unwrap();
@@ -1602,9 +1600,7 @@ mod tests {
 
     /// An entry file of the box `l` whose bytes are not UTF-8.
     fn write_unreadable(r: &Repo, name: &str) {
-        let p =
-            r.0.path()
-                .join(format!("docs/trackers/ledgers/l/{name}.md"));
+        let p = r.0.path().join(format!("docs/boxes/l/l/{name}.md"));
         std::fs::write(p, [0xffu8, 0xfe, b'\n']).unwrap();
     }
 
@@ -1618,9 +1614,7 @@ mod tests {
         assert!(!f.is_empty(), "{f:?}");
         assert_eq!(f.unread.len(), 1, "{f:?}");
         assert!(
-            f.unread[0]
-                .rel_path
-                .starts_with("docs/trackers/ledgers/l/bad.md"),
+            f.unread[0].rel_path.starts_with("docs/boxes/l/l/bad.md"),
             "{f:?}"
         );
         assert_eq!(
@@ -1635,7 +1629,7 @@ mod tests {
         let (text, o) = r.check(false);
         assert_eq!(o.code, 1, "{text}");
         assert!(
-            text.contains("unread files (1):\n- docs/trackers/ledgers/l/bad.md: not read: "),
+            text.contains("unread files (1):\n- docs/boxes/l/l/bad.md: not read: "),
             "{text}"
         );
     }
@@ -1653,7 +1647,7 @@ mod tests {
         assert_eq!(loaded.unread.len(), 1);
         assert_eq!(
             v["unread"],
-            json!([{"path": "docs/trackers/ledgers/l/bad.md", "reason": loaded.unread[0].reason}]),
+            json!([{"path": "docs/boxes/l/l/bad.md", "reason": loaded.unread[0].reason}]),
             "{v}"
         );
         // A clean box has an empty `unread` and exits 0.

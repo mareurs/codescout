@@ -3091,7 +3091,7 @@ mod tests {
     #[test]
     fn insert_and_create_exclusive_on_a_planted_file_leaves_the_file_and_deletes_only_its_row() {
         let tmp = TempDir::new().unwrap();
-        let full = tmp.path().join("docs/trackers/ledgers/d/pick-x.md");
+        let full = tmp.path().join("docs/boxes/d/d/pick-x.md");
         std::fs::create_dir_all(full.parent().unwrap()).unwrap();
         std::fs::write(&full, "planted bytes").unwrap();
         let cat = Catalog::open_in_memory().unwrap();
@@ -3116,7 +3116,7 @@ mod tests {
     #[test]
     fn insert_and_create_exclusive_on_an_existing_row_leaves_file_and_row_untouched() {
         let tmp = TempDir::new().unwrap();
-        let full = tmp.path().join("docs/trackers/ledgers/d/pick-x.md");
+        let full = tmp.path().join("docs/boxes/d/d/pick-x.md");
         let cat = Catalog::open_in_memory().unwrap();
         let first = exclusive_row(&full, "winner bytes", 1000);
         insert_and_create_exclusive(&cat, &first, &full, "winner bytes").unwrap();
@@ -3145,7 +3145,7 @@ mod tests {
     #[test]
     fn insert_and_create_exclusive_on_a_row_without_a_file_creates_no_file() {
         let tmp = TempDir::new().unwrap();
-        let full = tmp.path().join("docs/trackers/ledgers/d/pick-x.md");
+        let full = tmp.path().join("docs/boxes/d/d/pick-x.md");
         let cat = Catalog::open_in_memory().unwrap();
         let stale = exclusive_row(&full, "old bytes", 1000);
         artifact::upsert(&cat, &stale).unwrap();
@@ -3245,7 +3245,7 @@ mod tests {
         let tmp = TempDir::new().unwrap();
         let ctx = mk_ctx(tmp.path().to_path_buf());
         let extra = Default::default();
-        let rel = "docs/trackers/ledgers/d/pick-x.md";
+        let rel = "docs/boxes/d/d/pick-x.md";
 
         let v = write_new(
             &ctx,
@@ -3274,7 +3274,7 @@ mod tests {
         let tmp = TempDir::new().unwrap();
         let ctx = mk_ctx(tmp.path().to_path_buf());
         let extra = Default::default();
-        let rel = "docs/trackers/ledgers/d/pick-x.md";
+        let rel = "docs/boxes/d/d/pick-x.md";
         let full = tmp.path().join(rel);
         let stale = exclusive_row(&full, "old bytes", 1000);
         artifact::upsert(&ctx.catalog.lock(), &stale).unwrap();
@@ -3377,7 +3377,7 @@ mod tests {
         let err = write_new(
             &ctx,
             Some("r"),
-            rendered_artifact("docs/trackers/ledgers/d/pick-x.md", ENTRY_BYTES, &extra),
+            rendered_artifact("docs/boxes/d/d/pick-x.md", ENTRY_BYTES, &extra),
             WriteMode::Exclusive,
         )
         .await

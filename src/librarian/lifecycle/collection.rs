@@ -2,8 +2,9 @@
 //!
 //! `scan::load_docs` reads the whole checkout through git; a tool that works on one collection
 //! must not pay for that, nor fail on a file of another collection. `load_collection_dir` reads
-//! the files of one folder (the `archive/` below it included) through the read door, builds a
-//! [`LifecycleTree`] from those files alone, and hands back the collection with that tree.
+//! the files of one folder through the read door, builds a [`LifecycleTree`] from those files
+//! alone, and hands back the collection with that tree. [`resolve`] turns a target (an address
+//! `<box>/<collection>` or a bare collection name) into the address of one collection.
 //!
 //! The folder is walked with `std::fs`, not git, so it works from any checkout root, a worktree
 //! included. A subfolder that is a symbolic link is not entered; a file that is one is offered to
@@ -14,12 +15,14 @@ use std::path::Path;
 
 use serde_json::Value;
 
-use super::layout::{place, Lifecycle, Role, TRACKERS_DIR};
+use super::address::{parse_target, Address, Target};
+use super::box_folder::{collection_addresses, has_readme};
+use super::layout::{place, Role};
 use super::schema::{parse_schema, CollectionSchema, SchemaError, SCHEMA_KEYS};
 use super::tree::{CollectionNode, DocInput, LifecycleTree, TreeProblem};
 use super::write::entry_template;
 use crate::librarian::frontmatter::{self, Frontmatter};
-use crate::librarian::identity::key::{components, folder_of, is_folder_index, Key};
+use crate::librarian::identity::key::{components, folder_of, is_folder_index};
 use crate::librarian::read_door::{self, ReadError};
 
 /// An entry file of a collection that the lenient loaders could not read.
@@ -37,11 +40,9 @@ pub struct Unread {
 enum Mode {
     /// Any unreadable file refuses the load.
     Strict,
-    /// An unreadable entry file (live or archived, as `place` classes it) is loaded with empty
-    /// text and named in `LoadedCollection::unread`; an unreadable folder index (a readme, a
-    /// nested one included) or a folder that cannot be listed refuses the load. An entry file of
-    /// the collection folder is then in `node().unparsed`; one below a nested readme is a
-    /// `NestedCollection` problem and is not in `unparsed`. Either way it is in `unread`.
+    /// An unreadable entry file (as `place` classes it) is loaded with empty text and named in
+    /// `LoadedCollection::unread`, and is in `node().unparsed`; an unreadable readme, any other
+    /// unreadable file, or a folder that cannot be listed refuses the load.
     Lenient,
 }
 
@@ -52,19 +53,17 @@ pub struct LoadedCollection {
     /// `problems` are the folder's (an entry that does not parse, a second readme) and do not
     /// keep the collection from loading.
     pub tree: LifecycleTree,
-    pub key: Key,
-    pub lifecycle: Lifecycle,
+    pub address: Address,
     /// Repo-relative folder of the collection, `/`-separated, no trailing slash.
     pub dir: String,
     /// The `## Entry template` section of the readme, when it has a non-empty one.
     pub template: Option<String>,
     /// The entry files that could not be read, in path order. Always empty from the strict
     /// loaders, which refuse the collection instead; the lenient loaders put each such file in
-    /// the tree with empty text and name it here. An entry file of the collection folder is in
-    /// `node().unparsed`; one below a nested readme is a `NestedCollection` problem of the tree
-    /// and is not in `unparsed`. The loader drops the missing-fields problem that the empty text
-    /// of an unread file would give; the problems that come from the file's name stay (an unread
-    /// entry whose name is not a valid key still has its `Placement` problem).
+    /// the tree with empty text, in `node().unparsed`, and name it here. The loader drops the
+    /// missing-fields problem that the empty text of an unread file would give; the problems that
+    /// come from the file's name stay (an unread entry whose name is not a valid key still has
+    /// its `Placement` problem).
     pub unread: Vec<Unread>,
 }
 
@@ -86,17 +85,21 @@ impl LoadedCollection {
 /// Why a collection could not be loaded. Each text is `<problem>; <remedy>`.
 #[derive(Debug, thiserror::Error)]
 pub enum CollectionLoadError {
-    /// The key is no key: refused before anything is read.
-    #[error("{0:?} is not a collection key (lowercase letters and digits, a single '-' between runs); pass the key of a collection, such as `frictions`")]
+    /// The target is neither an address `<box>/<collection>` nor a bare name: refused before
+    /// anything is read.
+    #[error("{0:?} names no collection; pass <box>/<collection> or a bare collection name, lowercase letters and digits with a single '-' between runs, such as `quality/bugs` or `bugs`")]
     BadKey(String),
-    /// No live folder holds a readme for the key.
-    #[error("no collection {0:?} has a readme in docs/trackers/ledgers, streams or temp; pass the key of an existing collection, or the folder of an archived one")]
+    /// No collection folder with a readme answers to the target.
+    #[error("no collection {0:?} has a readme under docs/boxes/<box>/; pass the address or the name of an existing collection, as `codescout box` lists them")]
     NotFound(String),
-    /// Two or more live folders hold a readme for the key; `dirs` are sorted.
-    #[error("the key {key:?} names {} collections ({}); pass the folder of the one you mean", .dirs.len(), .dirs.join(", "))]
-    Ambiguous { key: String, dirs: Vec<String> },
+    /// A bare name that two or more boxes hold; `addresses` are sorted.
+    #[error("{key:?} names {} collections ({}); pass the address of the one you mean", .addresses.len(), .addresses.iter().map(ToString::to_string).collect::<Vec<_>>().join(", "))]
+    Ambiguous {
+        key: String,
+        addresses: Vec<Address>,
+    },
     /// The folder is not the folder of a collection readme, or holds none.
-    #[error("{0:?} is not the folder of a collection readme; give a folder such as docs/trackers/ledgers/<key> that holds a readme.md")]
+    #[error("{0:?} is not the folder of a collection readme; give a folder such as docs/boxes/<box>/<collection> that holds a readme.md")]
     NotACollectionDir(String),
     /// A file of the folder, or the folder, could not be read: `<path>: <reason>`.
     #[error(
@@ -108,76 +111,68 @@ pub enum CollectionLoadError {
     Broken(Vec<String>),
 }
 
-/// The three live lifecycle folders, in the order their names sort.
-const LIFECYCLES: [Lifecycle; 3] = [Lifecycle::Ledger, Lifecycle::Stream, Lifecycle::Temp];
-
-/// True when `dir` (repo-relative) holds a readme, whatever its case, directly in it.
-fn has_readme(root: &Path, dir: &str) -> bool {
-    let Ok(read) = std::fs::read_dir(root.join(dir)) else {
-        return false;
-    };
-    read.flatten().any(|e| {
-        e.file_name().to_str().is_some_and(is_folder_index)
-            && e.file_type().is_ok_and(|t| !t.is_dir())
-    })
+/// The address `target` names: an address `<box>/<collection>` whose folder holds a readme, or
+/// the one collection a bare name names. A bare name two boxes hold is `Ambiguous` and lists
+/// both addresses; an address always resolves to itself, whatever its bare name would do.
+pub fn resolve(root: &Path, target: &str) -> Result<Address, CollectionLoadError> {
+    match parse_target(target).map_err(|_| CollectionLoadError::BadKey(target.to_string()))? {
+        Target::Address(address) => {
+            if has_readme(&root.join(address.dir())) {
+                Ok(address)
+            } else {
+                Err(CollectionLoadError::NotFound(target.to_string()))
+            }
+        }
+        Target::Bare(name) => {
+            let mut found: Vec<Address> = collection_addresses(root)
+                .into_iter()
+                .filter(|a| a.collection == name)
+                .collect();
+            match found.len() {
+                0 => Err(CollectionLoadError::NotFound(target.to_string())),
+                1 => Ok(found.remove(0)),
+                _ => Err(CollectionLoadError::Ambiguous {
+                    key: target.to_string(),
+                    addresses: found,
+                }),
+            }
+        }
+    }
 }
 
-/// Load the live collection `key`: the folder `docs/trackers/<lifecycle>/<key>/` that holds a
-/// readme, in `ledgers`, `streams` or `temp` under `root`. An archived collection is not looked
-/// for: name it by folder with [`load_collection_dir`].
+/// Load the collection `target` names (see [`resolve`]): `docs/boxes/<box>/<collection>/`.
 ///
-/// The key is checked before any file is touched. Any file that cannot be read refuses the load:
-/// this is the loader for a writer, which must see every file. A reader that can work without an
-/// unreadable entry file uses [`load_collection_lenient`].
-pub fn load_collection(root: &Path, key: &str) -> Result<LoadedCollection, CollectionLoadError> {
-    load_collection_in(root, key, Mode::Strict)
+/// The target is checked before any file is touched. Any file that cannot be read refuses the
+/// load: this is the loader for a writer, which must see every file. A reader that can work
+/// without an unreadable entry file uses [`load_collection_lenient`].
+pub fn load_collection(root: &Path, target: &str) -> Result<LoadedCollection, CollectionLoadError> {
+    load_collection_in(root, target, Mode::Strict)
 }
 
 /// [`load_collection`] for a reader: an entry file that cannot be read does not refuse the
-/// load. It is in the tree with empty text and named, with the reason, in `unread`: an entry file
-/// of the collection folder is also in `node().unparsed`, one below a nested readme is a
-/// `NestedCollection` problem and not in `unparsed`. An unreadable readme (a nested one
-/// included), an unreadable file that `place` does not class as an entry file, and a folder that
-/// cannot be listed still refuse the load.
+/// load. It is in the tree with empty text, in `node().unparsed`, and named, with the reason, in
+/// `unread`. An unreadable readme, an unreadable file that `place` does not class as an entry
+/// file, and a folder that cannot be listed still refuse the load.
 pub fn load_collection_lenient(
     root: &Path,
-    key: &str,
+    target: &str,
 ) -> Result<LoadedCollection, CollectionLoadError> {
-    load_collection_in(root, key, Mode::Lenient)
+    load_collection_in(root, target, Mode::Lenient)
 }
 
 fn load_collection_in(
     root: &Path,
-    key: &str,
+    target: &str,
     mode: Mode,
 ) -> Result<LoadedCollection, CollectionLoadError> {
-    let parsed = Key::parse(key).map_err(|_| CollectionLoadError::BadKey(key.to_string()))?;
-    let dirs = live_dirs(root, &parsed);
-    match dirs.len() {
-        0 => Err(CollectionLoadError::NotFound(key.to_string())),
-        1 => load_collection_dir_in(root, &dirs[0], mode),
-        _ => Err(CollectionLoadError::Ambiguous {
-            key: key.to_string(),
-            dirs,
-        }),
-    }
+    let address = resolve(root, target)?;
+    load_collection_dir_in(root, &address.dir(), mode)
 }
 
-/// The live folders (repo-relative, sorted) that hold a readme for `key`.
-pub(crate) fn live_dirs(root: &Path, key: &Key) -> Vec<String> {
-    let mut dirs: Vec<String> = LIFECYCLES
-        .iter()
-        .map(|l| format!("{TRACKERS_DIR}/{}/{key}", l.dir_name()))
-        .filter(|dir| has_readme(root, dir))
-        .collect();
-    dirs.sort();
-    dirs
-}
-
-/// Whether a live folder holds a readme for `key`: the test [`load_collection`] makes before it
-/// reads an entry, without reading one. A key that does not parse names no collection.
-pub fn is_live_collection(root: &Path, key: &str) -> bool {
-    Key::parse(key).is_ok_and(|parsed| !live_dirs(root, &parsed).is_empty())
+/// Whether `target` names one collection: the test [`load_collection`] makes before it reads an
+/// entry, without reading one. A target that does not parse, or that is ambiguous, names none.
+pub fn is_live_collection(root: &Path, target: &str) -> bool {
+    resolve(root, target).is_ok()
 }
 
 /// The text of a read error without the machine's paths, on one line with no `; ` in it (the
@@ -281,7 +276,7 @@ fn read_docs(
 }
 
 /// Load the collection whose folder is `dir` (repo-relative; `\` is read as `/`, a trailing
-/// separator is dropped): live or archived, whatever `layout::place` calls the folder's readme.
+/// separator is dropped): `docs/boxes/<box>/<collection>`, as `layout::place` reads it.
 ///
 /// Only the files below `dir` are read. A problem with an entry, or a second readme, is in
 /// `tree.problems` and does not fail the load; a readme that gives no collection is `Broken`.
@@ -314,7 +309,7 @@ fn load_collection_dir_in(
         _ => return Err(not_a_collection()),
     };
     let dir = placement.collection_dir.clone();
-    if !has_readme(root, &dir) {
+    if !has_readme(&root.join(&dir)) {
         return Err(not_a_collection());
     }
     let (docs, unread) = read_docs(root, &dir, mode)?;
@@ -326,6 +321,13 @@ fn load_collection_dir_in(
         .and_then(|readme| frontmatter::parse(&readme.text).ok())
         .and_then(|(_, body)| entry_template(body));
     let mut tree = LifecycleTree::build(docs);
+    // The tree of one folder holds no box readme: its box problems are not the collection's.
+    tree.problems.retain(|p| {
+        !matches!(
+            p,
+            TreeProblem::BoxReadme { .. } | TreeProblem::EmptyBox { .. }
+        )
+    });
     if mode == Mode::Lenient {
         // The empty text of an unread file reads as an entry with no fields, so the tree files an
         // `Entry` problem of missing fields for it: an artifact of the empty text, dropped here.
@@ -344,8 +346,7 @@ fn load_collection_dir_in(
     }
     Ok(LoadedCollection {
         tree,
-        key: placement.collection,
-        lifecycle: placement.lifecycle,
+        address: placement.address,
         dir,
         template,
         unread,

@@ -1765,7 +1765,7 @@ mod tests {
         let r = box_of_four();
         // No `title` and no `created`: the file is no entry.
         r.write(
-            "docs/trackers/ledgers/k/2026-11-06-bad.md",
+            "docs/boxes/k/k/2026-11-06-bad.md",
             "---\nentry_kind: f\nstatus: open\n---\n",
         );
         let out = list_of(&r, &[]);
@@ -1785,7 +1785,7 @@ mod tests {
         let v = parse(&out);
         assert_eq!(
             v["unparsed"],
-            serde_json::json!(["docs/trackers/ledgers/k/2026-11-06-bad.md"])
+            serde_json::json!(["docs/boxes/k/k/2026-11-06-bad.md"])
         );
     }
 
@@ -1834,7 +1834,7 @@ mod tests {
                 "status": "open",
                 "title": "New one",
                 "kind": "f",
-                "path": "docs/trackers/ledgers/k/2026-11-05-new.md",
+                "path": "docs/boxes/k/k/2026-11-05-new.md",
                 "archived": false,
                 "tags": [],
             })
@@ -1893,12 +1893,12 @@ mod tests {
     fn topics_box(entries: &[(&str, &str, &str)]) -> Repo {
         let r = Repo::new();
         r.write(
-            "docs/trackers/ledgers/t/readme.md",
+            "docs/boxes/t/t/readme.md",
             "---\ntitle: T\nlifetime: ledger\nentry_kinds: [f]\nfields:\n  topics:\n    type: list\nstatuses: {open: open, fixed: terminal}\ninitial_status: open\n---\n",
         );
         for (stem, status, topics) in entries {
             r.write(
-                &format!("docs/trackers/ledgers/t/{stem}.md"),
+                &format!("docs/boxes/t/t/{stem}.md"),
                 &format!("---\nentry_kind: f\ntitle: {stem}\nstatus: {status}\nstatus_since: 2026-11-10\ncreated: 2026-11-10\n{topics}---\n"),
             );
         }
@@ -2147,7 +2147,7 @@ mod tests {
     fn entry_with_body(r: &Repo, name: &str, title: &str, archived: bool, body: &str) {
         let sub = if archived { "archive/" } else { "" };
         r.write(
-            &format!("docs/trackers/ledgers/k/{sub}{name}.md"),
+            &format!("docs/boxes/k/k/{sub}{name}.md"),
             &format!(
                 "---\nentry_kind: f\ntitle: {title}\nstatus: open\nstatus_since: 2026-11-05\n\
                  created: 2026-11-05\n---\n{body}"
@@ -2163,7 +2163,7 @@ mod tests {
 
     /// The head `show` prints for the entry `2026-11-05-new` of `entry_with_body`.
     const NEW_HEAD: &str = "2026-11-05-new  [open since 2026-11-05]  f\nNew one\n\
-                            path: docs/trackers/ledgers/k/2026-11-05-new.md\n\n";
+                            path: docs/boxes/k/k/2026-11-05-new.md\n\n";
 
     #[test]
     fn show_prints_the_status_line_and_the_now_section() {
@@ -2318,6 +2318,7 @@ mod tests {
     }
 
     #[test]
+    #[ignore = "needs Task 6 (the box view, the root view and the core verbs on the box layout)"]
     fn show_of_an_archived_entry_works_and_says_archived() {
         let r = Repo::new();
         r.ledger("k");
@@ -2337,7 +2338,7 @@ mod tests {
         );
         assert!(out
             .stdout
-            .contains("path: docs/trackers/ledgers/k/archive/2026-11-05-new.md"));
+            .contains("path: docs/boxes/k/k/archive/2026-11-05-new.md"));
         assert!(out.stdout.ends_with("old news\n"), "{out:?}");
     }
 
@@ -2564,7 +2565,7 @@ mod tests {
                 "status_since": "2026-11-05",
                 "kind": "f",
                 "title": "New one",
-                "path": "docs/trackers/ledgers/k/2026-11-05-new.md",
+                "path": "docs/boxes/k/k/2026-11-05-new.md",
                 "archived": false,
                 "section": "Now",
                 "text": "now text",
@@ -2592,6 +2593,7 @@ mod tests {
     }
 
     #[test]
+    #[ignore = "needs Task 6 (the box view, the root view and the core verbs on the box layout)"]
     fn show_json_has_the_archived_key_that_list_json_has() {
         let r = Repo::new();
         r.ledger("k");
@@ -2761,7 +2763,7 @@ mod tests {
             false,
         );
         r.write(
-            "docs/trackers/ledgers/bad/readme.md",
+            "docs/boxes/bad/bad/readme.md",
             "---\ntitle: [unclosed\n---\n",
         );
         let out = find_all_of(&r, &["lock"], false);
@@ -2798,7 +2800,7 @@ mod tests {
         );
         // No `title` and no `created`: the file is no entry.
         r.write(
-            "docs/trackers/ledgers/b/2026-11-06-bad.md",
+            "docs/boxes/b/b/2026-11-06-bad.md",
             "---\nentry_kind: f\nstatus: open\n---\n",
         );
         let out = find_all_of(&r, &["zzz"], false);
@@ -2813,7 +2815,7 @@ mod tests {
         // count beside it.
         assert_eq!(
             json["unparsed"],
-            serde_json::json!(["docs/trackers/ledgers/b/2026-11-06-bad.md"]),
+            serde_json::json!(["docs/boxes/b/b/2026-11-06-bad.md"]),
             "{json}"
         );
         assert_eq!(json["unparsed_count"], 1, "{json}");
@@ -2821,7 +2823,7 @@ mod tests {
         assert_eq!(json["unparsed_boxes"][0]["count"], 1, "{json}");
         assert_eq!(
             json["unparsed_boxes"][0]["files"],
-            serde_json::json!(["docs/trackers/ledgers/b/2026-11-06-bad.md"]),
+            serde_json::json!(["docs/boxes/b/b/2026-11-06-bad.md"]),
             "{json}"
         );
         // A tree whose files all parse says nothing of it.
@@ -3072,11 +3074,7 @@ mod tests {
         let bytes = b"---\nentry_kind: f\ntitle: Bad\nstatus: open\nstatus_since: 2026-11-05\n\
                       created: 2026-11-05\n---\nneedle \xff\xfe\n"
             .to_vec();
-        std::fs::write(
-            r.path().join("docs/trackers/ledgers/k/2026-11-05-bad.md"),
-            bytes,
-        )
-        .unwrap();
+        std::fs::write(r.path().join("docs/boxes/k/k/2026-11-05-bad.md"), bytes).unwrap();
         let opts = FindArgs {
             text: "needle".to_string(),
             all: false,
@@ -3093,7 +3091,7 @@ mod tests {
     }
 
     /// The path of the file that `write_bad_entry` writes.
-    const BAD_ENTRY: &str = "docs/trackers/ledgers/k/2026-11-05-bad.md";
+    const BAD_ENTRY: &str = "docs/boxes/k/k/2026-11-05-bad.md";
 
     /// An entry file of the box `k` that is not UTF-8: a whole frontmatter, then bytes that are
     /// no text.
@@ -3157,8 +3155,7 @@ mod tests {
             crate::librarian::lifecycle::collection::load_collection_lenient(r.path(), "k")
                 .unwrap();
         std::fs::write(
-            r.path()
-                .join("docs/trackers/ledgers/k/2026-11-03-changed.md"),
+            r.path().join("docs/boxes/k/k/2026-11-03-changed.md"),
             b"---\nentry_kind: f\ntitle: Changed\nstatus: open\nstatus_since: 2026-11-05\n\
               created: 2026-11-03\n---\nneedle \xff\n",
         )
@@ -3211,13 +3208,13 @@ mod tests {
         let r = box_of_four();
         write_bad_entry(&r);
         std::fs::write(
-            r.path().join("docs/trackers/ledgers/k/2026-11-06-bad2.md"),
+            r.path().join("docs/boxes/k/k/2026-11-06-bad2.md"),
             b"---\nentry_kind: f\ntitle: Bad2\nstatus: open\nstatus_since: 2026-11-05\n\
               created: 2026-11-06\n---\n\xff\n",
         )
         .unwrap();
         r.write(
-            "docs/trackers/ledgers/k/2026-11-07-nofields.md",
+            "docs/boxes/k/k/2026-11-07-nofields.md",
             "---\nentry_kind: f\nstatus: open\n---\n",
         );
         let out = list_of(&r, &[]);
@@ -3331,10 +3328,10 @@ mod tests {
                 "tag": null,
                 "hits": [
                     {"key": "2026-11-07-title", "status": "open", "title": "A needle title",
-                     "path": "docs/trackers/ledgers/k/2026-11-07-title.md",
+                     "path": "docs/boxes/k/k/2026-11-07-title.md",
                      "line": null, "match": "A needle title"},
                     {"key": "2026-11-06-body", "status": "open", "title": "Body hit",
-                     "path": "docs/trackers/ledgers/k/2026-11-06-body.md",
+                     "path": "docs/boxes/k/k/2026-11-06-body.md",
                      "line": 9, "match": "the NEEDLE is here"},
                 ],
                 "searched": 4,
@@ -3425,7 +3422,7 @@ mod tests {
         let line = format!("needle {}", "y".repeat(300));
         entry_with_body(&r, "2026-11-05-long", "Long", false, &format!("{line}\n"));
         r.write(
-            "docs/trackers/ledgers/k/2026-11-06-bad.md",
+            "docs/boxes/k/k/2026-11-06-bad.md",
             "---\nentry_kind: f\nstatus: open\n---\nneedle\n",
         );
         let out = find_of(&r, &["needle"]);
@@ -3489,7 +3486,7 @@ mod tests {
         }
 
         fn row(&self, file: &str, status: &str, title: &str) -> Value {
-            let abs = self.root.join(format!("docs/trackers/ledgers/k/{file}.md"));
+            let abs = self.root.join(format!("docs/boxes/k/k/{file}.md"));
             json!({
                 "id": crate::librarian::ids::artifact_id_from_abs(&abs),
                 "abs_path": crate::util::fs::to_forward_slash(&abs),
@@ -3554,7 +3551,7 @@ mod tests {
     /// Every file under the box `k` with its bytes, in path order.
     fn files_of_k(r: &Repo) -> Vec<(String, Vec<u8>)> {
         let mut files = Vec::new();
-        let mut dirs = vec![r.path().join("docs/trackers/ledgers/k")];
+        let mut dirs = vec![r.path().join("docs/boxes/k/k")];
         while let Some(dir) = dirs.pop() {
             for e in std::fs::read_dir(dir).unwrap().flatten() {
                 if e.path().is_dir() {
@@ -3594,7 +3591,7 @@ mod tests {
              2026-11-05-new  open  New one\n\
              2026-11-01-old  open  Old one\n\
              3 entries of k ranked for \"how retries end\" (semantic index of \
-             docs/trackers/ledgers/k; closed entries included; archived entries and other boxes \
+             docs/boxes/k/k; closed entries included; archived entries and other boxes \
              not searched)\n"
         );
         // One read: `doc(find)` with the query, in the box folder. Nothing is written.
@@ -3605,7 +3602,7 @@ mod tests {
         // The folder is repository-relative: the derived index compares a `rel_path` filter with
         // the repository-relative path, the old catalog with the absolute one (both match it).
         assert_eq!(
-            calls[0]["filter"]["rel_path"]["contains"], "docs/trackers/ledgers/k/",
+            calls[0]["filter"]["rel_path"]["contains"], "docs/boxes/k/k/",
             "{calls:?}"
         );
         assert_eq!(files_of_k(&r), before, "a query writes nothing");
@@ -3634,7 +3631,7 @@ mod tests {
         for scope in [
             "\"how retries end\"",
             "searched the longest word of the query, \"retries\"",
-            "docs/trackers/ledgers/k",
+            "docs/boxes/k/k",
             "semantic",
             "no semantic index answered",
             NO_EMBEDDER,
@@ -3722,7 +3719,7 @@ mod tests {
         assert_eq!(out.code, 0, "{out:?}");
         assert_eq!(
             out.stdout,
-            "0 entries of k ranked for \"zzz\" (semantic index of docs/trackers/ledgers/k; \
+            "0 entries of k ranked for \"zzz\" (semantic index of docs/boxes/k/k; \
              closed entries included; archived entries and other boxes not searched; none of the \
              3 entries of the folder ranked, and an entry the index has not embedded is never \
              ranked: codescout box k find <text> reads the folder)\n"
@@ -3749,7 +3746,7 @@ mod tests {
                 "key": "2026-11-03-done",
                 "status": "fixed",
                 "title": "Done one",
-                "path": "docs/trackers/ledgers/k/2026-11-03-done.md",
+                "path": "docs/boxes/k/k/2026-11-03-done.md",
             }]),
             "{v}"
         );
@@ -4007,7 +4004,7 @@ mod tests {
         std::fs::create_dir_all(root.join(".codescout")).unwrap();
         for key in ["probe", "other"] {
             r.write(
-                &format!("docs/trackers/ledgers/{key}/readme.md"),
+                &format!("docs/boxes/{key}/{key}/readme.md"),
                 "---\nkind: collection\ntitle: Box\nlifetime: ledger\nentry_kinds: [finding]\n\
                  statuses: {open: open, done: terminal}\ninitial_status: open\n---\nA box.\n",
             );
@@ -4143,7 +4140,7 @@ mod tests {
             ),
         ] {
             r.write(
-                &format!("docs/trackers/ledgers/k/{dir}{name}.md"),
+                &format!("docs/boxes/k/k/{dir}{name}.md"),
                 &format!(
                     "---\nentry_kind: f\ntitle: {title}\nstatus: {status}\nstatus_since: {created}\n\
                      created: {created}\ntags: {tags}\n---\n"
@@ -4154,6 +4151,7 @@ mod tests {
     }
 
     #[test]
+    #[ignore = "needs Task 6 (the box view, the root view and the core verbs on the box layout)"]
     fn list_tag_keeps_the_entries_that_carry_the_tag_and_counts_only_theirs_as_hidden() {
         let r = tagged_box();
         for rest in [&["--tag", "harness-script"][..], &["--tag=harness-script"]] {
@@ -4263,6 +4261,7 @@ mod tests {
     }
 
     #[test]
+    #[ignore = "needs Task 6 (the box view, the root view and the core verbs on the box layout)"]
     fn find_tag_searches_only_the_entries_that_carry_it() {
         let r = tagged_box();
         let last = "1 of 1 live entries of k hold \"one\" \

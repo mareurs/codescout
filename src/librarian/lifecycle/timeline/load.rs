@@ -27,7 +27,7 @@ use crate::librarian::identity::key::{key_of, Key};
 use crate::librarian::lifecycle::anchor::{hash_text, target_text, AnchorTarget};
 use crate::librarian::lifecycle::checks::local_target;
 use crate::librarian::lifecycle::entry::{parse_entry, EntryMeta};
-use crate::librarian::lifecycle::layout::{place, Placement, TRACKERS_DIR};
+use crate::librarian::lifecycle::layout::{place, Placement, BOXES_DIR};
 use crate::librarian::lifecycle::relations::{relations_outside_events, Relation};
 use crate::librarian::lifecycle::scan::{
     git, is_tracker_file, portable_reason, require_top_level, GitFor,
@@ -147,7 +147,7 @@ fn repo_markdown_with(root: &Path, git_for: GitFor) -> anyhow::Result<Vec<String
 pub struct Doc {
     pub key: Key,
     pub rel_path: String,
-    /// Where the file sits under `docs/trackers/<lifecycle>/`; `None` for any other file.
+    /// Where the file sits under `docs/boxes/<box>/<collection>/`; `None` for any other file.
     pub placement: Option<Placement>,
     /// `Some` only when the frontmatter parses as an entry. A document whose frontmatter is
     /// broken therefore reads as a non-decision; box `check` is what reports it.
@@ -372,7 +372,7 @@ fn is_under(path: &str, dir: &str) -> bool {
 }
 
 /// The documents the decisions of the boxes in `box_dirs` need, over the markdown of `root` (see
-/// [`repo_markdown`]): every markdown file under each box folder (its `archive/` part included),
+/// [`repo_markdown`]): every markdown file under each collection folder (archived entries included),
 /// then every document those cite, then every document the cited decisions cite (one level
 /// further), then the successor each loaded document's `**Superseded by:**` line names. Only a
 /// citation with no repo qualifier is followed, and a cited key that names two files or none adds
@@ -441,13 +441,13 @@ fn load_with(root: &Path, listed: Vec<String>, box_dirs: &[String]) -> anyhow::R
     })
 }
 
-/// [`load_for_box`] over every collection folder under `docs/trackers/{ledgers,streams,temp}`,
-/// archived collections included (a folder is a collection when a listed file places in it).
+/// [`load_for_box`] over every collection folder under `docs/boxes/<box>/`, ended collections
+/// included (a folder is a collection when a listed file places in it).
 pub fn load_all_decision_boxes(root: &Path) -> anyhow::Result<DocSet> {
     let listed = repo_markdown(root)?;
     let dirs: BTreeSet<String> = listed
         .iter()
-        .filter(|p| is_under(p, TRACKERS_DIR))
+        .filter(|p| is_under(p, BOXES_DIR))
         .filter_map(|p| place(p).and_then(Result::ok))
         .map(|placement| placement.collection_dir)
         .collect();
@@ -569,37 +569,37 @@ mod tests {
     #[test]
     fn load_for_box_follows_a_citation_into_another_box_and_one_level_further() {
         let r = Repo::new();
-        r.track("docs/trackers/ledgers/l/readme.md", README);
+        r.track("docs/boxes/l/l/readme.md", README);
         r.track(
-            "docs/trackers/ledgers/l/a.md",
+            "docs/boxes/l/l/a.md",
             &decision("", "**Rests on:** [[b]]\n"),
         );
-        r.track("docs/trackers/streams/s/readme.md", README);
+        r.track("docs/boxes/s/s/readme.md", README);
         r.track(
-            "docs/trackers/streams/s/b.md",
+            "docs/boxes/s/s/b.md",
             &decision("", "**Rests on:** [[c]]\n"),
         );
-        r.track("docs/trackers/ledgers/m/readme.md", README);
+        r.track("docs/boxes/m/m/readme.md", README);
         r.track(
-            "docs/trackers/ledgers/m/c.md",
+            "docs/boxes/m/m/c.md",
             &decision("", "**Rests on:** [[d]]\n"),
         );
-        r.track("docs/trackers/ledgers/m/d.md", &decision("", "end\n"));
-        let set = load_for_box(r.root(), &["docs/trackers/ledgers/l".to_string()]).unwrap();
+        r.track("docs/boxes/m/m/d.md", &decision("", "end\n"));
+        let set = load_for_box(r.root(), &["docs/boxes/l/l".to_string()]).unwrap();
         assert_eq!(
             paths(&set),
             [
-                "docs/trackers/ledgers/l/a.md",
-                "docs/trackers/ledgers/l/readme.md",
-                "docs/trackers/ledgers/m/c.md",
-                "docs/trackers/streams/s/b.md",
+                "docs/boxes/l/l/a.md",
+                "docs/boxes/l/l/readme.md",
+                "docs/boxes/m/m/c.md",
+                "docs/boxes/s/s/b.md",
             ]
         );
         // The index still covers every tracked file, so a reader can name a cited key that was
         // not parsed.
         assert!(matches!(
             set.index.resolve(&k("d")),
-            Resolution::One("docs/trackers/ledgers/m/d.md")
+            Resolution::One("docs/boxes/m/m/d.md")
         ));
         let a = set.doc_of(&k("a")).unwrap();
         assert!(DocSet::is_decision(a));
@@ -611,23 +611,26 @@ mod tests {
     }
 
     #[test]
-    fn the_archive_part_of_a_box_is_loaded_and_a_cited_non_decision_is_not_followed() {
+    fn an_archived_entry_is_loaded_and_a_cited_non_decision_is_not_followed() {
         let r = Repo::new();
-        r.track("docs/trackers/ledgers/l/readme.md", README);
+        r.track("docs/boxes/l/l/readme.md", README);
         r.track(
-            "docs/trackers/ledgers/l/archive/2026-10-01-old.md",
-            &decision("closed: 2026-10-02\n", "**Rests on:** [[note]]\n"),
+            "docs/boxes/l/l/2026-10-01-old.md",
+            &decision(
+                "closed: 2026-10-02\narchived: 2026-10-03\n",
+                "**Rests on:** [[note]]\n",
+            ),
         );
         // A plain document cited by a decision is loaded; what it cites is a level too far.
         r.track("docs/research/note.md", "**Rests on:** [[far]]\n");
         r.track("docs/research/far.md", "x\n");
-        let set = load_for_box(r.root(), &["docs/trackers/ledgers/l".to_string()]).unwrap();
+        let set = load_for_box(r.root(), &["docs/boxes/l/l".to_string()]).unwrap();
         assert_eq!(
             paths(&set),
             [
+                "docs/boxes/l/l/2026-10-01-old.md",
+                "docs/boxes/l/l/readme.md",
                 "docs/research/note.md",
-                "docs/trackers/ledgers/l/archive/2026-10-01-old.md",
-                "docs/trackers/ledgers/l/readme.md",
             ]
         );
         let old = set.doc_of(&k("2026-10-01-old")).unwrap();
@@ -635,7 +638,7 @@ mod tests {
             old.closed,
             Some(crate::librarian::lifecycle::testkit::d("2026-10-02"))
         );
-        assert!(old.placement.as_ref().is_some_and(|p| p.archived));
+        assert!(old.placement.is_some());
         let note = set.doc_of(&k("note")).unwrap();
         assert!(note.meta.is_none() && note.placement.is_none() && !DocSet::is_decision(note));
     }
@@ -643,20 +646,17 @@ mod tests {
     #[test]
     fn a_cited_key_with_two_files_or_none_adds_no_document() {
         let r = Repo::new();
-        r.track("docs/trackers/ledgers/l/readme.md", README);
+        r.track("docs/boxes/l/l/readme.md", README);
         r.track(
-            "docs/trackers/ledgers/l/a.md",
+            "docs/boxes/l/l/a.md",
             &decision("", "**Rests on:** [[twin]] [[ghost]]\n"),
         );
         r.track("docs/one/twin.md", "x\n");
         r.track("docs/two/twin.md", "x\n");
-        let set = load_for_box(r.root(), &["docs/trackers/ledgers/l".to_string()]).unwrap();
+        let set = load_for_box(r.root(), &["docs/boxes/l/l".to_string()]).unwrap();
         assert_eq!(
             paths(&set),
-            [
-                "docs/trackers/ledgers/l/a.md",
-                "docs/trackers/ledgers/l/readme.md"
-            ]
+            ["docs/boxes/l/l/a.md", "docs/boxes/l/l/readme.md"]
         );
         assert!(matches!(set.index.resolve(&k("twin")), Resolution::Many(v) if v.len() == 2));
         assert!(matches!(set.doc_of(&k("twin")), Err(Resolution::Many(_))));
@@ -666,40 +666,40 @@ mod tests {
     #[test]
     fn the_successor_named_by_a_superseded_by_line_is_loaded() {
         let r = Repo::new();
-        r.track("docs/trackers/ledgers/l/readme.md", README);
+        r.track("docs/boxes/l/l/readme.md", README);
         // `old` is in the box; its successor sits in another box and cites nothing.
         r.track(
-            "docs/trackers/ledgers/l/old.md",
+            "docs/boxes/l/l/old.md",
             &decision("", "## Closed\n\n**Superseded by:** [[new]]\n"),
         );
-        r.track("docs/trackers/ledgers/m/readme.md", README);
+        r.track("docs/boxes/m/m/readme.md", README);
         r.track(
-            "docs/trackers/ledgers/m/new.md",
+            "docs/boxes/m/m/new.md",
             &decision("", "**Supersedes:** [[old]]\n"),
         );
-        let set = load_for_box(r.root(), &["docs/trackers/ledgers/l".to_string()]).unwrap();
+        let set = load_for_box(r.root(), &["docs/boxes/l/l".to_string()]).unwrap();
         assert!(set.doc_of(&k("new")).is_ok(), "{:?}", paths(&set));
     }
     #[test]
     fn a_successor_whose_key_is_also_a_plan_stem_is_loaded() {
         let r = Repo::new();
-        r.track("docs/trackers/ledgers/l/readme.md", README);
+        r.track("docs/boxes/l/l/readme.md", README);
         r.track(
-            "docs/trackers/ledgers/l/old.md",
+            "docs/boxes/l/l/old.md",
             &decision("", "## Closed\n\n**Superseded by:** [[new]]\n"),
         );
         // The successor sits in another box and a plan file shares its stem.
-        r.track("docs/trackers/ledgers/m/readme.md", README);
+        r.track("docs/boxes/m/m/readme.md", README);
         r.track(
-            "docs/trackers/ledgers/m/new.md",
+            "docs/boxes/m/m/new.md",
             &decision("", "**Supersedes:** [[old]]\n"),
         );
         r.track("docs/plans/new.md", "# a plan\n");
-        let set = load_for_box(r.root(), &["docs/trackers/ledgers/l".to_string()]).unwrap();
+        let set = load_for_box(r.root(), &["docs/boxes/l/l".to_string()]).unwrap();
         let held = set.decision_of(&k("new"));
         assert_eq!(
             held.map(|d| d.rel_path.as_str()),
-            Some("docs/trackers/ledgers/m/new.md"),
+            Some("docs/boxes/m/m/new.md"),
             "{:?}",
             paths(&set)
         );
@@ -707,19 +707,19 @@ mod tests {
     #[test]
     fn a_superseded_decision_whose_key_is_also_a_plan_stem_is_loaded() {
         let r = Repo::new();
-        r.track("docs/trackers/ledgers/l/readme.md", README);
+        r.track("docs/boxes/l/l/readme.md", README);
         r.track(
-            "docs/trackers/ledgers/l/new.md",
+            "docs/boxes/l/l/new.md",
             &decision("", "**Supersedes:** [[far]]\n"),
         );
         // The decision it replaces sits in another box and a plan file shares its stem.
-        r.track("docs/trackers/ledgers/m/readme.md", README);
-        r.track("docs/trackers/ledgers/m/far.md", &decision("", ""));
+        r.track("docs/boxes/m/m/readme.md", README);
+        r.track("docs/boxes/m/m/far.md", &decision("", ""));
         r.track("docs/plans/far.md", "# a plan\n");
-        let set = load_for_box(r.root(), &["docs/trackers/ledgers/l".to_string()]).unwrap();
+        let set = load_for_box(r.root(), &["docs/boxes/l/l".to_string()]).unwrap();
         assert_eq!(
             set.decision_of(&k("far")).map(|d| d.rel_path.as_str()),
-            Some("docs/trackers/ledgers/m/far.md"),
+            Some("docs/boxes/m/m/far.md"),
             "{:?}",
             paths(&set)
         );
@@ -728,20 +728,17 @@ mod tests {
     #[test]
     fn an_untracked_markdown_file_that_git_does_not_ignore_is_in_the_index() {
         let r = Repo::new();
-        r.track("docs/trackers/ledgers/l/readme.md", README);
-        r.write("docs/trackers/ledgers/l/loose.md", &decision("", "x\n"));
+        r.track("docs/boxes/l/l/readme.md", README);
+        r.write("docs/boxes/l/l/loose.md", &decision("", "x\n"));
         let listed = repo_markdown(r.root()).unwrap();
         assert_eq!(
             listed,
-            [
-                "docs/trackers/ledgers/l/loose.md",
-                "docs/trackers/ledgers/l/readme.md"
-            ]
+            ["docs/boxes/l/l/loose.md", "docs/boxes/l/l/readme.md"]
         );
-        let set = load_for_box(r.root(), &["docs/trackers/ledgers/l".to_string()]).unwrap();
+        let set = load_for_box(r.root(), &["docs/boxes/l/l".to_string()]).unwrap();
         assert!(matches!(
             set.index.resolve(&k("loose")),
-            Resolution::One("docs/trackers/ledgers/l/loose.md")
+            Resolution::One("docs/boxes/l/l/loose.md")
         ));
         assert!(DocSet::is_decision(set.doc_of(&k("loose")).unwrap()));
     }
@@ -749,31 +746,31 @@ mod tests {
     #[test]
     fn a_gitignored_markdown_file_is_not_in_the_index() {
         let r = Repo::new();
-        r.track("docs/trackers/ledgers/l/readme.md", README);
+        r.track("docs/boxes/l/l/readme.md", README);
         r.write(".gitignore", "ignored.md\n");
-        r.write("docs/trackers/ledgers/l/ignored.md", &decision("", "x\n"));
+        r.write("docs/boxes/l/l/ignored.md", &decision("", "x\n"));
         let listed = repo_markdown(r.root()).unwrap();
-        assert_eq!(listed, ["docs/trackers/ledgers/l/readme.md"]);
-        let set = load_for_box(r.root(), &["docs/trackers/ledgers/l".to_string()]).unwrap();
+        assert_eq!(listed, ["docs/boxes/l/l/readme.md"]);
+        let set = load_for_box(r.root(), &["docs/boxes/l/l".to_string()]).unwrap();
         assert!(matches!(set.index.resolve(&k("ignored")), Resolution::None));
     }
 
     #[test]
     fn a_cited_file_deleted_from_the_disk_resolves_to_none() {
         let r = Repo::new();
-        r.track("docs/trackers/ledgers/l/readme.md", README);
+        r.track("docs/boxes/l/l/readme.md", README);
         r.track(
-            "docs/trackers/ledgers/l/a.md",
+            "docs/boxes/l/l/a.md",
             &decision("", "**Rests on:** [[b]]\n"),
         );
-        r.track("docs/trackers/ledgers/m/b.md", &decision("", "x\n"));
+        r.track("docs/boxes/m/m/b.md", &decision("", "x\n"));
         r.git(&["commit", "-q", "-m", "c"]);
         // Still listed by git as tracked, gone from the disk.
-        std::fs::remove_file(r.root().join("docs/trackers/ledgers/m/b.md")).unwrap();
+        std::fs::remove_file(r.root().join("docs/boxes/m/m/b.md")).unwrap();
         assert!(repo_markdown(r.root())
             .unwrap()
-            .contains(&"docs/trackers/ledgers/m/b.md".to_string()));
-        let set = load_for_box(r.root(), &["docs/trackers/ledgers/l".to_string()]).unwrap();
+            .contains(&"docs/boxes/m/m/b.md".to_string()));
+        let set = load_for_box(r.root(), &["docs/boxes/l/l".to_string()]).unwrap();
         assert!(set.doc_of(&k("a")).is_ok());
         assert!(matches!(set.doc_of(&k("b")), Err(Resolution::None)));
         assert!(set.unreadable.is_empty());
@@ -782,15 +779,15 @@ mod tests {
     #[test]
     fn a_cited_unreadable_file_outside_the_trackers_is_recorded_and_the_load_succeeds() {
         let r = Repo::new();
-        r.track("docs/trackers/ledgers/l/readme.md", README);
+        r.track("docs/boxes/l/l/readme.md", README);
         r.track(
-            "docs/trackers/ledgers/l/a.md",
+            "docs/boxes/l/l/a.md",
             &decision("", "**Rests on:** [[bin]]\n"),
         );
         std::fs::create_dir_all(r.root().join("docs/research")).unwrap();
         std::fs::write(r.root().join("docs/research/bin.md"), [0xff, 0xfe, b'x']).unwrap();
         r.git(&["add", "--", "docs/research/bin.md"]);
-        let set = load_for_box(r.root(), &["docs/trackers/ledgers/l".to_string()]).unwrap();
+        let set = load_for_box(r.root(), &["docs/boxes/l/l".to_string()]).unwrap();
         assert!(set.doc_of(&k("a")).is_ok());
         let reason = set.unreadable("docs/research/bin.md").expect("recorded");
         assert!(!reason.is_empty());
@@ -798,7 +795,7 @@ mod tests {
             !reason.contains(r.root().to_str().unwrap()),
             "the reason names a machine path: {reason}"
         );
-        assert!(set.unreadable("docs/trackers/ledgers/l/a.md").is_none());
+        assert!(set.unreadable("docs/boxes/l/l/a.md").is_none());
         // Unique, but not loaded.
         assert!(matches!(set.doc_of(&k("bin")), Err(Resolution::One(_))));
         assert!(DocSet::from_texts([]).unreadable.is_empty());
@@ -807,18 +804,14 @@ mod tests {
     #[test]
     fn an_unreadable_file_under_the_trackers_fails_the_load_without_a_machine_path() {
         let r = Repo::new();
-        r.track("docs/trackers/ledgers/l/readme.md", README);
-        std::fs::write(
-            r.root().join("docs/trackers/ledgers/l/bin.md"),
-            [0xff, 0xfe, b'x'],
-        )
-        .unwrap();
-        r.git(&["add", "--", "docs/trackers/ledgers/l/bin.md"]);
-        let err = load_for_box(r.root(), &["docs/trackers/ledgers/l".to_string()])
+        r.track("docs/boxes/l/l/readme.md", README);
+        std::fs::write(r.root().join("docs/boxes/l/l/bin.md"), [0xff, 0xfe, b'x']).unwrap();
+        r.git(&["add", "--", "docs/boxes/l/l/bin.md"]);
+        let err = load_for_box(r.root(), &["docs/boxes/l/l".to_string()])
             .unwrap_err()
             .to_string();
         assert!(
-            err.contains("cannot read tracker file `docs/trackers/ledgers/l/bin.md`"),
+            err.contains("cannot read tracker file `docs/boxes/l/l/bin.md`"),
             "{err}"
         );
         assert!(!err.contains(r.root().to_str().unwrap()), "{err}");
@@ -827,19 +820,16 @@ mod tests {
     #[test]
     fn a_repo_qualified_citation_does_not_load_a_local_document_of_the_same_key() {
         let r = Repo::new();
-        r.track("docs/trackers/ledgers/l/readme.md", README);
+        r.track("docs/boxes/l/l/readme.md", README);
         r.track(
-            "docs/trackers/ledgers/l/a.md",
+            "docs/boxes/l/l/a.md",
             &decision("", "**Rests on:** [[other-repo/b]]\n"),
         );
-        r.track("docs/trackers/ledgers/m/b.md", &decision("", "x\n"));
-        let set = load_for_box(r.root(), &["docs/trackers/ledgers/l".to_string()]).unwrap();
+        r.track("docs/boxes/m/m/b.md", &decision("", "x\n"));
+        let set = load_for_box(r.root(), &["docs/boxes/l/l".to_string()]).unwrap();
         assert_eq!(
             paths(&set),
-            [
-                "docs/trackers/ledgers/l/a.md",
-                "docs/trackers/ledgers/l/readme.md"
-            ]
+            ["docs/boxes/l/l/a.md", "docs/boxes/l/l/readme.md"]
         );
     }
 
@@ -880,28 +870,25 @@ mod tests {
     }
 
     #[test]
-    fn load_all_decision_boxes_reads_every_collection_folder_and_its_archive() {
+    fn load_all_decision_boxes_reads_every_collection_folder() {
         let r = Repo::new();
-        r.track("docs/trackers/ledgers/l/readme.md", README);
-        r.track("docs/trackers/ledgers/l/a.md", &decision("", "x\n"));
-        r.track("docs/trackers/streams/s/readme.md", README);
-        r.track(
-            "docs/trackers/streams/s/archive/2026-10-01-b.md",
-            &decision("", "x\n"),
-        );
-        r.track("docs/trackers/streams/archive/gone/readme.md", README);
-        r.track("docs/trackers/temp/t/readme.md", README);
+        r.track("docs/boxes/l/l/readme.md", README);
+        r.track("docs/boxes/l/l/a.md", &decision("", "x\n"));
+        r.track("docs/boxes/s/s/readme.md", README);
+        r.track("docs/boxes/s/s/2026-10-01-b.md", &decision("", "x\n"));
+        // The old layout is not read.
+        r.track("docs/trackers/streams/gone/readme.md", README);
+        r.track("docs/boxes/t/t/readme.md", README);
         r.track("docs/elsewhere/notes.md", "x\n");
         let set = load_all_decision_boxes(r.root()).unwrap();
         assert_eq!(
             paths(&set),
             [
-                "docs/trackers/ledgers/l/a.md",
-                "docs/trackers/ledgers/l/readme.md",
-                "docs/trackers/streams/archive/gone/readme.md",
-                "docs/trackers/streams/s/archive/2026-10-01-b.md",
-                "docs/trackers/streams/s/readme.md",
-                "docs/trackers/temp/t/readme.md",
+                "docs/boxes/l/l/a.md",
+                "docs/boxes/l/l/readme.md",
+                "docs/boxes/s/s/2026-10-01-b.md",
+                "docs/boxes/s/s/readme.md",
+                "docs/boxes/t/t/readme.md",
             ]
         );
     }
@@ -910,21 +897,12 @@ mod tests {
     fn from_texts_parses_like_load_for_box_and_indexes_exactly_those_paths() {
         let text = decision("closed: 2026-10-05\n", "**Rests on:** [[b]]\n");
         let set = DocSet::from_texts([
-            ("docs/trackers/ledgers/l/a.md".to_string(), text.clone()),
-            (
-                "docs/trackers/ledgers/l/b.md".to_string(),
-                decision("", "x\n"),
-            ),
+            ("docs/boxes/l/l/a.md".to_string(), text.clone()),
+            ("docs/boxes/l/l/b.md".to_string(), decision("", "x\n")),
         ]);
-        assert_eq!(
-            paths(&set),
-            [
-                "docs/trackers/ledgers/l/a.md",
-                "docs/trackers/ledgers/l/b.md"
-            ]
-        );
+        assert_eq!(paths(&set), ["docs/boxes/l/l/a.md", "docs/boxes/l/l/b.md"]);
         let a = set.doc_of(&k("a")).unwrap();
-        assert_eq!(a.rel_path, "docs/trackers/ledgers/l/a.md");
+        assert_eq!(a.rel_path, "docs/boxes/l/l/a.md");
         assert_eq!(a.key, k("a"));
         assert!(DocSet::is_decision(a));
         assert_eq!(a.relations.len(), 1);
@@ -932,18 +910,21 @@ mod tests {
             a.closed,
             Some(crate::librarian::lifecycle::testkit::d("2026-10-05"))
         );
-        assert!(a.placement.as_ref().is_some_and(|p| p.collection == k("l")));
+        assert!(a
+            .placement
+            .as_ref()
+            .is_some_and(|p| p.address.collection == k("l")));
         assert!(matches!(
             set.index.resolve(&k("b")),
-            Resolution::One("docs/trackers/ledgers/l/b.md")
+            Resolution::One("docs/boxes/l/l/b.md")
         ));
         assert!(matches!(set.index.resolve(&k("c")), Resolution::None));
         // The same text through the loader gives the same `Doc`.
         let r = Repo::new();
-        r.track("docs/trackers/ledgers/l/a.md", &text);
-        r.track("docs/trackers/ledgers/l/b.md", &decision("", "x\n"));
-        let loaded = load_for_box(r.root(), &["docs/trackers/ledgers/l".to_string()]).unwrap();
-        assert_eq!(loaded.docs["docs/trackers/ledgers/l/a.md"], *a);
+        r.track("docs/boxes/l/l/a.md", &text);
+        r.track("docs/boxes/l/l/b.md", &decision("", "x\n"));
+        let loaded = load_for_box(r.root(), &["docs/boxes/l/l".to_string()]).unwrap();
+        assert_eq!(loaded.docs["docs/boxes/l/l/a.md"], *a);
     }
 
     #[test]

@@ -915,9 +915,9 @@ mod tests {
         t.g(&["show", &format!("HEAD:{rel}")])
     }
 
-    const A: &str = "docs/trackers/ledgers/l/a.md";
-    const B: &str = "docs/trackers/ledgers/l/b.md";
-    const OLD: &str = "docs/trackers/ledgers/l/old.md";
+    const A: &str = "docs/boxes/l/l/a.md";
+    const B: &str = "docs/boxes/l/l/b.md";
+    const OLD: &str = "docs/boxes/l/l/old.md";
 
     // ---- the commit -----------------------------------------------------------------------
 
@@ -990,7 +990,7 @@ mod tests {
     fn entries_of_two_batched_boxes_in_one_turn_make_one_commit_whose_subject_names_both() {
         let t = repo();
         let before = commits(&t);
-        let f = "docs/trackers/ledgers/f/x.md";
+        let f = "docs/boxes/f/f/x.md";
         write_as(&t, "s1", Some(7), "frictions", "new", f, Some("x\n"), 1);
         write_as(&t, "s1", Some(7), "bugs", "new", A, Some("a\n"), 2);
         let report = run_session(&t, "s1");
@@ -1213,7 +1213,7 @@ mod tests {
         let t = repo();
         let before = commits(&t);
         let paths: Vec<String> = (0..300)
-            .map(|i| format!("docs/trackers/ledgers/l/e{i:03}.md"))
+            .map(|i| format!("docs/boxes/l/l/e{i:03}.md"))
             .collect();
         for (i, p) in paths.iter().enumerate() {
             add(&t, "s1", p, &format!("{i}\n"), i as u64);

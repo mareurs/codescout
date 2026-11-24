@@ -58,12 +58,12 @@ fn repo_with_ledger() -> tempfile::TempDir {
     git(dir.path(), &["init", "-q", "."]);
     write(
         dir.path(),
-        "docs/trackers/ledgers/l/readme.md",
+        "docs/boxes/l/l/readme.md",
         "---\ntitle: L\nlifetime: ledger\nentry_kinds: [f]\nstatuses: {open: open, fixed: terminal}\ninitial_status: open\n---\n",
     );
     write(
         dir.path(),
-        "docs/trackers/ledgers/l/new.md",
+        "docs/boxes/l/l/new.md",
         "---\nentry_kind: f\ntitle: t\nstatus: open\nstatus_since: 2026-11-10\ncreated: 2026-11-10\n---\n",
     );
     dir
@@ -84,10 +84,7 @@ fn a_good_collection_exits_0_and_prints_the_header() {
     let out = hot_view(dir.path(), &["l"]);
     assert_eq!(out.status.code(), Some(0), "{out:?}");
     let text = String::from_utf8_lossy(&out.stdout);
-    assert!(
-        text.starts_with("hot view: l (docs/trackers/ledgers/l): "),
-        "{text}"
-    );
+    assert!(text.starts_with("hot view: l (docs/boxes/l/l): "), "{text}");
     assert!(text.contains("[[new]]"), "{text}");
     // A hook can rely on stdout alone: nothing is written to stderr on the success path.
     assert!(

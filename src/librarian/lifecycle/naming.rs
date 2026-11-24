@@ -1,12 +1,11 @@
-//! Naming a new entry and finding where an archived one goes.
+//! Naming a new entry.
 //!
-//! Pure string logic: no filesystem access. Plan L-B calls [`entry_stem`] and
-//! [`archive_rel_path`]; neither decides *whether* to create or archive anything.
+//! Pure string logic: no filesystem access. [`entry_stem`] does not decide *whether* to create
+//! anything.
 
 use chrono::NaiveDate;
 
-use crate::librarian::identity::key::{components, Key, KeyError};
-use crate::librarian::lifecycle::layout::{Placement, Role, ARCHIVE_DIR, TRACKERS_DIR};
+use crate::librarian::identity::key::{Key, KeyError};
 use crate::librarian::lifecycle::schema::KeyStyle;
 
 /// The longest slug, in bytes (a slug is ASCII, so bytes are characters).
@@ -113,43 +112,16 @@ pub fn entry_stem(style: KeyStyle, created: NaiveDate, slug: &str) -> Result<Key
 /// The repo-relative path of an entry directly in `collection_dir`.
 ///
 /// `collection_dir` must be `/`-joined, non-empty and without a trailing `/`, as
-/// [`Placement::collection_dir`] is.
+/// [`Placement::collection_dir`](crate::librarian::lifecycle::layout::Placement::collection_dir) is.
 pub fn entry_rel_path(collection_dir: &str, stem: &Key) -> String {
     format!("{collection_dir}/{}.md", stem.as_str())
-}
-
-/// Where an un-archived file moves when it is archived; `None` when it is already archived.
-///
-/// An entry goes to `<collection_dir>/archive/<file name>`: grouping subfolders flatten. A
-/// collection readme stands for its whole folder, which moves to
-/// `docs/trackers/<lifecycle>/archive/<collection>`.
-///
-/// `placement` must be `place(rel_path)`; a mismatched pair gives a meaningless path. Grouping
-/// subfolders flatten into `archive/`, so two entries with the same file name in different
-/// subfolders map to the same target: the caller must check that the target does not exist
-/// before moving.
-pub fn archive_rel_path(rel_path: &str, placement: &Placement) -> Option<String> {
-    if placement.archived {
-        return None;
-    }
-    match placement.role {
-        Role::Entry => {
-            let file = components(rel_path).pop().unwrap_or_default();
-            Some(format!("{}/{ARCHIVE_DIR}/{file}", placement.collection_dir))
-        }
-        Role::CollectionReadme => Some(format!(
-            "{TRACKERS_DIR}/{}/{ARCHIVE_DIR}/{}",
-            placement.lifecycle.dir_name(),
-            placement.collection.as_str()
-        )),
-    }
 }
 
 #[cfg(test)]
 mod tests {
     use super::*;
     use crate::librarian::identity::key::is_folder_index;
-    use crate::librarian::lifecycle::layout::place;
+    use crate::librarian::lifecycle::layout::{place, Role};
     use crate::librarian::lifecycle::schema::KeyStyle;
     use crate::librarian::lifecycle::testkit::d;
 
@@ -277,7 +249,7 @@ mod tests {
 
     #[test]
     fn an_entry_path_is_never_a_collection_readme() {
-        let dir = "docs/trackers/ledgers/c";
+        let dir = "docs/boxes/c/c";
         let cases = [
             (KeyStyle::Dated, "readme"),
             (KeyStyle::Name, "readme-two"),
@@ -295,61 +267,8 @@ mod tests {
     fn entry_paths_join_the_collection_dir_and_stem() {
         let stem = entry_stem(KeyStyle::Dated, d("2026-11-11"), "x").unwrap();
         assert_eq!(
-            entry_rel_path("docs/trackers/ledgers/frictions", &stem),
-            "docs/trackers/ledgers/frictions/2026-11-11-x.md"
-        );
-    }
-
-    #[test]
-    fn archive_paths_are_the_nearest_sibling_archive() {
-        let e = place("docs/trackers/ledgers/frictions/reports/2026-01-01-r.md")
-            .unwrap()
-            .unwrap();
-        assert_eq!(
-            archive_rel_path(
-                "docs/trackers/ledgers/frictions/reports/2026-01-01-r.md",
-                &e
-            )
-            .as_deref(),
-            Some("docs/trackers/ledgers/frictions/archive/2026-01-01-r.md")
-        );
-        let c = place("docs/trackers/streams/x/readme.md").unwrap().unwrap();
-        assert_eq!(
-            archive_rel_path("docs/trackers/streams/x/readme.md", &c).as_deref(),
-            Some("docs/trackers/streams/archive/x")
-        );
-        let done = place("docs/trackers/streams/archive/x/readme.md")
-            .unwrap()
-            .unwrap();
-        assert_eq!(
-            archive_rel_path("docs/trackers/streams/archive/x/readme.md", &done),
-            None
-        );
-    }
-
-    #[test]
-    fn archive_paths_normalise_backslashes_and_skip_archived_entries() {
-        let e = place("docs/trackers/temp/t/a/b/2026-01-01-r.md")
-            .unwrap()
-            .unwrap();
-        assert_eq!(
-            archive_rel_path("docs\\trackers\\temp\\t\\a\\b\\2026-01-01-r.md", &e).as_deref(),
-            Some("docs/trackers/temp/t/archive/2026-01-01-r.md")
-        );
-        let gone = place("docs/trackers/temp/t/archive/2026-01-01-r.md")
-            .unwrap()
-            .unwrap();
-        assert_eq!(
-            archive_rel_path("docs/trackers/temp/t/archive/2026-01-01-r.md", &gone),
-            None
-        );
-        // An empty or `.` component is dropped before the file name is taken, so a trailing
-        // `/.` still names the file.
-        let dotted = "docs/trackers/ledgers/frictions/a.md/.";
-        let p = place(dotted).unwrap().unwrap();
-        assert_eq!(
-            archive_rel_path(dotted, &p).as_deref(),
-            Some("docs/trackers/ledgers/frictions/archive/a.md")
+            entry_rel_path("docs/boxes/quality/frictions", &stem),
+            "docs/boxes/quality/frictions/2026-11-11-x.md"
         );
     }
 }

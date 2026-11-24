@@ -412,7 +412,7 @@ mod tests {
     use crate::cli::boxes::commit::tests::{readme_line, repo_with_readme, T};
     use std::time::Duration;
 
-    const A: &str = "docs/trackers/ledgers/l/a.md";
+    const A: &str = "docs/boxes/l/l/a.md";
 
     fn repo() -> T {
         repo_with_readme(&readme_line("commit: batched\n"))
@@ -479,13 +479,7 @@ mod tests {
     #[tokio::test]
     async fn a_box_call_in_a_linked_worktree_sweeps_that_worktrees_dead_records() {
         let t = repo();
-        write_as(
-            &t,
-            "dead-main",
-            "docs/trackers/ledgers/l/main.md",
-            Some("m\n"),
-            1,
-        );
+        write_as(&t, "dead-main", "docs/boxes/l/l/main.md", Some("m\n"), 1);
         let wt = t.home.path().join("wt");
         t.g(&["worktree", "add", "-q", wt.to_str().unwrap()]);
         // A dead session's write in the worktree: the file and its record, in the worktree's own

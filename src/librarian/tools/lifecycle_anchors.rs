@@ -256,9 +256,9 @@ mod tests {
     use crate::librarian::workspace::Root;
     use std::sync::Arc;
 
-    const README: &str = "docs/trackers/ledgers/d/readme.md";
-    const DECISION: &str = "docs/trackers/ledgers/d/2026-11-01-pick-x.md";
-    const FINDING: &str = "docs/trackers/ledgers/d/2026-11-01-a-finding.md";
+    const README: &str = "docs/boxes/d/d/readme.md";
+    const DECISION: &str = "docs/boxes/d/d/2026-11-01-pick-x.md";
+    const FINDING: &str = "docs/boxes/d/d/2026-11-01-a-finding.md";
     const LEDGER: &str =
         "---\ntitle: Decisions\nlifetime: ledger\nentry_kinds: [decision, finding]\n\
         statuses: {open: open, done: terminal}\ninitial_status: open\n---\n\n# Decisions\n";
@@ -381,9 +381,9 @@ mod tests {
         assert_eq!(row(&ctx, &finding).updated_at, 1);
     }
 
-    const LAW_README: &str = "docs/trackers/ledgers/l/readme.md";
-    const LAW: &str = "docs/trackers/ledgers/l/2026-11-01-a-law.md";
-    const LAW_DECISION: &str = "docs/trackers/ledgers/l/2026-11-01-a-decision.md";
+    const LAW_README: &str = "docs/boxes/l/l/readme.md";
+    const LAW: &str = "docs/boxes/l/l/2026-11-01-a-law.md";
+    const LAW_DECISION: &str = "docs/boxes/l/l/2026-11-01-a-decision.md";
     /// A box whose readme anchors `law` and not `decision`.
     const LAWS: &str =
         "---\ntitle: Laws\nlifetime: ledger\nentry_kinds: [law, decision]\nanchored_kinds: [law]\n\
@@ -492,7 +492,7 @@ mod tests {
             "anchors:\n- 'src/a.rs sha256:XYZ'\n",
         ];
         for (n, front) in bad.iter().enumerate() {
-            let rel = format!("docs/trackers/ledgers/d/2026-11-0{}-bad-{n}.md", n + 1);
+            let rel = format!("docs/boxes/d/d/2026-11-0{}-bad-{n}.md", n + 1);
             let id = seed(&ctx, tmp.path(), &rel, &entry("decision", front));
             assert!(
                 read_entry(&read(tmp.path(), &rel)).is_err(),
@@ -507,7 +507,7 @@ mod tests {
             assert_eq!(read_entry(&text).unwrap().anchors, anchors(), "{text}");
         }
         // A list that is bad is not the only fault: another defect still refuses the write.
-        let rel = "docs/trackers/ledgers/d/2026-11-09-two-faults.md";
+        let rel = "docs/boxes/d/d/2026-11-09-two-faults.md";
         let broken = entry("decision", "anchors: 5\n").replace("status: open\n", "");
         let id = seed(&ctx, tmp.path(), rel, &broken);
         let why = refusal(write_anchors(&ctx, &id, &anchors()).await.unwrap_err());
@@ -764,10 +764,10 @@ mod tests {
     #[tokio::test]
     async fn write_anchors_refusals_name_no_absolute_path() {
         let broken_entry = entry("decision", "").replace("status: open\n", "");
-        let dup_a = "docs/trackers/ledgers/d/2026-11-02-dup.md";
-        let dup_b = "docs/trackers/ledgers/e/2026-11-02-dup.md";
-        let gone = "docs/trackers/ledgers/d/2026-11-03-gone.md";
-        let broken = "docs/trackers/ledgers/d/2026-11-04-broken.md";
+        let dup_a = "docs/boxes/d/d/2026-11-02-dup.md";
+        let dup_b = "docs/boxes/e/e/2026-11-02-dup.md";
+        let gone = "docs/boxes/d/d/2026-11-03-gone.md";
+        let broken = "docs/boxes/d/d/2026-11-04-broken.md";
         let loose = "docs/issues/2026-11-05-loose.md";
         let mut files = ledger_files();
         files.extend([
@@ -831,11 +831,11 @@ mod tests {
     /// a row) runs the old arm unchanged: the answer names `id`, and the row follows the file.
     #[tokio::test]
     async fn a_hex_id_the_index_does_not_hold_runs_the_old_arm() {
-        let kept_out = "docs/trackers/ledgers/e/2026-11-01-kept-out.md";
+        let kept_out = "docs/boxes/e/e/2026-11-01-kept-out.md";
         let mut files = ledger_files();
         files.push((
             ".codescout/key-space.toml",
-            "exclude = [\"docs/trackers/ledgers/e\"]\n".into(),
+            "exclude = [\"docs/boxes/e/e\"]\n".into(),
         ));
         files.push((kept_out, entry("decision", "")));
         let (_tmp, root) = opted_in(&as_refs(&files));

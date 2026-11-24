@@ -1,6 +1,6 @@
 //! Scan a git checkout into lifecycle findings: the one place of the lifecycle core that
 //! touches the filesystem and git. It lists the Markdown files (and everything under
-//! `docs/trackers`) that git knows or would add, reads them through the read door, and hands the
+//! `docs/boxes`) that git knows or would add, reads them through the read door, and hands the
 //! texts to the pure `LifecycleTree::build` and `check`.
 //!
 //! The listing is git's, not a directory walk: it honours `.gitignore`, and it includes a new
@@ -17,7 +17,7 @@ use chrono::NaiveDate;
 use serde::Serialize;
 
 use super::checks::{check, CheckPolicy, Finding};
-use super::layout::{entry_files_of, TRACKERS_DIR};
+use super::layout::{entry_files_of, BOXES_DIR};
 use super::tree::{DocInput, LifecycleTree};
 use crate::librarian::read_door::{self, ReadError};
 use crate::util::git_env::GIT_REDIRECTING_ENV;
@@ -54,9 +54,9 @@ pub struct LifecycleReport {
 ///   git exit 128 with "not a git repository".
 /// - `GIT_LITERAL_PATHSPECS` reads the whole pathspec as a literal name, and
 ///   `GIT_NOGLOB_PATHSPECS` reads `*.md` as a literal name (the `:(icase)` magic is still
-///   parsed): with either, `ls-files` lists only the files under `docs/trackers`.
+///   parsed): with either, `ls-files` lists only the files under `docs/boxes`.
 /// - `GIT_GLOB_PATHSPECS`: `ls-files` lists no Markdown file in a subfolder outside
-///   `docs/trackers`.
+///   `docs/boxes`.
 pub(super) fn git(root: &Path) -> Command {
     let mut cmd = Command::new("git");
     cmd.arg("-C").arg(root);
@@ -137,7 +137,7 @@ fn listed_paths(project_root: &Path, git_for: GitFor) -> anyhow::Result<Vec<Stri
         "--exclude-standard",
         "--",
         ":(icase)*.md",
-        TRACKERS_DIR,
+        BOXES_DIR,
     ]);
     let bytes = stdout_of(
         cmd,
@@ -157,9 +157,9 @@ fn listed_paths(project_root: &Path, git_for: GitFor) -> anyhow::Result<Vec<Stri
     Ok(paths.into_iter().collect())
 }
 
-/// [`listed_paths`] without the entry files of a box.
+/// [`listed_paths`] without the entry files of a collection.
 fn list_paths(project_root: &Path, git_for: GitFor) -> anyhow::Result<Vec<String>> {
-    // Entry files of a box (`files/`, `.hidden/`) are not documents.
+    // Entry files of a collection (`files/`, `.hidden/`) are not documents.
     Ok(listed_paths(project_root, git_for)?
         .into_iter()
         .filter(|path| entry_files_of(path).is_none())
@@ -167,10 +167,10 @@ fn list_paths(project_root: &Path, git_for: GitFor) -> anyhow::Result<Vec<String
 }
 
 /// The repo-relative paths of the checkout at `root` that git lists, tracked or untracked and not
-/// ignored: every Markdown file and every file under `docs/trackers`, without the entry files of a
-/// box (below its `files/` and `.hidden/` folders), which are no documents. Reads no file. `root` must
-/// be the top level of its checkout, else an error: from a folder below it git lists only that
-/// subtree.
+/// ignored: every Markdown file and every file under `docs/boxes`, without the entry files of a
+/// collection (below its `files/` and `.hidden/` folders), which are no documents. Reads no file.
+/// `root` must be the top level of its checkout, else an error: from a folder below it git lists
+/// only that subtree.
 pub(crate) fn list_checkout_paths(root: &Path) -> anyhow::Result<Vec<String>> {
     list_checkout_paths_with(root, &git)
 }
@@ -249,7 +249,7 @@ fn is_markdown(rel_path: &str) -> bool {
 
 pub(super) fn is_tracker_file(rel_path: &str) -> bool {
     rel_path
-        .strip_prefix(TRACKERS_DIR)
+        .strip_prefix(BOXES_DIR)
         .is_some_and(|rest| rest.starts_with('/'))
 }
 
@@ -268,13 +268,13 @@ pub(super) fn portable_reason(e: &ReadError, roots: &[&Path], rel_path: &str) ->
 }
 
 /// Read every Markdown file of the checkout at `project_root`, and every file under
-/// `docs/trackers`, as [`DocInput`]s with repo-relative `/` paths.
+/// `docs/boxes`, as [`DocInput`]s with repo-relative `/` paths.
 ///
 /// - `project_root` must be the top level of a git checkout, else an error.
 /// - A file that is gone from disk but still listed (deleted, not yet staged) is skipped.
-/// - Any other failed read is an error naming the path when the file is under `docs/trackers`,
+/// - Any other failed read is an error naming the path when the file is under `docs/boxes`,
 ///   and a skip otherwise: outside the trackers a document only supplies a `closed:` date.
-/// - A non-Markdown file under `docs/trackers` gets empty text; `place` refuses it by name.
+/// - A non-Markdown file under `docs/boxes` gets empty text; `place` refuses it by name.
 /// - An error message names the path and the cause itself: a tool returns only the outermost
 ///   message of an error.
 pub fn load_docs(project_root: &Path) -> anyhow::Result<LoadedDocs> {
@@ -353,8 +353,8 @@ mod tests {
     use crate::librarian::lifecycle::testkit::{d, doc, entry, k, LEDGER};
 
     const BUG: &str = "---\nkind: bug\nstatus: fixed\nclosed: 2026-10-06\n---\n";
-    const LEDGER_README: &str = "docs/trackers/ledgers/l/readme.md";
-    const CITER: &str = "docs/trackers/ledgers/l/2026-10-01-cites-a-fixed-bug.md";
+    const LEDGER_README: &str = "docs/boxes/l/l/readme.md";
+    const CITER: &str = "docs/boxes/l/l/2026-10-01-cites-a-fixed-bug.md";
 
     /// `git` for a fixture: the production builder, with the machine's git configuration shut
     /// out. This machine signs commits (`commit.gpgsign`), and a global ignore file or
@@ -426,14 +426,14 @@ mod tests {
         write(dir.path(), LEDGER_README, LEDGER);
         write(
             dir.path(),
-            "docs/trackers/ledgers/l/2026-10-01-waits.md",
+            "docs/boxes/l/l/2026-10-01-waits.md",
             &entry("waiting", "revisit_by: 2026-11-01\n", ""),
         );
         // Nothing was ever `git add`ed.
         let loaded = load(dir.path()).unwrap();
         assert_eq!(
             rel_paths(&loaded),
-            ["docs/trackers/ledgers/l/2026-10-01-waits.md", LEDGER_README]
+            ["docs/boxes/l/l/2026-10-01-waits.md", LEDGER_README]
         );
         let report = findings(dir.path(), d("2026-11-11"), &CheckPolicy::default()).unwrap();
         assert!(report.findings.contains(&Finding::RevisitDue {
@@ -471,7 +471,7 @@ mod tests {
         assert_eq!(rel_paths(&loaded), ["kept.md"]);
     }
     /// The paths the key check compares: tracked and untracked Markdown files and every file under
-    /// `docs/trackers`, not an ignored one.
+    /// `docs/boxes`, not an ignored one.
     #[test]
     fn checkout_paths_are_the_tracked_and_untracked_files_and_not_the_ignored_ones() {
         let dir = checkout();
@@ -481,7 +481,7 @@ mod tests {
         write(dir.path(), ".gitignore", "ignored.md\n");
         write(dir.path(), "ignored.md", "# ignored\n");
         write(dir.path(), "docs/untracked.md", "# u\n");
-        write(dir.path(), "docs/trackers/ledgers/l/notes.txt", "x");
+        write(dir.path(), "docs/boxes/l/l/notes.txt", "x");
         write(dir.path(), "src/lib.rs", "");
 
         let paths = list_checkout_paths_with(dir.path(), &hermetic).unwrap();
@@ -489,8 +489,8 @@ mod tests {
         assert_eq!(
             paths,
             [
+                "docs/boxes/l/l/notes.txt",
                 "docs/issues/tracked.md",
-                "docs/trackers/ledgers/l/notes.txt",
                 "docs/untracked.md",
             ]
         );
@@ -573,15 +573,15 @@ mod tests {
     fn an_upper_case_extension_is_read_as_markdown() {
         let dir = checkout();
         let text = entry("open", "", "body\n");
-        write(dir.path(), "docs/trackers/ledgers/l/2026-10-01-x.MD", &text);
-        // Outside docs/trackers only the `:(icase)*.md` pathspec lists it.
+        write(dir.path(), "docs/boxes/l/l/2026-10-01-x.MD", &text);
+        // Outside docs/boxes only the `:(icase)*.md` pathspec lists it.
         write(dir.path(), "docs/issues/Bug.MD", BUG);
         let loaded = load(dir.path()).unwrap();
         assert_eq!(
             loaded.docs,
             [
-                doc("docs/issues/Bug.MD", BUG),
-                doc("docs/trackers/ledgers/l/2026-10-01-x.MD", &text)
+                doc("docs/boxes/l/l/2026-10-01-x.MD", &text),
+                doc("docs/issues/Bug.MD", BUG)
             ]
         );
     }
@@ -590,18 +590,18 @@ mod tests {
     fn a_non_markdown_file_under_the_lifecycle_folders_gives_collection_invalid() {
         let dir = checkout();
         write(dir.path(), LEDGER_README, LEDGER);
-        write(dir.path(), "docs/trackers/ledgers/l/notes.txt", "scratch\n");
+        write(dir.path(), "docs/boxes/l/l/notes.txt", "scratch\n");
         write(dir.path(), "docs/issues/outside.txt", "scratch\n");
         let loaded = load(dir.path()).unwrap();
         assert_eq!(
             rel_paths(&loaded),
-            ["docs/trackers/ledgers/l/notes.txt", LEDGER_README]
+            ["docs/boxes/l/l/notes.txt", LEDGER_README]
         );
         assert_eq!(loaded.docs[0].text, "");
         let report = findings(dir.path(), d("2026-11-11"), &CheckPolicy::default()).unwrap();
         assert!(
             report.findings.contains(&Finding::CollectionInvalid {
-                subject: "docs/trackers/ledgers/l/notes.txt".into(),
+                subject: "docs/boxes/l/l/notes.txt".into(),
                 problem: CollectionProblem::NotMarkdown,
             }),
             "{:?}",
@@ -628,14 +628,14 @@ mod tests {
     }
 
     #[test]
-    fn a_tracker_entry_moved_to_archive_but_not_staged_is_skipped_not_fatal() {
+    fn a_box_entry_renamed_but_not_staged_is_skipped_not_fatal() {
         let dir = checkout();
-        let old = "docs/trackers/ledgers/l/2026-10-01-x.md";
-        let new = "docs/trackers/ledgers/l/archive/2026-10-01-x.md";
+        let old = "docs/boxes/l/l/2026-10-01-x.md";
+        let new = "docs/boxes/l/l/2026-10-02-x.md";
         write(dir.path(), LEDGER_README, LEDGER);
         write(dir.path(), old, &entry("fixed", "closed: 2026-10-02\n", ""));
         run_git(dir.path(), &["add", LEDGER_README, old]);
-        // A plain `mv` into archive/ before `git add`: the index still lists the old path.
+        // A plain `mv` before `git add`: the index still lists the old path.
         std::fs::create_dir_all(dir.path().join(new).parent().unwrap()).unwrap();
         std::fs::rename(dir.path().join(old), dir.path().join(new)).unwrap();
         let loaded = load(dir.path()).unwrap();
@@ -652,7 +652,7 @@ mod tests {
     #[test]
     fn a_non_utf8_tracker_file_is_an_error_naming_its_path() {
         let dir = checkout();
-        let rel = "docs/trackers/ledgers/l/2026-10-01-bad.md";
+        let rel = "docs/boxes/l/l/2026-10-01-bad.md";
         std::fs::create_dir_all(dir.path().join(rel).parent().unwrap()).unwrap();
         std::fs::write(dir.path().join(rel), [0xff, 0xfe, b'\n']).unwrap();
         // A tool returns `err.to_string()` alone, so the path and the cause are in it.
@@ -694,7 +694,7 @@ mod tests {
         use std::os::unix::fs::PermissionsExt;
         let dir = checkout();
         let outside = "docs/issues/secret.md";
-        let tracker = "docs/trackers/ledgers/l/2026-10-01-secret.md";
+        let tracker = "docs/boxes/l/l/2026-10-01-secret.md";
         for rel in [outside, tracker] {
             write(dir.path(), rel, "# secret\n");
             let path = dir.path().join(rel);
@@ -1046,7 +1046,7 @@ mod tests {
     #[test]
     fn the_report_carries_the_skipped_files_and_obeys_the_policy_it_is_given() {
         let dir = checkout();
-        let closed_entry = "docs/trackers/ledgers/l/2026-10-01-fixed-recently.md";
+        let closed_entry = "docs/boxes/l/l/2026-10-01-fixed-recently.md";
         write(dir.path(), LEDGER_README, LEDGER);
         // Closed on 2026-11-05: six days before `today`.
         write(
@@ -1090,21 +1090,21 @@ mod tests {
             (LEDGER_README, LEDGER.to_string()),
             (CITER, cites_a_fixed_bug()),
             (
-                "docs/trackers/ledgers/l/2026-10-01-waits.md",
+                "docs/boxes/l/l/2026-10-01-waits.md",
                 entry("waiting", "revisit_by: 2026-11-01\n", ""),
             ),
             (
-                "docs/trackers/ledgers/l/2026-10-01-fixed-long-ago.md",
+                "docs/boxes/l/l/2026-10-01-fixed-long-ago.md",
                 entry("fixed", "closed: 2026-10-02\n", ""),
             ),
             // A non-Markdown file is never read: the tree gets empty text for it.
-            ("docs/trackers/ledgers/l/notes.txt", String::new()),
+            ("docs/boxes/l/l/notes.txt", String::new()),
             ("docs/issues/2026-10-05-the-bug.md", BUG.to_string()),
         ];
         for (rel, text) in &files {
             write(dir.path(), rel, text);
         }
-        write(dir.path(), "docs/trackers/ledgers/l/notes.txt", "scratch\n");
+        write(dir.path(), "docs/boxes/l/l/notes.txt", "scratch\n");
         let today = d("2026-11-11");
         let policy = CheckPolicy::default();
 
