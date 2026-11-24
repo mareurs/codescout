@@ -1,13 +1,15 @@
 ---
 kind: entry
-status: open
+status: fixed
 title: 'clippy -D warnings fails on experiments: collapsible_match at src/librarian/lifecycle/write.rs:626, from 53b2dff7f, so the gate is red for every branch'
+closed: 2026-11-24
 created: 2026-11-23
 entry_kind: bug
 log:
 - '2026-11-23 open created codescout:d4d7bd93-855c-47ad-ae28-78c029869c34'
+- '2026-11-24 open -> fixed codescout:ff325b62-5287-4318-9995-60cd55853f6a'
 severity: medium
-status_since: 2026-11-23
+status_since: 2026-11-24
 ---
 
 **Summary:** `cargo clippy --workspace --all-targets --features local-embed -- -D warnings` exits 101 on `experiments`, so `./scripts/gate.sh` ends with `CLIPPY=101` for any branch rebased on it. The other lanes (FMT, LEAN, DEFAULT, Python) are green.
@@ -34,3 +36,7 @@ error: could not compile `codescout` (lib) due to 1 previous error
 **Tests added:** none.
 
 **Resume:** apply the fix in the owner session of `53b2dff7f`, then run the clippy command above.
+
+## Closed
+
+Fixed by b4fa9f26c (patch-id a57ac77c535123be7be554228914b2d16b8079ca). Verified 2026-11-24 on a clean HEAD 9d0fd2b61 in a detached worktree: cargo clippy --workspace --all-targets -- -D warnings is green with --features local-embed and with --no-default-features.
