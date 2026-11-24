@@ -39,11 +39,13 @@ The step looks at two things and makes what is missing:
 - **The index.** If `.codescout/harness.md` does not exist, write a built-in text (`include_str!`, one file beside the built-in templates) with `create_new`. An existing file, old or not, is never touched.
 - **The root ledger.** If no root ledger exists, run the same `make` as `codescout box new runtime runtime --title Runtime`. The `doc` door, the key gate and the rules of a linked worktree apply as for any make.
 
-Answer: the view follows, with one line before it: `made the box skeleton: .codescout/harness.md, docs/trackers/ledgers/runtime/readme.md`, then one `git add` and one `git commit` line that name both paths. The JSON view carries the same facts in `notes`.
+Answer: the lines follow the view as the sweep lines do (`pending::attach`): `skeleton: made <paths>`, then the commit lines. The step runs before the view is built, so the view shows the made skeleton. The JSON view carries the lines in a `skeleton` array.
 
-When a part cannot be made (a linked worktree without the write opt-in, a read-only checkout, a refusal of the door), the view still prints. A line names the part and the reason, and the old line (`... is missing`, `runtime: none; make it with: ...`) stays.
+In a linked worktree the step makes nothing, and one line names the main checkout (a box write is refused there, and the main checkout holds the skeleton of the repository).
 
-Ignored paths: when `git check-ignore` says the index or the box folder is ignored, a line prints the whitelist lines to add (`!/.codescout/box/` and `!/.codescout/harness.md`). The step does not edit `.gitignore`: it is the user's file.
+When a part cannot be made for another reason (a read-only checkout, a refusal of the door), the view still prints. A line names the part and the reason, and the old line (`... is missing`, `runtime: none; make it with: ...`) stays.
+
+Ignored paths: when `git check-ignore` says a made path is ignored, a line names it and the line to add to `.gitignore`, `!/<path>`. The step does not edit `.gitignore`: it is the user's file.
 
 The built-in index is short, about 2 KB: what the harness is, what is committed and what is regenerable, how to make a box (`codescout box new`), where a verb and its test go, and a pointer to `codescout box help` for the verbs. The long reference stays in the card.
 
@@ -61,8 +63,8 @@ In `tests/cli_box.rs`, with a mutation probe for each guard:
 - An empty git repository: the bare call makes both parts, prints the one line and the commit line; a second call prints neither.
 - An existing index (any text) is untouched.
 - A repository with one box and no root ledger gets the ledger only.
-- A linked worktree without opt-in: exit 0, the view, the reason line, no file made.
-- `.gitignore` with `/.codescout/*`: the whitelist lines print, `.gitignore` is unchanged.
+- A linked worktree: exit 0, the view, one line that names the main checkout, no file made.
+- `.gitignore` with `/.codescout/*`: the line with `!/.codescout/harness.md` prints, `.gitignore` is unchanged.
 - `help`, `new`, `add` and `check` make nothing.
 - `--json` carries the facts.
 - Existing tests that expect `is missing` or `runtime: none` move to the refusal case.
