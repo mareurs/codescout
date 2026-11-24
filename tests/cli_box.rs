@@ -2248,23 +2248,60 @@ fn a_stray_template_file_is_listed_as_broken_with_the_move_remedy_and_claims_its
         "worklog is offered beside its stray file: {shown}"
     );
     assert!(
-        shown
-            .contains("broken: worklog.md: a template is a folder; move it to worklog/readme.md\n"),
+        shown.contains(&format!("broken: worklog.md: {STRAY_REMEDY}\n")),
         "{shown}"
     );
     let refused = boxed(&fx, &["new", "worklog", "x", "--title", "T"]);
     let shown = text(&refused.stdout);
     assert_eq!(refused.status.code(), Some(2), "{shown}");
     assert!(
-        shown.starts_with("NOT DONE — the template worklog is broken (worklog.md): a template is a folder; move it to worklog/readme.md"),
+        shown.starts_with(&format!(
+            "NOT DONE — the template worklog is broken (worklog.md): {STRAY_REMEDY}"
+        )),
         "{shown}"
     );
     assert!(
-        shown.ends_with("move it to worklog/readme.md\n") && !shown.contains("fix or delete"),
+        shown.ends_with(&format!("{STRAY_REMEDY}\n")) && !shown.contains("fix or delete"),
         "one remedy, not two: {shown}"
     );
+    // The remedy names a file of the templates folder; the key-space hint is no part of it.
     assert_eq!(shown.lines().count(), 1, "{shown}");
     assert!(!fx.root.join("docs/trackers").exists());
+}
+
+/// The remedy of a stray `worklog.md` with no folder of its name.
+const STRAY_REMEDY: &str = "a template is a folder; run git mv .codescout/templates/worklog.md .codescout/templates/worklog/readme.md";
+
+/// A stray `notes.md` beside a good folder `notes/` leaves the folder the template: the box is
+/// made from it, and the file is listed as broken with the remedy to delete it.
+#[test]
+fn a_stray_file_beside_a_good_template_folder_does_not_disable_the_folder() {
+    let fx = repo_fixture();
+    let dir = fx.root.join(".codescout/templates");
+    std::fs::create_dir_all(dir.join("notes")).unwrap();
+    std::fs::write(dir.join("notes/readme.md"), BUNDLE_README).unwrap();
+    std::fs::write(dir.join("notes.md"), "stray\n").unwrap();
+    let list = boxed(&fx, &["new"]);
+    let shown = text(&list.stdout);
+    assert_eq!(list.status.code(), Some(0), "{shown}");
+    assert!(
+        shown.lines().any(|l| l.trim_start().starts_with("notes ")),
+        "the folder is still offered: {shown}"
+    );
+    assert!(
+        shown.contains(
+            "broken: notes.md: a template is a folder; delete this file, notes/ is the template\n"
+        ),
+        "{shown}"
+    );
+    let made = boxed(&fx, &["new", "notes", "k", "--title", "K"]);
+    let shown = text(&made.stdout);
+    assert_eq!(made.status.code(), Some(0), "{shown}");
+    assert!(
+        shown.starts_with("created docs/trackers/streams/k/readme.md from template notes"),
+        "{shown}"
+    );
+    assert!(fx.root.join("docs/trackers/streams/k/readme.md").is_file());
 }
 
 // ---- `codescout box new <path>`: a template folder given by path ------------------------------
@@ -2275,7 +2312,9 @@ const BUNDLE_NOTE_PY: &str =
 
 /// The test of the fixture bundle, written as a test that travels in a bundle must be: it finds its
 /// verb at `parent.parent / "note.py"` and its box key at `parent.parent.name`, loads the verb by
-/// path, starts no binary, and puts a fake `codescout` module in `sys.modules`.
+/// path, starts no binary, and puts a fake `codescout` module in `sys.modules`. It asserts that the
+/// key of the box is `recon`, the key the test that runs it makes the box with: a copy that lands
+/// one folder off has another key, and the assertion fails.
 const BUNDLE_NOTE_TEST_PY: &str = r#""""Tests for the `note` verb of a bundle, in the bundle and in the box it makes."""
 import importlib.util
 import sys
@@ -2307,7 +2346,7 @@ def load_verb(monkeypatch):
 def test_the_verb_loads_by_path_and_the_box_has_its_key(monkeypatch):
     module, fake = load_verb(monkeypatch)
     assert module.main() is fake
-    assert KEY
+    assert KEY == "recon"
 "#;
 
 /// The readme of the fixture bundle: the one of the built-in `worklog` (a stream, version 1).
@@ -2441,20 +2480,133 @@ fn the_test_that_travels_in_a_bundle_passes_where_the_make_put_it() {
     let (_tmp, bundle) = recon_bundle();
     let out = new_recon(&fx, &bundle);
     assert_eq!(out.status.code(), Some(0), "{}", text(&out.stdout));
-    // A machine without python3 or pytest leaves the test unrun; the bytes are pinned above.
-    let Ok(ran) = Command::new("python3")
+    // The fixture test asserts that the key of the box is `recon`: a copy one folder off fails it.
+    let shown = match run_pytest(&fx.root.join(RECON_TEST)) {
+        Ok(shown) => shown,
+        Err(why) => {
+            eprintln!(
+                "SKIPPED the_test_that_travels_in_a_bundle_passes_where_the_make_put_it: {why}"
+            );
+            return;
+        }
+    };
+    assert!(
+        shown.lines().any(|l| l.starts_with("1 passed")),
+        "exactly one test was collected and passed: {shown}"
+    );
+    assert!(
+        !shown.contains("failed") && !shown.contains("error"),
+        "pytest reports no failure: {shown}"
+    );
+}
+
+/// Run pytest on `test` and return its output when it ran and exited 0. `Err` is the reason the
+/// check cannot be made on this machine (no python3, no pytest); a run that fails panics with its
+/// output.
+fn run_pytest(test: &std::path::Path) -> Result<String, String> {
+    let ran = Command::new("python3")
         .args(["-m", "pytest", "-q", "-p", "no:cacheprovider"])
-        .arg(fx.root.join(RECON_TEST))
+        .arg(test)
         .env("PYTHONDONTWRITEBYTECODE", "1")
         .output()
-    else {
-        return;
-    };
+        .map_err(|e| format!("python3 cannot run: {e}"))?;
     let shown = format!("{}{}", text(&ran.stdout), text(&ran.stderr));
     if shown.contains("No module named pytest") {
-        return;
+        return Err("pytest is not installed for python3".to_string());
     }
     assert!(ran.status.success(), "{shown}");
+    Ok(shown)
+}
+
+/// A key that is no key is refused as such before any path is built from it: not as "the box
+/// ../ledgers exists", which reads the folder the path names.
+#[test]
+fn a_key_that_is_a_path_is_refused_as_no_key_before_a_folder_is_read() {
+    let fx = repo_fixture();
+    let (_tmp, bundle) = recon_bundle();
+    // A folder that the key `../ledgers` reaches from the folder of the streams, and that holds a
+    // file: were the key read as a path, the answer would be that the box exists.
+    let ledgers = fx.root.join("docs/trackers/ledgers");
+    std::fs::create_dir_all(&ledgers).unwrap();
+    std::fs::create_dir_all(fx.root.join("docs/trackers/streams")).unwrap();
+    std::fs::write(ledgers.join("kept.md"), "kept\n").unwrap();
+    git(&fx.root, &["add", "-A"]);
+    git(&fx.root, &["commit", "-q", "-m", "ledgers"]);
+    let out = boxed(
+        &fx,
+        &[
+            "new",
+            bundle.to_str().unwrap(),
+            "../ledgers",
+            "--title",
+            "T",
+        ],
+    );
+    let shown = text(&out.stdout);
+    assert_eq!(out.status.code(), Some(2), "{shown}");
+    assert!(
+        shown.starts_with("NOT DONE — \"../ledgers\" is not a key; "),
+        "{shown}"
+    );
+    assert!(!shown.contains("exists"), "{shown}");
+    assert_eq!(porcelain(&fx), "", "the refused make wrote nothing");
+    assert!(!fx.root.join(".codescout/scripts").exists());
+}
+
+/// The names of the verbs in the answer are shown as the list shows them: a control character of a
+/// file name is written as its escape, in the `copied:` line and in the commit line.
+#[test]
+fn a_verb_name_with_a_control_character_is_never_printed_raw() {
+    let fx = repo_fixture();
+    let (_tmp, bundle) = recon_bundle();
+    std::fs::write(bundle.join("e\u{1b}sc.py"), "x = 1\n").unwrap();
+    std::fs::write(
+        bundle.join("tests/test_e\u{1b}sc.py"),
+        "def test_x(): pass\n",
+    )
+    .unwrap();
+    let out = new_recon(&fx, &bundle);
+    let shown = text(&out.stdout);
+    assert_eq!(out.status.code(), Some(0), "{shown}\n{}", text(&out.stderr));
+    assert!(
+        !shown.chars().any(|c| c.is_control() && c != '\n'),
+        "no raw control character: {shown:?}"
+    );
+    assert!(
+        shown
+            .lines()
+            .any(|l| l.starts_with("copied:") && l.contains("e\\u{1b}sc")),
+        "the verb is named by its escape: {shown:?}"
+    );
+    assert!(fx
+        .root
+        .join(".codescout/scripts/recon/e\u{1b}sc.py")
+        .is_file());
+}
+
+/// A bare name that is no template, beside a folder of that name with a readme in the folder the
+/// call runs in, says to give the folder as a path; it is never read as one.
+#[test]
+fn a_bare_name_beside_a_bundle_folder_of_that_name_says_to_give_the_path() {
+    let fx = repo_fixture();
+    let (tmp, bundle) = recon_bundle();
+    let bundles = bundle.parent().unwrap().to_path_buf();
+    let out = new_in_dir(&fx, &bundles, &["recon", "recon", "--title", "Recon"]);
+    let shown = text(&out.stdout);
+    assert_eq!(out.status.code(), Some(2), "{shown}");
+    assert!(
+        shown.starts_with("NOT DONE — no template named \"recon\"; the templates are: ")
+            && shown.trim_end().ends_with("; for the folder, give ./recon"),
+        "{shown}"
+    );
+    assert_eq!(shown.lines().count(), 1, "{shown}");
+    assert!(!fx.root.join("docs/trackers/streams/recon").exists());
+    assert!(!fx.root.join(".codescout/scripts").exists());
+    // Where no such folder is, the refusal is the plain one.
+    let out = new_in_dir(&fx, tmp.path(), &["recon", "recon", "--title", "Recon"]);
+    let shown = text(&out.stdout);
+    assert_eq!(out.status.code(), Some(2), "{shown}");
+    assert!(!shown.contains("for the folder"), "{shown}");
 }
 
 /// `codescout box new --project <fixture> <args…>` run in `dir`, a folder a path argument is read
@@ -2790,8 +2942,10 @@ fn a_copy_that_fails_after_the_checks_leaves_no_box_and_no_verb() {
     );
 }
 
-/// The door refuses a collection folder that already holds files, and the pre-checks do not look
-/// at it: this refusal comes after the copy, and the copy is undone.
+/// The box `recon` of a stream exists, and the bundle is a ledger of the same key: its box folder
+/// `docs/trackers/ledgers/recon` is free, so `check_box_is_free` lets it pass, and only the door,
+/// which reads the key space of the repository, refuses it. This refusal comes after the copy, and
+/// the copy is undone.
 #[test]
 fn a_door_refusal_after_the_copy_leaves_nothing_behind() {
     let fx = repo_fixture();

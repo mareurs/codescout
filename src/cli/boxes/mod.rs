@@ -34,8 +34,9 @@
 //! repository with no root ledger refuses a moved core verb with the command that makes it.
 //!
 //! `codescout box new` lists the templates, built in or folders `.codescout/templates/<name>/` of
-//! the repository; `codescout box new <template> <key> --title "<title>"` writes the readme of a
-//! box from one and prints the commit line. The box owns its readme from then on.
+//! the repository; `codescout box new <template> <key> --title "<title>"` takes a template folder
+//! by name or by path, copies its verbs and their tests into the repository, writes the readme of
+//! a box from it and prints the commit line. The box owns the copies from then on.
 //!
 //! Exit codes: `0` shown, `2` not shown (a `NOT SHOWN — <reason>` line, as on `codescout
 //! hot-view`) or a refusal (a `NOT DONE — <reason>` line). A verb's own exit code passes through.

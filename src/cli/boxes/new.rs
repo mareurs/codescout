@@ -337,12 +337,12 @@ pub async fn create(args: &BoxArgs, cwd: &Path) -> Outcome {
     let json = wants_json(args);
     match make(args, cwd, json).await {
         Ok(done) => done,
-        Err(reason) => {
-            let reason = on_one_line(&reason);
+        Err(refusal) => {
+            let reason = on_one_line(&refusal.reason);
             let mut out = not_done(json, &reason);
             // The door counts a template file as a document with a key, unless the repository
             // lists the folder in its key-space file: say so, one line under the refusal.
-            if names_a_template_file(&reason) {
+            if refusal.key_space_hint {
                 out.stdout = if json {
                     let v = json!({"done": false, "not_done": reason, "hint": KEY_SPACE_HINT});
                     format!("{v}\n")
@@ -352,6 +352,28 @@ pub async fn create(args: &BoxArgs, cwd: &Path) -> Outcome {
             }
             out
         }
+    }
+}
+
+/// The refusal of a make: its reason, and whether the key-space hint goes under it. Only the
+/// refusal of the door can carry the hint; the other reasons name a template file as a remedy.
+struct Refusal {
+    reason: String,
+    key_space_hint: bool,
+}
+
+impl From<String> for Refusal {
+    fn from(reason: String) -> Self {
+        Refusal {
+            reason,
+            key_space_hint: false,
+        }
+    }
+}
+
+impl From<&str> for Refusal {
+    fn from(reason: &str) -> Self {
+        Refusal::from(reason.to_string())
     }
 }
 
@@ -420,12 +442,18 @@ fn resolve(given: &str, cwd: &Path, root: &Path) -> Result<Template, String> {
     if is_path(given) {
         by_path(given, cwd, root, &loaded)
     } else {
-        by_name(given, &loaded)
+        by_name(given, cwd, &loaded)
     }
 }
 
-/// The template `name` of the built-in set or of the templates folder of the repository.
-fn by_name(name: &str, loaded: &Loaded) -> Result<Template, String> {
+/// The template `name` of the built-in set or of the templates folder of the repository. A name
+/// that matches no template, beside a folder `./<name>/` with `readme.md` in the working directory
+/// of the call, says to give the folder as a path: a bare name is never read as one.
+fn by_name(name: &str, cwd: &Path, loaded: &Loaded) -> Result<Template, String> {
+    // A good folder is the template, whatever else of its name is broken (a stray `<name>.md`).
+    if let Some(found) = loaded.templates.iter().find(|t| t.name == name) {
+        return Ok(found.clone());
+    }
     // A broken folder is `<name>/`, a stray file `<name>.md`: either one claims the name.
     if let Some((entry, reason)) = loaded
         .broken
@@ -438,18 +466,16 @@ fn by_name(name: &str, loaded: &Loaded) -> Result<Template, String> {
         );
         return Err(format!("the template {name} is broken ({entry}): {reason}"));
     }
-    loaded
-        .templates
-        .iter()
-        .find(|t| t.name == name)
-        .cloned()
-        .ok_or_else(|| {
-            let names: Vec<&str> = loaded.templates.iter().map(|t| t.name.as_str()).collect();
-            format!(
-                "no template named {name:?}; the templates are: {}",
-                names.join(", ")
-            )
-        })
+    let names: Vec<&str> = loaded.templates.iter().map(|t| t.name.as_str()).collect();
+    let folder = if cwd.join(name).join("readme.md").is_file() {
+        format!("; for the folder, give ./{}", visible(name))
+    } else {
+        String::new()
+    };
+    Err(format!(
+        "no template named {name:?}; the templates are: {}{folder}",
+        names.join(", ")
+    ))
 }
 
 /// The bundle in the folder `given`, read from the folder of the call and taken by its canonical
@@ -576,6 +602,18 @@ fn rel_of(root: &Path, path: &Path) -> String {
         .into_owned()
 }
 
+/// Refuse a key that is no key, before a path is built from it: a template with files would read
+/// and write below the scripts folder at that path. A template with no files writes none: the door
+/// judges its key.
+fn check_key(key: &str, t: &Template) -> Result<(), String> {
+    if !t.files.is_empty() && Key::parse(key).is_err() {
+        return Err(format!(
+            "{key:?} is not a key; give lowercase letters, digits and hyphens"
+        ));
+    }
+    Ok(())
+}
+
 /// Refuse, before anything is written: a key that is no key (it would build a path out of the
 /// scripts folder); a link among the folders the copy goes through, `.codescout` down to the folder
 /// of the tests, whatever it points at (outside the repository the copy would write there, inside it
@@ -585,11 +623,7 @@ fn check_destinations(root: &Path, key: &str, t: &Template) -> Result<(), String
     if t.files.is_empty() {
         return Ok(());
     }
-    if Key::parse(key).is_err() {
-        return Err(format!(
-            "{key:?} is not a key; give lowercase letters, digits and hyphens"
-        ));
-    }
+    check_key(key, t)?;
     let scripts = names::scripts_dir(root, Some(key));
     for file in &t.files {
         let dest = scripts.join(&file.rel);
@@ -746,11 +780,11 @@ async fn through_the_door(root: &Path, input: &Value) -> Result<(), String> {
 /// make from leaving half a box: everything is read and checked first, the verbs and tests are
 /// copied next, and the readme goes through the door last, so a refusal of the door is undone by
 /// removing the copies.
-async fn make(args: &BoxArgs, cwd: &Path, json: bool) -> Result<Outcome, String> {
+async fn make(args: &BoxArgs, cwd: &Path, json: bool) -> Result<Outcome, Refusal> {
     // Before the project and the template are looked up: a `--project` among the template's
     // arguments is refused with where it goes, wherever the make would have failed first.
     if has_project_flag(&args.args) {
-        return Err(project_placement_refusal(PARSE_FLAGS));
+        return Err(project_placement_refusal(PARSE_FLAGS).into());
     }
     let root = super::project_root(args, cwd).map_err(|e| format!("{e:#}"))?;
     let given = args.verb.as_deref().ok_or("`new` needs a template name")?;
@@ -759,12 +793,17 @@ async fn make(args: &BoxArgs, cwd: &Path, json: bool) -> Result<Outcome, String>
     let (new_args, mut notes) = parse_args(&args.args)?;
     let (key, input) = door_input(&template, &new_args)?;
     let rel_path = input["rel_path"].as_str().unwrap_or_default().to_string();
+    check_key(&key, &template)?;
     check_box_is_free(&root, &key, &rel_path, &template)?;
     check_destinations(&root, &key, &template)?;
     let copied = copy_bundle(&root, &key, &template)?;
     if let Err(reason) = through_the_door(&root, &input).await {
         let left = copied.undo();
-        return Err(with_leftovers(reason, &root, &left));
+        let reason = with_leftovers(reason, &root, &left);
+        return Err(Refusal {
+            key_space_hint: names_a_template_file(&reason),
+            reason,
+        });
     }
     let written: Vec<String> = copied.files.iter().map(|f| rel_of(&root, f)).collect();
     let verbs = templates::verbs(&template);
@@ -800,8 +839,15 @@ async fn make(args: &BoxArgs, cwd: &Path, json: bool) -> Result<Outcome, String>
         }
         format!("{v}\n")
     } else {
+        // A path with a control character (a unix file name may hold one) is never printed raw:
+        // the commit line names the folder of the copy instead.
+        let commit_files: Vec<String> = if written.iter().any(|p| p.chars().any(char::is_control)) {
+            vec![rel_of(&root, &names::scripts_dir(&root, Some(&key)))]
+        } else {
+            written.clone()
+        };
         let paths = std::iter::once(rel_path.as_str())
-            .chain(written.iter().map(String::as_str))
+            .chain(commit_files.iter().map(String::as_str))
             .chain(also_commit.iter().copied())
             .map(|p| quoted_root(Path::new(p)))
             .collect::<Vec<_>>()
@@ -818,7 +864,11 @@ async fn make(args: &BoxArgs, cwd: &Path, json: bool) -> Result<Outcome, String>
             format!(
                 "copied:     {} {} and their tests to {}/\n",
                 if verbs.len() == 1 { "verb" } else { "verbs" },
-                verbs.join(", "),
+                verbs
+                    .iter()
+                    .map(|v| visible(v))
+                    .collect::<Vec<_>>()
+                    .join(", "),
                 rel_of(&root, &scripts)
             )
         };

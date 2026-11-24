@@ -235,7 +235,11 @@ fn take_version(extra: &mut BTreeMap<String, Value>) -> Result<(u32, bool), Stri
             .and_then(|n| u32::try_from(n).ok())
             .filter(|n| *n >= 1)
             .map(|n| (n, false))
-            .ok_or_else(|| format!("`version` {v} must be a positive whole number")),
+            .ok_or_else(|| {
+                format!(
+                    "`version` {v} must be a positive whole number; write it as 1 or a larger whole number, or delete it"
+                )
+            }),
     }
 }
 
@@ -260,8 +264,9 @@ pub fn builtin() -> Vec<Template> {
 /// sorted by name. A repository folder replaces a built-in one of the same name. An entry that is
 /// no template (a folder [`read_bundle`] refuses, a stray `<name>.md` file) goes to `broken` and
 /// stops nothing, and it claims its name: a built-in template of that name is not offered beside
-/// it. A folder without `readme.md` is not a template and is not listed. A folder that does not
-/// exist leaves the built-in set.
+/// it. A stray file beside a good folder of its name does not claim it: the folder stays the
+/// template and the file is listed as broken. A folder without `readme.md` is not a template and
+/// is not listed. A folder that does not exist leaves the built-in set.
 pub fn load(root: &Path) -> Loaded {
     let dir = root.join(TEMPLATES_DIR);
     let mut by_name: BTreeMap<String, Template> =
@@ -290,11 +295,20 @@ pub fn load(root: &Path) -> Loaded {
             Entry::Unnamed { entry, reason } => broken.push((entry, reason)),
         }
     }
-    // A stray file claims its name after the folders are read, whatever the order of the names.
+    // A stray file is judged after the folders are read, whatever the order of the names: beside a
+    // good folder of its name the folder stays the template; otherwise the file claims the name.
     for (file, stem) in stray {
-        by_name.remove(&stem);
+        let folder_is_good = by_name.get(&stem).is_some_and(|t| t.origin == Origin::Repo);
+        if !folder_is_good {
+            by_name.remove(&stem);
+        }
         let reason = match Key::parse(&stem) {
-            Ok(_) => format!("a template is a folder; move it to {stem}/readme.md"),
+            Ok(_) if folder_is_good => format!(
+                "a template is a folder; delete this file, {stem}/ is the template"
+            ),
+            Ok(_) => format!(
+                "a template is a folder; run git mv {TEMPLATES_DIR}/{stem}.md {TEMPLATES_DIR}/{stem}/readme.md"
+            ),
             Err(e) => format!(
                 "the template name {stem:?} is not a key: {e}; a template is a folder named by a key, with readme.md in it"
             ),
@@ -854,6 +868,8 @@ mod tests {
             let text = ok.replace("summary: s", &format!("summary: s\nversion: {bad}"));
             let err = parse("notes", &text, Origin::Repo).unwrap_err();
             assert!(err.contains("`version`"), "{bad}: {err:?}");
+            let (_, remedy) = err.split_once("; ").expect("a semicolon before the remedy");
+            assert!(remedy.contains("whole number"), "{bad}: {err:?}");
         }
     }
 
@@ -989,10 +1005,29 @@ mod tests {
             loaded.broken,
             [(
                 "notes.md".to_string(),
-                "a template is a folder; move it to notes/readme.md".to_string()
+                "a template is a folder; run git mv .codescout/templates/notes.md .codescout/templates/notes/readme.md".to_string()
             )]
         );
         assert_eq!(loaded.templates, builtin());
+    }
+
+    /// A stray file beside a good folder of its name does not disable the folder, and its remedy
+    /// never points at the readme of the folder.
+    #[test]
+    fn a_stray_file_beside_a_good_folder_leaves_the_folder_the_template() {
+        let (dir, t) = folder();
+        plant(&t, "notes", LEDGER);
+        std::fs::write(t.join("notes.md"), "stray").unwrap();
+        let loaded = load(dir.path());
+        let n = loaded.templates.iter().find(|t| t.name == "notes").unwrap();
+        assert_eq!(n.origin, Origin::Repo);
+        assert_eq!(
+            loaded.broken,
+            [(
+                "notes.md".to_string(),
+                "a template is a folder; delete this file, notes/ is the template".to_string()
+            )]
+        );
     }
 
     /// A broken folder claims its name: the built-in of that name is not offered beside it.
@@ -1035,11 +1070,27 @@ mod tests {
         );
         assert_eq!(loaded.broken.len(), 1, "{:?}", loaded.broken);
         assert_eq!(loaded.broken[0].0, "worklog.md");
-        // Beside a good folder of its name it claims the name as well.
+        assert!(
+            loaded.broken[0].1.contains("; run git mv "),
+            "{:?}",
+            loaded.broken
+        );
+        // Beside a good folder of its name the folder stays the template (the built-in of that
+        // name is replaced by it), and the file is broken with the delete remedy.
         plant(&t, "worklog", LEDGER);
         let loaded = load(dir.path());
-        assert!(loaded.templates.iter().all(|t| t.name != "worklog"));
+        let w = loaded
+            .templates
+            .iter()
+            .find(|t| t.name == "worklog")
+            .unwrap();
+        assert_eq!(w.origin, Origin::Repo);
         assert_eq!(loaded.broken.len(), 1, "{:?}", loaded.broken);
+        assert!(
+            loaded.broken[0].1.contains("; delete this file"),
+            "{:?}",
+            loaded.broken
+        );
     }
 
     #[cfg(unix)]
@@ -1318,7 +1369,7 @@ mod tests {
         put(&b, "tests/test_y.py", "");
         let err = read_bundle(&b, "notes", Origin::Repo).unwrap_err();
         assert!(
-            err.contains("tests/test_y.py") && err.contains("y.py"),
+            err.contains("tests/test_y.py") && err.contains("; add y.py"),
             "{err}"
         );
         assert!(err.contains("; "), "the remedy follows a semicolon: {err}");

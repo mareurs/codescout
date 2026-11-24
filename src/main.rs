@@ -253,7 +253,8 @@ enum Commands {
     ///
     /// `codescout box new` lists the templates (built in, or a folder `.codescout/templates/<name>/`
     /// of the repository); `codescout box new <template> <key> --title "<title>"` makes the box and
-    /// prints the commit line. `codescout box new -h` prints its usage.
+    /// prints the commit line; `<template>` is a name, or the path of a template folder
+    /// (`./recon`). `codescout box new -h` prints its usage.
     ///
     /// `codescout box flush [--session <id>] [--json]` commits the entries this session wrote in
     /// batched boxes (`commit: batched`), in one commit, and the entries of sessions that are gone.
