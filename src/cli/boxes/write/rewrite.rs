@@ -884,7 +884,6 @@ pub async fn close(
 
 #[cfg(test)]
 mod tests {
-    use super::super::super::batch::Blob;
     use super::super::super::record::PENDING;
     use super::super::super::tests::Repo;
     use super::super::tests::{
@@ -1000,31 +999,6 @@ mod tests {
             )
         );
         assert_eq!(git(r.path(), &["rev-parse", "HEAD"]), head, "no commit");
-    }
-
-    // mutation: `changed_files` records the old path only.
-    #[tokio::test]
-    #[ignore = "needs an archived: writer, which no task of the box-collections plan adds: on docs/boxes a close moves no file, and the fake door's move into archive/ is a placement error there"]
-    async fn close_into_archive_records_the_old_path_removed_and_the_new_path_created() {
-        let r = batched_box_with_cache(GOAL_AND_NOW);
-        let before = head_blob_of(&r, CACHE);
-        let door = FakeDoor::archiving(&r);
-        let (out, notes) =
-            rewrite_as(&door, &rec("s1"), "close", &["cache", "done"], "", false).await;
-        assert_eq!(out.code, 0, "{out:?} {notes}");
-        assert!(out.stdout.ends_with(&format!("{PENDING}\n")), "{out:?}");
-        let archived = "docs/boxes/k/k/archive/2026-11-05-cache-policy.md";
-        assert!(!r.path().join(CACHE).exists() && r.path().join(archived).is_file());
-        let recs = records(&door);
-        assert_eq!(recs.len(), 2, "{recs:?}");
-        assert_eq!(recs[0].path, CACHE);
-        assert_eq!((&recs[0].pre, &recs[0].post), (&before, &Blob::Absent));
-        assert_eq!(recs[1].path, archived);
-        assert_eq!(
-            (&recs[1].pre, &recs[1].post),
-            (&Blob::Absent, &blob(&r, archived))
-        );
-        assert!(recs.iter().all(|x| x.verb == "close" && x.session == "s1"));
     }
 
     /// The box `k` with the live entry `2026-11-05-cache-policy` (`body`), all of it committed.

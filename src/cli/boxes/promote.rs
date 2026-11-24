@@ -1,7 +1,8 @@
 //! The core verb `codescout box <key> promote <entry> (--to <box>/<collection> | --to-file <path>)`: the lesson of
 //! an entry goes to a place that lasts, and the entry says where.
 //!
-//! `--to <box>` files a new entry in that box through the box's own `add` path ([`file_entry`]: the
+//! `--to <box>/<collection>` (or a collection's bare name, when one box holds it) files a new entry
+//! in that collection through its own `add` path ([`file_entry`]: the
 //! schema, the kind and the duplicate title are checked there), with `--kind`, `--title` and
 //! `--text body -` when given and the kind, title and body of the source otherwise. The body ends
 //! with the line `**Promoted from:** [[<source key>]]`. The source then moves to the status

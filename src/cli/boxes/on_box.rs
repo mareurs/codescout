@@ -69,7 +69,8 @@ fn words(args: &[String]) -> Vec<&str> {
 /// unique in the repository, so a word of `args` that is the key of an entry file of one
 /// collection decides. Otherwise the first word is read as `show` reads it (a key, or a fragment of
 /// a key or a title: [`read::resolve`]), and the one collection where it fits one entry decides.
-/// No fit, or a fit in several collections, is a refusal that names the command per collection.
+/// A tie inside any collection is refused with that collection's candidates, and no fit or a fit in
+/// several collections is a refusal that names the command per collection.
 fn entry_home<'a>(
     root: &Path,
     key: &str,
@@ -108,15 +109,27 @@ fn entry_home<'a>(
             verb,
         ));
     };
-    let fits: Vec<&Address> = collections
-        .iter()
-        .filter(|a| {
-            load_collection_lenient(root, &a.to_string()).is_ok_and(|loaded| {
-                let rows = read::rows(&loaded);
-                read::resolve(&rows, wanted, &a.to_string()).is_ok()
-            })
-        })
-        .collect();
+    // Per collection, as `show` reads the word: no fit, one entry, or a tie of several. A tie in
+    // any collection refuses, whatever the others hold: a write never guesses its entry.
+    let mut fits: Vec<&Address> = Vec::new();
+    for a in collections {
+        let Ok(loaded) = load_collection_lenient(root, &a.to_string()) else {
+            continue;
+        };
+        let rows = read::rows(&loaded);
+        match read::matching_pool(&rows, wanted) {
+            None => {}
+            Some(pool) if pool.len() == 1 => fits.push(a),
+            Some(_) => {
+                let why = read::resolve(&rows, wanted, &a.to_string())
+                    .err()
+                    .unwrap_or_default();
+                return Err(format!(
+                    "in {a}: {why}; name the entry by its key: codescout box {a} {verb} <key>"
+                ));
+            }
+        }
+    }
     match fits.as_slice() {
         [one] => Ok((one, format!("{wanted:?} is an entry of {one}"))),
         [] => Err(name_one(
@@ -385,6 +398,54 @@ mod tests {
                 && out.stdout.contains("codescout box q/two list"),
             "{out:?}"
         );
+    }
+
+    // mutation: count a collection where the fragment ties as no fit (the old `resolve(..).is_ok()`).
+    #[test]
+    fn a_tie_inside_one_collection_refuses_even_when_another_collection_fits_one() {
+        let d = checkout();
+        // `one` holds two live entries that fit `cache`, `two` holds one.
+        for (rel, title) in [
+            ("docs/boxes/q/one/2026-11-22-cache-a.md", "Cache a"),
+            ("docs/boxes/q/one/2026-11-22-cache-b.md", "Cache b"),
+            ("docs/boxes/q/two/2026-11-22-cache-c.md", "Cache c"),
+        ] {
+            std::fs::write(
+                d.path().join(rel),
+                format!("---\nentry_kind: f\ntitle: {title}\nstatus: open\nstatus_since: 2026-11-22\ncreated: 2026-11-22\n---\n"),
+            )
+            .unwrap();
+        }
+        let cols = [a("q", "one"), a("q", "two")];
+        let Routed::Done(out) = route(
+            d.path(),
+            "q",
+            &cols,
+            "close",
+            &strings(&["cache", "done"]),
+            false,
+        ) else {
+            panic!("a tie in one collection must not be routed to another");
+        };
+        assert_eq!(out.code, 2, "{out:?}");
+        assert!(
+            out.stdout.contains("q/one")
+                && out.stdout.contains("2026-11-22-cache-a")
+                && out.stdout.contains("2026-11-22-cache-b"),
+            "the tied collection and its candidates are named: {out:?}"
+        );
+        // The control: a key decides, wherever the tie is.
+        match route(
+            d.path(),
+            "q",
+            &cols,
+            "close",
+            &strings(&["2026-11-22-cache-c", "done"]),
+            false,
+        ) {
+            Routed::To(address, _) => assert_eq!(address.to_string(), "q/two"),
+            Routed::Done(out) => panic!("{out:?}"),
+        }
     }
 
     #[test]

@@ -465,7 +465,8 @@ fn release_folders(root: &Path, address: &Address) -> (Vec<Released>, Vec<String
 }
 
 /// `text` with the line `ended: <day>` spliced into its frontmatter: after the `exit_when` entry
-/// (its key line and the indented lines that continue it), or, with no `exit_when`, before
+/// (its key line and the lines that continue it: indented ones, and blank ones an indented line
+/// follows), or, with no `exit_when`, before
 /// the closing `---`. Every other byte stays, and the new line ends as the opening `---` line does.
 /// `None` when `text` does not start with a closed frontmatter block.
 pub(super) fn with_ended(text: &str, day: NaiveDate) -> Option<String> {
@@ -494,9 +495,24 @@ pub(super) fn with_ended(text: &str, day: NaiveDate) -> Option<String> {
     let at = match (1..close).find(|&i| key_of(lines[i]).as_deref() == Some("exit_when")) {
         Some(i) => {
             let mut j = i + 1;
-            // The lines that continue the value: indented ones (a folded or block value).
-            while j < close && lines[j].starts_with([' ', '\t']) {
-                j += 1;
+            // The lines that continue the value: indented ones (a folded or block value), and
+            // blank lines that an indented line follows (a blank line inside a block value).
+            let indented = |l: &str| l.starts_with([' ', '\t']);
+            let blank = |l: &str| l.trim_end_matches(['\n', '\r']).is_empty();
+            loop {
+                if j < close && indented(lines[j]) {
+                    j += 1;
+                    continue;
+                }
+                let mut k = j;
+                while k < close && blank(lines[k]) {
+                    k += 1;
+                }
+                if k > j && k < close && indented(lines[k]) {
+                    j = k;
+                    continue;
+                }
+                break;
             }
             j
         }
@@ -942,6 +958,11 @@ mod tests {
             (
                 "---\r\nexit_when: x\r\n---\r\nBody.\r\n",
                 "---\r\nexit_when: x\r\nended: 2026-11-24\r\n---\r\nBody.\r\n",
+            ),
+            // A block value with a blank line inside: the indented line after it belongs to it.
+            (
+                "---\nexit_when: |\n  a\n\n  b\nlifetime: stream\n---\n",
+                "---\nexit_when: |\n  a\n\n  b\nended: 2026-11-24\nlifetime: stream\n---\n",
             ),
             // No exit_when: before the closing line.
             (

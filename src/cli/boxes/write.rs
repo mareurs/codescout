@@ -2181,8 +2181,6 @@ mod tests {
         calls: Mutex<Vec<Value>>,
         /// The `(id, anchors rendered)` of each `set_anchors` call.
         anchors: Mutex<Vec<(String, Vec<String>)>>,
-        /// Whether an update to the status `done` moves the file into `archive/`.
-        archives: bool,
         /// The path (a suffix of the file's path) whose `update` is refused, if any.
         fail_update_of: Option<String>,
         /// Whether that refusal comes after the write, as a catalog failure of the real door does.
@@ -2198,7 +2196,6 @@ mod tests {
                 root: std::fs::canonicalize(r.path()).unwrap(),
                 calls: Mutex::new(Vec::new()),
                 anchors: Mutex::new(Vec::new()),
-                archives: false,
                 fail_update_of: None,
                 fails_after_write: false,
                 readme_updates: Mutex::new(0),
@@ -2228,14 +2225,6 @@ mod tests {
             FakeDoor {
                 fails_after_write: true,
                 ..FakeDoor::failing_update_of(r, rel)
-            }
-        }
-
-        /// A door that archives an entry closed as `done`.
-        pub(super) fn archiving(r: &Repo) -> FakeDoor {
-            FakeDoor {
-                archives: true,
-                ..FakeDoor::new(r)
             }
         }
 
@@ -2357,11 +2346,6 @@ mod tests {
                 None => FakeDoor::split(&text).1.to_string(),
             };
             std::fs::write(&path, format!("{head}{body}")).unwrap();
-            if self.archives && input["patch"]["status"].as_str() == Some("done") {
-                let to = self.root.join("docs/boxes/k/k/archive");
-                std::fs::create_dir_all(&to).unwrap();
-                std::fs::rename(&path, to.join(path.file_name().unwrap())).unwrap();
-            }
             if refused {
                 return Err(RecoverableError::new("the catalog is read-only today").into());
             }
@@ -6896,37 +6880,6 @@ mod tests {
         )
         .await;
         assert_eq!(out.code, 0, "{out:?}");
-        assert_eq!(notes, "");
-        let recs = records(&door);
-        assert_eq!(recs.len(), 1, "{recs:?}");
-        assert_eq!(recs[0].path, rel);
-    }
-
-    // mutation: `subject_rel` takes the archived twin of a live key, so the pre-image is read for
-    // another file than the one `locate_entry` writes.
-    #[tokio::test]
-    async fn reaffirm_of_a_live_decision_with_an_archived_twin_records_the_live_file() {
-        let r = batched_decision_box();
-        let rel = decision_entry(&r, "2026-11-01-a", "A", "", "We keep a.\n");
-        // Created later, so it sorts before the live file in the rows of the box.
-        r.write(
-            "docs/boxes/k/k/archive/2026-11-01-a.md",
-            "---\nentry_kind: decision\ntitle: A\nstatus: superseded\nstatus_since: 2026-11-02\ncreated: 2026-11-02\n---\nOld.\n",
-        );
-        committed(&r);
-        let door = FakeDoor::new(&r);
-
-        let (out, notes) = reaffirm_as(
-            &door,
-            &rec("s1"),
-            "k",
-            "2026-11-01-a",
-            &["src/a.rs".to_string()],
-            None,
-            false,
-        )
-        .await;
-        assert_eq!(out.code, 0, "{out:?} {notes}");
         assert_eq!(notes, "");
         let recs = records(&door);
         assert_eq!(recs.len(), 1, "{recs:?}");

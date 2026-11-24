@@ -9902,3 +9902,53 @@ fn two_skeleton_calls_at_once_leave_one_valid_skeleton() {
     let shown = text(&check.stdout);
     assert!(shown.contains("no findings"), "{shown}");
 }
+
+// mutation: let `entry_home` read a tie inside one collection as no fit, so the write lands in the
+// other collection.
+#[test]
+fn a_write_on_a_box_refuses_a_fragment_that_ties_in_one_collection_and_writes_nothing() {
+    let fx = fixture();
+    runtime_of(
+        &fx,
+        &[
+            ("runtime", BOX_LEDGER),
+            (
+                "residuals",
+                &box_stream("note").replace("title: Residuals", "title: Notes two"),
+            ),
+        ],
+    );
+    let entry = |title: &str| {
+        format!("---\nentry_kind: note\ntitle: {title}\nstatus: open\nstatus_since: 2026-11-22\ncreated: 2026-11-22\n---\n")
+    };
+    for (rel, title) in [
+        (
+            "docs/boxes/runtime/runtime/2026-11-22-cache-a.md",
+            "Cache a",
+        ),
+        (
+            "docs/boxes/runtime/runtime/2026-11-22-cache-b.md",
+            "Cache b",
+        ),
+        (
+            "docs/boxes/runtime/residuals/2026-11-22-cache-c.md",
+            "Cache c",
+        ),
+    ] {
+        std::fs::write(fx.root.join(rel), entry(title)).unwrap();
+    }
+    git(&fx.root, &["add", "-A"]);
+    git(&fx.root, &["commit", "-q", "-m", "entries"]);
+    let before = docs_files(&fx);
+    let out = boxed(&fx, &["runtime", "close", "cache", "done"]);
+    let stdout = text(&out.stdout);
+    assert_eq!(out.status.code(), Some(2), "{stdout}{}", text(&out.stderr));
+    assert!(stdout.starts_with("NOT DONE — "), "{stdout}");
+    assert!(
+        stdout.contains("runtime/runtime")
+            && stdout.contains("2026-11-22-cache-a")
+            && stdout.contains("2026-11-22-cache-b"),
+        "{stdout}"
+    );
+    assert_eq!(docs_files(&fx), before, "nothing written");
+}

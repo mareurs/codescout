@@ -175,7 +175,7 @@ pub fn resolve<'a>(rows: &'a [Row<'a>], wanted: &str, key: &str) -> Result<&'a R
 /// The entries that the deciding rule of [`resolve`] matches for `wanted`, live ones only when
 /// there is one: `None` when no rule matches (or `wanted` is empty). One entry is the answer, more
 /// are a tie.
-fn matching_pool<'a>(rows: &'a [Row<'a>], wanted: &str) -> Option<Vec<&'a Row<'a>>> {
+pub(super) fn matching_pool<'a>(rows: &'a [Row<'a>], wanted: &str) -> Option<Vec<&'a Row<'a>>> {
     // A key is lowercase letters, digits and dashes, so a fragment of one is read in lowercase.
     let fragment = wanted.trim().to_lowercase();
     let title = normalise(wanted);

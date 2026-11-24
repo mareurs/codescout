@@ -198,8 +198,8 @@ pub fn script(root: &Path, address: Option<&Address>, name: &str) -> Option<Verb
 
 /// The names of the folders directly under `<root>/<base>` (repo-relative `base`), sorted. Only
 /// plain names and real directories (a linked folder is followed by `metadata`, as a path would).
-/// The callers pass `.codescout/box/scripts`, `.codescout/box/state` and the lifecycle folders of
-/// `docs/trackers`. A `__pycache__` folder (the bytecode cache Python writes beside an imported
+/// The callers pass `.codescout/box/scripts`, `.codescout/box/state`, `docs/boxes` and the folders
+/// of its boxes. A `__pycache__` folder (the bytecode cache Python writes beside an imported
 /// module) is no box and is left out.
 pub fn folders(root: &Path, base: &str) -> Vec<String> {
     let Ok(read) = std::fs::read_dir(root.join(base)) else {
