@@ -120,6 +120,11 @@ fn make_repo(root: &Path) {
             plan_x_id()
         ),
     );
+    write(
+        root,
+        "docs/flat.md",
+        "---\nkind: tracker\n---\n\n# Flat\n\nNo entry prefix here.\n",
+    );
     write(root, "docs/My_Notes.md", "# My notes\n\nSome text.\n");
     write(root, "docs/a/one.md", "# One\n\n## F-7 — seven\n\nx\n");
     write(root, "docs/b/two.md", "# Two\n\n## F-7 — seven\n\ny\n");
@@ -184,11 +189,33 @@ fn make_old_catalog(db: &Path) {
             "docs/ledger.md",
             "docs/log.md",
             "docs/shared.md",
+            "docs/flat.md",
             // The file the cutover renames: the row lets a run after the commit see the rename.
             "docs/My_Notes.md",
         ] {
             artifact::upsert(&cat, &row(path)).unwrap();
         }
+        // `docs/flat.md` declares no `entry_prefix`: it becomes a ledger only because the export
+        // declares this augmentation in it, so a note on it has no home (O1 end to end).
+        augmentation::upsert(
+            &cat,
+            &AugmentationRow {
+                artifact_id: id_of("docs/flat.md"),
+                prompt: "keep it current".to_owned(),
+                params: r#"{"entries":[]}"#.to_owned(),
+                last_refreshed_at: None,
+                refresh_count: 0,
+                created_at: "2026-01-01T00:00:00Z".to_owned(),
+                updated_at: "2026-01-01T00:00:00Z".to_owned(),
+                render_template: None,
+                params_schema: None,
+                append_mode: false,
+                history_cap: None,
+                entry_collection: Some("entries".to_owned()),
+                refreshed_at_commit: None,
+            },
+        )
+        .unwrap();
         augmentation::upsert(
             &cat,
             &AugmentationRow {
@@ -218,6 +245,15 @@ fn make_old_catalog(db: &Path) {
         events::insert(
             &cat,
             &note("ev-shared", "docs/ledger.md", "a note a ledger cannot hold"),
+        )
+        .unwrap();
+        events::insert(
+            &cat,
+            &note(
+                "ev-flat",
+                "docs/flat.md",
+                "a note a flat tracker cannot hold",
+            ),
         )
         .unwrap();
         observations::insert(
@@ -383,8 +419,8 @@ fn the_cutover_exports_every_class_and_leaves_the_old_catalog_unchanged() {
     let first = expected(&[
         ("params_entry", [2, 0, 0, 0]),
         ("params_other", [0, 0, 0, 1]),
-        ("augmentation_shape", [1, 0, 0, 0]),
-        ("event", [1, 0, 0, 1]),
+        ("augmentation_shape", [2, 0, 0, 0]),
+        ("event", [1, 0, 0, 2]),
         ("observation", [1, 0, 0, 0]),
         ("manual_link", [1, 0, 0, 0]),
         ("rename", [1, 0, 0, 1]),
@@ -438,12 +474,18 @@ fn the_cutover_exports_every_class_and_leaves_the_old_catalog_unchanged() {
     let other = items(&exported, "params_other", "unrecoverable");
     assert_eq!(other.len(), 1);
     assert_eq!(other[0]["detail"], "gather_from");
-    // The ledger declares an augmentation, so a note on it has no home.
+    // `docs/ledger.md` declares `entry_prefix`, and `docs/flat.md` only the augmentation the export
+    // stamps into it: both are ledgers.
     let homeless = items(&exported, "event", "unrecoverable");
-    assert_eq!(
-        homeless[0]["reason"],
-        "no committed home: not a single-writer document: a ledger"
-    );
+    let mut paths: Vec<&str> = homeless
+        .iter()
+        .map(|i| i["path"].as_str().unwrap())
+        .collect();
+    paths.sort_unstable();
+    assert_eq!(paths, ["docs/flat.md", "docs/ledger.md"]);
+    assert!(homeless
+        .iter()
+        .all(|i| { i["reason"] == "no committed home: not a single-writer document: a ledger" }));
     let frozen = items(&exported, "rename", "unrecoverable");
     assert_eq!(frozen[0]["path"], "src/render_prompt.md");
     let reason = frozen[0]["reason"].as_str().unwrap();
@@ -509,8 +551,8 @@ fn the_cutover_exports_every_class_and_leaves_the_old_catalog_unchanged() {
         expected(&[
             ("params_entry", [0, 2, 0, 0]),
             ("params_other", [0, 0, 0, 1]),
-            ("augmentation_shape", [0, 1, 0, 0]),
-            ("event", [0, 1, 0, 1]),
+            ("augmentation_shape", [0, 2, 0, 0]),
+            ("event", [0, 1, 0, 2]),
             ("observation", [0, 1, 0, 0]),
             ("manual_link", [0, 1, 0, 0]),
             ("rename", [0, 1, 0, 1]),

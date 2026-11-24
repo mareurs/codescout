@@ -123,11 +123,18 @@ fn catalog_dir_is_the_checkouts(git_root: &Path, canonical_dir: &Path) -> bool {
 /// link is a name for a file that another path also names, so a write through it changes that
 /// other file (E1-R12 says "link"; a hard link is one). On a platform without a link count, a hard
 /// link is not refused (see [`has_other_hard_links`]).
-fn refuse_unsafe_paths(repo: &git2::Repository, git_root: &Path, names: &[&str]) -> Result<()> {
+///
+/// `what` names the file the caller writes (`the derived index`, `the vectors store`) in the refusals.
+fn refuse_unsafe_paths(
+    repo: &git2::Repository,
+    git_root: &Path,
+    names: &[&str],
+    what: &str,
+) -> Result<()> {
     let dir = git_root.join(".codescout");
     match std::fs::symlink_metadata(&dir) {
         Ok(meta) if meta.file_type().is_symlink() => bail!(
-            ".codescout in this checkout is a link, and the derived index is written only inside the \
+            ".codescout in this checkout is a link, and {what} is written only inside the \
              checkout. Replace the link with a directory, then run this again"
         ),
         Ok(meta) if !meta.is_dir() => bail!(
@@ -139,7 +146,7 @@ fn refuse_unsafe_paths(repo: &git2::Repository, git_root: &Path, names: &[&str])
                 .map_err(|_| anyhow!(".codescout in this checkout cannot be resolved"))?;
             if !catalog_dir_is_the_checkouts(git_root, &canonical) {
                 bail!(
-                    ".codescout in this checkout resolves to another directory; the derived index is \
+                    ".codescout in this checkout resolves to another directory; {what} is \
                      written only inside the checkout"
                 );
             }
@@ -157,7 +164,7 @@ fn refuse_unsafe_paths(repo: &git2::Repository, git_root: &Path, names: &[&str])
                  this again"
             ),
             Ok(meta) if meta.is_dir() => bail!(
-                "{name} is a directory, and the derived index is a file at that name. Remove the \
+                "{name} is a directory, and {what} is a file at that name. Remove the \
                  directory, then run this again"
             ),
             Ok(meta) if has_other_hard_links(&meta) => bail!(
@@ -186,12 +193,12 @@ fn refuse_unsafe_paths(repo: &git2::Repository, git_root: &Path, names: &[&str])
 
 /// [`refuse_unsafe_paths`] for [`CATALOG_NAMES`]: the refusals before the new catalog is opened.
 pub(crate) fn refuse_unsafe_catalog_path(repo: &git2::Repository, git_root: &Path) -> Result<()> {
-    refuse_unsafe_paths(repo, git_root, &CATALOG_NAMES)
+    refuse_unsafe_paths(repo, git_root, &CATALOG_NAMES, "the derived index")
 }
 
 /// [`refuse_unsafe_catalog_path`] for the vectors sidecar and its side files ([`VECTORS_NAMES`]).
 pub(crate) fn refuse_unsafe_vectors_path(repo: &git2::Repository, git_root: &Path) -> Result<()> {
-    refuse_unsafe_paths(repo, git_root, &VECTORS_NAMES)
+    refuse_unsafe_paths(repo, git_root, &VECTORS_NAMES, "the vectors store")
 }
 
 /// True when the file has another name. On a platform without a link count in its metadata the
@@ -293,6 +300,33 @@ mod tests {
             .collect();
         assert_eq!(&CATALOG_NAMES[1..], sides.as_slice());
         assert_eq!(IGNORE_LINE, format!("/{DERIVED_CATALOG_REL}*"));
+    }
+
+    /// The refusals name what the caller writes: a directory at a vectors name is "the vectors
+    /// store", one at the catalog name is "the derived index".
+    #[test]
+    fn a_refusal_names_what_the_caller_writes() {
+        let dir = tempfile::tempdir().unwrap();
+        let root = std::fs::canonicalize(dir.path()).unwrap();
+        let repo = repo_with(&root, &[("a.md", FILE, b"# A\n")]);
+        std::fs::create_dir_all(root.join(VECTORS_NAMES[0])).unwrap();
+        std::fs::create_dir_all(root.join(CATALOG_NAMES[0])).unwrap();
+        let vectors = refuse_unsafe_vectors_path(&repo, &root)
+            .unwrap_err()
+            .to_string();
+        assert_eq!(
+            vectors,
+            ".codescout/derived.db.vectors is a directory, and the vectors store is a file at \
+             that name. Remove the directory, then run this again"
+        );
+        let catalog = refuse_unsafe_catalog_path(&repo, &root)
+            .unwrap_err()
+            .to_string();
+        assert_eq!(
+            catalog,
+            ".codescout/derived.db is a directory, and the derived index is a file at that \
+             name. Remove the directory, then run this again"
+        );
     }
 
     // mutation: change one character of the `.gitignore` line or of `IGNORE_LINE`.

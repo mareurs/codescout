@@ -1680,7 +1680,7 @@ mod tests {
         const LEDGER: &str = "---\nkind: tracker\nentry_prefix: F\n---\n\n# L\n\n## F-1 \u{2014} one\n\nbody one\n\n## F-9 \u{2014} nine\n\nbody nine\n";
         const ENTRY: &str = "docs/trackers/ledgers/r/2026-10-01-a-finding.md";
         const PAGE_MD: &str = "# Page\n\nsee F-9.\n";
-        let files: [(&str, &[u8]); 9] = [
+        let files: [(&str, &[u8]); 10] = [
             ("docs/ledger.md", LEDGER.as_bytes()),
             ("docs/other.md", OTHER_MD.as_bytes()),
             (ENTRY, BOX_ENTRY_MD.as_bytes()),
@@ -1690,6 +1690,7 @@ mod tests {
             ("docs/manual/book.toml", b"[book]\nsrc = \"src\"\n"),
             ("docs/manual/src/p.md", PAGE_MD.as_bytes()),
             ("docs/b.md", b"# B\n\nalso F-9.\n"),
+            ("docs/My_Notes.md", b"# Notes\n\nsee F-9.\n"),
         ];
         let (first, second) = plan_commit_and_replan(&files, |cat, root| {
             let slug = add_doc(cat, root, "led", "docs/ledger.md");
@@ -1697,12 +1698,14 @@ mod tests {
             add_doc(cat, root, "ent", ENTRY);
             add_doc(cat, root, "nn", "docs/n.md");
             add_doc(cat, root, "pg", "docs/manual/src/p.md");
+            add_doc(cat, root, "mn", "docs/My_Notes.md");
             add_augmentation(
                 cat,
                 "led",
-                r#"{"entries":[{"id":"F-1","next":"ship it"},{"id":"F-2","title":"two"}]}"#,
+                r#"{"entries":[{"id":"F-1","next":"ship it"},{"id":"F-2","title":"two"}],"gather_from":"somewhere"}"#,
                 Some("entries"),
             );
+            add_observation(cat, "nn", "seen once; see [notes](My_Notes.md)");
             write_cite(cat, &slug, "F-1", OTHER_ID);
             add_event(cat, "e-ent", "ent", "note", r#"{"text":"wait for F-9"}"#);
             add_event(cat, "e-pg", "pg", "note", r#"{"text":"wait for F-9"}"#);
@@ -1721,6 +1724,20 @@ mod tests {
             .new_text
             .contains("**Depends on:** [[other]]"));
         assert!(first.files["docs/t.md"].new_text.contains("[[ledger:F-9]]"));
+        // The rename, the observation (with its old link form) and the params the plan cannot place.
+        assert_eq!(
+            first.files["docs/my-notes.md"].renamed_from.as_deref(),
+            Some("docs/My_Notes.md")
+        );
+        assert!(first.files["docs/n.md"]
+            .new_text
+            .contains("see [[my-notes|notes]]"));
+        assert_eq!(items_of(&first, Class::Observation).len(), 1);
+        assert_eq!(items_of(&first, Class::Rename).len(), 1);
+        assert_eq!(
+            statuses_of(&first, Class::ParamsOther),
+            [Status::Unrecoverable]
+        );
         assert!(first.files["docs/b.md"].new_text.contains("[[ledger:F-9]]"));
         let page = &first.files["docs/manual/src/p.md"].new_text;
         assert!(
@@ -3933,6 +3950,54 @@ mod tests {
         assert_eq!(items.len(), 1, "{items:?}");
         assert_eq!(items[0].0, Status::Unrecoverable);
         assert!(items[0].1.starts_with("frozen: "), "{}", items[0].1);
+    }
+
+    /// A params entry that the plan adds to a file that keeps its citation forms (a dot directory)
+    /// gets the same section as in a file that does not: the rewrite never changes the heading or
+    /// the fields block of a params-entry section, so the frozen arm of `added_text_rewrite` has
+    /// nothing to hold back there; a form in the heading is reported as it is in both. (The arm is pinned by
+    /// `a_note_added_to_a_frozen_file_keeps_its_citation_forms`, where the section holds prose.)
+    #[test]
+    fn a_params_entry_is_added_to_a_frozen_file_as_to_any_other() {
+        let doc = "---\nkind: tracker\nentry_prefix: F\n---\n\n# L\n";
+        let plan = plan_of_files(
+            &[
+                ("docs/other.md", OTHER_MD.as_bytes()),
+                (".github/l.md", doc.as_bytes()),
+                ("docs/free.md", doc.as_bytes()),
+            ],
+            |cat, root| {
+                for (id, path) in [("gl", ".github/l.md"), ("fr", "docs/free.md")] {
+                    add_doc(cat, root, id, path);
+                    add_augmentation(
+                        cat,
+                        id,
+                        r#"{"entries":[{"id":"F-2","title":"wait for [other](../docs/other.md)"}]}"#,
+                        Some("entries"),
+                    );
+                }
+            },
+        );
+        let section = |path: &str| {
+            let text = &plan.files[path].new_text;
+            text[text.find("## F-2").expect("the section")..].to_owned()
+        };
+        assert_eq!(section(".github/l.md"), section("docs/free.md"));
+        assert!(
+            section(".github/l.md").contains("[other](../docs/other.md)"),
+            "{}",
+            section(".github/l.md")
+        );
+        // A form in a heading is reported as it is, in a file that is frozen and in one that is not.
+        assert_eq!(
+            citation_reasons_in(&plan, ".github/l.md"),
+            citation_reasons_in(&plan, "docs/free.md")
+        );
+        let entries = items_of(&plan, Class::ParamsEntry);
+        assert!(
+            entries.iter().all(|i| i.status == Status::Moved),
+            "{entries:?}"
+        );
     }
 
     /// The ledger `head` with the params entry `F-2` beside `files`: `(first plan, plan after the
