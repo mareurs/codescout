@@ -35,11 +35,11 @@ documents that discuss the MCP surface, and it inflates `n_refs_broken`.
 
 ## Symptom (Effect)
 
-`librarian(action="audit_doc_refs", paths=["docs/trackers/statement-validity-session-log.md"])`:
+`librarian(action="audit_doc_refs", paths=["docs/trackers/archive/statement-validity-session-log.md"])`:
 
 ```json
 {
-  "md_file": "docs/trackers/statement-validity-session-log.md",
+  "md_file": "docs/trackers/archive/statement-validity-session-log.md",
   "md_line": 496,
   "raw_ref": "tools/list",
   "ref_kind": "file_path",
@@ -114,7 +114,7 @@ Applied: capped the inferred-path severity from `Med` to `Low` in `severity::cap
 
 **Two things found only by tracing the actual call chain, not visible from the symptom alone:**
 
-1. `verdict_with_drops_for_ref` calls `apply_drops` (archive/memory/issues/historical location-based drops) BEFORE `cap_inferred_path`. The original `sev == Severity::High` guard in `cap_inferred_path` meant it only fired when NOTHING had already dropped the severity — so for any ref inside `docs/trackers/**` (which `apply_drops` already drops to `Med` via `historical_drop`), the guard silently never fired. That is exactly the bug's own reproduction shape (`docs/trackers/statement-validity-session-log.md`, `docs/trackers/prompt-surface-compaction-session-log.md`) — the originally-proposed fix would have been a no-op against the bug's own repro. Changed the guard to fire whenever evidence is `Inferred`, regardless of what already ran, flooring severity at `Low`.
+1. `verdict_with_drops_for_ref` calls `apply_drops` (archive/memory/issues/historical location-based drops) BEFORE `cap_inferred_path`. The original `sev == Severity::High` guard in `cap_inferred_path` meant it only fired when NOTHING had already dropped the severity — so for any ref inside `docs/trackers/**` (which `apply_drops` already drops to `Med` via `historical_drop`), the guard silently never fired. That is exactly the bug's own reproduction shape (`docs/trackers/archive/statement-validity-session-log.md`, `docs/trackers/prompt-surface-compaction-session-log.md`) — the originally-proposed fix would have been a no-op against the bug's own repro. Changed the guard to fire whenever evidence is `Inferred`, regardless of what already ran, flooring severity at `Low`.
 2. That broader guard then collided with two more existing tests (`severity_drops_one_level_in_archive`, and a would-be conflict with any Memory/Issues drop): when a location-based drop already picked a specific reason (`archive_drop`, etc.), overwriting it with `inferred_path` loses the more informative explanation. Resolved by keeping the location-drop's reason when one applied (`reason != PolicyDefault`) and only overriding to `InferredPath` when nothing else already explained it — severity always floors at `Low`, but the reported *reason* stays whichever is more specific.
 
 Not implemented: Options 1 (denylist) and 2 (classification-stage promotion) from below — left as-is; this fix only changes severity weighting, so `n_refs_broken`'s count is unchanged, only its confidence label.

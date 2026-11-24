@@ -1,12 +1,13 @@
 ---
-id: e6697aea0ee3ea37
+id: fbe98d949fe0f026
 kind: tracker
-status: active
+status: archived
 title: Release Promotion Session Log
 tags:
 - session-log
 - release-promotion
 - reconnaissance
+archived_on: 2026-11-24
 ---
 
 > Per-work-stream friction/win log for the `experiments` -> `master` promotion
@@ -22,6 +23,39 @@ tags:
 > `eca9902e..339cea47`. Shipped. Produced F-1.
 > **Round 2 — 2026-08-06.** 397-commit fast-forward. **Not shipped** — see the
 > Resume block below. Produced F-2, F-3, W-1.
+
+## Outcomes digest — archived 2026-11-24
+
+The `experiments` → `master` promotion stream is wrapped (operator, hygiene sweep 2026-11-24). This digest is the reading surface. Every `F-N` and `W-N` section below keeps its heading and its text, and the Index and Wins Index further down carry the current statuses. F-30 to F-36 and W-22 to W-26 have Index rows and no section.
+
+**Promoted or homed at the 2026-11-24 sweep:**
+
+| Entry | Outcome | Destination |
+|---|---|---|
+| W-1, W-5, W-17 | promoted as one rule | memory `reconnaissance` § *Run it before asserting what it emits* |
+| W-20 | promoted | memory `test-design-discipline` § *Place the negative control at the rule's boundary* |
+| W-16 | promoted by operator ruling (its criterion had not fired) | `docs/conventions/gate-ordering.md` § *A diff that touches `#[cfg]` items also lints the Windows target* |
+| W-7 | homed | `docs/RELEASE.md` § Standard Ship Sequence, "Run the audit against a fresh clone before believing a local green" |
+| W-9 | homed | `rust-toolchain.toml` header ("Why pinned") |
+| W-14 | homed | memory `test-design-discipline` § *Corollary: a first measurement is a warm-up artifact until a second one agrees* |
+| W-11 | homed | `R-62`, `docs/trackers/archive/reconnaissance-patterns-archived-entries.md` |
+| F-5 | open → mitigated | skew 1 fixed by the pinned toolchain; skews 2 and 3 have no local remedy by design |
+
+Promoted earlier: W-12 (`docs/RELEASE.md`), W-13 (`docs/issues/_TEMPLATE.md`). F-1 went to the bug tracker. F-2, F-6, F-16, F-18, F-19 and F-22 stay `mitigated`: each keeps its workaround, and no owner took the root cause.
+
+**Unfired Promote-when criteria**, kept so the criterion survives the archive:
+
+- **W-2** — a second silent cap in a tool that also gates → `docs/PROGRESSIVE_DISCOVERABILITY.md`: sort a truncated list by the verdict's key before truncating.
+- **W-3** — a second platform-specific failure that resolves as "assertion wrong, code right" → `CLAUDE.md`.
+- **W-4** — a second duplicate closure that carries a falsification recipe and later fires or holds → `get_guide("tracker-conventions")`.
+- **W-6** — a second cleanup whose decidable rule separates from a judgement call → the reconnaissance skill.
+- **W-8** — a second bug where reading a guard refutes the filed hypothesis (`R-59`) → the reconnaissance skill.
+- **W-10** — a second "redundant" path that turns out to be failure-triggered → memory `reconnaissance`: read the condition that selects between two paths before deduplicating them.
+- **W-15** — a second lens fan-out that yields a finding no single lens would have.
+- **W-18** — a third sibling caller of a shared constructor with a distinct symptom.
+- **W-21** — a third case where a test's message assertion, not its pass/fail, carried the finding → memory `conventions`.
+- **W-27** — a second gate whose default threshold, timeout or severity floor makes its verdict one-sided → `docs/RELEASE.md`: cite a gate's verdict only with its threshold named.
+- **W-19** has no criterion: `R-49` already carries its rule. **W-22 to W-26** have no section, so no criterion is recorded.
 
 ## Resume — round 9, written 2026-08-07. Supersedes rounds 2-8.
 
@@ -1198,7 +1232,7 @@ Ranked by what to do first.
 | F-2 | 2026-08-06 | high | process | mitigated | Bug ledger never queried at the seam — reimplemented a filed fix and skipped its stated precondition |
 | F-3 | 2026-08-06 | med | process | fixed-verified | Treated CLAUDE.md's three local commands as "the gate"; the merge gate is 15 CI jobs, red for 3 weeks |
 | F-4 | 2026-08-06 | med | process | fixed-verified | Three bug files' own `## Fix` sections carried wrong premises — stale-by-superseding, wrong severity, already-implemented |
-| F-5 | 2026-08-06 | high | process | open | Local gate structurally cannot predict CI — clippy 1.95 vs 1.97, separator bugs invisible on Linux, `--all-features` unusable |
+| F-5 | 2026-08-06 | high | process | mitigated | Local gate structurally cannot predict CI — clippy 1.95 vs 1.97, separator bugs invisible on Linux, `--all-features` unusable |
 | F-6 | 2026-08-06 | med | measurement | mitigated | The 50-finding cap mis-sized the backlog plan by ~5× — third instance of a capped view corrupting a number the gate acts on |
 | F-7 | 2026-08-06 | med | measurement | fixed-verified | Quoted a run-level CI `status` as per-job evidence — wrote "not a single job starting" into this log while ten jobs had already passed |
 | F-8 | 2026-08-06 | med | process | fixed-verified | Diagnosed queued CI from run metadata for 70 minutes; GitHub had declared an Actions **major outage** two hours before the first affected run |
@@ -1235,17 +1269,17 @@ Ranked by what to do first.
 
 | ID | Date | Impact | Pattern | Counterfactual | Status |
 |----|------|-------:|---------|----------------|--------|
-| W-1 | 2026-08-06 | med | Dump actual output of an *internal pure function*, don't derive it from source | Reasoning predicted the wrong padding chunk; the dump surfaced a whole-file duplicate + a second pre-existing bug | validated |
+| W-1 | 2026-08-06 | med | Dump actual output of an *internal pure function*, don't derive it from source | Reasoning predicted the wrong padding chunk; the dump surfaced a whole-file duplicate + a second pre-existing bug | promoted-to-permanent-docs |
 | W-2 | 2026-08-06 | high | If a truncated list feeds a pass/fail verdict, sort by the verdict's key before truncating | Would have "fixed all 18" and stayed red with no visible cause; the 18 was itself a windowed miscount of a >50 population | validated |
 | W-3 | 2026-08-06 | high | Read the product code before believing a platform-specific red test | Relaxing `derive_dead_roots`' guard to green the test makes a prune `WHERE` match every row — data loss shipped to fix a test | validated |
 | W-4 | 2026-08-06 | med | A duplicate closure states its own falsification test | `Windows-gnu cross` stayed the one red cell with no known cause; the diff collapsed 4 cells into 1 bug and predicted its green | validated |
 | W-8 | 2026-08-06 | high | Read the fallback gate before building the harness a bug file asks for | Every signal pointed at LSP warming, including the source's own comment; one line (`matches.is_empty()`) proved a 0-match implies tree-sitter also found nothing, so server readiness cannot cause it — the harness would have measured the wrong variable | validated |
 | W-6 | 2026-08-06 | high | Mechanise the decidable half first; the residue is the judgement, and its size is the estimate you should have had | Sample of 11 sized a class that was 156 across 62 files and included a tracker the sample missed; ~300 tool calls avoided, and a live tracker's "Active bug files" label pointing at the archive became visible only once the paths were right | validated |
-| W-16 | 2026-08-08 | med | Cross-compile `#[cfg(windows)]` tests before pushing them — `cargo check --target x86_64-pc-windows-gnu --tests` | `cargo test` on Linux never compiles them, so a type error first appears as a red CI leg ~6 min out; the cross-check costs ~6 s with deps warm because `rust-toolchain.toml` already pins the target. Returned green — a verification step is not paid for only by the times it fires | validated |
-| W-17 | 2026-08-08 | high | Run the thing rather than reason about it, whenever the behaviour is cheap to invoke | Four in one session: PR #9's 12/12-green guard gave 9-of-9 divergence under a nine-case probe; two `memory()` calls inverted a diagnosis; a second probe found a worse symptom on the read path; `git check-ignore` falsified a fix already recommended and approved. Joins W-5, W-12, W-13 — at promotion threshold | validated |
+| W-16 | 2026-08-08 | med | Cross-compile `#[cfg(windows)]` tests before pushing them — `cargo check --target x86_64-pc-windows-gnu --tests` | `cargo test` on Linux never compiles them, so a type error first appears as a red CI leg ~6 min out; the cross-check costs ~6 s with deps warm because `rust-toolchain.toml` already pins the target. Returned green — a verification step is not paid for only by the times it fires | promoted-to-permanent-docs |
+| W-17 | 2026-08-08 | high | Run the thing rather than reason about it, whenever the behaviour is cheap to invoke | Four in one session: PR #9's 12/12-green guard gave 9-of-9 divergence under a nine-case probe; two `memory()` calls inverted a diagnosis; a second probe found a worse symptom on the read path; `git check-ignore` falsified a fix already recommended and approved. Joins W-5, W-12, W-13 — at promotion threshold | promoted-to-permanent-docs |
 | W-18 | 2026-08-08 | high | When a side effect lives in a CONSTRUCTOR, every caller is a distinct seam — `references()` it and probe a caller the report did not name | `MemoryStore::from_dir` calls `create_dir_all` in its constructor; 5 call sites. The report named `write`; probing `read` found `available_topics: []` for a non-existent project — the worse symptom, and the thing that explained why one host showed 8 `??` entries and another 2 invisible ones | validated |
 | W-19 | 2026-08-08 | high | Read the named symbols before implementing a bug file's prescribed fix — including, especially, when you wrote the bug file | The prescription said "wire `posix_tokenize` into `is_dangerous_command`, which uses `split_whitespace`". It does not. Implementing it literally means forcing a tokenizer into a regex matcher and REPLACING raw matching, which silently loses catches. Recon turned it into a deliberate union. Third datapoint for R-49, first where the stale prescription was self-authored and one day old | validated |
-| W-20 | 2026-08-08 | high | Put the negative control at the BOUNDARY of the rule being added — if it passes first run, suspect it is too far away to be evidence | Both controls failed first and neither was a test bug. One exposed that the raw pass had always flagged `grep 'rm -rf' x`, so the test asserted a behaviour that never existed; the other rejected `contains('$')` because `awk '{print $0}' @cmd_x` is single-quoted and never expanded — which would have shipped a usability regression on the documented `@ref` workflow, training the operator to reach for `acknowledge_risk` habitually. `echo hello` would have caught neither | validated |
+| W-20 | 2026-08-08 | high | Put the negative control at the BOUNDARY of the rule being added — if it passes first run, suspect it is too far away to be evidence | Both controls failed first and neither was a test bug. One exposed that the raw pass had always flagged `grep 'rm -rf' x`, so the test asserted a behaviour that never existed; the other rejected `contains('$')` because `awk '{print $0}' @cmd_x` is single-quoted and never expanded — which would have shipped a usability regression on the documented `@ref` workflow, training the operator to reach for `acknowledge_risk` habitually. `echo hello` would have caught neither | promoted-to-permanent-docs |
 | W-21 | 2026-08-08 | med | Run the WHOLE suite before believing a new branch in a shared decision function is right, and read the failure text | Unit tests for the new `SyntaxBroken` verdict were green; an integration test I had not looked at failed, and its message was the argument — ranking it first answered a body-only `replace` with "the range overshot into adjacent code" instead of "body must be the complete declaration". The edit was refused either way, so this was never a correctness bug, which is exactly why no other gate could see it: a diagnosis-quality regression is invisible except to a test that asserts on the message | validated |
 | W-22 | 2026-08-08 | high | When a null result comes with a convenient explanation, check whether the explanation actually applies before using it | The AST-header A/B returned 26/75 → 25/75. Two exculpatory readings were sitting there: "markdown is 60% of the corpus and gets no header, so the suite cannot see the change", and "coverage must be patchy". Both were checked and both were false — the suite is code-weighted (15 code-only TCs, 9 mixed) and **all five movers were code-targeted**, and 13,087 of 13,326 rust chunks carried headers post-rebuild. Using either would have produced "inconclusive, needs a better instrument" and kept a change with no evidence behind it. The limit that DID survive checking (file-level scoring is structurally blind to a chunk-level effect) went into the benchmark doc as a stated limit rather than an excuse | validated |
 | W-23 | 2026-08-08 | high | A two-occurrence match is a question, not an inconvenience — identical text is not identical intent | `edit_file` reported `with_payload(true)` found twice in `src/retrieval/qdrant.rs`; the reflex is `replace_all`. The two scrolls read **different** keys. A shared `file_path`-only selector would have emptied every `chunk_id` in `scroll_chunk_refs` — which `unwrap_or_default()` turns into `""`, which the `if !chunk_id.is_empty()` guard then skips — so the function returns nothing, `stream_index` concludes the server holds no chunks, and re-embeds the entire corpus on every sync while deleting nothing. Silent, expensive, and green. The tell was the tool saying "found 2 times"; the fix was looking at the second one instead of reaching for the flag that makes the message go away | validated |
@@ -1253,13 +1287,15 @@ Ranked by what to do first.
 | W-25 | 2026-08-13 | high | When a fix needs shared state mutated, look for the version that mutates a private copy | Two commits had landed on the wrong branch and needed moving to `experiments`. The reflex is `git checkout experiments && cherry-pick && git checkout -`. But `git status -sb` showed the feature branch **35 commits unpushed** and an untracked bug file I had not written — a concurrent session was actively working in that checkout. Switching its branch twice would have been me *causing* F-15 for someone else in the same hour I recorded it. Instead: `git worktree add <scratch> experiments`, cherry-pick via `git -C`, push, `git worktree remove`. The main checkout's branch never changed and `.git/worktrees` was left as found. The counterfactual is concrete rather than hypothetical — that session had work in flight and would have watched its tree change underneath it. Cost: three commands | validated |
 | W-26 | 2026-08-13 | med | Do the deferred verification even when you are confident the answer is boring | The spec deferred exactly one item — "confirm sqlite's filename sanitizer handles `@`" — and a plan may carry no open questions, so I read it. `sanitize_db_name` (`src/sqlite_vec_ext.rs:52-68`) maps every non-alphanumeric character to `_`. The expected answer ("yes, `@` is fine") was correct and worthless. The actual finding was that the function is **not injective**: `codescout@wt` and `codescout:wt` produce the same filename, so two distinct project ids can silently share one database in the lite backend. Our delta is safe and is now pinned by a test rather than assumed. The lesson is about the shape of cheap checks — the question you ask is rarely the most valuable thing the check answers, so "I already know" is not a reason to skip it | validated |
 | W-15 | 2026-08-08 | high | Fan out a review by LENS not by file, brief each with the refs + established-facts-marked-challengeable, and mandate refute-before-reporting | Four lenses on PR #10 (19 files, no prior reviews) found five blockers; three landed twice independently (`summary.total` partition, dead `posix_tokenize`, the job-assignment race). The refutation passes killed real candidates including one of the controller's own seeded premises, and one reviewer corrected two premises in its own brief | validated |
-| W-14 | 2026-08-07 | high | The first measurement after idle is a warm-up artifact — take the second one, and in a benchmark discard iteration one and say so | Three instances in one session: SPLADE sparse embed read 146.8 ms cold vs 16.8 ms warm (8.7x, and it feeds the reranker latency comparison in task #20); the audit_doc_refs tally migrates by up to 69 refs cold but is byte-identical warm; and `resolve_file_symbol` returns `SymbolMissing` for symbols that exist when the server answers before finishing indexing — the same trap promoted from a latency error into a false claim about the code | validated |
+| W-14 | 2026-08-07 | high | The first measurement after idle is a warm-up artifact — take the second one, and in a benchmark discard iteration one and say so | Three instances in one session: SPLADE sparse embed read 146.8 ms cold vs 16.8 ms warm (8.7x, and it feeds the reranker latency comparison in task #20); the audit_doc_refs tally migrates by up to 69 refs cold but is byte-identical warm; and `resolve_file_symbol` returns `SymbolMissing` for symbols that exist when the server answers before finishing indexing — the same trap promoted from a latency error into a false claim about the code | promoted-to-permanent-docs |
 | W-13 | 2026-08-07 | high | Verify a bug file's PREMISE before working it, with the cheapest measurement that could falsify it | Five bugs worked this session; all five had a false premise or a wrong prescription, and four were falsified by a single command — `ps -o ppid` killed "18 orphaned processes", `jcmd VM.flags` killed "spawns with no -Xmx", one `curl` replaced a Langfuse-span plan, and reading the test killed "replace the fixed wait with a bounded poll" | promoted-to-permanent-docs |
 | W-12 | 2026-08-07 | high | Run the fix against the real tree as a step distinct from the gate — a green suite says the branches you wrote tests for work, not that the output is useful | Seven tests passed and clippy was clean, yet the shipped `grep` warning read ".buddy/, .cargo/, .claude/, .env, .env.amd and 11 more" — alphabetical truncation cut `.github/`, the entry the whole fix existed to surface. Every fixture had one hidden entry; the repo has 16 | promoted-to-permanent-docs |
-| W-11 | 2026-08-07 | high | Scout a bug file's `## Fix` before implementing it — a fix written from a CI log line has never touched the code | WIN-30's Fix prescribed replacing a fixed wait with a bounded poll; the poll was already there, so the change would have been inert, the bug archived, and the next flake would have read as a regression of a fix that never existed | validated |
+| W-11 | 2026-08-07 | high | Scout a bug file's `## Fix` before implementing it — a fix written from a CI log line has never touched the code | WIN-30's Fix prescribed replacing a fixed wait with a bounded poll; the poll was already there, so the change would have been inert, the bug archived, and the next flake would have read as a regression of a fix that never existed | promoted-to-permanent-docs |
 | W-10 | 2026-08-07 | high | Before merging two code paths that look redundant, ask what *triggers* the second one | The two `symbols` walks share an identical filter and look duplicated; a truncated first walk empties `matches`, which is precisely what triggers the fallback — merging them would have deleted the recovery path and made the bug under repair strictly worse | validated |
-| W-9 | 2026-08-07 | high | When CI is unavailable and its toolchain floats, install CI's *resolved* toolchain side-by-side and run the gate through it | Local `stable` was 1.95.0 while CI's `@stable` had moved to 1.97.1; clippy 1.97 rejects two `assert!` borrows that 1.95 accepts, so the Clippy job was going to fail on the first run created after the outage | validated |
-| W-5 | 2026-08-06 | high | Invoke the tool under test; verify the binary is newer than its sources | Reading it had missed all five: a SIGABRT, a path escape resolving `/etc/passwd:12` as Resolved, a false premise about which half of the corpus was scanned, an unused field that already was the fix, and mdBook link semantics | validated |
+| W-9 | 2026-08-07 | high | When CI is unavailable and its toolchain floats, install CI's *resolved* toolchain side-by-side and run the gate through it | Local `stable` was 1.95.0 while CI's `@stable` had moved to 1.97.1; clippy 1.97 rejects two `assert!` borrows that 1.95 accepts, so the Clippy job was going to fail on the first run created after the outage | promoted-to-permanent-docs |
+| W-5 | 2026-08-06 | high | Invoke the tool under test; verify the binary is newer than its sources | Reading it had missed all five: a SIGABRT, a path escape resolving `/etc/passwd:12` as Resolved, a false premise about which half of the corpus was scanned, an unused field that already was the fix, and mdBook link semantics | promoted-to-permanent-docs |
+| W-7 | 2026-08-06 | high | Verify a filesystem-dependent gate against a fresh clone, not the working tree | `Audit Doc Refs` went red in CI after six local green runs; a fresh clone reproduced it and proved the fix before the push | promoted-to-permanent-docs |
+| W-27 | 2026-08-17 | high | Read a gate's threshold and its default before citing its exit code | `audit_doc_refs` defaults `fail_on` to `never`, so `exit_code=0` beside `n_refs_broken=10383` was read as a pass for an 891-commit promotion | validated |
 
 ---
 
@@ -1363,7 +1399,11 @@ The existing guidance covers the *external* case: this skill's Phase 1 says *"Fo
 
 **Promote-when:** at a second datapoint, promote to memory `reconnaissance` as a bounded rule: *"Before asserting what a chunker/formatter/serializer emits, print its real output once — internal purity is not a reason to skip it (W-1)."* Craft-shaped enough to also justify widening this skill's Phase 1 bullet from "tools / external APIs" to "tools, APIs, and any function whose output shape you are about to assert on."
 
-**Status:** validated — single datapoint, drift caught and a second bug found before the commit landed. Awaiting promotion criterion.
+**Status:** promoted-to-permanent-docs — promoted 2026-11-24 together with W-5 and W-17 as one rule (operator ruling at the hygiene sweep).
+
+**Promoted-to:** memory `reconnaissance` § *Run it before asserting what it emits* (`.codescout/memories/reconnaissance.md`)
+
+*Status before the 2026-11-24 sweep:* validated — single datapoint, drift caught and a second bug found before the commit landed. Awaiting promotion criterion.
 
 ---
 
@@ -1411,7 +1451,9 @@ The existing guidance covers the *external* case: this skill's Phase 1 says *"Fo
 
 **Severity:** high — it converted "gate green, ready to merge" into three false readiness claims in one session, and the toolchain half will recur on its own schedule.
 
-**Status:** partial — **skew 1 (toolchain) is CLOSED**; skews 2 and 3 stand.
+**Status:** mitigated (2026-11-24 sweep) — skew 1 is fixed by the pinned toolchain (`rust-toolchain.toml`); skews 2 and 3 have no local remedy by design, and CI is their instrument.
+
+*Status before the 2026-11-24 sweep:* partial — **skew 1 (toolchain) is CLOSED**; skews 2 and 3 stand.
 
 `rust-toolchain.toml` now pins `channel = "1.97.1"` and declares `components` +
 `targets`, and **no CI job installs a toolchain** — `.github/workflows/ci.yml:20-31`
@@ -1581,7 +1623,11 @@ this is a whole tool. Captured as **R-57** in `docs/trackers/reconnaissance-patt
 with a proposed Phase 1 addition. Promote to the reconnaissance SKILL.md if a third
 tool-behaviour seam repeats it, since the lesson is craft-shaped, not project-shaped.
 
-**Status:** validated — five independent finds in one session, each confirmed by a
+**Status:** promoted-to-permanent-docs — promoted 2026-11-24 together with W-1 and W-17 as one rule (operator ruling at the hygiene sweep).
+
+**Promoted-to:** memory `reconnaissance` § *Run it before asserting what it emits* (`.codescout/memories/reconnaissance.md`)
+
+*Status before the 2026-11-24 sweep:* validated — five independent finds in one session, each confirmed by a
 failing test or a crash, not by inference.
 ## W-6 — Mechanising the decidable half of a cleanup is what makes the undecidable half visible
 
@@ -1672,7 +1718,11 @@ in `docs/RELEASE.md` beside the `Audit Doc Refs` step, since it is this repo's g
 craft-shaped half (`cover foo and foo/`; verify environment-dependent gates against a
 clean checkout) is **R-58** in `docs/trackers/reconnaissance-patterns.md`.
 
-**Status:** validated — one CI failure diagnosed, reproduced locally, fixed, and the fix
+**Status:** promoted-to-permanent-docs — the project-shaped half is in `docs/RELEASE.md` (checked 2026-11-24).
+
+**Promoted-to:** `docs/RELEASE.md` § Standard Ship Sequence, "Run the audit against a fresh clone before believing a local green"; the craft half is `R-58`.
+
+*Status before the 2026-11-24 sweep:* validated — one CI failure diagnosed, reproduced locally, fixed, and the fix
 proven against a CI-equivalent tree before pushing.
 ## W-8 — Reading the fallback gate eliminated the hypothesis a whole harness was going to measure
 
@@ -1847,7 +1897,11 @@ not merely on the local default — or resolve the standing pin-vs-float decisio
 `rust-toolchain.toml`, which removes the divergence by construction rather than papering over
 it.
 
-**Status:** validated.
+**Status:** promoted-to-permanent-docs — the pin-vs-float decision was taken by pinning (checked 2026-11-24).
+
+**Promoted-to:** `rust-toolchain.toml` header, "Why pinned (closes W-9 and F-9 …)"; the file pins `channel` and declares `components` and `targets`.
+
+*Status before the 2026-11-24 sweep:* validated.
 
 **Extended 2026-08-07 to CI's full Linux matrix.** The first run covered `default` features
 only. CI's test job is 3 OS × 3 configs, and its greens for the other two Linux configs were
@@ -2053,7 +2107,11 @@ five-week-old unknown root cause.
 an explicit Phase 1 bullet — *a bug file's or plan's prescribed fix is scouted like plan code:
 read the code it names before implementing it.* Recorded as R-62 carrying that proposal.
 
-**Status:** validated.
+**Status:** promoted-to-permanent-docs — the rule is recorded as `R-62` (checked 2026-11-24); the reconnaissance skill carries no R-62 bullet.
+
+**Promoted-to:** `R-62` in `docs/trackers/archive/reconnaissance-patterns-archived-entries.md` ("A bug file's ## Fix section is a plan, and plans get scouted like any other plan").
+
+*Status before the 2026-11-24 sweep:* validated.
 
 ## F-12 — Seven tests, a green gate, and the shipped output was still useless
 
@@ -2341,7 +2399,11 @@ memory `test-design-discipline` alongside the existing cap/truncation corollary,
 taken once, on a cold path, is a warm-up artifact until a second one agrees — and a benchmark that
 reports a mean over a run that started cold has folded a one-off into every per-item number.*
 
-**Status:** validated — three datapoints, one of them caught before it was recorded, two of them
+**Status:** promoted-to-permanent-docs — the rule is in `test-design-discipline` (checked 2026-11-24).
+
+**Promoted-to:** memory `test-design-discipline` § *Corollary: a first measurement is a warm-up artifact until a second one agrees*.
+
+*Status before the 2026-11-24 sweep:* validated — three datapoints, one of them caught before it was recorded, two of them
 already costing filed-bug time.
 ## F-17 — A `--force` reindex ran for seven minutes against the wrong backend, announcing nothing
 
@@ -2668,7 +2730,11 @@ fires.**
 pre-commit gate as a conditional step — *if the diff touches `#[cfg(windows)]` code, also run
 `cargo check --target x86_64-pc-windows-gnu --tests`.*
 
-**Status:** validated — awaiting a second datapoint.
+**Status:** promoted-to-permanent-docs — promoted 2026-11-24 by operator ruling at the hygiene sweep; its own criterion (a cross-target check catching a real error) had not fired. The rule names clippy for the Windows target, which also covers `#[cfg(unix)]` items.
+
+**Promoted-to:** `docs/conventions/gate-ordering.md` § *A diff that touches `#[cfg]` items also lints the Windows target*
+
+*Status before the 2026-11-24 sweep:* validated — awaiting a second datapoint.
 
 ## F-24 — A bug file passed the premise check on "is the claim true?" and skipped "is the claim's subject the mechanism?"
 
@@ -2740,7 +2806,11 @@ pre-commit gate as a conditional step — *if the diff touches `#[cfg(windows)]`
 
 **Promote-when:** already at promotion threshold. The rule to promote is narrow enough to be actionable: *before recommending a fix whose effect is observable in under a minute — a glob, a regex, a guard, a CLI flag — observe it.* Candidate home is CLAUDE.md alongside the premise-check convention.
 
-**Status:** validated.
+**Status:** promoted-to-permanent-docs — promoted 2026-11-24 together with W-1 and W-5 as one rule (operator ruling at the hygiene sweep).
+
+**Promoted-to:** memory `reconnaissance` § *Run it before asserting what it emits* (`.codescout/memories/reconnaissance.md`)
+
+*Status before the 2026-11-24 sweep:* validated.
 
 ## W-18 — Asking which other callers reach the same line found a worse bug than the one reported
 
@@ -2809,7 +2879,11 @@ Both failed on first run, and neither was a test bug:
 
 **Promote-when:** already at three datapoints across two codebases. The rule to promote is narrow: *place the negative control where the rule you are adding is most likely to be wrong — if it passes on the first run, suspect it is too far from the boundary to be evidence.*
 
-**Status:** validated.
+**Status:** promoted-to-permanent-docs — promoted 2026-11-24 (operator ruling at the hygiene sweep).
+
+**Promoted-to:** memory `test-design-discipline` § *Place the negative control at the rule's boundary* (`.codescout/memories/test-design-discipline.md`)
+
+*Status before the 2026-11-24 sweep:* validated.
 ## F-28 — Three bug files in a row, three wrong Root causes; each was fixed only after reading the function
 
 **Observed:** 2026-08-08, round 22. Working the tool-surface cluster

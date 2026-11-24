@@ -39,7 +39,7 @@ When a change adds a **cap, truncation, aggregation, or ordering**, the fixture 
 the cap. A one-element fixture proves only the empty and single-element cases, and unit
 fixtures are built to be minimal — which is exactly what hides this class.
 
-2026-08-07 (F-12, `docs/trackers/release-promotion-session-log.md`): `grep`'s new
+2026-08-07 (F-12, `docs/trackers/archive/release-promotion-session-log.md`): `grep`'s new
 `completeness_warning` shipped with seven tests, clippy clean, 3522 green, and CI 15/15 on
 attempt 1 — and its output was useless. Every fixture created exactly ONE hidden entry, so
 `if more > 0` was never executed. The real repo has 16, alphabetical ordering put `.github/`
@@ -362,3 +362,7 @@ brief on it. The implementer's `TEMP-MUTATION-6` was applied at the time; on the
 generator that predicate is 1-of-12 at lift 0.22. Ask for a clean-tree run, or apply the
 mutation yourself — a mid-round suite reads whatever the implementer currently has staged.
 
+
+## Place the negative control at the rule's boundary
+
+Place a negative control where the new rule is most likely wrong; one that passes on its first run is probably too far from the boundary. (`release-promotion-session-log:W-20`.)

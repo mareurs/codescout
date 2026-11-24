@@ -158,7 +158,7 @@ docs/trackers/legibility-backlog.md
 docs/trackers/provenance-probe-session-log.md
 docs/trackers/provenance-subsystem.md
 docs/trackers/pr-review-session-log.md
-docs/trackers/release-promotion-session-log.md
+docs/trackers/archive/release-promotion-session-log.md
 docs/trackers/tool-usage-patterns.md
 docs/trackers/tracker-discovery-semantic-eval.md
                                                           # 12

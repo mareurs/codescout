@@ -191,5 +191,5 @@ it.
 
 - `src/librarian/tools/audit_doc_refs/resolver.rs:544` — `is_gitignored`
 - `src/librarian/tools/audit_doc_refs/severity.rs` — `cap_gitignored_path`
-- `docs/trackers/release-promotion-session-log.md` — the session that introduced the cap (W-7,
+- `docs/trackers/archive/release-promotion-session-log.md` — the session that introduced the cap (W-7,
   fresh-clone verification) and this session's F-7 / F-8

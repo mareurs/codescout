@@ -3323,10 +3323,7 @@ mod taxonomy_recipes {
     /// Session logs that declared no `entry_prefix` when this gate landed (2026-09-27), so the
     /// F-N recipe is refused there. SHRINK-ONLY: declare `entry_prefix: [F, W]` in one, then
     /// delete its line; the test reds until you do.
-    const TEMPLATE_EXEMPT: &[&str] = &[
-        "local-onnx-embedding-session-log.md",
-        "release-promotion-session-log.md",
-    ];
+    const TEMPLATE_EXEMPT: &[&str] = &["local-onnx-embedding-session-log.md"];
     /// The names `TEMPLATE_EXEMPT` landed with. Growing the list past these reds
     /// `the_template_exemption_list_only_shrinks`, which makes "shrink-only" a check, not a comment.
     const TEMPLATE_EXEMPT_AT_LANDING: &[&str] = &[

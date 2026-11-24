@@ -2029,7 +2029,7 @@ for `path:line` on every root-cause claim.
 The defect is real but the mechanism is **inferred** rather than measured, or the emission site has
 not been located. Acting directly here means acting on an unverified premise, which this repo has
 been bitten by: of five bugs worked on 2026-08-07, all five had a false premise or a wrong
-prescription (W-13, `docs/trackers/release-promotion-session-log.md`).
+prescription (W-13, `docs/trackers/archive/release-promotion-session-log.md`).
 
 BL-11 is the clearest case — its root cause is explicitly marked inferred, and its own Resume asks
 for a worktree reproduction before any fix.

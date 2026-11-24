@@ -342,7 +342,7 @@ test under examination still passed — which read as *"the test is vacuous"*. T
 nearly took was rewriting a correct regression test for a real defect. Two cheap checks
 separated the explanations instead: `id -u` plus a `chmod 000` probe confirmed the test's
 precondition genuinely held, and grepping for the mutation marker showed it had landed at only
-one site. Recorded as F-10 in `docs/trackers/release-promotion-session-log.md`.
+one site. Recorded as F-10 in `docs/trackers/archive/release-promotion-session-log.md`.
 
 **Fix idea:** have `edit_file` return the match count (`{"ok": true, "replaced": 2}`) rather than
 a bare `"ok"`. That single number would have made the partial application self-evident, and it

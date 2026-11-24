@@ -1,7 +1,7 @@
 ---
-id: 2d2b25bca5ed153a
+id: 718cc04fb6550c62
 kind: tracker
-status: active
+status: archived
 title: Albert recovery hardening session log
 owners:
 - marius
@@ -18,6 +18,13 @@ entry_high_water_F: 2
 ---
 
 # Albert recovery hardening session log
+
+## Outcomes digest — archived 2026-11-24
+
+The Albert recovery hardening stream is wrapped (operator, hygiene sweep 2026-11-24). Nothing was promoted. Every entry keeps its heading and text below, and the Index carries the statuses.
+
+- **W-1** (`validated`) — apply the mutation before choosing the fixture: a content check cannot pin file identity, and a generic error assertion cannot pin a guard if a later component raises the same error. It records no `Promote-when`, so no criterion is carried.
+- **F-1** and **F-2** stay `mitigated`. F-1 changed this run only, not the general LSP or tmpfs policy. F-2 is to be reassessed if `reindex` gains an explicit file selector.
 
 ## Purpose
 

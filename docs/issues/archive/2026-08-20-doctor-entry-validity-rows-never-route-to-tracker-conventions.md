@@ -194,5 +194,5 @@ N/A — fixed and archived.
 - `src/librarian/tools/doctor.rs:135`, `:466` — the payload shape
 - `src/prompts/guides/tracker-conventions.md` — the guide that should be served
 - `docs/manual/src/concepts/statement-validity.md` — the concept
-- `docs/trackers/statement-validity-session-log.md` — the work stream that
+- `docs/trackers/archive/statement-validity-session-log.md` — the work stream that
   surfaced this

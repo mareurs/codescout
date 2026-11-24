@@ -1,23 +1,35 @@
 ---
-id: '65a9afa30d1a58e3'
+id: 6f3b1f7898471b01
 kind: tracker
-status: active
+status: archived
 title: Session Log — Tracker Archiving
 tags:
 - session-log
 - tracker-archiving
 topic: Tracker archiving surface exploration and design
+archived_on: 2026-11-24
+entry_high_water_F: 2
+entry_high_water_W: 2
 entry_prefix:
 - F
 - W
 snapshot_anchor: '| ID | Date | Severity | Category | Status | Title |'
-entry_high_water_F: 2
-entry_high_water_W: 2
 ---
 
 # Session Log — Tracker Archiving
 
 Adapted from [the session-log template](../templates/session-log.md). Scope: explore a technique that both shrinks ongoing ledgers and retires completed trackers while preserving their history. No archive implementation has been selected.
+
+## Outcomes digest — archived 2026-11-24
+
+The tracker-archiving exploration is wrapped (operator, hygiene sweep 2026-11-24). Nothing was promoted. Every entry keeps its heading and text below, and the Index carries the statuses (it gained the missing `W-1` row).
+
+- **F-1** and **F-2** are `promoted-to-bug-tracker`: `docs/issues/2026-10-08-taxonomy-archive-cadence-conflicts-with-ratified-policy.md` and `docs/issues/archive/2026-10-08-tracker-hygiene-compaction-drops-citable-entry-headings.md`.
+
+**Unfired Promote-when criteria**, kept so the criterion survives the archive:
+
+- **W-1** — the archive executor's tests confirm raw payload preservation across LF and CRLF fixtures.
+- **W-2** — an isolated archive fixture rebuilds a fresh catalog and observes every transferred structured field, and the archived entry-filter result, from committed payloads.
 
 ## Index
 
@@ -25,6 +37,7 @@ Adapted from [the session-log template](../templates/session-log.md). Scope: exp
 |----|------|---------:|----------|--------|-------|
 | F-1 | 2026-10-08 | med | documentation | promoted-to-bug-tracker | Taxonomy still prescribes quarterly companions after the archive policy narrowed the rule |
 | F-2 | 2026-10-08 | med | documentation | promoted-to-bug-tracker | The serving retirement recipe permits dropping the headings that define citable entries |
+| W-1 | 2026-10-09 | — | — | validated | Scout distinguishes parsed entry text from raw bytes before choosing an archive payload |
 | W-2 | 2026-10-09 | — | architectural | validated | Augmentation shape sidecars cannot serve as the durable archived-row payload |
 
 ## Wins

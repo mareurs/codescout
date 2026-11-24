@@ -417,5 +417,5 @@ calls plus `merge_hits` would fail no test, because nothing builds a Qdrant-back
   home for Fix half-1 (a).
 - memory `conventions` § Agent-Agnostic Design — why the server must not learn
   about `EnterWorktree` by name.
-- `docs/trackers/release-promotion-session-log.md` F-32 — the ambient-dependency
+- `docs/trackers/archive/release-promotion-session-log.md` F-32 — the ambient-dependency
   test trap this fix's guard must avoid.

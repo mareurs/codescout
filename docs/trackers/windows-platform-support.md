@@ -493,7 +493,7 @@ Three things worth carrying forward:
   *correct* implementations. Relaxing `derive_dead_roots`' `is_absolute()` guard to
   accept a POSIX fixture would have made a prune `WHERE` match every absolute row —
   a data-loss bug shipped to green a test. See W-3 in
-  `docs/trackers/release-promotion-session-log.md`.
+  `docs/trackers/archive/release-promotion-session-log.md`.
 - **Separator bugs are unobservable on Linux.** 3488 tests passed locally before each
   of three pushes. One failure needed two CI round-trips because normalising a seeded
   path moved the mismatch downstream into the test's own comparison.

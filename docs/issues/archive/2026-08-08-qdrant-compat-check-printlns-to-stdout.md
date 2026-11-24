@@ -122,7 +122,7 @@ Two independent covers, and the bug needed both to be lifted:
 
 1. **No lane compiled it.** `server-stack` was in no CI job until `ecf3e461`
    (2026-08-08). See `docs/issues/archive/` for that bug and F-31 in
-   `docs/trackers/release-promotion-session-log.md`.
+   `docs/trackers/archive/release-promotion-session-log.md`.
 2. **The tests are ambient-dependent.** With Qdrant live on `127.0.0.1:6334` the
    probe *succeeds* and prints nothing, so the three tests pass on any developer
    machine running the stack. Their failure is a function of the environment,
@@ -231,7 +231,7 @@ N/A — fixed, mutation-verified, and green on `experiments` in `6bd44274`.
 ## References
 
 - CI run `31271255156`, lane `Test (server-stack — the build cargo rb ships)`.
-- `docs/trackers/release-promotion-session-log.md` — F-31 (the shipped build is
+- `docs/trackers/archive/release-promotion-session-log.md` — F-31 (the shipped build is
   the one CI never compiled), which predicted this class.
 - `.buddy/memory/architecture-snow-lion/tests-that-cannot-fail.md` — the
   ambient-dependency variant.

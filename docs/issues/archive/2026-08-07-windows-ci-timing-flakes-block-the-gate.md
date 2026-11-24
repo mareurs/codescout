@@ -37,7 +37,7 @@ severity: medium
 >    the `.github/workflows/ci.yml` comment), so an MSVC-side failure is a genuinely different
 >    signal from the skip-listed one.
 > 2. The same wall-clock assumption appears in a NEW test. The class, not the instance, is what
->    matters — and W-14 (`docs/trackers/release-promotion-session-log.md`) is the general form:
+>    matters — and W-14 (`docs/trackers/archive/release-promotion-session-log.md`) is the general form:
 >    a first measurement after idle is a warm-up artifact, and a test that asserts on one is
 >    timing-dependent by construction.
 > 3. Any test in this repo starts using `std::time::Instant` under `#[tokio::test(start_paused =

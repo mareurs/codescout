@@ -52,7 +52,7 @@ add_artifact(&ctx, dir.path(), "docs/trackers/topic-session-log.md", ID_TEMPLATE
 // local-session-log.md's stem is "local-session-log", NOT
 // "statement-validity-session-log" — no local file has that stem — so this citation
 // should report cross_repo. It does. Now rename local-session-log.md's rel path to
-// "docs/trackers/statement-validity-session-log.md" (same content) and re-run: the
+// "docs/trackers/archive/statement-validity-session-log.md" (same content) and re-run: the
 // citation now produces an Edge to it, identical to what a bare
 // `statement-validity-session-log:F-2` (no `codescout:` prefix at all) produces against
 // the same fixture. The `codescout:` segment made no observable difference in either

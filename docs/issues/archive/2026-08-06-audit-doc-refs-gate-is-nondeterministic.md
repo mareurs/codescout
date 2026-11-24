@@ -501,7 +501,7 @@ buried under a permanent `["unknown"]`.
 directions — "exit non-zero when `scan_meta.degraded`" — was written before anyone checked
 what that field actually contained on a real run. It was wrong for a reason a single
 `jq .scan_meta` would have shown. Reading the field beat reasoning about it, which is the
-same lesson as W-5 in `docs/trackers/release-promotion-session-log.md`.
+same lesson as W-5 in `docs/trackers/archive/release-promotion-session-log.md`.
 
 **Superseded — kept for the record.** The block below was the pre-implementation plan, and it
 contradicted the "both halves implemented" opening above until 2026-08-06. Both directions are

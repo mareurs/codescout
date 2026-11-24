@@ -216,7 +216,7 @@ the ledger holds is unreachable by any other means — not from the code, not fr
 chosen-but-unimplemented fix candidates, preconditions on landing, and cross-change
 ordering decisions. Filed as R-55 (`miss → proposal`) in
 `docs/trackers/reconnaissance-patterns.md`; narrative in F-2 of
-`docs/trackers/release-promotion-session-log.md`.
+`docs/trackers/archive/release-promotion-session-log.md`.
 
 **Valid:** dated 2026-08-06
 ## run_command observations
@@ -326,7 +326,7 @@ shape."* Both frame it around tools and external APIs. The temptation is **stron
 internal pure function, precisely because the source is right there and reading it feels
 authoritative. Suggested widening: *"tools, APIs, and any function whose output shape you
 are about to assert on."* Paired with W-1 in
-`docs/trackers/release-promotion-session-log.md`.
+`docs/trackers/archive/release-promotion-session-log.md`.
 
 **Valid:** dated 2026-08-06
 

@@ -1,7 +1,7 @@
 ---
-id: cf9cdcc0cd91ef1e
+id: d11f85d9dd0330bc
 kind: tracker
-status: active
+status: archived
 title: Statement Validity Layers 1–2 — Session Log
 tags:
 - session-log
@@ -9,11 +9,12 @@ tags:
 - doctor
 - subagent-review
 topic: statement validity layers 1-2 — doctor checks, subagent review discipline
+archived_on: 2026-11-24
+entry_high_water_F: 14
+entry_high_water_W: 10
 entry_prefix:
 - F
 - W
-entry_high_water_W: 10
-entry_high_water_F: 14
 ---
 
 > **Work stream:** Layers 1–2 of
@@ -30,28 +31,56 @@ entry_high_water_F: 14
 
 ---
 
+## Outcomes digest — archived 2026-11-24
+
+The Layers 1–2 stream is wrapped (operator, hygiene sweep 2026-11-24). This digest is the reading surface. Every `F-N` and `W-N` section below keeps its heading and its text, and the Index and Wins Index below carry the current statuses (the Index gained the missing `F-9` row).
+
+| Entry | Outcome | Destination or evidence |
+|---|---|---|
+| W-3 | promotion repointed | `docs/conventions/testing-discipline.md` ("demand an observed RED … mutate the PRODUCTION path"); the profile `CLAUDE.md` files no longer carry it |
+| W-4 | promoted by operator ruling | memory `reconnaissance` § *Implementer briefs ask where the brief was wrong* |
+| F-5 | fixed-verified | `7468902b6` (patch-id `1dfa3bf85c17fda8b2a9b3c1bf292807d14c4046`), `entry_cite::prune_scan_rows` |
+| F-10 | wontfix-false-alarm | the page has opened with its scope line since `60f92a412` |
+| F-13 | handed off | `test-escape-hardening:I-9` |
+| F-14 | handed off | `bug-fix-session-log:W-110` |
+| F-2, F-7, F-11, F-12 | closed as `mitigated` | session habits, not product bugs (operator) |
+| F-9 | **still open** | needs an operator ruling between its options 1–4 |
+
+**F-9 needs an operator ruling.** `server_instructions` has no room for the measured imperative, and the documented escape hatch does not apply. Its `Promote-when` fires when a decision is taken between options 1–4, or when a fourth surface with push semantics and free space appears.
+
+**Unfired Promote-when criteria**, kept so the criterion survives the archive:
+
+- **W-5** — a second cohort's post-ship audit finds a runtime-surface gap the doc surfaces hid → `CLAUDE.md` § Prompt Surface Consistency.
+- **W-6** — a second work stream where a spec's account of a schema turns out incomplete at the constraint layer.
+- **W-7** — a third work stream where a pre-implementation measurement inverts a stated expectation; then promote with W-3 as one rule (apply the instrument rather than reason about what it would say).
+- **W-8** — a third reproduction-before-plan that surfaces a mechanism the plan does not name → widen the `CLAUDE.md` rule to "the plan may be a hypothesis about the wrong mechanism".
+- **W-9** — a third transplanted constant whose unit did not transfer → add to W-3's promoted text: copy all of a sibling's mechanisms and re-derive every constant against the new corpus.
+- **W-10** — a second self-authored caveat that was cheap to test and changed the verdict → add a clause to the Measurement rule: a limitation you can price is a task.
+- **F-7** — a second capability premise about codescout's own internals that reaches a sequencing decision unread → widen the reconnaissance skill's "a proposed fix is a claim about CURRENT STATE" bullet.
+
 ## Index
 
 | ID | Date | Severity | Category | Status | Title |
 |----|------|---------:|----------|--------|-------|
-| F-2 | 2026-08-20 | med | subagent | open | A locally-true claim, restated one layer up, becomes false |
+| F-2 | 2026-08-20 | med | subagent | mitigated | A locally-true claim, restated one layer up, becomes false |
 | F-3 | 2026-08-20 | low | codescout-tool | fixed-verified | Pre-writing index rows in a new ledger consumes the ids they name |
-| F-5 | 2026-08-20 | med | architectural | open | entry_cite's PK excludes origin, so prune-and-rematerialize cannot own a duplicated edge |
+| F-5 | 2026-08-20 | med | architectural | fixed-verified | entry_cite's PK excludes origin, so prune-and-rematerialize cannot own a duplicated edge |
 | F-6 | 2026-08-21 | med | self-friction | fixed-verified | Having read a fact is not having applied it — extract's dedup |
 | F-4 | 2026-08-20 | med | architectural | fixed-verified | Gated doc surfaces were kept current; the routing that serves them was never checked |
-| F-7 | 2026-08-21 | high | architectural | open | A capability premise about our OWN internals reads as recall, not assertion — so nothing audits it |
+| F-7 | 2026-08-21 | high | architectural | mitigated | A capability premise about our OWN internals reads as recall, not assertion — so nothing audits it |
 | F-8 | 2026-08-21 | high | architectural | fixed-verified | A correction lands where the error was found, not where it propagates — two retired terms left the tap's firing rule standing |
-| F-10 | 2026-09-07 | low | self-friction | open | A page's measured history was quoted for a host it does not describe, and the instrument had already said so |
-| F-11 | 2026-09-07 | med | self-friction | open | A carried failure NAME agreed with the counts and disagreed with the panic, and the two names route to opposite actions |
-| F-12 | 2026-09-07 | med | self-friction | open | A display helper dropped the field component the conclusion was about, and the conclusion was about its absence |
-| F-13 | 2026-09-07 | med | architectural | open | Two sessions converged for three rounds on the properties of a sweep neither had checked exists |
-| F-14 | 2026-09-08 | med | self-friction | open | I verified a claim about the field/world gap by reading the field, then wrote up the class 28 minutes later |
+| F-9 | 2026-08-21 | — | — | open | server_instructions has no room for the measured imperative, and the documented escape hatch does not apply |
+| F-10 | 2026-09-07 | low | self-friction | wontfix-false-alarm | A page's measured history was quoted for a host it does not describe, and the instrument had already said so |
+| F-11 | 2026-09-07 | med | self-friction | mitigated | A carried failure NAME agreed with the counts and disagreed with the panic, and the two names route to opposite actions |
+| F-12 | 2026-09-07 | med | self-friction | mitigated | A display helper dropped the field component the conclusion was about, and the conclusion was about its absence |
+| F-13 | 2026-09-07 | med | architectural | promoted-to-bug-tracker | Two sessions converged for three rounds on the properties of a sweep neither had checked exists |
+| F-14 | 2026-09-08 | med | self-friction | promoted-to-bug-tracker | I verified a claim about the field/world gap by reading the field, then wrote up the class 28 minutes later |
 ## Wins Index
 
 | ID | Date | Impact | Pattern | Counterfactual | Status |
 |----|------|-------:|---------|----------------|--------|
 | W-3 | 2026-08-20 | high | Apply mutations, never reason about them | Nine regression-guard holes ship, each one refactor from vanishing, with a green suite | promoted-to-permanent-docs |
-| W-4 | 2026-08-20 | high | Require every implementer to report where the brief was wrong | A brief's bad advice loosens a date parser while appearing to tighten it | validated |
+| W-4 | 2026-08-20 | high | Require every implementer to report where the brief was wrong | A brief's bad advice loosens a date parser while appearing to tighten it | promoted-to-permanent-docs |
 | W-6 | 2026-08-21 | high | Scout the seam before consuming machinery a spec describes | Silent edge loss on prune, plus a materializer counting calls as rows | validated |
 | W-7 | 2026-08-21 | high | Measure the parameter before baking it into immutable data | A false collision worry shipped, and the cap set 10 chars past the knee | validated |
 | W-8 | 2026-08-21 | high | Reproduce before reading the fix plan — the plan may name the wrong mechanism | The expensive fix ships, takes an exposure recalibration, and the intra-ledger graph is still empty | validated |
@@ -68,7 +97,7 @@ entry_high_water_F: 14
 **Audited:** 2026-08-20, against the target surfaces themselves — opened and read, not
 recalled; and after the promotion, re-verified by predicate rather than by recall.
 
-- **W-3** — **PROMOTED 2026-08-20, all three profiles.** The base mutation-apply rule was
+- **W-3** — *Repointed 2026-11-24: the rule lives in `docs/conventions/testing-discipline.md`; the profile files no longer carry it.* **PROMOTED 2026-08-20, all three profiles.** The base mutation-apply rule was
   already in `~/.claude/CLAUDE.md` § *Subagent Dispatch* (validated 2026-08-18, 6 datapoints,
   eduplanner-ui `calendar-insight-panel-session-log:W-4`). What this entry added is the
   **copied-from-sibling mechanism** — where to aim mutations, and the instruction to observe
@@ -82,7 +111,7 @@ recalled; and after the promotion, re-verified by predicate rather than by recal
 - **W-7** — *UNFIRED, carried forward, and pairs with W-3.* Same law at a different
   phase: apply the instrument rather than reasoning about what it would say — W-3 at test
   time, W-7 at design time. Promote the pair as one rule at a third datapoint.
-- **W-4** — *UNFIRED, carried forward.* One work stream, three instances. Promote at a
+- **W-4** — *Promoted 2026-11-24 by operator ruling → memory `reconnaissance`.* *UNFIRED, carried forward.* One work stream, three instances. Promote at a
   second independent work stream.
 - **F-2** — fix idea is bound for the same surface as `W-4`; not yet a promotion.
 - **F-3** — resolved in place; the open question is only whether
@@ -250,9 +279,12 @@ pinned an already-pinned behaviour, left the real hole open, and reported green.
 stream rather than waiting for a second, because all nine share one mechanism and the rule
 is cheap to unwind if a second stream disagrees.
 
-**Promoted-to:** `~/.claude/CLAUDE.md` § *Subagent Dispatch — Model Floor + Review Escalation*
-**Promoted-to:** `~/.claude-sdd/CLAUDE.md` § *Subagent Dispatch — Model Floor + Review Escalation*
-**Promoted-to:** `~/.claude-kat/CLAUDE.md` § *Subagent Dispatch — Model Floor + Review Escalation*
+**Promoted-to:** `docs/conventions/testing-discipline.md` — the bullet that says "demand an observed RED, never an assertion's existence — and mutate the PRODUCTION path" (repointed 2026-11-24). The profile `CLAUDE.md` files no longer carry the rule: `grep -c 'statement-validity-session-log:W-3'` returns 0 in all four profiles. The convention does not state this entry's copied-from-sibling aiming advice.
+
+*Promoted-to before the 2026-11-24 sweep:*
+- `~/.claude/CLAUDE.md` § *Subagent Dispatch — Model Floor + Review Escalation*
+- `~/.claude-sdd/CLAUDE.md` § *Subagent Dispatch — Model Floor + Review Escalation*
+- `~/.claude-kat/CLAUDE.md` § *Subagent Dispatch — Model Floor + Review Escalation*
 
 **Verification at promotion, 2026-08-20 (superseded — see the re-check below):** all three profiles byte-identical at md5 `ca9421bb556db7b76d61b10c376daefa`
 (176 lines), and `grep -c 'statement-validity-session-log:W-3'` returns 1 in each — the
@@ -260,7 +292,9 @@ promoted text back-cites this entry, so verification survives any rewording.
 
 **Re-checked 2026-10-01 — the promotion is not in place.** The three profiles are still byte-identical to one another (md5 `dd6284c8f5c649c9d187dd2e737d452f`, 80 lines) and each still has a *Subagent Dispatch* section, but `grep -c 'statement-validity-session-log:W-3'` returns **0** in each and no *Mutation-apply discipline* paragraph exists in any of them. The back-cite meant to make verification survive rewording did not survive the paragraph's removal. Whether to re-promote is the operator's call; these are their private global files, so nothing was edited there.
 
-**Status:** validated
+**Status:** promoted-to-permanent-docs — repointed 2026-11-24 to `docs/conventions/testing-discipline.md`.
+
+*Status before the 2026-11-24 sweep:* validated
 
 **Valid:** dated 2026-10-01
 
@@ -317,7 +351,11 @@ See `F-2`.
 Candidate surface: the dispatch section of whichever skill owns brief authoring, as a required
 report field rather than a suggestion.
 
-**Status:** validated
+**Status:** promoted-to-permanent-docs — promoted 2026-11-24 by operator ruling at the hygiene sweep; its own criterion (a second independent work stream) had not fired.
+
+**Promoted-to:** memory `reconnaissance` § *Implementer briefs ask where the brief was wrong* (`.codescout/memories/reconnaissance.md`).
+
+*Status before the 2026-11-24 sweep:* validated
 
 **Valid:** dated 2026-08-20
 
@@ -373,7 +411,9 @@ downstream catch is `W-4`'s required report field.
 
 **Severity:** med
 
-**Status:** open
+**Status:** mitigated — closed 2026-11-24 (operator): a session habit, not a product bug, so no fix is owed. Its brief-authoring remedy is the `W-4` rule, now in memory `reconnaissance`.
+
+*Status before the 2026-11-24 sweep:* open
 
 **Valid:** dated 2026-10-01
 
@@ -602,7 +642,9 @@ instead of inflating the materialized count.
 the tool's own report, and one that would be believed because it comes from the tool that
 did the work. Caught before any code was written.
 
-**Status:** open
+**Status:** fixed-verified — `7468902b6` (patch-id `1dfa3bf85c17fda8b2a9b3c1bf292807d14c4046`) adds `entry_cite::prune_scan_rows`, which deletes only `origin = 'scan'` rows of the scanned sources (checked 2026-11-24).
+
+*Status before the 2026-11-24 sweep:* open
 
 **Valid:** dated 2026-08-20
 
@@ -923,7 +965,9 @@ attribution from `usage.db`'s `input_json` / `output_json`, measured at 267 hand
 `artifact` calls and 1097 handle reads on this project — is a different implementation, in
 a different module, from the one the premise implied.
 
-**Status:** open
+**Status:** mitigated — closed 2026-11-24 (operator): a session habit, not a product bug. The `Promote-when` below has not fired.
+
+*Status before the 2026-11-24 sweep:* open
 
 **Promote-when:** a second instance of a **capability** premise about codescout's own
 internals surviving into a sequencing decision unread. At two, the reconnaissance skill's
@@ -1244,7 +1288,9 @@ semantics and free space appears.
 
 **Severity:** low — no tool call failed; the cost was a wrong characterization of catalog state delivered to the user before any repair ran.
 
-**Status:** open
+**Status:** wontfix-false-alarm — the premise is false: since its first commit `60f92a412` the page opens with its scope, "Run this when you pull codescout onto a machine that has not been building it, or after any catalog loss" (checked 2026-11-24).
+
+*Status before the 2026-11-24 sweep:* open
 
 **Valid:** conditional — `docs/conventions/cross-machine-catalog-resume.md` states at its read surface which of its modes are host-conditioned and which hold for any pull
 
@@ -1283,7 +1329,9 @@ strength of that sentence.
 
 **Severity:** med — no wrong action shipped; one re-read separated them.
 
-**Status:** open — the general form, a carried failure name outliving the
+**Status:** mitigated — closed 2026-11-24 (operator): a session habit, not a product bug.
+
+*Status before the 2026-11-24 sweep:* open — the general form, a carried failure name outliving the
 artifact that discriminates it, has no mechanism yet.
 
 **Rests on:** the run's panic text; `3a4ddec2` (peer, sessionId
@@ -1317,7 +1365,9 @@ re-read. Not care, and not a second look at my own output.
 catalog drift to a peer actively building the adjacent `frontmatter_status_mismatch`
 check, who would have spent time on it.
 
-**Severity:** med. **Status:** open.
+**Severity:** med. **Status:** mitigated — closed 2026-11-24 (operator): a session habit, not a product bug.
+
+*Status before the 2026-11-24 sweep:* open.
 
 **Rests on:** doctor run 2026-09-07 (168 violations, `missing_file: 4`, all
 `claude-plugins`); `doc(action="find", filter={"rel_path":{"contains":"json-path-key-hint"}},
@@ -1377,7 +1427,9 @@ worse than no note.
 budget, and the exchange would have published the assertion into the cluster
 ledger.
 
-**Severity:** med. **Status:** open — filed by the peer as
+**Severity:** med. **Status:** promoted-to-bug-tracker — handed off to `test-escape-hardening:I-9` (§ *I-9 — Standing detector for stale-after-move citations*, `docs/trackers/archive/test-escape-hardening.md`), which owns the mechanism half (2026-11-24).
+
+*Status before the 2026-11-24 sweep:* open — filed by the peer as
 `test-escape-hardening:I-9`, which owns the mechanism half.
 
 **Rests on:** `doctor.rs:4187-4190`; `mv.rs:217-220`; `6a2ab716` (five moves,
@@ -1435,7 +1487,9 @@ makes `open` uninformative in both directions rather than merely stale.
 **Cost.** Published a false claim to a peer who was making a routing decision on
 it. Caught by that peer in minutes, at no cost beyond the correction.
 
-**Severity:** med. **Status:** open — `W-110`'s mechanism half belongs to the
+**Severity:** med. **Status:** promoted-to-bug-tracker — closed 2026-11-24: `bug-fix-session-log:W-110` ("the bug ledger cannot report a claim nobody wrote — enumerate, ask, then claim") owns the mechanism.
+
+*Status before the 2026-11-24 sweep:* open — `W-110`'s mechanism half belongs to the
 peer who measured it.
 
 **Rests on:** `492c62b5` (e7's file at `status: open`, committed 09:57); that

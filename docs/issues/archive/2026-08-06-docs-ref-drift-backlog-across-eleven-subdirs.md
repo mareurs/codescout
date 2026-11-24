@@ -162,7 +162,7 @@ saturating the 50-finding window, which is the same lesson as F-6:
    since split apart. The librarian's own classifier patterns already name that form.
 2. **Stale archive citations** — 156 across 62 tracked files, 14× the sampled
    estimate, and including a *tracker* the sample had missed. Mechanised; see W-6 in
-   `docs/trackers/release-promotion-session-log.md`.
+   `docs/trackers/archive/release-promotion-session-log.md`.
 3. **Fictional teaching paths and documented-but-absent files** — resolved by the
    section-scoped marker.
 4. **Configuration values that merely look like paths** — not anticipated at all.
@@ -315,7 +315,7 @@ breaks every inbound citation, and nothing tells you.** Six files were archived 
 
 **A second self-inflicted trap, worth avoiding while documenting this bug:** writing an
 illustrative path inside a code span, in a file under a gating directory, *adds* a finding.
-The round-3 Resume in `docs/trackers/release-promotion-session-log.md` originally
+The round-3 Resume in `docs/trackers/archive/release-promotion-session-log.md` originally
 code-spanned src/services/auth.rs and src/foo.rs while describing them as false positives,
 which would have added ~19 high findings to the very backlog it documents. They are
 un-code-spanned there now. Prose naming a nonexistent example path must stay outside
@@ -375,7 +375,7 @@ at `med`. If a later change drops that count too, distrust it.
 
 The two decisions this file existed to frame were both taken — `historical_drop` and the
 section-scoped marker. Rationale, alternatives, and the arguments against each are in
-§ Resume below and in `docs/trackers/release-promotion-session-log.md` § *Resume — round 5*.
+§ Resume below and in `docs/trackers/archive/release-promotion-session-log.md` § *Resume — round 5*.
 
 Still open, and deliberately not folded into this closure:
 `docs/issues/2026-08-06-audit-doc-refs-gate-is-nondeterministic.md`. At zero high findings

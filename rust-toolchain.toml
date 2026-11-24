@@ -1,7 +1,7 @@
 # Pinned toolchain — local and CI must agree, and the component set is declared
 # rather than implied.
 #
-# Why pinned (closes W-9 and F-9 in docs/trackers/release-promotion-session-log.md):
+# Why pinned (closes W-9 and F-9 in docs/trackers/archive/release-promotion-session-log.md):
 #
 #   W-9: local `stable` was 1.95.0 while CI's `@stable` had floated to 1.97.1, and
 #   clippy 1.97 rejects two `assert!` borrows that 1.95 accepts. The Clippy job was

@@ -112,8 +112,8 @@ Measured 2026-09-04: `declared_entry_prefixes` read against every file under `do
 ### The five guard-blind ledgers
 
 ```
-docs/trackers/statement-validity-session-log.md
-docs/trackers/cluster-promotion-session-log.md
+docs/trackers/archive/statement-validity-session-log.md
+docs/trackers/archive/cluster-promotion-session-log.md
 docs/trackers/prompt-surface-compaction-session-log.md
 docs/trackers/prompt-surface-measurement-session-log.md
 docs/trackers/bug-fix-session-log.md

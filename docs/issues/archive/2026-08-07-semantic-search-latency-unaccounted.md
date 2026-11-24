@@ -172,4 +172,4 @@ turns that from a suspicion into a 1 ms / 39 ms / 127 ms breakdown.
   found, and the full A/B data
 - `docs/manual/src/concepts/retrieval-stack.md` § *Stack-wide latency (champion config)* — the stage
   table whose figures are inherited here
-- W-14 in `docs/trackers/release-promotion-session-log.md` — why the first query is excluded
+- W-14 in `docs/trackers/archive/release-promotion-session-log.md` — why the first query is excluded

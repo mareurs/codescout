@@ -317,6 +317,10 @@ The consequence is that a new file is invisible to those guards until it is trac
 
 **Limits.** The block holds names, not messages: the reason of a failure is in the lane output above it. It matches the text of nextest and libtest, so a format change in either would turn it into the "no FAIL or error line found" line, not into silence. A lane's stderr is now merged into its stdout, in order. Run without a terminal, as a background job does, nextest prints as before.
 
+## A diff that touches `#[cfg]` items also lints the Windows target
+
+A diff that touches `#[cfg(unix)]` or `#[cfg(windows)]` items also runs clippy for `x86_64-pc-windows-gnu`: `scripts/build-windows.sh clippy --all-targets -- -D warnings`. A Linux clippy run never compiles the Windows side of such a diff, so its lints first show as a red CI leg. (`release-promotion-session-log:W-16`.)
+
 ## Related
 
 - The executable copy: [`CLAUDE.md`](../../CLAUDE.md) § *Development Commands*.

@@ -173,5 +173,5 @@ migrated.
 
 - `scripts/pre-commit-ledger-counts.py:906-908` (refusal text), `:1334-1342` (comment), `:1365` (the test), `:365-377` (`valid_slugs`)
 - `1b3ac36b` — introduced the substring test and the text together
-- `docs/trackers/cluster-promotion-session-log.md` `F-9` — the same session's measurements of the `**Members:**` field
+- `docs/trackers/archive/cluster-promotion-session-log.md` `F-9` — the same session's measurements of the `**Members:**` field
 - `docs/issues/archive/2026-09-01-two-correct-pre-commit-guards-have-an-empty-intersection.md` — the sibling coupling this gate sits in

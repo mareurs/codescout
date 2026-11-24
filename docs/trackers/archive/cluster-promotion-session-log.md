@@ -1,7 +1,7 @@
 ---
-id: e613a2692b577b7a
+id: eea93df7405ecfb6
 kind: tracker
-status: active
+status: archived
 title: Session Log — Cluster Promotion (IC-N → OB-N)
 owners:
 - marius
@@ -11,6 +11,7 @@ tags:
 - observer-blindness
 - mechanism-design
 topic: cluster promotion and mechanism design
+archived_on: 2026-11-24
 entry_high_water_F: 9
 entry_high_water_W: 3
 entry_prefix:
@@ -45,26 +46,42 @@ snapshot_anchor: '| ID | Date | Severity | Category | Status | Title |'
 
 ---
 
+## Outcomes digest — archived 2026-11-24
+
+The cluster-promotion stream is wrapped (operator, hygiene sweep 2026-11-24). This digest is the reading surface. Every `F-N` and `W-N` section below keeps its heading and its text, and the Index and Wins Index below carry the current statuses.
+
+| Entry | Outcome | Destination or evidence |
+|---|---|---|
+| W-1 | homed | `docs/PROBES.md` and `scripts/stale-servers.sh` |
+| W-2 | homed | `docs/issues/2026-08-31-peer-commit-captures-another-sessions-working-tree.md` § *Detection* |
+| F-1 | fixed-verified | the section already said so; the Index row was zombie-open |
+| F-2 | promoted-to-bug-tracker | `docs/issues/2026-08-31-cross-account-agents-cannot-see-each-other.md` |
+| F-5 | fixed-verified | both `IC-13` rulings closed 2026-09-01 |
+| F-8 | fixed-verified | `81bed596f` (patch-id `81b10af7d03e05e1037868f51384a1f243d86bf5`) |
+| F-9 | fixed-verified | the residual closed in `12e28f8ef` (patch-id `e97b38956e1e9dbfbeb83fa88703a5a9d71f418d`) |
+
+**Unfired Promote-when criterion:** **W-3** — a second blind-review design in this repository finds a non-obvious leak channel by asking the question → the reconnaissance skill: "blinding is structural, not instructed — redact the copy, then name the second channel."
+
 ## Index
 
 | ID | Date | Severity | Category | Status | Title |
 |----|------|---------:|----------|--------|-------|
-| F-1 | 2026-09-01 | med | architectural | open | `OB-7`'s mechanism cites an LSP-verified result to justify a text-search check |
-| F-2 | 2026-09-01 | high | tooling | open | `ListAgents` enumerated 4 of 20 live sessions, so authorship inferred from it came from a 20%-complete population |
+| F-1 | 2026-09-01 | med | architectural | fixed-verified | `OB-7`'s mechanism cites an LSP-verified result to justify a text-search check |
+| F-2 | 2026-09-01 | high | tooling | promoted-to-bug-tracker | `ListAgents` enumerated 4 of 20 live sessions, so authorship inferred from it came from a 20%-complete population |
 | F-3 | 2026-09-01 | med | architectural | fixed-verified | The split's load-bearing sentence was refuted as a population claim 67 seconds before it was committed |
 | F-4 | 2026-09-01 | med | tooling | fixed-verified | The ledger's count cells go stale by CONCURRENCY — 3 re-derivations invalidated in one session by peer filings; gate shipped, caught a 4th drift on its first run |
-| F-5 | 2026-09-01 | med | architectural | open | `IC-13`'s claim is true of 4 of its 16 members — and the "≥4" floor carried from a prior audit bounded the opposite set; two rulings owed |
+| F-5 | 2026-09-01 | med | architectural | fixed-verified | `IC-13`'s claim is true of 4 of its 16 members — and the "≥4" floor carried from a prior audit bounded the opposite set; two rulings owed |
 | F-6 | 2026-09-01 | med | architectural | fixed-verified | Ruling 2 — all 7 `IC-13` non-members fit **no existing class**, unanimously across two independent readers; four-class partition taken → IC-19/20/21/22, IC-13 16→9 |
 | F-7 | 2026-09-01 | med | tooling | **fixed-verified** | The ledger shipped without its corpus — 3 new classes published counts of 3/1/2 against **0 members at HEAD**; the gate reads the working tree, so a partial commit is invisible to it. Repaired; mechanism owed |
-| F-8 | 2026-09-03 | low | documentation | open | A refusal hint's stated condition (`edit_file` "without its `frontmatter` param") is **always true of the call it refuses** — the real discriminator is extent-bounded vs raw-text grammar. I reported the guard as broken; the guard is correct and deliberate. `IC-22` fit left unsettled rather than resolved by filing |
-| F-9 | 2026-10-16 | low | documentation | open | The open `**Members:**` residual states a 26 KB line; five lines now exceed 50 KB (`IC-18` 82,313 bytes), and its `severity: low` rests on the old figure |
+| F-8 | 2026-09-03 | low | documentation | fixed-verified | A refusal hint's stated condition (`edit_file` "without its `frontmatter` param") is **always true of the call it refuses** — the real discriminator is extent-bounded vs raw-text grammar. I reported the guard as broken; the guard is correct and deliberate. `IC-22` fit left unsettled rather than resolved by filing |
+| F-9 | 2026-10-16 | low | documentation | fixed-verified | The open `**Members:**` residual states a 26 KB line; five lines now exceed 50 KB (`IC-18` 82,313 bytes), and its `severity: low` rests on the old figure |
 
 ## Wins Index
 
 | ID | Date | Impact | Pattern | Counterfactual | Status |
 |----|------|-------:|---------|----------------|--------|
-| W-1 | 2026-09-01 | med | re-probe the served copy after a rebuild (`readlink /proc/<pid>/exe`) | 5 of 11 peers on deleted inodes, invisible to every existing instrument; an open bug's fix shown to fail open | validated |
-| W-2 | 2026-09-01 | med | compare pre-stage diff counts against `git commit`'s own `--stat` | capture of another session's hunks was invisible to four guards that all passed correctly; 23/16 measured vs 58/19 committed | validated |
+| W-1 | 2026-09-01 | med | re-probe the served copy after a rebuild (`readlink /proc/<pid>/exe`) | 5 of 11 peers on deleted inodes, invisible to every existing instrument; an open bug's fix shown to fail open | promoted-to-permanent-docs |
+| W-2 | 2026-09-01 | med | compare pre-stage diff counts against `git commit`'s own `--stat` | capture of another session's hunks was invisible to four guards that all passed correctly; 23/16 measured vs 58/19 committed | promoted-to-permanent-docs |
 | W-3 | 2026-09-01 | high | blind a review by REDACTING the reviewer's copy, then name the second leak channel | slug-only redaction would have shown one reader `IC-14` twice in prose — that file's retag was the audit's only promotion-tripping finding | validated |
 
 ---
@@ -226,7 +243,11 @@ monotone law gets the tractable case and would otherwise leave believing it is t
 
 **Promote-when:** a second session finds a stale-inode peer that no existing instrument reported. At two datapoints this belongs in `docs/PROBES.md` as a named check, since it is one `readlink` and it answers a question three other instruments cannot.
 
-**Status:** validated — single session, but the fix defect is independently reproducible from the commands recorded in the bug file.
+**Status:** promoted-to-permanent-docs — homed (checked 2026-11-24).
+
+**Promoted-to:** `docs/PROBES.md` ("Which running servers execute a deleted binary?" → `scripts/stale-servers.sh`) and `scripts/stale-servers.sh`, which counts the processes whose `/proc/<pid>/exe` resolves to a deleted binary.
+
+*Status before the 2026-11-24 sweep:* validated — single session, but the fix defect is independently reproducible from the commands recorded in the bug file.
 
 **Valid:** dated 2026-09-01
 
@@ -254,7 +275,9 @@ monotone law gets the tractable case and would otherwise leave believing it is t
 
 **Severity:** high — silent, produces a confident wrong answer, and its natural remedy makes the error permanent.
 
-**Status:** open — mechanism still owed. **The published ratio was wrong and is corrected below**; `F-3` caught it. The claim it supports survives the correction; the number in this entry's own heading does not, and the heading is left intact because it is the citable token.
+**Status:** promoted-to-bug-tracker — `docs/issues/2026-08-31-cross-account-agents-cannot-see-each-other.md` owns the mechanism (2026-11-24).
+
+*Status before the 2026-11-24 sweep:* open — mechanism still owed. **The published ratio was wrong and is corrected below**; `F-3` caught it. The claim it supports survives the correction; the number in this entry's own heading does not, and the heading is left intact because it is the citable token.
 
 **Rests on:** the socket count being a live-session proxy — supported here by both known session addresses appearing in it, but not independently established as complete either.
 
@@ -329,7 +352,11 @@ no blind window to be disciplined about.
 
 **Promote-when:** a second capture is caught by this comparison, in a session that did not already know it was at risk. At 2 datapoints, promote to `docs/issues/2026-08-31-peer-commit-captures-another-sessions-working-tree.md` § *Detection* as standing practice rather than as one session's observation.
 
-**Status:** validated — one datapoint, the detection itself measured and reproducible from the two numbers.
+**Status:** promoted-to-permanent-docs — homed (checked 2026-11-24).
+
+**Promoted-to:** `docs/issues/2026-08-31-peer-commit-captures-another-sessions-working-tree.md` § *Detection — the commit's own `--stat` is the only check that fired, and it fired for free*.
+
+*Status before the 2026-11-24 sweep:* validated — one datapoint, the detection itself measured and reproducible from the two numbers.
 
 ## F-3 — the split's load-bearing sentence was refuted as a population claim 67 seconds before it was committed
 
@@ -546,7 +573,9 @@ C members remain would legitimise them. Both are recorded in `IC-13`'s *Open rul
 measurement itself is **one reader per file with no cross-check**, the same single-party property
 the Index caveats for the archive pass, so 4/16 is a measurement and not yet a corroborated one.
 
-**Status:** open — measurement complete and recorded; both rulings await a human call.
+**Status:** fixed-verified — both rulings closed 2026-09-01: `IC-13` (`docs/trackers/issue-clusters/IC-13-capped-result-presented-as-complete.md`) says "Both rulings are CLOSED as of 2026-09-01"; ruling 1 widened the clause, ruling 2 is `F-6` (checked 2026-11-24).
+
+*Status before the 2026-11-24 sweep:* open — measurement complete and recorded; both rulings await a human call.
 
 **Valid:** dated 2026-09-01
 
@@ -758,7 +787,9 @@ casual scrutiny. **Nothing downstream would have caught it:** the guard is not u
 my side, the claim was in prose, and the next reader's most likely response is to trust it and
 either file a phantom bug or stop using `edit_file` on stamped files.
 
-**Status:** open — the hint wording is unfixed and unowned. Fixing it is a one-line change at
+**Status:** fixed-verified — `81bed596f` (patch-id `81b10af7d03e05e1037868f51384a1f243d86bf5`), "fix(guard): name grammar, not the frontmatter param, as the stamped-arm discriminator" (2026-11-24).
+
+*Status before the 2026-11-24 sweep:* open — the hint wording is unfixed and unowned. Fixing it is a one-line change at
 `src/util/librarian_guard.rs:206-207` naming the grammar rather than the parameter; whoever
 takes it should decide the `IC-22` grain question first, because the answer determines whether
 this is a wording fix or a member.
@@ -784,6 +815,8 @@ this is a wording fix or a member.
 **Addendum, same day, after measuring the whole field:** "single line" is itself wrong for 20 of 25 `**Members:**` fields. A field is its first line plus the following non-blank lines up to the first blank line, and entries can be multi-line bullet lists (`IC-11`: line 18 is 4,160 bytes, its continuation 49,992). Field sizes in bytes: `IC-18` 88,932; roster (`cluster/unclassified`) 75,248; `IC-14` 72,827; `IC-6` 62,533; `IC-2` 55,301; `IC-11` 54,152 — six over 50 KB, not five. `members_fields` (`scripts/pre-commit-ledger-counts.py:820`) reads only the first line, so 94,039 bytes of field continuation sit outside what the gate reads. Whether a filer was ever wrongly refused or passed because of that is NOT demonstrated. The line sizes in the **Observed** paragraph are first-line sizes and remain correct as such.
 
 **Severity:** low — doc drift, no failed call.
+
+**Status:** fixed-verified — the residual `docs/issues/2026-09-24-residual-members-line-wrapping-and-vectorless-reembed.md` is `status: fixed` and records the current sizes (`IC-18` 81 KB), closed in `12e28f8ef` (patch-id `e97b38956e1e9dbfbeb83fa88703a5a9d71f418d`) (2026-11-24).
 
 ## Template for new entries
 

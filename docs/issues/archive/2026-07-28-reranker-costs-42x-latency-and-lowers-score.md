@@ -300,7 +300,7 @@ logged nothing since its 2026-08-03 startup, which is what makes the correlation
 **8.7x.** Recording the first call as the cost of sparse fusion would have overstated it by nearly
 an order of magnitude, and it would have fed straight into this bug's central comparison. Third
 instance of the same trap in one session — see W-14 in
-`docs/trackers/release-promotion-session-log.md`; the other two were the `audit_doc_refs` tally
+`docs/trackers/archive/release-promotion-session-log.md`; the other two were the `audit_doc_refs` tally
 migrating under a cold LSP and `SymbolMissing` returned by a server that had answered but not yet
 indexed.
 

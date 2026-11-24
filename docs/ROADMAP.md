@@ -120,7 +120,7 @@ which need a real Windows runner. The gate definition lives in
 [`CLAUDE.md`](../CLAUDE.md) § *Development Commands* and nowhere else;
 [`docs/RELEASE.md`](RELEASE.md) § *Large-Cohort Promotion* holds the ancestry check and
 now references the gate rather than restating it. Friction write-up is F-3
-in `docs/trackers/release-promotion-session-log.md`.
+in `docs/trackers/archive/release-promotion-session-log.md`.
 
 **Update 2026-08-30 — partly discharged, and the pointer above was aimed at the wrong
 file.** The analysis above is kept as the dated record that argued for the change; do not
