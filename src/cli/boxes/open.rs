@@ -12,22 +12,24 @@ use serde_json::{json, Value};
 use super::core::CORE;
 use super::end;
 use super::names::{
-    collection_names, folders, root_ledger_address, script, shadowed, target_name, verbs, Verb,
-    SCRIPTS_DIR, STATE_DIR,
+    aim, collection_targets, folders, root_ledger_address, script, shadowed, target_name, verbs,
+    Aim, Verb, SCRIPTS_DIR, STATE_DIR,
 };
+use super::new::ROOT_LEDGER_NAME;
 use super::read::{clipped_to, rows, UNREAD_PATH_CLIP};
 use super::root::{candidates, Candidate, ROOT_LEDGER};
 use super::timeline::suspect_reasons;
 use crate::cli::hot_view::{self, HotViewArgs, Outcome};
 use crate::librarian::frontmatter;
-use crate::librarian::identity::key::is_folder_index;
+use crate::librarian::identity::key::{is_folder_index, Key};
 use crate::librarian::identity::repo_name;
 use crate::librarian::lifecycle::address::Address;
-use crate::librarian::lifecycle::box_folder::collection_addresses;
-use crate::librarian::lifecycle::collection::{
-    load_collection_lenient, resolve, CollectionLoadError, LoadedCollection,
+use crate::librarian::lifecycle::box_folder::{
+    box_keys, collection_addresses, parse_box_readme, BoxReadme,
 };
+use crate::librarian::lifecycle::collection::{load_collection_lenient, CollectionLoadError};
 use crate::librarian::lifecycle::hot_view::hot_view as build_hot_view;
+use crate::librarian::lifecycle::layout::BOXES_DIR;
 use crate::librarian::lifecycle::schema::{Lifetime, StatusClass};
 use crate::util::git_env::GIT_REDIRECTING_ENV;
 
@@ -173,6 +175,13 @@ fn memory_lines(key: &str, memories: &[(String, String)]) -> String {
 /// the core that comes first is the caller's.
 pub fn open_box(root: &Path, key: &str, today: NaiveDate, json: bool) -> Result<Outcome> {
     target_name(key).map_err(|e| anyhow!(e))?;
+    let target = match aim(root, key) {
+        Aim::Box { key, collections } => {
+            return open_whole_box(root, &key, &collections, today, json)
+        }
+        Aim::Collection(target) => target,
+    };
+    let key = target.as_str();
     let loaded = load_collection_lenient(root, key)?;
     let readme = readme_body(root, &loaded.dir)?;
     let hot = hot_view::evaluate_without_unread_note(
@@ -210,6 +219,9 @@ pub fn open_box(root: &Path, key: &str, today: NaiveDate, json: bool) -> Result<
         let mut value = json!({
             "shown": true,
             "key": key,
+            "box": loaded.address.box_key.as_str(),
+            "address": loaded.address.to_string(),
+            "dir": loaded.dir,
             "schema": {
                 "title": schema.title,
                 "kinds": schema.entry_kinds,
@@ -251,9 +263,11 @@ pub fn open_box(root: &Path, key: &str, today: NaiveDate, json: bool) -> Result<
         format!("{value}\n")
     } else {
         let mut text = format!(
-            "{key} ({}): {}\n",
+            "{key} ({}): {}\nin box {} (key {})\n",
             lifecycle_word(loaded.schema().lifetime),
-            schema.title
+            schema.title,
+            loaded.address.box_key,
+            loaded.address.readme_key()
         );
         if let Some(name) = &schema.template_name {
             match schema.template_version {
@@ -336,6 +350,82 @@ pub fn open_box(root: &Path, key: &str, today: NaiveDate, json: bool) -> Result<
             text.push('\n');
         }
         text.push_str(&pend.box_text(&loaded.dir));
+        text
+    };
+    Ok(Outcome { code: 0, stdout })
+}
+
+/// Open the box `key` of no collection or of several: its title and summary, one line per
+/// collection (ended ones too, with their day), how to open one, and the body of its readme. A box
+/// readme that is missing or does not parse is said in one line, and the rest is shown.
+fn open_whole_box(
+    root: &Path,
+    key: &str,
+    collections: &[Address],
+    today: NaiveDate,
+    json: bool,
+) -> Result<Outcome> {
+    let readme = box_readme(root, key);
+    let lines: Vec<CollectionLine> = collections
+        .iter()
+        .filter_map(|a| collection_line(root, a.to_string(), a.clone(), today))
+        .collect();
+    let body = readme_body(root, &format!("{BOXES_DIR}/{key}")).unwrap_or_default();
+    let stdout = if json {
+        let value = json!({
+            "shown": true,
+            "box": key,
+            "title": readme.as_ref().ok().map(|r| r.title.clone()),
+            "summary": readme.as_ref().ok().and_then(|r| r.summary.clone()),
+            "readme_problem": readme.as_ref().err(),
+            "collections": lines.iter().map(|c| json!({
+                "address": c.address.to_string(),
+                "key": c.address.readme_key().to_string(),
+                "dir": c.dir,
+                "lifecycle": c.lifecycle,
+                "title": c.title,
+                "hot": c.hot,
+                "ended": c.ended.map(|d| d.to_string()),
+                "problem": c.problem,
+            })).collect::<Vec<_>>(),
+            "readme": body,
+        });
+        format!("{value}\n")
+    } else {
+        let mut text = match &readme {
+            Ok(r) => {
+                let mut t = format!("{key} (box): {}\n", r.title);
+                if let Some(summary) = &r.summary {
+                    let _ = writeln!(t, "{summary}");
+                }
+                t
+            }
+            Err(why) => format!("{key} (box)\nbox readme: {why}\n"),
+        };
+        if lines.is_empty() {
+            let _ = writeln!(
+                text,
+                "collections: none; a collection is a folder {BOXES_DIR}/{key}/<collection>/ with a readme"
+            );
+        } else {
+            let _ = writeln!(text, "collections:");
+            for c in &lines {
+                let (mut line, _) = collection_text(c, "  ", c.address.collection.as_str(), false);
+                if !c.title.is_empty() {
+                    line = format!("{}: {}\n", line.trim_end(), c.title);
+                }
+                text.push_str(&line);
+            }
+            let _ = writeln!(
+                text,
+                "open one: codescout box {key}/<collection>; a core verb on {key} runs over them (codescout box {key} help)"
+            );
+        }
+        if !body.is_empty() {
+            text.push('\n');
+            text.push_str(&body);
+            text.push('\n');
+        }
         text
     };
     Ok(Outcome { code: 0, stdout })
@@ -433,10 +523,13 @@ fn memory_topics(root: &Path) -> usize {
 
 /// One collection of the root listing.
 struct CollectionLine {
+    /// The shortest target that names it: its bare name, or its address when another box holds a
+    /// collection of that name.
     key: String,
+    address: Address,
     lifecycle: &'static str,
-    /// The count of hot entries; `None` when the collection has no hot view (archived) or could
-    /// not be loaded.
+    /// The count of hot entries; `None` when the collection has no hot view (ended) or could not
+    /// be loaded.
     hot: Option<usize>,
     /// Why it could not be loaded.
     problem: Option<String>,
@@ -446,11 +539,14 @@ struct CollectionLine {
     stream: Option<end::StreamView>,
     /// The first sentence of its readme body, at most [`SUMMARY_BYTES`]; empty when it has none.
     summary: String,
-    /// The repo-relative folder of the collection; for one that could not be loaded, the folder
-    /// that failed when one is known, else `None`.
+    /// The repo-relative folder of the collection.
     dir: Option<String>,
     /// The collection's `hot_cap`; `None` when it has none or could not be loaded.
     hot_cap: Option<u32>,
+    /// The day its readme says it ended; `None` while it runs.
+    ended: Option<NaiveDate>,
+    /// The title of its readme; empty when it could not be loaded.
+    title: String,
 }
 
 /// `1 file`, `2 files`.
@@ -458,47 +554,61 @@ fn count_files(n: usize) -> String {
     format!("{n} {}", if n == 1 { "file" } else { "files" })
 }
 
-/// Every live collection, by key. A folder with no readme is no collection and is left out.
+/// Every live collection, by address, each under the shortest target that names it. A folder with
+/// no readme is no collection, and an ended collection is no longer listed.
 fn collections(root: &Path, today: NaiveDate) -> Vec<CollectionLine> {
-    let mut out = Vec::new();
-    for key in collection_names(root) {
-        match load_collection_lenient(root, &key) {
-            Ok(loaded) => out.push(CollectionLine {
-                stream: end::stream_view(root, &loaded),
-                hot: build_hot_view(&loaded, today, &BTreeMap::new())
-                    .ok()
-                    .map(|v| v.hot),
-                lifecycle: lifecycle_word(loaded.schema().lifetime),
-                unread: loaded.unread.len(),
-                summary: readme_body(root, &loaded.dir)
-                    .map(|body| first_sentence(&body, SUMMARY_BYTES))
-                    .unwrap_or_default(),
-                hot_cap: loaded.schema().hot_cap,
-                dir: Some(loaded.dir.clone()),
-                key,
-                problem: None,
-            }),
-            Err(CollectionLoadError::NotFound(_) | CollectionLoadError::BadKey(_)) => {}
-            Err(e) => out.push(CollectionLine {
-                lifecycle: "unknown",
-                hot: None,
-                unread: 0,
-                stream: None,
-                summary: String::new(),
-                hot_cap: None,
-                dir: failed_dir(root, &key),
-                problem: Some(hot_view::one_line(&anyhow!(e))),
-                key,
-            }),
-        }
-    }
-    out
+    collection_targets(root)
+        .into_iter()
+        .filter_map(|(key, address)| collection_line(root, key, address, today))
+        .filter(|c| c.ended.is_none())
+        .collect()
 }
 
-/// The folder that failed to load for `key`, when `key` names one collection; `None` for a name
-/// two boxes hold (the problem names every address) or a folder that vanished since the load.
-fn failed_dir(root: &Path, key: &str) -> Option<String> {
-    resolve(root, key).ok().map(|address| address.dir())
+/// The line of the collection `address`, listed as `key`; `None` when its folder holds no
+/// collection after all (it vanished since the walk).
+fn collection_line(
+    root: &Path,
+    key: String,
+    address: Address,
+    today: NaiveDate,
+) -> Option<CollectionLine> {
+    match load_collection_lenient(root, &address.to_string()) {
+        Ok(loaded) => Some(CollectionLine {
+            stream: (!loaded.node().ended)
+                .then(|| end::stream_view(root, &loaded))
+                .flatten(),
+            hot: build_hot_view(&loaded, today, &BTreeMap::new())
+                .ok()
+                .map(|v| v.hot),
+            lifecycle: lifecycle_word(loaded.schema().lifetime),
+            unread: loaded.unread.len(),
+            summary: readme_body(root, &loaded.dir)
+                .map(|body| first_sentence(&body, SUMMARY_BYTES))
+                .unwrap_or_default(),
+            hot_cap: loaded.schema().hot_cap,
+            dir: Some(loaded.dir.clone()),
+            ended: loaded.schema().ended,
+            title: loaded.schema().title.clone(),
+            key,
+            address,
+            problem: None,
+        }),
+        Err(CollectionLoadError::NotFound(_) | CollectionLoadError::BadKey(_)) => None,
+        Err(e) => Some(CollectionLine {
+            lifecycle: "unknown",
+            hot: None,
+            unread: 0,
+            stream: None,
+            summary: String::new(),
+            hot_cap: None,
+            dir: Some(address.dir()),
+            ended: None,
+            title: String::new(),
+            problem: Some(hot_view::one_line(&anyhow!(e))),
+            key,
+            address,
+        }),
+    }
 }
 
 /// A stream with open entries and no commit on its folder for longer than its `stale_after`.
@@ -516,7 +626,7 @@ fn stalled_streams(root: &Path, today: NaiveDate, cols: &[CollectionLine]) -> Ve
             let view = c.stream.as_ref()?;
             let limit = i64::from(view.stale_after?);
             (view.open > 0).then_some(())?;
-            let days = end::quiet_days(root, today, &c.key)?;
+            let days = end::quiet_days(root, today, c.dir.as_deref()?)?;
             (days > limit).then(|| Stalled {
                 key: c.key.clone(),
                 open: view.open,
@@ -675,7 +785,7 @@ fn candidates_line(runtime: &Runtime) -> Option<String> {
     };
     if candidates.is_empty() {
         return Some(format!(
-            "candidates: none (no topic of {ROOT_LEDGER} has enough open entries)\n"
+            "candidates: none (no topic of {ROOT_LEDGER_NAME} has enough open entries)\n"
         ));
     }
     let mut parts: Vec<String> = candidates
@@ -746,28 +856,131 @@ fn streams_summary(can_end: &[&str], stalled: &[Stalled]) -> String {
 /// the view shows at most [`WARNINGS_SHOWN`] of them and counts the rest. The line is at most
 /// [`BOX_LINE_BYTES`].
 fn box_line(c: &CollectionLine) -> (String, bool) {
+    collection_text(c, "  ", &c.key, true)
+}
+
+/// The line of the collection `c` named `name` after `indent`, with its first sentence when
+/// `with_summary`, and whether it is a warning ([`box_line`]). At most [`BOX_LINE_BYTES`].
+fn collection_text(
+    c: &CollectionLine,
+    indent: &str,
+    name: &str,
+    with_summary: bool,
+) -> (String, bool) {
     if let Some(problem) = &c.problem {
         let line = format!(
-            "  {} (cannot be loaded): {}",
-            c.key,
+            "{indent}{name} (cannot be loaded): {}",
             one_line_bytes(problem, PROBLEM_BYTES)
         );
         return (format!("{}\n", clip_bytes(&line, BOX_LINE_BYTES)), true);
     }
     let mut line = match c.hot {
-        Some(h) => format!("  {} ({}) {h} hot", c.key, c.lifecycle),
-        None => format!("  {} ({}) ended", c.key, c.lifecycle),
+        Some(h) => format!("{indent}{name} ({}) {h} hot", c.lifecycle),
+        None => match c.ended {
+            Some(day) => format!("{indent}{name} ({}) ended {day}", c.lifecycle),
+            None => format!("{indent}{name} ({}) ended", c.lifecycle),
+        },
     };
     if c.unread > 0 {
         let _ = write!(line, "; {} not read", count_files(c.unread));
     }
-    if !c.summary.is_empty() {
+    if with_summary && !c.summary.is_empty() {
         let _ = write!(line, "  {}", c.summary);
     }
     (
         format!("{}\n", clip_bytes(&line, BOX_LINE_BYTES)),
         c.unread > 0,
     )
+}
+
+/// The lines of a box of several live collections in the root view: `{box} (box) {n} collections
+/// {summary}`, then one indented line per collection, as one item of the box list, and whether a
+/// line of it is a warning.
+fn box_group(box_key: &str, summary: &str, group: &[&CollectionLine]) -> (String, bool) {
+    let mut line = format!("  {box_key} (box) {} collections", group.len());
+    if !summary.is_empty() {
+        let _ = write!(line, "  {}", one_line_bytes(summary, SUMMARY_BYTES));
+    }
+    let mut text = format!("{}\n", clip_bytes(&line, BOX_LINE_BYTES));
+    let mut warning = false;
+    for c in group {
+        let (child, warn) = collection_text(c, "    ", c.address.collection.as_str(), false);
+        text.push_str(&child);
+        warning |= warn;
+    }
+    (text, warning)
+}
+
+/// The readme of the box `box_key`, parsed, or why it cannot be: it has none, it cannot be read,
+/// or it does not parse.
+fn box_readme(root: &Path, box_key: &str) -> std::result::Result<BoxReadme, String> {
+    let dir = root.join(BOXES_DIR).join(box_key);
+    let name = std::fs::read_dir(&dir)
+        .map_err(|e| format!("cannot list {BOXES_DIR}/{box_key}: {e}"))?
+        .flatten()
+        .filter(|e| e.file_type().is_ok_and(|t| !t.is_dir()))
+        .filter_map(|e| e.file_name().to_str().map(str::to_string))
+        .filter(|n| is_folder_index(n))
+        .min()
+        .ok_or_else(|| format!("{BOXES_DIR}/{box_key} has no readme"))?;
+    let rel = format!("{BOXES_DIR}/{box_key}/{name}");
+    let text = std::fs::read_to_string(dir.join(&name)).map_err(|e| format!("{rel}: {e}"))?;
+    let key = Key::parse(box_key).map_err(|e| format!("{rel}: {e}"))?;
+    parse_box_readme(key, &text).map_err(|e| format!("{rel}: {e}"))
+}
+
+/// The lines of the box list of the root view, in address order: a box of one collection is one
+/// line ([`box_line`]; the root ledger is left out, the head shows it), a box of several is a
+/// group ([`box_group`]).
+fn box_list(root: &Path, cols: &[CollectionLine]) -> Vec<(String, bool)> {
+    let ledger = root_ledger_address();
+    let mut lines = Vec::new();
+    let mut rest = cols;
+    while let Some(first) = rest.first() {
+        let box_key = first.address.box_key.clone();
+        let n = rest
+            .iter()
+            .take_while(|c| c.address.box_key == box_key)
+            .count();
+        let group: Vec<&CollectionLine> = rest[..n].iter().collect();
+        rest = &rest[n..];
+        match group.as_slice() {
+            [one] if one.address == ledger => {}
+            [one] => lines.push(box_line(one)),
+            many => {
+                let summary = box_readme(root, box_key.as_str())
+                    .ok()
+                    .and_then(|r| r.summary)
+                    .unwrap_or_default();
+                lines.push(box_group(box_key.as_str(), &summary, many));
+            }
+        }
+    }
+    lines
+}
+
+/// One object per box of `root` for the JSON view: `{key, title, summary, collections}`, where
+/// `collections` are the addresses of its live collections (`cols`). A box folder with no readme
+/// or one that does not parse has a `null` title and summary; `codescout box check` names why.
+fn box_facts(root: &Path, cols: &[CollectionLine]) -> Vec<Value> {
+    let mut keys: std::collections::BTreeSet<String> =
+        box_keys(root).into_iter().map(|k| k.to_string()).collect();
+    keys.extend(cols.iter().map(|c| c.address.box_key.to_string()));
+    keys.into_iter()
+        .map(|key| {
+            let readme = box_readme(root, &key).ok();
+            json!({
+                "key": key,
+                "title": readme.as_ref().map(|r| r.title.clone()),
+                "summary": readme.and_then(|r| r.summary),
+                "collections": cols
+                    .iter()
+                    .filter(|c| c.address.box_key.as_str() == key)
+                    .map(|c| c.address.to_string())
+                    .collect::<Vec<_>>(),
+            })
+        })
+        .collect()
 }
 
 /// `text` on one line (as [`clipped_to`] flattens it) and cut to at most `max` bytes, on a
@@ -899,6 +1112,8 @@ struct RootFacts {
     missing: Vec<String>,
     pend: super::pending::Pending,
     runtime: Runtime,
+    /// The `boxes` array of the JSON view ([`box_facts`]).
+    boxes: Vec<Value>,
 }
 
 impl RootFacts {
@@ -932,6 +1147,7 @@ fn gather_root(root: &Path, exe: std::result::Result<&Path, &str>, today: NaiveD
     let cols = collections(root, today);
     let stalled = stalled_streams(root, today, &cols);
     let missing = missing_boxes(root, &collection_addresses(root));
+    let boxes = box_facts(root, &cols);
     RootFacts {
         index,
         repository,
@@ -948,6 +1164,7 @@ fn gather_root(root: &Path, exe: std::result::Result<&Path, &str>, today: NaiveD
         missing,
         pend: super::pending::read(root),
         runtime: runtime(root, today),
+        boxes,
     }
 }
 
@@ -989,6 +1206,8 @@ fn root_json(f: &RootFacts) -> String {
         "os": f.os,
         "collections": f.cols.iter().map(|c| json!({
             "key": c.key,
+            "box": c.address.box_key.as_str(),
+            "address": c.address.to_string(),
             "lifecycle": c.lifecycle,
             "hot": c.hot,
             "problem": c.problem,
@@ -1004,6 +1223,7 @@ fn root_json(f: &RootFacts) -> String {
         "missing_boxes": f.missing,
         "runtime_hot": runtime_hot,
         "candidates": found,
+        "boxes": f.boxes,
     });
     f.pend.root_json(&mut value);
     format!("{value}\n")
@@ -1035,7 +1255,7 @@ fn root_head(f: &RootFacts) -> String {
             let shown = entries.len().min(ROOT_HOT_LINES);
             let _ = writeln!(
                 head_text,
-                "{ROOT_LEDGER} ({lifecycle}): {shown} of {hot} hot"
+                "{ROOT_LEDGER_NAME} ({lifecycle}): {shown} of {hot} hot"
             );
             for e in entries.iter().take(ROOT_HOT_LINES) {
                 let line = format!(
@@ -1049,13 +1269,13 @@ fn root_head(f: &RootFacts) -> String {
         Runtime::Missing => {
             let _ = writeln!(
                 head_text,
-                "{ROOT_LEDGER}: none; make it with: codescout box new {ROOT_LEDGER} --title Runtime"
+                "{ROOT_LEDGER_NAME}: none; make it with: codescout box new {ROOT_LEDGER_NAME} --title Runtime"
             );
         }
         Runtime::Broken(why) => {
             let _ = writeln!(
                 head_text,
-                "{ROOT_LEDGER} (cannot be loaded): {}",
+                "{ROOT_LEDGER_NAME} (cannot be loaded): {}",
                 one_line_bytes(why, PROBLEM_BYTES)
             );
         }
@@ -1140,12 +1360,7 @@ fn root_tail(f: &RootFacts, root: &Path) -> String {
 fn root_text(f: &RootFacts, root: &Path) -> String {
     let head_text = root_head(f);
     // The box lines, then the folders without a box.
-    let lines: Vec<(String, bool)> = f
-        .cols
-        .iter()
-        .filter(|c| c.key != ROOT_LEDGER)
-        .map(box_line)
-        .collect();
+    let lines: Vec<(String, bool)> = box_list(root, &f.cols);
     let warnings = missing_lines(&f.missing);
     let tail = root_tail(f, root);
     let droppable = lines.iter().filter(|(_, warning)| !warning).count();
@@ -1168,7 +1383,7 @@ fn root_text(f: &RootFacts, root: &Path) -> String {
         if lines.is_empty() {
             let _ = writeln!(
                 t,
-                "boxes: none (no collection besides {ROOT_LEDGER} has a readme)"
+                "boxes: none (no collection besides {ROOT_LEDGER_NAME} has a readme)"
             );
         } else {
             t.push_str("boxes:\n");
@@ -1282,14 +1497,14 @@ mod tests {
     }
 
     #[test]
-    #[ignore = "needs Task 6 (the box view, the root view and the core verbs on the box layout)"]
     fn pycache_is_skipped_in_every_listed_folder() {
         let d = tempfile::tempdir().unwrap();
         let bases = [
             SCRIPTS_DIR.to_string(),
             STATE_DIR.to_string(),
             BOXES_DIR.to_string(),
-            format!("{BOXES_DIR}/b"),
+            // A box folder below `docs/boxes/`: `real` is listed in the base above it too.
+            format!("{BOXES_DIR}/real"),
         ];
         for base in &bases {
             for name in ["__pycache__", "real"] {
@@ -1323,17 +1538,6 @@ mod tests {
         assert_eq!(c.len(), 1, "{c:?}");
         assert_eq!(c[0]["key"], "s");
         assert_eq!(c[0]["lifecycle"], "stream");
-        assert_eq!(c[0]["hot"], 0);
-        assert!(c[0]["problem"].is_null(), "{c:?}");
-    }
-
-    #[test]
-    #[ignore = "needs Task 6 (the box view, the root view and the core verbs on the box layout)"]
-    fn a_temp_collection_is_listed_with_its_lifecycle_and_hot_count() {
-        let c = listed(&[("docs/boxes/t/t/readme.md", STREAM_README)]);
-        assert_eq!(c.len(), 1, "{c:?}");
-        assert_eq!(c[0]["key"], "t");
-        assert_eq!(c[0]["lifecycle"], "temp");
         assert_eq!(c[0]["hot"], 0);
         assert!(c[0]["problem"].is_null(), "{c:?}");
     }
@@ -1376,24 +1580,22 @@ mod tests {
         assert!(by_key("bad")["hot_cap"].is_null(), "{c:?}");
     }
 
+    /// Each collection is loaded by its address, so a bare name two boxes hold is no problem of
+    /// the listing: each is listed under its address, with its own folder.
     #[test]
-    fn a_bare_name_two_boxes_hold_has_no_dir_and_names_both_addresses() {
+    fn a_bare_name_two_boxes_hold_is_listed_under_each_address() {
         let c = listed(&[
             ("docs/boxes/q/inbox/readme.md", STREAM_README),
             ("docs/boxes/r/inbox/readme.md", STREAM_README),
         ]);
-        let item = c
-            .iter()
-            .find(|i| i["key"] == "inbox")
-            .unwrap_or_else(|| panic!("{c:?}"));
-        let problem = item["problem"].as_str().unwrap_or_else(|| panic!("{c:?}"));
-        assert!(
-            problem.contains("q/inbox") && problem.contains("r/inbox"),
-            "{problem}"
-        );
-        // No one folder failed: `dir` names none, never an invented path.
-        assert!(item["dir"].is_null(), "{c:?}");
-        assert!(item["hot_cap"].is_null(), "{c:?}");
+        assert_eq!(c.len(), 2, "{c:?}");
+        for (item, b) in c.iter().zip(["q", "r"]) {
+            assert_eq!(item["key"], format!("{b}/inbox"), "{c:?}");
+            assert_eq!(item["address"], format!("{b}/inbox"), "{c:?}");
+            assert_eq!(item["box"], b, "{c:?}");
+            assert_eq!(item["dir"], format!("docs/boxes/{b}/inbox"), "{c:?}");
+            assert!(item["problem"].is_null(), "{c:?}");
+        }
     }
 
     /// An open entry of kind `f` of `STREAM_README`'s collections.
@@ -1409,20 +1611,6 @@ mod tests {
         assert_eq!(c.len(), 1, "{c:?}");
         assert_eq!(c[0]["key"], "s");
         assert_eq!(c[0]["lifecycle"], "stream");
-        assert_eq!(c[0]["hot"], 1, "{c:?}");
-        assert!(c[0]["problem"].is_null(), "{c:?}");
-    }
-
-    #[test]
-    #[ignore = "needs Task 6 (the box view, the root view and the core verbs on the box layout)"]
-    fn a_temp_collection_with_an_entry_counts_it_as_hot() {
-        let c = listed(&[
-            ("docs/boxes/t/t/readme.md", STREAM_README),
-            ("docs/boxes/t/t/2026-11-17-first.md", OPEN_ENTRY),
-        ]);
-        assert_eq!(c.len(), 1, "{c:?}");
-        assert_eq!(c[0]["key"], "t");
-        assert_eq!(c[0]["lifecycle"], "temp");
         assert_eq!(c[0]["hot"], 1, "{c:?}");
         assert!(c[0]["problem"].is_null(), "{c:?}");
     }
@@ -1653,7 +1841,8 @@ mod tests {
             assert_eq!(out.code, 0, "{out:?}");
             let lines: Vec<String> = out.stdout.lines().map(String::from).collect();
             assert!(lines[0].starts_with("s ("), "{out:?}");
-            lines[1].clone()
+            assert_eq!(lines[1], "in box s (key s-s)", "{out:?}");
+            lines[2].clone()
         };
         let both = readme("template: worklog\ntemplate_version: 3\n");
         assert_eq!(line_two(&both), "template: worklog, version 3");
@@ -2033,7 +2222,7 @@ mod tests {
         let mut files: Vec<(String, Vec<u8>)> = vec![
             (".codescout/harness.md".to_string(), harness.into_bytes()),
             (
-                "docs/trackers/ledgers/runtime/readme.md".to_string(),
+                "docs/boxes/runtime/runtime/readme.md".to_string(),
                 RUNTIME_README.as_bytes().to_vec(),
             ),
             (
@@ -2043,7 +2232,7 @@ mod tests {
         ];
         for i in 0..20 {
             files.push((
-                format!("docs/boxes/b/b{i:02}/readme.md"),
+                format!("docs/boxes/b{i:02}/b{i:02}/readme.md"),
                 box_readme(&format!("{sentence} And a second sentence.")).into_bytes(),
             ));
         }
@@ -2062,7 +2251,6 @@ mod tests {
     }
 
     #[test]
-    #[ignore = "needs Task 6 (the box view, the root view and the core verbs on the box layout)"]
     fn the_root_view_fits_the_cap_on_a_heavy_tree() {
         let text = root_text(&heavy_tree());
         assert!(
@@ -2096,14 +2284,12 @@ mod tests {
     }
 
     #[test]
-    #[ignore = "needs Task 6 (the box view, the root view and the core verbs on the box layout)"]
     fn the_root_view_says_how_many_hot_entries_it_shows_of_how_many() {
         let text = root_text(&heavy_tree());
         assert!(text.contains("runtime (ledger): 8 of 30 hot\n"), "{text}");
     }
 
     #[test]
-    #[ignore = "needs Task 6 (the box view, the root view and the core verbs on the box layout)"]
     fn the_root_view_routes() {
         let mut files: Vec<(String, Vec<u8>)> = vec![
             (
@@ -2111,7 +2297,7 @@ mod tests {
                 b"# H\n\nThe harness paragraph.\n\nSecond paragraph.\n".to_vec(),
             ),
             (
-                "docs/trackers/ledgers/runtime/readme.md".to_string(),
+                "docs/boxes/runtime/runtime/readme.md".to_string(),
                 RUNTIME_README.as_bytes().to_vec(),
             ),
         ];
@@ -2171,21 +2357,20 @@ mod tests {
         );
     }
 
-    /// An archived root ledger is there and has no hot view: the line says so, and offers no
-    /// `box new runtime`, which a ledger of that key refuses.
+    /// A root ledger that has ended is there and has no hot view: the line says so, and offers no
+    /// `box new runtime`, which a collection of that address refuses.
     #[test]
-    #[ignore = "needs Task 6 (the box view, the root view and the core verbs on the box layout)"]
-    fn an_archived_runtime_ledger_is_named_not_offered_again() {
-        let d = checkout(&[(
-            "docs/trackers/ledgers/archive/runtime/readme.md",
-            RUNTIME_README.as_bytes(),
-        )]);
+    fn an_ended_runtime_ledger_is_named_not_offered_again() {
+        let ended = "---\ntitle: Runtime\nlifetime: stream\nentry_kinds: [note]\nstatuses: {open: open, done: terminal}\ninitial_status: open\nexit_when: never\nended: 2026-11-20\n---\n";
+        let d = checkout(&[("docs/boxes/runtime/runtime/readme.md", ended.as_bytes())]);
         let text = root_text(&d);
         assert!(!text.contains("make it with"), "{text}");
         assert!(
-            text.contains("runtime (cannot be loaded): the collection at docs/trackers/ledgers/archive/runtime is archived"),
-            "{text}"
-        );
+        text.contains(
+            "runtime (cannot be loaded): the collection at docs/boxes/runtime/runtime has ended"
+        ),
+        "{text}"
+    );
     }
 
     /// The skeleton step makes the root ledger only when none exists, in any form.
@@ -2230,7 +2415,6 @@ mod tests {
     }
 
     #[test]
-    #[ignore = "needs Task 6 (the box view, the root view and the core verbs on the box layout)"]
     fn json_view_keeps_its_keys() {
         let d = heavy_tree();
         let today = NaiveDate::from_ymd_opt(2026, 11, 22).unwrap();
@@ -2325,7 +2509,7 @@ mod tests {
                 format!("# H\n\n{FIRST_PARAGRAPH}\n\nMore.\n").into_bytes(),
             ),
             (
-                "docs/trackers/ledgers/runtime/readme.md".to_string(),
+                "docs/boxes/runtime/runtime/readme.md".to_string(),
                 RUNTIME_README.as_bytes().to_vec(),
             ),
         ]
@@ -2357,7 +2541,7 @@ mod tests {
         let mut files = base_files();
         for i in 0..30 {
             files.push((
-                format!("docs/boxes/bad/bad{i:02}/readme.md"),
+                format!("docs/boxes/bad{i:02}/bad{i:02}/readme.md"),
                 b"---\ntitle: [unclosed\n---\n".to_vec(),
             ));
         }
@@ -2413,7 +2597,6 @@ mod tests {
     }
 
     #[test]
-    #[ignore = "needs Task 6 (the box view, the root view and the core verbs on the box layout)"]
     fn eight_hot_lines_of_multibyte_titles_hold_the_cap_and_each_line_is_bounded() {
         let mut files = base_files();
         files.extend(runtime_entries_titled(12, &"日".repeat(100)));
@@ -2430,7 +2613,7 @@ mod tests {
         files.extend(runtime_entries_titled(12, &"日".repeat(100)));
         for i in 0..30 {
             files.push((
-                format!("docs/boxes/bad/bad{i:02}/readme.md"),
+                format!("docs/boxes/bad{i:02}/bad{i:02}/readme.md"),
                 b"---\ntitle: [unclosed\n---\n".to_vec(),
             ));
             files.push((format!(".codescout/box/state/gone{i:02}/x"), b"x".to_vec()));

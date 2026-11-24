@@ -37,9 +37,14 @@ pub const RESERVED_KEYS: &[&str] = &[
     "timeline",
 ];
 
-/// The key of the root box's own ledger. It lives here, beside [`RESERVED_KEYS`], so that `names`
-/// and `root` both read it without reading each other; `root` re-exports it.
-pub const ROOT_LEDGER: &str = "runtime";
+/// The address of the root box's own ledger, `<box>/<collection>`. It lives here, beside
+/// [`RESERVED_KEYS`], so that `names` and `root` both read it without reading each other; `root`
+/// re-exports it.
+pub const ROOT_LEDGER: &str = "runtime/runtime";
+
+/// The name the root ledger goes by in a view and in the command that makes it: its collection
+/// name, which is also the name of its box and of its built-in template.
+pub const ROOT_LEDGER_NAME: &str = "runtime";
 
 /// The usage of `codescout box new`, the answer of every spelling of its help.
 pub const NEW_USAGE: &str = concat!(

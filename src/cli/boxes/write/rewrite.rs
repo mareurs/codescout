@@ -1004,7 +1004,7 @@ mod tests {
 
     // mutation: `changed_files` records the old path only.
     #[tokio::test]
-    #[ignore = "needs Task 6 (the box view, the root view and the core verbs on the box layout)"]
+    #[ignore = "needs an archived: writer, which no task of the box-collections plan adds: on docs/boxes a close moves no file, and the fake door's move into archive/ is a placement error there"]
     async fn close_into_archive_records_the_old_path_removed_and_the_new_path_created() {
         let r = batched_box_with_cache(GOAL_AND_NOW);
         let before = head_blob_of(&r, CACHE);
@@ -1402,7 +1402,6 @@ mod tests {
     }
 
     #[tokio::test]
-    #[ignore = "needs Task 6 (the box view, the root view and the core verbs on the box layout)"]
     async fn a_write_that_would_land_on_another_entry_than_the_one_named_is_refused() {
         // The box functions find an entry by its title. Two live entries of one title: the key names
         // one of them, but the title is a tie, so the write is refused and names both.
@@ -2149,7 +2148,6 @@ mod tests {
     }
 
     #[tokio::test]
-    #[ignore = "needs Task 6 (the box view, the root view and the core verbs on the box layout)"]
     async fn close_never_lands_on_another_entry_than_the_one_named() {
         let r = box_k(&["finding"], false);
         for (name, title) in [

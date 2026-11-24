@@ -55,8 +55,8 @@ pub const CORE: &[CoreVerb] = &[
     },
     CoreVerb {
         name: "end",
-        usage: "codescout box <key> end",
-        summary: "move a stream whose work is done to docs/trackers/streams/archive/<key>, with every entry key unchanged; refuses a ledger or a scratch box, an entry that is not closed, a file that cannot be read as an entry, an archive folder that exists, and a linked worktree unless the checkout opted in to the derived index, and names the file; an empty stream ends; a fixed or mitigated bug entry with no fix pair refuses; commits nothing and prints the git add and git commit lines to run; on a checkout that has not opted in it says the catalog keeps the old rows (a reindex makes new ones, graft each), on one that has, it says only when a moved file holds typed events: they stay under the old path's id, and no graft step is named",
+        usage: "codescout box <box>/<collection> end",
+        summary: "write `ended: <today>` into the readme of a stream whose work is done; no file moves, so every path and entry key stays; refuses a ledger, a stream that has ended, an entry that is not closed, a file that cannot be read as an entry, a fixed or mitigated bug entry with no fix pair, a box of several collections (it names each), and a linked worktree unless the checkout opted in to the derived index, and names the file; an empty stream ends; an ended stream leaves the root view, and list --all still lists its entries; commits nothing and prints the git commit line of the readme",
     },
     CoreVerb {
         name: "find",
@@ -80,8 +80,8 @@ pub const CORE: &[CoreVerb] = &[
     },
     CoreVerb {
         name: "promote",
-        usage: "codescout box <key> promote <entry> (--to <box> | --to-file <path>) [--kind K] [--title T] [--text body -]",
-        summary: "file the entry in another box through that box's add (the kind, title and body of the entry unless given), or name a file that exists, then move the entry to its terminal status promoted with a **Promoted to:** line (the new entry ends with **Promoted from:**); a source filed today gives the new entry its own key, so pass --title then; the readme of the box must declare promoted: terminal; the files of the entry (files/<key>/, .hidden/<key>/) move to the new entry, each keeping its state, and the links of its body follow (--to-file leaves them); commits nothing and prints the one git commit line for both files and the committed files",
+        usage: "codescout box <key> promote <entry> (--to <box>/<collection> | --to-file <path>) [--kind K] [--title T] [--text body -]",
+        summary: "file the entry in another collection through that collection's add (the kind, title and body of the entry unless given; --to takes an address, or a collection's bare name when one box holds it), or name a file that exists, then move the entry to its terminal status promoted with a **Promoted to:** line (the new entry ends with **Promoted from:**); a source filed today gives the new entry its own key, so pass --title then; the readme of the box must declare promoted: terminal; the files of the entry (files/<key>/, .hidden/<key>/) move to the new entry, each keeping its state, and the links of its body follow (--to-file leaves them); commits nothing and prints the one git commit line for both files and the committed files",
     },
     CoreVerb {
         name: "reaffirm",
@@ -147,8 +147,8 @@ pub const CARD: &str = concat!(
     "  now <entry>   replace its Now [--text body -]\n",
     "  edit <entry>  old->new, or set title/fields [--old T --new T] [--attach F [--hidden]]\n",
     "  close <entry> <status>  to a terminal status [--text reason -]\n",
-    "  promote <entry>  to another box [--to BOX|--to-file F]\n",
-    "  end           move a finished stream to archive\n",
+    "  promote <entry>  to another collection [--to BOX/COLL|--to-file F]\n",
+    "  end           mark a finished stream ended\n",
     "  check         its findings\n",
     "  help [verb]   this card or a verb\n",
     "  decisions timeline supersede reaffirm (codescout box help decisions)\n",
@@ -164,8 +164,8 @@ pub const ROOT_HELP: &str = concat!(
     "  codescout box new    make a box from a template (codescout box help new)\n",
     "  codescout box decisions | timeline   the same views over every box (codescout box help decisions)\n",
     "  codescout box flush  commit this session's batched entries (codescout box flush --help)\n",
-    "  codescout box add|list|show|now|close|edit ...  act on the root ledger runtime\n",
-    "  codescout box runtime ...  the same ledger, as a normal box view\n",
+    "  codescout box add|list|show|now|close|edit ...  act on the root ledger runtime/runtime\n",
+    "  codescout box runtime/runtime ...  the same ledger, as a normal collection view\n",
     "  codescout box find <text>  search every live box\n",
     "  codescout box check  the ledger's findings and the box candidates\n",
     "Note: flags of `box` itself (`--project`, `--json`, `--help`) go before the verb.\n",

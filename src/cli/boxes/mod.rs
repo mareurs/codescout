@@ -1,6 +1,9 @@
 //! `codescout box [<target> [<verb> [args…]]]` — open a box.
 //!
-//! A target is a collection's address `<box>/<collection>` or its bare name when one box holds it.
+//! A target is a box key, a collection's address `<box>/<collection>`, or a collection's bare name
+//! when one box holds it; a box key wins over a bare collection name. A box of one collection is
+//! that collection; a box of several opens its own view, and a core verb on it runs over its
+//! collections or in the one its entry, kind or verb names (`on_box`).
 //! A collection lives in `docs/boxes/<box>/<collection>/`, its verbs in
 //! `.codescout/box/scripts/<box>/<collection>/` and its state in
 //! `.codescout/box/state/<box>/<collection>/`. The root box is the repository itself: its index is
@@ -57,6 +60,7 @@ mod files;
 pub mod flush;
 mod names;
 pub mod new;
+mod on_box;
 pub mod open;
 pub mod pending;
 pub mod promote;
@@ -87,11 +91,11 @@ pub use open::ROOT_INDEX;
 #[derive(Debug, Clone, PartialEq, Eq, Args)]
 #[command(disable_help_flag = true)]
 pub struct BoxArgs {
-    /// The target: a collection's address `<box>/<collection>`, such as `quality/bugs`, or its bare
-    /// name, such as `bugs`, when one box holds it. Without one, the root box opens. A core
-    /// verb other than `help`, `decisions` and `timeline` in its place acts on the root ledger
-    /// `runtime`; a root script `.codescout/box/scripts/<word>.py` runs as a root verb (no ledger
-    /// needed).
+    /// The target: a box key such as `quality`, a collection's address `<box>/<collection>`, such as
+    /// `quality/bugs`, or a collection's bare name, such as `bugs`, when one box holds it; a box key
+    /// wins over a bare collection name. Without one, the root box opens. A core verb other than
+    /// `help`, `decisions` and `timeline` in its place acts on the root ledger `runtime/runtime`; a
+    /// root script `.codescout/box/scripts/<word>.py` runs as a root verb (no ledger needed).
     pub key: Option<String>,
     /// The verb to run in the box. The core verbs `add`, `check`, `close`, `decisions`, `edit`,
     /// `find`, `help`, `list`, `now`, `reaffirm`, `show`, `supersede` and `timeline` are the box's
@@ -223,7 +227,14 @@ fn help_stdout(json: bool, text: String) -> String {
 /// The help of the core, or of one verb of the box `key` (`None`: the root box). An unknown verb
 /// is answered with the verbs the box has, exit 0.
 fn help(json: bool, root: &Path, key: Option<&str>, verb: Option<&str>) -> Result<Outcome> {
-    match core::help_text(root, key, verb) {
+    let text = match key.map(|k| names::aim(root, k)) {
+        Some(names::Aim::Box { key, collections }) => {
+            on_box::help_text(root, &key, &collections, verb)
+        }
+        Some(names::Aim::Collection(target)) => core::help_text(root, Some(&target), verb),
+        None => core::help_text(root, None, verb),
+    };
+    match text {
         Ok(text) => Ok(Outcome {
             code: 0,
             stdout: help_stdout(json, text),
@@ -253,6 +264,49 @@ fn run_a_verb(
     if asks_for_help(args) {
         return help(json, root, Some(key), Some(verb));
     }
+    // A box key wins over a bare collection name: a box of several collections reads over them,
+    // or routes the verb to the one collection it is for.
+    let (target, note) = match names::aim(root, key) {
+        names::Aim::Collection(target) => (target, None),
+        names::Aim::Box { key, collections } => {
+            if verb == "help" {
+                let (rest, _) = read::without_json(&args.args, json);
+                return help(json, root, Some(&key), rest.first().map(String::as_str));
+            }
+            if on_box::reads_over(verb, &args.args) {
+                return Ok(read_over(args, root, &key, &collections, verb, exe, json));
+            }
+            if core::is_write(verb) {
+                return Ok(not_done(
+                    json,
+                    "a write runs in `run`, not in `evaluate`: nothing is written here",
+                ));
+            }
+            match on_box::route(root, &key, &collections, verb, &args.args, json) {
+                on_box::Routed::To(address, why) => (address.to_string(), Some(why)),
+                on_box::Routed::Done(out) => return Ok(out),
+            }
+        }
+    };
+    let out = run_in_collection(args, root, &target, verb, exe, json, reason, session)?;
+    Ok(match note {
+        Some(why) => read::with_notes(out, &[format!("ran in {target}: {why}")], json),
+        None => out,
+    })
+}
+
+/// [`run_a_verb`] once the target names one collection.
+#[allow(clippy::too_many_arguments)]
+fn run_in_collection(
+    args: &BoxArgs,
+    root: &Path,
+    key: &str,
+    verb: &str,
+    exe: Result<&Path, &str>,
+    json: bool,
+    reason: &mut String,
+    session: &Session,
+) -> Result<Outcome> {
     // The core is asked before a script, so a script with a core name is never run as a verb; the
     // exception is `check.py`, which runs after the findings of the core `check`. `check` is the
     // box's own command: it reports first, and never commits.
@@ -302,6 +356,34 @@ fn run_a_verb(
             Err(e) => Ok(not_done(json, &one_line(&e))),
         },
     }
+}
+
+/// `verb` over every collection of the box `key` ([`on_box::reads_over`]): `find` as one search
+/// whose hits name their collection, the others once per collection with each line naming it.
+fn read_over(
+    args: &BoxArgs,
+    root: &Path,
+    key: &str,
+    collections: &[crate::librarian::lifecycle::address::Address],
+    verb: &str,
+    exe: Result<&Path, &str>,
+    json: bool,
+) -> Outcome {
+    if verb == "find" {
+        return read::find_in_box(root, key, collections, &args.args, json)
+            .unwrap_or_else(|e| not_shown(json, &one_line(&e)));
+    }
+    on_box::over_each(key, collections, json, |address| {
+        let target = address.to_string();
+        match verb {
+            "list" => read::list(root, &target, &args.args, json),
+            "check" => {
+                check::check_box(exe, root, &target, json, &args.args, &mut std::io::stdout())
+            }
+            "decisions" => timeline::decisions(root, Some(&target), &args.args, json),
+            _ => timeline::timeline(root, Some(&target), &args.args, json),
+        }
+    })
 }
 
 /// Run the root verb `verb` (`.codescout/box/scripts/<verb>.py`). The verb's own output goes to the
@@ -712,9 +794,22 @@ async fn meaning_run(args: &BoxArgs, cwd: &Path, session: &Session) -> Evaluated
             let key = args.key.as_deref().unwrap_or_default();
             let (rest, _) = read::without_json(&args.args, json);
             // No root-form refusal here: `is_meaning` leaves out every key-less call.
-            let out = read::find_by_meaning(&root, key, &rest, json)
-                .await
-                .unwrap_or_else(|e| not_shown(json, &one_line(&e)));
+            let out = match names::aim(&root, key) {
+                names::Aim::Box { key, collections } => Ok(not_done(
+                    json,
+                    &on_box::name_one(
+                        &format!(
+                            "`find --meaning` searches one collection, and box `{key}` holds several"
+                        ),
+                        &collections.iter().collect::<Vec<_>>(),
+                        "find --meaning <text>",
+                    ),
+                )),
+                names::Aim::Collection(target) => {
+                    read::find_by_meaning(&root, &target, &rest, json).await
+                }
+            };
+            let out = out.unwrap_or_else(|e| not_shown(json, &one_line(&e)));
             (out, Some(root))
         }
         Err(e) => (not_shown(json, &one_line(&e)), None),
@@ -744,6 +839,28 @@ async fn write(
         return Ok(not_done(json, &refused));
     }
     let (rest, _) = read::without_json(&args.args, json);
+    // A box of several collections: `add` files by its kind (`write::add`); every other write goes
+    // to the one collection its entry is in, or is refused naming each collection.
+    let mut note = None;
+    let routed;
+    let key = match names::aim(root, key) {
+        names::Aim::Collection(target) => {
+            routed = target;
+            routed.as_str()
+        }
+        names::Aim::Box { .. } if verb == "add" => key,
+        names::Aim::Box {
+            key: box_key,
+            collections,
+        } => match on_box::route(root, &box_key, &collections, verb, &rest, json) {
+            on_box::Routed::To(address, why) => {
+                routed = address.to_string();
+                note = Some(format!("ran in {routed}: {why}"));
+                routed.as_str()
+            }
+            on_box::Routed::Done(out) => return Ok(out),
+        },
+    };
     let rec = record::Recorder::of(session);
     let stdin = std::io::stdin();
     let mut empty = std::io::empty();
@@ -754,7 +871,7 @@ async fn write(
         locked = stdin.lock();
         &mut locked
     };
-    match verb {
+    let out = match verb {
         "add" => write::add(root, key, &rest, json, input, reason, &rec).await,
         "now" => write::now(root, key, &rest, json, input, reason, &rec).await,
         "edit" => write::edit(root, key, &rest, json, input, reason, &rec).await,
@@ -764,7 +881,11 @@ async fn write(
         "reaffirm" => write::reaffirm(root, key, &rest, json, input, reason, &rec).await,
         "end" => end::end(root, key, &rest, json).await,
         other => Ok(not_done(json, &format!("`{other}` is not a write verb"))),
-    }
+    }?;
+    Ok(match note {
+        Some(note) => read::with_notes(out, &[note], json),
+        None => out,
+    })
 }
 
 /// The reason of a refusal in `stdout` (a `NOT DONE — …` or `NOT SHOWN — …` line, or the object
@@ -1881,13 +2002,12 @@ mod tests {
     /// A box of two kinds that sets `entry_cap` and `anchored_kinds`, the shape of the `laws` box.
     fn write_limits_box(r: &Repo) {
         r.write(
-            "docs/trackers/ledgers/laws/readme.md",
+            "docs/boxes/laws/laws/readme.md",
             "---\ntitle: Laws\nlifetime: ledger\nentry_kinds: [law, gotcha]\nstatuses: {new: open, gone: terminal}\ninitial_status: new\nentry_cap: 8192\nanchored_kinds: [law]\n---\nThe readme body.\n",
         );
     }
 
     #[test]
-    #[ignore = "needs Task 6 (the box view, the root view and the core verbs on the box layout)"]
     fn the_open_view_prints_what_the_readme_limits_on_the_line_after_the_statuses() {
         let r = Repo::new();
         write_limits_box(&r);
@@ -1924,7 +2044,6 @@ mod tests {
     }
 
     #[test]
-    #[ignore = "needs Task 6 (the box view, the root view and the core verbs on the box layout)"]
     fn the_json_open_view_carries_the_write_line_in_its_schema() {
         let r = Repo::new();
         write_limits_box(&r);

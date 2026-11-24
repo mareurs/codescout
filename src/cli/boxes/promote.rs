@@ -1,4 +1,4 @@
-//! The core verb `codescout box <key> promote <entry> (--to <box> | --to-file <path>)`: the lesson of
+//! The core verb `codescout box <key> promote <entry> (--to <box>/<collection> | --to-file <path>)`: the lesson of
 //! an entry goes to a place that lasts, and the entry says where.
 //!
 //! `--to <box>` files a new entry in that box through the box's own `add` path ([`file_entry`]: the

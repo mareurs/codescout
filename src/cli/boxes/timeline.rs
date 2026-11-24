@@ -554,7 +554,7 @@ fn load_scope(root: &Path, key: Option<&str>, whole: bool) -> Result<(DocSet, Op
     let only = match key {
         Some(key) => {
             let loaded = load_collection_lenient(root, key)?;
-            Some((Key::parse(key)?, loaded.dir.clone()))
+            Some((loaded.address.collection.clone(), loaded.dir.clone()))
         }
         None => None,
     };

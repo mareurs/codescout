@@ -29,6 +29,7 @@ use crate::librarian::lifecycle::schema::StatusClass;
 use crate::librarian::lifecycle::table;
 
 pub use super::new::ROOT_LEDGER;
+use super::new::ROOT_LEDGER_NAME;
 
 /// The field of a `decision` entry that rejects a candidate topic.
 const FIELD_NOT_A_BOX: &str = "not_a_box";
@@ -106,7 +107,7 @@ pub fn refusal(args: &BoxArgs, root: &Path, asks_for_help: bool) -> Option<Strin
     let needs_ledger = !asks_for_help && args.verb.as_deref() != Some("find");
     (needs_ledger && !is_live_collection(root, ROOT_LEDGER)).then(|| {
         let mut reason = format!(
-            "this repository has no root ledger; make it with: codescout box new {ROOT_LEDGER} --title Runtime"
+            "this repository has no root ledger; make it with: codescout box new {ROOT_LEDGER_NAME} --title Runtime"
         );
         if args.verb.as_deref() == Some("check") {
             for sentence in legacy_folder_problems(root) {
@@ -737,7 +738,7 @@ mod tests {
     #[test]
     fn the_refusal_of_check_with_no_ledger_adds_a_line_per_old_folder() {
         let reason = format!(
-            "this repository has no root ledger; make it with: codescout box new {ROOT_LEDGER} --title Runtime"
+            "this repository has no root ledger; make it with: codescout box new {ROOT_LEDGER_NAME} --title Runtime"
         );
         let asked = |verb: &str| root_form(call(verb, None, &[]));
         let bare = repo_with(&[]);

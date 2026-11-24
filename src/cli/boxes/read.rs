@@ -18,6 +18,7 @@ use super::not_done;
 use super::topics::{declares_topics, topic_counts};
 use crate::cli::hot_view::{one_line, Outcome};
 use crate::librarian::frontmatter;
+use crate::librarian::lifecycle::address::Address;
 use crate::librarian::lifecycle::collection::{
     load_collection_lenient, CollectionLoadError, LoadedCollection, Unread,
 };
@@ -966,6 +967,34 @@ pub fn find(root: &Path, key: &str, args: &[String], json: bool) -> Result<Outco
 /// counts them and `unparsed_boxes` groups them by box. `--meaning` searches
 /// one box and is refused. No hit is exit 0.
 pub fn find_all(root: &Path, args: &[String], json: bool) -> Result<Outcome> {
+    find_over(root, collection_targets(root), None, args, json)
+}
+
+/// `find` on the key of a box of several collections: the search of [`find_all`] over the
+/// collections of that box, each hit naming its collection's address.
+pub(super) fn find_in_box(
+    root: &Path,
+    key: &str,
+    collections: &[Address],
+    args: &[String],
+    json: bool,
+) -> Result<Outcome> {
+    let targets = collections
+        .iter()
+        .map(|a| (a.to_string(), a.clone()))
+        .collect();
+    find_over(root, targets, Some(key), args, json)
+}
+
+/// The search of [`find_all`] over `targets` (the name each hit carries, and the collection): every
+/// live collection, or, `in_box`, the collections of that box.
+fn find_over(
+    root: &Path,
+    targets: Vec<(String, Address)>,
+    in_box: Option<&str>,
+    args: &[String],
+    json: bool,
+) -> Result<Outcome> {
     let (args, json) = without_json(args, json);
     if asks_for_meaning(&args) {
         return Ok(not_done(
@@ -990,7 +1019,7 @@ pub fn find_all(root: &Path, args: &[String], json: bool) -> Result<Outcome> {
     // `(box, unparsed files)` of each box with an entry file that does not parse.
     let mut unparsed: Vec<(String, Vec<String>)> = Vec::new();
     let (mut boxes, mut searched, mut terminal, mut archived, mut not_read) = (0, 0, 0, 0, 0);
-    for (key, address) in collection_targets(root) {
+    for (key, address) in targets {
         let loaded = match load_collection_lenient(root, &address.to_string()) {
             Ok(loaded) => loaded,
             Err(CollectionLoadError::NotFound(_) | CollectionLoadError::BadKey(_)) => continue,
@@ -1115,10 +1144,20 @@ pub fn find_all(root: &Path, args: &[String], json: bool) -> Result<Outcome> {
                 scope.push(format!("{n} {word} not searched: {}", names.join(", ")));
             }
         }
+        let over = match in_box {
+            Some(key) => format!(
+                "{boxes} {} of box {key}",
+                if boxes == 1 {
+                    "collection"
+                } else {
+                    "collections"
+                }
+            ),
+            None => format!("{boxes} {}", if boxes == 1 { "box" } else { "boxes" }),
+        };
         text.push_str(&format!(
-            "{} of {searched} {which} of {boxes} {} hold \"{}\" ({})\n",
+            "{} of {searched} {which} of {over} hold \"{}\" ({})\n",
             hits.len(),
-            if boxes == 1 { "box" } else { "boxes" },
             clipped(&opts.text),
             scope.join("; ")
         ));
@@ -2145,12 +2184,16 @@ mod tests {
     /// An entry of the box `k` with this `title` and body (the text after the frontmatter), status
     /// `open` since 2026-11-05, kind `f`.
     fn entry_with_body(r: &Repo, name: &str, title: &str, archived: bool, body: &str) {
-        let sub = if archived { "archive/" } else { "" };
+        let archived = if archived {
+            "archived: 2026-11-06\n"
+        } else {
+            ""
+        };
         r.write(
-            &format!("docs/boxes/k/k/{sub}{name}.md"),
+            &format!("docs/boxes/k/k/{name}.md"),
             &format!(
                 "---\nentry_kind: f\ntitle: {title}\nstatus: open\nstatus_since: 2026-11-05\n\
-                 created: 2026-11-05\n---\n{body}"
+                 created: 2026-11-05\n{archived}---\n{body}"
             ),
         );
     }
@@ -2318,7 +2361,6 @@ mod tests {
     }
 
     #[test]
-    #[ignore = "needs Task 6 (the box view, the root view and the core verbs on the box layout)"]
     fn show_of_an_archived_entry_works_and_says_archived() {
         let r = Repo::new();
         r.ledger("k");
@@ -2338,7 +2380,7 @@ mod tests {
         );
         assert!(out
             .stdout
-            .contains("path: docs/boxes/k/k/archive/2026-11-05-new.md"));
+            .contains("path: docs/boxes/k/k/2026-11-05-new.md"));
         assert!(out.stdout.ends_with("old news\n"), "{out:?}");
     }
 
@@ -2593,7 +2635,6 @@ mod tests {
     }
 
     #[test]
-    #[ignore = "needs Task 6 (the box view, the root view and the core verbs on the box layout)"]
     fn show_json_has_the_archived_key_that_list_json_has() {
         let r = Repo::new();
         r.ledger("k");
@@ -4097,7 +4138,7 @@ mod tests {
     fn tagged_box() -> Repo {
         let r = Repo::new();
         r.ledger("k");
-        for (dir, name, title, status, created, tags) in [
+        for (archived, name, title, status, created, tags) in [
             (
                 "",
                 "2026-11-05-new",
@@ -4123,7 +4164,7 @@ mod tests {
                 "[system]",
             ),
             (
-                "archive/",
+                "archived: 2026-10-02\n",
                 "2026-10-01-gone",
                 "Gone one",
                 "open",
@@ -4140,10 +4181,10 @@ mod tests {
             ),
         ] {
             r.write(
-                &format!("docs/boxes/k/k/{dir}{name}.md"),
+                &format!("docs/boxes/k/k/{name}.md"),
                 &format!(
                     "---\nentry_kind: f\ntitle: {title}\nstatus: {status}\nstatus_since: {created}\n\
-                     created: {created}\ntags: {tags}\n---\n"
+                     created: {created}\ntags: {tags}\n{archived}---\n"
                 ),
             );
         }
@@ -4151,7 +4192,6 @@ mod tests {
     }
 
     #[test]
-    #[ignore = "needs Task 6 (the box view, the root view and the core verbs on the box layout)"]
     fn list_tag_keeps_the_entries_that_carry_the_tag_and_counts_only_theirs_as_hidden() {
         let r = tagged_box();
         for rest in [&["--tag", "harness-script"][..], &["--tag=harness-script"]] {
@@ -4261,7 +4301,6 @@ mod tests {
     }
 
     #[test]
-    #[ignore = "needs Task 6 (the box view, the root view and the core verbs on the box layout)"]
     fn find_tag_searches_only_the_entries_that_carry_it() {
         let r = tagged_box();
         let last = "1 of 1 live entries of k hold \"one\" \

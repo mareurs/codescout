@@ -7333,11 +7333,10 @@ fn work_stream(fx: &Fixture, status: &str) {
     git(&fx.root, &["commit", "-q", "-m", "work stream"]);
 }
 
-// mutation: leave `end` out of the dispatch of `write`; rename the folder to another path than
-// `streams/archive/<key>`; print one line for the stage and the commit, or a line that names one folder.
+// mutation: leave `end` out of the dispatch of `write`; move the folder instead of writing the line;
+// print a line that commits more than the readme.
 #[test]
-#[ignore = "needs Task 6: end writes ended: and moves nothing; rewrite or delete"]
-fn core_end_moves_a_finished_stream_and_prints_the_lines_that_commit_the_move() {
+fn core_end_writes_ended_into_a_finished_streams_readme_and_prints_its_commit_line() {
     let fx = fixture();
     work_stream(&fx, "done");
     with_skeleton(&fx);
@@ -7345,38 +7344,43 @@ fn core_end_moves_a_finished_stream_and_prints_the_lines_that_commit_the_move() 
     let root = text(&boxed(&fx, &[]).stdout);
     assert!(root.contains("\ncan end: work\n"), "{root}");
     let head = git(&fx.root, &["rev-parse", "HEAD"]);
+    let readme = "docs/boxes/work/work/readme.md";
+    let before = std::fs::read_to_string(fx.root.join(readme)).unwrap();
     let out = boxed(&fx, &["work", "end"]);
     let stdout = text(&out.stdout);
     assert_eq!(out.status.code(), Some(0), "{stdout}{}", text(&out.stderr));
-    let (old, new) = ("docs/boxes/work/work", "docs/trackers/streams/archive/work");
+    let today = chrono::Utc::now().date_naive().to_string();
     let lines: Vec<&str> = stdout.lines().collect();
-    assert_eq!(lines[0], new, "{stdout}");
-    assert_eq!(lines[1], format!("git add -A -- {old} {new}"), "{stdout}");
+    assert_eq!(lines[0], format!("{readme}: ended: {today}"), "{stdout}");
     assert_eq!(
-        lines[2],
-        format!("git commit -m 'docs(trackers): work: ended' -- {old} {new}"),
+        lines[1],
+        format!(
+            "git add -- {readme} && git commit -m 'docs(trackers): work/work: ended {today}' -- {readme}"
+        ),
         "{stdout}"
     );
-    assert!(!fx.root.join(old).exists(), "the old folder is gone");
-    assert!(fx.root.join(new).join("readme.md").is_file());
-    assert!(fx.root.join(new).join("2026-11-17-a-task.md").is_file());
+    // Only the readme changed, by the one line; every file stays where it was.
+    let after = std::fs::read_to_string(fx.root.join(readme)).unwrap();
+    let added: Vec<&str> = after
+        .lines()
+        .filter(|l| !before.lines().any(|b| b == *l))
+        .collect();
+    assert_eq!(added, [format!("ended: {today}")], "{after}");
+    assert_eq!(after.replace(&format!("ended: {today}\n"), ""), before);
+    assert_eq!(
+        git(&fx.root, &["status", "--porcelain", "--", "docs"]),
+        format!("M {readme}")
+    );
     // Nothing is committed or staged by the verb.
     assert_eq!(git(&fx.root, &["rev-parse", "HEAD"]), head, "no commit");
     assert_eq!(git(&fx.root, &["diff", "--cached", "--name-only"]), "");
-    // The printed lines run as printed and commit both folders in one commit.
-    for line in &lines[1..3] {
-        let done = run_printed_commit(&fx, line);
-        assert!(done.status.success(), "{line}: {}", text(&done.stderr));
-    }
-    let mut committed: Vec<String> = git(
-        &fx.root,
-        &["show", "--name-only", "--no-renames", "--format=", "HEAD"],
-    )
-    .lines()
-    .map(str::to_string)
-    .collect();
-    committed.sort();
-    assert_eq!(committed.len(), 4, "{committed:?}");
+    // The printed line runs as printed and commits the readme alone.
+    let done = run_printed_commit(&fx, lines[1]);
+    assert!(done.status.success(), "{}", text(&done.stderr));
+    assert_eq!(
+        git(&fx.root, &["show", "--name-only", "--format=", "HEAD"]),
+        readme
+    );
     assert_eq!(git(&fx.root, &["status", "--porcelain", "--", "docs"]), "");
     // The stream has ended: the root no longer offers it, and a second end says so.
     let root = text(&boxed(&fx, &[]).stdout);
@@ -7401,8 +7405,12 @@ fn core_end_refuses_a_stream_with_an_open_entry_and_moves_nothing() {
         stdout.contains("docs/boxes/work/work/2026-11-17-a-task.md"),
         "{stdout}"
     );
-    assert!(fx.root.join("docs/boxes/work/work/readme.md").is_file());
-    assert!(!fx.root.join("docs/trackers/streams/archive").exists());
+    assert!(
+        !std::fs::read_to_string(fx.root.join("docs/boxes/work/work/readme.md"))
+            .unwrap()
+            .contains("ended:"),
+        "nothing written"
+    );
     assert_eq!(git(&fx.root, &["status", "--porcelain", "--", "docs"]), "");
     // A ledger is refused too.
     let out = boxed(&fx, &["residuals", "end"]);
@@ -7581,7 +7589,7 @@ fn keyless_add_takes_json_and_a_trailing_json_flag() {
     assert_eq!(out.status.code(), Some(0), "{stdout}{}", text(&out.stderr));
     assert_eq!(stdout.lines().count(), 1, "{stdout}");
     let v: serde_json::Value = serde_json::from_str(&stdout).expect("one JSON object");
-    assert_eq!(v["box"], "runtime", "{v}");
+    assert_eq!(v["box"], "runtime/runtime", "{v}");
     let key = v["key"].as_str().expect("the new key").to_string();
     let entry =
         std::fs::read_to_string(fx.root.join(format!("docs/boxes/runtime/runtime/{key}.md")))
@@ -7602,7 +7610,7 @@ fn keyless_add_takes_json_and_a_trailing_json_flag() {
     let stdout = text(&out.stdout);
     assert_eq!(out.status.code(), Some(0), "{stdout}{}", text(&out.stderr));
     let v: serde_json::Value = serde_json::from_str(&stdout).expect("one JSON object");
-    assert_eq!(v["box"], "runtime", "{v}");
+    assert_eq!(v["box"], "runtime/runtime", "{v}");
 }
 
 // clap reads `--json` before the verb's first argument as the flag of `box`, and a later one
@@ -7624,7 +7632,7 @@ fn keyless_add_takes_a_leading_json_flag() {
     let v: serde_json::Value = serde_json::from_str(&stdout).expect("one JSON object");
     assert_eq!(
         (v["done"].as_bool(), v["box"].as_str()),
-        (Some(true), Some("runtime")),
+        (Some(true), Some("runtime/runtime")),
         "{v}"
     );
     assert_eq!(runtime_entries(&fx).len(), 1);
@@ -8134,11 +8142,13 @@ fn the_runtime_alias_never_runs_a_root_script_that_a_box_key_names() {
 fn a_live_box_key_that_fails_a_strict_load_still_wins_over_a_root_script_of_its_name() {
     let fx = fixture();
     identity_repo(&fx);
-    write_ledger(&fx, "k");
-    // A second collection `k` in another box: the bare name names two collections.
-    let stream = fx.root.join("docs/boxes/z/k");
-    std::fs::create_dir_all(&stream).unwrap();
-    std::fs::write(stream.join("readme.md"), LEDGER).unwrap();
+    write_ledger(&fx, "a");
+    // Two collections `k` in two boxes, and no box `k`: the bare name names two collections.
+    for b in ["a", "z"] {
+        let dir = fx.root.join(format!("docs/boxes/{b}/k"));
+        std::fs::create_dir_all(&dir).unwrap();
+        std::fs::write(dir.join("readme.md"), LEDGER).unwrap();
+    }
     let scripts = fx.root.join(".codescout/box/scripts");
     std::fs::create_dir_all(&scripts).unwrap();
     std::fs::write(scripts.join("k.py"), "print('the script ran')\n").unwrap();
@@ -8154,6 +8164,7 @@ fn a_live_box_key_that_fails_a_strict_load_still_wins_over_a_root_script_of_its_
     assert!(!text(&out.stderr).contains("the script ran"));
     assert_eq!(out.status.code(), Some(2), "{stdout}{}", text(&out.stderr));
     assert!(stdout.starts_with("NOT SHOWN — "), "{stdout}");
+    assert!(stdout.contains("a/k, z/k"), "{stdout}");
 }
 
 // mutation: drop the core-name collision check of `root::refusal`; `box list` then lists the root
@@ -8184,7 +8195,7 @@ fn a_box_named_like_a_core_verb_refuses_the_keyless_verb_in_one_line() {
         assert_eq!(
             shown,
             format!(
-                "NOT DONE — \"{word}\" is a core verb and also the key of a box; rename the box (a core verb name is reserved), or use codescout box runtime {word}\n"
+                "NOT DONE — \"{word}\" is a core verb and also the key of a box; rename the box (a core verb name is reserved), or use codescout box runtime/runtime {word}\n"
             ),
             "{words:?}"
         );
@@ -8413,7 +8424,7 @@ fn root_check_reports_findings_and_candidates() {
     let out = boxed(&fx, &["check"]);
     let shown = text(&out.stdout);
     assert_eq!(out.status.code(), Some(1), "{shown}");
-    assert!(shown.starts_with("check: runtime ("), "{shown}");
+    assert!(shown.starts_with("check: runtime/runtime ("), "{shown}");
     assert!(
         shown
             .lines()
@@ -9208,8 +9219,7 @@ fn promote_in_a_linked_worktree_of_an_opted_in_checkout_writes_both_boxes_in_the
 
 // mutation: as above for the verb `end`.
 #[test]
-#[ignore = "needs Task 6: end writes ended: and moves nothing; rewrite or delete"]
-fn end_in_a_linked_worktree_of_an_opted_in_checkout_moves_the_stream_in_the_worktree() {
+fn end_in_a_linked_worktree_of_an_opted_in_checkout_writes_ended_in_the_worktree() {
     let files = [
         ("docs/boxes/work/work/readme.md", WORK_STREAM.to_string()),
         (
@@ -9219,18 +9229,302 @@ fn end_in_a_linked_worktree_of_an_opted_in_checkout_moves_the_stream_in_the_work
     ];
     let (fx, wt) = opted_in_worktree_with(&files);
     runs_in_the_worktree_only(&fx, &wt, "end", &["work", "end"]);
+    let ended = |root: &std::path::Path| {
+        std::fs::read_to_string(root.join("docs/boxes/work/work/readme.md"))
+            .unwrap()
+            .lines()
+            .any(|l| l.starts_with("ended: "))
+    };
+    assert!(ended(&wt), "the worktree's readme says the stream ended");
     assert!(
-        wt.join("docs/trackers/streams/archive/work/readme.md")
+        wt.join("docs/boxes/work/work/2026-11-17-a-task.md")
             .is_file(),
-        "the stream moved in the worktree"
+        "nothing moved in the worktree"
+    );
+    assert!(!ended(&fx.root), "main's readme is untouched");
+}
+
+// ---- a box of several collections ---------------------------------------------------------------
+
+const BOX_LEDGER: &str = "---\ntitle: Notes\nlifetime: ledger\nentry_kinds: [note]\nstatuses: {open: open, done: terminal}\ninitial_status: open\n---\nThe notes of the box.\n";
+
+/// A readme of a stream that declares `kinds`.
+fn box_stream(kinds: &str) -> String {
+    format!("---\ntitle: Residuals\nlifetime: stream\nentry_kinds: [{kinds}]\nstatuses: {{open: open, done: terminal}}\ninitial_status: open\nexit_when: it ships\n---\nThe residuals.\n")
+}
+
+/// The box `runtime` with the summary `The root ledger.` and the collections `files`
+/// (`(collection, readme)`), in a real repository with everything committed.
+fn runtime_of(fx: &Fixture, files: &[(&str, &str)]) {
+    identity_repo(fx);
+    let base = fx.root.join("docs/boxes/runtime");
+    std::fs::create_dir_all(&base).unwrap();
+    std::fs::write(
+        base.join("readme.md"),
+        "---\nkind: box\ntitle: Runtime\nsummary: The root ledger.\n---\nThe ledger and its logs.\n",
+    )
+    .unwrap();
+    for (collection, readme) in files {
+        std::fs::create_dir_all(base.join(collection)).unwrap();
+        std::fs::write(base.join(collection).join("readme.md"), readme).unwrap();
+    }
+    git(&fx.root, &["add", "-A"]);
+    git(&fx.root, &["commit", "-q", "-m", "boxes"]);
+}
+
+/// The entry files (no readme) of the collection folder `rel`.
+fn entries_in(fx: &Fixture, rel: &str) -> Vec<String> {
+    let mut out: Vec<String> = std::fs::read_dir(fx.root.join(rel))
+        .unwrap()
+        .flatten()
+        .filter_map(|e| e.file_name().to_str().map(str::to_string))
+        .filter(|n| n != "readme.md")
+        .collect();
+    out.sort();
+    out
+}
+
+// mutation: let `add` on a box key file in the first collection, or in the box's bare-name
+// collection `runtime/runtime`.
+#[test]
+fn add_on_a_box_routes_by_kind() {
+    let fx = fixture();
+    runtime_of(
+        &fx,
+        &[
+            ("runtime", BOX_LEDGER),
+            ("residuals", &box_stream("residual, measurement")),
+        ],
+    );
+    let body = body_file(&fx, "b\n");
+    let out = boxed(
+        &fx,
+        &[
+            "runtime",
+            "add",
+            "--kind",
+            "measurement",
+            "--title",
+            "t",
+            "--text",
+            "body",
+            &body,
+        ],
+    );
+    let stdout = text(&out.stdout);
+    assert_eq!(out.status.code(), Some(0), "{stdout}{}", text(&out.stderr));
+    let filed = entries_in(&fx, "docs/boxes/runtime/residuals");
+    assert_eq!(filed.len(), 1, "{filed:?}: {stdout}");
+    assert!(
+        entries_in(&fx, "docs/boxes/runtime/runtime").is_empty(),
+        "{stdout}"
     );
     assert!(
-        !wt.join("docs/boxes/work/work").exists(),
-        "the stream is gone from its old place in the worktree"
+        stdout.contains("note: filed in runtime/residuals, the collection of box runtime that declares the kind measurement"),
+        "{stdout}"
     );
+}
+
+// mutation: let `route_add` take the first collection that declares the kind.
+#[test]
+fn add_on_a_box_refuses_a_kind_two_collections_declare() {
+    let fx = fixture();
+    runtime_of(
+        &fx,
+        &[
+            (
+                "runtime",
+                &BOX_LEDGER.replace("entry_kinds: [note]", "entry_kinds: [note, residual]"),
+            ),
+            ("residuals", &box_stream("residual")),
+        ],
+    );
+    let body = body_file(&fx, "b\n");
+    let out = boxed(
+        &fx,
+        &[
+            "runtime", "add", "--kind", "residual", "--title", "t", "--text", "body", &body,
+        ],
+    );
+    let stdout = text(&out.stdout);
+    assert_eq!(out.status.code(), Some(2), "{stdout}{}", text(&out.stderr));
+    assert!(stdout.starts_with("NOT DONE — "), "{stdout}");
     assert!(
-        fx.root.join("docs/boxes/work/work/readme.md").is_file(),
-        "main still holds the stream"
+        stdout.contains("codescout box runtime/runtime add")
+            && stdout.contains("codescout box runtime/residuals add"),
+        "{stdout}"
+    );
+    assert!(entries_in(&fx, "docs/boxes/runtime/residuals").is_empty());
+    assert!(entries_in(&fx, "docs/boxes/runtime/runtime").is_empty());
+}
+
+// mutation: resolve a bare name before the box keys in `names::aim`.
+#[test]
+fn a_box_key_wins_over_a_bare_collection_name() {
+    let fx = fixture();
+    for (rel, readme) in [
+        (
+            "docs/boxes/bugs/readme.md",
+            "---\nkind: box\ntitle: Bugs\n---\n".to_string(),
+        ),
+        ("docs/boxes/bugs/bugs/readme.md", LEDGER.to_string()),
+        (
+            "docs/boxes/quality/readme.md",
+            "---\nkind: box\ntitle: Quality\n---\n".to_string(),
+        ),
+        ("docs/boxes/quality/bugs/readme.md", LEDGER.to_string()),
+        ("docs/boxes/quality/flaky/readme.md", LEDGER.to_string()),
+    ] {
+        let path = fx.root.join(rel);
+        std::fs::create_dir_all(path.parent().unwrap()).unwrap();
+        std::fs::write(path, readme).unwrap();
+    }
+    let out = boxed(&fx, &["bugs"]);
+    let stdout = text(&out.stdout);
+    assert_eq!(out.status.code(), Some(0), "{stdout}");
+    assert!(
+        stdout.contains("\nin box bugs (key bugs-bugs)\n"),
+        "{stdout}"
+    );
+    let out = boxed(&fx, &["quality/bugs"]);
+    let stdout = text(&out.stdout);
+    assert_eq!(out.status.code(), Some(0), "{stdout}");
+    assert!(
+        stdout.contains("\nin box quality (key quality-bugs)\n"),
+        "{stdout}"
+    );
+    // The box of several collections opens its own view.
+    let out = boxed(&fx, &["quality"]);
+    let stdout = text(&out.stdout);
+    assert_eq!(out.status.code(), Some(0), "{stdout}");
+    assert!(stdout.contains("quality (box): Quality\n"), "{stdout}");
+    assert!(stdout.contains("\n  bugs (ledger) 0 hot: L\n"), "{stdout}");
+    assert!(stdout.contains("\n  flaky (ledger) 0 hot: L\n"), "{stdout}");
+}
+
+// mutation: print a box of several collections as one line per collection, as the old root view did.
+#[test]
+fn the_root_view_groups_a_box_of_several_collections() {
+    let fx = fixture();
+    runtime_of(
+        &fx,
+        &[
+            ("runtime", BOX_LEDGER),
+            ("residuals", &box_stream("residual")),
+        ],
+    );
+    std::fs::write(
+        fx.root.join("docs/boxes/runtime/runtime/2026-11-20-one.md"),
+        "---\nentry_kind: note\ntitle: One\nstatus: open\nstatus_since: 2026-11-20\ncreated: 2026-11-20\n---\n",
+    )
+    .unwrap();
+    let out = boxed(&fx, &[]);
+    let stdout = text(&out.stdout);
+    assert_eq!(out.status.code(), Some(0), "{stdout}");
+    let lines: Vec<&str> = stdout.lines().collect();
+    let at = lines
+        .iter()
+        .position(|l| *l == "  runtime (box) 2 collections  The root ledger.")
+        .unwrap_or_else(|| panic!("no box line: {stdout}"));
+    assert_eq!(lines[at + 1], "    residuals (stream) 0 hot", "{stdout}");
+    assert_eq!(lines[at + 2], "    runtime (ledger) 1 hot", "{stdout}");
+    // The JSON view names the box and the address of each collection.
+    let out = boxed(&fx, &["--json"]);
+    let v: serde_json::Value = serde_json::from_str(&text(&out.stdout)).unwrap();
+    assert_eq!(
+        v["boxes"],
+        serde_json::json!([{
+            "key": "runtime",
+            "title": "Runtime",
+            "summary": "The root ledger.",
+            "collections": ["runtime/residuals", "runtime/runtime"],
+        }]),
+        "{v}"
+    );
+    let residuals = v["collections"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .find(|c| c["address"] == "runtime/residuals")
+        .unwrap_or_else(|| panic!("{v}"));
+    assert_eq!(residuals["box"], "runtime", "{v}");
+}
+
+// mutation: group every box with a readme, whatever its count of collections.
+#[test]
+fn a_box_of_one_collection_prints_todays_line() {
+    let fx = fixture();
+    for (rel, readme) in [
+        (
+            "docs/boxes/notes/readme.md",
+            "---\nkind: box\ntitle: Notes\nsummary: Box summary.\n---\n",
+        ),
+        ("docs/boxes/notes/notes/readme.md", BOX_LEDGER),
+    ] {
+        let path = fx.root.join(rel);
+        std::fs::create_dir_all(path.parent().unwrap()).unwrap();
+        std::fs::write(path, readme).unwrap();
+    }
+    let out = boxed(&fx, &[]);
+    let stdout = text(&out.stdout);
+    assert_eq!(out.status.code(), Some(0), "{stdout}");
+    assert!(
+        stdout
+            .lines()
+            .any(|l| l == "  notes (ledger) 0 hot  The notes of the box."),
+        "{stdout}"
+    );
+    assert!(!stdout.contains("(box)"), "{stdout}");
+}
+
+// mutation: move the stream's folder, or re-emit the frontmatter of the readme.
+#[test]
+fn end_writes_ended_and_moves_nothing() {
+    let fx = fixture();
+    let recon = "---\ntitle:   Recon   # hand formatted\nlifetime: stream\nentry_kinds: [task]\nstatuses: {open: open, done: terminal}\ninitial_status: open\nexit_when: >\n  the plan\n  is done\nstale_after: 14d\n---\nThe recon log.\n";
+    runtime_of(&fx, &[("runtime", BOX_LEDGER), ("recon", recon)]);
+    std::fs::write(
+        fx.root.join("docs/boxes/runtime/recon/2026-11-20-one.md"),
+        stream_entry("done"),
+    )
+    .unwrap();
+    let before = docs_files(&fx);
+    let root = text(&boxed(&fx, &[]).stdout);
+    assert!(root.contains("    recon (stream) 0 hot"), "{root}");
+    let out = boxed(&fx, &["runtime/recon", "end"]);
+    let stdout = text(&out.stdout);
+    assert_eq!(out.status.code(), Some(0), "{stdout}{}", text(&out.stderr));
+    let today = chrono::Utc::now().date_naive().to_string();
+    let readme = "docs/boxes/runtime/recon/readme.md";
+    let after = docs_files(&fx);
+    // The same files, and every byte the same but the one line after the exit_when value.
+    let names = |files: &[(String, Vec<u8>)]| -> Vec<String> {
+        files.iter().map(|(p, _)| p.clone()).collect()
+    };
+    assert_eq!(names(&after), names(&before), "no file moved or was made");
+    for ((path, old), (_, new)) in before.iter().zip(&after) {
+        if path.ends_with(readme) {
+            let expected = recon.replace("  is done\n", &format!("  is done\nended: {today}\n"));
+            assert_eq!(String::from_utf8_lossy(new), expected);
+        } else {
+            assert_eq!(old, new, "{path} changed");
+        }
+    }
+    // The root view no longer lists it; `list --all` still lists its entries.
+    let root = text(&boxed(&fx, &[]).stdout);
+    assert!(!root.contains("recon"), "{root}");
+    let out = boxed(&fx, &["runtime/recon", "list", "--all"]);
+    let stdout = text(&out.stdout);
+    assert_eq!(out.status.code(), Some(0), "{stdout}");
+    assert!(stdout.starts_with("2026-11-20-one  done  "), "{stdout}");
+    // `end` on the box of several collections names each.
+    let out = boxed(&fx, &["runtime", "end"]);
+    let stdout = text(&out.stdout);
+    assert_eq!(out.status.code(), Some(2), "{stdout}");
+    assert!(
+        stdout.contains("codescout box runtime/recon end")
+            && stdout.contains("codescout box runtime/runtime end"),
+        "{stdout}"
     );
 }
 

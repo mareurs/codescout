@@ -91,20 +91,16 @@ pub(super) fn scripts_dir(root: &Path, address: Option<&Address>) -> PathBuf {
     root.join(scripts_rel(address))
 }
 
-/// Whether `address` is the root ledger: the collection that the bare name [`ROOT_LEDGER`]
-/// names, in whatever box it is. Its verbs are the root scripts.
+/// Whether `address` is the root ledger [`ROOT_LEDGER`]. Its verbs are the root scripts.
 pub(super) fn is_root_ledger(address: &Address) -> bool {
-    address.collection.as_str() == ROOT_LEDGER
+    *address == root_ledger_address()
 }
 
-/// The address the verbs of the root ledger are listed under when no collection is at hand: the
-/// root view lists them whether the ledger exists or not.
+/// The address of the root ledger: the root view lists its verbs whether the ledger exists or not.
 pub(super) fn root_ledger_address() -> Address {
-    let key = crate::librarian::identity::key::Key::parse(ROOT_LEDGER)
-        .expect("ROOT_LEDGER is a plain key");
-    Address {
-        box_key: key.clone(),
-        collection: key,
+    match crate::librarian::lifecycle::address::parse_target(ROOT_LEDGER) {
+        Ok(crate::librarian::lifecycle::address::Target::Address(address)) => address,
+        _ => unreachable!("ROOT_LEDGER is an address of two plain names"),
     }
 }
 
@@ -233,13 +229,49 @@ pub fn live_keys(root: &Path) -> BTreeSet<String> {
     keys
 }
 
-/// The bare names of the collections of `root`, sorted, each once: a name that two boxes hold is
-/// one item, and loading it says which addresses share it.
-pub fn collection_names(root: &Path) -> BTreeSet<String> {
-    collection_addresses(root)
+/// What a command-line target names, once a box key has had its turn.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub(super) enum Aim {
+    /// One collection, and the target that loads it. A box of one collection is aimed at that
+    /// collection: by the name as typed when it already names that collection, else by its address.
+    Collection(String),
+    /// A box of no collection or of several, with the addresses of its collections, sorted.
+    Box {
+        key: String,
+        collections: Vec<Address>,
+    },
+}
+
+/// Read `target` as a box key first: a box key wins over a bare collection name of another box.
+/// A plain name is a box key when `docs/boxes/<name>/` holds a box readme or a collection. Any
+/// other target (an address, a name no box has) is left to [`resolve`] as typed.
+///
+/// [`resolve`]: crate::librarian::lifecycle::collection::resolve
+pub(super) fn aim(root: &Path, target: &str) -> Aim {
+    if plain_name(target).is_err() {
+        return Aim::Collection(target.to_string());
+    }
+    let collections: Vec<Address> = collection_addresses(root)
         .into_iter()
-        .map(|a| a.collection.to_string())
-        .collect()
+        .filter(|a| a.box_key.as_str() == target)
+        .collect();
+    if collections.is_empty() && !box_keys(root).iter().any(|k| k.as_str() == target) {
+        return Aim::Collection(target.to_string());
+    }
+    match collections.as_slice() {
+        [one] => {
+            let as_typed = crate::librarian::lifecycle::collection::resolve(root, target).ok();
+            if as_typed.as_ref() == Some(one) {
+                Aim::Collection(target.to_string())
+            } else {
+                Aim::Collection(one.to_string())
+            }
+        }
+        _ => Aim::Box {
+            key: target.to_string(),
+            collections,
+        },
+    }
 }
 
 /// Every collection of `root` with the shortest target that names it: its bare name when no other
@@ -561,10 +593,6 @@ mod tests {
                 "quality/inbox=quality/inbox",
                 "runtime/inbox=runtime/inbox"
             ]
-        );
-        assert_eq!(
-            collection_names(root).into_iter().collect::<Vec<_>>(),
-            ["bugs", "inbox"]
         );
     }
 

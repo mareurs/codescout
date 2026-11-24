@@ -69,6 +69,9 @@ use crate::cli::text_fields::{
     apply_text, check_stdin_use, find_control_escape, guard_refusal, parse_error_hint, read_source,
     TextArg,
 };
+use crate::librarian::identity::key::Key;
+use crate::librarian::lifecycle::address::Address;
+use crate::librarian::lifecycle::box_folder::collection_addresses;
 use crate::librarian::lifecycle::collection::{load_collection, load_collection_lenient};
 use crate::librarian::lifecycle::schema::{CollectionSchema, CommitMode};
 use crate::memory::intent::boxes::{
@@ -782,14 +785,38 @@ pub async fn add(
     if let Some(r) = worktree_write_refusal(root, key, "add") {
         return Ok(refused(json, &r));
     }
-    if let Some(r) = unknown_box(root, key) {
-        return Ok(refused(json, &r));
+    // A box of several collections files by the kind, so the input is read before the box is
+    // known; any other target is checked first, so a wrong key is said before the input is read.
+    let aimed = super::names::aim(root, key);
+    if let super::names::Aim::Collection(target) = &aimed {
+        if let Some(r) = unknown_box(root, target) {
+            return Ok(refused(json, &r));
+        }
     }
     let mut parse_notes = Vec::new();
     let entry = match parse(root, args, stdin, &mut parse_notes) {
         Ok(entry) => entry,
         Err(r) => return Ok(refused(json, &r)),
     };
+    let target = match aimed {
+        super::names::Aim::Collection(target) => target,
+        super::names::Aim::Box { key: b, .. } => {
+            let b = Key::parse(&b).map_err(|e| anyhow::anyhow!("{e}"))?;
+            match route_add(root, &b, entry.kind.as_deref()) {
+                Ok(address) => {
+                    parse_notes.push(match &entry.kind {
+                        Some(kind) => format!(
+                            "filed in {address}, the collection of box {b} that declares the kind {kind}"
+                        ),
+                        None => format!("filed in {address}, the one collection of box {b}"),
+                    });
+                    address.to_string()
+                }
+                Err(r) => return Ok(refused(json, &r)),
+            }
+        }
+    };
+    let key = target.as_str();
     if entry.hidden {
         if let Some(wt) = linked_worktree(root) {
             return Ok(refused(
@@ -967,6 +994,70 @@ async fn set_up_memory(
         }
     }
     Ok(setup)
+}
+
+/// The collection of the box `box_key` that `add` files an entry of `kind` in: the one collection
+/// that declares `kind`; with no kind, the box's only collection. Any other case is a refusal that
+/// names `codescout box <address> add` for each collection it could be. A collection that cannot be
+/// loaded declares no kind here.
+pub(super) fn route_add(
+    root: &Path,
+    box_key: &Key,
+    kind: Option<&str>,
+) -> Result<Address, Refusal> {
+    let collections: Vec<Address> = collection_addresses(root)
+        .into_iter()
+        .filter(|a| a.box_key == *box_key)
+        .collect();
+    let commands = |list: &[&Address]| -> String {
+        list.iter()
+            .map(|a| format!("codescout box {a} add"))
+            .collect::<Vec<_>>()
+            .join(", ")
+    };
+    let all: Vec<&Address> = collections.iter().collect();
+    let Some(kind) = kind else {
+        return match all.as_slice() {
+            [one] => Ok((*one).clone()),
+            [] => Err(Refusal::new(format!(
+                "box `{box_key}` holds no collection, so there is nowhere to file the entry"
+            ))),
+            many => Err(Refusal {
+                reason: format!(
+                    "box `{box_key}` holds {} collections and the entry names no kind",
+                    many.len()
+                ),
+                hint: Some(format!(
+                    "give --kind K, or name the collection: {}",
+                    commands(many)
+                )),
+            }),
+        };
+    };
+    let declares: Vec<&Address> = collections
+        .iter()
+        .filter(|a| {
+            load_collection_lenient(root, &a.to_string())
+                .is_ok_and(|loaded| loaded.schema().entry_kinds.iter().any(|k| k == kind))
+        })
+        .collect();
+    match declares.as_slice() {
+        [one] => Ok((*one).clone()),
+        [] => Err(Refusal {
+            reason: format!("no collection of box `{box_key}` declares the kind `{kind}`"),
+            hint: Some(format!(
+                "`codescout box {box_key} help` lists the kinds of each; or name the collection: {}",
+                commands(&all)
+            )),
+        }),
+        many => Err(Refusal {
+            reason: format!(
+                "{} collections of box `{box_key}` declare the kind `{kind}`",
+                many.len()
+            ),
+            hint: Some(format!("name the collection: {}", commands(many))),
+        }),
+    }
 }
 
 /// File `entry` in the box `key` through `door` ([`file_entry`]), then commit it when the readme
@@ -2363,11 +2454,15 @@ mod tests {
 
     /// An entry of the box `k` of the kind `finding`.
     pub(super) fn entry(r: &Repo, name: &str, title: &str, status: &str, archived: bool) {
-        let sub = if archived { "archive/" } else { "" };
+        let archived = if archived {
+            "archived: 2026-11-02\n"
+        } else {
+            ""
+        };
         r.write(
-            &format!("docs/boxes/k/k/{sub}{name}.md"),
+            &format!("docs/boxes/k/k/{name}.md"),
             &format!(
-                "---\nentry_kind: finding\ntitle: {}\nstatus: {status}\nstatus_since: 2026-11-01\ncreated: 2026-11-01\n---\nBody.\n",
+                "---\nentry_kind: finding\ntitle: {}\nstatus: {status}\nstatus_since: 2026-11-01\ncreated: 2026-11-01\n{archived}---\nBody.\n",
                 serde_json::to_string(title).unwrap()
             ),
         );
@@ -2558,7 +2653,6 @@ mod tests {
 
     // mutation: look the box up after the input is read, as the verbs did.
     #[tokio::test]
-    #[ignore = "needs Task 6 (the box view, the root view and the core verbs on the box layout)"]
     async fn a_write_on_an_unknown_box_names_the_box_before_it_reads_the_input() {
         let r = box_k(&["finding"], false);
         let rec = Recorder::none();
@@ -2670,7 +2764,10 @@ mod tests {
         )
         .await
         .unwrap();
-        assert!(out.stdout.contains("is not a collection key"), "{out:?}");
+        assert!(
+            out.stdout.contains("\"No Such\" names no collection"),
+            "{out:?}"
+        );
     }
 
     #[tokio::test]
@@ -4525,7 +4622,7 @@ mod tests {
     pub(super) const GOAL_AND_NOW: &str = "## Goal\n\nkeep me\n\n## Now\n\nold state\n";
     pub(super) const CACHE: &str = "docs/boxes/k/k/2026-11-05-cache-policy.md";
 
-    /// An entry of the box `k` with `body`, in the folder or in `archive/`.
+    /// An entry of the box `k` with `body`; `archived` gives it an `archived:` line.
     pub(super) fn entry_with(
         r: &Repo,
         name: &str,
@@ -4534,11 +4631,15 @@ mod tests {
         archived: bool,
         body: &str,
     ) {
-        let sub = if archived { "archive/" } else { "" };
+        let archived = if archived {
+            "archived: 2026-11-02\n"
+        } else {
+            ""
+        };
         r.write(
-            &format!("docs/boxes/k/k/{sub}{name}.md"),
+            &format!("docs/boxes/k/k/{name}.md"),
             &format!(
-                "---\nentry_kind: finding\ntitle: {}\nstatus: {status}\nstatus_since: 2026-11-01\ncreated: 2026-11-01\n---\n{body}",
+                "---\nentry_kind: finding\ntitle: {}\nstatus: {status}\nstatus_since: 2026-11-01\ncreated: 2026-11-01\n{archived}---\n{body}",
                 serde_json::to_string(title).unwrap()
             ),
         );
@@ -6658,12 +6759,11 @@ mod tests {
     }
 
     #[tokio::test]
-    #[ignore = "needs Task 6 (the box view, the root view and the core verbs on the box layout)"]
     async fn reaffirm_of_an_archived_decision_is_refused_and_names_supersede() {
         let r = decision_box();
         r.write(
-            "docs/boxes/k/k/archive/2026-09-01-gone.md",
-            "---\nentry_kind: decision\ntitle: Gone\nstatus: open\nstatus_since: 2026-09-01\ncreated: 2026-09-01\n---\nWe kept it.\n",
+            "docs/boxes/k/k/2026-09-01-gone.md",
+            "---\nentry_kind: decision\ntitle: Gone\nstatus: open\nstatus_since: 2026-09-01\ncreated: 2026-09-01\narchived: 2026-09-02\n---\nWe kept it.\n",
         );
         committed(&r);
         let door = FakeDoor::new(&r);
@@ -6690,7 +6790,7 @@ mod tests {
                 .is_some_and(|h| h.contains("supersede 2026-09-01-gone --title")),
             "{v}"
         );
-        assert_eq!(files_of_box_k(&r), vec!["archive", "readme.md"]);
+        assert_eq!(files_of_box_k(&r), vec!["2026-09-01-gone.md", "readme.md"]);
     }
 
     #[test]

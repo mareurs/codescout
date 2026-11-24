@@ -377,3 +377,221 @@ mod tests {
         assert_eq!(got, expected);
     }
 }
+
+/// The graft of a file whose path changed (E6b-R25): the new path has no row in the old catalog,
+/// and the derived index holds the file. A path changes when a file is moved by hand or by `git
+/// mv`; these tests move one themselves.
+#[cfg(test)]
+mod moved_file_tests {
+    use super::*;
+    use crate::librarian::catalog::artifact::{self, upsert, TestArtifactRowBuilder};
+    use crate::librarian::catalog::events::{self, insert, EventRow};
+    use crate::librarian::catalog::Catalog;
+    use crate::librarian::ids::artifact_id_from_abs;
+    use std::path::PathBuf;
+
+    const README: &str = "---\ntitle: S\nlifetime: stream\nentry_kinds: [f]\nstatuses: {open: open, done: terminal}\ninitial_status: open\nexit_when: it ships\n---\nThe readme body.\n";
+    const ENTRY: &str = "---\nentry_kind: f\ntitle: one\nstatus: done\nstatus_since: 2026-11-17\ncreated: 2026-11-17\n---\nBody of one.\n";
+    const OLD: &str = "docs/boxes/s/s/2026-11-17-one.md";
+    const NEW: &str = "docs/boxes/s/s/2026-11-17-moved.md";
+
+    fn event(id: &str, artifact_id: &str) -> EventRow {
+        EventRow {
+            id: id.into(),
+            artifact_id: artifact_id.into(),
+            kind: "note".into(),
+            payload: "{}".into(),
+            anchor_commit: None,
+            head_commit: None,
+            author: None,
+            created_at: 1,
+        }
+    }
+
+    /// An opted-in checkout whose old catalog holds a row and one typed event for `OLD`, with the
+    /// file then moved to `NEW`, and a context whose write gate is open over it.
+    fn moved_fixture() -> (tempfile::TempDir, PathBuf, ToolContext) {
+        use crate::librarian::derived::testkit::opted_in;
+        use crate::librarian::tools::testfixture::plain;
+        use crate::librarian::tools::TestToolContextBuilder;
+        use crate::librarian::workspace::Root;
+        let (tmp, root) = opted_in(&[("docs/boxes/s/s/readme.md", README), (OLD, ENTRY)]);
+        let cat = Catalog::open_in_memory().unwrap();
+        let from = artifact_id_from_abs(&root.join(OLD));
+        upsert(&cat, &TestArtifactRowBuilder::new(&from).build()).unwrap();
+        insert(&cat, &event("01H", &from)).unwrap();
+        let ctx = TestToolContextBuilder::new(cat)
+            .with_root(Root {
+                name: "r".into(),
+                path: root.clone(),
+            })
+            .with_current_project(std::sync::Arc::new(plain(&root)))
+            .with_derived_reads()
+            .build();
+        std::fs::rename(root.join(OLD), root.join(NEW)).unwrap();
+        (tmp, root, ctx)
+    }
+
+    /// The `doc` tool's answer to `args` on `ctx`, as an agent's call reaches it.
+    async fn doc_call(ctx: &ToolContext, args: Value) -> Result<Value> {
+        let doc = crate::librarian::tools::all_tools()
+            .into_iter()
+            .find(|t| t.name() == "doc")
+            .unwrap();
+        doc.call(ctx, args).await
+    }
+
+    #[tokio::test]
+    async fn graft_into_a_new_path_with_no_row_rows_it_and_carries_the_events() {
+        let (_tmp, root, ctx) = moved_fixture();
+        assert!(
+            !crate::librarian::tools::row_upkeep::old_rows_maintained(&ctx, &root),
+            "precondition: a checkout whose rows are not kept"
+        );
+        let from = artifact_id_from_abs(&root.join(OLD));
+        let into = artifact_id_from_abs(&root.join(NEW));
+        assert!(
+            artifact::get(&ctx.catalog.lock(), &into).unwrap().is_none(),
+            "precondition: the new path has no row"
+        );
+
+        let done = doc_call(
+            &ctx,
+            json!({"action": "graft", "from_id": from, "into_id": into, "force": true}),
+        )
+        .await
+        .unwrap();
+
+        assert_eq!(done["grafted"], json!(true), "{done}");
+        assert_eq!(done["into_id"], json!(into), "{done}");
+        assert_eq!(done["requested_into_id"], json!(into), "{done}");
+        assert_eq!(done["rel_path"], json!(NEW), "{done}");
+        assert_eq!(done["row"], json!("inserted"), "{done}");
+        assert_eq!(done["report"]["events_repointed"], json!(1), "{done}");
+        assert!(!done.to_string().contains(&root.display().to_string()));
+        let cat = ctx.catalog.lock();
+        let row = artifact::get(&cat, &into)
+            .unwrap()
+            .expect("the new path has its row");
+        assert_eq!(row.abs_path, root.join(NEW));
+        assert!(
+            artifact::get(&cat, &from).unwrap().is_none(),
+            "the old row is folded"
+        );
+        assert_eq!(
+            events::latest_for_artifact(&cat, &into)
+                .unwrap()
+                .map(|e| e.id),
+            Some("01H".to_string()),
+            "the typed event moved to the new id"
+        );
+    }
+
+    /// A dry run of that graft makes no row, and says which row `force=true` would make (its id,
+    /// its `rel_path`, how it comes by it) and that it grafts into it.
+    // mutation: call `ensure_old_row` in the dry run instead of `planned_old_row`.
+    #[tokio::test]
+    async fn a_graft_dry_run_into_a_path_with_no_row_creates_no_row() {
+        use crate::librarian::tools::testfixture::catalog_snapshot;
+        let (_tmp, root, ctx) = moved_fixture();
+        let from = artifact_id_from_abs(&root.join(OLD));
+        let into = artifact_id_from_abs(&root.join(NEW));
+        let before = catalog_snapshot(&ctx, &root);
+
+        let dry = doc_call(
+            &ctx,
+            json!({"action": "graft", "from_id": from, "into_id": into}),
+        )
+        .await
+        .unwrap();
+
+        assert_eq!(dry["dry_run"], json!(true), "{dry}");
+        assert_eq!(dry["grafted"], json!(false), "{dry}");
+        assert_eq!(dry["into_id"], json!(into), "{dry}");
+        assert_eq!(dry["requested_into_id"], json!(into), "{dry}");
+        assert_eq!(
+            dry["would_make_row"],
+            json!({"id": into, "rel_path": NEW, "made": "inserted"}),
+            "{dry}"
+        );
+        assert_eq!(dry["would_survive"]["rel_path"], json!(NEW), "{dry}");
+        assert_eq!(dry["would_delete_row"]["id"], json!(from), "{dry}");
+        assert_eq!(dry["would_move"]["has_events"], json!(true), "{dry}");
+        assert!(
+            dry["hint"]
+                .as_str()
+                .unwrap()
+                .contains(&format!("force=true makes the row `{into}` for `{NEW}`")),
+            "{dry}"
+        );
+        assert_eq!(
+            catalog_snapshot(&ctx, &root),
+            before,
+            "a dry run creates no row"
+        );
+    }
+
+    /// M-4: in a linked worktree the id a derived read gives a file is the main path's hash. The
+    /// graft given that id rows the worktree's own path through `ensure_old_row` and grafts into
+    /// the id that returns, the worktree path's hash, and answers both: `into_id` the row it
+    /// grafted into, `requested_into_id` the id it was given. No row is made at the main
+    /// checkout's path.
+    // mutation: graft into `a.into_id` instead of `ensured.id` (the graft then refuses "unknown
+    // into_id").
+    #[tokio::test]
+    async fn graft_in_a_worktree_grafts_into_the_id_ensure_old_row_returns_and_answers_both() {
+        use crate::librarian::tools::testfixture::derived_ctx;
+        let (_tmp, main, wt, project) = crate::librarian::derived::testkit::linked_worktree(&[
+            ("docs/boxes/s/s/readme.md", README),
+            (OLD, ENTRY),
+        ]);
+        let ctx = derived_ctx(project, &[]);
+        // The worktree holds a row at its own path, and an event sits under that id.
+        let from = artifact_id_from_abs(&wt.join(OLD));
+        {
+            let cat = ctx.catalog.lock();
+            upsert(
+                &cat,
+                &TestArtifactRowBuilder::new(&from)
+                    .with_abs_path(wt.join(OLD))
+                    .build(),
+            )
+            .unwrap();
+            insert(&cat, &event("01B", &from)).unwrap();
+        }
+        std::fs::rename(wt.join(OLD), wt.join(NEW)).unwrap();
+        let requested = artifact_id_from_abs(&main.join(NEW));
+
+        let done = doc_call(
+            &ctx,
+            json!({"action": "graft", "from_id": from, "into_id": requested, "force": true}),
+        )
+        .await
+        .unwrap();
+
+        let grafted_into = artifact_id_from_abs(&wt.join(NEW));
+        assert_ne!(grafted_into, requested, "precondition: two different ids");
+        assert_eq!(done["grafted"], json!(true), "{done}");
+        assert_eq!(done["into_id"], json!(grafted_into), "{done}");
+        assert_eq!(done["requested_into_id"], json!(requested), "{done}");
+        assert_eq!(done["rel_path"], json!(NEW), "{done}");
+        let cat = ctx.catalog.lock();
+        assert_eq!(
+            artifact::get(&cat, &grafted_into)
+                .unwrap()
+                .map(|row| row.abs_path),
+            Some(wt.join(NEW)),
+            "the row is the worktree path's"
+        );
+        assert!(
+            artifact::get(&cat, &requested).unwrap().is_none(),
+            "no row at the main checkout's path"
+        );
+        assert_eq!(
+            events::latest_for_artifact(&cat, &grafted_into)
+                .unwrap()
+                .map(|e| e.id),
+            Some("01B".to_string())
+        );
+    }
+}
