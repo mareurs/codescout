@@ -1,13 +1,15 @@
 ---
 kind: entry
-status: open
+status: mitigated
 title: create_file checks that the path is free and then replaces it, so a file that appears in between is replaced
+closed: 2026-11-24
 created: 2026-11-22
 entry_kind: bug
 log:
 - '2026-11-22 open created codescout:5443bcbc-7b96-44df-a06c-1956269648bb'
+- '2026-11-24 open -> mitigated codescout:ff325b62-5287-4318-9995-60cd55853f6a'
 severity: low
-status_since: 2026-11-22
+status_since: 2026-11-24
 unverified: 'Read from the code, not reproduced. Not established: that two sessions have hit the window, how wide it is under load, and whether hard links work on every supported file system. The file that is lost is one a concurrent writer put at the path. A file that exists at check time is refused, so a file that git holds at that path is not at risk by this window alone.'
 ---
 
@@ -79,3 +81,8 @@ Deferred by the operator on 2026-11-22; the entry stays open on purpose. The nar
 - `src/util/fs.rs` (`write_utf8`, `atomic_write`, `refuse_unwritable_existing`)
 - 07ebee9fd570c738 (the `doc(create)` sibling)
 - a806db1ec4ea162b (the door itself)
+
+## Closed
+
+The no-clobber half (overwrite absent or false) is fixed by f9ce46574, 9eff600d2 and 1c6ec18e3, merged earlier. The overwrite=true half is mitigated by da0c3dc31 (patch-id dd6868331c5fe84803bba9cd241f07ccbecc228a), merged in 8bccd7af6: create_file captures the file's size and mtime before the shrink-guard read and atomic_write_if_unchanged asks again after staging, immediately before the rename. Test: an_overwrite_is_refused_when_the_file_changed_after_it_was_read; a mutation of the check (true || still_holds()) fails it. Verified 2026-11-24 by the full gate on 8bccd7af6 (FMT, CLIPPY, LEAN, DEFAULT, Python all green).
+Not closed, so `mitigated` and not `fixed`: a rename cannot be conditional on the content of its target, so a writer that lands in the gap between the check and the rename is still replaced. A file system without hard links still falls back to check-then-rename for the create half.
