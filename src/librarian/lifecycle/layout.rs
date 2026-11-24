@@ -10,6 +10,8 @@ use crate::librarian::identity::key::{components, is_folder_index, Key, KeyError
 
 /// The tracker root, repo-relative.
 pub const TRACKERS_DIR: &str = "docs/trackers";
+/// The root of the box layout, repo-relative: `docs/boxes/<box>/<collection>/`.
+pub const BOXES_DIR: &str = "docs/boxes";
 /// The folder name that holds retired collections and retired entries.
 pub const ARCHIVE_DIR: &str = "archive";
 /// The reserved folder of a box that holds committed entry files.

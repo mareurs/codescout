@@ -302,6 +302,34 @@ mod tests {
     }
 
     #[test]
+    fn a_box_readme_and_its_same_named_collection_do_not_collide() {
+        let r = check(
+            &[],
+            &[
+                "docs/boxes/bugs/readme.md",
+                "docs/boxes/bugs/bugs/readme.md",
+            ],
+        );
+        assert_eq!(r.problems, vec![]);
+        assert_eq!(r.in_space, 2);
+    }
+
+    #[test]
+    fn a_joined_readme_key_collision_is_a_duplicate() {
+        let r = check(
+            &[],
+            &["docs/boxes/a-b/c/readme.md", "docs/boxes/a/b-c/readme.md"],
+        );
+        assert_eq!(
+            r.problems,
+            vec![dup(
+                "a-b-c",
+                &["docs/boxes/a-b/c/readme.md", "docs/boxes/a/b-c/readme.md"]
+            )]
+        );
+    }
+
+    #[test]
     fn a_non_canonical_name_is_reported_not_skipped() {
         let r = check(&[], &["docs/v1.2-notes.md", "docs/Ünïcode Notes.md"]);
         assert_eq!(r.in_space, 2);

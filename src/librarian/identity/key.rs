@@ -1,7 +1,9 @@
 //! The document key: the lowercase filename stem of a markdown document.
 //!
 //! A `readme.md` takes the name of its folder (`docs/research/README.md` has
-//! the key `research`); a root-level readme has the key `readme`. The key must
+//! the key `research`); a root-level readme has the key `readme`. The one exception is a
+//! collection readme, `docs/boxes/<box>/<collection>/readme.md`, whose key is
+//! `<box>-<collection>`. The key must
 //! match `^[a-z0-9]+(-[a-z0-9]+)*$` and must not be exactly 16 hex characters
 //! (the shape of a repo id). A path that cannot give such a key is an error:
 //! this module never guesses or folds a key.
@@ -137,14 +139,37 @@ pub fn key_of(rel_path: &str) -> Result<Key, KeyError> {
         return Err(KeyError::NotMarkdown(rel_path.to_string()));
     };
     let key = if is_folder_index(rel_path) {
-        match parts.len().checked_sub(2).and_then(|i| parts.get(i)) {
-            Some(folder) => folder.to_ascii_lowercase(),
-            None => stem,
+        match collection_readme_parts(&parts) {
+            // `docs/boxes/<box>/<collection>/readme.md` is `<box>-<collection>`: two
+            // collections of one name in two boxes keep distinct readme keys.
+            Some((box_dir, collection_dir)) => format!(
+                "{}-{}",
+                box_dir.to_ascii_lowercase(),
+                collection_dir.to_ascii_lowercase()
+            ),
+            None => match parts.len().checked_sub(2).and_then(|i| parts.get(i)) {
+                Some(folder) => folder.to_ascii_lowercase(),
+                None => stem,
+            },
         }
     } else {
         stem
     };
     Key::checked(rel_path, key)
+}
+
+/// The box and collection folder names when `parts` is exactly
+/// `docs/boxes/<box>/<collection>/<readme>`; `None` for any other shape.
+///
+/// The root is the literal of `lifecycle::layout::BOXES_DIR`; identity sits below lifecycle, so
+/// it cannot import it, and a test pins the two together.
+fn collection_readme_parts(parts: &[String]) -> Option<(&str, &str)> {
+    match parts {
+        [docs, boxes, box_dir, collection_dir, _readme] if docs == "docs" && boxes == "boxes" => {
+            Some((box_dir, collection_dir))
+        }
+        _ => None,
+    }
 }
 
 #[cfg(test)]
@@ -199,6 +224,38 @@ mod tests {
         );
         assert!(is_folder_index("x/ReadMe.md"));
         assert!(!is_folder_index("x/readme-notes.md"));
+    }
+
+    #[test]
+    fn a_collection_readme_under_docs_boxes_takes_box_dash_collection() {
+        let k = |p: &str| key_of(p).unwrap().as_str().to_string();
+        assert_eq!(k("docs/boxes/quality/bugs/readme.md"), "quality-bugs");
+        assert_eq!(k("docs/boxes/quality/readme.md"), "quality");
+        assert_eq!(k("docs/boxes/quality/bugs/2026-11-24-x.md"), "2026-11-24-x");
+        assert_eq!(k("docs/research/readme.md"), "research");
+        // Spelling: case and separators read as `components` reads them.
+        assert_eq!(k(r"docs\boxes\Quality\Bugs\README.md"), "quality-bugs");
+        // Only exactly docs/boxes/<b>/<c>/readme.md joins: deeper, shallower or elsewhere keep
+        // the folder-name rule.
+        assert_eq!(k("docs/boxes/readme.md"), "boxes");
+        assert_eq!(k("docs/boxes/quality/bugs/sub/readme.md"), "sub");
+        assert_eq!(k("other/docs/boxes/quality/bugs/readme.md"), "bugs");
+        assert_eq!(k("docs/boxes/quality/bugs/notes.md"), "notes");
+    }
+
+    #[test]
+    fn a_joined_readme_key_is_refused_by_the_same_rules_as_every_key() {
+        let e = key_of("docs/boxes/quality/Bad_Name/readme.md").unwrap_err();
+        assert!(matches!(e, KeyError::NonCanonical { .. }), "{e:?}");
+        let e = key_of("docs/boxes/quality/bad name/readme.md").unwrap_err();
+        assert!(matches!(e, KeyError::NonCanonical { .. }), "{e:?}");
+        // A join of two plain names is a plain key.
+        assert_eq!(
+            key_of("docs/boxes/aaaaaaaa/bbbbbbbb/readme.md")
+                .unwrap()
+                .as_str(),
+            "aaaaaaaa-bbbbbbbb"
+        );
     }
 
     #[test]
