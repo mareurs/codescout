@@ -363,7 +363,7 @@ rediscover.
 ### Evidence, 2026-08-16 — the missing primitive is *await*, not *background*
 
 Measured over the live-DB corpus (21,638 calls, `user_version >= 2`); full working in
-`docs/trackers/2026-08-15-tool-usage-investigation.md` § History → 2026-08-16.
+`docs/trackers/archive/2026-08-15-tool-usage-investigation.md` § History → 2026-08-16.
 
 **This proposal is narrower than it looks.** Latency is one tool: of 1,455 calls over 10s,
 **1,425 are `run_command`**, and all 31 calls over 120s are. No other tool reaches 30s more than
@@ -974,7 +974,7 @@ run first. **The substrate check above is incomplete. Read this before acting on
 `docs/superpowers/specs/2026-07-17-tracker-entry-graph-stage2-design.md` is a design for
 exactly this problem, with an *Identity model* section, closing TMR-1 ("entries, not files,
 are the graph nodes, with globally unique entry IDs") and TMR-7 ("edges captured at write
-time") of `docs/trackers/tracker-management-redesign.md`.
+time") of `docs/trackers/archive/tracker-management-redesign-2026-11-24.md`.
 
 And it is **not just a design**. The live `artifact` tool schema shows `append_entry`
 accepts a `cites` parameter whose refs may be "a 16-hex artifact id, a `<slug>:<local>`
@@ -1676,7 +1676,7 @@ against total fires before writing any code. The base arm is a query.
 > | `release-promotion-session-log.md` | yes — `## Resume — round 9, written 2026-08-07. Supersedes rounds 2-8` | dated, so legible even if facts moved |
 > | `run-command-pipeline.md` | **no** | **yes** — routed to a rejected strategy (`design-backlog-session-log:F-3`) |
 > | `capability-proposals.md` (CAP-7) | **no** | **yes** — *"Next: check 1"* while its own status block shows check 1 shipped |
-> | `gate-contract-consolidation.md` | **no** | **yes** — step 1 routes to `codescout-ae` at `uds:…/803654.sock`; **pid 803654 is dead** |
+> | `gate-contract-consolidation-2026-11-24.md` | **no** | **yes** — step 1 routes to `codescout-ae` at `uds:…/803654.sock`; **pid 803654 is dead** |
 > | `archive/output-form-text-compaction.md` | n/a — archived; historical by location | n/a |
 >
 > **0 of 5 with a marker were misleading. 3 of 3 without one were stale.** For n=8 that is as
@@ -1698,7 +1698,7 @@ against total fires before writing any code. The base arm is a query.
 > capability. **Not written unilaterally** — the guide is read by every session in this checkout.
 >
 > **One live defect found while measuring, left for its owner:**
-> `gate-contract-consolidation.md`'s Resume step 1 routes to a socket whose pid is dead.
+> `gate-contract-consolidation-2026-11-24.md`'s Resume step 1 routes to a socket whose pid is dead.
 > `codescout-ae` may still exist under another pid — a dead pid is not a dead session
 > (`CLAUDE.md` § *Reaching a Peer Session*) — so this is reported, not repaired, and not
 > attributed.

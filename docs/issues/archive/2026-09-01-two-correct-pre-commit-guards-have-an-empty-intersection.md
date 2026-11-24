@@ -32,7 +32,7 @@ the other with no path between them that does not involve a human choreography o
 **This file was itself blocked by the defect it describes, and that is the worked example.**
 Filing it means adding an 18th member to `IC-17` and bumping that cluster's count — and on
 2026-09-01 the count lived in `docs/trackers/issue-clusters.md` while a peer was mid-edit in it,
-and the run's rulings lived in `docs/trackers/sdd-ruling-log.md` while a *different* peer was
+and the run's rulings lived in `docs/trackers/archive/sdd-ruling-log-2026-11-24.md` while a *different* peer was
 mid-edit in that. Two files, two owners, neither splittable by pathspec. Cost: two cross-session
 round-trips (`codescout-3e` landed `5e5383e3`, `codescout-8a` landed `c00e383b`) before a single
 line of this could be staged. Nothing here was hard; the coupling was.

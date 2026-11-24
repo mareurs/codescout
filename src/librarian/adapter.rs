@@ -2799,7 +2799,7 @@ mod tests {
             "violations": [
                 {"check": "abs_path_must_be_absolute", "path": "src/main.rs"},
                 {"check": "entry_cited_from_outside_but_undeclared",
-                 "path": "docs/trackers/statement-validity-session-log.md"},
+                 "path": "docs/trackers/archive/statement-validity-session-log.md"},
             ]
         })));
         assert!(!names_tracker_path(&json!({

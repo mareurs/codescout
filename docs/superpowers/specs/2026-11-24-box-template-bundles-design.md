@@ -119,8 +119,8 @@ file for writing (`harness.md`, "Add a verb").
 ```
 
 The bundle mirrors the box's scripts folder, with `readme.md` added. So a test finds its verb at
-`Path(__file__).parent.parent / "<verb>.py"` and its key or template name at
-`Path(__file__).parent.parent.name`, the same in the bundle and in the box. Every `*.py` directly in
+`Path(__file__).resolve().parent.parent / "<verb>.py"` and its key or template name at
+`Path(__file__).resolve().parent.parent.name`, the same in the bundle and in the box. Every `*.py` directly in
 the bundle is a verb; `readme.md` is the one file that is not copied to the scripts folder.
 
 - The bundle's name is its folder name. `readme.md` is the one required file.
@@ -128,8 +128,10 @@ the bundle is a verb; `readme.md` is the one file that is not copied to the scri
   (taken out of `extra`, not passed to the box as a template field). A template without `version`
   is version 1, and the answer says so in one line (IRON LAW 6).
 - The folder is the one format (my call, after the builder check: anti-goal 3). A `<name>.md` in
-  `.codescout/templates/` is listed as broken, with the remedy "move it to `<name>/readme.md`". The
-  repository's own `adr.md` moves to `adr/readme.md` in the same change.
+  `.codescout/templates/` is listed as broken. With no good `<name>/` folder beside it, the remedy is the
+  exact command `git mv .codescout/templates/<name>.md .codescout/templates/<name>/readme.md`, and the
+  stray file claims its name. With a good `<name>/` folder beside it, the folder stays the template and the
+  stray file is told to be deleted. The repository's own `adr.md` moves to `adr/readme.md` in the same change.
 
 ### `box new`
 
@@ -166,7 +168,7 @@ text substitution happens in copied code. The test lands inside the box's script
 ```
 .codescout/scripts/<key>/
   <verb>.py
-  tests/test_<verb>.py   # the key is Path(__file__).parent.parent.name
+  tests/test_<verb>.py   # the key is Path(__file__).resolve().parent.parent.name
 ```
 
 This becomes a rule of the product, not of one repository: every verb has a test, `box new` refuses
@@ -225,6 +227,20 @@ the inbox shape appears (move it to the built-ins or a shared repository); someo
 user-level templates folder; or a migration needs codescout's help to rewrite verbs or move a box.
 **Confidence:** medium. The format and the copy model are high; how a copied test finds its key is
 the least proven part.
+
+## IRON LAW costs
+
+CLAUDE.md asks a design that adds a surface, a mode or a format to name the laws it costs. This design adds a mode (the path form), a format (the bundle), a schema key and one line in the open view. The final review of the branch gave these verdicts.
+
+1. **Simplicity: small cost, worth it.** The path form is a second way to name a template, beside the name. It is not a second method: a name is a registered folder, a path is not. The alternative, register and then make, costs a verb and two calls. The change also leaves one template format and one test location where the repository had a file format and a `tests/` layout.
+2. **Natural for an agent: small cost.** `./recon` is what an agent guesses. A bare folder name is read as a template name, and the refusal then names `./<name>` as the call to make.
+3. **Known patterns: no cost.** Name versus path is the shell's own rule. A bundle is a package with a `tests/` folder. The copy is scaffolding, and the undo is a rollback.
+4. **Token economy: small cost.** Every box that carries `template:` gains one line in its open view, about 25 bytes. `NEW_USAGE`, the "Making a box" section and the answer of `box new` grew. Each stays short.
+5. **Few turns: no cost.** One call makes the box, its verbs and their tests.
+6. **Lenient: a real cost, in three places.** (a) A readable `<name>.md` is refused: the folder is the one format (anti-goal 3). The refusal gives the exact `git mv` command, or, when a good folder of that name exists, tells the agent to delete the file. (b) A template folder without `readme.md` is not listed. (c) Any link among the folders of the copy is refused, because the make can neither vouch for nor undo a write through it. The law also holds in one place: a missing `version` is taken as 1, and the answer says so in one line.
+7. **Known by name: small cost.** Part of the harness text lists steps where a goal and a done-condition would do.
+
+Open question for the operator: law 6 argues for listing a template folder without `readme.md` as broken, with the remedy, so that `box new <name>` does not say only "no template named". It costs one branch and one test. It is not in this change.
 
 ## Sharing
 

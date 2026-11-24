@@ -2,6 +2,7 @@
 status: done
 done_evidence: '2026-11-04 audit (context-injection-session-log:F-19): rendezvous_active (cb6e884ee), re_arm(PROJECT_SCOPED) at config/mod.rs + server.rs, split tests (241c6cd22), workspace-state guide updated'
 ---
+
 # Guide Ledger Phase C — Re-arm and Opener Predicates Implementation Plan
 
 > **For agentic workers:** REQUIRED SUB-SKILL: Use superpowers:subagent-driven-development (recommended) or superpowers:executing-plans to implement this plan task-by-task. Steps use checkbox (`- [ ]`) syntax for tracking.
@@ -563,7 +564,7 @@ which costs one bootstrap re-send per reconnect and avoids persisting a root." -
 ### Task 5: The guide, and the residuals
 
 **Files:**
-- Modify: `src/prompts/guides/workspace-state.md`, `docs/trackers/2026-08-18-guide-ledger-residuals.md`
+- Modify: `src/prompts/guides/workspace-state.md`, `docs/trackers/archive/2026-08-18-guide-ledger-residuals-2026-11-24.md`
 - Test: `cargo test --lib prompts`
 
 **Interfaces:** consumes everything; produces nothing.
@@ -578,7 +579,7 @@ Three whole-corpus invariants iterate every guide body. Find them by grepping fo
 
 - [ ] **Step 1: Update the guide.** Storage/identity sentences are already correct from Phase B; change the activation-semantics sentence only.
 - [ ] **Step 2: Run `cargo test --lib prompts`.** Report the invariant names and results.
-- [ ] **Step 3: Update the residuals tracker.** `docs/trackers/2026-08-18-guide-ledger-residuals.md` carries entries that Phase C closes. Read it, mark what this phase resolved, and leave the rest with their reasons intact. Do not invent new entries.
+- [ ] **Step 3: Update the residuals tracker.** `docs/trackers/archive/2026-08-18-guide-ledger-residuals-2026-11-24.md` carries entries that Phase C closes. Read it, mark what this phase resolved, and leave the rest with their reasons intact. Do not invent new entries.
 - [ ] **Step 4: Gate and commit** with an explicit pathspec.
 
 ---

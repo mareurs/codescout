@@ -13,7 +13,7 @@ closed: 2026-08-18
 opened: 2026-08-17
 owner: marius
 related:
-- docs/trackers/2026-08-16-iron-law-gate-firing-audit.md
+- docs/trackers/archive/2026-08-16-iron-law-gate-firing-audit.md
 severity: low
 ---
 
@@ -318,7 +318,7 @@ Gate at the fix commit `be2d7781`: `cargo fmt --check`, `clippy --workspace
 50 ignored.
 ## References
 
-- `docs/trackers/2026-08-16-iron-law-gate-firing-audit.md` — GF-3, the audit this is the
+- `docs/trackers/archive/2026-08-16-iron-law-gate-firing-audit.md` — GF-3, the audit this is the
   residue of.
 - `433100bd` — "fix(il3): stop blocking source reads outside the project" (the partial fix).
   Sibling gate work: `be4a679b` (`wc` returns a count, not content), `90c5aea1` (the

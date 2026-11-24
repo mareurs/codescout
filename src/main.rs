@@ -242,7 +242,7 @@ enum Commands {
     /// `git commit` line to run. In a box whose readme says `commit: batched`, all of these
     /// record the write instead and print `pending: committed at the end of the turn`;
     /// `codescout box flush` commits it. `decisions` and `timeline` also run with no key, over every box.
-    /// A box write is refused in a linked git worktree, unless the checkout opted in to the derived index and the box is not batched.
+    /// A box write is refused in a linked git worktree unless the checkout opted in to the derived index.
     /// `codescout box help` prints the card; `codescout box <key> help check` adds the first
     /// docstring line of `check.py`. A verb that is not a core verb runs the script
     /// `.codescout/scripts/<key>/<verb>.py` through `codescout py`; its exit code passes through,
@@ -251,9 +251,10 @@ enum Commands {
     /// `commit: new-entries`; `git config codescout.boxCommit false` forbids it in a checkout. Exit
     /// 1 when the commit step failed.
     ///
-    /// `codescout box new` lists the templates (built in, or a file `.codescout/templates/<name>.md`
+    /// `codescout box new` lists the templates (built in, or a folder `.codescout/templates/<name>/`
     /// of the repository); `codescout box new <template> <key> --title "<title>"` makes the box and
-    /// prints the commit line. `codescout box new -h` prints its usage.
+    /// prints the commit line; `<template>` is a name, or the path of a template folder
+    /// (`./recon`). `codescout box new -h` prints its usage.
     ///
     /// `codescout box flush [--session <id>] [--json]` commits the entries this session wrote in
     /// batched boxes (`commit: batched`), in one commit, and the entries of sessions that are gone.

@@ -33,9 +33,10 @@
 //! is refused in one line ([`root::refusal`]). Their usage row has a `null` key. A
 //! repository with no root ledger refuses a moved core verb with the command that makes it.
 //!
-//! `codescout box new` lists the templates, built in or files `.codescout/templates/<name>.md` of
-//! the repository; `codescout box new <template> <key> --title "<title>"` writes the readme of a
-//! box from one and prints the commit line. The box owns its readme from then on.
+//! `codescout box new` lists the templates, built in or folders `.codescout/templates/<name>/` of
+//! the repository; `codescout box new <template> <key> --title "<title>"` takes a template folder
+//! by name or by path, copies its verbs and their tests into the repository, writes the readme of
+//! a box from it and prints the commit line. The box owns the copies from then on.
 //!
 //! Exit codes: `0` shown, `2` not shown (a `NOT SHOWN — <reason>` line, as on `codescout
 //! hot-view`) or a refusal (a `NOT DONE — <reason>` line). A verb's own exit code passes through.
@@ -2306,11 +2307,11 @@ mod tests {
     fn box_new_lists_a_repository_template_and_a_broken_one_and_still_exits_0() {
         let r = Repo::new();
         r.write(
-            ".codescout/templates/notes.md",
+            ".codescout/templates/notes/readme.md",
             "---\nlifetime: ledger\nsingleton: true\nsummary: repo notes\nentry_kinds: [note]\nstatuses: {open: open, done: terminal}\ninitial_status: open\nkey_style: dated\n---\n\n# {title}\n",
         );
         r.write(
-            ".codescout/templates/broken.md",
+            ".codescout/templates/broken/readme.md",
             "---\nsummary: no lifetime\n---\n",
         );
         let out = call(&r, Some("new"), None, &[], false, false);
@@ -2326,7 +2327,7 @@ mod tests {
                 && notes.contains("one per repository"),
             "{notes}"
         );
-        assert!(out.stdout.contains("broken: broken.md: "), "{}", out.stdout);
+        assert!(out.stdout.contains("broken: broken/: "), "{}", out.stdout);
         assert!(out.stdout.contains("worklog"));
     }
 
@@ -2352,10 +2353,10 @@ mod tests {
     fn box_new_json_object_carries_every_field_of_a_repository_template() {
         let r = Repo::new();
         r.write(
-            ".codescout/templates/notes.md",
+            ".codescout/templates/notes/readme.md",
             "---\nlifetime: ledger\nsingleton: true\nsummary: repo notes\nentry_kinds: [note]\nstatuses: {open: open, done: terminal}\ninitial_status: open\nkey_style: dated\n---\n\n# {title}\n",
         );
-        r.write(".codescout/templates/broken.md", "no header\n");
+        r.write(".codescout/templates/broken/readme.md", "no header\n");
         let v = parse(&call(&r, Some("new"), None, &[], false, true));
         let notes = v["templates"]
             .as_array()
@@ -2367,7 +2368,7 @@ mod tests {
         assert_eq!(notes["singleton"], true);
         assert_eq!(notes["summary"], "repo notes");
         assert_eq!(notes["origin"], "repo");
-        assert_eq!(v["broken"][0]["file"], "broken.md");
+        assert_eq!(v["broken"][0]["entry"], "broken/");
         assert!(v["broken"][0]["reason"].as_str().unwrap().len() > 3, "{v}");
     }
 

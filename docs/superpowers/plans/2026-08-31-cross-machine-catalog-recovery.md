@@ -28,8 +28,8 @@
 | `docs/trackers/provenance-subsystem.md` | `e12cd7e0060ed9b8` |
 | `docs/trackers/tool-usage-patterns.md` | `f2ecdd76a6189efb` |
 | `docs/research/README.md` | `5086e3c7c0b9d83c` |
-| `docs/trackers/fable-tuning-findings.md` | `35de33286cd34f87` |
-| `docs/trackers/resume-cross-machine-catalog-restore.md` | `f4923e5e894de62f` |
+| `docs/trackers/archive/fable-tuning-findings.md` | `a54abaec32f18717` |
+| `docs/trackers/archive/resume-cross-machine-catalog-restore.md` | `ab006d43b05f72ca` |
 
 ## File Structure
 
@@ -38,7 +38,7 @@
 | `docs/trackers/archive/provenance-subsystem-recovered-entries.md` | **Create.** The durable record of all 38 recovered `PV` rows. This is the artifact that makes `CM-2` non-recurring. | 1 |
 | `docs/augmentations/docs-trackers-provenance-subsystem.yaml` | **Modify.** Widen the `status` enum to admit `superseded`. | 2 |
 | `docs/trackers/provenance-subsystem.md:1044-1047` | **Modify.** Replace `PV-9`'s and `PV-11`'s authored titles with their canonical text, installed verbatim. | 5 |
-| `docs/trackers/resume-cross-machine-catalog-restore.md` | **Modify.** Correct `CM-1`, close `CM-2`, update `CM-3`. | 6 |
+| `docs/trackers/archive/resume-cross-machine-catalog-restore.md` | **Modify.** Correct `CM-1`, close `CM-2`, update `CM-3`. | 6 |
 | Both hosts' `catalog.db` | **Modify.** Params only, via the CLI. Not a tracked file. | 2, 3, 4 |
 
 ## Pre-flight (run once, before Task 1) `[BOTH]`
@@ -595,7 +595,7 @@ artifact_event(action="create", artifact_id="f2ecdd76a6189efb", kind="note",
 ### Task 4: Unblock and apply the last two sidecar shapes `[BOTH]`
 
 **Files:**
-- Modify: both hosts' `catalog.db` (params for `5086e3c7c0b9d83c`, `35de33286cd34f87`)
+- Modify: both hosts' `catalog.db` (params for `5086e3c7c0b9d83c`, `a54abaec32f18717`)
 
 **Interfaces:**
 - Consumes: nothing from earlier tasks.
@@ -633,7 +633,7 @@ schema now requires; the desktop's rows predate it. Same relationship holds for
 ```bash
 SP=/tmp/claude-1000/-home-marius-work-claude-codescout/scratchpad
 ssh marius@192.168.1.162 "sqlite3 ~/.local/share/librarian/catalog.db \"SELECT json_object('entries', json_extract(g.params,'\\\$.entries')) FROM artifact_augmentation g JOIN artifact a ON a.id=g.artifact_id WHERE a.abs_path LIKE '%/codescout/docs/research/README.md';\"" > $SP/readme-entries.json
-ssh marius@192.168.1.162 "sqlite3 ~/.local/share/librarian/catalog.db \"SELECT json_object('findings', json_extract(g.params,'\\\$.findings')) FROM artifact_augmentation g JOIN artifact a ON a.id=g.artifact_id WHERE a.abs_path LIKE '%/codescout/docs/trackers/fable-tuning-findings.md';\"" > $SP/fable-findings.json
+ssh marius@192.168.1.162 "sqlite3 ~/.local/share/librarian/catalog.db \"SELECT json_object('findings', json_extract(g.params,'\\\$.findings')) FROM artifact_augmentation g JOIN artifact a ON a.id=g.artifact_id WHERE a.abs_path LIKE '%/codescout/docs/trackers/archive/fable-tuning-findings.md';\"" > $SP/fable-findings.json
 python3 -c "import json;print('entries',len(json.load(open('$SP/readme-entries.json'))['entries']))"
 python3 -c "import json;print('findings',len(json.load(open('$SP/fable-findings.json'))['findings']))"
 ```
@@ -644,7 +644,7 @@ Expected: `entries 15`, `findings 18`.
 
 ```
 artifact_augment(id="5086e3c7c0b9d83c", merge=true, params_path="/tmp/claude-1000/-home-marius-work-claude-codescout/scratchpad/readme-entries.json")
-artifact_augment(id="35de33286cd34f87", merge=true, params_path="/tmp/claude-1000/-home-marius-work-claude-codescout/scratchpad/fable-findings.json")
+artifact_augment(id="a54abaec32f18717", merge=true, params_path="/tmp/claude-1000/-home-marius-work-claude-codescout/scratchpad/fable-findings.json")
 ```
 
 Expected: `"ok"` from each.
@@ -666,7 +666,7 @@ PY
 ./target/release/codescout artifact-augment 5086e3c7c0b9d83c --merge \
   --prompt @$SP/readme.prompt --render-template @$SP/readme.render \
   --params-schema @$SP/readme.schema 2>&1 | tail -1
-./target/release/codescout artifact-augment 35de33286cd34f87 --merge \
+./target/release/codescout artifact-augment a54abaec32f18717 --merge \
   --prompt @$SP/fable.prompt --render-template @$SP/fable.render \
   --params-schema @$SP/fable.schema 2>&1 | tail -1
 ```
@@ -805,7 +805,7 @@ title byte-for-byte instead of keeping the approximation.
 ### Task 6: Correct the CM ledger `[DESKTOP]`
 
 **Files:**
-- Modify: `docs/trackers/resume-cross-machine-catalog-restore.md`
+- Modify: `docs/trackers/archive/resume-cross-machine-catalog-restore.md`
 
 **Interfaces:**
 - Consumes: Tasks 1–5 (cites the companion path, the 68-row parity, the title fix).
@@ -814,7 +814,7 @@ title byte-for-byte instead of keeping the approximation.
 - [ ] **Step 1: Record the baseline**
 
 ```bash
-grep -n 'permanently\|no provenance anywhere\|only invention' docs/trackers/resume-cross-machine-catalog-restore.md
+grep -n 'permanently\|no provenance anywhere\|only invention' docs/trackers/archive/resume-cross-machine-catalog-restore.md
 ```
 
 Expected: hits in `CM-1` and the `CM-2` heading — the three claims this task retires.
@@ -824,10 +824,10 @@ Expected: hits in `CM-1` and the `CM-2` heading — the three claims this task r
 `CM-2`'s `Status:` is `open` and `Valid: invariant`. The invariant is false, so
 both change. Note the heading itself says "permanently" and must change too.
 
-> **Annotated 2026-08-31, then corrected.** The final-review fix wave appended `— RETRACTED 2026-08-31` to the heading these selectors name, so neither `"heading"` value below matches the file's text exactly any more. **They would nonetheless still resolve.** Probed live rather than assumed: `artifact(action="get", id="f4923e5e894de62f", heading="## CM-2 — provenance-subsystem is missing 38 rows, permanently")` — the unsuffixed text — returns the CM-2 section, because heading resolution is fuzzy and `apply_body_edits` shares `edit_markdown`'s matcher (`src/librarian/tools/update.rs:260-283`). So this is text drift, **not** an instance of the by-text-reference class that actually breaks. Kept verbatim as the record of what the plan asked for. The first draft of this note asserted the selectors were stale and would fail; that assertion was untested and wrong, and is left visible here because an annotation correcting an overclaim should not quietly become another one.
+> **Annotated 2026-08-31, then corrected.** The final-review fix wave appended `— RETRACTED 2026-08-31` to the heading these selectors name, so neither `"heading"` value below matches the file's text exactly any more. **They would nonetheless still resolve.** Probed live rather than assumed: `artifact(action="get", id="ab006d43b05f72ca", heading="## CM-2 — provenance-subsystem is missing 38 rows, permanently")` — the unsuffixed text — returns the CM-2 section, because heading resolution is fuzzy and `apply_body_edits` shares `edit_markdown`'s matcher (`src/librarian/tools/update.rs:260-283`). So this is text drift, **not** an instance of the by-text-reference class that actually breaks. Kept verbatim as the record of what the plan asked for. The first draft of this note asserted the selectors were stale and would fail; that assertion was untested and wrong, and is left visible here because an annotation correcting an overclaim should not quietly become another one.
 
 ```
-artifact(action="update", id="f4923e5e894de62f", patch={"body_edits": [
+artifact(action="update", id="ab006d43b05f72ca", patch={"body_edits": [
  {"heading": "## CM-2 — provenance-subsystem is missing 38 rows, permanently",
   "action": "edit",
   "old_string": "**Status:** open\n**Valid:** invariant",
@@ -842,7 +842,7 @@ artifact(action="update", id="f4923e5e894de62f", patch={"body_edits": [
 - [ ] **Step 3: Correct `CM-1`'s factual premise without overturning its judgement**
 
 ```
-artifact(action="update", id="f4923e5e894de62f", patch={"body_edits": [
+artifact(action="update", id="ab006d43b05f72ca", patch={"body_edits": [
  {"heading": "## CM-1 — 13 trackers still unaugmented, by decision, not by omission",
   "action": "edit",
   "old_string": "Five of the 13 have **no provenance anywhere**",
@@ -853,7 +853,7 @@ artifact(action="update", id="f4923e5e894de62f", patch={"body_edits": [
 - [ ] **Step 4: Update `CM-3`**
 
 ```
-artifact(action="update", id="f4923e5e894de62f", patch={"body_edits": [
+artifact(action="update", id="ab006d43b05f72ca", patch={"body_edits": [
  {"heading": "## CM-3 — four PV rows have no defining heading", "action": "edit",
   "old_string": "**Valid:** dated 2026-08-28",
   "new_string": "**Valid:** dated 2026-08-31\n\n**Update 2026-08-31.** The AUTHORED titles this entry describes were replaceable after all — PV-9's and PV-11's canonical titles were in the desktop catalog. Both were replaced with the canonical text byte-for-byte: PV-9's authored text asserted a materially different claim, and PV-11's authored text merely *approximated* the canonical (missing the `RESOLVED — ` prefix, `NOT` lowercased) — a substance match discovered in fix round 1 not to license a `RECOVERED-VERBATIM` label, so it too was replaced rather than kept and re-labelled. The VERBATIM/AUTHORED/DERIVED distinction this entry introduced is what made both divergences findable, and it stays."}
@@ -863,10 +863,10 @@ artifact(action="update", id="f4923e5e894de62f", patch={"body_edits": [
 - [ ] **Step 5: Verify all three corrections landed**
 
 ```bash
-grep -c 'Status:\*\* fixed 2026-08-31' docs/trackers/resume-cross-machine-catalog-restore.md
-grep -c 'Correction 2026-08-31 — the premise below is false' docs/trackers/resume-cross-machine-catalog-restore.md
-grep -c 'Update 2026-08-31' docs/trackers/resume-cross-machine-catalog-restore.md
-grep -c 'Superseded Next:' docs/trackers/resume-cross-machine-catalog-restore.md
+grep -c 'Status:\*\* fixed 2026-08-31' docs/trackers/archive/resume-cross-machine-catalog-restore.md
+grep -c 'Correction 2026-08-31 — the premise below is false' docs/trackers/archive/resume-cross-machine-catalog-restore.md
+grep -c 'Update 2026-08-31' docs/trackers/archive/resume-cross-machine-catalog-restore.md
+grep -c 'Superseded Next:' docs/trackers/archive/resume-cross-machine-catalog-restore.md
 ```
 
 Expected: `1` from each of the four.
@@ -922,7 +922,7 @@ were correct on the evidence available to them.
 Co-Authored-By: Claude Opus 5 (1M context) <noreply@anthropic.com>
 EOF
 git status --short
-git add docs/trackers/resume-cross-machine-catalog-restore.md
+git add docs/trackers/archive/resume-cross-machine-catalog-restore.md
 git commit -F $SP/msg.txt
 ```
 

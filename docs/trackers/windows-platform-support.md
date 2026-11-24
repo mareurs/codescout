@@ -22,8 +22,8 @@ Living index of Windows-platform issues for codescout: what is broken, fixed,
 mitigated, or deferred when running the MCP server + test suite on Windows. The
 primary driver is a locked-down VDI whose EDR/AV injects into spawned processes
 and stalls them. This tracker is the durable cross-session **map**; per-incident
-detail lives in `docs/issues/` bug files, which get archived once their fix ships
-to master — the tracker outlives them.
+detail lives in `docs/issues/` bug files, which get archived once their fix is
+verified — the tracker outlives them.
 
 ## Scope & boundary
 
@@ -55,6 +55,9 @@ to master — the tracker outlives them.
 - **build-install** — building / reloading the live binary on Windows.
 - **test-portability** — unit/integration tests that bake in Unix assumptions.
 - **companion** — codescout-companion plugin (cross-repo) surfaced on Windows.
+- **retrieval-stack** — embedding / semantic-search stack choices on Windows.
+- **ci** — the Windows CI lanes (MSVC on `windows-latest`, windows-gnu cross under wine).
+- **tooling** — third-party dev tooling on the Windows host (language servers, shims).
 
 ## Issue index
 
@@ -109,12 +112,11 @@ to master — the tracker outlives them.
 ## Per-issue detail
 
 One section per WIN-N, and its only job is to **define the token**: `link_scan` derives a
-citable definition from a `## <ID> — <title>` heading and from nothing else, so before this
-section existed all 129 external citations of WIN-N resolved to nothing (measured 2026-08-18,
-`docs/issues/archive/2026-08-18-an-index-row-satisfies-the-drift-check-but-defines-no-citable-token.md`).
+citable definition from a `## <ID> — <title>` heading and from nothing else, so a WIN-N with only a
+table row cannot be cited
+(`docs/issues/archive/2026-08-18-an-index-row-satisfies-the-drift-check-but-defines-no-citable-token.md`).
 Kept deliberately terse — the table above holds the full account; these are the landing spots a
-citation needs. Written from the **table**, not from `params`, because the two had diverged: see
-§ History 2026-08-18.
+citation needs.
 
 ### WIN-1 — run_command spawn hang and cmd.exe quote mangling
 `process-spawn` · **fixed** · 2026-06-08 · `docs/issues/archive/2026-06-08-windows-run-command-child-process-hang.md`
@@ -290,44 +292,37 @@ What works now (post the VDI reliability stream, on `experiments`):
 
 ## Open items / next steps
 
-- **WIN-5** — LSP spawn-timeout under EDR: needs a `spawn_blocking` spec before
-  implementation. *(the only remaining open/deferred item)*
-- **Linux/CI compile of the cfg(unix) changes** — the WIN-3/WIN-6/WIN-11 + WIN-9
-  work was authored & tested only on Windows, where the `cfg(unix)` paths are
-  excluded from compilation. A static audit (2026-06-09) reviewed every
-  unix-only surface the Windows compiler skipped — `unix.rs::shell_command_configured`
-  (stdin=null add), peer `cfg(unix)` gating (no-op on Linux), `is_denied`
-  `normalize` (reduces to `to_path_buf` off-Windows), `inner.rs` foreground
-  `child_pgid`/`_child_pgid` branches, `build_windows_cmdline` (`pub`, no
-  dead-code lint), and `Cargo.toml` target-gating — and found **no Linux-compile
-  hazards** (no missing imports, dead-code lints, dangling refs to the removed
-  `shell_command` builder, or unbalanced cfg). Remaining gate is mechanical:
-  `cargo build` + `cargo clippy -- -D warnings` + `cargo test` on Linux must pass
-  before any cherry-pick of these commits to `master`.
+The Issue index holds each row's state; these are the rows not `fixed`.
 
-_WIN-9 and WIN-12 were fixed 2026-06-09 — see History._
+- **Open:** WIN-18 (EDR quarantines freshly built unsigned binaries), WIN-27 (pre-existing
+  failures in the wine suite), WIN-35 (Python LSP unusable on the Windows host).
+- **Deferred:** WIN-5 — LSP spawn timeout under EDR; needs a `spawn_blocking` spec before
+  implementation.
+- **Mitigated:** WIN-8, WIN-10, WIN-13, WIN-16, WIN-22, WIN-30, WIN-36, WIN-37.
 
-**2026-06-12 — Linux review session:**
-- ✅ **Linux compile-gate PASSED.** `cargo build` + `cargo clippy --all-targets -- -D warnings` + `cargo test` all green on Linux against the full vdi-windows stack (vs merge-base `0c84c1a4`). Sole test failure is the environmental live-reranker integration test (`reranker_returns_scores_in_input_order`), proven branch-independent (no `src/retrieval/` changes on this branch). The documented graduation blocker is cleared; the cfg(unix) surfaces (WIN-3/6/9/11/17) compile clean on Linux.
-- WIN-19 / WIN-20 / WIN-21 found & fixed (`vdi-windows 9cba50cb`). WIN-19/20 are cfg(windows) — verified by reasoning; compiler-gated on the VDI build (no mingw cross-toolchain on the Linux host). WIN-21 is Linux-checked.
-- **WIN-19 follow-up (`368aa9df`):** moved `lsp_binary_name_with` + its 5 tests from `cfg(windows) platform::windows` to `platform::mod` — now run on the Linux gate (lib 2685→2690), so WIN-19's `.exe`-first behavior is a running Linux test, not just reasoning. (The rust LSP mux that blocked this edit recovered after a rebuild + `/mcp` restart — the rebuilt binary carries the `cded34f0` orphaned-lock reap fix this branch predates.)
-- **Deferred minor review findings** (noticed 2026-06-12, not fixed — low/info): (1) `process_alive` uses `GetExitCodeProcess == STILL_ACTIVE(259)` — ambiguous if a child genuinely exits with code 259; `WaitForSingleObject(h,0)` is more robust. (2) No Windows process-*tree* kill — `terminate_process` kills only the cmd.exe PID (matches old taskkill `/F` without `/T`; relates to deferred WIN-5). (3) `is_denied` comparison stays case-sensitive — a non-canonicalized input with case variation could slip past on a case-insensitive Windows FS (pre-existing, narrow window).
-- **Branch divergence:** `vdi-windows` (30 ahead of merge-base) and `experiments` (10 ahead) have diverged; `experiments` carries the `src/lsp/manager.rs` / mux-single-owner refactor this branch predates. A graduation rebase will touch `src/lsp/manager.rs`. (Also: the rust LSP mux failed to spawn in this worktree — likely the orphaned-RocksDB-lock bug fixed on experiments by `cded34f0`, absent here.)
-**2026-06-12 (cont.) — rebased on `experiments`; MinGW+wine local Windows loop established:**
-- ✅ **Rebased `vdi-windows` onto `experiments`** (34 commits replayed, **zero conflicts**, linear). The feared semantic conflict in `src/lsp/manager.rs` (mux-single-owner refactor) did not materialize — `cargo build` + `clippy --all-targets -D warnings` + `cargo test` (2754 pass, 1 env reranker) all green post-rebase. Branch now 36 ahead of `experiments`; `origin/vdi-windows` divergent (force-push needed when sharing). The mux now spawns (rebase pulled in `cded34f0`).
-- ✅ **Local off-VDI Windows verification loop — `scripts/build-windows.sh`** (commit `154abbef`). MinGW-w64 + `x86_64-pc-windows-gnu` cross-compiles a valid PE32+ binary on Linux with default features (`ring`, vendored-libgit2, bundled SQLite, sqlite-vec, 9 tree-sitter grammars all link); wine then *executes* the test binaries. This **retires the "WIN-19/20 verified by reasoning only" caveat**: `win32_terminate_and_liveness` + `win32_liveness_false_for_dead_pid` (real `OpenProcess`/`TerminateProcess`/`GetExitCodeProcess`) and the WIN-19 `.exe`-first probe tests now PASS under wine. Cross-compile knobs are `CARGO_TARGET_*` env overrides, kept out of the committed `.cargo/config.toml` so the VDI native-gnu build is unaffected.
-- ✅ **First catch (`396bd62a`):** `is_test_runner_exe` (`src/lsp/manager.rs`, experiments-origin mux code) was dead in the windows non-test lib build (its sole caller is unix-only) — invisible to the Linux gate, surfaced by the gnu cross-compile. Fixed with `cfg_attr(windows, allow(dead_code))`.
-- ⚠️ **Follow-up (WIN-23) — test-code warning cluster:** the gnu *test* build shows ~7 platform-conditional warnings (unused `uri_to_path`, the `sneaky_link` symlink-test vars in `path_security`, etc.) — unix-only test helpers unused when test code compiles for windows. Harmless to the binary; would trip a gnu CI job running `cargo test`/clippy with `-D warnings`. **Cleaned in `8632093b`** — each item gated `#[cfg(unix)]` to match its (cfg-unix) consumer; the windows-gnu `cargo test` compile is now warning-clean, Linux gate unchanged (clippy `-D warnings` + 2697 lib tests pass). A `-D warnings` gnu CI gate is now unblocked.
-- **Next step — automate the gnu ABI:** CI already runs `cargo test` on `windows-latest` (**MSVC**) × {default, local-embed, no-features}, but **nothing automated tests the gnu ABI shipped to the EDR/VDI**. Options: add an `ubuntu-latest` cross-compile job (mingw + `scripts/build-windows.sh build`, optionally `+ wine` for tests), or register a self-hosted/VDI gnu runner. wine validates logic, not EDR — the VDI stays the EDR-realism gate.
-**2026-06-12 (cont.) — WIN-22: CrowdStrike kills local ONNX → remote embeddings.** Building the VDI with `local-embed*` downloads an **unsigned** `onnxruntime.dll`; CrowdStrike *quarantine-on-write* deletes it (the file-level WIN-18 vector), so semantic search silently drops to the SQL-`LIKE` lexical fallback. Resolution needs **no ONNX on the box**: default build (drop `local-embed*`) + `[embeddings].url` → corporate OpenAI-compatible endpoint (`RemoteEmbedder`) + **reindex** (embedding dimension changes from the 384-d local default). Runbook: [`configuration/embeddings-edr-windows.md`](../manual/src/configuration/embeddings-edr-windows.md). Constraints confirmed with user: file-quarantine (not runtime-kill), corporate embedding API reachable, semantic essential. candle (pure-Rust, no foreign DLL) stays the air-gapped fallback.
+**Known minor gaps, not filed (low/info):** (1) `process_alive` uses `GetExitCodeProcess ==
+STILL_ACTIVE(259)` (`src/platform/windows.rs`) — ambiguous if a child genuinely exits with code
+259; `WaitForSingleObject(h,0)` is more robust. (2) No Windows process-*tree* kill —
+`terminate_process` kills only the cmd.exe PID (relates to deferred WIN-5). (3) `is_denied`
+comparison stays case-sensitive — a non-canonicalized input with case variation could slip past on
+a case-insensitive Windows FS.
+
+**Verification loops.** Off the VDI, `scripts/build-windows.sh` cross-compiles the
+`x86_64-pc-windows-gnu` binary with MinGW-w64 and runs its tests under wine; CI runs the same lane
+(`windows-gnu` job in `.github/workflows/ci.yml`) next to `cargo test` on `windows-latest` (MSVC).
+wine validates logic, not EDR — the VDI stays the EDR-realism gate.
+
+**Embeddings under EDR (WIN-22).** A `local-embed*` build downloads an unsigned
+`onnxruntime.dll`, which CrowdStrike quarantines on write, so semantic search drops to the lexical
+fallback. On the VDI use the default build plus a remote `[embeddings].url` and reindex. Runbook:
+[`configuration/embeddings-edr-windows.md`](../manual/src/configuration/embeddings-edr-windows.md).
 ## Relationships
 
 - Spec: `docs/superpowers/specs/2026-06-08-vdi-reliability-hardening-design.md`
 - Plan: `docs/superpowers/plans/2026-06-08-vdi-reliability-hardening.md`
 - Session log: `docs/trackers/archive/vdi-reliability-session-log.md`
-- Bug files, all now archived (fixes verified; the label read "Active" until
-  2026-08-06, when a repo-wide archive-citation repoint made the contradiction
-  visible): `docs/issues/archive/2026-06-06-windows-lsp-binary-hardcoded-cmd-extension.md`,
+- Bug files, all archived (fixes verified):
+  `docs/issues/archive/2026-06-06-windows-lsp-binary-hardcoded-cmd-extension.md`,
   `docs/issues/archive/2026-06-08-windows-run-command-child-process-hang.md`,
   `docs/issues/archive/2026-06-09-windows-test-suite-preexisting-failures.md`
 - Archived CI-Windows bugs: `docs/issues/archive/2026-05-24-ci-windows-*.md`
@@ -338,271 +333,15 @@ When a Windows issue is found or its status changes:
 
 1. `doc(action="get", id="52451519052d207c", entry_filter={...})` — confirm it is not
    already tracked.
-2. `doc(action="append_entry", id="52451519052d207c", entry_collection="issues", id_prefix="WIN", entry={area, status, summary, ref, since}, anchor_heading="## Currently stable on Windows", title="<title>", body="<defining text>")` — the server assigns the next WIN-N atomically and writes its `WIN-N — <title>` section in the same call. To flip a status use `doc(action="update_entry", id="52451519052d207c", entry_collection="issues", entry_id="WIN-N", fields={status: "..."})`. **Never** `doc(action="augment", merge=true, augment={params:{issues:[...]}})`: RFC 7396 replaces the array wholesale, which took the sibling T-N queue from 19 entries to 1 on 2026-08-16.
+2. `doc(action="append_entry", id="52451519052d207c", entry_collection="issues", id_prefix="WIN", entry={area, status, summary, ref, since}, anchor_heading="## Currently stable on Windows", title="<title>", body="<defining text>")` — the server assigns the next WIN-N atomically and writes its `WIN-N — <title>` section under "## Per-issue detail" in the same call. That section is what makes the id citable (`link_scan` defines a token only from a heading); keep it short, the table carries the detail. To flip a status use `doc(action="update_entry", id="52451519052d207c", entry_collection="issues", entry_id="WIN-N", fields={status: "..."})`. **Never** `doc(action="augment", merge=true, augment={params:{issues:[...]}})`: RFC 7396 replaces the array wholesale.
    Never reuse or delete a WIN-N id. When a fix lands, flip `status` in place via
-   `update_entry` and cite the fixing commit (master-side SHA after cherry-pick)
-   in `ref`.
-3. Re-sync the "## Issue index" table above with the render_template columns.
-3b. **Add a `### WIN-N — <title>` section under "## Per-issue detail".** This is not optional and
-   it is not the table: `link_scan` defines an entry token *only* from a
-   `## <ID> — <title>` heading, so a WIN-N that exists only as a params row and a table row
-   **cannot be cited by anything** — every reference to it resolves to nothing, silently.
-   Measured 2026-08-18 before this ledger was backfilled: 129 citations of WIN-N from 27 other
-   files, all dead. Keep the section short; the table carries the detail. Confirm with
-   `librarian(action="doctor")` — `ledger_defines_nothing` / `entry_without_definition`.
+   `update_entry` and cite the fixing commit in `ref` (SHA and patch-id, `docs/RELEASE.md`).
+3. Re-sync the "## Issue index" table above by hand: this file declares no `snapshot_anchor`,
+   so no write re-renders it; `update_entry` warns with `snapshot_stale`, and
+   `librarian(action="doctor")` reports `snapshot_drift` / `entry_without_definition`.
 4. For a brand-new incident, also open a `docs/issues/<date>-<slug>.md` and cite
    it in `ref`.
 
 ## History
 
-### 2026-08-18 — every WIN-N given a defining heading; params found lagging the table
-
-All 35 entries (WIN-1…WIN-36, no WIN-31) now have a `### WIN-N — <title>` section under
-§ *Per-issue detail*. Before this the ledger defined **no** WIN token anywhere, so every one of
-the **129 citations of WIN-N from 27 other files** resolved to nothing. `link_scan` now
-materialises **22 artifact→artifact edges** into this tracker that did not exist, from
-`release-promotion-session-log.md` (32 citations), `reconnaissance-patterns.md`,
-`codescout-usage-frictions.md`, an ADR, two plans, two specs and ten archived bug files.
-`librarian(action="doctor")` no longer reports this ledger at all.
-
-**The sections were written from the table, not from `params`, because the two had diverged —
-and params was the stale one.** Measured while doing the backfill: `params.issues` holds 29
-rows ending at WIN-29, with WIN-28 and WIN-29 both `open`; the committed table holds 35 rows
-ending at WIN-36, with WIN-28 and WIN-29 `fixed` and full post-mortems, plus WIN-30, WIN-32,
-WIN-33, WIN-34, WIN-35 and WIN-36 that params has never carried. Generating the sections from
-params would have published two wrong statuses and silently omitted six entries.
-
-That direction of drift is worth naming, because the tooling watches the other one.
-`update_entry`'s `snapshot_stale` and `doctor`'s `snapshot_drift` both ask *"has the body kept
-up with params?"*. Here the body ran ahead and params fell behind, which only `append_entry`'s
-`warning` field notices, and only at the moment of an append. **Params for WIN-28…WIN-36 are
-still stale — this pass deliberately did not rewrite them**, because six long summaries plus two
-status flips is its own task and folding it into a heading backfill would have hidden it.
-
-**Why the damage was invisible until 2026-08-18, verified in `resolve.rs`.** `link_scan`'s
-dangling verdict is *prefix-gated*: `DefinitionIndex.known_prefixes` collects only prefixes with
-at least one definition **anywhere in the corpus**, and `prefix_is_known` suppresses the dangling
-report for any prefix that has none. Because this ledger defined no WIN token at all, `WIN` was
-not a known prefix, so all 129 broken citations were **not counted as dangling** — they were
-suppressed as if `WIN-24` were an ordinary uppercase-hyphen-number string in prose. The project's
-dangling total sat at 621 before this backfill and 621 after it, unchanged, because those
-citations were never in it. The only surface that ever saw this was `doctor`'s
-`ledger_defines_nothing`
-(`docs/issues/archive/2026-08-18-an-index-row-satisfies-the-drift-check-but-defines-no-citable-token.md`).
-
-### 2026-08-07 — WIN-30 half fixed, half mitigated; one of WIN-27's twelve unknown wine failures explained
-
-**The budget test is fixed, and is now a stronger test than before.**
-`cold_start_over_budget_returns_none_but_keeps_warming` moved to `#[tokio::test(start_paused =
-true)]`. Every wait it depends on is a tokio timer — `SlowStart`'s 200 ms `delay`,
-`client_within_budget`'s `timeout`, and the warm-up `sleep` — so auto-advance makes the schedule
-deterministic, jumping to the 50 ms budget rather than the 200 ms cold start. The second half of
-the change carries as much weight as the first: `std::time::Instant` is **not** virtualised under
-`start_paused`, so leaving it would have made the 150 ms ceiling trivially true at ~0 ms elapsed —
-non-flaky but vacuous. Switching to `tokio::time::Instant` turned that ceiling into an exact
-statement about the schedule. Verified by mutation: tightening it to 40 ms fails with elapsed
-sitting at the 50 ms budget, which proves both that the clock is virtual and that the assertion
-still discriminates. Result: `finished in 0.00s`, 25/25 consecutive passes, no wall-clock
-dependency left to flake.
-
-**The background-output test is mitigated, not fixed, and the bug file's prescribed fix was
-wrong.** WIN-30 was filed from CI log lines and said to replace a fixed wait with a bounded poll.
-The test already polled — 50 × 100 ms. Implementing the prescription would have been a no-op
-committed as a fix. The real defect was that `if let Ok(v) = out` **discarded the `Err` arm**, so a
-command that never ran and one still flushing both ended the loop with the same contentless
-message. The poll now keeps last stdout, last error, and an error count, and the bound went to
-15 s (proportionate to a suite taking 138 s on that runner).
-
-**That diagnostic paid for itself on its first run, and it closes a five-week-old unknown.** Run
-under wine locally, the test failed with:
-
-```
-background command output not captured within 15s (read errors: 0); last stdout: "Can't
-recognize 'py -c \"print('bg-ok', 2+2)\"' as an internal or external command, or batch
-script.\r\n"; last error: ""
-```
-
-Three readings. **wine has no Python launcher** — the failure is environmental, so the wine
-`--skip` is correct and permanent. **The background plumbing works under wine** — the buffer
-captured cmd's own error text, so spawn, capture, and the `type @bg_*` read path all function
-there; only the interpreter is absent. And therefore **this test leaves WIN-27's twelve-test "root
-cause unknown" wine cluster** (`docs/issues/archive/2026-07-02-windows-gnu-wine-20-test-failures.md`,
-whose Root cause still reads *"Unknown — under investigation"*). It was never a wine
-path-handling mystery.
-
-**The skip-list split is resolved with evidence, and left unchanged in effect.** WIN-30's Fix had
-called the split — skipped on wine, gating on MSVC — "the worst option". It is in fact justified:
-the two platforms genuinely differ in whether `py` exists. Skipped on wine, load-bearing on
-`windows-latest`, with the reasoning recorded in `.github/workflows/ci.yml` beside the flag. That
-comment also warns explicitly against the tempting next step of making the test self-skip when
-`py` is missing: a probe-gated early return would pass **vacuously** on `windows-latest` if the
-probe ever misfired, silently disarming the MSVC-CRT quote-mangling regression guard — the only
-place the test has any value. A permanently-skipped test on a platform that cannot run it costs
-nothing; a guard that quietly stops guarding costs everything it was protecting.
-
-Gate at the time of the change: `cargo fmt --check` clean, `cargo clippy --all-targets -D
-warnings` clean, **3515 tests / 0 failed**, and `scripts/build-windows.sh check --lib --tests`
-green for `x86_64-pc-windows-gnu` (0 errors) so the `#[cfg(windows)]` edit is known to compile.
-
-### 2026-08-07 — WIN-30 opened (two timing flakes turned a 15-job run red with no code defect)
-
-Run `31151333288` on `2d824f15` came back 13/15 with two single-test failures, one per Windows
-job, at the moment a 440-commit promotion was waiting on that gate. Re-running only the two
-failed jobs, unchanged, gave **15/15**.
-
-- **wine:** `lsp::budget_tests::cold_start_over_budget_returns_none_but_keeps_warming` —
-  `must not wait out the cold start`. The assertion allows **100 ms of real-time slack** (a
-  150 ms ceiling against a 50 ms budget) in a `#[tokio::test]` with no `start_paused`, even
-  though every sleep involved is a tokio timer and virtual time would make it deterministic.
-  Not on any `--skip` list, so this failure is new relative to WIN-27's baseline.
-- **windows-latest (MSVC):** `background_command_with_quotes_captures_output` —
-  `background command output not captured`. This one *is* in the wine job's `--skip` list, as
-  one of WIN-27's twenty, but `windows-latest` does not skip it. WIN-27 named
-  `validate_prune_request_gates` as "the one exception, also red on real Windows"; this makes
-  it the **second**. The split is the worst of both options — exempted where it was noticed,
-  load-bearing where it was not.
-
-**WIN-29's reopen trigger technically fired, and WIN-30 deliberately does not reopen it.**
-WIN-29 closed as a duplicate of WIN-28 under the condition *"Reopen only if the cross job ever
-fails a test `windows-latest` passes"* — which is literally what happened, since wine failed
-the budget test that MSVC passed. It is still not a cross-target defect: the test passed on an
-unchanged re-run, and a wall-clock assertion with 100 ms of margin failing under emulation is
-expected slowness, not a MinGW- or wine-specific code path. The genuine wine-specific signal is
-narrower and worth stating on its own terms — **emulation overhead makes tight real-time
-assertions unsafe on that job**, which is a property of the runner rather than of the target.
-So the trigger is refined rather than honoured as written: reopen WIN-29 only if wine fails a
-test MSVC passes **for a reason that survives a re-run**.
-
-Worth recording what these failures were *not*. Three other runs the same day reported
-run-level `failure` or `cancelled` while containing zero executed jobs (`steps=0`), during a
-GitHub Actions major outage. These two carried `steps=12`. The `steps` count is the only field
-that separates a scheduling outcome from a test outcome, and reading it is what kept three
-separate wrong conclusions off the record.
-
-### 2026-08-06 — WIN-28 + WIN-29 opened and closed same day; Windows fully green
-
-First CI run against a non-stale `experiments` in three weeks (the remote had been
-21 commits behind, so every prior verdict described code that no longer existed)
-surfaced nine real-Windows MSVC failures and a red `Windows-gnu cross`. Both are
-now fixed and the whole Windows matrix is green — run `31098286970` on `cd643d58`,
-14 of 15 jobs green overall.
-
-Three things worth carrying forward:
-
-- **None of the nine was a product defect.** Two assertions were failing against
-  *correct* implementations. Relaxing `derive_dead_roots`' `is_absolute()` guard to
-  accept a POSIX fixture would have made a prune `WHERE` match every absolute row —
-  a data-loss bug shipped to green a test. See W-3 in
-  `docs/trackers/release-promotion-session-log.md`.
-- **Separator bugs are unobservable on Linux.** 3488 tests passed locally before each
-  of three pushes. One failure needed two CI round-trips because normalising a seeded
-  path moved the mismatch downstream into the test's own comparison.
-- **Per-job CI logs are reachable while a run is still in progress.**
-  `gh run view --log-failed` refuses until the whole run finishes, and a stalled
-  sibling blocks it indefinitely (`Windows-gnu cross` sat 41+ min on "Install MinGW +
-  wine", then was cancelled by the next push). Use
-  `gh api --allow-escape-sequences /repos/{o}/{r}/actions/jobs/{id}/logs`.
-
-WIN-27's row still lists `validate_prune_request_gates` as "the one real-Windows MSVC
-failure" — that predates WIN-28 and is now stale in the sense that the real-Windows
-failure set was nine, not one. `validate_prune_request_gates` itself passes in run
-`31098286970`.
-
-### 2026-06-09 — tracker created
-Seeded with 13 WIN-N entries from the VDI reliability work stream plus the
-2026-05-24 CI-Windows archive. Created after a `librarian reindex` (649
-artifacts) confirmed no existing Windows tracker among the 36 live ones.
-
-
-### 2026-06-09 — WIN-9 + WIN-12 fixed; Windows lib suite green
-Fixed the 5 in-repo WIN-9 failures — 2 real bugs (`detect_project_root`
-marker-shadowing; `is_denied` `\\?\` verbatim deny-list bypass) + 3
-test-portability fixes (open file handle blocking `metadata()`; `/tmp` seed
-absent on Windows; payload built from the agent's canonical root) — in
-`1d8cde48`. Fixed WIN-12 companion-hook tool-name drift in
-`codescout-companion:71aceeb` (branch `fix/windows-tool-name-drift`). Full
-`cargo test --lib` now green on Windows: 2598 passed, 0 failed, 13 ignored.
-
-
-### 2026-06-09 — WIN-14/15/16 opened (VDI speed: remaining spawn + build levers)
-After the AV/EDR exclusion lever was ruled out (cannot modify on this VDI),
-opened the three in-our-control speed issues a spawn audit surfaced: WIN-14
-(git-spawn on every activation → libgit2), WIN-15 (GPU-probe spawns at
-onboarding), WIN-16 (Windows build linker + jobs tuning). Ranked WIN-14 first
-(small, removes a spawn *and* an unbounded-hang risk from the activation path).
-
-
-### 2026-06-09 — WIN-14 + WIN-17 fixed (VDI speed pass, part 1)
-WIN-14: `resolve_head_sha` now uses libgit2 (`revparse_single("HEAD").short_id()`)
-instead of spawning `git rev-parse` at every activation — removes an EDR-taxed
-spawn and an unbounded-`.output()` hang risk (`bcc712ae`). WIN-17: discovered
-while running the clippy gate for WIN-14 — `cargo clippy -- -D warnings` was red
-on Windows because the cfg(unix) peer + mux gating left `is_codescout_kotlin_home`,
-five `CodeScoutServer` peer-serve helpers, and `parse_env_kv` dead, plus a
-`missing_const_for_thread_local` clippy-1.96 false positive; fixed with scoped
-`cfg_attr(not(unix), allow(dead_code))` + one `allow` (`2f6e35c3`). Verified on
-Windows: clippy green (lib + bins), `cargo test --lib` green (2598 passed).
-WIN-15 (GPU-probe spawns) and WIN-16 (.cargo linker/jobs) remain open.
-
-
-### 2026-06-09 — WIN-15 + WIN-16 + WIN-18 (VDI speed pass, part 2)
-WIN-15: GPU subprocess probes (nvidia-smi/rocm-smi) skipped on Windows unless
-`CODESCOUT_GPU_PROBE` is set — sync CreateProcessW in a 2s timeout can't preempt a
-hung spawn, so a stalled probe blocked a tokio worker; pure `gpu_probe_enabled()`
-+ test (`8ceb908f`). WIN-16: the toolchain is windows-gnu (MinGW), not MSVC —
-framing corrected. The real win was removing `jobs = 64` from `.cargo/config.toml`:
-on a 4-core VDI that was 16x oversubscription (64 EDR-taxed rustc on 4 cores);
-cargo now auto-detects logical CPUs (`20aa7df3`). The lld fast-linker half is
-deferred. WIN-18 (new): while probing the linker I compiled a 3-line hello-world
-to a standalone exe — CrowdStrike quarantined it as malware within seconds. A
-textbook EDR false positive on tiny unsigned PEs; large cargo outputs survive.
-Lesson: do not produce throwaway standalone binaries on this VDI, and there is a
-latent risk of spurious build/test failures if a real artifact is ever flagged.
-AV exclusions are out of our control here.
-
-### 2026-06-16 — WIN-26 opened (two-stack retrieval: daemon-free lite stack)
-The VDI constraint sharpened: it can't run Docker or Qdrant, and needs remote
-OpenAI embeddings only. WIN-22's "remote dense" is necessary but not
-sufficient — code `semantic_search` is hard-wired to Qdrant (the in-process
-sqlite-vec path was removed 2026-05-07). The fix is a daemon-free **lite**
-stack: remote OpenAI dense + in-process sqlite-vec. The decisive find is that
-the sqlite-vec escape hatch already ships for librarian artifacts
-(`ArtifactBackend::SqliteVec`, statically-linked `vec0` → EDR-safe, no foreign
-DLL — unlike the WIN-22 onnxruntime.dll), so this is generalizing one proven
-pattern to code search + memory, not inventing a store. Phase 0 (dense always
-OpenAI-compatible, drop `DenseProtocol::Tei`, fix the memory dense-only sparse
-leak, delete the benchmark matrix scaffolding) shipped in `825c0c52`. Phases
-1-3 (store trait for code, sqlite-vec impls, lite wiring) + a follow-on
-server-stack feature gate are laid out in
-`docs/plans/archive/2026-06-16-two-stack-retrieval-lite.md`.
-
-### 2026-07-02 — WIN-26 closed (verify-open pass, perf-windows brainstorm)
-
-<!-- audit-doc-refs:ignore-refs `42dfdfc8b1522192` — the sentence's own subject: an id this text states is absent from the catalog -->
-Recon during the perf+Windows brainstorm found WIN-26 zombie-open: the plan
-(`docs/plans/archive/2026-06-16-two-stack-retrieval-lite.md`) marks Phases 0-4 ALL DONE and
-`git branch --contains 5c1ecfa8` includes **master** — the daemon-free lite stack
-(`SqliteVecCodeStore` + sqlite memory store + dense-only embedding + lean default
-build) has shipped. Row flipped open→fixed. Also noticed: this tracker carries NO
-augmentation (`augmentation: null`) while the Issue-index comment + "How to append"
-instruct maintenance via `artifact_augment(id="42dfdfc8b1522192")` — an id absent
-from the catalog (this artifact is `52451519052d207c`). The documented
-merge+entry_filter protocol is currently impossible; tracked as F-2 in
-`docs/trackers/archive/perf-windows-session-log.md`. Remaining genuinely-open rows: WIN-5
-(deferred), WIN-18 (open, AV out of our control).
-
-
-### 2026-07-02 — WIN-27 opened (first wine full-suite baseline: 20 pre-existing failures)
-The new `windows-gnu` CI job (MinGW + wine) ran its first full `cargo test --lib`
-under wine and surfaced 20 failures out of 2807 — 6 in the `symbols` search-mode
-cluster, 8 in `server::guide_hint_tests` (shared-setup unwrap at server.rs:2966),
-and 6 assorted (`activate_populates_head_sha`, `check_index_scope_respects_gitignore`,
-`validate_prune_request_gates`, `reindex_backfills_commits_table`,
-`format_compact_live_renders_claude_md_as_map_shape`,
-`background_command_with_quotes_captures_output`). A wine bisect at `8431a1d5`
-(pre-Task-6) reproduces the symbols cluster identically, proving these pre-date
-this branch's work — not regressions. `validate_prune_request_gates` is the one
-exception, also red on real Windows (windows-latest MSVC). The CI wine step now
-`--skip`s all 20 by name so the job stays a green gate against new regressions;
-full inventory + un-skip protocol in
-`docs/issues/archive/2026-07-02-windows-gnu-wine-20-test-failures.md`.
+The dated change log of this tracker is in git: `git log -p -- docs/trackers/windows-platform-support.md`.

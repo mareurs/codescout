@@ -1,7 +1,7 @@
 //! `doctor://tool-usage` — MCP resource reporting per-tool call counts,
 //! error/overflow rates, and prune candidates (tools with low or zero usage).
 //!
-//! Powers the post-bundle-(a) idea from `docs/trackers/mcp-integration-ideas-2026-04.md`
+//! Powers the post-bundle-(a) idea from `docs/trackers/archive/mcp-integration-ideas-2026-04.md`
 //! (#7): quantify what the token-diet actually bought us and surface rarely-used
 //! tools for the next prompt-surface review.
 //!

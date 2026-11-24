@@ -61,6 +61,7 @@ retrieval mechanism, and what the ledger must remember.
 | 5. operator | the human | `~/.claude*/CLAUDE.md` + `docs/trackers/operator-rules.md` | **shipped.** `OP-1` resident in 3 profiles; `triggered` routing live | **yes** — borrows 1's grammar, shares 1's ledger |
 | 6. craft / domain | task intent | `SKILL.md`, buddy specialists | exists, own retrieval | **no** — see below |
 | **7. session opener** | **session phase** | compiled-in guides (shared with 1) | **shipped** — `SESSION_OPENING_GUIDE`, one topic | **yes** — shares 1's namespace, deliberately |
+| **8. anchored entries** (`anchored-entries`) | the path a call names | the live anchored entries of every box, `docs/trackers/{ledgers,streams,temp}` | **shipped 2026-11-24** in `5d471e3cb`; live after `./scripts/rb.sh` and `/mcp`; the S2 ruling waits for 7 days live | **yes** — shares 1's ledger as `anchored:<box>/<key>` |
 
 > **Engine 7 was added 2026-09-02, found by implementing Layer 1 rather than by
 > re-reading the roster.** The 2026-08-27 enumeration walked the *surface inventory*;

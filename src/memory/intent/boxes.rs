@@ -31,7 +31,6 @@ use crate::librarian::lifecycle::anchor::Anchor;
 use crate::librarian::lifecycle::collection::{
     load_collection, load_collection_lenient, CollectionLoadError, Unread,
 };
-use crate::librarian::lifecycle::schema::CommitMode;
 use crate::librarian::tools::derived_read::reference_of;
 use crate::memory::intent::in_scope;
 use crate::memory::intent::text::replace_section;
@@ -48,12 +47,12 @@ pub trait DocDoor: Send + Sync {
     /// The checkout whose `docs/trackers/` holds the boxes: absolute and canonical, the root
     /// `doc` resolves a box key against, so a folder under it is spelled as the catalog spells
     /// paths. The root is the session's own checkout, which may be a linked git worktree
-    /// ([`linked_worktree`]) only where the write gate is open ([`DocDoor::addresses_by_key`]) and
-    /// the box is not batched: there `doc` resolves the key and the entry in the worktree's own
-    /// index and writes the worktree's own file. A closed gate or a batched box refuses a box
-    /// write in a worktree before a door is built (the memory route) or before the context is
-    /// opened (the command line); a box read on the memory route in a worktree with a closed gate
-    /// has the main checkout's root.
+    /// ([`linked_worktree`]) only where the write gate is open ([`DocDoor::addresses_by_key`]):
+    /// there `doc` resolves the key and the entry in the worktree's own index and writes the
+    /// worktree's own file, and a batched box records in the worktree's own state folder. A closed
+    /// gate refuses a box write in a worktree before a door is built (the memory route) or before
+    /// the context is opened (the command line); a box read on the memory route in a worktree with
+    /// a closed gate has the main checkout's root.
     fn root(&self) -> &Path;
 
     /// Writes the `anchors` of the decision `id` names, replacing the list the file holds, and
@@ -101,10 +100,9 @@ pub(crate) struct LinkedWorktree {
 /// The linked git worktree `root` lies in, with its main checkout, or `None` for a main checkout,
 /// a submodule, a folder outside git, or a worktree whose main checkout the `.git` pointer does
 /// not name. The one worktree test of a box write, which both routes ask. A write in such a root
-/// runs only where [`box_write_runs_in_a_worktree`] says so (the write gate is open and the box is
-/// not batched); otherwise it is refused, naming the main checkout: with the gate closed `doc`
-/// resolves a box key to the main checkout's readme and an entry to the main checkout's file, so an
-/// entry written from a worktree is not reachable from the next call.
+/// runs only where the write gate is open; otherwise it is refused, naming the main checkout: with
+/// the gate closed `doc` resolves a box key to the main checkout's readme and an entry to the main
+/// checkout's file, so an entry written from a worktree is not reachable from the next call.
 pub(crate) fn linked_worktree(root: &Path) -> Option<LinkedWorktree> {
     use crate::util::path_security::{is_linked_worktree, worktree_main_root};
     let root = std::fs::canonicalize(root).unwrap_or_else(|_| root.to_path_buf());
@@ -116,34 +114,6 @@ pub(crate) fn linked_worktree(root: &Path) -> Option<LinkedWorktree> {
     let main = worktree_main_root(&checkout)?;
     let main = std::fs::canonicalize(&main).unwrap_or(main);
     Some(LinkedWorktree { checkout, main })
-}
-
-/// Whether the box `key` of the checkout `root` commits through pending records
-/// (`commit: batched`). `false` for a box that cannot be loaded: such a box takes no write, and the
-/// write that follows refuses in its own words.
-///
-/// A batched box keeps its pending records in the state directory of the checkout that wrote them
-/// (`<root>/.codescout/state/batched/`), and only the main checkout flushes them, so a batched
-/// write in a linked worktree stays refused.
-pub(crate) fn box_is_batched(root: &Path, key: &str) -> bool {
-    let Ok(loaded) = load_collection(root, key) else {
-        return false;
-    };
-    loaded
-        .tree
-        .collections
-        .iter()
-        .find(|c| c.dir == loaded.dir)
-        .is_some_and(|node| node.schema.commit == CommitMode::Batched)
-}
-
-/// Whether a box write in the linked worktree `root` runs (E6a-R7): the write gate is open (the
-/// checkout has opted in to the derived index and the rollback switch is not set), so `doc`
-/// resolves in the worktree's own index and writes the worktree's own files, and the box `key` is
-/// not batched ([`box_is_batched`]). An unbatched `commit: new-entries` add made there commits on
-/// the worktree's own branch.
-pub(crate) fn box_write_runs_in_a_worktree(gate_open: bool, root: &Path, key: &str) -> bool {
-    gate_open && !box_is_batched(root, key)
 }
 
 /// Files a new entry of `kind` titled `subject` in the box `box_key`, with `content` as its body and

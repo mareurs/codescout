@@ -4,7 +4,7 @@
 #
 # WHY THIS EXISTS
 #
-# Intervention I-10 in docs/trackers/test-escape-hardening.md, routed from
+# Intervention I-10 in docs/trackers/archive/test-escape-hardening.md, routed from
 # bug-fix-session-log:F-133. Twice in one session an author derived a per-commit
 # aggregate with the right instrument and then composed the matching membership
 # list BY HAND. The second time, the per-member instrument had already been run

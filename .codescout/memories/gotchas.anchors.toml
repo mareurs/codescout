@@ -30,7 +30,7 @@ path = "src/librarian/tools/context.rs"
 hash = "2a8f2a91789983c5b995cabd73c7746524c03c008bef6f8b8dc4aa81e5c58b54"
 
 [[anchors]]
-path = "docs/trackers/artifact-augmentation-followups.md"
+path = "docs/trackers/archive/artifact-augmentation-followups.md"
 hash = "3834c3a4195f007e8928bdc7f89456d59c5c15d559326672bcbf5ce5f5accadb"
 
 [[anchors]]

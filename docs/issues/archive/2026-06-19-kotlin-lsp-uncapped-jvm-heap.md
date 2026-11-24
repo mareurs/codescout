@@ -475,7 +475,7 @@ balloons toward a host OOM*. That premise is false. `jcmd VM.flags` reports
 `-Xmx2g` from two independent sources, with actual usage flat at roughly a quarter of it. A
 2 GiB-capped JVM on a 125 GiB host is not an OOM risk, so `high` was tracking a mechanism that
 measurement removed. (This is the W-13 pattern in
-`docs/trackers/release-promotion-session-log.md`: the premise, not the prescription, is the part
+`docs/trackers/archive/release-promotion-session-log.md`: the premise, not the prescription, is the part
 that goes stale, and one command falsified it.)
 
 **What keeps this file open at `medium`.** Item 2's known limitation, unchanged and unfixed: a

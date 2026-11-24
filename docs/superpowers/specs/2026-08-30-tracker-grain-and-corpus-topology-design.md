@@ -221,7 +221,7 @@ These are the reasons this is a spec and not a plan.
    applies here.
 3. **Layer 5a `reads` is the common dependency, and it is designed but not shipped**
    (`docs/superpowers/specs/2026-08-20-entry-validity-and-attestation-design.md`;
-   `docs/trackers/resume-statement-validity-layers-3-5.md` still open). It measures what
+   `docs/trackers/archive/resume-statement-validity-layers-3-5-2026-11-24.md` still open). It measures what
    agents actually consult. It is `CTX-2`'s named re-open condition **and** the only
    non-circular way to validate Layer B. Building it unlocks both — which is an argument for
    sequencing it first, ahead of either layer here.

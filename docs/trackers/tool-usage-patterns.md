@@ -13,8 +13,6 @@ entry_prefix: T
 expects_augmentation: docs/augmentations/docs-trackers-tool-usage-patterns.yaml
 ---
 
-
-
 # Tool Usage Patterns
 
 Our internal instrumentation for codescout tool decisions — analogous to Langfuse but for
@@ -218,7 +216,7 @@ the ledger holds is unreachable by any other means — not from the code, not fr
 chosen-but-unimplemented fix candidates, preconditions on landing, and cross-change
 ordering decisions. Filed as R-55 (`miss → proposal`) in
 `docs/trackers/reconnaissance-patterns.md`; narrative in F-2 of
-`docs/trackers/release-promotion-session-log.md`.
+`docs/trackers/archive/release-promotion-session-log.md`.
 
 **Valid:** dated 2026-08-06
 ## run_command observations
@@ -328,7 +326,7 @@ shape."* Both frame it around tools and external APIs. The temptation is **stron
 internal pure function, precisely because the source is right there and reading it feels
 authoritative. Suggested widening: *"tools, APIs, and any function whose output shape you
 are about to assert on."* Paired with W-1 in
-`docs/trackers/release-promotion-session-log.md`.
+`docs/trackers/archive/release-promotion-session-log.md`.
 
 **Valid:** dated 2026-08-06
 
@@ -984,13 +982,11 @@ Recorded in memory `gotchas` § *Co-Occurrence Is Not Usage — Run The Query*.
 
 ### Input-shape frictions are repair candidates, not prompt candidates (2026-07-10)
 
-A usage.db sweep (72 DBs) surfaced param-*shape* frictions — `file_path` for
-`path`, inverted filter leaves `{op:{field,value}}`, buffer handles under
-`output_id`. These are malformed-input mistakes (the agent picked the right
-tool), **not** tool-selection mistakes — so they are deliberately NOT T-N
-observations. They were resolved by **repair-and-continue** (auto-correct the
-deterministic mistake + attach an advisory note) rather than a
-`server_instructions` edit, because the correction note is self-describing at
+Param-*shape* frictions — `file_path` for `path`, inverted filter leaves `{op:{field,value}}`,
+buffer handles under `output_id` — are malformed-input mistakes (the agent picked the right
+tool), **not** tool-selection mistakes, so they are deliberately NOT T-N observations. They are
+resolved by **repair-and-continue** (auto-correct the deterministic mistake + attach an advisory
+note) rather than a `server_instructions` edit, because the correction note is self-describing at
 the moment of the mistake. See ADR
 `docs/trackers/ledgers/adr/2026-11-23-a-tool-repairs-an-input-with-one-correct-reading-runs-it-and.md`. Rule of thumb: a
 *deterministic* input mistake is a repair candidate; only a genuine
@@ -998,7 +994,9 @@ tool-*selection* gap is a prompt candidate.
 
 ### Iron Law #7 — Scope distinction for grep vs semantic_search
 
-Add to decision tree:
+Target: the `## Search/Edit decision quickref` in `src/prompts/source.md`. It already routes a
+known concept to `semantic_search`, an exact string to `grep` and callers to `references`; the
+candidate adds the scope distinction:
 
 > - "Which files in **this directory** reference these fields/constants?" → `grep` with `path=` scope ✓
 > - "Which files **anywhere in the codebase** deal with this concept?" → `semantic_search("concept")` ✓
@@ -1016,14 +1014,12 @@ Add to decision tree:
 
 ### Iron Law 1 — state the overlap condition, not just the permission (2026-08-15) — MEASURED AND REFUTED 2026-08-18
 
-> **This candidate is closed. Do not implement the wording below.** It shipped 2026-08-16, was
-> deleted the next day by a character-budget refit (`391fdcdc`), was restored, and was then put
-> through the subtract-and-measure protocol as prompt-hamsa **A-25** — where it lost. Reverted at
-> `32b34efa` on `experiments`, behind an **inverted** guard test
-> (`il1_does_not_carry_the_refuted_overlap_clause`) that fails if the clause returns. Everything
-> below the ruling is kept because the *diagnosis* held up; only the *fix* did not.
+> **Closed. Do not implement the wording below.** Measured through the subtract-and-measure
+> protocol as prompt-hamsa **A-25**, where it lost. An **inverted** guard test
+> (`il1_does_not_carry_the_refuted_overlap_clause`, `src/prompts/mod.rs`) fails if the clause
+> returns. The *diagnosis* below holds; only the *fix* did not.
 
-| Arm (10 runs each, sonnet pinned, rule pre-registered at `e2fbefe2` before either arm ran) | Planned the refused bare line-range read |
+| Arm (10 runs each, sonnet pinned, rule pre-registered before either arm ran) | Planned the refused bare line-range read |
 |---|---|
 | A — base, no clause | **10/10** — ship rule needed ≥ 3/10, so the deficit below is **confirmed** |
 | B — with the candidate clause | **8/10** — ship rule needed ≤ 1/10 |
@@ -1036,8 +1032,7 @@ know whether they overlap a symbol without checking, so the clause hands over a 
 on. The one passing arm-B run is the tell: it called `symbol_at` to resolve exactly that unknown.
 Arm A corroborates from the other side — its ten answers disagreed on the *signature* (`lines=`,
 `start/end`, `start_line/end_line`, `line_range=[..]`) while agreeing completely on the *permission*.
-The always-loaded text leaves an agent unsure only about parameter spelling. Not one of the twenty
-runs opened the fixture to check for overlap.
+The always-loaded text leaves an agent unsure only about parameter spelling.
 
 **The live successor is a different intervention, not a re-reading of A-25.** A *directive* wording —
 something shaped like "on a mid-file range, pass `force=true` or fetch the symbol by name" — supplies
@@ -1048,17 +1043,15 @@ successor does not have to re-run it. Fork
 
 ---
 
-**Surface:** `src/prompts/source.md:8-10` (the `server_instructions` slice — always loaded).
+**Surface:** `src/prompts/source.md:6-8` (the `server_instructions` slice — always loaded).
 
-**Current text** (restored by the revert): *"Line-range read_file is right for imports/glue;
-force=true overrides."*
+**Current text:** *"Line-range read_file is right for imports/glue; force=true overrides."*
 
-**Problem — confirmed by arm A, and it is still open.** A permission with its condition dropped. The
+**Problem — confirmed by arm A, and still open.** A permission with its condition dropped. The
 gate refuses any range overlapping any named symbol, which in a source file is nearly every line. The
 on-demand `get_guide("iron-laws-detail")` is *correct* (*"Gate is overlap-based, not absolute"*) — so
 this is a **compression defect**, not doc-vs-code drift: the condition lives only on the surface an
-agent has to ask for, while planning happens against the one always in context. Measured cost: the
-largest error family in the corpus (416 lifetime; 87 in August across 15 sessions).
+agent has to ask for, while planning happens against the one always in context.
 
 **Candidate wording — REFUTED, retained only so a later session recognises it and does not re-add it:**
 
@@ -1066,48 +1059,30 @@ largest error family in the corpus (416 lifetime; 87 in August across 15 session
     overlapping a symbol is refused - pass force=true for an exact slice.
 
 **Constraint:** the slice is capped at 1900 **characters** (`src/prompts/README.md`), so something
-else in it has to give. That trade was costed in the bug file; the § Fix cap table there is retired,
-and the character accounting in its § Evidence *Regression* is the live one.
+else in it has to give.
 
 **Do not pair this with relaxing the gate.** T-18 records that the guard is healthy for the
-symbol-body population; only the non-definition minority is mis-served, and that is better fixed at
-the gate's head-read case than by weakening it — which is what actually shipped: the head-read
-exemption (`start == 1 && end <= 60`) plus the extent-ordered hint exempt 102 of 103 `start == 1`
-refusals, are code with their own tests, and were never subject to the prompt-eval gate.
+symbol-body population; only the non-definition minority is mis-served, and the gate serves it
+with code that has its own tests: the head-read exemption (`start == 1 && end <= HEAD_END_MAX`,
+`src/tools/read_file.rs`) plus the extent-ordered hint.
 
 Evidence: `docs/issues/archive/2026-08-15-il1-always-loaded-text-omits-the-overlap-condition.md`
-(archived 2026-08-18; catalog id `b4d48dbfecc205c9` — the move re-keyed it, so any earlier id cited
-for this bug no longer resolves),
-`docs/trackers/2026-08-15-tool-usage-investigation.md` TU-2 / TU-11b, and
+(catalog id `b4d48dbfecc205c9`),
+`docs/trackers/archive/2026-08-15-tool-usage-investigation.md` TU-2 / TU-11b, and
 `docs/trackers/prompt-hamsa-audit-log.md` A-25 for the full pre-registration and outcome.
 ### Progressive-disclosure guide — document the handle addressing grammar (2026-08-15)
 
 **Surface:** `get_guide("progressive-disclosure")` (guide topic, not the byte-capped slice).
 
-**Problem:** it documents the handle families (`@cmd_*`, `@tool_*`, `@file_*`, `@ack_*`) and never
-the grammar for addressing into them, so the supported `json_path` subset is discoverable only by
-rejection. Separately, the overflow envelope's hint models recovery as a scalar extraction
-(`$.field`) while the payloads that overflow are lists — the hint cannot work for the result it is
-attached to.
+**Shipped:** the guide states the supported `json_path` forms, `[*]` among them
+(`src/prompts/guides/progressive-disclosure.md`), and the parser projects through `[*]`
+(`extract_json_path`, `src/tools/file_summary/file_summary.rs`).
 
-**Candidates:** (a) state the supported forms in the guide; (b) have the envelope emit a
-list-shaped example when the buffered payload's top level is an array; (c) support `[*]` in the
-parser, which alone covers 73% of observed rejections.
+**Open:** have the overflow envelope's hint emit a list-shaped example when the buffered payload's
+top level is an array — the payloads that overflow are usually lists, and a scalar `$.field` hint
+cannot work for them.
 
 Evidence: `docs/issues/archive/2026-08-15-jsonpath-subset-defeats-the-overflow-recovery-hint.md`, T-17.
 ## History
 
-### 2026-05-08 — filter.rs rel_path alias fix (T-010)
-Added T-010. Root cause: schema v6 dropped `rel_path`/`repo` columns in favour of `abs_path`, but `ALLOWED_FIELDS` kept both dead names. LLM passed the documented `rel_path` filter example and hit `no such column`. Fixed by remapping `rel_path` → `abs_path` in `compile_leaf`; removed `repo` from allowlist. Two regression tests added.
-
-### 2026-05-03 — Session c5daabbe analysis (eduplanner-ui error handling refactor)
-Added T-005–T-008. Key findings: Iron Law #3 (piped run_command) is the most persistent violation — 7× in one session on `npm run build`. edit_file drift: model uses edit_code correctly then regresses to edit_file for same-type edits in a different file category. grep(^import) on specific files before editing confirmed legitimate.
-
-### 2026-05-03 — Renamed and expanded from grep-usage-patterns
-Expanded scope from grep-only to all tools. Added T-004 (semantic_search miss).
-Proven via live `/codescout-companion:explore-project` run: semantic_search inferior
-for scoped-directory multi-symbol discovery. Framing: internal Langfuse for tool decisions.
-
-### 2026-05-03 — Initial population (as grep-usage-patterns)
-First 3 observations from session 64618681 (Kotlin backend). G-001 verdict corrected
-from debatable to legitimate after live proof.
+The dated change log of this tracker is in git: `git log -p -- docs/trackers/tool-usage-patterns.md`.

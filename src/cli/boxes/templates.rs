@@ -1,13 +1,17 @@
-//! Box templates: the file format and where templates come from.
+//! Box templates: the folder format and where templates come from.
 //!
-//! A template is one Markdown file. Its frontmatter holds the header keys `lifetime`,
-//! `singleton` and `summary`, then the schema keys of a collection readme; its body is the
-//! readme body, which may hold `{title}`. The binary ships `issues`, `runtime` and `worklog`; a repository adds its own
-//! as `.codescout/templates/<name>.md`, and a repository file replaces a built-in one of the
-//! same name. The name of a template is the file stem and is a key.
+//! A template is a folder: `readme.md`, optional verbs `<verb>.py`, the test of each verb
+//! `tests/test_<verb>.py`, and a `version` in the frontmatter of the readme. The bundle mirrors the
+//! scripts folder of the box it makes, with `readme.md` added. The frontmatter of the readme holds
+//! the header keys `lifetime`, `singleton`, `summary` and `version`, then the schema keys of a
+//! collection readme; its body is the readme body, which may hold `{title}`. The binary ships
+//! `issues`, `runtime` and `worklog`; a repository adds its own as
+//! `.codescout/templates/<name>/readme.md`, and a repository folder replaces a built-in one of the
+//! same name. The name of a template is the folder name and is a key.
 //!
-//! A template is checked when it is read: [`parse`] renders it as a readme and reads the schema
-//! back, so a template that parses is one `box new` can write.
+//! A template is checked when it is read: [`parse`] renders the readme as a collection readme and
+//! reads the schema back, so a template that parses is one `box new` can write; [`read_bundle`]
+//! adds the verbs and their tests.
 
 use std::collections::BTreeMap;
 use std::path::Path;
@@ -18,10 +22,14 @@ use crate::librarian::frontmatter::{self, Frontmatter};
 use crate::librarian::identity::key::Key;
 use crate::librarian::lifecycle::collection::collection_readme;
 use crate::librarian::lifecycle::layout::Lifecycle;
-use crate::librarian::lifecycle::schema::{KEY_TEMPLATE, SCHEMA_KEYS};
+use crate::librarian::lifecycle::schema::{KEY_TEMPLATE, KEY_TEMPLATE_VERSION, SCHEMA_KEYS};
+use crate::librarian::read_door::{ReadDoor, ReadError};
 
 /// Where a repository keeps its templates, relative to the repository root.
 pub const TEMPLATES_DIR: &str = ".codescout/templates";
+
+/// The file of a bundle that holds the readme.
+const README: &str = "readme.md";
 
 /// The longest `summary`, in characters.
 // cap-class: NOT_A_CAP — bounds the length of an INPUT field of a template file; a longer summary makes the template broken, refused by name, and nothing is shortened
@@ -65,6 +73,16 @@ impl Lifetime {
 pub enum Origin {
     Builtin,
     Repo,
+    /// A folder given to `box new` by path.
+    Path,
+}
+
+/// A file of a bundle other than the readme: a verb or the test of a verb.
+#[derive(Clone, Debug, PartialEq)]
+pub struct BundleFile {
+    /// Relative to the bundle: `<verb>.py` or `tests/test_<verb>.py`.
+    pub rel: String,
+    pub bytes: Vec<u8>,
 }
 
 #[derive(Clone, Debug, PartialEq)]
@@ -73,21 +91,32 @@ pub struct Template {
     pub lifetime: Lifetime,
     pub singleton: bool,
     pub summary: String,
+    /// The version of the bundle, a positive integer; `1` when the readme holds none.
+    pub version: u32,
+    /// Whether `version` is the default, because the readme holds none.
+    pub version_defaulted: bool,
     /// The schema keys, as `doc(create)` takes them.
     pub extra: BTreeMap<String, Value>,
     /// The readme body; may hold `{title}`.
     pub body: String,
     pub origin: Origin,
+    /// The verbs and tests of the bundle, sorted by `rel`; empty for a template read by [`parse`].
+    pub files: Vec<BundleFile>,
+    /// The files [`read_bundle`] did not take, relative to the bundle and sorted; `__pycache__`
+    /// and dotfiles are not named.
+    pub left_out: Vec<String>,
 }
 
-/// What [`load`] found: the templates that parse, and the files that do not.
+/// What [`load`] found: the templates that parse, and the entries that do not.
 pub struct Loaded {
     pub templates: Vec<Template>,
-    /// `(file name, reason)` of each repository file [`parse`] refused.
+    /// `(entry, reason)` of each repository entry that is no template: a folder as `<name>/`, a
+    /// stray file as `<name>.md`.
     pub broken: Vec<(String, String)>,
 }
 
-/// Read one template from `text`; `name` is the file stem. The error is the reason, in one line.
+/// Read one template readme from `text`; `name` is the folder name. The error is the reason, in
+/// one line. The template has no verbs: [`read_bundle`] adds them.
 pub fn parse(name: &str, text: &str, origin: Origin) -> Result<Template, String> {
     Key::parse(name).map_err(|e| format!("the template name {name:?} is not a key: {e}"))?;
     let (fm, body) =
@@ -97,16 +126,29 @@ pub fn parse(name: &str, text: &str, origin: Origin) -> Result<Template, String>
     let mut extra = std::mem::take(&mut fm.extra);
     if extra.contains_key(KEY_TEMPLATE) {
         return Err(
-            "`template` is not allowed in a template: `box new` sets it on the box it makes".into(),
+            "`template` is not allowed in a template; `box new` sets it on the box it makes, so delete the line"
+                .into(),
+        );
+    }
+    if extra.contains_key(KEY_TEMPLATE_VERSION) {
+        return Err(
+            "`template_version` is not allowed in a template; write `version` instead, and `box new` sets `template_version` from it"
+                .into(),
         );
     }
     let lifetime = take_lifetime(&mut extra)?;
     let summary = take_summary(&mut extra)?;
     let singleton = take_singleton(&mut extra)?;
+    let (version, version_defaulted) = take_version(&mut extra)?;
     if let Some(k) = extra.keys().find(|k| !SCHEMA_KEYS.contains(&k.as_str())) {
+        let schema: Vec<&str> = SCHEMA_KEYS
+            .iter()
+            .copied()
+            .filter(|k| *k != KEY_TEMPLATE && *k != KEY_TEMPLATE_VERSION)
+            .collect();
         return Err(format!(
-            "unknown key {k:?}; a template takes lifetime, singleton, summary and {}",
-            SCHEMA_KEYS.join(", ")
+            "unknown key {k:?}; a template takes lifetime, singleton, summary, version and {}",
+            schema.join(", ")
         ));
     }
     let body = body.trim_start_matches(['\r', '\n']).to_string();
@@ -122,9 +164,13 @@ pub fn parse(name: &str, text: &str, origin: Origin) -> Result<Template, String>
         lifetime,
         singleton,
         summary,
+        version,
+        version_defaulted,
         extra,
         body,
         origin,
+        files: Vec::new(),
+        left_out: Vec::new(),
     })
 }
 
@@ -179,146 +225,352 @@ fn take_singleton(extra: &mut BTreeMap<String, Value>) -> Result<bool, String> {
     }
 }
 
-/// The templates the binary ships, in name order (the order [`load`] lists them in).
-pub fn builtin() -> Vec<Template> {
-    let issues = parse(
-        "issues",
-        include_str!("templates/issues.md"),
-        Origin::Builtin,
-    )
-    .expect("the built-in issues template parses");
-    let runtime = parse(
-        "runtime",
-        include_str!("templates/runtime.md"),
-        Origin::Builtin,
-    )
-    .expect("the built-in runtime template parses");
-    let worklog = parse(
-        "worklog",
-        include_str!("templates/worklog.md"),
-        Origin::Builtin,
-    )
-    .expect("the built-in worklog template parses");
-    // Alphabetical: `load` sorts by name, and tests compare its list with this one.
-    vec![issues, runtime, worklog]
+/// The version of the template and whether it is the default: a readme without `version` is
+/// version 1.
+fn take_version(extra: &mut BTreeMap<String, Value>) -> Result<(u32, bool), String> {
+    match extra.remove("version") {
+        None => Ok((1, true)),
+        Some(v) => v
+            .as_u64()
+            .and_then(|n| u32::try_from(n).ok())
+            .filter(|n| *n >= 1)
+            .map(|n| (n, false))
+            .ok_or_else(|| {
+                format!(
+                    "`version` {v} must be a positive whole number; write it as 1 or a larger whole number, or delete it"
+                )
+            }),
+    }
 }
 
-/// The built-in templates and the `*.md` files directly in `<root>/.codescout/templates`, sorted
-/// by name. A repository file replaces a built-in one of the same name. A file [`parse`] refuses
-/// goes to `broken` and stops nothing; a folder that does not exist leaves the built-in set.
+/// A built-in template, from its embedded readme.
+fn builtin_template(name: &str, readme: &str) -> Template {
+    parse(name, readme, Origin::Builtin)
+        .unwrap_or_else(|e| panic!("the built-in {name} template parses: {e}"))
+}
+
+/// The templates the binary ships, in name order (the order [`load`] lists them in). Each is a
+/// folder of the source tree, `templates/<name>/readme.md`, and has no verbs.
+pub fn builtin() -> Vec<Template> {
+    // Alphabetical: `load` sorts by name, and tests compare its list with this one.
+    vec![
+        builtin_template("issues", include_str!("templates/issues/readme.md")),
+        builtin_template("runtime", include_str!("templates/runtime/readme.md")),
+        builtin_template("worklog", include_str!("templates/worklog/readme.md")),
+    ]
+}
+
+/// The built-in templates and the template folders directly in `<root>/.codescout/templates`,
+/// sorted by name. A repository folder replaces a built-in one of the same name. An entry that is
+/// no template (a folder [`read_bundle`] refuses, a stray `<name>.md` file) goes to `broken` and
+/// stops nothing, and it claims its name: a built-in template of that name is not offered beside
+/// it. A stray file beside a good folder of its name does not claim it: the folder stays the
+/// template and the file is listed as broken. A folder without `readme.md` is not a template and
+/// is not listed. A folder that does not exist leaves the built-in set.
 pub fn load(root: &Path) -> Loaded {
     let dir = root.join(TEMPLATES_DIR);
     let mut by_name: BTreeMap<String, Template> =
         builtin().into_iter().map(|t| (t.name.clone(), t)).collect();
     let mut broken = Vec::new();
-    // Repository configuration under `.codescout/` is read through the read door: a link that
-    // leaves the repository, and a file the door refuses, are never read into a committed readme.
-    let door = crate::librarian::read_door::for_project(root);
-    for candidate in repo_files(&dir) {
-        let (file, stem) = match candidate {
-            Candidate::Template { file, stem } => (file, stem),
-            Candidate::Unnamed { file, reason } => {
-                broken.push((file, reason));
-                continue;
+    // Repository configuration under `.codescout/` stays inside the repository: a template folder
+    // that is a link leaving it is never read into a committed readme.
+    let repository = std::fs::canonicalize(root).unwrap_or_else(|_| root.to_path_buf());
+    let mut stray = Vec::new();
+    for entry in repo_entries(&dir) {
+        match entry {
+            Entry::Folder { name } => {
+                match read_repo_folder(&dir.join(&name), &name, &repository) {
+                    Ok(t) => {
+                        by_name.insert(t.name.clone(), t);
+                    }
+                    Err(reason) => {
+                        // A broken entry claims its name: a built-in of that name is not offered
+                        // beside it, so the list and the make agree.
+                        by_name.remove(&name);
+                        broken.push((format!("{name}/"), reason));
+                    }
+                }
             }
-        };
-        match read_template(&door, &dir.join(&file), root)
-            .and_then(|t| parse(&stem, &t, Origin::Repo))
-        {
-            Ok(t) => {
-                by_name.insert(t.name.clone(), t);
-            }
-            Err(reason) => {
-                // A broken file claims its name: a built-in of that name is not offered beside it,
-                // so the list and the make agree.
-                by_name.remove(&stem);
-                broken.push((file, reason));
-            }
+            Entry::Stray { file, stem } => stray.push((file, stem)),
+            Entry::Unnamed { entry, reason } => broken.push((entry, reason)),
         }
     }
+    // A stray file is judged after the folders are read, whatever the order of the names: beside a
+    // good folder of its name the folder stays the template; otherwise the file claims the name.
+    for (file, stem) in stray {
+        let folder_is_good = by_name.get(&stem).is_some_and(|t| t.origin == Origin::Repo);
+        if !folder_is_good {
+            by_name.remove(&stem);
+        }
+        let reason = match Key::parse(&stem) {
+            Ok(_) if folder_is_good => format!(
+                "a template is a folder; delete this file, {stem}/ is the template"
+            ),
+            Ok(_) => format!(
+                "a template is a folder; run git mv {TEMPLATES_DIR}/{stem}.md {TEMPLATES_DIR}/{stem}/readme.md"
+            ),
+            Err(e) => format!(
+                "the template name {stem:?} is not a key: {e}; a template is a folder named by a key, with readme.md in it"
+            ),
+        };
+        broken.push((file, reason));
+    }
+    broken.sort();
     Loaded {
         templates: by_name.into_values().collect(),
         broken,
     }
 }
 
-/// The text of the template file `path` through the read door. The reason of a refusal names the
-/// file relative to `root`, never the content.
-fn read_template(
-    door: &crate::librarian::read_door::ReadDoor,
-    path: &Path,
-    root: &Path,
-) -> Result<String, String> {
-    use crate::librarian::read_door::ReadError;
-    // The text names the file relative to `root`, on one line.
+/// The bundle at `folder`, which must stay inside `repository` (both canonical, or the folder is
+/// refused): a folder, or the readme or a verb in it, that is a link leaving the repository is
+/// never read.
+fn read_repo_folder(folder: &Path, name: &str, repository: &Path) -> Result<Template, String> {
+    match std::fs::canonicalize(folder) {
+        Ok(real) if real.starts_with(repository) => read_bundle(folder, name, Origin::Repo),
+        Ok(_) => Err(
+            "cannot read it: the folder is a link that leaves the repository; replace the link with the folder itself"
+                .into(),
+        ),
+        Err(e) => Err(format!("cannot read it: {e}")),
+    }
+}
+
+/// Read the bundle in `dir`: `readme.md`, every `*.py` directly in it (a verb) and every
+/// `tests/test_*.py` (the test of a verb); `name` is the template name. Every file is read through
+/// a door whose one root is the canonical folder of the bundle, so a link that leaves the bundle
+/// is refused and a link inside it is read. Any other file is named in `left_out`, and
+/// `__pycache__` and dotfiles are skipped. The error is the reason, in one line: a verb with a
+/// core name (but `check`), a verb without its test, a test without its verb.
+pub fn read_bundle(dir: &Path, name: &str, origin: Origin) -> Result<Template, String> {
+    let canonical = std::fs::canonicalize(dir).map_err(|e| format!("cannot read it: {e}"))?;
+    if std::fs::symlink_metadata(canonical.join(README)).is_err() {
+        return Err(format!(
+            "the folder holds no {README}; a template is a folder with {README} in it"
+        ));
+    }
+    let door = ReadDoor::new(vec![canonical.clone()]);
+    let readme = read_template(&door, &canonical.join(README), &canonical)?;
+    let mut template = parse(name, &readme, origin)?;
+    let listing = list_bundle(&canonical)?;
+    check_verbs_and_tests(&listing.verbs, &listing.tests)?;
+    for rel in listing.verbs.iter().chain(&listing.tests) {
+        let path = canonical.join(rel);
+        let bytes = door
+            .bytes(&path)
+            .map_err(|e| format!("cannot read it: {}", read_reason(e, &path, &canonical)))?;
+        template.files.push(BundleFile {
+            rel: rel.clone(),
+            bytes,
+        });
+    }
+    template.files.sort_by(|a, b| a.rel.cmp(&b.rel));
+    template.left_out = listing.left_out;
+    Ok(template)
+}
+
+/// The verb stems of the bundle, sorted: the `<verb>.py` files of `t`.
+pub fn verbs(t: &Template) -> Vec<&str> {
+    let mut stems: Vec<&str> = t
+        .files
+        .iter()
+        .filter(|f| !f.rel.contains('/'))
+        .filter_map(|f| f.rel.strip_suffix(".py"))
+        .collect();
+    stems.sort_unstable();
+    stems
+}
+
+/// The path of the test of the verb `stem`: a hyphen of the verb becomes `_`.
+fn test_rel(stem: &str) -> String {
+    format!("tests/test_{}.py", stem.replace('-', "_"))
+}
+
+/// What [`list_bundle`] found, each list sorted and relative to the bundle.
+#[derive(Default)]
+struct Listing {
+    /// `<verb>.py`, directly in the bundle.
+    verbs: Vec<String>,
+    /// `tests/test_<verb>.py`.
+    tests: Vec<String>,
+    /// Every other file, but the readme.
+    left_out: Vec<String>,
+}
+
+/// The verbs (`<verb>.py`), the tests (`tests/test_<verb>.py`) and the other files of the bundle
+/// at `dir`, each sorted and relative to `dir`. `__pycache__` and dotfiles are skipped; a name that
+/// is not valid UTF-8 is named by its lossy spelling among the other files and never read.
+fn list_bundle(dir: &Path) -> Result<Listing, String> {
+    fn walk(dir: &Path, prefix: &str, out: &mut Vec<(String, bool)>) -> Result<(), String> {
+        let entries = std::fs::read_dir(dir).map_err(|e| format!("cannot read it: {e}"))?;
+        for entry in entries.flatten() {
+            let lossy = entry.file_name().to_string_lossy().into_owned();
+            if lossy.starts_with('.') || lossy == "__pycache__" {
+                continue;
+            }
+            let rel = format!("{prefix}{lossy}");
+            let utf8 = entry.file_name().into_string().is_ok();
+            // `file_type` does not follow a link: a link is a file here, and the door judges it.
+            if entry.file_type().is_ok_and(|t| t.is_dir()) {
+                walk(&entry.path(), &format!("{rel}/"), out)?;
+            } else {
+                out.push((rel, utf8));
+            }
+        }
+        Ok(())
+    }
+    let mut found = Vec::new();
+    walk(dir, "", &mut found)?;
+    found.sort();
+    let mut listing = Listing::default();
+    for (rel, utf8) in found {
+        if rel == README {
+            continue;
+        }
+        let is_test = rel
+            .strip_prefix("tests/")
+            .is_some_and(|f| !f.contains('/') && f.starts_with("test_") && f.ends_with(".py"));
+        if !utf8 {
+            listing.left_out.push(rel);
+        } else if !rel.contains('/') && rel.ends_with(".py") {
+            listing.verbs.push(rel);
+        } else if is_test {
+            listing.tests.push(rel);
+        } else {
+            listing.left_out.push(rel);
+        }
+    }
+    Ok(listing)
+}
+
+/// Every verb has its test, every test has its verb, and no verb has a core name (`check` is the
+/// one core name a script may have: it runs after the core `check`).
+fn check_verbs_and_tests(verbs: &[String], tests: &[String]) -> Result<(), String> {
+    let stems: Vec<&str> = verbs.iter().filter_map(|v| v.strip_suffix(".py")).collect();
+    if let Some(stem) = stems.iter().find(|s| super::core::never_runs_a_script(s)) {
+        return Err(format!(
+            "the verb `{stem}` has a core name and would never run; rename {stem}.py"
+        ));
+    }
+    if let Some(stem) = stems.iter().find(|s| !tests.contains(&test_rel(s))) {
+        return Err(format!(
+            "the verb `{stem}` has no test; add {}",
+            test_rel(stem)
+        ));
+    }
+    if let Some(test) = tests
+        .iter()
+        .find(|t| !stems.iter().any(|s| test_rel(s) == **t))
+    {
+        let wanted = test
+            .strip_prefix("tests/test_")
+            .and_then(|t| t.strip_suffix(".py"))
+            .unwrap_or_default();
+        return Err(format!(
+            "`{test}` has no verb; add {wanted}.py, or delete the test"
+        ));
+    }
+    Ok(())
+}
+
+/// The text of the file `path` through `door`. The reason of a refusal names the file relative to
+/// `root`, never the content.
+fn read_template(door: &ReadDoor, path: &Path, root: &Path) -> Result<String, String> {
+    door.text(path)
+        .map_err(|e| format!("cannot read it: {}", read_reason(e, path, root)))
+}
+
+/// Why a read through the door failed, on one line, with `root` left out of every path.
+fn read_reason(error: ReadError, path: &Path, root: &Path) -> String {
+    // The text names the file relative to `root`, on one line. The door's words speak of the
+    // repository; the folder of a bundle is what it judges here.
     let relative = |text: &str| {
         text.replace(&format!("{}/", root.display()), "")
+            .replace("the repository root", "the template folder")
             .replace('\n', " ")
     };
-    match door.text(path) {
-        Ok(text) => Ok(text),
-        Err(ReadError::Io(e)) if e.kind() == std::io::ErrorKind::NotFound => {
+    match error {
+        ReadError::Io(e) if e.kind() == std::io::ErrorKind::NotFound => {
             if std::fs::symlink_metadata(path).is_ok_and(|m| m.file_type().is_symlink()) {
-                Err("cannot read it: it is a symbolic link whose target does not exist".into())
+                "it is a symbolic link whose target does not exist".into()
             } else {
-                Err(format!("cannot read it: {}", relative(&e.to_string())))
+                relative(&e.to_string())
             }
         }
         // The door's refusal carries a hint written for an agent that reads files with the
         // librarian ("read the target with your file tools"); a template's reason is for the
         // person who fixes the file, so it shows the door's message alone, without the hint.
-        Err(ReadError::Refused(e)) => {
+        ReadError::Refused(e) => {
             let message =
                 match e.downcast_ref::<crate::librarian::tools::LibrarianRecoverableError>() {
                     Some(recoverable) => recoverable.message.clone(),
                     None => format!("{e:#}"),
                 };
-            Err(format!("cannot read it: {}", relative(&message)))
+            relative(&message)
         }
-        Err(e) => Err(format!("cannot read it: {}", relative(&e.to_string()))),
+        e => relative(&e.to_string()),
     }
 }
 
-/// A `*.md` entry of the template folder.
-enum Candidate {
-    /// A file with a name that can be a template name: `(file name, stem)`.
-    Template { file: String, stem: String },
+/// An entry of the template folder that `load` reads.
+enum Entry {
+    /// A folder with a name that can be a template name and a `readme.md` in it.
+    Folder { name: String },
+    /// A `*.md` file directly in the folder: a template of the old single-file form.
+    Stray { file: String, stem: String },
     /// An entry that cannot be a template, with the reason (a name that is not UTF-8).
-    Unnamed { file: String, reason: String },
+    Unnamed { entry: String, reason: String },
 }
 
-fn candidate_file(c: &Candidate) -> &str {
-    match c {
-        Candidate::Template { file, .. } | Candidate::Unnamed { file, .. } => file,
-    }
-}
-
-/// Each `*.md` entry directly in `dir` that is not a folder, sorted by name; empty when `dir` is
-/// absent. A link is an entry too (the read door judges where it points). A name that is not valid
-/// UTF-8 is an `Unnamed` entry named by its lossy spelling.
-fn repo_files(dir: &Path) -> Vec<Candidate> {
+/// Each template folder (a folder that holds `readme.md`, or a link to one) and each `*.md` file
+/// directly in `dir`, sorted by name; empty when `dir` is absent. A name that is not valid UTF-8
+/// is an `Unnamed` entry named by its lossy spelling.
+fn repo_entries(dir: &Path) -> Vec<Entry> {
     let Ok(entries) = std::fs::read_dir(dir) else {
         return Vec::new();
     };
-    let mut files: Vec<Candidate> = entries
-        .flatten()
-        .filter(|e| e.file_type().is_ok_and(|t| t.is_symlink() || t.is_file()))
-        .filter_map(|e| match e.file_name().into_string() {
-            Ok(file) => {
-                let stem = file.strip_suffix(".md")?.to_string();
-                Some(Candidate::Template { file, stem })
+    let mut found: Vec<(String, Entry)> = Vec::new();
+    for e in entries.flatten() {
+        let path = e.path();
+        // A link counts as what it points at (its target is judged when the bundle is read); a
+        // link whose target is gone is a file.
+        let is_dir = std::fs::metadata(&path).is_ok_and(|m| m.is_dir());
+        let is_file = e.file_type().is_ok_and(|t| t.is_symlink() || t.is_file()) && !is_dir;
+        match e.file_name().into_string() {
+            Ok(name) if is_dir => {
+                if std::fs::symlink_metadata(path.join(README)).is_ok() {
+                    found.push((format!("{name}/"), Entry::Folder { name }));
+                }
             }
+            Ok(file) if is_file => {
+                if let Some(stem) = file.strip_suffix(".md").map(str::to_string) {
+                    found.push((file.clone(), Entry::Stray { file, stem }));
+                }
+            }
+            Ok(_) => {}
             Err(raw) => {
-                let file = raw.to_string_lossy().into_owned();
-                file.ends_with(".md").then(|| Candidate::Unnamed {
-                    file,
-                    reason: "the file name is not valid UTF-8, and a template name is a key".into(),
-                })
+                let lossy = raw.to_string_lossy().into_owned();
+                if is_dir && std::fs::symlink_metadata(path.join(README)).is_ok() {
+                    let entry = format!("{lossy}/");
+                    let reason =
+                        "the folder name is not valid UTF-8, and a template name is a key".into();
+                    found.push((entry.clone(), Entry::Unnamed { entry, reason }));
+                } else if is_file && lossy.ends_with(".md") {
+                    let reason =
+                        "the file name is not valid UTF-8, and a template name is a key".into();
+                    found.push((
+                        lossy.clone(),
+                        Entry::Unnamed {
+                            entry: lossy,
+                            reason,
+                        },
+                    ));
+                }
             }
-        })
-        .collect();
-    files.sort_by(|a, b| candidate_file(a).cmp(candidate_file(b)));
-    files
+        }
+    }
+    found.sort_by(|a, b| a.0.cmp(&b.0));
+    found.into_iter().map(|(_, entry)| entry).collect()
 }
 
 #[cfg(test)]
@@ -326,12 +578,7 @@ mod tests {
     use super::*;
 
     #[test]
-    fn the_builtin_set_is_issues_runtime_and_worklog_and_each_parses() {
-        let all = builtin();
-        assert_eq!(
-            all.iter().map(|t| t.name.as_str()).collect::<Vec<_>>(),
-            ["issues", "runtime", "worklog"]
-        );
+    fn the_builtin_worklog_parses_with_its_schema() {
         let w = &builtin_named("worklog");
         assert_eq!(
             (w.lifetime, w.singleton, w.origin),
@@ -339,8 +586,10 @@ mod tests {
         );
         assert!(w.extra.contains_key("statuses") && w.extra.contains_key("exit_when"));
         assert!(!w.extra.contains_key("lifetime") && !w.extra.contains_key("summary"));
+        assert!(!w.extra.contains_key("version"));
         assert!(w.body.starts_with("# {title}"));
     }
+
     /// A built-in template by name: `load` sorts by name, so `builtin()` is alphabetical and an
     /// index would name a different template each time one is added.
     fn builtin_named(name: &str) -> Template {
@@ -589,6 +838,15 @@ mod tests {
     }
 
     #[test]
+    fn parse_refuses_template_version_in_a_template() {
+        let text = "---\nlifetime: ledger\nsummary: s\ntemplate_version: 1\nentry_kinds: [note]\nstatuses: {open: open, done: terminal}\ninitial_status: open\nkey_style: dated\n---\n\n# {title}\n";
+        let err = parse("notes", text, Origin::Repo).unwrap_err();
+        assert!(err.contains("template_version"), "{err:?}");
+        let (_, remedy) = err.split_once("; ").expect("a semicolon before the remedy");
+        assert!(remedy.contains("`version`"), "the remedy is named: {err:?}");
+    }
+
+    #[test]
     fn a_stream_template_without_exit_when_is_refused() {
         let text = "---\nlifetime: stream\nsummary: s\nentry_kinds: [note]\nstatuses: {open: open, done: terminal}\ninitial_status: open\nkey_style: dated\n---\n";
         assert!(parse("s", text, Origin::Repo)
@@ -597,19 +855,107 @@ mod tests {
     }
 
     #[test]
-    fn load_merges_the_repository_templates_and_keeps_going_past_a_broken_one() {
+    fn a_template_without_version_is_version_1_and_says_so() {
+        let ok = "---\nlifetime: ledger\nsummary: s\nentry_kinds: [note]\nstatuses: {open: open, done: terminal}\ninitial_status: open\nkey_style: dated\n---\n\n# {title}\n";
+        let t = parse("notes", ok, Origin::Repo).unwrap();
+        assert_eq!((t.version, t.version_defaulted), (1, true));
+        assert!(!t.extra.contains_key("version"), "{:?}", t.extra);
+        let three = ok.replace("summary: s", "summary: s\nversion: 3");
+        let t = parse("notes", &three, Origin::Repo).unwrap();
+        assert_eq!((t.version, t.version_defaulted), (3, false));
+        assert!(!t.extra.contains_key("version"), "{:?}", t.extra);
+        for bad in ["0", "x", "\"2\"", "1.5", "-1", "true", "4294967296"] {
+            let text = ok.replace("summary: s", &format!("summary: s\nversion: {bad}"));
+            let err = parse("notes", &text, Origin::Repo).unwrap_err();
+            assert!(err.contains("`version`"), "{bad}: {err:?}");
+            let (_, remedy) = err.split_once("; ").expect("a semicolon before the remedy");
+            assert!(remedy.contains("whole number"), "{bad}: {err:?}");
+        }
+    }
+
+    #[test]
+    fn the_refusal_of_template_names_its_remedy_after_a_semicolon() {
+        let text = "---\nlifetime: ledger\nsummary: s\ntemplate: x\nentry_kinds: [note]\nstatuses: {open: open, done: terminal}\ninitial_status: open\nkey_style: dated\n---\n\n# {title}\n";
+        let err = parse("notes", text, Origin::Repo).unwrap_err();
+        let (what, remedy) = err.split_once("; ").expect("a semicolon before the remedy");
+        assert!(what.contains("`template` is not allowed"), "{err:?}");
+        assert!(remedy.contains("delete"), "{err:?}");
+    }
+
+    #[test]
+    fn the_unknown_key_message_lists_what_a_template_takes() {
+        let text = "---\nlifetime: ledger\nsummary: s\ncolour: red\nentry_kinds: [note]\nstatuses: {open: open, done: terminal}\ninitial_status: open\nkey_style: dated\n---\n\n# {title}\n";
+        let err = parse("notes", text, Origin::Repo).unwrap_err();
+        assert!(
+            err.contains("a template takes lifetime, singleton, summary, version and "),
+            "{err:?}"
+        );
+        let listed = err.split_once(" and ").unwrap().1;
+        assert!(listed.contains("entry_kinds"), "{err:?}");
+        for refused in ["template", "template_version"] {
+            assert!(
+                !listed.split(", ").any(|k| k == refused),
+                "{refused} is refused in a template, and not listed: {err:?}"
+            );
+        }
+    }
+
+    const LEDGER: &str = "---\nlifetime: ledger\nsummary: repo notes\nentry_kinds: [note]\nstatuses: {open: open, done: terminal}\ninitial_status: open\nkey_style: dated\n---\n\n# {title}\n";
+
+    fn folder() -> (tempfile::TempDir, std::path::PathBuf) {
         let dir = tempfile::tempdir().unwrap();
         let t = dir.path().join(TEMPLATES_DIR);
         std::fs::create_dir_all(&t).unwrap();
+        (dir, t)
+    }
+
+    /// The template folder `<name>/` in `t`, holding `readme`; its path.
+    fn plant(t: &Path, name: &str, readme: &str) -> std::path::PathBuf {
+        let d = t.join(name);
+        std::fs::create_dir_all(&d).unwrap();
+        std::fs::write(d.join("readme.md"), readme).unwrap();
+        d
+    }
+
+    /// A file `rel` of the bundle `dir`, with its folders.
+    fn put(dir: &Path, rel: &str, content: &str) {
+        let p = dir.join(rel);
+        std::fs::create_dir_all(p.parent().unwrap()).unwrap();
+        std::fs::write(p, content).unwrap();
+    }
+
+    fn rels(t: &Template) -> Vec<&str> {
+        t.files.iter().map(|f| f.rel.as_str()).collect()
+    }
+
+    #[test]
+    fn the_builtin_set_is_issues_runtime_and_worklog_each_at_version_1() {
+        let all = builtin();
+        assert_eq!(
+            all.iter().map(|t| t.name.as_str()).collect::<Vec<_>>(),
+            ["issues", "runtime", "worklog"]
+        );
+        for t in &all {
+            assert_eq!(t.version, 1, "{}", t.name);
+            assert!(!t.version_defaulted, "{} states its version", t.name);
+            assert!(t.files.is_empty() && t.left_out.is_empty(), "{}", t.name);
+        }
+    }
+
+    #[test]
+    fn load_merges_the_repository_templates_and_keeps_going_past_a_broken_one() {
+        let (dir, t) = folder();
         let ledger = "---\nlifetime: ledger\nsingleton: true\nsummary: repo notes\nentry_kinds: [note]\nstatuses: {open: open, done: terminal}\ninitial_status: open\nkey_style: dated\n---\n\n# {title}\n";
-        std::fs::write(t.join("notes.md"), ledger).unwrap();
-        std::fs::write(
-            t.join("worklog.md"),
-            ledger.replace("repo notes", "the repo's worklog"),
-        )
-        .unwrap();
-        std::fs::write(t.join("broken.md"), "---\nsummary: no lifetime\n---\n").unwrap();
+        plant(&t, "notes", ledger);
+        plant(
+            &t,
+            "worklog",
+            &ledger.replace("repo notes", "the repo's worklog"),
+        );
+        plant(&t, "broken", "---\nsummary: no lifetime\n---\n");
         std::fs::write(t.join("readme.txt"), "not a template").unwrap();
+        // A folder without `readme.md` is not a template and is not listed.
+        std::fs::create_dir_all(t.join("assets")).unwrap();
         let loaded = load(dir.path());
         assert_eq!(
             loaded
@@ -629,25 +975,67 @@ mod tests {
             (Origin::Repo, "the repo's worklog")
         );
         assert_eq!(loaded.broken.len(), 1);
-        assert_eq!(loaded.broken[0].0, "broken.md");
+        assert_eq!(loaded.broken[0].0, "broken/");
         assert!(loaded.broken[0].1.contains("lifetime"));
     }
 
-    const LEDGER: &str = "---\nlifetime: ledger\nsummary: repo notes\nentry_kinds: [note]\nstatuses: {open: open, done: terminal}\ninitial_status: open\nkey_style: dated\n---\n\n# {title}\n";
-
-    fn folder() -> (tempfile::TempDir, std::path::PathBuf) {
-        let dir = tempfile::tempdir().unwrap();
-        let t = dir.path().join(TEMPLATES_DIR);
-        std::fs::create_dir_all(&t).unwrap();
-        (dir, t)
+    #[test]
+    fn load_reads_a_repository_bundle_with_its_verbs_and_tests() {
+        let (dir, t) = folder();
+        let notes = plant(&t, "notes", LEDGER);
+        put(&notes, "add-one.py", "print('one')\n");
+        put(&notes, "tests/test_add_one.py", "def test_it(): pass\n");
+        let loaded = load(dir.path());
+        assert!(loaded.broken.is_empty(), "{:?}", loaded.broken);
+        let n = loaded.templates.iter().find(|t| t.name == "notes").unwrap();
+        assert_eq!(n.origin, Origin::Repo);
+        assert_eq!(rels(n), ["add-one.py", "tests/test_add_one.py"]);
+        assert_eq!(n.files[0].bytes, b"print('one')\n");
+        assert_eq!(verbs(n), ["add-one"]);
+        assert!(n.left_out.is_empty(), "{:?}", n.left_out);
     }
 
-    /// A broken repository file claims its name: the built-in of that name is not offered beside it.
+    /// The old single-file form: the reason names the remedy after a semicolon.
     #[test]
-    fn a_broken_repository_file_removes_the_builtin_of_its_name() {
+    fn a_template_file_in_the_folder_is_broken_with_the_move_remedy() {
         let (dir, t) = folder();
-        std::fs::write(t.join("worklog.md"), "---\nsummary: no lifetime\n---\n").unwrap();
         std::fs::write(t.join("notes.md"), LEDGER).unwrap();
+        let loaded = load(dir.path());
+        assert_eq!(
+            loaded.broken,
+            [(
+                "notes.md".to_string(),
+                "a template is a folder; run git mv .codescout/templates/notes.md .codescout/templates/notes/readme.md".to_string()
+            )]
+        );
+        assert_eq!(loaded.templates, builtin());
+    }
+
+    /// A stray file beside a good folder of its name does not disable the folder, and its remedy
+    /// never points at the readme of the folder.
+    #[test]
+    fn a_stray_file_beside_a_good_folder_leaves_the_folder_the_template() {
+        let (dir, t) = folder();
+        plant(&t, "notes", LEDGER);
+        std::fs::write(t.join("notes.md"), "stray").unwrap();
+        let loaded = load(dir.path());
+        let n = loaded.templates.iter().find(|t| t.name == "notes").unwrap();
+        assert_eq!(n.origin, Origin::Repo);
+        assert_eq!(
+            loaded.broken,
+            [(
+                "notes.md".to_string(),
+                "a template is a folder; delete this file, notes/ is the template".to_string()
+            )]
+        );
+    }
+
+    /// A broken folder claims its name: the built-in of that name is not offered beside it.
+    #[test]
+    fn a_broken_repository_folder_removes_the_builtin_of_its_name() {
+        let (dir, t) = folder();
+        plant(&t, "worklog", "---\nsummary: no lifetime\n---\n");
+        plant(&t, "notes", LEDGER);
         let loaded = load(dir.path());
         assert_eq!(
             loaded
@@ -658,7 +1046,7 @@ mod tests {
             ["issues", "notes", "runtime"]
         );
         assert_eq!(loaded.broken.len(), 1);
-        assert_eq!(loaded.broken[0].0, "worklog.md");
+        assert_eq!(loaded.broken[0].0, "worklog/");
         assert!(
             loaded.broken[0].1.contains("lifetime"),
             "{:?}",
@@ -666,18 +1054,59 @@ mod tests {
         );
     }
 
+    /// A stray file claims its name too, as a broken folder does: the list and the make agree.
+    #[test]
+    fn a_stray_repository_file_removes_the_builtin_of_its_name() {
+        let (dir, t) = folder();
+        std::fs::write(t.join("worklog.md"), LEDGER).unwrap();
+        let loaded = load(dir.path());
+        assert_eq!(
+            loaded
+                .templates
+                .iter()
+                .map(|t| t.name.as_str())
+                .collect::<Vec<_>>(),
+            ["issues", "runtime"]
+        );
+        assert_eq!(loaded.broken.len(), 1, "{:?}", loaded.broken);
+        assert_eq!(loaded.broken[0].0, "worklog.md");
+        assert!(
+            loaded.broken[0].1.contains("; run git mv "),
+            "{:?}",
+            loaded.broken
+        );
+        // Beside a good folder of its name the folder stays the template (the built-in of that
+        // name is replaced by it), and the file is broken with the delete remedy.
+        plant(&t, "worklog", LEDGER);
+        let loaded = load(dir.path());
+        let w = loaded
+            .templates
+            .iter()
+            .find(|t| t.name == "worklog")
+            .unwrap();
+        assert_eq!(w.origin, Origin::Repo);
+        assert_eq!(loaded.broken.len(), 1, "{:?}", loaded.broken);
+        assert!(
+            loaded.broken[0].1.contains("; delete this file"),
+            "{:?}",
+            loaded.broken
+        );
+    }
+
     #[cfg(unix)]
     #[test]
-    fn a_link_out_of_the_repository_is_broken_and_its_content_is_never_read() {
+    fn a_readme_that_is_a_link_out_of_the_repository_is_broken_and_its_content_is_never_read() {
         let (dir, t) = folder();
         let outside = tempfile::tempdir().unwrap();
         let secret = outside.path().join("secret.md");
         std::fs::write(&secret, LEDGER.replace("# {title}", "# OUTSIDE-SECRET")).unwrap();
-        std::os::unix::fs::symlink(&secret, t.join("linked.md")).unwrap();
+        let linked = t.join("linked");
+        std::fs::create_dir_all(&linked).unwrap();
+        std::os::unix::fs::symlink(&secret, linked.join("readme.md")).unwrap();
         let loaded = load(dir.path());
         assert_eq!(loaded.templates, builtin());
         assert_eq!(loaded.broken.len(), 1, "{:?}", loaded.broken);
-        assert_eq!(loaded.broken[0].0, "linked.md");
+        assert_eq!(loaded.broken[0].0, "linked/");
         assert!(
             loaded.broken[0].1.starts_with("cannot read it: "),
             "{:?}",
@@ -690,58 +1119,111 @@ mod tests {
         );
     }
 
+    /// A template folder that is a link: read when it stays in the repository, broken when it
+    /// leaves it.
+    #[cfg(unix)]
+    #[test]
+    fn a_template_folder_that_is_a_link_is_read_inside_the_repository_and_broken_outside_it() {
+        let (dir, t) = folder();
+        let outside = tempfile::tempdir().unwrap();
+        plant(
+            outside.path(),
+            "away",
+            &LEDGER.replace("# {title}", "# OUTSIDE-SECRET"),
+        );
+        std::os::unix::fs::symlink(outside.path().join("away"), t.join("away")).unwrap();
+        let kept = dir.path().join("shared/kept");
+        std::fs::create_dir_all(&kept).unwrap();
+        std::fs::write(kept.join("readme.md"), LEDGER).unwrap();
+        std::os::unix::fs::symlink(&kept, t.join("kept")).unwrap();
+        let loaded = load(dir.path());
+        assert!(
+            loaded.templates.iter().any(|t| t.name == "kept"),
+            "{:?}",
+            loaded.broken
+        );
+        assert!(loaded.templates.iter().all(|t| t.name != "away"));
+        assert_eq!(loaded.broken.len(), 1, "{:?}", loaded.broken);
+        assert_eq!(loaded.broken[0].0, "away/");
+        assert!(
+            loaded.broken[0]
+                .1
+                .starts_with("cannot read it: the folder is a link that leaves the repository"),
+            "{:?}",
+            loaded.broken
+        );
+        assert!(!loaded.broken[0].1.contains("OUTSIDE-SECRET"));
+    }
+
     #[cfg(unix)]
     #[test]
     fn a_dangling_link_and_a_name_that_is_not_utf8_are_broken() {
         use std::os::unix::ffi::OsStrExt;
         let (dir, t) = folder();
-        std::os::unix::fs::symlink(dir.path().join("nowhere.md"), t.join("dangling.md")).unwrap();
+        let dangling = t.join("dangling");
+        std::fs::create_dir_all(&dangling).unwrap();
+        std::os::unix::fs::symlink(dir.path().join("nowhere.md"), dangling.join("readme.md"))
+            .unwrap();
+        plant(&t, "ok", LEDGER);
+        let bad = t.join(std::ffi::OsStr::from_bytes(b"bad\xff"));
+        std::fs::create_dir_all(&bad).unwrap();
+        std::fs::write(bad.join("readme.md"), LEDGER).unwrap();
         std::fs::write(t.join(std::ffi::OsStr::from_bytes(b"bad\xff.md")), LEDGER).unwrap();
         let loaded = load(dir.path());
-        assert_eq!(loaded.templates, builtin());
+        assert_eq!(
+            loaded
+                .templates
+                .iter()
+                .filter(|t| t.origin == Origin::Repo)
+                .count(),
+            1,
+            "only `ok` loads"
+        );
         let by_file: std::collections::BTreeMap<&str, &str> = loaded
             .broken
             .iter()
             .map(|(f, r)| (f.as_str(), r.as_str()))
             .collect();
-        assert_eq!(loaded.broken.len(), 2, "{:?}", loaded.broken);
+        assert_eq!(loaded.broken.len(), 3, "{:?}", loaded.broken);
         assert!(
-            by_file["dangling.md"].contains("symbolic link whose target does not exist"),
+            by_file["dangling/"].contains("symbolic link whose target does not exist"),
             "{by_file:?}"
         );
-        let bad = loaded
-            .broken
-            .iter()
-            .find(|(f, _)| f.starts_with("bad"))
-            .unwrap();
-        assert!(bad.1.contains("not valid UTF-8"), "{bad:?}");
+        for (file, reason) in &loaded.broken {
+            if file.starts_with("bad") {
+                assert!(reason.contains("not valid UTF-8"), "{file}: {reason}");
+            }
+        }
+        assert_eq!(
+            loaded
+                .broken
+                .iter()
+                .filter(|(f, _)| f.starts_with("bad"))
+                .count(),
+            2
+        );
     }
 
     #[test]
-    fn a_summary_that_is_not_one_short_line_makes_the_file_broken_with_its_reason() {
+    fn a_summary_that_is_not_one_short_line_makes_the_folder_broken_with_its_reason() {
         let (dir, t) = folder();
         let long = "x".repeat(SUMMARY_MAX + 1);
         let exact = "y".repeat(SUMMARY_MAX);
-        for (file, summary) in [
-            ("multi.md", "\"two\\nlines\"".to_string()),
-            ("long.md", long),
-            ("empty.md", "\"\"".to_string()),
-            ("exact.md", exact),
+        for (name, summary) in [
+            ("multi", "\"two\\nlines\"".to_string()),
+            ("long", long),
+            ("empty", "\"\"".to_string()),
+            ("exact", exact),
         ] {
-            std::fs::write(
-                t.join(file),
-                LEDGER.replace("summary: repo notes", &format!("summary: {summary}")),
-            )
-            .unwrap();
+            plant(
+                &t,
+                name,
+                &LEDGER.replace("summary: repo notes", &format!("summary: {summary}")),
+            );
         }
         let loaded = load(dir.path());
         let broken: Vec<&str> = loaded.broken.iter().map(|(f, _)| f.as_str()).collect();
-        assert_eq!(
-            broken,
-            ["empty.md", "long.md", "multi.md"],
-            "{:?}",
-            loaded.broken
-        );
+        assert_eq!(broken, ["empty/", "long/", "multi/"], "{:?}", loaded.broken);
         for (file, reason) in &loaded.broken {
             assert!(
                 reason.contains("`summary` must be one non-empty line"),
@@ -759,6 +1241,7 @@ mod tests {
         assert_eq!(loaded.templates, builtin());
         assert!(loaded.broken.is_empty());
     }
+
     /// The reason of a refused link is the door's message alone: the door's hint is written for an
     /// agent ("the librarian reads ... your file tools") and is not a reason for a template file.
     #[cfg(unix)]
@@ -768,13 +1251,15 @@ mod tests {
         let outside = tempfile::tempdir().unwrap();
         let secret = outside.path().join("secret.md");
         std::fs::write(&secret, LEDGER).unwrap();
-        std::os::unix::fs::symlink(&secret, t.join("linked.md")).unwrap();
+        let linked = t.join("linked");
+        std::fs::create_dir_all(&linked).unwrap();
+        std::os::unix::fs::symlink(&secret, linked.join("readme.md")).unwrap();
         let loaded = load(dir.path());
         assert_eq!(loaded.broken.len(), 1, "{:?}", loaded.broken);
         let reason = &loaded.broken[0].1;
-        assert!(
-            reason.starts_with("cannot read it: refusing to read `.codescout/templates/linked.md`"),
-            "{reason}"
+        assert_eq!(
+            reason,
+            "cannot read it: refusing to read `readme.md`: it resolves outside the template folder"
         );
         for needle in [
             "librarian",
@@ -793,28 +1278,22 @@ mod tests {
     /// as the doc of `read_template` says.
     #[test]
     fn a_file_that_is_gone_is_named_relative_to_the_root() {
-        let (dir, t) = folder();
-        let door = crate::librarian::read_door::for_project(dir.path());
-        let reason = read_template(&door, &t.join("gone.md"), dir.path()).unwrap_err();
-        assert!(
-            reason.starts_with("cannot read it: .codescout/templates/gone.md: "),
-            "{reason}"
-        );
-        assert!(
-            !reason.contains(&dir.path().display().to_string()),
-            "{reason}"
-        );
+        let (_dir, t) = folder();
+        let door = ReadDoor::new(vec![t.clone()]);
+        let reason = read_template(&door, &t.join("gone.md"), &t).unwrap_err();
+        assert!(reason.starts_with("cannot read it: gone.md: "), "{reason}");
+        assert!(!reason.contains(&t.display().to_string()), "{reason}");
     }
 
     /// `\r` ends a line too: a summary with one is not one line.
     #[test]
     fn a_summary_with_a_carriage_return_is_refused() {
         let (dir, t) = folder();
-        std::fs::write(
-            t.join("cr.md"),
-            LEDGER.replace("summary: repo notes", "summary: \"two\\rlines\""),
-        )
-        .unwrap();
+        plant(
+            &t,
+            "cr",
+            &LEDGER.replace("summary: repo notes", "summary: \"two\\rlines\""),
+        );
         let loaded = load(dir.path());
         assert_eq!(loaded.broken.len(), 1, "{:?}", loaded.broken);
         assert!(
@@ -825,5 +1304,190 @@ mod tests {
             loaded.broken
         );
         assert!(loaded.templates.iter().all(|t| t.name != "cr"));
+    }
+
+    /// A verb of a repository template that links to a file of the repository outside the bundle
+    /// (`src/x.py`) is refused: the door of `load` is rooted at the bundle, not at the repository.
+    #[cfg(unix)]
+    #[test]
+    fn a_verb_linked_to_a_file_of_the_repository_outside_its_bundle_is_broken() {
+        let (dir, t) = folder();
+        let notes = plant(&t, "notes", LEDGER);
+        put(&notes, "tests/test_x.py", "def test_x(): pass\n");
+        put(dir.path(), "src/x.py", "REPO-SECRET = 1\n");
+        std::os::unix::fs::symlink("../../../src/x.py", notes.join("x.py")).unwrap();
+        assert_eq!(
+            std::fs::read_to_string(notes.join("x.py")).unwrap(),
+            "REPO-SECRET = 1\n",
+            "the link reaches the file of the repository"
+        );
+        let loaded = load(dir.path());
+        assert_eq!(loaded.templates, builtin());
+        assert_eq!(
+            loaded.broken,
+            [(
+                "notes/".to_string(),
+                "cannot read it: refusing to read `x.py`: it resolves outside the template folder"
+                    .to_string()
+            )]
+        );
+        assert!(!format!("{:?}", loaded.broken).contains("REPO-SECRET"));
+    }
+
+    /// A bundle with one verb `x` and its test, in a fresh folder.
+    fn bundle_with_verb(verb: &str) -> (tempfile::TempDir, std::path::PathBuf) {
+        let dir = tempfile::tempdir().unwrap();
+        let b = plant(dir.path(), "notes", LEDGER);
+        put(&b, &format!("{verb}.py"), "x = 1\n");
+        put(&b, &format!("tests/test_{verb}.py"), "def test_x(): pass\n");
+        (dir, b)
+    }
+
+    #[test]
+    fn read_bundle_refuses_a_verb_without_its_test() {
+        let dir = tempfile::tempdir().unwrap();
+        let b = plant(dir.path(), "notes", LEDGER);
+        put(&b, "x.py", "x = 1\n");
+        let err = read_bundle(&b, "notes", Origin::Repo).unwrap_err();
+        assert!(err.contains("tests/test_x.py"), "{err}");
+        assert!(
+            err.contains("; add "),
+            "the remedy follows a semicolon: {err}"
+        );
+        // A hyphen of the verb is `_` in the name of its test.
+        put(&b, "tests/test_x.py", "");
+        assert!(read_bundle(&b, "notes", Origin::Repo).is_ok());
+        put(&b, "add-one.py", "");
+        let err = read_bundle(&b, "notes", Origin::Repo).unwrap_err();
+        assert!(err.contains("tests/test_add_one.py"), "{err}");
+    }
+
+    #[test]
+    fn read_bundle_refuses_a_test_without_its_verb() {
+        let dir = tempfile::tempdir().unwrap();
+        let b = plant(dir.path(), "notes", LEDGER);
+        put(&b, "tests/test_y.py", "");
+        let err = read_bundle(&b, "notes", Origin::Repo).unwrap_err();
+        assert!(
+            err.contains("tests/test_y.py") && err.contains("; add y.py"),
+            "{err}"
+        );
+        assert!(err.contains("; "), "the remedy follows a semicolon: {err}");
+    }
+
+    #[test]
+    fn read_bundle_refuses_a_verb_with_a_core_name_and_keeps_check() {
+        let (_dir, b) = bundle_with_verb("find");
+        let err = read_bundle(&b, "notes", Origin::Repo).unwrap_err();
+        assert!(
+            err.contains("find.py") && err.contains("core name"),
+            "{err}"
+        );
+        assert!(err.contains("; rename "), "{err}");
+        let (_dir, b) = bundle_with_verb("check");
+        let t = read_bundle(&b, "notes", Origin::Repo).unwrap();
+        assert_eq!(rels(&t), ["check.py", "tests/test_check.py"]);
+        assert_eq!(verbs(&t), ["check"]);
+    }
+
+    #[test]
+    fn read_bundle_skips_pycache_and_dotfiles() {
+        let (_dir, b) = bundle_with_verb("x");
+        put(&b, "__pycache__/x.pyc", "");
+        put(&b, "tests/__pycache__/test_x.pyc", "");
+        put(&b, ".hidden.py", "");
+        put(&b, ".git/config", "");
+        let t = read_bundle(&b, "notes", Origin::Repo).unwrap();
+        assert_eq!(rels(&t), ["tests/test_x.py", "x.py"]);
+        assert!(t.left_out.is_empty(), "{:?}", t.left_out);
+    }
+
+    #[test]
+    fn read_bundle_names_the_files_it_leaves_out() {
+        let (_dir, b) = bundle_with_verb("x");
+        put(&b, "notes.txt", "");
+        put(&b, "data/rows.json", "");
+        put(&b, "tests/helper.py", "");
+        put(&b, "tests/sub/test_deep.py", "");
+        put(&b, "tests/Test_x.py", "");
+        let t = read_bundle(&b, "notes", Origin::Repo).unwrap();
+        assert_eq!(rels(&t), ["tests/test_x.py", "x.py"]);
+        assert_eq!(
+            t.left_out,
+            [
+                "data/rows.json",
+                "notes.txt",
+                "tests/Test_x.py",
+                "tests/helper.py",
+                "tests/sub/test_deep.py"
+            ]
+        );
+    }
+
+    #[test]
+    fn read_bundle_wants_a_readme_and_a_folder() {
+        let dir = tempfile::tempdir().unwrap();
+        let err = read_bundle(&dir.path().join("gone"), "gone", Origin::Repo).unwrap_err();
+        assert!(err.starts_with("cannot read it: "), "{err}");
+        std::fs::create_dir_all(dir.path().join("bare")).unwrap();
+        let err = read_bundle(&dir.path().join("bare"), "bare", Origin::Repo).unwrap_err();
+        assert!(err.contains("readme.md") && err.contains("; "), "{err}");
+    }
+
+    /// The door of a bundle is rooted at the bundle: a link inside it is read, a link that leaves
+    /// it is refused with a reason that names neither the target nor the bundle's location.
+    #[cfg(unix)]
+    #[test]
+    fn read_bundle_reads_a_link_inside_the_bundle_and_refuses_one_that_leaves_it() {
+        let (dir, b) = bundle_with_verb("x");
+        put(&b, "lib/impl.txt", "inside = 1\n");
+        std::fs::remove_file(b.join("x.py")).unwrap();
+        std::os::unix::fs::symlink(b.join("lib/impl.txt"), b.join("x.py")).unwrap();
+        let t = read_bundle(&b, "notes", Origin::Repo).unwrap();
+        let x = t.files.iter().find(|f| f.rel == "x.py").unwrap();
+        assert_eq!(x.bytes, b"inside = 1\n");
+        assert_eq!(t.left_out, ["lib/impl.txt"]);
+
+        // A target beside the bundle, in the folder that holds it, is outside the bundle: a door
+        // rooted at the parent of the bundle would admit it, the door of the bundle does not.
+        let sibling = dir.path().join("elsewhere/secret.py");
+        std::fs::create_dir_all(sibling.parent().unwrap()).unwrap();
+        std::fs::write(&sibling, "SIBLING-SECRET = 1\n").unwrap();
+        std::fs::remove_file(b.join("x.py")).unwrap();
+        std::os::unix::fs::symlink(&sibling, b.join("x.py")).unwrap();
+        let err = read_bundle(&b, "notes", Origin::Repo).unwrap_err();
+        assert!(
+            err.starts_with("cannot read it: refusing to read `x.py`"),
+            "{err}"
+        );
+        assert!(!err.contains("SIBLING-SECRET"), "{err}");
+
+        let outside = tempfile::tempdir().unwrap();
+        let secret = outside.path().join("secret.py");
+        std::fs::write(&secret, "OUTSIDE-SECRET = 1\n").unwrap();
+        std::fs::remove_file(b.join("x.py")).unwrap();
+        std::os::unix::fs::symlink(&secret, b.join("x.py")).unwrap();
+        let err = read_bundle(&b, "notes", Origin::Repo).unwrap_err();
+        assert!(
+            err.starts_with("cannot read it: refusing to read `x.py`"),
+            "{err}"
+        );
+        for needle in [
+            "OUTSIDE-SECRET",
+            &outside.path().display().to_string(),
+            &dir.path().display().to_string(),
+        ] {
+            assert!(!err.contains(needle), "{needle:?} in {err}");
+        }
+        assert!(!err.contains('\n'), "{err}");
+        // A `tests` link to a folder outside is a file, not a folder: its tests are not taken.
+        std::fs::remove_file(b.join("x.py")).unwrap();
+        std::fs::write(b.join("x.py"), "x = 1\n").unwrap();
+        std::fs::write(outside.path().join("test_x.py"), "OUTSIDE-SECRET = 2\n").unwrap();
+        std::fs::remove_dir_all(b.join("tests")).unwrap();
+        std::os::unix::fs::symlink(outside.path(), b.join("tests")).unwrap();
+        let err = read_bundle(&b, "notes", Origin::Repo).unwrap_err();
+        assert!(err.contains("tests/test_x.py"), "{err}");
+        assert!(!err.contains("OUTSIDE-SECRET"), "{err}");
     }
 }

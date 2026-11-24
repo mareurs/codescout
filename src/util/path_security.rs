@@ -2940,7 +2940,7 @@ fn git_subcommand_is_argument_bounded(tokens: &[String]) -> bool {
 /// Mirrors the `grep` and `find` branches in [`is_unbounded_lhs`]: a head-token
 /// match refined by a flag check, rather than a bare name match.
 ///
-/// (GF-1 / GF-2 in `docs/trackers/2026-08-16-iron-law-gate-firing-audit.md`,
+/// (GF-1 / GF-2 in `docs/trackers/archive/2026-08-16-iron-law-gate-firing-audit.md`,
 /// which also records that this is the *incomplete* half of the fix in
 /// `docs/issues/archive/2026-05-18-il3-overtriggers-bounded-lhs.md` — that one
 /// split LHS into bounded/unbounded and put `git` wholesale on the wrong side.)
@@ -2996,7 +2996,7 @@ const SOURCE_EXTENSIONS: &str = r"\.(rs|py|ts|tsx|js|cjs|mjs|jsx|go|java|kt|kts|
 /// measurement of content*, not read-only vs mutating: `head` and `tail` are
 /// read-only and stay blocked, because they return the file's bytes.
 ///
-/// (GF-3 in `docs/trackers/2026-08-16-iron-law-gate-firing-audit.md`; 18 of 111
+/// (GF-3 in `docs/trackers/archive/2026-08-16-iron-law-gate-firing-audit.md`; 18 of 111
 /// measured `il3_shell_on_source` refusals.)
 ///
 /// A list rather than a hand-written alternation, because
@@ -3521,7 +3521,7 @@ fn cd_effect(seg: &str, cwd: &Cwd) -> Option<Cwd> {
 /// possible at all. [`shell_tokens`] strips quoting, so `cat "src/main.rs"` is
 /// still caught — the case the previous whole-segment scan existed to cover.
 ///
-/// (GF-3 in `docs/trackers/2026-08-16-iron-law-gate-firing-audit.md`.)
+/// (GF-3 in `docs/trackers/archive/2026-08-16-iron-law-gate-firing-audit.md`.)
 fn segment_reads_project_source(seg: &str, ext_re: &Regex, project_root: &Path, cwd: &Cwd) -> bool {
     let tokens = shell_tokens(seg);
     // Positive evidence that this segment searches somewhere else entirely: an
@@ -5366,7 +5366,7 @@ mod tests {
         // strict gate: a strict gate leaves a correct path open.
         //
         // 25 of 111 measured `il3_shell_on_source` refusals. GF-3 in
-        // docs/trackers/2026-08-16-iron-law-gate-firing-audit.md.
+        // docs/trackers/archive/2026-08-16-iron-law-gate-firing-audit.md.
         let root = Path::new("/home/u/work/myproj");
         assert!(
             check_source_file_access(
@@ -5686,7 +5686,7 @@ mod tests {
         // aggregator (`il3_allows_git_status_pipe_wc`).
         //
         // 18 of 111 measured `il3_shell_on_source` refusals. GF-3 in
-        // docs/trackers/2026-08-16-iron-law-gate-firing-audit.md.
+        // docs/trackers/archive/2026-08-16-iron-law-gate-firing-audit.md.
         //
         // Supersedes `source_file_access_blocks_wc_on_rs`, which asserted the
         // opposite on this exact input. That case carried no rationale and
@@ -7406,7 +7406,7 @@ mod tests {
 
     // -----------------------------------------------------------------
     // git: bounded when the command carries an explicit output limiter.
-    // GF-1/GF-2 in docs/trackers/2026-08-16-iron-law-gate-firing-audit.md —
+    // GF-1/GF-2 in docs/trackers/archive/2026-08-16-iron-law-gate-firing-audit.md —
     // `git` sat on UNBOUNDED_PREFIXES unconditionally, and 47 of 94 measured
     // `git` IL3 refusals carried one of these tokens.
     // -----------------------------------------------------------------

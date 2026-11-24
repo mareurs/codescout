@@ -130,6 +130,13 @@ impl Tool for CreateFile {
         if !overwrite && resolved.exists() {
             return Err(existing_path_refusal(ctx, &input, &resolved));
         }
+        // The file as it is before it is read below. The publish asks again, so a change made in
+        // between is refused and the content judged against the old bytes never replaces it.
+        let seen = if overwrite {
+            crate::tools::output_buffer::OverwriteGuard::of(&resolved)
+        } else {
+            None
+        };
         if overwrite && resolved.exists() && !super::parse_bool_param(&input["force"]) {
             let original = std::fs::read_to_string(&resolved)?;
             if let Some(report) = crate::util::shrink_guard::check(&original, content) {
@@ -160,7 +167,28 @@ impl Tool for CreateFile {
             }
         }
         if overwrite {
-            crate::util::fs::write_utf8(&resolved, content)?;
+            match &seen {
+                Some(seen) => {
+                    if let Err(e) =
+                        crate::util::fs::atomic_write_if_unchanged(&resolved, content, &|| {
+                            seen.still_holds()
+                        })
+                    {
+                        if crate::util::fs::is_changed_since_read(&e) {
+                            return Err(super::RecoverableError::with_hint(
+                                format!(
+                                    "'{path}' changed after create_file read it; nothing was written"
+                                ),
+                                "Read the file again, then repeat create_file(path=..., \
+                                 content=..., overwrite=true).",
+                            )
+                            .into());
+                        }
+                        return Err(e.into());
+                    }
+                }
+                None => crate::util::fs::write_utf8(&resolved, content)?,
+            }
         } else if let Err(e) = crate::util::fs::write_new_utf8(&resolved, content) {
             // The path was free at the check above. `write_new_utf8` returns `AlreadyExists` only
             // when the path was occupied (a creator that raced this call, or a dangling symlink the
@@ -353,6 +381,38 @@ mod tests {
             .unwrap();
 
         assert_eq!(std::fs::read_to_string(&file).unwrap(), "NEW");
+        assert_eq!(staging_leftovers(dir.path()), Vec::<String>::new());
+    }
+
+    /// `overwrite: true` judges the file it READ (the shrink guard), so a change made after that
+    /// read, before the rename, must not be replaced by content judged against the old bytes.
+    #[tokio::test]
+    async fn an_overwrite_is_refused_when_the_file_changed_after_it_was_read() {
+        let (dir, ctx) = project_ctx().await;
+        let file = dir.path().join("there.txt");
+        std::fs::write(&file, "OLD").unwrap();
+        // Another size, so the check cannot depend on a modification time that did not tick.
+        let _changed = crate::util::fs::set_before_publish(|p| {
+            std::fs::write(p, "CHANGED BY A PEER").unwrap();
+        });
+
+        let err = CreateFile
+            .call(
+                json!({ "path": file.to_str().unwrap(), "content": "NEW", "overwrite": true }),
+                &ctx,
+            )
+            .await
+            .expect_err("an overwrite must not replace a file that changed after the read");
+
+        assert!(
+            err.downcast_ref::<RecoverableError>().is_some(),
+            "the refusal is a RecoverableError: {err:#}"
+        );
+        assert!(
+            err.to_string().contains("changed"),
+            "the refusal says the file changed: {err:#}"
+        );
+        assert_eq!(std::fs::read_to_string(&file).unwrap(), "CHANGED BY A PEER");
         assert_eq!(staging_leftovers(dir.path()), Vec::<String>::new());
     }
 

@@ -46,5 +46,5 @@ path = "src/librarian/util.rs"
 hash = "9f6781d55b612c6157de7a7deb40ef8b93721c7aa43cecdb8c953738105591d6"
 
 [[anchors]]
-path = "docs/trackers/structural-debt-refactor.md"
+path = "docs/trackers/archive/structural-debt-refactor.md"
 hash = "ab615873cfbe71039be68a2c64b36fe9d60b781e129d90225f15c9326018fce6"

@@ -14,7 +14,7 @@ opened: 2026-09-04
 owner: marius
 related:
 - docs/issues/archive/2026-09-02-indexer-stamps-content-seen-before-it-embeds.md
-- docs/trackers/retrieval-benchmark.md
+- docs/trackers/archive/retrieval-benchmark.md
 severity: high
 ---
 
@@ -222,7 +222,7 @@ the resulting state is absorbing rather than merely missing.
 
 ## References
 
-- `docs/trackers/retrieval-benchmark.md` — the 2026-09-04 grain comparison that
+- `docs/trackers/archive/retrieval-benchmark.md` — the 2026-09-04 grain comparison that
   produced the 473 figure as a side effect of building the comparison collection.
 - `docs/issues/archive/2026-09-03-artifact-documents-are-embedded-through-the-query-method.md`
   — a second defect on the same three lines of `embed_artifact`.

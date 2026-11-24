@@ -75,7 +75,7 @@ interim and, once again, nothing re-counted. Do not increment this number; re-de
 **Fourth firing, and it is the one to remember: seven minutes.** The corrected value
 `twenty-one` was committed at 13:20 on 2026-08-28 in `068281af`. It was already false —
 a concurrent session in the same checkout had declared `CM`
-(`docs/trackers/resume-cross-machine-catalog-restore.md`) at **13:13**, seven minutes
+(`docs/trackers/archive/resume-cross-machine-catalog-restore.md`) at **13:13**, seven minutes
 earlier, and the measurement behind `068281af` was taken just before it. Corrected to
 twenty-two at 13:25. No amount of care at write time fixes this: the number was true when
 measured, false when committed, and nothing in between could have known. That is the
@@ -121,7 +121,7 @@ the count next to the command that produces it.)*
 | **W-N** | Same file as F-N | Per-work-stream win: a discipline / scout / pattern that prevented a worse outcome with named counterfactual | Same | `docs/conventions/<topic>.md` / ADR / skill SKILL.md after 2+ confirming datapoints |
 | **R-N** | `docs/trackers/reconnaissance-patterns.md` (declared ledger, artifact `5696563f06b2c222`) | Meta — observations about the **recon skill itself**: hits, misses, vocabulary expansions | `doc(action="append_entry", id="5696563f06b2c222", id_prefix="R", anchor_heading="## Template for new entries", title=…, body=…, index_row="| {id} | … |", index_after_line="|----|------|---------|---------|------------------------|")` — no `entry_collection`, because entries are `## R-N` body sections. **One call**: the server assigns the id atomically *and* writes `## R-N — <title>`, the only shape that defines a citable token. (The old two-step — reserve, then write via `body_edits` — is obsolete; an augmentation being present does not change this, per `append_entry.rs`'s `seed_prose` case.) Pass `index_row` so the Index row lands in the SAME write (`{id}` is filled in by the server); anchor it with `index_after_line` per call, or declare `snapshot_anchor` once in the ledger's frontmatter and pass `index_row` alone. A per-call anchor must be unique — first match wins, silently. Never compute or suffix an id. `edit_file`'s heading grammar is refused: the ledger is augmented | PR against `codescout-companion/skills/reconnaissance/SKILL.md` |
 | **U-N** | `docs/trackers/codescout-usage-frictions.md` | Friction using codescout tools / MCP server: tool slips, prompt drift, hook false-positives | `doc(action="append_entry", id="c43df94e69ca915f", id_prefix="U", anchor_heading="## Template for new entries", title=…, body=…)` — no `entry_collection` (prose ledger). **One call**: the server assigns the id and writes the `### U-N — <title>` section at the ledger's own heading level. The old reserve-then-`body_edits` two-step is obsolete. `edit_file`'s heading grammar is refused: declared ledger | H-N hookify rule, a `docs/conventions/` note, or prompt-surface edit |
-| **SKF-N** | `docs/trackers/skill-frictions.md` (declared ledger, artifact `09d45a9c7d7cf203`) | Rough edges found while **using a project skill**: a command that fails, documented behaviour that diverges from reality, a friction that recurs across sessions | `doc(action="append_entry", id="09d45a9c7d7cf203", id_prefix="SKF", anchor_heading="## \`/<skill-name>\`", title=…, body=…)` — no `entry_collection` (prose ledger). **One call**: the server assigns the id and writes the `### SKF-N — <title>` section. Renumbered from `F-NNN` on 2026-09-01 — that scheme restarted per skill section, so 23 entries shared 13 ids (`F-001` had **five** definers) and every one was uncitable | H-N hookify rule, or an edit to the skill's own SKILL.md |
+| **SKF-N** | `docs/trackers/archive/skill-frictions.md` (declared ledger, artifact `192e76e9a54f2455`) | Rough edges found while **using a project skill**: a command that fails, documented behaviour that diverges from reality, a friction that recurs across sessions | `doc(action="append_entry", id="192e76e9a54f2455", id_prefix="SKF", anchor_heading="## \`/<skill-name>\`", title=…, body=…)` — no `entry_collection` (prose ledger). **One call**: the server assigns the id and writes the `### SKF-N — <title>` section. Renumbered from `F-NNN` on 2026-09-01 — that scheme restarted per skill section, so 23 entries shared 13 ids (`F-001` had **five** definers) and every one was uncitable | H-N hookify rule, or an edit to the skill's own SKILL.md |
 | **H-N** | `docs/trackers/codescout-usage-hookify.md` | Hook design proposal: warn → deny criteria, new gate ideas, false-positive carve-outs | `doc(action="append_entry", id="e522954737601d13", id_prefix="H", anchor_heading="## Template for new entries", title=…, body=…)` — no `entry_collection` (prose ledger). **One call**: the server assigns the id and writes the `### H-N — <title>` section at the ledger's own heading level. The old reserve-then-`body_edits` two-step is obsolete. `edit_file`'s heading grammar is refused: declared ledger | Shipped hook in `claude-plugins/codescout-companion/hooks/` |
 | **T-N** | `docs/trackers/tool-usage-patterns.md` (augmented artifact `f2ecdd76a6189efb`) | Tool-selection quality observation: legitimate / debatable / wrong-tool call with prompt gap | `doc(action="append_entry", id="f2ecdd76a6189efb", entry_collection="observations", id_prefix="T", entry={…}, title=…, body=…, anchor_heading="## Prompt improvement candidates")` — **one call**: atomic id, the row and the `### T-N — <title>` section land together. **Never** `doc(action="augment", merge=true, augment={params:{observations:[…]}})`: that REPLACES the array, and took this queue 19 → 1 on 2026-08-16 | `src/prompts/source.md` edits (server-instructions surface) |
 | **WIN-N** | `docs/trackers/windows-platform-support.md` (augmented artifact `52451519052d207c`) | Windows-platform issue: process-spawn / lsp / platform-gated / path-handling / build-install / test-portability / companion defect, fix, or cfg-gate decision | `doc(action="append_entry", id="52451519052d207c", entry_collection="issues", id_prefix="WIN", entry={…}, title=…, body=…, anchor_heading="## Currently stable on Windows")` — **one call**: atomic id, the row and the `### WIN-N — <title>` section land together; then sync the body `## Issue index` table. **Never** `doc(action="augment", merge=true, augment={params:{issues:[…]}})`: that REPLACES the array | Bug file (`docs/issues/`) for new incidents; `status` flips in place as fixes land |
@@ -162,7 +162,7 @@ grep -l '^entry_prefix:' docs/trackers/resume-*.md
 
 **The filename glob is NOT the membership test** — `resume-*.md` over-matches. The real
 marker is a declared `entry_prefix`, and at least one file matches the glob without
-being a ledger (`resume-vacation-wrapup-2026-09-04.md` is prose: no prefix, no
+being a ledger (`resume-vacation-wrapup-2026-09-04-2026-11-24.md` is prose: no prefix, no
 `## PREFIX-N` sections, nothing in it citable). A count taken from the glob reads high,
 which is how the last one broke.
 
@@ -174,15 +174,15 @@ session or machine cannot keep its state in a git-ignored catalog).
 
 | Prefix | Tracker | Stream |
 |---|---|---|
-| **SV-N** | `resume-statement-validity-layers-3-5.md` | Statements: Layers 3c/5b — `asserted_at`, attestation storage, the decay default |
+| **SV-N** | `archive/resume-statement-validity-layers-3-5-2026-11-24.md` (closed record, archived 2026-11-24) | Statements: Layers 3c/5b — `asserted_at`, attestation storage, the decay default |
 | **GG-N** | `resume-get-guide-section-grain-phases-2-3.md` | `get_guide` section grain: Phase 2 (`tracker-conventions`) and Phase 3 (8 topics) |
-| **WP-N** | `resume-workspace-pinning-phase-4b-5.md` | Per-request workspace pinning: Phase 4b (per-`Workspace` locking, eviction) + Phase 5 |
+| **WP-N** | `archive/resume-workspace-pinning-phase-4b-5.md` (closed record, archived 2026-11-24) | Per-request workspace pinning: Phase 4b (per-`Workspace` locking, eviction) + Phase 5 |
 | **ET-N** | `archive/resume-embedding-transport-stages-1-3.md` | Embedding transport consolidation: Stages 1–3 (closed record, archived 2026-10-30) |
-| **CM-N** | `resume-cross-machine-catalog-restore.md` (`f4923e5e894de62f`) | Work left after a cross-machine catalog resume — what was restored, what was decided against, what is permanently lost. 9 entries, prose. Opened by a concurrent session the same day; row added here per its own `CM-9`, which specified it rather than editing this file while a peer held it |
+| **CM-N** | `archive/resume-cross-machine-catalog-restore.md` (`ab006d43b05f72ca`) (closed record, archived 2026-11-24) | Work left after a cross-machine catalog resume — what was restored, what was decided against, what is permanently lost. 9 entries, prose. Opened by a concurrent session the same day; row added here per its own `CM-9`, which specified it rather than editing this file while a peer held it |
 | **TB-N** | `resume-tool-surface-budget.md` | Tool Surface Budget — **archived same day**: the stream had shipped in full on 2026-08-18 and the queue was opened on a false-negative grep. Kept as the only documentation of the live `TOOL_SURFACE_CHAR_BUDGET` gate |
 | **SM-N** | `archive/resume-tool-surface-structural-mechanisms.md` (`a9c3ef700451346b`) | Tool Surface — structural mechanisms (closed record, archived 2026-10-30). **Row missing from this table until 2026-09-04**, which is the defect that exposed the three stale counts above |
-| **AC-N** | `resume-artifact-chunk-grain-retrieval.md` (`9ba8a7a553b7a097`) | Artifact chunk-grain retrieval. `AC-1` states what a **wrong** result looks like alongside a right one — a stale MCP server returns *"changed nothing"* as a plausible number rather than an error, so its pre-flight is `readlink /proc/<pid>/exe` |
-| **RQ-N** | `resume-queue-index.md` (`ea6e212a549f9972`) | **tracker → remaining work**, across all repos. The index *of* the queues rather than one of them; restates none of them by design, and carries its own known holes as declared holes |
+| **AC-N** | `archive/resume-artifact-chunk-grain-retrieval-2026-11-24.md` (`a1fafc800507381f`) (closed record, archived 2026-11-24) | Artifact chunk-grain retrieval. `AC-1` states what a **wrong** result looks like alongside a right one — a stale MCP server returns *"changed nothing"* as a plausible number rather than an error, so its pre-flight is `readlink /proc/<pid>/exe` |
+| **RQ-N** | `archive/resume-queue-index.md` (`8ec735bed5ac3fbc`) (closed record, archived 2026-11-24) | **tracker → remaining work**, across all repos. The index *of* the queues rather than one of them; restates none of them by design, and carries its own known holes as declared holes |
 
 **`TB-N`, `ET-N` and `SM-N` are the closed records here; every other row is a live queue.** They are listed
 because their prefixes are declared and their entries are citable, not because there is work in
@@ -190,7 +190,7 @@ it. **No count is given deliberately** — run the `grep -l` above.
 
 **Three sibling resume surfaces exist, answering different questions.** This table is
 **prefix → file**, permanent, codescout only. `RQ-N` is **tracker → remaining work**, all
-repos. `docs/trackers/resume-vacation-wrapup-2026-09-04.md` is **session → status** at
+repos. `docs/trackers/archive/resume-vacation-wrapup-2026-09-04-2026-11-24.md` is **session → status** at
 one instant, all repos — prose, not a ledger, which is why it has no row above.
 
 Append to any of them with
@@ -207,12 +207,12 @@ as the ninth.
 
 | Prefix | Ledger | Captures | Entries | Append |
 |---|---|---|---:|---|
-| **AA-N** | `artifact-augmentation-followups.md` (`aabef87ec988dc1d`) | Enhancements to the `artifact_augmentation` feature — the followup roadmap after v1 | 21 | prose |
-| **CTX-N** | `context-performance.md` (`5d7f5c0a41d0b6f3`) | Packing-constant measurements: a constant chosen once from intuition that outlived the corpus justifying it | 2 | prose |
-| **FND-N** | `fable-tuning-findings.md` (`35de33286cd34f87`) | Fable tuning — findings | 18 | `entry_collection="findings"` |
-| **FT-N** | `fable-tuning-tasks.md` (`ad1af8262fdce357`) | Fable tuning — tasks. **Owned `T` until `d3282868`**; surrendered it because `tool-usage-patterns` had the stronger claim (`CLAUDE.md` hard-codes `id_prefix="T"` for `f2ecdd76a6189efb`). `params_schema` now pins `^FT-\d+$`, so writing `T-` here is refused | 12 | `entry_collection="tasks"` |
-| **GF-N** | `2026-08-16-iron-law-gate-firing-audit.md` (`ac8fbe339e66ade3`) | One empirical pass over codescout's own `usage.db` asking what the TU-N investigation did not | 8 | prose |
-| **SD-N** | `structural-debt-refactor.md` (`38a17e4acf1f1fa1`) | Structural debt in the 690-commit `experiments` cohort. `status: draft` | 11 | prose |
+| **AA-N** | `archive/artifact-augmentation-followups.md` (`7aea6d02ea483584`) (closed record, archived 2026-11-24) | Enhancements to the `artifact_augmentation` feature — the followup roadmap after v1 | 21 | prose |
+| **CTX-N** | `archive/context-performance.md` (`72b17e331e0c4198`) (closed record, archived 2026-11-24) | Packing-constant measurements: a constant chosen once from intuition that outlived the corpus justifying it | 2 | prose |
+| **FND-N** | `archive/fable-tuning-findings.md` (`a54abaec32f18717`) (closed record, archived 2026-11-24) | Fable tuning — findings | 18 | `entry_collection="findings"` |
+| **FT-N** | `archive/fable-tuning-tasks.md` (`e5cf7e07989cf3d8`) (closed record, archived 2026-11-24) | Fable tuning — tasks. **Owned `T` until `d3282868`**; surrendered it because `tool-usage-patterns` had the stronger claim (`CLAUDE.md` hard-codes `id_prefix="T"` for `f2ecdd76a6189efb`). `params_schema` now pins `^FT-\d+$`, so writing `T-` here is refused | 12 | `entry_collection="tasks"` |
+| **GF-N** | `archive/2026-08-16-iron-law-gate-firing-audit.md` (`9869d2de2e0f77ff`) (closed record, archived 2026-11-24) | One empirical pass over codescout's own `usage.db` asking what the TU-N investigation did not | 8 | prose |
+| **SD-N** | `archive/structural-debt-refactor.md` (`a150497695fd3cbf`) (closed record, archived 2026-11-24) | Structural debt in the 690-commit `experiments` cohort. `status: draft` | 11 | prose |
 
 `entry_collection` named ⇒ pass it to `append_entry` with an `entry={…}` row **and** `anchor_heading` +
 `title` + `body`, so the server writes the `## PREFIX-N — <title>` section in the same call (a params
@@ -303,7 +303,7 @@ Listed here so nobody "fixes" them by adding a prefix.
 
 | Tracker | Why no prefix |
 |---|---|
-| [`sdd-ruling-log.md`](trackers/sdd-ruling-log.md) | Records decisions an agent made autonomously during a `subagent-driven-development` run, which the run's own ledger deletes at finish. The unit of value is the **ruling line**, not an index — nothing cites an individual ruling, and the table exists to be mined across runs (`verdict` is the column that matters: which rulings turned out wrong, and what they had in common). Giving it ids would add citation ceremony to rows nobody cites. |
+| [`sdd-ruling-log-2026-11-24.md`](trackers/archive/sdd-ruling-log-2026-11-24.md) | Records decisions an agent made autonomously during a `subagent-driven-development` run, which the run's own ledger deletes at finish. The unit of value is the **ruling line**, not an index — nothing cites an individual ruling, and the table exists to be mined across runs (`verdict` is the column that matters: which rulings turned out wrong, and what they had in common). Giving it ids would add citation ceremony to rows nobody cites. |
 
 ## How to choose
 
@@ -418,7 +418,7 @@ The SHA is **positional** — `experiments` is rebased after every ship, so a ch
 
 Recording both is what **replaces** the former cherry-pick-vs-fast-forward decision and the "master-side SHA still owed" follow-up. There is no promotion path to check and nothing to come back for.
 
-Policy: [`docs/trackers/archive-cadence-policy.md`](trackers/archive-cadence-policy.md) — surface 1.
+Policy: [`docs/trackers/archive/archive-cadence-policy-2026-11-24.md`](trackers/archive/archive-cadence-policy-2026-11-24.md) — surface 1.
 
 ## Language
 
@@ -435,7 +435,7 @@ The one-line form of this rule is in `CLAUDE.md` § *Session Intelligence Tracke
 
 ## Archive cadence
 
-Two operations, two destinations. Ratified in [`archive-cadence-policy.md`](trackers/archive-cadence-policy.md) (2026-08-16; surface 3 narrowed 2026-08-17):
+Two operations, two destinations. Ratified in [`archive-cadence-policy-2026-11-24.md`](trackers/archive/archive-cadence-policy-2026-11-24.md) (2026-08-16; surface 3 narrowed 2026-08-17):
 
 | Operation | Destination |
 |---|---|
@@ -450,7 +450,7 @@ Two operations, two destinations. Ratified in [`archive-cadence-policy.md`](trac
 - **Archive file**: frontmatter `kind: tracker, status: archived`.
 - **Recovery**: `doc(action="find", kind="tracker", include_archived=true)`.
 
-Full policy: [`docs/trackers/archive-cadence-policy.md`](trackers/archive-cadence-policy.md).
+Full policy: [`docs/trackers/archive/archive-cadence-policy-2026-11-24.md`](trackers/archive/archive-cadence-policy-2026-11-24.md).
 
 ## Status vocabularies (per prefix)
 

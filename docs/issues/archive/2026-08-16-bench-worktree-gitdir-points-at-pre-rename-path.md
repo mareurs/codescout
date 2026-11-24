@@ -120,7 +120,7 @@ Removal was the right call rather than repair because the copy had nothing worth
 was actively misleading:
 
 - Corpus was complete (851/851 baseline files) but diverged from `ede25e69` in two files, both
-  documented in `docs/trackers/retrieval-benchmark.md` as *"redundant patches … because main
+  documented in `docs/trackers/archive/retrieval-benchmark.md` as *"redundant patches … because main
   already had `CODESCOUT_QUERY_PREFIX` support"*, from an experiment whose verdict was
   *"drop nomic-embed-code-7B from consideration"*.
 - It was a leftover from a different machine, which is why its gitdir named a path that is not
@@ -132,7 +132,7 @@ was actively misleading:
 ## Tests added
 
 None, and none applies — the resolution is the deletion of an untracked local directory, not a
-code change. The durable guard is documentation instead: `docs/trackers/retrieval-benchmark.md`
+code change. The durable guard is documentation instead: `docs/trackers/archive/retrieval-benchmark.md`
 § Prerequisites now states that the worktree is absent on a fresh host and gives the recreate
 command, and `host` was added to that tracker's anchored-dimensions list so the next session
 does not treat a foreign-host artifact as canonical.
@@ -143,11 +143,11 @@ Read the baseline from the tracker (`params.baseline_sha`) rather than from the 
 ## Resume
 
 N/A — closed. If a bench run is wanted on this host, recreate the worktree with the command
-above and read the 2026-08-16 entry in `docs/trackers/retrieval-benchmark.md` first: the pinned
+above and read the 2026-08-16 entry in `docs/trackers/archive/retrieval-benchmark.md` first: the pinned
 table was measured on other machines, so results here start a new baseline rather than
 continuing it.
 ## References
 
-- `docs/trackers/retrieval-benchmark.md` — the pinned 25-TC log; `params.baseline_sha`
+- `docs/trackers/archive/retrieval-benchmark.md` — the pinned 25-TC log; `params.baseline_sha`
 - `scripts/run-tc-benchmark.py` — the harness
 - `scripts/sweep-bm25-boost.sh:6-15` — the comment describing the same rename fallout

@@ -7,8 +7,8 @@
 //! not parse, a file that cannot be read, a nested readme or a second readme each refuse it, and the
 //! refusal names the file. An empty stream ends. A ledger and a scratch box are not ended here, a
 //! folder already at the archive path is never replaced, and a linked worktree is refused where the
-//! write gate is closed or the box is batched ([`worktree_write_refusal`]); on a checkout whose gate
-//! is open the stream moves in the worktree's own folder.
+//! write gate is closed ([`worktree_write_refusal`]); on a checkout whose gate is open the stream
+//! moves in the worktree's own folder.
 //!
 //! A `fixed` or `mitigated` bug entry that declares no fix pair refuses too: the door's `move` and
 //! `update` refuse to archive it (`refuse_unanchored_archive`), and the archive path takes it out of
@@ -543,7 +543,7 @@ type KeptFile = (String, String, String);
 /// the old id is the one `ids` gives the old path ([`OldIds::id_for`]; the move does not change the
 /// catalog), and the new id is the one it gives the new path.
 ///
-/// `ids` is the session's: in a linked worktree (an unbatched box on a checkout whose write gate is
+/// `ids` is the session's: in a linked worktree (on a checkout whose write gate is
 /// open) an old path has the id of the worktree's own row where the old catalog holds one at the
 /// worktree's path, else the hash of the path under the main checkout (E4a-R8), the id a derived
 /// read gives the same document; elsewhere the hash of the path under the git root. So the count of

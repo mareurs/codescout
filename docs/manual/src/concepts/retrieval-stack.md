@@ -267,7 +267,7 @@ Cost: a full index of a ~10k-file Rust project is roughly 8 M tokens at
 
 A 75-query retrieval benchmark was run across ~15 candidate stacks on a
 pinned worktree of this repo. The full history lives in
-[`docs/trackers/retrieval-benchmark.md`](https://github.com/mareurs/codescout/blob/master/docs/trackers/retrieval-benchmark.md).
+[`docs/trackers/archive/retrieval-benchmark.md`](https://github.com/mareurs/codescout/blob/master/docs/trackers/archive/retrieval-benchmark.md).
 Headline results below — all measured on the same query set at
 `bm25_boost=5.0`, `mode=code`, with cross-encoder rerank enabled unless
 noted.

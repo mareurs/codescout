@@ -1015,7 +1015,7 @@ pub async fn call(ctx: &ToolContext, args: Value) -> Result<Value> {
 /// A file carrying no `id:` is not asserting anything false, and
 /// `frontmatter::rewrite_frontmatter_normalizing` would *insert* a block rather than
 /// skip — stamping an `id:` is exactly what subjects a file to the librarian guard, so
-/// archiving a prose tracker like `docs/trackers/skill-frictions.md` would quietly make
+/// archiving a prose tracker like `docs/trackers/archive/skill-frictions.md` would quietly make
 /// `edit_file` refuse the workflow CLAUDE.md documents for it.
 ///
 /// A file carrying a value that is *not* a catalog id — `id: ADR-{NUMBER}` in a template,
@@ -2855,7 +2855,7 @@ mod tests {
     /// `frontmatter::rewrite_frontmatter_normalizing` inserts a frontmatter block when none exists,
     /// so applying it unconditionally would stamp an `id:` onto files that never had
     /// one — and a stamped id is exactly what subjects a file to the librarian guard
-    /// (BL-33). Archiving `docs/trackers/skill-frictions.md` would silently make it
+    /// (BL-33). Archiving `docs/trackers/archive/skill-frictions.md` would silently make it
     /// unreachable by `edit_file`, the workflow CLAUDE.md documents for it.
     ///
     /// A file with no `id:` is not asserting anything false. Only a wrong id is repaired.

@@ -1,13 +1,15 @@
 ---
 kind: entry
-status: open
+status: mitigated
 title: rel_path_for is not injective, so two documents can share one augmentation sidecar and the second overwrites the first
+closed: 2026-11-24
 created: 2026-11-22
 entry_kind: bug
 log:
 - '2026-11-22 open created codescout:5443bcbc-7b96-44df-a06c-1956269648bb'
+- '2026-11-24 open -> mitigated codescout:ff325b62-5287-4318-9995-60cd55853f6a'
 severity: medium
-status_since: 2026-11-22
+status_since: 2026-11-24
 unverified: 'Not established: whether any real repository holds two documents that collide; what a pre-existing sidecar from another document does to the export (no test, no owner in the file); the order of rows reversed (the new test runs one order). The cause was read from the code and is now shown by a test for the same-run case only.'
 ---
 
@@ -49,3 +51,10 @@ Decide the mapping change (moves every existing sidecar, needs a migration) or a
 
 ## References
 - `docs/superpowers/plans/2026-11-14-artifact-identity-plan-d-cutover-tool.md` (Task 6, D-R24)
+
+## Closed
+
+The mapping stays non-injective, so this is `mitigated`, not `fixed`. Every writer now refuses to replace a file another document holds.
+Done earlier: the doctor export and the cutover planner refuse a second claim inside one run (a44d54602); the retire delete and the inventory read declare-check the sidecar (970827aa6, 8d0deb18b).
+Done 2026-11-24 in bbaa75085 (patch-id 00e4d09e60bce31a9d97aedfe8f8bbecea1b83ad), merged in a2f6a3d27: a sidecar carries `owner: <repo-relative path>`. The export sets it and refuses a file on disk that names another document which still exists (`refuse_foreign_owner`); a file whose owner is gone (a moved document) or that names none is taken, and the rewrite records the owner. `write_through` keeps the committed owner, so a rewrite does not drop it and a no-change call stays a byte no-op. Tests: export_augmentations_refuses_a_sidecar_on_disk_that_names_another_existing_owner, export_augmentations_takes_a_sidecar_whose_owner_is_gone_or_never_named, export_augmentations_records_the_owner_in_a_new_sidecar, write_through_keeps_the_owner_of_the_sidecar_it_rewrites. The first three failed before the code for the stated reasons. Full gate green on bbaa75085.
+Still open, by design: a sidecar written before the field existed names no owner, so the export cannot tell it from its own and takes it as before; the cutover planner (cutover/sidecars.rs) writes sidecars without `owner`, so they behave like those; the mapping itself and its migration are not changed.

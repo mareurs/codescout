@@ -39,7 +39,7 @@ const DEFAULT_MAX_TOKENS: usize = 4000;
 ///
 /// BYTES rather than lines is also measured: these ledgers run 40-200+ bytes per line, so
 /// the file-grain path's 30-line preview would leave 1074 of 1598 sections untouched.
-/// Re-tune from `docs/trackers/context-performance.md` if the corpus shape moves.
+/// Re-tune from `docs/trackers/archive/context-performance.md` if the corpus shape moves.
 const NEIGHBOUR_EXCERPT_BYTES: usize = 1000;
 
 /// Distinct citing Statements a claim needs before *reading* it incurs a proof obligation.
@@ -412,7 +412,7 @@ fn pack_entry_anchor(
     // DELIBERATELY not ranked against each other: `cites` and `cited-by` answer different
     // questions (proof route vs blast radius) and choosing between them is the caller's,
     // not the packer's. Reciprocity is different — it is the one tie both authors asserted
-    // independently, and it is 12.4% of edges (`docs/trackers/context-performance.md`
+    // independently, and it is 12.4% of edges (`docs/trackers/archive/context-performance.md`
     // CTX-2).
     //
     // Ordering only decides anything for anchors that overflow, which is why

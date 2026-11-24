@@ -39,13 +39,13 @@ and is reported **severity high**. The document is correct; the linter is wrong.
 Scanning a tracker that names a config key by its JSON path:
 
 ```
-librarian(action="audit_doc_refs", paths=["docs/trackers/retrieval-benchmark.md"],
+librarian(action="audit_doc_refs", paths=["docs/trackers/archive/retrieval-benchmark.md"],
           emit_tracker=false)
 ```
 
 ```json
 {
-  "md_file": "docs/trackers/retrieval-benchmark.md",
+  "md_file": "docs/trackers/archive/retrieval-benchmark.md",
   "md_line": 228,
   "raw_ref": "mcpServers/codescout/env",
   "ref_kind": "file_path",
@@ -204,4 +204,4 @@ rule, guarded by `parser_rejects_config_pointers_and_elided_paths`.
 - `src/librarian/tools/audit_doc_refs/parser.rs:81-83` — where `FilePath` is assigned
 - `docs/issues/archive/2026-05-17-audit-doc-refs-basename-false-positives.md` — the
   no-slash sibling, fixed
-- `docs/trackers/retrieval-benchmark.md:228` — the document that surfaced it
+- `docs/trackers/archive/retrieval-benchmark.md:228` — the document that surfaced it

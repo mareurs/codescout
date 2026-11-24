@@ -1688,12 +1688,12 @@ Walk through `src/services/auth.rs`, then see [the sample](src/foo.py).
         // The whitespace tokenizer used to keep the trailing `,` / quotes
         // attached, producing a missing FilePath finding on the wrong string.
         // After the trim, the bare path inside resolves correctly.
-        let text = "```\nread_markdown(\"docs/trackers/skill-frictions.md\",\n  action=\"insert_after\")\n```\n";
+        let text = "```\nread_markdown(\"docs/trackers/archive/skill-frictions.md\",\n  action=\"insert_after\")\n```\n";
         let (cands, _) = parse(text);
         assert!(
             cands
                 .iter()
-                .any(|c| c.raw_ref == "docs/trackers/skill-frictions.md"
+                .any(|c| c.raw_ref == "docs/trackers/archive/skill-frictions.md"
                     && c.ref_kind == RefKind::FilePath),
             "expected the bare path to be extracted from the code-block call shape, got {cands:?}"
         );

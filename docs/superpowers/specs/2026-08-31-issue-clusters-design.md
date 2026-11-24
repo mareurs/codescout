@@ -257,7 +257,7 @@ A cluster becomes a rule when it can carry five fields. Four already exist scatt
 | the cluster… | promotes to |
 |---|---|
 | has a blind party **and** fails with a plausible answer rather than an error | `OB` — `docs/trackers/observer-blindness.md` |
-| needs a runtime gate or hook | `H` — `docs/trackers/codescout-usage-hookify.md`, or `I` in `docs/trackers/test-escape-hardening.md` |
+| needs a runtime gate or hook | `H` — `docs/trackers/codescout-usage-hookify.md`, or `I` in `docs/trackers/archive/test-escape-hardening.md` |
 | holds across every project, tool and model for this operator | `OP` — `docs/trackers/operator-rules.md` |
 | is codescout-specific engineering discipline | `CLAUDE.md` |
 | is a written claim that decayed with no repair trigger | `DC` — `docs/trackers/claim-decay.md` |

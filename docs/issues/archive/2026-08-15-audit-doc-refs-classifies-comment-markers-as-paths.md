@@ -208,5 +208,5 @@ current one before and after.
 
 - `src/librarian/tools/audit_doc_refs/parser.rs` — `looks_like_path`, `classify`.
 - `src/librarian/tools/scope.rs` — the overlay comment whose quotation surfaced this.
-- `docs/trackers/structural-debt-refactor.md` — SD-1b built the code-comment
+- `docs/trackers/archive/structural-debt-refactor.md` — SD-1b built the code-comment
   scanning surface this sits next to.

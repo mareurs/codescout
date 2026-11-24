@@ -189,7 +189,7 @@ while treating its *reason* as void.
 N/A — fixed. The general remedy this file argued for (`entry_dated_stale`-style
 checking for a dated claim in a *code comment*, not just a tracker entry) is
 still a separate, larger `I-N` mechanism item for
-`docs/trackers/test-escape-hardening.md` — not built here, per the file's own
+`docs/trackers/archive/test-escape-hardening.md` — not built here, per the file's own
 original Resume note.
 ## References
 

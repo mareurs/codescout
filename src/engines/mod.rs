@@ -14,7 +14,7 @@
 //! *"no registered prefix is a prefix of another"*. **That gate is wrong**, and
 //! enumerating the real write sites before writing it is what caught it.
 //!
-//! Production has **seven** ledger writers, not two:
+//! Production has **eight** ledger writers, not two:
 //!
 //! | site | key written | engine |
 //! |---|---|---|
@@ -25,6 +25,7 @@
 //! | `tools::guide` (explicit fetch) | `<topic>` | `guide-sections`, **pull** |
 //! | `engines::emitters::emit_session_opener` | `project-activation-bootstrap` | `session-opener` |
 //! | `engines::emitters::emit_operator_rules` | `op:OP-N` | `operator-rules` |
+//! | `engines::emitters::emit_anchored_entries` | `anchored:<box>/<key>` | `anchored-entries` |
 //!
 //! `session-opener` writes a **bare topic name**, which `guide-sections` also
 //! owns. That overlap is deliberate: keying the opener finer would desync the
@@ -53,10 +54,10 @@
 //! is the honest state for an engine that ships and participates in nothing,
 //! which is where `craft-skills` sits today.
 //!
-//! Three of the four rows carry a wired `emit_post`; the fourth carries
+//! Four of the five rows carry a wired `emit_post`; the fifth carries
 //! `None` and is reached by no phase, which
 //! `registry_order_is_delivery_precedence` pins in both directions —
-//! `take(3).all(|e| e.emit_post.is_some())` and `ENGINES[3].emit_post
+//! `take(4).all(|e| e.emit_post.is_some())` and `ENGINES[4].emit_post
 //! .is_none()`. **Wired is not the same as invoked on every call**, and the
 //! gap is corpus exclusivity rather than the engine's own trigger:
 //! `run_post_in` skips a row whose [`Corpus`] an earlier row already claimed,
@@ -64,8 +65,9 @@
 //! [`Corpus::CompiledGuides`], `guide-sections`' emitter is never entered at
 //! all. Of the rows that are entered, each may still decline on its own terms
 //! — `session-opener` when its topic is already stamped (the most frequent
-//! decline of the three), `guide-sections` when the tool names no topic,
-//! `operator-rules` when the tool opted out of `selector_key`.
+//! decline of the first three), `guide-sections` when the tool names no topic,
+//! `operator-rules` when the tool opted out of `selector_key`,
+//! `anchored-entries` when no unstamped entry is anchored at the call's `path`.
 
 pub mod coordinator;
 pub mod emitters;
@@ -91,6 +93,8 @@ pub enum RetrievalKey {
     Operator,
     /// What the agent is trying to do, as opposed to the call it just made.
     TaskIntent,
+    /// The file the call names in its `path` argument.
+    Path,
 }
 
 /// Where an engine's guidance comes from. Two engines sharing a corpus may
@@ -103,6 +107,9 @@ pub enum Corpus {
     OperatorLedger,
     /// `SKILL.md` files and buddy specialists, loaded by the harness.
     SkillFiles,
+    /// The live entries of every box under `docs/trackers/{ledgers,streams,temp}/`, read from
+    /// disk by `lifecycle::anchored::anchored_at`.
+    BoxEntries,
 }
 
 /// How an engine delivers.
@@ -144,7 +151,7 @@ pub struct EngineDecl {
     pub writes_at: &'static [&'static str],
     /// Whether a ledger key belongs to this engine.
     ///
-    /// A function pointer rather than a prefix string because two of the three
+    /// A function pointer rather than a prefix string because two of the four
     /// ledger-writing engines do not use a prefix at all — see the module docs.
     pub owns_key: fn(&str) -> bool,
     /// This engine's post-phase emitter, or `None` for an engine no phase
@@ -173,6 +180,10 @@ fn owns_operator_key(key: &str) -> bool {
 
 fn owns_session_opener_key(key: &str) -> bool {
     key == SESSION_OPENING_GUIDE
+}
+
+fn owns_anchored_key(key: &str) -> bool {
+    key.starts_with("anchored:")
 }
 
 /// Any key naming a compiled-in guide topic, whole (`<topic>`) or sliced
@@ -219,6 +230,15 @@ pub static ENGINES: &[EngineDecl] = &[
         writes_at: &["engines::emitters"],
         owns_key: owns_operator_key,
         emit_post: Some(crate::engines::emitters::emit_operator_rules),
+    },
+    EngineDecl {
+        id: "anchored-entries",
+        key: RetrievalKey::Path,
+        corpus: Corpus::BoxEntries,
+        mode: Mode::Push,
+        writes_at: &["engines::emitters"],
+        owns_key: owns_anchored_key,
+        emit_post: Some(crate::engines::emitters::emit_anchored_entries),
     },
     EngineDecl {
         id: "craft-skills",
@@ -272,6 +292,9 @@ mod tests {
                 .iter()
                 .map(|r| crate::operator_rules::route::ledger_key(&r.id)),
         );
+        // The box corpus lives on disk, not in the binary, so one key in the shape
+        // `emit_anchored_entries` stamps stands in for it.
+        keys.push("anchored:laws/x".to_string());
         keys
     }
 
@@ -293,6 +316,12 @@ mod tests {
                  predicate."
             );
         }
+        let anchored: Vec<&str> = owners_of("anchored:laws/x").iter().map(|e| e.id).collect();
+        assert_eq!(
+            anchored,
+            ["anchored-entries"],
+            "an anchored-entry key has exactly one owner"
+        );
     }
 
     /// Gate 1, at the resolution this layer can actually hold: every key the
@@ -362,11 +391,13 @@ mod tests {
     /// so under `run_post_in` the earlier one claims and the later never runs.
     /// Swapping these two rows silently inverts that trade with no other test
     /// failing, which is why the order is pinned here rather than commented.
+    /// `anchored-entries` follows `operator-rules`, so its block is the last one
+    /// appended behind the tool's answer.
     ///
     /// The `emit_post` assertion below is a second, independent property:
     /// order alone says nothing about wiring. Reverting any of the first
-    /// three rows' `emit_post` to `None` leaves `ids` exactly as it was — the
-    /// same four strings in the same order — so only this second assertion
+    /// four rows' `emit_post` to `None` leaves `ids` exactly as it was — the
+    /// same five strings in the same order — so only this second assertion
     /// would catch it.
     #[test]
     fn registry_order_is_delivery_precedence() {
@@ -377,19 +408,20 @@ mod tests {
                 "session-opener",
                 "guide-sections",
                 "operator-rules",
+                "anchored-entries",
                 "craft-skills"
             ]
         );
         assert!(
-            ENGINES.iter().take(3).all(|e| e.emit_post.is_some()),
-            "the first three engines must be wired, or Plan 3 has nothing to call"
+            ENGINES.iter().take(4).all(|e| e.emit_post.is_some()),
+            "the first four engines must be wired, or the post phase has nothing to call"
         );
-        // The other half of the same property: `take(3)` is only the right bound
-        // while the 4th row stays unwired. `is_ledger_participant()` reads `mode`
+        // The other half of the same property: `take(4)` is only the right bound
+        // while the 5th row stays unwired. `is_ledger_participant()` reads `mode`
         // alone, so wiring `craft-skills` would red nothing without this.
         assert!(
-            ENGINES[3].emit_post.is_none(),
-            "wiring craft-skills makes take(3) above the wrong bound"
+            ENGINES[4].emit_post.is_none(),
+            "wiring craft-skills makes take(4) above the wrong bound"
         );
         // Ceiling, not an omission: this pins that each row HAS an emitter, never
         // which one. Comparing `fn` pointers is lint-flagged in Rust, so swapping

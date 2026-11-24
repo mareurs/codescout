@@ -120,7 +120,7 @@ which need a real Windows runner. The gate definition lives in
 [`CLAUDE.md`](../CLAUDE.md) § *Development Commands* and nowhere else;
 [`docs/RELEASE.md`](RELEASE.md) § *Large-Cohort Promotion* holds the ancestry check and
 now references the gate rather than restating it. Friction write-up is F-3
-in `docs/trackers/release-promotion-session-log.md`.
+in `docs/trackers/archive/release-promotion-session-log.md`.
 
 **Update 2026-08-30 — partly discharged, and the pointer above was aimed at the wrong
 file.** The analysis above is kept as the dated record that argued for the change; do not
@@ -648,8 +648,8 @@ quality); here Fable is the *positive exemplar* to learn from.
 4. **Distill** — write the validated pattern as a memory or a skill, phrased model-agnostically
    so Opus/Sonnet can adopt it; feed the excess-suppression findings back into Fable tuning.
 
-**Related:** `fable-tuning` work stream — trackers `ca8c26fecbbc4f37` (index),
-`35de33286cd34f87` (findings), `ab2170158c7d264e` (research / trace evidence). Distilled
+**Related:** `fable-tuning` work stream — trackers `1b9ce66a1d84c9a1` (index),
+`a54abaec32f18717` (findings), `823096ae1791fbe9` (research / trace evidence). Distilled
 patterns feed Tool Usage Patterns (`f2ecdd76a6189efb`).
 
 ---

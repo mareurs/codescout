@@ -116,5 +116,5 @@ L85) and `tests/test_measure_label.py`. Never open a real packet. Before committ
 
 ## References
 
-- Walkthrough handoff: `docs/trackers/2026-09-29-system1-pilot-walkthrough-handoff.md`.
+- Walkthrough handoff: `docs/trackers/archive/2026-09-29-system1-pilot-walkthrough-handoff-2026-11-24.md`.
 - Estimate that uses the flag: `scripts/measure/estimate.py` (`without_recall_flagged`).

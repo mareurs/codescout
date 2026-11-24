@@ -100,7 +100,7 @@ names the tool actually reports.
 "~17 of 23 hidden"; the live figure is **31 of 37**.
 
 **Derived by** sessionId `89d91024-cd66-4361-9300-c55b87b179ea`, 2026-09-07, while reconciling a
-119-commit pull. Related friction: `docs/trackers/statement-validity-session-log.md` `F-10`.
+119-commit pull. Related friction: `docs/trackers/archive/statement-validity-session-log.md` `F-10`.
 ## Symptom (Effect)
 
 `docs/PROBES.md:173`, on the page `CLAUDE.md` calls *"a one-page index of every

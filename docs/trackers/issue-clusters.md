@@ -20,18 +20,15 @@ snapshot_anchor: '| id | class | slug | promotes to |'
 > **Prefix:** `IC-N` — one **defect class** the bug corpus instantiates. Declared ledger; the
 > `IC` namespace is project-wide (`docs/TAXONOMY.md`).
 
-> **THIS FILE IS THE ROSTER. The definitions are not here.** Each class's `**Slug:**` and
-> `**Members:**` live in its own file under `docs/trackers/issue-clusters/`, one per class. This
-> file lists every slug in the table below — which is what you want when **choosing** a tag, and
-> the wrong file when **authoring** a `+1:` derivation.
+> **THIS FILE IS THE ROSTER. The definitions are not here.** Each class's fields (`**Slug:**`,
+> `**Claim:**`, `**Members:**` …) live in its own file under `docs/trackers/issue-clusters/`, one per
+> class; only `cluster/unclassified`'s pair is in this file. This file lists every slug in the table
+> below — what you want when **choosing** a tag, and the wrong file when **reading** a class.
 >
 > So `grep 'cluster/<your-slug>'` against this file returns **0**, and that zero means *wrong
-> file*, not *no such class*. A generic `cluster/` grep here returns dozens — `cluster/unclassified`
-> is the one real class whose field genuinely is in this file — which is what makes the wrong file
-> look like the right one. Two sessions paid two refusals each for this in one morning, before the
-> growth gate's refusal named the path;
-> `docs/issues/archive/2026-09-08-the-cluster-refusal-names-a-field-not-a-file-and-the-index-confirms-it.md`
-> carries the measurements.
+> file*, not *no such class*. A generic `cluster/` grep here returns dozens, which is what makes the
+> wrong file look like the right one
+> (`docs/issues/archive/2026-09-08-the-cluster-refusal-names-a-field-not-a-file-and-the-index-confirms-it.md`).
 
 ## What this ledger is for
 
@@ -48,40 +45,34 @@ doc(action="find", kind="bug",
          filter={"tags": {"contains": "cluster/<slug>"}})
 ```
 
-**This ledger never lists its members.** That is deliberate, and it is the whole reason this
-surface exists rather than the three that preceded it. `docs/issues/INDEX.md` listed files and
-was retired 2026-05-18. `open-issue-work-queue.md` § *Sequencing notes* listed `BL-1`, `BL-2`,
-`BL-6`, `BL-8`, `BL-11`, `BL-12`, `BL-16` as two clusters — all seven are now `done` or
-`done, archived`, and the prose still names them. A member list is a fact about an instant, the
-same defect `docs/TAXONOMY.md` records for a bare SHA and a bare ordinal. A query is re-evaluated
-on read and cannot go stale.
-
-So: a `**Members:**` line carries the query. **Since 2026-10-16 it no longer carries a derivation
-for a new member.** That reasoning lives in the member's own bug file, under `## Class fit`, and
-the commit hook (`CHECK 3`) and `doc(create)` both require it there
+The tag is a rule for the bug files under `docs/issues/`. Entries of the `bugs` box
+(`docs/trackers/ledgers/bugs/`) are `kind: entry`, and the class requirement does not apply to them
 (`docs/trackers/ledgers/adr/2026-11-23-the-reasoning-for-a-class-member-lives-in-the-member-s-own.md`).
-The existing `**Members:**` lines are frozen: nothing reads them for that rule, so do not append to
-one. A `**Members:**` line still does **not** carry a bare count — counts are derived
-(`scripts/probe-cluster-census.py`) and `no_class_field_states_a_bare_n` refuses a stored one.
-Trust the query; run the probe before trusting any figure.
+
+**This ledger never lists its members.** A member list is a fact about an instant, the same defect
+`docs/TAXONOMY.md` records for a bare SHA and a bare ordinal. A query is re-evaluated on read and
+cannot go stale.
+
+So: a `**Members:**` line carries the query. The reasoning for why a bug belongs to a class lives in
+the member's own bug file, under `## Class fit`, and the commit hook (`CHECK 3`) and `doc(create)`
+both require it there (the ADR above). The existing `**Members:**` lines are frozen: nothing reads
+them for that rule, so do not append to one. A `**Members:**` line does **not** carry a bare count —
+counts are derived (`scripts/probe-cluster-census.py`) and `no_class_field_states_a_bare_n` refuses a
+stored one. Trust the query; run the probe before trusting any figure.
 
 **And the query's POPULATION is not the whole corpus — say which one you mean before comparing
-two classes' counts.** A tag is required of `docs/issues/*.md`, and 34 of 34 carry one; it is
-**not** required of `docs/issues/archive/*.md`, and 373 of 529 carry none (measured 2026-09-02 —
-29.5% coverage). That is a deliberate bound rather than drift: `tests/issue_clusters.rs`'s module
-header records that the classes were derived from the **open** backlog and that 279 archived files
-in the backfilled window match none of them, so *"forcing a fit would corrupt the counts that
-promotion reads"*. The count gate reads open **and** archive, so every tagged archived file does
-count. An `n` is therefore **exact** over *files carrying the tag* and a **floor** over *files
-instantiating the class* — and the two readings diverge most for the oldest classes.
+two classes' counts.** A tag is required of `docs/issues/*.md`; it is **not** required of
+`docs/issues/archive/*.md`, and most archived files carry none. That is a deliberate bound rather
+than drift: `tests/issue_clusters.rs`'s module header records that the classes were derived from the
+**open** backlog, so *"forcing a fit would corrupt the counts that promotion reads"*. The count gate
+reads open **and** archive, so every tagged archived file does count. An `n` is therefore **exact**
+over *files carrying the tag* and a **floor** over *files instantiating the class* — and the two
+readings diverge most for the oldest classes.
 
-Which is why the paragraph above defends only half of what it looks like it defends: re-running
-the query refreshes the **count** and never widens the **population**. Read
+Re-running the query refreshes the **count** and never widens the **population**. Read
 `tests/issue_clusters.rs`'s module header before proposing any retro-tagging pass over the
-archive. A 2026-09-02 audit measured that 29.5%, read it as convention drift, and was one step
-from a 236-file campaign this bound forbids — `reconnaissance-patterns:R-170`, whose lesson is
-that a number and the scope validating it must co-locate at the point of **reading**, not at the
-point of enforcement.
+archive (`reconnaissance-patterns:R-170`: a number and the scope validating it must co-locate at the
+point of **reading**, not at the point of enforcement).
 
 Design: `docs/superpowers/specs/2026-08-31-issue-clusters-design.md`.
 
@@ -93,7 +84,7 @@ Seven fields, and nothing else is required.
 |---|---|
 | `**Slug:**` | the `cluster/<slug>` tag value — the closed-set entry the gate checks against |
 | `**Claim:**` | the mechanism, stated so it can be false |
-| `**Members:**` | the query, plus the derivations already written (frozen since 2026-10-16: a new member's derivation goes in its own bug file's `## Class fit`). **Never a bare `n=`** — counts are derived (`scripts/probe-cluster-census.py`), and `no_class_field_states_a_bare_n` refuses one here. *Bare* means **outside backticks**; read the two paragraphs under this table before reaching for a backtick |
+| `**Members:**` | the membership query. Derivations already on the line are frozen; a new member's reasoning goes in its own bug file's `## Class fit`. **Never a bare `n=`** — counts are derived (`scripts/probe-cluster-census.py`), and `no_class_field_states_a_bare_n` refuses one here. *Bare* means **outside backticks**; read the two paragraphs under this table before reaching for a backtick |
 | `**Blind party:**` | who structurally cannot see it, and why — or `none — ordinary design defect` |
 | `**Promotes to:**` | target surface, per the routing table below |
 | `**Mechanism status:**` | `none yet` \| `designed` \| `shipped (<what>)` — borrowed from `OB` |
@@ -101,21 +92,16 @@ Seven fields, and nothing else is required.
 
 **What *bare* means, and the limitation it carries.** A `n=` counts as a claim only **outside** a
 complete backtick pair. A backticked `` `n=27` `` is read as a QUOTATION — a superseded figure kept
-with its derivation — and is deliberately not checked, which is what let the 2026-09-02 migration
-wrap every live claim rather than delete it, so no sentence lost its history. **But the escape
-cannot separate a quotation from a live claim: the two are byte-identical.** A current count
-written in backticks therefore passes the gate and then decays exactly like the stored count the
-gate was inverted to remove, with nothing to report it. This is said *here* because the refusal
-text — which does spell the escape out — only ever reaches someone who already wrote a **bare**
-one. The author who reaches for a backtick unprompted never sees it.
+with its derivation — and is deliberately not checked. **But the escape cannot separate a quotation
+from a live claim: the two are byte-identical.** A current count written in backticks therefore
+passes the gate and then decays exactly like the stored count the gate removes, with nothing to
+report it. This is said *here* because the refusal text — which does spell the escape out — only
+ever reaches someone who already wrote a **bare** one.
 
-**A commit-path check for this was designed, measured and REFUSED. Do not rebuild it.** Refusing a
-backticked `n=` that appears on a gated line and was not there at HEAD would have blocked 11
-commits in 11 days, and of the 14 tokens involved roughly 8 were legitimate quotations or mentions
-— *including the commit that filed the bug*, whose derivation quotes the token twice in order to
-explain that the two readings are byte-identical. A parser keyed on the undiscriminated token
-inherits the blindness it was built to remove, which is `IC-6` holding about the gate built to fix
-it. The replay, and the one discriminator that did survive, are in
+**Do not build a commit-path check that refuses a newly backticked `n=`.** It was designed,
+replayed and refused: most of the tokens it would have blocked were legitimate quotations or
+mentions, so a parser keyed on the undiscriminated token inherits the blindness it was built to
+remove (`IC-6`). The replay, and the one discriminator that survived, are in
 `docs/issues/archive/2026-09-02-the-no-stored-count-gate-is-defeated-by-house-style.md`.
 
 A **slug is claim-shaped, never topic-shaped**: `blast-radius-exceeds-visibility`, not
@@ -124,7 +110,9 @@ which is what makes the cluster promotable.
 
 **One `cluster/` tag per bug file.** A bug spanning two classes names the one whose *mechanism*
 it instantiates and cites the other in prose. Multi-membership makes counts non-additive, and
-the counts are what drive promotion.
+the counts are what drive promotion. **If a finding satisfies a second class's claim, it is a second
+bug file**: the unit of filing is the claim satisfied, not the investigation that found it, or the
+class the author framed as secondary — systematically the one nearest a threshold — loses the count.
 
 **Classify by the claim, never by adjacency to a known instance.** `IC-6` and `IC-18` both
 present at the surface as *"the pattern matched the wrong thing"*, and the discriminator is
@@ -134,19 +122,16 @@ Ask which one the finding does and the answer is usually immediate.
 
 Proximity pulls the other way, and it is closer to anti-evidence than to evidence: a second defect
 found *in the same file* as a known instance is exactly as likely to be a different class, and the
-shared location is precisely what makes it look like a duplicate. Recorded because it has now
-happened twice, both times reaching for `IC-6` on a too-narrow selector —
-`declared-patch-ids-per-line-scan-misses-a-wrapped-value` and
-`comm-filter-misses-version-pinned-claude-processes`, the second diagnosed by the peer who made
-it (*"I classified by adjacency — same script, one line away — rather than by the claim"*). The
-cost is not a mislabel: the buried half is systematically the class **nearest a threshold**, so
-adjacency-classification suppresses exactly the counts that were about to promote. This is the
-same rule `CLAUDE.md` § *Reaching a Peer Session* states for authorship — *never route by
-adjacency* — arriving at classification, and it fails the same way in both places.
+shared location is precisely what makes it look like a duplicate (examples:
+`declared-patch-ids-per-line-scan-misses-a-wrapped-value`,
+`comm-filter-misses-version-pinned-claude-processes`). The cost is not a mislabel: the buried half
+is systematically the class **nearest a threshold**, so adjacency-classification suppresses exactly
+the counts that were about to promote. This is the same rule `CLAUDE.md` § *Reaching a Peer
+Session* states for authorship — *never route by adjacency* — applied to classification.
 
 ### Falsifier rows — a `**Mechanism status:**` claim about the tree, made checkable
 
-A `**Mechanism status:**` is a claim about the state of the tree **outside its own file**, and a later commit can falsify it without touching it: `0dea2246` wrote *"nothing owns the git index"* and `99d5acac`, 64 minutes later, added the four scripts that own it, with no diff hunk here. The basis gate (`no_mechanism_status_is_a_bare_verdict`) cannot see that — the field had a basis. A field **may** therefore carry falsifier rows, which the gate and the commit hook evaluate against the tree.
+A `**Mechanism status:**` is a claim about the state of the tree **outside its own file**, and a later commit can falsify it without touching it — a field reading *"nothing owns the git index"* stays unchanged when a commit adds the scripts that own it. The basis gate (`no_mechanism_status_is_a_bare_verdict`) cannot see that — the field had a basis. A field **may** therefore carry falsifier rows, which the gate and the commit hook evaluate against the tree.
 
 **One grammar, defined here and nowhere else.** A declaration is a single-backtick code span reading exactly:
 
@@ -159,28 +144,25 @@ A `**Mechanism status:**` is a claim about the state of the tree **outside its o
 - **Where.** Anywhere in the field: from the `**Mechanism status:**` line to the line before the next `**Label:**` field or heading. Put one on the bullet of the resource it guards. Fenced blocks are skipped.
 - **The glob.** Repo-relative, `/`-separated, matched against the git index. `*` and `?` stay inside one segment, a whole `**` segment matches zero or more segments, a leading `.` is nothing special. Nothing else is syntax.
 - **`expect=present`** holds when at least one tracked path matches; **`expect=absent`** holds when none does. A violated falsifier reds `no_mechanism_status_falsifier_is_violated` and refuses the commit that made it false — which is the commit that adds the file.
-- **Opt-in, and new or edited fields only.** A field with no falsifier is unchecked, exactly as before. Only `IC-17` is migrated so far.
+- **Opt-in, and new or edited fields only.** A field with no falsifier is unchecked. Worked example: `IC-17`.
 
 **Nothing is silently ignored — the parser owes an escape and a disambiguator** (`docs/conventions/parsers-over-a-namespace.md`). *Escape:* to write the grammar in prose without declaring anything, put it in a fenced block, or write the bare word in a span (a span holding only the word is a mention). *Malformed is loud:* a span that begins with the word followed by a colon and is not exactly the grammar — a capital letter, two spaces, `expect=maybe` — is a finding, as is a glob holding `[`, `]`, `{`, `}` or a backslash (they would be read as literals), a `..` segment, a leading `/`, or `**` fused to other characters, as is a bare `expect=absent` or `expect=present` outside a span. *Dead is loud:* a glob anchored under a directory in which no tracked file lives holds `expect=absent` whatever the tree contains, so it is refused as an absence assertion over an empty population. *Which declaration:* every finding is keyed `IC-N` and quotes the span.
 
-**The limit, stated rather than left implicit.** A falsifier is a tripwire on a **name its author guessed**. It flips only when the mechanism that lands matches the glob; a resource nobody declared a falsifier for stays invisible — which is exactly how the original field went stale — and so does a mechanism built under a name the glob did not anticipate. It is a cheaper way to be wrong less often, not a proof the field is true. Implementations: `tests/issue_clusters.rs` (`mechanism_falsifier_scan`, `falsifier_problems`) and `scripts/pre-commit-ledger-counts.py`, held in step by `the_hook_script_agrees_on_the_mechanism_falsifier_scan`.
+**The limit, stated rather than left implicit.** A falsifier is a tripwire on a **name its author guessed**. It flips only when the mechanism that lands matches the glob; a resource nobody declared a falsifier for stays invisible, and so does a mechanism built under a name the glob did not anticipate. It is a cheaper way to be wrong less often, not a proof the field is true. Implementations: `tests/issue_clusters.rs` (`mechanism_falsifier_scan`, `falsifier_problems`) and `scripts/pre-commit-ledger-counts.py`, held in step by `the_hook_script_agrees_on_the_mechanism_falsifier_scan`.
 
 ## How a cluster becomes a rule
 
 **Threshold: three or more instances spanning two or more subsystems.**
 
-Three is the count at which this corpus has repeatedly noticed itself unaided — three separate
-open bug files carry a sentence of the form *"this is the third instance today of one
-mechanism"*. The second condition is the load-bearing one: three bugs in **one** subsystem are a
-broken subsystem and belong in a bug file; three across **two** are a mechanism and belong in a
-rule.
+Three bugs in **one** subsystem are a broken subsystem and belong in a bug file; three across
+**two** are a mechanism and belong in a rule.
 
 `**Blind party:**` picks the target. **No new rule surface is created** — the space is covered:
 
 | the cluster… | promotes to |
 |---|---|
 | has a blind party **and** fails with a plausible answer rather than an error | `OB` — `docs/trackers/observer-blindness.md` |
-| needs a runtime gate or hook | `H` — `docs/trackers/codescout-usage-hookify.md`, or `I` in `docs/trackers/test-escape-hardening.md` |
+| needs a runtime gate or hook | `H` — `docs/trackers/codescout-usage-hookify.md`, or `I` in `docs/trackers/archive/test-escape-hardening.md` |
 | holds across every project, tool and model for this operator | `OP` — `docs/trackers/operator-rules.md` |
 | is codescout-specific engineering discipline | `CLAUDE.md` |
 | is a written claim that decayed with no repair trigger | `DC` — `docs/trackers/claim-decay.md` |
@@ -205,9 +187,8 @@ failure mode this ledger exists to avoid.
   record belongs to both: `IC` for the mechanism, `DC` for the missing repair trigger.
 - **Derived structure is somebody else's half.** `docs/superpowers/specs/2026-08-30-tracker-grain-and-corpus-topology-design.md`
   Layer A finds hubs by deriving them from `cites` edges. That method sees only what authors
-  linked, and bug files barely link — 3 of 30 open files carry a non-empty `related:`, two of
-  them pointing into `archive/`. Mechanism similarity is declared at file-open time or it is not
-  available at all.
+  linked, and bug files rarely carry a `related:`. Mechanism similarity is declared at file-open
+  time or it is not available at all.
 
 ## How to mine this
 
@@ -218,28 +199,26 @@ doc(action="find", kind="bug", filter={"tags": {"contains": "cluster/<slug>"}})
 # the same class, actionable only
 doc(action="find", kind="bug", filter={"and": [
   {"tags": {"contains": "cluster/<slug>"}},
-  {"status": {"in": ["open", "investigating"]}}]})
+  {"status": {"in": ["open", "taken", "investigating", "zombie"]}}]})
 
 # classes owed a rule: n >= 3 and Promotes to: is still `not yet`
-grep -A6 '^## IC-' docs/trackers/issue-clusters.md | grep -B4 'not yet'
+grep -A6 '^## IC-' docs/trackers/issue-clusters/*.md | grep -B4 'not yet'
 
-# a bug file that declares no class (what the gate will enforce)
+# a bug file that declares no class (what the gate enforces)
 grep -L 'cluster/' docs/issues/2026-*.md
 ```
 
 **The `not yet` token in `Promotes to:` is load-bearing — keep it when you add a verdict to that
 field.** The third query above keys on it. Adjudicating a class tempts you to overwrite the field
 with the *spread* verdict, which answers a different question, and the class then leaves the query
-without anything reporting that it did. Measured 2026-09-01: `IC-13`, `IC-14` and `IC-15` were
-adjudicated that day, each had `not yet` overwritten by the same author in the same sitting, and
-all three vanished from a query returning six classes — while every one of them still read
-`Mechanism status: none yet`, i.e. still owed exactly what the query looks for. Found by running
-the query, not by re-reading the edits; restored the same day. `IC-16` is correctly absent — its
-rule already exists in `CLAUDE.md`, so it is not owed one.
+without anything reporting that it did. A class whose rule already exists elsewhere (`IC-16`, in
+`CLAUDE.md`) is correctly absent.
 
 Note what the query returns: field blocks identified by `**Slug:**`, never by `## IC-N`. `-B4`
 reaches Blind party at the furthest, and the heading is five lines up. That is usable — the slug
-names the class — but do not expect an IC number back.
+names the class, and `grep`'s filename prefix names the class file — but do not expect an IC number
+back.
+
 ### One slug, two spellings — a `cluster/`-prefixed pattern cannot see the Index
 
 **Write `(?:cluster/)?<slug>` in any hand query over this file.** The slug is spelled
@@ -255,125 +234,61 @@ So a pattern requiring `cluster/` is **structurally incapable** of matching the 
 row, and one requiring backticks cannot match frontmatter. Neither errors; both return
 a smaller number that looks like an answer.
 
-**Measured 2026-09-02: this caught two sessions in one night, in this file.** Once at
-the session's start, building the count gate, and once ~6 hours later in a peer review
-of staged edits, where `grep -cE "^\+.*cluster/<slug>"` reported **1** changed line per
-slug when the true figure was **2** — the Index row was unmatchable by construction. The
-wrong number supported the conclusion its author already held, which is why it was not
-questioned.
-
-**Why the gate does not protect you.** `tests/issue_clusters.rs` already carries
+**The gate does not protect you.** `tests/issue_clusters.rs` carries
 `` `(?:cluster/)?([a-z][a-z-]+)` `` — an optional group that exists *solely* because
-these two surfaces disagree. That accommodation made the machine-readable path correct
-and left the corpus exactly as it was, so the trap stayed armed for every hand query and
-fired again the same day. **A parser hardened against a naming inconsistency does not
-harden the corpus — it removes the pressure to fix it**, which is how the inconsistency
-survives to catch the next reader. The note you are reading is the read-surface half the
-regex fix could not supply.
+these two surfaces disagree. It makes the machine-readable path correct and leaves the
+corpus as it is, so the trap stays armed for every hand query.
 
 **The real repair is one spelling, not two patterns** — either the Index column carries
 `cluster/<slug>` like `**Members:**` does, or the slug column is dropped in favour of the
-prefixed form. It is owed and deliberately not taken here: it rewrites 22 Index rows, and
-this file currently carries four sessions' staged edits, so a whole-column rewrite would
-collide mid-repair. Whoever takes it should do it when the file is uncontended, and
+prefixed form. It rewrites every Index row, so take it when the file is uncontended, and
 delete this subsection in the same commit.
 
 > **This file is the INDEX. It is a pointer, not a place to write.**
 >
-> Since 2026-09-02 each class record lives in its own file, `docs/trackers/issue-clusters/IC-N-<slug>.md`.
-> An Index row is a one-line locator; the `**Members:**` derivation, the `**Promotes to:**`
+> Each class record lives in its own file, `docs/trackers/issue-clusters/IC-N-<slug>.md`.
+> An Index row is a one-line locator; the `**Members:**` query, the `**Promotes to:**`
 > reasoning and the `**Mechanism status:**` all belong in the class file. Writing a derivation
-> into an Index cell instead re-creates, one cell at a time, the exact coupling the split
-> removed — **16 distinct sessions and 53 commits on this one file in a day**, 3× the next
-> file in the repo.
+> into an Index cell instead re-creates, one cell at a time, the coupling the split removed.
 >
 > **Filing a NEW class is two steps, and the second is gated.** `append_entry` splices the new
 > section into the parent artifact's own file — this one — because that is where the id and the
 > citable `## IC-N — <title>` heading are allocated. So: append here, then move the section to
 > its class file and leave the Index row behind, in one commit.
 > `tests/issue_clusters.rs::the_index_file_holds_no_class_sections` reds until you do, and names
-> the fix. It is a gate rather than a note because a step the next filer has to remember is a
-> policy, not a mechanism.
->
-> Erosion guard suggested by `codescout-0a` (sessionId `2cb44cd3`) on reviewing the split:
-> the failure it names — a full derivation appended into a trunk cell — is the one the test
-> above cannot see, because it is not a section.
+> the fix. That test cannot see a full derivation appended into an Index cell, because that is not
+> a section.
 
 ## Index
 
 > Hand-maintained reading surface. The `## IC-N — <title>` headings are what define the tokens
 > and what `link_scan` resolves; this table is for scanning.
 >
-> **This table stores no count, and that is the design rather than an omission.** Read live
-> membership with `python3 scripts/probe-cluster-census.py`. Until 2026-09-02 an `n` column sat
-> between the slug and the verdict, and a stored copy of a derived value in a file 22 classes
-> share made every bug filer edit it. It went stale by **concurrency**, not neglect — measured
-> 2026-09-01, three separate re-derivations were invalidated inside one session (IC-3 20→22 and
-> IC-6 29→30 while a blind audit was running, then IC-2, IC-13 and IC-14 each +1 two hours later),
-> every one a peer filing bugs in the same checkout and none a mistake by whoever last wrote the
-> cell. A sweep's own result is falsified by the next commit, so no amount of care held it.
+> **This table stores no count and no mechanism status, by design.** Read live membership with
+> `python3 scripts/probe-cluster-census.py`, which also renders each class's mechanism status
+> beside its verdict. A stored copy of a derived value in a file every class shares goes stale by
+> **concurrency** — the next peer's bug filing falsifies it — and a duplicated field drifts from its
+> authoritative copy, the class file's `**Mechanism status:**`, with no parser reading the cell.
 >
 > **What the row keeps is what no query derives:** the promotion verdict and the subsystem spread.
-> Those are adjudications. The row used to mix a derived counter with a
-> human verdict, which is precisely why bumping the counter forced a write to the verdict's file.
+> Those are adjudications.
 >
-> **The `mechanism` column was deleted 2026-09-13, and its reason is the `n` column's reason with
-> one word changed.** Mechanism status is not *derived*, so the argument above never reached it —
-> but it was *duplicated*, and duplication alone is enough. The authoritative copy is each class
-> file's `**Mechanism status:**` field; the cell was a second one, sitting in the file 23 classes
-> share. Measured at deletion — comparing the **leading verdict word** of each cell against its
-> field's, parentheticals ignored, against the worktree at `4f268eb1` — **2 of 23 disagreed**:
-> `IC-13` read `none yet` against a detector that had shipped 2026-09-03 as `tests/result_caps.rs`,
-> and `IC-3`'s cell led with no verdict word at all. Neither was catchable, because **no parser on
-> either side ever read that cell** — `parse_index_rows` takes the slug and stops, and
-> `mechanism_statuses` scans field lines. `IC-4`'s own field had already recorded this exact drift
-> on 2026-09-02 and left it named rather than fixed; it recurred. Read mechanism status from the
-> class file, or from `python3 scripts/probe-cluster-census.py`, which renders it beside the
-> verdict.
->
-> **Two cells carried a sentence the class file did not, and both were migrated before deletion**
-> rather than lost — `IC-11`'s *registry-keyed check over everything delivered to a model* and
-> `IC-21`'s *per-site only*. A column delete done as a regex would have dropped both silently,
-> which is the cost this note exists to record: the duplicate was not a pure copy, and finding
-> that out is an audit, not a `sed`.
 > Historical counts in the entries below are **backticked** — `` `n=27` `` — and that is the
 > ledger's escape for a quotation: preserved with its derivation, never updated, ignored by both
-> parsers. A *bare* `n=` is now a gate failure rather than a claim to check.
+> parsers. A *bare* `n=` is a gate failure rather than a claim to check.
 >
-> **The gate did not go away, it changed what it asks for.** The count is what made a ledger edit
-> mandatory, and that is why per-member derivations exist at all — authors wrote them while
-> satisfying the refusal (measured on `1b92a7de`: one bug filing added 1,508 characters of
-> hand-authored, non-derivable prose across the three lines it touched for the number). So
-> `tests/issue_clusters.rs` and `scripts/pre-commit-ledger-counts.py` now refuse a commit that
-> **stores** a count, and refuse one where a class **gains a member without `**Members:**` naming
-> it**. Deliberately not *"did the line change"* — a trailing space satisfies that, which is
-> `cluster/assertion-satisfiable-by-accident`, and the count it replaced could not be satisfied by
-> accident. Raised by `codescout-17` and falsified before it shipped.
->
-> *(This passage read "asserting each table cell against its derived count is the missing gate"
-> until 2026-09-01, after the gate had already shipped, and then described that gate until
-> 2026-09-02, after it had been inverted — `cluster/doc-contradicted-by-code`, which is `IC-11`,
-> twice, inside the ledger that defines it.)*
+> **What the gate asks for.** `tests/issue_clusters.rs` and `scripts/pre-commit-ledger-counts.py`
+> refuse a commit that **stores** a count, and refuse one where a bug **joins a class without its
+> own `## Class fit` section** of at least 40 letters or digits (`CHECK 3`; the server applies the
+> same rule at `doc(create)`, from `.codescout/requirements.toml`). The floor is a text floor, not
+> *"did the line change"* — a trailing space cannot satisfy it — and it still proves only that the
+> author wrote something there.
 >
 > **Re-derive against `git ls-files docs/issues`, not a bare recursive grep.** `docs/issues/` also
 > holds untracked session-log directories (`.buddy/`, `.codescout/`) whose tool logs quote
 > `cluster/<slug>` verbatim from the commands that counted them, so a recursive grep can read its
-> own measurement back as corpus — observed 2026-08-31 inflating three cells at once. `git
-> ls-files` is also the definition `tests/issue_clusters.rs` enforces, so it is the one that
-> matches the gate.
->
-> **One bug file carries exactly one `cluster/` tag, so a bug instantiating two classes is
-> counted for one — and the loss is not random.** Whichever class the author framed as
-> *secondary* is the one that disappears, which is systematically the less-developed class, i.e.
-> the one nearest a threshold. Measured 2026-09-01: the vacuous `pinnable` assertion was found
-> *inside* the `GetUsageStats` reachability sweep and belonged to `IC-3` by framing and to
-> `IC-16` by claim; `IC-16` sat at n=2 and read *"what is missing is a third instance"* while a
-> third existed in the corpus, invisible to its own membership query. Resolved by filing the
-> assertion as its **own** bug file rather than as a paragraph inside another — which is the
-> general remedy: **if a finding satisfies a second class's claim, it is a second bug file.** The
-> one-tag rule is worth keeping (it is what makes `n` a partition rather than a tally); what it
-> requires is that the unit of filing be the *claim satisfied*, not the investigation that found
-> it.
+> own measurement back as corpus. `git ls-files` is also the definition `tests/issue_clusters.rs`
+> enforces, so it is the one that matches the gate.
 
 | id | class | slug | promotes to |
 |---|---|---|---|
@@ -898,7 +813,7 @@ were left in `IC-3` as genuinely arguable rather than moved on a coin-flip.
 
 **Slug:** `cluster/<slug>`
 **Claim:** <the mechanism, in mechanism-language>
-**Members:** `filter={"tags": {"contains": "cluster/<slug>"}}` — <why this instance belongs to this class. Never a bare count: derive one with `scripts/probe-cluster-census.py`, which `no_class_field_states_a_bare_n` cannot enforce on this template because a placeholder has no integer to match>
+**Members:** `filter={"tags": {"contains": "cluster/<slug>"}}` — the query only. Each member's reasoning goes in its own bug file's `## Class fit`. Never a bare count: derive one with `scripts/probe-cluster-census.py`
 **Blind party:** <who structurally cannot see it, and why> | `none — ordinary design defect`
 **Promotes to:** `not yet` | <target ledger + id>
 **Mechanism status:** none yet | designed | shipped (<what>)
@@ -908,48 +823,17 @@ were left in `IC-3` as genuinely arguable rather than moved on a coin-flip.
 what would falsify the claim.>
 ```
 
-**`**Members:**` is ONE LINE, and the gate reads only that line.**
-`scripts/pre-commit-ledger-counts.py:376` keys on `line.startswith("**Members:**")`, so every
-`+1: <slug>` stem must sit on *that* line. Derivation paragraphs beneath it render as part of the
-field and are **invisible to the check** — a member named only in the prose below satisfies nothing.
-The refusal text does not discriminate either: *"expected the field to change and to contain one of:
-<slug>"* is equally true of an edit that changed exactly that prose, so it is accurate and
-under-determines the fix.
+**A member joins a class in its own bug file, not here.** Tag the bug `cluster/<slug>` and give it
+a top-level `## Class fit` section of at least 40 letters or digits, outside any code fence: which
+trait of the class it shows, and one way it differs from the class's other members. `doc(create)`
+refuses a bug without it (`src/librarian/requirements.rs`, `.codescout/requirements.toml`), and
+`CHECK 3` of `scripts/pre-commit-ledger-counts.py` refuses the commit for a file that came another
+way or was retagged. Do not edit a class's `**Members:**` line to satisfy that refusal: those lines
+are frozen and nothing reads them for this rule
+(`docs/trackers/ledgers/adr/2026-11-23-the-reasoning-for-a-class-member-lives-in-the-member-s-own.md`).
 
-Measured 2026-09-04, and it is the **accidental passes** rather than the refusals that argue for
-writing it here. Three sessions satisfied this gate without knowing what it checks — each appended
-to the end of a class (`IC-2`, `IC-6`, `IC-14`) whose entire membership happens to occupy one long
-line, so the stem landed on the line by luck. A refusal teaches; an accidental pass installs a wrong
-model that survives and gets repeated. The rule was already written down — inside
-`cluster/unclassified`'s own `**Members:**` line, which is the one place a reader reaches *after*
-being refused. That is `OB-1`'s third position, a bound published to an audience that never reads it,
-so this is a **move to the read surface** rather than a second copy: an author adding a member to any
-other class never had cause to open `unclassified`.
-
-**The one-line shape is deliberate, so do not "fix" it by wrapping.**
-`docs/issues/archive/2026-09-04-the-chunker-budget-is-not-a-bound-a-single-line-cannot-be-split.md:166-171`
-records the constraint from the other side: a `**Members:**` field whose members sat on continuation
-lines *would* chunk normally — which is wanted, because a single line cannot be split and a long one
-exceeds the embedder's input budget — but *"the one-line form is load-bearing for the gate as
-written, and any wrapping change must move the parser with it."* So the shape is a live trade-off
-between the gate and the chunker, not an oversight, and the two halves have to move together. That
-is a **second** place the constraint was already documented, and neither is where an author adding a
-member stands — which is the whole argument for this paragraph existing here rather than a third
-restatement existing somewhere else.
-
-*Updated 2026-09-04: that record is fixed at `8acec9c7`, and it changes what this trade-off costs
-rather than removing it. `EmbeddingService::embed_artifact` now segments and mean-pools above the
-model's budget, so an over-long line no longer loses its vector outright — the clause above about
-exceeding the embedder's input budget is now historical. What remains is that a 26 KB line pools to
-one blurry vector, so the class grows progressively less findable instead of abruptly unfindable.
-The gate-vs-chunker tension stands; only its severity dropped, from data loss to retrieval quality.*
-
-**And expect a third and a fourth, because the two prior records are not two accidents.** A
-constraint gets written down by whoever it **bites**, at whatever surface they happened to be
-standing on when it bit them — here, a class's own member field and an embedder-budget bug file —
-and that is never where the *next* author will be standing. The accretion point is the injury site;
-the authoring surface is somewhere else by construction. So for this class the remedy is always a
-**move** to the authoring surface and never another copy: a copy written at the point of injury is
-the failure repeating itself one address further along, which is what a third restatement of this
-very rule would have been. (Generalisation contributed by a peer session, 2026-09-04, from the two
-datapoints above.)
+**A long `**Members:**` line stays one line.** The field parsers read the line that starts with
+`**Members:**`; a wrapped field moves part of it out of their view. A very long line pools to one
+blurry vector in the embedder (`EmbeddingService::embed_artifact` segments and mean-pools above the
+model's budget), so a class grows less findable as its line grows — one more reason the reasoning
+now lives in each member's file.

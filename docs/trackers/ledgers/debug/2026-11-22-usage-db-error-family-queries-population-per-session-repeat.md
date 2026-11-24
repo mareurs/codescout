@@ -10,12 +10,12 @@ log:
 needs: a usage.db with the err_family column
 question: Which error families occur, how often do sessions repeat them, and what does the next call do after one?
 run: sqlite3 -readonly .codescout/usage.db  with the queries of the body
-source: docs/trackers/2026-08-16-iron-law-gate-firing-audit.md:396
+source: docs/trackers/archive/2026-08-16-iron-law-gate-firing-audit.md:396
 status_since: 2026-11-22
 verified_at: 'not run: copied 2026-11-23; the source dates the audit 2026-08-16'
 ---
 
-Copied from `docs/trackers/2026-08-16-iron-law-gate-firing-audit.md`, "Method — how to repeat this" (line 396). The audit ran on the `usage.db` of that day; the column names are those of `tool_calls`.
+Copied from `docs/trackers/archive/2026-08-16-iron-law-gate-firing-audit.md`, "Method — how to repeat this" (line 396). The audit ran on the `usage.db` of that day; the column names are those of `tool_calls`.
 
 ```sql
 -- population

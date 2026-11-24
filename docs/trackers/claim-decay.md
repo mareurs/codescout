@@ -351,7 +351,7 @@ point the `.rs` half becomes gateable and this entry can close outright.
 FT, GF, H, HY, R, S, SD, U, W."*
 
 **Actual:** fourteen from 2026-08-21 — `711a25cf` declared `entry_prefix: CTX` on
-`docs/trackers/context-performance.md` two days after the measurement. Fifteen once `DC`
+`docs/trackers/archive/context-performance.md` two days after the measurement. Fifteen once `DC`
 was added by this session. **Wrong for five days.**
 
 **Repair trigger:** `none`. Declaring a new prefix is a routine, encouraged act; nothing

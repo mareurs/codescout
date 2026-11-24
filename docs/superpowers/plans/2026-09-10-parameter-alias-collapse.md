@@ -1276,7 +1276,7 @@ earlier commits on `experiments`.
 
 ### Not owed
 
-This run has **no deferred-minors doc and never owed one.** The `sdd-ruling-log` ruling *"Preserve
+This run has **no deferred-minors doc and never owed one.** The `sdd-ruling-log-2026-11-24` ruling *"Preserve
 the run's deferred minors in a committed doc before the workspace is deleted"* belongs to the
 **get-guide-section-grain** run (2026-08-27), not to this one — checked against that log's own run
 headings. A whole-branch review of this work therefore starts from the diff, not from a list.

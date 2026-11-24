@@ -61,7 +61,7 @@ severity: high
 >
 > **Resume:** N/A for the reranker decision. Master-side SHA owed after the promotion.
 
-> **CORRECTED 2026-07-28 after reading `docs/trackers/retrieval-benchmark.md`.** This bug's
+> **CORRECTED 2026-07-28 after reading `docs/trackers/archive/retrieval-benchmark.md`.** This bug's
 > original framing — "the reranker costs 42× and lowers the score" — is wrong on both halves.
 > The tracker's 2026-05-12 history records the *same model* via **TEI** as the champion at
 > **37/75 with p50 ~150 ms**. Yesterday I replaced TEI with a Q4_K_M GGUF on llama-server to fix
@@ -214,7 +214,7 @@ correctly, which is what that bug was about).
    figures (4173-4845 ms) were discarded.
 
 4. **Hypothesis:** the reranker itself is too slow for this hardware.
-   **Test:** read `docs/trackers/retrieval-benchmark.md`'s 2026-05-12 history.
+   **Test:** read `docs/trackers/archive/retrieval-benchmark.md`'s 2026-05-12 history.
    **Verdict:** **rejected.** The same model via TEI ran at p50 ~150 ms and was the recommended
    champion at 37/75. The regression is the TEI→llama-server swap, not the reranker. Untried and
    worth doing before abandoning reranking: TEI with `--max-batch-tokens` capped to fit 6 GiB, or
@@ -300,7 +300,7 @@ logged nothing since its 2026-08-03 startup, which is what makes the correlation
 **8.7x.** Recording the first call as the cost of sparse fusion would have overstated it by nearly
 an order of magnitude, and it would have fed straight into this bug's central comparison. Third
 instance of the same trap in one session — see W-14 in
-`docs/trackers/release-promotion-session-log.md`; the other two were the `audit_doc_refs` tally
+`docs/trackers/archive/release-promotion-session-log.md`; the other two were the `audit_doc_refs` tally
 migrating under a cold LSP and `SymbolMissing` returned by a server that had answered but not yet
 indexed.
 
@@ -386,7 +386,7 @@ predates the CORRECTED note at the top of the Summary and does not survive it:
   **llama-server/GGUF**. A measurement of one runtime does not falsify a figure for
   another.
 - The two available TEI numbers disagree in a direction that cannot be reconciled by
-  picking one: `docs/trackers/retrieval-benchmark.md` records TEI at **p50 ~150 ms**,
+  picking one: `docs/trackers/archive/retrieval-benchmark.md` records TEI at **p50 ~150 ms**,
   while the manual claims **p95 ~80 ms**. A p95 below a p50 for the same deployment is
   impossible, so at least one is from a different configuration — and nothing on hand says
   which.

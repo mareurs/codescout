@@ -10,7 +10,7 @@ closed: 2026-08-16
 opened: 2026-08-16
 owner: marius
 related:
-- docs/trackers/2026-08-15-tool-usage-investigation.md
+- docs/trackers/archive/2026-08-15-tool-usage-investigation.md
 severity: medium
 ---
 
@@ -191,5 +191,5 @@ from 68% (5,775,117 of 8,451,310), and no single call should exceed ~60KB. Date-
 re-measurement to after this rebuild.
 ## References
 
-- `docs/trackers/2026-08-15-tool-usage-investigation.md` § History → 2026-08-16, *Overflow*.
+- `docs/trackers/archive/2026-08-15-tool-usage-investigation.md` § History → 2026-08-16, *Overflow*.
 - `get_guide("progressive-disclosure")` — the existing budget constants this should honour.

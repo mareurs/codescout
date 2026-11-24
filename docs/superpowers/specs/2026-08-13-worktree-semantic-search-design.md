@@ -289,7 +289,7 @@ verified only**. Do not describe the two as equally covered.
 **Fixtures are created, never assumed.** Any test needing a worktree does
 `git init` → commit → `git worktree add` into a temp dir. No test may depend on a
 worktree existing on the host. This is F-32
-(`docs/trackers/release-promotion-session-log.md`) applied directly: a test whose
+(`docs/trackers/archive/release-promotion-session-log.md`) applied directly: a test whose
 ability to fail depends on ambient infrastructure is not a guard.
 
 ## Not in scope

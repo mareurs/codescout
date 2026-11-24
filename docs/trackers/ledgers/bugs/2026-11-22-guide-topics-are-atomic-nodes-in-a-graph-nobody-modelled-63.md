@@ -293,7 +293,7 @@ exposed two sections no call shape can reach — and making either reachable was
 corpus was already at capacity. Both were waived with reasons naming the byte constraint
 and the remedy rather than narrowing more guide content; the narrowing pass had already
 spent a concrete example out of the guide to buy 385 B. Recorded in
-`docs/trackers/sdd-ruling-log.md`.
+`docs/trackers/archive/sdd-ruling-log-2026-11-24.md`.
 
 ## Phase 1.5 — 2026-08-31: two defects in the shipped mechanism, and a second blocker on Phase 2
 

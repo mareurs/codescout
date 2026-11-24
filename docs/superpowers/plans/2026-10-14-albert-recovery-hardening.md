@@ -78,7 +78,7 @@ Expected verification: all five gate exit codes zero; targeted/model results rec
 
 ## Verification scope and root rulings
 
-The strong review applied nine distinct final mutations: seven initially killed, two initially survived, none inconclusive. One preliminary variant also survived and is excluded from the distinct-candidate denominator. Both Important coverage gaps are now closed: public byte-identical backup replacement and aliased -shm backup show actual mutation RED and restored GREEN27pass/0fail. No unresolved Critical/Important/Minor findings; see [session log W-1](../../trackers/albert-recovery-hardening-session-log.md#w-1--observed-survivors-expose-backup-identity-and-parent-alias-test-gaps).
+The strong review applied nine distinct final mutations: seven initially killed, two initially survived, none inconclusive. One preliminary variant also survived and is excluded from the distinct-candidate denominator. Both Important coverage gaps are now closed: public byte-identical backup replacement and aliased -shm backup show actual mutation RED and restored GREEN27pass/0fail. No unresolved Critical/Important/Minor findings; see [session log W-1](../../trackers/archive/albert-recovery-hardening-session-log-2026-11-24.md#w-1--observed-survivors-expose-backup-identity-and-parent-alias-test-gaps).
 
 The final ordered gate passed with FMT0, CLIPPY0, LEAN0, PYTHON_LIGHT0 and DEFAULT0 (normal TMPDIR, RUST_TEST_THREADS=8). The shorthand tracker recipe was corrected and its exact rule passed independently. Root owns the full gate, four ordinary CLI checks, one genuine two-record MiniLM/reopened-recall check, packet reconstruction/hashes, and the authorized local merge. Those are separate from the review's bounded Rust/Python scope.
 

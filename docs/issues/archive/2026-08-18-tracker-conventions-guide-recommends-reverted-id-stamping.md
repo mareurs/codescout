@@ -79,7 +79,7 @@ Guarding a tracker by stamping `id:` guards it on the axis the guard's own pinne
 rejects. `a_catalogued_but_unaugmented_file_stays_directly_editable`
 (`src/util/librarian_guard.rs:332`) argues that guarding by catalog *membership* would
 refuse `docs/RELEASE.md`, `CONTRIBUTING.md` and every ADR, and it names
-`docs/trackers/skill-frictions.md` — a catalog row with no frontmatter id — as a file
+`docs/trackers/archive/skill-frictions.md` — a catalog row with no frontmatter id — as a file
 `CLAUDE.md` documents `edit_markdown` for. Stamping an id onto a tracker converts it, by
 hand, into exactly the membership-guarded case that test exists to forbid.
 

@@ -152,8 +152,16 @@ pub(super) mod worktree_testkit {
     /// <commit>` when given), the anchor target `src/a.rs` and `files`, its linked worktree `feat`
     /// (which holds the same files) and the worktree session's context.
     pub(in crate::cli::boxes) fn session(commit: Option<&str>, files: &[(&str, &str)]) -> Session {
-        let readme = readme("k", "finding, decision", commit);
-        let mut all = vec![(README, readme.as_str()), ("src/a.rs", "pub fn a() {}\n")];
+        session_with_readme(&readme("k", "finding, decision", commit), files)
+    }
+
+    /// [`session`] over the readme text `readme` of the box `k`, for a test that needs a readme key
+    /// [`readme`] does not write (for example `entry_cap`).
+    pub(in crate::cli::boxes) fn session_with_readme(
+        readme: &str,
+        files: &[(&str, &str)],
+    ) -> Session {
+        let mut all = vec![(README, readme), ("src/a.rs", "pub fn a() {}\n")];
         all.extend_from_slice(files);
         let (tmp, main, wt, project) = crate::librarian::derived::testkit::linked_worktree(&all);
         Session {

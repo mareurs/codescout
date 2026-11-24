@@ -1099,7 +1099,7 @@ Phase 6."
 **Files:**
 - Modify: `src/prompts/mod.rs` tests module
 - Modify: `src/tools/onboarding.rs:21`
-- Modify: `docs/trackers/skill-frictions.md`
+- Modify: `docs/trackers/archive/skill-frictions.md`
 - Modify: `docs/trackers/tool-usage-patterns.md`
 
 - [ ] **Step 1: Write the cross-prompt invariant test**
@@ -1154,7 +1154,7 @@ Expected: existing version tests still PASS (they use relative comparisons, not 
 
 ```
 edit_markdown(
-  path: "docs/trackers/skill-frictions.md",
+  path: "docs/trackers/archive/skill-frictions.md",
   action: "insert_after",
   heading: "## `/onboarding`",
   content: "### F-NNN — workspace onboarding silently over-reported per-project memory writes\n**When:** Multi-project workspace with `force=true`. HARD-GATE only verified `project-overview` per project, allowing eduplanner-mcp to pass with 2 of 6 memories.\n**Got:** Final summary claimed 6/6 coverage; in reality some projects had 2–3 memories.\n**Fix idea (FIXED 2026-05-07):** Phase 4 Coverage Verification reads back all 6 topics per project; subagent MANIFEST line is advisory only.\n\n### F-NNN — onboarding root-layer content not captured\n**When:** Monorepo with real root-layer code (dev scripts, docker-compose, top-level scripts).\n**Got:** Workspace prompt explicitly forbade a root subagent and had no fallback to capture root content; root subagent without `project_id` polluted workspace memories.\n**Fix idea (FIXED 2026-05-07):** workspace `architecture` template grew Top-Level Code Map + Generic Navigation subsections; the no-root-subagent rule now states the reason."
@@ -1195,7 +1195,7 @@ Expected: build succeeds.
 - [ ] **Step 9: Commit**
 
 ```bash
-git add src/prompts/mod.rs src/tools/onboarding.rs docs/trackers/skill-frictions.md docs/trackers/tool-usage-patterns.md
+git add src/prompts/mod.rs src/tools/onboarding.rs docs/trackers/archive/skill-frictions.md docs/trackers/tool-usage-patterns.md
 git commit -m "chore(onboarding): bump version, add cross-prompt test, log tracker entries
 
 Bumps ONBOARDING_VERSION to trigger system-prompt regeneration on

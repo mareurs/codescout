@@ -68,7 +68,7 @@ From `docs/trackers/issue-clusters/IC-6-addressing-without-an-escape-hatch.md`
 - `48671109181877b9` → `docs/trackers/issue-clusters/IC-18-selector-narrower-than-its-population.md`
 - `5696563f06b2c222` → `docs/trackers/reconnaissance-patterns.md`
 - `58e59d66022a8b14` → `docs/trackers/issue-clusters/IC-20-floor-published-under-the-name-of-a-total.md`
-- `ac8fbe339e66ade3` → `docs/trackers/2026-08-16-iron-law-gate-firing-audit.md`
+- `9869d2de2e0f77ff` → `docs/trackers/archive/2026-08-16-iron-law-gate-firing-audit.md`
 - `efdaea802f0b1719` → `docs/trackers/issue-clusters/IC-5-repro-env-diverges-from-gate-env.md`
 - `f2ecdd76a6189efb` → `docs/trackers/tool-usage-patterns.md`
 

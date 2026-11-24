@@ -32,7 +32,7 @@ Not started. Re-checked at HEAD 2026-10-16: the parent caveat is PARTLY overtake
 
 **Already done, for a tracker that declares a frontmatter `snapshot_anchor`.** `update_entry` re-renders the row inside the same transaction (`resync_snapshot_row`, `src/librarian/catalog/augmentation.rs`, outcomes `SnapshotRow::Rewritten` and `AlreadyCurrent`), and a params `append_entry` writes the section and the index row in one call (`a_params_append_writes_its_section_and_index_row_in_the_same_call`, `a_declared_snapshot_anchor_places_the_row_at_the_blocks_tail`). So the claim that `append_entry` still writes catalog-only state is false for those.
 
-**What is left is only the undeclared case**, where the call still only warns (`snapshot_missing` / `snapshot_stale`). Measured 2026-10-16 on params-backed trackers under `docs/`: 15 keep a body snapshot (majority of ids line-anchored). 2 declare an anchor (`review-catches`, `open-issue-work-queue`). 12 do not: `claim-decay`, `tracker-management-redesign`, `2026-08-16-iron-law-gate-firing-audit`, `structural-debt-refactor`, `test-escape-hardening`, `codex-pilot-checks-2026-10-13`, `fable-tuning-tasks`, `system-retrospective-improvements`, `fable-tuning-findings`, `tool-usage-patterns`, `windows-platform-support`, `prompt-hamsa-audit-log`. All 12 are in sync today. `provenance-subsystem` sits at 57% and is params-canonical by design.
+**What is left is only the undeclared case**, where the call still only warns (`snapshot_missing` / `snapshot_stale`). Measured 2026-10-16 on params-backed trackers under `docs/`: 15 keep a body snapshot (majority of ids line-anchored). 2 declare an anchor (`review-catches`, `open-issue-work-queue`). 12 do not: `claim-decay`, `tracker-management-redesign-2026-11-24`, `2026-08-16-iron-law-gate-firing-audit`, `structural-debt-refactor`, `test-escape-hardening`, `codex-pilot-checks-2026-10-13`, `fable-tuning-tasks`, `system-retrospective-improvements`, `fable-tuning-findings`, `tool-usage-patterns`, `windows-platform-support`, `prompt-hamsa-audit-log`. All 12 are in sync today. `provenance-subsystem` sits at 57% and is params-canonical by design.
 
 **Options, none chosen.**
 
@@ -50,7 +50,7 @@ Recommended: C. Awaiting the product decision.
 
 The decision was option C: declare `snapshot_anchor` on a tracker only after its table columns equal the `render_template` output. Checked byte for byte, by rendering each tracker's template with its catalog params and comparing each body row with the rendered row (the comparison `resync_snapshot_row` itself makes, `src/librarian/catalog/augmentation.rs`). Result for the 12:
 
-- **No body table holds the ids at all (rendered row exists, no `| ID |` row in the body):** `claim-decay`, `tracker-management-redesign`, `structural-debt-refactor`, `test-escape-hardening`, `codex-pilot-checks-2026-10-13`, `fable-tuning-tasks`, `fable-tuning-findings`, `tool-usage-patterns`. Their ids are anchored by `##`/`###` headings, not table rows. The "15 keep a snapshot" count earlier in this file counted heading lines as well as table rows, so it overstated the table-keeping population.
+- **No body table holds the ids at all (rendered row exists, no `| ID |` row in the body):** `claim-decay`, `tracker-management-redesign-2026-11-24`, `structural-debt-refactor`, `test-escape-hardening`, `codex-pilot-checks-2026-10-13`, `fable-tuning-tasks`, `fable-tuning-findings`, `tool-usage-patterns`. Their ids are anchored by `##`/`###` headings, not table rows. The "15 keep a snapshot" count earlier in this file counted heading lines as well as table rows, so it overstated the table-keeping population.
 - **A body table exists but its columns differ from the template:** `2026-08-16-iron-law-gate-firing-audit` (all 8 rows differ: the body keeps a shorter Finding and a different Status/Target than the rendered `| ID | Finding | Sev | Status | Target |`, e.g. GF-1 body `**Incomplete fix** of ...` against rendered `INCOMPLETE FIX of ...`), `windows-platform-support` (body `| id | area | status | summary | ref | since |` against rendered `| id | area | status | since | ref |`; 31 of 35 ids are filtered out of the render), `prompt-hamsa-audit-log` (body `| ID | Date | Artifact | Gap | ... |`; the template renders no row for any of the 40 ids), `system-retrospective-improvements` (rendered `| ID | Task | Status | Notes |` has no matching body table).
 
 Declaring an anchor on any of these would make the first `update_entry` rewrite a hand-authored row into the rendered shape, or no-op, so none was declared. No tracker file was changed. The two that already declare one (`review-catches`: 56 of 56 rows byte-equal; `open-issue-work-queue`: 48 of 77 equal, 29 differ) are unchanged. The 29 differing rows in `open-issue-work-queue` were already known (`resync_snapshot_row` re-renders per row for that reason).
@@ -68,7 +68,7 @@ The decision was to narrow `snapshot_missing` / `snapshot_stale` so they fire on
 | tracker | prefix | ids the body anchors | table rows | advisory applies |
 |---|---|---|---|---|
 | `claim-decay` | DC | 6 | 0 | no |
-| `tracker-management-redesign` | TMR | 7 | 0 | no |
+| `tracker-management-redesign-2026-11-24` | TMR | 7 | 0 | no |
 | `structural-debt-refactor` | SD | 11 | 0 | no |
 | `test-escape-hardening` | I | 11 | 0 | no |
 | `codex-pilot-checks-2026-10-13` | T | 12 | 0 | no |

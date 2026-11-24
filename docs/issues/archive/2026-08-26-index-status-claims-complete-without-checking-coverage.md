@@ -225,7 +225,7 @@ land in `scripts/`:
 patterns = [
     "docs/research/2026-04-03-embedding-model-benchmark.md",
     "docs/research/2026-05-06-retrieval-stack-benchmark.md",
-    "docs/trackers/retrieval-benchmark.md",
+    "docs/trackers/archive/retrieval-benchmark.md",
     "scripts/run-tc-benchmark.py",
     "scripts/tc-suites/**",
     ".codescout/projects/**",

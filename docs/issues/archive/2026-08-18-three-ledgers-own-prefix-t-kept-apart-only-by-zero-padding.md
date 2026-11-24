@@ -52,7 +52,7 @@ an old plan's task numbering — not a miscitation. So the padding trap is real 
 ```
 grep -n '^#\{1,6\}[[:space:]]\+`\?T-[0-9]\+' docs/trackers/tool-usage-patterns.md
 #   -> T-001..T-013 padded, T-14..T-24 unpadded
-artifact(action="get", id="ad1af8262fdce357", entry_filter={"id": {"prefix": "T"}})
+artifact(action="get", id="e5cf7e07989cf3d8", entry_filter={"id": {"prefix": "T"}})
 #   -> T-1..T-12
 artifact(action="get", id="53796e12647f711e")            # researcher, 2 `tasks` entries, prefix T
 ```
@@ -81,7 +81,7 @@ Two independent gaps compose:
 | Ledger | Repo | Spelling | Defined? |
 |---|---|---|---|
 | `docs/trackers/tool-usage-patterns.md` | codescout | `T-001`…`T-013`, `T-14`…`T-24` | yes, 24 headings |
-| `docs/trackers/fable-tuning-tasks.md` | codescout | `T-1`…`T-12` | yes as of `c7bdfd22` |
+| `docs/trackers/archive/fable-tuning-tasks.md` | codescout | `T-1`…`T-12` | yes as of `c7bdfd22` |
 | `docs/trackers/langfuse-tracing-roadmap.md` | researcher | `T-1`, `T-2` | **no** |
 
 The padded form is genuinely in use, so it cannot simply be normalised away without
@@ -143,7 +143,7 @@ case, and such entries are uncitable regardless of who shares the namespace.
 
 **Verified on the wire 2026-08-18 after `cargo rb` + `/mcp`. The prediction above held 4/4:**
 `counts.prefix_conflicts == 1`, and the single entry was `{prefix: "T", declared_by:
-["ad1af8262fdce357"], defined_by: ["ad1af8262fdce357", "f2ecdd76a6189efb"]}` —
+["e5cf7e07989cf3d8"], defined_by: ["e5cf7e07989cf3d8", "f2ecdd76a6189efb"]}` —
 `fable-tuning-tasks` and `tool-usage-patterns` — on a live corpus of 1,060 artifacts. Neither
 named failure mode fired: not `>1` (discriminator leaking), not `0` (wiring not reaching the
 response). The unit fixtures prove the logic; this is the only thing that proves the logic
@@ -153,7 +153,7 @@ survives real data.
 `T-001`→`T-1` would give `tool-usage-patterns` a contiguous `T-1`…`T-24`, and this filing
 already recorded that `fable-tuning-tasks` holds `T-1`…`T-12` — so the normalisation would have
 made twelve tokens **Ambiguous**, which is *failure mode #1 of this very bug*, self-inflicted.
-Worse: `docs/trackers/artifact-augmentation-followups.md` keeps 21 row-only `T-N` tasks, eight of
+Worse: `docs/trackers/archive/artifact-augmentation-followups.md` keeps 21 row-only `T-N` tasks, eight of
 which (`T-14`…`T-21`) already mis-bind to `tool-usage-patterns` — normalising would have taken
 that to all 21. "The guard has to exist first" was true and insufficient: the guard **reports**,
 it does not prevent, so its existence never licensed creating the collision.
@@ -164,8 +164,8 @@ it does not prevent, so its existence never licensed creating the collision.
 across every surface the prefix was baked into: frontmatter (`entry_prefix: FT`, plus a
 `entry_high_water_FT: 12` that had never existed), the 12 defining headings, all 12 **params**
 entry ids, the `params_schema` pattern `^T-\d+$` → `^FT-\d+$`, the augmentation prompt, the
-title, and the citations in five other files — `fable-tuning-index`, `prompt-hamsa-audit-log`,
-`fable-tuning-findings`, `fable-tuning-research`, `skill-frictions`. Residual fable `T-N` across
+title, and the citations in five other files — `fable-tuning-index-2026-11-24`, `prompt-hamsa-audit-log`,
+`fable-tuning-findings`, `fable-tuning-research-2026-11-24`, `skill-frictions`. Residual fable `T-N` across
 those six files: **0**. `tool-usage-patterns`' three `T-005` citations inside
 `prompt-hamsa-audit-log`: **untouched**.
 
@@ -246,5 +246,5 @@ The still-live half — `artifact-augmentation-followups`' eight rows mis-bindin
 - `docs/issues/archive/2026-08-18-an-index-row-satisfies-the-drift-check-but-defines-no-citable-token.md` (BL-39 — the backfill that surfaced this)
 - `docs/issues/archive/2026-08-18-link-scan-dangling-count-is-prefix-gated-so-a-whole-namespace-reads-as-healthy.md` (BL-41 — declared prefixes now widen the gate; archived `fixed` 2026-08-18)
 - `get_guide("tracker-conventions")` § *Citing an entry — bare, or qualified*
-- `docs/trackers/structural-debt-refactor.md` SD-2 (why a prose-enforced co-change contract is the shape to avoid)
+- `docs/trackers/archive/structural-debt-refactor.md` SD-2 (why a prose-enforced co-change contract is the shape to avoid)
 - `docs/issues/archive/2026-08-18-row-only-ids-bind-as-citations-to-whoever-owns-the-prefix.md` (the row-token leak this investigation uncovered — fixed and archived 2026-08-21, and the reason step (3) was dropped)

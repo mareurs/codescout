@@ -4154,7 +4154,7 @@ than asserted.*
 ## W-43 — A backlog row's instruction can outlive its own hypothesis; run the instruction
 
 **Observed:** 2026-08-15, resuming the structural-debt stream at
-`docs/trackers/structural-debt-refactor.md` SD-3, on `experiments` @ `1d22b715`.
+`docs/trackers/archive/structural-debt-refactor.md` SD-3, on `experiments` @ `1d22b715`.
 
 **Pattern:** When a tracker row carries *both* a hypothesis and an instruction to
 verify it before acting, run the instruction even when the hypothesis looks

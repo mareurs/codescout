@@ -1861,31 +1861,57 @@ mod with_a_doc_tool {
         );
     }
 
-    /// E6a-R7: a batched box keeps the refusal, with the gate open: its pending records live in
-    /// the checkout's state directory and only the main checkout flushes. The refusal is the one
-    /// that names the main checkout; nothing is written in either checkout.
-    // mutation: drop the batched test from `refuse_box_write_in_a_worktree`.
+    /// With the gate open a batched box takes a write in a linked worktree on the memory route as an
+    /// unbatched one does. The route records and commits nothing for any box, so there is no pending
+    /// record to protect: the worktree's entry changes, the answer says it is not committed, and the
+    /// main checkout's files are as they were.
+    // mutation: keep `refuse_box_write_in_a_worktree` refusing a box that says `commit: batched`.
     #[tokio::test]
-    async fn a_batched_box_in_a_linked_worktree_is_still_refused() {
+    async fn a_batched_box_in_a_linked_worktree_takes_a_write_and_says_it_is_not_committed() {
         let (_tmp, main, wt, session) = opted_in_worktree(true, false).await;
-        let (main_before, wt_before) = (text_of(&main, LOCK_WAIT), text_of(&wt, LOCK_WAIT));
-        let (main_files, wt_files) = (box_files(&main), box_files(&wt));
+        let (main_before, main_files) = (text_of(&main, LOCK_WAIT), box_files(&main));
+        let wt_files = box_files(&wt);
 
-        for input in [
-            json!({ "action": "now", "box": "notes", "subject": "Lock wait", "content": "m" }),
-            json!({
-                "action": "add", "box": "notes", "kind": "finding",
-                "subject": "Born here", "content": "x\n"
-            }),
-        ] {
-            let action = input["action"].as_str().unwrap().to_string();
-            let result = Memory.call(input, &session).await;
-            assert_worktree_refusal(&action, &main, result);
-        }
+        let now = Memory
+            .call(
+                json!({ "action": "now", "box": "notes", "subject": "Lock wait", "content": "measuring" }),
+                &session,
+            )
+            .await
+            .unwrap_or_else(|e| panic!("now on a batched box in a worktree: {e:#}"));
+        assert!(
+            text_of(&wt, LOCK_WAIT).contains("## Now\n\nmeasuring"),
+            "the worktree's entry took the write: {now}"
+        );
+        assert_eq!(now["committed"], json!(false), "{now}");
+
+        let added = Memory
+            .call(
+                json!({
+                    "action": "add", "box": "notes", "kind": "finding",
+                    "subject": "Born here", "content": "x\n"
+                }),
+                &session,
+            )
+            .await
+            .unwrap_or_else(|e| panic!("add on a batched box in a worktree: {e:#}"));
+        assert_eq!(added["committed"], json!(false), "{added}");
+
+        assert_eq!(
+            box_files(&wt).len(),
+            wt_files.len() + 1,
+            "the worktree gained the entry"
+        );
         assert_eq!(text_of(&main, LOCK_WAIT), main_before);
-        assert_eq!(text_of(&wt, LOCK_WAIT), wt_before);
-        assert_eq!(box_files(&main), main_files);
-        assert_eq!(box_files(&wt), wt_files);
+        assert_eq!(
+            box_files(&main),
+            main_files,
+            "the main checkout is as it was"
+        );
+        assert!(
+            !wt.join(".codescout/state/batched").exists(),
+            "the memory route records nothing"
+        );
     }
 
     /// E6a-R7 with the rollback switch set: the gate is closed, so the refusal is the one a

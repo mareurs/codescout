@@ -2260,6 +2260,15 @@ fn export_augmentation_sidecars(
             continue;
         }
 
+        if let Err(e) = sidecar::refuse_foreign_owner(
+            scope_root,
+            &sidecar_abs,
+            &sidecar::owner_for(scope_root, art),
+        ) {
+            failed.push(json!({ "path": abs_path, "error": format!("{e:#}") }));
+            continue;
+        }
+
         let Ok(Some(row)) = crate::librarian::catalog::augmentation::get(cat, &id) else {
             failed
                 .push(json!({ "path": abs_path, "error": "augmentation row vanished mid-sweep" }));
@@ -2271,7 +2280,8 @@ fn export_augmentation_sidecars(
             continue;
         }
 
-        let doc = sidecar::AugmentationSidecar::from_row(&row);
+        let mut doc = sidecar::AugmentationSidecar::from_row(&row);
+        doc.owner = Some(sidecar::owner_for(scope_root, art));
         // BEFORE the sidecar is written: `stamp_augmentation_declaration` below rewrites the
         // artifact in place, and failing there would leave a sidecar nothing declares.
         if let Err(e) = crate::librarian::util::refuse_write_through_symlink(art) {
@@ -4156,7 +4166,7 @@ fn check_row_behind_file(
 /// Only a **present and differing** id is a violation. The four abstentions are
 /// deliberate:
 /// - **No `id:` at all** is not a false assertion, and stamping one would newly
-///   subject the file to the librarian guard — `docs/trackers/skill-frictions.md`
+///   subject the file to the librarian guard — `docs/trackers/archive/skill-frictions.md`
 ///   would stop accepting the `edit_file` workflow CLAUDE.md documents.
 /// - **A missing file** is [`check_missing_file`]'s finding. Reporting it here too
 ///   would inflate the count on precisely the rows a repair cannot help.
@@ -11519,6 +11529,7 @@ mod tests {
                 render_template: None,
                 append_mode: false,
                 history_cap: None,
+                owner: None,
             },
         )
         .unwrap();
@@ -11611,6 +11622,7 @@ mod tests {
                 render_template: None,
                 append_mode: false,
                 history_cap: None,
+                owner: None,
             },
         )
         .unwrap();
@@ -23991,6 +24003,97 @@ root = "work/elsewhere/ghost"
         );
     }
 
+    /// Seed `a-b.md` (augmented, undeclared) beside a sidecar already on disk at its default path,
+    /// then run the confirmed export. Returns the result and the repo root guard.
+    async fn export_over_an_existing_sidecar(
+        existing: &str,
+    ) -> (serde_json::Value, tempfile::TempDir) {
+        let tmp = tempfile::tempdir().unwrap();
+        let root = tmp.path();
+        std::fs::create_dir_all(root.join(".git")).unwrap();
+        std::fs::create_dir_all(root.join("a")).unwrap();
+        std::fs::write(root.join("a/b.md"), "# another document\n").unwrap();
+        std::fs::create_dir_all(root.join("docs/augmentations")).unwrap();
+        std::fs::write(root.join("docs/augmentations/a-b.yaml"), existing).unwrap();
+        let cat = Catalog::open_in_memory().unwrap();
+        seed_declared(&cat, root, "a-b", None, true);
+        let ctx = TestToolContextBuilder::new(cat).build();
+        let out = call(
+            &ctx,
+            json!({ "fix": "export_augmentations", "root": root.to_string_lossy(), "confirm": true }),
+        )
+        .await
+        .unwrap();
+        (out, tmp)
+    }
+
+    /// `a-b.md` and `a/b.md` map to one sidecar name. A sidecar already on disk that names `a/b.md`
+    /// as its owner, while `a/b.md` still exists, is not `a-b.md`'s to replace: the export refuses,
+    /// writes nothing and stamps nothing.
+    #[tokio::test]
+    async fn export_augmentations_refuses_a_sidecar_on_disk_that_names_another_existing_owner() {
+        let (out, tmp) = export_over_an_existing_sidecar("prompt: THEIRS\nowner: a/b.md\n").await;
+        let root = tmp.path();
+
+        assert_eq!(out["totals"]["exported"], json!(0), "{out:#?}");
+        assert_eq!(out["totals"]["failed"], json!(1), "{out:#?}");
+        let failed = out["failed"].to_string();
+        assert!(
+            failed.contains("a/b.md") && failed.contains("docs/augmentations/a-b.yaml"),
+            "the refusal names the owner and the sidecar: {failed}"
+        );
+        assert_eq!(
+            std::fs::read_to_string(root.join("docs/augmentations/a-b.yaml")).unwrap(),
+            "prompt: THEIRS\nowner: a/b.md\n"
+        );
+        assert!(!std::fs::read_to_string(root.join("a-b.md"))
+            .unwrap()
+            .contains("expects_augmentation"));
+    }
+
+    /// The owner is a path, and a path outlives nothing: a document that moved leaves its old path
+    /// empty. A sidecar whose owner is gone, or that never named one (written before the field
+    /// existed), is the exporting document's to take; the rewrite records the new owner.
+    #[tokio::test]
+    async fn export_augmentations_takes_a_sidecar_whose_owner_is_gone_or_never_named() {
+        for existing in ["prompt: OLD\nowner: moved-away.md\n", "prompt: OLD\n"] {
+            let (out, tmp) = export_over_an_existing_sidecar(existing).await;
+
+            assert_eq!(
+                out["totals"]["exported"],
+                json!(1),
+                "{existing:?}: {out:#?}"
+            );
+            let written =
+                std::fs::read_to_string(tmp.path().join("docs/augmentations/a-b.yaml")).unwrap();
+            assert!(written.contains("owner: a-b.md"), "{existing:?}: {written}");
+        }
+    }
+
+    /// A sidecar the export creates names its document, so the next writer that meets the file can
+    /// tell whose it is.
+    #[tokio::test]
+    async fn export_augmentations_records_the_owner_in_a_new_sidecar() {
+        let tmp = tempfile::tempdir().unwrap();
+        let root = tmp.path();
+        std::fs::create_dir_all(root.join(".git")).unwrap();
+        let cat = Catalog::open_in_memory().unwrap();
+        seed_declared(&cat, root, "docs/note", None, true);
+        let ctx = TestToolContextBuilder::new(cat).build();
+
+        let out = call(
+            &ctx,
+            json!({ "fix": "export_augmentations", "root": root.to_string_lossy(), "confirm": true }),
+        )
+        .await
+        .unwrap();
+
+        assert_eq!(out["totals"]["exported"], json!(1), "{out:#?}");
+        let written =
+            std::fs::read_to_string(root.join("docs/augmentations/docs-note.yaml")).unwrap();
+        assert!(written.contains("owner: docs/note.md"), "{written}");
+    }
+
     /// This fix WRITES and the catalog is machine-global — 207 files across five unrelated
     /// repos, when the same guard was missing from `repair_frontmatter_id`.
     #[tokio::test]
@@ -24039,6 +24142,7 @@ root = "work/elsewhere/ghost"
                 render_template: None,
                 append_mode: false,
                 history_cap: None,
+                owner: None,
             },
         )
         .unwrap();

@@ -2669,7 +2669,7 @@ mod tests {
     }
     #[test]
     fn box_template_issues_states_the_fix_anchor_grammar_doctor_enforces() {
-        let template = include_str!("../cli/boxes/templates/issues.md");
+        let template = include_str!("../cli/boxes/templates/issues/readme.md");
         // The same four literals as `bug_template_states_the_fix_anchor_grammar_doctor_enforces`,
         // for a box entry: a session closing one reads the readme of its box and never the check.
         for &token in &[
@@ -2680,7 +2680,7 @@ mod tests {
         ] {
             assert!(
                 template.contains(token),
-                "src/cli/boxes/templates/issues.md no longer states `{token}`, which the closing \
+                "src/cli/boxes/templates/issues/readme.md no longer states `{token}`, which the closing \
              check of doctor enforces for a box entry whose entry_kind is bug"
             );
         }
@@ -3505,7 +3505,7 @@ mod tests {
     /// Iterates `GUIDE_TOPICS` rather than a hand-written list, so a new
     /// guide is covered the moment it is registered.
     ///
-    /// (I-7 in `docs/trackers/test-escape-hardening.md`.)
+    /// (I-7 in `docs/trackers/archive/test-escape-hardening.md`.)
     #[test]
     fn guide_bodies_contain_no_deprecated_tool_names() {
         for &topic in crate::prompts::GUIDE_TOPICS {
@@ -4194,5 +4194,42 @@ mod redesign_invariants {
     fn librarian_instructions_const_removed() {
         // Sentinel: `crate::librarian::INSTRUCTIONS` does not exist. Reintroducing it
         // must remove this test; the no-op test records that intent.
+    }
+
+    /// The guides say where a batched box records and flushes in a linked worktree: in that
+    /// worktree's own state folder, on its own branch, for every box whatever its `commit` mode.
+    // mutation: restore "for an unbatched box only" in either guide.
+    #[test]
+    fn the_guides_say_a_batched_box_writes_and_flushes_in_a_linked_worktree() {
+        let flat = |topic: &str| {
+            topic_body(topic)
+                .unwrap()
+                .split_whitespace()
+                .collect::<Vec<_>>()
+                .join(" ")
+        };
+        let librarian = flat("librarian");
+        assert!(
+            librarian
+                .contains("A `commit: batched` box records in that worktree's own state folder"),
+            "the librarian guide says where a batched box records in a worktree"
+        );
+        assert!(
+            !librarian.contains("for an unbatched box only"),
+            "the librarian guide no longer restricts worktree box writes to unbatched boxes"
+        );
+        assert!(
+            librarian.contains("run `codescout box flush` before you merge that branch"),
+            "the librarian guide says a pending entry of a worktree is not in its branch until the flush"
+            );
+        let runtime = flat("librarian-runtime");
+        assert!(
+            runtime.contains("box writes there too, and a batched box records in that worktree's own state folder"),
+            "the runtime guide says batched boxes write in a worktree"
+        );
+        assert!(
+            !runtime.contains("only for an unbatched box"),
+            "the runtime guide no longer restricts worktree box writes to unbatched boxes"
+        );
     }
 }

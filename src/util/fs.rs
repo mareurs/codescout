@@ -426,6 +426,16 @@ fn create_staging_file(
 /// Not fsynced, as before: atomic against a concurrent reader and a failed write, not
 /// durable across power loss. Two writers to the *same* target still race (last rename wins).
 pub fn atomic_write(path: &Path, content: &str) -> std::io::Result<()> {
+    atomic_write_publishing(path, content, &mut rename_over)
+}
+
+/// The body of [`atomic_write`], with the publish step a parameter: `atomic_write` passes
+/// [`rename_over`]; [`atomic_write_if_unchanged`] passes a step that checks the target first.
+fn atomic_write_publishing(
+    path: &Path,
+    content: &str,
+    publish: &mut dyn FnMut(&Path, &Path) -> std::io::Result<()>,
+) -> std::io::Result<()> {
     crate::config::protected_files::check_write(path, content)
         .map_err(|msg| std::io::Error::new(std::io::ErrorKind::PermissionDenied, msg))?;
     #[cfg(target_os = "linux")]
@@ -439,7 +449,7 @@ pub fn atomic_write(path: &Path, content: &str) -> std::io::Result<()> {
         content,
         &mut || staging_path(path, &fresh_staging_nonce()),
         &mut |file, bytes| std::io::Write::write_all(file, bytes),
-        &mut rename_over,
+        publish,
     );
     #[cfg(target_os = "linux")]
     crate::observations::server::observe_write(
@@ -452,6 +462,49 @@ pub fn atomic_write(path: &Path, content: &str) -> std::io::Result<()> {
         },
     );
     result
+}
+
+/// The error of [`atomic_write_if_unchanged`] when `unchanged` said no. Test for it with
+/// [`is_changed_since_read`]; its error kind is `Other`.
+#[derive(Debug)]
+struct ChangedSinceRead;
+
+impl std::fmt::Display for ChangedSinceRead {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.write_str("the file changed after it was read")
+    }
+}
+
+impl std::error::Error for ChangedSinceRead {}
+
+/// True when `err` is the refusal of [`atomic_write_if_unchanged`]: the target changed, and the
+/// staged bytes were removed without replacing it.
+pub fn is_changed_since_read(err: &std::io::Error) -> bool {
+    err.get_ref()
+        .is_some_and(|inner| inner.is::<ChangedSinceRead>())
+}
+
+/// [`atomic_write`] for a caller that judged the existing target earlier (a shrink guard read it).
+/// `unchanged` is asked once, after the bytes are staged and immediately before the rename; when it
+/// says `false` nothing replaces the target, the staging file is removed and the error satisfies
+/// [`is_changed_since_read`].
+///
+/// This narrows the window between the caller's read and the replace to the gap between `unchanged`
+/// and the rename. It does not close it: a rename cannot be made conditional on the target's
+/// content, so a writer that lands inside that gap is still replaced.
+pub fn atomic_write_if_unchanged(
+    path: &Path,
+    content: &str,
+    unchanged: &dyn Fn() -> bool,
+) -> std::io::Result<()> {
+    atomic_write_publishing(path, content, &mut |from, to| {
+        #[cfg(test)]
+        run_before_publish(to);
+        if !unchanged() {
+            return Err(std::io::Error::other(ChangedSinceRead));
+        }
+        rename_over(from, to)
+    })
 }
 
 /// The body of [`atomic_write`], with the three things a caller or test cannot otherwise steer

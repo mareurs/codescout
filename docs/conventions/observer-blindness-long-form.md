@@ -94,7 +94,7 @@ history of every instance — including the corrections that superseded earlier 
 file; the one-line index is [`docs/TAXONOMY.md`](docs/TAXONOMY.md). **An instance is a bug file, an
 `F-N` or an `R-N`; only the class is an `OB`.** A row reading `**Mechanism status:** none yet` is a
 design worklist item, and is exactly what `H-N` (hooks) and `I-N`
-([`docs/trackers/test-escape-hardening.md`](docs/trackers/test-escape-hardening.md)) consume — that
+([`docs/trackers/archive/test-escape-hardening.md`](docs/trackers/archive/test-escape-hardening.md)) consume — that
 tracker reached the same conclusion from the cost side, *"lenses must move LEFT into standing
 mechanisms so they catch by default without a human remembering"*, and the two are complements
 rather than copies.

@@ -89,7 +89,7 @@ DOOR_SESSION_NOTE = (
 
 DEFAULT_DB = Path(".codescout/usage.db")
 
-# TU-7, docs/trackers/2026-08-15-tool-usage-investigation.md, measured 2026-08-15 over a
+# TU-7, docs/trackers/archive/2026-08-15-tool-usage-investigation.md, measured 2026-08-15 over a
 # 13-project merged corpus. Used only as a calibration reference on the overlap.
 TU7_IMMEDIATE_REPEAT = {
     "il3_pipe_to_trimmer": 0.03,

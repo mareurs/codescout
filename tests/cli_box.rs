@@ -1822,15 +1822,15 @@ fn new_refuses_on_one_line_and_writes_nothing() {
         ),
         (
             &["new", "worklog", "new", "--title", "T"][..],
-            "the key \"new\" is reserved (batched, decisions, flush, help, new, scratch, timeline)",
+            "the key \"new\" is reserved (batched, decisions, flush, help, new, scratch, tests, timeline)",
         ),
         (
             &["new", "worklog", "help", "--title", "T"][..],
-            "the key \"help\" is reserved (batched, decisions, flush, help, new, scratch, timeline)",
+            "the key \"help\" is reserved (batched, decisions, flush, help, new, scratch, tests, timeline)",
         ),
         (
             &["new", "worklog", "scratch", "--title", "T"][..],
-            "the key \"scratch\" is reserved (batched, decisions, flush, help, new, scratch, timeline)",
+            "the key \"scratch\" is reserved (batched, decisions, flush, help, new, scratch, tests, timeline)",
         ),
         (
             &["new", "worklog", "Bad_Key", "--title", "T"][..],
@@ -1959,7 +1959,7 @@ fn a_singleton_template_without_the_key_space_exclusion_is_refused_with_the_reme
     let mut lines = shown.lines();
     let first = lines.next().unwrap();
     assert!(
-        first.starts_with("NOT DONE — ") && first.contains(".codescout/templates/notes.md"),
+        first.starts_with("NOT DONE — ") && first.contains(".codescout/templates/notes/readme.md"),
         "{shown}"
     );
     assert_eq!(
@@ -1974,9 +1974,9 @@ fn a_singleton_template_without_the_key_space_exclusion_is_refused_with_the_reme
 /// The repository template `notes`: a ledger, and one per repository.
 fn singleton_notes_template(fx: &Fixture) {
     let dir = fx.root.join(".codescout/templates");
-    std::fs::create_dir_all(&dir).unwrap();
+    std::fs::create_dir_all(dir.join("notes")).unwrap();
     std::fs::write(
-        dir.join("notes.md"),
+        dir.join("notes/readme.md"),
         "---\nlifetime: ledger\nsingleton: true\nsummary: repo notes\nentry_kinds: [note]\nstatuses: {open: open, done: terminal}\ninitial_status: open\nkey_style: dated\n---\n\n# {title}\n",
     )
     .unwrap();
@@ -2169,7 +2169,7 @@ fn project_after_the_template_name_is_read_as_before_it_in_each_spelling_and_fro
     // The same flag from outside the repository makes the box in the repository it names.
     let out = boxed_at(
         &fx,
-        &outside.path().to_path_buf(),
+        outside.path(),
         None,
         &["new", "worklog", "k", "--title", "T", equals.as_str()],
     );
@@ -2178,16 +2178,21 @@ fn project_after_the_template_name_is_read_as_before_it_in_each_spelling_and_fro
     assert!(fx.root.join("docs/trackers/streams/k/readme.md").exists());
 }
 
-/// A broken `worklog.md` replaces the built-in: the list names it as broken only, and the make
-/// of the name refuses with the file and what to do; another valid template beside it still makes.
+/// A broken `worklog/` replaces the built-in: the list names it as broken only, and the make
+/// of the name refuses with the folder and what to do; another valid template beside it still makes.
 #[test]
-fn a_broken_worklog_file_is_listed_as_broken_only_and_another_template_still_makes() {
+fn a_broken_worklog_folder_is_listed_as_broken_only_and_another_template_still_makes() {
     let fx = repo_fixture();
     let dir = fx.root.join(".codescout/templates");
-    std::fs::create_dir_all(&dir).unwrap();
-    std::fs::write(dir.join("worklog.md"), "---\nsummary: no lifetime\n---\n").unwrap();
+    std::fs::create_dir_all(dir.join("worklog")).unwrap();
+    std::fs::create_dir_all(dir.join("ledgerish")).unwrap();
     std::fs::write(
-        dir.join("ledgerish.md"),
+        dir.join("worklog/readme.md"),
+        "---\nsummary: no lifetime\n---\n",
+    )
+    .unwrap();
+    std::fs::write(
+        dir.join("ledgerish/readme.md"),
         "---\nlifetime: ledger\nsummary: a ledger\nentry_kinds: [note]\nstatuses: {open: open, done: terminal}\ninitial_status: open\nkey_style: dated\n---\n\n# {title}\n",
     )
     .unwrap();
@@ -2200,18 +2205,18 @@ fn a_broken_worklog_file_is_listed_as_broken_only_and_another_template_still_mak
             .any(|l| l.trim_start().starts_with("worklog ")),
         "worklog is offered beside its broken file: {shown}"
     );
-    assert!(shown.contains("broken: worklog.md: "), "{shown}");
+    assert!(shown.contains("broken: worklog/: "), "{shown}");
     assert!(shown.contains("  ledgerish"), "{shown}");
 
     let refused = boxed(&fx, &["new", "worklog", "x", "--title", "T"]);
     let shown = text(&refused.stdout);
     assert_eq!(refused.status.code(), Some(2), "{shown}");
     assert!(
-        shown.starts_with("NOT DONE — the template worklog is broken (worklog.md): "),
+        shown.starts_with("NOT DONE — the template worklog is broken (worklog/): "),
         "{shown}"
     );
     assert!(
-        shown.contains("; fix or delete that file in the templates folder of the repository"),
+        shown.contains("; fix or delete it in the templates folder of the repository"),
         "{shown}"
     );
     assert_eq!(shown.lines().count(), 1, "{shown}");
@@ -2223,6 +2228,899 @@ fn a_broken_worklog_file_is_listed_as_broken_only_and_another_template_still_mak
         .root
         .join("docs/trackers/ledgers/my-ledger/readme.md")
         .is_file());
+}
+
+/// A stray `worklog.md` file in the templates folder is broken with the move remedy, and it
+/// claims its name: the list and the make agree, and the make names the file.
+#[test]
+fn a_stray_template_file_is_listed_as_broken_with_the_move_remedy_and_claims_its_name() {
+    let fx = repo_fixture();
+    let dir = fx.root.join(".codescout/templates");
+    std::fs::create_dir_all(&dir).unwrap();
+    std::fs::write(dir.join("worklog.md"), "---\nsummary: no lifetime\n---\n").unwrap();
+    let list = boxed(&fx, &["new"]);
+    let shown = text(&list.stdout);
+    assert_eq!(list.status.code(), Some(0), "{shown}");
+    assert!(
+        !shown
+            .lines()
+            .any(|l| l.trim_start().starts_with("worklog ")),
+        "worklog is offered beside its stray file: {shown}"
+    );
+    assert!(
+        shown.contains(&format!("broken: worklog.md: {STRAY_REMEDY}\n")),
+        "{shown}"
+    );
+    let refused = boxed(&fx, &["new", "worklog", "x", "--title", "T"]);
+    let shown = text(&refused.stdout);
+    assert_eq!(refused.status.code(), Some(2), "{shown}");
+    assert!(
+        shown.starts_with(&format!(
+            "NOT DONE — the template worklog is broken (worklog.md): {STRAY_REMEDY}"
+        )),
+        "{shown}"
+    );
+    assert!(
+        shown.ends_with(&format!("{STRAY_REMEDY}\n")) && !shown.contains("fix or delete"),
+        "one remedy, not two: {shown}"
+    );
+    // The remedy names a file of the templates folder; the key-space hint is no part of it.
+    assert_eq!(shown.lines().count(), 1, "{shown}");
+    assert!(!fx.root.join("docs/trackers").exists());
+}
+
+/// The remedy of a stray `worklog.md` with no folder of its name.
+const STRAY_REMEDY: &str = "a template is a folder; run git mv .codescout/templates/worklog.md .codescout/templates/worklog/readme.md";
+
+/// A stray `notes.md` beside a good folder `notes/` leaves the folder the template: the box is
+/// made from it, and the file is listed as broken with the remedy to delete it.
+#[test]
+fn a_stray_file_beside_a_good_template_folder_does_not_disable_the_folder() {
+    let fx = repo_fixture();
+    let dir = fx.root.join(".codescout/templates");
+    std::fs::create_dir_all(dir.join("notes")).unwrap();
+    std::fs::write(dir.join("notes/readme.md"), BUNDLE_README).unwrap();
+    std::fs::write(dir.join("notes.md"), "stray\n").unwrap();
+    let list = boxed(&fx, &["new"]);
+    let shown = text(&list.stdout);
+    assert_eq!(list.status.code(), Some(0), "{shown}");
+    assert!(
+        shown.lines().any(|l| l.trim_start().starts_with("notes ")),
+        "the folder is still offered: {shown}"
+    );
+    assert!(
+        shown.contains(
+            "broken: notes.md: a template is a folder; delete this file, notes/ is the template\n"
+        ),
+        "{shown}"
+    );
+    let made = boxed(&fx, &["new", "notes", "k", "--title", "K"]);
+    let shown = text(&made.stdout);
+    assert_eq!(made.status.code(), Some(0), "{shown}");
+    assert!(
+        shown.starts_with("created docs/trackers/streams/k/readme.md from template notes"),
+        "{shown}"
+    );
+    assert!(fx.root.join("docs/trackers/streams/k/readme.md").is_file());
+}
+
+// ---- `codescout box new <path>`: a template folder given by path ------------------------------
+
+/// The verb of the fixture bundle: it imports the helper module, which its test replaces.
+const BUNDLE_NOTE_PY: &str =
+    "\"\"\"File one note.\"\"\"\nimport codescout\n\n\ndef main():\n    return codescout\n";
+
+/// The test of the fixture bundle, written as a test that travels in a bundle must be: it finds its
+/// verb at `parent.parent / "note.py"` and its box key at `parent.parent.name`, loads the verb by
+/// path, starts no binary, and puts a fake `codescout` module in `sys.modules`. It asserts that the
+/// key of the box is `recon`, the key the test that runs it makes the box with: a copy that lands
+/// one folder off has another key, and the assertion fails.
+const BUNDLE_NOTE_TEST_PY: &str = r#""""Tests for the `note` verb of a bundle, in the bundle and in the box it makes."""
+import importlib.util
+import sys
+import types
+from pathlib import Path
+
+BOX_DIR = Path(__file__).resolve().parent.parent
+VERB_PATH = BOX_DIR / "note.py"
+KEY = BOX_DIR.name
+
+
+class FakeCodescout(types.ModuleType):
+    """A stand-in for the helper module: no test starts a binary."""
+
+    def __init__(self):
+        super().__init__("codescout")
+        self.creates = []
+
+
+def load_verb(monkeypatch):
+    fake = FakeCodescout()
+    monkeypatch.setitem(sys.modules, "codescout", fake)
+    spec = importlib.util.spec_from_file_location(f"{KEY}_note", VERB_PATH)
+    module = importlib.util.module_from_spec(spec)
+    spec.loader.exec_module(module)
+    return module, fake
+
+
+def test_the_verb_loads_by_path_and_the_box_has_its_key(monkeypatch):
+    module, fake = load_verb(monkeypatch)
+    assert module.main() is fake
+    assert KEY == "recon"
+"#;
+
+/// The readme of the fixture bundle: the one of the built-in `worklog` (a stream, version 1).
+const BUNDLE_README: &str = include_str!("../src/cli/boxes/templates/worklog/readme.md");
+
+/// The readme of the `adr` template of this repository.
+const ADR_README: &str = include_str!("../.codescout/templates/adr/readme.md");
+
+/// A bundle folder `name` in `parent`: the readme, the verb `note` and its test.
+fn bundle_in(parent: &std::path::Path, name: &str) -> std::path::PathBuf {
+    let dir = parent.join(name);
+    std::fs::create_dir_all(dir.join("tests")).unwrap();
+    std::fs::write(dir.join("readme.md"), BUNDLE_README).unwrap();
+    std::fs::write(dir.join("note.py"), BUNDLE_NOTE_PY).unwrap();
+    std::fs::write(dir.join("tests/test_note.py"), BUNDLE_NOTE_TEST_PY).unwrap();
+    dir
+}
+
+/// A fresh temp dir with the fixture bundle `recon` in `bundles/`.
+fn recon_bundle() -> (tempfile::TempDir, std::path::PathBuf) {
+    let tmp = tempfile::tempdir().unwrap();
+    let dir = bundle_in(&tmp.path().join("bundles"), "recon");
+    (tmp, dir)
+}
+
+/// [`recon_bundle`] with the readme of a ledger: its box folder is `docs/trackers/ledgers/recon`,
+/// which no check of the make looks at when the stream `recon` holds the key. Only the door, which
+/// reads the key space of the repository, refuses it, and it does so after the copy.
+fn recon_ledger_bundle() -> (tempfile::TempDir, std::path::PathBuf) {
+    let (tmp, dir) = recon_bundle();
+    std::fs::write(
+        dir.join("readme.md"),
+        "---\nlifetime: ledger\nsingleton: false\nsummary: a ledger\nversion: 1\nentry_kinds: [note]\nstatuses: {open: open, done: terminal}\ninitial_status: open\nkey_style: dated\n---\n\n# {title}\n",
+    )
+    .unwrap();
+    (tmp, dir)
+}
+
+/// `box new <bundle> recon --title Recon`, run in the fixture project.
+fn new_recon(fx: &Fixture, bundle: &std::path::Path) -> Output {
+    boxed(
+        fx,
+        &["new", bundle.to_str().unwrap(), "recon", "--title", "Recon"],
+    )
+}
+
+/// The paths that follow `git add` on the one line of `shown` that holds it.
+fn git_add_paths(shown: &str) -> Vec<String> {
+    let lines: Vec<&str> = shown.lines().filter(|l| l.contains("git add ")).collect();
+    assert_eq!(lines.len(), 1, "one git add line: {shown}");
+    let (_, paths) = lines[0].split_once("git add ").unwrap();
+    paths.split_whitespace().map(str::to_string).collect()
+}
+
+/// What `git status --porcelain` says of `fx`, to tell that a refused make changed nothing.
+fn porcelain(fx: &Fixture) -> String {
+    git(&fx.root, &["status", "--porcelain", "-uall"])
+}
+
+/// Every file under `dir`, sorted; none when `dir` is not there.
+fn files_under(dir: &std::path::Path) -> Vec<std::path::PathBuf> {
+    let mut found = Vec::new();
+    let mut stack = vec![dir.to_path_buf()];
+    while let Some(dir) = stack.pop() {
+        let Ok(entries) = std::fs::read_dir(&dir) else {
+            continue;
+        };
+        for entry in entries.flatten() {
+            if entry.file_type().unwrap().is_dir() {
+                stack.push(entry.path());
+            } else {
+                found.push(entry.path());
+            }
+        }
+    }
+    found.sort();
+    found
+}
+
+const RECON_README: &str = "docs/trackers/streams/recon/readme.md";
+const RECON_NOTE: &str = ".codescout/scripts/recon/note.py";
+const RECON_TEST: &str = ".codescout/scripts/recon/tests/test_note.py";
+
+#[test]
+fn box_new_from_a_path_copies_the_verbs_and_tests_and_records_the_version() {
+    let fx = repo_fixture();
+    let (_tmp, bundle) = recon_bundle();
+    let out = new_recon(&fx, &bundle);
+    let shown = text(&out.stdout);
+    assert_eq!(out.status.code(), Some(0), "{shown}\n{}", text(&out.stderr));
+    assert!(
+        shown.starts_with(&format!("created {RECON_README} from template recon\n")),
+        "{shown}"
+    );
+    assert!(
+        shown.lines().any(|l| l.starts_with("copied:")
+            && l.contains("note")
+            && l.contains(".codescout/scripts/recon/")),
+        "the answer names the verb: {shown}"
+    );
+    assert_eq!(
+        git_add_paths(&shown),
+        [RECON_README, RECON_NOTE, RECON_TEST],
+        "{shown}"
+    );
+    assert_eq!(
+        std::fs::read(fx.root.join(RECON_NOTE)).unwrap(),
+        BUNDLE_NOTE_PY.as_bytes()
+    );
+    assert_eq!(
+        std::fs::read(fx.root.join(RECON_TEST)).unwrap(),
+        BUNDLE_NOTE_TEST_PY.as_bytes()
+    );
+    let readme = std::fs::read_to_string(fx.root.join(RECON_README)).unwrap();
+    assert!(
+        readme.contains("template: recon\n") && readme.contains("template_version: 1\n"),
+        "{readme}"
+    );
+    assert!(
+        !shown.lines().any(|l| l.starts_with("note: ")),
+        "a bundle with a version and no stray file has no note: {shown}"
+    );
+    let open = boxed(&fx, &["recon"]);
+    assert_eq!(open.status.code(), Some(0), "{}", text(&open.stdout));
+}
+
+/// The bytes of the fixture test follow the convention, so they pass where the make put them.
+#[test]
+fn the_test_that_travels_in_a_bundle_passes_where_the_make_put_it() {
+    let fx = repo_fixture();
+    let (_tmp, bundle) = recon_bundle();
+    let out = new_recon(&fx, &bundle);
+    assert_eq!(out.status.code(), Some(0), "{}", text(&out.stdout));
+    // The fixture test asserts that the key of the box is `recon`: a copy one folder off fails it.
+    let shown = match run_pytest(&fx.root.join(RECON_TEST)) {
+        Ok(shown) => shown,
+        Err(why) => {
+            eprintln!(
+                "SKIPPED the_test_that_travels_in_a_bundle_passes_where_the_make_put_it: {why}"
+            );
+            return;
+        }
+    };
+    assert!(
+        shown.lines().any(|l| l.starts_with("1 passed")),
+        "exactly one test was collected and passed: {shown}"
+    );
+    assert!(
+        !shown.contains("failed") && !shown.contains("error"),
+        "pytest reports no failure: {shown}"
+    );
+}
+
+/// Run pytest on `test` and return its output when it ran and exited 0. `Err` is the reason the
+/// check cannot be made on this machine (no python3, no pytest); a run that fails panics with its
+/// output.
+fn run_pytest(test: &std::path::Path) -> Result<String, String> {
+    let ran = Command::new("python3")
+        .args(["-m", "pytest", "-q", "-p", "no:cacheprovider"])
+        .arg(test)
+        .env("PYTHONDONTWRITEBYTECODE", "1")
+        .output()
+        .map_err(|e| format!("python3 cannot run: {e}"))?;
+    let shown = format!("{}{}", text(&ran.stdout), text(&ran.stderr));
+    if shown.contains("No module named pytest") {
+        return Err("pytest is not installed for python3".to_string());
+    }
+    assert!(ran.status.success(), "{shown}");
+    Ok(shown)
+}
+
+/// A key that is no key is refused as such before any path is built from it: not as "the box
+/// ../ledgers exists", which reads the folder the path names.
+#[test]
+fn a_key_that_is_a_path_is_refused_as_no_key_before_a_folder_is_read() {
+    let fx = repo_fixture();
+    let (_tmp, bundle) = recon_bundle();
+    // A folder that the key `../ledgers` reaches from the folder of the streams, and that holds a
+    // file: were the key read as a path, the answer would be that the box exists.
+    let ledgers = fx.root.join("docs/trackers/ledgers");
+    std::fs::create_dir_all(&ledgers).unwrap();
+    std::fs::create_dir_all(fx.root.join("docs/trackers/streams")).unwrap();
+    std::fs::write(ledgers.join("kept.md"), "kept\n").unwrap();
+    git(&fx.root, &["add", "-A"]);
+    git(&fx.root, &["commit", "-q", "-m", "ledgers"]);
+    let out = boxed(
+        &fx,
+        &[
+            "new",
+            bundle.to_str().unwrap(),
+            "../ledgers",
+            "--title",
+            "T",
+        ],
+    );
+    let shown = text(&out.stdout);
+    assert_eq!(out.status.code(), Some(2), "{shown}");
+    assert!(
+        shown.starts_with("NOT DONE — \"../ledgers\" is not a key; "),
+        "{shown}"
+    );
+    assert!(!shown.contains("exists"), "{shown}");
+    assert_eq!(porcelain(&fx), "", "the refused make wrote nothing");
+    assert!(!fx.root.join(".codescout/scripts").exists());
+}
+
+/// The names of the verbs in the answer are shown as the list shows them: a control character of a
+/// file name is written as its escape, in the `copied:` line and in the commit line.
+#[test]
+fn a_verb_name_with_a_control_character_is_never_printed_raw() {
+    let fx = repo_fixture();
+    let (_tmp, bundle) = recon_bundle();
+    std::fs::write(bundle.join("e\u{1b}sc.py"), "x = 1\n").unwrap();
+    std::fs::write(
+        bundle.join("tests/test_e\u{1b}sc.py"),
+        "def test_x(): pass\n",
+    )
+    .unwrap();
+    let out = new_recon(&fx, &bundle);
+    let shown = text(&out.stdout);
+    assert_eq!(out.status.code(), Some(0), "{shown}\n{}", text(&out.stderr));
+    assert!(
+        !shown.chars().any(|c| c.is_control() && c != '\n'),
+        "no raw control character: {shown:?}"
+    );
+    assert!(
+        shown
+            .lines()
+            .any(|l| l.starts_with("copied:") && l.contains("e\\u{1b}sc")),
+        "the verb is named by its escape: {shown:?}"
+    );
+    assert!(fx
+        .root
+        .join(".codescout/scripts/recon/e\u{1b}sc.py")
+        .is_file());
+}
+
+/// A bare name that is no template, beside a folder of that name with a readme in the folder the
+/// call runs in, says to give the folder as a path; it is never read as one.
+#[test]
+fn a_bare_name_beside_a_bundle_folder_of_that_name_says_to_give_the_path() {
+    let fx = repo_fixture();
+    let (tmp, bundle) = recon_bundle();
+    let bundles = bundle.parent().unwrap().to_path_buf();
+    let out = new_in_dir(&fx, &bundles, &["recon", "recon", "--title", "Recon"]);
+    let shown = text(&out.stdout);
+    assert_eq!(out.status.code(), Some(2), "{shown}");
+    assert!(
+        shown.starts_with("NOT DONE — no template named \"recon\"; the templates are: ")
+            && shown.trim_end().ends_with("; for the folder, give ./recon"),
+        "{shown}"
+    );
+    assert_eq!(shown.lines().count(), 1, "{shown}");
+    assert!(!fx.root.join("docs/trackers/streams/recon").exists());
+    assert!(!fx.root.join(".codescout/scripts").exists());
+    // Where no such folder is, the refusal is the plain one.
+    let out = new_in_dir(&fx, tmp.path(), &["recon", "recon", "--title", "Recon"]);
+    let shown = text(&out.stdout);
+    assert_eq!(out.status.code(), Some(2), "{shown}");
+    assert!(!shown.contains("for the folder"), "{shown}");
+}
+
+/// `codescout box new --project <fixture> <args…>` run in `dir`, a folder a path argument is read
+/// from (it need not be inside the fixture project).
+fn new_in_dir(fx: &Fixture, dir: &std::path::Path, args: &[&str]) -> Output {
+    let mut all = vec!["new", "--project", fx.root.to_str().unwrap()];
+    all.extend_from_slice(args);
+    boxed_at(fx, dir, None, &all)
+}
+
+#[test]
+fn box_new_from_a_path_written_another_way_is_the_same_bundle() {
+    let (_tmp, bundle) = recon_bundle();
+    let bundles = bundle.parent().unwrap().to_path_buf();
+    std::os::unix::fs::symlink(&bundle, bundles.join("to-recon")).unwrap();
+    let with_slash = format!("{}/", bundle.display());
+    let linked = bundles.join("to-recon").display().to_string();
+    for (what, arg) in [
+        ("the absolute path", bundle.display().to_string()),
+        ("a trailing slash", with_slash),
+        ("a link to the folder", linked),
+        ("a dot and a trailing slash", "./recon/".to_string()),
+        (
+            "a path with dots",
+            "../bundles/./recon/../recon".to_string(),
+        ),
+    ] {
+        let fx = repo_fixture();
+        let out = new_in_dir(&fx, &bundles, &[&arg, "recon", "--title", "Recon"]);
+        let shown = text(&out.stdout);
+        assert_eq!(out.status.code(), Some(0), "{what}: {shown}");
+        assert!(
+            shown.starts_with(&format!("created {RECON_README} from template recon\n")),
+            "{what}: {shown}"
+        );
+        let readme = std::fs::read_to_string(fx.root.join(RECON_README)).unwrap();
+        assert!(readme.contains("template: recon\n"), "{what}: {readme}");
+        assert!(fx.root.join(RECON_NOTE).is_file(), "{what}");
+    }
+}
+
+#[test]
+fn a_relative_path_is_read_from_the_folder_inside_the_repository_the_call_runs_in() {
+    let fx = repo_fixture();
+    let sub = fx.root.join("sub/deeper");
+    std::fs::create_dir_all(&sub).unwrap();
+    // The folder of the bundle is not the key of the box: a readme in the repository has its key.
+    bundle_in(&fx.root.join("sub"), "local-recon");
+    let out = boxed_at(
+        &fx,
+        &sub,
+        None,
+        &["new", "../local-recon", "mine", "--title", "Mine"],
+    );
+    let shown = text(&out.stdout);
+    assert_eq!(out.status.code(), Some(0), "{shown}");
+    assert!(
+        fx.root.join(".codescout/scripts/mine/note.py").is_file(),
+        "{shown}"
+    );
+    let readme =
+        std::fs::read_to_string(fx.root.join("docs/trackers/streams/mine/readme.md")).unwrap();
+    assert!(readme.contains("template: local-recon\n"), "{readme}");
+    // The call ran in a subfolder: the commit line names the repository.
+    assert!(shown.contains("git -C "), "{shown}");
+}
+
+#[test]
+fn box_new_from_a_path_refuses_a_name_clash_and_writes_nothing() {
+    let fx = repo_fixture();
+    let tmp = tempfile::tempdir().unwrap();
+    // A built-in name always clashes.
+    let worklog = bundle_in(tmp.path(), "worklog");
+    // A repository template clashes when the bundle is another folder.
+    let adr_repo = fx.root.join(".codescout/templates/adr");
+    std::fs::create_dir_all(&adr_repo).unwrap();
+    std::fs::write(adr_repo.join("readme.md"), ADR_README).unwrap();
+    let adr_other = bundle_in(&tmp.path().join("other"), "adr");
+    for dir in [worklog, adr_other] {
+        let out = new_recon(&fx, &dir);
+        let shown = text(&out.stdout);
+        assert_eq!(out.status.code(), Some(2), "{shown}");
+        assert!(
+            shown.starts_with("NOT DONE — ")
+                && shown.contains("; rename the bundle folder")
+                && shown.lines().count() == 1,
+            "{shown}"
+        );
+        assert!(!fx.root.join("docs/trackers").exists(), "{shown}");
+        assert!(!fx.root.join(".codescout/scripts").exists(), "{shown}");
+    }
+}
+
+#[test]
+fn box_new_by_path_to_the_repositorys_own_template_is_not_a_clash() {
+    for arg in [".codescout/templates/adr", "./.codescout/templates/adr/"] {
+        let fx = repo_fixture();
+        let adr = fx.root.join(".codescout/templates/adr");
+        std::fs::create_dir_all(&adr).unwrap();
+        std::fs::write(adr.join("readme.md"), ADR_README).unwrap();
+        let out = boxed(&fx, &["new", arg, "k", "--title", "K"]);
+        let shown = text(&out.stdout);
+        assert_eq!(out.status.code(), Some(0), "{arg}: {shown}");
+        let readme = std::fs::read_to_string(fx.root.join("docs/trackers/ledgers/k/readme.md"))
+            .unwrap_or_else(|e| panic!("{arg}: {e}: {shown}"));
+        assert!(readme.contains("template: adr\n"), "{arg}: {readme}");
+    }
+}
+
+#[test]
+fn box_new_from_a_path_refuses_a_path_that_is_no_template_folder_and_writes_nothing() {
+    let fx = repo_fixture();
+    let tmp = tempfile::tempdir().unwrap();
+    let file = tmp.path().join("a-file");
+    std::fs::write(&file, "x").unwrap();
+    let missing = tmp.path().join("nowhere");
+    let empty = tmp.path().join("empty");
+    std::fs::create_dir_all(&empty).unwrap();
+    for arg in [file, missing, empty] {
+        let out = new_recon(&fx, &arg);
+        let shown = text(&out.stdout);
+        assert_eq!(out.status.code(), Some(2), "{arg:?}: {shown}");
+        assert!(
+            shown.starts_with("NOT DONE — ") && shown.lines().count() == 1 && shown.contains("; "),
+            "{arg:?}: {shown}"
+        );
+        assert!(!fx.root.join("docs/trackers").exists(), "{shown}");
+        assert!(!fx.root.join(".codescout/scripts").exists(), "{shown}");
+    }
+}
+
+#[test]
+fn box_new_from_a_path_refuses_a_verb_without_a_test_and_writes_nothing() {
+    let fx = repo_fixture();
+    let (_tmp, bundle) = recon_bundle();
+    std::fs::remove_file(bundle.join("tests/test_note.py")).unwrap();
+    let out = new_recon(&fx, &bundle);
+    let shown = text(&out.stdout);
+    assert_eq!(out.status.code(), Some(2), "{shown}");
+    assert!(
+        shown.starts_with("NOT DONE — ") && shown.contains("note") && shown.contains("; "),
+        "{shown}"
+    );
+    assert!(!fx.root.join("docs/trackers").exists(), "{shown}");
+    assert!(!fx.root.join(".codescout/scripts").exists(), "{shown}");
+}
+
+#[test]
+fn box_new_refuses_before_writing_when_a_file_of_the_copy_exists() {
+    for planted in [RECON_NOTE, RECON_TEST] {
+        let fx = repo_fixture();
+        let (_tmp, bundle) = recon_bundle();
+        let path = fx.root.join(planted);
+        std::fs::create_dir_all(path.parent().unwrap()).unwrap();
+        std::fs::write(&path, "mine\n").unwrap();
+        let before = porcelain(&fx);
+        let out = new_recon(&fx, &bundle);
+        let shown = text(&out.stdout);
+        assert_eq!(out.status.code(), Some(2), "{planted}: {shown}");
+        assert!(
+            shown.starts_with("NOT DONE — ")
+                && shown.contains(planted)
+                && shown.contains("; ")
+                && shown.lines().count() == 1,
+            "{planted}: {shown}"
+        );
+        assert!(!fx.root.join(RECON_README).exists(), "{shown}");
+        assert_eq!(std::fs::read_to_string(&path).unwrap(), "mine\n");
+        assert_eq!(
+            porcelain(&fx),
+            before,
+            "{planted}: the refusal wrote nothing"
+        );
+        assert_eq!(
+            files_under(&fx.root.join(".codescout/scripts")),
+            [path],
+            "{planted}: nothing else was copied"
+        );
+    }
+}
+
+/// Every path under `dir` (folders too), sorted; none when `dir` is not there.
+fn entries_under(dir: &std::path::Path) -> Vec<std::path::PathBuf> {
+    let mut found = Vec::new();
+    let mut stack = vec![dir.to_path_buf()];
+    while let Some(dir) = stack.pop() {
+        let Ok(entries) = std::fs::read_dir(&dir) else {
+            continue;
+        };
+        for entry in entries.flatten() {
+            if entry.file_type().unwrap().is_dir() {
+                stack.push(entry.path());
+            }
+            found.push(entry.path());
+        }
+    }
+    found.sort();
+    found
+}
+
+/// A link among the folders the copy goes through is refused, whether it points outside the
+/// repository (the copy would write there) or into another folder of it, and nothing is written.
+#[test]
+fn box_new_refuses_a_link_among_the_folders_of_the_copy_and_writes_nothing() {
+    use std::os::unix::fs::symlink;
+    for link_rel in [
+        ".codescout",
+        ".codescout/scripts",
+        ".codescout/scripts/recon",
+        ".codescout/scripts/recon/tests",
+    ] {
+        for outside in [true, false] {
+            let fx = repo_fixture();
+            let (_tmp, bundle) = recon_bundle();
+            let away = tempfile::tempdir().unwrap();
+            let target = if outside {
+                away.path().join("target")
+            } else {
+                fx.root.join("elsewhere")
+            };
+            let link = fx.root.join(link_rel);
+            if link_rel == ".codescout" {
+                // The project's own configuration moves with the folder the link points at.
+                std::fs::rename(&link, &target).unwrap();
+            } else {
+                std::fs::create_dir_all(&target).unwrap();
+                std::fs::write(target.join("sentinel.py"), "mine\n").unwrap();
+                std::fs::create_dir_all(link.parent().unwrap()).unwrap();
+            }
+            symlink(&target, &link).unwrap();
+            let before = entries_under(&target);
+            let out = new_recon(&fx, &bundle);
+            let shown = text(&out.stdout);
+            let case = format!("{link_rel} outside={outside}: {shown}");
+            assert_eq!(out.status.code(), Some(2), "{case}");
+            assert!(
+                shown.starts_with("NOT DONE — ")
+                    && shown.contains(&format!("{link_rel} is a link"))
+                    && shown.contains("; replace the link with the folder itself")
+                    && shown.lines().count() == 1,
+                "{case}"
+            );
+            assert!(!fx.root.join("docs/trackers").exists(), "{case}");
+            let after = entries_under(&target);
+            let wrote = |names: &[std::path::PathBuf]| {
+                names
+                    .iter()
+                    .filter(|p| {
+                        let name = p.file_name().and_then(|n| n.to_str()).unwrap_or("");
+                        matches!(name, "note.py" | "test_note.py" | "recon" | "tests")
+                    })
+                    .count()
+            };
+            assert_eq!(
+                wrote(&after),
+                wrote(&before),
+                "{case}: the copy wrote through the link"
+            );
+            if link_rel != ".codescout" {
+                assert_eq!(
+                    after, before,
+                    "{case}: the folder the link points at is untouched"
+                );
+            }
+        }
+    }
+}
+
+/// A repeat of a make refuses with the box that is there named, before any copy: the verbs of
+/// the first box are not moved, copied or removed.
+#[test]
+fn a_repeated_make_of_a_bundle_with_verbs_is_refused_and_changes_nothing() {
+    let fx = repo_fixture();
+    let (_tmp, bundle) = recon_bundle();
+    let first = new_recon(&fx, &bundle);
+    assert_eq!(first.status.code(), Some(0), "{}", text(&first.stdout));
+    let snapshot = |fx: &Fixture| {
+        let mut all = entries_under(&fx.root.join("docs"));
+        all.extend(entries_under(&fx.root.join(".codescout/scripts")));
+        let bytes: Vec<Vec<u8>> = [RECON_README, RECON_NOTE, RECON_TEST]
+            .iter()
+            .map(|p| std::fs::read(fx.root.join(p)).unwrap())
+            .collect();
+        (all, bytes)
+    };
+    let before = snapshot(&fx);
+    let out = new_recon(&fx, &bundle);
+    let shown = text(&out.stdout);
+    assert_eq!(out.status.code(), Some(2), "{shown}");
+    assert!(
+        shown.starts_with("NOT DONE — the box recon exists")
+            && shown.contains("; give another key")
+            && !shown.contains("move")
+            && shown.lines().count() == 1,
+        "{shown}"
+    );
+    assert_eq!(snapshot(&fx), before, "the refused repeat changed nothing");
+}
+
+/// The brief's core rule: the readme goes last. A copy that fails after the checks passed leaves
+/// no readme, no box folder and no verb: a call of the door before the copy would leave a readme.
+#[test]
+fn a_copy_that_fails_after_the_checks_leaves_no_box_and_no_verb() {
+    let fx = repo_fixture();
+    let (_tmp, bundle) = recon_bundle();
+    // A file stands where the folder of the tests goes: no check looks at it, the second copy fails.
+    let tests = fx.root.join(".codescout/scripts/recon/tests");
+    std::fs::create_dir_all(tests.parent().unwrap()).unwrap();
+    std::fs::write(&tests, "a file\n").unwrap();
+    let out = new_recon(&fx, &bundle);
+    let shown = text(&out.stdout);
+    assert_eq!(out.status.code(), Some(2), "{shown}");
+    assert!(
+        shown.starts_with("NOT DONE — cannot copy tests/test_note.py")
+            && shown.contains("; ")
+            && shown.lines().count() == 1,
+        "{shown}"
+    );
+    assert!(!fx.root.join(RECON_README).exists(), "no readme: {shown}");
+    assert!(
+        !fx.root.join("docs/trackers/streams/recon").exists(),
+        "no box folder: {shown}"
+    );
+    assert!(
+        !fx.root.join(RECON_NOTE).exists(),
+        "the first copy is undone"
+    );
+    assert_eq!(std::fs::read_to_string(&tests).unwrap(), "a file\n");
+    assert_eq!(
+        files_under(&fx.root.join(".codescout/scripts")),
+        [tests],
+        "the scripts folder is as it was"
+    );
+}
+
+/// The box `recon` of a stream exists, and the bundle is a ledger of the same key: its box folder
+/// `docs/trackers/ledgers/recon` is free, so `check_box_is_free` lets it pass, and only the door,
+/// which reads the key space of the repository, refuses it. This refusal comes after the copy, and
+/// the copy is undone.
+#[test]
+fn a_door_refusal_after_the_copy_leaves_nothing_behind() {
+    let fx = repo_fixture();
+    let (_tmp, bundle) = recon_ledger_bundle();
+    let made = boxed(&fx, &["new", "worklog", "recon", "--title", "Recon"]);
+    assert_eq!(made.status.code(), Some(0), "{}", text(&made.stdout));
+    let keep = fx.root.join(".codescout/scripts/recon/keep.py");
+    let keep_test = fx.root.join(".codescout/scripts/recon/tests/test_keep.py");
+    std::fs::create_dir_all(keep_test.parent().unwrap()).unwrap();
+    std::fs::write(&keep, "print('keep')\n").unwrap();
+    std::fs::write(&keep_test, "def test_keep():\n    pass\n").unwrap();
+    git(&fx.root, &["add", "-A"]);
+    git(&fx.root, &["commit", "-q", "-m", "recon"]);
+    let readme_before = std::fs::read(fx.root.join(RECON_README)).unwrap();
+
+    let out = new_recon(&fx, &bundle);
+    let shown = text(&out.stdout);
+    assert_eq!(out.status.code(), Some(2), "{shown}");
+    assert!(
+        shown.starts_with("NOT DONE — ") && shown.contains("repository-wide"),
+        "the door refused, after the copy: {shown}"
+    );
+    assert!(!fx.root.join(RECON_NOTE).exists(), "{shown}");
+    assert!(!fx.root.join(RECON_TEST).exists(), "{shown}");
+    assert_eq!(std::fs::read(&keep).unwrap(), b"print('keep')\n");
+    assert_eq!(
+        std::fs::read(&keep_test).unwrap(),
+        b"def test_keep():\n    pass\n"
+    );
+    assert!(
+        keep_test.parent().unwrap().is_dir(),
+        "the folder that was there before stays"
+    );
+    assert_eq!(
+        std::fs::read(fx.root.join(RECON_README)).unwrap(),
+        readme_before
+    );
+    assert_eq!(porcelain(&fx), "", "the refused make changed nothing");
+    assert!(!fx.root.join("docs/trackers/ledgers/recon").exists());
+}
+
+/// A refusal after the copy also removes the folders the make created, and only those.
+#[test]
+fn a_door_refusal_after_the_copy_removes_the_folders_it_made() {
+    let fx = repo_fixture();
+    let (_tmp, bundle) = recon_ledger_bundle();
+    let made = boxed(&fx, &["new", "worklog", "recon", "--title", "Recon"]);
+    assert_eq!(made.status.code(), Some(0), "{}", text(&made.stdout));
+    git(&fx.root, &["add", "-A"]);
+    git(&fx.root, &["commit", "-q", "-m", "recon"]);
+    assert!(!fx.root.join(".codescout/scripts").exists());
+    let out = new_recon(&fx, &bundle);
+    let shown = text(&out.stdout);
+    assert_eq!(out.status.code(), Some(2), "{shown}");
+    assert!(
+        shown.contains("repository-wide"),
+        "the door refused: {shown}"
+    );
+    assert!(
+        !fx.root.join(".codescout/scripts").exists(),
+        "the folders the make created are gone: {shown}"
+    );
+    assert!(fx.root.join(".codescout").is_dir());
+    assert_eq!(porcelain(&fx), "");
+}
+
+/// The door fails at its file step, after its catalog row went in (the row is taken back): the
+/// copies are undone and no readme or box folder is left.
+#[test]
+fn a_door_failure_at_its_file_step_after_the_copy_leaves_nothing_behind() {
+    let fx = repo_fixture();
+    let (_tmp, bundle) = recon_bundle();
+    // A file stands where the folder `streams` goes: no check of the make looks at it.
+    std::fs::create_dir_all(fx.root.join("docs/trackers")).unwrap();
+    std::fs::write(fx.root.join("docs/trackers/streams"), "a file\n").unwrap();
+    let out = new_recon(&fx, &bundle);
+    let shown = text(&out.stdout);
+    assert_eq!(out.status.code(), Some(2), "{shown}");
+    assert!(
+        shown.starts_with("NOT DONE — could not create ") && shown.contains("was taken back"),
+        "the door failed at its file step: {shown}"
+    );
+    assert!(!fx.root.join(".codescout/scripts").exists(), "{shown}");
+    assert_eq!(
+        std::fs::read_to_string(fx.root.join("docs/trackers/streams")).unwrap(),
+        "a file\n"
+    );
+}
+
+#[test]
+fn box_new_says_when_a_bundle_has_no_version() {
+    let fx = repo_fixture();
+    let (_tmp, bundle) = recon_bundle();
+    let readme = std::fs::read_to_string(bundle.join("readme.md")).unwrap();
+    assert!(readme.contains("version: 1\n"));
+    std::fs::write(bundle.join("readme.md"), readme.replace("version: 1\n", "")).unwrap();
+    let out = new_recon(&fx, &bundle);
+    let shown = text(&out.stdout);
+    assert_eq!(out.status.code(), Some(0), "{shown}");
+    let notes: Vec<&str> = shown.lines().filter(|l| l.starts_with("note: ")).collect();
+    assert_eq!(notes.len(), 1, "{shown}");
+    assert!(
+        notes[0].contains("no version") && notes[0].contains("taken as 1"),
+        "{shown}"
+    );
+    let readme = std::fs::read_to_string(fx.root.join(RECON_README)).unwrap();
+    assert!(readme.contains("template_version: 1\n"), "{readme}");
+}
+
+#[test]
+fn box_new_names_at_most_five_files_a_bundle_leaves_out() {
+    let fx = repo_fixture();
+    let (_tmp, bundle) = recon_bundle();
+    for n in 1..=7 {
+        std::fs::write(bundle.join(format!("notes-{n}.txt")), "x").unwrap();
+    }
+    let out = new_recon(&fx, &bundle);
+    let shown = text(&out.stdout);
+    assert_eq!(out.status.code(), Some(0), "{shown}");
+    let notes: Vec<&str> = shown.lines().filter(|l| l.starts_with("note: ")).collect();
+    assert_eq!(notes.len(), 1, "{shown}");
+    assert!(
+        notes[0].contains("notes-1.txt")
+            && notes[0].contains("notes-5.txt")
+            && !notes[0].contains("notes-6.txt")
+            && notes[0].ends_with("and 2 more"),
+        "{shown}"
+    );
+    assert!(!fx
+        .root
+        .join(".codescout/scripts/recon/notes-1.txt")
+        .exists());
+}
+
+#[test]
+fn box_new_json_names_the_verbs_and_the_files_it_copied() {
+    let fx = repo_fixture();
+    let (_tmp, bundle) = recon_bundle();
+    let out = boxed(
+        &fx,
+        &[
+            "new",
+            bundle.to_str().unwrap(),
+            "recon",
+            "--title",
+            "Recon",
+            "--json",
+        ],
+    );
+    let v: serde_json::Value = serde_json::from_slice(&out.stdout).unwrap();
+    assert_eq!(out.status.code(), Some(0), "{v}");
+    assert_eq!(v["verbs"], serde_json::json!(["note"]), "{v}");
+    assert_eq!(
+        v["files"],
+        serde_json::json!([RECON_NOTE, RECON_TEST]),
+        "{v}"
+    );
+    assert_eq!(v["template"], "recon", "{v}");
+    // A template with no verbs has neither key.
+    let fx = repo_fixture();
+    let out = boxed(&fx, &["new", "worklog", "w", "--title", "W", "--json"]);
+    let v: serde_json::Value = serde_json::from_slice(&out.stdout).unwrap();
+    assert!(v.get("verbs").is_none() && v.get("files").is_none(), "{v}");
+}
+
+#[test]
+fn box_new_lists_a_broken_template_by_its_entry() {
+    let fx = repo_fixture();
+    let dir = fx.root.join(".codescout/templates/broken");
+    std::fs::create_dir_all(&dir).unwrap();
+    std::fs::write(dir.join("readme.md"), "no frontmatter\n").unwrap();
+    let out = boxed(&fx, &["new", "--json"]);
+    let v: serde_json::Value = serde_json::from_slice(&out.stdout).unwrap();
+    assert_eq!(v["broken"][0]["entry"], "broken/", "{v}");
+    assert!(v["broken"][0].get("file").is_none(), "{v}");
 }
 
 /// The refusal about a key that a template file holds is one `hint` key under `--json`.
@@ -2239,7 +3137,7 @@ fn the_key_space_hint_is_a_json_key_under_json() {
         v["not_done"]
             .as_str()
             .unwrap()
-            .contains(".codescout/templates/notes.md"),
+            .contains(".codescout/templates/notes/readme.md"),
         "{v}"
     );
     assert_eq!(
@@ -2305,13 +3203,15 @@ fn the_commit_line_names_the_key_space_file_when_it_is_not_committed() {
         "created {NOTES_README} from template notes\n\
          open it:    codescout box notes\n\
          commit it:  git add {NOTES_README}\n\
-         \x20           git commit -m \"docs(trackers): the box notes, made from the template notes\" -- {NOTES_README}\n"
+         \x20           git commit -m \"docs(trackers): the box notes, made from the template notes\" -- {NOTES_README}\n\
+         note: the template notes has no version; taken as 1\n"
     );
     let with_key_space = format!(
         "created {NOTES_README} from template notes\n\
          open it:    codescout box notes\n\
          commit it:  git add {NOTES_README} {KEY_SPACE_TOML}\n\
-         \x20           git commit -m \"docs(trackers): the box notes, made from the template notes\" -- {NOTES_README} {KEY_SPACE_TOML}\n"
+         \x20           git commit -m \"docs(trackers): the box notes, made from the template notes\" -- {NOTES_README} {KEY_SPACE_TOML}\n\
+         note: the template notes has no version; taken as 1\n"
     );
     for (state, want) in [
         ("clean", &only_box),
@@ -2423,7 +3323,7 @@ fn a_refusal_under_json_is_one_not_done_object() {
     assert_eq!(v["done"], false);
     assert_eq!(
         v["not_done"].as_str().unwrap(),
-        "the key \"new\" is reserved (batched, decisions, flush, help, new, scratch, timeline); give another key",
+        "the key \"new\" is reserved (batched, decisions, flush, help, new, scratch, tests, timeline); give another key",
         "{v}"
     );
 }
@@ -3206,7 +4106,7 @@ fn a_box_named_decisions_or_timeline_is_refused_by_box_new() {
         assert_eq!(out.status.code(), Some(2), "{key}: {shown}");
         assert!(
             shown.starts_with(&format!(
-                "NOT DONE — the key \"{key}\" is reserved (batched, decisions, flush, help, new, scratch, timeline)"
+                "NOT DONE — the key \"{key}\" is reserved (batched, decisions, flush, help, new, scratch, tests, timeline)"
             )),
             "{shown}"
         );
@@ -4294,7 +5194,8 @@ fn core_promote_of_an_entry_filed_today_retitles_the_target_and_says_so() {
     let stdout = text(&out.stdout);
     assert_eq!(out.status.code(), Some(0), "{stdout}{}", text(&out.stderr));
     let lines: Vec<&str> = stdout.lines().collect();
-    assert_eq!(lines[0], "2026-11-23-cache-rule-from-notes", "{stdout}");
+    // The source key starts with the day it was filed, so the expected key needs no clock.
+    assert_eq!(lines[0], format!("{source}-from-notes"), "{stdout}");
     assert!(lines[1].starts_with("git add -- "), "{stdout}");
     assert!(
         lines[2].starts_with("note: ")
@@ -5621,7 +6522,7 @@ fn flush_is_a_reserved_key() {
     assert_eq!(out.status.code(), Some(2), "{shown}");
     assert!(
         shown.starts_with(
-            "NOT DONE — the key \"flush\" is reserved (batched, decisions, flush, help, new, scratch, timeline)"
+            "NOT DONE — the key \"flush\" is reserved (batched, decisions, flush, help, new, scratch, tests, timeline)"
         ),
         "{shown}"
     );
@@ -5691,18 +6592,15 @@ fn box_flush_json_carries_the_report() {
     assert_eq!(v["flush"]["committed"], serde_json::json!([BUG_OLD]));
 }
 
-// mutation: drop the `linked_worktree` test from `flush::flush_run_at`; the flush then exits 0 with
-// nothing to commit in this fixture (the worktree holds no records), and the main checkout's record stays.
+// mutation: leave the refusal of a linked worktree in `flush::flush_run_at`; the flush then exits 2
+// with NOT DONE. Records live in the checkout that wrote them, so a flush in a worktree whose own
+// folder holds none changes nothing, and the main checkout's record is not its business.
 #[test]
-fn flush_in_a_linked_worktree_is_refused_naming_the_main_checkout() {
+fn flush_in_a_linked_worktree_leaves_the_main_checkouts_records_alone() {
     let fx = flush_fixture();
     recorded_write(&fx, "s1", "bugs", BUG_A, "a\n", 1);
     let wt = fx.state.path().join("wt");
     git(&fx.root, &["worktree", "add", "-q", wt.to_str().unwrap()]);
-    let main = std::fs::canonicalize(&fx.root).unwrap();
-    let main = main.to_str().unwrap();
-    let wt_canon = std::fs::canonicalize(&wt).unwrap();
-    let wt_canon = wt_canon.to_str().unwrap();
     let records = session_records(&fx, "s1");
     assert!(records.is_some());
     let before = commit_count(&fx);
@@ -5710,18 +6608,12 @@ fn flush_in_a_linked_worktree_is_refused_naming_the_main_checkout() {
 
     let out = boxed_at(&fx, &wt, Some("s1"), &["flush", "--session", "s1"]);
     let shown = text(&out.stdout);
-    assert_eq!(out.status.code(), Some(2), "{shown}{}", text(&out.stderr));
-    assert_eq!(shown.lines().count(), 1, "one line: {shown}");
-    let reason = shown.strip_prefix("NOT DONE — ").expect(&shown);
-    for fact in [
-        "linked worktree",
-        wt_canon,
-        &format!("main checkout {main}"),
-        &format!("codescout box --project {main} flush"),
-    ] {
-        assert!(reason.contains(fact), "{fact:?} missing: {reason}");
-    }
-    assert_eq!(session_records(&fx, "s1"), records, "the record stays");
+    assert_eq!(out.status.code(), Some(0), "{shown}{}", text(&out.stderr));
+    assert_eq!(
+        session_records(&fx, "s1"),
+        records,
+        "the main checkout's record stays"
+    );
     assert_eq!(
         commit_count(&fx),
         before,
@@ -5733,29 +6625,13 @@ fn flush_in_a_linked_worktree_is_refused_naming_the_main_checkout() {
         "the worktree has no new commit"
     );
 
-    // Under --json the refusal is one object.
-    let json = boxed_at(
-        &fx,
-        &wt,
-        Some("s1"),
-        &["flush", "--session", "s1", "--json"],
-    );
-    assert_eq!(json.status.code(), Some(2), "{}", text(&json.stdout));
-    let v: serde_json::Value = serde_json::from_str(&text(&json.stdout)).unwrap();
-    assert_eq!(v["done"], false, "{v}");
-    assert!(
-        v["not_done"].as_str().unwrap().contains("linked worktree"),
-        "{v}"
-    );
-    assert_eq!(session_records(&fx, "s1"), records);
-
     // The main checkout still flushes the same record.
     let ok = boxed_in(&fx, Some("s1"), &["flush"]);
     assert_eq!(ok.status.code(), Some(0), "{}", text(&ok.stdout));
     assert_eq!(commit_count(&fx), before + 1);
 }
-// mutation: move the `linked_worktree` test of `flush::flush_run_at` before the parse of the words; a
-// `flush --help` run from a linked worktree is then refused with NOT DONE and exit 2.
+
+// `flush --help` is answered from a linked worktree, as from anywhere.
 #[test]
 fn flush_help_is_answered_in_a_linked_worktree() {
     let fx = flush_fixture();
@@ -5924,35 +6800,62 @@ fn a_call_that_is_not_a_view_gets_its_sweep_lines_on_stderr_only() {
     );
 }
 
-// mutation: drop the `linked_worktree` test from `pending::sweep_at`; a view from a worktree then
-// sweeps the worktree's own batched folder.
+// mutation: leave the `linked_worktree` test in `pending::sweep_at` (a view from a worktree then
+// sweeps nothing), or sweep the main checkout's batched folder from a worktree call.
 #[test]
-fn a_view_in_a_linked_worktree_neither_flushes_nor_sweeps() {
-    let fx = fixture();
-    committing_box_as(&fx, "batched");
-    let record = batched_entry_by(&fx, "s-dead");
-    age(&record);
-    let wt = fx.root.parent().unwrap().join("wt");
-    git(&fx.root, &["worktree", "add", "-q", wt.to_str().unwrap()]);
-    let copy = wt.join(".codescout/state/batched");
-    std::fs::create_dir_all(&copy).unwrap();
-    std::fs::copy(&record, copy.join("s-dead.jsonl")).unwrap();
-    age(&copy.join("s-dead.jsonl"));
-    let head = git(&fx.root, &["rev-parse", "HEAD"]);
+fn a_view_in_a_linked_worktree_sweeps_only_that_worktrees_records() {
+    let (fx, wt) = opted_in_worktree("commit: batched\n");
+    // A dead session's batched add in each checkout, through the binary.
+    let add = |dir: &std::path::Path, sid: &str, title: &str| {
+        let out = boxed_at(
+            &fx,
+            dir,
+            Some(sid),
+            &[
+                "l",
+                "add",
+                &format!(r#"{{"title": "{title}", "kind": "f", "body": "x\n"}}"#),
+            ],
+        );
+        assert_eq!(
+            out.status.code(),
+            Some(0),
+            "{}{}",
+            text(&out.stdout),
+            text(&out.stderr)
+        );
+    };
+    add(&wt, "s-dead-wt", "Born in the worktree");
+    add(&fx.root, "s-dead-main", "Born in main");
+    let wt_record = wt.join(".codescout/state/batched/s-dead-wt.jsonl");
+    let main_record = fx.root.join(".codescout/state/batched/s-dead-main.jsonl");
+    age(&wt_record);
+    age(&main_record);
+    let (main_head, wt_head) = (
+        git(&fx.root, &["rev-parse", "HEAD"]),
+        git(&wt, &["rev-parse", "HEAD"]),
+    );
+
     let out = boxed_at(&fx, &wt, None, &["l"]);
+
     assert_eq!(out.status.code(), Some(0), "{}", text(&out.stderr));
     assert!(
-        !text(&out.stdout).contains("sweep:"),
+        text(&out.stdout).contains("sweep: committed 1 entries in l: "),
         "{}",
         text(&out.stdout)
     );
-    assert!(
-        !text(&out.stderr).contains("sweep:"),
-        "{}",
-        text(&out.stderr)
+    assert_ne!(
+        git(&wt, &["rev-parse", "HEAD"]),
+        wt_head,
+        "the sweep committed on the worktree's branch"
     );
-    assert_eq!(git(&fx.root, &["rev-parse", "HEAD"]), head, "no commit");
-    assert!(record.exists() && copy.join("s-dead.jsonl").exists());
+    assert!(!wt_record.exists(), "the worktree's record is gone");
+    assert_eq!(
+        git(&fx.root, &["rev-parse", "HEAD"]),
+        main_head,
+        "main did not move"
+    );
+    assert!(main_record.exists(), "the main checkout's record stays");
 }
 
 // ---- the core `end` ------------------------------------------------------------------------------
@@ -7248,18 +8151,21 @@ fn box_writes_in_a_linked_worktree_of_an_opted_in_checkout_write_the_worktree_an
     );
 }
 
+// mutation: make `write::worktree_write_refusal_with` refuse a box that says `commit: batched`; the
+// add then exits 2 with the refusal that names the main checkout.
 #[test]
-fn a_batched_box_in_a_linked_worktree_of_an_opted_in_checkout_is_still_refused_through_the_binary()
-{
+fn a_batched_add_in_a_linked_worktree_of_an_opted_in_checkout_records_there_through_the_binary() {
     let (fx, wt) = opted_in_worktree("commit: batched\n");
     let main_before = box_l_files(&fx.root);
-    let main = std::fs::canonicalize(&fx.root).unwrap();
-    let main = main.to_str().unwrap();
+    let (main_head, wt_head) = (
+        git(&fx.root, &["rev-parse", "HEAD"]),
+        git(&wt, &["rev-parse", "HEAD"]),
+    );
 
     let out = boxed_at(
         &fx,
         &wt,
-        None,
+        Some("sess-w"),
         &[
             "l",
             "add",
@@ -7267,22 +8173,91 @@ fn a_batched_box_in_a_linked_worktree_of_an_opted_in_checkout_is_still_refused_t
         ],
     );
     let stdout = text(&out.stdout);
-    assert_eq!(out.status.code(), Some(2), "{stdout}{}", text(&out.stderr));
-    assert!(
-        stdout.starts_with("NOT DONE — `codescout box l add` writes a box entry")
-            && stdout.contains(&format!("linked worktree of the main checkout {main}:")),
-        "{stdout}"
-    );
+    assert_eq!(out.status.code(), Some(0), "{stdout}{}", text(&out.stderr));
+    assert!(stdout.contains("pending:"), "{stdout}");
     assert_eq!(
-        box_l_files(&wt),
-        main_before,
-        "nothing was written in the worktree"
+        box_l_files(&wt).len(),
+        main_before.len() + 1,
+        "the entry is a file of the worktree"
     );
     assert_eq!(
         box_l_files(&fx.root),
         main_before,
         "nothing was written in main"
     );
+    let records = std::fs::read_to_string(wt.join(".codescout/state/batched/sess-w.jsonl"))
+        .expect("the worktree's own state folder holds the session's record file");
+    assert_eq!(records.lines().count(), 1, "{records}");
+    assert!(
+        !fx.root.join(".codescout/state/batched").exists(),
+        "the main checkout holds no record"
+    );
+    assert_eq!(
+        git(&wt, &["rev-parse", "HEAD"]),
+        wt_head,
+        "nothing is committed in the worktree"
+    );
+    assert_eq!(
+        git(&fx.root, &["rev-parse", "HEAD"]),
+        main_head,
+        "nothing is committed in main"
+    );
+}
+
+// mutation: leave the refusal of a linked worktree in `flush::flush_run_at` (the flush then exits 2),
+// or run the flush in the main checkout (the commit then lands on main).
+#[test]
+fn a_batched_add_in_a_linked_worktree_is_flushed_on_the_worktrees_branch_through_the_binary() {
+    let (fx, wt) = opted_in_worktree("commit: batched\n");
+    let main_before = box_l_files(&fx.root);
+    let main_head = git(&fx.root, &["rev-parse", "HEAD"]);
+    let add = boxed_at(
+        &fx,
+        &wt,
+        Some("sess-w"),
+        &[
+            "l",
+            "add",
+            r#"{"title": "Born here", "kind": "f", "body": "x\n"}"#,
+        ],
+    );
+    assert_eq!(
+        add.status.code(),
+        Some(0),
+        "{}{}",
+        text(&add.stdout),
+        text(&add.stderr)
+    );
+    let wt_head = git(&wt, &["rev-parse", "HEAD"]);
+
+    let out = boxed_at(&fx, &wt, Some("sess-w"), &["flush"]);
+
+    let shown = text(&out.stdout);
+    assert_eq!(out.status.code(), Some(0), "{shown}{}", text(&out.stderr));
+    assert!(shown.starts_with("committed 1 entries in l: "), "{shown}");
+    assert_eq!(
+        git(&wt, &["rev-parse", "HEAD~1"]),
+        wt_head,
+        "one new commit on the worktree's branch"
+    );
+    let files = git(&wt, &["show", "--name-only", "--format=", "HEAD"]);
+    assert_eq!(files.lines().count(), 1, "{files}");
+    assert!(files.starts_with("docs/trackers/ledgers/l/"), "{files}");
+    let message = git(&wt, &["log", "-1", "--format=%B"]);
+    assert!(
+        message.starts_with("docs(trackers): box flush: 1 entries in l"),
+        "{message}"
+    );
+    assert!(
+        !wt.join(".codescout/state/batched/sess-w.jsonl").exists(),
+        "the record is gone"
+    );
+    assert_eq!(
+        git(&fx.root, &["rev-parse", "HEAD"]),
+        main_head,
+        "main did not move"
+    );
+    assert_eq!(box_l_files(&fx.root), main_before);
 }
 
 // mutation: make `librarian::derived_writes_off_in_env` return `false`; the first two writes then run
@@ -7482,7 +8457,7 @@ fn decision_boxes_and_entry(anchored: bool) -> Vec<(&'static str, String)> {
 }
 
 // mutation: make `write::worktree_write_refusal_with` refuse every linked worktree for the verb
-// `supersede` (`verb != "supersede" && box_write_runs_in_a_worktree(..)`); the supersede then exits 2
+// `supersede` (`verb != "supersede" && write_gate_is_open(..)`); the supersede then exits 2
 // with the refusal that names the main checkout.
 #[test]
 fn supersede_in_a_linked_worktree_of_an_opted_in_checkout_writes_both_boxes_in_the_worktree() {

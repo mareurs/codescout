@@ -78,6 +78,37 @@ def test_default_lane_discovers_future_test_files(project):
     ]
 
 
+def test_the_light_lane_collects_a_test_inside_a_box(project):
+    for folder in (".codescout/scripts/k/tests", ".codescout/scripts/j/tests"):
+        (project / folder).mkdir(parents=True)
+        (project / folder / "test_check.py").write_text(
+            "from pathlib import Path\n"
+            "def test_ok():\n"
+            "    with Path('ran.txt').open('a') as stream:\n"
+            f"        stream.write({folder!r} + '\\n')\n"
+        )
+    result = run_runner(project, "--lane", "light")
+    assert result.returncode == 0, result.stdout + result.stderr
+    assert "Selected (4 files):" in result.stdout
+    for folder in ("k", "j"):
+        assert f".codescout/scripts/{folder}/tests/test_check.py" in result.stdout
+    ran = (project / "ran.txt").read_text().splitlines()
+    assert sorted(ran) == sorted([
+        ".codescout/scripts/j/tests", ".codescout/scripts/k/tests",
+        "test_alpha.py", "test_future_suite.py",
+    ])
+
+
+def test_a_suite_can_import_a_sibling_suite_by_name(project):
+    (project / "tests" / "test_sibling.py").write_text(
+        "import test_alpha\n"
+        "def test_imports_the_sibling():\n"
+        "    assert test_alpha.test_runs\n"
+    )
+    result = run_runner(project, "--lane", "light")
+    assert result.returncode == 0, result.stdout + result.stderr
+
+
 @pytest.mark.parametrize("lane", ["light", "heavy", "all"])
 def test_deleted_heavy_inventory_fails_before_running_any_lane(project, lane):
     (project / "tests" / HEAVY[1]).unlink()

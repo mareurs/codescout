@@ -10,7 +10,7 @@ closed: 2026-08-16
 opened: 2026-08-16
 owner: marius
 related:
-- docs/trackers/2026-08-15-tool-usage-investigation.md
+- docs/trackers/archive/2026-08-15-tool-usage-investigation.md
 - docs/issues/2026-08-15-jsonpath-subset-defeats-the-overflow-recovery-hint.md
 severity: low
 ---
@@ -216,7 +216,7 @@ not "fix" a failure there by relaxing the assertion.
 the compact summary carry counts by severity so the common question needs no buffer read.
 ## References
 
-- `docs/trackers/2026-08-15-tool-usage-investigation.md` § History → 2026-08-16, *Overflow*.
+- `docs/trackers/archive/2026-08-15-tool-usage-investigation.md` § History → 2026-08-16, *Overflow*.
 - `docs/issues/2026-08-15-jsonpath-subset-defeats-the-overflow-recovery-hint.md` — why the extra
   buffer-fetch step is not free.
 

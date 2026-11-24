@@ -251,7 +251,7 @@ which makes the arm most likely to fire unintentionally the one that explains it
 entry's own framing.** Split into T-15a (cheap, ready) and T-15b (authoring, needs a decision).
 **Valid:** dated 2026-09-01
 
-**Why:** the section-grain mechanism **shipped 2026-08-27** (`7579b32b1cd2362f` Phase 1) and
+**Why:** the section-grain mechanism **shipped 2026-08-27** ([[2026-11-22-guide-topics-are-atomic-nodes-in-a-graph-nobody-modelled-63]] Phase 1) and
 its biggest consumer is unwired. Measured 2026-09-01:
 
 ```
@@ -304,7 +304,7 @@ every clause of the original scoping was refuted. Superseded text kept below for
 > `project-activation-bootstrap`, `symbol-navigation`, `untrusted-content`; and the
 > under-cap sections of `iron-laws-detail` (6/7), `librarian-runtime` (10/11), `workspace-state`
 > (8/9), `tracker-conventions` (10/15). Pure annotation, build-safe, independent of both Phase 2
-> blockers on `7579b32b1cd2362f`.~~
+> blockers on [[2026-11-22-guide-topics-are-atomic-nodes-in-a-graph-nobody-modelled-63]].~~
 
 **1. "Pure annotation" — the unit is the TOPIC, not the section.** Gate 5
 (`every_section_of_a_declaring_topic_is_reachable`) obliges every section of a topic once any
@@ -507,4 +507,4 @@ backing in the original plan. The measurement is what made them look strongest, 
 measurement is what was wrong.
 
 ### 2026-09-01 — SRI-1 landed on experiments
-Catalog audit trail merged: 9 commits, fast-forward to `10972335` (patch-id `e2076003a9cd7cb3bedee3ff1e2ee7c944bed0bf` for the head commit; the branch was rebased twice mid-run, so cite by patch-id). Final gate on the merged tree: clippy clean, lean 0 failures, default 0 failures across 27 binaries (exit codes 0/0/0, `FAILED|panicked` grep = 0). SDD run: 5 tasks, 3 fix rounds + 1 final fix wave, 15 rulings (0 wrong so far) appended to `docs/trackers/sdd-ruling-log.md`. Two Opus reviews produced the load-bearing findings (non-atomic trigger install; prune-ignores-filters). Follow-ups owed and filed as bugs: audit-growth-via-augmentation-params, audit-trigger-can-abort-writer. Phase 2 (committed shards) = SRI-7.
+Catalog audit trail merged: 9 commits, fast-forward to `10972335` (patch-id `e2076003a9cd7cb3bedee3ff1e2ee7c944bed0bf` for the head commit; the branch was rebased twice mid-run, so cite by patch-id). Final gate on the merged tree: clippy clean, lean 0 failures, default 0 failures across 27 binaries (exit codes 0/0/0, `FAILED|panicked` grep = 0). SDD run: 5 tasks, 3 fix rounds + 1 final fix wave, 15 rulings (0 wrong so far) appended to `docs/trackers/archive/sdd-ruling-log-2026-11-24.md`. Two Opus reviews produced the load-bearing findings (non-atomic trigger install; prune-ignores-filters). Follow-ups owed and filed as bugs: audit-growth-via-augmentation-params, audit-trigger-can-abort-writer. Phase 2 (committed shards) = SRI-7.

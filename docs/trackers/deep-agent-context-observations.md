@@ -71,7 +71,7 @@ doc(action="append_entry", id="0cc578bbc332d699", id_prefix="DCX",
 
 ## Historical examples, excluded from prospective counts
 
-[Context-injection W-3](context-injection-session-log.md) motivates recipient-specific delivery; the historical experiment measured parent redelivery and a positive control, not comprehension. [TU-7](2026-08-15-tool-usage-investigation.md) is the healthy-guard counterexample: a frequent error may already supply an effective remedy. These are dated leads for sampling and adjudication; later diagnoses cannot be inserted into prospective inputs. The baseline report records the bounded seed review and its overlap.
+[Context-injection W-3](context-injection-session-log.md) motivates recipient-specific delivery; the historical experiment measured parent redelivery and a positive control, not comprehension. [TU-7](archive/2026-08-15-tool-usage-investigation.md) is the healthy-guard counterexample: a frequent error may already supply an effective remedy. These are dated leads for sampling and adjudication; later diagnoses cannot be inserted into prospective inputs. The baseline report records the bounded seed review and its overlap.
 
 ## Review at day 7 and day 14
 

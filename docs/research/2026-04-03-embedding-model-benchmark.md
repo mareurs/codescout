@@ -823,7 +823,7 @@ python3 scripts/run-tc-benchmark.py \
 ```
 
 > **Live table for all subsequent runs (boost sweep, sparse on/off, new models): see
-> `docs/trackers/retrieval-benchmark.md`.** That tracker is anchored to the pinned
+> `docs/trackers/archive/retrieval-benchmark.md`.** That tracker is anchored to the pinned
 > baseline commit and is append-only; this file no longer accumulates new rows.
 
 ### Model: *(template for additional models)*

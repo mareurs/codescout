@@ -94,7 +94,7 @@ batch the fixes; never read a real packet.
 ## References
 
 - Spec: `docs/superpowers/specs/2026-09-29-system1-labelled-sample-design.md` L120-132.
-- Walkthrough handoff: `docs/trackers/2026-09-29-system1-pilot-walkthrough-handoff.md`.
+- Walkthrough handoff: `docs/trackers/archive/2026-09-29-system1-pilot-walkthrough-handoff-2026-11-24.md`.
 
 ## Fix provenance
 

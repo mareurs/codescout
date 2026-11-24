@@ -249,5 +249,5 @@ R-89. Confirming the refusals are gone at the tool surface needs `cargo rb` then
   companion hook, fixed by deleting the hook.
 - `docs/issues/archive/2026-05-18-il3-overtriggers-bounded-lhs.md` — the original
   bounded/unbounded LHS split that put `git` wholesale on the wrong side.
-- `docs/trackers/2026-08-16-iron-law-gate-firing-audit.md` — GF-1 / GF-2, the
+- `docs/trackers/archive/2026-08-16-iron-law-gate-firing-audit.md` — GF-1 / GF-2, the
   94-refusal measurement that motivated `git_output_is_bounded`.

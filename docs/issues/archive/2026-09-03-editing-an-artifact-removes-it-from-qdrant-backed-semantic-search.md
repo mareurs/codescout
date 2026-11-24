@@ -239,6 +239,6 @@ and it is not currently wired to anything.
 - `docs/superpowers/plans/2026-09-02-artifact-chunk-grain-retrieval.md` §
   *Deferred* — predicted "Qdrant is already storing chunk-keyed points whose
   payload claims they are artifact ids". Confirmed here, with the census.
-- `docs/trackers/retrieval-benchmark.md` — the 2026-09-03 runs, 2/12 then 1/12.
+- `docs/trackers/archive/retrieval-benchmark.md` — the 2026-09-03 runs, 2/12 then 1/12.
 - `docs/issues/archive/2026-09-02-chunk-line-ranges-are-body-relative-but-published-as-file-lines.md`
   — the sibling defect, fixed at `36afd405`.

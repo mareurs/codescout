@@ -69,7 +69,7 @@ impl Tool for GetGuide {
                 "topics": self.topics.keys().collect::<Vec<_>>(),
                 "summaries": {
                     "librarian": "artifact model, filter syntax, trackers, augmentations",
-                    "librarian-runtime": "caps, scope hints, SQL filter semantics, gather sources, catalog DB location, classifier overrides, event-authorship",
+                    "librarian-runtime": "scope hints, catalog and vector-cache location, gather sources, classifier overrides",
                     "tracker-conventions": "boxes; citation grammar; Valid and Rests on",
                     "progressive-disclosure": "output budgets, @ref buffers, .err",
                     "error-handling": "RecoverableError vs anyhow::bail, is_error routing",

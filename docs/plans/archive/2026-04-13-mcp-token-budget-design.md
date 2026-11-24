@@ -20,7 +20,7 @@ This design moves reference material into MCP **resources** (fetched on demand),
 
 - Rewriting `server_instructions.md` content (we are only *shortening* it by moving examples out; the behavioral laws stay).
 - `resources/subscribe` + live-update notifications (v2).
-- Subagent-state isolation, lifecycle/live-reload, write serialization, usage-based pruning, MCP prompts-as-slash-commands, custom permission prompts — all tracked in `docs/trackers/mcp-integration-ideas-2026-04.md`.
+- Subagent-state isolation, lifecycle/live-reload, write serialization, usage-based pruning, MCP prompts-as-slash-commands, custom permission prompts — all tracked in `docs/trackers/archive/mcp-integration-ideas-2026-04.md`.
 
 ## Feature 1 — Resources protocol
 

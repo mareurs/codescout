@@ -1,13 +1,15 @@
 ---
 kind: entry
-status: open
+status: adopted
 title: 'Batched boxes write and flush in a linked worktree: records per checkout, the flush commits on that checkout''s branch'
+closed: 2026-11-24
 created: 2026-11-23
 entry_kind: idea
 log:
 - '2026-11-23 open created codescout:ef7129b4-315f-48f6-a643-7d5ac9b2c3e3'
+- '2026-11-24 open -> adopted codescout:ef7129b4-315f-48f6-a643-7d5ac9b2c3e3'
 source: session 2026-11-23 (Snow Lion + reconnaissance), after memory-architecture-session-log F-5
-status_since: 2026-11-23
+status_since: 2026-11-24
 when: now
 ---
 
@@ -47,3 +49,9 @@ A friction or residual lost with an abandoned branch, or the hook scan adding mo
 ## Coordination
 
 The S1 plan (`docs/superpowers/plans/2026-11-23-repo-memories-s1-laws-box-and-write-rules.md`, Tasks 1, 3, 4, 8) and E6a Task 5 change the same files (`src/memory/intent/boxes.rs`, `src/tools/memory/intent.rs`, `src/cli/boxes/{read,write}.rs`). Safe order: E6a, then S1 rebased on it, then this slice.
+
+## Closed
+
+Built on branch `feat/batched-worktree-20261124`: a batched box writes, records and flushes in a linked worktree when the write gate is open, and the Stop hook flushes every checkout that holds the session's records. The worktree rule is the write gate for every box; records live in the checkout that wrote them. Spec D1, D4, D5 and D6 of the batched-commits design are amended.
+
+**Promoted to:** [[2026-11-24-batched-boxes-in-a-linked-worktree]]

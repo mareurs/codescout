@@ -1216,7 +1216,7 @@ Call each in turn. For each, capture: response field set, byte size, format_comp
 Baselines:
 - `read_markdown("docs/TODO-lsp-cancelled-kotlin.md")`
 - `read_markdown("docs/observations.md")`
-- `read_markdown("docs/trackers/skill-frictions.md")`
+- `read_markdown("docs/trackers/archive/skill-frictions.md")`
 - `read_markdown("CLAUDE.md")`
 - `read_markdown("docs/superpowers/plans/2026-04-19-librarian-mcp.md")`
 

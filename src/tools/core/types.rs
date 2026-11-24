@@ -507,6 +507,34 @@ fn annotate_write_path(val: &mut Value, path: &str) {
     }
 }
 
+/// The file a call's `path` names, in the form box anchors use: relative to `root`, forward
+/// slashes. `None` for a buffer ref (`@…`), a directory spelled with a trailing `/`, a path that
+/// stays absolute once `root` is stripped (outside the project), and a path with a `..` segment.
+/// A leading `./` is dropped. A directory spelled without the slash passes and matches nothing.
+pub(crate) fn anchored_rel_path(path: &str, root: &std::path::Path) -> Option<String> {
+    if path.starts_with('@') {
+        return None;
+    }
+    let path = path.replace('\\', "/");
+    let root = crate::util::fs::to_forward_slash(root);
+    let root = root.trim_end_matches('/');
+    let rel = match path.strip_prefix(root) {
+        Some(rest) if !root.is_empty() && rest.starts_with('/') => &rest[1..],
+        _ => path.as_str(),
+    };
+    let rel = rel.strip_prefix("./").unwrap_or(rel);
+    if rel.is_empty()
+        || rel == "."
+        || rel.ends_with('/')
+        || rel.starts_with('/')
+        || std::path::Path::new(rel).is_absolute()
+        || rel.split('/').any(|s| s == "..")
+    {
+        return None;
+    }
+    Some(rel.to_string())
+}
+
 /// Nest the parameter-alias advisory under `corrections.param_aliases` in `obj`,
 /// preserving whatever already lives at `corrections`.
 ///
@@ -1756,6 +1784,12 @@ pub trait Tool: Send + Sync {
             } else {
                 None
             };
+        // Captured BEFORE `self.call` consumes `input`, like `write_path`, but for every tool:
+        // the file this call names, for the `anchored-entries` engine. One string, never `input`.
+        let named_path: Option<String> = input
+            .get("path")
+            .and_then(Value::as_str)
+            .map(str::to_string);
         // The pre-call guide gate. A `serves:` section otherwise rides in the response
         // of the call it informs, which for a destructive call is after the damage:
         // the first such call in a session is held, the section served in its place,
@@ -1828,6 +1862,30 @@ pub trait Tool: Send + Sync {
             .agent
             .project_root_for(ctx.workspace_override.as_deref())
             .await;
+        // The live box entries anchored at the file this call names. AFTER a successful
+        // `self.call` (a failed call returned above and delivers nothing) and BEFORE the ledger
+        // lock of the post-phase fan-out, never under it. A cold rebuild of the index holds the
+        // lookup's own mutex for tens of milliseconds, so it runs on the blocking pool rather
+        // than parking a runtime worker. The lookup never fails the call.
+        let anchored_path: Option<String> = match (named_path.as_deref(), project_root.as_deref()) {
+            (Some(path), Some(root)) => anchored_rel_path(path, root),
+            _ => None,
+        };
+        let anchored: Vec<crate::librarian::lifecycle::anchored::AnchoredEntry> =
+            match (anchored_path.as_ref(), project_root.as_ref()) {
+                (Some(rel), Some(root)) => {
+                    let (root, rel) = (root.clone(), rel.clone());
+                    tokio::task::spawn_blocking(move || {
+                        crate::librarian::lifecycle::anchored::anchored_at(&root, &rel)
+                    })
+                    .await
+                    .unwrap_or_else(|e| {
+                        tracing::debug!(error = %e, "anchored_at: lookup failed");
+                        Vec::new()
+                    })
+                }
+                _ => Vec::new(),
+            };
         // The spelling a tool shows for a path (`display_path`) and the forward-slash spelling
         // (`to_forward_slash`) differ only when the root's own name holds a backslash. A value
         // starts with whichever of them its producer used, so both are stripped.
@@ -1923,6 +1981,8 @@ pub trait Tool: Send + Sync {
                         .and_then(|o| o.get("output_id"))
                         .and_then(|v| v.as_str())
                         .is_some(),
+                anchored_path: anchored_path.as_deref(),
+                anchored: &anchored,
             };
             let crate::engines::coordinator::Emission {
                 hint,

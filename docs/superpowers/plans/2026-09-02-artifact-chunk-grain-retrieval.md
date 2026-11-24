@@ -178,7 +178,7 @@ Runs first, before any behaviour changes, because a before/after comparison need
 **Files:**
 - Create: `scripts/tc-suites/artifact-entries.json`
 - Create: `scripts/run-artifact-bench.py`
-- Modify: `docs/trackers/retrieval-benchmark.md` (via `artifact` tools — it is augmented, do NOT edit the file directly)
+- Modify: `docs/trackers/archive/retrieval-benchmark.md` (via `artifact` tools — it is augmented, do NOT edit the file directly)
 
 **Interfaces:**
 - Produces: `scripts/run-artifact-bench.py --suite <path> --out <json>` writing `{"suite": str, "n": int, "hits_at_5": int, "mrr": float, "cases": [{"id","query","expect_entry","expect_path","rank"}]}`
@@ -199,7 +199,7 @@ Ground truth is an entry token plus its defining file. Pick queries whose answer
     {"id": "AE-3", "query": "no Git for Windows means no commands at all",
      "expect_entry": "WIN-36", "expect_path": "docs/trackers/windows-platform-support.md"},
     {"id": "AE-4", "query": "augmented tracker params are a citation surface",
-     "expect_entry": "SD-11", "expect_path": "docs/trackers/structural-debt-refactor.md"}
+     "expect_entry": "SD-11", "expect_path": "docs/trackers/archive/structural-debt-refactor.md"}
   ]
 }
 ```
@@ -306,7 +306,7 @@ artifact(action="update", id="<id>", patch={body_edits: [{
 cargo fmt
 cargo clippy --workspace --all-targets --features local-embed -- -D warnings
 cargo test --workspace --no-default-features ; cargo test --workspace
-git -C /home/marius/work/claude/codescout add scripts/tc-suites/artifact-entries.json scripts/run-artifact-bench.py docs/trackers/retrieval-benchmark.md
+git -C /home/marius/work/claude/codescout add scripts/tc-suites/artifact-entries.json scripts/run-artifact-bench.py docs/trackers/archive/retrieval-benchmark.md
 git -C /home/marius/work/claude/codescout commit -m "test(bench): artifact-path retrieval suite, and its 0/12 baseline"
 ```
 
@@ -2336,7 +2336,7 @@ git -C /home/marius/work/claude/codescout commit -m "feat(librarian): resumable 
 > **TASK 12 RAN 2026-09-03 — Steps 1–4 DONE, 5 and 7 held, and the result
 > reframes the plan.** hits@5 **0/12 → 2/12**, MRR 0.0 → 0.1667, first non-zero
 > this instrument has produced. Recorded at `6ff477b8` in
-> `docs/trackers/retrieval-benchmark.md`.
+> `docs/trackers/archive/retrieval-benchmark.md`.
 >
 > **Read the denominator: 2/12 is 2 of 2 reachable.** The two suite targets
 > holding `artifact_chunk` rows both rank **1**; the other ten hold zero and are
@@ -2371,7 +2371,7 @@ git -C /home/marius/work/claude/codescout commit -m "feat(librarian): resumable 
 > A separate defect; only a re-chunk cures it.
 
 **Files:**
-- Modify: `docs/trackers/retrieval-benchmark.md` (via `artifact` tools — augmented)
+- Modify: `docs/trackers/archive/retrieval-benchmark.md` (via `artifact` tools — augmented)
 - Modify: `docs/issues/2026-09-02-artifacts-are-embedded-from-their-first-chunk-only.md` (via `artifact` tools — stamped `id:`, guarded)
 
 - [ ] **Step 1: Re-run the suite**
@@ -2438,6 +2438,6 @@ Expected: 18 passed.
 cargo fmt
 cargo clippy --workspace --all-targets --features local-embed -- -D warnings
 cargo test --workspace --no-default-features ; cargo test --workspace
-git -C /home/marius/work/claude/codescout add docs/issues/archive/2026-09-02-artifacts-are-embedded-from-their-first-chunk-only.md docs/trackers/retrieval-benchmark.md docs/superpowers/specs/2026-09-02-artifact-chunk-grain-retrieval-design.md
+git -C /home/marius/work/claude/codescout add docs/issues/archive/2026-09-02-artifacts-are-embedded-from-their-first-chunk-only.md docs/trackers/archive/retrieval-benchmark.md docs/superpowers/specs/2026-09-02-artifact-chunk-grain-retrieval-design.md
 git -C /home/marius/work/claude/codescout commit -m "docs(issues): chunk-grain retrieval shipped — measured delta, bug archived"
 ```

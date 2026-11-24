@@ -258,4 +258,4 @@ lock-in.
 - CLAUDE.md § *Agent-Agnostic Design* (the rule that drove Approach 2-revised)
 - `librarian(tracker_design)` archetypes (`reflective`, `task_list`, etc.)
 - Existing trackers as shape references: `docs/trackers/tool-usage-patterns.md`
-  (params + body), `docs/trackers/skill-frictions.md` (numbered list)
+  (params + body), `docs/trackers/archive/skill-frictions.md` (numbered list)

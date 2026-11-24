@@ -196,7 +196,7 @@ pub fn released_history_boundary(text: &str, md_path: &Path) -> Option<u32> {
 /// unrelated contributor's build fail for a comment they never touched.
 ///
 /// Promote to full severity when the surface has earned it on evidence, not on
-/// its first day. See SD-1 in docs/trackers/structural-debt-refactor.md.
+/// its first day. See SD-1 in docs/trackers/archive/structural-debt-refactor.md.
 pub fn cap_code_comment(severity: Severity, reason: SeverityReason) -> (Severity, SeverityReason) {
     if severity == Severity::High {
         (Severity::Med, SeverityReason::CodeCommentCapped)

@@ -141,7 +141,7 @@ Write the per-site failing tests in `tests/test_measure_packet.py` against the s
 
 - Spec: `docs/superpowers/specs/2026-09-29-system1-labelled-sample-design.md` § packet rule (L120-132).
 - Plan: `docs/superpowers/plans/2026-09-29-system1-labelled-sample.md` (Task 6).
-- Walkthrough handoff: `docs/trackers/2026-09-29-system1-pilot-walkthrough-handoff.md`.
+- Walkthrough handoff: `docs/trackers/archive/2026-09-29-system1-pilot-walkthrough-handoff-2026-11-24.md`.
 - SDD ledger (git-ignored): `.superpowers/sdd/2026-09-29-system1-labelled-sample/progress.md`, PILOT
   FINDING #2.
 

@@ -1,15 +1,17 @@
 ---
 kind: entry
-status: open
+status: fixed
 title: 'clippy -D warnings fails on experiments a second way: unnecessary_to_owned at tests/cli_box.rs:2172, from 6f875fe83'
+closed: 2026-11-24
 created: 2026-11-23
 entry_kind: bug
 log:
 - '2026-11-23 open created codescout:d4d7bd93-855c-47ad-ae28-78c029869c34'
+- '2026-11-24 open -> fixed codescout:ff325b62-5287-4318-9995-60cd55853f6a'
 related:
 - '2026-11-23-clippy-d-warnings-fails-on-experiments-collapsible-match-at'
 severity: medium
-status_since: 2026-11-23
+status_since: 2026-11-24
 ---
 
 **Summary:** besides the `collapsible_match` in the linked entry, the clippy lane of `./scripts/gate.sh` fails on `experiments` with a second lint in a test target. Fixing the first alone leaves the lane red.
@@ -37,3 +39,7 @@ It appears with `--features local-embed` and with `--no-default-features`.
 **Tests added:** none.
 
 **Resume:** fix this and the linked entry, then run the full clippy command of the gate in both configurations.
+
+## Closed
+
+Fixed by 80b659076 (patch-id 5330c9cef00d70c863fb815f859283218d9beb6d), "one needless to_path_buf goes". Verified 2026-11-24 on a clean HEAD 9d0fd2b61: clippy -D warnings is green in both lanes.

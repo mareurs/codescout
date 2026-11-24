@@ -64,7 +64,7 @@ becomes wrong at the first move; `librarian(action="doctor")` reports it as
 
 ## Prior decisions
 
-- [`tracker-management-redesign.md`](../tracker-management-redesign.md) TMR-4, accepted
+- [`tracker-management-redesign-2026-11-24.md`](../archive/tracker-management-redesign-2026-11-24.md) TMR-4, accepted
   2026-07-17: artifact identity is decoupled from the filesystem path, and dead references
   get a lifecycle. It binds new design; it does not mandate a retrofit.
 

@@ -113,7 +113,7 @@ path through the code. It is the path the error messages compose into.
 This is the **twin-tool defect class** again, in its sharpest form: three
 sibling paths in one file share a failure mode, and only one got the arm. Three
 prior instances were catalogued during the 2026-08-15 tool-usage investigation
-(`docs/trackers/2026-08-15-tool-usage-investigation.md`); each time the guard
+(`docs/trackers/archive/2026-08-15-tool-usage-investigation.md`); each time the guard
 landed on the first-written path and the later siblings were left bare.
 
 ## Evidence
@@ -343,7 +343,7 @@ on its own evidence rather than being folded in here.
 - `src/util/librarian_guard.rs` — the guard itself
 - `docs/issues/archive/2026-08-16-params-merge-patch-wipes-entry-arrays-with-no-guard.md` — the same
   four-protection asymmetry on the params surface
-- `docs/trackers/2026-08-15-tool-usage-investigation.md` — the twin-tool defect class
+- `docs/trackers/archive/2026-08-15-tool-usage-investigation.md` — the twin-tool defect class
 - `docs/trackers/open-issue-work-queue.md` — BL-21
 
 ## Fix provenance

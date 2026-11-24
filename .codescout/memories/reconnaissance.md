@@ -100,3 +100,11 @@ entry holds the full narrative; this file carries only the rule.
   a subagent's committed test — and (b) then asked the user whether the
   blast-radius fixture's 4/4/4 bucket mix resembles real codebases, a question
   answerable by two tool calls per symbol against any repo on this machine.
+
+## Run it before asserting what it emits
+
+Before asserting what a function or tool emits, run it once and read the output; internal purity is no exemption. (`release-promotion-session-log:W-1` + `W-5` + `W-17`.)
+
+## Implementer briefs ask where the brief was wrong
+
+Every implementer brief asks for a "where this brief was wrong" field. (`statement-validity-session-log:W-4`.)

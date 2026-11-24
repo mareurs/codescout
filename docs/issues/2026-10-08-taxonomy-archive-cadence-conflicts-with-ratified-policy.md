@@ -55,7 +55,7 @@ docs/trackers/archive/<ledger>-archived-entries.md — stable, no timestamp
 
 Implemented on `experiments`-based worktree branch `worktree-agent-a920cce913249b4dc`, commit `1e5341352431276dfa8da4c7b88d68309be122b3` (branch: worktree-agent-a920cce913249b4dc; patch-id `7c6ec1842bb2fd04caa706074fe9cd225dd17ced`). The SHA is positional; the patch-id survives rebase and cherry-pick.
 
-Which side is ratified, verified in `docs/trackers/archive-cadence-policy.md`: the 2026-08-16 "Ratified" table (surface 2 = ii + iv, surface 3 = a narrowed 2026-08-17) and the "Amendment — ratified 2026-08-17" operative-form table. The `<tracker>-<YYYY>-q<n>.md` destination came from the superseded 2026-05-24 "Decision" section, so the taxonomy had drifted; no open policy decision remained. `docs/TAXONOMY.md` § Archive cadence now carries: entry-level destination `<ledger>-archived-entries.md` (stable, no timestamp, check before creating), whole-file `<name>-<YYYY-MM-DD>.md` with the three-step repoint, the keep-the-heading rule, and the surface-2 trigger (closed, or promote-or-die). The same section also dropped the "SHA is on master" eligibility clause, which belonged to the overturned ii+iii draft.
+Which side is ratified, verified in `docs/trackers/archive/archive-cadence-policy-2026-11-24.md`: the 2026-08-16 "Ratified" table (surface 2 = ii + iv, surface 3 = a narrowed 2026-08-17) and the "Amendment — ratified 2026-08-17" operative-form table. The `<tracker>-<YYYY>-q<n>.md` destination came from the superseded 2026-05-24 "Decision" section, so the taxonomy had drifted; no open policy decision remained. `docs/TAXONOMY.md` § Archive cadence now carries: entry-level destination `<ledger>-archived-entries.md` (stable, no timestamp, check before creating), whole-file `<name>-<YYYY-MM-DD>.md` with the three-step repoint, the keep-the-heading rule, and the surface-2 trigger (closed, or promote-or-die). The same section also dropped the "SHA is on master" eligibility clause, which belonged to the overturned ii+iii draft.
 
 ## Tests added
 
@@ -69,4 +69,4 @@ Compare the taxonomy's Archive cadence section with the amended policy and recon
 
 ## References
 - [Taxonomy](../TAXONOMY.md)
-- [Archive cadence policy](../trackers/archive-cadence-policy.md)
+- [Archive cadence policy](../trackers/archive/archive-cadence-policy-2026-11-24.md)

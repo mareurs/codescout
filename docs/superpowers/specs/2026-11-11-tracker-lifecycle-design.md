@@ -227,7 +227,7 @@ that form. A new entry has no token and no number; it is cited only as `[[key]]`
   in the session log).
 - **What leaves `docs/trackers/`:** snapshots (one-time dated records such as the
   2026-08-15 tool-usage investigation) become reports outside the tracker tree; policies
-  (`archive-cadence-policy`) move to the repo's conventions. Neither is living state. The
+  (`archive-cadence-policy-2026-11-24`) move to the repo's conventions. Neither is living state. The
   location of reports is per repo, so no guide names it.
 
 #### Writer collections

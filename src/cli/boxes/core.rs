@@ -55,7 +55,7 @@ pub const CORE: &[CoreVerb] = &[
     CoreVerb {
         name: "end",
         usage: "codescout box <key> end",
-        summary: "move a stream whose work is done to docs/trackers/streams/archive/<key>, with every entry key unchanged; refuses a ledger or a scratch box, an entry that is not closed, a file that cannot be read as an entry, an archive folder that exists, and a linked worktree unless the checkout opted in to the derived index and the box is not batched, and names the file; an empty stream ends; a fixed or mitigated bug entry with no fix pair refuses; commits nothing and prints the git add and git commit lines to run; on a checkout that has not opted in it says the catalog keeps the old rows (a reindex makes new ones, graft each), on one that has, it says only when a moved file holds typed events: they stay under the old path's id, and no graft step is named",
+        summary: "move a stream whose work is done to docs/trackers/streams/archive/<key>, with every entry key unchanged; refuses a ledger or a scratch box, an entry that is not closed, a file that cannot be read as an entry, an archive folder that exists, and a linked worktree unless the checkout opted in to the derived index, and names the file; an empty stream ends; a fixed or mitigated bug entry with no fix pair refuses; commits nothing and prints the git add and git commit lines to run; on a checkout that has not opted in it says the catalog keeps the old rows (a reindex makes new ones, graft each), on one that has, it says only when a moved file holds typed events: they stay under the old path's id, and no graft step is named",
     },
     CoreVerb {
         name: "find",
@@ -152,7 +152,7 @@ pub const CARD: &str = concat!(
     "  decisions timeline supersede reaffirm (codescout box help decisions)\n",
     "<entry>: key or fragment of key/title.\n",
     "Input: JSON (arg, @file or stdin); --text FIELD SOURCE (raw, - = stdin), --encoded (program JSON).\n",
-    "now, edit, close, promote, end print the git line to run and commit nothing. A linked worktree refuses writes unless opted in (derived index) and unbatched.\n",
+    "now, edit, close, promote, end print the git line to run and commit nothing. A linked worktree writes where opted in (derived index), batched boxes too.\n",
     "Exit 2: refused, nothing written (NOT DONE/NOT SHOWN). Exit 1: failed after writing; names the files. --json: one object.\n",
 );
 
@@ -330,6 +330,17 @@ mod tests {
                 "harness.md § The core verbs does not name `{name}`"
             );
         }
+    }
+
+    #[test]
+    fn the_card_says_a_linked_worktree_writes_where_opted_in_batched_boxes_too() {
+        assert!(
+            CARD.contains(
+                "A linked worktree writes where opted in (derived index), batched boxes too."
+            ),
+            "{CARD}"
+        );
+        assert!(!CARD.contains("refuses writes"), "{CARD}");
     }
 
     #[test]

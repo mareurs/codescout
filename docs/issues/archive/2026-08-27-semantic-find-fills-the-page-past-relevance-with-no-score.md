@@ -34,7 +34,7 @@ artifact(action="find", scope="umbrella", kind="tracker", limit=5,
 
 count: 5
   720408ecd2391251  Prompt Hamsa — Audit & Self-Reflection Log
-  09d45a9c7d7cf203  Skill Frictions Tracker
+  192e76e9a54f2455  Skill Frictions Tracker
   061f99863f38e86d  Session Log — pi-agent-integration
   c7cd64b9230d1548  Tracker-Discovery Semantic Search Eval
   8aa6ee38a95cc309  Tracker: Fixture Expansion

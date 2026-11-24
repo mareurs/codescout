@@ -194,6 +194,12 @@ pub fn open_box(root: &Path, key: &str, today: NaiveDate, json: bool) -> Result<
         if let Some(write) = schema.write_contract() {
             value["schema"]["write"] = json!(write);
         }
+        if let Some(name) = &schema.template_name {
+            value["schema"]["template"] = json!(name);
+        }
+        if let Some(version) = schema.template_version {
+            value["schema"]["template_version"] = json!(version);
+        }
         pend.box_json(&loaded.dir, &mut value);
         format!("{value}\n")
     } else {
@@ -202,6 +208,16 @@ pub fn open_box(root: &Path, key: &str, today: NaiveDate, json: bool) -> Result<
             lifecycle_word(loaded.lifecycle),
             schema.title
         );
+        if let Some(name) = &schema.template_name {
+            match schema.template_version {
+                Some(version) => {
+                    let _ = writeln!(text, "template: {name}, version {version}");
+                }
+                None => {
+                    let _ = writeln!(text, "template: {name}");
+                }
+            }
+        }
         if !schema.entry_kinds.is_empty() {
             let _ = writeln!(text, "kinds: {}", schema.entry_kinds.join(", "));
         }
@@ -447,9 +463,13 @@ fn stalled_streams(root: &Path, today: NaiveDate, cols: &[CollectionLine]) -> Ve
         .collect()
 }
 
+/// The folder of the tests of the root verbs. Its key `tests` is one of `RESERVED_KEYS`.
+const ROOT_VERB_TESTS_DIR: &str = ".codescout/scripts/tests";
+
 /// The folders of `.codescout/scripts/` and `.codescout/state/` whose box is not a collection,
-/// as repo-relative paths, scripts first. The folder of the batched records
-/// ([`batch::BATCH_DIR`]) belongs to no box and is never listed.
+/// as repo-relative paths, scripts first. Two folders belong to no box and are never listed: the
+/// folder of the batched records ([`batch::BATCH_DIR`]) and `.codescout/scripts/tests`, which holds
+/// the tests of the root verbs (the key `tests` is reserved for it).
 fn missing_boxes(root: &Path, live: &BTreeSet<&str>) -> Vec<String> {
     [SCRIPTS_DIR, STATE_DIR]
         .iter()
@@ -459,7 +479,7 @@ fn missing_boxes(root: &Path, live: &BTreeSet<&str>) -> Vec<String> {
                 .filter(|n| !live.contains(n.as_str()))
                 .map(move |n| format!("{base}/{n}"))
         })
-        .filter(|path| path != super::batch::BATCH_DIR)
+        .filter(|path| path != super::batch::BATCH_DIR && path != ROOT_VERB_TESTS_DIR)
         .collect()
 }
 
@@ -1154,6 +1174,22 @@ mod tests {
         );
     }
 
+    // mutation: drop the ROOT_VERB_TESTS_DIR filter from `missing_boxes`; every root view of a
+    // checkout whose root verbs have tests then says `box missing: .codescout/scripts/tests`.
+    #[test]
+    fn the_folder_of_the_root_verb_tests_is_not_a_missing_box() {
+        let d = tempfile::tempdir().unwrap();
+        for p in [".codescout/scripts/tests", ".codescout/scripts/other"] {
+            std::fs::create_dir_all(d.path().join(p)).unwrap();
+        }
+        std::fs::write(d.path().join(".codescout/scripts/tests/test_x.py"), "").unwrap();
+        std::fs::write(d.path().join(".codescout/scripts/other/x.py"), "").unwrap();
+        assert_eq!(
+            missing_boxes(d.path(), &BTreeSet::new()),
+            [".codescout/scripts/other".to_string()]
+        );
+    }
+
     #[test]
     fn pycache_is_skipped_in_every_listed_folder() {
         let d = tempfile::tempdir().unwrap();
@@ -1369,6 +1405,44 @@ mod tests {
         assert_eq!(v["unread"], json!([]), "{v}");
         let text = open_s(&clean, false).stdout;
         assert!(!text.contains("not read"), "{text}");
+    }
+
+    #[test]
+    fn the_open_view_names_the_template_and_its_version() {
+        let readme = |extra: &str| {
+            let text = STREAM_README.replacen(
+                "exit_when: it ships\n",
+                &format!("exit_when: it ships\n{extra}"),
+                1,
+            );
+            checkout(&[("docs/trackers/streams/s/readme.md", text.as_bytes())])
+        };
+        let line_two = |d: &tempfile::TempDir| {
+            let out = open_s(d, false);
+            assert_eq!(out.code, 0, "{out:?}");
+            let lines: Vec<String> = out.stdout.lines().map(String::from).collect();
+            assert!(lines[0].starts_with("s ("), "{out:?}");
+            lines[1].clone()
+        };
+        let both = readme("template: worklog\ntemplate_version: 3\n");
+        assert_eq!(line_two(&both), "template: worklog, version 3");
+        let v: Value = serde_json::from_str(&open_s(&both, true).stdout).unwrap();
+        assert_eq!(v["schema"]["template"], "worklog", "{v}");
+        assert_eq!(v["schema"]["template_version"], 3, "{v}");
+
+        let name_only = readme("template: worklog\n");
+        assert_eq!(line_two(&name_only), "template: worklog");
+        let v: Value = serde_json::from_str(&open_s(&name_only, true).stdout).unwrap();
+        assert_eq!(v["schema"]["template"], "worklog", "{v}");
+        assert!(v["schema"].get("template_version").is_none(), "{v}");
+
+        let none = readme("");
+        assert!(
+            !open_s(&none, false).stdout.contains("template"),
+            "no template, no line"
+        );
+        let v: Value = serde_json::from_str(&open_s(&none, true).stdout).unwrap();
+        assert!(v["schema"].get("template").is_none(), "{v}");
     }
 
     #[test]
@@ -2078,7 +2152,7 @@ mod tests {
         let mut files = base_files();
         for i in 0..100 {
             files.push((
-                format!(".codescout/templates/t{i:03}.md"),
+                format!(".codescout/templates/t{i:03}/readme.md"),
                 template.as_bytes().to_vec(),
             ));
         }

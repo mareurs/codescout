@@ -385,7 +385,7 @@ wait loops by week {1: (827, 209841), 2: (357, 101350), 3: (513, 79217), 4: (247
  sessions [('e4a5a540', 2), ('577dfc36', 2), ('4a3cffec', 2), ('e98b5705', 1), ('3d54d0a5', 1)] distinct 17
  agent(sub) 1 / 20  roots Counter({'main': 19, 'wt/other': 1})
  action [('reindex', 9), (None, 9), ('audit_doc_refs', 1), ('doctor', 1)]  has_input 11
-   233743 10-30 08:09 128955 succ gap 1 | {"action":"audit_doc_refs","path":"docs/trackers/resume-queue-index.md"}
+   233743 10-30 08:09 128955 succ gap 1 | {"action":"audit_doc_refs","path":"docs/trackers/archive/resume-queue-index.md"}
    233652 10-30 08:00 127341 succ gap 20 | {"action":"reindex","path":"docs/trackers/friction-deep-dive-2026-10.md"}
    203503 10-18 05:44 111498 succ gap 1 | {"action":"reindex"}
    184576 10-13 23:00 64288 succ gap 2 | {"action":"reindex"}

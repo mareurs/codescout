@@ -111,7 +111,7 @@ The allocator's own doc comment states the safety argument that fails here:
 
 The unstated premise is that the live body still contains **every id ever
 issued**. Compaction and whole-file archival both violate it, and both are
-mandated procedures in this repo (`archive-cadence-policy` surface 2,
+mandated procedures in this repo (`archive-cadence-policy-2026-11-24` surface 2,
 promote-or-die; the hygiene skill's D10 distill-then-archive).
 
 **3. Why it is silent rather than loud.** `resolve.rs:200-206`:
@@ -321,5 +321,5 @@ N/A — fixed and verified on `experiments`.
 - `docs/issues/archive/2026-08-17-prose-ledger-worktree-id-collision.md` — sibling defect,
   same counter, different trigger
 - `docs/trackers/tracker-hygiene-log.md` — HY-10 (ledger vs tracker), HY-11
-- `docs/trackers/archive-cadence-policy.md` — surface 2 (promote-or-die) and
+- `docs/trackers/archive/archive-cadence-policy-2026-11-24.md` — surface 2 (promote-or-die) and
   surface 3 (archive destination), the two procedures that trigger this

@@ -128,7 +128,7 @@ resolve the claim 14 days on.
 Deleted with `rm -rf`, not `git worktree remove`, because no git registration exists for
 any of them:
 
-- `.worktrees/bench-legacy` (173M) — cited only at `docs/trackers/retrieval-benchmark.md:827`
+- `.worktrees/bench-legacy` (173M) — cited only at `docs/trackers/archive/retrieval-benchmark.md:827`
   as a historical comparison arm (pinned binary at `0795b208`) whose results are already
   recorded in that tracker. No script resolves against it.
 - `.worktrees/no-local-embedding` (12M) — cited nowhere in the repo.
@@ -143,7 +143,7 @@ corpus to have "nothing worth keeping", but three live surfaces resolve against 
 - `scripts/sweep-bm25-boost.sh:10` and `docs/PROBES.md` (the `sweep-bm25-boost.sh` row;
   cited without a line number because this one moved from :116 to :141 within a day) — the expected-file lists are
   relative to this pinned corpus, not to HEAD
-- `docs/trackers/retrieval-benchmark.md` — 8 references, including the corpus definition
+- `docs/trackers/archive/retrieval-benchmark.md` — 8 references, including the corpus definition
 
 **The record — done.** The archived file's `## Fix` now opens with a dated correction
 block, and its frontmatter carries `unverified:` naming the contradiction, so the
@@ -173,7 +173,7 @@ it: a directory mtime records its last entry change, not which entry. So this no
 an observed end state, not a completion anyone can be credited with — which is the same
 shape as the defect this file was opened about, one turn later.
 
-One consequence runs the other way and is worth naming. `docs/trackers/retrieval-benchmark.md:76`
+One consequence runs the other way and is worth naming. `docs/trackers/archive/retrieval-benchmark.md:76`
 tells the reader to run `git worktree list | grep .worktrees/bench` and says it will be
 missing on a fresh host. That check returned nothing while 163M of corpus sat on disk,
 which is what produced this bug. Today it returns nothing and the directory really is

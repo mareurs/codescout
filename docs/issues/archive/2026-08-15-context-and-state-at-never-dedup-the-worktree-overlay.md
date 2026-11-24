@@ -221,6 +221,6 @@ milliseconds. Reaching for the runtime recipe first is what kept this filed as
 
 - `docs/issues/2026-08-15-context-scope-all-crosses-umbrella-boundary.md` — the
   scope-width sibling, closed `wontfix` as intended behaviour.
-- `docs/trackers/structural-debt-refactor.md` — SD-10, the prologue extraction
+- `docs/trackers/archive/structural-debt-refactor.md` — SD-10, the prologue extraction
   that surfaced both.
 - `src/librarian/tools/scope.rs` — `apply_scope` and the contract comment.

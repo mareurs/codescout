@@ -1,24 +1,27 @@
 //! `codescout box new`: make a box from a template, or list the templates.
 //!
-//! Without arguments it lists the templates ([`list`]): the built-in ones and the files of
-//! `.codescout/templates/`, and each file that is not a template with the reason.
+//! Without arguments it lists the templates ([`list`]): the built-in ones and the folders of
+//! `.codescout/templates/`, and each entry that is not a template with the reason.
 
-use std::path::Path;
+use std::io::Write;
+use std::path::{Path, PathBuf};
 
 use serde_json::{json, Value};
 
 use super::root::is_reserved_key;
-use super::templates::{self, Lifetime, Origin, Template, TEMPLATES_DIR};
-use super::{not_done, wants_json, BoxArgs};
+use super::templates::{self, Lifetime, Loaded, Origin, Template, TEMPLATES_DIR};
+use super::{names, not_done, wants_json, BoxArgs};
 use crate::cli::hot_view::Outcome;
+use crate::librarian::identity::key::Key;
 use crate::librarian::identity::key_space::KEY_SPACE_FILE_REL;
 use crate::librarian::lifecycle::layout::TRACKERS_DIR;
-use crate::librarian::lifecycle::schema::KEY_TEMPLATE;
+use crate::librarian::lifecycle::schema::{KEY_TEMPLATE, KEY_TEMPLATE_VERSION};
 
 /// Words that are not box keys at the key position: `codescout box flush`, `codescout box help`,
 /// `codescout box new`, `codescout box decisions` and `codescout box timeline` are the binary's own
-/// commands, `scratch` is the folder scratch boxes live under, and `batched` is the state folder of
-/// the batched records (`.codescout/state/batched`, beside the state folders of the boxes). A box
+/// commands, `scratch` is the folder scratch boxes live under, `tests` is the folder of the tests
+/// of the root verbs (`.codescout/scripts/tests`), and `batched` is the state folder of the
+/// batched records (`.codescout/state/batched`, beside the state folders of the boxes). A box
 /// cannot be made under one of them. It lives here, beside the one function that refuses them
 /// ([`door_input`]), so `core.rs` (which prints [`NEW_USAGE`]) and this file do not import each
 /// other.
@@ -29,6 +32,7 @@ pub const RESERVED_KEYS: &[&str] = &[
     "help",
     "new",
     "scratch",
+    "tests",
     "timeline",
 ];
 
@@ -39,12 +43,12 @@ pub const ROOT_LEDGER: &str = "runtime";
 /// The usage of `codescout box new`, the answer of every spelling of its help.
 pub const NEW_USAGE: &str = concat!(
     "codescout box new                                       the templates\n",
-    "codescout box new <template> <key> --title \"<title>\"    make a box from a template\n",
+    "codescout box new <template> <key> --title \"<title>\"    make a box from a template: a name, or the path of a template folder\n",
     "  [--owner \"<who>\"]        the owner line of the readme\n",
     "  [--exit-when \"<text>\"]   a stream's end condition, in place of the template's\n",
     "  [--json]                 one JSON object\n",
     "A --project <dir> goes before the template name: codescout box new --project <dir> <template> ...\n",
-    "A template is built in, or a file .codescout/templates/<name>.md of the repository.\n",
+    "A template is built in, or a folder .codescout/templates/<name>/ of the repository, or any folder given by path (readme.md, <verb>.py, tests/test_<verb>.py); box new copies its verbs and their tests into .codescout/scripts/<key>/.\n",
     "A -h or --help after new asks for this help, also when it stands where a value would.\n",
     "A singleton template of a repository needs .codescout/templates under exclude in .codescout/key-space.toml.\n",
 );
@@ -70,7 +74,7 @@ pub fn list(root: &Path, json: bool) -> Outcome {
         let broken: Vec<_> = loaded
             .broken
             .iter()
-            .map(|(file, reason)| serde_json::json!({"file": file, "reason": reason}))
+            .map(|(entry, reason)| serde_json::json!({"entry": entry, "reason": reason}))
             .collect();
         format!(
             "{}\n",
@@ -107,8 +111,12 @@ pub fn list(root: &Path, json: bool) -> Outcome {
                 t.name, t.summary
             ));
         }
-        for (file, reason) in &loaded.broken {
-            out.push_str(&format!("broken: {}: {}\n", visible(file), visible(reason)));
+        for (entry, reason) in &loaded.broken {
+            out.push_str(&format!(
+                "broken: {}: {}\n",
+                visible(entry),
+                visible(reason)
+            ));
         }
         out
     };
@@ -119,6 +127,7 @@ fn origin_name(origin: Origin) -> &'static str {
     match origin {
         Origin::Builtin => "builtin",
         Origin::Repo => "repo",
+        Origin::Path => "path",
     }
 }
 
@@ -300,6 +309,7 @@ pub fn door_input(t: &Template, a: &NewArgs) -> Result<(String, Value), String> 
     }
     let mut extra = t.extra.clone();
     extra.insert(KEY_TEMPLATE.to_string(), json!(t.name));
+    extra.insert(KEY_TEMPLATE_VERSION.to_string(), json!(t.version));
     if let Some(owner) = &a.owner {
         extra.insert("owner".to_string(), json!(owner));
     }
@@ -327,12 +337,12 @@ pub async fn create(args: &BoxArgs, cwd: &Path) -> Outcome {
     let json = wants_json(args);
     match make(args, cwd, json).await {
         Ok(done) => done,
-        Err(reason) => {
-            let reason = on_one_line(&reason);
+        Err(refusal) => {
+            let reason = on_one_line(&refusal.reason);
             let mut out = not_done(json, &reason);
             // The door counts a template file as a document with a key, unless the repository
             // lists the folder in its key-space file: say so, one line under the refusal.
-            if names_a_template_file(&reason) {
+            if refusal.key_space_hint {
                 out.stdout = if json {
                     let v = json!({"done": false, "not_done": reason, "hint": KEY_SPACE_HINT});
                     format!("{v}\n")
@@ -342,6 +352,28 @@ pub async fn create(args: &BoxArgs, cwd: &Path) -> Outcome {
             }
             out
         }
+    }
+}
+
+/// The refusal of a make: its reason, and whether the key-space hint goes under it. Only the
+/// refusal of the door can carry the hint; the other reasons name a template file as a remedy.
+struct Refusal {
+    reason: String,
+    key_space_hint: bool,
+}
+
+impl From<String> for Refusal {
+    fn from(reason: String) -> Self {
+        Refusal {
+            reason,
+            key_space_hint: false,
+        }
+    }
+}
+
+impl From<&str> for Refusal {
+    fn from(reason: &str) -> Self {
+        Refusal::from(reason.to_string())
     }
 }
 
@@ -389,39 +421,336 @@ fn on_one_line(text: &str) -> String {
         .join(" ")
 }
 
-/// The make itself. `Err` is the reason of a refusal, before or after the door.
-async fn make(args: &BoxArgs, cwd: &Path, json: bool) -> Result<Outcome, String> {
-    // Before the project and the template are looked up: a `--project` among the template's
-    // arguments is refused with where it goes, wherever the make would have failed first.
-    if has_project_flag(&args.args) {
-        return Err(project_placement_refusal(PARSE_FLAGS));
+/// Whether `arg` is the path of a template folder and not the name of a template: it holds a `/`
+/// or starts with `.`. A name is a key, and a key has neither.
+fn is_path(arg: &str) -> bool {
+    arg.contains('/') || arg.starts_with('.')
+}
+
+/// `reason` with `remedy` after a semicolon, unless the reason names its own remedy already.
+fn with_remedy(reason: &str, remedy: &str) -> String {
+    if reason.contains("; ") {
+        reason.to_string()
+    } else {
+        format!("{reason}; {remedy}")
     }
-    let root = super::project_root(args, cwd).map_err(|e| format!("{e:#}"))?;
-    let name = args.verb.as_deref().ok_or("`new` needs a template name")?;
-    let loaded = templates::load(&root);
-    if let Some((file, reason)) = loaded
+}
+
+/// The template of the make: a bundle given by path, or a template given by name.
+fn resolve(given: &str, cwd: &Path, root: &Path) -> Result<Template, String> {
+    let loaded = templates::load(root);
+    if is_path(given) {
+        by_path(given, cwd, root, &loaded)
+    } else {
+        by_name(given, cwd, &loaded)
+    }
+}
+
+/// The template `name` of the built-in set or of the templates folder of the repository. A name
+/// that matches no template, beside a folder `./<name>/` with `readme.md` in the working directory
+/// of the call, says to give the folder as a path: a bare name is never read as one.
+fn by_name(name: &str, cwd: &Path, loaded: &Loaded) -> Result<Template, String> {
+    // A good folder is the template, whatever else of its name is broken (a stray `<name>.md`).
+    if let Some(found) = loaded.templates.iter().find(|t| t.name == name) {
+        return Ok(found.clone());
+    }
+    // A broken folder is `<name>/`, a stray file `<name>.md`: either one claims the name.
+    if let Some((entry, reason)) = loaded
         .broken
         .iter()
-        .find(|(f, _)| f == &format!("{name}.md"))
+        .find(|(f, _)| f == &format!("{name}/") || f == &format!("{name}.md"))
     {
-        return Err(format!("the template {name} is broken ({file}): {reason}; fix or delete that file in the templates folder of the repository"));
+        let reason = with_remedy(
+            reason,
+            "fix or delete it in the templates folder of the repository",
+        );
+        return Err(format!("the template {name} is broken ({entry}): {reason}"));
     }
-    let template = loaded
+    let names: Vec<&str> = loaded.templates.iter().map(|t| t.name.as_str()).collect();
+    let folder = if cwd.join(name).join("readme.md").is_file() {
+        format!("; for the folder, give ./{}", visible(name))
+    } else {
+        String::new()
+    };
+    Err(format!(
+        "no template named {name:?}; the templates are: {}{folder}",
+        names.join(", ")
+    ))
+}
+
+/// The bundle in the folder `given`, read from the folder of the call and taken by its canonical
+/// path: `./recon/`, a link to the folder and the plain path are one bundle, named by its folder.
+fn by_path(given: &str, cwd: &Path, root: &Path, loaded: &Loaded) -> Result<Template, String> {
+    let real = std::fs::canonicalize(cwd.join(given)).map_err(|e| {
+        format!("cannot read the template folder {given}: {e}; give the path of a folder with readme.md in it")
+    })?;
+    if !real.is_dir() {
+        return Err(format!(
+            "{given} is not a folder; give the path of a folder with readme.md in it"
+        ));
+    }
+    let name = real.file_name().and_then(|n| n.to_str()).ok_or_else(|| {
+        format!("the folder {given} has no name that is a key; rename the bundle folder")
+    })?;
+    if let Err(e) = Key::parse(name) {
+        return Err(format!(
+            "the bundle folder name {name:?} is not a key ({e}); rename the bundle folder"
+        ));
+    }
+    refuse_a_clash(name, &real, root, loaded)?;
+    templates::read_bundle(&real, name, Origin::Path).map_err(|reason| {
+        format!(
+            "the bundle {given} is broken: {}",
+            with_remedy(&reason, "fix it in its folder")
+        )
+    })
+}
+
+/// Refuse a bundle whose name is also the name of a template, so that a box made from it cannot be
+/// told from a box made from the other one. A built-in name always clashes; the folder of a
+/// repository template does not clash with itself (`box new .codescout/templates/adr k` is
+/// `box new adr k`).
+fn refuse_a_clash(name: &str, real: &Path, root: &Path, loaded: &Loaded) -> Result<(), String> {
+    let is_repo_folder = std::fs::canonicalize(root.join(TEMPLATES_DIR).join(name))
+        .is_ok_and(|folder| folder == real);
+    let builtin = loaded
         .templates
         .iter()
-        .find(|t| t.name == name)
-        .ok_or_else(|| {
-            let names: Vec<&str> = loaded.templates.iter().map(|t| t.name.as_str()).collect();
-            format!(
-                "no template named {name:?}; the templates are: {}",
-                names.join(", ")
-            )
-        })?;
-    let (new_args, parse_notes) = parse_args(&args.args)?;
-    let (key, input) = door_input(template, &new_args)?;
-    let rel_path = input["rel_path"].as_str().unwrap_or_default().to_string();
+        .any(|t| t.name == name && t.origin == Origin::Builtin);
+    let repo = loaded
+        .templates
+        .iter()
+        .any(|t| t.name == name && t.origin == Origin::Repo)
+        || loaded
+            .broken
+            .iter()
+            .any(|(e, _)| e == &format!("{name}/") || e == &format!("{name}.md"));
+    let home = if builtin {
+        "built in"
+    } else if repo && !is_repo_folder {
+        "in .codescout/templates"
+    } else {
+        return Ok(());
+    };
+    Err(format!(
+        "a template named {name} is already {home}; rename the bundle folder"
+    ))
+}
+
+/// What a copy wrote: the files, and the folders it had to make (shallowest first).
+#[derive(Debug, Default)]
+struct Copied {
+    files: Vec<PathBuf>,
+    dirs: Vec<PathBuf>,
+}
+
+impl Copied {
+    /// Remove the files, then the folders this copy made, deepest first and only when empty: a
+    /// folder that held a file before the copy, or holds one now, stays (that is no failure). The
+    /// paths that could not be removed, for any other reason, are returned: they stay on disk.
+    fn undo(self) -> Vec<PathBuf> {
+        let mut left = Vec::new();
+        for file in &self.files {
+            if let Err(e) = std::fs::remove_file(file) {
+                if e.kind() != std::io::ErrorKind::NotFound {
+                    left.push(file.clone());
+                }
+            }
+        }
+        for dir in self.dirs.iter().rev() {
+            if let Err(e) = std::fs::remove_dir(dir) {
+                if !matches!(
+                    e.kind(),
+                    std::io::ErrorKind::NotFound | std::io::ErrorKind::DirectoryNotEmpty
+                ) {
+                    left.push(dir.clone());
+                }
+            }
+        }
+        left
+    }
+}
+
+/// `reason`, and when the undo left `left` on disk, the clause that says which paths to remove.
+fn with_leftovers(reason: String, root: &Path, left: &[PathBuf]) -> String {
+    if left.is_empty() {
+        return reason;
+    }
+    let paths: Vec<String> = left.iter().map(|p| rel_of(root, p)).collect();
+    format!("{reason}; also remove {} by hand", named(&paths))
+}
+
+/// At most [`LEFT_OUT_SHOWN`] of `items` on one line, then `and <n> more`.
+fn named(items: &[String]) -> String {
+    let mut text = items
+        .iter()
+        .take(LEFT_OUT_SHOWN)
+        .map(|f| visible(f))
+        .collect::<Vec<_>>()
+        .join(", ");
+    if let Some(more) = items.len().checked_sub(LEFT_OUT_SHOWN).filter(|n| *n > 0) {
+        text.push_str(&format!(" and {more} more"));
+    }
+    text
+}
+
+/// `path` relative to `root`, as text.
+fn rel_of(root: &Path, path: &Path) -> String {
+    path.strip_prefix(root)
+        .unwrap_or(path)
+        .to_string_lossy()
+        .into_owned()
+}
+
+/// Refuse a key that is no key, before a path is built from it: a template with files would read
+/// and write below the scripts folder at that path. A template with no files writes none: the door
+/// judges its key.
+fn check_key(key: &str, t: &Template) -> Result<(), String> {
+    if !t.files.is_empty() && Key::parse(key).is_err() {
+        return Err(format!(
+            "{key:?} is not a key; give lowercase letters, digits and hyphens"
+        ));
+    }
+    Ok(())
+}
+
+/// Refuse, before anything is written: a key that is no key (it would build a path out of the
+/// scripts folder); a link among the folders the copy goes through, `.codescout` down to the folder
+/// of the tests, whatever it points at (outside the repository the copy would write there, inside it
+/// into the scripts of another box); and a file that exists where a copy would write one. A
+/// template with no files writes none: the door judges its key.
+fn check_destinations(root: &Path, key: &str, t: &Template) -> Result<(), String> {
+    if t.files.is_empty() {
+        return Ok(());
+    }
+    check_key(key, t)?;
+    let scripts = names::scripts_dir(root, Some(key));
+    for file in &t.files {
+        let dest = scripts.join(&file.rel);
+        let below = dest.strip_prefix(root).unwrap_or(&dest);
+        let mut at = root.to_path_buf();
+        for part in below.parent().into_iter().flat_map(Path::components) {
+            at.push(part);
+            if at
+                .symlink_metadata()
+                .is_ok_and(|m| m.file_type().is_symlink())
+            {
+                return Err(format!(
+                    "{} is a link, and the copy would write through it; replace the link with the folder itself",
+                    rel_of(root, &at)
+                ));
+            }
+        }
+    }
+    match t
+        .files
+        .iter()
+        .map(|f| scripts.join(&f.rel))
+        .find(|dest| dest.symlink_metadata().is_ok())
+    {
+        Some(dest) => Err(format!(
+            "{} already exists; give another key",
+            rel_of(root, &dest)
+        )),
+        None => Ok(()),
+    }
+}
+
+/// Refuse a make of a box whose folder holds anything, as the door does (its rule: a collection
+/// folder that already holds files is refused). A repeat of a make would otherwise copy, be
+/// refused by the door and undo, and its remedy would lead an agent to move the verbs of the box
+/// that is there. Only a template with files asks: the door answers for the others.
+fn check_box_is_free(root: &Path, key: &str, rel_path: &str, t: &Template) -> Result<(), String> {
+    if t.files.is_empty() {
+        return Ok(());
+    }
+    let Some(dir) = Path::new(rel_path).parent() else {
+        return Ok(());
+    };
+    let path = root.join(dir);
+    let taken = match path.symlink_metadata() {
+        Err(_) => false,
+        Ok(m) if m.is_dir() => std::fs::read_dir(&path).map_or(true, |mut e| e.next().is_some()),
+        Ok(_) => true,
+    };
+    if taken {
+        return Err(format!(
+            "the box {key} exists ({} holds files); give another key",
+            dir.display()
+        ));
+    }
+    Ok(())
+}
+
+/// Make `dir` and the folders above it that are missing, noting each one made in `made`.
+fn make_dirs(dir: &Path, made: &mut Vec<PathBuf>) -> std::io::Result<()> {
+    let mut missing = Vec::new();
+    let mut at = dir;
+    while at.symlink_metadata().is_err() {
+        missing.push(at.to_path_buf());
+        match at.parent() {
+            Some(parent) => at = parent,
+            None => break,
+        }
+    }
+    for folder in missing.into_iter().rev() {
+        std::fs::create_dir(&folder)?;
+        made.push(folder);
+    }
+    Ok(())
+}
+
+/// Copy the verbs and the tests of `t` into the scripts folder of the box `key`, as new files.
+/// A copy that fails removes what it wrote, and returns the reason (with the paths the undo could
+/// not remove, when there are any).
+fn copy_bundle(root: &Path, key: &str, t: &Template) -> Result<Copied, String> {
+    let scripts = names::scripts_dir(root, Some(key));
+    let mut copied = Copied::default();
+    for file in &t.files {
+        let dest = scripts.join(&file.rel);
+        let wrote = dest
+            .parent()
+            .map_or(Ok(()), |dir| make_dirs(dir, &mut copied.dirs))
+            .and_then(|()| {
+                let mut out = std::fs::OpenOptions::new()
+                    .write(true)
+                    .create_new(true)
+                    .open(&dest)?;
+                copied.files.push(dest.clone());
+                out.write_all(&file.bytes)
+            });
+        if let Err(e) = wrote {
+            let left = copied.undo();
+            let reason = format!(
+                "cannot copy {} to {}: {e}; fix that path and run it again",
+                file.rel,
+                rel_of(root, &dest)
+            );
+            return Err(with_leftovers(reason, root, &left));
+        }
+    }
+    Ok(copied)
+}
+
+/// The most files a bundle leaves out that the answer names.
+const LEFT_OUT_SHOWN: usize = 5;
+
+/// The note about the files of the bundle that are neither a verb nor a test, at most
+/// [`LEFT_OUT_SHOWN`] of them named; `None` when there are none.
+fn left_out_note(left_out: &[String]) -> Option<String> {
+    if left_out.is_empty() {
+        return None;
+    }
+    Some(format!(
+        "not copied, neither a verb nor a test: {}",
+        named(left_out)
+    ))
+}
+
+/// The `doc` door call of the make: write the readme of the box (and its catalog row).
+async fn through_the_door(root: &Path, input: &Value) -> Result<(), String> {
     let opts = crate::cli::CommonOpts {
-        project: Some(root.clone()),
+        project: Some(root.to_path_buf()),
         json: false,
         no_color: true,
     };
@@ -444,6 +773,47 @@ async fn make(args: &BoxArgs, cwd: &Path, json: bool) -> Result<Outcome, String>
             .unwrap_or(answer.stdout);
         return Err(error);
     }
+    Ok(())
+}
+
+/// The make itself. `Err` is the reason of a refusal, before or after the door. The order keeps a
+/// make from leaving half a box: everything is read and checked first, the verbs and tests are
+/// copied next, and the readme goes through the door last, so a refusal of the door is undone by
+/// removing the copies.
+async fn make(args: &BoxArgs, cwd: &Path, json: bool) -> Result<Outcome, Refusal> {
+    // Before the project and the template are looked up: a `--project` among the template's
+    // arguments is refused with where it goes, wherever the make would have failed first.
+    if has_project_flag(&args.args) {
+        return Err(project_placement_refusal(PARSE_FLAGS).into());
+    }
+    let root = super::project_root(args, cwd).map_err(|e| format!("{e:#}"))?;
+    let given = args.verb.as_deref().ok_or("`new` needs a template name")?;
+    let template = resolve(given, cwd, &root)?;
+    let name = template.name.as_str();
+    let (new_args, mut notes) = parse_args(&args.args)?;
+    let (key, input) = door_input(&template, &new_args)?;
+    let rel_path = input["rel_path"].as_str().unwrap_or_default().to_string();
+    check_key(&key, &template)?;
+    check_box_is_free(&root, &key, &rel_path, &template)?;
+    check_destinations(&root, &key, &template)?;
+    let copied = copy_bundle(&root, &key, &template)?;
+    if let Err(reason) = through_the_door(&root, &input).await {
+        let left = copied.undo();
+        let reason = with_leftovers(reason, &root, &left);
+        return Err(Refusal {
+            key_space_hint: names_a_template_file(&reason),
+            reason,
+        });
+    }
+    let written: Vec<String> = copied.files.iter().map(|f| rel_of(&root, f)).collect();
+    let verbs = templates::verbs(&template);
+    if template.version_defaulted {
+        notes.push(format!(
+            "the template {name} has no version; taken as {}",
+            template.version
+        ));
+    }
+    notes.extend(left_out_note(&template.left_out));
     // The key gate reads the key-space file from the index, so a change of it that is not
     // committed yet goes into the commit of the box.
     let also_commit: Vec<&str> = if key_space_uncommitted(&root) {
@@ -457,6 +827,10 @@ async fn make(args: &BoxArgs, cwd: &Path, json: bool) -> Result<Outcome, String>
     let from_root = std::fs::canonicalize(cwd).is_ok_and(|c| c == root);
     let stdout = if json {
         let mut v = json!({"done": true, "key": key, "rel_path": rel_path, "template": name});
+        if !verbs.is_empty() {
+            v["verbs"] = json!(verbs);
+            v["files"] = json!(written);
+        }
         if !also_commit.is_empty() {
             v["also_commit"] = json!(also_commit);
         }
@@ -465,8 +839,17 @@ async fn make(args: &BoxArgs, cwd: &Path, json: bool) -> Result<Outcome, String>
         }
         format!("{v}\n")
     } else {
+        // A path with a control character (a unix file name may hold one) is never printed raw:
+        // the commit line names the folder of the copy instead.
+        let commit_files: Vec<String> = if written.iter().any(|p| p.chars().any(char::is_control)) {
+            vec![rel_of(&root, &names::scripts_dir(&root, Some(&key)))]
+        } else {
+            written.clone()
+        };
         let paths = std::iter::once(rel_path.as_str())
+            .chain(commit_files.iter().map(String::as_str))
             .chain(also_commit.iter().copied())
+            .map(|p| quoted_root(Path::new(p)))
             .collect::<Vec<_>>()
             .join(" ");
         let git = if from_root {
@@ -474,14 +857,31 @@ async fn make(args: &BoxArgs, cwd: &Path, json: bool) -> Result<Outcome, String>
         } else {
             format!("git -C {}", quoted_root(&root))
         };
+        let copy_line = if verbs.is_empty() {
+            String::new()
+        } else {
+            let scripts = names::scripts_dir(&root, Some(&key));
+            format!(
+                "copied:     {} {} and their tests to {}/\n",
+                if verbs.len() == 1 { "verb" } else { "verbs" },
+                verbs
+                    .iter()
+                    .map(|v| visible(v))
+                    .collect::<Vec<_>>()
+                    .join(", "),
+                rel_of(&root, &scripts)
+            )
+        };
         format!(
             concat!(
                 "created {rel} from template {name}\n",
+                "{copy}",
                 "open it:    codescout box {key}\n",
                 "commit it:  {git} add {paths}\n",
                 "            {git} commit -m \"docs(trackers): the box {key}, made from the template {name}\" -- {paths}\n",
             ),
             rel = rel_path,
+            copy = copy_line,
             name = name,
             key = key,
             paths = paths,
@@ -490,7 +890,7 @@ async fn make(args: &BoxArgs, cwd: &Path, json: bool) -> Result<Outcome, String>
     };
     Ok(super::read::with_notes(
         Outcome { code: 0, stdout },
-        &parse_notes,
+        &notes,
         json,
     ))
 }
@@ -658,16 +1058,16 @@ mod tests {
             )
         };
         assert!(names_a_template_file(&door(
-            ".codescout/templates/notes.md"
+            ".codescout/templates/notes/readme.md"
         )));
         assert!(names_a_template_file(&door(
-            "docs/notes.md, .codescout/templates/notes.md"
+            "docs/notes.md, .codescout/templates/notes/readme.md"
         )));
         assert!(names_a_template_file(&door(
-            "\".codescout/templates/notes.md\""
+            "\".codescout/templates/notes/readme.md\""
         )));
         assert!(!names_a_template_file(&door(
-            "foo/.codescout/templates/notes.md"
+            "foo/.codescout/templates/notes/readme.md"
         )));
         assert!(!names_a_template_file(&door("docs/notes.md")));
         assert!(!names_a_template_file(
@@ -822,7 +1222,7 @@ mod tests {
         );
     }
 
-    /// The text list shows a file name with its control characters written out: one line each.
+    /// The text list shows a folder name with its control characters written out: one line each.
     /// The JSON list keeps the raw name, and serde escapes it.
     #[cfg(unix)]
     #[test]
@@ -830,13 +1230,14 @@ mod tests {
         let dir = tempfile::tempdir().unwrap();
         let t = dir.path().join(TEMPLATES_DIR);
         std::fs::create_dir_all(&t).unwrap();
-        let file = "bad\nname\u{1b}[31m.md";
-        std::fs::write(t.join(file), "no frontmatter\n").unwrap();
+        let file = "bad\nname\u{1b}[31m";
+        std::fs::create_dir_all(t.join(file)).unwrap();
+        std::fs::write(t.join(file).join("readme.md"), "no frontmatter\n").unwrap();
         let text = list(dir.path(), false).stdout;
         let broken: Vec<&str> = text.lines().filter(|l| l.starts_with("broken")).collect();
         assert_eq!(broken.len(), 1, "{text:?}");
         assert!(
-            broken[0].starts_with("broken: bad\\nname\\u{1b}[31m.md: "),
+            broken[0].starts_with("broken: bad\\nname\\u{1b}[31m/: "),
             "{text:?}"
         );
         assert!(!text.contains('\u{1b}'), "{text:?}");
@@ -846,7 +1247,7 @@ mod tests {
             "{text:?}"
         );
         let json: Value = serde_json::from_str(&list(dir.path(), true).stdout).unwrap();
-        assert_eq!(json["broken"][0]["file"], file);
+        assert_eq!(json["broken"][0]["entry"], format!("{file}/"));
     }
 
     #[test]
@@ -864,6 +1265,7 @@ mod tests {
                 "help",
                 "new",
                 "scratch",
+                "tests",
                 "timeline"
             ]
         );
@@ -895,5 +1297,282 @@ mod tests {
         assert!(door_input(&scratch, &other)
             .unwrap_err()
             .contains("scratch"));
+    }
+
+    fn with_files(rels: &[&str]) -> Template {
+        let mut t = worklog();
+        t.files = rels
+            .iter()
+            .map(|rel| templates::BundleFile {
+                rel: rel.to_string(),
+                bytes: format!("bytes of {rel}\n").into_bytes(),
+            })
+            .collect();
+        t
+    }
+
+    #[test]
+    fn door_input_writes_the_template_version() {
+        let (_, v) = door_input(&worklog(), &args_of(Some("k"), "T")).unwrap();
+        assert_eq!(v["extra"]["template_version"], 1);
+        let mut t = worklog();
+        t.version = 3;
+        let (_, v) = door_input(&t, &args_of(Some("k"), "T")).unwrap();
+        assert_eq!(v["extra"]["template_version"], 3);
+        assert!(v["extra"].get("version").is_none());
+    }
+
+    #[test]
+    fn is_path_tells_a_path_from_a_name() {
+        assert!(!is_path("recon"));
+        assert!(!is_path("worklog"));
+        for path in [
+            "./recon",
+            "../x/recon",
+            "/abs/recon",
+            "t/recon/",
+            ".hidden",
+            ".",
+        ] {
+            assert!(is_path(path), "{path}");
+        }
+    }
+
+    #[test]
+    fn a_remedy_is_added_only_when_the_reason_has_none() {
+        assert_eq!(with_remedy("no lifetime", "fix it"), "no lifetime; fix it");
+        assert_eq!(
+            with_remedy("a folder; move it to x/readme.md", "fix it"),
+            "a folder; move it to x/readme.md"
+        );
+    }
+
+    #[test]
+    fn the_files_a_bundle_leaves_out_are_named_five_at_a_time() {
+        assert_eq!(left_out_note(&[]), None);
+        let names: Vec<String> = (1..=5).map(|n| format!("f{n}")).collect();
+        assert_eq!(
+            left_out_note(&names[..2]).unwrap(),
+            "not copied, neither a verb nor a test: f1, f2"
+        );
+        assert_eq!(
+            left_out_note(&names).unwrap(),
+            "not copied, neither a verb nor a test: f1, f2, f3, f4, f5"
+        );
+        let mut more = names.clone();
+        more.push("f6\nx".into());
+        more.push("f7".into());
+        assert_eq!(
+            left_out_note(&more).unwrap(),
+            "not copied, neither a verb nor a test: f1, f2, f3, f4, f5 and 2 more"
+        );
+        more.truncate(6);
+        assert!(left_out_note(&more).unwrap().ends_with("and 1 more"));
+    }
+
+    #[test]
+    fn copy_bundle_writes_the_files_and_undo_removes_them_and_the_folders_it_made() {
+        let dir = tempfile::tempdir().unwrap();
+        let t = with_files(&["note.py", "tests/test_note.py"]);
+        let copied = copy_bundle(dir.path(), "recon", &t).unwrap();
+        let scripts = dir.path().join(".codescout/scripts/recon");
+        assert_eq!(
+            std::fs::read(scripts.join("note.py")).unwrap(),
+            b"bytes of note.py\n"
+        );
+        assert_eq!(
+            std::fs::read(scripts.join("tests/test_note.py")).unwrap(),
+            b"bytes of tests/test_note.py\n"
+        );
+        assert_eq!(copied.files.len(), 2);
+        copied.undo();
+        assert!(
+            !dir.path().join(".codescout").exists(),
+            "every folder it made is gone"
+        );
+        assert!(dir.path().exists());
+    }
+
+    #[test]
+    fn undo_leaves_the_folders_and_the_files_that_were_there_before() {
+        let dir = tempfile::tempdir().unwrap();
+        let scripts = dir.path().join(".codescout/scripts/recon");
+        std::fs::create_dir_all(&scripts).unwrap();
+        std::fs::write(scripts.join("keep.py"), "keep").unwrap();
+        let t = with_files(&["note.py", "tests/test_note.py"]);
+        let copied = copy_bundle(dir.path(), "recon", &t).unwrap();
+        assert_eq!(copied.dirs, [scripts.join("tests")]);
+        copied.undo();
+        assert_eq!(std::fs::read(scripts.join("keep.py")).unwrap(), b"keep");
+        assert!(!scripts.join("note.py").exists() && !scripts.join("tests").exists());
+        // A folder the make made that another file entered since is not removed.
+        let t = with_files(&["tests/test_x.py"]);
+        let copied = copy_bundle(dir.path(), "recon", &t).unwrap();
+        std::fs::write(scripts.join("tests/other.py"), "other").unwrap();
+        copied.undo();
+        assert!(scripts.join("tests/other.py").is_file());
+        assert!(!scripts.join("tests/test_x.py").exists());
+    }
+
+    #[test]
+    fn a_copy_that_fails_removes_what_it_copied() {
+        let dir = tempfile::tempdir().unwrap();
+        let scripts = dir.path().join(".codescout/scripts/recon");
+        std::fs::create_dir_all(&scripts).unwrap();
+        // A file stands where the folder `tests` must go: the second file cannot be written.
+        std::fs::write(scripts.join("tests"), "a file").unwrap();
+        let t = with_files(&["note.py", "tests/test_note.py"]);
+        let err = copy_bundle(dir.path(), "recon", &t).unwrap_err();
+        assert!(err.contains("; ") && !err.contains('\n'), "{err}");
+        assert!(
+            !scripts.join("note.py").exists(),
+            "the first copy is undone"
+        );
+        assert_eq!(std::fs::read(scripts.join("tests")).unwrap(), b"a file");
+    }
+
+    #[test]
+    fn a_copy_never_overwrites_a_file() {
+        let dir = tempfile::tempdir().unwrap();
+        let scripts = dir.path().join(".codescout/scripts/recon");
+        std::fs::create_dir_all(&scripts).unwrap();
+        std::fs::write(scripts.join("note.py"), "mine").unwrap();
+        let err = copy_bundle(dir.path(), "recon", &with_files(&["note.py"])).unwrap_err();
+        assert!(err.contains("note.py"), "{err}");
+        assert_eq!(std::fs::read(scripts.join("note.py")).unwrap(), b"mine");
+    }
+
+    #[test]
+    fn the_destinations_are_checked_before_anything_is_written() {
+        let dir = tempfile::tempdir().unwrap();
+        let t = with_files(&["note.py", "tests/test_note.py"]);
+        assert!(check_destinations(dir.path(), "recon", &t).is_ok());
+        let scripts = dir.path().join(".codescout/scripts/recon");
+        std::fs::create_dir_all(scripts.join("tests")).unwrap();
+        std::fs::write(scripts.join("tests/test_note.py"), "mine").unwrap();
+        let err = check_destinations(dir.path(), "recon", &t).unwrap_err();
+        assert!(
+            err.contains(".codescout/scripts/recon/tests/test_note.py") && err.contains("; "),
+            "{err}"
+        );
+        // A key that is no key is refused before a path is built from it.
+        let err = check_destinations(dir.path(), "../out", &t).unwrap_err();
+        assert!(err.contains("not a key") && err.contains("; "), "{err}");
+        assert!(check_destinations(dir.path(), "../out", &worklog()).is_ok());
+    }
+
+    #[test]
+    fn the_origin_of_a_bundle_given_by_path_has_a_name() {
+        assert_eq!(origin_name(Origin::Path), "path");
+    }
+
+    #[test]
+    fn undo_returns_the_paths_it_could_not_remove_and_not_the_ones_already_gone() {
+        let dir = tempfile::tempdir().unwrap();
+        let gone = dir.path().join("gone.py");
+        let kept_dir = dir.path().join("kept");
+        std::fs::create_dir_all(kept_dir.join("inner")).unwrap();
+        // A folder where a file was copied (`remove_file` fails on it), and a file where a folder
+        // was made (`remove_dir` fails on it): neither can be removed, whatever the user.
+        let not_a_file = dir.path().join("really-a-folder");
+        std::fs::create_dir_all(&not_a_file).unwrap();
+        let not_a_dir = dir.path().join("really-a-file");
+        std::fs::write(&not_a_dir, "x").unwrap();
+        let copied = Copied {
+            files: vec![gone, not_a_file.clone()],
+            // A folder that another file entered is no failure; a folder already gone is none.
+            dirs: vec![
+                kept_dir.clone(),
+                not_a_dir.clone(),
+                dir.path().join("no-folder"),
+            ],
+        };
+        let mut left = copied.undo();
+        left.sort();
+        let mut want = vec![not_a_file, not_a_dir];
+        want.sort();
+        assert_eq!(left, want);
+        assert!(kept_dir.join("inner").is_dir());
+    }
+
+    #[test]
+    fn a_refusal_names_the_paths_the_undo_left_in_one_clause() {
+        let root = Path::new("/r");
+        let reason = "the door said no; fix it".to_string();
+        assert_eq!(
+            with_leftovers(reason.clone(), root, &[]),
+            "the door said no; fix it"
+        );
+        let left: Vec<PathBuf> = (1..=7)
+            .map(|n| root.join(format!(".codescout/f{n}")))
+            .collect();
+        assert_eq!(
+            with_leftovers(reason.clone(), root, &left[..2]),
+            "the door said no; fix it; also remove .codescout/f1, .codescout/f2 by hand"
+        );
+        let text = with_leftovers(reason, root, &left);
+        assert!(
+            text.ends_with(".codescout/f5 and 2 more by hand") && !text.contains("f6"),
+            "{text}"
+        );
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn a_link_among_the_folders_of_the_copy_is_refused_wherever_it_points() {
+        use std::os::unix::fs::symlink;
+        let t = with_files(&["note.py", "tests/test_note.py"]);
+        // Each level, and a link to another folder of the repository as well as to one outside.
+        for (level, link_rel) in [
+            ("codescout", ".codescout"),
+            ("scripts", ".codescout/scripts"),
+            ("key", ".codescout/scripts/recon"),
+            ("tests", ".codescout/scripts/recon/tests"),
+        ] {
+            for outside in [true, false] {
+                let repo = tempfile::tempdir().unwrap();
+                let away = tempfile::tempdir().unwrap();
+                let target = if outside {
+                    away.path().to_path_buf()
+                } else {
+                    repo.path().join("elsewhere")
+                };
+                std::fs::create_dir_all(&target).unwrap();
+                let link = repo.path().join(link_rel);
+                std::fs::create_dir_all(link.parent().unwrap()).unwrap();
+                symlink(&target, &link).unwrap();
+                let err = check_destinations(repo.path(), "recon", &t).unwrap_err();
+                assert!(
+                    err.contains(&format!("{link_rel} is a link"))
+                        && err.contains("; replace the link with the folder itself")
+                        && !err.contains('\n'),
+                    "{level} outside={outside}: {err}"
+                );
+                assert_eq!(std::fs::read_dir(&target).unwrap().count(), 0, "{level}");
+            }
+        }
+        // A real folder at each level is no link.
+        let repo = tempfile::tempdir().unwrap();
+        std::fs::create_dir_all(repo.path().join(".codescout/scripts/recon/tests")).unwrap();
+        assert!(check_destinations(repo.path(), "recon", &t).is_ok());
+    }
+
+    #[test]
+    fn a_box_folder_that_holds_anything_is_refused_and_an_empty_or_absent_one_is_not() {
+        let dir = tempfile::tempdir().unwrap();
+        let rel = "docs/trackers/streams/recon/readme.md";
+        let t = with_files(&["note.py", "tests/test_note.py"]);
+        assert!(check_box_is_free(dir.path(), "recon", rel, &t).is_ok());
+        let folder = dir.path().join("docs/trackers/streams/recon");
+        std::fs::create_dir_all(&folder).unwrap();
+        assert!(check_box_is_free(dir.path(), "recon", rel, &t).is_ok());
+        std::fs::write(folder.join("readme.md"), "x").unwrap();
+        let err = check_box_is_free(dir.path(), "recon", rel, &t).unwrap_err();
+        assert!(
+            err.starts_with("the box recon exists") && err.ends_with("; give another key"),
+            "{err}"
+        );
+        // A template with no files leaves the answer to the door.
+        assert!(check_box_is_free(dir.path(), "recon", rel, &worklog()).is_ok());
     }
 }

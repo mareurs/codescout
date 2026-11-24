@@ -230,7 +230,7 @@ write the regression test named in § Tests added.
 
 ## References
 
-- `docs/trackers/statement-validity-session-log.md` — F-9, the Project Status carrier work
+- `docs/trackers/archive/statement-validity-session-log.md` — F-9, the Project Status carrier work
   that surfaced this
 - `src/server.rs:5979` — `post_compact_rearms_guide_hints`, the sibling that behaves correctly
 - `docs/issues/archive/2026-06-14-get-guide-reinjects-on-mcp-restart.md` — the bug that

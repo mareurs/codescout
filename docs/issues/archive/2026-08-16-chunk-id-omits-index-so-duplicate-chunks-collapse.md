@@ -167,4 +167,4 @@ reproduction.
 - `src/retrieval/sync.rs:77` — `chunk_id`
 - `src/retrieval/qdrant.rs:28` — `chunk_id_to_point_id`
 - `src/retrieval/code_store.rs:464` — last-wins semantics in the test double
-- `docs/trackers/retrieval-benchmark.md` — the corpus this was measured on
+- `docs/trackers/archive/retrieval-benchmark.md` — the corpus this was measured on

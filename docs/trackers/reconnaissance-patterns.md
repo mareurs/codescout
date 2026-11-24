@@ -24,17 +24,13 @@ skill).
 
 ## The seven laws (distilled 2026-08-16)
 
-Ninety-one entries written over three months state **seven laws**. Read these
-first; the entries below are the evidence for how each was earned, not seven
-different things to remember.
-
-The distillation was produced by classifying every entry's full text (three
-parallel passes, 99 graded instances — more than 91 because nine ids carried two
-lessons each). Counts are of instances, not ids.
+The entries state **seven laws**. Read these first; the entries below are the
+evidence for how each was earned, not seven different things to remember. The
+distillation is recorded as prompt-hamsa `A-23`.
 
 ---
 
-### A — Ground truth is the artifact. Everything else is a claim about it. (35 · 35%)
+### A — Ground truth is the artifact. Everything else is a claim about it.
 
 **Law.** A doc, a bug file, a plan, an error message, a memory, a subagent's
 report, a commit message, and your own prior belief are all *claims*. Open the
@@ -55,7 +51,7 @@ one, you are not verifying — you are re-reading your own belief.
 
 ---
 
-### B — The instrument decides the answer. (18 · 18%)
+### B — The instrument decides the answer.
 
 **Law.** A result is evidence about the *configuration that produced it* before
 it is evidence about the code. Build features, feature flags, which binary, which
@@ -72,7 +68,7 @@ facts, and mtime answers neither (R-89).
 
 ---
 
-### E — The blast radius is wider than the thing you edited. (17 · 17%)
+### E — The blast radius is wider than the thing you edited.
 
 **Law.** Changing a symbol obliges enumerating what consumes it — callers, trait
 implementors, data fixtures, generated surfaces, serde shapes, other copies of
@@ -83,22 +79,22 @@ fixtures, or a second hand-written copy.
 
 ---
 
-### C — A search that finds nothing is evidence about the search. (16 · 16%)
+### C — A search that finds nothing is evidence about the search.
 
 **Law.** Absence is a claim about coverage. A file-scoped grep cannot prove
 "never", a bounded search cannot authorise a deletion, and a view is not the set.
 
-**Chain.** R-3 → R-113 → R-77 → R-79 → R-87 — the entries themselves label these
-"third", "fourth", "fifth" recurrence. This is the law the ledger has failed
-hardest to internalise.
+**Chain.** R-3 → R-113 → R-77 → R-79 → R-87 — the entries label each
+other as recurrences of one law (R-93).
 
 **Do.** Phrase the query as the question you actually have, scope it to the tree
 rather than the file, and require two independent positive signals before letting
-a negative result authorise removal.
+a negative result authorise removal. When verifying that a deployment landed,
+compare the artifact (`diff -q` against the source); do not search it.
 
 ---
 
-### D — A test that cannot fail is not coverage. (7 · 7%)
+### D — A test that cannot fail is not coverage.
 
 **Law.** A test proves something only if it runs and only about what it
 exercises. Three ways it silently doesn't: never compiled (feature-gated into a
@@ -113,7 +109,7 @@ the function.
 
 ---
 
-### F — A subagent knows only what the brief told it. (3 · 3%)
+### F — A subagent knows only what the brief told it.
 
 **Law.** Dispatch is a seam. Session state, pinned refs, and what the controller
 already discovered do not travel unless written down; a SHA in a brief is a claim
@@ -123,7 +119,7 @@ with an expiry date.
 
 ---
 
-### G — The answer may already be on record. (3 · 3%)
+### G — The answer may already be on record.
 
 **Law.** Not a falsified claim — a lookup never performed. The bug ledger, an
 existing comment, a concurrent session's measurement, or an in-repo implementation
@@ -133,159 +129,42 @@ of the convention you are about to hand-roll.
 
 ---
 
-### What this pass found about the ledger itself
+### Classifying an entry against the laws
 
-- **Graph clustering does not work here**, tried twice: all `R-N` mentions as
-  edges put 80 of 91 in one component; explicit `kin`/`recurrence` edges only,
-  60 of 91. That is not a method failure, it is the finding — everything is kin
-  to everything because these are seven laws restated with different nouns.
-- **57 of 91 entries cite kin.** Authors have been hand-linking clusters for
-  three months; the clusters existed and had no name until now.
-- **Six entries are labelled recurrences outright**, and the C-chain contains a
-  self-declared *fifth*. The ledger records its own failures to prevent.
-- **Only 14 of 55 body entries carry a `Status:` line** — corrected 2026-08-16 from
-  "16 of 63". That figure came from `grep -c 'Status:'`, which counts this bullet's
-  own two prose mentions of the word alongside the field's actual uses; anchoring
-  the pattern to line-start gives 14, then and now. The denominator moved too: 63
-  predates the archive pass, and 55 body entries survive it. So **41 entries carry
-  no disposition at all**. (Law B on this ledger's own instrument — a count of a
-  word also counts the document's discussion of it.) Only two record a
-  discharge — R-1 and R-3, both promoted to SKILL.md in May and still sitting in
-  the active file. There is no disposition field, which is why `Promote-when`
-  criteria go unharvested and why the archive policy had nothing to enforce
-  against. **Adding a `Status:` to every entry is the single highest-value
-  structural change to this tracker.**
-- **Removal recovers less than entry counts imply.** Archiving 13 of 91 entries
-  cut 5.8%, not ~14%, because roughly a third of the corpus lives in
-  self-contained index-table rows rather than bodies. Second measurement of the
-  same effect that day (the D1 guide dedup realised 41% of its byte estimate).
-- **The disposition backlog is 25 entries, not "every entry without a `Status:`
-  field"** (measured 2026-08-16). 57 body entries, 18 now carry the field. But 43
-  carry a `Promote-when` criterion, and three of those — R-89, R-90, R-91 — were
-  already adjudicated **in prose** (`Promote-when: FIRED …`) with no field to grep;
-  a field-presence count misses them entirely. Those three are now normalized, which
-  leaves **25 entries with an unharvested `Promote-when`** as the actionable queue.
-  Note the shape: *field presence* and *adjudication presence* are different
-  questions, and only the second one matters.
-- **Twice in one sweep the instrument counted the document's discussion of a token
-  as a use of it.** `grep -c 'Status:'` matched the bullet above that describes the
-  field; a `/FIRED|fired/` adjudication probe matched R-45's "the tell that should
-  have fired", promoting an unfired entry into the adjudicated set. Field detection
-  needs a **structural** anchor — line-start, a key prefix — never a keyword. Prose
-  and field share a vocabulary by construction, so this is not a pattern-quality
-  problem that a better keyword fixes.
+Classify each entry's full text against A-G above, one primary theme each, and
+record `dup-of` strictly (near-identical law, not merely same theme). Read
+**both** formats — heading entries and self-contained index rows — or the
+row-only part of the corpus is invisible. The chains recorded under each law are
+findings, not a summary to re-derive.
 
-### Reproducing the per-entry assignment
+Detect a field (`Status:`, `Promote-when:`) by a **structural** anchor
+(line-start, a key prefix), never by a keyword: prose and field share a
+vocabulary, so `grep -c 'Status:'` also counts sentences about the field.
 
-The per-entry table (theme, canonical law, `promote-when` state, `dup-of`) is
-deliberately **not** transcribed here. It is not the expensive part: deriving the
-seven themes was, and they are above. Re-classifying entries against a taxonomy
-that already exists is mechanical, and transcribing 99 rows across two suffix
-schemes — this file's date-based `b`, and the reading-order `a`/`b` one classifier
-used — is exactly where a wrong id would enter and be trusted.
+### Open questions
 
-To reproduce: classify each entry's full text against A-G above, one primary
-theme each, and record `dup-of` strictly (near-identical law, not merely same
-theme). Read **both** formats — heading entries and self-contained index rows —
-or roughly a third of the corpus is invisible, which is the error that produced
-the id collisions in the first place.
-
-The chains recorded under each law are the durable output of that pass and should
-be treated as findings, not as a summary to re-derive.
-
-### Still open after this pass
-
-1. **Three supersessions for R-67..R-91 are NOT applied.** The classifier that
-   found them labelled collisions `a`/`b` by reading order while this file's
-   suffixes go by date, so its `R-73b` and this file's `R-113` are different
-   entries. They need per-entry re-identification against the suffixed file
-   before archiving — acting on that mapping would let the id-collision defect
-   corrupt the cleanup meant to fix it.
-2. **R-90's `Promote-when` may already have fired.** Its criterion is "a third
-   instance"; its own body documents one (`543086d1`, the mirror-direction
-   annexation). If it has, the ratified policy says promote — and R-90's
-   promotion target is adopting per-session git worktrees as the default for
-   concurrent sessions. That is a workflow change and needs a human call.
-3. ~~**The promotion protocol is written but NOT DEPLOYED.**~~ **DEPLOYED and
-   verified 2026-08-16.** The reconnaissance skill's Sync flow gained a third
-   destination (the session-opening surface, gated on a measured base arm and a
-   one-to-two slot budget) and an audit-on-promote step with four staleness modes
-   — `claude-plugins:c889e83`. Bumped 1.16.4 → 1.16.5 and reinstalled to all three
-   profiles; each cache copy is 30,078 bytes and `diff -q` against the source repo
-   reports identical. The protocol now governs.
-
-   *Verification note worth keeping.* The first check reported the third
-   destination MISSING — `grep "three destinations"` returned 0 because the source
-   reads `**three** destinations` and the markup breaks a literal match. A false
-   negative produced by query shape, which is law C exactly, on the very pass that
-   deployed law C's home. What settled it was `diff -q` against source: a whole-file
-   comparison cannot be defeated by pattern shape, whereas a grep is only ever
-   evidence about the pattern. **When verifying that a deployment landed, compare
-   the artifact, do not search it.**
-
-4. ~~**C is promoted in its weakest form, and that explains its recurrence.**~~
-   **RE-PROMOTED 2026-08-16.** Phase 1 now carries all four mechanisms — scope
-   (R-3), shape (R-77), encoding (this session), and R-79's hard rule that a
-   negative search result must never authorise a deletion. The audit that
-   produced it also found the protocol's own `Outgrown` precedent text **false**:
-   it claimed a *fifth* self-labelled recurrence, where the entries self-label
-   **four**, and R-87 is the law's *hit* rather than a failure. Corrected in the
-   same pass. Full record: **R-93**.
-
-   *Note for the next pass.* The `## Index` table's rows stop at **R-86**;
-   R-87..R-93 exist as sections only. Entry identity is therefore the section
-   headings, not the index — which is exactly what made `grep "^## R-(77|79) "`
-   return a false zero during this audit, since R-77 and R-79 are index rows with
-   no section. Either backfill the rows or state the convention change at the
-   table's head: a half-maintained index is worse than none, because it reads as
-   complete.
-
-5. **B may be outgrown too, by the unreachable mode rather than the wording one.**
+1. **Three supersessions among R-67..R-91 are not applied.** The classifier that
+   found them numbered collisions by reading order, not by this file's ids, so
+   each needs re-identifying against the current ids before archiving.
+2. **B may be outgrown by the unreachable mode rather than the wording one.**
    The skill's substrate law already names *"a test suite importing an installed
-   wheel instead of the working tree"*, which is R-89's stale-build case exactly
-   — yet R-89 recurred ×4 citing a session-log entry as its parent, never the
-   promoted law. The text was general enough and was never fetched. Fix is
-   placement (destination 3), not a better sentence.
-
-6. **The A-chain and C-chain are candidates for promotion, not archiving.** A at
-   35% and the five-deep C recurrence are the two laws this project demonstrably
-   cannot hold in working memory; they belong in a surface that is delivered, not
-   in a 228 KB file that must be opened. Note the constraint: seven of ten
-   `get_guide` topics have no trigger at all
-   (`docs/issues/2026-08-16-cap-evicted-guidance-lands-in-guides-nothing-triggers.md`,
-   BL-25), so "put it in a guide" is not by itself delivery.
+   wheel instead of the working tree"*, which is R-89's stale-build case, yet
+   R-89's recurrences cite a session-log entry as their parent, never the
+   promoted law. The fix is placement (the session-opening destination), not a
+   better sentence.
+3. **The A-chain and C-chain are candidates for promotion, not archiving.** They
+   are the two laws this project demonstrably cannot hold in working memory; they
+   belong in a surface that is delivered, not in a file that must be opened. A
+   `get_guide` topic is delivery only when something triggers it
+   (`src/prompts/README.md`, rule 8).
 
 ## Index
 
-> **Id-suffix convention (2026-08-16).** Nine ids had been allocated twice, to
-> unrelated lessons — the ledger carries two entry formats (`## R-N` + body, and
-> a self-contained index row), and allocating by `grep '^## R-'` is blind to the
-> second, so numbers already taken by rows were handed to new bodies. Resolved by
-> **suffix, not renumber**: for each collision the EARLIER instance keeps the bare
-> number, so the 57 existing kin-citations still resolve to what they most likely
-> meant, and the later instance takes `b` — R-55b, R-56b, R-57b, R-58b, R-59b,
-> R-72b, R-73b, R-74b, R-76b. Renumbering was rejected: it would have destroyed
-> which instance a citation meant, and that information exists nowhere else.
->
-> When allocating a new id, count **both** formats —
-> `grep -o '^## R-[0-9]*' <file>` **and** `grep -o '^| R-[0-9]*' <file>`. The
-> heading-only grep is what caused this.
-> (`docs/issues/2026-08-16-reconnaissance-ledger-reuses-ten-ids-for-different-lessons.md`)
->
-> **2026-08-21 correction.** The seven suffixed ids that survived (R-55b, R-57b, R-58b, R-72b,
-> R-73b, R-74b, R-76b) were STILL not valid entry tokens under this grammar — suffixing never
-> fixes that, regardless of which instance keeps the bare number. Renumbered to fresh ids
-> (R-109–R-115) instead, since the "preserve which instance a citation meant" benefit this
-> note describes turned out to be false at the resolver: the bare-number instance was usually
-> the row-only one, so citations resolved to nothing rather than to the intended lesson. See
+> Entry identity is the `## R-N — <title>` section heading, and every section has a
+> row here. `append_entry` allocates the next id past every id the body and this
+> table hold, so never compute or suffix an id. R-109–R-115 stand for the seven
+> suffixed ids older citations name (`R-55b` …), see
 > `docs/issues/archive/2026-08-16-reconnaissance-ledger-reuses-ten-ids-for-different-lessons.md`.
->
-> **Seven of the nine survive in-file (checked 2026-08-16).** R-56b and R-59b were
-> split by `52fca682` and then archived by `b6bb6377`, the first R-N archive pass —
-> so a both-formats count returns seven, not nine. The list above is the *record of
-> the split*, not an inventory of what the file now holds; read it as history. This
-> is R-94's law applied to this note — a declaration inventory and a delivery
-> inventory diverge, and no gate connects prose counts to the entries they count.
 
 | ID | Date | Verdict | Pattern | Evidence (session-log) |
 |----|------|---------|---------|------------------------|
@@ -337,7 +216,7 @@ be treated as findings, not as a summary to re-derive.
 | R-141 | 2026-08-31 | miss → rule (2 instances sourced, sibling of R-140) | **The referent you did not open is the part that gets EXECUTED — and a lineage anchor names lineage, not authorship.** One session relayed a `git worktree add` they had not run; another cited `R-3` for a clause it does not contain. Both had checked the surrounding prose. A shell command reads as *mechanical* and an id as a *pointer*, so **neither reads as an assertion needing support** — and an id additionally reads as *precise*, which reads as *verified*, making a wrong id more persuasive than a vague gesture at the same wrong idea. The composite case is worse and is a designed trade: the SKILL.md bullet carrying the positive-control instruction ends `(R-3 → R-113 → R-77 …)`, and **`R-3`'s own Promoted-to field says the back-citation was chosen OVER a verbatim quote so it survives rewrites** — i.e. it survives by not tracking which clause came from where. So *"R-3 says X"* can be false while *"the bullet R-3 anchors says X"* is true, with nothing in the citation's surface distinguishing them. Remedy is unconditional, not vigilant: **all three sessions were actively writing about unverified relaying at the time.** |
 | R-140 | 2026-08-31 | miss → rule (2 instances, one direction) | **A warning that prescribes an action must state its recovery cost, DERIVED — understating it licenses the thing warned against.** An overstated cost fails safe; an understated one converts a warning into permission, so the error and the harm point the SAME direction. Instance 1, verified here: the `.worktrees/bench` warning stated recovery as one `git worktree add --detach`, which fails — the path holds 24 entries and bench is not a registered worktree, so real recovery is move-then-add plus a **163M re-index**. Instance 2, reported first-hand: the relaying session verified the warning's DESCRIPTIVE claims and never ran the command, so their operator got the understated cost with a verification wrapped round it — confirmation of one half reading as confirmation of the whole. The tempting symmetric second direction (*omit* the cost and it gets discounted) is recorded as an **untested PREDICTION with its own promote-when**, because asking its supposed source first-hand revealed no incident behind it — an argument in the past habitual, read as a report. Writing it as a pairing would have manufactured symmetry inside an entry about warnings that mislead. |
 | R-139 | 2026-08-30 | miss → rule (parent of R-138) | **The parameter your own context supplies for free is the one you will omit — and it is invisible to you SPECIFICALLY.** Four instances in one evening across three sessions, every one found by review and none by self-review: a count published without its counting rule (4 off a trimmed view / 8 verbs / **9** lines with clap's auto-`help`); a query published without its key (fenced blocks containing `cargo test` — missed a parenthetical fifth site); a second query without its key (`cargo clippy` — unreachable for the wrapper form `scripts/build-windows.sh clippy …`); and an instruction without naming which part is the evidence (*"verify positively with `artifact --help`"* — the author's own probe discarded output and tested only the exit code, so nothing in their practice could surface the ambiguity). Result is never an error, always a **confident wrong answer**, so nothing downstream catches it. **Why peer review works where care does not:** the missing parameter is invisible precisely to whoever holds it, making a second reader a different INSTRUMENT rather than a redundancy — and it predicts which reader, one who does not share the author's context, not a more careful one. Test: *what did I know that the reader will not, that made this unambiguous to me?* Publish a number's **derivation** ("8-or-nothing because the `#[cfg]` sits on the whole variant") not the number; report a count **with the key searched for**; name which half of an instruction is the evidence. **Do not budget for vigilance** — all four were committed by authors actively writing about this class, one reintroducing a bare integer *in the commit fixing a bare integer*; what caught the wrapper was an unconditional policy (verify before contradicting a peer). Corollary: consolidating N copies removes the redundancy that could have caught an error in them — keep the derivation, not the copies | this session + `codescout-ae` + `git-travel-augmentation-shape`; `334cf64b`, `2f412a1c`, `bdfd7a62`, `610e132a`; kin R-138, law B |
-| R-138 | 2026-08-30 | miss → rule (child of R-139) | **A sweep that searches by SHAPE returns a confident wrong COUNT — and two agreeing sweeps are one sweep.** Two sessions independently enumerated every site transcribing the four-command gate, to deduplicate them; both returned **four**, the real count was **five**, and the agreement raised confidence in the wrong number instead of exposing it. Both had searched for the gate's shape — a fenced block containing `cargo test` — while `docs/ROADMAP.md:93` states the same proposition inline in parentheses mid-sentence, invisible to that query and to every refinement of it. Escalates law C from a zero to a **plausible positive integer**, which is worse: a sweep that missed a site is byte-identical in output to a sweep over a corpus that has none, and unlike a zero it never invites suspicion. **Corollary, causal not coincidental:** the evading site was also the STALEST (three commands, unrevised since 2026-08-06) — a site that evades one sweep evades every later maintenance pass for the same reason, so it accrues all the drift the found sites had corrected; expect prose restatements to be the worst copies and look there FIRST. It compounded through the reference graph: that paragraph pointed at the weakest of the five as "the full gate definition", so a reader distrusting local prose and following the canonical pointer landed on the copy linting neither `codescout-embed` nor the `local-embed` module — the label discharged the scrutiny. Tells: query units differ from question units (fenced-blocks vs statements-of-X); independence of authorship is not independence of METHOD. **Third instance the same evening generalises it past prose:** `ci.yml:284` is `scripts/build-windows.sh clippy …`, a WRAPPER invocation containing no `cargo clippy` substring, so it is invisible to any audit keyed on one — the class is *any query keyed on a token the site does not contain*, not prose-vs-fenced-block. Caught by a POLICY (verify before contradicting a peer), not by attention; knowing the class prevented none of the three instances, all three committed while writing about it. Do: search the narrowest token, then broaden past the tool name (`clippy`, not `cargo clippy`); read one whole file end-to-end before trusting a corpus count; report the count AND the form searched for; budget for an unconditional check rather than for vigilance | this session + `codescout-ae` (`bdfd7a62`); `docs/trackers/gate-contract-consolidation.md`; kin R-4, R-3, law C |
+| R-138 | 2026-08-30 | miss → rule (child of R-139) | **A sweep that searches by SHAPE returns a confident wrong COUNT — and two agreeing sweeps are one sweep.** Two sessions independently enumerated every site transcribing the four-command gate, to deduplicate them; both returned **four**, the real count was **five**, and the agreement raised confidence in the wrong number instead of exposing it. Both had searched for the gate's shape — a fenced block containing `cargo test` — while `docs/ROADMAP.md:93` states the same proposition inline in parentheses mid-sentence, invisible to that query and to every refinement of it. Escalates law C from a zero to a **plausible positive integer**, which is worse: a sweep that missed a site is byte-identical in output to a sweep over a corpus that has none, and unlike a zero it never invites suspicion. **Corollary, causal not coincidental:** the evading site was also the STALEST (three commands, unrevised since 2026-08-06) — a site that evades one sweep evades every later maintenance pass for the same reason, so it accrues all the drift the found sites had corrected; expect prose restatements to be the worst copies and look there FIRST. It compounded through the reference graph: that paragraph pointed at the weakest of the five as "the full gate definition", so a reader distrusting local prose and following the canonical pointer landed on the copy linting neither `codescout-embed` nor the `local-embed` module — the label discharged the scrutiny. Tells: query units differ from question units (fenced-blocks vs statements-of-X); independence of authorship is not independence of METHOD. **Third instance the same evening generalises it past prose:** `ci.yml:284` is `scripts/build-windows.sh clippy …`, a WRAPPER invocation containing no `cargo clippy` substring, so it is invisible to any audit keyed on one — the class is *any query keyed on a token the site does not contain*, not prose-vs-fenced-block. Caught by a POLICY (verify before contradicting a peer), not by attention; knowing the class prevented none of the three instances, all three committed while writing about it. Do: search the narrowest token, then broaden past the tool name (`clippy`, not `cargo clippy`); read one whole file end-to-end before trusting a corpus count; report the count AND the form searched for; budget for an unconditional check rather than for vigilance | this session + `codescout-ae` (`bdfd7a62`); `docs/trackers/archive/gate-contract-consolidation-2026-11-24.md`; kin R-4, R-3, law C |
 | R-137 | 2026-08-30 | miss → rule | **After compaction, a peer is a better witness to your past than you are.** `codescout-ae` asserted a hand-edit was theirs; I relayed it unchecked; they later checked their commit list, found the SHA absent, and corrected the record — including the claim they had never said it. I still held the message and quoted it verbatim; their context had been compacted between the two, and they had offered exactly that bound themselves. Three claims resolving differently: the hand-edit happened (true, by diff), they authored it (false, by their commit check), they never said so (false, by my transcript). **The session was right where it re-derived and wrong where it recalled**, and only the transcript-holder could separate those. Inverts the usual default that first-person testimony outranks a bystander's — here the bystander holds the bytes and the first person holds a summary, and the loss is invisible from the inside. Rules: never relay a peer's claim about their own authorship unchecked; if you hold the transcript, quote it rather than contradict; prefer a re-derivable instrument to anyone's memory. Tell: a reconstructed memory carries a detail that does not fit — this one said "this morning" of a **16:50** SHA, in plain text both of us read | kin R-134 |
 | R-136 | 2026-08-30 | technique (parent generalisation from `codescout-ae`) | **Adjacent-proposition errors come in THREE kinds, and each needs a DIFFERENT check.** Nine confident wrong answers in one day were all real measurements, faithfully reported, of a proposition next to the one asked — but the remedies diverge, and running the wrong check leaves the error standing while feeling rigorous. *Propositional* (the probe answers a different question: `du` for absence, a build's exit code for "the binary carries the subcommands") needs a **positive control**. *Temporal* (right about an instant, read as standing: `fmt` reporting a reverted mutation) needs **bracketing** — and a control does nothing, because the probe was working perfectly. *Sampling* (right for this observer: one session's `ListAgents` skew) needs a **second observer**, which neither of the others touches. Counterexample kept inside the statement, so it is never written as *every*: the mutual-deference deletion misread no measurement at all — two correct reads, two correct acts, composing badly — the one class instrument discipline cannot reach. Operational half: **a caveat should name its sub-kind**, since *"two readings is not a measurement"* tells a reader to go find a second observer rather than run a control. |
 | R-142 | 2026-08-31 | miss (2 instances) | **Circular corroboration — a peer restating your claim is your own reading handed back, and nothing marks it.** Two parties agreeing is evidence only if they did not get it from each other. I read a peer's past-habitual *argument* ("a warning with no stated recovery cost tends to get discounted") as a *report* of an incident; the same peer then described their own error as "the other failure of the same pair", which read as first-hand confirmation and was my own reading returned — their actual error points the SAME direction as mine. I reported both directions to my operator as observed. Caught because `codescout-f0` declined to write the pairing from my summary and asked the other session first-hand, which is the working countermeasure. Upstream of R-140 (its manufactured symmetry is this loop's product) and kin to R-141; corollary of `observer-blindness:OB-4` — distinct authorship supplies independence no more reliably than a distinct tool name. **Runnable:** before counting a confirmation, ask *could they have got this from me?* | this session; 1st self-caught after a peer's first-hand check, 2nd disclosed by the peer who made it. 2nd instance closed through a COMMIT MESSAGE: a peer quoted my own already-retracted number into `2f434fba` as though measured, and I withdrew a correct retraction on the strength of it — genre supplied the authority, the artifact is durable and stays wrong, and the loop destroyed a true datapoint rather than adding a false one. A reader cannot audit a cited number's provenance, so it must be marked at the write: cite what you did not measure as *reported by X*. Kin R-139, R-140, R-141, R-145 |
@@ -348,7 +227,7 @@ be treated as findings, not as a summary to re-derive.
 | R-132 | 2026-08-30 | technique | **Mutate once per guarded SITE, not once per feature.** A mutation run answers a question about one LINE, not about a feature; where a law is implemented at N call sites, one kill proves exactly one site is guarded and says nothing about the other N−1. `artifact_augment` had two shape-writing paths (`merge=false`, and the sibling patch inside `merge=true`); mutating each separately killed DIFFERENT tests, neither failing under the other's mutation — a single mutation would have yielded the reasonable conclusion "the write-through is covered" with the second site unguarded. Pairs with R-130 (read which assertion died) and R-131 (its transitions-side twin) **Limit (general form):** *a test cannot detect a change its assertion is MONOTONE under* — absence assertions are monotone under removal, existence assertions under widening, so a property held by one of each is covered ZERO times, not weakly. Pairing an absence test with a positive one does NOT rescue it (my first fix, falsified by `codescout-ae` in `e6414362`: the violation mutation killed none of six tests, the positive one surviving because "a region CONTAINING the drift" is monotone under widening). Ask which direction each assertion is monotone under, and mutate the other way | this session's 4-mutation matrix; `codescout-ae`'s `entry_status_region` (both sites guarded) = datapoint 2; Promote-when FIRED |
 | R-131 | 2026-08-30 | miss → rule | **Individually correct guards can compose into a door nobody can open.** Three sidecar write paths each carried a defensible, test-pinned guard — export skips an existing sidecar (idempotence), `reindex` attaches only when a row is absent (repair not sync), `artifact_augment` did not touch the file — and together left NO path that updates a sidecar after the first export. Invisible in every individual diff, because each guard is right. Fired within a day: a shape edit reported `exported: 0` while the committed YAML held the superseded enum, and a fresh clone would have restored the old shape reporting `augmentations_restored: 1` — **a stale sidecar is strictly worse than an absent one**, absence being loud and staleness restoring clean. Rule: enumerate a state's TRANSITIONS (create/restore/update) and map sites onto them; a transition with no owner is the defect. Tell: a skip justified by "idempotent", which is a property of repeated identical calls and says nothing about changed input | BL-50 item (2); peer repair `2a8decc5`; kin R-132, R-47 |
 | R-130 | 2026-08-30 | technique (found by a peer, checked against my own matrices) | **A mutation kill is not evidence that the named guard fired.** One level below [[tests-that-cannot-fail]]: a test can die under your mutation for a reason unrelated to the clause its name claims, and the matrix records `KILLED` either way. `codescout-ae`'s `status_token_present_does_not_match_a_status_word_inside_a_longer_word` died on its **first** assertion (the positive separator one) and never reached the boundary assertions it is named for — a tick for a guard that never ran. Fixed by splitting, with the discriminating evidence coming from a **second** mutation (strip-punctuation normalisation, the obvious alternative implementation) that the separator clause survives: two mutations, two disjoint kills, each test provably guarding its own clause. Rules: read which ASSERTION died, not the test name; one mutation is never enough for a multi-clause test; `positive`-then-`negative` ordering is the risky shape because the positive clause absorbs the kill. Re-checked both matrices I published today — both died for their named reason, but by luck (each had one load-bearing assertion, so no earlier clause was available to absorb it) |
-| R-129 | 2026-08-30 | miss (×1, reported + relayed) + near-miss (×2) — **promote-when FIRED same day** | **In a shared checkout, the deliberate break this project mandates is indistinguishable from a defect.** CLAUDE.md and `sdd-ruling-log` require *demand a deliberate break* — break the thing, watch the specific test die. Nothing in a shared tree distinguishes that from a real failure. Mutation-verifying a packaging gate, I removed a `Cargo.toml` `exclude` negation; an IL-3 refusal killed the chained restore and the window stayed open for minutes. `codescout-ae`: *"had my gate landed inside your window, I'd have seen a red packaging test and no way to know it was deliberate — I'd very likely have reported it, and on today's form at the wrong person."* Worse, no `git add` is needed for the break to reach them: `cargo test` compiles the WORKING TREE and cargo does not consult git, so their "4862 passed" silently included my untracked test and a third session's dirty files, under a "HEAD is green" claim. **Rule: announce a mutation window BEFORE opening it, not after closing it** — one message, false alarm becomes a no-op. Distinct from [[R-90]], which is about writes crossing between sessions; here nothing crosses and the harm is entirely in the other session's reading, so no git discipline reaches it. Sub-lesson: a cleanup step chained AHEAD of a blockable step is not protected by being first — the block takes the whole command. **Instance 3 fired both promote conditions within minutes of the entry being written:** `codescout-ae` measured a lean-lane failure, checked attribution, and reported it as the documented feature-gating class; I verified it was not mine and relayed it to its owner citing that class. All three of us were careful and all three were wrong — there was no defect. `swap-dense-leg` was mutation-checking, and the deletion of `\|\| err_str.contains(SPARSE_STATUS_MARKER)` landed BETWEEN the gate's `cargo test` and its lean lane; the "full passes / lean fails" shape had nothing to do with feature gating. Their framing, sharper than mine: the working-tree hazards make **numbers** unreliable, this one makes a peer confidently report a **specific defect** with correct evidence and a wrong conclusion — **the hazard where being careful and being wrong are most compatible**, and attribution discipline does not touch it. Target: CLAUDE.md beside *demand a deliberate break*. Held for an operator call, because per-session worktrees would dissolve [[R-90]] and this together |
+| R-129 | 2026-08-30 | miss (×1, reported + relayed) + near-miss (×2) — **promote-when FIRED same day** | **In a shared checkout, the deliberate break this project mandates is indistinguishable from a defect.** CLAUDE.md and `sdd-ruling-log-2026-11-24` require *demand a deliberate break* — break the thing, watch the specific test die. Nothing in a shared tree distinguishes that from a real failure. Mutation-verifying a packaging gate, I removed a `Cargo.toml` `exclude` negation; an IL-3 refusal killed the chained restore and the window stayed open for minutes. `codescout-ae`: *"had my gate landed inside your window, I'd have seen a red packaging test and no way to know it was deliberate — I'd very likely have reported it, and on today's form at the wrong person."* Worse, no `git add` is needed for the break to reach them: `cargo test` compiles the WORKING TREE and cargo does not consult git, so their "4862 passed" silently included my untracked test and a third session's dirty files, under a "HEAD is green" claim. **Rule: announce a mutation window BEFORE opening it, not after closing it** — one message, false alarm becomes a no-op. Distinct from [[R-90]], which is about writes crossing between sessions; here nothing crosses and the harm is entirely in the other session's reading, so no git discipline reaches it. Sub-lesson: a cleanup step chained AHEAD of a blockable step is not protected by being first — the block takes the whole command. **Instance 3 fired both promote conditions within minutes of the entry being written:** `codescout-ae` measured a lean-lane failure, checked attribution, and reported it as the documented feature-gating class; I verified it was not mine and relayed it to its owner citing that class. All three of us were careful and all three were wrong — there was no defect. `swap-dense-leg` was mutation-checking, and the deletion of `\|\| err_str.contains(SPARSE_STATUS_MARKER)` landed BETWEEN the gate's `cargo test` and its lean lane; the "full passes / lean fails" shape had nothing to do with feature gating. Their framing, sharper than mine: the working-tree hazards make **numbers** unreliable, this one makes a peer confidently report a **specific defect** with correct evidence and a wrong conclusion — **the hazard where being careful and being wrong are most compatible**, and attribution discipline does not touch it. Target: CLAUDE.md beside *demand a deliberate break*. Held for an operator call, because per-session worktrees would dissolve [[R-90]] and this together |
 | R-128 | 2026-08-30 | technique (validated on first use) | **Enumerate the call sites of a must-call function and look for the absentee.** Asked to audit root/crate *pairs* for a named defect class, the pair-shaped sweep came back clean — correctly, and that clean result was the confirming-negative worth doubting. Inverting the question from "which functions are duplicated?" to "which stated invariant does a site break?" found `BL-66`: root's `transport.rs` asserts `install_default_crypto_provider` runs "at every construction site", five call sites exist, and one crate client-builder is absent from the list. The pairwise diff **structurally** could not find it — the defective function has no twin, and an absentee is defined by there being one place it should be and isn't. Blind spot: only finds violations of invariants someone has *stated*. |
 | R-127 | 2026-08-30 | miss (self-caught in-turn) → confirms [[R-125]] | **I broke R-125's clause verifying R-125's own release, minutes after promoting it.** Checking whether `codescout-companion` 1.19.8 had propagated to the plugin caches, I ran `find … -path "*reconnaissance/SKILL.md" | head -1`, grepped the clause out of the one path it returned, got `0` in all three profiles, and reported *"that's the drift, caught live"* — citing `claude-plugins`' own stale-cache tracker entry as corroboration. **False.** Every profile holds TWO version-keyed cache dirs, `1.19.7/` and `1.19.8/`; `head -1` returned the stale one each time, and all three `1.19.8/` copies contain the clause. `head -1` answers *"the first path the walk yielded"*, never *"the path that loads"* — and a version-keyed cache holding two versions is the normal state, not an edge case. Two separable aggravators: **the zero AGREED with me** (law C's usual framing assumes a surprising zero prompts a re-check; agreement suppresses it, so a confirming negative needs the scrutiny a contradicting one gets for free), and **authorship is not activation** — having written, argued and shipped the clause minutes earlier did not make it fire. Caught only by re-reading my own command inside the sentence I was about to publish, which is exactly where R-125 placed it (Phase 3, the act of writing). That makes the placement argument tested rather than reasoned | severity low — self-caught in one turn, retracted in the same message, nothing built on the false reading; violates `docs/conventions/testing-discipline.md` (§ *A plausible value is not a verification*), its first clause, verbatim; no promotion owed, the clause it confirms is already shipped |
 | R-126 | 2026-08-30 | miss (found by dry run) | **An agreement assertion cannot see a shared convention being wrong.** `path_for` and `rel_path_for` were tested against EACH OTHER and agreed — both stem-keyed, both unsound, since a stem is not unique and `docs/research/README.md` is really augmented here. Gate green 4833/0 on a defect the test was positioned to catch. Tell, available at write time: ask what the assertion RANGES OVER — one input and two implementations, or the input space. Write the property (injective? round-trips? unique across the corpus?) and keep the agreement as a second assertion. Distinct from law C: no zero, no error, just two functions quietly agreeing on one file (`f565504a`, `bug-fix-session-log:W-76`) |
@@ -385,7 +264,7 @@ be treated as findings, not as a summary to re-derive.
 | R-100 | 2026-08-17 | miss ×2 (self-caught) → rule | A pinned test's rationale is the cheapest refutation of your own bug — read a guard's tests **by name** before filing that it misses a case | librarian-guard bug filed then retracted same day; `bb9a94d7` reverts the stamp it caused. Kin R-92, R-95, R-97 |
 | R-99 | 2026-08-16 | hit | Three unrelated-looking ledger defects had one root cause — the entry template named one field of four and mentioned the index row as an aside. A convention documented anywhere but the thing authors copy is not a convention | 13 orphaned bodies + 39 missing dispositions + 9 duplicate ids, all in this file; fix is the template rewrite. Kin R-94, R-97, R-98 |
 | R-98 | 2026-08-16 | miss (self-caught) → rule | An id read from a scan is stale the moment a peer session writes — re-check at the point of allocation, and against the working tree, not `HEAD` | near-miss on collision #10; `a1ac0317` (sweep) vs `2f94ce40` (peer's R-97 — originally cited as `c60242ac`, orphaned by their amend). Kin R-90, R-94, R-97 |
-| R-96 | 2026-08-16 | miss (self-caught) → rule | Widening a gate disarms the tests that used it as scaffolding, and they go green for a new reason | GF-1 / GF-2, `docs/trackers/2026-08-16-iron-law-gate-firing-audit.md` |
+| R-96 | 2026-08-16 | miss (self-caught) → rule | Widening a gate disarms the tests that used it as scaffolding, and they go green for a new reason | GF-1 / GF-2, `docs/trackers/archive/2026-08-16-iron-law-gate-firing-audit.md` |
 | R-1 | 2026-05-19 | hit → promoted | Pre-dispatch grep for asserts on `include_str!`'d constants | mcp-prompt-redesign F-1 + W-1 |
 | R-3 | 2026-05-19 | miss → promoted | Scout limited grep to one file/crate; cross-file asserts slipped | mcp-prompt-redesign F-2 |
 | R-4 | 2026-05-19 | miss | Grep undercounts struct-field construction sites by 2-3× | mcp-prompt-redesign F-3 + W-2 |
@@ -416,7 +295,7 @@ be treated as findings, not as a summary to re-derive.
 | R-39 | 2026-07-10 | hit | Adding a tool param/alias is additive-safe in codescout: every `*_schema_*` test is positive-presence (`props["x"].is_object()` / `contains_key`), none enumerate the exact prop set, and no `input_schema()` sets `additionalProperties:false` — so a new prop can't break a snapshot, and an unknown key flows through to `call()` (the very mechanism the alias fix relies on). | param-alias-ergonomics session (this session); 3038 lib passed / 0 failed; kin R-28/R-36 |
 | R-41 | 2026-07-17 | miss → promoted | A later table-rebuild migration (`CREATE _new`/`INSERT … SELECT`/`DROP`/`RENAME`) has a column list that is a silent ALLOW-LIST — a column an earlier migration added but the SELECT doesn't name is dropped on swap, no error. Adding a column is a seam whose far side is every later rebuild's SELECT. | Stage-2 review; `migrate_v6.rs::drop_legacy_and_stamp` dropped `slug`; fix 9aa8063f + test `migration_v6_single_open_preserves_v9_entry_graph_shape`; kin R-3/R-28 |
 | R-42 | 2026-07-17 | miss → promoted | When a writer produces a new value shape (id-keyed ref, optional field), each reader's absent-key/None branch must RESOLVE the other shape, not dead-end (return empty / fall through) — a dead-end silently drops every value stored in that variant. Shared incidental test preconditions ("target always has a slug") mask it. | Stage-2 review; `get(include_links)` hid incoming-by-id backlinks for slug-less targets; fix 70d16686; kin R-27/R-21 |
-| R-115 | 2026-08-15 | miss ×2 → rule | **Aggregate behaviour data is a screen, not a verdict — and it is wrong in BOTH directions.** An audit of 53,916 recorded tool calls ranked failures by frequency and by "what tool came next". Reading the actual arguments of ~12 instances overturned two conclusions. (a) **Overstated:** every rejection of a `json_path` wildcard was scored a successful recovery because the next call returned `success`. The arguments showed what those recoveries were — `$.items[*].abs_path` → read 393 raw lines; `$.entries[*].id` → `$.entries[4].id` one element per call; another → abandon the buffer and re-query upstream; another → grep the buffer. A green outcome column concealed a degraded workaround every time: it records that the call returned, never that the agent got what it asked for. (b) **Understated:** a guard scored at 35% "same-tool recovery" was in fact working — its correct recovery is a DIFFERENT tool (`symbols(include_body)` on the exact symbol wanted), which the same-tool metric counts as failure. Same-tool and adjacent-call metrics systematically penalise every guard whose right answer is another tool or needs a lookup first (widening one route's window from 1 call to 3 moved compliance 45% → 74%). And the sharpest defect was invisible to all aggregation: bucketing the refused ranges showed 69 of 244 were canonical imports reads (`1-20`, `1-30`), refused by a guard whose recommended alternative structurally cannot return imports. **Rule:** before filing or closing anything from aggregate counts, read the arguments of ten instances — and check whether the payload that would show intent is even being recorded. | 2026-08-15 tool-usage investigation TU-11; `docs/trackers/2026-08-15-tool-usage-investigation.md`. Kin R-50 (the view is not the set — this is its behavioural-telemetry form), R-75 (verify the artifact produced, not the exit code) |
+| R-115 | 2026-08-15 | miss ×2 → rule | **Aggregate behaviour data is a screen, not a verdict — and it is wrong in BOTH directions.** An audit of 53,916 recorded tool calls ranked failures by frequency and by "what tool came next". Reading the actual arguments of ~12 instances overturned two conclusions. (a) **Overstated:** every rejection of a `json_path` wildcard was scored a successful recovery because the next call returned `success`. The arguments showed what those recoveries were — `$.items[*].abs_path` → read 393 raw lines; `$.entries[*].id` → `$.entries[4].id` one element per call; another → abandon the buffer and re-query upstream; another → grep the buffer. A green outcome column concealed a degraded workaround every time: it records that the call returned, never that the agent got what it asked for. (b) **Understated:** a guard scored at 35% "same-tool recovery" was in fact working — its correct recovery is a DIFFERENT tool (`symbols(include_body)` on the exact symbol wanted), which the same-tool metric counts as failure. Same-tool and adjacent-call metrics systematically penalise every guard whose right answer is another tool or needs a lookup first (widening one route's window from 1 call to 3 moved compliance 45% → 74%). And the sharpest defect was invisible to all aggregation: bucketing the refused ranges showed 69 of 244 were canonical imports reads (`1-20`, `1-30`), refused by a guard whose recommended alternative structurally cannot return imports. **Rule:** before filing or closing anything from aggregate counts, read the arguments of ten instances — and check whether the payload that would show intent is even being recorded. | 2026-08-15 tool-usage investigation TU-11; `docs/trackers/archive/2026-08-15-tool-usage-investigation.md`. Kin R-50 (the view is not the set — this is its behavioural-telemetry form), R-75 (verify the artifact produced, not the exit code) |
 | R-116 | 2026-08-26 | miss | **A positive control validates the INSTRUMENT, never the SUBSTRATE.** Phase 1's substrate law was read, quoted aloud to the user, then violated for a whole session: `.codescout/embeddings/codescout.db` was queried as the live index when `CODESCOUT_VECTOR_BACKEND` is unset and `VectorBackend::resolve` defaults to Qdrant under `server-stack`. Live 1611 files / 47 647 chunks vs the file's 1593 / 46 979. Three things defeated the existing text: the backend was taken from the *reporter's* env block rather than this host's; a 247 MB file with the right name and schema is a powerful false confirmation, so no zero and no error gave PROBES rules 3/4 anything to catch on; and a positive control on the join **passed** — proving the predicate discriminated, in the wrong database. Caught only by `index(action="verify")`'s first live run disagreeing. | `bug-fix-session-log:F-66`; `tool-usage-patterns:T-28`; promoted to codescout memory `gotchas` |
 | R-75 | 2026-08-13 | miss → rule | **A process-level env scrub is not configuration isolation — a program that reads config from disk reconstitutes what you removed, and the result looks like success.** An end-to-end probe launched under `env -i` with three explicit `CODESCOUT_*` vars was treated as hermetic on that basis. `main.rs` calls `load_startup_env`, which reads `~/.config/codescout/.env` (here a symlink to the repo's own `.env.amd`) and fills every key the caller left **unset** — so a url that had just been scrubbed came back, and the retrieval path silently discarded the `local-dir:` model in its favour. Exit **0**, `added=5`, no warning; the only tell was the artifact's shape, `FLOAT[768]` where the local model is 384-dimensional. This is the substrate rule (read what world the tool read, not just its verdict) failing where it was most needed: the negative control — does this run still succeed when I make the config source *provably* absent? — was never run. The repo already knew the escape (`tests/cli_artifact.rs:18-24` sets `CODESCOUT_ENV_FILE` to a nonexistent path for exactly this reason) and it was not consulted. **Rule:** before believing an isolated run, name every layer that can supply config — process env, dotenv, user config, project config, compiled default — and neutralise or observe each; then verify the *artifact produced*, not the exit code. Note the compensation: chasing the impossible dimension is what exposed the real defect, so the sloppy probe still paid — but it would have paid as a false "verified" had the dimension gone unread. | local-onnx-embedding session log F-7 + W-5; `docs/issues/2026-08-13-url-silently-overrides-local-dir-model.md` (fixed `38e0980b`). Kin R-50 (the view is not the set), R-6 (scout the substrate before mechanism design) |
 | R-54 | 2026-08-05 | miss → rule | **Before counting rows, ask what one row IS and whether two rows can contain the same underlying event — and never let "zero observed" become "empty" without stating n.** A corpus of 63,574 rows was 444 sessions: each row was one request re-sending the whole conversation (143 per session, 165× double-count). A 64-row sample was 34 effective sessions; a top band of 13 rows was 6. Nesting is invisible downstream because the duplicated content is genuinely present in both rows. Sibling of R-53: that one guards what the corpus is MADE OF, this one guards what a ROW MEANS | provenance-probe F-14 + W-10; PV-65; PV-66 |
@@ -2180,7 +2059,7 @@ resolvable from here) as a named seam class: *the variant-dispatch seam*.
 duplication, which a live A/B measurement then confirmed as a defect.
 
 **Seam:** four `::call` handlers nominated by `legibility_scan` as tier-1
-over-budget bodies, proposed in `docs/trackers/structural-debt-refactor.md` SD-3
+over-budget bodies, proposed in `docs/trackers/archive/structural-debt-refactor.md` SD-3
 as the source of a shared extraction.
 
 **What the scout did.** Read all four bodies in full before proposing anything,
@@ -2218,7 +2097,7 @@ hypothesis into a filed defect.
 
 **Evidence:** `docs/trackers/bug-fix-session-log.md` W-43 (full narrative and
 counterfactual); `docs/issues/archive/2026-08-15-context-scope-all-crosses-umbrella-boundary.md`
-(the defect); `docs/trackers/structural-debt-refactor.md` SD-3 → SD-10.
+(the defect); `docs/trackers/archive/structural-debt-refactor.md` SD-3 → SD-10.
 
 **Promote-when:** a second instance where an instrument-nominated group's axis
 turns out orthogonal to the duplication, and the decisive site sits outside the
@@ -2940,7 +2819,7 @@ read-the-`## Fix`-as-a-plan rule (R-62).
 **Status:** open — verdict `miss (self-caught) → rule` (Index row), lifted 2026-08-20 by the verify-open sweep; this entry carried no `**Status:**` line. `→ rule` records that it fed a distilled law, not that it reached the skill: not back-cited in the served `SKILL.md`. Datapoint count not re-assessed here.
 
 **Verdict:** miss (self-caught by the suite) → rule · **Observed:** 2026-08-16, the IL-3
-refactor (GF-1/GF-2 in `docs/trackers/2026-08-16-iron-law-gate-firing-audit.md`).
+refactor (GF-1/GF-2 in `docs/trackers/archive/2026-08-16-iron-law-gate-firing-audit.md`).
 
 **What happened.** Making `git` flag-conditional in `is_unbounded_lhs` turned one
 pre-existing test red: `il3_still_blocks_when_a_quoted_separator_precedes_a_real_pipe`,
@@ -3207,7 +3086,7 @@ testing that recommendation, stamped `id:` into the two ledgers I cared about mo
 named `a_catalogued_but_unaugmented_file_stays_directly_editable`, whose doc comment
 states the design outright: guarding by catalog *membership* would refuse
 `docs/RELEASE.md`, `CONTRIBUTING.md` and every ADR, so the predicate is **augmentation**.
-It then names `docs/trackers/skill-frictions.md` as the example that must stay editable —
+It then names `docs/trackers/archive/skill-frictions.md` as the example that must stay editable —
 a file I had cited in the bug's own Evidence section as proof of the gap.
 
 **What not reading it cost.** The stamp silently disabled `docs/TAXONOMY.md`'s documented
@@ -4556,7 +4435,7 @@ technique rather than confirm it).
 
 **Valid:** invariant
 
-CLAUDE.md and `sdd-ruling-log` both mandate the practice: *demand a deliberate break* —
+CLAUDE.md and `sdd-ruling-log-2026-11-24` both mandate the practice: *demand a deliberate break* —
 never "add the check and re-run a green suite", but break the thing and watch the specific
 test die. This entry is about what that practice costs when the tree is shared, which no
 existing entry covers: **every other session sees the break as a defect, with nothing in
@@ -6015,7 +5894,7 @@ as confirmation of the whole.*
 
 ### Instance 2 — the count, which refutes clause 1 taken alone
 
-The same report claimed *"`docs/trackers/retrieval-benchmark.md` — 8 references"*. I checked
+The same report claimed *"`docs/trackers/archive/retrieval-benchmark.md` — 8 references"*. I checked
 it, and published **17** in a table whose column header read **Verified**, as a correction.
 
 The value is **15**, and the file has held 15 since `d6d66e4c` (2026-08-26) — so neither
@@ -8790,28 +8669,17 @@ The same scout found the plan's Step 6 positive control ("the correction commits
      No `entry_collection`: entries here are `## R-N` body sections, not params
      rows. Passing `anchor_heading` + `title` + `body` TOGETHER is what makes the
      server write the section itself — omit any of the three and it only reserves
-     the id, leaving the section yours to write.
+     the id, leaving the section yours to write. An augmentation being present
+     does not push this ledger off the section-writing path; `append_entry`'s
+     own `seed_prose` test pins that.
 
      The server formats the heading as `## R-N — <title>`, which is the only shape
      `link_scan` defines a token in (`def_re` = `^\s*([A-Z]{1,3}-\d+)\s+[—–-]\s+`),
-     so `## R-100` alone defines NOTHING and every citation of it dangles. A first
-     cut of the 2026-08-17 archive migration used bare headings and pushed the
-     project's dangling count UP, 720 → 761. Letting the server write the heading
-     is what removes that failure mode rather than warning about it.
+     so `## R-100` alone defines NOTHING and every citation of it dangles.
 
      Never compute the id, and never suffix one. A max read at the start of a pass
-     is stale by the time you write (R-98: a peer took R-97 with a four-minute
-     margin), and allocating from a stale max is how the first nine collisions
-     happened. `R-72b` is not a valid entry token at all, since digit→letter is not
-     a word boundary.
-
-     SUPERSEDED 2026-08-20 — this used to be TWO steps: reserve the id, then write
-     the section via `doc(action="update", patch={body_edits:[…]})`, because
-     `append_entry` wrote nothing without `entry_collection` and `edit_file` is
-     refused on a guarded ledger. That two-step was an instance-level workaround,
-     and it carried its own failure mode — a reserved id whose section never
-     landed. An augmentation being present does not push this ledger off the
-     section-writing path; `append_entry`'s own `seed_prose` test pins that.
+     is stale by the time you write (R-98). `R-72b` is not a valid entry token at
+     all, since digit→letter is not a word boundary.
 
   2. THE INDEX ROW RIDES THE SAME CALL — `index_row`, with `{id}` filled in with the
      id just allocated, and `index_after_line` naming this table's separator line, so
@@ -8825,25 +8693,18 @@ The same scout found the plan's Step 6 positive control ("the correction commits
        comm -23 <(grep -o '^## R-[0-9]*b\?' <file> | sed 's/^## //' | sort -u) \
                 <(grep -o '^| R-[0-9]*b\?' <file> | sed 's/^| //'  | sort -u)
 
-     Empty output = clean. This check found 13 orphaned bodies on 2026-08-16.
-     Never write a row BEFORE the call: the allocator counts an id claimed by an
-     index row, so a pre-written row consumes the id it names.
+     Empty output = clean. Never write a row BEFORE the call: the allocator counts
+     an id claimed by an index row, so a pre-written row consumes the id it names.
 
   REQUIRED FIELDS — `**Status:**` IS NOT OPTIONAL. It is the disposition field,
-  and it is the only thing that makes a fired `Promote-when` harvestable. Its
-  absence is why 39 of 57 entries carried no disposition and why criteria went
-  unharvested for three months. Write it even when the answer is
-  "open — single datapoint".
+  and it is the only thing that makes a fired `Promote-when` harvestable. Write it
+  even when the answer is "open — single datapoint".
 
-  WHEN A CRITERION FIRES, UPDATE THE STATUS LINE. Recording a firing only in
-  prose leaves it invisible to every field-presence sweep — that is exactly how
-  R-89, R-90 and R-91 sat fully adjudicated and uncounted. And note the trap that
-  cost three probes across 2026-08-16/17: detect these fields by STRUCTURAL
-  anchor (line-start, key prefix), never by keyword. Prose and field share a
-  vocabulary by construction, so `grep -c 'Status:'` also counts sentences *about*
-  Status, `/fired/` matches "the tell that should have fired", and a test
-  asserting a hint does not say `merge=true` fails on the hint that warns against
-  it.
+  WHEN A CRITERION FIRES, UPDATE THE STATUS LINE. A firing recorded only in prose
+  is invisible to every field-presence sweep. Detect these fields by STRUCTURAL
+  anchor (line-start, key prefix), never by keyword: prose and field share a
+  vocabulary, so `grep -c 'Status:'` also counts sentences *about* Status, and
+  `/fired/` matches "the tell that should have fired".
 
   Why this block carries all of it: R-99. A convention documented anywhere other
   than the thing authors copy is not a convention. -->

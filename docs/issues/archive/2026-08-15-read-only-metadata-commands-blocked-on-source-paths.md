@@ -75,7 +75,7 @@ a command list, and it is half the gate. The quoted repro is two segments joined
 on the list at all.
 
 Of the three commands in this bug's title, only `wc` was ever blocked, and it came off the
-list on 2026-08-16 (GF-3, `docs/trackers/2026-08-16-iron-law-gate-firing-audit.md`) with
+list on 2026-08-16 (GF-3, `docs/trackers/archive/2026-08-16-iron-law-gate-firing-audit.md`) with
 the reasoning this bug argued for: it returns a measurement *of* the content, and
 codescout ships no tool that returns a line count, so the refusal named an alternative
 that does not exist.

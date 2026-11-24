@@ -14,7 +14,7 @@ opened: 2026-09-03
 owner: marius
 related:
 - docs/issues/archive/2026-08-11-memory-documents-stored-query-prefixed.md
-- docs/trackers/retrieval-benchmark.md
+- docs/trackers/archive/retrieval-benchmark.md
 severity: medium
 ---
 
@@ -228,7 +228,7 @@ existing vectors.
 - `docs/issues/archive/2026-08-11-memory-documents-stored-query-prefixed.md` —
   the same inversion in the memory subsystem. That fix did not generalise; this
   is the second subsystem to do it.
-- `docs/trackers/retrieval-benchmark.md` — the 2026-08-30 D2 prefix ruling, and
+- `docs/trackers/archive/retrieval-benchmark.md` — the 2026-08-30 D2 prefix ruling, and
   the 2026-09-03 attribution of the artifact benchmark's misses.
 
 ### Cluster adjudication

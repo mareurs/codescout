@@ -157,7 +157,7 @@ built by `artifact(create)`.
 `bb9a94d7`'s precedent is the shape to worry about: stamping "**silently** disabled
 `docs/TAXONOMY.md`'s `edit_markdown` append path for R-N". The tool call errors loudly,
 but the *documented workflow* stops being available with no notice — CLAUDE.md's
-`edit_markdown(...)` recipe for `docs/trackers/skill-frictions.md` is one stamp away from
+`edit_markdown(...)` recipe for `docs/trackers/archive/skill-frictions.md` is one stamp away from
 being false, and the doc would keep prescribing it.
 
 ## Hypotheses tried

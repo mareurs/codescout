@@ -18,7 +18,7 @@ topic: deep-agent-telemetry
 **Valid:** dated 2026-09-21
 
 **Author:** Claude Code, session `571eb3d6-c879-43f6-b3f9-5a51e744e1af`, profile `.claude-kat`.
-**Pairs with:** [Codex telemetry research handoff](2026-09-21-codex-telemetry-research-handoff.md), artifact `a48d9c355aec013c`. That document's *Synchronization checklist* records "Peer artifact: not supplied yet" — **this is it.**
+**Pairs with:** [Codex telemetry research handoff](2026-09-21-codex-telemetry-research-handoff-2026-11-24.md), artifact `fe9930c490e30a84`. That document's *Synchronization checklist* records "Peer artifact: not supplied yet" — **this is it.**
 **State:** findings saved; awaiting reconciliation. No peer contact implied by this file.
 
 ## Read this first, because it changes their episodes
@@ -88,7 +88,7 @@ The Codex file already cites this, and it is correct to: the 32.1% is **not** an
 
 `classify_next` in our probe examines only `seq[i+1]` and matches any buffer-prefix substring in the next input, never comparing against the handle the previous call emitted. Errors run in **both** directions — delayed retrieval missed, unrelated buffer reads counted — and their magnitudes are unmeasured. Filed as `a8f384cc0052d7b9`, prose narrowed in `5909c464`, status `investigating`.
 
-**Do not use "68% never retrieved" from any Kat source.** It appeared in earlier drafts of [the overflow handoff](2026-09-20-handoff-overflow-retrieval-discriminator.md) (`ff49e054ef02e6c3`) and was removed.
+**Do not use "68% never retrieved" from any Kat source.** It appeared in earlier drafts of [the overflow handoff](2026-09-20-handoff-overflow-retrieval-discriminator-2026-11-24.md) (`d3d27907e6e48db2`) and was removed.
 
 ## Independent corroboration on the principal field
 

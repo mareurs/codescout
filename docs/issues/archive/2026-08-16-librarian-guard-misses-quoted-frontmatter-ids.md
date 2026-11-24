@@ -107,7 +107,7 @@ quoting fix newly guards **86** files, not 15.
 defect — that the stamped `id:` was an intentional opt-in marker separating artifacts the
 librarian *wrote* from prose trackers it merely catalogues, and that a catalog-backed
 guard would break the documented `edit_markdown` workflow on
-`docs/trackers/skill-frictions.md`. That reasoning deferred to a convention instead of
+`docs/trackers/archive/skill-frictions.md`. That reasoning deferred to a convention instead of
 testing it. The convention is not the specification.
 
 **What the measurement actually shows.** Two queries settle it:
@@ -133,7 +133,7 @@ state lives *outside* the file. It lands correctly on every case that mattered:
 
 The documented workflow survives — but now because it is *correct*, not because it is
 written down. And the id heuristic, even fixed for quoting, still misses one genuinely
-dangerous file: `docs/trackers/artifact-augmentation-followups.md` is augmented **and**
+dangerous file: `docs/trackers/archive/artifact-augmentation-followups.md` is augmented **and**
 carries no frontmatter id.
 
 **The plumbing objection was real but not decisive.** The core `ToolContext`
@@ -151,33 +151,33 @@ churn anywhere else.
 $ grep -rlE "^id: [0-9a-f]{16}$" docs/trackers/*.md      # protected
 docs/trackers/code-dupes-backlog.md
 docs/trackers/doc-ref-audit.md
-docs/trackers/fable-tuning-index.md
-docs/trackers/fable-tuning-research.md
-docs/trackers/fable-tuning-tasks.md
+docs/trackers/archive/fable-tuning-index-2026-11-24.md
+docs/trackers/archive/fable-tuning-research-2026-11-24.md
+docs/trackers/archive/fable-tuning-tasks.md
 docs/trackers/legibility-backlog.md
 docs/trackers/provenance-probe-session-log.md
 docs/trackers/provenance-subsystem.md
 docs/trackers/pr-review-session-log.md
-docs/trackers/release-promotion-session-log.md
+docs/trackers/archive/release-promotion-session-log.md
 docs/trackers/tool-usage-patterns.md
 docs/trackers/tracker-discovery-semantic-eval.md
                                                           # 12
 
 $ grep -rlE "^id: '[0-9a-f]{16}'$" docs/trackers/*.md    # UNPROTECTED
-docs/trackers/2026-08-15-tool-usage-investigation.md
+docs/trackers/archive/2026-08-15-tool-usage-investigation.md
 docs/trackers/archived-bug-sha-reconciliation.md
 docs/trackers/capability-proposals.md
 docs/trackers/dependency-review-session-log.md
-docs/trackers/fable-tuning-findings.md
+docs/trackers/archive/fable-tuning-findings.md
 docs/trackers/local-onnx-embedding-session-log.md
 docs/trackers/open-issue-work-queue.md
 docs/trackers/prompt-hamsa-audit-log.md
-docs/trackers/retrieval-benchmark.md
+docs/trackers/archive/retrieval-benchmark.md
 docs/trackers/run-command-pipeline.md
-docs/trackers/structural-debt-refactor.md
-docs/trackers/test-escape-hardening.md
+docs/trackers/archive/structural-debt-refactor.md
+docs/trackers/archive/test-escape-hardening.md
 docs/trackers/tracker-hygiene-log.md
-docs/trackers/tracker-management-redesign.md
+docs/trackers/archive/tracker-management-redesign-2026-11-24.md
 docs/trackers/windows-platform-support.md
                                                           # 15
 ```
@@ -293,14 +293,14 @@ All four cases checked through the real tool surface, the two negatives matterin
 as the positives:
 
 ```
-read_markdown("docs/trackers/artifact-augmentation-followups.md")   # augmented, NO id
+read_markdown("docs/trackers/archive/artifact-augmentation-followups.md")   # augmented, NO id
 -> REFUSED: '…' is a librarian-managed artifact (augmented — its params live in the
    catalog, and this file is only a rendered snapshot of them)
 
 read_markdown("docs/trackers/open-issue-work-queue.md")            # augmented, quoted id
 -> REFUSED (same message)
 
-read_markdown("docs/trackers/skill-frictions.md")                  # catalog row, prose
+read_markdown("docs/trackers/archive/skill-frictions.md")                  # catalog row, prose
 -> ---\nkind: tracker\nstatus: active\ntitle: Skill Frictions Tracker …
 
 read_markdown("docs/RELEASE.md")                                   # catalog row, plain doc

@@ -23,7 +23,7 @@ needs a path that only the author can choose). Archived documents are not read.
 Output: one line per document, then a summary. A refusal prints `NOT DONE — <reason>`, exit 2.
 
 Maintain it as any verb (see `.codescout/harness.md`, "Add a verb"): its test is
-`tests/test_box_root_repoint.py`.
+`.codescout/scripts/tests/test_repoint.py`.
 """
 import os
 import re

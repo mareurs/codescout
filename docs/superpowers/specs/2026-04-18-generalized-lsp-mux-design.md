@@ -281,5 +281,5 @@ A language PR does not merge until:
 - **Windows support:** explicit non-goal (§2).
 - **Future:** if usage shows mux contention recoveries in `usage.db`,
   revisit per-file lock granularity or symbol-safe write queuing (see
-  `docs/trackers/mcp-integration-ideas-2026-04.md` — "Explorations
+  `docs/trackers/archive/mcp-integration-ideas-2026-04.md` — "Explorations
   spun off from bundle (b)").
