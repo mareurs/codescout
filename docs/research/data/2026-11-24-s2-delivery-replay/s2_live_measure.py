@@ -1,16 +1,23 @@
 """S2 live measure: what the `anchored-entries` engine delivered, by (session, agent) pair.
 
-Run: python3 -I s2_live_measure.py <repo root> [--since YYYY-MM-DD]
+Run: python3 -I s2_live_measure.py <repo root> [--since 'YYYY-MM-DD[ HH:MM]'] [--sha SHA ...]
 
 Reads <root>/.codescout/usage.db (`tool_calls`) and the entry files of
 <root>/docs/trackers/{ledgers,streams,temp}/<box>/*.md (an `archive/` folder left out).
+
+Only the rows of a binary that has the engine count: `codescout_dirty` is 0 or null, and the
+history of `codescout_sha` holds 5d471e3cb (`git merge-base --is-ancestor`) or, because the
+branch is rebased, a commit with its patch-id 7cf5d66149d0. `--sha` (repeatable, prefix match)
+accepts a binary that fails that check. The script prints how many rows and pairs it left out,
+and why. Day 0 of the window is the restart of the first clean binary with the engine: pass it
+with --since (UTC, as `called_at`). Without --since the window starts at the first counted row
+with a delivery, which is at or after that restart.
 
 A delivery is a record of `deliveries_json` with engine `anchored-entries`. Its `ledger_keys`
 hold one `anchored:<box>/<key>` per entry shown, and its `blocks` hold the bytes of the one
 block it appended (`{"sha256": ..., "bytes": N}`). The bytes come from that field; no line
 length is guessed. A pair is one (cc_session_id, agent_id); a row without a cc_session_id is not
-counted. Without --since the window starts on the first day with a delivery, or on the first
-day of the database when there is none.
+counted.
 
 Prints:
   (a) of the (pair, entry) combinations at an edit (edit_code, edit_file, create_file on a path
@@ -21,15 +28,20 @@ Prints:
   (c) reach: the pairs with at least one delivery, of all pairs of the window.
   (d) use: the pairs that, after a delivery, run `codescout box <box> show <key>` or read the
       `memory` topic <key> for a key delivered to them.
-Exit 0, also when there are no deliveries ("no anchored-entries deliveries since <date>").
-The ADR rule of S2 (2026-11-23-repo-memories-live-in-boxes-only-with-an-entry-cap-a): a window of
-at least 7 days, (a) >= 80%, (b) average <= 2 KB. (c) and (d) have no threshold.
+Exit 0, also when there is no counted delivery: before the first one it prints
+"no anchored-entries deliveries from a clean binary with the engine (5d471e3cb) yet" and the
+left-out line. The ADR rule of S2 (2026-11-23-repo-memories-live-in-boxes-only-with-an-entry-cap-a):
+a window of at least 7 days, (a) >= 80%, (b) average <= 2 KB. (c) and (d) have no threshold.
 """
-import collections, datetime, json, pathlib, re, sqlite3, sys
+import collections, datetime, json, pathlib, re, sqlite3, subprocess, sys
 
 EDIT = {"edit_code", "edit_file", "create_file"}
 ENGINE = "anchored-entries"
 PREFIX = "anchored:"
+ENGINE_SHA = "5d471e3cb"
+ENGINE_PATCH_ID = "7cf5d66149d0"
+ENGINE_SUBJECT = "anchored-entries: a box entry anchored at a file arrives"
+NONE_LINE = f"no {ENGINE} deliveries from a clean binary with the engine ({ENGINE_SHA})"
 
 
 def frontmatter(text):
@@ -37,6 +49,24 @@ def frontmatter(text):
         return None
     parts = text.split("\n---", 1)
     return parts[0][3:] if len(parts) == 2 else None
+
+
+def status_classes(fm):
+    """status -> class, from `statuses:` as an indented block or an inline `{a: b, ...}` map."""
+    m = re.search(r"^statuses:[ \t]*(.*)$", fm, re.M)
+    if not m:
+        return {}
+    inline = m.group(1).strip()
+    if inline.startswith("{"):
+        return dict(re.findall(r"([\w-]+)\s*:\s*(\w+)", inline))
+    classes = {}
+    for line in fm[m.end():].splitlines()[1:]:
+        if not line[:1].isspace():
+            break  # the first line that is not indented ends the block
+        kv = re.match(r"\s+([\w-]+):\s*(\w+)\s*$", line)
+        if kv:
+            classes[kv.group(1)] = kv.group(2)
+    return classes
 
 
 def load_entries(root):
@@ -48,9 +78,7 @@ def load_entries(root):
             if not fm or not re.search(r"^kind: collection$", fm, re.M):
                 continue
             box = readme.parent.name
-            classes = {}
-            if "statuses:" in fm:
-                classes = dict(re.findall(r"^  ([\w-]+): (\w+)$", fm.split("statuses:")[1], re.M))
+            classes = status_classes(fm)
             for f in sorted(readme.parent.rglob("*.md")):
                 if f.name == "readme.md" or "archive" in f.relative_to(readme.parent).parts:
                     continue
@@ -64,9 +92,11 @@ def load_entries(root):
                     continue
                 paths = []
                 for line in re.split(r"^anchors:\s*\n", efm, maxsplit=1, flags=re.M)[1].splitlines():
-                    if not line.startswith("- "):
-                        break
-                    paths.append(re.match(r"- ['\"]?([^ '\"]+)", line).group(1).split("#")[0])
+                    if not line.lstrip().startswith("- "):
+                        break  # the list ends at the first line that is not an item
+                    m = re.match(r"\s*- ['\"]?([^ '\"]+)", line)
+                    if m:  # an odd item line is skipped, not fatal
+                        paths.append(m.group(1).split("#")[0])
                 if paths:
                     entries[(box, f.stem)] = paths
     return entries
@@ -92,34 +122,126 @@ def pct(n, d):
     return f"{100 * n / d:.1f}%" if d else "n/a"
 
 
+def git(root, *args, data=None):
+    return subprocess.run(["git", "-C", str(root), *args], input=data, capture_output=True)
+
+
+def has_engine(root, sha):
+    """Whether the history of `sha` holds the engine commit, by ancestry or by patch-id."""
+    if git(root, "merge-base", "--is-ancestor", ENGINE_SHA, sha).returncode == 0:
+        return True
+    log = git(root, "log", "--format=%H", "--fixed-strings", f"--grep={ENGINE_SUBJECT}", sha)
+    for c in log.stdout.decode().split() if log.returncode == 0 else []:
+        pid = git(root, "patch-id", "--stable", data=git(root, "show", c).stdout)
+        if pid.stdout.decode().startswith(ENGINE_PATCH_ID):
+            return True
+    return False
+
+
+class Binaries:
+    """Classifies the binary of a row: None when it counts, else the reason it is left out."""
+
+    def __init__(self, root, allow):
+        self.root, self.allow, self.cache = root, allow, {}
+
+    def reason(self, sha, dirty):
+        k = (sha, dirty)
+        if k not in self.cache:
+            self.cache[k] = self._reason(sha, dirty)
+        return self.cache[k]
+
+    def _reason(self, sha, dirty):
+        if sha and any(sha.startswith(a) or a.startswith(sha) for a in self.allow):
+            return None
+        if not sha or sha == "unknown":
+            return "no sha"
+        if dirty:
+            return "dirty build"
+        if git(self.root, "cat-file", "-e", f"{sha}^{{commit}}").returncode != 0:
+            return "sha not in this clone"
+        return None if has_engine(self.root, sha) else "history without the engine"
+
+
+def parse_since(s):
+    s = s.strip().replace("T", " ")
+    for fmt in ("%Y-%m-%d %H:%M", "%Y-%m-%d"):
+        try:
+            return datetime.datetime.strptime(s, fmt).strftime(fmt)
+        except ValueError:
+            pass
+    sys.exit(f"--since {s!r}: expected YYYY-MM-DD or 'YYYY-MM-DD HH:MM' (UTC)")
+
+
+def left_out_line(rows_out, pairs_all, pairs_kept):
+    reasons = ", ".join(f"{r} {n}" for r, n in rows_out.most_common()) or "none"
+    gone = len(pairs_all - pairs_kept)
+    return (f"left out: {sum(rows_out.values())} rows ({reasons}); "
+            f"{gone} of {len(pairs_all)} pairs have no row left")
+
+
 def main():
     args = sys.argv[1:]
-    since = None
-    if "--since" in args:
+    since, allow = None, []
+    while "--since" in args:
         i = args.index("--since")
-        since = args[i + 1]
+        since = parse_since(args[i + 1])
         del args[i:i + 2]
-        datetime.date.fromisoformat(since)
+    while "--sha" in args:
+        i = args.index("--sha")
+        allow += [a for a in args[i + 1].split(",") if a]
+        del args[i:i + 2]
     root = pathlib.Path(args[0]).resolve()
-    db = sqlite3.connect(f"file:{root}/.codescout/usage.db?mode=ro", uri=True)
+    path = root / ".codescout/usage.db"
+    db = sqlite3.connect(f"file:{path}?mode=ro", uri=True)
+    try:
+        has_rows = db.execute("select 1 from tool_calls limit 1").fetchone()
+    except sqlite3.OperationalError as e:
+        print(f"no tool_calls in {path} ({e})")
+        return 0
+    if not has_rows:
+        print(f"no tool calls in {path}")
+        return 0
+    binaries = Binaries(root, allow)
+
     if since is None:
-        first = db.execute(
-            "select min(called_at) from tool_calls where deliveries_json like ?",
-            (f'%"{ENGINE}"%',)).fetchone()[0]
-        since = (first or db.execute("select min(called_at) from tool_calls").fetchone()[0])[:10]
+        # The first COUNTED row with a delivery: a dirty or pre-engine build does not set it.
+        dropped = collections.Counter()
+        for at, sha, dirty in db.execute(
+                "select called_at, codescout_sha, codescout_dirty from tool_calls "
+                "where cc_session_id is not null and deliveries_json like ? order by id",
+                (f'%"{ENGINE}"%',)):
+            r = binaries.reason(sha, dirty)
+            if r is None:
+                since = at[:19]
+                break
+            dropped[r] += 1
+        if since is None:
+            reasons = ", ".join(f"{r} {n}" for r, n in dropped.most_common()) or "none"
+            print(f"{NONE_LINE} yet; left out: {sum(dropped.values())} rows with a delivery "
+                  f"({reasons})")
+            return 0
+
     rows = db.execute(
         "select id, cc_session_id, ifnull(agent_id, ''), tool_name, outcome, input_json, "
-        "project_root, deliveries_json, called_at from tool_calls "
-        "where cc_session_id is not null and called_at >= ? order by id", (since,)).fetchall()
+        "project_root, deliveries_json, called_at, codescout_sha, codescout_dirty "
+        "from tool_calls where cc_session_id is not null and called_at >= ? order by id",
+        (since,)).fetchall()
 
     pairs = collections.defaultdict(list)  # pair -> [(id, tool, outcome, input, project_root)]
     delivered = collections.defaultdict(dict)  # pair -> {(box, key): first delivery call id}
     pair_bytes = collections.Counter()
+    rows_out = collections.Counter()
+    pairs_all = set()
     n_deliveries = 0
-    last_day = since
-    for cid, sid, aid, tool, outcome, inp, proot, dj, at in rows:
-        last_day = at[:10]
+    last_at = since
+    for cid, sid, aid, tool, outcome, inp, proot, dj, at, sha, dirty in rows:
         pair = (sid, aid)
+        pairs_all.add(pair)
+        r = binaries.reason(sha, dirty)
+        if r is not None:
+            rows_out[r] += 1
+            continue
+        last_at = at
         try:
             j = json.loads(inp or "{}")
         except Exception:
@@ -129,26 +251,30 @@ def main():
             records = json.loads(dj) if dj else []
         except Exception:
             records = []
-        for r in records if isinstance(records, list) else []:
-            if not isinstance(r, dict) or r.get("engine") != ENGINE:
+        for rec in records if isinstance(records, list) else []:
+            if not isinstance(rec, dict) or rec.get("engine") != ENGINE:
                 continue
-            keys = [k[len(PREFIX):].split("/", 1) for k in r.get("ledger_keys", [])
-                    if k.startswith(PREFIX) and "/" in k]
+            keys = [k[len(PREFIX):].split("/", 1) for k in rec.get("ledger_keys", [])
+                    if isinstance(k, str) and k.startswith(PREFIX) and "/" in k]
             if not keys:
                 continue
             n_deliveries += 1
-            pair_bytes[pair] += sum(b.get("bytes", 0) for b in r.get("blocks", []))
+            pair_bytes[pair] += sum(b.get("bytes", 0) for b in rec.get("blocks", [])
+                                    if isinstance(b, dict))
             for box, key in keys:
                 delivered[pair].setdefault((box, key), cid)
 
+    left = left_out_line(rows_out, pairs_all, set(pairs))
     if not n_deliveries:
-        print(f"no {ENGINE} deliveries since {since}")
+        print(f"{NONE_LINE} since {since}; {left}")
         return 0
 
-    days = (datetime.date.fromisoformat(last_day) - datetime.date.fromisoformat(since)).days + 1
+    days = (datetime.datetime.fromisoformat(last_at)
+            - datetime.datetime.fromisoformat(since)).total_seconds() / 86400
     n = len(pairs)
-    print(f"window {since}..{last_day} ({days} days{'' if days >= 7 else ', UNDER 7 days: no ruling'}); "
-          f"pairs {n}; deliveries {n_deliveries}")
+    print(f"window {since}..{last_at[:19]} ({days:.1f} days"
+          f"{'' if days >= 7 else ', UNDER 7 days: no ruling'}); pairs {n}; deliveries {n_deliveries}")
+    print(left)
 
     # (a) combinations at an edit
     entries = load_entries(root)

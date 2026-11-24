@@ -7,15 +7,20 @@ created: 2026-11-24
 entry_kind: recipe
 log:
 - '2026-11-24 current created codescout:0bed4486-6e89-40e4-a3bd-d29d9c5c4294'
-needs: usage.db of the checkout (read only), the entry files under docs/trackers/{ledgers,streams,temp}/<box>/; python3 stdlib only; under a second. The engine is live after ./scripts/rb.sh and /mcp, and day 0 of the window is that day. Prints 'no anchored-entries deliveries since <date>' with exit 0 until then.
+- '2026-11-24 edited:needs codescout:0bed4486-6e89-40e4-a3bd-d29d9c5c4294'
+- '2026-11-24 edited:run codescout:0bed4486-6e89-40e4-a3bd-d29d9c5c4294'
+- '2026-11-24 edited:verified_at codescout:0bed4486-6e89-40e4-a3bd-d29d9c5c4294'
+needs: 'usage.db of the checkout (read only), the entry files under docs/trackers/{ledgers,streams,temp}/<box>/, and git for the binary check; python3 stdlib only; under a second warm. Only the rows of a clean binary (codescout_dirty 0 or null) whose history holds 5d471e3cb, or a commit with its patch-id 7cf5d66149d0, count. Day 0 of the window is the restart of the first such binary (after ./scripts/rb.sh and /mcp). Until that binary delivers, it prints ''no anchored-entries deliveries from a clean binary with the engine (5d471e3cb) yet; left out: N rows with a delivery (<reason> <count>, ...)'' with exit 0; on an empty usage.db it prints ''no tool calls in <path>''.'
 question: Over a live window, does the anchored-entries engine deliver an entry before the edit it is about (at least 80% of the (pair, entry) combinations at an edit), at 2 KB or less per pair on average, and how many pairs does it reach and how many read what it showed?
-run: python3 -I s2_live_measure.py <repo root> [--since YYYY-MM-DD], from docs/research/data/2026-11-24-s2-delivery-replay/; --since defaults to the first day with an anchored-entries delivery
+run: python3 -I s2_live_measure.py <repo root> [--since 'YYYY-MM-DD[ HH:MM]'] [--sha SHA ...], from docs/research/data/2026-11-24-s2-delivery-replay/; pass --since the restart time (UTC) of the first clean binary with the engine; without it the window starts at the first counted delivery, at or after that restart; --sha accepts a binary the history check refuses; the second line of the output says how many rows and pairs were left out, and why
 source: docs/research/data/2026-11-24-s2-delivery-replay/s2_replay_boxes.py (the replay of memory-architecture-session-log F-13, whose parsing and pair rules it keeps)
 status_since: 2026-11-24
-verified_at: '2026-11-24, on a synthetic usage.db (3 pairs, 6 combinations: 2 before, 33.3%) and on this checkout (no anchored-entries rows yet: prints the none line, exit 0); not run on live deliveries'
+verified_at: '2026-11-24, on a synthetic usage.db (clean, null-dirty, dirty, pre-engine, unknown-sha and no-sha rows and a rebased binary found only by patch-id: 3 pairs counted, 3 rows left out, (a) 2 of 3 = 66.7%; an empty table and a missing table each print their line, exit 0) and on this checkout (its one delivery comes from the dirty build bebc5b3ab: prints the none line, exit 0); not run on live deliveries'
 ---
 
 Reads `tool_calls.deliveries_json` for the engine `anchored-entries`. A record has `engine`, `ledger_keys` (one `anchored:<box>/<key>` per entry shown), `blocks` (`[{"sha256": ..., "bytes": N}]`), `hint` and, when set, `rearm`. The block bytes are read from the record.
+
+It counts only the rows of a clean binary that has the engine (`codescout_dirty` 0 or null; `codescout_sha` descends from 5d471e3cb, or its history holds a commit with patch-id 7cf5d66149d0), and prints how many rows and pairs it left out and why (`dirty build`, `history without the engine`, `sha not in this clone`, `no sha`). Day 0 is the restart of the first such binary.
 
 It prints four numbers per window, by (cc_session_id, agent_id) pair:
 - (a) of the (pair, entry) combinations at a successful `edit_code`, `edit_file` or `create_file` on a path the entry anchors, the share whose entry was delivered on an earlier call of the pair (rule: at least 80%).
@@ -25,7 +30,7 @@ It prints four numbers per window, by (cc_session_id, agent_id) pair:
 
 ```bash
 cd docs/research/data/2026-11-24-s2-delivery-replay
-python3 -I s2_live_measure.py ../../../.. --since 2026-12-01
+python3 -I s2_live_measure.py ../../../.. --since '2026-12-01 09:30'
 ```
 
 Replay to compare with (F-13, before the engine ran): reach 33.6% of pairs against 8.7% for `laws` only; 87% of (pair, entry) combinations at an edit delivered before the first edit; 234 B per pair on average, p99 2,758 B.
