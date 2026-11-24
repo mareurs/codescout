@@ -48,7 +48,7 @@ pub const NEW_USAGE: &str = concat!(
     "  [--exit-when \"<text>\"]   a stream's end condition, in place of the template's\n",
     "  [--json]                 one JSON object\n",
     "A --project <dir> goes before the template name: codescout box new --project <dir> <template> ...\n",
-    "A template is built in, or a folder .codescout/box/templates/<name>/ of the repository, or any folder given by path (readme.md, <verb>.py, tests/test_<verb>.py); box new copies its verbs and their tests into .codescout/box/scripts/<key>/.\n",
+    "A template is built in, or a folder .codescout/box/templates/<name>/ of the repository, or any folder given by path (readme.md, <verb>.py, tests/test_<verb>.py); a name no template has is read as the folder ./<name> when it holds readme.md. box new copies the verbs and their tests into .codescout/box/scripts/<key>/.\n",
     "A -h or --help after new asks for this help, also when it stands where a value would.\n",
     "A singleton template of a repository needs .codescout/box/templates under exclude in .codescout/key-space.toml.\n",
 );
@@ -436,23 +436,43 @@ fn with_remedy(reason: &str, remedy: &str) -> String {
     }
 }
 
-/// The template of the make: a bundle given by path, or a template given by name.
-fn resolve(given: &str, cwd: &Path, root: &Path) -> Result<Template, String> {
+/// The template of the make: a bundle given by path, or a template given by name, and the note
+/// when the name was read as the folder `./<name>`. A bare name that no template has (no
+/// template and no broken entry of that name) is read as `./<name>` when that folder of the
+/// working directory holds `readme.md`; it then goes through [`by_path`] as `box new ./<name>`
+/// does. A template of that name always wins, and a broken entry of that name always refuses.
+fn resolve(given: &str, cwd: &Path, root: &Path) -> Result<(Template, Option<String>), String> {
     let loaded = templates::load(root);
     if is_path(given) {
-        by_path(given, cwd, root, &loaded)
-    } else {
-        by_name(given, cwd, root, &loaded)
+        return by_path(given, cwd, root, &loaded).map(|t| (t, None));
+    }
+    match by_name(given, &loaded)? {
+        Some(found) => Ok((found, None)),
+        None if !given.is_empty() && cwd.join(given).join("readme.md").is_file() => {
+            by_path(&format!("./{given}"), cwd, root, &loaded).map(|t| {
+                (
+                    t,
+                    Some(format!("read ./{} as the template folder", visible(given))),
+                )
+            })
+        }
+        None => {
+            let names: Vec<&str> = loaded.templates.iter().map(|t| t.name.as_str()).collect();
+            let old = super::root::old_place_pointer(root, TEMPLATES_DIR);
+            Err(format!(
+                "no template named {given:?}; the templates are: {}{old}",
+                names.join(", ")
+            ))
+        }
     }
 }
 
-/// The template `name` of the built-in set or of the templates folder of the repository. A name
-/// that matches no template, beside a folder `./<name>/` with `readme.md` in the working directory
-/// of the call, says to give the folder as a path: a bare name is never read as one.
-fn by_name(name: &str, cwd: &Path, root: &Path, loaded: &Loaded) -> Result<Template, String> {
+/// The template `name` of the built-in set or of the templates folder of the repository: `Ok(None)`
+/// when no template and no broken entry has that name, and `Err` when a broken entry has it.
+fn by_name(name: &str, loaded: &Loaded) -> Result<Option<Template>, String> {
     // A good folder is the template, whatever else of its name is broken (a stray `<name>.md`).
     if let Some(found) = loaded.templates.iter().find(|t| t.name == name) {
-        return Ok(found.clone());
+        return Ok(Some(found.clone()));
     }
     // A broken folder is `<name>/`, a stray file `<name>.md`: either one claims the name.
     if let Some((entry, reason)) = loaded
@@ -466,17 +486,7 @@ fn by_name(name: &str, cwd: &Path, root: &Path, loaded: &Loaded) -> Result<Templ
         );
         return Err(format!("the template {name} is broken ({entry}): {reason}"));
     }
-    let names: Vec<&str> = loaded.templates.iter().map(|t| t.name.as_str()).collect();
-    let folder = if cwd.join(name).join("readme.md").is_file() {
-        format!("; for the folder, give ./{}", visible(name))
-    } else {
-        String::new()
-    };
-    let old = super::root::old_place_pointer(root, TEMPLATES_DIR);
-    Err(format!(
-        "no template named {name:?}; the templates are: {}{folder}{old}",
-        names.join(", ")
-    ))
+    Ok(None)
 }
 
 /// The bundle in the folder `given`, read from the folder of the call and taken by its canonical
@@ -789,9 +799,10 @@ async fn make(args: &BoxArgs, cwd: &Path, json: bool) -> Result<Outcome, Refusal
     }
     let root = super::project_root(args, cwd).map_err(|e| format!("{e:#}"))?;
     let given = args.verb.as_deref().ok_or("`new` needs a template name")?;
-    let template = resolve(given, cwd, &root)?;
+    let (template, read_note) = resolve(given, cwd, &root)?;
     let name = template.name.as_str();
-    let (new_args, mut notes) = parse_args(&args.args)?;
+    let (new_args, parse_notes) = parse_args(&args.args)?;
+    let mut notes: Vec<String> = read_note.into_iter().chain(parse_notes).collect();
     let (key, input) = door_input(&template, &new_args)?;
     let rel_path = input["rel_path"].as_str().unwrap_or_default().to_string();
     check_key(&key, &template)?;

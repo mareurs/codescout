@@ -265,8 +265,9 @@ pub fn builtin() -> Vec<Template> {
 /// no template (a folder [`read_bundle`] refuses, a stray `<name>.md` file) goes to `broken` and
 /// stops nothing, and it claims its name: a built-in template of that name is not offered beside
 /// it. A stray file beside a good folder of its name does not claim it: the folder stays the
-/// template and the file is listed as broken. A folder without `readme.md` is not a template and
-/// is not listed. A folder that does not exist leaves the built-in set.
+/// template and the file is listed as broken. A folder without `readme.md` (or with `README.md`)
+/// is listed as broken and claims its name; a folder whose name starts with `.` is never listed.
+/// A folder that does not exist leaves the built-in set.
 pub fn load(root: &Path) -> Loaded {
     let dir = root.join(TEMPLATES_DIR);
     let mut by_name: BTreeMap<String, Template> =
@@ -290,6 +291,11 @@ pub fn load(root: &Path) -> Loaded {
                         broken.push((format!("{name}/"), reason));
                     }
                 }
+            }
+            Entry::Readmeless { name, reason } => {
+                // Claims its name like a folder whose readme does not parse.
+                by_name.remove(&name);
+                broken.push((format!("{name}/"), reason));
             }
             Entry::Stray { file, stem } => stray.push((file, stem)),
             Entry::Unnamed { entry, reason } => broken.push((entry, reason)),
@@ -516,15 +522,19 @@ fn read_reason(error: ReadError, path: &Path, root: &Path) -> String {
 enum Entry {
     /// A folder with a name that can be a template name and a `readme.md` in it.
     Folder { name: String },
+    /// A folder with no `readme.md` (or with `README.md`): no template, with the reason. It claims
+    /// its name, as a folder whose readme does not parse does.
+    Readmeless { name: String, reason: String },
     /// A `*.md` file directly in the folder: a template of the old single-file form.
     Stray { file: String, stem: String },
     /// An entry that cannot be a template, with the reason (a name that is not UTF-8).
     Unnamed { entry: String, reason: String },
 }
 
-/// Each template folder (a folder that holds `readme.md`, or a link to one) and each `*.md` file
-/// directly in `dir`, sorted by name; empty when `dir` is absent. A name that is not valid UTF-8
-/// is an `Unnamed` entry named by its lossy spelling.
+/// Each folder (a folder, or a link to one, whose name does not start with `.`) and each `*.md`
+/// file directly in `dir`, sorted by name; empty when `dir` is absent. A folder with `readme.md` is
+/// a `Folder`; one without it is `Readmeless`. A name that is not valid UTF-8 is an `Unnamed`
+/// entry named by its lossy spelling.
 fn repo_entries(dir: &Path) -> Vec<Entry> {
     let Ok(entries) = std::fs::read_dir(dir) else {
         return Vec::new();
@@ -537,10 +547,30 @@ fn repo_entries(dir: &Path) -> Vec<Entry> {
         let is_dir = std::fs::metadata(&path).is_ok_and(|m| m.is_dir());
         let is_file = e.file_type().is_ok_and(|t| t.is_symlink() || t.is_file()) && !is_dir;
         match e.file_name().into_string() {
+            // A dot folder (`.git`, `.cache`) is no template and is never listed.
+            Ok(name) if is_dir && name.starts_with('.') => {}
             Ok(name) if is_dir => {
-                if std::fs::symlink_metadata(path.join(README)).is_ok() {
-                    found.push((format!("{name}/"), Entry::Folder { name }));
-                }
+                let has = |readme: &str| std::fs::symlink_metadata(path.join(readme)).is_ok();
+                let entry = if has(README) {
+                    Entry::Folder { name: name.clone() }
+                } else if has("README.md") {
+                    let reason = format!(
+                        "{TEMPLATES_DIR}/{name}/ holds README.md, and the readme of a template is named {README}; rename it"
+                    );
+                    Entry::Readmeless {
+                        name: name.clone(),
+                        reason,
+                    }
+                } else {
+                    let reason = format!(
+                        "{TEMPLATES_DIR}/{name}/ has no {README}; add {TEMPLATES_DIR}/{name}/{README}, or move the folder out of {TEMPLATES_DIR}"
+                    );
+                    Entry::Readmeless {
+                        name: name.clone(),
+                        reason,
+                    }
+                };
+                found.push((format!("{name}/"), entry));
             }
             Ok(file) if is_file => {
                 if let Some(stem) = file.strip_suffix(".md").map(str::to_string) {
@@ -550,7 +580,7 @@ fn repo_entries(dir: &Path) -> Vec<Entry> {
             Ok(_) => {}
             Err(raw) => {
                 let lossy = raw.to_string_lossy().into_owned();
-                if is_dir && std::fs::symlink_metadata(path.join(README)).is_ok() {
+                if is_dir && !lossy.starts_with('.') {
                     let entry = format!("{lossy}/");
                     let reason =
                         "the folder name is not valid UTF-8, and a template name is a key".into();
@@ -954,7 +984,7 @@ mod tests {
         );
         plant(&t, "broken", "---\nsummary: no lifetime\n---\n");
         std::fs::write(t.join("readme.txt"), "not a template").unwrap();
-        // A folder without `readme.md` is not a template and is not listed.
+        // A folder without `readme.md` is listed as broken, with its remedy.
         std::fs::create_dir_all(t.join("assets")).unwrap();
         let loaded = load(dir.path());
         assert_eq!(
@@ -974,9 +1004,84 @@ mod tests {
             (w.origin, w.summary.as_str()),
             (Origin::Repo, "the repo's worklog")
         );
-        assert_eq!(loaded.broken.len(), 1);
-        assert_eq!(loaded.broken[0].0, "broken/");
-        assert!(loaded.broken[0].1.contains("lifetime"));
+        assert_eq!(loaded.broken.len(), 2);
+        assert_eq!(loaded.broken[0].0, "assets/");
+        assert_eq!(
+            loaded.broken[0].1,
+            ".codescout/box/templates/assets/ has no readme.md; add .codescout/box/templates/assets/readme.md, or move the folder out of .codescout/box/templates"
+        );
+        assert_eq!(loaded.broken[1].0, "broken/");
+        assert!(loaded.broken[1].1.contains("lifetime"));
+    }
+
+    /// A folder with no `readme.md` is no template: it is listed as broken with the remedy, and it
+    /// claims its name as any broken folder does.
+    #[test]
+    fn a_template_folder_without_a_readme_is_broken_and_claims_its_name() {
+        let (dir, t) = folder();
+        put(&t.join("notes"), "x.py", "print('x')\n");
+        let loaded = load(dir.path());
+        assert_eq!(
+            loaded.broken,
+            [(
+                "notes/".to_string(),
+                ".codescout/box/templates/notes/ has no readme.md; add .codescout/box/templates/notes/readme.md, or move the folder out of .codescout/box/templates".to_string()
+            )]
+        );
+        assert!(
+            loaded.templates.iter().all(|t| t.name != "notes"),
+            "{:?}",
+            loaded.templates.iter().map(|t| &t.name).collect::<Vec<_>>()
+        );
+    }
+
+    /// The built-in of the same name is not offered beside it: the list and the make agree.
+    #[test]
+    fn a_template_folder_without_a_readme_removes_the_builtin_of_its_name() {
+        let (dir, t) = folder();
+        put(&t.join("worklog"), "add-one.py", "print('one')\n");
+        let loaded = load(dir.path());
+        assert!(
+            loaded.templates.iter().all(|t| t.name != "worklog"),
+            "{:?}",
+            loaded.templates.iter().map(|t| &t.name).collect::<Vec<_>>()
+        );
+        assert_eq!(loaded.broken.len(), 1, "{:?}", loaded.broken);
+        assert_eq!(loaded.broken[0].0, "worklog/");
+    }
+
+    /// The readme of a template is `readme.md`; `README.md` is broken with the rename remedy.
+    #[test]
+    fn a_template_folder_with_readme_in_capitals_is_broken_with_the_rename_remedy() {
+        let (dir, t) = folder();
+        // A case-insensitive filesystem reads `README.md` as `readme.md`: nothing to test there.
+        std::fs::write(t.join("A"), "").unwrap();
+        if std::fs::symlink_metadata(t.join("a")).is_ok() {
+            return;
+        }
+        std::fs::remove_file(t.join("A")).unwrap();
+        put(&t.join("notes"), "README.md", LEDGER);
+        let loaded = load(dir.path());
+        assert_eq!(
+            loaded.broken,
+            [(
+                "notes/".to_string(),
+                ".codescout/box/templates/notes/ holds README.md, and the readme of a template is named readme.md; rename it"
+                    .to_string()
+            )]
+        );
+        assert!(loaded.templates.iter().all(|t| t.name != "notes"));
+    }
+
+    /// A folder whose name starts with `.` is not a template, with a readme or without one.
+    #[test]
+    fn a_dot_folder_of_the_templates_folder_is_never_listed() {
+        let (dir, t) = folder();
+        plant(&t, ".hidden", LEDGER);
+        put(&t.join(".cache"), "x.py", "print('x')\n");
+        let loaded = load(dir.path());
+        assert!(loaded.broken.is_empty(), "{:?}", loaded.broken);
+        assert_eq!(loaded.templates, builtin());
     }
 
     #[test]
