@@ -1450,7 +1450,7 @@ mod tests {
     }
 
     #[test]
-    fn event_kinds_with_no_text_home_are_skipped_with_the_specs_reason() {
+    fn event_kinds_with_no_text_twin_are_skipped_with_the_specs_reason() {
         let plan = plan_for(|cat, root| {
             with_docs(cat, root);
             for (n, kind) in [
@@ -1490,24 +1490,27 @@ mod tests {
         );
         assert_eq!(
             reason_of("note"),
-            ["no committed home yet: not a single-writer document"],
-            "a note has a text home in a single-writer document only: a.md is not one"
+            ["section written"],
+            "a note has a text home in any document but a ledger or a collection index"
         );
         assert_eq!(plan.items.len(), 6);
         for item in &plan.items {
-            assert_eq!(item.status, Status::Skipped);
             assert_eq!(item.path.as_deref(), Some("a.md"));
+            let want = if item.detail.as_deref() == Some("note") {
+                Status::Moved
+            } else {
+                Status::Skipped
+            };
+            assert_eq!(item.status, want, "{item:?}");
         }
         let tally = plan.tally();
         let events = &tally[&Class::Event];
-        assert_eq!(events.skipped, 6);
-        assert_eq!(
-            events.moved + events.already_exported + events.unrecoverable,
-            0
-        );
+        assert_eq!(events.skipped, 5);
+        assert_eq!(events.moved, 1);
+        assert_eq!(events.already_exported + events.unrecoverable, 0);
         assert_eq!(events.reasons["the frontmatter holds it"], 2);
         assert_eq!(events.reasons["the worktree overlay is removed"], 2);
-        assert_eq!(plan.writes(), 0, "a skipped fact writes no file");
+        assert_eq!(plan.writes(), 1, "only the note writes a file");
     }
 
     #[test]
@@ -2606,6 +2609,59 @@ mod tests {
         assert_eq!(tally[&Class::Event].moved, 1);
         assert_eq!(tally[&Class::Observation].moved, 1);
         assert_eq!(tally[&Class::ManualLink].moved, 2);
+    }
+
+    const BOX_ENTRY_MD: &str = "---\nkind: entry\nentry_kind: finding\ntitle: A finding\nstatus: open\nstatus_since: 2026-10-01\ncreated: 2026-10-01\nlog:\n- '2026-10-01 open created codescout:a'\n---\n\nBody.\n";
+    const PREFIX_LEDGER_MD: &str =
+        "---\nkind: tracker\ntitle: Log\nentry_prefix: F\n---\n\n# Log\n";
+
+    /// R3 of E7a: an entry document is a home, flag or no flag.
+    #[test]
+    fn a_note_on_a_box_entry_is_exported() {
+        let plan = plan_of_files(
+            &[(
+                "docs/trackers/ledgers/r/2026-10-01-a-finding.md",
+                BOX_ENTRY_MD.as_bytes(),
+            )],
+            |cat, root| {
+                add_doc(
+                    cat,
+                    root,
+                    "n",
+                    "docs/trackers/ledgers/r/2026-10-01-a-finding.md",
+                );
+                add_event(cat, "e1", "n", "note", r#"{"text":"hello"}"#);
+            },
+        );
+        let events = items_of(&plan, Class::Event);
+        assert_eq!(events.len(), 1, "{events:?}");
+        assert_eq!(events[0].status, Status::Moved, "{:?}", events[0]);
+        let text = &plan.files["docs/trackers/ledgers/r/2026-10-01-a-finding.md"].new_text;
+        assert!(text.starts_with(BOX_ENTRY_MD), "{text}");
+        assert!(text.contains("<!-- event {\"id\":\"e1\""), "{text}");
+    }
+
+    /// R3 of E7a: a ledger is no home; the fact is lost with the reason that says why.
+    #[test]
+    fn a_note_on_a_ledger_is_unrecoverable_with_the_ledger_reason() {
+        let plan = plan_of_files(
+            &[("docs/trackers/log.md", PREFIX_LEDGER_MD.as_bytes())],
+            |cat, root| {
+                add_doc(cat, root, "n", "docs/trackers/log.md");
+                add_event(cat, "e1", "n", "note", r#"{"text":"hello"}"#);
+            },
+        );
+        let events = items_of(&plan, Class::Event);
+        assert_eq!(events.len(), 1, "{events:?}");
+        assert_eq!(events[0].status, Status::Unrecoverable, "{:?}", events[0]);
+        assert_eq!(
+            events[0].reason,
+            "no committed home yet: not a single-writer document: a ledger"
+        );
+        assert!(
+            !plan.files.contains_key("docs/trackers/log.md")
+                || plan.files["docs/trackers/log.md"].new_text == PREFIX_LEDGER_MD
+        );
     }
 
     #[test]

@@ -208,11 +208,12 @@ whose `resolves_intent_event_id` names it (`confirmed`, `refuted`, `partial` or
 `abandoned`). A `reviewed` event says the artifact still matches reality. Skip `intent` for
 a mechanical edit no future reader would ask about.
 
-With `single_writer: true` in its frontmatter, a document also keeps its `note`, `verdict`,
+A document that is not a ledger or a collection index also keeps its `note`, `verdict`,
 `intent`, `reviewed` and `external_signal` events as text: one
 `### <kind> — <UTC time> — <author>` section each under a closing `## Events` heading. The
 text is written before the row, `text_twin` reports `written` or `skipped: <reason>`, and a
-failed text write records no row. Ledgers and entry documents ignore the flag.
+failed text write records no row. A ledger (it declares `entry_prefix`) and a collection index
+(`kind: collection`) keep the row only.
 
 Body forensics: on a checkout that has not opted in, every body write records a
 `field_patch` event (`prev_bytes`, `new_bytes`, `edits_count`, `mode`, `forced`,

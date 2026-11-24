@@ -469,26 +469,26 @@ pub(crate) fn twin_kind_refusal(kind: &str) -> Option<&'static str> {
 
 /// `None` when the document with text `doc` is a home for an event of `kind`; else the reason
 /// `event_create` gives for the skipped twin: `"kind has no text twin"`, `"not a single-writer
-/// document"` or `"ledger or entry document"`, judged in that order.
+/// document: frontmatter does not parse"`, `"not a single-writer document: a ledger"` or
+/// `"not a single-writer document: a collection index"`, judged in that order.
 ///
-/// A home is a document whose frontmatter parses and has `single_writer: true`, and that is neither
-/// a ledger (`entry_prefix`) nor an entry document (`entry_kind`): a section appended to one of
-/// those would be read as an entry or as a declared-field problem. A document whose frontmatter does
-/// not parse has no flag to read, so it is not single-writer.
+/// A home is any document that holds one record or one subject: a document with no frontmatter, or
+/// frontmatter that parses, that declares no `entry_prefix` (a ledger: its `### ` headings are
+/// entries) and has no frontmatter `kind: collection` (a collection index, shared by many writers).
+/// A box entry (`entry_kind`), a bug file and a spec are homes. The `single_writer` flag is not
+/// read: it is a writer's habit, and the rule does not depend on it.
 pub(crate) fn twin_home_refusal(doc: &str, kind: &str) -> Option<&'static str> {
     if let Some(reason) = twin_kind_refusal(kind) {
         return Some(reason);
     }
-    let Ok((Some(fm), _)) = frontmatter::parse(doc) else {
-        return Some("not a single-writer document");
+    let Ok((fm, _)) = frontmatter::parse(doc) else {
+        return Some("not a single-writer document: frontmatter does not parse");
     };
-    if fm.extra.get("single_writer") != Some(&Value::Bool(true)) {
-        return Some("not a single-writer document");
+    if !crate::librarian::catalog::augmentation::raw_declared_prefixes(fm.as_ref()).is_empty() {
+        return Some("not a single-writer document: a ledger");
     }
-    if !crate::librarian::catalog::augmentation::raw_declared_prefixes(Some(&fm)).is_empty()
-        || fm.extra.contains_key("entry_kind")
-    {
-        return Some("ledger or entry document");
+    if fm.as_ref().and_then(|fm| fm.kind.as_deref()) == Some("collection") {
+        return Some("not a single-writer document: a collection index");
     }
     None
 }
@@ -560,25 +560,29 @@ mod tests {
             .map(|e| e.id)
             .collect()
     }
-    /// `twin_home_refusal` gives the reasons `event_create` gives, in its order: the kind first,
-    /// then the flag (a string `"true"`, no flag and unparsable frontmatter all read as "no flag"),
-    /// then a ledger or an entry document.
+
+    /// The kind is judged before the document: a non-twin kind on any document says the kind.
     #[test]
-    fn twin_home_refusal_gives_event_creates_reasons() {
-        let flagged = "---\nsingle_writer: true\n---\n\n# Doc\n";
-        assert_eq!(twin_home_refusal(flagged, "note"), None);
-        for kind in TWIN_KINDS {
-            assert_eq!(twin_home_refusal(flagged, kind), None, "{kind}");
-        }
+    fn a_kind_with_no_text_twin_is_refused_first() {
         assert_eq!(
-            twin_home_refusal(flagged, "field_patch"),
+            twin_home_refusal("# Doc\n", "field_patch"),
             Some("kind has no text twin")
         );
-        // The kind is judged before the document: a non-twin kind on a non-home says the kind.
         assert_eq!(
             twin_home_refusal("# No frontmatter\n", "status_change"),
             Some("kind has no text twin")
         );
+        // Even on a ledger, the kind is the first reason.
+        assert_eq!(
+            twin_home_refusal("---\nentry_prefix: F\n---\n\n# L\n", "field_patch"),
+            Some("kind has no text twin")
+        );
+    }
+
+    /// A document with no flag, no frontmatter, a string or false flag, or no `kind` is a home:
+    /// the rule no longer reads `single_writer`.
+    #[test]
+    fn a_document_without_the_flag_is_a_home() {
         for (label, doc) in [
             ("no frontmatter", "# Doc\n"),
             ("no flag", "---\ntitle: x\n---\n\n# Doc\n"),
@@ -587,45 +591,63 @@ mod tests {
                 "---\nsingle_writer: \"true\"\n---\n\n# Doc\n",
             ),
             ("flag false", "---\nsingle_writer: false\n---\n\n# Doc\n"),
-            (
-                "unparsable frontmatter",
-                "---\nsingle_writer: [true\n---\n\n# Doc\n",
-            ),
+            ("flag true", "---\nsingle_writer: true\n---\n\n# Doc\n"),
+            ("spec", "---\nkind: spec\ntitle: S\n---\n\n# S\n"),
+            // An empty prefix declares no ledger.
+            ("empty prefix", "---\nentry_prefix: \"\"\n---\n\n# Doc\n"),
         ] {
-            assert_eq!(
-                twin_home_refusal(doc, "note"),
-                Some("not a single-writer document"),
-                "{label}"
-            );
+            for kind in TWIN_KINDS {
+                assert_eq!(twin_home_refusal(doc, kind), None, "{label} / {kind}");
+            }
         }
+    }
+
+    /// An entry document (`entry_kind`) holds one record, so it is a home for an event section.
+    #[test]
+    fn an_entry_document_is_a_home() {
+        for doc in [
+            "---\nkind: entry\nentry_kind: finding\n---\n\n# E\n",
+            "---\nsingle_writer: true\nentry_kind: friction\n---\n\n# E\n",
+        ] {
+            assert_eq!(twin_home_refusal(doc, "note"), None, "{doc}");
+            assert_eq!(twin_home_refusal(doc, "verdict"), None, "{doc}");
+        }
+    }
+
+    #[test]
+    fn a_ledger_is_not_a_home_and_says_so() {
         for (label, doc) in [
-            (
-                "entry_prefix",
-                "---\nsingle_writer: true\nentry_prefix: F\n---\n\n# Ledger\n",
-            ),
+            ("entry_prefix", "---\nentry_prefix: F\n---\n\n# Ledger\n"),
             (
                 "entry_prefix list",
                 "---\nsingle_writer: true\nentry_prefix: [F, W]\n---\n\n# Ledger\n",
             ),
-            (
-                "entry_kind",
-                "---\nsingle_writer: true\nentry_kind: friction\n---\n\n# Entry\n",
-            ),
         ] {
             assert_eq!(
                 twin_home_refusal(doc, "verdict"),
-                Some("ledger or entry document"),
+                Some("not a single-writer document: a ledger"),
                 "{label}"
             );
         }
-        // An empty prefix declares no ledger.
+    }
+
+    #[test]
+    fn a_collection_index_is_not_a_home_and_says_so() {
         assert_eq!(
-            twin_home_refusal(
-                "---\nsingle_writer: true\nentry_prefix: \"\"\n---\n\n# Doc\n",
-                "note"
-            ),
-            None
+            twin_home_refusal("---\nkind: collection\ntitle: C\n---\n\n# C\n", "note"),
+            Some("not a single-writer document: a collection index")
         );
+    }
+
+    /// A document whose frontmatter does not parse cannot be read for a home, so it is not one.
+    #[test]
+    fn a_document_whose_frontmatter_does_not_parse_is_not_a_home() {
+        for doc in [
+            "---\nsingle_writer: [true\n---\n\n# Doc\n",
+            "---\ntitle: x\n\n# never closed\n",
+        ] {
+            assert!(twin_home_refusal(doc, "note").is_some(), "{doc}");
+        }
     }
 
     /// The fence of a payload block is the longest backtick run of the content plus one, never

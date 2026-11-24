@@ -20,7 +20,8 @@
 //! 3. a short read under the catalog lock: the default parent, then the intent check, the one
 //!    refusal that may leave an ensured row or fork behind;
 //! 4. the file writes, with no catalog lock held: a `status_change` or `field_patch` through
-//!    [`write_field_to_file`], or the text twin of a single-writer document. The twin rules
+//!    [`write_field_to_file`], or the text twin of a home document (any but a ledger or a collection
+//!    index). The twin rules
 //!    (`twin_kind_refusal`, `twin_home_refusal`, a `mutates` target with no `[[key]]` form) refuse
 //!    nothing: they give the reason the twin is skipped and the event is still recorded (R10);
 //! 5. one short transaction: the document's row brought in step with the file written, then the

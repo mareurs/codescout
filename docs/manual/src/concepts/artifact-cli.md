@@ -82,10 +82,10 @@ first letter capitalised. `depends_on` gives `Depends on`. The same link run
 twice leaves one line and one row. A rel that cannot make a valid label keeps
 the row and skips the line.
 
-An event is written as text when the document has `single_writer: true` in its
-frontmatter. The value must be a YAML boolean; the string `"true"` does not
-count. The kind must be `note`, `verdict`, `intent`, `reviewed` or
-`external_signal`. A ledger, or a document with `entry_kind`, ignores the flag.
+An event is written as text when the document is a home: any document but a ledger
+(one that declares `entry_prefix`) or a collection index (`kind: collection`). A box
+entry, a bug file and a spec are homes, and the `single_writer` flag is not read. The
+kind must be `note`, `verdict`, `intent`, `reviewed` or `external_signal`.
 Each event is one section under a `## Events` heading at the end of the body:
 
 ```markdown
@@ -106,8 +106,11 @@ is a blockquote for a `note` whose payload is only text, and a fenced
 Both commands report a skipped text in `text_twin` as `skipped: <reason>`.
 A plain `link` prints `ok` when the line was written; `--json` shows
 `{"status": "ok", "abs_path": …, "rel_path": …}`. `event create`
-skips with `not a single-writer document`, `document unreadable: <why>` or
-`kind has no text twin`. It also skips with `ledger or entry document` or
+skips with `not a single-writer document` (the target has no row),
+`not a single-writer document: a ledger`,
+`not a single-writer document: a collection index`,
+`not a single-writer document: frontmatter does not parse`,
+`document unreadable: <why>` or `kind has no text twin`. It also skips with
 `target not nameable: <why>`. `link` skips with
 `rel is not a label: <why>`, `target not nameable: <why>`, `source file is not in this worktree` or `already present`.
 

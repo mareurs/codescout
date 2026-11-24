@@ -2,7 +2,7 @@
 //! the document, each `also_mutates` target and a `superseded_by` target resolve over the derived
 //! index in one read; every refusal that needs no row runs first; then each foreign-key end gets its
 //! row through `ensure_old_row`; then the file writes (a `status_change` or `field_patch`, or the
-//! text twin of a single-writer document) with no catalog lock held; then one short transaction
+//! text twin of a home document) with no catalog lock held; then one short transaction
 //! records the event. A failed row write puts back every file written. No refusal names an absolute
 //! path or `reindex`.
 
@@ -28,19 +28,17 @@ const A: &str = "docs/a.md";
 const A_TEXT: &str = "---\nkind: spec\ntitle: A\nstatus: draft\n---\n\n# A\n";
 const B: &str = "docs/b.md";
 const B_TEXT: &str = "---\nkind: spec\ntitle: B\nstatus: draft\n---\n\n# B\n";
-/// A single-writer document: a note on it gets a text twin.
+/// A document that takes a text twin (it carries the flag, which no rule reads any longer).
 const NOTES: &str = "docs/notes.md";
 const NOTES_TEXT: &str =
     "---\nkind: spec\ntitle: Notes\nstatus: active\nsingle_writer: true\n---\n\n# Notes\n";
-/// A single-writer ledger: a note on it gets no text twin.
+/// A ledger: a note on it gets no text twin.
 const LEDGER: &str = "docs/trackers/log.md";
 const LEDGER_TEXT: &str = "---\nkind: tracker\ntitle: Log\nstatus: active\nsingle_writer: true\nentry_prefix: F\n---\n\n# Log\n";
 /// A lifecycle entry: its status, title and tags are written by `doc(update)` alone.
 const ENTRY: &str = "docs/trackers/ledgers/bugs/2026-01-01-broken.md";
 const ENTRY_KEY: &str = "2026-01-01-broken";
 const ENTRY_TEXT: &str = "---\nkind: bug\ntitle: Broken\nstatus: open\n---\n\n# Broken\n";
-
-const NOT_SINGLE_WRITER: &str = "skipped: not a single-writer document";
 
 /// The keys of the old arm's answer (`event_create.rs`), which the derived answer has too.
 const ANSWER_KEYS: [&str; 5] = [
@@ -208,7 +206,7 @@ async fn event_create_by_key_on_a_document_with_no_row_records_the_event_and_row
         .collect();
     keys.sort_unstable();
     assert_eq!(keys, ANSWER_KEYS, "{out}");
-    assert_eq!(out["text_twin"], json!(NOT_SINGLE_WRITER), "{out}");
+    assert_eq!(out["text_twin"], json!("written"), "{out}");
     assert_eq!(out["parent_event_id"], Value::Null, "{out}");
     let id = id_at(&root, PLAN);
     let row = artifact::get(&ctx.catalog.lock(), &id)
@@ -220,7 +218,7 @@ async fn event_create_by_key_on_a_document_with_no_row_records_the_event_and_row
         Some((id, "note".to_string()))
     );
     assert_eq!(count(&ctx, "artifact"), 1);
-    assert_eq!(read(&root.join(PLAN)), PLAN_TEXT, "a note writes no file");
+    assert_eq!(read(&root.join(PLAN)).matches("<!-- event ").count(), 1);
 }
 
 /// Review Focus 6: `also_mutates` targets with no rows get rows, and the event a `mutates` edge
@@ -315,37 +313,6 @@ async fn a_superseded_by_target_with_no_row_gets_a_row_and_a_supersedes_link() {
             target.id.clone(),
             "supersedes".to_string()
         )]
-    );
-}
-
-/// R10: a verdict on a spec that is not single-writer records its row and skips the twin; the
-/// derived `event_list`, which reads the file's event sections, does not list it (R10's residual).
-#[tokio::test]
-async fn a_verdict_on_an_unflagged_spec_records_the_row_and_skips_the_twin() {
-    let (_tmp, root, ctx) = derived(&[(SPEC, SPEC_TEXT)]);
-
-    let out = event(
-        &ctx,
-        "spec",
-        json!({"kind": "verdict", "payload": {"outcome": "confirmed"}}),
-    )
-    .await
-    .unwrap();
-
-    assert_eq!(out["text_twin"], json!(NOT_SINGLE_WRITER), "{out}");
-    let event_id = out["event_id"].as_str().unwrap();
-    assert_eq!(
-        event_row(&ctx, event_id),
-        Some((id_at(&root, SPEC), "verdict".to_string()))
-    );
-    assert_eq!(read(&root.join(SPEC)), SPEC_TEXT);
-    let listed = Artifact
-        .call(&ctx, json!({"action": "event_list", "id": "spec"}))
-        .await
-        .unwrap();
-    assert!(
-        !listed.to_string().contains(event_id),
-        "R10's residual: a row-only event is not in the file's sections: {listed}"
     );
 }
 
@@ -489,8 +456,7 @@ async fn a_status_change_on_an_entry_is_refused() {
     assert_eq!(count(&wctx, "artifact_link"), 0);
 }
 
-/// R10: a note on a single-writer ledger records its row and leaves the file alone, with the old
-/// arm's reason.
+/// R10: a note on a ledger records its row and leaves the file alone, with the ledger reason.
 #[tokio::test]
 async fn a_note_on_a_flagged_ledger_records_the_row_and_skips_the_twin() {
     let (_tmp, root, ctx) = derived(&[(LEDGER, LEDGER_TEXT)]);
@@ -499,7 +465,7 @@ async fn a_note_on_a_flagged_ledger_records_the_row_and_skips_the_twin() {
 
     assert_eq!(
         out["text_twin"],
-        json!("skipped: ledger or entry document"),
+        json!("skipped: not a single-writer document: a ledger"),
         "{out}"
     );
     assert_eq!(
@@ -507,6 +473,80 @@ async fn a_note_on_a_flagged_ledger_records_the_row_and_skips_the_twin() {
         Some((id_at(&root, LEDGER), "note".to_string()))
     );
     assert_eq!(read(&root.join(LEDGER)), LEDGER_TEXT);
+
+    // R10's residual: a row-only event is not in the file's sections, so the derived `event_list`,
+    // which reads them, does not list it.
+    let listed = Artifact
+        .call(&ctx, json!({"action": "event_list", "id": "log"}))
+        .await
+        .unwrap();
+    assert!(
+        !listed
+            .to_string()
+            .contains(out["event_id"].as_str().unwrap()),
+        "{listed}"
+    );
+}
+
+/// E7a R3: a verdict on a spec with no flag is a home: the section is written and the derived
+/// `event_list`, which reads the file's sections, lists it.
+#[tokio::test]
+async fn a_verdict_on_a_spec_without_the_flag_writes_the_twin() {
+    let (_tmp, root, ctx) = derived(&[(SPEC, SPEC_TEXT)]);
+
+    let out = event(
+        &ctx,
+        "spec",
+        json!({"kind": "verdict", "payload": {"outcome": "confirmed"}}),
+    )
+    .await
+    .unwrap();
+
+    assert_eq!(out["text_twin"], json!("written"), "{out}");
+    let event_id = out["event_id"].as_str().unwrap();
+    assert_eq!(
+        event_row(&ctx, event_id),
+        Some((id_at(&root, SPEC), "verdict".to_string()))
+    );
+    assert!(read(&root.join(SPEC)).contains(event_id));
+    let listed = Artifact
+        .call(&ctx, json!({"action": "event_list", "id": "spec"}))
+        .await
+        .unwrap();
+    assert!(listed.to_string().contains(event_id), "{listed}");
+}
+
+/// E7a R3: a box entry (a lifecycle entry file with `entry_kind` and a `log:` list) is an event
+/// home. The file gains one `### ` event section, `parse_event_sections` reads it back, and the
+/// derived index of the file defines the same entries as before (the section is no entry).
+#[tokio::test]
+async fn event_create_on_a_box_entry_writes_an_event_section() {
+    use crate::librarian::catalog::event_text::parse_event_sections;
+    use crate::librarian::derived::testkit::{build_files, entry_tokens};
+
+    const BOX_ENTRY: &str = "docs/trackers/ledgers/r/2026-10-01-a-finding.md";
+    const BOX_ENTRY_TEXT: &str = "---\nkind: entry\nentry_kind: finding\ntitle: A finding\nstatus: open\nstatus_since: 2026-10-01\ncreated: 2026-10-01\nlog:\n- '2026-10-01 open created codescout:a'\n---\n\nBody.\n";
+    let (_tmp, root, ctx) = derived(&[(BOX_ENTRY, BOX_ENTRY_TEXT)]);
+
+    let out = event(&ctx, "2026-10-01-a-finding", note("seen again"))
+        .await
+        .unwrap();
+
+    assert_eq!(out["text_twin"], json!("written"), "{out}");
+    let text = read(&root.join(BOX_ENTRY));
+    assert!(text.starts_with(BOX_ENTRY_TEXT.trim_end()), "{text}");
+    assert_eq!(text.lines().filter(|l| l.starts_with("### ")).count(), 1);
+    assert_eq!(text.matches("<!-- event ").count(), 1, "{text}");
+    let sections = parse_event_sections(&text);
+    assert_eq!(sections.len(), 1, "{text}");
+    assert_eq!(sections[0].id, out["event_id"].as_str().unwrap());
+    let before = build_files(&[(BOX_ENTRY, BOX_ENTRY_TEXT)]);
+    let after = build_files(&[(BOX_ENTRY, &text)]);
+    assert_eq!(
+        entry_tokens(&after.conn, BOX_ENTRY),
+        entry_tokens(&before.conn, BOX_ENTRY),
+        "the derived entry rows of the file are unchanged"
+    );
 }
 
 /// I-2 under I-1 (a): a note in a worktree on a document the main checkout has a row with two
@@ -837,8 +877,8 @@ async fn refusals_name_no_absolute_path() {
 
 /// A checkout that has not opted in, and an opted-in one with the rollback switch set, record
 /// events as the old arm did: a note with `also_mutates`, a verdict, a `superseded_by`, a
-/// `field_patch` (a text twin carries the event's time, so it is pinned by the old arm's own tests,
-/// not compared across legs). The two legs write alike (files and catalogs, compared by `catalog_snapshot`) and
+/// `field_patch` (a text twin carries the event's id and time, which differ by clock, so they are
+/// masked before the legs are compared). The two legs write alike (files and catalogs, compared by `catalog_snapshot`) and
 /// answer alike once the event ids are masked. A linked worktree with the switch set forks the main
 /// row as the old arm does.
 #[tokio::test]
@@ -846,6 +886,9 @@ async fn a_checkout_that_has_not_opted_in_writes_exactly_as_before() {
     let files = [(PLAN, PLAN_TEXT), (A, A_TEXT), (B, B_TEXT)];
     let [not_opted, switch, worktree] = old_arm_legs(&files);
     let ulid = regex::Regex::new(r"\b[0-9A-HJKMNP-TV-Z]{26}\b").unwrap();
+    let stamp =
+        regex::Regex::new(r#"\d{4}-\d\d-\d\dT\d\d:\d\d:\d\dZ|"created_at_ms":\d+"#).unwrap();
+    let sha = regex::Regex::new(r"file_sha256=[0-9a-f]{64}").unwrap();
 
     let mut written = Vec::new();
     let mut answers = Vec::new();
@@ -876,8 +919,18 @@ async fn a_checkout_that_has_not_opted_in_writes_exactly_as_before() {
             leg_answers.push(ulid.replace_all(&out.to_string(), "<ulid>").into_owned());
         }
         answers.push(leg_answers);
-        let texts: Vec<String> = files.iter().map(|(rel, _)| read(&root.join(rel))).collect();
-        written.push((texts, catalog_snapshot(ctx, root)));
+        // A text twin carries the event's id and time, and the row's hash covers the twin:
+        // mask what differs by clock, keep the rest.
+        let mask = |s: &str| {
+            let s = ulid.replace_all(s, "<ulid>");
+            let s = stamp.replace_all(&s, "<time>");
+            sha.replace_all(&s, "file_sha256=<sha>").into_owned()
+        };
+        let texts: Vec<String> = files
+            .iter()
+            .map(|(rel, _)| mask(&read(&root.join(rel))))
+            .collect();
+        written.push((texts, mask(&catalog_snapshot(ctx, root))));
     }
     assert!(
         written[0].0[0].contains("title: Renamed"),

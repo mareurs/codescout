@@ -1,4 +1,5 @@
-//! Events and observations as `## Events` sections of a single-writer document (D-R6, D-R12).
+//! Events and observations as `## Events` sections of a home document (D-R6, D-R12; a home is any
+//! document but a ledger or a collection index, E7a R3).
 //!
 //! The functions are pure text steps: the planner hands each one a document's text and its rows,
 //! and gets the new text and the items back. A section is written with the same code as a live
@@ -37,9 +38,9 @@ const REASON_REWRITE_UNREADABLE: &str =
 ///
 /// Events go in `created_at_ms` order (ties by id), then observations (the same order), after the
 /// sections the text already holds, whatever the order of the input. A row is:
-/// - `skipped` with `no committed home yet: <why>` when the text is no home for a `note` (an
-///   unflagged document, a ledger, an entry document; `event_create`'s rules) or the kind has no
-///   twin; the row stays in the old catalog;
+/// - `unrecoverable` with `no committed home yet: <why>` when the text is no home for a `note` (a
+///   ledger or a collection index, or frontmatter that does not parse; `event_create`'s rules);
+///   `skipped` with the same prefix when the kind has no twin;
 /// - `already_exported` when the text holds a section with its id; for an observation
 ///   (`observation-<rowid>`) the held section must also have the content this run would write
 ///   (the rewritten text, its source, its creation time). `splice_event` is not called, so a rerun
@@ -73,7 +74,7 @@ pub fn export_events(
         let report =
             |status, reason: &str| item(rel_path, Class::Event, status, reason, detail.clone());
         if let Some(why) = twin_home_refusal(&text, &event.kind) {
-            items.push(report(Status::Skipped, &no_home(why)));
+            items.push(report(no_home_status(why), &no_home(why)));
             continue;
         }
         if held.contains_key(&event.id) {
@@ -115,7 +116,7 @@ pub fn export_events(
         let report =
             |status, reason: &str| item(rel_path, Class::Observation, status, reason, None);
         if let Some(why) = twin_home_refusal(&text, "note") {
-            items.push(report(Status::Skipped, &no_home(why)));
+            items.push(report(no_home_status(why), &no_home(why)));
             continue;
         }
         if notes_of_artifact.iter().any(|note| carries(note, row)) {
@@ -162,7 +163,7 @@ pub fn export_events(
 }
 
 /// One `unrecoverable` item per event and observation of a document the plan cannot edit
-/// (`reason` is why: not in `HEAD`, outside the key space, frozen).
+/// (`reason` is why: not in `HEAD` or outside the key space).
 pub fn refuse_events(
     rel_path: &str,
     events: &[&OldEvent],
@@ -204,6 +205,17 @@ fn sorted_observations<'a>(rows: &[&'a OldObservation]) -> Vec<&'a OldObservatio
 
 fn no_home(why: &str) -> String {
     format!("{REASON_NO_HOME}: {why}")
+}
+
+/// The status of a row whose document refuses it: a kind with no text twin stays `skipped` (the
+/// planner and the spec give it another home), a document that is a ledger, a collection index or
+/// unreadable has no section for it, so the fact is lost: `unrecoverable`.
+fn no_home_status(why: &str) -> Status {
+    if why == "kind has no text twin" {
+        Status::Skipped
+    } else {
+        Status::Unrecoverable
+    }
 }
 
 /// Whether `note` is a `note` event whose text is exactly the observation's. Both texts are the
@@ -479,39 +491,55 @@ mod tests {
         assert_eq!(ids(&twice), ["ev-1"]);
     }
 
+    /// E7a R3: a document with no flag, an unflagged spec and a box entry are homes.
     #[test]
-    fn a_note_on_an_unflagged_document_has_no_home() {
+    fn a_note_on_a_document_that_is_no_ledger_is_spliced() {
         let e = note("ev-1", "hello");
-        for text in ["# Doc\n", "---\ntitle: x\n---\n\n# Doc\n"] {
+        for text in [
+            "# Doc\n",
+            "---\ntitle: x\n---\n\n# Doc\n",
+            "---\nkind: spec\n---\n\n# Doc\n",
+            "---\nkind: entry\nentry_kind: finding\n---\n\nBody.\n",
+        ] {
             let (out, items) = run(text, &[&e], &[], &[&e]);
-            assert_eq!(out, text);
-            let item = only(&items);
-            assert_eq!(item.status, Status::Skipped);
-            assert_eq!(
-                item.reason,
-                "no committed home yet: not a single-writer document"
-            );
-            assert_eq!(item.class, Class::Event);
-            assert_eq!(item.path.as_deref(), Some(REL));
-            assert_eq!(item.detail.as_deref(), Some("note"));
+            assert_eq!(only(&items).status, Status::Moved, "{text}");
+            assert_eq!(ids(&out), ["ev-1"], "{text}");
         }
     }
 
+    /// E7a R3: a ledger and a collection index hold no event section: the fact is lost, and the
+    /// reason says which kind of document refused it.
     #[test]
-    fn a_flagged_ledger_has_no_home() {
+    fn a_ledger_and_a_collection_index_have_no_home() {
         let e = note("ev-1", "hello");
-        for text in [
-            "---\nsingle_writer: true\nentry_prefix: F\n---\n\n# Ledger\n",
-            "---\nsingle_writer: true\nentry_kind: friction\n---\n\n# Entry\n",
+        for (text, why) in [
+            (
+                "---\nentry_prefix: F\n---\n\n# Ledger\n",
+                "not a single-writer document: a ledger",
+            ),
+            (
+                "---\nsingle_writer: true\nentry_prefix: F\n---\n\n# Ledger\n",
+                "not a single-writer document: a ledger",
+            ),
+            (
+                "---\nkind: collection\n---\n\n# Index\n",
+                "not a single-writer document: a collection index",
+            ),
         ] {
             let (out, items) = run(text, &[&e], &[], &[&e]);
             assert_eq!(out, text);
             let item = only(&items);
-            assert_eq!(item.status, Status::Skipped);
-            assert_eq!(
-                item.reason,
-                "no committed home yet: ledger or entry document"
-            );
+            assert_eq!(item.status, Status::Unrecoverable);
+            assert_eq!(item.reason, format!("no committed home yet: {why}"));
+            assert_eq!(item.class, Class::Event);
+            assert_eq!(item.path.as_deref(), Some(REL));
+            assert_eq!(item.detail.as_deref(), Some("note"));
+            // An observation on the same document is lost the same way.
+            let o = observation(3, "seen");
+            let (out, items) = run(text, &[], &[&o], &[]);
+            assert_eq!(out, text);
+            assert_eq!(only(&items).status, Status::Unrecoverable);
+            assert_eq!(only(&items).class, Class::Observation);
         }
     }
 
@@ -727,20 +755,6 @@ mod tests {
             assert_eq!(twice, once, "{text:?}");
             assert_eq!(only(&items).status, Status::AlreadyExported, "{text:?}");
         }
-    }
-
-    #[test]
-    fn an_observation_on_an_unflagged_document_has_no_home() {
-        let o = observation(7, "seen");
-        let (out, items) = run("# Doc\n", &[], &[&o], &[]);
-        assert_eq!(out, "# Doc\n");
-        let item = only(&items);
-        assert_eq!(item.class, Class::Observation);
-        assert_eq!(item.status, Status::Skipped);
-        assert_eq!(
-            item.reason,
-            "no committed home yet: not a single-writer document"
-        );
     }
 
     #[test]

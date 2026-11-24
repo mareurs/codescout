@@ -1021,11 +1021,11 @@ async fn apply_refuses_a_source_with_catalog_only_facts() {
     assert_eq!(out.stdout, line);
 }
 
-/// A fact the cutover cannot put in a file (a note event on a document without
-/// `single_writer`: a `Skipped` item, "no committed home yet") does not refuse, but the delete
+/// A fact the cutover cannot put in a file (a `field_patch` event: a `Skipped` item, "git
+/// history of the file holds it") does not refuse, but the delete
 /// drops it, so `review.dropped` names it. With no such item, `review.dropped` holds no catalog
 /// line. Breaks if such items refuse, or are not listed, or are listed for a catalog that has
-/// none.
+/// none. (A note on the same document is a home since E7a R3, so it would refuse: the first test.)
 #[tokio::test]
 async fn a_fact_the_cutover_cannot_home_is_listed_as_dropped() {
     let no_link = X_TRACKER.replace("[F-2](x.md)", "F-2 again");
@@ -1037,7 +1037,7 @@ async fn a_fact_the_cutover_cannot_home_is_listed_as_dropped() {
         old_catalog_file(&db, |cat| {
             add_doc(cat, &w.root, "x1", X);
             if event {
-                add_event(cat, "e1", "x1", "note", r#"{"text": "hello"}"#);
+                add_event(cat, "e1", "x1", "field_patch", r#"{"field": "title"}"#);
             }
         });
         let env = ApplyEnv {
@@ -1056,8 +1056,8 @@ async fn a_fact_the_cutover_cannot_home_is_listed_as_dropped() {
         json!([
             "docs/trackers/x.md frontmatter expects_augmentation: \"docs/augmentations/docs-trackers-x.yaml\"",
             "docs/trackers/x.md frontmatter title: \"X log\"",
-            "a note event on docs/trackers/x.md is not carried (no committed home yet: not a \
-             single-writer document)"
+            "a field_patch event on docs/trackers/x.md is not carried (git history of the file \
+             holds it)"
         ])
     );
 

@@ -50,6 +50,86 @@ fn run(docs: Vec<DocInput>) -> Vec<Finding> {
     )
 }
 
+/// Review Focus 2 of E7a R3: a box entry (`kind: entry`, `entry_kind: finding`, a `log:` list)
+/// that takes an event section adds no problem to its box's checks, and stays one entry with one
+/// key and the same relations: the `### ` heading and the `<!-- event … -->` comment are not read
+/// as a second entry, a declared-field problem or a citation.
+#[test]
+fn an_event_section_in_a_box_entry_adds_no_box_check_problem() {
+    use crate::librarian::catalog::event_text::{parse_event_sections, splice_event, EventText};
+
+    const README: &str = "---\ntitle: R\nentry_kinds: [finding]\nstatuses: {open: open, fixed: terminal}\ninitial_status: open\nreview_every: 30d\n---\n";
+    const PATH: &str = "docs/trackers/ledgers/r/2026-10-01-a-finding.md";
+    let before_text = "---\nkind: entry\nentry_kind: finding\ntitle: A finding\nstatus: open\nstatus_since: 2026-10-01\ncreated: 2026-10-01\nlog:\n- '2026-10-01 open created codescout:a'\n---\n\n**Rests on:** [[2026-10-05-the-bug]]\n\nBody.\n";
+    let event = EventText {
+        id: "ev-1".to_owned(),
+        kind: "note".to_owned(),
+        created_at_ms: 1_794_637_800_000,
+        author: Some("alice".to_owned()),
+        anchor_commit: None,
+        head_commit: None,
+        parent: None,
+        resolves: None,
+        source: None,
+        mutates: Vec::new(),
+        payload: serde_json::json!({ "text": "seen again" }),
+    };
+    assert_eq!(
+        crate::librarian::catalog::event_text::twin_home_refusal(before_text, "note"),
+        None,
+        "the rule under test: a box entry is a home"
+    );
+    let after_text = splice_event(before_text, &event).unwrap();
+    assert_ne!(after_text, before_text, "control: the splice wrote");
+    assert_eq!(parse_event_sections(&after_text).len(), 1);
+
+    let docs = |text: &str| {
+        vec![
+            doc("docs/trackers/ledgers/r/readme.md", README),
+            doc(PATH, text),
+            doc("docs/issues/2026-10-05-the-bug.md", BUG),
+        ]
+    };
+    let (tree_before, tree_after) = (
+        LifecycleTree::build(docs(before_text)),
+        LifecycleTree::build(docs(&after_text)),
+    );
+    let keys = |t: &LifecycleTree| -> Vec<String> {
+        t.collections
+            .iter()
+            .flat_map(|c| c.entries.iter().map(|e| e.key.as_str().to_owned()))
+            .collect()
+    };
+    assert_eq!(keys(&tree_before), ["2026-10-01-a-finding"], "control");
+    assert_eq!(keys(&tree_after), keys(&tree_before), "one token, still");
+    assert_eq!(
+        tree_after.collections[0].entries[0].relations,
+        tree_before.collections[0].entries[0].relations,
+        "the section adds no relation"
+    );
+    assert!(
+        tree_before.problems.is_empty(),
+        "{:?}",
+        tree_before.problems
+    );
+    assert_eq!(
+        format!("{:?}", tree_after.problems),
+        format!("{:?}", tree_before.problems)
+    );
+    let policy = CheckPolicy::default();
+    let (f_before, f_after) = (
+        check(&tree_before, today(), &policy),
+        check(&tree_after, today(), &policy),
+    );
+    assert!(
+        f_before
+            .iter()
+            .any(|x| matches!(x, Finding::CitedTargetClosed { .. })),
+        "control: the fixture makes the checks speak: {f_before:?}"
+    );
+    assert_eq!(f_after, f_before, "the box checks give the same problems");
+}
+
 #[test]
 fn each_check_fires_on_its_case() {
     let f = check(&tree(), d("2026-11-11"), &CheckPolicy::default());

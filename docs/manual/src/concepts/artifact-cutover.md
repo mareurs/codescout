@@ -151,7 +151,7 @@ The classes are:
 | `params_entry` | An entry of an augmentation's entry collection. `moved` writes a section for an entry that the text does not define. It also writes a `params-entry` block with the fields that a defined entry's section lacks. |
 | `params_other` | A params key outside the entry collection. It has no committed home. |
 | `augmentation_shape` | The prompt and the shape of an augmentation. They go to a sidecar file. |
-| `event` | An event. It goes into the `## Events` section of a single-writer document. |
+| `event` | An event. It goes into the `## Events` section of any document but a ledger or a collection index. |
 | `observation` | An observation. It goes the same way as an event. |
 | `manual_link` | A link made by hand. It becomes a relation line under `## Relations`. |
 | `write_cite` | A citation that a tool call wrote. It stays a catalog row. |
@@ -229,24 +229,28 @@ does not hold, or that lies outside the key space, keeps them `unrecoverable`.
 A `skipped` event has one of these reasons:
 
 - `no committed home yet: kind has no text twin`
-- `no committed home yet: not a single-writer document`
-- `no committed home yet: ledger or entry document`
 - `git history of the file holds it`
 - `the frontmatter holds it`
 - `the worktree overlay is removed`
 
-A `skipped` observation has one of these reasons:
+An event or an observation is `unrecoverable` with one of these reasons when its document
+cannot hold a section: a ledger declares `entry_prefix`, and a collection index has
+`kind: collection`. A box entry, a bug file and a spec are homes.
+
+- `no committed home yet: not a single-writer document: a ledger`
+- `no committed home yet: not a single-writer document: a collection index`
+- `no committed home yet: not a single-writer document: frontmatter does not parse`
+
+A `skipped` observation has this reason:
 
 - `carried by its note event`: the note event holds the same text, so its section
   holds the fact.
-- `no committed home yet: not a single-writer document`
-- `no committed home yet: ledger or entry document`
 
 An observation is `unrecoverable` with `another section holds id observation-<n>`
 when the text holds a section with its id and other content. Another machine wrote
 that section for its own observation.
 
-A skipped row stays in the old catalog. The section `## Rows with no committed home`
+A skipped or unrecoverable row stays in the old catalog. The section `## Rows with no committed home`
 lists these rows by file.
 
 Read these sections before you run `export`:

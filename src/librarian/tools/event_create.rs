@@ -397,11 +397,11 @@ pub(super) const TWIN_WHAT: TwinWhat = TwinWhat {
     added: "section",
 };
 
-/// The document at the write target when it is single-writer and takes this event kind, or the
-/// reason it takes no text twin. A document whose file cannot be read has its own reason, which
-/// names the cause by the document's label and never by its path. A document whose frontmatter
-/// does not parse has no flag to read, so it is not single-writer. The rules about the kind and the
-/// document's text are `event_text::twin_home_refusal`'s, shared with the cutover.
+/// The document at the write target when it is a home for this event kind (any document but a
+/// ledger or a collection index; the `single_writer` flag is not read), or the reason it takes no
+/// text twin. A document whose file cannot be read has its own reason, which names the cause by the
+/// document's label and never by its path. The rules about the kind and the document's text are
+/// `event_text::twin_home_refusal`'s, shared with the cutover.
 fn single_writer_target(
     ctx: &ToolContext,
     cat: &crate::librarian::catalog::Catalog,
@@ -1355,48 +1355,10 @@ pub(crate) mod tests {
         );
     }
 
+    /// E7a R3: the flag is not read. A spec created without it, a document with a false or a
+    /// string flag, one with no frontmatter and a box entry each get the section and the row.
     #[tokio::test]
-    async fn the_flag_is_set_through_doc_update_extra() {
-        let tmp = TempDir::new().unwrap();
-        let ctx = mk_ctx(tmp.path().to_path_buf());
-        let v = crate::librarian::tools::create::call(
-            &ctx,
-            json!({
-                "repo": "r", "rel_path": "docs/specs/notes.md", "kind": "spec",
-                "title": "Notes", "body": "# Notes\n\nbody\n"
-            }),
-        )
-        .await
-        .unwrap();
-        let id = v["id"].as_str().unwrap().to_string();
-        let path = tmp.path().join("docs/specs/notes.md");
-
-        let before = note(&ctx, &id, "before the flag").await.unwrap();
-        assert!(
-            before["text_twin"]
-                .as_str()
-                .unwrap()
-                .starts_with("skipped:"),
-            "{before}"
-        );
-
-        crate::librarian::tools::update::call(
-            &ctx,
-            json!({"id": id, "patch": {"extra": {"single_writer": true}}}),
-        )
-        .await
-        .unwrap();
-        let after = note(&ctx, &id, "after the flag").await.unwrap();
-        assert_eq!(after["text_twin"], "written");
-
-        let text = std::fs::read_to_string(&path).unwrap();
-        assert!(text.contains("after the flag"), "{text}");
-        assert!(!text.contains("before the flag"), "{text}");
-        assert_eq!(event_rows(&ctx, &id), 2, "both events keep their row");
-    }
-
-    #[tokio::test]
-    async fn a_note_on_an_unflagged_document_keeps_only_the_row() {
+    async fn a_note_on_a_document_without_the_flag_gets_a_section_and_a_row() {
         for (label, text) in [
             ("no flag", "---\nkind: spec\n---\n\n# Plain\n"),
             ("flag false", "---\nsingle_writer: false\n---\n\n# Plain\n"),
@@ -1405,42 +1367,51 @@ pub(crate) mod tests {
                 "---\nsingle_writer: \"true\"\n---\n\n# Plain\n",
             ),
             ("no frontmatter", "# Plain\n"),
+            (
+                "box entry",
+                "---\nkind: entry\nentry_kind: finding\nstatus: open\n---\n\n# Entry\n",
+            ),
         ] {
             let (_tmp, ctx, path) = twin_fixture(text);
             let r = note(&ctx, "d0c1000000000000", "a thought").await.unwrap();
-            assert_eq!(
-                r["text_twin"], "skipped: not a single-writer document",
-                "{label}"
-            );
-            assert_eq!(std::fs::read_to_string(&path).unwrap(), text, "{label}");
+            assert_eq!(r["text_twin"], "written", "{label}");
+            let written = std::fs::read_to_string(&path).unwrap();
+            assert!(written.starts_with(text.trim_end()), "{label}: {written}");
+            assert_eq!(parse_event_sections(&written).len(), 1, "{label}");
             assert_eq!(event_rows(&ctx, "d0c1000000000000"), 1, "{label}");
         }
     }
 
+    /// E7a R3: a ledger (a declared `entry_prefix`) and a collection index take no section; the
+    /// skip says which, and the row is kept.
     #[tokio::test]
-    async fn a_flagged_ledger_or_entry_document_gets_no_text() {
-        for (label, text) in [
+    async fn a_ledger_or_a_collection_index_gets_no_text() {
+        for (label, text, reason) in [
             (
                 "declared entry_prefix",
-                "---\nsingle_writer: true\nentry_prefix: F\n---\n\n# Ledger\n",
+                "---\nentry_prefix: F\n---\n\n# Ledger\n",
+                "skipped: not a single-writer document: a ledger",
             ),
             (
-                "entry_kind",
-                "---\nsingle_writer: true\nentry_kind: friction\n---\n\n# Entry\n",
+                "flagged entry_prefix",
+                "---\nsingle_writer: true\nentry_prefix: F\n---\n\n# Ledger\n",
+                "skipped: not a single-writer document: a ledger",
+            ),
+            (
+                "collection index",
+                "---\nkind: collection\n---\n\n# Index\n",
+                "skipped: not a single-writer document: a collection index",
             ),
         ] {
             let (_tmp, ctx, path) = twin_fixture(text);
             let r = note(&ctx, "d0c1000000000000", "a thought").await.unwrap();
-            assert_eq!(
-                r["text_twin"], "skipped: ledger or entry document",
-                "{label}"
-            );
+            assert_eq!(r["text_twin"], reason, "{label}");
             assert_eq!(std::fs::read_to_string(&path).unwrap(), text, "{label}");
             assert_eq!(event_rows(&ctx, "d0c1000000000000"), 1, "{label}");
         }
     }
 
-    /// A target that cannot be read has no flag to read, but saying it is "not a single-writer
+    /// A target that cannot be read has no text to judge, and saying it is "not a single-writer
     /// document" would be a wrong reason: the skip names the read failure, by the document's label
     /// and never by its path, and the row is kept. A writer that maps a read error to
     /// `not a single-writer document` fails the prefix check.
