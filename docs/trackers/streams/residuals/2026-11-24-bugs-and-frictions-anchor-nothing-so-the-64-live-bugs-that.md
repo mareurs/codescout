@@ -21,12 +21,12 @@ status_since: 2026-11-24
 
 | Measure | Baseline | Whole body | Title and `## Summary` only |
 |---|---|---|---|
-| Bug entries anchored (of 73 live) | 0 | 68 | 45 |
-| Entries / files | 33 / 65 | 101 / 263 | 78 / 75 |
+| Bug entries anchored (of 73 live) | 0 | 68 | 12 |
+| Entries / files | 33 / 65 | 101 / 263 | 45 / 75 |
 | Pairs reached | 33.7% | 55.2% | 35.9% |
 | Delivered before the first edit | 87% | 85% | 85% |
 | Bytes per pair: average, p99, max | 316, 3,926, 7,253 | 1,273, 13,313, 22,074 | 368, 4,564, 7,978 |
 | Most entries on one file | 5 | 18 (`scripts/with-slot.sh`) | 5 |
 | Gap paths that get an entry | 0 of 8 | 4 of 8 | 0 of 8 |
 
-The 2 KB average holds in both columns. The whole body is the only source that reaches the gap (`src/lsp/client.rs` 4 entries, `src/util/path_security.rs` 3, `.codescout/system-prompt.md` 1, `src/librarian/catalog/audit/mod.rs` 1), but it costs 4 times the bytes, and a file that a body names as a tool (`with-slot.sh`, `gate.sh`) is not the file the bug is about. Not measured: how often a named file is the bug subject. Decide first whether the title and Summary suffice, or whether the entry needs a `fix anchor` field, then replay again.
+The 2 KB average holds in both columns. The whole body is the only source that reaches the gap (`src/lsp/client.rs` 4 entries, `src/util/path_security.rs` 3, `.codescout/system-prompt.md` 1, `src/librarian/catalog/audit/mod.rs` 1), but it costs 4 times the bytes, and a file that a body names as a tool (`with-slot.sh`, `gate.sh`) is not the file the bug is about. Not measured: how often a named file is the bug subject. The Summary names a file in only 12 bugs. Decide first whether the title and Summary suffice, or whether the entry needs a `fix anchor` field, then replay again.
