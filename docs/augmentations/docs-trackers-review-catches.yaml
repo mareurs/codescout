@@ -4,7 +4,7 @@ prompt: |-
 
   To add a catch: one row per defect or corrected claim that a reviewer other than the author caught. A bug file and the review finding it came from are one row. Call doc(append_entry, entry_collection="catches", id_prefix="RC", entry={...}, title=..., body=..., anchor_heading="## History", index_row="| {id} | ... |"), giving the row in the Index table's 12-column shape so it lands in the only copy of the row a fresh clone gets. The same call writes the `### RC-N — <title>` section before `## History` (the end of `## Catches`); that heading is what makes RC-N citable. `reviewer` names the party that caught it: Codex and its model, an Opus review subagent, or a human. `author` is the authoring session's sessionId when known.
 
-  Never renumber. Never rewrite the `catches` array with doc(augment, merge=true): that replaces it. Change one row with doc(update_entry). Defect classes go to OB-N or IC-N, and mechanisms to I-N (test-escape-hardening); this ledger holds instances and their lessons. Readers: the maintenance rules above are not yours beyond this.
+  Never renumber. Never rewrite the `catches` array with doc(augment, merge=true): that replaces it. Change one row with doc(update_entry). Defect classes go to OB-N or IC-N, and a mechanism built after a lesson lives in the code and its tests, and the row's `fix` cites it; this ledger holds instances and their lessons. Readers: the maintenance rules above are not yours beyond this.
 entry_collection: catches
 params_schema:
   properties:

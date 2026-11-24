@@ -16,26 +16,20 @@ entry_high_water_W: 162
 
 # Session Log — Bug-Fix Work Stream
 
-> **Scope:** Multi-session work to close the OPEN bugs in `docs/issues/`.
-> Started 2026-05-17 when the controller began scouting the 4 open buffer/markdown
-> bugs filed 2026-05-09. F-N entries capture drift between bug-file Resume hints
-> and current code reality; W-N entries capture practices that prevented wasted
-> fix work.
+> **Scope:** The bug-fix work stream. F-N entries capture drift between a bug's
+> Resume hint and the current code, and other frictions met while fixing; W-N
+> entries capture practices that prevented wasted fix work.
 
 
 > **Purpose:** Two-sided observation log for a multi-session work stream.
 > Captures frictions (F-N) and wins (W-N) that the session producing it
 > wants to preserve so future sessions inherit the lesson.
 >
-> **How to use:** Copy this file to `docs/trackers/<topic>-session-log.md`
-> in the active project on first reconnaissance pass. Append F-N / W-N
-> entries with ONE `doc(action="append_entry", …)` call carrying `index_row`
-> **and** `index_after_line` — section, index row and high-water mark land in
-> a single write. **The two-call form this line used to prescribe** (`edit_file`
-> then "add a row") **left 9 entries in this ledger with evidence and no index
-> row, and put 2 more in the wrong table — 11 defective** — measured and
-> backfilled 2026-09-15. The indexes are the eval surface and the sections are
-> the evidence, so an entry absent from the index is not reachable at all.
+> **How to use:** Append F-N / W-N entries with ONE `doc(action="append_entry", …)`
+> call carrying `index_row` **and** `index_after_line`: the section, the index row
+> and the high-water mark land in a single write. The indexes are the eval surface
+> and the sections are the evidence, so an entry absent from the index is not
+> reachable at all.
 >
 > The anchor differs per prefix and is the whole of the choice. Both are
 > verified unique in this file:
@@ -53,9 +47,8 @@ entry_high_water_W: 162
 > - Created at the start of a multi-session work stream.
 > - Appended-to across every session that touches the work.
 > - Entries with `Status: open` carry forward across sessions.
-> - Promotion to permanent surfaces (CLAUDE.md, ADRs, formal bug
->   trackers) happens when the entry's `Promote-when` / `Fix idea`
->   criteria fire.
+> - Promotion to permanent surfaces (CLAUDE.md, the `adr` box, the bugs box)
+>   happens when the entry's `Promote-when` / `Fix idea` criteria fire.
 > - File archived (moved to `docs/trackers/archive/`) when the work
 >   stream wraps.
 
@@ -490,12 +483,11 @@ entry_high_water_W: 162
 | W-161 | 2026-11-18 | high | **Drive the old and the new binary through one MCP stdio client on a scratch repo** — the mock server ignores the root, so only a live differential showed the routing and found the sweep defect | The unit tests could not see the fault; a live `rename` found `1e05f4a3bb804f98`, which no test of mine covered | validated |
 ## Category conventions
 
-Use a short kebab-case category to group similar frictions. Prior
-sessions have used:
+Use a short kebab-case category to group similar frictions. In use:
 
 | Category | When to use |
 |---|---|
-| `codescout-tool` | Friction in a codescout MCP tool (`grep`, `read_file`, `edit_markdown`, etc.) |
+| `codescout-tool` | Friction in a codescout MCP tool (`grep`, `read_file`, `edit_file`, etc.) |
 | `subagent` | Subagent produced unexpected output or diverged from instructions |
 | `plan-prose` | Plan document had drift vs reality (wrong file paths, fictional code, mismatched counts) |
 | `architectural` | Discovered structural property of the system that the plan / docs didn't surface |
@@ -767,9 +759,9 @@ on their own audit. Class refinements recorded at `b8eaa58a`, `9eb2f974`, `e70ab
 
 Copy this block when appending a new friction. **Do not allocate the ID by
 hand, and do not add the Index row as a second step** — `append_entry`
-allocates the next free `F-N` and writes the row in the same `fs::write`. A
+allocates the next free `F-N` and writes the row in the same call. A
 hand-allocated id races a peer; a separately-added row is the step that goes
-missing, which is how six `F-N` sections here ended up with no row at all.
+missing.
 
 Pass `index_row` together with
 `index_after_line="|----|------|---------:|----------|--------|-------|"` — the
@@ -816,8 +808,7 @@ columns wide, so a `W-N` row written against the Index's anchor renders as a
 well-formed row there — no ragged table, no parse error. The two schemas differ
 in where **Status** sits: fifth in the Index, last in the Wins Index. So the
 misfiled row shows its status in the Category column and its prose in the Status
-column, and reads plausibly in both. `W-136` and `W-137` sat in the Index that
-way until 2026-09-15.
+column, and reads plausibly in both.
 
 ```markdown
 ## W-N — <one-line title>
@@ -853,7 +844,7 @@ Codified so the Index column means the same thing across sessions.
 | `wontfix-false-alarm` | Initial observation was wrong; documented for transparency rather than deleted. |
 | `mitigated` | Workaround in place; root cause not fully resolved. |
 | `fixed-verified` | Code / process fix landed AND empirically confirmed. (`fixed` alone is too weak — verification is part of the status.) |
-| `promoted-to-bug-tracker` | Moved to a formal tracker (`docs/issues/*`, `docs/TODO-*`, GitHub issue). The session log keeps the pointer; the formal tracker owns the lifecycle. |
+| `promoted-to-bug-tracker` | Moved to a formal tracker (the bugs box, `docs/issues/*`, GitHub issue). The session log keeps the pointer; the formal tracker owns the lifecycle. |
 | `pinned-as-eval-baseline` | Kept verbatim as a reference point for measuring later improvements. Do NOT close — its job is to remain comparable. |
 
 ### Win statuses
