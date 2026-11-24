@@ -1088,8 +1088,7 @@ mod tests {
     }
 
     #[tokio::test]
-    #[ignore = "needs Task 14 (fixture still on the old layout or the archive folder; left by Task 4)"]
-    async fn supersede_within_one_box_and_of_a_decision_in_an_archived_stream() {
+    async fn supersede_within_one_box_and_of_a_decision_in_an_ended_stream() {
         let c = checkout();
         let door = LibrarianDoor::new(&c.ctx).unwrap();
         // One box: the old and the new decision are both in `a`.
@@ -1108,26 +1107,26 @@ mod tests {
         assert!(read(&c.root, done["rel_path"].as_str().unwrap())
             .contains(&format!("**Supersedes:** [[{old}]]")));
 
-        // An archived stream: its decision is in force, resolvable, and closable.
+        // An ended stream (`ended:` on its readme): its decision is in force, resolvable, and
+        // closable where it stands.
+        let stream = readme(true)
+            .replace("lifetime: ledger\n", "lifetime: stream\n")
+            .replace(
+                "initial_status: open\n",
+                "initial_status: open\nexit_when: the work is done\n",
+            );
+        put(&c.root, "docs/boxes/z/z/readme.md", &stream);
+        let (kept, kept_rel) = add_decision(&door, "z", "Keep the queue").await;
         put(
             &c.root,
             "docs/boxes/z/z/readme.md",
-            &readme(true)
-                .replace("lifetime: ledger\n", "lifetime: stream\n")
-                .replace(
-                    "initial_status: open\n",
-                    "initial_status: open\nexit_when: the work is done\n",
-                ),
+            &stream.replace(
+                "lifetime: stream\n",
+                "lifetime: stream\nended: 2026-11-20\n",
+            ),
         );
-        let (kept, _) = add_decision(&door, "z", "Keep the queue").await;
-        std::fs::create_dir_all(c.root.join("docs/trackers/streams/archive")).unwrap();
-        std::fs::rename(
-            c.root.join("docs/boxes/z/z"),
-            c.root.join("docs/trackers/streams/archive/z"),
-        )
-        .unwrap();
         reindex(&c);
-        let kept_rel = format!("docs/trackers/streams/archive/z/{kept}.md");
+        assert_eq!(kept_rel, format!("docs/boxes/z/z/{kept}.md"));
         assert!(c.root.join(&kept_rel).exists());
 
         let done = box_supersede(

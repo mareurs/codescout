@@ -338,9 +338,6 @@ const BUGS_LEDGER: &str = "---\ntitle: Bugs\nlifetime: ledger\nentry_kinds: [bug
     statuses: {open: open, fixed: terminal, mitigated: terminal, wontfix: terminal}\n\
     initial_status: open\nfields:\n  no_fix_commit: {type: scalar}\n---\n\n# Bugs\n";
 
-/// Where a box entry goes when it is archived: a folder of its box.
-const ARCHIVED: &str = "docs/boxes/d/d/2026-11-01-pick-x.md";
-
 /// The section a closed bug needs: a SHA and a patch-id, each on its own line.
 const FIX_PAIR: &str =
     "\n## Fix provenance\n\n- **SHA:** `5a72304c` (`experiments`)\n- **patch-id:** `e9f8df63b911`\n";
@@ -364,7 +361,6 @@ fn box_entry_text(entry_kind: &str, status: &str, tail: &str) -> String {
 /// `update_entry`, which clears the status of the patch, so the advisory must read the status the
 /// caller asked for. Calling `closing_advisory` directly cannot see that.
 #[tokio::test]
-#[ignore = "needs Task 14 (fixture still on the old layout or the archive folder; left by Task 4)"]
 async fn closing_a_box_bug_without_a_fix_anchor_returns_the_advisory_and_still_writes() {
     for status in ["fixed", "mitigated"] {
         let tmp = bugs_project();
@@ -452,55 +448,6 @@ async fn a_box_bug_closed_with_its_anchor_or_as_wontfix_or_of_another_kind_gets_
         v["fix_anchor_advisory"].is_null(),
         "another entry kind: {v}"
     );
-}
-
-#[tokio::test]
-#[ignore = "needs Task 14 (fixture still on the old layout or the archive folder; left by Task 4)"]
-async fn moving_an_unanchored_box_bug_into_the_archive_is_refused_and_moves_nothing() {
-    let tmp = bugs_project();
-    let ctx = mk_ctx(tmp.path());
-    let id = seed(
-        &ctx,
-        tmp.path(),
-        ENTRY,
-        &box_entry_text("bug", "fixed", ""),
-        "entry",
-        "fixed",
-    );
-
-    let err = super::mv::call(&ctx, json!({"id": id, "new_rel_path": ARCHIVED}))
-        .await
-        .expect_err("an unanchored fixed bug must not be archived");
-
-    let err = format!("{err:#}");
-    assert!(err.contains("no fix anchor"), "{err}");
-    assert!(
-        tmp.path().join(ENTRY).exists(),
-        "the file stays where it was"
-    );
-    assert!(!tmp.path().join(ARCHIVED).exists(), "nothing was moved");
-}
-
-#[tokio::test]
-#[ignore = "needs Task 14 (fixture still on the old layout or the archive folder; left by Task 4)"]
-async fn moving_an_anchored_box_bug_into_the_archive_succeeds() {
-    let tmp = bugs_project();
-    let ctx = mk_ctx(tmp.path());
-    let id = seed(
-        &ctx,
-        tmp.path(),
-        ENTRY,
-        &box_entry_text("bug", "fixed", FIX_PAIR),
-        "entry",
-        "fixed",
-    );
-
-    super::mv::call(&ctx, json!({"id": id, "new_rel_path": ARCHIVED}))
-        .await
-        .expect("a fixed bug with its fix pair may be archived");
-
-    assert!(tmp.path().join(ARCHIVED).exists());
-    assert!(!tmp.path().join(ENTRY).exists());
 }
 
 /// I-1 through the tool: a stray key and an undeclared status, repaired in one call.
@@ -627,46 +574,52 @@ async fn a_body_edit_and_a_status_change_in_one_call_both_apply() {
     );
 }
 
-/// P-R1: an archived entry is not reopened in place.
+/// P-R1: an archived entry (`archived:` in its frontmatter) is not reopened in place.
 #[tokio::test]
-#[ignore = "needs Task 14 (fixture still on the old layout or the archive folder; left by Task 4)"]
-async fn reopening_an_archived_entry_is_refused_and_names_the_move() {
-    let archived = "docs/boxes/d/d/2026-11-01-pick-x.md";
+async fn reopening_an_archived_entry_is_refused_and_names_the_archived_line() {
     let tmp = project(&[]);
     let ctx = mk_ctx(tmp.path());
     let done = entry(
         "kind: entry\nentry_kind: decision\ntitle: Pick X\nstatus: done\n\
-         status_since: 2026-11-02\ncreated: 2026-11-01\nclosed: 2026-11-02\n",
+         status_since: 2026-11-02\ncreated: 2026-11-01\nclosed: 2026-11-02\narchived: 2026-11-03\n",
     );
-    let id = seed(&ctx, tmp.path(), archived, &done, "entry", "done");
+    let id = seed(&ctx, tmp.path(), ENTRY, &done, "entry", "done");
 
     let text = refusal(&ctx, &id, json!({"status": "open"})).await;
 
-    assert!(text.contains("archive"), "{text}");
+    assert!(text.contains("is archived"), "{text}");
     assert!(
-        text.contains("doc(action=\"move\")"),
-        "names the move: {text}"
+        text.contains("remove its `archived:` line first"),
+        "names the way out of the archive: {text}"
     );
     assert_one_remedy(&text);
-    assert_eq!(read(tmp.path(), archived), done, "the file is untouched");
+    assert_eq!(read(tmp.path(), ENTRY), done, "the file is untouched");
     assert_eq!(row(&ctx, &id).status, "done");
 
     // A write that does not reopen it still goes through.
     update(&ctx, &id, json!({"title": "Pick X again"}))
         .await
         .unwrap();
-    assert!(has_line(&read(tmp.path(), archived), "title: Pick X again"));
+    let text = read(tmp.path(), ENTRY);
+    assert!(has_line(&text, "title: Pick X again"), "{text}");
+    assert!(
+        has_line(&text, "archived: 2026-11-03"),
+        "still archived: {text}"
+    );
 }
 
-/// P-R7: the collection is loaded by its folder, so a collection under `<lifecycle>/archive/`
-/// gives its schema to its entries.
+/// P-R7: the collection is loaded by its folder, so an ended collection (`ended:` on its stream
+/// readme) gives its schema to its entries where it stands.
 #[tokio::test]
-#[ignore = "needs Task 14 (fixture still on the old layout or the archive folder; left by Task 4)"]
-async fn an_entry_in_an_archived_collection_is_updated_through_its_dir() {
-    let readme = "docs/trackers/ledgers/archive/d/readme.md";
-    let rel = "docs/trackers/ledgers/archive/d/2026-11-01-pick-x.md";
+async fn an_entry_in_an_ended_collection_is_updated_through_its_dir() {
+    let readme = "docs/boxes/d/old/readme.md";
+    let rel = "docs/boxes/d/old/2026-11-01-pick-x.md";
+    let ended = LEDGER.replace(
+        "lifetime: ledger\n",
+        "lifetime: stream\nexit_when: it ships\nended: 2026-11-20\n",
+    );
     let tmp = TempDir::new().unwrap();
-    write(tmp.path(), readme, LEDGER);
+    write(tmp.path(), readme, &ended);
     let ctx = mk_ctx(tmp.path());
     let id = seed(&ctx, tmp.path(), rel, &open_entry(), "entry", "open");
 
@@ -717,9 +670,9 @@ async fn revisit_by_through_extra_redates_a_blocked_entry() {
     assert_one_remedy(&text);
 }
 
-/// A collection readme, a file below a lifecycle folder that places with an error, and a legacy
+/// A collection readme, a file below a box folder that places with an error, and a legacy
 /// flat tracker all take the generic path: each ends byte-identical to a twin outside
-/// `docs/trackers/` given the same patch, a status no schema declares included.
+/// `docs/boxes/` given the same patch, a status no schema declares included.
 #[tokio::test]
 async fn a_non_entry_document_takes_todays_path_unchanged() {
     let text = "---\nkind: tracker\ntitle: T\nstatus: active\n---\n\n# T\n";
@@ -728,7 +681,7 @@ async fn a_non_entry_document_takes_todays_path_unchanged() {
     });
     for (n, rel) in [
         README,
-        "docs/trackers/ledgers/Bad_Key/x.md",
+        "docs/boxes/d/Bad_Key/x.md",
         "docs/trackers/legacy.md",
     ]
     .into_iter()
@@ -788,11 +741,10 @@ async fn an_update_in_a_worktree_reads_the_schema_from_the_worktree() {
     assert!(text.contains("\"parked\" is not declared"), "{text}");
 }
 /// A main-checkout session updating an entry whose row lives in a NESTED worktree checkout
-/// (`<main>/.worktrees/x/docs/trackers/...`) takes the entry route against the worktree's
-/// collection: the first managed root (main) gives `.worktrees/x/docs/trackers/...`, which places
+/// (`<main>/.worktrees/x/docs/boxes/...`) takes the entry route against the worktree's
+/// collection: the first managed root (main) gives `.worktrees/x/docs/boxes/...`, which places
 /// as nothing, so the root is narrowed to the worktree that holds the file.
 #[tokio::test]
-#[ignore = "needs Task 14 (fixture still on the old layout or the archive folder; left by Task 4)"]
 async fn a_main_session_update_of_an_entry_in_a_nested_worktree_takes_the_entry_route() {
     let (_tmp, main, worktree) = repo_with_worktree();
     write(&worktree, README, LEDGER);
@@ -874,7 +826,6 @@ fn on_unix_the_path_below_a_root_keeps_its_bytes() {
 /// A lifecycle file that no managed root contains is refused, never sent down the generic path
 /// in silence; any other file outside every root keeps the generic path.
 #[test]
-#[ignore = "needs Task 14 (fixture still on the old layout or the archive folder; left by Task 4)"]
 fn a_lifecycle_file_below_no_managed_root_is_refused() {
     use super::root_and_rel_path;
     let roots = [std::path::PathBuf::from("/proj")];

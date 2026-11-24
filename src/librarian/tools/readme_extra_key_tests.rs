@@ -22,6 +22,7 @@ use crate::librarian::lifecycle::scan::lifecycle_findings;
 use crate::librarian::workspace::Root;
 
 const README: &str = "docs/boxes/d/d/readme.md";
+const BOX_README: &str = "docs/boxes/d/readme.md";
 
 fn readme(extra: &str) -> String {
     format!(
@@ -30,13 +31,19 @@ fn readme(extra: &str) -> String {
     )
 }
 
-/// A temp directory that is the top level of a fresh git checkout holding the readme.
+/// A temp directory that is the top level of a fresh git checkout holding the readme of the
+/// collection `d/d` and the readme of its box `d`.
 fn checkout(readme_text: &str) -> TempDir {
     let tmp = TempDir::new().unwrap();
     git2::Repository::init(tmp.path()).unwrap();
     let path = tmp.path().join(README);
     std::fs::create_dir_all(path.parent().unwrap()).unwrap();
     std::fs::write(path, readme_text).unwrap();
+    std::fs::write(
+        tmp.path().join(BOX_README),
+        crate::librarian::lifecycle::testkit::BOX,
+    )
+    .unwrap();
     tmp
 }
 
@@ -54,7 +61,6 @@ fn today() -> NaiveDate {
 }
 
 #[tokio::test]
-#[ignore = "needs Task 14 (fixture still on the old layout or the archive folder; left by Task 4)"]
 async fn an_extra_readme_key_is_ignored_by_every_lifecycle_reader() {
     let tmp = checkout(&readme("box_note: x\n"));
     let root = tmp.path();

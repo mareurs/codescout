@@ -621,7 +621,7 @@ pub(crate) fn containing_root<'a>(
 /// git root first, so a worktree session reads its own checkout. When the path below that root
 /// places as nothing but the file sits in a lifecycle tree, the root is narrowed to the nearest
 /// repository that holds the file (`util::door_root` within that one root): a nested worktree
-/// checkout (`<main>/.worktrees/x/docs/trackers/…`) is read as its own checkout. `Ok(None)`: the
+/// checkout (`<main>/.worktrees/x/docs/boxes/…`) is read as its own checkout. `Ok(None)`: the
 /// generic path runs. A file in a lifecycle tree that no root gives a path for is refused, never
 /// `Ok(None)`.
 fn root_and_rel_path(
@@ -659,7 +659,7 @@ fn root_and_rel_path(
 }
 
 /// What `layout::place` makes of `full`, a path no root gives a repo-relative form of, read from
-/// its first `docs/trackers/` segment that places; `None` when no such segment places (the file
+/// its first `docs/boxes/` segment that places; `None` when no such segment places (the file
 /// is in no lifecycle tree).
 fn unrooted_placement(full: &std::path::Path) -> Option<Result<Placement, PlacementError>> {
     let lossy = full.to_string_lossy();
@@ -668,8 +668,9 @@ fn unrooted_placement(full: &std::path::Path) -> Option<Result<Placement, Placem
     } else {
         lossy.into_owned()
     };
+    let boxes = format!("{}/", crate::librarian::lifecycle::layout::BOXES_DIR);
     spelled
-        .match_indices("docs/trackers/")
+        .match_indices(boxes.as_str())
         .filter(|(i, _)| *i == 0 || spelled[..*i].ends_with('/'))
         .find_map(|(i, _)| place(&spelled[i..]))
 }

@@ -4185,7 +4185,6 @@ mod tests {
     }
 
     #[tokio::test]
-    #[ignore = "needs Task 14 (fixture still on the old layout or the archive folder; left by Task 4)"]
     async fn open_box_of_a_key_nothing_has_names_the_folders_it_searched() {
         let fx = fixture().await;
 
@@ -4199,9 +4198,7 @@ mod tests {
             .unwrap_or_else(|| panic!("a refusal, not a failure: {err:#}"));
         assert!(
             refusal.message.contains("\"nothing\"")
-                && refusal
-                    .message
-                    .contains("docs/trackers/ledgers, streams or temp"),
+                && refusal.message.contains("docs/boxes/<box>/"),
             "the refusal names the key and the folders searched: {err:#}"
         );
         assert!(
@@ -4422,7 +4419,6 @@ mod tests {
     }
 
     #[tokio::test]
-    #[ignore = "needs Task 14 (fixture still on the old layout or the archive folder; left by Task 4)"]
     async fn box_list_counts_the_closed_and_archived_entries_it_leaves_out_in_every_answer() {
         let fx = fixture().await;
         make_box(&fx, "notes").await;
@@ -4444,11 +4440,10 @@ mod tests {
                 .unwrap();
         }
         let dir = fx.root.join("docs/boxes/notes/notes");
-        std::fs::create_dir_all(dir.join("archive")).unwrap();
         std::fs::write(
-            dir.join("archive/2026-10-01-old.md"),
+            dir.join("2026-10-01-old.md"),
             "---\nentry_kind: finding\ntitle: Old\nstatus: done\nstatus_since: 2026-10-01\n\
-             created: 2026-10-01\nclosed: 2026-10-01\n---\nold\n",
+             created: 2026-10-01\nclosed: 2026-10-01\narchived: 2026-10-02\n---\nold\n",
         )
         .unwrap();
 
@@ -4464,7 +4459,6 @@ mod tests {
     }
 
     #[tokio::test]
-    #[ignore = "needs Task 14 (fixture still on the old layout or the archive folder; left by Task 4)"]
     async fn an_empty_listing_names_the_closed_archived_and_unparsed_entries_it_hides() {
         let fx = fixture().await;
         make_box(&fx, "notes").await;
@@ -4473,11 +4467,10 @@ mod tests {
             .await
             .unwrap();
         let dir = fx.root.join("docs/boxes/notes/notes");
-        std::fs::create_dir_all(dir.join("archive")).unwrap();
         std::fs::write(
-            dir.join("archive/2026-10-01-old.md"),
+            dir.join("2026-10-01-old.md"),
             "---\nentry_kind: finding\ntitle: Old\nstatus: done\nstatus_since: 2026-10-01\n\
-             created: 2026-10-01\nclosed: 2026-10-01\n---\nold\n",
+             created: 2026-10-01\nclosed: 2026-10-01\narchived: 2026-10-02\n---\nold\n",
         )
         .unwrap();
         std::fs::write(
@@ -4658,8 +4651,9 @@ mod tests {
     }
 
     /// The precondition of the derived-path tests: the fixture is an opted-in checkout, so `doc`
-    /// reads its derived index: the head of a `get` (after `make_box`) names the readme by
-    /// `rel_path` and carries no `abs_path` (E4c1-R4).
+    /// reads its derived index: the head of a `get` (after `make_box`) names the readme of the
+    /// collection `notes/notes` (key `notes-notes`) by `rel_path` and carries no `abs_path`
+    /// (E4c1-R4).
     async fn assert_opted_in(fx: &Fixture) {
         let ignore = std::fs::read_to_string(fx.root.join(".gitignore")).unwrap_or_default();
         assert!(
@@ -4670,7 +4664,7 @@ mod tests {
         );
         let readme = fx
             .doc
-            .call(json!({"action": "get", "id": "notes"}), &fx.ctx)
+            .call(json!({"action": "get", "id": "notes-notes"}), &fx.ctx)
             .await
             .unwrap();
         assert!(
@@ -4683,7 +4677,6 @@ mod tests {
     /// only. The answer's `entry.id` is the key (what `memory` hands to the next `doc` call), its
     /// `path` the repository-relative one, and the file is there.
     #[tokio::test]
-    #[ignore = "needs Task 14 (fixture still on the old layout or the archive folder; left by Task 4)"]
     async fn box_add_on_the_derived_path_names_the_entry_by_key() {
         let fx = derived_fixture().await;
         make_box(&fx, "notes").await;
@@ -4721,7 +4714,6 @@ mod tests {
     /// answer named it by key only. The entry is found in the folder, read and written back
     /// through `doc`, and the listing and the edit name it by the same id.
     #[tokio::test]
-    #[ignore = "needs Task 14 (fixture still on the old layout or the archive folder; left by Task 4)"]
     async fn box_writes_on_the_derived_path_reach_an_entry_added_by_key() {
         let fx = derived_fixture().await;
         make_box(&fx, "notes").await;
@@ -4912,7 +4904,6 @@ mod tests {
     /// is in a mixed umbrella (E6b Task 12); the stopped twin is
     /// [`box_query_on_a_stopped_checkout_with_no_derived_vector_store_finds_no_row`].
     #[tokio::test]
-    #[ignore = "needs Task 14 (fixture still on the old layout or the archive folder; left by Task 4)"]
     async fn box_query_on_the_derived_path_finds_its_entries() {
         let fx = mixed_derived_fixture().await;
         make_box(&fx, "notes").await;
@@ -4923,7 +4914,7 @@ mod tests {
         embed_all(&fx).await;
         let doc: Arc<dyn Tool> = Arc::new(GetWithoutAbsPath(fx.doc.clone()));
         let readme = doc
-            .call(json!({"action": "get", "id": "notes"}), &fx.ctx)
+            .call(json!({"action": "get", "id": "notes-notes"}), &fx.ctx)
             .await
             .unwrap();
         assert!(

@@ -8013,11 +8013,12 @@ pub(crate) fn is_bug_record(kind: &str, content: &str) -> bool {
     }
 }
 
-/// The key of the box that holds the file at `abs_path`: the collection folder under
-/// `docs/trackers/<lifetime>/`. `None` when the path is in no box.
+/// The key of the box that holds the file at `abs_path`: the collection folder of
+/// `docs/boxes/<box>/<collection>/`. `None` when the path is in no box.
 fn box_key_of(abs_path: &Path) -> Option<String> {
     let text = abs_path.to_string_lossy().replace('\\', "/");
-    let at = text.rfind("docs/trackers/")?;
+    let boxes = format!("{}/", crate::librarian::lifecycle::layout::BOXES_DIR);
+    let at = text.rfind(boxes.as_str())?;
     match crate::librarian::lifecycle::layout::place(&text[at..])? {
         Ok(placement) => Some(placement.address.collection.as_str().to_string()),
         Err(_) => None,
@@ -25756,7 +25757,6 @@ body
     }
 
     #[test]
-    #[ignore = "needs Task 14 (fixture still on the old layout or the archive folder; left by Task 4)"]
     fn a_box_entry_closed_fixed_without_the_pair_gets_the_advisory() {
         let content = box_entry("bug", "fixed", "");
         let adv = closing_advisory(

@@ -265,8 +265,9 @@ async fn a_list_field_is_filterable_by_membership() {
 
 /// A stray key named like a column cannot shadow the column in a flat row.
 #[tokio::test]
-#[ignore = "needs Task 14 (fixture still on the old layout or the archive folder; left by Task 4)"]
 async fn a_rows_own_column_wins_over_a_stray_key_of_the_same_name() {
+    // `archived` is no stray key: it is the entry's archive mark (`archived: <date>`), so the
+    // stray keys here are the columns no entry frontmatter reads: `class`, `key` and `fields`.
     let tmp = project(&[
         (README, LEDGER),
         (
@@ -275,7 +276,7 @@ async fn a_rows_own_column_wins_over_a_stray_key_of_the_same_name() {
                 "B",
                 "open",
                 "2026-11-02",
-                "class: bogus\narchived: maybe\nfields: x\n",
+                "class: bogus\nkey: bogus\nfields: x\n",
             ),
         ),
     ]);
@@ -291,6 +292,7 @@ async fn a_rows_own_column_wins_over_a_stray_key_of_the_same_name() {
     let entries = out["entries"].as_array().unwrap();
     assert_eq!(entries.len(), 1, "{out}");
     assert_eq!(entries[0]["class"], json!("open"));
+    assert_eq!(entries[0]["key"], json!("2026-11-02-b"));
     assert_eq!(entries[0]["archived"], json!(false));
     assert!(entries[0].get("fields").is_none(), "{}", entries[0]);
 }
@@ -434,16 +436,29 @@ async fn a_line_range_returns_lines_and_loads_no_collection() {
     );
 }
 
-/// P-R7: a readme under `<lifecycle>/archive/` is loaded by its folder.
+/// P-R7: an ended collection (`ended:` on its stream readme) is loaded where it stands and gives a
+/// table; an entry with `archived:` in its frontmatter is marked in the `Archived` column.
 #[tokio::test]
-#[ignore = "needs Task 14 (fixture still on the old layout or the archive folder; left by Task 4)"]
-async fn an_archived_collections_readme_gives_a_table() {
-    let readme = "docs/trackers/ledgers/archive/old/readme.md";
+async fn an_ended_collections_readme_gives_a_table() {
+    let readme = "docs/boxes/d/old/readme.md";
+    let ended = LEDGER.replace(
+        "lifetime: ledger\n",
+        "lifetime: stream\nexit_when: it ships\nended: 2026-11-20\n",
+    );
     let tmp = project(&[
-        (readme, LEDGER),
+        (readme, &ended),
         (
-            "docs/trackers/ledgers/archive/old/2026-11-01-a.md",
+            "docs/boxes/d/old/2026-11-01-a.md",
             &entry("A", "open", "2026-11-01", ""),
+        ),
+        (
+            "docs/boxes/d/old/2026-11-02-b.md",
+            &entry(
+                "B",
+                "done",
+                "2026-11-02",
+                "closed: 2026-11-03\narchived: 2026-11-20\n",
+            ),
         ),
     ]);
     let ctx = mk_ctx(tmp.path());
@@ -451,12 +466,14 @@ async fn an_archived_collections_readme_gives_a_table() {
 
     let out = get(&ctx, json!({"id": id})).await.unwrap();
 
+    let lines: Vec<&str> = table(&out).lines().collect();
     assert!(
-        table(&out)
-            .lines()
-            .any(|l| l == "| [[2026-11-01-a]] A | decision | open | 2026-11-01 |  | yes |"),
-        "{}",
-        table(&out)
+        lines.contains(&"| [[2026-11-01-a]] A | decision | open | 2026-11-01 |  |  |"),
+        "{lines:?}"
+    );
+    assert!(
+        lines.contains(&"| [[2026-11-02-b]] B | decision | done | 2026-11-02 | 2026-11-03 | yes |"),
+        "{lines:?}"
     );
 }
 
@@ -497,11 +514,10 @@ async fn the_table_is_built_from_the_sessions_checkout() {
     assert!(!t.contains("2026-11-01-main"), "{t}");
 }
 /// A main-checkout session reading the readme row of a collection in a NESTED worktree checkout
-/// (`<main>/.worktrees/x/docs/trackers/...`) gets that worktree's table: the first managed root
-/// (main) gives `.worktrees/x/docs/trackers/...`, which places as nothing, so the root is narrowed
+/// (`<main>/.worktrees/x/docs/boxes/...`) gets that worktree's table: the first managed root
+/// (main) gives `.worktrees/x/docs/boxes/...`, which places as nothing, so the root is narrowed
 /// to the worktree that holds the file.
 #[tokio::test]
-#[ignore = "needs Task 14 (fixture still on the old layout or the archive folder; left by Task 4)"]
 async fn a_main_session_gets_the_table_of_a_readme_in_a_nested_worktree() {
     let (_tmp, main, worktree) = repo_with_worktree();
     write(&worktree, README, LEDGER);
@@ -651,23 +667,6 @@ async fn an_unreadable_entry_file_of_a_live_collection_names_box_list() {
     assert_one_remedy(&text);
 }
 
-/// An archived collection is no box (`box <key>` loads live collections), so the refusal carries
-/// no box remedy.
-#[tokio::test]
-#[ignore = "needs Task 14 (fixture still on the old layout or the archive folder; left by Task 4)"]
-async fn an_unreadable_entry_file_of_an_archived_collection_names_no_box_remedy() {
-    let readme = "docs/trackers/ledgers/archive/old/readme.md";
-    let bad = "docs/trackers/ledgers/archive/old/2026-11-03-c.md";
-    let text = refusal_with_unreadable_file(readme, bad).await;
-
-    assert!(
-        text.starts_with(&format!("{bad}: ")),
-        "names the file: {text}"
-    );
-    assert!(!text.contains("codescout box"), "{text}");
-    assert_one_remedy(&text);
-}
-
 /// The box verbs tolerate an unreadable entry file and refuse an unreadable folder index, so for
 /// a nested readme that cannot be read the box remedy would fail: the refusal carries none.
 #[tokio::test]
@@ -683,13 +682,12 @@ async fn an_unreadable_nested_readme_names_no_box_remedy() {
     assert_one_remedy(&text);
 }
 
-/// `box <key>` resolves the key over the live lifecycle folders and refuses a key that two of them
-/// hold, so with `ledgers/d` and `streams/d` the box remedy would fail: the refusal carries none.
+/// `box <collection>` resolves a bare collection name over the boxes and refuses a name that two
+/// boxes hold, so with `d/d` and `e/d` the box remedy would fail: the refusal carries none.
 #[tokio::test]
-#[ignore = "needs Task 14 (fixture still on the old layout or the archive folder; left by Task 4)"]
-async fn an_unreadable_entry_file_of_a_key_in_two_live_folders_names_no_box_remedy() {
+async fn an_unreadable_entry_file_of_a_collection_name_two_boxes_hold_names_no_box_remedy() {
     let bad = "docs/boxes/d/d/2026-11-03-c.md";
-    let tmp = project(&[(README, LEDGER), ("docs/boxes/d/d/readme.md", LEDGER)]);
+    let tmp = project(&[(README, LEDGER), ("docs/boxes/e/d/readme.md", LEDGER)]);
     write_non_utf8(tmp.path(), bad);
     let ctx = mk_ctx(tmp.path());
     let id = seed(&ctx, tmp.path(), README, "collection");
@@ -809,7 +807,6 @@ async fn entry_filter_with_a_heading_gives_the_section_and_the_entries() {
 /// cannot be loaded: that is refused, never answered with prose in silence. An entry outside
 /// every root keeps today's `get`.
 #[tokio::test]
-#[ignore = "needs Task 14 (fixture still on the old layout or the archive folder; left by Task 4)"]
 async fn a_readme_below_no_managed_root_is_refused_and_an_entry_is_not() {
     let elsewhere = two_entry_project();
     let home = TempDir::new().unwrap();

@@ -1,7 +1,7 @@
 //! `doc(action="get")` on a lifecycle collection readme: the collection's entry table.
 //!
 //! A row whose path `layout::place` calls a collection readme (`Role::CollectionReadme`) gets its
-//! collection loaded by FOLDER (`load_collection_dir`, so an archived collection works) from the
+//! collection loaded by FOLDER (`load_collection_dir`, so an ended collection works) from the
 //! session's checkout, and the response gains `table`, the markdown of every entry (archived ones
 //! included, marked in the `Archived` column). The same rows, flat, are what `entry_filter`
 //! filters. `get::call` decides when the branch runs: a call with no body selector
@@ -70,11 +70,11 @@ pub(super) fn readme_table(ctx: &ToolContext, full: &Path) -> Result<Option<Read
 /// reads the catalogued file (`full=true`, which builds no table); a broken one names the same
 /// call as the way to read what to fix. An entry file that cannot be read refuses the table on
 /// purpose (a program that reads rows never gets a partial population without knowing); for a
-/// live collection that the box verbs can read, the remedy names `box <key> list`, which reads
-/// the rest and names the file. The guard loads by key, as the verb does
-/// (`load_collection_lenient`), so a key that the verb refuses (two live folders hold a readme
-/// for it, or an unreadable readme or folder) gets the plain text, as does an archived collection,
-/// which is no box. `TreeProblem` texts carry no `; ` of their own.
+/// live collection that the box verbs can read, the remedy names `box <collection> list`, which
+/// reads the rest and names the file. The guard loads the bare collection name the remedy names,
+/// as the verb does (`load_collection_lenient`), so a name that the verb refuses (two boxes hold
+/// a collection of that name, or an unreadable readme or folder) gets the plain text.
+/// `TreeProblem` texts carry no `; ` of their own.
 fn load_refusal(
     e: &CollectionLoadError,
     placement: &Placement,
@@ -91,7 +91,7 @@ fn load_refusal(
             format!("{e}, reading the readme with full=true and no entry_filter")
         }
         CollectionLoadError::Unreadable(problem)
-            if load_collection_lenient(root, &placement.address.to_string()).is_ok() =>
+            if load_collection_lenient(root, placement.address.collection.as_str()).is_ok() =>
         {
             format!(
                 "{problem}; `codescout box {} list` reads the rest of the collection and names \
