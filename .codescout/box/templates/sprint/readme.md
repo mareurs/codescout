@@ -32,7 +32,7 @@ The log of one plan's implementation. It holds what is true while the plan runs:
 File one entry per fact with `codescout box <key> add`. Write more than you think you need; the sweep at the end decides what lasts.
 
 - `note`: a detail true only while the plan runs, or a deviation from the plan. It ends `done`.
-- `decision`: a choice between ways, with the reason. It ends `promoted` to `adr`.
+- `decision`: a choice between ways, with the reason. Its body also holds a `**Scope:**` line (what it covers and what it does not) and an `**Unanchored:** <why>` line, because `adr` flags a decision without them. It ends `promoted` to `adr`.
 - `invariant`: a rule the change must keep. It ends `promoted` to `laws`.
 - `lesson`: something the code or a tool taught. It ends `promoted` to a memory file.
 - `residual`: work this plan leaves undone. It ends `promoted` to `residuals`.

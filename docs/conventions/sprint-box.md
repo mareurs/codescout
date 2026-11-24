@@ -7,7 +7,7 @@ A heavy plan, run with subagents over many tasks, produces details that are true
 1. **Start.** The controller makes the box when the plan starts:
    `codescout box new sprint <plan-slug> --title "<plan title>"`, then runs the two git lines it prints.
 2. **During.** Each subagent brief names the box key and says when to write. One call each: `codescout box <key> add --kind <kind> --title "<title>" --text body -`.
-   - `decision`: you chose between ways. Give the reason.
+   - `decision`: you chose between ways. Give the reason, a `**Scope:**` line and an `**Unanchored:** <why>` line.
    - `note`: a deviation from the plan, or a detail true only while the plan runs.
    - `invariant`: a rule the change must keep.
    - `lesson`: the code or a tool taught you something.
@@ -35,7 +35,12 @@ The table lives in `.codescout/box/templates/sprint/sweep.py` (`COMMANDS`); a ne
 
 ## What the destinations accept
 
-(Filled in by the check that runs each printed command against a copy of the real boxes; see the plan, Task 4.)
+Checked on 2026-11-24: each command that `sweep` prints was run against a clone of this repository, one entry of each kind. All six were accepted, and each printed the `git add` and `git commit` lines to run. Notes:
+
+- A `promote` to `adr`, `residuals` or `bugs` files the entry with the title of the source, so its key gets the suffix `-from-plan-y` (the box key) and the verb says so; `edit` changes the title.
+- `--to-file` needs a file that exists; make the memory file first.
+- `promote` passes no fields, and `residuals` and `bugs` accepted that, and `box residuals check` and `box bugs check` reported nothing.
+- `box adr check` flagged the promoted `decision`: F5 (no `**Scope:**` line) and F2 (no anchors and no `**Unanchored:**` line). A sprint `decision` therefore carries both lines in its body from the start; the readme of the template says so.
 
 ## Revisit when
 
