@@ -1576,8 +1576,8 @@ mod required_param_routing_tests {
         let c = TestToolContextBuilder::new(Catalog::open_in_memory().unwrap()).build();
         // A text only that mode's example carries.
         const PLAIN: &str = "docs/plans/my-plan.md";
-        const ENTRY: &str = "collection=\"<key>\"";
-        const COLLECTION: &str = "<ledgers|streams|temp>";
+        const ENTRY: &str = "collection=\"<box>/<collection>\"";
+        const COLLECTION: &str = "docs/boxes/<box>/<collection>/readme.md";
         let markers = [PLAIN, ENTRY, COLLECTION];
 
         let cases = [
