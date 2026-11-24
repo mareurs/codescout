@@ -248,7 +248,7 @@ Observed live 2026-09-12 21:34 by sessionId `f3c594ce-c424-40d3-a603-9693cfef3f6
 
 ```
 21:3x  git diff --cached --name-only   -> 3 paths   (all mine)
-21:3x  git diff --cached --stat        -> 5 paths   (+ scripts/file-provenance.py,
+21:3x  git diff --cached --stat        -> 5 paths   (+ bundled/file-provenance.py,
                                                        tests/file-provenance.sh)
 ```
 
@@ -329,7 +329,7 @@ split a rename — `A` without `D`, or a ledger re-pointed at a path that had no
 That is a corrupt archive rather than a misattributed one, and nothing downstream checks it.
 
 **Attribution is positive, not by adjacency.** `src/tools/run_command/attribution.rs` was
-named to sessionId `05841db2-4ba0-4cb2-a22f-c0bc2f771e20` by `scripts/fmt-mine.sh`'s
+named to sessionId `05841db2-4ba0-4cb2-a22f-c0bc2f771e20` by `bundled/fmt-mine.sh`'s
 provenance scan earlier in the same gate run, unprompted — which is `file-provenance`
 answering for **who wrote the file**, still not for who staged it. The two questions remain
 distinct and this instance does not close the second; see

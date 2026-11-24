@@ -13,6 +13,6 @@ status_since: 2026-11-22
 
 **Open.** Edges of decisions in archived folders:
 
-- `reaffirm` refuses an archived entry (`src/cli/boxes/write.rs`, `reaffirm_subject`); the hint now names `supersede`. Fine for a stream that ends, but when the `residuals` stream is archived its four decisions can only be superseded. Decide whether `reaffirm` should reach an archived decision.
+- `reaffirm` refuses an archived entry (`src/cli/boxes/write.rs`, `reaffirm_subject`); the hint names `supersede`. Decided 2026-11-23 under the lenient box API (adr 2026-11-23-a-box-verb-does-what-the-agent-meant-and-says-what-it): it stays a refusal, because the archive is frozen and what the agent means has two readings, restore the decision or replace it; the hint names the second. The other two points of this entry are still open.
 - `close_commands` (`src/memory/intent/decisions.rs`) and the `supersedes_target_live` text of `check` (`src/cli/boxes/check.rs`) name `codescout box <box> close <old> superseded`. That command cannot load an archived collection, and when it does run it writes no `**Superseded by:**` line, so `timeline --entry <old>` stops at the old decision.
 - No test supersedes an entry in an in-box `<box>/archive/` folder (only `streams/archive/z`), though the `reaffirm` hint recommends `supersede` for it. `place()` gives such a file the role Entry, so it probably works.

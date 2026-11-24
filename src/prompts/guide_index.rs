@@ -1,9 +1,7 @@
 //! Section-grain index over the compiled-in guide corpus.
 //!
-//! Delivery used to be all-or-nothing: `relevant_guide_topic` returned a topic
-//! NAME and `topic_body` a whole file. Measured 2026-08-27 over 81 injections,
-//! 66.7% went unused and 94% of `librarian`'s bytes were never touched. This
-//! module makes the section the unit.
+//! The section, not the whole guide file, is the unit of delivery: a call
+//! receives the sections that declare its shape, not every byte of the topic.
 
 use serde_json::Value;
 
@@ -20,16 +18,14 @@ pub struct RawSection {
 /// Split a guide into `(preamble, sections)`.
 ///
 /// Fence-aware: a `##` line inside a fenced block is content, not a heading.
-/// This is not defensive coding — the guides teach this very syntax by example,
-/// and three separate measurements taken while designing this feature were wrong
-/// because a naive `^## ` split matched a fence line in `tracker-conventions`,
-/// inflating its section count and mis-splitting a 17,378 B section.
+/// The guides teach this very syntax by example, so a naive `^## ` split
+/// matches fence lines and mis-splits their sections.
 ///
 /// The fence tracker remembers which delimiter opened it: per CommonMark, a
 /// closing fence must reuse the opener's character (``` ` ``` or `~`) and be at
 /// least as long. A plain toggle-on-any-fence-line bool desyncs on a nested
 /// 4-backtick block wrapping a ``` example, or a `~~~` line appearing as content
-/// inside a ``` block — do not simplify this back to a `bool`.
+/// inside a ``` block — do not simplify this to a `bool`.
 pub fn split_sections(src: &'static str) -> (&'static str, Vec<RawSection>) {
     /// Leading run of a single fence character (`` ` `` or `~`) at the start of
     /// a trimmed line, if it is at least 3 long — i.e. a valid CommonMark fence
@@ -85,10 +81,9 @@ pub fn split_sections(src: &'static str) -> (&'static str, Vec<RawSection>) {
     for (i, (start, level, heading)) in starts.iter().enumerate() {
         // End at the VERY NEXT heading of any level, so a parent EXCLUDES its
         // `###` children and `preamble + every section` partitions the file
-        // exactly. "Parent swallows its children" was considered and is wrong:
-        // declaring a child would then re-send bytes the parent already carries,
-        // and `###` decomposition — the entire remedy for an over-cap section —
-        // would buy nothing.
+        // exactly. A parent that swallowed its children would re-send bytes
+        // when a child is declared, and `###` decomposition — the remedy for
+        // an over-cap section — would buy nothing.
         let end = starts.get(i + 1).map(|(s, _, _)| *s).unwrap_or(src.len());
         sections.push(RawSection {
             heading: heading.clone(),
@@ -238,7 +233,7 @@ pub fn parse_declarations(body: &str) -> Result<(Vec<Shape>, Vec<String>), Strin
             // commas (e.g. "docs/trackers/ — Backing Store, Not a Docs Folder"),
             // so one `requires:` line names exactly one heading. Multiple
             // requirements are multiple `<!-- requires: ... -->` lines, each
-            // appended by this same loop — `GuideSection::requires` is already a
+            // appended by this same loop — `GuideSection::requires` is a
             // `Vec` for that reason.
             let h = rest.trim();
             if h.is_empty() {
@@ -250,10 +245,7 @@ pub fn parse_declarations(body: &str) -> Result<(Vec<Shape>, Vec<String>), Strin
             // `require:` instead of `requires:`, etc.) must not silently parse
             // to nothing — that would make the section stop being delivered
             // with no signal anywhere, exactly the failure Gate 1's "malformed
-            // declarations are loud" contract exists to rule out. Gate 5 was
-            // meant to be the backstop for an orphaned section, but it did not
-            // actually discriminate before the `child_declares` fix, so a
-            // typo here had no gate catching it at all.
+            // declarations are loud" contract exists to rule out.
             return Err(format!(
                 "unrecognised declaration comment `{inner}` — did you mean `serves:` \
                  or `requires:`?"
@@ -267,47 +259,9 @@ pub fn parse_declarations(body: &str) -> Result<(Vec<Shape>, Vec<String>), Strin
 ///
 /// Bytes, not characters — these guides are dense with multi-byte em-dashes and
 /// arrows, so `chars().count()` would silently under-report. 2,500 B sits just
-/// above `librarian`'s natural p90 section, so most of the corpus already
-/// complies: only 6 of 67 sections corpus-wide exceed it.
+/// above `librarian`'s natural p90 section, so most of the corpus complies.
 // cap-class: NOT_A_CAP — authoring ceiling asserted by a test; no runtime path truncates a section that exceeds it
 pub const MAX_DECLARED_SECTION_BYTES: usize = 2500;
-
-/// Measured delivered bytes (wrapped blocks, as injected) of the FIRST call of each write shape
-/// on a tracker, plus a fixed 128 B (the margin the emission-budget fixtures use): 2026-10-17,
-/// `append_entry` 12,928 B, `update_entry` 9,077 B, `augment` 5,261 B, `link` 2,591 B. Raise one only with a new measurement. They sit under
-/// `MAX_AUTO_INJECT_GUIDE_BYTES` (16,384 B, wrapper included), which the first cut of
-/// `append_entry` met with 40 B to spare (16,344 B) while a body-summing test read 13.5 KB.
-/// `append_entry`'s is also read by the end-to-end test, so there is one number.
-///
-/// RE-MEASURED 2026-10-18 (throwaway `eprintln!` in `tracker_write_shapes_ship_their_sections_and_only_theirs`
-/// and the end-to-end test): `append_entry` 12,936 B (end-to-end: 12,936 B), `update_entry`
-/// 9,083 B, `augment` 5,263 B, `link` 2,592 B on a tracker and on a bug file, so the margins
-/// left under the ceilings below are 120, 122, 126 and 127 B. The block-seam fix (every section
-/// block now opens with `\n`, `trailing_block`) adds 1 B per section block; how the drift above
-/// splits between that and earlier edits was not measured for these shapes. The constants below
-/// read the 2026-11-11 figures (next paragraph), not these.
-/// RE-MEASURED 2026-11-11 after `tracker-conventions.md` was cut from 55,261 B to 21,928 B (the
-/// guide returned 56.6 KB to a direct `get_guide` call and the harness saved it to disk). Wrapped
-/// delivery, computed from the section bodies and the `section_block` wrapper; the computation
-/// read 8,501 B for `append_entry` and 3,339 B for `augment` where the end-to-end test measured
-/// 8,517 B and 3,343 B, so it runs 4-16 B low: `append_entry` ~5,394 B, `update_entry` ~4,104 B,
-/// `augment` ~2,092 B, `link` ~1,315 B. The ceilings below are those plus 128 B. `update_entry`
-/// and `link` were computed, not read from a throwaway `eprintln!`; the test fails with the
-/// measured figure if one is low.
-#[cfg(test)]
-pub(crate) const WRITE_CEILING_APPEND_ENTRY: usize = 5_394 + 128;
-#[cfg(test)]
-pub(crate) const WRITE_CEILING_UPDATE_ENTRY: usize = 4_104 + 128;
-#[cfg(test)]
-pub(crate) const WRITE_CEILING_AUGMENT: usize = 2_092 + 128;
-#[cfg(test)]
-pub(crate) const WRITE_CEILING_LINK: usize = 1_315 + 128;
-/// A floor for `append_entry`, between its section BODIES and what it delivers wrapped: it fails
-/// a delivered-bytes measure that forgot the wrappers. On 2026-11-11 the bodies were 3,100 B and
-/// the wrapped delivery ~5,394 B, a ~2,300 B wrapper share (2026-10-17: bodies 10,641 B, wrapped
-/// 12,928 B). The floor moved from 10,500 to 4,000 B to stay between the two.
-#[cfg(test)]
-pub(crate) const WRITE_FLOOR_APPEND_ENTRY: usize = 4_000;
 
 /// A guide section with its declarations resolved.
 #[derive(Debug, Clone)]
@@ -399,22 +353,19 @@ impl GuideIndex {
     /// The topic owning a section that DECLARES this call's shape, if any.
     ///
     /// Corpus-wide, unlike `match_sections`, which is *told* its topic. That
-    /// difference is the point: it lets a `serves:` declaration compete with a
-    /// tool's own result-based topic heuristic instead of sitting unreachable
-    /// behind it. `librarian.md` § *doctor repairs* declares `librarian.doctor`,
-    /// but every `doctor` scan of a real catalog names tracker paths, so
-    /// `LibrarianAdapter::relevant_guide_topic` sent `tracker-conventions` —
-    /// whole, 26x the size of the displaced section — and the section could not
-    /// be delivered at all. See
-    /// `docs/issues/archive/2026-08-31-a-served-section-can-be-unreachable-via-topic-routing.md`.
+    /// lets a `serves:` declaration compete with a tool's own result-based
+    /// topic heuristic instead of sitting unreachable behind it: `librarian.md`
+    /// § *doctor repairs* declares `librarian.doctor`, while every `doctor` scan
+    /// of a real catalog names tracker paths and so routes
+    /// `LibrarianAdapter::relevant_guide_topic` to `tracker-conventions`.
     ///
     /// Returning a topic here does NOT mean it wins. The caller tries the
     /// tool's own result-based topic FIRST and only falls through to this one
     /// when that ships nothing — because the result heuristic encodes what the
     /// call touched, which an unqualified `serves:` shape cannot express. See
-    /// `Tool::call_content` for the two fixes an outright victory would revert.
+    /// `Tool::call_content`.
     ///
-    /// **Only tools implementing `selector_key` are reachable here at all.** The
+    /// **Only tools implementing `selector_key` are reachable here.** The
     /// trait default is `None` and `Shape::matches` refuses to match on `None`
     /// — deliberately, per its own doc comment — so this cannot hijack the
     /// topic of a tool that never opted into selectors.
@@ -427,12 +378,11 @@ impl GuideIndex {
     /// Guarantee relied on by the caller: if this returns `Some(t)`, then
     /// `match_sections(t, sel, result)` is non-empty — it selects `t` *by* a
     /// section matching, and `match_sections` only ever adds the `requires:`
-    /// closure on top. So a declaring candidate can never take the preamble
-    /// path — which spares it that path's `insert`-then-return-empty, but does
-    /// NOT make trying it side-effect free. See `Tool::call_content`, which
-    /// carries the correction: `GuideLedger::insert` refreshes and persists on
-    /// repeats, so a fallthrough onto a topic whose sections are all spent still
-    /// pays stamp refreshes and disk writes for zero delivered bytes.
+    /// closure on top. So a declaring candidate never takes the preamble path.
+    /// Trying it is still not side-effect free: `GuideLedger::insert` refreshes
+    /// and persists on repeats, so a fallthrough onto a topic whose sections are
+    /// all spent pays stamp refreshes and disk writes for zero delivered bytes
+    /// (see `Tool::call_content`).
     pub fn topic_declaring(&self, sel: Option<&str>, result: &Value) -> Option<&'static str> {
         self.topics.iter().find_map(|(topic, entry)| {
             entry
@@ -445,9 +395,8 @@ impl GuideIndex {
     /// Sections serving this call, plus their transitive `requires:` closure,
     /// in document order with no duplicates.
     ///
-    /// The closure matters because sections are not independent: e.g.
-    /// `tracker-conventions` § *Entry ids* states entry-id law whose
-    /// precondition lives in § *Declaring a ledger*. Delivered alone it is
+    /// The closure matters because sections are not independent: a section's
+    /// law can have its precondition in another section. Delivered alone it is
     /// true and misleading.
     pub fn match_sections(
         &self,
@@ -515,8 +464,7 @@ impl GuideIndex {
 }
 
 /// Build a one-topic index from a literal guide body, for tests that need
-/// declarations the real corpus does not carry yet (nothing declares before
-/// Task 6).
+/// declarations the real corpus does not carry.
 #[cfg(test)]
 impl GuideIndex {
     pub fn from_str_for_test(topic: &'static str, src: &'static str) -> Self {
@@ -541,36 +489,19 @@ pub static GUIDE_INDEX: std::sync::LazyLock<GuideIndex> = std::sync::LazyLock::n
 /// A `serves: librarian.doctor` declaration in `librarian.md` matches the
 /// selector a doctor call carries.
 ///
-/// **Read the name literally: this pins the DECLARATION, not delivery.** It was
-/// first written as `..._is_reachable_from_a_doctor_call`, to verify that moving
-/// the `fix=` repair modes out of the tool schema left them reachable. It passed
-/// — while the modes were, in fact, unreachable in production.
-///
-/// The gap is one layer up: `LibrarianAdapter::relevant_guide_topic` picks the
-/// topic from the RESULT's content, and `names_tracker_path` scans `path` inside
-/// the `violations` array, so a real doctor scan routes to `tracker-conventions`
-/// and never consulted `librarian`'s sections at all. Measured 2026-08-31: 128 of
-/// 138 violations named `docs/trackers/` or `docs/issues/`.
-///
-/// **Partly closed the same day** by the fallthrough in `Tool::call_content`:
-/// once `tracker-conventions` has been spent for the session, a later librarian
-/// call falls through to the topic whose section declares its shape, so
-/// § *doctor repairs* is reachable — pinned end-to-end by
+/// **Read the name literally: this pins the DECLARATION, not delivery.**
+/// `LibrarianAdapter::relevant_guide_topic` picks the topic from the RESULT's
+/// content, and `names_tracker_path` scans `path` inside the `violations` array,
+/// so the first tracker-path-naming doctor call of a session routes to
+/// `tracker-conventions`, deliberately. Later calls fall through to the topic
+/// whose section declares their shape, so § *doctor repairs* is reachable —
+/// pinned end-to-end by
 /// `guide_hint_tests::a_declared_section_still_arrives_once_the_content_topic_is_spent`.
-/// Only partly: the FIRST tracker-path-naming call of a session still routes
-/// away, deliberately (that route closed `32736ca0`). So this test still does not
-/// measure delivery, and the `fix=` modes still belong in the schema.
+/// Because the first call still routes away, the `fix=` modes stay in the schema.
 ///
-/// So it answered "does the shape match?" when the question that mattered was
-/// "does the router send a doctor result to this topic?" — an adjacent
-/// proposition, faithfully measured (`reconnaissance-patterns:R-136`). The
-/// schema text was restored rather than left resting on this; see
-/// `docs/issues/archive/2026-08-31-a-served-section-can-be-unreachable-via-topic-routing.md`.
-///
-/// Kept, renamed to what it actually proves, because the declaration is still
-/// worth pinning: a blank line between the heading and its `<!-- serves: -->`
-/// yields a section that parses fine, declares nothing, and is never delivered,
-/// with every other test green.
+/// The declaration is worth pinning: a blank line between the heading and its
+/// `<!-- serves: -->` yields a section that parses fine, declares nothing, and
+/// is never delivered, with every other test green.
 ///
 /// Mutation that must kill this: change the declaration to `librarian.reindex`,
 /// or move the comment below the first blank line.
@@ -693,9 +624,8 @@ n body
     fn no_topic_has_duplicate_section_headings() {
         // `guide_blocks_for`'s `if emitted.insert(key)` (types.rs) means a second
         // section sharing an earlier one's `ledger_key` (heading-derived) is
-        // dropped permanently for the session — silent under-delivery, not the
-        // "fail-safe over-delivery" an earlier ruling assumed. Zero duplicates
-        // in the corpus today; this pins that down.
+        // dropped permanently for the session — silent under-delivery, not a
+        // fail-safe over-delivery.
         let idx = GuideIndex::try_build().unwrap();
         for topic in crate::prompts::GUIDE_TOPICS {
             let Some(entry) = idx.topic(topic) else {
@@ -721,13 +651,12 @@ n body
     /// The narrower shape can match only a call whose RESULT names that path, and for
     /// such a call the tool's own result-based topic is consulted before
     /// `topic_declaring` (`emit_guide_sections`), so which topic answers is decided
-    /// by the content, not by the alphabet. `tracker-conventions` declares
-    /// `doc.create(path~docs/trackers/)` beside `librarian`'s unqualified `doc.create`
-    /// on exactly that basis.
+    /// by the content, not by the alphabet. A topic that declares a path-qualified
+    /// `doc.create` beside `librarian`'s unqualified one stands on exactly that basis.
     ///
     /// Two shapes that BOTH carry a predicate stay ambiguous: their needles may
     /// nest, and nothing here compares needles. Two that BOTH omit one stay
-    /// ambiguous too — that is the case this test was written for.
+    /// ambiguous too.
     fn ambiguous_across_topics(a: &Shape, b: &Shape) -> bool {
         let overlaps =
             a.tool == b.tool && (a.action.is_none() || b.action.is_none() || a.action == b.action);
@@ -742,10 +671,9 @@ n body
         // never consulted. That is the exact failure mode section-grain delivery
         // exists to prevent, so it must not be reintroducible one level up.
         //
-        // Not vacuous since `tracker-conventions` adopted `serves:`: it is the
-        // second declaring topic, and the only pairs this test now tolerates are the
-        // path-qualified narrowings `ambiguous_across_topics` documents. See
-        // `docs/issues/archive/2026-08-31-a-served-section-can-be-unreachable-via-topic-routing.md`.
+        // Live, not vacuous: `librarian.md` and `progressive-disclosure.md` both declare
+        // `serves:`, and the test checks their shapes against each other. The only pairs it
+        // tolerates are the path-qualified narrowings `ambiguous_across_topics` documents.
         let idx = GuideIndex::try_build().unwrap();
         let mut seen: Vec<(&str, &Shape)> = Vec::new();
         for topic in crate::prompts::GUIDE_TOPICS {
@@ -844,12 +772,9 @@ n body
     #[test]
     fn a_near_miss_declaration_keyword_is_an_error_not_a_silent_skip() {
         // Gate 1 extended to the keyword itself, not just a well-formed shape's
-        // internals: `serve:` (missing the `s`) or `require:` (singular) used to
-        // parse to nothing with no error — the section just silently stopped
-        // being delivered, with no gate catching it (fix 1's removal of the
-        // bogus `child_declares` clause is what made Gate 5 able to catch a
-        // resulting orphan at all, but a typo that still leaves the section
-        // reachable some other way would sail through even then).
+        // internals: `serve:` (missing the `s`) or `require:` (singular) must
+        // fail loudly, not parse to nothing and leave the section silently
+        // undelivered.
         assert!(parse_declarations("\n<!-- serve: artifact.get -->\n").is_err());
         assert!(parse_declarations("\n<!-- require: Some Heading -->\n").is_err());
         // A genuinely unrelated comment is not a near miss and must not error.
@@ -858,20 +783,17 @@ n body
 
     #[test]
     fn stray_characters_around_the_separator_are_an_error_not_an_inert_shape() {
-        // Fix round 1: `head.split_once('.')` used to accept anything on
-        // either side as long as it was non-empty, so a stray space or a
-        // doubled `.` parsed into a `Shape` that could never match a real
-        // call — a permanently inert declaration, not a loud error. That is
-        // the exact failure mode this feature exists to prevent, reintroduced
-        // inside the machinery.
+        // A stray space or a doubled `.` around the separator must be an error:
+        // accepted, it would parse into a `Shape` that can never match a real
+        // call — a permanently inert declaration, the exact failure mode this
+        // feature exists to prevent.
         assert!(parse_shape("artifact. append_entry").is_err()); // space after separator
         assert!(parse_shape("artifact .append_entry").is_err()); // space before separator
         assert!(parse_shape("artifact..append_entry").is_err()); // doubled separator
         assert!(parse_shape("artifact.append entry").is_err()); // space inside action
         assert!(parse_shape("tool.a.b").is_err()); // dot inside action
 
-        // Underscores and digits remain legal — Task 6's real declarations
-        // depend on this.
+        // Underscores and digits are legal — real declarations depend on this.
         assert_eq!(
             parse_shape("edit_markdown").unwrap(),
             Shape {
@@ -977,11 +899,10 @@ n body
     }
 
     /// A hand-built guide with a real `requires:` chain: Zeta serves the call and
-    /// requires Alpha; Alpha requires Mu; Mu is declared by nothing. No guide in the
-    /// live corpus carries any declaration until Task 6 lands, so a closure test
-    /// must build its own fixture rather than assert on `GuideIndex::try_build()` —
-    /// asserting on the live corpus today would pass on an empty vec and keep
-    /// passing even if the closure were completely broken.
+    /// requires Alpha; Alpha requires Mu; Mu is declared by nothing. A closure test
+    /// builds its own fixture rather than asserting on `GuideIndex::try_build()`:
+    /// the live corpus need not carry a `requires:` chain, and an assertion that
+    /// passes on an empty vec would keep passing with the closure broken.
     ///
     /// Headings are deliberately NOT in alphabetical order (Zeta, Alpha, Mu):
     /// `match_sections`'s working set is a `BTreeSet<&str>`, which iterates
@@ -1055,427 +976,33 @@ Body Mu.
             got.iter().map(|s| s.heading.as_str()).collect::<Vec<_>>()
         );
     }
-    /// The result shapes that REALLY route a call to `tracker-conventions`, each with
-    /// the guide sections that call needs, so the first tracker-path call of a session
-    /// ships those and not the whole topic.
-    ///
-    /// The five shapes are the ones verified at runtime on 2026-10-16 by making the
-    /// calls and reading which results name a tracker or bug path (the only thing
-    /// `LibrarianAdapter::relevant_guide_topic` looks at): `doc.create` and `doc.get`
-    /// name `abs_path`, `doc.find` names `rel_path` per item, `doc.move` names
-    /// `old_abs_path`/`new_abs_path` (read since 2026-10-17), and `librarian.doctor` names
-    /// `path` per violation. `doc.update`, `append_entry`, `delete`, `rekey_prefix` and
-    /// the rest name no scanned path, so they route to `librarian` and no
-    /// tracker-conventions declaration could ever reach them — see SECTION_WAIVERS.
-    ///
-    /// Since E4c-1 a `create` result and a derived `get` or `find` item name `rel_path` beside
-    /// `abs_path`; `names_path_containing` reads either, so these shapes route as before.
-    ///
-    /// **A bound on bytes as well as on headings.** `MAX_AUTO_INJECT_GUIDE_BYTES` is
-    /// the size a harness may save to disk unread; a "section" set larger than that
-    /// would be the old whole-topic problem in several blocks.
+
+    /// `tracker-conventions` is one small topic that declares no `serves:` section, so the first
+    /// tracker-path call ships the whole of it (see `server::guide_hint_tests`).
     #[test]
-    fn tracker_conventions_ships_sections_to_each_shape_that_routes_to_it() {
+    fn tracker_conventions_is_one_small_undeclared_topic() {
         let idx = GuideIndex::try_build().unwrap();
-        assert!(
-            idx.declares("tracker-conventions"),
-            "tracker-conventions declares no `serves:` section, so its first call ships the \
-             whole topic (or a pointer, over the auto-inject bound)"
-        );
-        let whole = crate::prompts::topic_body("tracker-conventions")
-            .unwrap()
-            .len();
-        let tracker = serde_json::json!({"abs_path": "docs/trackers/x.md"});
-        let issue = serde_json::json!({"abs_path": "docs/issues/x.md"});
-        let find_tracker = serde_json::json!({"items": [{"rel_path": "docs/trackers/x.md"}]});
-        let find_issue = serde_json::json!({"items": [{"rel_path": "docs/issues/x.md"}]});
-        // `doc.move` is the archive flow; its result names the file only as
-        // `old_abs_path`/`new_abs_path`.
-        let move_issue = serde_json::json!({
-            "old_abs_path": "/r/docs/issues/x.md",
-            "new_abs_path": "/r/docs/issues/archive/x.md"
-        });
-        let move_tracker = serde_json::json!({
-            "old_abs_path": "/r/docs/trackers/x.md",
-            "new_abs_path": "/r/docs/trackers/archive/x.md"
-        });
-        let cases: [(&str, &Value, &[&str]); 4] = [
-            (
-                "doc.create",
-                &tracker,
-                &[
-                    "Tracker artifacts (docs/trackers/)",
-                    "Declaring a ledger",
-                    "A prefix has one owner per repository",
-                    "Make the tracker guarded",
-                ],
-            ),
-            (
-                "doc.get",
-                &tracker,
-                &["A `## Resume` states its own currency"],
-            ),
-            ("doc.find", &find_tracker, &["Querying with the librarian"]),
-            (
-                "doc.move",
-                &move_tracker,
-                &[
-                    "Archive \u{2014} through the catalog, never git mv",
-                    "Archive \u{2014} stage both halves of the move",
-                    "Archive \u{2014} re-point the citations",
-                    "Verifying the citation sweep",
-                    "Reading move's inbound_path_citations",
-                    "Why a green gate proves nothing about the sweep",
-                ],
-            ),
-        ];
-        for (sel, result, want) in cases {
-            let got = idx.match_sections("tracker-conventions", Some(sel), result);
-            let headings: Vec<&str> = got.iter().map(|s| s.heading.as_str()).collect();
-            for w in want {
-                assert!(
-                    headings.contains(w),
-                    "`{sel}` on {result} must be served § {w}, got {headings:?}"
-                );
-            }
-            let bytes: usize = got.iter().map(|s| s.body.len()).sum();
-            assert!(
-                bytes <= crate::tools::guide_emit::MAX_AUTO_INJECT_GUIDE_BYTES,
-                "`{sel}` on {result} ships {bytes} B of sections — over the auto-inject bound"
-            );
-            assert!(
-                bytes * 2 < whole,
-                "`{sel}` on {result} ships {bytes} B of a {whole} B guide; that is not section grain"
-            );
-        }
-        // A bug file's own procedure is the repo's bug template, not this guide: a read or a
-        // create under `docs/issues/` serves nothing from here, whatever the call.
-        for (sel, result) in [
-            ("doc.create", &issue),
-            ("doc.get", &issue),
-            ("doc.find", &find_issue),
-            ("doc.move", &move_issue),
-            ("doc.append_entry", &issue),
-            ("doc.link", &issue),
+        assert!(!idx.declares("tracker-conventions"));
+        let body = crate::prompts::topic_body("tracker-conventions").unwrap();
+        assert!(body.len() <= 1024, "{} B", body.len());
+        for must in [
+            "codescout box",
+            "[[key:TOKEN]]",
+            "**Valid:**",
+            "**Rests on:**",
+            "directly under `docs/trackers/` is not a box",
+            "`doc` tool",
         ] {
-            assert!(
-                idx.match_sections("tracker-conventions", Some(sel), result)
-                    .is_empty(),
-                "`{sel}` on a bug file must serve no tracker-conventions section"
-            );
+            assert!(body.contains(must), "missing {must}");
         }
-        // `Archiving a tracker` leads with `doc(action="update", patch={status: archived})`,
-        // the call that needs it, and `update` still routes to `librarian`: serving it
-        // after a MOVE has run is the late, wrong-call delivery that its waiver records.
-        let moved = idx.match_sections("tracker-conventions", Some("doc.move"), &move_tracker);
-        assert!(
-            !moved.iter().any(|s| s.heading == "Archiving a tracker"),
-            "a tracker move must not be served the update-first § Archiving a tracker"
-        );
-    }
-    /// Every write-shape section of `tracker-conventions` that a write other than `move` needs
-    /// and that can be routed safely is reachable by the call that needs it, and by no call that
-    /// does not.
-    ///
-    /// The routing half is proved separately, against real `doc` calls
-    /// (`server::guide_hint_tests::a_write_to_a_tracker_or_bug_file_is_routed_to_its_section`);
-    /// this table is the declaration half: for each section, the calls that MUST serve it and
-    /// at least one that must NOT. Both directions, because each alone is monotone — "every
-    /// section is served by something" is satisfied by a `serves:` widened to every write
-    /// (over-reporting), and "no section leaks" by an emptied declaration. The `doc.move`
-    /// archive sections have their own cases in
-    /// `tracker_conventions_ships_sections_to_each_shape_that_routes_to_it`; here `move` is not
-    /// a row at all. **`doc.update` is never served from this topic** (asserted at the foot):
-    /// routing it here delays the anti-wipe sections, see
-    /// `prompts::TRACKER_SECTION_NEEDS_A_STATUS_UPDATE`.
-    ///
-    /// The table is closed over the guide, compared as sets: a `serves:` on one of these
-    /// write shapes with no row here fails, rather than passing untested.
-    ///
-    /// **Bytes are measured on what is INJECTED**, the wrapped block (`section_block`), not on
-    /// the section bodies: `MAX_AUTO_INJECT_GUIDE_BYTES` says "wrapper included", and the first
-    /// cut of this test summed bodies, so a call that delivered 16,344 B read as 13.5 KB against
-    /// a 16,384 B bound. The per-call ceilings below are measured delivered bytes plus a margin.
-    /// docs/trackers/ledgers/bugs/2026-11-22-tracker-conventions-sections-that-a-write-needs-are-declared.md
-    #[test]
-    fn tracker_write_shapes_ship_their_sections_and_only_theirs() {
-        let idx = GuideIndex::try_build().unwrap();
-        let whole = crate::prompts::topic_body("tracker-conventions")
-            .unwrap()
-            .len();
-        let t = serde_json::json!({"abs_path": "docs/trackers/x.md"});
-        let i = serde_json::json!({"abs_path": "docs/issues/x.md"});
-        let none = serde_json::json!({});
-        let upd_t = ("doc.update", &t);
-        let app_t = ("doc.append_entry", &t);
-        let app_i = ("doc.append_entry", &i);
-        let ue_t = ("doc.update_entry", &t);
-        let aug_t = ("doc.augment", &t);
-        let aug_i = ("doc.augment", &i);
-        let lnk_t = ("doc.link", &t);
-        let lnk_i = ("doc.link", &i);
-        // A write whose result names no path routes nowhere near this topic.
-        let app_none = ("doc.append_entry", &none);
-
-        type Call<'a> = (&'a str, &'a Value);
-        // (heading, calls that must serve it, calls that must not)
-        let table: Vec<(&str, Vec<Call>, Vec<Call>)> = vec![
-            (
-                "Declaring an augmentation",
-                vec![aug_t],
-                vec![aug_i, app_t, ue_t, lnk_t, upd_t],
-            ),
-            (
-                "Declaring an augmentation — why the sidecar exists, and the check's remedy",
-                vec![aug_t],
-                vec![aug_i, app_t, ue_t, lnk_t, upd_t],
-            ),
-            (
-                "Entry-level standard — the shape INSIDE a tracker",
-                vec![app_t, ue_t],
-                vec![app_i, app_none, aug_t, lnk_t, upd_t],
-            ),
-            (
-                "Entry ids",
-                vec![app_t],
-                vec![ue_t, app_i, aug_t, lnk_t, upd_t],
-            ),
-            (
-                "Entry ids — refusals: main checkout only (every ledger)",
-                vec![app_t],
-                vec![ue_t, app_i, aug_t, lnk_t, upd_t],
-            ),
-            (
-                "Entry ids — where the counter lives",
-                vec![app_t],
-                vec![ue_t, app_i, aug_t, lnk_t, upd_t],
-            ),
-            (
-                "Entry headings — the definition rule",
-                vec![app_t],
-                vec![ue_t, app_i, aug_t, lnk_t, upd_t],
-            ),
-            (
-                "Required fields",
-                vec![app_t, ue_t],
-                vec![app_i, aug_t, lnk_t, upd_t],
-            ),
-            (
-                "Required fields — Rests on, and detecting the lines",
-                vec![app_t, ue_t],
-                vec![app_i, aug_t, lnk_t, upd_t],
-            ),
-            (
-                "Detecting these fields",
-                vec![app_t, ue_t],
-                vec![app_i, aug_t, lnk_t, upd_t],
-            ),
-            (
-                "Citing an entry — bare, or qualified",
-                vec![ue_t],
-                vec![app_t, aug_t, lnk_t, upd_t],
-            ),
-            (
-                "Citing an entry — a third shape, and mentioning without citing",
-                vec![ue_t],
-                vec![app_t, aug_t, lnk_t, upd_t],
-            ),
-            (
-                "Cross-linking (edges are derived — cite in prose)",
-                vec![lnk_t],
-                vec![app_t, ue_t, aug_t, upd_t, lnk_i],
-            ),
-        ];
-
-        let served = |call: Call| -> Vec<String> {
-            idx.match_sections("tracker-conventions", Some(call.0), call.1)
-                .iter()
-                .map(|s| s.heading.clone())
-                .collect()
-        };
-        for (heading, must, must_not) in &table {
-            for call in must {
-                assert!(
-                    served(*call).iter().any(|h| h == heading),
-                    "`{}` on {} must be served § {heading}",
-                    call.0,
-                    call.1
-                );
-            }
-            for call in must_not {
-                assert!(
-                    !served(*call).iter().any(|h| h == heading),
-                    "`{}` on {} must NOT be served § {heading}",
-                    call.0,
-                    call.1
-                );
-            }
-        }
-
-        // The table is closed over the guide: a section declared for one of these write
-        // shapes that has no row above is untested, and a row naming a heading that is not
-        // declared for one proves nothing. Compared as sets, both ways, so neither a new
-        // section nor a rename can pass silently.
-        let writes = ["update", "append_entry", "update_entry", "augment", "link"];
-        let mut declared: Vec<&str> = idx
-            .topic("tracker-conventions")
-            .unwrap()
-            .declared()
-            .filter(|s| {
-                s.serves
-                    .iter()
-                    .any(|sh| sh.action.as_deref().is_some_and(|a| writes.contains(&a)))
-            })
-            .map(|s| s.heading.as_str())
-            .collect();
-        declared.sort_unstable();
-        let mut tabled: Vec<&str> = table.iter().map(|(h, _, _)| *h).collect();
-        tabled.sort_unstable();
-        assert_eq!(
-            declared, tabled,
-            "the table and the guide's write-shape sections must be the same set"
-        );
-
-        // `doc.update` is never served from this topic, on a tracker, a bug file or no path.
-        for (what, probe) in [("tracker", &t), ("bug file", &i), ("no path", &none)] {
-            assert!(
-                served(("doc.update", probe)).is_empty(),
-                "`doc.update` on a {what} result must serve nothing from tracker-conventions: \
-                 its anti-wipe sections live in librarian"
-            );
-        }
-
-        // What each call DELIVERS: the wrapped blocks, bounded by the auto-inject bound, by the
-        // section-grain ratio, and by a measured ceiling (delivered bytes + 128 B; raise it
-        // deliberately, with the new measurement, never to make this pass).
-        let delivered = |call: Call| -> usize {
-            idx.match_sections("tracker-conventions", Some(call.0), call.1)
-                .iter()
-                .map(|s| {
-                    crate::tools::guide_emit::section_block("tracker-conventions", s)
-                        .as_text()
-                        .map_or(0, |b| b.text.len())
-                })
-                .sum()
-        };
-        let mut calls: Vec<Call> = table
-            .iter()
-            .flat_map(|(_, m, n)| m.iter().chain(n.iter()).copied())
-            .collect();
-        calls.sort_by(|a, b| (a.0, a.1.to_string()).cmp(&(b.0, b.1.to_string())));
-        calls.dedup_by(|a, b| a.0 == b.0 && a.1 == b.1);
-        for call in calls {
-            let bytes = delivered(call);
-            // Half, not a quarter: the guide holds only mechanics every repo shares, so one
-            // call's sections are a larger part of it. 2026-11-11: the guide was 15 KB after
-            // its repo-specific bug sections moved out, and `append_entry` delivers about
-            // 5.4 KB. What the bound proves is that a write never ships the whole guide.
-            assert!(
-                bytes * 2 < whole,
-                "`{}` on {} delivers {bytes} B of a {whole} B guide; that is not section grain",
-                call.0,
-                call.1
-            );
-        }
-        // The ceilings themselves sit under the auto-inject bound (16,384 B, wrapper included).
-        // A per-call `<= MAX` check would be dominated by the tighter ceilings (the first guard
-        // to refuse owns the input, so a mutation of it survives); bounding the ceilings is the
-        // assertion that fails when one is RAISED past the bound.
-        for ceiling in [
-            WRITE_CEILING_APPEND_ENTRY,
-            WRITE_CEILING_UPDATE_ENTRY,
-            WRITE_CEILING_AUGMENT,
-            WRITE_CEILING_LINK,
-        ] {
-            assert!(
-                ceiling <= crate::tools::guide_emit::MAX_AUTO_INJECT_GUIDE_BYTES,
-                "a measured ceiling of {ceiling} B is over the auto-inject bound"
-            );
-        }
-        // The instrument's own floor: delivered bytes must INCLUDE the wrappers. A measure
-        // that sums section bodies reads ~2.3 KB low for append_entry, which is exactly how
-        // a 16,344 B delivery read as 13.5 KB against a 16,384 B bound.
-        let floor_bytes = delivered(app_t);
-        assert!(
-            floor_bytes >= WRITE_FLOOR_APPEND_ENTRY,
-            "`doc.append_entry` measures {floor_bytes} B, under the {WRITE_FLOOR_APPEND_ENTRY} B \
-             floor: the delivered-bytes instrument has stopped counting what is injected"
-        );
-        for (call, measured_ceiling) in [
-            (app_t, WRITE_CEILING_APPEND_ENTRY),
-            (ue_t, WRITE_CEILING_UPDATE_ENTRY),
-            (aug_t, WRITE_CEILING_AUGMENT),
-            (lnk_t, WRITE_CEILING_LINK),
-        ] {
-            let bytes = delivered(call);
-            assert!(
-                bytes <= measured_ceiling,
-                "`{}` on {} delivers {bytes} B wrapped, over its measured ceiling \
-                 {measured_ceiling} B",
-                call.0,
-                call.1
-            );
-        }
-
-        // A write whose result names no tracker or bug path serves nothing from this topic.
-        for sel in [
-            "doc.update",
-            "doc.append_entry",
-            "doc.update_entry",
-            "doc.augment",
-            "doc.link",
-        ] {
-            assert!(
-                idx.match_sections("tracker-conventions", Some(sel), &none)
-                    .is_empty(),
-                "`{sel}` with a result naming no path must serve no tracker-conventions section"
-            );
-        }
-    }
-
-    /// A `path~` shape can never match a result-less call, which is what keeps the
-    /// pre-call first-use gate (`first_use_guide_gate`) from ever holding a call for a
-    /// tracker-conventions section: the gate asks `topic_declaring` about the selector
-    /// alone, with a null result. If this fails, a path-qualified declaration has become
-    /// reachable before the call runs and the gate would stall a call to serve it.
-    #[test]
-    fn no_tracker_conventions_section_is_reachable_without_a_result() {
-        let idx = GuideIndex::try_build().unwrap();
-        let entry = idx.topic("tracker-conventions").expect("topic indexed");
-        for sec in entry.declared() {
-            for shape in &sec.serves {
-                assert!(
-                    shape.path_contains.is_some(),
-                    "tracker-conventions § {} declares an unqualified shape `{}.{}`: it would \
-                     overlap librarian's declaration and be reachable from the selector alone",
-                    sec.heading,
-                    shape.tool,
-                    shape.action.as_deref().unwrap_or("*")
-                );
-            }
-        }
-        for action in [
-            "create",
-            "get",
-            "find",
-            "update",
-            "move",
-            "delete",
-            "graft",
-            "rekey_prefix",
+        for gone in [
+            "entry_prefix",
             "append_entry",
-            "update_entry",
-            "link",
-            "graph",
-            "state_at",
-            "augment",
+            "high-water",
+            "<!-- serves:",
+            "<!-- requires:",
         ] {
-            let sel = format!("doc.{action}");
-            assert_ne!(
-                idx.topic_declaring(Some(&sel), &Value::Null),
-                Some("tracker-conventions"),
-                "`{sel}` with no result must not resolve to tracker-conventions"
-            );
+            assert!(!body.contains(gone), "still names {gone}");
         }
     }
 
@@ -1612,11 +1139,13 @@ Body Mu.
             .collect();
         let (checked, dangling) = check_citations(&corpus);
         assert!(
-            checked >= 5,
-            "the citation scan checked {checked} citations; the guides held 5 when this test was \
-             written (4 of them wrapped in backticks, which a first version of the scanner missed). \
-             A drop means the scanner lost a citation form, or citations were removed on purpose: \
-             lower this floor only for the second reason."
+            checked >= 1,
+            "the citation scan checked {checked} citations; the guides hold 1 \
+             (`workspace-state` citing `progressive-disclosure` § Path-relative annotation). The \
+             backtick-wrapped form is pinned by its own unit test below, so a lost form shows there \
+             even while the corpus holds one citation. A drop to 0 means the scanner lost a citation \
+             form, or the last citation was removed on purpose: lower this floor only for the second \
+             reason."
         );
         assert!(
             dangling.is_empty(),
@@ -1647,9 +1176,9 @@ Body Mu.
 
     #[test]
     fn a_citation_whose_call_is_wrapped_in_backticks_is_checked() {
-        // Four of the five citations in the guides are written `get_guide("t")` § *H*, with the
-        // closing backtick between the parenthesis and the section sign. A scanner that wants
-        // " § " straight after ")" checks only the unwrapped one and passes with the rest broken.
+        // The guides write a call citation as `get_guide("t")` § H, with the closing backtick
+        // between the parenthesis and the section sign (workspace-state.md does). A scanner that
+        // wants " § " straight after ")" skips every wrapped one and passes with them broken.
         let corpus = [
             ("a", "see `get_guide(\"t\")` § *Gone*.\n"),
             ("t", "## Present\nx\n"),
@@ -1713,7 +1242,7 @@ Body Mu.
     /// Every bare `§ heading` citation in `body` — one naming a section of the SAME guide, with no
     /// `get_guide(...)` in front of it — as the cited heading text.
     ///
-    /// The grammar, fitted to the corpus on 2026-11-04:
+    /// The grammar, fitted to the corpus:
     /// - A `§` preceded (ignoring spaces) by `)` or a backtick is not bare: `get_guide("t")` § H is
     ///   [`citations`]' form, and `` `CLAUDE.md` `` § H names a file. So does a preceding word ending
     ///   in `.md` or written in capitals (`CLAUDE.md § H`, `README § H`).
@@ -1723,8 +1252,8 @@ Body Mu.
     ///   `.` and a trailing ` below` / ` above` are dropped. A heading containing one of those must
     ///   be cited emphasised.
     /// - Lines inside a fenced block are skipped, as in [`citations`], and so are lines indented
-    ///   four or more spaces — an indented code block: `tracker-conventions.md` quotes a `## Resume`
-    ///   banner that way, and its `§ *Integration*` names a section of the quoted tracker, not of
+    ///   four or more spaces — an indented code block: a guide that quotes a tracker's `## Resume`
+    ///   banner that way names a section of the quoted tracker, not of
     ///   the guide. The cost is the same as for fences: a real citation placed there is unchecked.
     fn bare_citations(body: &str) -> Vec<String> {
         let mut prose: Vec<&str> = Vec::new();
@@ -1817,21 +1346,17 @@ Body Mu.
     #[test]
     fn every_bare_section_citation_in_a_guide_resolves_to_a_heading_of_that_guide() {
         // The intra-guide twin of the `get_guide("t") § H` lint above. A bare `§ H` is followed by
-        // reading the guide already in hand, so a renamed heading leaves it pointing at nothing —
-        // `tracker-conventions.md`'s "see § Status vocabulary" did exactly that until it was fixed
-        // by hand on 2026-11-04.
+        // reading the guide already in hand, so a renamed heading leaves it pointing at nothing.
         let corpus: Vec<(&'static str, &'static str)> = crate::prompts::GUIDE_TOPICS
             .iter()
             .map(|t| (*t, crate::prompts::topic_body(t).unwrap()))
             .collect();
         let (checked, dangling) = check_bare_citations(&corpus);
         assert!(
-            checked >= 4,
-            "the bare-citation scan checked {checked}; the guides held 4 when this floor was last \
-         set (librarian ×2, workspace-state ×2; it was 5 until 2026-11-11, when the one in \
-         tracker-conventions left with the bug-file query it sat in). A drop means the scanner \
-         lost a form, or citations were removed on purpose: lower this floor only for the second \
-         reason."
+            checked >= 2,
+            "the bare-citation scan checked {checked}, below the 2 citations the guides hold \
+             (librarian). The scanner lost a form, or citations were removed on purpose: lower \
+             this floor only for the second reason."
         );
         assert!(
             dangling.is_empty(),
@@ -1896,7 +1421,7 @@ Body Mu.
 
     #[test]
     fn librarian_declares_the_six_highest_volume_artifact_shapes() {
-        // These six are 9,695 of 10,920 observed artifact/librarian calls (89%).
+        // These six shapes carry the bulk of observed librarian calls.
         let idx = GuideIndex::try_build().unwrap();
         let entry = idx.topic("librarian").expect("librarian in index");
         for shape in [

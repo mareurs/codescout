@@ -311,7 +311,7 @@ said out loud when reporting it.
 
 Two things that make the check sufficient rather than merely advisable:
 
-- **Attribute positively, never by adjacency.** `scripts/file-provenance.py <paths>` returned
+- **Attribute positively, never by adjacency.** `bundled/file-provenance.py <paths>` returned
   the sessionIds for both files here (`cda3afe5` for `append_entry.rs`, `4a2f34f7` for
   `chunk.rs`) — one of them a session this one had never spoken to. Guessing from subject-area
   proximity would have named the wrong party, which is the failure mode already recorded

@@ -208,12 +208,6 @@ this list draws is content vs a measurement of content, **not** read-only vs
 mutating: `head` and `tail` are read-only and blocked, because
 they return the file's bytes.
 
-**Why this matters:** every `@cmd_*` buffer is queryable for the
-rest of the session via `grep PATTERN @cmd_xxx`, `tail -N @cmd_xxx`,
-`read_file(@cmd_xxx, start_line=N, end_line=M)`. A pipe the capture
-cannot serve throws away the full output before it lands in a buffer;
-a pipe it serves keeps it as `unfiltered_output`.
-
 ## Iron Law 4: markdown reads → `read_file` (heading-addressed)
 
 **Rule:** `read_file` on a `.md` path is heading-addressed by default — no
@@ -228,11 +222,6 @@ bypasses heading routing entirely.
 **Refused, not silently ignored:** `heading`/`headings` on a non-markdown
 path, and `json_path`/`toml_key` on a markdown path — each is an error
 naming the format mismatch, not a param dropped on the floor.
-
-**Why this matters:** markdown files are usually large and
-heading-structured. The heading map answers most queries with no body
-read needed, built directly into `read_file` rather than requiring a
-second tool call to discover which one applies.
 ## Iron Law 5: markdown section edits → `edit_file`'s heading grammar
 
 **Rule:** for whole-section or heading-scoped markdown edits, pass

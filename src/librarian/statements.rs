@@ -28,9 +28,7 @@ pub(crate) const FORMS: &str = "**Valid:** invariant | dated YYYY-MM-DD | condit
 
 // Column-0 anchored by construction: prose and field share a vocabulary, so a bare
 // keyword match would also count sentences ABOUT the field, not just declarations of
-// it — `get_guide("tracker-conventions")` records `grep -c 'Status:'` counting
-// sentences about Status as a mistake made twice in one pass by one agent. Matching
-// happens one line at a time (see `first_declaration_line`), never with a single
+// it. Matching happens one line at a time (see `first_declaration_line`), never with a single
 // whole-text regex, so a fenced example that teaches the syntax is never mistaken
 // for a declaration of it.
 fn valid_re() -> &'static Regex {
@@ -372,9 +370,8 @@ mod tests {
         );
     }
 
-    /// Structure, not keyword. Prose that merely NAMES the field is not a declaration —
-    /// `get_guide("tracker-conventions")` records that `grep -c 'Status:'` counting
-    /// sentences about Status is a mistake made twice in one pass by one agent.
+    /// Structure, not keyword. Prose that merely NAMES the field is not a declaration:
+    /// counting `Status:` in sentences about Status would mistake them for declarations.
     #[test]
     fn prose_mentioning_the_field_is_not_a_declaration() {
         assert_eq!(

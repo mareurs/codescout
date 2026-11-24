@@ -67,8 +67,8 @@ use crate::cli::text_fields::{
 use crate::librarian::lifecycle::collection::{load_collection, load_collection_lenient};
 use crate::librarian::lifecycle::schema::{CollectionSchema, CommitMode};
 use crate::memory::intent::boxes::{
-    box_write_runs_in_a_worktree, file_entry, linked_worktree, DocDoor, LinkedWorktree,
-    LiveDuplicate, NewBoxEntry,
+    box_write_runs_in_a_worktree, file_entry_in, linked_worktree, AddContext, DocDoor,
+    LinkedWorktree, LiveDuplicate, NearDuplicate, NewBoxEntry,
 };
 use crate::memory::intent::decisions::{
     box_reaffirm_tracked, box_supersede_tracked, file_decision, supersede_reach, Written,
@@ -284,9 +284,40 @@ pub(super) fn is_json_arg(arg: &str) -> bool {
     t.starts_with('{') || t.starts_with('@')
 }
 
-/// Read the arguments of `add`. A flag given twice, a flag without its value, `--project` (a flag
-/// of `box`, which goes before the key) and any other argument are refused.
-fn add_args(args: &[String]) -> Result<AddArgs, String> {
+/// Store `value` as the value of `flag` in `slot`. A flag given twice keeps its last value, and
+/// `notes` says which one was used: the write is not refused for it (adr 4df52ae14).
+pub(super) fn take_last(
+    slot: &mut Option<String>,
+    flag: &str,
+    value: &str,
+    notes: &mut Vec<String>,
+) {
+    if let Some(first) = slot.replace(value.to_string()) {
+        notes.push(format!(
+            "`{flag}` was given twice; used the last, {}, and not {}",
+            super::read::clipped(value),
+            super::read::clipped(&first)
+        ));
+    }
+}
+
+/// The note for a flag that is the last argument and so has no value: it is ignored, and what the
+/// write then lacks is what its own refusal names.
+pub(super) fn no_value_note(flag: &str) -> String {
+    format!("`{flag}` had no value; ignored")
+}
+
+/// The note for arguments a verb has no use for: they are ignored, and `how` says where what they
+/// may have meant goes.
+pub(super) fn ignored_note(words: &[&str], how: &str) -> String {
+    format!("ignored {}: {how}", super::read::clipped(&words.join(" ")))
+}
+
+/// Read the arguments of `add`. A flag given twice keeps its last value, a flag without its value
+/// and any other argument are ignored; each says so in `notes`. `--project` (a flag of `box`,
+/// which goes before the key and is moved there when it names a directory), a `--text` without its
+/// field and source and an `--anchor` without its target are refused.
+fn add_args(args: &[String], notes: &mut Vec<String>) -> Result<AddArgs, String> {
     let mut a = AddArgs::default();
     let mut rest: Vec<&str> = Vec::new();
     let mut i = 0;
@@ -294,18 +325,15 @@ fn add_args(args: &[String]) -> Result<AddArgs, String> {
         let arg = args[i].as_str();
         match arg {
             "--title" | "--kind" | "--status" => {
-                let value = args
-                    .get(i + 1)
-                    .ok_or_else(|| format!("`{arg}` needs a value"))?;
                 let slot = match arg {
                     "--title" => &mut a.title,
                     "--kind" => &mut a.kind,
                     _ => &mut a.status,
                 };
-                if slot.is_some() {
-                    return Err(format!("`{arg}` is given twice; give it once"));
+                match args.get(i + 1) {
+                    Some(value) => take_last(slot, arg, value, notes),
+                    None => notes.push(no_value_note(arg)),
                 }
-                *slot = Some(value.clone());
                 i += 2;
             }
             "--text" => {
@@ -331,7 +359,10 @@ fn add_args(args: &[String]) -> Result<AddArgs, String> {
         a.json = Some(rest.remove(0).to_string());
     }
     if !rest.is_empty() {
-        return Err(format!("unexpected argument(s): {}", rest.join(" ")));
+        notes.push(ignored_note(
+            &rest,
+            "the title, kind and status are flags, and the body goes in the JSON or in `--text body -`",
+        ));
     }
     Ok(a)
 }
@@ -417,7 +448,7 @@ fn input_of(src: &Source<'_>, stdin: &mut dyn Read) -> Result<Map<String, Value>
 }
 
 /// The keys an entry object of `add` may hold.
-const ENTRY_KEYS: &str = "entry_kind (or kind), title, body, status, fields";
+const ENTRY_KEYS: &str = "entry_kind (or kind), title, body, status, fields, distinct_from";
 
 /// The entry `add` files, as its input gave it.
 #[derive(Debug, Clone, PartialEq)]
@@ -429,6 +460,8 @@ struct AddEntry {
     fields: Option<Value>,
     /// The `--anchor` targets; only a decision takes them.
     anchors: Vec<String>,
+    /// The keys of live entries this one is declared different from (`distinct_from` of the JSON).
+    distinct_from: Vec<String>,
 }
 
 /// The entry of `obj`, or the refusal of what breaks the contract of `add`: a key that is not one of
@@ -437,7 +470,7 @@ fn entry_of(obj: &Map<String, Value>) -> Result<AddEntry, Refusal> {
     if let Some(other) = obj.keys().find(|k| {
         !matches!(
             k.as_str(),
-            "entry_kind" | "kind" | "title" | "body" | "status" | "fields"
+            "entry_kind" | "kind" | "title" | "body" | "status" | "fields" | "distinct_from"
         )
     }) {
         return Err(Refusal::new(format!(
@@ -480,6 +513,17 @@ fn entry_of(obj: &Map<String, Value>) -> Result<AddEntry, Refusal> {
             ))
         }
     };
+    let distinct_from = match obj.get("distinct_from") {
+        None | Some(Value::Null) => Vec::new(),
+        Some(Value::Array(items)) => items
+            .iter()
+            .map(|v| v.as_str().map(str::to_string))
+            .collect::<Option<Vec<String>>>()
+            .ok_or_else(|| Refusal::new("`distinct_from` must be an array of entry keys"))?,
+        Some(_) => return Err(Refusal::new(
+            "`distinct_from` must be an array of entry keys, such as [\"2026-11-01-the-other\"]",
+        )),
+    };
     Ok(AddEntry {
         kind,
         title: title.trim().to_string(),
@@ -487,12 +531,17 @@ fn entry_of(obj: &Map<String, Value>) -> Result<AddEntry, Refusal> {
         status,
         fields,
         anchors: Vec::new(),
+        distinct_from,
     })
 }
 
 /// The entry `args` and `stdin` describe, or the refusal of the input.
-fn parse(args: &[String], stdin: &mut dyn Read) -> Result<AddEntry, Refusal> {
-    let a = add_args(args)?;
+fn parse(
+    args: &[String],
+    stdin: &mut dyn Read,
+    notes: &mut Vec<String>,
+) -> Result<AddEntry, Refusal> {
+    let a = add_args(args, notes)?;
     let mut entry = entry_of(&input_of(&a.source(), stdin)?)?;
     entry.anchors = a.anchors;
     Ok(entry)
@@ -650,14 +699,15 @@ pub async fn add(
     if let Some(r) = unknown_box(root, key) {
         return Ok(refused(json, &r));
     }
-    let entry = match parse(args, stdin) {
+    let mut parse_notes = Vec::new();
+    let entry = match parse(args, stdin, &mut parse_notes) {
         Ok(entry) => entry,
         Err(r) => return Ok(refused(json, &r)),
     };
     let ctx = context_of(root).await?;
     let _lock = crate::cli::write_lock::take(&ctx, &format!("box {key} add")).await?;
     let door = LibrarianDoor::new(&ctx)?;
-    Ok(file(
+    let out = file(
         &door,
         key,
         &entry,
@@ -666,7 +716,8 @@ pub async fn add(
         reason,
         rec,
     )
-    .await)
+    .await;
+    Ok(super::read::with_notes(out, &parse_notes, json))
 }
 
 /// File `entry` in the box `key` through `door` ([`file_entry`]), then commit it when the readme
@@ -709,9 +760,13 @@ async fn file(
         fields: entry.fields.as_ref(),
     };
     let filed = if entry.anchors.is_empty() {
-        file_entry(door, key, &new).await
+        let ctx = AddContext {
+            anchors: &[],
+            distinct_from: &entry.distinct_from,
+        };
+        file_entry_in(door, key, &new, &ctx).await
     } else {
-        file_decision(door, key, &new, &entry.anchors).await
+        file_decision(door, key, &new, &entry.anchors, &entry.distinct_from).await
     };
     let created = match filed {
         Ok(created) => created,
@@ -732,12 +787,35 @@ async fn file(
         },
         str::to_string,
     );
+    // A split `add` filed child entries beside the index entry: this run created them too, so the
+    // commit takes them and the answer names them.
+    let rel_of = |path: &str| {
+        Path::new(path)
+            .strip_prefix(root)
+            .map(crate::util::fs::to_forward_slash)
+            .unwrap_or_else(|_| path.to_string())
+    };
+    let children: Vec<(String, String)> = created["children"]
+        .as_array()
+        .map(|all| {
+            all.iter()
+                .map(|c| {
+                    (
+                        c["key"].as_str().unwrap_or_default().to_string(),
+                        rel_of(c["path"].as_str().unwrap_or_default()),
+                    )
+                })
+                .collect()
+        })
+        .unwrap_or_default();
+    let mut created_rels = vec![rel.clone()];
+    created_rels.extend(children.iter().map(|(_, rel)| rel.clone()));
     let mut pending = false;
     let code = match plan {
         Some((dir, schema, before)) => {
             let run = VerbRun {
                 code: 0,
-                created: vec![rel.clone()],
+                created: created_rels.clone(),
                 before,
                 stdout_tail: String::new(),
                 stderr_tail: String::new(),
@@ -762,7 +840,7 @@ async fn file(
                 }
                 // The entry is filed: a record that failed is said, never a `NOT DONE`.
                 Step::NotRecorded(why) => {
-                    say_not_recorded(notes, key, "add", &why, std::slice::from_ref(&rel));
+                    say_not_recorded(notes, key, "add", &why, &created_rels);
                     0
                 }
                 Step::Line => 0,
@@ -770,17 +848,48 @@ async fn file(
         }
         None => 0,
     };
-    let stdout = match (json, pending) {
-        (true, false) => format!(
-            "{}\n",
-            json!({"done": true, "box": key, "key": entry_key, "path": rel})
-        ),
-        (true, true) => format!(
-            "{}\n",
-            json!({"done": true, "box": key, "key": entry_key, "path": rel, "pending": true})
-        ),
-        (false, false) => format!("{entry_key}\n"),
-        (false, true) => format!("{entry_key}\n{PENDING}\n"),
+    let mut done = json!({"done": true, "box": key, "key": entry_key, "path": rel});
+    if pending {
+        done["pending"] = json!(true);
+    }
+    if let Some(split) = created["split"].as_str() {
+        done["split"] = json!(split);
+        done["children"] = json!(children
+            .iter()
+            .map(|(k, p)| json!({"key": k, "path": p}))
+            .collect::<Vec<_>>());
+    }
+    if !created["related"].is_null() {
+        done["related"] = created["related"].clone();
+    }
+    let stdout = if json {
+        format!("{done}\n")
+    } else {
+        let mut text = format!("{entry_key}\n");
+        if let Some(split) = created["split"].as_str() {
+            let keys: Vec<&str> = children.iter().map(|(k, _)| k.as_str()).collect();
+            text.push_str(&format!("split: {split}: {}\n", keys.join(", ")));
+        }
+        if let Some(related) = created["related"].as_array() {
+            let named: Vec<String> = related
+                .iter()
+                .map(|r| {
+                    format!(
+                        "{} [{}]",
+                        r["key"].as_str().unwrap_or_default(),
+                        r["why"].as_str().unwrap_or_default()
+                    )
+                })
+                .collect();
+            text.push_str(&format!(
+                "related: {}; read them before you leave this entry as a second one\n",
+                named.join(", ")
+            ));
+        }
+        if pending {
+            text.push_str(&format!("{PENDING}\n"));
+        }
+        text
     };
     Outcome { code, stdout }
 }
@@ -793,6 +902,20 @@ pub(super) fn refusal_of(e: anyhow::Error) -> Refusal {
         return Refusal::new(format!(
             "{dup}; do not file it again, update that entry instead"
         ));
+    }
+    if let Some(near) = e.downcast_ref::<NearDuplicate>() {
+        let keys: Vec<String> = near
+            .matches
+            .iter()
+            .map(|m| format!("\"{}\"", m.key))
+            .collect();
+        return Refusal {
+            reason: near.to_string(),
+            hint: Some(format!(
+                "update that entry with `codescout box <key> edit`, or, if this one is different, send the add again with {{\"distinct_from\": [{}]}} in its JSON",
+                keys.join(", ")
+            )),
+        };
     }
     if let Some(r) = e.downcast_ref::<RecoverableError>() {
         return Refusal {
@@ -856,9 +979,15 @@ struct DecisionArgs {
 
 /// Read the arguments of `supersede` (`supersede` is true) or `reaffirm`: the names, `--anchor`
 /// (repeatable), `--text`, `--encoded`, and for `supersede` also `--title` and one JSON object. A
-/// flag given twice, a flag without its value, a flag the verb does not have, `--project` and any
-/// other argument are refused.
-fn decision_args(supersede: bool, args: &[String]) -> Result<DecisionArgs, String> {
+/// flag given twice keeps its last value, a flag without its value, a flag the verb does not have
+/// and, for `reaffirm`, a second name are ignored; each says so in `notes`. `--project` (moved
+/// before the key when it names a directory), a `--text` without its field and source, an
+/// `--anchor` without its target and a call with no name are refused.
+fn decision_args(
+    supersede: bool,
+    args: &[String],
+    notes: &mut Vec<String>,
+) -> Result<DecisionArgs, String> {
     let name = if supersede { "supersede" } else { "reaffirm" };
     let mut a = DecisionArgs::default();
     let mut i = 0;
@@ -866,13 +995,14 @@ fn decision_args(supersede: bool, args: &[String]) -> Result<DecisionArgs, Strin
         let arg = args[i].as_str();
         match arg {
             "--title" if supersede => {
-                let value = args
-                    .get(i + 1)
-                    .ok_or_else(|| format!("`{arg}` needs a value"))?;
-                if a.title.is_some() {
-                    return Err(format!("`{arg}` is given twice; give it once"));
+                match args.get(i + 1) {
+                    Some(value) => {
+                        let mut slot = a.title.take();
+                        take_last(&mut slot, arg, value, notes);
+                        a.title = slot;
+                    }
+                    None => notes.push(no_value_note(arg)),
                 }
-                a.title = Some(value.clone());
                 i += 2;
             }
             "--text" => {
@@ -889,7 +1019,9 @@ fn decision_args(supersede: bool, args: &[String]) -> Result<DecisionArgs, Strin
             }
             "--project" => return Err(project_flag(name)),
             flag if flag.starts_with("--") => {
-                return Err(format!("`{flag}` is not a flag of `{name}`"));
+                return Err(format!(
+                    "`{flag}` is not a flag of `{name}`; a flag that follows is not guessed at, because its value would be read as text"
+                ));
             }
             _ if supersede && is_json_arg(arg) && a.json.is_none() => {
                 a.json = Some(arg.to_string());
@@ -913,10 +1045,12 @@ fn decision_args(supersede: bool, args: &[String]) -> Result<DecisionArgs, Strin
         });
     }
     if !supersede && a.names.len() > 1 {
-        return Err(format!(
-            "unexpected argument(s): {}",
-            a.names[1..].join(" ")
+        let extra: Vec<&str> = a.names[1..].iter().map(String::as_str).collect();
+        notes.push(ignored_note(
+            &extra,
+            "`reaffirm` takes one entry; ask for each of the others in its own call",
         ));
+        a.names.truncate(1);
     }
     Ok(a)
 }
@@ -1011,7 +1145,8 @@ pub async fn supersede(
     if let Some(r) = unknown_box(root, key) {
         return Ok(refused(json, &r));
     }
-    let parsed = decision_args(true, args)
+    let mut parse_notes = Vec::new();
+    let parsed = decision_args(true, args, &mut parse_notes)
         .map_err(Refusal::from)
         .and_then(|a| {
             let src = Source {
@@ -1034,7 +1169,7 @@ pub async fn supersede(
     let ctx = context_of(root).await?;
     let _lock = crate::cli::write_lock::take(&ctx, &format!("box {key} supersede")).await?;
     let door = LibrarianDoor::new(&ctx)?;
-    Ok(supersede_through(
+    let out = supersede_through(
         &door,
         key,
         &names,
@@ -1044,7 +1179,8 @@ pub async fn supersede(
         rec,
         &mut std::io::stderr(),
     )
-    .await)
+    .await;
+    Ok(super::read::with_notes(out, &parse_notes, json))
 }
 
 /// What a decision verb reads before it writes: for each box it will write into that says
@@ -1122,7 +1258,7 @@ fn land_decision(
             Some((dir, _)) => match new_file_refusal(root, dir, rel, &BTreeSet::new()) {
                 None => take(b, rel, Blob::Absent),
                 Some(why) => {
-                    say_not_recorded(notes, b, verb, &why, &[rel.to_string()]);
+                    say_not_recorded(notes, b, verb, &why, &[]);
                     left.push(rel.to_string());
                 }
             },
@@ -1133,10 +1269,18 @@ fn land_decision(
         match (reach.plans.contains_key(*b), reach.pre.get(*rel)) {
             (true, Some(Ok(pre))) => take(b, rel, pre.clone()),
             (true, Some(Err(why))) => {
-                say_not_recorded(notes, b, verb, why, &[rel.to_string()]);
+                say_not_recorded(notes, b, verb, why, &[]);
                 left.push(rel.to_string());
             }
-            _ => left.push(rel.to_string()),
+            // A batched box whose file was not read before the write: the commit line names it
+            // (nothing is lost), and the note says why it is there and not recorded.
+            (true, None) => {
+                let why = format!("{rel} was not read before the write");
+                say_not_recorded(notes, b, verb, &why, &[]);
+                left.push(rel.to_string());
+            }
+            // A box that does not say `commit: batched` records nothing: the commit line is the way.
+            (false, _) => left.push(rel.to_string()),
         }
     }
     for (b, items) in groups {
@@ -1156,7 +1300,10 @@ fn land_decision(
         match record_or_commit(&landing, Writes::Changed(&items)) {
             Step::Pending => {}
             Step::NotRecorded(why) => {
-                say_not_recorded(notes, &b, verb, &why, &rels);
+                // The reason names the files it covers: the stdout commit line also holds files
+                // of boxes that are not batched, so it cannot say which ones this failure hit.
+                let why = format!("{why} ({})", rels.join(", "));
+                say_not_recorded(notes, &b, verb, &why, &[]);
                 left.extend(rels);
             }
             Step::Line | Step::Commit(_) => left.extend(rels),
@@ -1355,7 +1502,8 @@ pub async fn reaffirm(
     if let Some(r) = unknown_box(root, key) {
         return Ok(refused(json, &r));
     }
-    let parsed = decision_args(false, args)
+    let mut parse_notes = Vec::new();
+    let parsed = decision_args(false, args, &mut parse_notes)
         .map_err(Refusal::from)
         .and_then(|a| {
             let reason = reason_of_args(&a, stdin)?;
@@ -1368,7 +1516,7 @@ pub async fn reaffirm(
     let ctx = context_of(root).await?;
     let _lock = crate::cli::write_lock::take(&ctx, &format!("box {key} reaffirm")).await?;
     let door = LibrarianDoor::new(&ctx)?;
-    Ok(reaffirm_through(
+    let out = reaffirm_through(
         &door,
         key,
         &entry,
@@ -1378,7 +1526,8 @@ pub async fn reaffirm(
         rec,
         &mut std::io::stderr(),
     )
-    .await)
+    .await;
+    Ok(super::read::with_notes(out, &parse_notes, json))
 }
 
 /// The key that `reaffirm` hands the box function for `entry`: the entry as `show` names it
@@ -1428,21 +1577,36 @@ fn reaffirm_subject(root: &Path, key: &str, entry: &str) -> Result<String, Refus
     }
 }
 
-/// The repo-relative path of the entry `subject` (as [`reaffirm_subject`] gives it) of the box `key`:
-/// the row `show` would name, or else the file of that name whose `anchors` list does not read.
+/// The repo-relative path of the entry `subject` (as [`reaffirm_subject`] gives it) of the box `key`,
+/// found in the order in which `locate_entry` finds the file that the write changes: the entry that
+/// is not archived and whose file stem is `subject`, else the file of that stem whose `anchors` list
+/// does not read, else the row
+/// `show` would name by a fragment. A full stem that is also a fragment of another key (a corrupt
+/// `2026-11-01-corrupt` beside `2026-11-01-corrupt-x`) must name its own file: the pre-image is read
+/// for this path and the write goes to that file.
 fn subject_rel(root: &Path, key: &str, subject: &str) -> Option<String> {
     let loaded = load_collection_lenient(root, key).ok()?;
     let all = rows(&loaded);
-    if let Ok(row) = resolve(&all, subject, key) {
+    let stem_of = |p: &str| {
+        let name = p.rsplit('/').next().unwrap_or(p);
+        name.strip_suffix(".md").unwrap_or(name).to_string()
+    };
+    // `locate_entry` searches the entries that are not archived, by the stem of the file.
+    if let Some(row) = all
+        .iter()
+        .find(|row| !row.node.archived && stem_of(&row.node.rel_path) == subject)
+    {
         return Some(row.node.rel_path.clone());
     }
-    super::read::unparsed_only(&loaded)
+    if let Some(p) = super::read::unparsed_only(&loaded)
         .into_iter()
-        .find(|p| {
-            let name = p.rsplit('/').next().unwrap_or(p);
-            name.strip_suffix(".md").unwrap_or(name) == subject
-        })
-        .map(|p| p.to_string())
+        .find(|p| !p.contains("/archive/") && stem_of(p) == subject)
+    {
+        return Some(p.to_string());
+    }
+    resolve(&all, subject, key)
+        .ok()
+        .map(|row| row.node.rel_path.clone())
 }
 
 /// `reaffirm` through `door` ([`box_reaffirm_tracked`]). A box that does not say `commit: batched` is not
@@ -1786,7 +1950,7 @@ mod tests {
     ) -> (Outcome, String) {
         let mut notes = Vec::new();
         let mut reason = String::new();
-        let out = match parse(&strings(args), &mut stdin.as_bytes()) {
+        let out = match parse(&strings(args), &mut stdin.as_bytes(), &mut Vec::new()) {
             Ok(entry) => file(door, "k", &entry, json, &mut notes, &mut reason, rec).await,
             Err(r) => refused(json, &r),
         };
@@ -2026,7 +2190,7 @@ mod tests {
         assert_eq!(door.calls()[0]["body"], "C:\\temp\n");
         // The refusal texts of `residuals add` where they apply; nothing reaches the door.
         for (args, stdin, starts) in [
-            (vec!["not json"], "", "unexpected argument(s): not json"),
+            (vec!["not json"], "", "no entry was given"),
             (vec![], "not json", "the input on stdin is not JSON"),
             (vec![], "[1]", "the input must be one JSON object"),
             (
@@ -2048,11 +2212,6 @@ mod tests {
                 vec![r#"{"title": "t", "body": "b", "status": 5}"#],
                 "",
                 "`status` must be a string when given",
-            ),
-            (
-                vec![payload, "--encode"],
-                "",
-                "unexpected argument(s): --encode",
             ),
         ] {
             let door = FakeDoor::new(&r);
@@ -2347,7 +2506,7 @@ mod tests {
         assert_eq!(out.code, 2, "{out:?}");
         assert_eq!(
             out.stdout,
-            "NOT DONE — `source` is not a key of an entry; the keys are: entry_kind (or kind), title, body, status, fields\n"
+            "NOT DONE — `source` is not a key of an entry; the keys are: entry_kind (or kind), title, body, status, fields, distinct_from\n"
         );
         assert!(door.calls().is_empty(), "nothing is filed");
     }
@@ -2691,6 +2850,34 @@ mod tests {
         assert!(!door.root().join(batch::BATCH_DIR).exists(), "no record");
     }
 
+    // mutation: the arm for a batched file with no pre-image goes back to naming it with no note.
+    #[test]
+    fn a_changed_file_of_a_batched_box_with_no_pre_image_is_said_not_recorded_and_stays_on_the_line(
+    ) {
+        let r = batched_box_with_cache(GOAL_AND_NOW);
+        // The plan of `k` is there (it is batched); no file was read before the write.
+        let reach = Reach::of(r.path(), "k", &[]);
+        assert!(reach.plans.contains_key("k") && reach.pre.is_empty());
+        let mut notes: Vec<u8> = Vec::new();
+        let left = land_decision(
+            r.path(),
+            "supersede",
+            &rec("s1"),
+            &mut notes,
+            &reach,
+            None,
+            &[("k", CACHE)],
+        );
+        // The commit line still names the file, so nothing is lost; the note says why it is there.
+        assert_eq!(left, vec![CACHE.to_string()]);
+        let notes = String::from_utf8(notes).unwrap();
+        assert_eq!(
+            notes,
+            format!("not recorded: {CACHE} was not read before the write\n")
+        );
+        assert!(!r.path().join(batch::BATCH_DIR).exists(), "no record");
+    }
+
     // mutation: a failed record turns a written entry into a refusal or an error exit.
     #[tokio::test]
     async fn a_failed_record_is_said_on_stderr_and_the_written_entry_stays_a_success() {
@@ -2808,7 +2995,7 @@ mod tests {
             .find(|v| v.name() == verb)
             .expect("a verb that changes an entry");
         let mut notes = Vec::new();
-        let out = match rewrite_args(verb, &strings(args), &mut stdin.as_bytes()) {
+        let out = match rewrite_args(verb, &strings(args), &mut stdin.as_bytes(), &mut Vec::new()) {
             Ok((entry, change)) => rewrite(door, "k", &entry, &change, json, rec, &mut notes).await,
             Err(r) => refused(json, &r),
         };
@@ -2928,14 +3115,17 @@ mod tests {
         r.write("first.txt", "1\n");
         git(root, &["add", "first.txt"]);
         git(root, &["commit", "-q", "-m", "first"]);
-        // The scripts and what they source, behind the two hooks, as `install-hooks.sh` wires them.
-        let copy = std::process::Command::new("cp")
-            .arg("-r")
-            .arg(&scripts)
-            .arg(root.join("scripts"))
-            .status()
-            .unwrap();
-        assert!(copy.success(), "cp -r scripts");
+        // The scripts and what they source, behind the two hooks, as `install-hooks.sh` wires them;
+        // `bundled/` holds `session_context.py`, which `scripts/publish-identity.py` imports.
+        for dir in ["scripts", "bundled"] {
+            let copy = std::process::Command::new("cp")
+                .arg("-r")
+                .arg(Path::new(env!("CARGO_MANIFEST_DIR")).join(dir))
+                .arg(root.join(dir))
+                .status()
+                .unwrap();
+            assert!(copy.success(), "cp -r {dir}");
+        }
         for (hook, script) in [
             ("post-index-change", "post-index-change-stage-log.sh"),
             ("pre-commit", "pre-commit-foreign-index.sh"),
@@ -3163,18 +3353,21 @@ mod tests {
 
     #[test]
     fn add_takes_anchor_flags_in_order_and_refuses_one_with_no_target() {
-        let a = add_args(&strings(&[
-            "--title",
-            "T",
-            "--anchor",
-            "src/a.rs#f",
-            "--anchor",
-            "docs/x.md#Head",
-        ]))
+        let a = add_args(
+            &strings(&[
+                "--title",
+                "T",
+                "--anchor",
+                "src/a.rs#f",
+                "--anchor",
+                "docs/x.md#Head",
+            ]),
+            &mut Vec::new(),
+        )
         .unwrap();
         assert_eq!(a.anchors, ["src/a.rs#f", "docs/x.md#Head"]);
         for args in [&["--anchor"][..], &["--anchor", "--title", "T"][..]] {
-            let why = add_args(&strings(args)).unwrap_err();
+            let why = add_args(&strings(args), &mut Vec::new()).unwrap_err();
             assert!(why.contains("`--anchor` needs a target"), "{why}");
         }
         let entry = parse(
@@ -3182,9 +3375,34 @@ mod tests {
                 "--title", "T", "--text", "body", "-", "--anchor", "src/a.rs",
             ]),
             &mut "b\n".as_bytes(),
+            &mut Vec::new(),
         )
         .unwrap();
         assert_eq!(entry.anchors, ["src/a.rs"]);
+    }
+
+    #[test]
+    fn an_add_written_another_way_is_read_as_meant_and_says_so() {
+        let notes_of = |a: &[&str]| {
+            let mut notes = Vec::new();
+            let parsed = add_args(&strings(a), &mut notes).unwrap();
+            (parsed, notes)
+        };
+        let (a, n) = notes_of(&["--title", "A", "--title", "B", "--kind"]);
+        assert_eq!(a.title.as_deref(), Some("B"));
+        assert_eq!(
+            n,
+            [
+                "`--title` was given twice; used the last, B, and not A",
+                "`--kind` had no value; ignored"
+            ]
+        );
+        // Loose words and a flag that `add` has not are ignored: the body is only ever the JSON or
+        // a `--text body` source, so a call that lacks it is refused by its own words.
+        let (a, n) = notes_of(&["--title", "T", "--encode", "some", "words"]);
+        assert_eq!(a.title.as_deref(), Some("T"));
+        assert_eq!(n.len(), 1, "{n:?}");
+        assert!(n[0].starts_with("ignored --encode some words: "), "{n:?}");
     }
 
     #[tokio::test]
@@ -3243,6 +3461,95 @@ mod tests {
         assert!(files_of_box_k(&r).iter().any(|n| n.ends_with("pick-a.md")));
     }
 
+    #[tokio::test]
+    async fn add_with_an_anchor_a_live_entry_holds_is_refused_naming_it_and_files_nothing() {
+        let r = decision_box();
+        let anchors = format!("anchors:\n- src/a.rs sha256:{}\n", "a".repeat(64));
+        decision_entry(&r, "2026-11-01-pick-a", "Pick a", &anchors, "We pick a.\n");
+        committed(&r);
+        let door = FakeDoor::new(&r);
+        let before = files_of_box_k(&r);
+
+        let (out, _) = add_through(
+            &door,
+            &[
+                "--title",
+                "Another choice",
+                "--kind",
+                "decision",
+                "--text",
+                "body",
+                "-",
+                "--anchor",
+                "src/a.rs",
+            ],
+            "x\n",
+            false,
+        )
+        .await;
+
+        assert_eq!(out.code, 2, "{out:?}");
+        assert!(
+            out.stdout.starts_with(
+                "NOT DONE — a live entry holds the same anchor: `2026-11-01-pick-a` (`Pick a`) already anchors src/a.rs"
+            ),
+            "{out:?}"
+        );
+        assert!(
+            out.stdout
+                .contains(r#"{"distinct_from": ["2026-11-01-pick-a"]}"#),
+            "the hint names the way through: {out:?}"
+        );
+        assert_eq!(files_of_box_k(&r), before, "nothing was filed");
+    }
+
+    #[tokio::test]
+    async fn add_with_distinct_from_files_the_entry_and_names_the_held_entry_as_related() {
+        let r = decision_box();
+        let anchors = format!("anchors:\n- src/a.rs sha256:{}\n", "a".repeat(64));
+        decision_entry(&r, "2026-11-01-pick-a", "Pick a", &anchors, "We pick a.\n");
+        committed(&r);
+        let door = FakeDoor::new(&r);
+        let json_arg = r#"{"title":"Another choice","distinct_from":["2026-11-01-pick-a"]}"#;
+
+        let (out, _) = add_through(
+            &door,
+            &[
+                "--kind", "decision", "--text", "body", "-", "--anchor", "src/a.rs", json_arg,
+            ],
+            "x\n",
+            false,
+        )
+        .await;
+
+        assert_eq!(out.code, 0, "{out:?}");
+        let lines: Vec<&str> = out.stdout.lines().collect();
+        assert!(lines[0].ends_with("another-choice"), "{out:?}");
+        assert!(
+            lines[1].starts_with("related: 2026-11-01-pick-a [anchor];"),
+            "{out:?}"
+        );
+    }
+
+    #[tokio::test]
+    async fn add_takes_distinct_from_as_an_array_of_keys_only() {
+        let r = box_k(&["finding"], false);
+        let door = FakeDoor::new(&r);
+        let (out, _) = add_through(
+            &door,
+            &[r#"{"title":"T","body":"b","distinct_from":"one"}"#],
+            "",
+            false,
+        )
+        .await;
+        assert_eq!(out.code, 2, "{out:?}");
+        assert!(
+            out.stdout
+                .contains("`distinct_from` must be an array of entry keys"),
+            "{out:?}"
+        );
+    }
+
     /// On an opted-in checkout `doc(create)` answers with `key` and `rel_path` only (E4c-2): the
     /// anchors of `add --kind decision --anchor` are written by the old catalog's id of the new
     /// file, which `created_old_id` derives from its path.
@@ -3297,6 +3604,7 @@ mod tests {
                 "src/a.rs",
             ]),
             &mut "We pick a.\n".as_bytes(),
+            &mut Vec::new(),
         )
         .unwrap();
 
@@ -3337,17 +3645,24 @@ mod tests {
             &strings(&[
                 "old-one", "old-two", "--title", "T", "--anchor", "src/a.rs", "--text", "body", "-",
             ]),
+            &mut Vec::new(),
         )
         .unwrap();
         assert_eq!(a.names, ["old-one", "old-two"]);
         assert_eq!(a.title.as_deref(), Some("T"));
         assert_eq!(a.anchors, ["src/a.rs"]);
-        let a = decision_args(true, &strings(&["old", "{\"title\": \"T\"}"])).unwrap();
+        let a = decision_args(
+            true,
+            &strings(&["old", "{\"title\": \"T\"}"]),
+            &mut Vec::new(),
+        )
+        .unwrap();
         assert_eq!(a.names, ["old"]);
         assert_eq!(a.json.as_deref(), Some("{\"title\": \"T\"}"));
         let a = decision_args(
             false,
             &strings(&["the-entry", "--anchor", "x", "--text", "reason", "-"]),
+            &mut Vec::new(),
         )
         .unwrap();
         assert_eq!(a.names, ["the-entry"]);
@@ -3355,7 +3670,6 @@ mod tests {
         for (supersede, args, says) in [
             (true, &[][..], "needs the key of the decision it replaces"),
             (false, &[][..], "needs an entry"),
-            (false, &["a", "b"][..], "unexpected argument(s): b"),
             (
                 false,
                 &["a", "--title", "T"][..],
@@ -3366,41 +3680,76 @@ mod tests {
                 &["a", "--old", "x"][..],
                 "`--old` is not a flag of `supersede`",
             ),
-            (true, &["a", "--title"][..], "`--title` needs a value"),
-            (
-                true,
-                &["a", "--title", "T", "--title", "U"][..],
-                "given twice",
-            ),
             (
                 false,
                 &["a", "--project", "p"][..],
                 "--project is not a flag of `reaffirm`",
             ),
         ] {
-            let why = decision_args(supersede, &strings(args)).unwrap_err();
+            let why = decision_args(supersede, &strings(args), &mut Vec::new()).unwrap_err();
             assert!(why.contains(says), "{args:?}: {why}");
+        }
+        // What is read as meant is not refused: each is noted, and the call goes on.
+        for (supersede, args, note) in [
+            (
+                false,
+                &["a", "b"][..],
+                "ignored b: `reaffirm` takes one entry",
+            ),
+            (
+                true,
+                &["a", "--title"][..],
+                "`--title` had no value; ignored",
+            ),
+            (
+                true,
+                &["a", "--title", "T", "--title", "U"][..],
+                "`--title` was given twice; used the last, U, and not T",
+            ),
+        ] {
+            let mut notes = Vec::new();
+            let a = decision_args(supersede, &strings(args), &mut notes).unwrap();
+            assert_eq!(a.names[0], "a", "{args:?}");
+            assert!(
+                notes.iter().any(|n| n.contains(note)),
+                "{args:?}: {note:?} not in {notes:?}"
+            );
         }
     }
 
     #[test]
     fn the_reason_of_reaffirm_is_the_one_text_field_reason() {
-        let a = decision_args(false, &strings(&["e", "--text", "reason", "-"])).unwrap();
+        let a = decision_args(
+            false,
+            &strings(&["e", "--text", "reason", "-"]),
+            &mut Vec::new(),
+        )
+        .unwrap();
         assert_eq!(
             reason_of_args(&a, &mut "still holds\n".as_bytes())
                 .unwrap()
                 .as_deref(),
             Some("still holds\n")
         );
-        let a = decision_args(false, &strings(&["e"])).unwrap();
+        let a = decision_args(false, &strings(&["e"]), &mut Vec::new()).unwrap();
         assert_eq!(reason_of_args(&a, &mut "".as_bytes()).unwrap(), None);
-        let a = decision_args(false, &strings(&["e", "--text", "why", "-"])).unwrap();
+        let a = decision_args(
+            false,
+            &strings(&["e", "--text", "why", "-"]),
+            &mut Vec::new(),
+        )
+        .unwrap();
         let r = reason_of_args(&a, &mut "x".as_bytes()).unwrap_err();
         assert!(
             r.reason.contains("`why` is not a field of `reaffirm`"),
             "{r:?}"
         );
-        let a = decision_args(false, &strings(&["e", "--text", "reason", "-"])).unwrap();
+        let a = decision_args(
+            false,
+            &strings(&["e", "--text", "reason", "-"]),
+            &mut Vec::new(),
+        )
+        .unwrap();
         let r = reason_of_args(&a, &mut "  \n".as_bytes()).unwrap_err();
         assert!(r.reason.contains("the reason is empty"), "{r:?}");
     }
@@ -3797,6 +4146,54 @@ mod tests {
         assert!(!door.root().join(batch::BATCH_DIR).exists(), "no record");
     }
 
+    // mutation: a decision verb of a batched box records although `codescout.boxCommit` is false.
+    #[tokio::test]
+    async fn the_box_commit_veto_puts_every_file_of_a_decision_verb_on_the_line_and_records_nothing(
+    ) {
+        let r = batched_decision_box();
+        let old = "2026-11-01-old-choice";
+        let old_rel = decision_entry(&r, old, "Old choice", "", "We chose old.\n");
+        let keep_rel = decision_entry(&r, "2026-11-01-keep-a", "Keep a", "", "We keep a.\n");
+        committed(&r);
+        git(r.path(), &["config", "codescout.boxCommit", "false"]);
+        let door = FakeDoor::new(&r);
+
+        let (out, notes) = supersede_as(
+            &door,
+            &rec("s1"),
+            "k",
+            &[old.to_string()],
+            &[],
+            &new_choice(),
+            false,
+        )
+        .await;
+        assert_eq!(out.code, 0, "{out:?}");
+        let lines: Vec<&str> = out.stdout.lines().collect();
+        assert_eq!(lines.len(), 2, "{out:?}");
+        let new_rel = format!("docs/trackers/ledgers/k/{}.md", lines[0]);
+        assert_eq!(
+            lines[1],
+            format!(
+                "git add -- {new_rel} {old_rel} && git commit -m 'docs(trackers): k: supersede {}' -- {new_rel} {old_rel}",
+                lines[0]
+            ),
+            "every file the verb wrote is on the line"
+        );
+        // As `now` under the veto: the commit line is the whole answer, and stderr stays silent.
+        assert_eq!(notes, "");
+
+        let (out, notes) = reaffirm_as(&door, &rec("s1"), "k", "keep-a", &[], None, false).await;
+        assert!(
+            out.stdout.contains(&format!(
+                "git commit -m 'docs(trackers): k: reaffirm 2026-11-01-keep-a' -- {keep_rel}"
+            )),
+            "{out:?}"
+        );
+        assert_eq!(notes, "");
+        assert!(!door.root().join(batch::BATCH_DIR).exists(), "no record");
+    }
+
     // mutation: a decision in a box that is not batched is recorded with the batched box's files.
     #[tokio::test]
     async fn a_supersede_records_the_files_of_a_batched_box_and_prints_the_line_for_the_rest() {
@@ -3840,6 +4237,8 @@ mod tests {
             ),
             "the file of the box that is not batched stays on the line"
         );
+        // Nothing went wrong, so stderr is silent: a box that is not batched is no failure to say.
+        assert_eq!(notes, "");
     }
     /// The file name of the one entry of the box `k` whose name ends with `-new-choice.md`.
     fn new_choice_file(r: &Repo) -> String {
@@ -4639,6 +5038,112 @@ mod tests {
         );
     }
 
+    // mutation: `subject_rel` resolves the full stem of an unparsed file by fragment, so the pre-image
+    // is read for another file than the one `locate_entry` writes.
+    #[tokio::test]
+    async fn reaffirm_of_a_corrupt_decision_named_by_a_fragment_that_ties_records_that_file() {
+        let r = batched_decision_box();
+        let corrupt = "anchors: [\"not an anchor\"]\n";
+        let rel = decision_entry(
+            &r,
+            "2026-11-01-corrupt",
+            "Corrupt",
+            corrupt,
+            "We keep it.\n",
+        );
+        decision_entry(&r, "2026-11-01-corrupt-x", "Corrupt x", "", "We keep x.\n");
+        decision_entry(&r, "2026-11-02-corrupt-y", "Corrupt y", "", "We keep y.\n");
+        committed(&r);
+        let door = FakeDoor::new(&r);
+
+        // "corrupt" fits both parsed decisions, so `resolve` ties and the unparsed file is the subject;
+        // the full stem of that file is also a fragment of `2026-11-01-corrupt-x`.
+        let (out, notes) = reaffirm_as(
+            &door,
+            &rec("s1"),
+            "k",
+            "corrupt",
+            &["src/a.rs".to_string()],
+            None,
+            false,
+        )
+        .await;
+        assert_eq!(out.code, 0, "{out:?}");
+        assert_eq!(notes, "");
+        let recs = records(&door);
+        assert_eq!(recs.len(), 1, "{recs:?}");
+        assert_eq!(recs[0].path, rel);
+    }
+
+    // mutation: `subject_rel` takes the archived twin of a live key, so the pre-image is read for
+    // another file than the one `locate_entry` writes.
+    #[tokio::test]
+    async fn reaffirm_of_a_live_decision_with_an_archived_twin_records_the_live_file() {
+        let r = batched_decision_box();
+        let rel = decision_entry(&r, "2026-11-01-a", "A", "", "We keep a.\n");
+        // Created later, so it sorts before the live file in the rows of the box.
+        r.write(
+            "docs/trackers/ledgers/k/archive/2026-11-01-a.md",
+            "---\nentry_kind: decision\ntitle: A\nstatus: superseded\nstatus_since: 2026-11-02\ncreated: 2026-11-02\n---\nOld.\n",
+        );
+        committed(&r);
+        let door = FakeDoor::new(&r);
+
+        let (out, notes) = reaffirm_as(
+            &door,
+            &rec("s1"),
+            "k",
+            "2026-11-01-a",
+            &["src/a.rs".to_string()],
+            None,
+            false,
+        )
+        .await;
+        assert_eq!(out.code, 0, "{out:?} {notes}");
+        assert_eq!(notes, "");
+        let recs = records(&door);
+        assert_eq!(recs.len(), 1, "{recs:?}");
+        assert_eq!(recs[0].path, rel);
+    }
+
+    // mutation: a failed record of a decision verb is said without the files it covers.
+    #[tokio::test]
+    async fn a_failed_record_of_a_decision_verb_names_its_files_on_stderr() {
+        let r = batched_decision_box();
+        let old = "2026-11-01-old-choice";
+        let old_rel = decision_entry(&r, old, "Old choice", "", "We chose old.\n");
+        committed(&r);
+        // A file where the record folder's parent should be: the record cannot be written.
+        r.write(".codescout/state", "not a folder\n");
+        let door = FakeDoor::new(&r);
+
+        let (out, notes) = supersede_as(
+            &door,
+            &rec("s1"),
+            "k",
+            &[old.to_string()],
+            &[],
+            &new_choice(),
+            false,
+        )
+        .await;
+        assert_eq!(out.code, 0, "{out:?} {notes}");
+        let lines: Vec<&str> = out.stdout.lines().collect();
+        assert_eq!(lines.len(), 2, "{out:?}");
+        let new_rel = format!("docs/trackers/ledgers/k/{}.md", lines[0]);
+        // The reason names the files it covers; the commit line on stdout is the only command.
+        assert!(notes.starts_with("not recorded: "), "{notes}");
+        assert!(
+            notes.contains(&new_rel) && notes.contains(&old_rel),
+            "{notes}"
+        );
+        assert!(!notes.contains("commit by hand"), "{notes}");
+        assert!(
+            lines[1].contains(&new_rel) && lines[1].contains(&old_rel),
+            "{out:?}"
+        );
+    }
+
     #[tokio::test]
     async fn supersede_and_reaffirm_in_a_linked_worktree_are_refused_naming_the_main_checkout() {
         let r = decision_box();
@@ -4704,7 +5209,7 @@ mod tests {
         stdin: &str,
     ) -> Outcome {
         let mut notes = Vec::new();
-        match rewrite_args(verb, &strings(args), &mut stdin.as_bytes()) {
+        match rewrite_args(verb, &strings(args), &mut stdin.as_bytes(), &mut Vec::new()) {
             Ok((entry, change)) => {
                 rewrite(
                     door,

@@ -28,7 +28,7 @@ fn is_foreground_formatter(name: &str, input: &Value) -> bool {
     name == "run_command"
         && matches!(
             input.get("command").and_then(Value::as_str),
-            Some("bash scripts/fmt-mine.sh" | "./scripts/fmt-mine.sh")
+            Some("bash bundled/fmt-mine.sh" | "./bundled/fmt-mine.sh")
         )
         && ["run_in_background", "interactive"].iter().all(|key| {
             input

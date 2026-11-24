@@ -45,7 +45,7 @@ per history file and stored with the decoded operations. The operator chose this
 - The engine is embedded in the Rust binary. A new module needs an `EMBEDDED_SCRIPTS` entry in
   `src/tools/run_command/attribution.rs` (7 → 8). `the_materialized_set_is_closed_under_its_own_local_imports`
   fails if it is missing.
-- The cache key covers `_CODE_FILES` in `scripts/history_cache.py`. Any module whose bytes decide a
+- The cache key covers `_CODE_FILES` in `bundled/history_cache.py`. Any module whose bytes decide a
   stored value must be in that list.
 - `write_targets`' doc-tool branch reads the live catalog (`catalog_paths()`) to turn an artifact id into a
   path. That part is not a function of the operation and must not be stored.
@@ -61,12 +61,12 @@ per history file and stored with the decoded operations. The operator chose this
 
 ## The design
 
-1. New module `scripts/write_targets.py`: the write-tool name sets and the pure extraction functions moved
+1. New module `bundled/write_targets.py`: the write-tool name sets and the pure extraction functions moved
    out of `file-provenance.py` unchanged in behaviour (`BASH_WRITE_PATTERNS`, `relocation_targets`,
    `python_write_targets`, `patch_write_targets`, and the target-name constants they need). It exposes
    `static_targets(name, inp)`, which yields everything `write_targets` yields today EXCEPT the
    catalog-id lookups, in the same order. `file-provenance.py` imports from it.
-2. `Operation` (in `scripts/provenance_records.py`) gains `targets: tuple[str, ...] | None = None`.
+2. `Operation` (in `bundled/provenance_records.py`) gains `targets: tuple[str, ...] | None = None`.
 3. A wrapper fills `targets` with `tuple(static_targets(op.name, op.input))` for every operation of a decoded
    batch. `scan_provenance` applies it inside the cached reader, so stored batches carry targets.
    `_CODE_FILES` gains `write_targets.py`.

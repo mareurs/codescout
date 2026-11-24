@@ -667,7 +667,7 @@ Codified so the Index column means the same thing across sessions.
 **Not mentioned in the spec:**
 - `doc(graft)`, `rekey_prefix`, `fix=prune_missing` and `scope=repo|umbrella|all` (R).
 - A third citation grammar on the write path, `resolve_cite_ref` (R).
-- Consumers of hex ids or `catalog.db`: the companion `goal-stop-hook`, the `constitution-check` CLI, `scripts/file-provenance.py` (used by `fmt-mine.sh` in the gate, a companion hook and CI), and `audit_doc_refs` with its own resolver (R).
+- Consumers of hex ids or `catalog.db`: the companion `goal-stop-hook`, the `constitution-check` CLI, `bundled/file-provenance.py` (used by `fmt-mine.sh` in the gate, a companion hook and CI), and `audit_doc_refs` with its own resolver (R).
 - Classification rules and the walk's ignore set come partly from the machine-global `~/.config/librarian/workspace.toml` and the untracked `.codescout/project.toml`, so goal G5 does not hold and a two-clone test would fail (R).
 
 **Where the spec's premise is wrong about today's code:**
@@ -692,7 +692,7 @@ Codified so the Index column means the same thing across sessions.
 
 **Pattern:** before planning from a subagent's map of old code, send its report to an independent reviewer on a stronger model. Give the reviewer the report, the spec and the code, and no conclusion of the controller's.
 
-**Counterfactual:** the scout (Sonnet) said the guard's two signals were the whole story, that `Catalog::open` writes on every open, that `reindex_cli` is a production entry point, that the guard has three call sites, and that retiring `catalog_audit` ships alone. The Opus review said otherwise. I re-checked three of its corrections in the code and they hold: a third guard signal (`librarian_guard.rs:141`), four guard call sites (`edit_markdown.rs:1572` was missed), and `reindex_cli` is `#[cfg(test)]` (`librarian/mod.rs:598`). The review also reported, and I did not re-run, that retiring `catalog_audit` does not ship alone (older binaries re-create the audit triggers on open), that the cutover export must precede the read flip, and four consumers the scout missed, one of which (`scripts/file-provenance.py`) the gate uses. A plan from the scout alone would have split the work with S2 first and without those edges.
+**Counterfactual:** the scout (Sonnet) said the guard's two signals were the whole story, that `Catalog::open` writes on every open, that `reindex_cli` is a production entry point, that the guard has three call sites, and that retiring `catalog_audit` ships alone. The Opus review said otherwise. I re-checked three of its corrections in the code and they hold: a third guard signal (`librarian_guard.rs:141`), four guard call sites (`edit_markdown.rs:1572` was missed), and `reindex_cli` is `#[cfg(test)]` (`librarian/mod.rs:598`). The review also reported, and I did not re-run, that retiring `catalog_audit` does not ship alone (older binaries re-create the audit triggers on open), that the cutover export must precede the read flip, and four consumers the scout missed, one of which (`bundled/file-provenance.py`) the gate uses. A plan from the scout alone would have split the work with S2 first and without those edges.
 
 **Cost:** the scout took about 25 minutes and 495k subagent tokens; the review about 13 minutes and 312k.
 
@@ -1067,7 +1067,7 @@ The branch failed in 2 of 6 lane runs and `experiments` failed in 1 of 6, which 
 
 **Expected:** the chained call stays on one line, as `.with_concurrency(env.embed_concurrency.unwrap_or(1))` does.
 
-**Got:** both construction sites chain at 16 columns of indent (`src/librarian/mod.rs:342` and `:629`). `.with_vector_cache(model, std::sync::Arc::new(vector_cache::VectorCache::beside(Some(&db_path))))` is 97 characters, so the line is about 113 columns. The repo has no `rustfmt.toml` (checked), so `max_width` is 100, and rustfmt puts each argument on its own line. After `./scripts/fmt-mine.sh` the text `.with_vector_cache(model, ` matches 0 times and the guard fails against 2 `with_budget` sites; written unformatted, the gate's fmt step fails instead. `VectorCache::beside(Some(&db_path))` alone fits (about 90 columns at 20 indent) and survives.
+**Got:** both construction sites chain at 16 columns of indent (`src/librarian/mod.rs:342` and `:629`). `.with_vector_cache(model, std::sync::Arc::new(vector_cache::VectorCache::beside(Some(&db_path))))` is 97 characters, so the line is about 113 columns. The repo has no `rustfmt.toml` (checked), so `max_width` is 100, and rustfmt puts each argument on its own line. After `./bundled/fmt-mine.sh` the text `.with_vector_cache(model, ` matches 0 times and the guard fails against 2 `with_budget` sites; written unformatted, the gate's fmt step fails instead. `VectorCache::beside(Some(&db_path))` alone fits (about 90 columns at 20 indent) and survives.
 
 **Probable cause:** a text-scan guard pinned to a call layout that the formatter owns.
 

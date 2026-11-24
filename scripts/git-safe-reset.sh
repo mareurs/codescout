@@ -34,7 +34,7 @@
 #     between that check and the `git reset --mixed`/`--hard` it would gate is
 #     exactly where a peer's `git add` can land unseen — which is why there is
 #     no way to make --mixed/--hard SAFE here, only a way to refuse it.
-#   * `scripts/file-provenance.py`'s own limits carry over unchanged: a Bash
+#   * `bundled/file-provenance.py`'s own limits carry over unchanged: a Bash
 #     write its heuristics miss is invisible, and that is reported as "cannot
 #     tell", never as "nobody's".
 #   * It is a mechanism for whoever reaches for it and a policy for everyone
@@ -94,7 +94,7 @@ fi
 # corpus -- same escape `fmt-mine.sh` gives itself via FMT_MINE_PROVENANCE, and
 # for the same reason: a suite that can only run against this machine's real
 # profiles is a suite that runs nowhere else.
-PROVENANCE="${GIT_SAFE_RESET_PROVENANCE:-$ROOT/scripts/file-provenance.py}"
+PROVENANCE="${GIT_SAFE_RESET_PROVENANCE:-$ROOT/bundled/file-provenance.py}"
 
 MODE="--soft"
 ARGS=()
@@ -143,7 +143,7 @@ fi
 
 cat >&2 <<EOF
 
-  There is no --force here, on the same reasoning as scripts/fmt-mine.sh: a flag that
+  There is no --force here, on the same reasoning as bundled/fmt-mine.sh: a flag that
   wipes a peer's staged work on your say-so re-admits the exact defect this script
   exists to prevent, under a spelling that reads as deliberate. If you have checked
   who else is live (scripts/peer-sessions.sh) and decided $MODE is safe anyway, run

@@ -56,7 +56,7 @@ eq() { # eq <label> <actual> <expected>
 WORK=$(mktemp -d)
 trap 'rm -rf "$WORK"' EXIT
 
-# Stub for scripts/file-provenance.py. Attribution is stubbed rather than driven
+# Stub for bundled/file-provenance.py. Attribution is stubbed rather than driven
 # by real transcripts because the thing under test is the REFUSAL and its COUNT,
 # not the scan -- and a suite that needed this machine's live profiles would run
 # nowhere else. Marker-writing mirrors tests/fmt-mine.sh's mkstub: the marker is

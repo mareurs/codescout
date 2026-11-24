@@ -31,8 +31,12 @@ const UNIVERSAL_ACCOUNTS: &[&str] = &["runner"];
 /// Directories that hold generated or vendored content, not authored scripts.
 const SKIP_DIRS: &[&str] = &["__pycache__", "node_modules"];
 
-fn scripts_dir() -> PathBuf {
-    PathBuf::from(concat!(env!("CARGO_MANIFEST_DIR"), "/scripts"))
+/// The script directories the scan covers: the repository's own `scripts/`, and `bundled/`,
+/// the files the binary embeds and ships.
+const SCANNED_DIRS: &[&str] = &["scripts", "bundled"];
+
+fn scripts_dir(name: &str) -> PathBuf {
+    Path::new(env!("CARGO_MANIFEST_DIR")).join(name)
 }
 
 /// Collect every readable text file under `dir`, skipping generated directories.
@@ -77,10 +81,14 @@ fn account_after(rest: &str) -> Option<&str> {
 /// would put it in every concurrent session's `git status`, which is the exact cost
 /// this function exists to stop paying.
 fn offenders() -> Vec<String> {
-    offenders_in(&scripts_dir(), &tracked_scripts())
+    let tracked = tracked_scripts();
+    SCANNED_DIRS
+        .iter()
+        .flat_map(|dir| offenders_in(&scripts_dir(dir), dir, &tracked))
+        .collect()
 }
 
-/// Paths git TRACKS under `scripts/`, repo-relative, as `git ls-files` prints them.
+/// Paths git TRACKS under `scripts/` and `bundled/`, repo-relative, as `git ls-files` prints them.
 ///
 /// `git ls-files` reports index ENTRIES, not files: while a merge holds an unresolved
 /// conflict the same path is listed once per stage (1/2/3). Collecting into a
@@ -90,7 +98,8 @@ fn offenders() -> Vec<String> {
 /// for populations that ARE counted.
 fn tracked_scripts() -> BTreeSet<String> {
     let out = std::process::Command::new("git")
-        .args(["ls-files", "--", "scripts"])
+        .args(["ls-files", "--"])
+        .args(SCANNED_DIRS)
         .current_dir(env!("CARGO_MANIFEST_DIR"))
         .output()
         .expect("git ls-files must be runnable from the repo root");
@@ -100,12 +109,13 @@ fn tracked_scripts() -> BTreeSet<String> {
         .collect()
 }
 
-/// The scan, over one tree, restricted to the paths in `tracked`.
+/// The scan, over one tree whose repo-relative name is `prefix`, restricted to the paths in
+/// `tracked`.
 ///
 /// `tracked` keys are repo-relative (`scripts/foo.py`), matching `git ls-files` output,
 /// which is also how the findings are formatted — so one string serves as both the
 /// membership key and the citation.
-fn offenders_in(root: &Path, tracked: &BTreeSet<String>) -> Vec<String> {
+fn offenders_in(root: &Path, prefix: &str, tracked: &BTreeSet<String>) -> Vec<String> {
     let mut files = Vec::new();
     text_files(root, &mut files);
     files.sort();
@@ -117,7 +127,7 @@ fn offenders_in(root: &Path, tracked: &BTreeSet<String>) -> Vec<String> {
             .unwrap_or(&file)
             .display()
             .to_string();
-        let key = format!("scripts/{rel}");
+        let key = format!("{prefix}/{rel}");
         // The whole point of the tracked filter. An untracked file under `scripts/`
         // is another session's work in progress, or your own scratch: it is not in
         // the repo, so a hardcoded path in it is not yet anybody's problem. Scanning
@@ -161,8 +171,8 @@ fn offenders_in(root: &Path, tracked: &BTreeSet<String>) -> Vec<String> {
 /// specific sentence — but the count and the exclusion must both be present.
 fn scope_notice(scanned: usize) -> String {
     format!(
-        "scanned {scanned} tracked script(s) under scripts/; untracked files are out of \
-         scope by design — stage yours (`git add`) before trusting this."
+        "scanned {scanned} tracked script(s) under scripts/ and bundled/; untracked files are \
+         out of scope by design — stage yours (`git add`) before trusting this."
     )
 }
 
@@ -251,13 +261,15 @@ fn scope_notice_names_a_count_and_the_untracked_boundary() {
 /// gate above pass vacuously — the same false-green that let the original bug ship.
 #[test]
 fn the_scan_actually_reads_files() {
-    let mut files = Vec::new();
-    text_files(&scripts_dir(), &mut files);
-    assert!(
-        files.len() > 5,
-        "expected scripts/ to contain files; found {} — the scan is looking in the wrong place",
-        files.len()
-    );
+    for dir in SCANNED_DIRS {
+        let mut files = Vec::new();
+        text_files(&scripts_dir(dir), &mut files);
+        assert!(
+            files.len() > 5,
+            "expected {dir}/ to contain files; found {} — the scan is looking in the wrong place",
+            files.len()
+        );
+    }
 }
 
 /// The fix, tested directly: a file on disk that git does not track is not scanned,
@@ -279,7 +291,7 @@ fn an_untracked_script_is_excluded_and_a_tracked_one_is_not() {
     std::fs::write(dir.path().join("untracked.py"), offending).unwrap();
 
     let tracked: BTreeSet<String> = ["scripts/tracked.py".to_string()].into_iter().collect();
-    let found = offenders_in(dir.path(), &tracked);
+    let found = offenders_in(dir.path(), "scripts", &tracked);
 
     assert_eq!(
         found.len(),
@@ -306,27 +318,51 @@ fn an_untracked_script_is_excluded_and_a_tracked_one_is_not() {
 /// 0 for a wrong `current_dir`, a pathspec typo, or a repo it cannot read. None of
 /// those is an error at the call site.
 ///
-/// `scripts/fmt-mine.sh` is the known-answer fixture — CLAUDE.md's gate step 1, so
-/// it is tracked and will not quietly disappear. If it is ever renamed, this test
-/// reds and wants its new name, which is the correct outcome rather than a nuisance.
+/// `scripts/gate.sh` (CLAUDE.md's gate) and `bundled/fmt-mine.sh` (its step 1) are the
+/// known-answer fixtures, one per scanned directory, so a pathspec that drops either
+/// directory reds. If one is ever renamed, this test reds and wants its new name, which
+/// is the correct outcome rather than a nuisance.
 #[test]
 fn the_tracked_population_is_not_vacuous() {
     let tracked = tracked_scripts();
     assert!(
         !tracked.is_empty(),
-        "git ls-files returned nothing for scripts/ — it exits 0 on a wrong cwd or a \
-         pathspec typo, so an empty set here is a broken call, not a clean tree"
+        "git ls-files returned nothing for scripts/ and bundled/ — it exits 0 on a wrong cwd \
+         or a pathspec typo, so an empty set here is a broken call, not a clean tree"
     );
+    for known in ["scripts/gate.sh", "bundled/fmt-mine.sh"] {
+        assert!(
+            tracked.contains(known),
+            "expected {known} in the tracked set; got {} entries without it, so the pathspec \
+             or the prefix has moved",
+            tracked.len()
+        );
+    }
     assert!(
-        tracked.contains("scripts/fmt-mine.sh"),
-        "expected the gate's own step-1 script in the tracked set; got {} entries \
-         without it, so the pathspec or the prefix has moved",
-        tracked.len()
+        tracked
+            .iter()
+            .all(|p| SCANNED_DIRS.iter().any(|d| p.starts_with(&format!("{d}/")))),
+        "ls-files output must be repo-relative and scoped to scripts/ and bundled/ — the keys \
+         are matched against `<dir>/{{rel}}` in offenders_in, so a different prefix silently \
+         matches nothing and empties the population"
     );
+}
+
+/// `offenders_in` keys files by the prefix it is given. Every other test passes `scripts`,
+/// so a hardcoded `scripts/` would pass them; this one proves the key follows the prefix.
+#[test]
+fn the_tracked_key_follows_the_prefix_for_bundled() {
+    let dir = tempfile::tempdir().unwrap();
+    let offending = "CODESCOUT = \"/home/someone/work/codescout\"\n";
+    std::fs::write(dir.path().join("tracked.py"), offending).unwrap();
+    std::fs::write(dir.path().join("untracked.py"), offending).unwrap();
+
+    let tracked: BTreeSet<String> = ["bundled/tracked.py".to_string()].into_iter().collect();
+    let found = offenders_in(dir.path(), "bundled", &tracked);
+
+    assert_eq!(found.len(), 1, "got {found:?}");
     assert!(
-        tracked.iter().all(|p| p.starts_with("scripts/")),
-        "ls-files output must be repo-relative and scoped to scripts/ — the keys are \
-         matched against `scripts/{{rel}}` in offenders_in, so a different prefix \
-         silently matches nothing and empties the population"
+        found[0].starts_with("bundled/tracked.py:1"),
+        "got {found:?}"
     );
 }

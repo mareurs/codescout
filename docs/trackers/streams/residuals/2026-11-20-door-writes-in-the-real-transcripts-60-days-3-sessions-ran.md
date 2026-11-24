@@ -11,7 +11,7 @@ source: docs/trackers/ledgers/horizon/2026-11-18-the-doc-tool-leaves-the-mcp-sur
 status_since: 2026-11-20
 ---
 
-**Method.** A read-only script (scratchpad, not filed in the repository) loads `scripts/file-provenance.py`, reads the Claude and Codex histories modified in the last 60 days (claude 2934 files, codex 201; the 14-day window gives claude 1446, codex 201 and the same counts) with the scan's own readers and no cache, keeps the `Bash` and `mcp__codescout__run_command` calls whose command text names `codescout call doc`, and runs `write_targets.door_calls`, `static_targets` and `catalog_targets` on them. Run on `experiments` after `0a9becf4a` landed, 2026-11-20, from the main checkout.
+**Method.** A read-only script (scratchpad, not filed in the repository) loads `bundled/file-provenance.py`, reads the Claude and Codex histories modified in the last 60 days (claude 2934 files, codex 201; the 14-day window gives claude 1446, codex 201 and the same counts) with the scan's own readers and no cache, keeps the `Bash` and `mcp__codescout__run_command` calls whose command text names `codescout call doc`, and runs `write_targets.door_calls`, `static_targets` and `catalog_targets` on them. Run on `experiments` after `0a9becf4a` landed, 2026-11-20, from the main checkout.
 
 **Result.** 0 unreadable history files. 3 sessions ran the door; 1 of them wrote through it. 66 commands only mention the door. 9 commands run it with an input the parser does not return, 9 door reads parse, 2 door writes parse, and both of those 2 have no target.
 

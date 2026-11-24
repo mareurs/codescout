@@ -275,7 +275,7 @@ session, rather than scoped to the gate lanes.** Recorded because it is the obvi
 That variant is what shipped, and building it **falsified one of the costs predicted for it here**:
 it was expected to edit the four-command gate sentence pinned by
 `claude_md_gate_lists_its_four_commands_in_the_load_bearing_order` (`src/prompts/mod.rs`). It does
-not. That test scopes between `"**Run `./scripts/fmt-mine.sh`"` and `"before completing any
+not. That test scopes between `"**Run `./bundled/fmt-mine.sh`"` and `"before completing any
 task.**"` and asserts order *within* that slice, so naming the script in a bullet BELOW the
 directive leaves it untouched and green. The prediction was made by reading the warning about the
 pin; the refutation came from reading the test. The other predicted cost stands and is not

@@ -170,7 +170,7 @@ fn refuse_dry_run(action: &str, args: &Value) -> Result<()> {
 ///
 /// Why a result needs to say it: `LibrarianAdapter::relevant_guide_topic` chooses the guide
 /// from the RESULT, and chooses `tracker-conventions` only when the result names a path under
-/// `docs/issues/` or `docs/trackers/`. `append_entry`, `update_entry`, `augment` and `link`
+/// `docs/trackers/`. `append_entry`, `update_entry`, `augment` and `link`
 /// answer `{id, ...}` or the bare `"ok"` and nothing else, so a write to a tracker never
 /// reached the guide section written for it (`serves: doc.append_entry(path~docs/trackers/)`
 /// and its kin could not be chosen). `move` is not here: it already returns
@@ -344,7 +344,7 @@ impl Tool for Artifact {
     }
 
     fn description(&self) -> &'static str {
-        "Document catalog: find/get/create/update/move/delete markdown documents (specs, plans, ADRs, trackers, bug files) with YAML frontmatter, plus their events, augmentations and entries. Defaults: scope=project; archived/superseded hidden unless the filter constrains status; kind/status shortcuts AND with filter. Trackers are kind=tracker documents that may carry an augmentation (persistent prompt + params) — call librarian(tracker_design) before creating one. Entries: append_entry assigns the next PREFIX-N id atomically: a params row with entry_collection, prose without. Both write the `## PREFIX-N — title` section from anchor_heading+title+body, required with entry_collection. update_entry patches ONE row in place; patch={params:…} would replace the whole array (RFC 7396). rekey_prefix renames a PREFIX-N namespace (params ids, schema pattern, headings, citation rows), dry-run by default. Events: event_create appends an immutable record (kind inside the `event` object); event_list reads them newest-first. augment attaches or replaces the augmentation — merge=false (default) overwrites it wholesale, so fields you omit silently reset, merge=true patches only what you pass; gather collects refresh context without writing (write back with update, commit_refresh=true); list_stale lists augmentations older than threshold_hours. graph walks links; link adds a manual rel; graft folds one row's history into another; state_at shows a document as of a commit or timestamp."
+        "Document catalog: find/get/create/update/move/delete markdown documents (specs, plans, ADRs, trackers, bug files) with YAML frontmatter. Defaults: scope=project; archived/superseded hidden unless the filter names status; kind/status shortcuts AND with filter. A tracker is a kind=tracker document that may carry an augmentation (a persistent prompt + params); call librarian(tracker_design) before creating one. append_entry assigns the next PREFIX-N id atomically and writes its `## PREFIX-N — title` section (a params row with entry_collection, prose without); update_entry patches one row in place, because patch={params:…} replaces arrays whole (JSON Merge Patch). event_create appends an immutable event (kind inside `event`). An augmentation written with merge=false (the default) is replaced wholesale, so fields you omit silently reset; merge=true patches only what you pass."
     }
     fn description_cap(&self) -> usize {
         1_800
@@ -362,7 +362,7 @@ impl Tool for Artifact {
                 },
                 "filter": {
                     "type": "object",
-                    "description": "find: filter AST. Compose with {\"and\":[...]}, {\"or\":[...]}, {\"not\":{...}}. Leaf format: {\"field_name\": {\"op\": value}}, e.g. {\"rel_path\": {\"contains\": \"docs/trackers\"}}, {\"kind\": {\"eq\": \"spec\"}}, {\"tags\": {\"in\": [\"foo\",\"bar\"]}}. Ops: eq ne in nin gt lt gte lte contains prefix. contains = substring (strings) / membership (tags, owners); prefix = starts-with. rel_path is repo-relative (docs/trackers, not /abs/path); its gt/lt/gte/lte are refused."
+                    "description": "find: MongoDB-style filter without `$`: {\"and\"|\"or\":[…]}, {\"not\":{…}}, leaf {field: {op: value}}, e.g. {\"kind\": {\"eq\": \"spec\"}}. Ops: eq ne in nin gt lt gte lte contains prefix; contains = substring, or membership for tags/owners. rel_path is repo-relative, and its gt/lt/gte/lte are refused."
                 },
                 "kind": {
                     "type": "string",
@@ -382,11 +382,11 @@ impl Tool for Artifact {
                 },
                 "extra": {
                     "type": "object",
-                    "description": "create/update: custom frontmatter keys (e.g. {\"origin_session_id\":\"abc\",\"branch\":\"x\"}). Written verbatim to YAML and round-trip-safe across updates; surfaced by get as `extra`. NOT catalog-indexed — NOT filterable via find. On update, each key is upserted; a null value deletes it; omitted keys are preserved."
+                    "description": "create/update: custom frontmatter keys, kept verbatim and returned by get as `extra`; not filterable. On update they are merge-patched (null deletes a key)."
                 },
                 "semantic": {
                     "type": "string",
-                    "description": "find: natural-language query for semantic search (requires embedder). Hits are CHUNK-grain: each item carries `matched` (line range, enclosing entry token, bounded snippet), so a hit names the entry that matched, not the file's head. Up to 2 chunks per artifact, so ONE DOCUMENT CAN APPEAR TWICE with different `matched` spans; `hints.cap_suppressed` counts the rest."
+                    "description": "find: natural-language query (needs an embedder). Each hit is a chunk with `matched` (line range, entry, snippet); up to 2 per document, so a document can appear twice; `hints.cap_suppressed` counts the rest."
                 },
                 "scope": {
                     "type": "string",
@@ -450,7 +450,7 @@ impl Tool for Artifact {
                 },
                 "start_line": { "type": "integer", "description": "get: 1-indexed FILE line to start at" },
                 "end_line": { "type": "integer", "description": "get: 1-indexed inclusive FILE end line" },
-                "new_rel_path": { "type": "string", "description": "move: destination path relative to repo root (e.g. 'docs/archive/foo.md'). Parent directories are created automatically. Fails if destination already exists. NOTE: a move MINTS A NEW ID (id = sha256(abs_path)); the artifact's events, links, observations and augmentation are grafted onto it and the old row is dropped. The response carries `id` (new), `previous_id`, `id_changed` and `history_grafted` — read the new id from there, re-point the listed citations, and never reuse a cached id across a move." },
+                "new_rel_path": { "type": "string", "description": "move: repo-relative destination; must not exist; parents are created. A move mints a new id: read `id` and `previous_id` from the response and re-point the listed citations." },
                 "rel_path": { "type": "string", "description": "create: relative path for new file, e.g. 'docs/plans/my-plan.md' — relative to repo root, and NOT including the repo name (use the `repo` field for that). Also accepted on find as a shorthand, where it is lifted to filter={\"rel_path\": {\"contains\": <value>}} and the lift is reported under `corrections`." },
                 "collection": { "type": "string", "description": "create: a lifecycle collection's key; makes an entry in it (kind = entry kind, no rel_path)" },
                 "repo": { "type": "string", "description": "create: workspace root name (git repo basename). Omit to infer from active project — rel_path is then treated as project-relative and the subdir prefix is prepended automatically." },
@@ -468,7 +468,7 @@ impl Tool for Artifact {
                 },
                 "augment": {
                     "type": "object",
-                    "description": "augment: attach or replace a persistent prompt + params on any artifact (merge=false, default) or patch only the fields you provide (merge=true — see the top-level `merge` property). create: attach the augmentation atomically, so a tracker needs no follow-up call. Fields below are augment's own — see that action's own field descriptions for what each means. Unknown keys are REJECTED, not ignored — a typo here fails loudly rather than silently dropping the field.",
+                    "description": "augment: attach or replace a persistent prompt + params on any artifact (merge=false, default) or patch only the fields you provide (merge=true — see the top-level `merge` property). create: attach the augmentation atomically, so a tracker needs no follow-up call. Fields below are augment's own — see that action's own field descriptions for what each means. Unknown keys are refused.",
                     "properties": {
                         "prompt": {
                             "type": "string",
@@ -513,7 +513,7 @@ impl Tool for Artifact {
                 },
                 "patch": {
                     "type": "object",
-                    "description": "update: the fields to change. Accepted keys: status, title, owners, tags, topic, time_scope, extra, body, body_edits, params (any other key returns RecoverableError). Top-level status/title/owners/tags/topic/time_scope/extra are lifted into patch automatically and reported under `corrections`; an update that changes nothing is refused. Body editing — three modes: (1) `body_edits: [{heading, action, content?|old_string+new_string?, at?, occurrence?, replace_all?, include_subsections?}]` for surgical per-section edits — edit_file's heading items, including its action semantics and occurrence rule — every item needs `heading` (no text-only items); applied atomically, RECOMMENDED for tracker maintenance; `heading` also takes `\"^\"` for the PREAMBLE (action `edit` only); (2) `body` for total overwrite, gated by the 50% shrink guard unless `force=true` is passed at top level; (3) frontmatter-only changes via status/title/owners/tags/topic/time_scope. `body` and `body_edits` are mutually exclusive. `params` is RFC 7396 merge-patched into the augmentation params — arrays are REPLACED whole, so use update_entry to change one row. A body mutation records a `field_patch` event (payload.field=body) unless the checkout opted in."
+                    "description": "update: fields to change: status, title, owners, tags, topic, time_scope, extra, body, body_edits, params; any other key is refused, and so is an update that changes nothing. body_edits: edit_file's markdown items, applied atomically (each needs `heading`; `\"^\"` = preamble, action `edit` only). body: whole overwrite, shrink-guarded (force=true at top level). body and body_edits are exclusive. params: JSON Merge Patch into the augmentation params; arrays are replaced whole, so change one row with update_entry."
                 },
                 "force": {
                     "type": "boolean",
@@ -561,7 +561,7 @@ impl Tool for Artifact {
                 },
                 "fields": {
                     "type": "object",
-                    "description": "update_entry: fields to set on that one entry, merged shallowly; a null value deletes the key. Every other entry, and every field this patch does not name, is left untouched. NOTE the asymmetry with append_entry, which takes `entry` (a whole new row) — this action takes `fields` (the subset to change); passing `entry` here is refused rather than silently ignored. An empty patch is refused too. `id` is rejected — entry ids key entry_cite rows, so re-keying one HERE would strand its citations. Use `rekey_prefix`, which moves the citations with the id."
+                    "description": "update_entry: JSON Merge Patch of that one entry (null deletes a key); other entries are untouched. It takes `fields`, not append_entry's `entry`. `id` cannot change here."
                 },
                 "from": {
                     "type": "string",
@@ -573,7 +573,7 @@ impl Tool for Artifact {
                 },
                 "id_prefix": {
                     "type": "string",
-                    "description": "append_entry: id prefix — the assigned id is `<id_prefix>-<next integer>`, computed from the live max across the params entries, the ids the body already claims (headings / index rows) and the frontmatter high-water mark, so a body that ran ahead of params cannot be reissued. 1-3 uppercase letters, else refused. Response carries a `warning` when params lags the body."
+                    "description": "append_entry: 1-3 uppercase letters; the next free number is assigned, past every id the params, body and frontmatter already hold."
                 },
                 "entry": {
                     "type": "object",
@@ -586,7 +586,7 @@ impl Tool for Artifact {
                 },
                 "anchor_heading": {
                     "type": "string",
-                    "description": "append_entry: pass with `title` + `body` (all three or none; a partial set is refused naming what is missing; a params call needs all three) and the server writes `## <ID> — <title>` itself, before this heading, in the same write that records the high-water mark. Must name a heading that exists verbatim; a bad anchor writes nothing at all. Why prefer it over reserving an id: get_guide(\"tracker-conventions\") § Entry ids."
+                    "description": "append_entry: an existing heading, verbatim; the server writes `## <ID> — <title>` before it in the same write. Pass it with `title` and `body` (all three or none)."
                 },
                 "index_row": { "type": "string", "description": "append_entry: index-table row, written in the SAME file write as the section; `{id}` becomes the allocated id. Needs an anchor: `index_after_line` per call, or a `snapshot_anchor` declared on the artifact — then pass this alone and the row lands at the block's TAIL. Neither is refused by name." },
                 "index_after_line": { "type": "string", "description": "append_entry: line to insert `index_row` after — FIRST match, whitespace-trimmed, so a non-unique line places the row in the WRONG table. A line that does not exist writes nothing and allocates no id. Optional when `snapshot_anchor` is declared, and wins over it. Refused without `index_row`." },

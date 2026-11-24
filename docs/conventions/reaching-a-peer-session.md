@@ -71,9 +71,9 @@ question. Measured 2026-09-09: reading occupancy off that column was one message
 
 - **Never route by adjacency.** `git diff --stat` names insertions and names no author, and a
   file touched by three sessions in an hour makes proximity *anti*-evidence. To attribute a
-  write: intersect the socket enumeration with `scripts/file-provenance.py`, then resolve the
+  write: intersect the socket enumeration with `bundled/file-provenance.py`, then resolve the
   survivors. **When the write you are attributing is one a BUILD RED names, you no longer have
-  to remember any of that** — `run_command` runs `scripts/attribute-red.py` whenever a command
+  to remember any of that** — `run_command` runs `bundled/attribute-red.py` whenever a command
   either exits non-zero **or** prints something failure-shaped, and attaches the answer, so the
   standing instruction is *read the `wip_authors` line the failure already carries* rather than
   *think to go looking*. **The second half of that trigger is not a nicety: the four-command gate

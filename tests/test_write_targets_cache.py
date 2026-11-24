@@ -1,7 +1,7 @@
 """Write targets stored in the history cache (bug 20927ccfe293c34e, CIW-10).
 
-`GOLDEN` was generated once from `scripts/file-provenance.py` BEFORE the extraction into
-`scripts/write_targets.py`; it pins the old output of `write_targets` for every branch.
+`GOLDEN` was generated once from `bundled/file-provenance.py` BEFORE the extraction into
+`bundled/write_targets.py`; it pins the old output of `write_targets` for every branch.
 """
 from __future__ import annotations
 
@@ -16,8 +16,8 @@ import pytest
 from test_harness_history import claude_call, claude_result, history
 from test_harness_provenance import add_writes, checkout  # noqa: F401  (checkout is a fixture)
 
-SCRIPTS = Path(__file__).resolve().parent.parent / "scripts"
-sys.path.insert(0, str(SCRIPTS))
+BUNDLED = Path(__file__).resolve().parent.parent / "bundled"
+sys.path.insert(0, str(BUNDLED))
 
 import history_cache as hc  # noqa: E402
 from provenance_records import CoverageGap, HistoryBatch, Operation  # noqa: E402
@@ -136,7 +136,7 @@ GOLDEN = [
 
 
 def _load(path_name: str, mod_name: str):
-    spec = importlib.util.spec_from_file_location(mod_name, SCRIPTS / path_name)
+    spec = importlib.util.spec_from_file_location(mod_name, BUNDLED / path_name)
     module = importlib.util.module_from_spec(spec)
     sys.modules[mod_name] = module
     spec.loader.exec_module(module)
@@ -152,12 +152,12 @@ def fp(monkeypatch):
 
 @pytest.fixture
 def wt():
-    sys.path.insert(0, str(SCRIPTS))
+    sys.path.insert(0, str(BUNDLED))
     try:
         import write_targets
         return write_targets
     finally:
-        sys.path.remove(str(SCRIPTS))
+        sys.path.remove(str(BUNDLED))
 
 
 def test_write_targets_matches_the_golden_table(fp, tmp_path):
@@ -222,7 +222,7 @@ def _digest(tmp_path, name, edited=None):
     copy = tmp_path / name
     copy.mkdir()
     for f in {*hc._CODE_FILES, "file-provenance.py", "write_targets.py"}:
-        shutil.copy(SCRIPTS / f, copy / f)
+        shutil.copy(BUNDLED / f, copy / f)
     if edited:
         with open(copy / edited, "a") as stream:
             stream.write("\n# edited\n")

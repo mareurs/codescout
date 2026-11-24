@@ -4,6 +4,16 @@ All notable changes to codescout are documented here.
 
 ## [Unreleased]
 
+### Changed — the helper scripts that the binary embeds live in `bundled/`
+
+- **18 files moved from `scripts/` to `bundled/`** (`fmt-mine.sh`, `file-provenance.py`, `native_provenance*.py`, `observation_store.py` and the other helpers that `include_str!` embeds). The packaged crate excluded `scripts/`, so it did not compile. `bundled/` ships in the package.
+- **The trusted formatter command is now `bash bundled/fmt-mine.sh` or `./bundled/fmt-mine.sh`.** A binary built before this change trusts only `./scripts/fmt-mine.sh` and fails closed on the new path, so run `./scripts/rb.sh` and then `/mcp`. Hook text that names `scripts/fmt-mine.sh` is stale until the companion plugin has a release.
+- **`tests/packaged_includes.rs` now reads the `concat!(env!("CARGO_MANIFEST_DIR"), …)` form** and fails when a `.py` or `.sh` embed target is not under `bundled/`, or when a `bundled/` file is not embedded.
+
+### Changed — an edit of a field leaves a line in the entry's `log`
+
+`doc(update)` and the box verbs `edit --fields` and `edit --title` append `<date> edited:<field> <actor>` for each of `title`, `valid`, `revisit_by` and each declared field that ends with another value (a deleted field counts); a value set to what it was, and `tags`, append none. The line names the field, not the value. A binary built before this change cannot read the line and refuses the whole entry (`log item N does not read as a log item`), so update every binary that reads a repository before an entry is edited with this one. `timeline` shows the line as `edited <field>` (`"kind": "edited"`, `"field"` in `--json`).
+
 ### Changed — the built-in classifier no longer maps `docs/adrs/*.md` to `adr`
 
 - **The default rule `**/docs/adrs/*.md` → kind `adr` is removed**, from the compiled-in defaults
@@ -42,7 +52,7 @@ All notable changes to codescout are documented here.
 ### Changed — `fmt-mine` is no longer refused by a process that keeps an inherited lease
 
 - **Only a formatter with a native proof takes the provenance leases exclusively.** Before,
-  every foreground `bash scripts/fmt-mine.sh` / `./scripts/fmt-mine.sh` call did, from the
+  every foreground `bash bundled/fmt-mine.sh` / `./bundled/fmt-mine.sh` call did, from the
   command text alone. Any process that had inherited a lease and outlived its call (a dev
   server, a detached script, an `adb` server, the rust-analyzer mux) then refused it, often
   for hours, on every checkout of the account. A 160-minute census found such a holder in

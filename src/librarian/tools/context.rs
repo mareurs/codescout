@@ -204,8 +204,9 @@ fn statement_node(
 /// four strings were imperative-voiced, and an imperative arriving inside relayed tool
 /// output is quarantined as an injection. Measured 2026-08-21, prompt-engineering
 /// `scenarios/attestation-register` rounds 3-5, n=10 per arm — the same information as a
-/// directive surfaced 0-4/10, as data 10/10. The class-to-obligation table now lives in
-/// `get_guide("tracker-conventions")`, which is pulled rather than pushed.
+/// directive surfaced 0-4/10, as data 10/10. What each class means, and the checks that fire
+/// on it, are in `docs/manual/src/concepts/statement-validity.md`, which is pulled rather
+/// than pushed.
 fn validity_class(validity: &str) -> Option<&'static str> {
     ["invariant", "dated", "conditional"]
         .into_iter()

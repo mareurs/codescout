@@ -56,6 +56,31 @@ pub(super) fn without_json(args: &[String], json: bool) -> (Vec<String>, bool) {
     (rest, json)
 }
 
+/// `out` with what the call understood differently from how it was written: one `note: …` line
+/// each after the answer, or `notes` in the object of `--json`. A call with no note is `out` as it
+/// is. The decision "a box verb does what the agent meant" (adr box) is why a note is not a refusal.
+pub(super) fn with_notes(mut out: Outcome, notes: &[String], json: bool) -> Outcome {
+    if notes.is_empty() {
+        return out;
+    }
+    if json {
+        if let Ok(serde_json::Value::Object(mut object)) =
+            serde_json::from_str::<serde_json::Value>(out.stdout.trim())
+        {
+            object.insert("notes".to_string(), json!(notes));
+            out.stdout = format!("{}\n", serde_json::Value::Object(object));
+            return out;
+        }
+    }
+    if !out.stdout.is_empty() && !out.stdout.ends_with('\n') {
+        out.stdout.push('\n');
+    }
+    for note in notes {
+        out.stdout.push_str(&format!("note: {note}\n"));
+    }
+    out
+}
+
 /// `text` on one line (every control character, newline and tab included, and the Unicode line and
 /// paragraph separators U+2028 and U+2029, which line-based readers split on, become a space) and
 /// cut to [`TITLE_CLIP`] characters with `…`.
@@ -203,60 +228,90 @@ struct ListArgs {
     tag: Option<String>,
 }
 
-/// The arguments after `list`, or the reason one is refused.
-fn list_args(args: &[String]) -> Result<ListArgs, String> {
+/// The arguments after `list`, and the notes for what was read differently from how it was written:
+/// a word that is none of the flags is ignored, a flag without its word is ignored, a flag given
+/// twice keeps its last word. `list` is never refused for its arguments.
+fn list_args(args: &[String]) -> (ListArgs, Vec<String>) {
     let mut out = ListArgs {
         status: None,
         all: false,
         tag: None,
     };
+    let mut notes = Vec::new();
     let mut rest = args.iter();
     while let Some(arg) = rest.next() {
         match arg.as_str() {
             "--all" => out.all = true,
-            "--status" => match rest.next() {
-                Some(word) => out.status = Some(word.clone()),
-                None => {
-                    return Err(format!(
-                        "`--status` needs a status word; usage: {}",
-                        usage("list")
-                    ))
-                }
-            },
-            "--tag" => set_tag(&mut out.tag, rest.next().map(String::as_str), "list")?,
+            "--status" => set_status(&mut out.status, rest.next().map(String::as_str), &mut notes),
+            "--tag" => set_tag(&mut out.tag, rest.next().map(String::as_str), &mut notes),
             other => match (
                 other.strip_prefix("--status="),
                 other.strip_prefix("--tag="),
             ) {
-                (Some(word), _) => out.status = Some(word.to_string()),
-                (_, Some(word)) => set_tag(&mut out.tag, Some(word), "list")?,
-                (None, None) => {
-                    return Err(format!(
-                        "`list` takes no argument {other:?}; usage: {}",
-                        usage("list")
-                    ))
-                }
+                (Some(word), _) => set_status(&mut out.status, Some(word), &mut notes),
+                (_, Some(word)) => set_tag(&mut out.tag, Some(word), &mut notes),
+                (None, None) => notes.push(format!(
+                    "ignored {}: `list` takes --all, --status S and --tag T; `find <text>` looks \
+                     for a text",
+                    clipped(other)
+                )),
             },
         }
     }
-    Ok(out)
+    (out, notes)
 }
 
-/// Store the word of `--tag` in `slot`, or the refusal: the word is missing or empty, or `--tag` is
-/// given twice (one tag per call). `verb` is the verb whose usage the refusal ends with.
-fn set_tag(slot: &mut Option<String>, word: Option<&str>, verb: &str) -> Result<(), String> {
-    let word = word.map(str::trim).filter(|w| !w.is_empty());
-    let Some(word) = word else {
-        return Err(format!("`--tag` needs a tag word; usage: {}", usage(verb)));
+/// Store the word of `--status` in `slot`. A word that is missing or empty is ignored, and a second
+/// `--status` replaces the first; each says so in `notes`.
+fn set_status(slot: &mut Option<String>, word: Option<&str>, notes: &mut Vec<String>) {
+    let Some(word) = word.map(str::trim).filter(|w| !w.is_empty()) else {
+        notes.push("`--status` had no status word; ignored".to_string());
+        return;
     };
-    if slot.is_some() {
-        return Err(format!(
-            "`--tag` is given twice; one tag per call; usage: {}",
-            usage(verb)
+    if let Some(first) = slot.replace(word.to_string()) {
+        notes.push(format!(
+            "`--status` was given twice; used the last, {}, and not {}",
+            clipped(word),
+            clipped(&first)
         ));
     }
-    *slot = Some(word.to_string());
-    Ok(())
+}
+
+/// The declared status that `word` means: the status itself, or the one it equals without case, or
+/// the only one it starts (`fixed` for `fixed-verified`). `None` when it fits none or fits more than
+/// one.
+fn resolve_status<'a>(
+    statuses: impl Iterator<Item = &'a String> + Clone,
+    word: &str,
+) -> Option<&'a str> {
+    let lower = word.to_lowercase();
+    if let Some(exact) = statuses.clone().find(|s| s.as_str() == word) {
+        return Some(exact.as_str());
+    }
+    if let Some(same) = statuses.clone().find(|s| s.to_lowercase() == lower) {
+        return Some(same.as_str());
+    }
+    let mut starts = statuses.filter(|s| s.to_lowercase().starts_with(&lower));
+    match (starts.next(), starts.next()) {
+        (Some(only), None) if !lower.is_empty() => Some(only.as_str()),
+        _ => None,
+    }
+}
+
+/// Store the word of `--tag` in `slot`. A word that is missing or empty is ignored, and a second
+/// `--tag` replaces the first; each says so in `notes`.
+fn set_tag(slot: &mut Option<String>, word: Option<&str>, notes: &mut Vec<String>) {
+    let Some(word) = word.map(str::trim).filter(|w| !w.is_empty()) else {
+        notes.push("`--tag` had no tag word; ignored".to_string());
+        return;
+    };
+    if let Some(first) = slot.replace(word.to_string()) {
+        notes.push(format!(
+            "`--tag` was given twice; used the last, {}, and not {}",
+            clipped(word),
+            clipped(&first)
+        ));
+    }
 }
 
 /// Whether the entry carries `tag` (any entry when `tag` is `None`).
@@ -306,22 +361,27 @@ fn topics_line(topics: &[(String, usize)]) -> String {
 /// topics of its live entries ([`topics_line`]), and `topics: [{topic, count}]` in `--json`.
 pub fn list(root: &Path, key: &str, args: &[String], json: bool) -> Result<Outcome> {
     let (args, json) = without_json(args, json);
-    let opts = match list_args(&args) {
-        Ok(opts) => opts,
-        Err(why) => return Ok(not_done(json, &why)),
-    };
+    let (mut opts, mut notes) = list_args(&args);
     let loaded = load_collection_lenient(root, key)?;
     let node = loaded.node();
-    if let Some(word) = &opts.status {
-        if !node.schema.statuses.contains_key(word) {
-            let declared: Vec<&str> = node.schema.statuses.keys().map(String::as_str).collect();
-            return Ok(not_done(
-                json,
-                &format!(
-                    "{word:?} is not a status of `{key}`; its statuses are {}",
-                    declared.join(", ")
-                ),
-            ));
+    if let Some(word) = opts.status.clone() {
+        match resolve_status(node.schema.statuses.keys(), &word) {
+            Some(declared) => {
+                if declared != word {
+                    notes.push(format!("read the status {} as {declared}", clipped(&word)));
+                }
+                opts.status = Some(declared.to_string());
+            }
+            None => {
+                let declared: Vec<&str> = node.schema.statuses.keys().map(String::as_str).collect();
+                return Ok(not_done(
+                    json,
+                    &format!(
+                        "{word:?} is not a status of `{key}`, and fits none of them; its statuses are {}",
+                        declared.join(", ")
+                    ),
+                ));
+            }
         }
     }
     let all = rows(&loaded);
@@ -454,13 +514,13 @@ pub fn list(root: &Path, key: &str, args: &[String], json: bool) -> Result<Outco
         }
         text
     };
-    Ok(Outcome { code: 0, stdout })
+    Ok(with_notes(Outcome { code: 0, stdout }, &notes, json))
 }
 /// `show`: the entry of the box `key` that `args` names.
 pub fn show(root: &Path, key: &str, args: &[String], json: bool) -> Result<Outcome> {
     let (args, json) = without_json(args, json);
-    let opts = match show_args(&args) {
-        Ok(opts) => opts,
+    let (opts, notes) = match show_args(&args) {
+        Ok(parsed) => parsed,
         Err(why) => return Ok(not_done(json, &why)),
     };
     let loaded = load_collection_lenient(root, key)?;
@@ -587,7 +647,7 @@ pub fn show(root: &Path, key: &str, args: &[String], json: bool) -> Result<Outco
         }
         out
     };
-    Ok(Outcome { code: 0, stdout })
+    Ok(with_notes(Outcome { code: 0, stdout }, &notes, json))
 }
 
 /// What `show` was asked for.
@@ -597,11 +657,13 @@ struct ShowArgs {
     section: Option<String>,
 }
 
-/// The arguments after `show`, or the reason one is refused. The heading after `--section` is taken
-/// as it stands; any other word that begins with `--` is a flag, and a word that does not is the
-/// entry.
-fn show_args(args: &[String]) -> Result<ShowArgs, String> {
+/// The arguments after `show`, the notes for what was read differently from how it was written, or
+/// the refusal when no entry is named. The heading after `--section` is taken as it stands. A word
+/// that begins with `--` and is no flag is ignored; of two entries the first is shown, and a
+/// `--section` with `--full` shows the section.
+fn show_args(args: &[String]) -> Result<(ShowArgs, Vec<String>), String> {
     let usage = usage("show");
+    let mut notes = Vec::new();
     let mut entry: Option<String> = None;
     let mut full = false;
     let mut section: Option<String> = None;
@@ -611,16 +673,20 @@ fn show_args(args: &[String]) -> Result<ShowArgs, String> {
             "--full" => full = true,
             "--section" => match rest.next() {
                 Some(heading) => section = Some(heading.clone()),
-                None => return Err(format!("`--section` needs a heading; usage: {usage}")),
+                None => notes.push("`--section` had no heading; ignored".to_string()),
             },
             other => {
                 if let Some(heading) = other.strip_prefix("--section=") {
                     section = Some(heading.to_string());
                 } else if other.starts_with("--") {
-                    return Err(format!("`show` takes no flag {other:?}; usage: {usage}"));
+                    notes.push(format!(
+                        "ignored {}: `show` takes --full and --section H",
+                        clipped(other)
+                    ));
                 } else if entry.is_some() {
-                    return Err(format!(
-                        "`show` takes one entry, and {other:?} is a second; usage: {usage}"
+                    notes.push(format!(
+                        "`show` shows one entry; ignored {}, ask for it in its own call",
+                        clipped(other)
                     ));
                 } else {
                     entry = Some(other.to_string());
@@ -629,16 +695,18 @@ fn show_args(args: &[String]) -> Result<ShowArgs, String> {
         }
     }
     if full && section.is_some() {
-        return Err(format!(
-            "`--full` prints the whole entry and `--section` one section; pass one; usage: {usage}"
-        ));
+        notes.push("`--full` ignored: `--section` shows one section".to_string());
+        full = false;
     }
     match entry {
-        Some(entry) => Ok(ShowArgs {
-            entry,
-            full,
-            section,
-        }),
+        Some(entry) => Ok((
+            ShowArgs {
+                entry,
+                full,
+                section,
+            },
+            notes,
+        )),
         None => Err(format!("name an entry to show; usage: {usage}")),
     }
 }
@@ -666,44 +734,37 @@ struct FindArgs {
     tag: Option<String>,
 }
 
-/// The arguments after `find`: `--all` is the flag, and every other argument is the text, joined
-/// with one space. Text that is empty or only white space is refused. An argument that is the
-/// misspelling of the semantic search is refused too, and nothing is searched: `--meaning=<query>`
-/// (the query is the next argument of `--meaning`) and `--limit` or `--limit=N` (it belongs to
-/// `--meaning`). There is no way to look for such a text, since every other argument is text and
-/// there is no escape; each refusal names the right spelling.
-fn find_args(args: &[String]) -> Result<FindArgs, String> {
-    for arg in args {
-        let why = if arg.starts_with("--meaning=") {
-            format!(
-                "{} is not a flag: `--meaning` takes the query as the next argument, \
-                 `--meaning \"<query>\"`",
-                clipped(arg)
-            )
-        } else if arg == "--limit" || arg.starts_with("--limit=") {
-            format!(
-                "{} belongs to `--meaning`, and no `--meaning` is given: \
-                 `--meaning \"<query>\"` takes `--limit N`",
-                clipped(arg)
-            )
-        } else {
-            continue;
-        };
-        return Err(format!(
-            "nothing was searched: {why}; usage: {}",
-            usage("find")
-        ));
-    }
+/// The arguments after `find`, and the notes for what was read differently from how it was written.
+/// `--all` and `--tag T` are the flags, and every other argument is the text, joined with one
+/// space. `--limit` (with the number after it) and `--limit=N` belong to `--meaning`: a text search
+/// lists every entry that holds the text, so they are ignored and the text is searched. The refusal
+/// is the text that is empty or only white space: there is nothing to look for. A text that begins
+/// with `--` and is no flag is searched as text.
+fn find_args(args: &[String]) -> Result<(FindArgs, Vec<String>), String> {
+    let mut notes = Vec::new();
     let mut all = false;
     let mut tag = None;
     let mut words: Vec<&str> = Vec::new();
-    let mut rest = args.iter();
+    let mut rest = args.iter().peekable();
     while let Some(arg) = rest.next() {
         match arg.as_str() {
             "--all" => all = true,
-            "--tag" => set_tag(&mut tag, rest.next().map(String::as_str), "find")?,
+            "--tag" => set_tag(&mut tag, rest.next().map(String::as_str), &mut notes),
+            "--limit" => {
+                let value = rest.next_if(|v| v.parse::<usize>().is_ok());
+                notes.push(format!(
+                    "ignored --limit{}: a text search lists every entry that holds the text; \
+                     `--limit` belongs to `--meaning`",
+                    value.map_or_else(String::new, |v| format!(" {v}"))
+                ));
+            }
             other => match other.strip_prefix("--tag=") {
-                Some(word) => set_tag(&mut tag, Some(word), "find")?,
+                Some(word) => set_tag(&mut tag, Some(word), &mut notes),
+                None if other.starts_with("--limit=") => notes.push(format!(
+                    "ignored {}: a text search lists every entry that holds the text; `--limit` \
+                     belongs to `--meaning`",
+                    clipped(other)
+                )),
                 None => words.push(other),
             },
         }
@@ -715,7 +776,7 @@ fn find_args(args: &[String]) -> Result<FindArgs, String> {
             usage("find")
         ));
     }
-    Ok(FindArgs { text, all, tag })
+    Ok((FindArgs { text, all, tag }, notes))
 }
 
 /// The first line of `body` that holds `needle` (already lowercase, compared with the line in
@@ -862,8 +923,9 @@ fn find_in(
 /// `find`: the entries of the box `key` whose title or body holds the text, as a literal,
 /// case-insensitive substring. One line per entry (`<key>  <status>  <title>`), then
 /// `  L<n>: <the first matching line>` when the match is in the body (`n` counts the lines of the
-/// entry file). The last line is always the scope: how many of how many entries were searched, what
-/// was left out and the flag that adds it. No hit is exit 0.
+/// entry file). The scope is the last line of the answer: how many of how many entries were searched,
+/// what was left out and the flag that adds it; `note:` lines, when the call was read differently
+/// from how it was written, follow it. No hit is exit 0.
 pub fn find(root: &Path, key: &str, args: &[String], json: bool) -> Result<Outcome> {
     let (args, json) = without_json(args, json);
     // A semantic query goes through the async door of `run`; this path reads the folder only.
@@ -874,12 +936,16 @@ pub fn find(root: &Path, key: &str, args: &[String], json: bool) -> Result<Outco
              not in `evaluate`: nothing is searched here",
         ));
     }
-    let opts = match find_args(&args) {
-        Ok(opts) => opts,
+    let (opts, notes) = match find_args(&args) {
+        Ok(parsed) => parsed,
         Err(why) => return Ok(not_done(json, &why)),
     };
     let loaded = load_collection_lenient(root, key)?;
-    Ok(find_in(root, key, &loaded, &opts, json))
+    Ok(with_notes(
+        find_in(root, key, &loaded, &opts, json),
+        &notes,
+        json,
+    ))
 }
 /// `find` without a box key: the live entries of every live box whose title or body holds the text,
 /// as [`find`] reads one box. A hit line is `<box>  <entry key>  <status>  <title>`, then
@@ -898,8 +964,8 @@ pub fn find_all(root: &Path, args: &[String], json: bool) -> Result<Outcome> {
             "find --meaning searches one box; give its key: codescout box <key> find --meaning <text>",
         ));
     }
-    let opts = match find_args(&args) {
-        Ok(opts) => opts,
+    let (opts, notes) = match find_args(&args) {
+        Ok(parsed) => parsed,
         Err(why) => return Ok(not_done(json, &why)),
     };
     let count = |v: &serde_json::Value, path: &str| -> usize {
@@ -1049,7 +1115,7 @@ pub fn find_all(root: &Path, args: &[String], json: bool) -> Result<Outcome> {
         ));
         text
     };
-    Ok(Outcome { code: 0, stdout })
+    Ok(with_notes(Outcome { code: 0, stdout }, &notes, json))
 }
 
 /// The entries a `find --meaning` shows when `--limit` is not given: the number `memory(read, box,
@@ -1064,88 +1130,113 @@ struct MeaningArgs {
 
 /// Whether the `find` arguments ask the semantic index: `--meaning` is among them.
 pub(super) fn asks_for_meaning(args: &[String]) -> bool {
-    args.iter().any(|a| a == "--meaning")
+    args.iter()
+        .any(|a| a == "--meaning" || a.starts_with("--meaning="))
 }
 
 /// The arguments of `find` when `--meaning` is among them (`None`: it is not, and `find_args`
-/// reads them as the text to look for). `--meaning` takes the query as its value; `--limit N`
-/// (default [`MEANING_SHOWN`]) is the most entries shown. Anything else is refused: text next to
-/// `--meaning` would be a second question, and `--all` has nothing to add (archived entries are not
-/// searched by meaning and closed ones always are). Each refusal is one line that ends with the
-/// usage. A query cannot begin with `--`, and the text `--meaning` cannot be looked for by
-/// `find`, which reads it as this flag: both are said where they are refused.
-fn meaning_args(args: &[String]) -> Result<Option<MeaningArgs>, String> {
+/// reads them as the text to look for), and the notes for what was read differently from how it
+/// was written. The query is the argument after `--meaning` (even one that begins with `--`), the
+/// value of `--meaning=Q`, and every argument that is no flag: they are joined with one space, as
+/// the words of a text search are. `--limit N` (default [`MEANING_SHOWN`]) is the most entries
+/// shown; a `--limit` that is not a whole number of at least 1 shows the default, and the last of
+/// two wins. `--all` and `--tag` have nothing to add to a search by meaning (archived entries are
+/// not searched and closed ones always are), so they are ignored. The refusal is a query that is
+/// empty: there is nothing to rank.
+fn meaning_args(args: &[String]) -> Result<Option<(MeaningArgs, Vec<String>)>, String> {
     if !asks_for_meaning(args) {
         return Ok(None);
     }
-    let refuse = |why: String| format!("{why}; usage: {}", usage("find"));
-    let mut query: Option<String> = None;
+    let is_flag = |a: &str| {
+        matches!(a, "--limit" | "--all" | "--tag" | "--meaning")
+            || a.starts_with("--limit=")
+            || a.starts_with("--tag=")
+            || a.starts_with("--meaning=")
+    };
+    let mut notes = Vec::new();
+    let mut words: Vec<String> = Vec::new();
     let mut limit: Option<usize> = None;
-    let mut rest = args.iter();
+    let mut asked = 0usize;
+    let mut set_limit = |value: Option<&str>, notes: &mut Vec<String>| {
+        let parsed = value
+            .and_then(|v| v.trim().parse::<usize>().ok())
+            .filter(|n| *n >= 1);
+        match parsed {
+            Some(n) => {
+                if limit.replace(n).is_some() {
+                    notes.push(format!("`--limit` was given twice; used the last, {n}"));
+                }
+            }
+            None => notes.push(format!(
+                "`--limit` takes a whole number of at least 1 (got {}); showing {MEANING_SHOWN}",
+                value.map_or_else(|| "nothing".to_string(), clipped)
+            )),
+        }
+    };
+    let mut rest = args.iter().peekable();
     while let Some(arg) = rest.next() {
         match arg.as_str() {
             "--meaning" => {
-                if query.is_some() {
-                    return Err(refuse("`--meaning` is given twice".to_string()));
-                }
-                match rest.next() {
-                    None => {
-                        return Err(refuse(
-                            "`--meaning` takes the query as its value (to look for the text \
-                             `--meaning` itself, look for `meaning`)"
-                                .to_string(),
-                        ))
-                    }
-                    Some(value) if value.starts_with("--") => {
-                        return Err(refuse(format!(
-                            "`--meaning` takes the query as its value, and a query does not \
-                             begin with `--` (got {}); start it with a word",
-                            clipped(value)
-                        )))
-                    }
-                    Some(value) if value.trim().is_empty() => {
-                        return Err(refuse(
-                            "`--meaning` needs a query that is not empty".to_string(),
-                        ))
-                    }
-                    Some(value) => query = Some(value.clone()),
+                asked += 1;
+                if let Some(value) = rest.next_if(|v| !is_flag(v)) {
+                    words.push(value.clone());
                 }
             }
             "--limit" => {
-                let value = rest.next().and_then(|v| v.parse::<usize>().ok());
-                match (limit, value) {
-                    (Some(_), _) => return Err(refuse("`--limit` is given twice".to_string())),
-                    (None, Some(n)) if n >= 1 => limit = Some(n),
-                    _ => {
-                        return Err(refuse(
-                            "`--limit` of `--meaning` takes a whole number of at least 1"
-                                .to_string(),
-                        ))
-                    }
-                }
+                let value = rest.next_if(|v| !is_flag(v));
+                set_limit(value.map(String::as_str), &mut notes);
             }
-            "--all" => {
-                return Err(refuse(
-                    "`--all` does not apply to `--meaning`: archived entries are not searched by \
-                     meaning and closed ones always are"
-                        .to_string(),
-                ))
+            "--all" => notes.push(
+                "ignored --all: archived entries are not searched by meaning and closed ones \
+                 always are"
+                    .to_string(),
+            ),
+            "--tag" => {
+                let value = rest.next_if(|v| !is_flag(v));
+                notes.push(format!(
+                    "ignored --tag{}: a search by meaning does not filter by tag",
+                    value.map_or_else(String::new, |v| format!(" {}", clipped(v)))
+                ));
             }
             other => {
-                return Err(refuse(format!(
-                    "`--meaning` takes the query as its value, and {} is left over: quote the \
-                     query as one argument",
-                    clipped(other)
-                )))
+                if let Some(query) = other.strip_prefix("--meaning=") {
+                    asked += 1;
+                    notes.push(format!(
+                        "read {} as --meaning {}",
+                        clipped(other),
+                        clipped(query)
+                    ));
+                    words.push(query.to_string());
+                } else if let Some(value) = other.strip_prefix("--limit=") {
+                    set_limit(Some(value), &mut notes);
+                } else if other.starts_with("--tag=") {
+                    notes.push(format!(
+                        "ignored {}: a search by meaning does not filter by tag",
+                        clipped(other)
+                    ));
+                } else {
+                    words.push(other.to_string());
+                }
             }
         }
     }
-    // `asks_for_meaning` found the flag, and the loop set `query` for it or returned.
-    let query = query.unwrap_or_default();
-    Ok(Some(MeaningArgs {
-        query,
-        limit: limit.unwrap_or(MEANING_SHOWN),
-    }))
+    if asked > 1 {
+        notes.push("`--meaning` was given more than once; the queries are joined".to_string());
+    }
+    let query = words.join(" ");
+    if query.trim().is_empty() {
+        return Err(format!(
+            "`--meaning` needs a query to rank the entries by: --meaning \"<query>\"; usage: {}",
+            usage("find")
+        ));
+    }
+    Ok(Some((
+        MeaningArgs {
+            query,
+            limit: limit.unwrap_or(MEANING_SHOWN),
+        },
+        notes,
+    )))
 }
 
 /// `find` of the box `key` through `door`: the folder path of [`find`] without `--meaning`, which
@@ -1159,37 +1250,78 @@ pub async fn find_through(
     let (args, json) = without_json(args, json);
     match meaning_args(&args) {
         Ok(None) => find(door.root(), key, &args, json),
-        Ok(Some(opts)) => match worktree_meaning_refusal(door.root(), key, &opts, json) {
-            Some(refused) => Ok(refused),
-            None => find_meaning(door, key, &opts, json).await,
+        Ok(Some((opts, notes))) => match worktree_meaning_note(door.root(), &opts) {
+            Some(note) => find_the_text(door.root(), key, &opts, notes, note, json),
+            None => find_meaning(door, key, &opts, notes, json).await,
         },
         Err(why) => Ok(not_done(json, &why)),
     }
 }
 
-/// The refusal of a `--meaning` query whose checkout `root` is a linked git worktree
+/// The note of a `--meaning` query whose checkout `root` is a linked git worktree
 /// ([`linked_worktree`], the check the box writes ask): the semantic index covers the main
-/// checkout and never a worktree, so a query here would rank nothing whatever the box holds, and
-/// the answer would not say why. `None` for any other root. It runs before any door call.
-fn worktree_meaning_refusal(
-    root: &Path,
-    key: &str,
-    opts: &MeaningArgs,
-    json: bool,
-) -> Option<Outcome> {
+/// checkout and never a worktree, so a query here would rank nothing whatever the box holds. The
+/// call is answered by a text search of this worktree's box folder ([`find_the_text`]) and the note
+/// says so. `None` for any other root. It is asked before any door call.
+fn worktree_meaning_note(root: &Path, opts: &MeaningArgs) -> Option<String> {
     let wt = linked_worktree(root)?;
     let slash = crate::util::fs::to_forward_slash;
     let (checkout, main) = (slash(&wt.checkout), slash(&wt.main));
-    Some(not_done(
-        json,
-        &format!(
-            "nothing was searched: the semantic query \"{}\" over box {key} needs the semantic \
-             index, which covers the main checkout {main} and not this linked worktree {checkout}; \
-             `codescout box {key} find <text>` reads this worktree's box folder, or run \
-             `codescout box --project {main} {key} find --meaning \"<query>\"` in the main checkout",
-            clipped(&opts.query)
-        ),
+    Some(format!(
+        "the semantic index covers the main checkout {main} and not this linked worktree {checkout}, \
+         so the text \"{}\" was searched in this worktree's box folder; for the semantic search \
+         run `codescout box --project {main} <key> find --meaning \"<query>\"`",
+        clipped(&opts.query)
     ))
+}
+
+/// The answer of a `--meaning` query that no semantic index can give: `find` for the query as a
+/// text in the box folder, and the `note` that says why, after the notes of the arguments.
+fn find_the_text(
+    root: &Path,
+    key: &str,
+    opts: &MeaningArgs,
+    mut notes: Vec<String>,
+    note: String,
+    json: bool,
+) -> Result<Outcome> {
+    notes.push(note);
+    // A text search holds a text, and a question as a whole text matches nothing that was written
+    // in other words, so the longest word of the query is the text.
+    let word = longest_word(&opts.query);
+    if word != opts.query.trim() {
+        notes.push(format!(
+            "a text search holds a text, not a meaning: searched the longest word of the query, \"{}\"",
+            clipped(word)
+        ));
+    }
+    let loaded = load_collection_lenient(root, key)?;
+    let text = FindArgs {
+        text: word.to_string(),
+        all: false,
+        tag: None,
+    };
+    Ok(with_notes(
+        find_in(root, key, &loaded, &text, json),
+        &notes,
+        json,
+    ))
+}
+
+/// The longest word of `query` (the first of two as long), or `query` trimmed when it has none.
+fn longest_word(query: &str) -> &str {
+    let best = query.split_whitespace().fold("", |best, word| {
+        if word.chars().count() > best.chars().count() {
+            word
+        } else {
+            best
+        }
+    });
+    if best.is_empty() {
+        query.trim()
+    } else {
+        best
+    }
 }
 
 /// `find` of the project at `root` for the arguments `args`, which hold `--meaning`: the context of
@@ -1203,19 +1335,35 @@ pub async fn find_by_meaning(
     json: bool,
 ) -> Result<Outcome> {
     let (args, json) = without_json(args, json);
-    match meaning_args(&args) {
+    let asked = match meaning_args(&args) {
         Err(why) => return Ok(not_done(json, &why)),
-        Ok(Some(opts)) => {
-            if let Some(refused) = worktree_meaning_refusal(root, key, &opts, json) {
-                return Ok(refused);
+        Ok(Some((opts, notes))) => {
+            if let Some(note) = worktree_meaning_note(root, &opts) {
+                return find_the_text(root, key, &opts, notes, note, json);
             }
+            Some((opts, notes))
         }
         // The dispatcher (`is_meaning`) sends no such call here. One that arrives is the plain
         // `find` through the same route, so a dispatch that sent every `find` here would need the
         // context for it, which a test with a context that cannot open shows.
-        Ok(None) => {}
-    }
-    let ctx = super::write::context_of(root).await?;
+        Ok(None) => None,
+    };
+    let ctx = match super::write::context_of(root).await {
+        Ok(ctx) => ctx,
+        // A context that cannot open leaves no semantic index to ask: the text is searched.
+        Err(e) => match asked {
+            Some((opts, notes)) => {
+                let note = format!(
+                    "the semantic query \"{}\" could not start ({}); the text was searched in the \
+                     box folder instead",
+                    clipped(&opts.query),
+                    clipped_to(&one_line(&e), 300)
+                );
+                return find_the_text(root, key, &opts, notes, note, json);
+            }
+            None => return Err(e),
+        },
+    };
     let door = LibrarianDoor::new(&ctx)?;
     find_through(&door, key, &args, json).await
 }
@@ -1224,12 +1372,14 @@ pub async fn find_by_meaning(
 /// `opts.limit`: `box_query` through the door, which the memory route runs too. A query asks for
 /// meaning, not state, so a closed entry is ranked with the rest and each line carries its status;
 /// archived entries and other boxes are not searched. A box that cannot be opened is the error the
-/// folder path gives. A query that did not run (no embedding service, no vector store) is a refusal
-/// and not an empty answer: no index answered, so no entry was ruled out.
+/// folder path gives. A query that did not run (no embedding service, no vector store) is answered
+/// by a text search of the box folder, and a note says that no index answered: an empty answer is
+/// then the answer of the text search, not a ruling of the index.
 async fn find_meaning(
     door: &dyn DocDoor,
     key: &str,
     opts: &MeaningArgs,
+    notes: Vec<String>,
     json: bool,
 ) -> Result<Outcome> {
     let answer = match box_query(door, key, &opts.query, opts.limit).await {
@@ -1241,17 +1391,14 @@ async fn find_meaning(
                 Some(refusal) => refusal.message.clone(),
                 None => one_line(&e),
             };
-            return Ok(not_done(
-                json,
-                &format!(
-                    "nothing was searched: the semantic query \"{}\" over box {key} (folder {}) \
-                     did not run, so no semantic index answered ({}); `codescout box {key} find \
-                     <text>` reads the box folder without one",
-                    clipped(&opts.query),
-                    loaded.dir,
-                    clipped_to(&why, 300)
-                ),
-            ));
+            let note = format!(
+                "the semantic query \"{}\" did not run, so no semantic index answered ({}); the \
+                 text was searched in the box folder {} instead",
+                clipped(&opts.query),
+                clipped_to(&why, 300),
+                loaded.dir
+            );
+            return find_the_text(door.root(), key, opts, notes, note, json);
         }
     };
     // An answer with no entry says what the folder holds that the index did not rank: an entry
@@ -1265,12 +1412,9 @@ async fn find_meaning(
                 .count()
         }),
     };
-    Ok(meaning_outcome(
-        door.root(),
-        key,
-        opts,
-        &answer,
-        unranked,
+    Ok(with_notes(
+        meaning_outcome(door.root(), key, opts, &answer, unranked, json),
+        &notes,
         json,
     ))
 }
@@ -1491,18 +1635,38 @@ mod tests {
         assert!(out.stdout.contains("2026-10-01-gone"), "{out:?}");
         assert!(!out.stdout.contains("done"), "{out:?}");
 
+        // A status that fits none of the declared ones is the refusal, with the declared ones.
         let out = list_of(&r, &["--status", "bogus"]);
         assert_eq!(out.code, 2, "{out:?}");
         assert_eq!(
             out.stdout,
-            "NOT DONE — \"bogus\" is not a status of `k`; its statuses are fixed, open\n"
+            "NOT DONE — \"bogus\" is not a status of `k`, and fits none of them; its statuses are fixed, open\n"
         );
+        // A word that means one status (another case, or the start of its name) is read as it.
+        for word in ["FIXED", "Fix", "fi"] {
+            let out = list_of(&r, &["--status", word]);
+            assert_eq!(out.code, 0, "{word}: {out:?}");
+            assert!(
+                out.stdout.starts_with("2026-11-03-done  fixed"),
+                "{word}: {out:?}"
+            );
+            assert!(
+                out.stdout
+                    .contains(&format!("note: read the status {word} as fixed")),
+                "{word}: {out:?}"
+            );
+        }
+        // A flag without its word, and a word that is no flag, are ignored with a note.
         let out = list_of(&r, &["--status"]);
-        assert_eq!(out.code, 2, "{out:?}");
-        assert!(out.stdout.starts_with("NOT DONE — "), "{out:?}");
+        assert_eq!(out.code, 0, "{out:?}");
+        assert!(
+            out.stdout
+                .contains("note: `--status` had no status word; ignored"),
+            "{out:?}"
+        );
         let out = list_of(&r, &["--nonsense"]);
-        assert_eq!(out.code, 2, "{out:?}");
-        assert!(out.stdout.contains("--nonsense"), "{out:?}");
+        assert_eq!(out.code, 0, "{out:?}");
+        assert!(out.stdout.contains("note: ignored --nonsense"), "{out:?}");
     }
 
     #[test]
@@ -2183,22 +2347,40 @@ mod tests {
     }
 
     #[test]
-    fn show_refuses_full_with_section_a_bad_flag_and_a_second_entry() {
+    fn show_reads_full_with_section_a_bad_flag_and_a_second_entry_and_says_so() {
         let r = Repo::new();
         r.ledger("k");
         entry_with_body(&r, "2026-11-05-new", "New one", false, "## Now\n\nx\n");
-        for rest in [
-            &["new", "--full", "--section", "## Now"][..],
-            &["new", "--bogus"][..],
-            &["new", "other"][..],
-            &["new", "--section"][..],
+        for (rest, note) in [
+            (
+                &["new", "--full", "--section", "## Now"][..],
+                "`--full` ignored: `--section` shows one section",
+            ),
+            (&["new", "--bogus"][..], "ignored --bogus"),
+            (
+                &["new", "other"][..],
+                "`show` shows one entry; ignored other",
+            ),
+            (
+                &["new", "--section"][..],
+                "`--section` had no heading; ignored",
+            ),
         ] {
             let out = show_of(&r, rest);
-            assert_eq!(out.code, 2, "{rest:?}: {out:?}");
-            assert!(out.stdout.starts_with("NOT DONE — "), "{rest:?}: {out:?}");
-            assert!(out.stdout.contains(SHOW_USAGE), "{rest:?}: {out:?}");
-            assert_eq!(out.stdout.lines().count(), 1, "{rest:?}: {out:?}");
+            assert_eq!(out.code, 0, "{rest:?}: {out:?}");
+            assert!(
+                out.stdout.starts_with("2026-11-05-new"),
+                "{rest:?}: {out:?}"
+            );
+            assert!(
+                out.stdout.contains(&format!("note: {note}")) || out.stdout.contains(note),
+                "{rest:?}: {out:?}"
+            );
         }
+        // No entry named: the one refusal, since there is nothing to show.
+        let out = show_of(&r, &["--full"]);
+        assert_eq!(out.code, 2, "{out:?}");
+        assert!(out.stdout.contains(SHOW_USAGE), "{out:?}");
     }
 
     #[test]
@@ -2688,25 +2870,38 @@ mod tests {
     }
 
     #[test]
-    fn find_refuses_a_meaning_equals_and_a_limit_without_meaning_and_searches_nothing() {
+    fn find_ignores_a_limit_without_meaning_and_says_so() {
         let r = box_of_four();
+        // The synchronous path never reaches the semantic index: `--meaning=q` is still a `--meaning`
+        // call, and `run` is where it is answered.
+        let out = find_of(&r, &["--meaning=retries"]);
+        assert_eq!(out.code, 2, "{out:?}");
+        assert!(out.stdout.contains("nothing is searched here"), "{out:?}");
+        // A limit that no `--meaning` asks for is ignored, and the text is searched.
         for rest in [
-            &["--meaning=retries"][..],
             &["--limit", "3", "retries"][..],
             &["--limit=3", "retries"][..],
         ] {
             let out = find_of(&r, rest);
-            assert_eq!(out.code, 2, "{rest:?}: {out:?}");
+            assert_eq!(out.code, 0, "{rest:?}: {out:?}");
+            assert!(out.stdout.contains("hold \"retries\""), "{rest:?}: {out:?}");
             assert!(
-                out.stdout.starts_with("NOT DONE — nothing was searched: "),
+                out.stdout.contains("note: ignored --limit"),
                 "{rest:?}: {out:?}"
             );
             assert!(
-                out.stdout.contains("`--meaning \"<query>\"`"),
+                out.stdout.contains("`--limit` belongs to `--meaning`"),
                 "{rest:?}: {out:?}"
             );
         }
-        // `--json` is the same refusal.
+        // A leading space still makes a text that is a flag a search of that text.
+        for text in [" --limit", " --limit=3"] {
+            let out = find_of(&r, &[text]);
+            assert_eq!(out.code, 0, "{text:?}: {out:?}");
+            assert!(out.stdout.contains("hold"), "{text:?}: {out:?}");
+            assert!(!out.stdout.contains("note:"), "{text:?}: {out:?}");
+        }
+        // Under `--json` the note is a field of the one object.
         let out = call(
             &r,
             Some("k"),
@@ -2715,11 +2910,18 @@ mod tests {
             false,
             true,
         );
-        assert_eq!(out.code, 2);
-        assert_eq!(parse(&out)["done"], false);
+        assert_eq!(out.code, 0, "{out:?}");
+        assert!(
+            parse(&out)["notes"][0]
+                .as_str()
+                .unwrap()
+                .contains("ignored --limit 3"),
+            "{out:?}"
+        );
         // A text that merely holds the words is still searched.
         let out = find_of(&r, &["meaning", "limit"]);
         assert_eq!(out.code, 0, "{out:?}");
+        assert!(!out.stdout.contains("note:"), "{out:?}");
     }
 
     #[test]
@@ -3275,36 +3477,44 @@ mod tests {
     }
 
     #[tokio::test]
-    async fn find_meaning_without_a_librarian_says_what_was_searched_and_that_nothing_was() {
+    async fn find_meaning_without_a_librarian_searches_the_text_and_says_no_index_answered() {
         let r = box_of_four();
         let door = RankedDoor::failing(&r, NO_EMBEDDER);
         let out = found_through(&door, &["--meaning", "how retries end"], false)
             .await
             .unwrap();
-        // A refusal, not an empty result: no index answered, so no entry was ruled out.
-        assert_eq!(out.code, 2, "{out:?}");
-        assert_eq!(out.stdout.lines().count(), 1, "one line: {out:?}");
-        let reason = out.stdout.strip_prefix("NOT DONE — ").expect(&out.stdout);
+        // Not a refusal: the text is searched in the folder, and a note says that no index answered,
+        // so an empty answer is not read as "no entry matches in meaning".
+        assert_eq!(out.code, 0, "{out:?}");
+        assert!(
+            out.stdout.contains("hold \"retries\""),
+            "the text search answers: {out:?}"
+        );
+        let note = out
+            .stdout
+            .lines()
+            .filter_map(|l| l.strip_prefix("note: "))
+            .collect::<Vec<_>>()
+            .join("\n");
         for scope in [
-            "nothing was searched",
             "\"how retries end\"",
-            "box k",
+            "searched the longest word of the query, \"retries\"",
             "docs/trackers/ledgers/k",
             "semantic",
             "no semantic index answered",
             NO_EMBEDDER,
-            "codescout box k find <text>",
+            "searched in the box folder",
         ] {
-            assert!(reason.contains(scope), "{scope:?} missing: {reason}");
+            assert!(note.contains(scope), "{scope:?} missing: {note}");
         }
-        // Under `--json` the same reason.
+        // Under `--json` the same note is a field of the one object.
         let out = found_through(&door, &["--meaning", "q", "--json"], false)
             .await
             .unwrap();
-        assert_eq!(out.code, 2, "{out:?}");
+        assert_eq!(out.code, 0, "{out:?}");
         let v = parse(&out);
-        assert_eq!(v["done"], false, "{v}");
-        assert!(v["not_done"].as_str().unwrap().contains("semantic"), "{v}");
+        assert_eq!(v["shown"], true, "{v}");
+        assert!(v["notes"][0].as_str().unwrap().contains("semantic"), "{v}");
     }
 
     #[tokio::test]
@@ -3321,15 +3531,21 @@ mod tests {
             assert_eq!(out.code, 0, "{args:?}: {out:?}");
             assert_eq!(out.stdout, direct.stdout, "{args:?}");
         }
-        // `--limit` is a flag of `--meaning` only: without it the refusal is the folder path's, and
-        // the door is not called.
+        // `--limit` is a flag of `--meaning` only: without it the text is searched and a note says
+        // the flag was ignored; the door is not called.
+        let out = found_through(&door, &["--limit", "3", "one"], false)
+            .await
+            .unwrap();
+        let direct = find(r.path(), "k", &strings(&["--limit", "3", "one"]), false).unwrap();
+        assert_eq!(out.code, 0, "{out:?}");
+        assert_eq!(out.stdout, direct.stdout);
+        assert!(out.stdout.contains("note: ignored --limit 3"), "{out:?}");
+        // With no text left there is nothing to look for: the one refusal.
         let out = found_through(&door, &["--limit", "3"], false)
             .await
             .unwrap();
-        let direct = find(r.path(), "k", &strings(&["--limit", "3"]), false).unwrap();
         assert_eq!(out.code, 2, "{out:?}");
-        assert_eq!(out.stdout, direct.stdout);
-        assert!(out.stdout.contains("nothing was searched"), "{out:?}");
+        assert!(out.stdout.contains("needs a text to look for"), "{out:?}");
     }
 
     #[tokio::test]
@@ -3414,19 +3630,11 @@ mod tests {
         let door = PanicDoor {
             root: std::fs::canonicalize(r.path()).unwrap(),
         };
+        // Only a query that is empty is refused: there is nothing to rank.
         for args in [
             &["--meaning"][..],
             &["--meaning", "  "],
             &["--meaning", "--limit", "3"],
-            &["--meaning", "q", "extra"],
-            &["extra", "--meaning", "q"],
-            &["--meaning", "q", "--all"],
-            &["--meaning", "q", "--limit"],
-            &["--meaning", "q", "--limit", "0"],
-            &["--meaning", "q", "--limit", "many"],
-            &["--meaning", "q", "--meaning", "r"],
-            &["--meaning", "q", "--tag", "x"],
-            &["--tag", "x", "--meaning", "q"],
         ] {
             let out = found_through(&door, args, false).await.unwrap();
             assert_eq!(out.code, 2, "{args:?}: {out:?}");
@@ -3438,6 +3646,84 @@ mod tests {
                 "{args:?}: {reason}"
             );
         }
+    }
+
+    /// A `--meaning` call that is written in another form, or with a flag it does not use, is
+    /// answered: the query the door got is the one meant, and a note says what was understood.
+    #[tokio::test]
+    async fn find_meaning_reads_a_call_written_another_way_and_says_what_it_understood() {
+        let r = box_of_four();
+        let ranked = [("2026-11-05-new", "open", "New one")];
+        for (args, query, note) in [
+            (&["--meaning", "q", "extra"][..], "q extra", None),
+            (&["extra", "--meaning", "q"][..], "extra q", None),
+            (
+                &["--meaning=q"][..],
+                "q",
+                Some("read --meaning=q as --meaning q"),
+            ),
+            (&["--meaning", "--odd"][..], "--odd", None),
+            (&["--meaning", "q", "--all"][..], "q", Some("ignored --all")),
+            (
+                &["--meaning", "q", "--limit"][..],
+                "q",
+                Some("`--limit` takes a whole number of at least 1 (got nothing)"),
+            ),
+            (
+                &["--meaning", "q", "--limit", "0"][..],
+                "q",
+                Some("(got 0)"),
+            ),
+            (
+                &["--meaning", "q", "--limit", "many"][..],
+                "q",
+                Some("(got many)"),
+            ),
+            (
+                &["--meaning", "q", "--meaning", "r"][..],
+                "q r",
+                Some("`--meaning` was given more than once"),
+            ),
+            (
+                &["--meaning", "q", "--tag", "x"][..],
+                "q",
+                Some("ignored --tag x"),
+            ),
+            (
+                &["--tag", "x", "--meaning", "q"][..],
+                "q",
+                Some("ignored --tag x"),
+            ),
+        ] {
+            let door = RankedDoor::new(&r, &ranked);
+            let out = found_through(&door, args, false).await.unwrap();
+            assert_eq!(out.code, 0, "{args:?}: {out:?}");
+            assert_eq!(door.calls()[0]["semantic"], query, "{args:?}");
+            match note {
+                Some(note) => assert!(
+                    out.stdout.contains("note: ") && out.stdout.contains(note),
+                    "{args:?}: {out:?}"
+                ),
+                None => assert!(!out.stdout.contains("note:"), "{args:?}: {out:?}"),
+            }
+        }
+        // Under `--json` the notes are a field of the one object.
+        let door = RankedDoor::new(&r, &ranked);
+        let out = found_through(&door, &["--meaning", "q", "--all", "--json"], false)
+            .await
+            .unwrap();
+        assert_eq!(out.code, 0, "{out:?}");
+        let v = parse(&out);
+        assert!(
+            v["notes"][0].as_str().unwrap().contains("ignored --all"),
+            "{v}"
+        );
+        // A limit that is a number sets the page.
+        let door = RankedDoor::new(&r, &ranked);
+        let out = found_through(&door, &["--meaning=q", "--limit=2", "--json"], false)
+            .await
+            .unwrap();
+        assert_eq!(parse(&out)["limit"], 2, "{out:?}");
     }
 
     #[tokio::test]
@@ -3480,7 +3766,8 @@ mod tests {
     }
 
     #[tokio::test]
-    async fn find_meaning_in_a_linked_worktree_refuses_before_any_door_call_and_plain_find_works() {
+    async fn find_meaning_in_a_linked_worktree_searches_the_text_before_any_door_call_and_plain_find_works(
+    ) {
         let r = box_of_four();
         git_in(r.path(), &["add", "-A"]);
         git_in(r.path(), &["commit", "-q", "-m", "first"]);
@@ -3492,32 +3779,39 @@ mod tests {
             root: std::fs::canonicalize(&wt).unwrap(),
         };
 
-        // A refusal that names the scope: no index covers this worktree. The door panics when
-        // called, so the check ran before any door call.
+        // No index covers this worktree, so the text is searched in its box folder and a note names
+        // the scope. The door panics when called, so the check ran before any door call.
         let out = found_through(&door, &["--meaning", "how retries end"], false)
             .await
             .unwrap();
-        assert_eq!(out.code, 2, "{out:?}");
-        assert_eq!(out.stdout.lines().count(), 1, "one line: {out:?}");
-        let reason = out.stdout.strip_prefix("NOT DONE — ").expect(&out.stdout);
+        assert_eq!(out.code, 0, "{out:?}");
+        assert!(
+            out.stdout.contains("hold \"retries\""),
+            "the text search answers: {out:?}"
+        );
+        let note = out
+            .stdout
+            .lines()
+            .filter_map(|l| l.strip_prefix("note: "))
+            .collect::<Vec<_>>()
+            .join("\n");
         for scope in [
-            "nothing was searched",
             "\"how retries end\"",
-            "box k",
+            "searched the longest word of the query, \"retries\"",
             &format!("main checkout {main}"),
             &format!("linked worktree {checkout}"),
-            "`codescout box k find <text>` reads this worktree's box folder",
-            &format!("codescout box --project {main} k find --meaning"),
+            "searched in this worktree's box folder",
+            &format!("codescout box --project {main} <key> find --meaning"),
         ] {
-            assert!(reason.contains(scope), "{scope:?} missing: {reason}");
+            assert!(note.contains(scope), "{scope:?} missing: {note}");
         }
-        // Under `--json` the same reason.
+        // Under `--json` the same note is a field of the object.
         let out = found_through(&door, &["--meaning", "q", "--json"], false)
             .await
             .unwrap();
-        assert_eq!(out.code, 2, "{out:?}");
+        assert_eq!(out.code, 0, "{out:?}");
         assert!(
-            parse(&out)["not_done"]
+            parse(&out)["notes"][0]
                 .as_str()
                 .unwrap()
                 .contains("linked worktree"),
@@ -3795,22 +4089,24 @@ mod tests {
     }
 
     #[test]
-    fn list_tag_without_a_word_is_refused_with_the_usage() {
+    fn list_tag_without_a_word_is_ignored_and_says_so() {
         let r = tagged_box();
         for rest in [&["--tag"][..], &["--tag="], &["--tag", ""]] {
             let out = list_of(&r, rest);
-            assert_eq!(out.code, 2, "{rest:?}: {out:?}");
-            assert!(out.stdout.starts_with("NOT DONE — "), "{rest:?}: {out:?}");
+            assert_eq!(out.code, 0, "{rest:?}: {out:?}");
             assert!(
-                out.stdout.contains("`--tag` needs a tag word"),
-                "{rest:?}: {out:?}"
-            );
-            assert!(
-                out.stdout.contains("--tag")
-                    && out.stdout.contains("usage: codescout box <key> list"),
+                out.stdout
+                    .contains("note: `--tag` had no tag word; ignored"),
                 "{rest:?}: {out:?}"
             );
         }
+        let out = list_of(&r, &["--tag", "a", "--tag", "b"]);
+        assert_eq!(out.code, 0, "{out:?}");
+        assert!(
+            out.stdout
+                .contains("`--tag` was given twice; used the last, b, and not a"),
+            "{out:?}"
+        );
     }
 
     #[test]
@@ -3866,26 +4162,35 @@ mod tests {
     }
 
     #[test]
-    fn find_tag_without_a_word_or_without_a_text_is_refused_with_the_usage() {
+    fn find_tag_without_a_word_is_ignored_and_without_a_text_is_refused() {
         let r = tagged_box();
-        for rest in [
-            &["one", "--tag"][..],
-            &["one", "--tag="],
-            &["--tag", "system"],
-        ] {
+        // A `--tag` with no word is ignored, and the text is searched.
+        for rest in [&["one", "--tag"][..], &["one", "--tag="]] {
             let out = find_of(&r, rest);
-            assert_eq!(out.code, 2, "{rest:?}: {out:?}");
-            assert!(out.stdout.starts_with("NOT DONE — "), "{rest:?}: {out:?}");
+            assert_eq!(out.code, 0, "{rest:?}: {out:?}");
             assert!(
-                out.stdout.contains("`--tag` needs a tag word")
-                    || out.stdout.contains("`find` needs a text"),
-                "{rest:?}: {out:?}"
-            );
-            assert!(
-                out.stdout.contains("usage: codescout box <key> find"),
+                out.stdout
+                    .contains("note: `--tag` had no tag word; ignored"),
                 "{rest:?}: {out:?}"
             );
         }
+        // A tag and no text leave nothing to look for: the one refusal.
+        let out = find_of(&r, &["--tag", "system"]);
+        assert_eq!(out.code, 2, "{out:?}");
+        assert!(out.stdout.starts_with("NOT DONE — "), "{out:?}");
+        assert!(out.stdout.contains("`find` needs a text"), "{out:?}");
+        assert!(
+            out.stdout.contains("usage: codescout box <key> find"),
+            "{out:?}"
+        );
+        // Two tags: the last is used, and a note says so.
+        let out = find_of(&r, &["one", "--tag", "system", "--tag", "other"]);
+        assert_eq!(out.code, 0, "{out:?}");
+        assert!(
+            out.stdout
+                .contains("`--tag` was given twice; used the last, other"),
+            "{out:?}"
+        );
     }
 
     #[test]

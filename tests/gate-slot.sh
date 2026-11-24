@@ -51,7 +51,7 @@
 # lease: too many slots, HOME unset, a pool directory this user cannot write.
 #
 # The real gate.sh is driven here, not a copy of its logic: `cargo` is a stub on PATH that
-# records the CARGO_TARGET_DIR each lane saw, `./scripts/fmt-mine.sh` is a stub in a fake
+# records the CARGO_TARGET_DIR each lane saw, `./bundled/fmt-mine.sh` is a stub in a fake
 # checkout (gate.sh calls it relative to its cwd), and HOME plus CODESCOUT_GATE_POOL point
 # into a temp dir, so no run of this suite can write into the real ~/.cache.
 #
@@ -85,13 +85,14 @@ trap cleanup EXIT
 export CODESCOUT_GATE_POOL_LOG="$WORK/gate-pool.log"
 
 POOL="$WORK/pool"
-mkdir -p "$WORK/repo/scripts" "$WORK/bin" "$WORK/home"
+mkdir -p "$WORK/repo/scripts" "$WORK/repo/bundled" "$WORK/bin" "$WORK/home"
 git -C "$WORK/repo" init -q
-cp "$(dirname "$GATE")/session_context.py" "$(dirname "$GATE")/session-context-v1.schema.json" "$WORK/repo/scripts/"
+cp "$(dirname "$GATE")/session-context-v1.schema.json" "$WORK/repo/scripts/"
+cp "$(dirname "$GATE")/../bundled/session_context.py" "$WORK/repo/bundled/"
 # Both exit 0 unless the case sets GATE_TEST_PY_EXIT / GATE_TEST_FMT_EXIT (case W).
 printf '# Fixture Python lane.\nimport os, sys\nsys.exit(int(os.environ.get("GATE_TEST_PY_EXIT", "0")))\n' > "$WORK/repo/scripts/python-tests.py"
-printf '#!/usr/bin/env bash\nexit "${GATE_TEST_FMT_EXIT:-0}"\n' > "$WORK/repo/scripts/fmt-mine.sh"
-chmod +x "$WORK/repo/scripts/fmt-mine.sh"
+printf '#!/usr/bin/env bash\nexit "${GATE_TEST_FMT_EXIT:-0}"\n' > "$WORK/repo/bundled/fmt-mine.sh"
+chmod +x "$WORK/repo/bundled/fmt-mine.sh"
 
 # The stub records one line per lane. With `hold-<tag>` present, its FIRST call parks
 # until the file is removed, so a test can act while a gate run is inside its lanes.
@@ -1566,9 +1567,9 @@ eq "W3 and ran on disk" "$(seen_all w3b)" "$POOL/slot-0"
 # a one-line comment and presets CARGO_TARGET_DIR, so no ram_* function exists and GATE_TIER is unset. An
 # unguarded call there prints `command not found` yet leaves the exit status alone, which is why the pytest
 # lane does not see it. Run gate.sh in that shape here, green and red, and read its output.
-FX="$WORK/fixture-w4"; mkdir -p "$FX/scripts"
-cp "$POOLDIR/gate.sh" "$POOLDIR/session_context.py" "$POOLDIR/session-context-v1.schema.json" "$FX/scripts/"
-cp "$WORK/repo/scripts/python-tests.py" "$WORK/repo/scripts/fmt-mine.sh" "$FX/scripts/"
+FX="$WORK/fixture-w4"; mkdir -p "$FX/scripts" "$FX/bundled"
+cp "$POOLDIR/gate.sh" "$POOLDIR/session-context-v1.schema.json" "$WORK/repo/scripts/python-tests.py" "$FX/scripts/"
+cp "$POOLDIR/../bundled/session_context.py" "$WORK/repo/bundled/fmt-mine.sh" "$FX/bundled/"
 printf '# Fixture supplies CARGO_TARGET_DIR.\n' > "$FX/scripts/slot-pool.sh"
 git -C "$FX" init -q
 w4_run() { # w4_run <tag> [VAR=value ...]
@@ -1929,9 +1930,9 @@ git init -q "$ZR"
 git -C "$ZR" -c user.name=t -c user.email=t@t commit -q --allow-empty -m base
 git -C "$ZR" branch experiments
 git -C "$ZR" worktree add -q "$ZW" -b z-branch
-mkdir -p "$ZW/scripts"
-cp "$POOLDIR/gate.sh" "$POOLDIR/session_context.py" "$POOLDIR/session-context-v1.schema.json" "$ZW/scripts/"
-cp "$WORK/repo/scripts/python-tests.py" "$WORK/repo/scripts/fmt-mine.sh" "$ZW/scripts/"
+mkdir -p "$ZW/scripts" "$ZW/bundled"
+cp "$POOLDIR/gate.sh" "$POOLDIR/session-context-v1.schema.json" "$WORK/repo/scripts/python-tests.py" "$ZW/scripts/"
+cp "$POOLDIR/../bundled/session_context.py" "$WORK/repo/bundled/fmt-mine.sh" "$ZW/bundled/"
 printf 'gate_pool_event() { printf "%%s\\n" "$*" >> "%s"; }\n' "$ZE" > "$ZW/scripts/slot-pool.sh"
 scrub_ram_env
 ( cd "$ZW" && env "${SCRUB[@]}" -u GATE_TIER -u RAM_DEV -u RAM_MMSTAT -u CODESCOUT_CONTEXT_FILE \

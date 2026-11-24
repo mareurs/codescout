@@ -187,17 +187,21 @@ pub struct NewArgs {
     pub exit_when: Option<String>,
 }
 
-/// The arguments after the template name. The first argument that is not a flag is the key.
-/// `--title` is required; `--owner` and `--exit-when` take a value; `--json` is the call's own and
-/// is dropped here. An unknown flag, a flag with no value, a flag given twice and a second
-/// positional argument are each an `Err` that names the flags.
-pub fn parse_args(args: &[String]) -> Result<NewArgs, String> {
+/// The arguments after the template name, and the notes for what was read differently from how it
+/// was written. The first argument that is not a flag is the key. `--title`, `--owner` and
+/// `--exit-when` take a value; `--json` is the call's own and is dropped here. A flag given twice
+/// keeps its last value, a flag with no value is ignored, and a box with a key and no `--title` is
+/// titled by its key; each says so in `notes`. An unknown flag (its value would be read as the
+/// key), a second positional argument and a box with neither title nor key are each an `Err` that
+/// names the flags.
+pub fn parse_args(args: &[String]) -> Result<(NewArgs, Vec<String>), String> {
     const FLAGS: &str = PARSE_FLAGS;
+    let mut notes = Vec::new();
     let mut key: Option<String> = None;
     let mut title: Option<String> = None;
     let mut owner: Option<String> = None;
     let mut exit_when: Option<String> = None;
-    let mut it = args.iter();
+    let mut it = args.iter().peekable();
     while let Some(arg) = it.next() {
         let slot = match arg.as_str() {
             "--json" => continue,
@@ -218,21 +222,38 @@ pub fn parse_args(args: &[String]) -> Result<NewArgs, String> {
                 continue;
             }
         };
-        let value = it
-            .next()
-            .filter(|v| !matches!(v.as_str(), "--title" | "--owner" | "--exit-when" | "--json"))
-            .ok_or_else(|| format!("{arg} needs a value; {FLAGS}"))?;
-        if slot.replace(value.clone()).is_some() {
-            return Err(format!("{arg} is given twice; {FLAGS}"));
+        let value =
+            it.next_if(|v| !matches!(v.as_str(), "--title" | "--owner" | "--exit-when" | "--json"));
+        match value {
+            Some(value) => {
+                if let Some(first) = slot.replace(value.clone()) {
+                    notes.push(format!(
+                        "{arg} was given twice; used the last, {}, and not {}",
+                        super::read::clipped(value),
+                        super::read::clipped(&first)
+                    ));
+                }
+            }
+            None => notes.push(format!("{arg} had no value; ignored")),
         }
     }
-    let title = title.ok_or_else(|| format!("--title is required; {FLAGS}"))?;
-    Ok(NewArgs {
-        key,
-        title,
-        owner,
-        exit_when,
-    })
+    let title = match (title, &key) {
+        (Some(title), _) => title,
+        (None, Some(key)) => {
+            notes.push(format!("no --title was given; the key {key} is the title"));
+            key.clone()
+        }
+        (None, None) => return Err(format!("--title is required; {FLAGS}")),
+    };
+    Ok((
+        NewArgs {
+            key,
+            title,
+            owner,
+            exit_when,
+        },
+        notes,
+    ))
 }
 
 /// The argument object of `doc(action="create", kind="collection")` for this template and these
@@ -396,7 +417,7 @@ async fn make(args: &BoxArgs, cwd: &Path, json: bool) -> Result<Outcome, String>
                 names.join(", ")
             )
         })?;
-    let new_args = parse_args(&args.args)?;
+    let (new_args, parse_notes) = parse_args(&args.args)?;
     let (key, input) = door_input(template, &new_args)?;
     let rel_path = input["rel_path"].as_str().unwrap_or_default().to_string();
     let opts = crate::cli::CommonOpts {
@@ -467,7 +488,11 @@ async fn make(args: &BoxArgs, cwd: &Path, json: bool) -> Result<Outcome, String>
             git = git,
         )
     };
-    Ok(Outcome { code: 0, stdout })
+    Ok(super::read::with_notes(
+        Outcome { code: 0, stdout },
+        &parse_notes,
+        json,
+    ))
 }
 #[cfg(test)]
 mod tests {
@@ -494,7 +519,9 @@ mod tests {
     #[test]
     fn parse_args_takes_a_key_and_the_flags_and_refuses_the_rest() {
         assert_eq!(
-            parse_args(&a(&["my-stream", "--title", "My stream", "--owner", "me"])).unwrap(),
+            parse_args(&a(&["my-stream", "--title", "My stream", "--owner", "me"]))
+                .unwrap()
+                .0,
             NewArgs {
                 key: Some("my-stream".into()),
                 title: "My stream".into(),
@@ -502,10 +529,11 @@ mod tests {
                 exit_when: None
             }
         );
-        assert_eq!(parse_args(&a(&["--title", "T"])).unwrap().key, None);
+        assert_eq!(parse_args(&a(&["--title", "T"])).unwrap().0.key, None);
         assert_eq!(
             parse_args(&a(&["k", "--title", "T", "--json"]))
                 .unwrap()
+                .0
                 .key
                 .as_deref(),
             Some("k")
@@ -513,21 +541,49 @@ mod tests {
         assert_eq!(
             parse_args(&a(&["--exit-when", "never", "--title", "T", "k"]))
                 .unwrap()
+                .0
                 .exit_when
                 .as_deref(),
             Some("never")
         );
+        // An unknown flag (its value would be read as the key), a second key, and a box with
+        // neither a title nor a key have no reading.
         for bad in [
-            &["k"][..],
-            &["k", "--title"][..],
+            &["--owner", "me"][..],
             &["k", "--title", "T", "--colour", "red"][..],
             &["k", "second", "--title", "T"][..],
-            &["k", "--title", "T", "--title", "U"][..],
-            &["k", "--title", "--owner", "me"][..],
         ] {
             let err = parse_args(&a(bad)).unwrap_err();
             assert!(err.contains("--title"), "{bad:?}: {err}");
         }
+    }
+
+    #[test]
+    fn a_make_written_another_way_is_read_as_meant_and_says_so() {
+        // No title: the key is the title.
+        let (p, n) = parse_args(&a(&["my-stream"])).unwrap();
+        assert_eq!(p.title, "my-stream");
+        assert_eq!(n, ["no --title was given; the key my-stream is the title"]);
+        // A title given twice keeps the last; a flag with no value is ignored, and the next flag is
+        // read as itself.
+        let (p, n) = parse_args(&a(&["k", "--title", "A", "--title", "B", "--owner"])).unwrap();
+        assert_eq!((p.title.as_str(), p.owner), ("B", None));
+        assert_eq!(
+            n,
+            [
+                "--title was given twice; used the last, B, and not A",
+                "--owner had no value; ignored"
+            ]
+        );
+        let (p, n) = parse_args(&a(&["k", "--title", "--owner", "me"])).unwrap();
+        assert_eq!((p.title.as_str(), p.owner.as_deref()), ("k", Some("me")));
+        assert_eq!(
+            n,
+            [
+                "--title had no value; ignored",
+                "no --title was given; the key k is the title"
+            ]
+        );
     }
 
     #[test]
@@ -652,7 +708,7 @@ mod tests {
             let err = err.unwrap_err();
             assert!(err.contains("; ") && !err.contains('\n'), "{what}: {err}");
         }
-        for bad in [&["k"][..], &["k", "--title"], &["k", "--colour", "x"]] {
+        for bad in [&["--owner", "me"][..], &["k", "--colour", "x"]] {
             let err = parse_args(&a(bad)).unwrap_err();
             assert!(err.contains("; ") && !err.contains('\n'), "{bad:?}: {err}");
         }

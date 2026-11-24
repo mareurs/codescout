@@ -140,7 +140,7 @@ has; a stricter predicate over a wrong relation produces false refusals without 
 
 **Reproduced by me, not read from the verifier.** A temp repo with the real `post-index-change-stage-log.sh` and `pre-commit-foreign-index.sh` installed: a peer's untracked `peer_file.txt` exists; `CLAUDE_CODE_SESSION_ID=sessA-0000 git add peer_file.txt` wrote the row `sessA-0000  8b04b90  peer_file.txt  named`, and the following **bare** `git commit` exited 0 and carried the peer's file. The named-path mode stands exactly as the 2026-09-24 note says.
 
-**Direction 2 and 3's obvious source is too slow for the recorder.** `scripts/file-provenance.py --help` alone exceeded 30 s and timed out when I ran it (measured once, cause not investigated), and the companion hook's own advisory quotes about 7 s per file. Either is far over what a post-index hook can pay, because that hook fires on every index change.
+**Direction 2 and 3's obvious source is too slow for the recorder.** `bundled/file-provenance.py --help` alone exceeded 30 s and timed out when I ran it (measured once, cause not investigated), and the companion hook's own advisory quotes about 7 s per file. Either is far over what a post-index hook can pay, because that hook fires on every index change.
 
 **A cheaper write-side record already exists.** `usage.db`'s `tool_calls` carries `cc_session_id`, `tool_name`, `input_json`, `called_at` and `effect_class` for every MCP call. An id-bounded lookup of the last writers of `docs/trackers/bug-fix-session-log.md` (`WHERE id > max(id)-30000 AND tool_name IN ('edit_file','edit_code','create_file','doc') AND input_json LIKE '%<path>%' ORDER BY id DESC LIMIT 6`) took 6 ms and returned three sessions in order. So a hook could ask "did a session other than the stager write this path through a codescout tool?" at a cost it can afford.
 
@@ -208,7 +208,7 @@ names only OTHER sessions, and all 5 are operator-instructed sweeps whose commit
 the author (`7b68d7e3` four paths, `66cf3b49` one). **On this population provenance finds no unintended
 capture the recorder missed.**
 
-**Cost.** `scripts/file-provenance.py --all <one path>` took 28.3 s real; the in-process `scan()` over
+**Cost.** `bundled/file-provenance.py --all <one path>` took 28.3 s real; the in-process `scan()` over
 the 1004 transcript files took 25 to 29 s however many paths were asked about. So the "about 7 s a
 file" figure above was a per-invocation overhead and not a per-file one, and a guard that scanned on every
 commit would add roughly half a minute to each, to flag deliberate sweeps. **Not built.** A cached or

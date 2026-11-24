@@ -986,7 +986,7 @@ fn truncation_hint(
 /// Byte ceiling on the `wip_authors` diagnostic a red run carries.
 ///
 /// The diagnostic lists every uncommitted file the failure names, with who wrote it, so its size is
-/// files x peers and nothing else bounds it. Measured 2026-10-05 against `scripts/attribute-red.py`
+/// files x peers and nothing else bounds it. Measured 2026-10-05 against `bundled/attribute-red.py`
 /// on a probe repo: a red naming 5 dirty files made a 1,466 B answer and one naming 150 made
 /// 35,976 B (the test fixture's longer paths make its 150-file answer 36,277 B). At that size the
 /// answer

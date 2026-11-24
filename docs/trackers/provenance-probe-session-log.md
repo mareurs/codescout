@@ -1111,7 +1111,7 @@ ada993d6  authored       15:44:52   fix(provenance): …   <- "therefore NOT in 
 The inference is wrong. `strings target/release/codescout | grep -c 'Two known blind spots'`
 returns **1** — prose that `ada993d6` committed a minute *after* the build is compiled into it.
 
-**Mechanism.** `scripts/file-provenance.py` reaches the binary through `include_str!`
+**Mechanism.** `bundled/file-provenance.py` reaches the binary through `include_str!`
 (`src/tools/run_command/attribution.rs:102`, materialised at runtime beside
 `attribute-red.py`). **`include_str!` bakes the WORKING TREE at build time, not `HEAD`.** A peer
 edited the script, someone ran `cargo rb` against that dirty tree, and the peer committed a
@@ -1167,7 +1167,7 @@ rather than the corpus.
 
 **Rests on:** `stat -c %Y target/release/codescout` = 15:43:31 +0300 against `git log
 --format=%at` for `ada993d6` / `7ff820f5`, 2026-09-11; `strings target/release/codescout | grep
--c 'Two known blind spots'` → 1, matching `grep -c` on `scripts/file-provenance.py` → 1;
+-c 'Two known blind spots'` → 1, matching `grep -c` on `bundled/file-provenance.py` → 1;
 `src/tools/run_command/attribution.rs:102` and `materialize_into` at `:166-167`; memory
 `gotchas` § *MCP Binary Symlink*; `bug-fix-session-log:W-125` for the runtime half.
 

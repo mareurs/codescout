@@ -224,7 +224,7 @@ echo
 echo "== list without resolve-sids.sh beside the script"
 ALONE="$(mktemp -d "$SCRATCH/alone-XXXXXX")"
 cp "$SCRIPT" "$ALONE/hold-publish.sh"
-cp "$(dirname "$SCRIPT")"/publish-identity.{sh,py} "$(dirname "$SCRIPT")/session_context.py" "$ALONE/"
+cp "$(dirname "$SCRIPT")"/publish-identity.{sh,py} "$(dirname "$SCRIPT")/../bundled/session_context.py" "$ALONE/"
 OUT="$(cd "$REPO" && HOME="$FAKEHOME" CLAUDE_CODE_SESSION_ID="$SID" bash "$ALONE/hold-publish.sh" list 2>&1)"
 EC=$?
 eq "list with the helper missing exits 0" "$EC" 0

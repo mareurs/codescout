@@ -1,6 +1,6 @@
 #!/usr/bin/env bash
 #
-# Discrimination matrix for scripts/attribute-red.py.
+# Discrimination matrix for bundled/attribute-red.py.
 #
 # WHY THIS EXISTS
 # ---------------
@@ -44,7 +44,7 @@
 # derived from `git log -1 --format=%cI`, so it cannot be tested without one.
 set -u
 
-SRC="$(cd "$(dirname "$0")/../scripts" && pwd)"
+SRC="$(cd "$(dirname "$0")/../bundled" && pwd)"
 TOOL="$SRC/attribute-red.py"
 PASS=0
 FAIL=0

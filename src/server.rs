@@ -4379,9 +4379,20 @@ mod tests {
             if actions.is_empty() {
                 continue;
             }
+            // The description ships in `tools/list` beside the ADVERTISED schema, so it owes
+            // an inventory of the advertised actions only; an action kept callable but hidden
+            // from the list (`advertised::DOC_HIDDEN`) is one the description must not teach.
+            // `long_docs()` serves the callable surface and still owes every action.
+            let advertised =
+                crate::librarian::advertised::advertised_schema(t.name(), schema.clone());
+            let listed: Vec<&str> = advertised
+                .pointer("/properties/action/enum")
+                .and_then(Value::as_array)
+                .map(|a| a.iter().filter_map(Value::as_str).collect())
+                .unwrap_or_default();
 
             let d = t.description();
-            let missing: Vec<&str> = actions
+            let missing: Vec<&str> = listed
                 .iter()
                 .copied()
                 .filter(|a| !names_action(d, a))
@@ -6074,712 +6085,17 @@ mod tests {
             .collect()
     }
 
-    /// Characters of authored tool text delivered on **every request of every session**.
-    ///
-    /// Descriptions were already capped per tool (300 chars, 1800 for the librarian
-    /// family) and the surface still reached ~59K characters, because **a per-item cap
-    /// does not bound a sum**: growth moved sideways into `input_schema()`, which no
-    /// test had ever measured, and N items may each sit at their own limit. So the
-    /// budget lives on the payload, where the cost is actually paid.
-    ///
-    /// The cost is recurring, not one-time. Measured 2026-08-18 across four Claude Code
-    /// sessions (three models): **100.0% of input reads are cache hits**, so this block
-    /// is re-read on every request for the life of a session — ~5% of a long session's
-    /// cached prefix and ~10% of a short one's.
-    ///
-    /// Characters, not bytes — same reasoning as `CLIENT_INSTRUCTIONS_CHAR_LIMIT`, where
-    /// a byte comparison over-counted an em-dash-dense surface and stayed green while
-    /// shipping truncated.
-    ///
-    /// **Do not raise this number to pass a red. Find the bytes.** When a tool needs a new parameter,
-    /// pay for it — trim a param description that duplicates `get_guide`, or drop prose
-    /// the schema does not need. Lower it whenever a trim frees room. A raise needs a harness
-    /// reason, recorded in the raising commit (`src/prompts/README.md` § *Caps follow the harness*).
-    ///
-    /// Spec: `docs/superpowers/specs/2026-08-18-tool-surface-budget-design.md`.
-    /// Measured 2026-08-18 by `tool_surface_report_lengths` against this harness:
-    /// 27 tools, 8,521 description + 47,745 schema. Set as a hard ratchet at that
-    /// value — there is deliberately zero headroom.
-    ///
-    /// It has been paid down twice. Declaring `anchor_heading` on `artifact` cost +808
-    /// and breached the then-current 58,572; compressing the injected `workspace`
-    /// description (225 chars to 131, times 24 pinnable tools) returned 2,232, and the
-    /// constant was ratcheted to the new total rather than left slack. Then hamsa A-27
-    /// cut `artifact_augment`'s five per-field restatements of the merge=false rule,
-    /// returning 882 (4,436 to 3,554) and ratcheting 57,148 to 56,266. That cut is the
-    /// only one here backed by a measured eval rather than by inspection: five arms,
-    /// ten runs each, and the schema with ZERO statements of the rule still produced
-    /// `merge=true` 10/10 with the preservation cue removed. See
-    /// `augment_schema_does_not_restate_the_merge_rule_per_field` before re-adding any
-    /// of it.
-    ///
-    /// Take this number from the report test, never from an external probe. A
-    /// scratch probe that re-serialised the payload with Python's `json.dumps`
-    /// (`ensure_ascii=True`) read 58,882 — it expands each em-dash into a
-    /// six-character ASCII escape, so the over-count tracked prose density and
-    /// every per-tool delta came out a multiple of 5. `serde_json` emits UTF-8
-    /// directly, as the wire does.
-    /// **Raised 2026-08-28, 56_266 → 56_519, deliberately and against this
-    /// test's own advice — this is DEBT, not a clean baseline.**
-    ///
-    /// `memory`'s `force` param (the CM-6 shrink guard) cost ~280 chars and the
-    /// surface had ~27 of headroom, so it breached on arrival. The owner chose to
-    /// raise now and sweep later rather than block the data-loss fix on a
-    /// prose-golf pass across 26 tools. Recorded here because a raised budget is
-    /// indistinguishable from an earned one once the reason leaves the room.
-    ///
-    /// **Raised 2026-09-02, 56_519 → 56_547, again against this test's own advice
-    /// — also DEBT, not an earned baseline.**
-    ///
-    /// `workspace`'s `read_only` description was WRONG rather than merely terse:
-    /// it read "(default: false)" while any non-home root defaults to `true`.
-    /// Stating both defaults plus the precedence costs 31 chars, and the surface
-    /// had 3 of headroom (measured baseline 56_516). The owner chose to raise
-    /// rather than ship a sentence that is still wrong about half its domain, or
-    /// spend the last 3 bytes unremarked. The precedence clause is load-bearing
-    /// and NEW: until
-    /// docs/issues/archive/2026-09-02-read-only-true-is-inert-at-every-root.md was fixed,
-    /// `read_only: true` was inert at every root, so "explicit wins" was not a
-    /// true statement about this tool and could not have been documented.
-    ///
-    /// **Lowered 2026-09-02, 56_547 → 56_497 — the first payback, and it retires one
-    /// of the two debts above by its exact size.**
-    ///
-    /// `memory`'s `project_id` description carried "(key is project_id; project
-    /// accepted as an alias)" — 50 characters spent documenting an UNDOCUMENTED
-    /// param, since the schema advertised one name while the runtime honoured two.
-    /// The alias is now a refusal naming `project_id`, and the sentence went with
-    /// it. The bytes came back from a correctness fix, not from prose-golf, which
-    /// is the cheapest kind of payback and the one to look for first: **a
-    /// description that is long because the tool is wrong.**
-    ///
-    /// **Raised 2026-09-02, 56_497 → 56_735 (+238) — `artifact`'s `semantic` param,
-    /// for a RESPONSE SHAPE a caller cannot discover from the response itself.**
-    ///
-    /// Semantic hits became chunk-grain, so each item now carries `matched` (line
-    /// range, enclosing entry token, bounded snippet) and the page carries
-    /// `hints.cap_suppressed`. The old description ended at "(requires embedder)",
-    /// which stayed true and became materially incomplete: a caller reading it has
-    /// no reason to look for `matched`, and — the part that actually buys the bytes
-    /// — no reason to know the page is ONE CHUNK PER ARTIFACT. A ledger answering
-    /// the query six times looks exactly like one answering it once, and the
-    /// suppressed chunks leave **no trace in `items`**, so this is not a fact the
-    /// response can teach.
-    ///
-    /// 30 bytes were paid back before raising: the first draft spelled out "with
-    /// the line range, the enclosing entry token (e.g. `W-81`) and a bounded
-    /// snippet" and named the preamble twice. That is prose-golf rather than a
-    /// correctness fix — the weaker kind of payback, recorded so a later sweep does
-    /// not count it as one of the good ones.
-    ///
-    /// **RAISING THIS IS ALLOWED — it is a ratchet, not a ceiling.** The assertion
-    /// says "find the bytes" because that is the right FIRST move, not because a
-    /// raise is forbidden; two of the entries above are raises and both were
-    /// correct. Raise it when the bytes buy something the surface genuinely owes:
-    /// a default that was documented wrong, an action no agent could discover, a
-    /// guard whose absence loses data. Do not raise it to avoid re-reading a
-    /// paragraph.
-    ///
-    /// Two hard requirements, and they are what make the permission safe. Set it
-    /// to the exact measured total from the report test. And add an entry here
-    /// saying what the bytes bought — a raised budget is indistinguishable from an
-    /// earned one once the reason leaves the room, which is why this comment is a
-    /// log rather than a number. Fuller rationale:
-    /// docs/superpowers/specs/2026-08-18-tool-surface-budget-design.md.
-    ///
-    /// Set to the exact measured total, never rounded up: the ratchet still bites
-    /// on the very next added byte, which is the only thing keeping this honest.
-    /// The sweep that pays it back should LOWER this line, and any pass that
-    /// cannot is a pass that did not happen.
-    ///
-    /// Provisional: raised by Task 3's schema descriptions; Task 10 ratchets it to
-    /// the post-collapse measurement.
-    ///
-    /// Re-measured 2026-09-02 after the review-remediation pass on Task 3 (nine
-    /// tools' `anyOf` path-alias branches added, Fix 6's own trims applied): actual
-    /// total was 59_338, already over the stale 57_497 figure — this line raises the
-    /// budget to match rather than trims further, since nothing here was padding.
-    ///
-    /// Ratcheted DOWN 2026-09-02, fix round on Task 7 (folding `read_markdown` into
-    /// `read_file` deleted a whole tool's `desc`+`schema` from the sum): re-measured
-    /// via `cargo test --lib tool_surface_report_lengths -- --nocapture`, actual
-    /// total 57_406 across 22 tools. Set to the exact measured total, not padded,
-    /// per the rule above.
-    ///
-    /// CORRECTED to 57_644 on 2026-09-02. **These bytes bought nothing — the entry
-    /// above recorded a figure that did not match the tree it shipped with.**
-    /// `git diff 3d5ac6cb..HEAD` over `src/librarian/tools/`, `src/tools/` and this
-    /// file is EMPTY, and the surface is a pure function of that source, so the tree
-    /// measured 57_644 the whole time; two consecutive report runs agree.
-    ///
-    /// Why a wrong number survived a green gate, which is the part worth keeping:
-    /// **this budget is gated by ONE of the two test lanes.** The lean lane
-    /// (`--no-default-features`) advertises 20 tools totalling 29_812 — `doc`
-    /// (17_726) and `librarian` (10_106) are librarian-gated and absent — so it
-    /// passes with 27_594 chars of headroom and cannot fire at any plausible value.
-    /// Only the default lane measures the real surface, and between `3d5ac6cb` and
-    /// this correction the default lane never ran to completion here: it aborted on
-    /// a `ReadMarkdown` compile error left by a rebase, then on `doc_tool_refs`,
-    /// then on a restart. Each time the lean lane went green and read as coverage.
-    ///
-    /// So do not read a green `tool_surface_under_budget` in a lean run as evidence
-    /// about this constant. It is `CLAUDE.md` § *Testing Discipline*'s loudness law
-    /// at lane granularity: an alarm nothing reaches is exactly as informative as no
-    /// alarm, and here the unreached lane is the one that would have spoken.
-    /// (Since 2026-11-11 the librarian is compiled into every lane, so the lean lane measures
-    /// the same surface as the default one; the paragraph above records the failure as it was.)
-    ///
-    /// Ratcheted DOWN to 55_421 on 2026-09-03 by Task 8, which folded `edit_markdown`
-    /// into `edit_file`: **22 tools -> 21**, and the sum fell 57_644 -> 55_421. The
-    /// saving is smaller than the deleted tool because the fold MOVES a schema rather
-    /// than deleting one — `edit_markdown` contributed 4_953, and `edit_file` grew
-    /// 1_588 -> 4_323 absorbing its eight markdown params. The 2_223 that actually
-    /// went is the duplicated envelope: one `description`, one set of four path
-    /// aliases, one `anyOf` required-branch block, one tool-name entry.
-    ///
-    /// Set to the exact measured total, per the rule above — the 2_223 of headroom
-    /// this pass created is removed rather than banked, because headroom is precisely
-    /// what stops the ratchet biting on the next added byte.
-    /// **Raised 2026-09-03, 55_421 → 55_519 (+98) — `librarian`'s `doctor` clause
-    /// now names `claim_liveness`, the check this feature adds.**
-    ///
-    /// The +98 was first measured against the PRE-collapse 56_735 surface and is
-    /// re-measured here against the post-collapse 55_421 one, because the two are
-    /// different sums and a carried-forward delta is arithmetic on a number that no
-    /// longer exists. It happens to be 98 both times — `librarian`'s description is
-    /// the only thing this feature touches and the collapse did not move it — but
-    /// that is a measured result, not a derivation. Report run 2026-09-03:
-    /// TOTAL (21 tools) = 55_519.
-    ///
-    /// `doctor` already runs it; the check added immediately before this one,
-    /// `non_terminal_status_with_fix_anchor`, shipped on none of the three prose
-    /// surfaces that describe `doctor`, so an agent had no way to learn it existed
-    /// short of reading the `scan_*` functions directly
-    /// (`docs/issues/archive/2026-09-02-doctor-doc-surfaces-describe-six-of-its-twenty-three-checks.md`).
-    /// Naming `claim_liveness` here is exactly "an action no agent could discover"
-    /// from the policy below. There was zero headroom before this change too, so a
-    /// raise was unavoidable once the clause was trimmed as far as it would go
-    /// without losing the fact that the remedy differs by outcome (dead session vs
-    /// unresolvable host).
-    ///
-    /// **Raised 2026-09-03, 55_519 → 56_276 (+757) — MCP tool annotations on the 17 tools
-    /// whose behaviour differs from the MCP defaults.** They let a CLIENT gate destructive
-    /// calls, and stop the nine pure readers being given destructive-by-default treatment,
-    /// without a byte of protective prose in any description.
-    ///
-    /// **This raise was meant to be funded, was not, and the reason is worth more than the
-    /// bytes.** The plan was to pay for it by trimming `librarian`'s `fix` description (980
-    /// chars) to a pointer at `get_guide("librarian")` § *doctor repairs*, which carries
-    /// `serves: librarian.doctor`. The trim was written and measured at a net −17 — then
-    /// reverted, because
-    /// `librarian::adapter::tests::doctor_results_route_away_from_librarian_so_fix_modes_stay_in_the_schema`
-    /// reds on it: `relevant_guide_topic` picks the topic from the RESULT, and a real doctor
-    /// result names tracker paths (128 of 138, measured 2026-08-31), so that section is
-    /// never consulted on a doctor call. The identical move had already shipped once
-    /// (`d94dd53d`) and been reverted (`c7d66f94`). The test exists to stop a third attempt
-    /// and it stopped this one — its own "mutations that must kill this" names the change.
-    ///
-    /// The lesson is narrower than "don't move prose": **a `serves:` marker proves the
-    /// section is DECLARED, not that the call REACHES it.** Routing is chosen from the
-    /// result, so the destination can be a different topic entirely. Check
-    /// `relevant_guide_topic` for the tool, not just the marker on the section.
-    ///
-    /// "Find the bytes" held; there were none to find there. The addition is owed on its own
-    /// merits, so it is taken as a raise rather than deferred.
-    ///
-    /// **The total now counts a THIRD component.** `advertised_surface` returns
-    /// `annotation_chars` beside description and schema, because `list_tools` attaches
-    /// annotations after `input_schema()` returns, and a payload this gate cannot see is
-    /// one that can grow without limit — the failure its own doc comment warns about.
-    /// Report run 2026-09-03: TOTAL (21 tools) = 56_276
-    /// (desc 6_997 / schema 48_522 / annot 757).
-    ///
-    /// **Raised again 2026-09-03, 56_276 → 56_476 (+200) — `doc`'s `force` now advertises
-    /// the `delete`/`graft` dry-run gate (SM-2, narrow scope).** Both actions destroyed on
-    /// their first call; they now return a preview of what would be destroyed and require
-    /// `force=true` to apply.
-    ///
-    /// The +200 is the *discoverability* half and is not optional: without it a caller
-    /// receives a dry run with nothing in the schema explaining why, which is a worse
-    /// failure than the one the gate prevents.
-    ///
-    /// **Blast radius was measured before shipping, and it is what chose the scope.**
-    /// Over the same 30-day window `delete` ran **15** times and `graft` **once**, against
-    /// `update`'s **2,555**. So the gate is on the two rare irreversible actions and NOT on
-    /// the frequent write actions, where a per-call round-trip would cost far more than the
-    /// prose it could retire — an `@ack_*`-style handle is minted per call, not per session,
-    /// and at session grain `server_instructions` already does the job for free. Report run
-    /// 2026-09-03: TOTAL (21 tools) = 56_476 (desc 6_997 / schema 48_722 / annot 757).
-    ///
-    /// 2026-09-04, +37 → 56_513 (desc 6_997 / schema 48_759 / annot 757). `doc`'s `filter`
-    /// description gained the `rel_path` contract: values are repo-relative, and the four
-    /// ordering ops are refused rather than answered. The bytes buy a correctness
-    /// statement, not a convenience — `rel_path` is an alias onto the absolute `abs_path`
-    /// column, so before `b0d5ea33`'s fix nine of its ten ops compared unrelated strings
-    /// and returned a clean, error-free, wrong result in BOTH directions (`eq`/`prefix`
-    /// matched nothing, `ne`/`nin` returned the rows they excluded). The gross addition was
-    /// 180; 143 of it was paid for on the spot by compressing the same description's
-    /// `LIKE '%v%'` / `LIKE 'v%'` SQL idioms — which were verbose AND, for `rel_path`
-    /// specifically, describing a comparison that no longer happens.
-    ///
-    /// 2026-09-04, +61 → 56_574. `doc`'s `semantic` description had to stop promising
-    /// "One chunk per artifact": `find` now passes `max_per_artifact = 2` (BL-72), so a
-    /// single document can occupy TWO items on one page with different `matched` spans.
-    /// The bytes buy a shape statement, not advice — a caller that assumes one item per
-    /// artifact will mis-count a page or dedupe away the better chunk, and nothing in
-    /// the response would look wrong. Gross addition was 85; 24 was paid on the spot by
-    /// compressing the same description's "not the file's opening lines" to "not the
-    /// file's head", which says the same thing.
-    /// 2026-09-05, +72 → 56_646 (desc 7_060 / schema 48_829 / annot 757). `librarian`
-    /// gained a `status` action: is a reindex running, and how far along? The bytes buy
-    /// an OBSERVABLE that did not previously exist anywhere. A long
-    /// `reindex(reembed=true)` published nothing any observer could reach, and during a
-    /// re-embed every side effect is flat — `upsert` is idempotent on `chunk_id`, no new
-    /// chunk rows appear for unchanged content, the `embedded_sha256` stamp lands after
-    /// the loop — so a healthy 40-minute run and a wedged one were the same observation.
-    /// Measured 2026-09-04: a 28,379-vector run was diagnosed "wedged" in writing, from
-    /// six separate proxies, every one consistent with a working run.
-    ///
-    /// The description clause is not optional and could not have been traded away:
-    /// `action_contract` declares `librarian` an **Inventory**, so `under_reported`
-    /// requires the description to name every action in the enum — and its own message
-    /// is the argument for these bytes, that "an omitted action is one it never learns
-    /// exists". For a diagnostic that is the whole of its value.
-    ///
-    /// Gross addition was 79 (70 description + 9 for the schema enum entry); 7 was paid
-    /// on the spot inside `link_scan`'s own clause, which said "cites edges" twice in
-    /// one sentence. Nothing was taken from a NEIGHBOURING action's description to fund
-    /// this one: trimming prose I am not changing, to pay for prose I am, degrades a
-    /// surface on the quiet and hides the true cost of the addition in the diff.
-    ///
-    /// 2026-09-07, +450 → 57_096. `doc(append_entry)` gained `index_row` +
-    /// `index_after_line`, which write a ledger's index-table row in the SAME file write
-    /// as the section. The bytes buy REACHABILITY and nothing else: `Args` has no
-    /// `deny_unknown_fields`, so before these were declared a caller passing `index_row`
-    /// got `Ok` with no row and no error — the capability existed in
-    /// `allocate_entry_id` and could not be used, which is `IC-3` exactly.
-    ///
-    /// What they close is a window no caller discipline can: the row cannot be written
-    /// FIRST, because the allocator counts `| PREFIX-N |` as a claimed id and it would
-    /// consume the number it names — so a second call always leaves the entry row-less
-    /// in between. Measured 2026-09-07: 21 of 49 guarded ledgers keep a row table, so
-    /// this is not a minority shape.
-    ///
-    /// Gross addition was 870; **420 was paid on the spot** by cutting my own two new
-    /// descriptions to their operative facts — `{id}` substitution, both-or-neither,
-    /// first-match-trimmed anchor, and that a missing anchor writes nothing. The
-    /// rationale above lives in the code comment and the bug file, not on a surface every
-    /// session pays for on every request. Nothing was taken from a neighbouring
-    /// description, per the rule below.
-    ///
-    /// **57_096 → 57_296 (2026-09-08, +200): the preamble sentinel, named where a caller
-    /// reads.** `heading: "^"` targets the text before the first heading. It shipped
-    /// 2026-08-21, is tested end to end, and was named on no caller-facing surface — so a
-    /// session met three correct refusals in a row, concluded the region was unreachable by
-    /// any sanctioned path, edited around the librarian guard with `python3`, and published
-    /// that false conclusion in a commit message. Being tested end-to-end is precisely why
-    /// it was expensive: the feature works, nothing fails loudly, and the only observable is
-    /// a caller doing something worse.
-    ///
-    /// Gross addition was 462; **262 was paid on the spot** by cutting all three
-    /// descriptions to their operative facts — the token, the region's name, and
-    /// `action="edit"` only. Why the region is unaddressable, and why `insert_before` on the
-    /// first heading already covers appending, live in the bug file and in
-    /// `PREAMBLE_SENTINEL`'s own doc comment, not on a surface every session pays for on
-    /// every request. The remaining 200 buys the sentinel on all three call shapes
-    /// (`edit_file` single, `edit_file` batch, `doc`'s `body_edits`); dropping any one
-    /// reintroduces the gap for that shape. The two ERROR texts carry the fuller sentence
-    /// and cost nothing here — they are runtime messages, not schema, and they reach the
-    /// caller who is already failing at exactly this.
-    /// docs/issues/archive/2026-09-08-the-preamble-sentinel-is-absent-from-every-surface-a-caller-reads.md
-    ///
-    /// **Ratcheted DOWN 2026-09-03… → 2026-09-10, 57_296 → 56_485 (−811), by removing the
-    /// top-level `anyOf` path-alias block from all seven path-requiring tools.** These
-    /// bytes are not a saving that was earned by trimming prose — they were *unshippable*.
-    /// The Anthropic Messages API rejects `input_schema` carrying `oneOf`/`allOf`/`anyOf`
-    /// at the top level, so a client must drop the whole tool rather than forward it; the
-    /// 811 chars bought seven tools being invisible to any session on a non-sanitizing
-    /// client. The path alternation they stated is now enforced only by
-    /// `require_path_param` (`src/fs/mod.rs`) and gated by
-    /// `no_tool_schema_declares_a_top_level_combinator`.
-    ///
-    /// The headroom is removed rather than banked, per the rule above. Report run
-    /// 2026-09-10: TOTAL (21 tools) = 56_485.
-    ///
-    /// **56_485 → 56_492 (2026-09-10, +7): `doctor` named on the shared `scope` clause.**
-    /// `doctor`'s `scope` argument was accepted and consumed by the tool, but the shared
-    /// `scope` clause on `librarian`'s schema never named `doctor` among the actions it
-    /// covers — so a caller reading the schema alone had no signal that the argument does
-    /// anything for this action (2026-09-09 whole-branch review round 2, I4). Gross
-    /// addition was 7 (`/doctor` appended to the action list); nothing was paid on the
-    /// spot — the clause was already at its operative-facts minimum, and trimming a
-    /// neighbouring action's coverage to fund this one is the thing this log exists to
-    /// forbid. docs/issues/archive/2026-09-09-doctor-accepts-a-scope-argument-and-never-reads-it.md
-    ///
-    /// **56_492 → 56_548 → 56_492 (2026-09-10, +56 then −56): a documented exception,
-    /// then the fix that removed the thing it documented.** The `fix` param's schema said
-    /// every fix "is a DRY RUN until confirm=true" without qualification while
-    /// `reseat_worktree` never read `confirm` at all, so 56 chars bought
-    /// `" (reseat_worktree: applies immediately, ignores confirm)"` mid-clause
-    /// (2026-09-09 whole-branch review round 2, I1). Later the same day
-    /// `reseat_worktree` was given a real dry-run branch, which made the warning FALSE,
-    /// and it came out again.
-    ///
-    /// **The 56 came back by fixing the mechanism, not by trimming the warning — and the
-    /// difference is the whole reason this entry survives its own round trip.** A reader
-    /// scanning for reclaimed bytes must not read this as a precedent for shortening an
-    /// operative fact to fund something else, which is what the rule above forbids; the
-    /// warning was not shortened, it was made untrue. The general form is worth having on
-    /// this surface: **documenting a defect costs schema budget every session pays for on
-    /// every request, so a doc-only fix for a code defect is a rental, not a settlement.**
-    /// docs/issues/archive/2026-09-10-reseat-worktree-applies-immediately-and-drops-confirm.md
-    ///
-    /// **The `+7` entry above was authored against the 57_296 baseline** on
-    /// `doctor-per-project-isolation` and re-based onto the −811 ratchet when that branch
-    /// merged on 2026-09-10. Its GROSS cost (+7) is what the addition actually bought and
-    /// is unchanged by the rebasing; only the endpoints moved, and they are restated from
-    /// the ratcheted base so the log reads as one sequence rather than two that disagree
-    /// about where they start. Every figure here was re-measured by a report run rather
-    /// than carried across the merge or derived by arithmetic — including the return to
-    /// 56_492, which the run confirms rather than the subtraction implying.
-    ///
-    /// Report run 2026-09-10 after the `confirm` fix: TOTAL (21 tools) = 56_492,
-    /// headroom 0.
-    ///
-    /// **Ratcheted DOWN 2026-09-10, 56_492 → 54_873 (−1_619), by collapsing duplicate
-    /// alias properties out of eight tools' schemas.** `create_file`, `edit_file`,
-    /// `edit_code`, `grep`, `read_file`, `call_graph`, `references` and `symbol_at`
-    /// each used to declare a second schema property purely to spell an alias
-    /// (`file_path`/`relative_path`/`name_path` and friends) — roughly 26 such
-    /// properties across the eight tools, each one a full property block (name, type,
-    /// description) paid on every advertised surface for a fact that is really "this
-    /// argument has two spellings". The Anthropic Messages API rejects a top-level
-    /// `anyOf`/`oneOf`/`allOf` in `input_schema` (the same constraint the 57_296 →
-    /// 56_485 entry above hit for path alternation), so a schema-level union was never
-    /// shippable either — the honest fix was to drop the surface entirely and repair
-    /// aliases at runtime via `Tool::param_aliases()` (`src/tools/core/param_alias.rs`),
-    /// which normalizes an alias to its canonical key before the tool ever sees `Args`.
-    /// This is not a saving earned by trimming prose: the deleted properties were
-    /// redundant schema, not description budget, and the bytes bought nothing a caller
-    /// couldn't already get from the alias resolving silently at call time. Per the rule
-    /// above, the headroom this freed is removed, not banked. Report run 2026-09-10:
-    /// TOTAL (21 tools) = 54_873, headroom 0.
-    ///
-    /// **Ratcheted UP 2026-09-10, 54_873 → 55_056 (+183), for `scope`'s `Scope::parse`
-    /// silent-fallback mismatch.** `symbols`, `references`, `semantic_search` and `index`
-    /// each declared `"scope"` as a bare `"type": "string"` — no `enum` — while their
-    /// shared runtime (`crate::library::scope::Scope::parse`) silently coerces ANY
-    /// unrecognized string to `Project`, so a caller who mistyped `scope="libary"` got a
-    /// project-scoped result with no error and no advisory. A flat `enum` cannot express
-    /// the real accepted set honestly: `lib:<name>` is an open-ended prefix, not a fixed
-    /// member, and a bare enum would falsely reject every valid library name. Each
-    /// property now carries a NESTED `oneOf` (`{"enum":[...]} | {"pattern":"^lib:.+$"}`)
-    /// — nested, not root-level, so `no_tool_schema_declares_a_top_level_combinator`
-    /// (which exists because the Anthropic Messages API rejects only ROOT `oneOf`) stays
-    /// satisfied. `index`'s accepted set is narrower than the other three (`"project"` or
-    /// `lib:<name>` only — never `"libraries"`/`"all"`), so its `oneOf` uses `{"const":
-    /// "project"}` rather than the 3-member enum the other three share, which is most of
-    /// the per-tool byte variance. This is a genuinely owed cost, not reclaimable
-    /// elsewhere: the alternative (leaving the mismatch undocumented in the schema) is
-    /// the exact defect this batch exists to fix. Report run 2026-09-10: TOTAL
-    /// (21 tools) = 55_056, headroom 0.
-    ///
-    /// **Ratcheted UP 2026-09-11, 55_056 → 55_355 (+299), because the entry above
-    /// documented the schema half of the fix but not the runtime half.** The nested
-    /// `oneOf` only stopped a client that validates its own tool schema before
-    /// sending — probed live: `references(scope="umbrella", ...)` returned identical
-    /// results to no `scope` at all, so nothing client-side was actually enforcing it.
-    /// The defect was `Scope::parse` (`src/library/scope.rs`) itself: it took `Option<&str>
-    /// -> Self` and could not fail, so ANY unrecognized string — not just the ones a
-    /// `oneOf` happens to catch — silently coerced to `Scope::Project`. Fixed at the
-    /// source: `parse` now returns `Result<Self, String>`, and its three tool-argument
-    /// call sites (`symbols`, `references`, `semantic_search` — `list_overview` is
-    /// `symbols`' own path, not a fourth caller) map `Err` to a `RecoverableError`
-    /// naming the rejected value. `index` shares the same parser but has a narrower
-    /// accepted set (no `libraries`/`all`), so its call site additionally rejects those
-    /// two post-parse with its own hint (`INDEX_SCOPE_ACCEPTED_HINT`) rather than reusing
-    /// `SCOPE_ACCEPTED_HINT` — otherwise its schema would still be lying about what it
-    /// accepts. The +299 bytes are one added clause per schema (all four `scope`
-    /// descriptions, plus `index`'s, now state in one clause that this `scope` is a
-    /// different axis from `doc`/`librarian`'s `scope`) — the cross-reference
-    /// previously existed only in a runtime response hint (`src/prompts/mod.rs`),
-    /// never in the schema a caller actually reads before calling. Report run
-    /// 2026-09-11: TOTAL (21 tools) = 55_355, headroom 0.
-    ///
-    /// **Ratcheted DOWN 2026-09-11, 55_355 → 55_093 (−262), by collapsing `symbols`'
-    /// four name-ish properties to two.** `symbols` advertised `name`, `query`,
-    /// `symbol` AND `name_path` for two concepts — substring match and exact
-    /// name-path — with two of the four describing themselves as aliases of the
-    /// other two. `query` and `name_path` are now declared via
-    /// `Tool::param_aliases()` (`("query","name")`, `("name_path","symbol")`) and
-    /// deleted from the schema, which is the same trade the −1_619 entry above made
-    /// for eight other tools. DERIVATION, not arithmetic on a remembered number:
-    /// `symbols` is the only tool whose `description()` or `input_schema()` this
-    /// change touches, so the whole −262 is its row (2_222 → 1_960). −6 of it is the
-    /// literal `query/` leaving the one-line description (114 → 108 chars, counted);
-    /// the other −256 is schema — two deleted property blocks, plus the "(alias of
-    /// query)" / "Alternative to query" clauses the two survivors no longer need,
-    /// plus `kind`'s "Ignored when name_path is given.", which stopped being true:
-    /// `kind` now applies in BOTH modes. The bytes bought nothing a caller could not
-    /// already get from the alias resolving at call time — and they bought something
-    /// worse than nothing, because `call()` read the exact-vs-substring MODE off
-    /// which of the four keys were PRESENT rather than off the one that supplied the
-    /// pattern, so a key that lost the precedence race still flipped the mode and
-    /// silently discarded `kind`. Per the rule above, the freed headroom is removed,
-    /// not banked. Report run 2026-09-11: TOTAL (21 tools) = 55_093, headroom 0.
-    ///
-    /// **Ratcheted DOWN 2026-09-11, 55_093 → 55_081 (−12), by removing two aliased
-    /// canonicals from `required`** (`edit_code.symbol`, `grep.pattern` — see
-    /// `no_declared_alias_canonicalises_to_a_required_param` for the contract). Two
-    /// rows move and they move in OPPOSITE directions, which is why this entry
-    /// derives the figure rather than restating it. `edit_code`: schema 2_000 →
-    /// 2_001, i.e. **+1** — `"required":["symbol","action"]` → `"required":["action"]`
-    /// drops the 9 bytes `"symbol",`, and `symbol`'s own description gains the 10
-    /// bytes `REQUIRED. ` that now carry the obligation. `grep`: schema 1_189 →
-    /// 1_176, i.e. **−13** — `pattern` was the only entry, so the whole
-    /// `"required":["pattern"],` key goes (23 bytes) against the same +10 on
-    /// `pattern`'s description. +1 − 13 = −12, which is the observed total delta
-    /// exactly; no third row is involved. The saving is incidental and is removed
-    /// rather than banked per the rule above — the point of the change is the
-    /// contract, not the bytes. Report run 2026-09-11: TOTAL (21 tools) = 55_081,
-    /// headroom 0.
-    ///
-    /// **Ratcheted UP 2026-09-12, 55_081 → 55_382 (+301), by collapsing `symbols`'
-    /// LAST two name properties to one.** `symbols` advertised `name` (substring)
-    /// and `symbol` (exact name-path), so the KEY a caller reached for still chose
-    /// the matching ALGORITHM — the shape `8b396343` removed for `is_name_path`,
-    /// surviving one layer up. `symbol` is now a third declared alias of `name`
-    /// (with `query` and `name_path`), the mode comes from the VALUE (`/` present),
-    /// and a new boolean `exact` is the two-way override.
-    ///
-    /// DERIVATION — and it needs two subtractions, not one, because the constant
-    /// and the tree had already drifted apart before this change. A report run on
-    /// this tree with `symbols.rs` reverted to HEAD measured TOTAL = 55_067, i.e.
-    /// **headroom 14** against the 55_081 above: someone shaved 14 chars without
-    /// lowering the constant. So the GROSS cost of this change is 55_382 − 55_067 =
-    /// **+315**, and the +301 in the heading is that gross figure net of the 14
-    /// chars of unbanked headroom this entry also removes, per the rule above.
-    ///
-    /// All of the +315 is `symbols`' own row (1_960 → 2_275); no second row moves.
-    /// −7 is the literal `/symbol` leaving the one-line description (108 → 101,
-    /// counted). The other +322 is schema, and it is three property blocks, each
-    /// measured as serialized JSON rather than estimated: `name` 74 → 282 (+208,
-    /// it now has to state the value-shape rule and name its override), `symbol`
-    /// 88 → 0 (−88, deleted), `exact` 0 → 202 (+202, added). 208 − 88 + 202 = 322,
-    /// which is the observed schema delta exactly.
-    ///
-    /// **The `exact` +202 is owed, not decoration** — § *Parsers Over a Namespace*
-    /// says a parser over a namespace owes an escape, and the value-shape rule
-    /// makes two inputs unrepresentable without one: an exact match on a bare
-    /// top-level name (`exact=true`), and a substring search for a value that
-    /// legitimately contains `/` (`exact=false`). One boolean covers both
-    /// directions, so nothing is left to document as a cost at the refusal site.
-    /// Report run 2026-09-12: TOTAL (21 tools) = 55_382, headroom 0.
-    ///
-    /// **Ratcheted UP 2026-09-12, 55_382 → 55_711 (+329), by renaming `edit_file`'s
-    /// `content` to `body` and saying at both read surfaces which is which.** The
-    /// rule is derivable rather than a vocabulary: a tool's text parameter is `body`
-    /// when the tool also takes a contrasting sibling, `content` otherwise.
-    /// `edit_file` has `frontmatter`, `edit_code` has `attributes` and `doc` has
-    /// frontmatter — all three are `body`; `create_file` and `memory` have no such
-    /// sibling and correctly keep `content`. `edit_file` was the one tool on the
-    /// wrong side, and its own schema already admitted so: the deleted description
-    /// read *"new content … (body only — heading preserved on replace)"*.
-    ///
-    /// DERIVATION. `edit_file` is the only row that moves (4_184 → 4_513), its
-    /// `description()` is untouched, and both property blocks were measured as
-    /// serialized JSON: top-level `content` 142 → `body` 296 (**+154**), and the
-    /// `edits[]` ITEM's `content` 28 → 203 (**+175**). 154 + 175 = 329, the observed
-    /// total delta exactly.
-    ///
-    /// **The +175 buys a non-rename, and that is the point.** `edits[]` items keep
-    /// `content` — an item carries no `frontmatter` sibling, so the rule does not
-    /// reach it, and `normalize_params` rewrites top-level keys only and could not
-    /// repair a renamed item key anyway. Undocumented, that asymmetry reads as drift
-    /// to the next reader and invites a "consistency" fix that would break every
-    /// batch caller silently. Both descriptions were cut once after the first
-    /// measurement (+529 → +329) to drop implementation detail a CALLER cannot act
-    /// on; what remains is the rule and the exception, which is what a caller needs
-    /// to predict the surface. Report run 2026-09-12: TOTAL (21 tools) = 55_711,
-    /// headroom 0.
-    ///
-    /// **Ratcheted UP 2026-09-12, 55_711 → 55_740 (+29), by declaring
-    /// `"additionalProperties": false` on `doc`'s `event.source` object** — the
-    /// caller-facing half of a fix that added `#[serde(deny_unknown_fields)]` to
-    /// `event_create::SourceArg`. The attribute alone would have refused a call the
-    /// published schema still permitted, which is the same schema/code contradiction
-    /// the fix closes, pointing the other way; the pair must ship together.
-    ///
-    /// DERIVATION. Both ends measured on this tree, because the previous entry
-    /// records the constant and the tree drifting apart once. Baseline report run =
-    /// 55_711 — equal to the constant, so unlike that entry there is no unbanked
-    /// headroom to net out and gross equals net. `doc` is the only row that moves
-    /// (18_552 → 18_581), all of it schema (17_130 → 17_159); `desc` is unchanged at
-    /// 1_422. The +29 is the serialized JSON `,"additionalProperties":false` and
-    /// nothing else.
-    ///
-    /// **29 chars is what the promise costs to keep, and the alternative was not
-    /// cheaper.** `event` already declared the same key and did not enforce it for
-    /// months; `event.source` deserialises through its own type, so its parent's
-    /// strictness does not reach it. Dropping this line would have left that second
-    /// site silently discarding a caller's typo — the defect being fixed, one level
-    /// down. Report run 2026-09-12: TOTAL (21 tools) = 55_740, headroom 0.
-    ///
-    /// **Ratcheted UP 2026-09-14, 55_740 → 55_977 (+237), to correct `index_row` and
-    /// `index_after_line`, whose descriptions stated a `both-or-neither` coupling the code
-    /// had stopped honouring.** `append_entry.rs`'s `(Some(row), None)` arm defers a row with
-    /// no per-call anchor to the artifact's declared `snapshot_anchor`, and
-    /// `a_declared_snapshot_anchor_places_the_row_at_the_blocks_tail` pins that — so
-    /// `index_row` alone is legal and the published schema said it was not.
-    ///
-    /// DERIVATION. Baseline report run = 55_740, equal to the constant, so headroom was 0 and
-    /// gross equals net. `doc` is the only row that moves (18_581 → 18_818), all of it schema;
-    /// `desc` unchanged at 1_422. Both property descriptions measured as serialized JSON:
-    /// `index_row` 176 → 294 (**+118**) and `index_after_line` 173 → 292 (**+119**). 118 + 119
-    /// = 237, the observed total delta exactly. Report run 2026-09-14: TOTAL (21 tools) =
-    /// 55_977, headroom 0.
-    ///
-    /// **What the bytes bought is a schema that was WRONG rather than merely terse, and the
-    /// cost of leaving it is measured rather than argued.** On 2026-09-14 a session read this
-    /// string, believed a bug file's instruction to *prefer the schema, because it is generated
-    /// from the code* — it is not; it is the hand-written literal a few lines up — and
-    /// propagated `both-or-neither` into four prescriptive surfaces across two repos in one
-    /// afternoon, including the failure text of a guard added that same day to stop exactly
-    /// this drift (`context-injection-session-log:F-10`). `index_row_description_names_every_way_to_anchor_a_row`
-    /// now couples the string to the arms so the next divergence reds here.
-    ///
-    /// **Cut once after the first measurement, +575 → +237**, on the precedent two entries
-    /// above: dropped the `patch={"extra": …}` call shape (a caller can get that from the
-    /// refusal, which names it) and the *NOT symmetric* restatement, which belongs on the
-    /// sibling key and is stated there. Also deleted rather than kept: the original's *"usually
-    /// the table separator"*, which is **actively wrong** — one live ledger repeats
-    /// `|---|---|---|` nine times, so that anchor silently places a `W-N` row into the `F-N`
-    /// table (`context-injection-session-log:F-9`). That deletion is a correctness fix that
-    /// happens to save bytes, not a trim.
-    /// **Ratcheted UP 2026-09-17, 55_977 → 56_817 (+840), for the 18th `doc` action,
-    /// `rekey_prefix`.** It is the surface `update_entry`'s `id` refusal points at: entry ids
-    /// key `entry_cite` rows, so re-keying one through a field patch strands its citations —
-    /// correct, and its remedy ("append a new entry and mark this one superseded") does not
-    /// repair a prefix collision, which is what
-    /// `docs/issues/archive/2026-09-02-prefix-t-collides-again-with-the-zero-padding-protection-gone.md`
-    /// has been blocked on three times.
-    ///
-    /// DERIVATION, and the baseline is MEASURED rather than read off this log. Report run in
-    /// a detached worktree at `6d5cc540`: TOTAL (21 tools) = 55_977, `doc` = 18_818
-    /// (desc 1_422 / schema 17_396) — equal to the constant, so headroom was 0 and gross
-    /// equals net. With the change: TOTAL = 56_817, `doc` = 19_658 (desc 1_613 /
-    /// schema 18_045). **`doc` is the only row that moves, and 18_818 + 840 = 19_658**, so
-    /// the whole delta is this change and none of it is drift elsewhere.
-    ///
-    /// Split: desc **+191** (one sentence naming the action, required by
-    /// `tool_descriptions_name_every_action_they_claim_to_enumerate` — a description that
-    /// promises an inventory and omits an action leaves an agent unable to learn it exists).
-    /// Schema **+649**, of which 484 is genuinely new — `from` 186, `to` 283, the enum entry
-    /// 15, all measured as serialized JSON — and the remaining 165 extends three existing
-    /// descriptions (`force`, `fields`, `id`) to route to the new action.
-    ///
-    /// **What the bytes bought, in the one case where it is not the new capability:** the
-    /// 165. `fields`' description said *"`id` is rejected — entry ids key entry_cite rows, so
-    /// re-keying one would strand its citations."* True of `update_entry` and, from this
-    /// commit, misleading — its implication is that re-keying is impossible, which is exactly
-    /// what this action overturns. A schema that describes a capability as unavailable is the
-    /// `cluster/doc-contradicted-by-code` shape, and no reference check reaches prose.
-    ///
-    /// **Cut before measuring, not after:** `from` and `to` were first written at 175 and 295
-    /// serialized chars. Dropped from `to` the fact that an over-long prefix is *"accepted
-    /// into frontmatter"* — a caller cannot act on it and the consequence that matters is
-    /// kept: it is honoured by the allocator and INVISIBLE to the citation scanner, which is
-    /// the silent half.
-    ///
-    /// **Ratcheted UP 2026-09-24, 56_817 → 56_972 (+155), for `run_command`'s `effect`
-    /// property (#56).** Measured, not estimated: `tool_surface_report_lengths` before
-    /// reports TOTAL 56_817 with `run_command` schema 970; after, 56_972 and 1_125.
-    /// **`run_command` is the only row that moves, and 970 + 155 = 1_125**, so the whole delta
-    /// is this property. What the bytes buy: the one field that lets telemetry tell
-    /// `run_command "ls"` from `run_command "git reset --hard"`, plus the four words *"takes
-    /// no lock"* — the operator ruling a caller would otherwise read the property as
-    /// contradicting.
-    ///
-    /// **Ratcheted UP 2026-09-30, 56_972 → 57_150 (+178), for `edit_code`'s `reindent`
-    /// property (acf3e131).** Measured, not estimated, `tool_surface_report_lengths` on a clean
-    /// worktree at HEAD against the working tree: TOTAL 56_916 before, 57_150 after, and
-    /// **`edit_code` is the only row that moves: schema 2_001 → 2_235 (+234)**; the description
-    /// and annotation columns are identical. The budget rises +178 and the surface +234 because
-    /// the old budget had 56 of headroom. What the bytes buy: the one switch that lets a caller
-    /// say "my indentation is final". Without it `insert`/`replace` re-base the whole body onto
-    /// the target's column, so a method plus a top-level class, both written at the left margin,
-    /// nest the class inside the enclosing one. In Python that is still valid code, so nothing
-    /// reports it: pytest silently collected 48 of 54 tests in the reported incident.
-    ///
-    /// **Ratcheted UP 2026-10-08, 57_150 → 57_491 (+341), for shrink refusal on
-    /// `edit_code(replace)` and `create_file(overwrite)`.** The report test measured
-    /// 57_713 before shortening the new descriptions, then 57_491. The bytes buy
-    /// two explicit `force` switches, their size thresholds, and the separate
-    /// overwrite requirement. Removing that guidance would hide how to acknowledge
-    /// an intentional reduction; both tools now refuse instead of silently writing.
-    ///
-    /// **Ratcheted UP 2026-10-31, 57_607 → 57_688 (+81), for `grep`'s `time_budget_ms`.**
-    /// Measured by the failing `tool_surface_under_budget` itself: TOTAL 57_688 with the
-    /// property, 57_607 without. What the bytes buy: the one input that lets a caller raise
-    /// (or, in a test, zero) the walk's wall-clock budget; the description was already cut to
-    /// `Walk wall-clock ms (default 20000)` and the `default` key dropped before measuring.
-    /// Bug 731747939c0bb764.
-    ///
-    /// **Ratcheted UP 2026-10-10, 57_491 → 57_607 (+116), for the librarian param-honored
-    /// sweep's labels and `update_entry`'s `key` addressing.** Measured, not estimated:
-    /// `tool_surface_report_lengths` at the tip `f2b30bf7` reports TOTAL 57_491 (headroom 0)
-    /// with `doc` schema 17_989 and `librarian` schema 8_371; with the change, TOTAL 57_607,
-    /// `doc` 18_017 (+28) and `librarian` 8_459 (+88). **Those two rows are the only ones
-    /// that move, and 28 + 88 = 116.** What the bytes buy: `doc`'s +28 names the `key` that
-    /// addresses a row with no `id` (`entry_id`); `librarian`'s +88 is the
-    /// `<action>/<action>:` labels on `write`, `root`, `old_root`, `new_root`, `confirm` and
-    /// `limit`, which put 9 more action/key pairs under the sweep (30 → 39) and clear five of
-    /// the thirteen keys it could not read. The first draft was +239; the rewrites that only
-    /// restated a description were cut before measuring.
-    ///
-    /// **Lowered 2026-11-13, 57_688 → 57_665 (−23), returning bytes.** The `doc` schema texts
-    /// for `entry_collection`, `id_prefix` and `anchor_heading` and the `doc` description were
-    /// reworded to say that a params `append_entry` writes its section (`title`, `body` and
-    /// `anchor_heading` required) and that the id counts the frontmatter high-water mark; the
-    /// rewrite came out shorter. Measured: `tool_surface_report_lengths` reports TOTAL 57_665
-    /// (headroom 0); the `doc` row is 19_692 (description 1_625, schema 18_067), 23 below its
-    /// previous total, and no other row moves.
-    ///
-    /// **Lowered 2026-11-13, 57_665 → 57_664 (−1), returning a byte.** The `doc` schema text for
-    /// `cites` was reworded to say that each ref is written into the entry as grammar text and
-    /// that a ref into another repository needs its committed name; it came out one character
-    /// shorter (278 → 277). Measured: `tool_surface_report_lengths` reports TOTAL 57_664
-    /// (headroom 0).
-    ///
-    /// **Lowered 2026-11-17, 57_664 → 57_574 (−90), returning bytes.** The `doc` schema texts
-    /// for `id`, `src_id` and `dst_id` were reworded to say that a key or `[[key]]` is accepted
-    /// besides a 16-hex id: `id` (the replaced tail) 64 → 64 characters, `src_id` 24 → 22, `dst_id` 29 → 27.
-    /// Measured: `tool_surface_report_lengths` reports TOTAL 57_574 (headroom 0). The tip before
-    /// the change measured 57_578 (headroom 86: earlier rewordings had come out shorter without
-    /// lowering this constant), so 86 of the 90 returned bytes were headroom already free and 4
-    /// are this change; the `doc` row (19_605 → 19_601) is the only one that moves.
-    ///
-    /// **Kept 2026-11-19, 57_574, after nine `doc` actions left the advertised list.** `doc`
-    /// advertises 9 of its 18 actions in `list_tools` now (`1d1ceccbb`); the other nine and the 17 parameters only they use are
-    /// out of the advertised schema. Measured: `tool_surface_report_lengths` reports TOTAL
-    /// 57_443 (headroom 131) before and 55_008 (headroom 2_566) after, 2_435 characters
-    /// freed: 2_351 are the nine enum entries (94) plus the 17 parameters (2_257), measured
-    /// on the callable schema before the change, and 84 are hidden action names stripped
-    /// from the labels of kept parameters. **`doc` is the only row that moves: schema
-    /// 18_119 → 15_684, row 19_601 → 17_166**; descriptions (7_003) and annotations (757)
-    /// are identical. The constant is NOT lowered: the freed room is headroom for the next
-    /// project (later additions to the tool surface), not a ratchet to spend. The nine
-    /// actions stay callable: the door, the MCP call path and `codescout py` accept all 18.
-    ///
-    /// **Kept 2026-11-19, 57_574, after seven description edits and one nested property left
-    /// the advertised `doc` schema.** `DOC_TEXT_EDITS` (`src/librarian/advertised.rs`) removes
-    /// the references to hidden parameters and the clauses for hidden actions from `limit`,
-    /// `force`, `augment`, `augment.prompt` and `augment.params`, and `DOC_HIDDEN_NESTED`
-    /// removes `augment.params_path`, which `create` always refuses; all on the advertised copy
-    /// only. Measured: `tool_surface_report_lengths` reports TOTAL 53_843 (headroom 3_731),
-    /// 1_165 characters below the entry above; the `doc` schema 15_684 → 14_519, row
-    /// 17_166 → 16_001; no other row moves. The constant is NOT lowered, for the reason given
-    /// above.
+    /// Characters of authored tool text in `tools/list`, delivered on every request of every
+    /// session and re-read from the prompt cache each time. The budget bounds the payload,
+    /// not each item, because per-item caps do not bound a sum. Characters, not bytes, as for
+    /// `CLIENT_INSTRUCTIONS_CHAR_LIMIT`.
+    ///
+    /// Do not raise it to pass a red: find the bytes, for example a parameter text that explains
+    /// a pattern the model already knows (CLAUDE.md IRON LAW 7). A raise needs a harness reason,
+    /// recorded in the raising commit (`src/prompts/README.md` § *Caps follow the harness*).
+    /// `tool_surface_report_lengths` prints the per-tool table and the headroom. Text that a
+    /// measured audit keeps has its own guard: `augment_schema_does_not_restate_the_merge_rule_per_field`
+    /// and `injected_workspace_description_keeps_the_routing_clause`.
     // cap-class: NOT_A_CAP — test-only ratchet on the advertised tool surface; it bounds no runtime path
     const TOOL_SURFACE_CHAR_BUDGET: usize = 57_574;
 
@@ -7267,7 +6583,7 @@ mod tests {
     /// The same drift guard as `prompt_surfaces_reference_only_real_tools`, one directory
     /// over, for the PROBES — which were outside its population until 2026-09-08.
     ///
-    /// `scripts/file-provenance.py` answers *"which session wrote this working-tree file?"*
+    /// `bundled/file-provenance.py` answers *"which session wrote this working-tree file?"*
     /// by matching tool names in Claude Code transcripts — the positive identifier
     /// `CLAUDE.md` § *Reaching a Peer Session* sends you to when a shared-`target/` red
     /// carries no author. On 2026-09-02 `ceb5b57a` renamed the `artifact` tool to `doc`. The
@@ -7320,11 +6636,11 @@ mod tests {
 
         const PROBE_PY: &str = include_str!(concat!(
             env!("CARGO_MANIFEST_DIR"),
-            "/scripts/file-provenance.py"
+            "/bundled/file-provenance.py"
         ));
         const WRITE_TARGETS_PY: &str = include_str!(concat!(
             env!("CARGO_MANIFEST_DIR"),
-            "/scripts/write_targets.py"
+            "/bundled/write_targets.py"
         ));
         const PROBE_SH: &str = include_str!(concat!(
             env!("CARGO_MANIFEST_DIR"),
@@ -7333,8 +6649,8 @@ mod tests {
         // `write_targets.py` holds the write-tool names since CIW-10 moved the pure extraction
         // out of `file-provenance.py`, so the positive check below reads the UNION of the two.
         let surfaces: &[(&str, &str)] = &[
-            ("scripts/file-provenance.py", PROBE_PY),
-            ("scripts/write_targets.py", WRITE_TARGETS_PY),
+            ("bundled/file-provenance.py", PROBE_PY),
+            ("bundled/write_targets.py", WRITE_TARGETS_PY),
             ("tests/file-provenance.sh", PROBE_SH),
         ];
 
@@ -7373,7 +6689,7 @@ mod tests {
                 && !WRITE_TARGETS_PY.contains(&format!("mcp__codescout__{tool}"))
             {
                 problems.push(format!(
-                    "scripts/file-provenance.py and scripts/write_targets.py never name \
+                    "bundled/file-provenance.py and bundled/write_targets.py never name \
                      `mcp__codescout__{tool}`, a \
                      write-capable tool — so every write through it is invisible to the \
                      instrument built to attribute writes. This is the shape of the \
@@ -7416,8 +6732,8 @@ mod tests {
             }
         }
 
-        // BARE-NAME FORM — every module-level `*_TOOLS` constant under scripts/.
-        let scripts_dir = concat!(env!("CARGO_MANIFEST_DIR"), "/scripts");
+        // BARE-NAME FORM — every module-level `*_TOOLS` constant under scripts/ and bundled/.
+        let probe_dirs = ["scripts", "bundled"];
         let decl = regex::Regex::new(r"^[A-Z][A-Z_0-9]*_TOOLS\s*=").unwrap();
         let lit = regex::Regex::new("\"([A-Za-z][A-Za-z_0-9]*)\"").unwrap();
         let (mut blocks, mut names) = (0usize, 0usize);
@@ -7427,19 +6743,25 @@ mod tests {
         let mut successors_required: Vec<(String, usize, String)> = Vec::new();
         let mut live_in_block: Vec<(String, usize, String)> = Vec::new();
 
-        let mut entries: Vec<_> = std::fs::read_dir(scripts_dir)
-            .expect("scripts/ must exist — this gate is defined over it")
-            .filter_map(Result::ok)
-            .map(|e| e.path())
-            .filter(|p| p.extension().is_some_and(|x| x == "py"))
+        let mut entries: Vec<_> = probe_dirs
+            .iter()
+            .flat_map(|dir| {
+                std::fs::read_dir(std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join(dir))
+                    .unwrap_or_else(|e| {
+                        panic!("{dir}/ must exist — this gate is defined over it: {e}")
+                    })
+                    .filter_map(Result::ok)
+                    .map(move |e| (*dir, e.path()))
+            })
+            .filter(|(_, p)| p.extension().is_some_and(|x| x == "py"))
             .collect();
         entries.sort();
 
-        for path in entries {
+        for (dir, path) in entries {
             let Ok(body) = std::fs::read_to_string(&path) else {
                 continue;
             };
-            let file = path.file_name().unwrap().to_string_lossy().into_owned();
+            let file = format!("{dir}/{}", path.file_name().unwrap().to_string_lossy());
             let mut depth = 0i32;
             for line in body.lines() {
                 let opening = depth == 0 && decl.is_match(line);
@@ -7491,7 +6813,7 @@ mod tests {
                             names += 1;
                             if !real.contains(ident) {
                                 problems.push(format!(
-                                    "scripts/{file}: a `*_TOOLS` constant names `{ident}`, \
+                                    "{file}: a `*_TOOLS` constant names `{ident}`, \
                                      which is not a registered tool. Point it at the live \
                                      name, or mark that line `legacy -> <successor>:` if \
                                      the corpus it reads still contains the retired one."
@@ -7509,8 +6831,17 @@ mod tests {
 
         assert!(
             blocks > 0 && names > 0,
-            "scanned {blocks} `*_TOOLS` blocks and {names} bare names under scripts/ — \
+            "scanned {blocks} `*_TOOLS` blocks and {names} bare names under scripts/ and bundled/ — \
              the extraction is broken and the bare-form half would pass on nothing"
+        );
+        // The counts above sum both directories, so dropping `bundled` from `probe_dirs`
+        // would leave them green. `bundled/write_targets.py` holds `CS_WRITE_TOOLS`.
+        assert!(
+            live_in_block
+                .iter()
+                .any(|(f, _, _)| f == "bundled/write_targets.py"),
+            "no `*_TOOLS` name came from bundled/write_targets.py — the scan has stopped \
+             reading bundled/"
         );
 
         // THE POSITIVE HALF, and the one that reds on a rename. A retired name whose
@@ -7523,7 +6854,7 @@ mod tests {
                 .any(|(f, b, n)| f == file && b == block && n == succ);
             if !present {
                 problems.push(format!(
-                    "scripts/{file}: a `*_TOOLS` constant marks a name `legacy -> {succ}` \
+                    "{file}: a `*_TOOLS` constant marks a name `legacy -> {succ}` \
                      but never lists `{succ}` itself. The retired name is matched and its \
                      live successor is not, so every call through the current tool is \
                      invisible to this probe — which is the 2026-09-02 rename defect \
@@ -7532,14 +6863,14 @@ mod tests {
             }
             if !real.contains(succ.as_str()) {
                 problems.push(format!(
-                    "scripts/{file}: `legacy -> {succ}` names a successor that is not a \
+                    "{file}: `legacy -> {succ}` names a successor that is not a \
                      registered tool — the marker itself has gone stale."
                 ));
             }
         }
         assert!(
             !successors_required.is_empty(),
-            "no `legacy -> <successor>` marker found under scripts/ — the positive half \
+            "no `legacy -> <successor>` marker found under scripts/ or bundled/ — the positive half \
              has nothing to check and would pass on any amount of drift"
         );
 
@@ -8582,7 +7913,7 @@ mod tests {
     /// `docs/superpowers/plans/2026-08-27-get-guide-section-grain.md` Task 9).
     ///
     /// Scoped to topics that have opted into section grain via
-    /// `GUIDE_INDEX.declares(topic)` — `librarian` and `tracker-conventions` today — so it is
+    /// `GUIDE_INDEX.declares(topic)` — `librarian` today — so it is
     /// meaningful in Phase 1 and widens automatically as later phases land
     /// declarations on other topics.
     ///
@@ -8670,15 +8001,10 @@ mod tests {
          `serves:` declaration in that topic, or a SECTION_WAIVERS entry naming the shape and \
          saying why. An undeclared shape gets only the preamble."
         );
-        // The loop above is evidence only for the (tool, topic) pairs it judged. Name the four
+        // The loop above is evidence only for the (tool, topic) pairs it judged. Name the two
         // this gate exists for, so a router or registry change that leaves one unjudged fails
         // here instead of narrowing the gate silently.
-        for (tool, topic) in [
-            ("doc", "librarian"),
-            ("doc", "tracker-conventions"),
-            ("librarian", "librarian"),
-            ("librarian", "tracker-conventions"),
-        ] {
+        for (tool, topic) in [("doc", "librarian"), ("librarian", "librarian")] {
             assert!(
                 judged
                     .get(&(tool.to_string(), topic.to_string()))
@@ -9062,64 +8388,40 @@ mod tests {
         };
 
         // Served, not waived: accepted on the section alone.
-        assert!(served_by("tracker-conventions", "doc.get", &tracker));
-        assert!(!crate::prompts::shape_is_waived(
-            "tracker-conventions",
-            "doc.get"
-        ));
+        assert!(served_by("librarian", "doc.find", &tracker));
+        assert!(!crate::prompts::shape_is_waived("librarian", "doc.find"));
         assert!(
-            shape_is_served_or_waived("tracker-conventions", "doc.get", &tracker),
+            shape_is_served_or_waived("librarian", "doc.find", &tracker),
             "a shape a section serves needs no waiver"
-        );
-        // The same shape on a result that names no path is not served (`path~` reads the probe).
-        assert!(!served_by(
-            "tracker-conventions",
-            "doc.get",
-            &serde_json::json!({})
-        ));
-        assert!(
-            !shape_is_served_or_waived("tracker-conventions", "doc.get", &serde_json::json!({})),
-            "coverage must read the probe, not only the shape"
         );
 
         // Waived, not served: accepted on the waiver alone.
-        assert!(!served_by("tracker-conventions", "doc.graph", &tracker));
+        assert!(!served_by("librarian", "librarian.find", &tracker));
         assert!(crate::prompts::shape_is_waived(
-            "tracker-conventions",
-            "doc.graph"
+            "librarian",
+            "librarian.find"
         ));
         assert!(
-            shape_is_served_or_waived("tracker-conventions", "doc.graph", &tracker),
+            shape_is_served_or_waived("librarian", "librarian.find", &tracker),
             "a shape a waiver names needs no section"
         );
 
-        // Neither: REFUSED, on both declaring topics. This is the case that fails when the decision
-        // is forced to accept.
-        for topic in ["librarian", "tracker-conventions"] {
-            assert!(!served_by(topic, "doc.no_such_action", &tracker));
-            assert!(!crate::prompts::shape_is_waived(
-                topic,
-                "doc.no_such_action"
-            ));
-            assert!(
-                !shape_is_served_or_waived(topic, "doc.no_such_action", &tracker),
-                "a shape nothing serves and no waiver names must be refused on `{topic}`"
-            );
-        }
-
-        // A waiver naming a LONGER shape does not waive a prefix of it: `tracker-conventions` names
-        // `doc.update_entry`, and `doc.update_ent` is a substring of that.
-        assert!(crate::prompts::shape_is_waived(
-            "tracker-conventions",
-            "doc.update_entry"
-        ));
-        assert!(!served_by(
-            "tracker-conventions",
-            "doc.update_ent",
-            &tracker
+        // Neither: REFUSED. This is the case that fails when the decision is forced to accept.
+        assert!(!served_by("librarian", "doc.no_such_action", &tracker));
+        assert!(!crate::prompts::shape_is_waived(
+            "librarian",
+            "doc.no_such_action"
         ));
         assert!(
-            !shape_is_served_or_waived("tracker-conventions", "doc.update_ent", &tracker),
+            !shape_is_served_or_waived("librarian", "doc.no_such_action", &tracker),
+            "a shape nothing serves and no waiver names must be refused"
+        );
+
+        // A waiver naming a LONGER shape does not waive a prefix of it: `librarian` names
+        // `librarian.find`, and `librarian.fin` is a substring of that.
+        assert!(!served_by("librarian", "librarian.fin", &tracker));
+        assert!(
+            !shape_is_served_or_waived("librarian", "librarian.fin", &tracker),
             "a waiver that merely contains the shape as a substring must not waive it"
         );
     }
@@ -9135,17 +8437,17 @@ mod tests {
 
         judge_shape(
             "doc",
-            "tracker-conventions",
-            "doc.get",
+            "librarian",
+            "doc.find",
             &tracker,
             &mut judged,
             &mut uncovered,
         );
         assert!(uncovered.is_empty(), "served: {uncovered:?}");
         judge_shape(
-            "doc",
-            "tracker-conventions",
-            "doc.graph",
+            "librarian",
+            "librarian",
+            "librarian.find",
             &tracker,
             &mut judged,
             &mut uncovered,
@@ -9153,7 +8455,7 @@ mod tests {
         assert!(uncovered.is_empty(), "waived: {uncovered:?}");
         judge_shape(
             "doc",
-            "tracker-conventions",
+            "librarian",
             "doc.no_such_action",
             &tracker,
             &mut judged,
@@ -9165,12 +8467,17 @@ mod tests {
             "the gap must be recorded: {uncovered:?}"
         );
         assert!(
-            uncovered[0].starts_with("`doc.no_such_action` -> `tracker-conventions`"),
+            uncovered[0].starts_with("`doc.no_such_action` -> `librarian`"),
             "{uncovered:?}"
         );
         assert_eq!(
-            judged.get(&("doc".to_string(), "tracker-conventions".to_string())),
-            Some(&3),
+            judged.get(&("doc".to_string(), "librarian".to_string())),
+            Some(&2),
+            "every pair is counted, gap or not: {judged:?}"
+        );
+        assert_eq!(
+            judged.get(&("librarian".to_string(), "librarian".to_string())),
+            Some(&1),
             "every pair is counted, gap or not: {judged:?}"
         );
     }
@@ -10056,11 +9363,10 @@ mod tests {
     ///
     /// **Two caveats a reader of this gate needs, both from peer sessions on 2026-09-01.**
     ///
-    /// Its live population is **three files**: `grep -l 'serves:' src/prompts/guides/*.md`
-    /// returns `librarian.md`, since the `tracker-conventions` decomposition
-    /// `tracker-conventions.md`, and since 2026-11-10 `progressive-disclosure.md` — so the
+    /// Its live population is **two files**: `grep -l 'serves:' src/prompts/guides/*.md`
+    /// returns `librarian.md` and `progressive-disclosure.md`, so the
     /// configuration this gate refuses is still
-    /// unreachable on seven of the ten topics. Cheap to hold, and *thinly exercised*: a
+    /// unreachable on nine of the eleven `GUIDE_TOPICS`. Cheap to hold, and *thinly exercised*: a
     /// bug in the declaring path has little testing it, and a further declaring member is a
     /// deliberate act rather than something the corpus will supply. The `verified >= 1`
     /// floor below is honest about that; it is not a claim of coverage.
@@ -14133,11 +13439,11 @@ mod guide_hint_tests {
         );
     }
 
-    /// An artifact call that touches a tracker or bug file delivers the guide about
+    /// An artifact call that names a tracker path delivers the guide about
     /// tracker conventions, not the general librarian guide.
     ///
-    /// `tracker-conventions` (frontmatter, the status vocabulary,
-    /// archive-through-the-catalog) was authored, cited from prose, and wired to nothing
+    /// `tracker-conventions` (what a box is, the citation grammar, the two entry lines)
+    /// was authored, cited from prose, and wired to nothing
     /// — one of the 7 of 10 topics BL-25 found firing for nobody. Two guides serve this
     /// tool and only one is delivered per call, so the choice is made from what the call
     /// actually touched.
@@ -16499,7 +15805,7 @@ mod guide_hint_tests {
         "<!-- auto-injected get_guide('project-activation-bootstrap') subagent";
     const OPEN_WHOLE: &str =
         "<!-- auto-injected get_guide('project-activation-bootstrap') — first call";
-    const FULL_ONLY: &str = "## Phase 2";
+    const FULL_ONLY: &str = "## Verify at the bytes";
 
     async fn first_call_text(server: &CodeScoutServer, principal: Option<&str>) -> String {
         dispatch_text(
@@ -17840,7 +17146,7 @@ mod guide_hint_tests {
     /// stayed green (Gate 7 needs one live route, Gate 2 reads a frozen census).
     ///
     /// `doc` and `librarian` route here on overflow through the adapter, and are the two this
-    /// topic must NOT declare: `librarian` and `tracker-conventions` own every `doc.*` and
+    /// topic must NOT declare: `librarian` owns every `doc.*` and
     /// `librarian.*` shape, and `no_two_topics_declare_an_overlapping_shape` enforces it. Their
     /// overflow gets the preamble, or the librarian section first
     /// (`a_doc_overflow_ships_its_librarian_section_before_the_overflow_preamble`).
@@ -18000,10 +17306,10 @@ mod guide_hint_tests {
     #[tokio::test]
     async fn append_entry_receives_only_the_entry_sections_not_the_whole_librarian_guide() {
         let (_dir, server) = make_server().await;
-        // Deliberately NOT under docs/trackers/ or docs/issues/. `names_tracker_path`
+        // Deliberately NOT under docs/trackers/. `names_tracker_path`
         // (src/librarian/adapter.rs) routes a result naming such a path to the
-        // `tracker-conventions` topic instead of `librarian`, and what that topic
-        // serves for `create`/`get`/`find` is its own section set. (Measured
+        // `tracker-conventions` topic instead of `librarian`, and that topic ships whole and
+        // declares no section. (Measured
         // 2026-10-16: an `append_entry` result names no path, so it would reach
         // `librarian` either way; the fixture stays under `docs/specs/` so this
         // test measures only the librarian section it targets.)
@@ -18075,25 +17381,12 @@ mod guide_hint_tests {
     /// A declared section is still reachable after the result-based topic is spent.
     ///
     /// The two topic sources disagree for any librarian call touching
-    /// `docs/trackers/` or `docs/issues/`: `names_tracker_path` sends it to
-    /// `tracker-conventions` (which declares `path~`-qualified sections for the shapes
-    /// that route to it, and before it declared any took the whole-topic path: a
-    /// one-line pointer, its body being over `MAX_AUTO_INJECT_GUIDE_BYTES`), while
+    /// `docs/trackers/`: `names_tracker_path` sends it to
+    /// `tracker-conventions` (which declares no section, so it ships whole, once), while
     /// the call's shape is declared by a `librarian.md` section. Before the
     /// fallthrough only the first source was ever consulted, so once
     /// `tracker-conventions` was spent such calls delivered **nothing at all**
     /// and their sections were unreachable for the rest of the session.
-    ///
-    /// **Spent means every section it has for THIS shape, not the topic.** With
-    /// section grain `get` on a tracker is served `tracker-conventions` § Resume and
-    /// § Querying the first time, so the fallthrough is reached on the SECOND `get`,
-    /// which is why half 2 calls it twice.
-    ///
-    /// That is not a hypothetical: two tests above route around it explicitly,
-    /// putting their fixtures under `docs/specs/` with the comment *"a
-    /// docs/trackers/ path here would route to `tracker-conventions` ... and
-    /// starve both calls of a section-grain hint"*. This test walks into it on
-    /// purpose.
     ///
     /// Both halves are asserted together because each is monotone in a
     /// direction the other is blind to. Dropping the fallthrough leaves half 1
@@ -18109,12 +17402,8 @@ mod guide_hint_tests {
         let (_dir, server) = make_server().await;
 
         // 1 — a create under docs/trackers/ must still route to the tracker guide
-        //     first. What arrives is a SECTION of it (the topic is 59 KB, over the
-        //     auto-inject bound the harness may save to disk unread), but the
-        //     result-based topic still goes first and still claims the call. This is
-        //     the behaviour `32736ca0` bought and
-        //     `an_artifact_call_naming_a_tracker_path_delivers_the_tracker_guide`
-        //     protects; the fallthrough must not cost it.
+        //     first: the result-based topic goes first and claims the call, shipping its
+        //     whole body (`**Rests on:**` is in it, and in no librarian section).
         let created = call_tool(
             &server,
             "doc",
@@ -18128,12 +17417,10 @@ mod guide_hint_tests {
         )
         .await;
         assert!(
-            guide_blocks(&created)
-                .join("")
-                .contains("Trackers are living state"),
+            content_carries_guide_body(&created, "tracker-conventions")
+                && guide_blocks(&created).join("").contains("**Rests on:**"),
             "the result-based topic must still go first and still claim the call, with its \
-             § Tracker artifacts BODY (not a marker, which an empty section would satisfy), \
-             got: {}",
+             BODY, got: {}",
             guide_blocks(&created)
                 .join("")
                 .chars()
@@ -18146,23 +17433,10 @@ mod guide_hint_tests {
             .expect("create returns an id")
             .to_string();
 
-        // 2 — a `get` on that same tracker. The first one is claimed by the
-        //     result-based topic, which has sections for `get` on a tracker that
-        //     `create` did not spend. The SECOND finds them spent, so this call used
-        //     to deliver nothing. `artifact.get` is declared by librarian.md §
-        //     Artifact Model, which should now arrive.
-        let first_get = call_tool(&server, "doc", json!({"action": "get", "id": id})).await;
-        assert!(
-            guide_blocks(&first_get)
-                .join("")
-                .contains("A tracker that accumulates review passes by *appending*"),
-            "the first `get` of a tracker is claimed by tracker-conventions § Resume, got: {}",
-            guide_blocks(&first_get)
-                .join("")
-                .chars()
-                .take(300)
-                .collect::<String>()
-        );
+        // 2 — a `get` on that same tracker. Its result names a tracker path, so the
+        //     result-based topic is tried first and finds itself spent by the create;
+        //     this call used to deliver nothing. `artifact.get` is declared by librarian.md §
+        //     Artifact Model, which must now arrive.
         let out = call_tool(&server, "doc", json!({"action": "get", "id": id})).await;
         let guide = guide_blocks(&out).join("");
         assert!(
@@ -18179,25 +17453,19 @@ mod guide_hint_tests {
             "one topic per call — the spent pointer must not ride along again"
         );
     }
-    /// Every write the guide has sections for, and that can be routed safely, reaches its
-    /// section from a REAL `doc` call, and names the file the write landed on.
+    /// Every write to a tracker names the file it landed on, and ships the librarian's section
+    /// for its shape.
     ///
-    /// The declaration half is `guide_index::tests::tracker_write_shapes_ship_their_sections_and_only_theirs`
-    /// (`match_sections` on a hand-built result); this is the half that table cannot see —
-    /// whether the result a call really returns names the path the router reads. Until
-    /// 2026-10-17 it did not: `append_entry`, `update_entry`, `augment` and `link` answered
-    /// `{id, ...}` or the bare `"ok"`, so a `path~` declaration for them could never be chosen.
-    ///
-    /// Each step asserts text unique to the section it expects (a section is spent once per
-    /// session, so a step proves its OWN section arrived). After the first call of a shape the
-    /// topic is spent for it, and the NEXT call falls through to the librarian's section for
-    /// the same shape: the second `append_entry` pins that fallthrough (it works because
-    /// `topic_declaring` finds the librarian's unqualified declaration; see
-    /// `the_fallback_for_every_routed_write_is_the_librarians_declaration`).
-    ///
-    /// The delivered bytes of the first `append_entry` are measured here too: 16,344 B before
-    /// the sections that do not inform it were moved off, 12,928 B after (12,936 B re-measured
-    /// 2026-10-18), bounded by `MAX_AUTO_INJECT_GUIDE_BYTES` (wrapper included).
+    /// The result a write returns must name the path the router reads: until 2026-10-17
+    /// `append_entry`, `update_entry`, `augment` and `link` answered `{id, ...}` or the bare
+    /// `"ok"`, so a result-based topic could never be chosen for them. The create that makes the
+    /// tracker has already shipped the whole `tracker-conventions` guide, so each write below
+    /// finds that topic spent and falls through to the librarian's declaration for its shape
+    /// (see `the_fallback_for_every_routed_write_is_the_librarians_declaration`): the entry
+    /// section for `append_entry`, § Augmentation Lifecycle for `augment`, § Changing ONE entry
+    /// for `update_entry` and § graph for `link`, each asserted by a sentence of its body. A
+    /// session's FIRST augment is the exception, and is pinned in
+    /// `the_first_augment_of_a_session_ships_the_small_guide_and_the_second_the_librarians_section`.
     ///
     /// Mutations that must kill this: `write_target_id` returning `None` for an action (that
     /// step dies); `name_the_target` not resolving.
@@ -18210,7 +17478,8 @@ mod guide_hint_tests {
         };
         let tracker = create_tracker(&server, "docs/trackers/write-routing-probe.md").await;
 
-        // append_entry -> the entry law, from tracker-conventions and not the librarian.
+        // append_entry -> names the tracker; the topic is spent, so the librarian's section
+        // for the shape arrives.
         let out = call_tool(
             &server,
             "doc",
@@ -18223,54 +17492,16 @@ mod guide_hint_tests {
             "append_entry must name the tracker it wrote, got {:?}",
             primary(&out)
         );
-        let guide = guide_blocks(&out).join("");
-        assert!(
-            guide.contains("**Never suffix an id.**"),
-            "append_entry on a tracker must ship \u{a7} Entry ids, got {} B: {}",
-            guide.len(),
-            guide.chars().take(300).collect::<String>()
-        );
-        assert!(
-            content_carries_guide_body(&out, "tracker-conventions"),
-            "and from tracker-conventions, not the librarian"
-        );
-        assert!(
-            !guide.contains("Cite by **bare token**"),
-            "the entry law must not drag \u{a7} Citing an entry (an update_entry section) with it"
-        );
-        assert!(
-            !guide.contains("The ladder is **live body"),
-            "\u{a7} Compaction informs body edits, not append_entry"
-        );
-        let delivered: usize = guide_blocks(&out).iter().map(String::len).sum();
-        assert!(
-            delivered <= crate::tools::guide_emit::MAX_AUTO_INJECT_GUIDE_BYTES,
-            "the first append_entry delivers {delivered} B, over the auto-inject bound"
-        );
-        assert!(
-            delivered <= crate::prompts::guide_index::WRITE_CEILING_APPEND_ENTRY,
-            "the first append_entry delivers {delivered} B; measured 12,928 B on 2026-10-17, 12,936 B on 2026-10-18"
-        );
-
-        // The second append_entry: tracker-conventions is spent for this shape, so the
-        // librarian's section for the same shape arrives (the fallthrough).
-        let out = call_tool(
-            &server,
-            "doc",
-            json!({"action": "append_entry", "id": tracker, "id_prefix": "T"}),
-        )
-        .await;
         assert!(
             guide_blocks(&out)
                 .join("")
                 .contains("don't hand-maintain the table")
                 && !content_carries_guide_body(&out, "tracker-conventions"),
-            "the second append_entry falls through to librarian \u{a7} Reach for augmentation, got: {}",
+            "the first append_entry after the create falls through to the librarian, got: {}",
             render_content(&out)
         );
 
-        // augment -> the sidecar sections. It answered the bare "ok"; it now answers an object
-        // naming the tracker (ADR 2026-08-31, as every other write does).
+        // augment -> names the tracker (ADR 2026-08-31, as every other write does).
         let out = call_tool(
             &server,
             "doc",
@@ -18290,33 +17521,16 @@ mod guide_hint_tests {
             "augment must name the tracker it wrote, got {:?}",
             primary(&out)
         );
-        let guide = guide_blocks(&out).join("");
         assert!(
-            guide.contains("If an artifact is meant to carry an augmentation"),
-            "augment on a tracker must ship \u{a7} Declaring an augmentation, got {} B: {}",
-            guide.len(),
-            guide.chars().take(300).collect::<String>()
-        );
-        // The FIRST augment of a tracker is claimed by tracker-conventions, so the librarian's
-        // § Augmentation Lifecycle (the only other place `merge=true` replacing a params array
-        // is explained) arrives on the SECOND. The warning therefore has to be in the section
-        // this call does ship, or routing has delayed an anti-wipe warning: asserted here, and
-        // sized by `WRITE_CEILING_AUGMENT`.
-        assert!(
-            guide.contains("**Before you augment:")
-                && guide.contains("replaces the WHOLE collection"),
-            "the first augment of a tracker must carry the merge=true wipe warning, got {} B: {}",
-            guide.len(),
-            guide.chars().take(400).collect::<String>()
-        );
-        let augment_delivered: usize = guide_blocks(&out).iter().map(String::len).sum();
-        assert!(
-            augment_delivered <= crate::prompts::guide_index::WRITE_CEILING_AUGMENT,
-            "the first augment delivers {augment_delivered} B, over its measured ceiling"
+            guide_blocks(&out)
+                .join("")
+                .contains("Augmentation attaches a persistent prompt to any artifact.")
+                && !content_carries_guide_body(&out, "tracker-conventions"),
+            "augment after the create ships the librarian's § Augmentation Lifecycle, got: {}",
+            render_content(&out)
         );
 
-        // update_entry -> citing. The entry law was spent by the first append_entry, so what is
-        // left to ship on this call is the section only update_entry carries.
+        // update_entry -> names the tracker, and ships § Changing ONE entry.
         let out = call_tool(
             &server,
             "doc",
@@ -18353,15 +17567,15 @@ mod guide_hint_tests {
             "update_entry must name the tracker it wrote, got {:?}",
             primary(&out)
         );
-        let guide = guide_blocks(&out).join("");
         assert!(
-            guide.contains("Cite by **bare token**"),
-            "update_entry on a tracker must ship \u{a7} Citing an entry, got {} B: {}",
-            guide.len(),
-            guide.chars().take(300).collect::<String>()
+            guide_blocks(&out).join("").contains(
+                "A params patch replaces an entry collection; it does not merge into it."
+            ) && !content_carries_guide_body(&out, "tracker-conventions"),
+            "update_entry ships the librarian's § Changing ONE entry, got: {}",
+            render_content(&out)
         );
 
-        // link -> cross-linking, and the path named is the SOURCE the link was written on.
+        // link -> the path named is the SOURCE the link was written on.
         let other = primary(
             &call_tool(
                 &server,
@@ -18393,12 +17607,13 @@ mod guide_hint_tests {
             "link must name the artifact it wrote on, got {:?}",
             primary(&out)
         );
-        let guide = guide_blocks(&out).join("");
         assert!(
-            guide.contains("**Cite by ID in prose.**"),
-            "link from a tracker must ship \u{a7} Cross-linking, got {} B: {}",
-            guide.len(),
-            guide.chars().take(300).collect::<String>()
+            guide_blocks(&out)
+                .join("")
+                .contains("Returns BFS traversal of linked artifacts up to `depth`")
+                && !content_carries_guide_body(&out, "tracker-conventions"),
+            "link ships the librarian's § doc(action=\"graph\") — Relationship Map, got: {}",
+            render_content(&out)
         );
 
         // Control: the same link written FROM a spec names the spec and is not claimed.
@@ -18419,14 +17634,66 @@ mod guide_hint_tests {
         assert!(!content_carries_guide_body(&out, "tracker-conventions"));
     }
 
+    /// The accepted cost of an undeclared `tracker-conventions`: a session's FIRST augment of a
+    /// tracker is claimed by that small guide, so the librarian's § Augmentation Lifecycle waits
+    /// for the SECOND augment. The tracker is made without a guide block (a direct `Tool::call`),
+    /// so the augment is the session's first tracker-path call; `augment` itself reports
+    /// `entries_removed` and a warning after a shrinking `merge=true` write.
+    #[tokio::test]
+    async fn the_first_augment_of_a_session_ships_the_small_guide_and_the_second_the_librarians_section(
+    ) {
+        let lifecycle = "Augmentation attaches a persistent prompt to any artifact.";
+        let (_dir, server) = make_server().await;
+        let ctx = shared_ctx(&server);
+        warm_ledger(&ctx);
+        let created = tool_by_name(&server, "doc")
+            .call(
+                json!({
+                    "action": "create",
+                    "rel_path": "docs/trackers/first-augment-probe.md",
+                    "kind": "tracker",
+                    "title": "first augment probe",
+                    "body": "fixture body\n\n## Template for new entries\n\nboilerplate\n",
+                    "extra": {"entry_prefix": "T"}
+                }),
+                &ctx,
+            )
+            .await
+            .unwrap();
+        let id = created["id"]
+            .as_str()
+            .expect("create returns an id")
+            .to_string();
+        let augment = json!({
+            "action": "augment",
+            "id": id,
+            "augment": {"prompt": "probe", "entry_collection": "tasks", "params": {"tasks": []}}
+        });
+
+        let first = call_tool(&server, "doc", augment.clone()).await;
+        assert!(
+            content_carries_guide_body(&first, "tracker-conventions")
+                && !guide_blocks(&first).join("").contains(lifecycle),
+            "the first augment of a session ships the small guide, not § Augmentation \
+             Lifecycle, got: {}",
+            render_content(&first)
+        );
+        let second = call_tool(&server, "doc", augment).await;
+        assert!(
+            guide_blocks(&second).join("").contains(lifecycle)
+                && !content_carries_guide_body(&second, "tracker-conventions"),
+            "the second augment ships the librarian's § Augmentation Lifecycle, got: {}",
+            render_content(&second)
+        );
+    }
+
     /// Every routed write has the LIBRARIAN's unqualified declaration as the fallthrough topic.
     ///
     /// `emit_guide_sections` tries the result's topic first and, when that ships nothing (spent),
     /// the topic `GuideIndex::topic_declaring` names for the call's selector. That function takes
     /// the FIRST declaring topic in `BTreeMap` order, so "the fallback is the librarian" holds
-    /// because `librarian` sorts before `tracker-conventions` and no other topic declares these
-    /// shapes unqualified — an accident of two names. Renaming either topic would flip it and
-    /// nothing else would notice. Pinned per shape, for the anti-wipe shape too (`doc.update`).
+    /// because `librarian` is the only topic that declares these shapes. Pinned per shape, for
+    /// the anti-wipe shape too (`doc.update`).
     #[test]
     fn the_fallback_for_every_routed_write_is_the_librarians_declaration() {
         use crate::prompts::guide_index::GUIDE_INDEX;
@@ -18444,10 +17711,6 @@ mod guide_hint_tests {
                  would now be served another topic's section"
             );
         }
-        assert!(
-            "librarian" < "tracker-conventions",
-            "topic_declaring resolves by BTreeMap order; the librarian must sort first"
-        );
     }
 
     /// A status-changing `update` keeps routing to the librarian, so its anti-wipe sections
@@ -18704,61 +17967,44 @@ mod guide_hint_tests {
         );
     }
 
-    /// The first call of each shape that routes to `tracker-conventions` ships a
-    /// section of it, with the section's BODY, and never the pointer the whole-topic
-    /// path sent while the guide was over the auto-inject bound.
+    /// The first tracker-path call of a session ships the whole `tracker-conventions` guide, once.
     ///
-    /// This is the residual of the parent bug
-    /// (`docs/issues/archive/2026-08-31-a-served-section-can-be-unreachable-via-topic-routing.md`):
-    /// a session's first tracker-path call used to ship the whole guide, then a pointer.
-    /// Driven through real `doc` calls, because what routes to the topic is the
-    /// RESULT's content and a `match_sections` probe bypasses exactly that gate.
-    ///
-    /// Each step asserts body text unique to the section it expects, and the three
-    /// steps are chosen so every one finds the previous steps' sections spent — so a
-    /// step that passes proves its OWN section arrived, not a repeat:
-    ///   1. `create` under `docs/trackers/` → Tracker artifacts, Declaring a ledger, Make the
-    ///      tracker guarded
-    ///   2. `get` of that tracker            → A `## Resume` states its own currency, Querying
-    ///   3. `find` of trackers               → nothing new (Querying was spent by the get)
-    ///
-    /// A bug file's create, get and find are not among the shapes: its procedure is the
-    /// repo's bug template, so those calls route to `librarian`
-    /// (`a_bug_file_is_not_routed_to_tracker_conventions` below).
+    /// The guide declares no section and is far under the auto-inject bound, so the call whose
+    /// result names a `docs/trackers/` path ships its whole body in one block, never a pointer
+    /// and never a slice. Driven through real `doc` calls, because what routes to the topic is the
+    /// RESULT's content and a `match_sections` probe bypasses exactly that gate. The next call on
+    /// the same tracker finds the topic spent and falls through to the librarian's section for
+    /// its shape. A ledger that an older build stamped with a section key of this topic is
+    /// not "spent": the bare topic is what retires it.
     #[tokio::test]
-    async fn the_first_call_of_each_routed_shape_ships_a_tracker_conventions_section() {
-        let (_dir, server) = make_server().await;
-        let pointer = "NOT auto-injected";
+    async fn the_first_tracker_path_call_ships_the_whole_small_guide_once() {
+        let whole = crate::prompts::topic_body("tracker-conventions").unwrap();
+        let create = json!({
+            "action": "create",
+            "rel_path": "docs/trackers/whole-guide-probe.md",
+            "kind": "tracker",
+            "title": "whole guide probe",
+            "body": "probe body"
+        });
 
-        let created = call_tool(
-            &server,
-            "doc",
-            json!({
-                "action": "create",
-                "rel_path": "docs/trackers/section-grain-probe.md",
-                "kind": "tracker",
-                "title": "section grain probe",
-                "body": "probe body"
-            }),
-        )
-        .await;
+        let (_dir, server) = make_server().await;
+        let created = call_tool(&server, "doc", create.clone()).await;
         let guide = guide_blocks(&created).join("");
-        for want in [
-            "Trackers are living state",
-            "A **ledger** owns an id namespace",
-            "**Declare `entry_prefix`.**",
-        ] {
-            assert!(
-                guide.contains(want),
-                "create under docs/trackers/ must ship `{want}`, got {} B: {}",
-                guide.len(),
-                guide.chars().take(300).collect::<String>()
-            );
-        }
-        assert!(!guide.contains(pointer), "a section set is not a pointer");
         assert!(
-            !guide.contains("Never suffix an id"),
-            "the whole guide must not ship on a create"
+            content_carries_guide_body(&created, "tracker-conventions"),
+            "the first tracker-path call must carry the guide block, got {} B: {}",
+            guide.len(),
+            guide.chars().take(300).collect::<String>()
+        );
+        assert!(
+            guide.contains(whole.trim()),
+            "and the whole body, got {} B of a {} B guide",
+            guide.len(),
+            whole.len()
+        );
+        assert!(
+            !guide.contains("NOT auto-injected"),
+            "a body is not a pointer"
         );
         let id = serde_json::from_str::<Value>(&created[0].as_text().unwrap().text)
             .expect("primary block is JSON")["id"]
@@ -18768,51 +18014,51 @@ mod guide_hint_tests {
 
         let got = call_tool(&server, "doc", json!({"action": "get", "id": id})).await;
         let guide = guide_blocks(&got).join("");
-        for want in [
-            "A tracker that accumulates review passes by *appending*",
-            "The canonical",
-        ] {
-            assert!(
-                guide.contains(want),
-                "get of a tracker must ship `{want}`, got {} B: {}",
-                guide.len(),
-                guide.chars().take(300).collect::<String>()
-            );
-        }
         assert!(
-            !guide.contains("Trackers are living state"),
-            "\u{a7} Tracker artifacts was spent by the create and must not ship again"
+            !content_carries_guide_body(&got, "tracker-conventions"),
+            "the spent topic must not ship again, got {} B: {}",
+            guide.len(),
+            guide.chars().take(300).collect::<String>()
+        );
+        assert!(
+            content_carries_guide_body(&got, "librarian")
+                && guide.contains("Every artifact is a markdown file with YAML frontmatter"),
+            "and the librarian's § Artifact Model arrives instead, got {} B: {}",
+            guide.len(),
+            guide.chars().take(300).collect::<String>()
         );
 
-        // `get` of a tracker served § Querying too (it declares both `doc.get` and `doc.find`
-        // on a tracker), so the `find` finds it spent and ships it no more.
-        let found = call_tool(&server, "doc", json!({"action": "find", "kind": "tracker"})).await;
-        let guide = guide_blocks(&found).join("");
+        // A stamp of a section key (an older build's ledger) does not retire the topic.
+        let (_dir, seeded) = make_server().await;
+        seeded
+            .live_ledger()
+            .lock()
+            .insert("tracker-conventions#Entry ids".to_string());
+        let created = call_tool(&seeded, "doc", create).await;
         assert!(
-            !guide.contains("The canonical"),
-            "\u{a7} Querying was spent by the get and must not ship again"
+            content_carries_guide_body(&created, "tracker-conventions")
+                && guide_blocks(&created).join("").contains(whole.trim()),
+            "a ledger stamped `tracker-conventions#Entry ids` must still deliver the whole topic, \
+             got: {}",
+            guide_blocks(&created)
+                .join("")
+                .chars()
+                .take(300)
+                .collect::<String>()
         );
-        assert!(!guide.contains(pointer));
     }
-    /// Archiving through `doc(action="move")` ships the `tracker-conventions` sections that
-    /// describe that flow, for a tracker. A bug file's move ships none of them: its procedure
-    /// is the repo's bug template, which points at the guide for the sweep.
-    ///
-    /// `move` answers `old_abs_path`/`new_abs_path` and no `abs_path`, so before the router
-    /// scanned those keys the call routed to `librarian` and these sections -- stage both
-    /// halves, re-point the citations -- were declared nowhere and reached nobody.
-    /// Driven through real `doc` calls because what routes is the RESULT's content, which a
-    /// `match_sections` probe bypasses.
-    ///
-    /// Two deliveries are asserted separately, because they come from different topics at
-    /// different times: the FIRST destructive `doc.move` of a session is held BEFORE it runs
-    /// and served `librarian` § Archiving / Moving Trackers (input-derivable, so the gate
-    /// cannot see the result); the identical re-issue executes and ships the
-    /// `tracker-conventions` sections the result's paths select. Each tracker case gets a
-    /// fresh server, since sections already spent in a session are not served again.
-    /// docs/trackers/ledgers/bugs/2026-11-22-tracker-conventions-sections-that-a-write-needs-are-declared.md
+    /// Archiving through `doc(action="move")`: the first destructive move of a session is held
+    /// BEFORE it runs and served `librarian` § Archiving / Moving Trackers (input-derivable, so
+    /// the gate cannot see the result); the identical re-issue executes. A tracker's executed
+    /// move ships no more than the whole `tracker-conventions` guide, which its create already
+    /// shipped, and a bug file's three calls ship none of it: its procedure is the repo's bug
+    /// template. Driven through real `doc` calls because what routes is the RESULT's content.
+    /// A move that is a session's first tracker-path call ships the whole guide, once.
     #[tokio::test]
-    async fn moving_a_tracker_ships_the_archive_sections_and_a_bug_file_ships_none() {
+    async fn moving_a_tracker_ships_at_most_the_whole_guide_and_a_bug_file_none() {
+        let whole = crate::prompts::topic_body("tracker-conventions").unwrap();
+        let guide_marker = "<!-- auto-injected get_guide('tracker-conventions')";
+
         /// `(guide text served with the hold, guide text served after the executed move,
         /// text of the create call's guide)`.
         async fn create_then_move(kind: &str, from: &str, to: &str) -> (String, String, String) {
@@ -18859,28 +18105,8 @@ mod guide_hint_tests {
             )
         }
 
-        fn assert_ships(guide: &str, what: &str, wants: &[&str]) {
-            for want in wants {
-                assert!(
-                    guide.contains(want),
-                    "{what} must ship `{want}`, got {} B: {}",
-                    guide.len(),
-                    guide.chars().take(300).collect::<String>()
-                );
-            }
-            assert!(
-                !guide.contains("NOT auto-injected"),
-                "{what}: a section set is not a pointer"
-            );
-            assert!(
-                !guide.contains("Never suffix an id"),
-                "{what}: the whole guide must not ship"
-            );
-        }
-
-        // The hold serves `librarian`, never a tracker-conventions section.
+        // The hold serves `librarian`, never `tracker-conventions`.
         let librarian_hold = "**Stage both halves: `git add -- <old> <new>`";
-        let tracker_stage = "**And stage BOTH halves of the move together";
 
         let (held, after, created) = create_then_move(
             "bug",
@@ -18888,50 +18114,81 @@ mod guide_hint_tests {
             "docs/issues/archive/2026-10-16-archive-probe.md",
         )
         .await;
-        assert_ships(&held, "the hold of a bug move", &[librarian_hold]);
+        assert!(
+            held.contains(librarian_hold),
+            "the hold of a bug move must ship the librarian's staging rule, got {} B: {}",
+            held.len(),
+            held.chars().take(300).collect::<String>()
+        );
         // A bug file's procedure is the repo's bug template: neither its create nor its move
-        // routes to `tracker-conventions`, so no section of it ships on any of the three calls.
+        // routes to `tracker-conventions`, so none of it ships on any of the three calls.
         for (what, text) in [
             ("create", &created),
             ("hold", &held),
             ("executed move", &after),
         ] {
-            for marker in [tracker_stage, "Trackers are living state"] {
-                assert!(
-                    !text.contains(marker),
-                    "a bug file's {what} must not ship `{marker}`"
-                );
-            }
+            assert!(
+                !text.contains(guide_marker),
+                "a bug file's {what} must not ship tracker-conventions"
+            );
         }
 
-        let (held, after, _) = create_then_move(
+        let (held, after, created) = create_then_move(
             "tracker",
             "docs/trackers/archive-probe.md",
             "docs/trackers/archive/archive-probe.md",
         )
         .await;
-        assert_ships(&held, "the hold of a tracker move", &[librarian_hold]);
-        assert_ships(
-            &after,
-            "the executed move of a tracker",
-            &[
-                // one distinctive sentence per section, in document order
-                "Archive through the catalog",
-                tracker_stage,
-                "**Then re-point the citations, in the same commit as the move",
-                "**Verifying the sweep afterward needs a different pattern",
-                "sees BOTH forms, and tells you which is",
-                "Be precise about *why* a green run proves nothing here",
-            ],
+        assert!(
+            created.contains(guide_marker),
+            "a tracker's create ships the guide"
         );
         assert!(
-            !after.contains(librarian_hold),
-            "the librarian section was spent at the hold and must not repeat"
+            held.contains(librarian_hold) && !held.contains(guide_marker),
+            "the hold of a tracker move serves the librarian, got {} B: {}",
+            held.len(),
+            held.chars().take(300).collect::<String>()
         );
-        // Its lead instruction is `doc.update`, the call that needs it; it stays pull-only.
         assert!(
-            !after.contains("preferred path is in-place archival"),
-            "\u{a7} Archiving a tracker is waived and must not ship after a move"
+            after.len() <= whole.len(),
+            "the executed move of a tracker ships {} B, more than the whole {} B guide",
+            after.len(),
+            whole.len()
+        );
+        assert!(
+            !after.contains(librarian_hold) && !after.contains(guide_marker),
+            "the librarian section was spent at the hold and the guide at the create"
+        );
+
+        // A session whose first tracker-path call is the move: the create names no tracker
+        // path, so the guide is unspent and the executed move ships it, whole and once.
+        let (held, after, created) = create_then_move(
+            "spec",
+            "docs/specs/archive-probe.md",
+            "docs/trackers/archive/archive-probe.md",
+        )
+        .await;
+        assert!(
+            !created.contains(guide_marker),
+            "premise: a spec outside docs/trackers/ ships no tracker guide, got {} B",
+            created.len()
+        );
+        assert!(
+            held.contains(librarian_hold),
+            "premise: the hold serves the librarian, got {} B: {}",
+            held.len(),
+            held.chars().take(300).collect::<String>()
+        );
+        assert!(
+            after.contains(guide_marker) && after.contains(whole.trim()),
+            "the executed move into docs/trackers/ ships the whole guide, got {} B: {}",
+            after.len(),
+            after.chars().take(300).collect::<String>()
+        );
+        assert_eq!(
+            after.matches(guide_marker).count(),
+            1,
+            "the guide ships once, not per path in the result"
         );
     }
     /// A bug file's create, get and find ship nothing from `tracker-conventions`. The guide holds
@@ -18961,141 +18218,16 @@ mod guide_hint_tests {
         let got = call_tool(&server, "doc", json!({"action": "get", "id": id})).await;
         let found = call_tool(&server, "doc", json!({"action": "find", "kind": "bug"})).await;
         for (what, blocks) in [("create", &created), ("get", &got), ("find", &found)] {
-            let guide = guide_blocks(blocks).join("");
-            for marker in [
-                "Trackers are living state",
-                "A **ledger** owns an id namespace",
-                "The canonical",
-            ] {
-                assert!(
-                    !guide.contains(marker),
-                    "a bug file's {what} must not ship tracker-conventions text `{marker}`, got {} B: {}",
-                    guide.len(),
-                    guide.chars().take(300).collect::<String>()
-                );
-            }
-        }
-    }
-
-    /// The WORST-CASE `doc.move` delivery has its own byte budget, separate from the p50
-    /// session's.
-    ///
-    /// Archiving a tracker is the largest real draw of any single `doc` call: the hold
-    /// serves `librarian` § Archiving / Moving Trackers before the move runs, and the
-    /// re-issue then ships six `tracker-conventions` sections selected by the result's
-    /// paths. (A bug file's move ships none of them: see
-    /// `moving_a_tracker_ships_the_archive_sections_and_a_bug_file_ships_none`.) The p50
-    /// fixture cannot carry it: its `move` goes `docs/specs/` to
-    /// `docs/specs/`, which names no tracked path, and a p50 session does not archive trackers,
-    /// so folding a rare worst case into it would either raise its derived ceiling (a spec
-    /// amendment, and these budgets only move down) or hide a regression in the common
-    /// case behind the slack the rare one needs. Two populations, two ceilings.
-    ///
-    /// Counts every block after the primary on BOTH `move` calls (the hold and the
-    /// executed re-issue), in an identified session, which is the one that pays both. The
-    /// create that makes the target file is not counted: its sections are another shape's
-    /// and are disjoint from these (the move test above asserts they do not repeat).
-    ///
-    /// Same discipline as the p50 ceiling: the number is MEASURED, set a fixed margin
-    /// above, and raising it is a decision, not a fix; when it fires, shrink or split a
-    /// section. The fixture root must not reach the counted bytes (asserted), so the total
-    /// is a property of the guides and not of this machine's temp path.
-    /// docs/issues/2026-10-17-p50-emission-budget-fixture-never-archives-a-bug-file-so-the-largest-doc-move-delivery-is-unbudgeted.md
-    #[tokio::test]
-    async fn a_tracker_archive_move_stays_under_its_own_emission_byte_ceiling() {
-        // MEASURED 2026-10-17: 13,758 B (hold 2,271 B + executed 11,487 B), read from this
-        // test's own failure message at ceiling 0, plus the same 128 B margin the p50
-        // ceiling carries over its measurement. Not derived from section sizes: the six
-        // sections sum to about 9.6 KB and the rest is block wrappers and the librarian
-        // hold, which is why it is read off a run. Never raise it to fit.
-        //
-        // RE-MEASURED 2026-10-18 (throwaway `eprintln!`): 13,783 B (hold 2,290 B + executed
-        // 11,493 B), margin 103 B against the 13,886 B ceiling below. 25 B over the figure
-        // above: 18 B drifted before the block-seam fix, 7 B from it (`trailing_block`;
-        // with the prefix reverted the same run read 13,776 B = hold 2,289 + executed
-        // 11,487). The ceiling is unchanged.
-        // RE-MEASURED 2026-11-11, after the bug-file sections left `tracker-conventions` and a
-        // bug file's move stopped routing to it. The test now archives a TRACKER, the move that
-        // still ships the six sweep sections: 7,060 B (hold 2,336 B + executed 4,724 B), read
-        // from this test's own failure message at ceiling 0, plus the same 128 B margin. Down
-        // from 13,886 B: the sections are shorter and a bug file's move ships none of them.
-        const CEILING: usize = 7_188;
-
-        let (dir, server) = make_server().await;
-        let created = call_tool(
-            &server,
-            "doc",
-            json!({
-                "action": "create",
-                "rel_path": "docs/trackers/2026-10-17-budget-probe.md",
-                "kind": "tracker",
-                "title": "archive budget probe",
-                "body": "probe body"
-            }),
-        )
-        .await;
-        let id = serde_json::from_str::<Value>(&created[0].as_text().unwrap().text)
-            .expect("primary block is JSON")["id"]
-            .as_str()
-            .expect("create returns an id")
-            .to_string();
-        let move_call = json!({
-            "action": "move", "id": id,
-            "new_rel_path": "docs/trackers/archive/2026-10-17-budget-probe.md"
-        });
-
-        let held = call_tool(&server, "doc", move_call.clone()).await;
-        let first: Value =
-            serde_json::from_str(&held[0].as_text().unwrap().text).expect("primary is JSON");
-        assert_eq!(
-            first.get("executed"),
-            Some(&json!(false)),
-            "premise: the first destructive doc.move is held, got {first}"
-        );
-        let moved = call_tool_checked(&server, "doc", move_call, "move").await;
-
-        let (held_blocks, moved_blocks) = (guide_blocks(&held), guide_blocks(&moved));
-        let (held_bytes, moved_bytes): (usize, usize) = (
-            held_blocks.iter().map(String::len).sum(),
-            moved_blocks.iter().map(String::len).sum(),
-        );
-        let total = held_bytes + moved_bytes;
-
-        let root = dir.path().to_string_lossy().into_owned();
-        for b in held_blocks.iter().chain(&moved_blocks) {
             assert!(
-                !b.contains(&root),
-                "a counted block carries the fixture root, so the total would measure this \
-                 machine's temp path: {}",
-                b.chars().take(200).collect::<String>()
+                !content_carries_guide_body(blocks, "tracker-conventions"),
+                "a bug file's {what} must not ship tracker-conventions, got: {}",
+                guide_blocks(blocks)
+                    .join("")
+                    .chars()
+                    .take(300)
+                    .collect::<String>()
             );
         }
-        // Non-vacuity, in the payload: a vanished section lowers the total, so a byte
-        // count alone moves the safe way when content disappears.
-        let all = held_blocks
-            .iter()
-            .chain(&moved_blocks)
-            .cloned()
-            .collect::<String>();
-        for want in [
-            "**Stage both halves: `git add -- <old> <new>`",
-            "**And stage BOTH halves of the move together",
-            "**Then re-point the citations, in the same commit as the move",
-            "**Verifying the sweep afterward needs a different pattern",
-            "sees BOTH forms, and tells you which is",
-            "Be precise about *why* a green run proves nothing here",
-        ] {
-            assert!(all.contains(want), "the worst case must ship `{want}`");
-        }
-
-        assert!(
-            total <= CEILING,
-            "a tracker-archive move emitted {total} B after the primary (hold {held_bytes} B + \
-             executed {moved_bytes} B), ceiling {CEILING} B, margin {} B. Raising CEILING is \
-             a decision, not a fix: shrink or split a `doc.move` section in \
-             tracker-conventions or librarian, or narrow a `serves:` declaration.",
-            CEILING.saturating_sub(total)
-        );
     }
 
     /// A real `doc(action="list_stale")` against an augmented tracker is served the
@@ -19177,97 +18309,6 @@ mod guide_hint_tests {
                 .take(200)
                 .collect::<String>()
         );
-    }
-
-    /// A guide too large to auto-inject is delivered by SECTION, never whole, and the
-    /// bare topic is stamped only by a deliberate explicit fetch.
-    ///
-    /// The harness may save an oversized tool result to disk and show the model
-    /// only a ~2 KB preview of block 0; the guide is always a later block, so a
-    /// 59 KB `tracker-conventions` shipped whole could be marked delivered while
-    /// the model never saw a byte of it
-    /// (`docs/issues/archive/2026-09-24-a-guide-in-a-result-the-harness-saves-to-disk-is-marked-delivered-unread.md`).
-    /// Until `tracker-conventions` declared `serves:` sections this was the pointer
-    /// path end to end; that path now has no live guide to run on and is pinned by
-    /// `guide_emit::tests::an_oversize_whole_topic_guide_ships_a_pointer_and_does_not_stamp_the_topic`
-    /// with a small bound.
-    ///
-    /// Asserted on the LEDGER as well as the blocks: a response-shape check alone
-    /// is satisfied by a block that is stamped and then dropped by the client.
-    /// The explicit fetch is asserted too: `get_guide` must still return the full
-    /// body, and stamping on that deliberate read is what retires the topic.
-    ///
-    /// Positive twin (a small whole-topic guide still ships whole and stamps):
-    /// `guide_emit::tests::a_non_declaring_topic_ships_whole_and_stamps_the_bare_topic`.
-    #[tokio::test]
-    async fn an_oversize_guide_ships_sections_not_its_body_and_only_an_explicit_fetch_stamps_the_topic(
-    ) {
-        let (_dir, server) = make_server().await;
-        let ledger = server.live_ledger();
-
-        let created = call_tool(
-            &server,
-            "doc",
-            json!({
-                "action": "create",
-                "rel_path": "docs/trackers/oversize-pointer-probe.md",
-                "kind": "tracker",
-                "title": "oversize pointer probe",
-                "body": "probe body"
-            }),
-        )
-        .await;
-
-        // The corpus has no oversize NON-declaring topic left, so the pointer path
-        // itself is pinned in `guide_emit::tests`, driven with a small bound. What
-        // this asserts is the half only a live server can: the 59 KB guide is not
-        // shipped whole, and shipping its sections does not stamp the bare topic.
-        let guide = guide_blocks(&created).join("");
-        assert!(
-            guide.len() < crate::tools::guide_emit::MAX_AUTO_INJECT_GUIDE_BYTES,
-            "a section set must stay under the auto-inject bound, got {} B",
-            guide.len()
-        );
-        assert!(
-            !guide.contains("Never suffix an id"),
-            "a create must not ship the guide's whole body (§ Entry ids is in it)"
-        );
-        let hint = extract_hint(&created).unwrap_or_default();
-        assert!(
-            hint.contains("Section(s) of 'tracker-conventions'")
-                && !hint.contains("do not re-call"),
-            "the _guide_hint must say a slice shipped, not the full guide, got: {hint}"
-        );
-        assert!(
-            !ledger.lock().contains("tracker-conventions"),
-            "a section delivery must not stamp the BARE topic — that stamp means the model \
-             has the whole guide and is what suppresses the rest of it for the session"
-        );
-        assert!(
-            ledger
-                .lock()
-                .contains("tracker-conventions#Tracker artifacts (docs/trackers/)"),
-            "each delivered section is stamped under its own key"
-        );
-
-        // An explicit fetch returns the whole body, and that deliberate read is what
-        // stamps the topic.
-        let fetched = call_tool(
-            &server,
-            "get_guide",
-            json!({"topic": "tracker-conventions"}),
-        )
-        .await;
-        let fetched_len: usize = fetched
-            .iter()
-            .filter_map(|c| c.as_text())
-            .map(|t| t.text.len())
-            .sum();
-        assert!(
-            fetched_len > crate::tools::guide_emit::MAX_AUTO_INJECT_GUIDE_BYTES,
-            "an explicit get_guide must still return the full body, got {fetched_len} B"
-        );
-        assert!(ledger.lock().contains("tracker-conventions"));
     }
 
     /// A call that delivers nothing must not refresh the stamps it did not use.

@@ -106,9 +106,10 @@ echo "== the codescout adapter degrades open"
 # The adapter runs for every commit of every session. A missing core must not refuse the commit.
 AD="$TMP/adapter"
 mkdir -p "$AD"
-for f in prepare-commit-msg-session-id.sh publish-identity.sh publish-identity.py session_context.py; do
+for f in prepare-commit-msg-session-id.sh publish-identity.sh publish-identity.py; do
     cp "$ROOT/scripts/$f" "$AD/$f"
 done
+cp "$ROOT/bundled/session_context.py" "$AD/session_context.py"
 git init -q -b main "$TMP/repo"
 printf 'subject\n\nbody\n' > "$TMP/msg"
 (cd "$TMP/repo" && env -u CODEX_SESSION_ID -u CODEX_THREAD_ID -u CODESCOUT_CONTEXT_FILE \

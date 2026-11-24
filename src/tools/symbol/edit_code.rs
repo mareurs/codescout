@@ -159,7 +159,7 @@ impl Tool for EditCode {
                 "body": {
                     "type": "string",
                     "description": format!(
-                        "{} 'replace': the new symbol body. 'insert': the code to insert. Spelled `body`. \
+                        "{} 'replace': the new symbol body. 'insert': the code to insert. \
              Not read by 'rename' or 'remove'.",
                         required_for(BODY_REQUIRED_ACTIONS)
                     )
@@ -167,7 +167,7 @@ impl Tool for EditCode {
                 "attributes": {
                     "type": "array",
                     "items": { "type": "string" },
-                    "description": "replace only: explicit outer-attribute list. When supplied, replaces ALL existing outer #[...] attributes (and any doc comments captured in the symbol's lead region) with exactly this list. Use [] to drop all attributes. Omit to keep the default preserve-when-body-has-no-leading-attribute heuristic. Each entry should be a complete attribute string, indented to match the symbol's column (e.g. \"    #[tokio::test]\")."
+                    "description": "replace only: the exact outer-attribute list (doc comments in the symbol's lead region included) that replaces every existing one; [] drops them all. Omit it to keep them, unless `body` starts with its own. Each entry is a full attribute line, indented to the symbol's column (e.g. \"    #[tokio::test]\")."
                 },
                 "position": {
                     "type": "string",
@@ -185,7 +185,7 @@ impl Tool for EditCode {
                 },
                 "at_line": {
                     "type": "integer",
-                    "description": "Tie-breaker for two symbols whose name_path is byte-identical — two inherent impl-blocks for one type, or two #[cfg]-gated definitions of the same item. Reach for a more specific name_path FIRST; this is only for the case where no more specific name exists. Pass any 1-based line inside the one you mean, as symbols() prints it (declaration, body, or end all work). The ambiguity error lists each candidate's span for exactly this purpose. Ignored when the name already resolves to one symbol."
+                    "description": "Tie-breaker when two symbols share a byte-identical name_path (two impl blocks for one type, two #[cfg] variants) and no more specific name exists: any 1-based line inside the one you mean, as symbols() prints it. The ambiguity error lists each candidate's span. Ignored when the name resolves to one symbol."
                 }
             }
         })

@@ -43,7 +43,19 @@ class FakeCodescout(types.ModuleType):
         fake = self
         self.body = BODY
         self.entry_kind = "bug"
-        self.rows = [{"id": "e1", "abs_path": f"/repo/{BOX_DIR}/{KEY}.md", "title": "a bug"}]
+        # The row of a project-scope `doc find` (the derived read): a key and a path relative to the
+        # checkout, no `id` and no `abs_path`.
+        self.rows = [
+            {
+                "key": KEY,
+                "kind": "entry",
+                "rel_path": f"{BOX_DIR}/{KEY}.md",
+                "status": "open",
+                "title": "a bug",
+                "updated_at": 1,
+            }
+        ]
+        self.gets = []
         self.finds = []
         self.edits = []
         self.patch_ids = {
@@ -58,9 +70,16 @@ class FakeCodescout(types.ModuleType):
             def find_iter(self, *, page=200, **filters):
                 fake.finds.append(filters)
                 tail = filters["filter"]["rel_path"]["contains"]
-                return iter([r for r in fake.rows if r["abs_path"].endswith(tail)])
+                return iter(
+                    [
+                        r
+                        for r in fake.rows
+                        if tail in (r.get("abs_path") or r.get("rel_path") or "")
+                    ]
+                )
 
             def get(self, **args):
+                fake.gets.append(args)
                 return {"id": args["id"], "extra": {"entry_kind": fake.entry_kind}, "body": fake.body}
 
         class Box:
@@ -80,7 +99,9 @@ class FakeCodescout(types.ModuleType):
 
         class Git:
             def patch_id(self, sha):
-                found = fake.patch_ids[sha]
+                found = fake.patch_ids.get(sha)
+                if found is None:
+                    raise fake.CodescoutError(f"{sha} does not name a commit")
                 if isinstance(found, Exception):
                     raise found
                 return found
@@ -118,6 +139,110 @@ def test_the_first_run_appends_the_section_after_the_last_line(world, monkeypatc
     assert (code, out) == (0, KEY + "\n")
     assert [e[0] for e in world.edits] == [KEY]
     assert world.body == BODY + "\n" + section((SHA_A, PID_A)) + "\n"
+
+def test_a_derived_row_with_a_key_and_no_id_or_abs_path_finds_the_entry(world, monkeypatch, capsys):
+    # The shape that the real helper returns for a project-scope find. A fake that answered with an
+    # `id` and an `abs_path` let the verb refuse every entry of the box and stay green.
+    assert set(world.rows[0]) == {"key", "kind", "rel_path", "status", "title", "updated_at"}
+    code, out = run(world, monkeypatch, capsys, KEY, "a1")
+    assert (code, out) == (0, KEY + "\n")
+    assert world.gets == [{"id": KEY, "full": True}]
+
+
+def test_a_row_with_an_id_and_an_abs_path_still_finds_the_entry(world, monkeypatch, capsys):
+    world.rows = [{"id": "e1", "abs_path": f"/repo/{BOX_DIR}/{KEY}.md", "title": "a bug"}]
+    code, out = run(world, monkeypatch, capsys, KEY, "a1")
+    assert (code, out) == (0, KEY + "\n")
+    assert world.gets == [{"id": "e1", "full": True}]
+
+def plain_section(*pairs, branch="experiments"):
+    """The form that the bugs readme prescribes: bare values, a short SHA, the branch in brackets."""
+    lines = ["## Fix provenance", ""]
+    for sha, patch_id in pairs:
+        lines += [f"- **SHA:** {sha[:9]} ({branch})", f"- **patch-id:** {patch_id}"]
+    return "\n".join(lines)
+
+
+def test_a_pair_written_bare_as_the_readme_prescribes_is_kept_on_a_rerun(world, monkeypatch, capsys):
+    world.body = BODY + "\n" + plain_section((SHA_A, PID_A)) + "\n"
+    before = world.body
+    world.current_branch = "a-worktree-branch"
+    code, _ = run(world, monkeypatch, capsys, KEY, "a1")
+    assert code == 0
+    # Nothing is rewritten: the SHA stays short, the branch is not the one the run happened on.
+    assert world.body == before
+    assert "a-worktree-branch" not in world.body
+
+
+def test_a_bare_pair_that_the_run_does_not_name_is_refused_and_not_dropped(
+    world, monkeypatch, capsys
+):
+    world.body = BODY + "\n" + plain_section((SHA_A, PID_A)) + "\n"
+    before = world.body
+    code, out = run(world, monkeypatch, capsys, KEY, "b2")
+    assert code == 2 and out.startswith(REFUSAL) and SHA_A[:9] in out, out
+    assert world.body == before and world.edits == []
+
+
+def test_a_bare_pair_and_a_new_commit_give_both_pairs_and_the_bare_one_stays_as_written(
+    world, monkeypatch, capsys
+):
+    world.body = BODY + "\n" + plain_section((SHA_A, PID_A)) + "\n"
+    code, _ = run(world, monkeypatch, capsys, KEY, "a1", "b2")
+    assert code == 0
+    assert f"- **SHA:** {SHA_A[:9]} (experiments)\n- **patch-id:** {PID_A}" in world.body
+    assert f"- **SHA:** `{SHA_B}` (`experiments`)\n- **patch-id:** `{PID_B}`" in world.body
+    assert world.body.count("## Fix provenance") == 1
+
+@pytest.mark.parametrize(
+    "lines",
+    [
+        # The state the doctor reports as a missing patch-id: a SHA bullet and nothing after it.
+        [f"- **SHA:** `{SHA_A}` (`experiments`)"],
+        # A blank line between the two bullets of one pair.
+        [f"- **SHA:** `{SHA_A}` (`experiments`)", "", f"- **patch-id:** `{PID_A}`"],
+        # The patch-id before its SHA.
+        [f"- **patch-id:** `{PID_A}`", f"- **SHA:** `{SHA_A}` (`experiments`)"],
+    ],
+    ids=["no-patch-id", "blank-between", "patch-id-first"],
+)
+def test_a_recorded_commit_that_the_run_does_not_name_is_refused_whatever_the_shape_of_its_bullets(
+    world, monkeypatch, capsys, lines
+):
+    world.body = BODY + "\n## Fix provenance\n\n" + "\n".join(lines) + "\n"
+    before = world.body
+    code, out = run(world, monkeypatch, capsys, KEY, "b2")
+    assert code == 2 and out.startswith(REFUSAL) and SHA_A[:9] in out, out
+    assert world.body == before and world.edits == []
+
+
+@pytest.mark.parametrize(
+    "sha_line",
+    [
+        f"- **SHA:** {SHA_A[:9]}, experiments",
+        f"- **SHA:** **{SHA_A[:9]}** (experiments)",
+        f"- **SHA:** [{SHA_A[:9]}](https://example.test/c) (experiments)",
+        f"- **SHA:** commit {SHA_A[:9]}",
+        f"- **SHA:** `{SHA_A[:9]}`(`experiments`)",
+    ],
+    ids=["comma", "bold", "link", "word", "no-space"],
+)
+def test_the_sha_of_a_bullet_is_the_first_run_of_hex_whatever_surrounds_it(
+    world, monkeypatch, capsys, sha_line
+):
+    world.body = BODY + "\n## Fix provenance\n\n" + sha_line + f"\n- **patch-id:** {PID_A}\n"
+    before = world.body
+    code, out = run(world, monkeypatch, capsys, KEY, "a1")
+    # The same commit again is no refusal ("records aaaaaaaaa,, which you did not name"), and the
+    # bullets stay as the person wrote them.
+    assert code == 0, out
+    assert world.body == before
+
+
+
+
+
+
 
 
 @pytest.mark.parametrize("body", ["x\ny", "x\ny\n", "x\ny\n\n\n\n"], ids=["no-final-newline", "one", "blanks"])

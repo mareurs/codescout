@@ -1,0 +1,42 @@
+---
+kind: entry
+status: accepted
+title: A box verb does what the agent meant and says what it understood; it refuses only for input it cannot read or a write it cannot undo
+anchors:
+- src/cli/boxes/read.rs#with_notes sha256:5c09312b7098e9eccd16aaba9e5a6aa7f33412fc9532374a7fc1de3b51002fdf
+- src/cli/boxes/mod.rs#lift_project sha256:207dd7f761d26cd74b182460709aebedf0ebaf1f12b9307625eb313ccc1ff81a
+- src/cli/boxes/write.rs#take_last sha256:d57e57d5ddf24108771da89b8166475fecd0715cc94007500ed1bf5aed4b70d5
+confidence: high
+created: 2026-11-23
+entry_kind: decision
+log:
+- '2026-11-23 accepted created codescout:bdaf3063-bde1-42ae-a2a6-feea17ba84c3'
+- '2026-11-23 accepted confirmed codescout:bdaf3063-bde1-42ae-a2a6-feea17ba84c3'
+source: operator, 2026-11-23, in the session that closed the box residuals
+status_since: 2026-11-23
+---
+
+**Decision:** A `codescout box` verb that can tell what the agent meant does it, and says in one `note:` line what it understood. It refuses (exit 2, nothing written) in two cases only: it cannot tell what was meant (an input it needs is absent, or two readings are equally likely), or a write would be wrong and could not be undone if its reading were wrong. On a read, an argument it does not know, an argument given twice, a flag that belongs to another mode and a value out of range are not reasons to stop: the verb ignores or fixes them, answers, and notes what it did. A read that finds nothing answers with the scope it searched and exits 0; it is not a refusal.
+
+**Scope:** The arguments and states of the core verbs of every box (`list`, `show`, `find`, `add`, `edit`, `close`, `now`, `reaffirm`, `supersede`, `promote`, `end`, `check`, `timeline`, `decisions`), the key-less root verbs, `new` and `flush`. It extends [[2026-11-23-a-tool-repairs-an-input-with-one-correct-reading-runs-it-and]], which holds for the MCP tools and keeps an unknown or ambiguous input as an error; the design `docs/superpowers/specs/2026-11-20-flexible-doors-design.md` left the box verbs out of its step one. Not covered: a refusal that protects data (a write over another session's staged paths, a path outside the repository, a closed entry changed in the wrong way), and the structural refusals of the dispatcher.
+
+**Context:** Operator, 2026-11-23: "we must be super lenient on simple things; we should embrace non-determinism, and the harness should help and not force when it can". Every refusal makes the agent retry, and the retry is a second full inference ([[2026-11-23-a-tool-repairs-an-input-with-one-correct-reading-runs-it-and]], Context). The review of the box core left a list of refusals that stop a call whose meaning was clear: `find --limit 3 retries` (a limit the text search does not use), `find --meaning=retries` (the query in the form of a flag), `show a b`, `list foo`, `--tag` given twice. A fix of the last of them (`e952f169c`) made the refusal longer, and the operator pointed out that the refusal should not exist.
+
+**Alternatives considered:**
+- A better hint on each refusal (what `e952f169c` did for `find`). Lost: the agent still pays the retry.
+- A `--lenient` flag or a strict mode. Lost: a second way to do one job, and an agent does not know to pass it.
+- Leniency only for the cases measured in `usage.db`. Lost: the box CLI is new and its rows are few; the principle is cheaper to state once than to measure per verb.
+
+**Consequences:** Now easier: one call answers; the `note:` line teaches the right form at the moment of the mistake. Now harder: a test that pinned a refusal pins an answer and a note instead; every render path (text and `--json`) carries the notes; a repair must be deterministic, or "save a call" becomes "do the wrong thing" (the bar for a write is higher than for a read, as in the decision this one extends). Exit codes keep their contract: 2 is a refusal and nothing was written; 1 is a failure after a write.
+
+**Revisit-when:** A usage row or a session shows an agent that acted on a wrong reading of a repaired input: tighten that case to a refusal and name it here.
+
+**Built:** `with_notes` (`src/cli/boxes/read.rs`) puts the notes after the answer, as `note:` lines or a `notes` field under `--json`; `lift_project` (`src/cli/boxes/mod.rs`) moves a `--project <dir>` after the key to the project of the call; `take_last` (`src/cli/boxes/write.rs`) keeps the last of a flag given twice. Commits: 222c07c26 (list, show, find), 6f875fe83 (add, now, edit, close, supersede, reaffirm, promote), 88121c512 (timeline, decisions, new).
+
+**Still refused, and why:** a flag the verb has not, in a write (its value would be read as text and written); `--to` with `--to-file`; no entry, no target, an empty query, a date that is no `YYYY-MM-DD`, a second key of `new`, a status that fits none (nothing can be read); `--text` without field and source, `--anchor` without target (the content is the point); `reaffirm` of an archived decision (restore and supersede are two readings); `end`, which moves files to the archive; `flush`, which a hook calls. A name that is no verb (`box k adds`) is refused with the verbs the box has.
+
+**Also built:** `promote` of an entry filed the same day takes the title of the source, so its key collides with the source; `steps` in `src/cli/boxes/promote.rs` files the target again once, titled by the source title and `(from <box>)`, and says so (b70a06a51). A `--title` that was given is never changed. `help` of a verb that does not exist answers with the verbs the box has, exit 0 (64c0b3234): it is a read that finds nothing. **Refused on purpose:** the unknown verb of a box that is to run (`box k adds`). The refusal names the verbs the box has, and a prefix or a case match would guess a name an agent got wrong, which costs more than the one line that lists them.
+
+## Reaffirmed
+
+2026-11-23: The decision is built in three phases and now rests on the code: `with_notes` carries the notes, `lift_project` reads a `--project` after the key, `take_last` keeps the last of a flag given twice. Anchors added at the end of phase 3 (88121c512).

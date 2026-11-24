@@ -1187,7 +1187,7 @@ fn one_update_repairs_a_stray_key_and_a_bad_status() {
     assert!(validate_entry(&schema(), &m).is_empty());
     assert_eq!(m.status, "open");
     assert_eq!(m.status_since, d1());
-    assert!(!fixed.contains("bogus"), "{fixed}");
+    assert!(!fixed.contains("\nbogus:"), "{fixed}");
 }
 
 #[test]
@@ -1222,7 +1222,7 @@ fn update_entry_sets_title_tags_and_valid_together() {
     };
     let text = upd(&text, &removed).unwrap();
     assert_eq!(meta(&text).valid, None);
-    assert!(!text.contains("valid"), "{text}");
+    assert!(!text.contains("\nvalid:"), "{text}");
     // `Some(vec![])` clears the tags.
     let cleared = UpdateSpec {
         tags: Some(Vec::new()),
@@ -1716,26 +1716,108 @@ fn an_entry_without_a_log_gets_one_item_on_its_first_change() {
 }
 
 #[test]
-fn a_revisit_a_field_a_title_or_a_tags_update_adds_no_item() {
+fn a_tags_update_adds_no_item() {
+    let waiting = doc_with("waiting", Some(x()), None);
+    let spec = UpdateSpec {
+        tags: Some(vec!["a".into()]),
+        ..UpdateSpec::default()
+    };
+    assert_eq!(log_of(&upd(&waiting, &spec).unwrap()), log_of(&waiting));
+}
+
+fn edited(text: &str) -> Vec<String> {
+    log_of(text)
+        .into_iter()
+        .filter_map(|item| match item.event {
+            LogEvent::Edited { field } => Some(field),
+            _ => None,
+        })
+        .collect()
+}
+
+#[test]
+fn a_title_a_field_a_revisit_and_a_valid_each_add_one_edited_item() {
     let waiting = doc_with("waiting", Some(x()), None);
     let before = log_of(&waiting);
-    for spec in [
-        UpdateSpec {
-            revisit_by: Some(y()),
-            ..UpdateSpec::default()
-        },
-        with_fields(&[("severity", Some(json!("low")))]),
-        UpdateSpec {
-            title: Some("New title"),
-            ..UpdateSpec::default()
-        },
-        UpdateSpec {
-            tags: Some(vec!["a".into()]),
-            ..UpdateSpec::default()
-        },
+    for (spec, field) in [
+        (
+            UpdateSpec {
+                revisit_by: Some(y()),
+                ..UpdateSpec::default()
+            },
+            "revisit_by",
+        ),
+        (with_fields(&[("severity", Some(json!("low")))]), "severity"),
+        (
+            UpdateSpec {
+                title: Some("New title"),
+                ..UpdateSpec::default()
+            },
+            "title",
+        ),
+        (
+            UpdateSpec {
+                valid: Some(Some("dated 2026-11-14")),
+                ..UpdateSpec::default()
+            },
+            "valid",
+        ),
     ] {
-        assert_eq!(log_of(&upd(&waiting, &spec).unwrap()), before);
+        let log = log_of(&upd(&waiting, &spec).unwrap());
+        assert_eq!(log.len(), before.len() + 1, "{field}");
+        assert_eq!(log[..before.len()], before[..], "{field}");
+        assert_eq!(
+            log[before.len()],
+            LogItem {
+                date: d1(),
+                event: LogEvent::Edited {
+                    field: field.into()
+                },
+                actor: ACTOR.into()
+            },
+            "{field}"
+        );
     }
+}
+
+#[test]
+fn an_update_that_sets_what_is_already_there_adds_no_item() {
+    let waiting = doc_with("waiting", Some(x()), None);
+    let first = UpdateSpec {
+        title: Some("Kept"),
+        valid: Some(Some("dated 2026-11-14")),
+        ..with_fields(&[("severity", Some(json!("low")))])
+    };
+    let base = upd(&waiting, &first).unwrap();
+    assert_eq!(edited(&base), ["severity", "title", "valid"]);
+    let again = UpdateSpec {
+        revisit_by: Some(x()),
+        ..first
+    };
+    assert_eq!(log_of(&upd(&base, &again).unwrap()), log_of(&base));
+}
+
+#[test]
+fn deleting_a_field_that_was_set_adds_an_item_and_deleting_an_absent_one_adds_none() {
+    let later = d1().checked_add_days(chrono::Days::new(1)).unwrap();
+    let delete = with_fields(&[("severity", None)]);
+    let text = update_entry(&doc("open"), &schema(), &delete, later, ACTOR).unwrap();
+    assert_eq!(edited(&text), ["severity"]);
+    assert_eq!(log_of(&text).last().unwrap().date, later);
+    let again = update_entry(&text, &schema(), &delete, later, ACTOR).unwrap();
+    assert_eq!(log_of(&again), log_of(&text));
+}
+
+#[test]
+fn the_edited_items_of_one_update_come_in_field_order_then_title() {
+    let spec = UpdateSpec {
+        title: Some("New title"),
+        ..with_fields(&[("severity", Some(json!("low")))])
+    };
+    assert_eq!(
+        edited(&upd(&doc("open"), &spec).unwrap()),
+        ["severity", "title"]
+    );
 }
 
 #[test]
@@ -1846,13 +1928,21 @@ fn update_entry_appends_the_item_of_a_status_write() {
 }
 
 #[test]
-fn a_status_and_a_title_in_one_update_add_one_item() {
+fn a_status_and_a_title_in_one_update_add_a_change_and_an_edit() {
     let spec = UpdateSpec {
         status: Some("fixed"),
         title: Some("New title"),
         ..UpdateSpec::default()
     };
-    assert_eq!(log_of(&upd(&doc("open"), &spec).unwrap()).len(), 2);
+    let log = log_of(&upd(&doc("open"), &spec).unwrap());
+    assert_eq!(log.len(), 3);
+    assert!(matches!(log[1].event, LogEvent::Changed { .. }));
+    assert_eq!(
+        log[2].event,
+        LogEvent::Edited {
+            field: "title".into()
+        }
+    );
 }
 
 /// A schema holding a status word the log grammar cannot carry. `parse_schema` refuses such a

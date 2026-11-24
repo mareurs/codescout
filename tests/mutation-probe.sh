@@ -218,7 +218,7 @@ printf '{"session_id":"y","mode":"shared","file":"src/lib.rs","armed_at":"now","
 NOTES=$(cd "$R" && python3 -c "
 import sys, pathlib
 import importlib.util
-spec = importlib.util.spec_from_file_location('ar', '$SELF_ROOT/scripts/attribute-red.py')
+spec = importlib.util.spec_from_file_location('ar', '$SELF_ROOT/bundled/attribute-red.py')
 m = importlib.util.module_from_spec(spec); spec.loader.exec_module(m)
 print('\n'.join(m.mutation_notes(pathlib.Path('$R'), ['src/lib.rs'])))
 ")
@@ -236,7 +236,7 @@ MARKS="$R/.codescout/mutations"; mkdir -p "$MARKS"
 printf '{"session_id":"z","mode":"shared","file":"src/lib.rs","armed_at":"now","pid":999999}\n' > "$MARKS/dead.json"
 NOTES=$(cd "$R" && python3 -c "
 import pathlib, importlib.util
-spec = importlib.util.spec_from_file_location('ar', '$SELF_ROOT/scripts/attribute-red.py')
+spec = importlib.util.spec_from_file_location('ar', '$SELF_ROOT/bundled/attribute-red.py')
 m = importlib.util.module_from_spec(spec); spec.loader.exec_module(m)
 print('\n'.join(m.mutation_notes(pathlib.Path('$R'), ['src/lib.rs'])))
 ")

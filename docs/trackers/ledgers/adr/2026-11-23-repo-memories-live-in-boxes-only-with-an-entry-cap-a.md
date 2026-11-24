@@ -65,3 +65,37 @@ status_since: 2026-11-23
 4. **The automatic split runs on `add` only.** `edit` and `now` refuse a change that grows an entry past its cap, and pass one that does not grow it. A split of an existing entry would change what its citations point to.
 5. **The `laws` box starts an entry as `new` (class `open`).** `initial_status` must be of class open (`InitialNotOpen`, `src/librarian/lifecycle/schema.rs`). The split of `gotchas` files its entries directly as `in-force` (class `deferred`) with a `revisit_by` date, so they stay out of the hot view (F-1).
 6. **Order.** Three lines change the box write path: E6a first, then the phase B of the S1 plan, then the slice for batched boxes in a worktree (horizon `2026-11-23-batched-boxes-write-and-flush-in-a-linked-worktree-records`). Phase A of the plan (the two readme keys, the contract line of the open view, the threshold calibration) touches no file that E6a changes, and it runs now.
+
+
+**2026-11-23 — S1 ran** (tasks B1 to B5 of the plan; evidence: [[memory-architecture-session-log]] F-10 and the recipe `2026-11-23-count-the-laws-entries-that-an-edit-of-an-anchored-file` of the `debug` box). The box `laws` holds the 19 sections of `gotchas`. The operator ordered them compressed, and a check against the repository corrected 9 stale facts: the text went from 40957 B to 20132 B, and the largest entry is 3482 B (the cap is 8192 B). The pass rule holds: no edited path maps to more than 1 entry (the limit is 3), and a pair that missed the topic reaches at most 4 entries and 8193 B, against 40957 B for the whole topic. The pass is weak. 44 of the 56 pairs that edited an anchored file missed the topic, and 20 of those 44 reach no entry: 8 of the 15 edited paths (`CLAUDE.md`, `Cargo.toml`, `.codescout/system-prompt.md` and five source files) are named by no section, because the old topic anchored broad files that no single gotcha is about. For S2: a delivery at the edit reaches 24 of the 44 missed pairs, so the rest need another route, such as a short name list for the files that no entry anchors.
+
+
+**2026-11-23 — what S1 and S1.5 built** (branch `experiments`; SHA and the first 12 characters of the stable patch-id):
+
+- A1, the readme keys `entry_cap` and `anchored_kinds`: `8eb670617` (`146b456f70a4`).
+- A2, the contract line in the box open view: `3bbbdc4f3` (`7a3517c00531`).
+- B1, `lifecycle::listing`; the box module no longer imports the CLI: `b6a756136` (`2214c03b6e37`).
+- B2, anchors on any kind of `anchored_kinds`: `642463daf` (`912000fd6951`).
+- B3, the entry cap: a split on add, growth refused on edit and `now`, bytes in every answer: `638af9741` (`c4041393eb2a`).
+- B4, the contract in `memory(box, list)`: `7d1181fd1` (`62b444c0fe77`).
+- B5, the box `laws`: `62b4853f9` (`e20d88459e52`) and 19 commits of its entries; the stub of `gotchas` and the S1 result: `46fb958d3` (`4526b18e35ee`).
+- B6, the refusal of an anchor a live entry holds, `distinct_from`, and `related` in every add answer: `71c08608e` (`6009a4153538`).
+
+The gate on this state (`./scripts/gate.sh`, 2026-11-23): Python, fmt and clippy exit 0, the lean lane 13759 of 13759 tests, the default lane 13857 of 13857. An earlier run of the same gate, before B6, failed one test of another area (`cli_box a_ctrl_c_to_the_whole_group_…`, exit 130 for 3); it passed alone eight times and in this run, and the bug is open in the `bugs` box.
+
+Not built: task A3 (the thresholds of a meaning layer wait for title pairs that the operator labels), the meaning layer itself (the semantic index lacks entries filed since its last refresh, F-6), and `distinct_from` on `memory(box, add)`. The words layer of the duplicate check lists `related` entries and refuses nothing; its rule is not calibrated. The live `codescout` binary was built before B2, so B2 to B4 and B6 are not live until the next `./scripts/rb.sh` and `/mcp`. The entry stays `proposed`; S2 decides it.
+
+
+**2026-11-23, after 22:16 — the live binary caught up.** `target/release/codescout` was rebuilt at 22:16, after B6 (22:01), and the MCP server reconnected. Verified: `codescout box help add` names `distinct_from`. So B2 to B6 are live, and the sentence above that they are not live until the next build no longer holds.
+
+
+**2026-11-23, task A3 measured (F-12 of the session log).** The plan asked for about 40 labelled title pairs to set a refusal threshold. Two rounds ran, labelled by Opus subagents from the entry bodies: 122 pairs from a pool of 885 records, 22 `same`, of which 10 are a feedback finding and the issue filed from it. Without those: the words hint has precision 0.17 and recall 0.67. A title embedding gives precision 0.16 at recall 0.92. Adding the first 200 characters of the body gives precision 0.21 at recall 0.92, or 0.31 at 0.67, but nine pairs were picked by a body link, so that signal is partly circular. So the rule above stands: the words hint never refuses, and no similarity threshold refuses an add. The refusal stays with the anchor check. A feedback finding links to its issue by key, so no similarity is needed. Both embedding scores used `all-MiniLM-L6-v2`, not the project model.
+
+
+**2026-11-23, task A3 with the project model (F-12, round 3).** `CodeRankEmbed` (the local llama-server) on the title plus the first 200 body characters is the best signal found: area under the curve 0.89, precision 0.67 at recall 0.67 (8 of 12 flags), against 0.17 for the words hint. Titles alone give 0.80 and 0.44. A body of 800 or 2000 characters is worse (0.82 and 0.83). The thresholds are tuned on 12 positives, so they are a best case. The rule above stands: no similarity threshold refuses an add. A stronger `related` hint from this signal waits for a held-out sample.
+
+
+**2026-11-23, task A3 round 4, held out (F-12).** The thresholds of the previous amendment did not hold on 77 new pairs: at a cosine of 0.62 or more, 2 of 38 pairs are `same` and 11 of 38 are `same` or `related`. The 0.67 precision of the previous amendment was tuned on 12 positives. So the rule stands, and it is now final for A3: the words hint never refuses, and no similarity threshold, word or embedding, refuses or edits an add. An embedding signal finds neighbours to read (29% at 0.62), not duplicates (5%), and would need the llama-server at add time.
+
+
+**2026-11-23, the S1 reach gap goes inside S2 (operator decision).** S1 measured (F-10) that 20 of the 44 missed pairs reach no entry, because 8 of the 15 edited paths map to no entry: `CLAUDE.md`, `Cargo.toml`, `.codescout/system-prompt.md`, `src/lsp/client.rs`, `src/memory/anchors.rs`, `src/tools/mod.rs`, `src/util/path_security.rs`, `src/librarian/catalog/audit/mod.rs`. The operator decided that S2 handles this gap, together with its ruling on this ADR, and that it is not a separate step before S2. S2 must therefore state, for each of these paths, which law, gotcha or other entry it reaches, or that it reaches none on purpose.

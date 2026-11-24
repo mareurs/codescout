@@ -11,8 +11,8 @@ import uuid
 
 import pytest
 
-SCRIPTS=Path(__file__).resolve().parents[1]/"scripts"
-sys.path.insert(0,str(SCRIPTS))
+BUNDLED=Path(__file__).resolve().parents[1]/"bundled"
+sys.path.insert(0,str(BUNDLED))
 from observation_contract import canonical_json, fingerprint
 from observation_store import read_observations
 from operation_observations import reconcile_observations, merge_scan_observations
@@ -258,7 +258,7 @@ def test_empty_shard_after_writer_death_is_incomplete_even_without_a_receipt(tmp
 def test_inspector_is_bounded_read_only_and_never_claims_completeness(tmp_path):
     store(tmp_path,[record(tmp_path,targets=[target(tmp_path)])])
     before={str(p):(p.lstat().st_mtime_ns,p.lstat().st_size) for p in tmp_path.rglob("*")}
-    run=subprocess.run([sys.executable,str(SCRIPTS/"inspect-observations.py"),"--workspace",str(tmp_path),"--json"],capture_output=True,text=True,check=True)
+    run=subprocess.run([sys.executable,str(BUNDLED/"inspect-observations.py"),"--workspace",str(tmp_path),"--json"],capture_output=True,text=True,check=True)
     value=json.loads(run.stdout)
     assert value["coverage"]=="unknown" and len(value["writes"])==1
     assert "PRIVATE_BODY" not in run.stdout

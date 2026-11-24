@@ -35,6 +35,7 @@ REFUSAL = "NOT DONE — "
 HEADING = "## Fix provenance"
 SHA_PREFIX = "- **SHA:**"
 PATCH_PREFIX = "- **patch-id:**"
+HEX_RUN = re.compile(r"[0-9a-fA-F]{7,}")
 
 
 class Refusal(Exception):
@@ -71,21 +72,23 @@ def provenance_section(pairs, branch, kept=None):
     return "\n".join(lines)
 
 
-def backticked(line):
-    """The text of the first backtick pair in `line`, else None."""
-    parts = line.split("`")
-    return parts[1] if len(parts) >= 3 else None
+def bullet_value(line, prefix):
+    """The commit or patch-id that a pair bullet records: the first run of 7 or more hex digits
+    after `prefix`, whatever surrounds it (backticks, bold, a link, a note), else None."""
+    found = HEX_RUN.search(line.lstrip()[len(prefix):])
+    return found.group(0) if found else None
 
 
 def kept_bullets(lines):
-    """`{sha: (sha line, patch-id line, patch-id)}` for each pair of bullets in `lines`."""
+    """`{sha: (sha line, patch-id line, patch-id)}` for each pair of bullets in `lines`, bare or in
+    backticks."""
     kept = {}
     for i, line in enumerate(lines):
         if line.lstrip().startswith(SHA_PREFIX):
-            sha = backticked(line)
+            sha = bullet_value(line, SHA_PREFIX)
             following = lines[i + 1] if i + 1 < len(lines) else ""
             if sha and following.lstrip().startswith(PATCH_PREFIX):
-                kept[sha] = (line, following, backticked(following))
+                kept[sha] = (line, following, bullet_value(following, PATCH_PREFIX))
     return kept
 
 
@@ -158,7 +161,10 @@ def plan_edit(body, pairs, branch, replace=False):
                 )
         region = lines[start:end]
         kept = kept_bullets(region)
-        dropped = [r for r in kept if not any(is_same_commit(r, full) for full, _ in pairs)]
+        # Every SHA bullet of the section records a commit, whether or not a patch-id bullet follows it
+        # at once: a recorded commit that the run leaves out is never dropped without a word.
+        recorded = [bullet_value(l, SHA_PREFIX) for l in region if l.lstrip().startswith(SHA_PREFIX)]
+        dropped = [r for r in recorded if r and not any(is_same_commit(r, full) for full, _ in pairs)]
         if dropped and not replace:
             raise Refusal(
                 f"the entry records {', '.join(r[:9] for r in dropped)}, which you did not name; "
@@ -202,10 +208,12 @@ def parse(argv):
 
 
 def find_entry(key):
+    """The catalog row of the entry `key` of this box. A row names its file by `abs_path`, else by
+    `rel_path` (the derived read of a project-scope find carries only the second)."""
     tail = f"{codescout.box.dir().rstrip('/')}/{key}.md"
     rows = codescout.doc.find_iter(filter={"rel_path": {"contains": tail}})
     for row in rows:
-        if str(row.get("abs_path", "")).endswith(tail):
+        if str(row.get("abs_path") or row.get("rel_path") or "").endswith(tail):
             return row
     box = codescout.box.key()
     raise Refusal(
@@ -230,7 +238,8 @@ def resolve(shas):
 def write_provenance(argv):
     key, shas, branch, replace = parse(argv)
     row = find_entry(key)
-    entry = codescout.doc.get(id=row["id"], full=True)
+    # The next `doc` call names the row by its `id`, else by its `key` (the derived read drops `id`).
+    entry = codescout.doc.get(id=row.get("id") or row.get("key"), full=True)
     if (entry.get("extra") or {}).get("entry_kind") != "bug":
         raise Refusal(f"{key} is not a bug entry; only a bug entry has a fix provenance")
     pairs = resolve(shas)

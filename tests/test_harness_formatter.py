@@ -9,8 +9,8 @@ import pytest
 
 from test_harness_provenance import add_writes
 
-SCRIPTS = Path(__file__).resolve().parents[1] / "scripts"
-FMT = SCRIPTS / "fmt-mine.sh"
+BUNDLED = Path(__file__).resolve().parents[1] / "bundled"
+FMT = BUNDLED / "fmt-mine.sh"
 
 
 @pytest.fixture
@@ -35,7 +35,7 @@ def project(tmp_path):
     env.update(HOME=str(home), FILE_PROVENANCE_ROOTS=str(tmp_path / "claude"),
                FILE_PROVENANCE_CODEX_ROOTS_JSON=json.dumps([str(tmp_path / "codex")]),
                FILE_PROVENANCE_REGISTRY_ROOTS=str(tmp_path / "registry"),
-               FMT_MINE_PROVENANCE=str(SCRIPTS / "file-provenance.py"))
+               FMT_MINE_PROVENANCE=str(BUNDLED / "file-provenance.py"))
     subprocess.run(["git", "-C", str(root), "-c", "user.name=Fixture", "-c", "user.email=x@example.invalid",
                     "commit", "-q", "-m", "base"],
                    env=env | {"GIT_AUTHOR_DATE": "2026-10-01T12:00:00+00:00", "GIT_COMMITTER_DATE": "2026-10-01T12:00:00+00:00"}, check=True)

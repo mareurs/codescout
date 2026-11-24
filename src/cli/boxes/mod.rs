@@ -214,7 +214,7 @@ fn help_stdout(json: bool, text: String) -> String {
 }
 
 /// The help of the core, or of one verb of the box `key` (`None`: the root box). An unknown verb
-/// is a `NOT DONE` refusal that names the verbs the box has.
+/// is answered with the verbs the box has, exit 0.
 fn help(json: bool, root: &Path, key: Option<&str>, verb: Option<&str>) -> Result<Outcome> {
     match core::help_text(root, key, verb) {
         Ok(text) => Ok(Outcome {
@@ -529,6 +529,7 @@ pub fn evaluate_in(
 /// key through [`as_root_verb`], which needs no ledger. A live box key wins over a root script of
 /// its name. A call whose root does not resolve stays as typed, and the path it takes reports why.
 fn moved(args: BoxArgs, cwd: &Path) -> BoxArgs {
+    let args = lift_project(args, cwd);
     let Ok(root) = project_root(&args, cwd) else {
         return args;
     };
@@ -537,6 +538,37 @@ fn moved(args: BoxArgs, cwd: &Path) -> BoxArgs {
         return args;
     }
     as_root_verb(&args, &root).unwrap_or(args)
+}
+
+/// `--project <dir>` or `--project=<dir>` among the arguments after the key, where `<dir>` is a
+/// directory that exists, moved to `args.project`, which is where the flag belongs: the reading is
+/// the only one, so the call goes on as if it had been typed before the key. A `--project` that
+/// names no directory stays among the arguments, and the verb refuses it. A call that already has
+/// a `--project` is left as it is.
+fn lift_project(mut args: BoxArgs, cwd: &Path) -> BoxArgs {
+    if args.project.is_some() {
+        return args;
+    }
+    let mut i = 0;
+    while i < args.args.len() {
+        let (dir, width) = match args.args[i].strip_prefix("--project=") {
+            Some(dir) => (dir.to_string(), 1),
+            None if args.args[i] == "--project" && i + 1 < args.args.len() => {
+                (args.args[i + 1].clone(), 2)
+            }
+            None => {
+                i += 1;
+                continue;
+            }
+        };
+        if cwd.join(&dir).is_dir() {
+            args.project = Some(PathBuf::from(dir));
+            args.args.drain(i..i + width);
+            return args;
+        }
+        i += 1;
+    }
+    args
 }
 
 /// What [`evaluate_run`] decided, and what the usage row of the run needs to know about it.
@@ -1756,6 +1788,7 @@ mod tests {
     fn a_refusal_of_a_core_verb_under_a_json_argument_is_json() {
         let r = Repo::new();
         r.ledger("l");
+        // The help of an unknown verb is an answer, and under `--json` it is one object.
         let out = call(
             &r,
             Some("l"),
@@ -1764,6 +1797,15 @@ mod tests {
             false,
             false,
         );
+        assert_eq!(out.code, 0, "{out:?}");
+        let v = parse(&out);
+        assert_eq!(v["shown"], true, "{out:?}");
+        assert!(
+            v["help"].as_str().unwrap().contains("no verb \"nope\""),
+            "{v}"
+        );
+        // A core verb that is refused is JSON too: a write asked of `evaluate`.
+        let out = call(&r, Some("l"), Some("add"), &["--json"], false, false);
         assert_eq!(out.code, 2, "{out:?}");
         assert_eq!(parse(&out)["done"], false, "{out:?}");
     }
@@ -2192,6 +2234,40 @@ mod tests {
     }
 
     #[test]
+    fn a_project_flag_after_the_key_that_names_a_directory_is_moved_to_the_project() {
+        let dir = tempfile::tempdir().unwrap();
+        let sub = dir.path().join("proj");
+        std::fs::create_dir(&sub).unwrap();
+        let cwd = dir.path();
+        // Both spellings, wherever the flag stands among the arguments of the verb.
+        for rest in [
+            &["--title", "T", "--project", "proj"][..],
+            &["--project=proj", "--title", "T"][..],
+        ] {
+            let lifted = lift_project(args_of(Some("k"), Some("add"), rest, false), cwd);
+            assert_eq!(
+                lifted.project.as_deref(),
+                Some(Path::new("proj")),
+                "{rest:?}"
+            );
+            assert_eq!(lifted.args, ["--title", "T"], "{rest:?}");
+        }
+        // A flag that names no directory stays among the arguments, and the verb refuses it.
+        let stays = lift_project(
+            args_of(Some("k"), Some("add"), &["--project", "nope"], false),
+            cwd,
+        );
+        assert_eq!(stays.project, None);
+        assert_eq!(stays.args, ["--project", "nope"]);
+        // A call that has a project already keeps it, and its arguments.
+        let mut given = args_of(Some("k"), Some("add"), &["--project", "proj"], false);
+        given.project = Some(PathBuf::from("other"));
+        let kept = lift_project(given, cwd);
+        assert_eq!(kept.project.as_deref(), Some(Path::new("other")));
+        assert_eq!(kept.args, ["--project", "proj"]);
+    }
+
+    #[test]
     fn box_help_prints_the_card() {
         let r = Repo::new();
         let out = call(&r, Some("help"), None, &[], false, false);
@@ -2328,11 +2404,8 @@ mod tests {
         let r = Repo::new();
         r.ledger("k");
         let none = call(&r, Some("k"), Some("help"), &["new"], false, false);
-        assert_eq!(none.code, 2, "{none:?}");
-        assert!(
-            none.stdout.starts_with("NOT DONE — no verb \"new\""),
-            "{none:?}"
-        );
+        assert_eq!(none.code, 0, "{none:?}");
+        assert!(none.stdout.starts_with("no verb \"new\""), "{none:?}");
         r.write(
             ".codescout/scripts/k/new.py",
             "\"\"\"Makes a new thing.\"\"\"\n",
@@ -2508,13 +2581,14 @@ mod tests {
     }
 
     #[test]
-    fn help_of_an_unknown_verb_is_not_done_and_names_the_verbs() {
+    fn help_of_an_unknown_verb_names_the_verbs_and_is_not_a_refusal() {
         let r = Repo::new();
         r.ledger("k");
         r.write(".codescout/scripts/k/note.py", "\"\"\"N.\"\"\"\n");
+        // An answer that lists what the box has, not a refusal.
         let out = call(&r, Some("k"), Some("help"), &["nope"], false, false);
-        assert_eq!(out.code, 2, "{out:?}");
-        assert!(out.stdout.starts_with("NOT DONE — "), "{out:?}");
+        assert_eq!(out.code, 0, "{out:?}");
+        assert!(out.stdout.starts_with("no verb \"nope\""), "{out:?}");
         assert!(
             out.stdout.contains("list") && out.stdout.contains("note"),
             "{out:?}"

@@ -2685,10 +2685,11 @@ mod tests {
     ///   `R` as proof the destination held fresh bytes, twice in one day.
     ///   docs/trackers/bug-fix-session-log.md § F-111
     ///
-    /// **All THREE surfaces are asserted here because nothing else checks that they
-    /// agree.** They were written together and say the same thing, so a reader
-    /// cross-checking one against another finds agreement and learns nothing — three
-    /// surfaces, one claim, no independent check. This is that check.
+    /// **Every surface is asserted here (`stage_hint` and the `librarian` guide) because
+    /// nothing else checks that they agree.** They were written together and say the same
+    /// thing, so a reader cross-checking one against another finds agreement and learns
+    /// nothing. This is that check. A third copy, in `tracker-conventions`, went when that
+    /// guide was cut to a citation grammar.
     ///
     /// The bug file said *two* surfaces and this test covered two. The third
     /// (`get_guide("librarian")` § *Archiving / Moving Trackers*) surfaced only when the
@@ -2698,8 +2699,8 @@ mod tests {
     /// list, rather than from the corpus, would have shipped it.
     ///
     /// The guide assertions are SCOPED to the staging paragraph, and the scoping is
-    /// load-bearing rather than tidiness: `stale` occurs 10 times elsewhere in
-    /// `tracker-conventions.md` and 5 more in `librarian.md`, so an unscoped
+    /// load-bearing rather than tidiness: `stale` occurs 5 more times elsewhere in
+    /// `librarian.md`, so an unscoped
     /// `contains("stale")` stays green with the entire paragraph deleted.
     ///
     /// Each slice is then bounded ABOVE rather than below, which is the non-obvious half.
@@ -2746,26 +2747,6 @@ mod tests {
                 None => rest,
             }
         };
-        // Read from the guide INDEX, not by anchoring on the next paragraph's text: this
-        // paragraph is its own declared section, so the section boundary IS the closing
-        // anchor, and it cannot drift when a heading or `serves:` comment is added between
-        // two paragraphs (which is how the old `**Then re-point` anchor went stale).
-        let tracker_conventions = {
-            let heading = "Archive \u{2014} stage both halves of the move";
-            let entry = crate::prompts::guide_index::GUIDE_INDEX
-                .topic("tracker-conventions")
-                .expect("tracker-conventions must be indexed");
-            let sec = entry
-                .sections
-                .iter()
-                .find(|s| s.heading == heading)
-                .unwrap_or_else(|| panic!("tracker-conventions must have § {heading}"));
-            let from = sec
-                .body
-                .find("stage BOTH halves")
-                .expect("the staging paragraph's opening anchor must exist in its section");
-            sec.body[from..].trim_end()
-        };
         let librarian = guide_slice("librarian", "**Stage both halves:", "Two consequences");
 
         // Each slice is bounded ABOVE, and the direction is the whole point. A missing
@@ -2778,25 +2759,16 @@ mod tests {
         // assertions it was meant to protect: the first mutation run reddened site 3 on
         // "not a real slice" rather than on the missing discriminator, which is a red
         // that proves sensitivity to the file without proving the assertions discriminate.
-        const SLICE_CEILING: usize = 2_000; // slices measured 1991 and 294 on 2026-10-17 (the old 1655 and 462 were stale)
-        for (surface, text) in [
-            ("tracker-conventions guide", tracker_conventions),
-            ("librarian guide", librarian),
-        ] {
-            assert!(
-                !text.is_empty() && text.len() < SLICE_CEILING,
-                "non-vacuity: {surface}'s slice is {} bytes, outside (0, {SLICE_CEILING}) — a \
-                 closing anchor that moved lets the slice absorb unrelated prose, and every \
-                 assertion below then passes on the wrong text",
-                text.len()
-            );
-        }
+        const SLICE_CEILING: usize = 2_000; // the librarian slice measured 294 on 2026-10-17
+        assert!(
+            !librarian.is_empty() && librarian.len() < SLICE_CEILING,
+            "non-vacuity: the librarian guide's slice is {} bytes, outside (0, {SLICE_CEILING}) — a \
+             closing anchor that moved lets the slice absorb unrelated prose, and every \
+             assertion below then passes on the wrong text",
+            librarian.len()
+        );
 
-        for (surface, text) in [
-            ("stage_hint", hint),
-            ("tracker-conventions guide", tracker_conventions),
-            ("librarian guide", librarian),
-        ] {
+        for (surface, text) in [("stage_hint", hint), ("librarian guide", librarian)] {
             let lower = text.to_ascii_lowercase();
             assert!(
                 lower.contains("column 1"),

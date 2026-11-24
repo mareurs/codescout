@@ -1,0 +1,7 @@
+{
+  "kotlin-lsp-circuit-breaker": ["src/lsp/manager.rs", "src/lsp/servers/mod.rs"],
+  "mcp-binary-symlink": ["scripts/stale-servers.sh", "src/retrieval/index_state.rs", "src/retrieval/sync.rs"],
+  "remoteembedder-dimensions": ["crates/codescout-embed/src/remote.rs"],
+  "cargo-test-fails-from-native-bash-but-passes-via-run-command": ["src/config/project.rs", "scripts/build-windows.sh"],
+  "symbols-path-routes-to-lsp-when-available-not-always-tree": ["src/symbol/edit.rs", "src/symbol/query.rs"]
+}

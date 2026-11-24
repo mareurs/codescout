@@ -50,5 +50,5 @@ Identity session: SID `e4a747a2-e0af-4747-9fc1-a5de0891945a`, name `codescout-5f
 - In a worktree session `doc(...)` writes need `workspace=` pinned to the tree: verified 2026-11-15 that an update by id of a document catalogued under the MAIN path still wrote to the worktree file with `workspace=` pinned (main stayed clean). An `@ack_` the tool offers writes to the MAIN repo: do not take it for a worktree write. `memory(...)` takes `workspace=` too: pin the main checkout to write main's store.
 - `EnterWorktree` branches from `origin/<default>`, not from the integration branch: create the worktree with `git worktree add <path> -b <branch> <integration branch>` first, then `EnterWorktree` with `path`.
 - Message time labels: read `date -u`; do not estimate. A peer-session name changes after compaction; the SID does not.
-- `./scripts/fmt-mine.sh` refuses lifecycle files; use `rustfmt --edition 2021 <file>`.
+- `./bundled/fmt-mine.sh` refuses lifecycle files; use `rustfmt --edition 2021 <file>`.
 - Never run a Unix-only fixture on the Windows lanes (`#[cfg(unix)]`).

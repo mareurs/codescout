@@ -55,7 +55,10 @@ use super::{parse_bool_param, Tool, ToolContext};
 // and the onboarding slice taught `memory(action="recall")` and `remember`; they now teach
 // `read` with `query` and `add`. Already-onboarded projects cache the rendered prompt.
 // docs/superpowers/specs/2026-11-19-memory-intent-core-design.md
-pub(crate) const ONBOARDING_VERSION: u32 = 35;
+// Bumped 2026-11-24 (stale onboarding text): two slice headings were fused onto the line before
+// them, so a heading read of Phase 3 failed; the dispatch checklist named headings that do not
+// exist; the stored prompt cited a retired Iron Law 4 and a `memory` call with no `action`.
+pub(crate) const ONBOARDING_VERSION: u32 = 36;
 
 /// Returns true if the stored onboarding version is stale (needs refresh).
 /// `None` means pre-versioning project — always stale.

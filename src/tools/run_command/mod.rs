@@ -392,7 +392,7 @@ impl Tool for RunCommand {
                     "type": "string",
                     "description": "Shell command. May reference @cmd_* buffers (e.g. grep FAILED @cmd_abc)."
                 },
-                "timeout_secs": { "type": "integer", "default": 30, "description": "Max seconds. A timed-out `cmd | filter` returns the filter on the partial capture if replayable (capture_incomplete); may take timeout_secs + 5 s." },
+                "timeout_secs": { "type": "integer", "default": 30, "description": "Max seconds (a filtered pipe may take 5 s more)." },
                 "cwd": { "type": "string", "description": "Subdirectory of project root." },
                 "acknowledge_risk": { "type": "boolean", "description": "Bypass dangerous-command check. Prefer @ack_* handle from the rejection." },
                 "run_in_background": { "type": "boolean", "description": "Detach, return immediately. For long-running or `&` commands." },

@@ -2,8 +2,9 @@
 """Which SECTIONS of an auto-injected guide topic does a session go on to engage?
 
 Motivating question (docs/trackers/ledgers/bugs/2026-11-22-guide-topics-are-atomic-nodes-in-a-graph-nobody-modelled-63.md):
-`tracker-conventions` is ~39 KB delivered whole. Splitting it is gated on knowing which of
-its sections real sessions actually engage. This probe measures that.
+`tracker-conventions` was ~39 KB delivered whole; splitting it was gated on knowing which of
+its sections real sessions actually engage. This probe measures that, and still does for
+`librarian`. (`tracker-conventions` is now one guide of under 1 KB with no sections to score.)
 
 WHAT EACH PREDICATE LITERALLY COUNTS
 ------------------------------------
@@ -367,50 +368,6 @@ def opening_pattern(topic: str) -> "re.Pattern[str]":
 # activity would manufacture use where there is none, and this probe's whole value is in
 # its zeros. Each entry names what it misses.
 SECTION_SIGNATURES: dict[str, dict[str, list[tuple[str | None, list[str]]]]] = {
-    "tracker-conventions": {
-        # Tracker creation and in-place archival.
-        # MISSES: appending to a tracker (that is `Entry-level standard`).
-        "Tracker artifacts (docs/trackers/)": [
-            (None, ['"kind": "tracker"']),
-            (None, ['"status": "archived"']),
-            (None, ["docs/trackers/archive/"]),
-        ],
-        # Augmentation shape: the sidecar, the export fix, artifact_augment itself.
-        "Declaring an augmentation": [
-            ("artifact_augment", []),
-            (None, ["expects_augmentation"]),
-            (None, ["export_augmentations"]),
-            (None, ["render_template"]),
-            (None, ["params_schema"]),
-        ],
-        # The entry-grain rules: allocation, headings, required fields, the high-water mark.
-        # MISSES, deliberately: `**Valid:**` / `**Rests on:**` written into a body. Those are
-        # real compliance, but they live in prose, and any rule reading prose reopens the
-        # describe-vs-operate leak that costs this probe its zeros. The structural signals
-        # here already cover the section; the marginal extra signal is not worth the trade.
-        "Entry-level standard — the shape INSIDE a tracker": [
-            (None, ["append_entry"]),
-            (None, ["update_entry"]),
-            (None, ["entry_prefix"]),
-            (None, ["id_prefix"]),
-            (None, ["anchor_heading"]),
-            (None, ["entry_high_water"]),
-        ],
-        # Catalog queries: the triage filter, entry-grain filtering, archived visibility.
-        "Querying with the librarian": [
-            (None, ["entry_filter"]),
-            (None, ["include_archived"]),
-            (None, ['"action": "find"', "status"]),
-            (None, ['"action": "get"', "heading"]),
-        ],
-        # The citation graph.
-        "Cross-linking (edges are derived — cite in prose)": [
-            (None, ["link_scan"]),
-            (None, ['"action": "link"']),
-            (None, ["include_links"]),
-            (None, ['"action": "graph"']),
-        ],
-    },
     # `librarian` rules, keyed at the `##` grain `current_section_bytes` splits on (a `###` child
     # such as § doctor repairs folds into its parent's bytes and its parent's rules). Each rule
     # is read off the section's own text and its `serves:` declaration, and each is the
@@ -499,10 +456,12 @@ SECTION_SIGNATURES: dict[str, dict[str, list[tuple[str | None, list[str]]]]] = {
 # transcript on this machine's three profiles on 2026-10-16 (3,094 transcript files, 2,411 unique
 # sessions, 349 of them main sessions); they are a dated snapshot, not a constant.
 #
-# Two reasons recur and are different in kind:
+# Three reasons recur and are different in kind:
 #   NO POPULATION  -- the topic was never auto-injected, so no signature could be checked against a
 #                     real transcript. A rule nothing can fire against is a guess wearing a
 #                     measurement's name.
+#   TOO SMALL      -- an undeclared topic of under 1 KB is delivered whole (`tracker-conventions`), so
+#                     no split decision is left for a section-use signature to inform.
 #   OUT OF SCOPE   -- injected, but its rules are carried by tools `scan_transcript` does not count.
 #                     That scope (only doc/librarian/artifact calls) is load-bearing: matching
 #                     signatures against any tool input once scored all six tracker-conventions
@@ -510,6 +469,10 @@ SECTION_SIGNATURES: dict[str, dict[str, list[tuple[str | None, list[str]]]]] = {
 #                     Widening it per topic was decided against on 2026-10-17: each tool added
 #                     needs its own self-trigger control, and that work is not staffed.
 UNMEASURABLE_TOPICS: dict[str, str] = {
+    "tracker-conventions": (
+        "TOO SMALL: an undeclared topic of under 1 KB is delivered whole, so no split decision "
+        "is left for a section-use signature to inform."
+    ),
     "error-handling": (
         "NO POPULATION: 0 injections in 2,411 sessions; it is pull-only (PULL_ONLY_GUIDE_TOPICS: "
         "authoring guidance for a contributor writing a tool, which no caller's tool call implies). "
@@ -938,8 +901,8 @@ def report(
         )
     print(
         "  NOTE: 'delivered' = sessions x scored-section bytes, i.e. it ASSUMES whole-topic delivery. "
-        "A topic delivered by section (`librarian`, `tracker-conventions` since its `serves:` "
-        "declarations) or by pointer received fewer bytes, so 'never engaged' is an upper bound "
+        "A topic delivered by section (`librarian`) or by pointer received fewer bytes, "
+        "so 'never engaged' is an upper bound "
         "on waste, not a measurement of it."
     )
 
@@ -951,7 +914,7 @@ def main() -> int:
         formatter_class=argparse.RawDescriptionHelpFormatter,
         epilog=__doc__,
     )
-    ap.add_argument("--topic", default="tracker-conventions", choices=TOPICS)
+    ap.add_argument("--topic", default="librarian", choices=TOPICS)
     ap.add_argument("--profiles", nargs="*", default=PROFILES)
     ap.add_argument(
         "--roots",
@@ -1013,7 +976,7 @@ def main() -> int:
 
     # REFUSE rather than report. `--topic` accepts all ten registered topics, but
     # `SECTION_SIGNATURES` is keyed by topic and then section HEADING, and only
-    # `tracker-conventions` and `librarian` have an entry. For any other topic the two key sets
+    # `librarian` has an entry. For any other topic the two key sets
     # are disjoint, so `r["engaged"].get(section, 0)` returns 0 for every section of
     # every session and the report reads `100.0% never engaged` -- a confident figure
     # produced by CONSTRUCTION rather than by measurement, exit 0, no warning.

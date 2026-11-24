@@ -84,7 +84,7 @@ The plan enumerates the rest with `references` and `grep`; the 259 occurrences a
 
 ## Handoff to `../claude-plugins` (design only; that repository implements it)
 
-The skills were not read for this draft. Read them before the handoff is sent.
+This section is the sketch, written before the skills were read. The handoff that follows from reading them, with the verdict per hit and the open decisions D-1 to D-5, is [`2026-11-23-claude-plugins-tracker-handoff.md`](2026-11-23-claude-plugins-tracker-handoff.md).
 
 - **reconnaissance:** a friction or a win becomes an entry of the work stream's box (`codescout box <key> add --kind friction` or `--kind win`). The session-log template becomes a stream box made from the `worklog` template (`codescout box new worklog <key>`). No `append_entry`, no `docs/trackers/<topic>-session-log.md` path.
 - **tracker-hygiene:** its detectors become `codescout box check` per box and at the root. The sweep cadence moves into the hygiene box readme.

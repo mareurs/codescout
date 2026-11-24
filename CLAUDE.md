@@ -13,6 +13,8 @@ Agents are the main users of every surface here: MCP tools, `codescout box`, scr
 3. **Known patterns.** Prefer what git, the shell, markdown and common CLIs already teach over a codescout-only invention.
 4. **Token economy.** Every byte an agent reads costs: output, hints, guides.
 5. **Few turns.** One call that answers beats a call and a follow-up.
+6. **Lenient.** Do what the agent meant, and say in one line what you understood. Refuse only what you cannot read or undo ([adr](docs/trackers/ledgers/adr/2026-11-23-a-box-verb-does-what-the-agent-meant-and-says-what-it.md)).
+7. **Known by name.** Name the pattern a modern model knows (progressive disclosure, JSON Merge Patch, a MongoDB-style filter), then state only where codescout differs. Give the goal and the done-condition, not the steps.
 
 A design that adds a surface, a mode, a format or a guide names which of these it costs, and why the cost is worth it.
 
@@ -20,11 +22,9 @@ A design that adds a surface, a mode, a format or a guide names which of these i
 
 A line earns residency here only if a session that never opens another doc would act wrongly without it. Measurements, incident history, derivations and attributions belong in `docs/conventions/<topic>.md` or the tracker that holds them; leave a one-line pointer under the same heading, because scripts and other docs cite this file's sections by name. Tracker promotion paths end in `docs/conventions/`, not here.
 
-`claude_md_stays_within_its_byte_budget` (`src/prompts/mod.rs`) caps this file; its red names the remedy.
-
 ## Development Commands
 
-**Run `./scripts/gate.sh`: Python tests, then `./scripts/fmt-mine.sh`, `cargo clippy --workspace --all-targets --features local-embed -- -D warnings` (and with `--no-default-features`), `cargo nextest run --workspace --no-default-features`, `cargo nextest run --workspace` (each then `cargo test --doc`, same flags) in a leased `target/`, before completing any task.** Use `--check` without identity; [context/modes](docs/conventions/harness-neutral-session-context.md). Worktree: targeted tests (`scripts/with-slot.sh cargo test`), the gate once at integration ([RELEASE.md](docs/RELEASE.md)). [Order and limits](docs/conventions/gate-ordering.md). Release: `./scripts/rb.sh`, then `/mcp` (memory `development-commands`).
+**Run `./scripts/gate.sh`: Python tests, then `./bundled/fmt-mine.sh`, `cargo clippy --workspace --all-targets --features local-embed -- -D warnings` (and with `--no-default-features`), `cargo nextest run --workspace --no-default-features`, `cargo nextest run --workspace` (each then `cargo test --doc`, same flags) in a leased `target/`, before completing any task.** Use `--check` without identity; [context/modes](docs/conventions/harness-neutral-session-context.md). Worktree: targeted tests (`scripts/with-slot.sh cargo test`), the gate once at integration ([RELEASE.md](docs/RELEASE.md)). [Order and limits](docs/conventions/gate-ordering.md). Release: `./scripts/rb.sh`, then `/mcp` (memory `development-commands`).
 
 ## Testing Discipline — what a green suite is evidence for
 
@@ -36,7 +36,7 @@ Every bug noticed during work is one entry of the bugs box. `codescout box bugs`
 
 ## Session Intelligence Trackers
 
-Every tracker prefix, with its file, append call and promotion path → [`docs/TAXONOMY.md`](docs/TAXONOMY.md). Conventions (entry ids, archiving, params writes) → `get_guide("tracker-conventions")` and `get_guide("librarian")`. Write trackers, issues, bugs, memories, prompts and every other text of this repository in English, whatever language the conversation uses.
+Every tracker prefix, with its file, append call and promotion path → [`docs/TAXONOMY.md`](docs/TAXONOMY.md). Trackers are boxes (`codescout box`); citation grammar → `get_guide("tracker-conventions")`; the librarian → `get_guide("librarian")`. Write trackers, issues, bugs, memories, prompts and every other text of this repository in English, whatever language the conversation uses.
 
 ## Git Workflow
 
@@ -65,10 +65,6 @@ The prompt surfaces (the `src/prompts/` ones and `.codescout/system-prompt.md`),
 ## Companion Plugin: codescout-companion
 
 `codescout-companion` (`../claude-plugins/codescout-companion/`) is always active here, and its hooks print `[cs-hint]` advisories. Hook inventory and cross-repo flow → [`docs/architecture/companion-plugin.md`](docs/architecture/companion-plugin.md).
-
-## Language-Specific LSP Issues
-
-See codescout memory `gotchas` (LSP section) when a language server misbehaves.
 
 ## Boxes
 

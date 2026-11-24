@@ -87,7 +87,7 @@ goes unexercised is a *branch of a predicate* rather than a location.
 
 **Three instances, 2026-09-15/16, two subsystems, every one green until mutated.**
 
-1. **Two bounds addressing one symptom** — `scripts/file-provenance.py`'s `RELOCATORS` gained
+1. **Two bounds addressing one symptom** — `bundled/file-provenance.py`'s `RELOCATORS` gained
    `(?=\s)` (a verb boundary a filename cannot satisfy) and `\n` (an operand tail that stops at
    its own command). TDD was followed: a test pair written, observed RED, observed GREEN.
    Mutating each bound **separately** — both **SURVIVED**. Each bound *independently* prevents

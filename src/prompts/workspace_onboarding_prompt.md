@@ -181,7 +181,7 @@ Onboarding aborted at Phase 4 — coverage incomplete after retries:
   <project>   missing: [<topic>, <topic>]
 
 Workspace synthesis and CLAUDE.md refresh skipped.
-Re-run /onboarding force to retry just the failed projects.
+Re-run onboarding(force=true) to retry just the failed projects.
 ```
 
 Skip Phase 5 and Phase 6 on abort.

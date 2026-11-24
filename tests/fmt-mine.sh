@@ -1,5 +1,5 @@
 #!/usr/bin/env bash
-# tests/fmt-mine.sh — cases for scripts/fmt-mine.sh
+# tests/fmt-mine.sh — cases for bundled/fmt-mine.sh
 #
 # WHAT THIS GUARDS, AND WHY THE MESSAGE ASSERTIONS ARE NOT DECORATION
 #
@@ -30,7 +30,7 @@
 set -u
 unset CODEX_SESSION_ID CODEX_THREAD_ID CODESCOUT_CONTEXT_FILE
 
-SRC="$(cd "$(dirname "$0")/../scripts" && pwd)"
+SRC="$(cd "$(dirname "$0")/../bundled" && pwd)"
 TOOL="$SRC/fmt-mine.sh"
 PASS=0
 FAIL=0
@@ -231,7 +231,7 @@ hasnt "no sid never reached the scan" "$(consulted)" "yes"
 
 echo "== 8. MIXED scan, DISJOINT trees: mine get written, theirs do not, refusal names only theirs =="
 # The case the four stubs above cannot express. What it pins is the contract CLAUDE.md
-# states for this script -- "formats what scripts/file-provenance.py attributes to you and
+# states for this script -- "formats what bundled/file-provenance.py attributes to you and
 # REFUSES THE REST" -- which the code did not implement: $MINE was computed and then never
 # read on the refusal path, so one peer holding one unformatted file blocked the gate's
 # mandated step 1 for every other session in the checkout.

@@ -29,7 +29,7 @@ tags:
 - `Display for Finding` stays one line with control characters escaped.
 - No change to the behaviour of an existing check, except the one in Task 1 (spec § 1, "A deliberate change"). Tasks 2 to 5 change none.
 - "Path order" is the raw byte order of `rel_path` as `build` sorts it (`tree.rs`, the `sort_by` at the top of `build`), not the order of a normalised path.
-- Format a lifecycle file with `rustfmt --edition 2021 <file>`: `./scripts/fmt-mine.sh` refuses lifecycle files.
+- Format a lifecycle file with `rustfmt --edition 2021 <file>`: `./bundled/fmt-mine.sh` refuses lifecycle files.
 - Run a targeted test with `scripts/with-slot.sh cargo test --lib librarian::lifecycle::`, and run it again with `--no-default-features`.
 - Write each commit with: `git add <paths>`, then `git commit -m "..." -- <paths>`. Never `git add -A`.
 - Test code is in English. Name a test after the behaviour it pins.

@@ -1,212 +1,54 @@
 # Workspace state
 
-How `workspace(action="activate")` switches the codescout
-MCP server's active project, and what state is shared across every tool
-call — including across subagents that share the parent's MCP server.
+The codescout server holds one active project per process, shared by every caller in the
+session: the parent and its subagents. `workspace(action="activate", path=…)` moves it;
+`workspace=<absolute path>` on a single call pins that call instead.
 
 ## What `workspace(action="activate")` does
 
-A single call to `workspace(action="activate", path=...)` flips the server's active
-project to the given root. The call has these side effects, in order:
-
-1. **Resolves the path.** A bare project ID (no `/`) inside a workspace, or
-   a path to a non-root member of the current workspace, is a focus-switch —
-   it skips step 2 entirely (the ledger is never
-   touched), then still runs steps 3–5 and returns. Any other path triggers
-   full activation: path must be an existing directory or you get a
-   `RecoverableError` (`isError: false`, sibling calls survive) —
-   raised *before* step 2, so a malformed or nonexistent path leaves
-   the ledger untouched.
-2. **Re-arms `guide_hints_emitted`** — the per-session set tracking
-   which `get_guide(topic)` topics the model has been hinted about.
-   Only reached by the full-activation path above. How much depends on
-   the predicate in § Per-session state reset: same-project keeps it,
-   a genuine switch re-arms one topic, no rendezvous clears it
-   outright.
-3. **Prewarms LSP** for the project's languages (background — does not
-   block the response).
-4. **Auto-registers dependencies** for cross-project navigation.
-5. **Re-arms the path-relative banner** — resets the novelty gate so
-   this `workspace(action="activate")` call's own response carries
-   `[codescout] paths are relative to <root>`; later responses in the
-   same activation window omit it.
-
-The response includes `project_hints` (primary language, manifest,
-entry points, build commands) so the model has orientation context
-even without running `onboarding`.
+- Switches the active project. A bare project id, or a member of the current workspace, only
+  switches focus. Any other path must be an existing directory, else a `RecoverableError`.
+- Prewarms LSP in the background, registers dependencies for cross-project navigation, and
+  returns `project_hints` (language, manifest, entry points, build commands).
+- Its response carries `[codescout] paths are relative to <root>`; later responses omit it.
+- Guide hints: with the companion hook, a same-project activation keeps the set of guides
+  already delivered, and a project switch re-sends only `project-activation-bootstrap`.
+  Without the hook every activation clears the set. Call `get_guide(topic)` whenever you need
+  a body again.
 
 ## The home/foreign distinction
 
-The **first** project activated in an MCP session is the **home**
-project. Every subsequent activation to a different path is a **foreign**
-activation. The `read_only` param defaults differ:
+The first project activated in a session is home; any other is foreign. `read_only` defaults
+to false at home and true elsewhere, and an explicit value wins at either. A read-only
+refusal names `ack="@ack_…"`: replay the refused call with it to make that one write.
 
-- **home**: `read_only = false` (mutations allowed by default)
-- **foreign**: `read_only = true` (read-only by default; pass
-  `read_only=false` explicitly to enable writes)
-
-**An explicit `read_only` wins at either root.** The two values above are
-*defaults*; passing the flag overrides them in both directions —
-`read_only=false` opens a foreign root, and `read_only=true` protects the
-home one.
-
-This matters because the MCP server is shared state across the session.
-Activating a foreign project leaves the server pointed at it until you
-explicitly restore home or end the session.
-
-## Per-session state reset
-
-Activation's effect on these per-session sets:
-
-| State | Behavior |
-|---|---|
-| `guide_hints_emitted` | The guide topics already delivered to this conversation. With the companion hook, a **same-project re-activation keeps it**, and a **project switch re-arms only `project-activation-bootstrap`**. Without the hook, every activation clears the whole set, because the server cannot see a `/clear`. `workspace(post_compact=true)` clears it too, and reports `"ledger": "kept"` when the companion shows the last `SessionStart` was not a compaction. It persists per session, so most topics survive `/mcp` restarts; the session-opening topic is re-sent on every reconnect. An explicit `get_guide(topic)` and the first-touch auto-inject both write it, so either path suppresses the other's re-emit. After a clear or a re-arm, the next touch of an affected topic re-emits. |
-| path-relative banner | Cleared on every activation. The activation's own response re-emits it; later responses in the same window omit it. |
-| section-read tracking | NOT cleared. Persists across activations. |
-| Output buffers (`@tool_*`, `@cmd_*`) | NOT cleared. Buffers from before the switch remain readable. |
-
-
-The set is keyed by **conversation identity**, not by project. Where no identity is available, it lives in process memory only and re-arms after an idle interval, so a second conversation is not starved of guides.
+Activation is process-wide, so after activating a foreign root, activate home again before
+the turn ends.
 
 ## Path-relative annotation
 
-After `workspace(action="activate")`, path fields in responses resolve against
-the **new** root, and that first response carries a `[codescout] paths are
-relative to <root>` banner naming it. Root-valued fields (`cwd`, `git_root`,
-`project_root`, `repo_root`, …) stay absolute — they are the anchor the rest
-resolve against.
-
-That is the whole workspace-facing consequence. The canonical statement — the
-`PATH_KEYS` / `ROOT_KEYS` allowlists, what is never rewritten (file content,
-shell output, prose, error text), and how to read a path against catalog state —
-is `get_guide("progressive-disclosure")` § Path-relative annotation, which an overflow
-does not deliver: fetch the guide when you need the allowlists.
-## Cross-project workflow pattern
-
-When you need to work in a sibling project briefly:
-
-```
-1. workspace(activate, path="/home/user/other-project")
-2. <do the work — any number of tool calls>
-3. workspace(activate, path="/home/user/home-project")   # restore home
-```
-
-Skip step 3 and the server stays pointed at the foreign project. The
-next session inherits the foreign root as "active." This is the
-**workspace gate** from `server_instructions` — restore home before
-the turn ends.
-
-For one-off reads, say so with `read_only=true`:
-
-```
-workspace(activate, path="/sibling", read_only=true)
-```
-
-On a foreign root that is already the default, so the flag is redundant
-there — but it is not a no-op in general: on the home root it is the only
-way to ask for the guard. Read-only mode blocks writes at the agent layer
-regardless of the caller's intent — defense against accidental edits while
-scouting.
+Path fields resolve against the active root; root-valued fields (`cwd`, `git_root`,
+`project_root`, …) stay absolute. The allowlists and what is never rewritten:
+`get_guide("progressive-disclosure")` § Path-relative annotation.
 
 ## Subagent semantics
 
-Subagents that share the parent's MCP server share:
-
-- The same active project (no per-subagent override)
-- The same `guide_hints_emitted` set — **only when their calls arrive
-  unstamped**. With the codescout-companion hook (Claude Code) each
-  subagent is its own principal with its own ledger, so hints you
-  triggered still fire for it
-- The same path-relative banner flag
-
-A subagent that needs the workspace pointed at a different root must
-itself call `workspace(action="activate")` — and then restore the parent's home
-before returning. This is dangerous: the parent's next call after the
-subagent returns will see whatever workspace state the subagent left.
-Prefer not to switch workspace inside subagents; if you must, document
-in the subagent's spawn prompt that it will restore home before exit.
+A subagent that shares the parent's server shares its active project and path banner. With
+the companion hook each subagent has its own guide ledger, so hints the parent triggered
+still fire for it; without the hook they share one. A subagent that activates another root
+moves the parent's default too, so brief subagents to pin, not to activate.
 
 ## Per-call workspace pinning
 
-`workspace(action="activate")` flips the *one* shared active-project slot, so parallel
-subagents that activate different workspaces race — last writer wins, and a
-subagent can silently read another's worktree. The fix is to **pin per call**
-instead of activating: pass `workspace=<absolute path>` on each tool call.
+Pass `workspace=<absolute path>` on a call to resolve it against that root, whatever the
+active project is. Concurrent pins never collide. Prefer it over `activate` for parallel
+multi-workspace work, and when a peer activated read-only: re-activating with
+`read_only=false` would flip the root under them.
 
-- The pin resolves that single call against the named workspace, regardless of
-  the server's active project. Concurrent pins never collide — each call
-  carries its own target.
-- Single-workspace work omits the param; the server's active project is used.
-- Pinning is the recommended path for parallel multi-workspace fan-out. Prefer
-  it over calling `activate` inside a subagent (see Subagent semantics above),
-  which leaves the shared slot pointed wherever the subagent last set it.
-
-**When a peer has activated read-only, pin — do not re-activate.** A refused write
-naming a project you never chose *is* this collision: another caller sharing the
-process activated it with `read_only=true`, and activation is process-wide.
-Re-activating with `read_only=false` clears your block by flipping the
-substrate under whoever set it, mid-task. Passing
-`workspace=<absolute path>` on the call resolves it for you alone and leaves their
-activation intact. To make one refused write without either, replay the refused call
-with `ack="@ack_…"` and nothing else.
 ## Unpinned concurrent use is unsupported
 
-The server holds **one** default workspace, and an unpinned call resolves against
-whatever it currently is. So a session that runs concurrent callers (a parent and
-subagents, or several subagents) against **different** roots **must pin every call** with
-`workspace=<absolute path>`. If it does not, its unpinned calls race on that one slot and
-the outcome depends on arrival order. That is the supported contract, not a bug to
-engineer around: nothing in the server can make two unpinned callers see different
-defaults.
-
-What the server does about it, and what it cannot:
-
-- **The switcher is warned.** A `workspace(activate)` that replaces a different root
-  another caller activated within 5 s returns `concurrent_activation_warning`.
-- **The harmed party is told.** The first unpinned call by any *other* identified caller
-  after the default moves off home carries a `_workspace_notice` naming the principal that
-  moved it and the pin that fixes it, once per move. It is silent when the default is home,
-  when the call is pinned, and for the principal that moved it.
-- **Both rest on caller identity, which exists only with the companion plugin.** Its
-  `PreToolUse` hook stamps `<session_id>/<agent_id>` on every subagent call; a parent's call
-  is its session id. Without the companion a parent and its subagents are the same caller
-  to the server: nobody can be told, and neither message is sent.
-- **Neither prevents it.** A subagent that `activate`s still moves the default under its
-  parent. The notice reaches the parent on its next unpinned call, on a successful response
-  or on a write the access gate refused, and rides a block of its own when the result has no
-  object to hold a field. A project switch by id counts as a move. It is spent only once a
-  response has carried it. It says who moved the default, not whether that principal is still
-  running, and after a `/clear` the reader's own earlier identity can appear as the mover.
-  Brief subagents to pin; do not brief them to activate.
-
-## Anti-patterns
-
-- **Forgetting to restore home.** Iron-Law-grade. Server is shared
-  state; the next session sees your foreign activation as the active
-  project. Symptoms: tools operate on the wrong codebase, semantic
-  search returns unrelated results.
-- **Switching workspaces inside a subagent without restoration.**
-  Parent's next tool call lands in the subagent's workspace. Caller
-  has no way to detect this without an extra `workspace(status)` call.
-- **Relying on `guide_hints_emitted` to survive activation, restart, or compaction.** (On the keyed tier most topics *do* survive `/mcp` restarts — persisted per conversation identity, not per project — except the session-opening topic, which server construction re-arms on every reconnect; see "Per-session state reset" above.) Whether
-  `workspace(action="activate")` clears it, re-arms one topic, or leaves it untouched
-  depends on the predicate in § Per-session state reset — don't assume it
-  survives. If a hint was useful, capture the guide content in the
-  parent's prompt or call `get_guide(topic)` again after activation.
-- **Treating `read_only=true` as advisory.** It is enforced at the agent
-  layer on any root, home included — tools that try to write are refused
-  (`isError: true`), and the refusal text names `ack="@ack_…"`: replay the refused call with it to make that one
-  write without changing the activation. Pass it deliberately for scout-only work, including on
-  your own project. What it does *not* do is protect you from a peer sharing the
-  process: activation is process-wide, so pin per call (`workspace=<path>`)
-  when the concern is someone else moving the default under you.
-
-## Related
-
-- `get_guide("error-handling")` — `RecoverableError` routing for
-  invalid paths and read-only violations
-- `get_guide("progressive-disclosure")` — `[codescout] paths are
-  relative to <root>` mechanics, path stripping, buffer behavior
-- Iron Law 6 in `server_instructions` — subagent dispatch discipline
-  (parent must brief subagents about workspace state, among other
-  context)
+Concurrent callers on different roots must pin every call; unpinned calls race on the one
+default. The server warns the switcher (`concurrent_activation_warning`, when it replaces a
+root another caller activated within 5 s) and tells the next other caller once per move
+(`_workspace_notice`, naming who moved it and the pin that fixes it). Both need the
+companion's caller identity, and neither prevents the race.

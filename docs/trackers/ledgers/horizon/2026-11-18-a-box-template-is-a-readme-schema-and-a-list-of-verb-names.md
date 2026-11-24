@@ -1,13 +1,15 @@
 ---
 kind: entry
-status: open
+status: superseded
 title: A box template is a readme schema and a list of verb names
+closed: 2026-11-24
 created: 2026-11-18
 entry_kind: idea
 log:
 - '2026-11-18 open created codescout:65d9443f-3f79-48a6-b3a9-0aaf1d44c2d2'
+- '2026-11-24 open -> superseded codescout:b93b94fc-25c1-47de-aa74-0d437673c264'
 source: conversation with the operator, 2026-11-18, session 65d9443f
-status_since: 2026-11-18
+status_since: 2026-11-24
 when: next
 ---
 
@@ -34,3 +36,7 @@ when: next
 **Not checked:** whether `doc(create)` in collection mode accepts every schema key a template needs in one call; `horizon` used `commit`, `hot_cap`, `stale_after`, `fields` and `statuses`, and all were accepted.
 
 **What would show it is wrong:** the second and third box made from one template each need a different schema, so the template saves nothing.
+
+## Closed
+
+Superseded on 2026-11-24 by docs/superpowers/specs/2026-11-24-box-template-bundles-design.md. A template becomes a folder bundle (readme, verbs, tests, version) that `box new` copies by name or by path, so the box works without the skill that brought it (the operator's decision). "Verbs by name, not by copy" no longer holds. The rule of [[2026-11-18-an-auto-created-box-is-a-stream-with-a-mechanical-end]] still holds: it concerns automatic creation, and the copied verbs are reviewed through the commit.

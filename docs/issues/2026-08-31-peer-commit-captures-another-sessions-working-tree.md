@@ -1776,7 +1776,7 @@ here it was 10 against a message describing 8.
 Symmetry worth recording, because it bounds what the remedy buys. The captured session also
 ran `git diff --cached --name-only` before committing, and it **did** surface the anomaly —
 8 foreign paths it had never staged, correctly identified as `UNKNOWN` by
-`scripts/file-provenance.py`. It then chose the pathspec form for exactly the right reason.
+`bundled/file-provenance.py`. It then chose the pathspec form for exactly the right reason.
 
 It was too late anyway: the capturing commit had already landed in the interval. So on
 2026-09-20 the prescribed sequence ran correctly **on both sides of the same capture** and

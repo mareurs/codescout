@@ -233,8 +233,8 @@ pub(crate) fn reject_reserved_extra_keys(
 ///    an agent reads about the artifact is a mangled YAML fragment.
 ///
 /// **Not a rare caller mistake.** The trigger is the project's own documented workflow:
-/// `docs/issues/_TEMPLATE.md` opens with `---`, and `get_guide("tracker-conventions")`
-/// says to copy it. Measured across the committed corpus the same day: **9 files already
+/// `docs/issues/_TEMPLATE.md` opens with `---` and tells the author to copy it. Measured
+/// across the committed corpus the same day: **9 files already
 /// carry a doubled block**, 8 archived bug files and one spec.
 ///
 /// **Refused, not repaired — the same reasoning as [`reject_reserved_extra_keys`]**, and
@@ -2687,7 +2687,7 @@ mod tests {
         );
     }
     /// The documented workflow IS the reproduction: `docs/issues/_TEMPLATE.md` opens
-    /// with `---` and `get_guide("tracker-conventions")` says to copy it, so the body
+    /// with `---` and says to copy it, so the body
     /// below is what a caller following instructions actually passes.
     ///
     /// The fixture's load-bearing detail is `"status": "scratch"` INSIDE the body block

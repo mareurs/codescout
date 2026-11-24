@@ -12,7 +12,7 @@ title: 'Entry tags: system frictions get a tag and the box core filters on tags:
 
 ## Intent
 
-The operator wants friction from the harness itself on record next to friction from codescout tools: the scripts the repository ships (`scripts/with-slot.sh`, `scripts/fmt-mine.sh`, `scripts/gate.sh`), a missing OS package, a broken Python environment. One session measured the case: `fmt-mine.sh` ended the gate with `FMT_STATE=ownership-refused`, which cost calls, and the frictions box had no way to say "this is not a tool".
+The operator wants friction from the harness itself on record next to friction from codescout tools: the scripts the repository ships (`scripts/with-slot.sh`, `bundled/fmt-mine.sh`, `scripts/gate.sh`), a missing OS package, a broken Python environment. One session measured the case: `fmt-mine.sh` ended the gate with `FMT_STATE=ownership-refused`, which cost calls, and the frictions box had no way to say "this is not a tool".
 
 **Why.** The operator wants both to repair these and to count them to choose priorities. So the mark must be filterable. Adding a new mark must be easy, and the surface must be open to the agent: an agent files a new tag by using it, with no change to a schema.
 
@@ -60,7 +60,7 @@ My call, inside B: the field is the built-in `tags`, because `tags` cannot be de
 ## Design
 
 **Phase 1 builds now and touches no core.**
-1. `note` takes `--tag <t>`, repeatable, and a JSON `"tags": [...]`, and passes `tags` to `doc.create`. `tool` stays required, and for a system friction it names the script or the binary (`scripts/fmt-mine.sh`, `python3`).
+1. `note` takes `--tag <t>`, repeatable, and a JSON `"tags": [...]`, and passes `tags` to `doc.create`. `tool` stays required, and for a system friction it names the script or the binary (`bundled/fmt-mine.sh`, `python3`).
 2. The frictions readme gets a `## Known tags` section: a line per tag with its meaning. Starting set: `system`, `harness-script`, `os-package`, `python-env`.
 3. `note` prints one line: `tags: system, harness-script (known)`, or `new tag: x (add it to Known tags if it should stay)`. It files the entry either way.
 4. The frictions `check` reports two tags that differ only by case, `-`, `_`, `/` or a trailing `s`, and a tag used by one entry that is outside Known tags.

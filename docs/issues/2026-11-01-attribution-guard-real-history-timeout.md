@@ -41,7 +41,7 @@ Worktree /home/marius/.codex/worktrees/9369/codescout, HEAD e3daa380d87dcf663cc0
 
 AttributionEnv::default uses30 seconds (src/tools/run_command/attribution.rs). wip_author_diagnostic_in returns None on timeout or child wait error. The tests interpret missing diagnostic as a failed availability precondition. Cause of each exact missing result is not directly instrumented.
 
-Measured2026-11-01: isolated150-file test failed in55.57s after its small control and large case; isolated directory-swap passed in86.14s. Direct python3 -I scripts/attribute-red.py on a150-file fixture exited0 with36278 stdout bytes, no stderr, in30.645098272012547s under a120s observation ceiling. This probe is above the default deadline but is a separate execution, so per-run causation remains an inference.
+Measured2026-11-01: isolated150-file test failed in55.57s after its small control and large case; isolated directory-swap passed in86.14s. Direct python3 -I bundled/attribute-red.py on a150-file fixture exited0 with36278 stdout bytes, no stderr, in30.645098272012547s under a120s observation ceiling. This probe is above the default deadline but is a separate execution, so per-run causation remains an inference.
 
 ## Evidence
 

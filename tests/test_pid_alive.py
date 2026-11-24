@@ -1,4 +1,4 @@
-"""`_pid_alive` in scripts/file-provenance.py: a liveness check that signals nothing.
+"""`_pid_alive` in bundled/file-provenance.py: a liveness check that signals nothing.
 
 On Windows `os.kill(pid, 0)` is not a probe. `signal.CTRL_C_EVENT` is 0, so the call asks the console
 to deliver Ctrl+C, every process attached to that console receives it, and the call never raises for
@@ -20,7 +20,7 @@ from pathlib import Path
 
 import pytest
 
-SCRIPTS = Path(__file__).resolve().parents[1] / "scripts"
+BUNDLED = Path(__file__).resolve().parents[1] / "bundled"
 
 PROBE = textwrap.dedent(
     """
@@ -88,7 +88,7 @@ def probe(tmp_path_factory):
         hidden.dwFlags |= subprocess.STARTF_USESHOWWINDOW
         hidden.wShowWindow = subprocess.SW_HIDE
         kwargs = {"creationflags": subprocess.CREATE_NEW_CONSOLE, "startupinfo": hidden}
-    subprocess.run([sys.executable, "-c", PROBE, str(SCRIPTS), str(out)], timeout=90, **kwargs)
+    subprocess.run([sys.executable, "-c", PROBE, str(BUNDLED), str(out)], timeout=90, **kwargs)
     assert out.exists(), "the probe child died before it could write its result"
     return json.loads(out.read_text())
 

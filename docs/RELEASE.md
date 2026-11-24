@@ -102,7 +102,7 @@ git rebase master
 #    SHA, so nothing has to come back and re-cite. See "Citing a fix: SHA +
 #    patch-id" below.
 #    Archiving itself is independent of shipping — a bug file is archived as soon
-#    as its fix is verified on experiments (see get_guide("tracker-conventions")).
+#    as its fix is verified on experiments (see `docs/issues/_TEMPLATE.md`).
 #    This step is just the convenient moment to sweep what is still sitting in
 #    docs/issues/:
 #    - if the file's status is fixed/mitigated/wontfix,
@@ -130,8 +130,7 @@ This is the default workflow for all completed work. The rebase step keeps `expe
 clean — git detects the cherry-pick and skips the duplicate commit automatically.
 
 Step 4 used to be the archive step, gated on `master`. It is not any more: a bug file is
-archived once its fix is **verified on `experiments`** (`_TEMPLATE.md` / `get_guide(
-"tracker-conventions")`), because `experiments` is never deleted and holding files back
+archived once its fix is **verified on `experiments`** (`docs/issues/_TEMPLATE.md`), because `experiments` is never deleted and holding files back
 only grew a pile of `fixed`-but-unarchived bugs that no query surfaced anyway —
 `doc(action="find", kind="bug", status="open")` filters on `status`, not on path.
 

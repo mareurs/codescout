@@ -1815,7 +1815,7 @@ fn new_refuses_on_one_line_and_writes_nothing() {
             &["new", "nope", "k", "--title", "T"][..],
             "no template named \"nope\"; the templates are: issues, runtime, worklog",
         ),
-        (&["new", "worklog", "k"][..], "--title is required"),
+        (&["new", "worklog", "--owner", "me"][..], "--title is required"),
         (
             &["new", "worklog", "--title", "T"][..],
             "the template worklog needs a key",
@@ -2108,10 +2108,10 @@ fn the_printed_commit_line_names_the_repository_given_by_project() {
     assert_eq!(v["root"], root.to_str().unwrap(), "{v}");
 }
 
-/// `--project` after the template name is among the template's arguments: the refusal says to put
-/// it before the name.
+/// `--project` after the template name, naming a directory that exists, is the project of the call:
+/// it is read as if it had come before the name.
 #[test]
-fn project_after_the_template_name_is_refused_with_where_it_goes() {
+fn project_after_the_template_name_is_read_as_before_it_and_makes_the_box() {
     let fx = repo_fixture();
     let out = boxed(
         &fx,
@@ -2126,24 +2126,23 @@ fn project_after_the_template_name_is_refused_with_where_it_goes() {
         ],
     );
     let shown = text(&out.stdout);
-    assert_eq!(out.status.code(), Some(2), "{shown}");
+    assert_eq!(out.status.code(), Some(0), "{shown}");
     assert!(
-        shown.starts_with("NOT DONE — --project is not a flag of the template's arguments; give it before the template name: codescout box new --project <dir> <template>"),
+        shown.starts_with("created docs/trackers/streams/x/readme.md from template worklog"),
         "{shown}"
     );
-    assert_eq!(shown.lines().count(), 1, "{shown}");
-    assert!(!fx.root.join("docs/trackers").exists());
+    assert!(fx.root.join("docs/trackers/streams/x/readme.md").exists());
 }
 
-/// The placement refusal is the first check: it fires outside a repository and in a repository
-/// without the template too, where the project or the template lookup used to fail first. The
-/// `--project=<dir>` spelling gets it as well.
+/// The same in the `--project=<dir>` spelling and from a directory that is no repository.
 #[test]
-fn project_after_the_template_name_is_refused_before_the_project_and_the_template_are_looked_up() {
+fn project_after_the_template_name_is_read_as_before_it_in_each_spelling_and_from_outside() {
     let fx = repo_fixture();
     let outside = tempfile::tempdir().unwrap();
     let root = fx.root.to_str().unwrap();
     let equals = format!("--project={root}");
+    // The flag names a directory that exists, so it is the project in both spellings and from a
+    // directory that is no repository: the refusal is then the template lookup's, not the flag's.
     for (dir, args) in [
         (
             &fx.root,
@@ -2154,28 +2153,29 @@ fn project_after_the_template_name_is_refused_before_the_project_and_the_templat
             vec!["new", "nope", "k", "--title", "T", equals.as_str()],
         ),
         (
-            &fx.root,
-            vec!["new", "worklog", "k", "--title", "T", equals.as_str()],
-        ),
-        (
             &outside.path().to_path_buf(),
-            vec!["new", "worklog", "k", "--title", "T", "--project", root],
-        ),
-        (
-            &outside.path().to_path_buf(),
-            vec!["new", "worklog", "k", "--title", "T", equals.as_str()],
+            vec!["new", "nope", "k", "--title", "T", "--project", root],
         ),
     ] {
         let out = boxed_at(&fx, dir, None, &args);
         let shown = text(&out.stdout);
         assert_eq!(out.status.code(), Some(2), "{args:?}: {shown}");
         assert!(
-            shown.starts_with("NOT DONE — --project is not a flag of the template's arguments; give it before the template name: codescout box new --project <dir> <template>"),
+            shown.starts_with("NOT DONE — no template named \"nope\""),
             "{args:?}: {shown}"
         );
-        assert_eq!(shown.lines().count(), 1, "{args:?}: {shown}");
     }
     assert!(!fx.root.join("docs/trackers").exists());
+    // The same flag from outside the repository makes the box in the repository it names.
+    let out = boxed_at(
+        &fx,
+        &outside.path().to_path_buf(),
+        None,
+        &["new", "worklog", "k", "--title", "T", equals.as_str()],
+    );
+    let shown = text(&out.stdout);
+    assert_eq!(out.status.code(), Some(0), "{shown}");
+    assert!(fx.root.join("docs/trackers/streams/k/readme.md").exists());
 }
 
 /// A broken `worklog.md` replaces the built-in: the list names it as broken only, and the make
@@ -3255,7 +3255,6 @@ fn decisions_and_timeline_refuse_a_bad_date_with_not_shown_and_exit_2() {
         &["l", "decisions", "--at", "2026-13-01"][..],
         &["l", "decisions", "--at", "yesterday"],
         &["l", "decisions", "--at", "2026-11-5"],
-        &["l", "decisions", "--at"],
         &["l", "timeline", "--since", "11/05/2026"],
         &["l", "timeline", "--since", "2026-11-05T10:00"],
         &["decisions", "--at", "nope"],
@@ -3276,6 +3275,14 @@ fn decisions_and_timeline_refuse_a_bad_date_with_not_shown_and_exit_2() {
     assert!(
         v["not_shown"].as_str().unwrap().contains("YYYY-MM-DD"),
         "{v}"
+    );
+    // A flag with no value is not a date to refuse: it is ignored, and the note says so.
+    let out = boxed(&fx, &["l", "decisions", "--at"]);
+    let shown = text(&out.stdout);
+    assert_eq!(out.status.code(), Some(0), "{shown}");
+    assert!(
+        shown.contains("note: `--at` had no value; ignored"),
+        "{shown}"
     );
 }
 
@@ -3419,6 +3426,49 @@ fn body_file(fx: &Fixture, text: &str) -> String {
     let path = fx.state.path().join("body.md");
     std::fs::write(&path, text).unwrap();
     path.to_str().unwrap().to_string()
+}
+
+#[test]
+fn core_add_over_the_cap_files_the_children_and_commits_them_with_the_index() {
+    let fx = fixture();
+    identity_repo(&fx);
+    let dir = fx.root.join("docs/trackers/ledgers/capped");
+    std::fs::create_dir_all(&dir).unwrap();
+    std::fs::write(
+        dir.join("readme.md"),
+        "---\ntitle: Capped\ncommit: new-entries\nentry_cap: 200\nentry_kinds: [note]\nstatuses: {open: open, done: terminal}\ninitial_status: open\n---\nBody.\n",
+    )
+    .unwrap();
+    git(&fx.root, &["add", "-A"]);
+    git(&fx.root, &["commit", "-q", "-m", "first"]);
+    let mut body = String::from("Intro.\n");
+    for i in 1..=3 {
+        body.push_str(&format!("\n## Part {i}\n\n{}\n", "x".repeat(120)));
+    }
+
+    let out = boxed_stdin(
+        &fx,
+        &["capped", "add", "--title", "Big", "--text", "body", "-"],
+        &body,
+    );
+
+    let shown = text(&out.stdout);
+    assert_eq!(out.status.code(), Some(0), "{shown}{}", text(&out.stderr));
+    let lines: Vec<&str> = shown.lines().collect();
+    assert!(lines[0].ends_with("-big"), "the index key first: {shown}");
+    assert!(
+        lines[1].starts_with("split: 3 sections over the cap of 200 B became child entries: "),
+        "{shown}"
+    );
+    let committed = git(&fx.root, &["show", "--name-only", "--format=", "HEAD"]);
+    assert_eq!(
+        committed
+            .lines()
+            .filter(|l| l.starts_with("docs/trackers/ledgers/capped/2"))
+            .count(),
+        4,
+        "the index and its three children, in one commit: {committed}"
+    );
 }
 
 #[test]
@@ -3587,7 +3637,7 @@ fn core_add_refuses_what_the_box_does_not_declare_and_writes_nothing() {
         ),
         (
             r#"{"entry_kind":"residual","title":"T","body":"b","source":"docs/x.md"}"#,
-            "NOT DONE — `source` is not a key of an entry; the keys are: entry_kind (or kind), title, body, status, fields",
+            "NOT DONE — `source` is not a key of an entry; the keys are: entry_kind (or kind), title, body, status, fields, distinct_from",
         ),
         (
             r#"{"title":"T","body":"b"}"#,
@@ -4146,18 +4196,24 @@ fn core_promote_writes_both_ends_and_prints_one_commit_line_that_commits_them_to
     let source = promote_boxes(&fx);
     let source_rel = format!("docs/trackers/ledgers/notes/{source}.md");
     let head = git(&fx.root, &["rev-parse", "HEAD"]);
-    // The source was filed today, so the title it gives the target makes the key it has itself
-    // (keys are repository-wide): the target step refuses, and nothing is written.
-    let out = boxed(&fx, &["notes", "promote", "cache rule", "--to", "lessons"]);
+    // The source was filed today, so a title that equals its own makes the key it has itself (keys
+    // are repository-wide): a title that was given is not changed, the target step refuses, and
+    // nothing is written.
+    let out = boxed(
+        &fx,
+        &[
+            "notes",
+            "promote",
+            "cache rule",
+            "--to",
+            "lessons",
+            "--title",
+            "Cache rule",
+        ],
+    );
     let stdout = text(&out.stdout);
     assert_eq!(out.status.code(), Some(2), "{stdout}");
     assert!(stdout.contains("keys are repository-wide"), "{stdout}");
-    assert!(
-        stdout.lines().last().unwrap().starts_with(&format!(
-            "codescout box notes promote {source} --to lessons --title '<new title>'"
-        )),
-        "{stdout}"
-    );
     assert_eq!(git(&fx.root, &["status", "--porcelain", "--", "docs"]), "");
     let out = boxed(
         &fx,
@@ -4226,6 +4282,31 @@ fn core_promote_writes_both_ends_and_prints_one_commit_line_that_commits_them_to
         text(&out.stdout)
     );
     assert_eq!(git(&fx.root, &["status", "--porcelain", "--", "docs"]), "");
+}
+
+// mutation: drop the retry of `promote::steps`; the call refuses with the collision again and
+// writes nothing.
+#[test]
+fn core_promote_of_an_entry_filed_today_retitles_the_target_and_says_so() {
+    let fx = fixture();
+    let source = promote_boxes(&fx);
+    let out = boxed(&fx, &["notes", "promote", "cache rule", "--to", "lessons"]);
+    let stdout = text(&out.stdout);
+    assert_eq!(out.status.code(), Some(0), "{stdout}{}", text(&out.stderr));
+    let lines: Vec<&str> = stdout.lines().collect();
+    assert_eq!(lines[0], "2026-11-23-cache-rule-from-notes", "{stdout}");
+    assert!(lines[1].starts_with("git add -- "), "{stdout}");
+    assert!(
+        lines[2].starts_with("note: ")
+            && lines[2].contains("filed it as \"Cache rule (from notes)\""),
+        "{stdout}"
+    );
+    let s = std::fs::read_to_string(
+        fx.root
+            .join(format!("docs/trackers/ledgers/notes/{source}.md")),
+    )
+    .unwrap();
+    assert!(s.contains("\nstatus: promoted\n"), "{s}");
 }
 
 // mutation: write the source before the target; skip the target's own check of the kind.
@@ -4553,7 +4634,7 @@ fn docs_files(fx: &Fixture) -> Vec<(String, Vec<u8>)> {
 // mutation: leave `meaning_run` out of `run`; the synchronous refusal of `--meaning` prints.
 // mutation: skip `record_box_run` for a `--meaning` call; the second assertion on the rows is red.
 #[test]
-fn find_meaning_with_no_semantic_index_refuses_and_names_what_was_searched() {
+fn find_meaning_with_no_semantic_index_searches_the_text_and_names_what_was_searched() {
     let fx = fixture();
     box_with_verb(&fx, "note", "print('RAN note')\n");
     std::fs::write(
@@ -4568,21 +4649,27 @@ fn find_meaning_with_no_semantic_index_refuses_and_names_what_was_searched() {
     let out = boxed(&fx, &["l", "find", "--meaning", "how do retries end"]);
     drop(lock);
     let stdout = text(&out.stdout);
-    // Nothing here has an embedding service or a semantic index: a refusal that says what was
-    // searched and that nothing was, never a bare "no results".
-    assert_eq!(out.status.code(), Some(2), "{stdout}{}", text(&out.stderr));
-    assert_eq!(stdout.lines().count(), 1, "one line: {stdout}");
-    let reason = stdout.strip_prefix("NOT DONE — ").expect(&stdout);
+    // Nothing here has an embedding service or a semantic index: the text is searched, and the notes
+    // say what was searched and that no index answered, never a bare "no results".
+    assert_eq!(out.status.code(), Some(0), "{stdout}{}", text(&out.stderr));
+    assert!(
+        stdout.contains("2026-11-05-retries  open  Retries end late"),
+        "the text search answers: {stdout}"
+    );
+    let notes: Vec<&str> = stdout
+        .lines()
+        .filter_map(|l| l.strip_prefix("note: "))
+        .collect();
+    let notes = notes.join("\n");
     for scope in [
-        "nothing was searched",
         "\"how do retries end\"",
-        "box l",
         "docs/trackers/ledgers/l",
         "semantic",
         "no semantic index answered",
-        "codescout box l find <text>",
+        "searched in the box folder",
+        "searched the longest word of the query, \"retries\"",
     ] {
-        assert!(reason.contains(scope), "{scope:?} missing: {reason}");
+        assert!(notes.contains(scope), "{scope:?} missing: {notes}");
     }
     assert!(
         !stdout.contains("sid-beta"),
@@ -4601,8 +4688,7 @@ fn find_meaning_with_no_semantic_index_refuses_and_names_what_was_searched() {
         "{stdout}"
     );
 
-    // One `call:box` row per run, both under the verb `find`; the flag is among the arguments, and
-    // the refusal keeps its text.
+    // One `call:box` row per run, both under the verb `find`; the flag is among the arguments.
     let rows = box_rows(&fx);
     assert_eq!(rows.len(), 2, "{rows:?}");
     assert_eq!(
@@ -4613,28 +4699,16 @@ fn find_meaning_with_no_semantic_index_refuses_and_names_what_was_searched() {
         "{:?}",
         rows[0]
     );
-    assert_eq!(rows[0].outcome, "error", "{:?}", rows[0]);
-    assert_eq!(
-        rows[0].error_msg.as_deref(),
-        Some(format!("exit code 2: {}", reason.lines().next().unwrap()).as_str()),
-        "{:?}",
-        rows[0]
-    );
+    assert_eq!(rows[0].outcome, "success", "{:?}", rows[0]);
     assert_eq!(rows[1].outcome, "success", "{:?}", rows[1]);
     assert_eq!(rows[1].input["verb"], "find", "{:?}", rows[1]);
 
-    // `--json`: one object with the same reason.
+    // `--json`: one object, the notes a field of it.
     let out = boxed(&fx, &["l", "find", "--meaning", "q", "--json"]);
-    assert_eq!(out.status.code(), Some(2), "{}", text(&out.stdout));
+    assert_eq!(out.status.code(), Some(0), "{}", text(&out.stdout));
     let v: serde_json::Value = serde_json::from_str(&text(&out.stdout)).expect("one JSON object");
-    assert_eq!(v["done"], false, "{v}");
-    assert!(
-        v["not_done"]
-            .as_str()
-            .unwrap()
-            .contains("nothing was searched"),
-        "{v}"
-    );
+    assert_eq!(v["shown"], true, "{v}");
+    assert!(v["notes"][0].as_str().unwrap().contains("semantic"), "{v}");
 }
 
 /// The box `l` of [`box_with_verb`] with one entry, `retries`, committed.
@@ -4669,7 +4743,8 @@ fn a_plain_find_needs_no_librarian_context_and_find_meaning_in_the_same_setup_do
         ),
         "{stdout}"
     );
-    // The same setup, `--meaning`: the context is needed, and its failure is a refusal.
+    // The same setup, `--meaning`: the context is needed, and when it cannot open the text is
+    // searched and a note says why.
     let out = boxed_at_with(
         &fx,
         &fx.root,
@@ -4678,43 +4753,55 @@ fn a_plain_find_needs_no_librarian_context_and_find_meaning_in_the_same_setup_do
         &env,
     );
     let stdout = text(&out.stdout);
-    assert_eq!(out.status.code(), Some(2), "{stdout}{}", text(&out.stderr));
-    assert!(stdout.starts_with("NOT SHOWN — "), "{stdout}");
+    assert_eq!(out.status.code(), Some(0), "{stdout}{}", text(&out.stderr));
+    assert!(
+        stdout.contains("2026-11-05-retries  open  Retries end late"),
+        "the text search answers: {stdout}"
+    );
+    assert!(stdout.contains("note: the semantic query"), "{stdout}");
     assert!(
         stdout.contains("opening librarian tool context"),
         "{stdout}"
     );
 }
 
-// mutation: remove the refusal of `--meaning=` and `--limit` from `read::find_args`; both are then
-// searched as text, and exit 0 with "no entry" for a text no one asked for.
+// mutation: make `read::find_args` take `--limit` and its number as words of the text; the text
+// searched is then "--limit 3 retries", nothing matches, and there is no note.
 #[test]
-fn find_refuses_a_meaning_equals_and_a_limit_without_meaning_and_searches_nothing() {
+fn find_reads_a_meaning_equals_and_ignores_a_limit_without_meaning_and_says_so() {
     let fx = fixture();
     box_with_an_entry(&fx);
+    // `--limit` is no flag of a text search: the text is searched, and a note says it was ignored.
     for args in [
-        &["l", "find", "--meaning=retries"][..],
         &["l", "find", "--limit", "3", "retries"][..],
         &["l", "find", "--limit=3", "retries"][..],
     ] {
         let out = boxed(&fx, args);
         let stdout = text(&out.stdout);
-        assert_eq!(out.status.code(), Some(2), "{args:?}: {stdout}");
+        assert_eq!(out.status.code(), Some(0), "{args:?}: {stdout}");
         assert!(
-            stdout.starts_with("NOT DONE — nothing was searched: "),
+            stdout.contains("2026-11-05-retries  open  Retries end late"),
             "{args:?}: {stdout}"
         );
         assert!(
-            stdout.contains("`--meaning \"<query>\"`"),
-            "{args:?}: the refusal names the right spelling: {stdout}"
+            stdout.contains("note: ignored --limit"),
+            "{args:?}: the note names what was ignored: {stdout}"
         );
     }
+    // `--meaning=retries` is the query of `--meaning`: with no index here, the text is searched.
+    let out = boxed(&fx, &["l", "find", "--meaning=retries"]);
+    let stdout = text(&out.stdout);
+    assert_eq!(out.status.code(), Some(0), "{stdout}");
+    assert!(
+        stdout.contains("note: read --meaning=retries as --meaning retries"),
+        "{stdout}"
+    );
 }
 
-// mutation: remove the `worktree_meaning_refusal` calls from `read::find_by_meaning` and
-// `read::find_through`; the worktree query then runs the index and exits 2 with another text.
+// mutation: remove the `worktree_meaning_note` calls from `read::find_by_meaning` and
+// `read::find_through`; the worktree query then runs the index and its note is another text.
 #[test]
-fn find_meaning_in_a_linked_worktree_refuses_and_names_the_scope_while_find_text_works() {
+fn find_meaning_in_a_linked_worktree_searches_the_text_and_names_the_scope() {
     let fx = fixture();
     box_with_an_entry(&fx);
     let wt = fx.state.path().join("wt");
@@ -4729,19 +4816,25 @@ fn find_meaning_in_a_linked_worktree_refuses_and_names_the_scope_while_find_text
         &["l", "find", "--meaning", "how do retries end"],
     );
     let stdout = text(&out.stdout);
-    assert_eq!(out.status.code(), Some(2), "{stdout}{}", text(&out.stderr));
-    assert_eq!(stdout.lines().count(), 1, "one line: {stdout}");
-    let reason = stdout.strip_prefix("NOT DONE — ").expect(&stdout);
+    assert_eq!(out.status.code(), Some(0), "{stdout}{}", text(&out.stderr));
+    assert!(
+        stdout.contains("hold \"retries\""),
+        "the text search answers: {stdout}"
+    );
+    let note = stdout
+        .lines()
+        .filter_map(|l| l.strip_prefix("note: "))
+        .collect::<Vec<_>>()
+        .join("\n");
     for scope in [
-        "nothing was searched",
         "\"how do retries end\"",
-        "box l",
+        "searched the longest word of the query, \"retries\"",
         &format!("main checkout {main}"),
         "linked worktree ",
-        "`codescout box l find <text>` reads this worktree's box folder",
-        &format!("codescout box --project {main} l find --meaning"),
+        "searched in this worktree's box folder",
+        &format!("codescout box --project {main} <key> find --meaning"),
     ] {
-        assert!(reason.contains(scope), "{scope:?} missing: {reason}");
+        assert!(note.contains(scope), "{scope:?} missing: {note}");
     }
 
     // The text search reads the worktree's own box.
@@ -4756,7 +4849,7 @@ fn find_meaning_in_a_linked_worktree_refuses_and_names_the_scope_while_find_text
     // The main checkout is not affected: its query is the one of a project with no index here.
     let out = boxed(&fx, &["l", "find", "--meaning", "how do retries end"]);
     let stdout = text(&out.stdout);
-    assert_eq!(out.status.code(), Some(2), "{stdout}");
+    assert_eq!(out.status.code(), Some(0), "{stdout}");
     assert!(stdout.contains("no semantic index answered"), "{stdout}");
     assert!(!stdout.contains("linked worktree"), "{stdout}");
 }
@@ -6188,7 +6281,7 @@ fn keyless_add_takes_a_leading_json_flag() {
 }
 
 #[test]
-fn the_project_flag_goes_before_the_keyless_verb() {
+fn the_project_flag_names_the_repository_before_and_after_the_keyless_verb() {
     let fx = fixture();
     runtime_box(&fx, &[]);
     let root = fx.root.to_str().unwrap();
@@ -6219,7 +6312,8 @@ fn the_project_flag_goes_before_the_keyless_verb() {
         text(&out.stderr)
     );
     assert_eq!(runtime_entries(&fx).len(), 1);
-    // After the verb's arguments it is among them, and `add` refuses it with where it goes.
+    // After the verb's arguments it is read as the flag of `box` when it names a directory, and the
+    // call writes, as it does before the verb.
     let out = boxed(
         &fx,
         &[
@@ -6236,10 +6330,12 @@ fn the_project_flag_goes_before_the_keyless_verb() {
         ],
     );
     let shown = text(&out.stdout);
-    assert_eq!(out.status.code(), Some(2), "{shown}");
-    assert!(shown.starts_with("NOT DONE — "), "{shown}");
-    assert!(shown.contains("codescout box --project <dir>"), "{shown}");
-    assert_eq!(runtime_entries(&fx).len(), 1, "nothing written");
+    assert_eq!(out.status.code(), Some(0), "{shown}{}", text(&out.stderr));
+    assert!(
+        !shown.contains("note:"),
+        "an exact reading needs no note: {shown}"
+    );
+    assert_eq!(runtime_entries(&fx).len(), 2, "the entry is filed");
     // Before the verb's first argument clap takes it as the flag of `box`, as it does in
     // `codescout box runtime add --project <dir> …`: the call names its repository and writes.
     let out = boxed_at(
@@ -6266,7 +6362,7 @@ fn the_project_flag_goes_before_the_keyless_verb() {
         text(&out.stdout),
         text(&out.stderr)
     );
-    assert_eq!(runtime_entries(&fx).len(), 2);
+    assert_eq!(runtime_entries(&fx).len(), 3);
 }
 
 #[test]
@@ -6801,11 +6897,10 @@ fn runtime_list_lists_the_ledger_when_a_box_is_named_list() {
     assert!(shown.contains("1 live of 1 entries"), "{shown}");
 }
 
-// The accepted boundary of the key-less form: clap fills the key slot with the verb, so the verb's
-// first argument sits in the verb slot, and a flag of `box` (`--project`, `--help`, `--json`) that
-// follows it is still taken by `box`, not handed to the verb. `codescout box runtime add '<json>'
-// --project D` refuses through `add`; the key-less `codescout box add '<json>' --project D` writes
-// into D. Argv order is not recovered.
+// The key-less form: clap fills the key slot with the verb, so the verb's first argument sits in
+// the verb slot, and a flag of `box` (`--project`, `--help`, `--json`) that follows it is taken by
+// `box`. `--project D` after the arguments of a verb, keyed or key-less, names the repository when
+// D is a directory: the call is read as if the flag had come before the key.
 #[test]
 fn keyless_flags_after_the_first_argument_are_taken_by_box() {
     let fx = fixture();
@@ -6814,23 +6909,20 @@ fn keyless_flags_after_the_first_argument_are_taken_by_box() {
         &[("hello", "\"\"\"Say hi.\"\"\"\nprint('the script ran')\n")],
     );
     let root = fx.root.to_str().unwrap();
-    // The keyed form: the verb slot is `add`, so the flag after the JSON is among `add`'s
-    // arguments, and `add` refuses it with where it goes. Nothing is written.
+    // The keyed form: the flag after the JSON names the repository, and the entry is filed.
     let out = boxed(
         &fx,
         &[
             "runtime",
             "add",
-            r#"{"title":"T","kind":"note","body":"b\n"}"#,
+            r#"{"title":"T0","kind":"note","body":"b\n"}"#,
             "--project",
             root,
         ],
     );
     let shown = text(&out.stdout);
-    assert_eq!(out.status.code(), Some(2), "{shown}{}", text(&out.stderr));
-    assert!(shown.starts_with("NOT DONE — "), "{shown}");
-    assert!(shown.contains("codescout box --project <dir>"), "{shown}");
-    assert_eq!(runtime_entries(&fx).len(), 0, "nothing written");
+    assert_eq!(out.status.code(), Some(0), "{shown}{}", text(&out.stderr));
+    assert_eq!(runtime_entries(&fx).len(), 1, "the entry is filed");
     let out = boxed_at(
         &fx,
         fx.state.path(),
@@ -6849,12 +6941,31 @@ fn keyless_flags_after_the_first_argument_are_taken_by_box() {
         text(&out.stdout),
         text(&out.stderr)
     );
-    assert_eq!(runtime_entries(&fx).len(), 1);
+    assert_eq!(runtime_entries(&fx).len(), 2);
     // A key-less root script: `--help` after its first argument prints its help, and it does not run.
     let out = boxed(&fx, &["hello", "x", "--help"]);
     let stdout = text(&out.stdout);
     assert_eq!(out.status.code(), Some(0), "{stdout}");
     assert_eq!(stdout, "Say hi.\n");
+}
+
+// A root verb is a script that parses its own flags: a flag that `box` does not know reaches it, so
+// the script says what it does not take, and the call costs the agent no extra step (adr
+// 2026-11-23-a-box-verb-does-what-the-agent-meant-and-says-what-it).
+#[test]
+fn a_root_verb_sees_a_flag_that_box_does_not_know() {
+    let fx = fixture();
+    runtime_box(
+        &fx,
+        &[(
+            "hello",
+            "\"\"\"Say hi.\"\"\"\nimport sys\nprint('args', sys.argv[1:])\n",
+        )],
+    );
+    let out = boxed(&fx, &["hello", "--foo", "x"]);
+    let stdout = text(&out.stdout);
+    assert_eq!(out.status.code(), Some(0), "{stdout}{}", text(&out.stderr));
+    assert!(stdout.contains("args ['--foo', 'x']"), "{stdout}");
 }
 
 // The root `check` reports the ledger's findings, then the four root findings and the box

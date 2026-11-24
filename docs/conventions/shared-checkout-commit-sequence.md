@@ -69,7 +69,7 @@ delivery, and nothing marks the count as a subset.
 
 ### 2. Identify your own work positively
 
-By the `Session-Id` trailer, or `scripts/file-provenance.py` — **never by a commit range**.
+By the `Session-Id` trailer, or `bundled/file-provenance.py` — **never by a commit range**.
 
 A range is a proxy for authorship and stops being one the moment anyone else commits. A
 review package scoped by a correctly-recorded `BASE` collected **14 commits, 1 of them

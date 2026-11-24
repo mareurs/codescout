@@ -5512,7 +5512,7 @@ mod tests {
     /// old two-input derivation could not survive:
     ///
     /// * compaction moves entries OUT of the live body into an archive companion (the
-    ///   ladder `get_guide("tracker-conventions")` mandates), so `body_max` is not
+    ///   definer still resolves from there), so `body_max` is not
     ///   monotonic;
     /// * `graft_rows` cascade-deleted the reservation, so `doc(move)` reset the
     ///   counter — and archiving IS a move. A fresh clone or a second machine has the

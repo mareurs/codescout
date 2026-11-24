@@ -264,7 +264,8 @@ disk or on a git host. Never make `params` the canonical home for entries that
 are cited by id: `link_scan` derives an entry token's definition from a
 **heading** and nothing else, so a params row defines no token. Params are for
 lifecycle state; the body heading is the entry's identity. See
-`get_guide("tracker-conventions")` § *Entry-level standard*.
+`get_guide("librarian")` § *Reach for augmentation* and
+`docs/manual/src/concepts/entry-citations.md`.
 
 ## Worked examples
 

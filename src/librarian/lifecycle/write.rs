@@ -390,6 +390,22 @@ fn append_log(fm: &mut Frontmatter, line: String) {
     }
 }
 
+/// Append one `Edited` item for each of `fields`, dated `today`, in the name of `actor`. An item
+/// is not appended when it equals the last one (see `append_log`), and a field name the grammar
+/// cannot carry (one that holds whitespace) gets none: the edit stands without its item.
+fn log_edits(fm: &mut Frontmatter, fields: Vec<String>, today: NaiveDate, actor: &str) {
+    for field in fields {
+        let item = LogItem {
+            date: today,
+            event: LogEvent::Edited { field },
+            actor: actor_token(actor),
+        };
+        if let Some(line) = item.render() {
+            append_log(fm, line);
+        }
+    }
+}
+
 /// Write the `anchors` list of `doc`, in the order given; an empty slice removes the key. This is
 /// the only writer of the key: the `doc` door and `fields` refuse it as a reserved name. The
 /// result is not re-read against a schema (the caller re-reads it with the rest of its edit);
@@ -519,8 +535,10 @@ pub struct UpdateSpec<'a> {
 /// `entry_kind` is fixed: setting it is `KindFixed`, and a document whose own kind the schema
 /// does not declare is `KindNotRepairable`, which names that kind. A document that does not parse as an entry is `Invalid`; neither is
 /// repairable here. An empty spec is `EmptyUpdate`. When the update writes the status, a log item
-/// is appended as `change_status` does, in the name of `actor`; no other part of the update
-/// appends one.
+/// is appended as `change_status` does, in the name of `actor`. Each of these that ends with
+/// another value appends one `Edited` item, in the name of `actor` and in this order: a
+/// `revisit_by` given without a status, each field of `fields` (a deleted field counts), the
+/// `title`, the `valid`. `tags` append none, and a value set to what it was appends none.
 pub fn update_entry(
     doc: &str,
     schema: &CollectionSchema,
@@ -548,20 +566,39 @@ pub fn update_entry(
                 problems.extend(found);
             }
         };
+        let mut edited: Vec<String> = Vec::new();
         match (spec.status, spec.revisit_by) {
             (Some(status), revisit_by) => {
                 collect(apply_status(fm, schema, status, revisit_by, today, actor))
             }
-            (None, Some(date)) => collect(apply_revisit(fm, schema, date, today)),
+            (None, Some(date)) => {
+                let was = fm.extra.get("revisit_by").cloned();
+                collect(apply_revisit(fm, schema, date, today));
+                if fm.extra.get("revisit_by") != was.as_ref() {
+                    edited.push("revisit_by".to_string());
+                }
+            }
             (None, None) => {}
         }
         let mut edits = spec.fields.clone();
         if edits.remove("entry_kind").is_some() {
             collect(Err(vec![WriteProblem::KindFixed]));
         }
+        let was: Vec<(String, Option<Value>)> = edits
+            .keys()
+            .map(|name| (name.clone(), fm.extra.get(name).cloned()))
+            .collect();
         collect(apply_fields(fm, schema, &edits));
+        edited.extend(
+            was.into_iter()
+                .filter(|(name, was)| fm.extra.get(name) != was.as_ref())
+                .map(|(name, _)| name),
+        );
         if let Some(title) = spec.title {
             if slug(title).is_some() && !title.contains(['\n', '\r']) {
+                if fm.title.as_deref() != Some(title) {
+                    edited.push("title".to_string());
+                }
                 fm.title = Some(title.to_string());
             } else {
                 collect(Err(vec![WriteProblem::Title(title.to_string())]));
@@ -578,15 +615,20 @@ pub fn update_entry(
         }
         match spec.valid {
             Some(Some(valid)) => {
-                fm.extra
+                let was = fm
+                    .extra
                     .insert("valid".to_string(), Value::String(valid.to_string()));
+                if was != Some(Value::String(valid.to_string())) {
+                    edited.push("valid".to_string());
+                }
             }
             Some(None) => {
-                fm.extra.remove("valid");
+                edited.extend(fm.extra.remove("valid").map(|_| "valid".to_string()));
             }
             None => {}
         }
         if problems.is_empty() {
+            log_edits(fm, edited, today, actor);
             Ok(())
         } else {
             Err(problems)

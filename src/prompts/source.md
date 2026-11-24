@@ -28,7 +28,7 @@ codescout MCP — code intelligence.
 
 Call get_guide(topic) FIRST for deeper work:
 - "librarian" — artifacts, filters, trackers
-- "tracker-conventions" — fields (`**Valid:**`, `**Rests on:**`), status, archive
+- "tracker-conventions" — boxes, citation grammar, Valid / Rests on
 - "progressive-disclosure" — output budgets, @ref buffers, .err
 - "error-handling" — RecoverableError vs anyhow::bail
 - "workspace-state" — activate, home/foreign, pinning, reset
@@ -100,7 +100,6 @@ Present this to the user:
 > **Tip:** For multi-project workspaces, running a dedicated embedding server is
 > recommended over the bundled model. Set `url` in `.codescout/project.toml` to
 > point at any OpenAI-compatible endpoint (llama.cpp, Ollama, vLLM, TEI).
-> See the embeddings guide for setup examples.
 
 Wait for the user's response, then:
 
@@ -141,8 +140,7 @@ this to the user:
 >
 > **Options:**
 > 1. **Build now** — I'll call `index(action='build')` and wait for it to finish.
->    Requires an embedding backend (bundled ONNX is the default, Ollama/OpenAI optional — see
->    `docs/manual/src/configuration/embedding-backends.md` for setup).
+>    Requires an embedding backend (bundled ONNX by default; Ollama or OpenAI optional).
 >    Takes 1–5 minutes depending on codebase size.
 > 2. **Build from CLI** — Run `codescout index --project .` in another
 >    terminal, then restart onboarding with `onboarding(force: true)`.
@@ -239,7 +237,9 @@ If you notice any of these thoughts, STOP. Return to Phase 2 immediately.
 - You have traced only one data flow
 - You have run fewer than 5 concept-level queries (semantic_search or grep)
 
-**ALL of these mean: STOP. Return to Phase 2.**## Common Rationalizations
+**ALL of these mean: STOP. Return to Phase 2.**
+
+## Common Rationalizations
 
 | Excuse | Reality |
 |---|---|
@@ -254,9 +254,7 @@ If you notice any of these thoughts, STOP. Return to Phase 2 immediately.
 
 ---
 
-
-
----## Phase 3: Write the Memories (Single-Project Mode)
+## Phase 3: Write the Memories (Single-Project Mode)
 
 > **If you see a "WORKSPACE MODE" section below**, skip this section entirely and
 > follow the workspace flow instead. This section applies only to single-project repos.
@@ -276,7 +274,7 @@ Now write the memories. Your Phase 2 exploration must inform every memory — es
 
 ### Protected Memories
 
-Check the `protected_memories` field from the onboarding tool response above. For
+Check **Protected memories** under `## Gathered Data` at the end of this prompt. For
 each memory you are about to write, check whether it appears there:
 
 **If `protected_memories[topic].exists == false`:** Create fresh as normal.
@@ -384,12 +382,6 @@ Apply? [y/N]
 ```
 
 On `y`: `edit_file(path: "CLAUDE.md", action: "replace", heading: "## codescout Memories", body: <new table>)`. On `N` or no answer: log `claude_md: skipped (user declined)` for the final summary. No follow-up questions.
-## Gathered Project Data
-
-The data below was collected automatically. Use it as your starting point, then explore with codescout tools to fill gaps.
-
----
-
 ## Optional: Private Memories
 
 After creating the 6 shared memories above, check if any personal context is worth
@@ -397,15 +389,7 @@ capturing now. Use `memory(action: "write", topic: ..., content: ..., private: t
 to your setup — local machine config, personal workflow preferences, or current WIP
 context. This is optional; skip if nothing personal applies yet.
 
-## Optional: Growing a Memory
+## Gathered Project Data
 
-For knowledge learned during work — personal preferences, recurring patterns,
-project-specific findings — add it to the topic that holds it instead of rewriting the topic.
-A topic that does not exist is refused by every section call, so create it first with
-`memory(action: "write", topic: ..., content: ...)`:
-
-- `memory(action: "add", topic: "conventions", subject: "Testing", content: "Always run integration tests with --release flag")` — append to the section `Testing`, creating the section when missing
-- `memory(action: "add", topic: "<private topic>", subject: "Local setup", content: "...", private: true)` — keep a machine-specific note out of shared memories, in a private topic created first with `memory(action: "write", topic: ..., content: ..., private: true)`
-- `memory(action: "edit", topic: "conventions", subject: "Testing", old_string: "...", new_string: "...")` — change one passage
-- `memory(action: "read", query: "testing preferences")` — search by meaning later
+Collected automatically; your starting point.
 <!-- @end -->

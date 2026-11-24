@@ -129,19 +129,21 @@ def test_missing_dependencies_fail_with_an_install_hint(project, lane, stub_pyte
 def gate_fixture(tmp_path):
     scripts = tmp_path / "scripts"
     scripts.mkdir()
-    for name in ("gate.sh", "session_context.py"):
-        shutil.copyfile(ROOT / "scripts" / name, scripts / name)
+    bundled = tmp_path / "bundled"
+    bundled.mkdir()
+    shutil.copyfile(ROOT / "scripts" / "gate.sh", scripts / "gate.sh")
+    shutil.copyfile(ROOT / "bundled" / "session_context.py", bundled / "session_context.py")
     shutil.copyfile(ROOT / "scripts/session-context-v1.schema.json", scripts / "session-context-v1.schema.json")
     subprocess.run(["git", "init", "-q", str(tmp_path)], check=True)
     (scripts / "slot-pool.sh").write_text("# Fixture supplies CARGO_TARGET_DIR.\n")
-    fmt = scripts / "fmt-mine.sh"
+    fmt = bundled / "fmt-mine.sh"
     fmt.write_text(
         "#!/usr/bin/env bash\n"
         "echo \"fmt $*\" >> \"$CALLS\"\n"
         "touch \"$FORMAT_MARKER\"\n"
         "if [ -n \"${CODESCOUT_CONTEXT_FILE:-}\" ]; then\n"
         "  \"$REAL_PYTHON\" -c 'import json,os,pathlib; p=pathlib.Path(os.environ[\"CODESCOUT_CONTEXT_FILE\"]); value={\"path\":str(p),\"mode\":p.stat().st_mode & 511,\"context\":json.loads(p.read_text())}; pathlib.Path(os.environ[\"SNAPSHOT_RECORD\"]).write_text(json.dumps(value))'\n"
-        "  \"$REAL_PYTHON\" ./scripts/session_context.py --workspace \"$PWD\" >/dev/null || exit 2\n"
+        "  \"$REAL_PYTHON\" ./bundled/session_context.py --workspace \"$PWD\" >/dev/null || exit 2\n"
         "fi\n"
         "exit \"$FMT_EXIT\"\n"
     )

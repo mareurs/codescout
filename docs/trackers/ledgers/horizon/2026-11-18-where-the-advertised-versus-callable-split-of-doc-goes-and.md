@@ -15,7 +15,7 @@ when: now
 
 **Rests on:** [[2026-11-18-what-each-doc-action-costs-in-the-mcp-tool-surface-per]] and [[2026-11-18-the-doc-tool-leaves-the-mcp-surface-and-ledger-work-goes]].
 
-**Instrument:** reading symbols and lines (read this session, 2026-11-18), a grep of the string `"doc"` and of `doc(action` over `src/`, `scripts/` and the companion plugin, and one run of `catalog_targets` from `scripts/file-provenance.py` on a real document id.
+**Instrument:** reading symbols and lines (read this session, 2026-11-18), a grep of the string `"doc"` and of `doc(action` over `src/`, `scripts/` and the companion plugin, and one run of `catalog_targets` from `bundled/file-provenance.py` on a real document id.
 
 **Result 1: where the split goes.**
 
@@ -32,7 +32,7 @@ when: now
 - The companion plugin names `doc` in four hooks: `pre-tool-guard.mjs:324` and `subagent-guidance.mjs:96` tell agents to call `doc(action=...)`; `pre-edit-dirty-check.mjs:103` is a comment; `observation-contract.mjs:6` lists `doc` in its `TOOLS` array, and `contracts/operation-observation-v1.schema.json` has one match. Three skills teach `doc(...)` calls: `tracker-hygiene` (11 matches), `spec-drift` (6), `reconnaissance` (2, plus its references).
 - The guides of this repository: `src/prompts/guides/librarian.md` (45 matches), `tracker-conventions.md` (16), `librarian-runtime.md` (10). `src/prompts/mod.rs` has 34 matches; which are tests was not sorted.
 
-**Result 3: write attribution does not see the door (run).** `scripts/file-provenance.py` `catalog_targets` resolves the file that a `doc` write touched, and only for the tool names `mcp__codescout__doc`, `mcp__codescout__artifact` and `mcp__codescout__artifact_augment`. Run on the real id `0be9ced116d52651` (the first experiment): the call `mcp__codescout__doc` with `action: update` gave the path `docs/trackers/ledgers/horizon/2026-11-18-what-each-doc-action-costs-in-the-mcp-tool-surface-per.md`. The same write as a `run_command` with `codescout call doc` gave `[]`. The command `codescout box horizon add < file` gave `[]`. So an uncommitted ledger write made through the door or through a box has no author in that instrument. The docstring of the script already names Bash as its one blind spot. A write that a box commits carries `Session-Id` and `Codescout-Box-Run` trailers (seen in `git log`), which is another route, for committed writes only.
+**Result 3: write attribution does not see the door (run).** `bundled/file-provenance.py` `catalog_targets` resolves the file that a `doc` write touched, and only for the tool names `mcp__codescout__doc`, `mcp__codescout__artifact` and `mcp__codescout__artifact_augment`. Run on the real id `0be9ced116d52651` (the first experiment): the call `mcp__codescout__doc` with `action: update` gave the path `docs/trackers/ledgers/horizon/2026-11-18-what-each-doc-action-costs-in-the-mcp-tool-surface-per.md`. The same write as a `run_command` with `codescout call doc` gave `[]`. The command `codescout box horizon add < file` gave `[]`. So an uncommitted ledger write made through the door or through a box has no author in that instrument. The docstring of the script already names Bash as its one blind spot. A write that a box commits carries `Session-Id` and `Codescout-Box-Run` trailers (seen in `git log`), which is another route, for committed writes only.
 
 **What this means for the two designs:**
 

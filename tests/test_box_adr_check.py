@@ -20,6 +20,32 @@ ROOT = "/home/dev/checkout"
 BOX_DIR = "docs/trackers/ledgers/adr"
 
 
+def row_of(d):
+    """What a project-scope `doc find` returns for the document `d`: a key, a kind, a path relative to
+    the checkout, a status, a title and a time. No `id` and no `abs_path` (the derived read)."""
+    row = {
+        "key": d["key"],
+        "kind": d.get("kind", "entry"),
+        "rel_path": d["rel_path"],
+        "status": d["status"],
+        "title": d["title"],
+        "updated_at": 1,
+    }
+    if "id" in d:  # the derived read gives an `id` only where the key cannot name the document alone
+        row["id"] = d["id"]
+    return row
+
+
+README = {
+    "key": "adr",
+    "kind": "collection",
+    "rel_path": f"{BOX_DIR}/readme.md",
+    "status": "active",
+    "title": "adr",
+}
+
+
+
 class FakeCodescout(types.ModuleType):
     class CodescoutError(Exception):
         pass
@@ -27,25 +53,24 @@ class FakeCodescout(types.ModuleType):
     def __init__(self):
         super().__init__("codescout")
         self.docs = {}
+        self.gets = []
+        self.ambiguous = set()
         fake = self
 
         class Doc:
             def find_iter(self, *, page=200, **filters):
                 if BOX_DIR not in json.dumps(filters):
                     raise AssertionError(f"unexpected find: {filters}")
-                rows = [
-                    {"id": "readme-id", "title": "adr", "status": "active",
-                     "abs_path": f"{ROOT}/{BOX_DIR}/readme.md"}
-                ]
-                rows += [
-                    {k: d[k] for k in ("id", "title", "status", "abs_path")} for d in fake.docs.values()
-                ]
+                rows = [row_of(README)] + [row_of(d) for d in fake.docs.values()]
                 return iter(rows)
 
             def get(self, **args):
-                if args["id"] == "readme-id":
+                if args["id"] == "adr":
                     raise AssertionError("the readme is not an entry")
                 assert args.get("full") is True
+                fake.gets.append(args)
+                if args["id"] in fake.ambiguous:
+                    raise fake.CodescoutError(f"the key {args['id']} does not name one document")
                 return fake.docs[args["id"]]
 
             def create(self, **args):
@@ -86,10 +111,11 @@ def doc(key, kind="decision", status="accepted", anchors=(), body="**Scope:** al
     if not fields["anchors"]:
         del fields["anchors"]
     return {
-        "id": f"id-{key}",
+        "key": key,
+        "kind": "entry",
         "title": key,
         "status": status,
-        "abs_path": f"{ROOT}/{BOX_DIR}/{key}.md",
+        "rel_path": f"{BOX_DIR}/{key}.md",
         "extra": fields,
         "body": body,
     }
@@ -205,8 +231,6 @@ def test_main_prints_codes_and_exits_1(verb, tmp_path, monkeypatch, capsys):
     monkeypatch.setenv("CODESCOUT_PROJECT", str(tmp_path))
     for key in ("2026-11-01-a", "2026-11-01-b"):
         d = doc(key, anchors=[anchor("src/s.rs")], body="no scope\n")
-        d["abs_path"] = f"{tmp_path}/{BOX_DIR}/{key}.md"
-        d["id"] = key
         verb.fake.docs[key] = d
     assert verb.main([]) == 1
     lines = capsys.readouterr().out.splitlines()
@@ -221,8 +245,6 @@ def test_a_note_alone_exits_0(verb, tmp_path, monkeypatch, capsys):
     monkeypatch.setenv("CODESCOUT_PROJECT", str(tmp_path))
     for key in ("2026-11-01-a", "2026-11-01-b"):
         d = doc(key, anchors=[anchor("src/s.rs")])
-        d["abs_path"] = f"{tmp_path}/{BOX_DIR}/{key}.md"
-        d["id"] = key
         verb.fake.docs[key] = d
     assert verb.main([]) == 0
     out = capsys.readouterr().out
@@ -634,23 +656,66 @@ def test_a_codescout_error_prints_not_done_and_exits_2(verb, tmp_path, monkeypat
 def test_entries_leave_out_a_copy_of_the_box_under_a_worktree(verb):
     real = doc("2026-11-01-a")
     copy = doc("2026-11-01-b")
-    copy["abs_path"] = f"{ROOT}/.worktrees/x/{BOX_DIR}/2026-11-01-b.md"
-    verb.fake.docs.update({real["id"]: real, copy["id"]: copy})
+    copy["rel_path"] = f".worktrees/x/{BOX_DIR}/2026-11-01-b.md"
+    verb.fake.docs.update({real["key"]: real, copy["key"]: copy})
     assert [verb.key_of(d) for d in verb.entries(ROOT)] == ["2026-11-01-a"]
+
+def test_entries_read_the_row_of_a_project_scope_find_by_its_key_and_rel_path(verb):
+    # The shape the real helper returns for a row that its key names alone: no `id`, no `abs_path`.
+    # A fake that answered with both let `codescout box adr check` die of a KeyError on every call
+    # and stay green. What the script fetches is what this test pins.
+    d = doc("2026-11-01-a")
+    verb.fake.docs[d["key"]] = d
+    assert [verb.key_of(x) for x in verb.entries(ROOT)] == ["2026-11-01-a"]
+    assert verb.fake.gets == [{"id": "2026-11-01-a", "full": True}]
+
+
+def test_a_row_that_carries_an_id_is_fetched_by_the_id_and_not_by_the_key(verb):
+    # The derived read gives an `id` only where the key cannot name the document alone, and a get by
+    # that key is refused: 17 rows have no key and 52 share one in this checkout (2026-11-23).
+    d = doc("2026-11-01-a")
+    d["id"] = "id-a"
+    verb.fake.docs["id-a"] = d
+    verb.fake.ambiguous.add("2026-11-01-a")
+    assert [verb.key_of(x) for x in verb.entries(ROOT)] == ["2026-11-01-a"]
+    assert verb.fake.gets == [{"id": "id-a", "full": True}]
+
+
+def test_the_key_of_a_document_with_no_key_is_the_stem_of_its_rel_path(verb):
+    d = doc("2026-11-01-a")
+    d["key"] = None
+    assert verb.key_of(d) == "2026-11-01-a"
+
+
+def test_entries_still_read_a_row_of_the_old_catalog_with_an_id_and_an_abs_path(verb):
+    legacy = doc("2026-11-01-a")
+    legacy["id"] = "id-a"
+    legacy["abs_path"] = f"{ROOT}/{BOX_DIR}/2026-11-01-a.md"
+    del legacy["key"], legacy["rel_path"]
+    verb.fake.docs["id-a"] = legacy
+
+    def find_iter(*, page=200, **filters):
+        row = {"id": "id-a", "title": "a", "status": "accepted", "abs_path": legacy["abs_path"]}
+        return iter([row])
+
+    verb.fake.doc.find_iter = find_iter
+    assert [verb.key_of(x) for x in verb.entries(ROOT)] == ["2026-11-01-a"]
+
+
 
 
 def test_the_find_filter_and_the_readme_path_follow_the_box_folder(verb):
     other = "elsewhere/decisions"
     verb.fake.box.dir = lambda: other
     inside, outside = doc("2026-11-01-a"), doc("2026-11-01-b")
-    inside["abs_path"] = f"{ROOT}/{other}/2026-11-01-a.md"
-    verb.fake.docs.update({inside["id"]: inside, outside["id"]: outside})
+    inside["rel_path"] = f"{other}/2026-11-01-a.md"
+    verb.fake.docs.update({inside["key"]: inside, outside["key"]: outside})
     seen = []
 
     def find_iter(*, page=200, **filters):
         seen.append(filters)
-        readme = {"id": "readme-id", "title": "x", "status": "active", "abs_path": f"{ROOT}/{other}/readme.md"}
-        return iter([readme] + [{k: d[k] for k in ("id", "title", "status", "abs_path")} for d in (inside, outside)])
+        readme = {**README, "rel_path": f"{other}/readme.md"}
+        return iter([row_of(readme)] + [row_of(d) for d in (inside, outside)])
 
     verb.fake.doc.find_iter = find_iter
     assert [verb.key_of(d) for d in verb.entries(ROOT)] == ["2026-11-01-a"]

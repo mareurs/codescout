@@ -15,7 +15,7 @@ tags:
 
 **Goal:** a warm `scan_provenance` stops re-deriving every operation's write targets, with its output unchanged.
 
-**Architecture:** the pure target extraction moves out of `scripts/file-provenance.py` into a new `scripts/write_targets.py`, which joins the history cache key. Each cached `Operation` carries its static targets; the doc tool's catalog-id lookups stay live at scan time and are appended after the static part, so the order of targets is unchanged.
+**Architecture:** the pure target extraction moves out of `bundled/file-provenance.py` into a new `bundled/write_targets.py`, which joins the history cache key. Each cached `Operation` carries its static targets; the doc tool's catalog-id lookups stay live at scan time and are appended after the static part, so the order of targets is unchanged.
 
 **Tech Stack:** Python 3 (stdlib only, run as `python3 -I`), pytest; Rust for the embed list and one probe test.
 
@@ -40,18 +40,18 @@ tags:
 
 ---
 
-### Task 1: Extract `scripts/write_targets.py`, behaviour unchanged
+### Task 1: Extract `bundled/write_targets.py`, behaviour unchanged
 
 **Files:**
-- Create: `scripts/write_targets.py`
-- Modify: `scripts/file-provenance.py` (remove the moved definitions, import them; `write_targets` becomes static part + live part)
+- Create: `bundled/write_targets.py`
+- Modify: `bundled/file-provenance.py` (remove the moved definitions, import them; `write_targets` becomes static part + live part)
 - Modify: `src/tools/run_command/attribution.rs` (`EMBEDDED_SCRIPTS`: `[(&str, &str); 7]` → `8`, add `"write_targets.py"`)
-- Modify: `src/server.rs` `provenance_probes_reference_only_real_tool_names` (add `("scripts/write_targets.py", …)` to `surfaces`; the positive check passes when the UNION of the surfaces names each write-capable tool)
+- Modify: `src/server.rs` `provenance_probes_reference_only_real_tool_names` (add `("bundled/write_targets.py", …)` to `surfaces`; the positive check passes when the UNION of the surfaces names each write-capable tool)
 - Test: `tests/test_write_targets_cache.py` (new)
 
 **Interfaces:**
-- Produces, in `scripts/write_targets.py`: the constants `CS_WRITE_TOOLS`, `NATIVE_WRITE_TOOLS`, `ARTIFACT_WRITE_ACTIONS`, `_TARGET_NAMES`, `_Q`, `PY_WRITE_LITERAL`, `PY_WRITE_VAR`, `PY_ASSIGN`, `BASH_WRITE_PATTERNS`, `RELOCATORS` (moved verbatim, comments included); the functions `python_write_targets(cmd: str)`, `patch_write_targets(patch: str) -> list[str]`, `relocation_targets(cmd: str)`, `_operands(rest)` (moved verbatim); and new `static_targets(name: str, inp: object) -> Iterator[str]`.
-- Produces, in `scripts/file-provenance.py`: `catalog_targets(name: str, inp: object) -> Iterator[str]` (the doc-tool id lookups, via `catalog_paths()`), and `write_targets(name, inp, root)` with unchanged signature = `static_targets(...)` then `catalog_targets(...)`.
+- Produces, in `bundled/write_targets.py`: the constants `CS_WRITE_TOOLS`, `NATIVE_WRITE_TOOLS`, `ARTIFACT_WRITE_ACTIONS`, `_TARGET_NAMES`, `_Q`, `PY_WRITE_LITERAL`, `PY_WRITE_VAR`, `PY_ASSIGN`, `BASH_WRITE_PATTERNS`, `RELOCATORS` (moved verbatim, comments included); the functions `python_write_targets(cmd: str)`, `patch_write_targets(patch: str) -> list[str]`, `relocation_targets(cmd: str)`, `_operands(rest)` (moved verbatim); and new `static_targets(name: str, inp: object) -> Iterator[str]`.
+- Produces, in `bundled/file-provenance.py`: `catalog_targets(name: str, inp: object) -> Iterator[str]` (the doc-tool id lookups, via `catalog_paths()`), and `write_targets(name, inp, root)` with unchanged signature = `static_targets(...)` then `catalog_targets(...)`.
 - `file-provenance.py` keeps every moved name importable as an attribute (`fp.CS_WRITE_TOOLS` etc.), because `tests/test_policy_loop_speedup.py` reads them.
 
 - [ ] **Step 1: Capture a golden table from the CURRENT code, before any edit.** Write `tests/test_write_targets_cache.py` with a module-level table `CASES` of `(name, inp)` covering every branch of today's `write_targets`: `apply_patch` (Add/Update/Delete/Move), each `CS_WRITE_TOOLS` key form, each `NATIVE_WRITE_TOOLS` name, `mcp__codescout__doc` with `action` in and out of `ARTIFACT_WRITE_ACTIONS` and with `rel_path` + `new_rel_path` + `id`, `mcp__codescout__artifact_augment`, `Bash` and `mcp__codescout__run_command` with a redirect, `sed -i`, `git mv`, a python `open(…,'w')` literal and a variable form, a read-only tool, and a non-dict input. Monkeypatch `catalog_paths` to return `{"fixture-artifact-id": "docs/x.md"}` (a non-hex key on purpose: a 16-hex literal in a committed doc reads as a dead artifact citation), and give the doc cases `id="fixture-artifact-id"`. Generate `GOLDEN = [list(fp.write_targets(n, i, root)) for n, i in CASES]` once with the current code and paste the literal list into the file.
@@ -64,7 +64,7 @@ tags:
 
 - [ ] **Step 3: Run them.** `python3 -m pytest tests/test_write_targets_cache.py -q` → the golden test passes, the other three FAIL (`ModuleNotFoundError: write_targets` or `AttributeError: catalog_targets`).
 
-- [ ] **Step 4: Implement the move.** Create `scripts/write_targets.py` with the moved definitions and `static_targets` (today's `write_targets` body minus the `catalog_paths()` loop). In `file-provenance.py` import them, add `catalog_targets`, and redefine `write_targets` as the static part followed by the catalog part. Add the `EMBEDDED_SCRIPTS` entry and the probe-test surface.
+- [ ] **Step 4: Implement the move.** Create `bundled/write_targets.py` with the moved definitions and `static_targets` (today's `write_targets` body minus the `catalog_paths()` loop). In `file-provenance.py` import them, add `catalog_targets`, and redefine `write_targets` as the static part followed by the catalog part. Add the `EMBEDDED_SCRIPTS` entry and the probe-test surface.
 
 - [ ] **Step 5: Run.** `python3 -m pytest tests/test_write_targets_cache.py tests/test_policy_loop_speedup.py tests/test_harness_provenance.py tests/test_history_cache.py -q` → all pass. `scripts/with-slot.sh cargo test --lib -- provenance_probes_reference_only_real_tool_names the_materialized_set_is_closed_under_its_own_local_imports` → pass.
 
@@ -75,14 +75,14 @@ tags:
 ### Task 2: Cached operations carry their static targets
 
 **Files:**
-- Modify: `scripts/provenance_records.py` (`Operation` gains `targets: tuple[str, ...] | None = None`, last field)
-- Modify: `scripts/history_cache.py` (`_CODE_FILES` gains `"write_targets.py"`)
-- Modify: `scripts/file-provenance.py` (`scan_provenance`: fill targets inside the cached reader; use them in the loop)
+- Modify: `bundled/provenance_records.py` (`Operation` gains `targets: tuple[str, ...] | None = None`, last field)
+- Modify: `bundled/history_cache.py` (`_CODE_FILES` gains `"write_targets.py"`)
+- Modify: `bundled/file-provenance.py` (`scan_provenance`: fill targets inside the cached reader; use them in the loop)
 - Test: `tests/test_write_targets_cache.py`
 
 **Interfaces:**
 - Consumes: `static_targets`, `catalog_targets` (Task 1).
-- Produces, in `scripts/write_targets.py`: `with_targets(batch: HistoryBatch) -> HistoryBatch`, returning a batch whose operations are `dataclasses.replace(op, targets=tuple(static_targets(op.name, op.input)))`; gaps unchanged.
+- Produces, in `bundled/write_targets.py`: `with_targets(batch: HistoryBatch) -> HistoryBatch`, returning a batch whose operations are `dataclasses.replace(op, targets=tuple(static_targets(op.name, op.input)))`; gaps unchanged.
 - In `scan_provenance`: readers become `caching_reader(lambda p: with_targets(read_claude_history(p)), cache)` (same for Codex), and the loop's target list is `list(op.targets if op.targets is not None else static_targets(op.name, op.input)) + list(catalog_targets(op.name, op.input))`, still `[]` for `op.atomic and op.outcome == "no-write-refused"`.
 
 - [ ] **Step 1: Write the failing tests.**
@@ -111,7 +111,7 @@ tags:
 
 - [ ] **Step 1: One-process identity.** Extract the pre-change scripts with `git archive <Task-1 parent SHA> scripts | tar -x -C <tmp>/old`. In ONE python process, import the old and the new `file-provenance.py` by path (each with its own `sys.path` head and module names), point both at the same `environ` with a fresh `FILE_PROVENANCE_CACHE_DIR` each, and over the real checkout, restricted to history files untouched for 15 minutes, run old, new, old, new. Digest each `ProvenanceScan` (sorted owners, evidence, gaps, streams). Expected: four equal digests.
 
-- [ ] **Step 2: Warm wall time.** With each version's cache warm, time `python3 -I scripts/attribute-red.py` on the same dirty-path set, 3 runs each, alternating, same load. Report the medians and the saving. If the saving is under 15% of the old warm time, stop and report.
+- [ ] **Step 2: Warm wall time.** With each version's cache warm, time `python3 -I bundled/attribute-red.py` on the same dirty-path set, 3 runs each, alternating, same load. Report the medians and the saving. If the saving is under 15% of the old warm time, stop and report.
 
 - [ ] **Step 3: Gate.** `./scripts/gate.sh` → `GATE EXITS -> FMT=0 CLIPPY=0 LEAN=0 DEFAULT=0`.
 

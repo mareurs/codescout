@@ -65,7 +65,9 @@ pub(crate) enum GuideDeliveryShape {
 /// Of the guides that declare no `serves:` section, only `iron-laws-detail` is over it
 /// (18,127 B, measured 2026-11-11). It is pull-only (`PULL_ONLY_GUIDE_TOPICS`), so no call
 /// triggers it and only an explicit `get_guide` returns it. The next largest, `workspace-state`,
-/// is 12,164 B. `tracker-conventions` and `librarian` declare `serves:` sections and ship those.
+/// is 12,164 B. `librarian` and `progressive-disclosure` declare `serves:` sections and ship those;
+/// `tracker-conventions` (at most 1,024 B, `tracker_conventions_is_one_small_undeclared_topic`)
+/// ships whole.
 // cap-class: RESULT_CAP guide_emit.auto_inject_bound — probed
 pub(crate) const MAX_AUTO_INJECT_GUIDE_BYTES: usize = 16 * 1024;
 

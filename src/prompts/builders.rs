@@ -285,9 +285,7 @@ pub(crate) fn build_system_prompt_draft(
                          You **MUST** `workspace(action=\"activate\")` back to the original project before completing your task.\n\n");
         draft.push_str(
             "**Markdown files** (memories, plans, docs): \
-             `read_file(\"path\")` — heading-addressed by default, returns heading map + `@file_ref` for large files. \
-             **Iron Law 4:** subsequent reads MUST use `@file_ref` (not the original path): \
-             `read_file(\"@file_ref\", heading=\"## Section\")` or `start_line=/end_line=`.\n\n",
+             `read_file(\"path\")` returns the heading map; `read_file(\"path\", heading=\"## Section\")` returns one section.\n\n",
         );
     } else {
         draft.push_str("## Navigation Strategy\n");
@@ -312,9 +310,7 @@ pub(crate) fn build_system_prompt_draft(
             "6. `memory(action=\"read\", query=\"...\")` — search memories by meaning\n\n",
         );
         draft.push_str(
-            "7. `read_file(\"path/to/file.md\")` — heading-addressed by default, returns heading map + `@file_ref` for large files. \
-             **Iron Law 4:** subsequent reads MUST use `@file_ref` (not the original path): \
-             `read_file(\"@file_ref\", heading=\"## Section\")` or `start_line=/end_line=`.\n\n",
+            "7. `read_file(\"path/to/file.md\")` returns the heading map; `heading=\"## Section\"` returns one section.\n\n",
         );
     }
 
@@ -383,8 +379,8 @@ pub(crate) fn build_system_prompt_draft(
         );
 
         draft.push_str(
-            "**Per-project details:** Use `memory(project_id=\"<id>\", topic=\"architecture\")` \
-             or `memory(project_id=\"<id>\", topic=\"conventions\")` for project-specific knowledge.\n\n",
+            "**Per-project details:** Use `memory(action=\"read\", project_id=\"<id>\", topic=\"architecture\")` \
+             or `topic=\"conventions\"` for project-specific knowledge.\n\n",
         );
     }
 
@@ -563,23 +559,8 @@ pub(crate) fn build_buffered_onboarding_instructions(
     subagent_capable: bool,
 ) -> String {
     let p = prompt_path;
-    let checklist = format!(
-        "\
-Read these phases in order — complete each before moving to the next:
-
-  1. read_file(\"{p}\", heading=\"## THE IRON LAW\")
-  2. read_file(\"{p}\", headings=[\"## Phase 0: Embedding Model Selection\", \"## Phase 1: Semantic Index Check\"])
-  3. read_file(\"{p}\", heading=\"## Phase 2: Explore the Code\")
-     → Execute ALL exploration steps before continuing
-  4. read_file(\"{p}\", headings=[\"## Red Flags — STOP and Return to Phase 2\", \"## Common Rationalizations\"])
-  5. read_file(\"{p}\", heading=\"## Phase 3: Write the Memories (Single-Project Mode)\")
-     → Write all memories before continuing
-  6. read_file(\"{p}\", headings=[\"## After Everything Is Created\", \"## Gathered Project Data\", \"## Return Contract\"])
-
-For workspace mode, read these after step 2 (before step 3):
-  read_file(\"{p}\", headings=[\"## Workspace Survey — Breadth-First\", \"## Workspace Deep Dives — Subagent Per-Project\"])
-And after step 4 (before step 5):
-  read_file(\"{p}\", heading=\"## Workspace Memory Synthesis\")"
+    let read = format!(
+        "read_file(\"{p}\") returns its heading map; read the sections in file order and follow them."
     );
 
     if subagent_capable {
@@ -587,30 +568,18 @@ And after step 4 (before step 5):
             "\
 Onboarding required — this project has not been explored yet.
 
-Spawn a general-purpose subagent with model=sonnet to perform the exploration and \
-memory writing. The subagent must read the onboarding prompt by phase — \
-copy-paste these exact commands:
+Spawn a general-purpose subagent with model=sonnet to explore the project and write the memories. \
+Tell it: {read} Do not read the prompt yourself.
 
-{checklist}
-
-Do NOT read the onboarding prompt yourself — let the subagent handle it.
-
-When the subagent completes, report its summary to the user. Then read whichever \
-memories are relevant to the user's current task via memory(action=\"read\", topic=...).
-
-Wait for the subagent to complete before continuing — onboarding is a prerequisite \
-for all subsequent work.
-
-If you cannot spawn subagents, follow the checklist yourself."
+Wait for it before other work, report its summary to the user, then read the memories \
+your task needs with memory(action=\"read\", topic=...). Without subagents, do it yourself."
         )
     } else {
         format!(
             "\
 Onboarding required — this project has not been explored yet.
 
-{checklist}
-
-Follow each phase's instructions to explore the codebase and write project memories."
+{read}"
         )
     }
 }
@@ -840,7 +809,7 @@ pub(crate) fn build_per_project_prompt(
         "Write these memories using `memory(action=\"write\", project_id=\"{id}\", topic=\"...\", content=\"...\")`.\n\n",
         id = project.id
     ));
-    prompt.push_str(
+    prompt.push_str(&format!(
         "### 1. `project-overview`\n\
          Purpose, tech stack, key dependencies, runtime requirements. 15-30 lines.\n\n\
          ### 2. `architecture`\n\
@@ -848,7 +817,8 @@ pub(crate) fn build_per_project_prompt(
          Include 3-5 good `semantic_search(query, project_id=\"{id}\")` examples.\n\n\
          ### 3. `conventions`\n\
          Language/framework patterns, naming, testing approach. 15-30 lines.\n\n",
-    );
+        id = project.id
+    ));
 
     // Return contract
     prompt.push_str("---\n\n");
@@ -902,7 +872,7 @@ pub(crate) fn build_synthesis_prompt(projects: &[(String, Vec<String>)]) -> Stri
          15-30 lines.\n\n\
          ### 2. `conventions`\n\
          Shared patterns across projects: commit style, PR process, CI rules.\n\
-         Per-project: reference `memory(project_id=\"{id}\", topic=\"conventions\")`.\n\
+         Per-project: reference `memory(action=\"read\", project_id=\"<id>\", topic=\"conventions\")`.\n\
          15-30 lines.\n\n\
          ### 3. `development-commands`\n\
          Workspace-level build/test/lint commands. Per-project commands go in per-project memories.\n\

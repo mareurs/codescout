@@ -1,16 +1,18 @@
 ---
 kind: entry
-status: investigating
+status: fixed
 title: 'tracker-conventions sections that a write needs are declared-but-unreachable: the sections only a status-changing update needs stay waived (routing it delays librarian''s anti-wipe sections), and doctor cannot be served per violation class (move, append_entry, update_entry, augment and link were fixed 2026-10-17)'
+closed: 2026-11-23
 created: 2026-11-22
 entry_kind: bug
 log:
 - '2026-11-22 investigating created codescout:5443bcbc-7b96-44df-a06c-1956269648bb'
+- '2026-11-23 investigating -> fixed codescout:005a8613-5cd2-4c5b-8841-ce5e30f918bb'
 related:
 - docs/issues/2026-09-24-residual-tracker-conventions-serves-sections.md
 - docs/issues/archive/2026-08-31-a-served-section-can-be-unreachable-via-topic-routing.md
 severity: low
-status_since: 2026-11-22
+status_since: 2026-11-23
 ---
 
 ## Summary
@@ -418,3 +420,12 @@ Reading: auto-injection already reaches most closing sessions (101 of 121), but 
   (no session-level byte budget covers a bug-file archive move)
 - `docs/issues/2026-09-24-residual-tracker-conventions-serves-sections.md` (the residual this follows)
 - `src/prompts/mod.rs` `SECTION_WAIVERS`, `TRACKER_SECTION_NEEDS_A_WRITE`
+
+## Closed
+
+The premise is gone: tracker-conventions is one 1 KB topic that declares no serves: section, so no section waits for a call that cannot route to it. Cut by the one-tracker-model change (spec docs/superpowers/specs/2026-11-23-one-tracker-model-design.md). Pinned by tracker_conventions_is_one_small_undeclared_topic (src/prompts/guide_index.rs). Residual cost filed as 2026-11-23-the-first-augment-of-a-session-no-longer-ships-the-warning.
+
+## Fix provenance
+
+- **SHA:** 86c7fc926b46deb1eec7394da943fda4579cc739 (experiments)
+- **patch-id:** 171cc204488a488669c99edddd827039cab7005e

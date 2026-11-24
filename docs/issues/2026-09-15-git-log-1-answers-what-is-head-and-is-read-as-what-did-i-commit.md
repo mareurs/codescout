@@ -188,7 +188,7 @@ independently checking a warning I had sent them, and reproduced here before rec
 ## This is an instance of a rule already written here, not a new discovery
 
 `docs/conventions/shared-checkout-commit-sequence.md` § 2 already says: *identify your own
-work **positively**, by the `Session-Id` trailer or `scripts/file-provenance.py` — never by
+work **positively**, by the `Session-Id` trailer or `bundled/file-provenance.py` — never by
 a commit range*, because *"a range is a proxy for authorship and stops being one the moment
 anyone else commits."* `git log -1` is that same proxy with a window of one.
 

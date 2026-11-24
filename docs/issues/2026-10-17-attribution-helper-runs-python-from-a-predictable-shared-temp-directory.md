@@ -19,7 +19,7 @@ kind: bug
 `$TMPDIR/codescout-attribution-<DefaultHasher of the contents>`. `DefaultHasher::new()` has fixed keys, so the name
 is computable; `create_dir_all` accepts an existing directory (or a symlink to one) whatever its owner; a script
 whose bytes already match is skipped; and the engine is started as `python3 <script>`
-(`attribution.rs:404-405`), which puts the script's directory first on `sys.path`. `scripts/attribute-red.py`
+(`attribution.rs:404-405`), which puts the script's directory first on `sys.path`. `bundled/attribute-red.py`
 imports `json`, `re`, `subprocess`, `pathlib` (lines 51-57), so a `json.py` planted in that directory runs.
 
 ## Class fit
@@ -37,7 +37,7 @@ failure-shaped command triggers the attribution engine.
 ## Reproduction
 
 The Python half was run 2026-10-17 in a scratch directory (no real `/tmp` directory was touched): a copy of
-`scripts/attribute-red.py` and a `json.py` that writes a marker file and raises, then
+`bundled/attribute-red.py` and a `json.py` that writes a marker file and raises, then
 `python3 <dir>/attribute-red.py --explain`:
 
 ```

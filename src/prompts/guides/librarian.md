@@ -2,7 +2,7 @@
 
 Artifacts are markdown files indexed by the librarian catalog. This guide
 covers the artifact model, filter AST, augmentation lifecycle, event log,
-and runtime caveats. For tracker/bug filesystem conventions, see
+and runtime caveats. For boxes and the citation grammar, see
 get_guide("tracker-conventions").
 
 ---
@@ -49,10 +49,9 @@ The file at `rel_path` must not exist; `doc(action="find")` first.
 
 ## docs/trackers/ — Backing Store, Not a Docs Folder
 
-`docs/trackers/` is the librarian's backing store for tracker artifacts.
-**Never read files there directly with `read_file`.**
-The raw file lacks metadata that only the catalog holds: link graph, augmentation state,
-event history, cross-project relationships.
+`docs/trackers/` is the librarian's backing store.
+**Never `read_file` a flat tracker file there.** The raw file lacks metadata that only the
+catalog holds: link graph, augmentation state, event history.
 
 Always enter via the catalog:
 ```
@@ -60,6 +59,9 @@ doc(action="find", semantic="my topic")         ← search
 doc(action="get", id="<id>", full=true)         ← full body
 doc(action="get", id="<id>", heading="## Foo") ← read one section
 ```
+
+A box is read with `codescout box <key>` (its rules) and `codescout box <key> show <entry>`;
+the other files there are read through `doc(action="get")`.
 
 ---
 
@@ -120,8 +122,8 @@ retrofit first.
 ## Tracker Workflow
 
 Trackers are artifacts with `kind: tracker`, often augmented to keep a live
-view of project state. For frontmatter shape, status vocabulary, and the
-day-to-day tracker workflow (creating, querying, archiving), see
+view of project state. A tracker that is a box is worked with `codescout box <key>`
+(its rules, fields and statuses); the citation grammar is in
 get_guide("tracker-conventions"). This guide covers only the artifact-level
 mechanics that apply to all kinds.
 ### Reach for augmentation — don't hand-maintain the table
@@ -143,7 +145,6 @@ only — **nothing writes it to the body on disk.** Any table in the committed m
 hand-written, and a table row defines no citable token: `link_scan` binds `PREFIX-N` to a
 `## <ID> — <title>` heading and to nothing else, so an entry that lives only in rows can
 never be cited. Give each entry a heading; keep the table too if it reads well.
-`get_guide("tracker-conventions")` § *One entry format, never two* has the measurements.
 ## Augmentation Lifecycle
 <!-- serves: doc.augment, doc.gather, doc.list_stale -->
 
@@ -171,7 +172,7 @@ buffer caps inline reads, so it can't round-trip. Two server-side paths read it 
   file server-side; mutually exclusive with `params`.
 - CLI: `codescout doc augment <id> --params @<file> [--merge]` (also `--params -` for
   stdin) — same catalog, same validation.
-`apply_merge_patch` replaces arrays wholesale, so the file must hold the full array under
+The merge is a JSON Merge Patch (RFC 7396): arrays are replaced whole, so the file must hold the full array under
 its key — a bare-array patch under `merge` is a silent no-op.
 
 ### Changing ONE entry — don't hand-build the array
@@ -200,7 +201,7 @@ rows in one transaction, dry-run by default. It does **not** touch citing files 
 ledger: those are reported, and `librarian(action="link_scan", write=true)` re-derives their edges once their
 prose is repointed.
 
-The wholesale replace is still available for a genuine bulk rewrite. It now reports
+The wholesale replace stays available for a genuine bulk rewrite. It reports
 `entries_before` / `entries_after` on every params write, and adds `entries_removed` plus a
 `warning` when the collection shrank — so a mistaken replace is visible in the response
 that performed it.
@@ -237,7 +238,7 @@ index. **Editing the body has three surfaces, with different blast radius:**
 ### Choosing a mode — anti-patterns
 <!-- serves: doc.update -->
 
-**Avoid this anti-pattern** (caused a real ~600-line tracker body loss):
+**Avoid this anti-pattern** (it wipes the rest of the body):
 
 ```text
 1. doc(get, id=X, heading="Currently Shipped")  → returns one section
@@ -418,9 +419,8 @@ main checkout's catalog instead of a wholesale fork:
   tip) defines the id, `abandon` is the only exit. When main's file stood in
   because the source could not be read, make the worktree's file readable or
   restore its branch at its tip and merge again, or `abandon`.
-- **`doctor`'s `worktree_scoped_row` / `fix=reseat_worktree` is now the
-  LEGACY fallback** — it only applies to worktree-scoped rows with no
-  ACTIVE registration (pre-overlay drift, or a lost registration). A
+- **`doctor`'s `worktree_scoped_row` / `fix=reseat_worktree`** applies only
+  to worktree-scoped rows with no active registration. A
   registered row's violation carries `"registered": true` and a hint
   pointing at `merge_worktree`; `reseat_worktree` skips those rows rather
   than reseating them.
@@ -448,9 +448,8 @@ worktree commits on the worktree's branch.
 ## Archiving / Moving Trackers
 <!-- serves: doc.move, doc.delete -->
 
-Archive flow (status flip + git mv to docs/trackers/archive/) is covered in
-get_guide("tracker-conventions"); `doc(action="move", new_rel_path=...)` is the safe
-path — it updates the catalog atomically.
+Archive flow (status flip + git mv to docs/trackers/archive/) goes through
+`doc(action="move", new_rel_path=...)`, the safe path — it updates the catalog atomically.
 
 **A move mints a new id.** Catalog identity is `id = sha256(abs_path)`, so a move
 re-keys the file. `move` seeds the row at the new id, grafts its events, links,
@@ -469,12 +468,11 @@ reports both ends:
 **Stage both halves: `git add -- <old> <new>`; confirm both lettered in column 1 of `git
 status --short` — one `R`, or `D`+`A`. Never `R` alone: a *similarity*
 verdict straddling git's 50% cutoff either way, present when stale.**
-Derivation: get_guide("tracker-conventions") § *Archive — stage*.
 
 Two consequences:
 
 - **Re-point prose that cites the old id**, in the same commit as the move.
-  `inbound_id_citations` names them.
+  `inbound_id_citations` lists up to 20; `inbound_id_citation_count` gives the total.
 - **Do not cache an id across a move.** The old id stops resolving immediately;
   a later call with it returns `unknown id`.
 

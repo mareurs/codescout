@@ -94,12 +94,17 @@ def main(argv=None):
                 print(action[1])
                 continue
             _, doc, successor = action
+            if doc.get("overflow"):
+                # `doc.get` cut the body: writing it back would drop the rest of the entry.
+                print(f"not healed {check.key_of(doc)}: its body is longer than one read returns")
+                continue
             if dry:
                 print(f"would heal {check.key_of(doc)}: Superseded by [[{successor}]]")
                 continue
             body = doc.get("body") or ""
             codescout.doc.update(
-                id=doc["id"], patch={"body": f"{body}\n**Superseded by:** [[{successor}]]\n"}
+                id=doc.get("id") or doc["key"],
+                patch={"body": f"{body}\n**Superseded by:** [[{successor}]]\n"},
             )
             print(f"healed {check.key_of(doc)}: Superseded by [[{successor}]]")
     except check.Refusal as e:

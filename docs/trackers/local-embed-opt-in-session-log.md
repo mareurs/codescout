@@ -437,7 +437,7 @@ Codified so the Index column means the same thing across sessions.
 
 **Valid:** dated 2026-11-09
 
-**Observed:** 2026-11-09. Three calls of `./scripts/fmt-mine.sh` through `run_command` were refused before the script ran, with `native provenance coordination refused dispatch: lock acquisition failed because the operation would block`. The first overlapped a background clippy that I had just started. The other two ran after that clippy had ended. Other `run_command` calls, including `./scripts/gate.sh`, ran normally in the same period.
+**Observed:** 2026-11-09. Three calls of `./bundled/fmt-mine.sh` through `run_command` were refused before the script ran, with `native provenance coordination refused dispatch: lock acquisition failed because the operation would block`. The first overlapped a background clippy that I had just started. The other two ran after that clippy had ended. Other `run_command` calls, including `./scripts/gate.sh`, ran normally in the same period.
 
 **Cause (as first written, superseded by the Status line below):** not found. I did not read the dispatch code, and I did not check whether a peer session held the lock.
 

@@ -89,7 +89,7 @@ class MissingGuideIsNotNoRules(unittest.TestCase):
     touching the real guides.
     """
 
-    RULED_HEADING = next(iter(probe.SECTION_SIGNATURES["tracker-conventions"]))  # a heading its rules are keyed on
+    RULED_HEADING = next(iter(probe.SECTION_SIGNATURES["librarian"]))  # a heading its rules are keyed on
 
     def setUp(self):
         import tempfile
@@ -125,20 +125,20 @@ class MissingGuideIsNotNoRules(unittest.TestCase):
 
     def test_a_present_guide_with_a_matching_rule_is_not_refused(self):
         # Positive control: an implementation that refused everything would fail here.
-        self._write("tracker-conventions", self.RULED_HEADING)
+        self._write("librarian", self.RULED_HEADING)
 
-        self.assertIsNone(probe.refusal_for_topic("tracker-conventions"))
+        self.assertIsNone(probe.refusal_for_topic("librarian"))
 
     def test_missing_guides_are_listed_apart_from_ruleless_ones(self):
-        self._write("tracker-conventions", self.RULED_HEADING)
-        self._write("librarian", "A heading no rule is keyed on")
+        self._write("librarian", self.RULED_HEADING)
+        self._write("tracker-conventions", "A heading no rule is keyed on")
 
         missing = probe.topics_with_missing_guide()
 
-        self.assertNotIn("tracker-conventions", missing)
-        self.assertNotIn("librarian", missing)  # present, merely ruleless
+        self.assertNotIn("librarian", missing)
+        self.assertNotIn("tracker-conventions", missing)  # present, merely ruleless
         self.assertIn("error-handling", missing)  # registered, no file
-        self.assertEqual(["tracker-conventions"], probe.topics_with_rules())
+        self.assertEqual(["librarian"], probe.topics_with_rules())
 
 
 if __name__ == "__main__":

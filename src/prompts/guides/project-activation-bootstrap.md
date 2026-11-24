@@ -1,7 +1,6 @@
 # Project Activation Bootstrap
 
-You just activated a project. Orient before you explore or edit — the cheapest
-bug is the one you never re-investigate because the project already documented it.
+You just activated a project. Load what it already knows before you explore or edit.
 
 ## Phase 0 — load what the project already knows (do FIRST)
 
@@ -19,25 +18,11 @@ bug is the one you never re-investigate because the project already documented i
 - Long task: use `run_in_background=true`, end your turn, and the companion hook wakes you.
   Do not poll. Subagents get no wake.
 
-## Phase 1 — route each lookup by what you know
+## Verify at the bytes — ALWAYS VERIFY
 
-- symbol name → `symbols(name=X)`
-- concept → `semantic_search(query)`
-- exact string → `grep(pattern)`
-- who calls X → `references(symbol, path)` — never grep for callers
-
-## Phase 2 — verify at the bytes, not from belief
-
-**Do not hypothesise but ALWAYS VERIFY. Do not state what a doc, a memory, or a
-prior belief says the code does — open the artifact or run the command, and ALWAYS
-VERIFY.**
-
-- A finding needs lines you actually read (`symbols include_body` / `read_file`),
-  not a grep hit alone.
-- A claim about how a TOOL behaves needs the call run once and the real output
-  read — reading the source alone misses runtime shape.
-- A comment, doc, or README the code contradicts is itself a finding
-  (doc-vs-code drift).
+A finding cites lines you read (`symbols include_body` / `read_file`) or output you saw, not a
+grep hit, a doc or a memory. A claim about how a tool behaves needs the call run once. A doc
+the code contradicts is itself a finding.
 
 ## Before you plan or touch a contract — run reconnaissance
 
@@ -48,9 +33,6 @@ read the real symbols and tool output first, and record any gap you find.
 
 ## When you dispatch subagents — brief them
 
-Pass what you already loaded: memories read, open bugs, prior results. For
-guides, pass the *instruction to fetch* (name the topics; the subagent calls
-`get_guide`), not a "these are loaded" note: your context is not theirs, and a
-topic you triggered will not auto-inject for them unless the companion hook
-gives each subagent its own ledger. A subagent that re-discovers what you knew is a dispatch defect (Iron Law 6);
-one that fetches its own guide is doing right.
+Pass what you loaded: memories read, open bugs, prior results. For a guide, name the topic so
+the subagent calls `get_guide` itself; never say it is loaded, because your context is not
+theirs (Iron Law 6).

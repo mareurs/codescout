@@ -12,7 +12,7 @@ entry_prefix:
 - F
 - W
 snapshot_anchor: '| ID | Date | Severity | Category | Status | Title |'
-entry_high_water_F: 8
+entry_high_water_F: 13
 ---
 
 # Memory Architecture — Session Log
@@ -33,6 +33,11 @@ Frictions (F-N) and wins (W-N) of the work stream that designs where memories li
 | F-6 | 2026-11-23 | high | plan-drift | open | **The semantic index lacks entries filed since its last refresh; the meaning layer of the duplicate check is blind to same-day duplicates** |
 | F-7 | 2026-11-23 | med | plan-drift | open | **B1 as planned would stay red: a test of decisions.rs imports the CLI, four more callers move, the test to move needs a CLI fixture** |
 | F-8 | 2026-11-23 | low | plan-drift | fixed-verified | **B2 as planned names a loader that does not exist, lists two tests short and misses a third Declared constructor** |
+| F-9 | 2026-11-23 | med | plan-drift | fixed-verified | **B3 as planned would break four callers of file_entry and leave the children of a split uncommitted on the CLI route** |
+| F-10 | 2026-11-23 | high | measurement | open | **S1 ran: the pass rule holds, but 20 of the 44 missed pairs reach no entry, and the plan was wrong in four places** |
+| F-11 | 2026-11-23 | med | plan-drift | fixed-verified | **B6 as planned compares paths and thresholds a meaning layer that is blind to today's entries: built as a target check plus a words hint** |
+| F-12 | 2026-11-23 | med | measurement | open | **Task A3 measured: title words and title embeddings do not separate duplicates from neighbours; the first 200 characters of the body help** |
+| F-13 | 2026-11-24 | high | measurement | open | **S2 replayed before the build: delivery at the path reaches 8.7% of (session, agent) pairs, the pass rule cannot fail, and reach is the open question** |
 
 ## Wins Index
 
@@ -236,6 +241,138 @@ R7 is option B of the tracker, with option D's split reduced to one existing key
 A fifth, unplanned fact: `CollectionSchema::anchored()` now holds the default (`decision`) in one place, and `holds_anchors` reads it.
 
 **Resolution:** All four are in the B2 commit. A box whose readme does not load keeps the old rule (`decision` only), so a damaged readme refuses nothing it did not refuse before.
+
+## F-9 — B3 as planned would break four callers of file_entry and leave the children of a split uncommitted on the CLI route
+
+**Valid:** dated 2026-11-23
+
+**Observed:** Scout and build of B3 on `experiments` at 642463daf. Four differences from the plan:
+
+1. The plan has a split `add` answer `{"index": <create answer>, "children": [...], "split": "..."}`. `file_entry` has five callers that read its answer as one created entry (`created["key"]`, `created["abs_path"]`): `box_add`, `file_decision`, `box_supersede_tracked` (`src/memory/intent/decisions.rs`), `promote` (`src/cli/boxes/promote.rs`) and the CLI `file` (`src/cli/boxes/write.rs`). A new top-level shape would break each. B3 answers the create answer of the index entry, plus `children` and `split`, so every caller names the index entry as before.
+2. The plan gives `rewrite_entry` no new parameter. It has two more callers in `decisions.rs` (supersede, reaffirm) and the split itself calls it for the `**Part of:**` line. It takes `cap: Option<u32>` after `status` and returns the byte count of the new body; the callers in `decisions.rs` pass `None`, so a supersede or a reaffirm is not refused by the cap.
+3. The plan lists tests in `src/memory/intent/boxes.rs` only. The CLI `file` created `vec![rel]`, the index file alone, so a `commit: new-entries` box left the children untracked and unlisted. B3 adds them to the files the run created and prints `split: <n> sections over the cap of <cap> B became child entries: <keys>` after the key (JSON: `split`, `children`). Test: `core_add_over_the_cap_files_the_children_and_commits_them_with_the_index` in `tests/cli_box.rs`, with a real git repository.
+4. A refusal of the cap after a split started names every key written so far (`after_writes`). The plan asks for that; the index body is also checked against the cap before the first write, by an estimate (`2 * title + 24` bytes per part), because its true size needs the child keys.
+
+**Resolution:** All four are in the B3 commit. Two test mistakes of mine, both fixed before the commit: an `old_string` that occurred 100 times, and two boxes whose notes had one title (keys are repository-wide).
+
+## F-10 — S1 ran: the pass rule holds, but 20 of the 44 missed pairs reach no entry, and the plan was wrong in four places
+
+**Valid:** dated 2026-11-23
+
+**Observed:** B5 of the S1 plan on `experiments` at 7d1181fd1, with the dev binary built from that tree.
+
+**The measurement.** `laws_anchor_fanout.py` (recipe in the `debug` box, `2026-11-23-count-the-laws-entries-that-an-edit-of-an-anchored-file`) reproduces the baseline of F-3: 56 (session, agent) pairs edited a file anchored by `gotchas`, 44 did not read the topic. Over those 44 pairs, 15 distinct paths were edited. No path maps to more than 1 of the 19 `laws` entries (pass: at most 3). A missed pair reaches at most 4 entries and 8193 B, against 40957 B for the whole topic. But 8 of the 15 paths map to no entry (`CLAUDE.md`, `Cargo.toml`, `.codescout/system-prompt.md`, `src/lsp/client.rs`, `src/memory/anchors.rs`, `src/tools/mod.rs`, `src/util/path_security.rs`, `src/librarian/catalog/audit/mod.rs`), so 20 of the 44 missed pairs reach no entry and 24 reach at least one. The rule as written caps the fan-out and says nothing about reach, so it passes while half the pairs get nothing. Blind spots are in the recipe (usage.db sees only MCP calls; the paths are the 26 of the old sidecar).
+
+**Where the plan was wrong:**
+
+1. Two of the 19 sections were over the cap of 8192 B (`MCP Binary Symlink`, 10753 B; the `cargo test` section, 11643 B), and neither has `##` headings that the split can cut at. The plan said to keep every section as it is. The operator chose to keep the cap and compress all 19 sections, dropping the narrative and keeping every path, command, number and date. Result: 20132 B in total, 3482 B at most. A mechanical check found 63 of 312 backticked tokens of the old text absent from the new text, almost all of them narrative examples; the full text stays in `HEAD` and in the `.history` of the topic.
+2. The operator also asked to verify the facts. A subagent found 9 stale facts; I re-checked the files, lines and names of all 9 in the repository and they hold (for example `kotlin-lsp` is the server name in `src/lsp/servers/mod.rs`, `./scripts/rb.sh` and the alias `rb` exist, `scripts/stale-servers.sh` exists, the `exe_is_deleted` self-check is built for indexing, `create.rs` now propagates `entry_collection` at line 568, the settings of all four profiles deny native Bash). I did not run the scripts, so what `stale-servers.sh` prints is the subagent's reading. One stale clause survived the compression (`T-1` to `T-21` cited from a tracker that no longer cites them); I removed it by hand.
+3. The plan's create call for the box (`collection` and `rel_path` together) is refused twice. The shape that works is `kind: collection` with `rel_path` and no `collection` key. Filed as a friction.
+4. The `codescout` on the PATH is the release binary built before B2, so `codescout box laws add --anchor` on a `gotcha` was refused with the old text. The 19 entries were filed with a binary built from this tree. Until the next `./scripts/rb.sh` and `/mcp`, the live box CLI cannot anchor a `gotcha`. B7 says so in its handover.
+
+Each `add` of a `commit: new-entries` box committed its own file, so the box has 20 commits of its own on `experiments`.
+
+**Resolution:** The result is recorded in the ADR under `## Amendments`. The ADR stays `proposed`; S2 decides.
+
+## F-11 — B6 as planned compares paths and thresholds a meaning layer that is blind to today's entries: built as a target check plus a words hint
+
+**Valid:** dated 2026-11-23
+
+**Observed:** B6 of the S1 plan on `experiments` at 46fb958d3. Four differences from the plan:
+
+1. **Anchors compare as targets, not as paths.** The plan checks "a path shared with `entry.anchors`". A test of the door (`src/cli/boxes/door.rs`, `the_door_writes_anchors_by_key_on_an_opted_in_checkout`) files two decisions anchored at `src/a.rs#f` and `src/a.rs`; a path rule would refuse the second. Real decisions anchor different symbols of one file. The check is `anchors_overlap`: the same file and the same fragment, or one of the two on the whole file. Two symbols of one file do not clash.
+2. **No meaning layer.** The plan refuses on a semantic distance (`DUPLICATE_MAX_DISTANCE`, `RELATED_MAX_DISTANCE`) taken from task A3. A3 is open: it needs about 40 title pairs that the operator labels, and F-6 shows that the index lacks entries filed since its last refresh, so a same-day duplicate is exactly what the layer cannot see. B6 builds the anchor layer as a refusal and a words layer as a hint: every add answers `related` (at most 3) for live entries that share at least two words with the title and at least half of the words of the shorter title. It refuses nothing, so no threshold is guessed. The rule is not calibrated; `related_by_words` says so. When A3 has its labels, the refusal threshold can replace or join the words rule.
+3. **No new fields on `NewBoxEntry`.** The plan adds `distinct_from` and `anchors` to it, and sixteen literals name them. B6 adds `AddContext {anchors, distinct_from}` and `file_entry_in`; `file_entry` delegates to it with a default context. `file_decision` takes `distinct_from` as an argument and passes its anchors on. The CLI reads a top-level `distinct_from` array of the JSON (an unknown key is still refused, and the list of accepted keys now names it).
+4. **The memory route gets no `distinct_from`.** The plan moves `fields.distinct_from` on `memory(box, add)`. That route cannot write anchors, and the words layer refuses nothing, so the key would have no effect. It returns when a layer there can refuse.
+
+**Result:** An add whose anchor a live entry holds is refused with `NearDuplicate` (the key, the title and the anchor; hint: edit that entry, or send `{"distinct_from": ["<key>"]}`). Listed `related` entries are an anchor match declared distinct, then word matches. The CLI prints `related: <key> [anchor|words]; …` after the key, and `--json` carries `related`. Tests: 7 in `src/memory/intent/boxes.rs`, 1 over the real door in `decisions.rs`, 3 in `src/cli/boxes/write.rs`.
+
+**Not found by tests, found by clippy:** three lints in my own code (`contains`, `sort_by_key`, `from_ref`), fixed before the commit.
+
+## F-12 — Task A3 measured: title words and title embeddings do not separate duplicates from neighbours; the first 200 characters of the body help
+
+**Valid:** dated 2026-11-23
+
+**Observed:** Plan task A3 expected about 40 title pairs that the operator labels. It ran in two rounds, both labelled by Opus subagents from the entry bodies (the operator delegated the labelling). Round 1 had 40 pairs and only 2 `same`: too few, and both were already marked `duplicate`. Round 2 drew a pool of 885 records (every box entry, archived ones too, and the 584 files of `docs/issues/`) and 122 candidate pairs: 9 from explicit `duplicate of` links, 69 top pairs by title embedding, 24 pairs that only the words rule flags, 20 controls. Three labellers split the pairs and judged from the first 80 lines of both files, with `same`, `related` or `distinct`. Result: 22 `same`, 10 `related`, 90 `distinct`. The embedding is `all-MiniLM-L6-v2`, not the project's `CodeRankEmbed`, which could not run here.
+
+**Ten of the 22 `same` pairs are a process link:** an `albert-feedback` finding and the `docs/issues` bug filed from it (same repro, same fix commit 7eab3a15d). They score cosine 0.94 to 0.99. No agent files these twice by accident. Scores below leave them out (12 `same` of 106 pairs).
+
+| Signal | Precision | Recall |
+|---|---|---|
+| Words rule (the B6 hint) | 0.17 (8 of 47 flags) | 0.67 |
+| Title cosine >= 0.5 | 0.16 | 0.92 |
+| Title cosine >= 0.8 | 0.50 | 0.25 |
+| Title plus first 200 body characters, cosine >= 0.6 | 0.21 | 0.92 |
+| Same, cosine >= 0.7 | 0.31 | 0.67 |
+
+Area under the curve, `same` against the rest: title cosine 0.73, title plus body 0.85, body alone 0.75. The 20 controls are all `distinct`, and 23 of the 24 rule-only pairs are `distinct`: overlap is necessary and far from sufficient.
+
+**Why titles fail:** the same subject recurs in different entries: gate tests, a proposal and the decision that adopts it, one tool with different defects. The real duplicates with low title overlap were found only through explicit links (title cosine 0.43 to 0.54, for example `box edit changes the body only` against `no box verb can discharge a frontmatter field`).
+
+**Limits:** the pair sample is not random, so precision is optimistic against an add that compares one title with 20 to 90 peers. Round 2 chose 9 pairs by a `duplicate of` link in the body, so the body signal is partly circular for those pairs (the body names the other entry). Pair 43 is a low-confidence `same`. One labeller counted a second occurrence of a flaky test as `same` (pair 51), against the brief. The labels are model output, and the operator has not reviewed them.
+
+**Round 3, the project model (CodeRankEmbed-Q4_K_M, the local llama-server at 127.0.0.1:48081, no prefix, as the repo's benchmark found best).** Same 122 pairs, scores without the 10 process links (12 `same` of 106):
+
+| Text embedded | Area under the curve | Best precision at recall >= 0.66 | Best precision at recall >= 0.9 |
+|---|---|---|---|
+| MiniLM, title | 0.73 | 0.16 | 0.16 |
+| CodeRankEmbed, title | 0.80 | 0.44 | 0.18 |
+| CodeRankEmbed, title + 200 body characters | 0.89 | 0.67 (8 of 12 flags, threshold 0.78) | 0.23 |
+| CodeRankEmbed, title + 800 body characters | 0.82 | 0.37 | 0.18 |
+| CodeRankEmbed, title + 2000 body characters | 0.83 | 0.34 | 0.34 |
+
+The project model beats MiniLM, and a short body helps most. A longer body does not help (the later text of a body, such as repro steps and logs, is probably shared by neighbours that are different problems; not tested). The thresholds are tuned on the same 12 positives, so they are a best case. The body signal stays partly circular (9 pairs were picked by a body link). At recall 0.9 about 3 of 4 flags are false. An add would need an embedding call for the new entry and the vectors of its peers, so the llama-server must run.
+
+**Decision for the plan:** keep the words hint with its cap of 3 and no refusal. The strongest signal found is CodeRankEmbed on the title plus the first 200 body characters. Link a feedback finding to its issue by key.
+
+**Round 4, held-out (thresholds fixed before labelling: 0.62 and 0.78 on CodeRankEmbed title + 200 body characters).** 77 pairs not used before, labelled by three Opus subagents from the bodies: 2 `same`, 11 `related`, 64 `distinct`. By stratum: 8 pairs at >= 0.78 gave 1 `same` and 3 `related`; 30 pairs in 0.62..0.78 (sampled from 423) gave 1 `same` and 6 `related`; 25 pairs in 0.45..0.62 (sampled from 39,547), 4 pairs that only the words rule flags and 10 controls were all `distinct`. So at >= 0.62 the precision for `same` is 2 of 38 (0.05), and 11 of 38 (0.29) for `same` or `related`. Round 3 reported 0.67 at 0.78: that was tuned in-sample on 12 positives and does not hold. The held-out pool is also harder than round 2: round 2 had taken the top 69 pairs, so the obvious duplicates were already used. The bodies of the `distinct` high scorers show the pattern again: different mutations of one review (pairs 60, 64), different leases of one pool (51), a proposal and the decision that adopts it (41, `related`).
+
+**Decision for the plan (final for A3):** the words hint stays as built, capped at 3, with no refusal. No similarity threshold, word or embedding, refuses or auto-edits an add. The embedding signal finds neighbours that a reader of the new entry should open (29% `same` or `related` at >= 0.62), not duplicates (5%). If it is built, it is a `related` hint only and needs the llama-server at add time. Files: `a3v3_*` in the session scratchpad. Files: `a3v2_*.json` and `a3_*.py` in the session scratchpad, which a reboot clears; the pair list and labels belong in a `debug` box entry if the work continues.
+
+## F-13 — S2 replayed before the build: delivery at the path reaches 8.7% of (session, agent) pairs, the pass rule cannot fail, and reach is the open question
+
+**Observed:** A replay of the S2 rule over `.codescout/usage.db` (216,692 rows with a session, 2026-10-26 to 2026-11-24; 1,168 (session, agent) pairs, 952 of them subagents). The rule: a codescout call whose `path` or `file_path` argument names a file that a `laws` entry anchors gets one line (`- [[key]] title`) per entry, once per pair, plus one header line per file. The `laws` box as it is today: 19 entries, all `in-force`; 9 have anchors, on 15 files; 10 have none.
+
+| Measure | Today's anchors | Anchored also at the files the entry names |
+|---|---|---|
+| Pairs that receive at least one line | 102 of 1,168 (8.7%) | 160 (13.7%) |
+| Bytes per pair, average (max) | 27 (918) | 44 (1,131) |
+| Pairs that edit any file / a `laws`-anchored file | 515 / 34 | 515 / 54 |
+| (pair, anchoring entry) at an edit | 46 | 75 |
+| delivered before the first edit / only in the edit's answer | 38 / 8 | 66 / 9 |
+
+The what-if column adds 13 anchors to 5 entries, each a file that the entry's body already names (`s2_named_files.json`).
+
+**What follows for S2:**
+- The ADR pass rule ("delivered or read" rises from 9.4% to at least 50% of the combinations) cannot fail. An edit call carries its own path, so every (pair, anchoring entry) combination at an edit is delivered by construction: 46 of 46. The informative part is the order: 38 of 46 (83%) arrive at a read before the edit, and 8 arrive in the edit's answer, after the change.
+- The byte rule holds by a wide margin: 27 B per pair on average against the 2 KB limit.
+- Reach is small. Only 34 of the 515 pairs that edit a file edit one that a `laws` entry anchors; the baseline of F-3 had 164 such pairs on the topic anchors. Five anchor files are archived issues with 0 calls in the window.
+- The 8 paths of the S1 reach gap carry 1,351 calls (`src/lsp/client.rs` 373, `src/util/path_security.rs` 352, `CLAUDE.md` 233, `Cargo.toml` 161, `src/memory/anchors.rs` 72, `src/librarian/catalog/audit/mod.rs` 56, `.codescout/system-prompt.md` 52, `src/tools/mod.rs` 52). No `laws` entry anchors any of them, and no entry body names any of them.
+
+**Code facts for the build (read 2026-11-24):**
+- The place: a post-phase engine like `emit_operator_rules` (`src/engines/emitters.rs`), which appends `trailing_block`s and records each delivery in the `GuideLedger`. `call_tool_inner` only wraps the dispatch; the fan-out runs in `Tool::call_content` (`src/tools/core/types.rs`), which already reads `input.get("path")` before `self.call` consumes the input (`write_path`).
+- A subagent has its own ledger: `adopt_request_conversation` (`src/server.rs`) keys it by the stamped principal `<session_id>/<agent_id>`, so a line delivered to the parent is still delivered to its subagent. Without the companion stamp, parent and subagent share one ledger.
+- The lookup: `open_box` (`src/memory/intent/boxes.rs`) reads a box from its folder through `load_collection_lenient` and `lifecycle::listing::rows`; each row has `meta.anchors` and `live`. The engines are sync and run under the ledger lock, so the lookup must run before the lock.
+
+**Blind spots:** the replay sees codescout calls only. A native `Read` or `Edit`, and a `run_command` that reads a file, carry no path that the server sees. A pair is counted from its first call, with no minimum of calls. The `laws` entries are one day old, so no pair in the window could read them by name: the replay measures delivery, not use.
+
+**Re-run:** `python3 -I docs/research/data/2026-11-24-s2-delivery-replay/s2_replay.py <repo root> [s2_named_files.json]`.
+
+**Every box, not only `laws` (operator, 2026-11-24: "we now have boxes").** The same rule over the live anchored entries of all 12 boxes (`s2_replay_boxes.py`): 33 entries on 65 files, 20 of them in `adr`, 9 in `laws`, 2 in `horizon`, 1 each in `context-migration` and `residuals`. `bugs`, `frictions`, `debug`, `runtime`, `albert-feedback`, `recon` and `work-streams` anchor nothing.
+
+| Measure | `laws` only | Every box |
+|---|---|---|
+| Pairs that receive at least one line | 102 (8.7%) | 392 (33.6%) |
+| Pairs that edit an anchored file, of 515 that edit | 34 | 109 (21.2%) |
+| (pair, entry) at an edit; delivered before the edit | 46; 38 (83%) | 289; 252 (87%) |
+| Bytes per pair: average, p95, p99, max | 27, -, -, 918 | 234, 1220, 2758, 4849 |
+| Most entries to one pair | 4 | 20 |
+
+The anchors match by file: an anchor `src/server.rs#symbol` delivers on any call with path `src/server.rs`. The 2 KB average holds, but about 1% of pairs pass 2.7 KB. The 8 paths of the S1 reach gap still reach nothing: no entry of any box anchors them.
+
+**Re-run (every box):** `python3 -I docs/research/data/2026-11-24-s2-delivery-replay/s2_replay_boxes.py <repo root>`.
+
+**Valid:** dated 2026-11-24
 
 ## Template for new entries
 

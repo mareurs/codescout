@@ -15,8 +15,9 @@ use super::super::record::{
     changed_files, record_or_commit, say_not_recorded, Landing, Lock, Recorder, Step, Writes,
 };
 use super::{
-    changed, context_of, input_of, is_json_arg, pending_answer, project_flag, refusal_of, refused,
-    text_arg, unknown_box, worktree_write_refusal, Flag, Refusal, Source,
+    changed, context_of, ignored_note, input_of, is_json_arg, no_value_note, pending_answer,
+    project_flag, refusal_of, refused, take_last, text_arg, unknown_box, worktree_write_refusal,
+    Flag, Refusal, Source,
 };
 use crate::cli::hot_view::Outcome;
 use crate::cli::text_fields::TextArg;
@@ -107,12 +108,21 @@ struct RewriteArgs {
     encoded: bool,
     /// The argument that starts with `{`.
     json: Option<String>,
+    /// The words after the entry (`now`: the text) or after the status (`close`: the reason).
+    words: Option<String>,
 }
 
 /// Read the arguments of `verb`: the entry, the status after it (`close`), `--old` and `--new`
-/// (`edit`), `--text`, `--encoded` and one JSON object. A flag given twice, a flag without its
-/// value, a flag the verb does not have, `--project` and any other argument are refused.
-fn rewrite_flags(verb: RewriteVerb, args: &[String]) -> Result<RewriteArgs, String> {
+/// (`edit`), `--text`, `--encoded` and one JSON object. A flag given twice keeps its last value, a
+/// flag without its value and a flag the verb does not have are ignored, and so are the words that
+/// no use is found for; each says so in `notes`. The words after the entry of `now` are its text,
+/// and the words after the status of `close` are its reason. `--project` (moved before the key
+/// when it names a directory) and a `--text` without its field and source are refused.
+fn rewrite_flags(
+    verb: RewriteVerb,
+    args: &[String],
+    notes: &mut Vec<String>,
+) -> Result<RewriteArgs, String> {
     let name = verb.name();
     let mut a = RewriteArgs::default();
     let mut rest: Vec<&str> = Vec::new();
@@ -121,18 +131,15 @@ fn rewrite_flags(verb: RewriteVerb, args: &[String]) -> Result<RewriteArgs, Stri
         let arg = args[i].as_str();
         match arg {
             "--old" | "--new" if verb.takes_old_and_new() => {
-                let value = args
-                    .get(i + 1)
-                    .ok_or_else(|| format!("`{arg}` needs a value"))?;
                 let slot = if arg == "--old" {
                     &mut a.old
                 } else {
                     &mut a.new
                 };
-                if slot.is_some() {
-                    return Err(format!("`{arg}` is given twice; give it once"));
+                match args.get(i + 1) {
+                    Some(value) => take_last(slot, arg, value, notes),
+                    None => notes.push(no_value_note(arg)),
                 }
-                *slot = Some(value.clone());
                 i += 2;
             }
             "--text" => {
@@ -145,7 +152,9 @@ fn rewrite_flags(verb: RewriteVerb, args: &[String]) -> Result<RewriteArgs, Stri
             }
             "--project" => return Err(project_flag(name)),
             flag if flag.starts_with("--") => {
-                return Err(format!("`{flag}` is not a flag of `{name}`"));
+                return Err(format!(
+                    "`{flag}` is not a flag of `{name}`; a flag that follows is not guessed at, because its value would be read as text"
+                ));
             }
             _ => {
                 rest.push(arg);
@@ -163,7 +172,21 @@ fn rewrite_flags(verb: RewriteVerb, args: &[String]) -> Result<RewriteArgs, Stri
         a.status = Some(rest.remove(0).to_string());
     }
     if !rest.is_empty() {
-        return Err(format!("unexpected argument(s): {}", rest.join(" ")));
+        match verb {
+            RewriteVerb::Now => {
+                a.words = Some(rest.join(" "));
+                notes.push("read the words after the entry as the text".to_string());
+            }
+            RewriteVerb::Close => {
+                a.words = Some(rest.join(" "));
+                notes.push("read the words after the status as the reason".to_string());
+            }
+            RewriteVerb::Edit => notes.push(ignored_note(
+                &rest,
+                "`edit` changes the body with --old and --new, or the frontmatter with a JSON \
+                 object {\"title\": …, \"fields\": {…}}",
+            )),
+        }
     }
     Ok(a)
 }
@@ -293,9 +316,10 @@ pub(super) fn rewrite_args(
     verb: RewriteVerb,
     args: &[String],
     stdin: &mut dyn Read,
+    notes: &mut Vec<String>,
 ) -> Result<(String, Change), Refusal> {
     let name = verb.name();
-    let a = rewrite_flags(verb, args)?;
+    let a = rewrite_flags(verb, args, notes)?;
     let Some(entry) = a.entry.clone() else {
         return Err(Refusal::new(format!(
             "`{name}` needs an entry: codescout box <key> {name} <entry> …; <entry> is a key, a \
@@ -313,12 +337,20 @@ pub(super) fn rewrite_args(
              stdin",
         ),
         RewriteVerb::Now => (
-            Vec::new(),
+            vec![Flag::new(
+                "the words after the entry",
+                "text",
+                Some("body"),
+                &a.words,
+            )],
             "no text was given: pass --text body - (or a file), or one JSON object {\"text\": …} \
              as an argument or on stdin",
         ),
         RewriteVerb::Close => (
-            vec![Flag::new("status", "status", None, &a.status)],
+            vec![
+                Flag::new("status", "status", None, &a.status),
+                Flag::new("the words after the status", "text", Some("reason"), &a.words),
+            ],
             "no status was given: pass it after the entry (codescout box <key> close <entry> \
              <status>), or one JSON object {\"status\": …, \"text\": …} as an argument or on stdin",
         ),
@@ -502,9 +534,15 @@ pub(in super::super) async fn close_through(
     json: bool,
 ) -> Outcome {
     let mut notes = Vec::new();
-    match rewrite_args(RewriteVerb::Close, args, &mut stdin.as_bytes()) {
+    let mut parse_notes = Vec::new();
+    match rewrite_args(
+        RewriteVerb::Close,
+        args,
+        &mut stdin.as_bytes(),
+        &mut parse_notes,
+    ) {
         Ok((entry, change)) => {
-            rewrite(
+            let out = rewrite(
                 door,
                 key,
                 &entry,
@@ -513,7 +551,8 @@ pub(in super::super) async fn close_through(
                 &Recorder::none(),
                 &mut notes,
             )
-            .await
+            .await;
+            super::super::read::with_notes(out, &parse_notes, json)
         }
         Err(r) => refused(json, &r),
     }
@@ -539,14 +578,15 @@ pub(super) async fn rewrite_run(
     if let Some(r) = unknown_box(root, key) {
         return Ok(refused(json, &r));
     }
-    let (entry, change) = match rewrite_args(verb, args, stdin) {
+    let mut parse_notes = Vec::new();
+    let (entry, change) = match rewrite_args(verb, args, stdin, &mut parse_notes) {
         Ok(parsed) => parsed,
         Err(r) => return Ok(refused(json, &r)),
     };
     let ctx = context_of(root).await?;
     let _lock = crate::cli::write_lock::take(&ctx, &format!("box {key} {name}")).await?;
     let door = LibrarianDoor::new(&ctx)?;
-    Ok(rewrite(
+    let out = rewrite(
         &door,
         key,
         &entry,
@@ -555,7 +595,8 @@ pub(super) async fn rewrite_run(
         rec,
         &mut std::io::stderr(),
     )
-    .await)
+    .await;
+    Ok(super::super::read::with_notes(out, &parse_notes, json))
 }
 
 /// `codescout box <key> now <entry> …`: replace the `## Now` section of the entry, or add it. The
@@ -1223,24 +1264,12 @@ mod tests {
                 "",
                 "`new` is missing",
             ),
-            // The flags of another verb, and a flag given twice.
+            // The flags of another verb are refused, as a flag is not guessed at.
             (
                 "now",
                 &["cache", "--old", "a"],
                 "",
                 "`--old` is not a flag of `now`",
-            ),
-            (
-                "edit",
-                &["cache", "--old", "a", "--old", "b", "--new", "x"],
-                "",
-                "`--old` is given twice",
-            ),
-            (
-                "now",
-                &["cache", "x", "y"],
-                "",
-                "unexpected argument(s): x y",
             ),
             // `--project` is a flag of `box`.
             (
@@ -1571,8 +1600,8 @@ mod tests {
             (&[], "", "`close` needs an entry"),
             (&["cache"], "", "no status was given"),
             (&["cache", "  "], "", "`status` is missing or empty"),
-            (&["cache", "done", "x"], "", "unexpected argument(s): x"),
-            // The flags of `edit` are not the flags of `close`.
+            // The flags of `edit` are not the flags of `close`; a flag is not guessed at, because
+            // the value after it would be read as the reason.
             (
                 &["cache", "done", "--old", "a"],
                 "",
@@ -1653,6 +1682,83 @@ mod tests {
             "nothing was written"
         );
         assert_eq!(door.calls(), Vec::<Value>::new(), "the door was not asked");
+    }
+
+    #[test]
+    fn a_rewrite_written_another_way_is_read_as_meant_and_says_so() {
+        let notes_of = |verb: RewriteVerb, a: &[&str]| {
+            let strings: Vec<String> = a.iter().map(|s| s.to_string()).collect();
+            let mut notes = Vec::new();
+            let parsed = rewrite_flags(verb, &strings, &mut notes).unwrap();
+            (parsed, notes)
+        };
+        // The words after the entry are the text of `now`, and after the status the reason of `close`.
+        let (p, n) = notes_of(RewriteVerb::Now, &["cache", "some", "text"]);
+        assert_eq!(p.words.as_deref(), Some("some text"));
+        assert_eq!(n, ["read the words after the entry as the text"]);
+        let (p, n) = notes_of(RewriteVerb::Close, &["cache", "done", "fixed", "in", "abc"]);
+        assert_eq!(p.status.as_deref(), Some("done"));
+        assert_eq!(p.words.as_deref(), Some("fixed in abc"));
+        assert_eq!(n, ["read the words after the status as the reason"]);
+        // `edit` has no place for loose words: they are ignored, and the note names its flags.
+        let (_, n) = notes_of(
+            RewriteVerb::Edit,
+            &["cache", "stray", "--old", "a", "--new", "b"],
+        );
+        assert_eq!(n.len(), 1, "{n:?}");
+        assert!(
+            n[0].starts_with("ignored stray: `edit` changes the body"),
+            "{n:?}"
+        );
+        // A flag given twice keeps the last, and one with no value is ignored.
+        let (p, n) = notes_of(
+            RewriteVerb::Edit,
+            &["cache", "--old", "a", "--old", "b", "--new"],
+        );
+        assert_eq!(p.old.as_deref(), Some("b"));
+        assert_eq!(p.new, None);
+        assert_eq!(
+            n,
+            [
+                "`--old` was given twice; used the last, b, and not a",
+                "`--new` had no value; ignored"
+            ]
+        );
+    }
+
+    /// The loose words of `now` and `close` reach the entry as its text and its reason.
+    #[tokio::test]
+    async fn loose_words_are_the_text_of_now_and_the_reason_of_close() {
+        let r = box_with_cache(GOAL_AND_NOW);
+        let door = FakeDoor::new(&r);
+        let out = rewrite_through(
+            &door,
+            "now",
+            &["cache", "tried", "the", "second", "plan"],
+            "",
+            false,
+        )
+        .await;
+        assert_eq!(out.code, 0, "{out:?}");
+        assert!(
+            file_text(&r, CACHE).contains("tried the second plan"),
+            "{}",
+            file_text(&r, CACHE)
+        );
+        let out = rewrite_through(
+            &door,
+            "close",
+            &["cache", "done", "fixed", "in", "abc"],
+            "",
+            false,
+        )
+        .await;
+        assert_eq!(out.code, 0, "{out:?}");
+        assert!(
+            file_text(&r, CACHE).contains("fixed in abc"),
+            "{}",
+            file_text(&r, CACHE)
+        );
     }
 
     #[tokio::test]

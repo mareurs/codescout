@@ -29,12 +29,12 @@ lost work, or no recovery.
 
 ## Known tags
 
-A tag says where a friction happened. `system` marks a friction that does not come from a codescout tool: a script of this repository's harness, a missing OS package, a broken Python environment. For such an entry, `tool` names the script or the binary (`scripts/fmt-mine.sh`, `python3`), and the admission bar is the same: the command, its exit code and the end of its output.
+A tag says where a friction happened. `system` marks a friction that does not come from a codescout tool: a script of this repository's harness, a missing OS package, a broken Python environment. For such an entry, `tool` names the script or the binary (`bundled/fmt-mine.sh`, `python3`), and the admission bar is the same: the command, its exit code and the end of its output.
 
 A tag needs no registration: `note --tag <t>` files an entry with any tag of the right shape, lowercase words joined by hyphens. To keep a new tag, add a bullet here. `check` reports two tags that differ only in spelling, and a tag used once that is not listed here.
 
 - `system` — anything outside a codescout tool: harness scripts, OS packages, the Python environment
-- `harness-script` — a script this repository ships, such as `scripts/gate.sh`, `scripts/with-slot.sh` or `scripts/fmt-mine.sh`
+- `harness-script` — a script this repository ships, such as `scripts/gate.sh`, `scripts/with-slot.sh` or `bundled/fmt-mine.sh`
 - `os-package` — a missing or wrong OS package
 - `python-env` — the Python interpreter or its packages
 - `edit-tools` — the edit tools: `edit_file`, `edit_code` and the shell routes agents take around them

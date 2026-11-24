@@ -27,7 +27,7 @@ fn main() {
 const DIRTY_SCOPE: &[&str] = &[
     "src",
     "crates",
-    "scripts",
+    "bundled",
     "build.rs",
     "Cargo.toml",
     "Cargo.lock",

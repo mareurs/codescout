@@ -21,6 +21,32 @@ ROOT = "/home/dev/checkout"
 BOX_DIR = "docs/trackers/ledgers/adr"
 
 
+def row_of(d):
+    """What a project-scope `doc find` returns for the document `d`: a key, a kind, a path relative to
+    the checkout, a status, a title and a time. No `id` and no `abs_path` (the derived read)."""
+    row = {
+        "key": d["key"],
+        "kind": d.get("kind", "entry"),
+        "rel_path": d["rel_path"],
+        "status": d["status"],
+        "title": d["title"],
+        "updated_at": 1,
+    }
+    if "id" in d:  # the derived read gives an `id` only where the key cannot name the document alone
+        row["id"] = d["id"]
+    return row
+
+
+README = {
+    "key": "adr",
+    "kind": "collection",
+    "rel_path": f"{BOX_DIR}/readme.md",
+    "status": "active",
+    "title": "adr",
+}
+
+
+
 class FakeCodescout(types.ModuleType):
     class CodescoutError(Exception):
         pass
@@ -35,13 +61,7 @@ class FakeCodescout(types.ModuleType):
             def find_iter(self, *, page=200, **filters):
                 if BOX_DIR not in json.dumps(filters):
                     raise AssertionError(f"unexpected find: {filters}")
-                rows = [
-                    {"id": "readme-id", "title": "adr", "status": "active",
-                     "abs_path": f"{ROOT}/{BOX_DIR}/readme.md"}
-                ]
-                rows += [
-                    {k: d[k] for k in ("id", "title", "status", "abs_path")} for d in fake.docs.values()
-                ]
+                rows = [row_of(README)] + [row_of(d) for d in fake.docs.values()]
                 return iter(rows)
 
             def get(self, **args):
@@ -101,10 +121,11 @@ def doc(key, kind="decision", status="accepted", anchors=(), body="**Scope:** al
     if anchors:
         fields["anchors"] = list(anchors)
     return {
-        "id": f"id-{key}",
+        "key": key,
+        "kind": "entry",
         "title": key,
         "status": status,
-        "abs_path": f"{ROOT}/{BOX_DIR}/{key}.md",
+        "rel_path": f"{BOX_DIR}/{key}.md",
         "extra": fields,
         "body": body,
     }
@@ -112,7 +133,7 @@ def doc(key, kind="decision", status="accepted", anchors=(), body="**Scope:** al
 
 def plant(verb, *docs):
     for d in docs:
-        verb.fake.docs[d["id"]] = d
+        verb.fake.docs[d.get("id") or d["key"]] = d
 
 
 def run(verb, argv=None, capsys=None):
@@ -133,13 +154,34 @@ def test_a_missing_successor_link_is_written_once(verb, capsys):
     assert code == 0
     assert len(verb.fake.updates) == 1
     update = verb.fake.updates[0]
-    assert update["id"] == "id-old"
+    assert update["id"] == "old"
     assert update["patch"]["body"].endswith("**Superseded by:** [[new]]\n")
     assert update["patch"]["body"].startswith("**Scope:** x.\n")
     assert "healed old: Superseded by [[new]]" in out
     code, out = run(verb, [], capsys)
     assert len(verb.fake.updates) == 1
     assert out.strip() == "nothing to heal"
+
+def test_the_update_names_the_document_by_its_id_when_it_has_one(verb, capsys):
+    old, news = superseded_pair()
+    old["id"] = "id-old"  # a key that two documents share cannot name the entry alone
+    plant(verb, old, *news)
+    code, _ = run(verb, [], capsys)
+    assert code == 0
+    assert [u["id"] for u in verb.fake.updates] == ["id-old"]
+
+
+def test_a_body_that_doc_get_cut_is_not_healed(verb, capsys):
+    old, news = superseded_pair()
+    # `doc.get(full=True)` cuts a body at 500 lines; writing it back would drop the rest.
+    old["overflow"] = {"shown_lines": 500, "total_lines": 1012}
+    plant(verb, old, *news)
+    code, out = run(verb, [], capsys)
+    assert code == 0
+    assert verb.fake.updates == []
+    assert "not healed old: its body is longer than one read returns" in out
+
+
 
 
 def test_two_successors_write_nothing(verb, capsys):

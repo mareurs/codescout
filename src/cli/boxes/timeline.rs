@@ -20,7 +20,7 @@ use chrono::NaiveDate;
 use serde_json::{json, Value};
 
 use super::core::CORE;
-use super::read::{clipped, without_json};
+use super::read::{clipped, with_notes, without_json};
 use crate::cli::hot_view::{not_shown, Outcome};
 use crate::librarian::identity::key::Key;
 use crate::librarian::lifecycle::anchor::AnchorTarget;
@@ -76,19 +76,15 @@ struct Opts {
     entry: Option<String>,
 }
 
-/// The value of a flag: the text after `=`, or the next word.
+/// The value of `flag` for `parse_args`: the text after the `=` of `--flag=value`, or else the next
+/// argument, unless that is a flag of its own (it is left for the loop). `None` when there is none.
 fn flag_value<'a>(
-    verb: Verb,
-    flag: &str,
     inline: Option<&'a str>,
-    rest: &mut std::slice::Iter<'a, String>,
-) -> Result<&'a str, String> {
-    match inline.or_else(|| rest.next().map(String::as_str)) {
-        Some(value) => Ok(value),
-        None => Err(format!(
-            "`{flag}` needs a value; usage: {}",
-            usage(verb.name())
-        )),
+    rest: &mut std::iter::Peekable<std::slice::Iter<'a, String>>,
+) -> Option<&'a str> {
+    match inline {
+        Some(value) => Some(value),
+        None => rest.next_if(|w| !w.starts_with("--")).map(String::as_str),
     }
 }
 
@@ -102,44 +98,71 @@ fn date_value(verb: Verb, flag: &str, text: &str) -> Result<NaiveDate, String> {
     })
 }
 
-/// The arguments after the verb (without `--json`), or the reason one is refused.
-fn parse_args(verb: Verb, args: &[String]) -> Result<Opts, String> {
+/// The arguments after the verb (without `--json`) and the notes for what was read differently from
+/// how it was written: a flag given twice keeps its last value, a flag with no value is ignored, and
+/// an argument that is none of the flags of the verb is ignored. The refusal is a date that is no
+/// `YYYY-MM-DD` and an empty `--entry`: there is no day or decision to read.
+fn parse_args(verb: Verb, args: &[String]) -> Result<(Opts, Vec<String>), String> {
     let mut out = Opts::default();
-    let mut rest = args.iter();
+    let mut notes = Vec::new();
+    let mut rest = args.iter().peekable();
+    // Store a value in `slot`; a second one replaces the first and the note says which was used.
+    fn twice<T>(slot: &mut Option<T>, new: T, flag: &str, shown: &str, notes: &mut Vec<String>) {
+        if slot.replace(new).is_some() {
+            notes.push(format!(
+                "`{flag}` was given twice; used the last, {}",
+                super::read::clipped(shown)
+            ));
+        }
+    }
     while let Some(arg) = rest.next() {
         let (flag, inline) = match arg.split_once('=') {
             Some((flag, value)) if flag.starts_with("--") => (flag, Some(value)),
             _ => (arg.as_str(), None),
         };
         match (verb, flag) {
-            (Verb::Decisions, "--at") => {
-                let text = flag_value(verb, flag, inline, &mut rest)?;
-                out.at = Some(date_value(verb, flag, text)?);
-            }
-            (Verb::Timeline, "--since") => {
-                let text = flag_value(verb, flag, inline, &mut rest)?;
-                out.since = Some(date_value(verb, flag, text)?);
-            }
-            (Verb::Timeline, "--entry") => {
-                let wanted = flag_value(verb, flag, inline, &mut rest)?;
-                if wanted.trim().is_empty() {
+            (Verb::Decisions, "--at") => match flag_value(inline, &mut rest) {
+                Some(text) => twice(
+                    &mut out.at,
+                    date_value(verb, flag, text)?,
+                    flag,
+                    text,
+                    &mut notes,
+                ),
+                None => notes.push(format!("`{flag}` had no value; ignored")),
+            },
+            (Verb::Timeline, "--since") => match flag_value(inline, &mut rest) {
+                Some(text) => twice(
+                    &mut out.since,
+                    date_value(verb, flag, text)?,
+                    flag,
+                    text,
+                    &mut notes,
+                ),
+                None => notes.push(format!("`{flag}` had no value; ignored")),
+            },
+            (Verb::Timeline, "--entry") => match flag_value(inline, &mut rest) {
+                Some(wanted) if wanted.trim().is_empty() => {
                     return Err(format!(
                         "`--entry` needs a decision key or a fragment of one; usage: {}",
                         usage(verb.name())
                     ));
                 }
-                out.entry = Some(wanted.to_string());
-            }
-            _ => {
-                return Err(format!(
-                    "`{}` takes no argument {arg:?}; usage: {}",
-                    verb.name(),
-                    usage(verb.name())
-                ))
-            }
+                Some(wanted) => twice(&mut out.entry, wanted.to_string(), flag, wanted, &mut notes),
+                None => notes.push(format!("`{flag}` had no value; ignored")),
+            },
+            _ => notes.push(format!(
+                "ignored {}: `{}` takes {}",
+                super::read::clipped(arg),
+                verb.name(),
+                match verb {
+                    Verb::Decisions => "--at YYYY-MM-DD",
+                    Verb::Timeline => "--since YYYY-MM-DD and --entry <decision>",
+                }
+            )),
         }
     }
-    Ok(out)
+    Ok((out, notes))
 }
 
 // ---- the decisions of a box ---------------------------------------------------------------------
@@ -555,23 +578,26 @@ fn outcome(json: bool, value: Value, text: String) -> Outcome {
 /// that date instead. The working tree is read, never written.
 pub fn decisions(root: &Path, key: Option<&str>, args: &[String], json: bool) -> Result<Outcome> {
     let (args, json) = without_json(args, json);
-    let opts = match parse_args(Verb::Decisions, &args) {
-        Ok(opts) => opts,
+    let (opts, notes) = match parse_args(Verb::Decisions, &args) {
+        Ok(parsed) => parsed,
         Err(why) => return Ok(not_shown(json, &why)),
     };
-    let (set, only) = load_scope(root, key, false)?;
-    let views = box_views(&set, only.as_ref());
-    if let Some(date) = opts.at {
-        let boxes = at_reports(&set, &views, only.as_ref(), date);
-        return Ok(outcome(json, at_json(&boxes, date), at_text(&boxes, date)));
-    }
-    let hash = memoised(|target| load::hash_in_worktree(root, target));
-    let boxes = reports(&set, &views, &hash);
-    Ok(outcome(
-        json,
-        decisions_json(&boxes),
-        decisions_text(&boxes),
-    ))
+    let out = (|| -> Result<Outcome> {
+        let (set, only) = load_scope(root, key, false)?;
+        let views = box_views(&set, only.as_ref());
+        if let Some(date) = opts.at {
+            let boxes = at_reports(&set, &views, only.as_ref(), date);
+            return Ok(outcome(json, at_json(&boxes, date), at_text(&boxes, date)));
+        }
+        let hash = memoised(|target| load::hash_in_worktree(root, target));
+        let boxes = reports(&set, &views, &hash);
+        Ok(outcome(
+            json,
+            decisions_json(&boxes),
+            decisions_text(&boxes),
+        ))
+    })()?;
+    Ok(with_notes(out, &notes, json))
 }
 
 /// One decision in force of a box, judged, for `check` and the hot view.
@@ -678,6 +704,7 @@ enum What {
     Created { status: String },
     Changed { from: String, to: String },
     Confirmed { status: String },
+    Edited { field: String },
     SupersededBy { by: String, by_box: Option<String> },
 }
 
@@ -701,6 +728,9 @@ impl Row {
             ItemKind::Confirmed { status } => What::Confirmed {
                 status: status.clone(),
             },
+            ItemKind::Edited { field } => What::Edited {
+                field: field.clone(),
+            },
             ItemKind::SupersededBy { by } => What::SupersededBy {
                 by: by.to_string(),
                 by_box: set
@@ -723,6 +753,7 @@ impl Row {
             What::Created { status } => format!("created {status}"),
             What::Changed { from, to } => format!("{from} -> {to}"),
             What::Confirmed { status } => format!("confirmed {status}"),
+            What::Edited { field } => format!("edited {field}"),
             What::SupersededBy { by, by_box } => match by_box {
                 Some(b) => format!("superseded by [[{by}]] ({b})"),
                 None => format!("superseded by [[{by}]]"),
@@ -764,7 +795,7 @@ fn timeline_text(span: &Span, since: Option<NaiveDate>, rows: &[Row]) -> String 
 /// The JSON of `timeline`: `{"shown", "verb", "scope", "since", "items": [{"date", "key", "box",
 /// "kind", …}]}`. `scope` is `{"box", "dir"}` for one box, `{"box": null}` for every box, or
 /// `{"chain": [keys, oldest first]}`. An item's `kind` is `created` (`status`), `changed` (`from`,
-/// `to`), `confirmed` (`status`) or `superseded_by` (`by`, `by_box`).
+/// `to`), `confirmed` (`status`), `edited` (`field`) or `superseded_by` (`by`, `by_box`).
 fn timeline_json(span: &Span, since: Option<NaiveDate>, rows: &[Row]) -> Value {
     let scope = match span {
         Span::Box { key, dir } => json!({"box": key, "dir": dir}),
@@ -785,6 +816,7 @@ fn timeline_json(span: &Span, since: Option<NaiveDate>, rows: &[Row]) -> Value {
                     json!({"kind": "changed", "from": from, "to": to})
                 }
                 What::Confirmed { status } => json!({"kind": "confirmed", "status": status}),
+                What::Edited { field } => json!({"kind": "edited", "field": field}),
                 What::SupersededBy { by, by_box } => {
                     json!({"kind": "superseded_by", "by": by, "by_box": by_box})
                 }
@@ -915,49 +947,52 @@ fn refuse_a_shared_key(set: &DocSet, key: &Key) -> Result<(), String> {
 /// decision's chain of predecessors and successors across boxes.
 pub fn timeline(root: &Path, key: Option<&str>, args: &[String], json: bool) -> Result<Outcome> {
     let (args, json) = without_json(args, json);
-    let opts = match parse_args(Verb::Timeline, &args) {
-        Ok(opts) => opts,
+    let (opts, notes) = match parse_args(Verb::Timeline, &args) {
+        Ok(parsed) => parsed,
         Err(why) => return Ok(not_shown(json, &why)),
     };
-    let (set, only) = load_scope(root, key, opts.entry.is_some())?;
-    let (span, items) = match &opts.entry {
-        Some(wanted) => {
-            let views = box_views(&set, only.as_ref());
-            let scope = only
-                .as_ref()
-                .map_or("every box".to_string(), |(k, _)| format!("the box {k}"));
-            let entry = match resolve_entry(&views, wanted, &scope) {
-                Ok(entry) => entry,
-                Err(why) => return Ok(not_shown(json, &why)),
-            };
-            if let Err(why) = refuse_a_shared_key(&set, &entry) {
-                return Ok(not_shown(json, &why));
+    let out = (|| -> Result<Outcome> {
+        let (set, only) = load_scope(root, key, opts.entry.is_some())?;
+        let (span, items) = match &opts.entry {
+            Some(wanted) => {
+                let views = box_views(&set, only.as_ref());
+                let scope = only
+                    .as_ref()
+                    .map_or("every box".to_string(), |(k, _)| format!("the box {k}"));
+                let entry = match resolve_entry(&views, wanted, &scope) {
+                    Ok(entry) => entry,
+                    Err(why) => return Ok(not_shown(json, &why)),
+                };
+                if let Err(why) = refuse_a_shared_key(&set, &entry) {
+                    return Ok(not_shown(json, &why));
+                }
+                let chain = judge::chain(&set, &entry);
+                let items: Vec<Item> = judge::items(&set, None, opts.since)
+                    .into_iter()
+                    .filter(|item| chain.contains(&item.key))
+                    .collect();
+                (Span::Chain(chain), items)
             }
-            let chain = judge::chain(&set, &entry);
-            let items: Vec<Item> = judge::items(&set, None, opts.since)
-                .into_iter()
-                .filter(|item| chain.contains(&item.key))
-                .collect();
-            (Span::Chain(chain), items)
-        }
-        None => {
-            let filter: Option<Vec<Key>> = only.as_ref().map(|(k, _)| vec![k.clone()]);
-            let span = match &only {
-                Some((k, dir)) => Span::Box {
-                    key: k.to_string(),
-                    dir: dir.clone(),
-                },
-                None => Span::Everything,
-            };
-            (span, judge::items(&set, filter.as_deref(), opts.since))
-        }
-    };
-    let rows: Vec<Row> = items.iter().map(|item| Row::of(&set, item)).collect();
-    Ok(outcome(
-        json,
-        timeline_json(&span, opts.since, &rows),
-        timeline_text(&span, opts.since, &rows),
-    ))
+            None => {
+                let filter: Option<Vec<Key>> = only.as_ref().map(|(k, _)| vec![k.clone()]);
+                let span = match &only {
+                    Some((k, dir)) => Span::Box {
+                        key: k.to_string(),
+                        dir: dir.clone(),
+                    },
+                    None => Span::Everything,
+                };
+                (span, judge::items(&set, filter.as_deref(), opts.since))
+            }
+        };
+        let rows: Vec<Row> = items.iter().map(|item| Row::of(&set, item)).collect();
+        Ok(outcome(
+            json,
+            timeline_json(&span, opts.since, &rows),
+            timeline_text(&span, opts.since, &rows),
+        ))
+    })()?;
+    Ok(with_notes(out, &notes, json))
 }
 
 #[cfg(test)]
@@ -1120,11 +1155,17 @@ mod tests {
 
     #[test]
     fn a_date_is_year_month_day_only_and_a_bad_one_is_refused_with_the_usage() {
-        let ok = parse_args(Verb::Decisions, &s(&["--at", "2026-11-10"])).unwrap();
+        let ok = parse_args(Verb::Decisions, &s(&["--at", "2026-11-10"]))
+            .unwrap()
+            .0;
         assert_eq!(ok.at, Some(date("2026-11-10")));
-        let inline = parse_args(Verb::Decisions, &s(&["--at=2026-11-10"])).unwrap();
+        let inline = parse_args(Verb::Decisions, &s(&["--at=2026-11-10"]))
+            .unwrap()
+            .0;
         assert_eq!(inline.at, Some(date("2026-11-10")));
-        let since = parse_args(Verb::Timeline, &s(&["--since", "2026-11-10"])).unwrap();
+        let since = parse_args(Verb::Timeline, &s(&["--since", "2026-11-10"]))
+            .unwrap()
+            .0;
         assert_eq!(since.since, Some(date("2026-11-10")));
         for bad in [
             "2026-13-01",
@@ -1144,29 +1185,98 @@ mod tests {
     }
 
     #[test]
-    fn a_flag_without_its_value_and_an_unknown_argument_are_refused() {
-        for (verb, args) in [
-            (Verb::Decisions, s(&["--at"])),
-            (Verb::Timeline, s(&["--since"])),
-            (Verb::Timeline, s(&["--entry"])),
-            (Verb::Timeline, s(&["--entry", " "])),
-            (Verb::Decisions, s(&["--since", "2026-11-10"])),
-            (Verb::Timeline, s(&["--at", "2026-11-10"])),
-            (Verb::Decisions, s(&["extra"])),
+    fn a_flag_without_its_value_and_an_unknown_argument_are_ignored_with_a_note() {
+        // Only what has no reading is refused: an empty decision to follow.
+        let why = parse_args(Verb::Timeline, &s(&["--entry", " "])).unwrap_err();
+        assert!(why.contains("usage: codescout box [<key>] "), "{why}");
+        // A flag with no value, a flag of the other verb and a loose word are ignored with a note.
+        for (verb, args, note) in [
+            (
+                Verb::Decisions,
+                s(&["--at"]),
+                "`--at` had no value; ignored",
+            ),
+            (
+                Verb::Timeline,
+                s(&["--since"]),
+                "`--since` had no value; ignored",
+            ),
+            (
+                Verb::Timeline,
+                s(&["--entry"]),
+                "`--entry` had no value; ignored",
+            ),
+            (
+                Verb::Decisions,
+                s(&["--since", "2026-11-10"]),
+                "ignored --since: `decisions` takes --at YYYY-MM-DD",
+            ),
+            (
+                Verb::Timeline,
+                s(&["--at", "2026-11-10"]),
+                "ignored --at: `timeline` takes --since YYYY-MM-DD and --entry <decision>",
+            ),
+            (
+                Verb::Decisions,
+                s(&["extra"]),
+                "ignored extra: `decisions` takes --at YYYY-MM-DD",
+            ),
         ] {
-            let why = parse_args(verb, &args).unwrap_err();
+            let (opts, notes) = parse_args(verb, &args).unwrap();
+            assert_eq!(opts, Opts::default(), "{args:?}");
             assert!(
-                why.contains("usage: codescout box [<key>] "),
-                "{args:?}: {why}"
+                notes.iter().any(|n| n.starts_with(note)),
+                "{args:?}: {notes:?}"
             );
         }
-        let t = parse_args(
+        let (t, notes) = parse_args(
             Verb::Timeline,
             &s(&["--entry", "a", "--since", "2026-11-01"]),
         )
         .unwrap();
         assert_eq!(t.entry.as_deref(), Some("a"));
         assert_eq!(t.since, Some(date("2026-11-01")));
+        assert!(notes.is_empty(), "{notes:?}");
+    }
+
+    #[test]
+    fn a_flag_given_twice_keeps_the_last_and_another_flag_is_never_taken_as_a_value() {
+        // A repeat keeps the last value, and the note says which: nothing is dropped without a word.
+        let (o, n) = parse_args(
+            Verb::Decisions,
+            &s(&["--at", "2026-11-01", "--at", "2026-11-20"]),
+        )
+        .unwrap();
+        assert_eq!(o.at, Some(date("2026-11-20")));
+        assert_eq!(n, ["`--at` was given twice; used the last, 2026-11-20"]);
+        let (o, n) = parse_args(
+            Verb::Timeline,
+            &s(&["--since", "2026-11-01", "--since=2026-11-02"]),
+        )
+        .unwrap();
+        assert_eq!(o.since, Some(date("2026-11-02")));
+        assert_eq!(n, ["`--since` was given twice; used the last, 2026-11-02"]);
+        let (o, n) = parse_args(Verb::Timeline, &s(&["--entry", "a", "--entry", "b"])).unwrap();
+        assert_eq!(o.entry.as_deref(), Some("b"));
+        assert_eq!(n, ["`--entry` was given twice; used the last, b"]);
+        // The next word is the value only when it is not a flag: the flag that lacks its value is
+        // ignored, and the next flag is read as itself and not lost as a value.
+        let (o, n) = parse_args(Verb::Timeline, &s(&["--entry", "--since", "2026-11-10"])).unwrap();
+        assert_eq!((o.entry, o.since), (None, Some(date("2026-11-10"))));
+        assert_eq!(n, ["`--entry` had no value; ignored"]);
+        let (o, _) = parse_args(Verb::Timeline, &s(&["--since", "--entry", "a"])).unwrap();
+        assert_eq!((o.since, o.entry.as_deref()), (None, Some("a")));
+        let (o, n) = parse_args(Verb::Decisions, &s(&["--at", "--at", "2026-11-10"])).unwrap();
+        assert_eq!(o.at, Some(date("2026-11-10")));
+        assert_eq!(n, ["`--at` had no value; ignored"]);
+        // The `=` form takes whatever follows the sign.
+        let t = parse_args(Verb::Timeline, &s(&["--entry=--x"])).unwrap().0;
+        assert_eq!(t.entry.as_deref(), Some("--x"));
+        // One dash is no flag of these verbs: a fragment of a key may start with it, and is taken.
+        let t = parse_args(Verb::Timeline, &s(&["--entry", "-cache"]))
+            .unwrap()
+            .0;
+        assert_eq!(t.entry.as_deref(), Some("-cache"));
     }
 
     // ---- hashing ----

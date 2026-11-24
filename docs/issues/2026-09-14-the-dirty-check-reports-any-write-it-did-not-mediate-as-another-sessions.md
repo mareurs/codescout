@@ -80,14 +80,14 @@ That is `cluster/gate-keyed-on-unobservable-event` (IC-2): a gate keyed on an ev
 cannot observe substitutes a proxy. Dirtiness is the proxy; authorship is the event.
 
 **Why it is more than cosmetic.** The advisory's suggested next step is to run
-`./scripts/file-provenance.py` and *"ask the holder if it is theirs and live"*. On this
+`./bundled/file-provenance.py` and *"ask the holder if it is theirs and live"*. On this
 false positive there is no holder to ask — the answer is the reader. A reader who follows
 it spends a ~7s scan plus a peer round trip to be told nothing, and on a checkout with five
 live sessions the more likely outcome is that the advisory is learned to be noise and then
 ignored on the call where it is true. The cost is the guard's credibility, not the edit.
 
 **The data is not missing from the machine, only from the advisory.** Measured the same
-hour on the same tree: `scripts/file-provenance.py` returned `MINE … written by THIS
+hour on the same tree: `bundled/file-provenance.py` returned `MINE … written by THIS
 session`, and `attribute-red` named the session correctly on a `cargo test` red, while the
 dirty-check was calling that same session's writes foreign. Two instruments disagreeing at
 one instant, and the dirty-check is the wrong one.
@@ -113,7 +113,7 @@ which is the trigger § *Summary* and § *Root cause* identify.
 | `docs/issues/archive/2026-09-03-il4-deny-hook-will-deadlock-markdown-reads-after-the-fold.md` | `doc(action="update")` — one file, one call | *"already has uncommitted changes that this session did not write"* |
 | `docs/issues/archive/2026-09-14-read-only-blocks-five-tool-names-not-the-writes-it-promises.md` | `doc(action="create")`, then `doc(action="update")` | same |
 
-`scripts/file-provenance.py` was run at the time on both and returned
+`bundled/file-provenance.py` was run at the time on both and returned
 **`MINE … written by THIS session (6be73414)`**. So this is not a reader's belief against a
 gate: it is two instruments disagreeing on one tree at one instant, and the dirty-check is the
 wrong one.

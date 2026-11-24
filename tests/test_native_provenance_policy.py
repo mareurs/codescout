@@ -2,7 +2,7 @@ import copy
 from pathlib import Path
 import sys
 import unittest
-sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "scripts"))
+sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "bundled"))
 from native_provenance import VerifiedPrefix, ProofError
 from native_provenance_policy import certify_execution
 
@@ -23,9 +23,9 @@ class ExecutionPolicyTests(unittest.TestCase):
             ("mcp_outcome",{"call_id":"writer","result":{"content":[],"isError":False}}),
             ("outcome",{"call_id":"writer","outcome":"completed"}),
             ("cell_callback",{"cell_id":"cell","runtime_id":"two","sequence":2}),
-            ("received",{"call_id":"formatter","scope":"operation","tool":"mcp__alias__run_command","arguments":{"command":"bash scripts/fmt-mine.sh"},"arguments_complete":True,"cwd":"/repo","source":{"kind":"code_mode","cell_id":"cell","runtime_id":"two"}}),
+            ("received",{"call_id":"formatter","scope":"operation","tool":"mcp__alias__run_command","arguments":{"command":"bash bundled/fmt-mine.sh"},"arguments_complete":True,"cwd":"/repo","source":{"kind":"code_mode","cell_id":"cell","runtime_id":"two"}}),
             ("dispatch",{"call_id":"formatter"}),
-            ("mcp_dispatch",{"call_id":"formatter","server":"alias","tool":"run_command","arguments":{"command":"bash scripts/fmt-mine.sh"},"fence_capability":True}),
+            ("mcp_dispatch",{"call_id":"formatter","server":"alias","tool":"run_command","arguments":{"command":"bash bundled/fmt-mine.sh"},"fence_capability":True}),
             ("checkpoint",{"call_id":"formatter"}),
         ]
     def certify(self):
@@ -56,8 +56,13 @@ class ExecutionPolicyTests(unittest.TestCase):
             with self.subTest(change=change), self.assertRaises(ProofError): self.certify()
             self.events=saved
     def test_only_exact_formatter_is_exempt_from_pending(self):
-        self.events[13][1]["arguments"]["command"]="bash scripts/fmt-mine.sh; touch peer.rs"
+        self.events[13][1]["arguments"]["command"]="bash bundled/fmt-mine.sh; touch peer.rs"
         with self.assertRaises(ProofError): self.certify()
+    def test_the_retired_scripts_formatter_command_is_not_the_foreground_formatter(self):
+        for command in ("bash scripts/fmt-mine.sh", "./scripts/fmt-mine.sh"):
+            with self.subTest(command=command):
+                self.events[13][1]["arguments"]["command"]=command
+                with self.assertRaises(ProofError): self.certify()
     def test_unjournaled_history_wrapper_and_external_lineage_refuse(self):
         self.rows.append((3,{"type":"response_item","payload":{"type":"function_call","name":"exec","call_id":"old","arguments":"{}"}}))
         with self.assertRaises(ProofError): self.certify()

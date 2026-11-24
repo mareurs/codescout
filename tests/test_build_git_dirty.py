@@ -9,7 +9,7 @@ import unittest
 BUILD_RS = Path(os.environ.get("BUILD_RS", Path(__file__).resolve().parents[1] / "build.rs"))
 SOURCE_PATHS = [
     "build.rs", "Cargo.toml", "Cargo.lock", "src/lib.rs",
-    "crates/demo/src/lib.rs", "scripts/attribute-red.py",
+    "crates/demo/src/lib.rs", "bundled/attribute-red.py",
     "docs/PROGRESSIVE_DISCOVERABILITY.md", "docs/trackers/operator-rules.md",
 ]
 
@@ -358,9 +358,9 @@ class BuildGitDirtyTests(unittest.TestCase):
         committed = "v2|0|" + self.git("rev-parse", "--short", "HEAD") + "|" + self.git("rev-parse", "HEAD")
         self.assertEqual(self.cargo_run(), committed)
         self.assertEqual(self.cargo_run(), committed)
-        self.write("scripts/new-script.py", "# new source input\n")
+        self.write("bundled/new-script.py", "# new source input\n")
         self.assertEqual(self.cargo_run(), committed.replace("v2|0|", "v2|1|"))
-        (self.root / "scripts/new-script.py").unlink()
+        (self.root / "bundled/new-script.py").unlink()
         self.assertEqual(self.cargo_run(), committed)
         self.write("docs/PROGRESSIVE_DISCOVERABILITY.md", "changed embedded input\n")
         self.assertEqual(self.cargo_run(), committed.replace("v2|0|", "v2|1|"))
@@ -378,7 +378,7 @@ class BuildGitDirtyTests(unittest.TestCase):
         def expected(dirty="0"):
             return "v2|" + dirty + "|" + self.git("rev-parse", "--short", "HEAD") + "|" + self.git("rev-parse", "HEAD")
         self.assertEqual(self.cargo_run(), expected())
-        for path in ("src/new.rs", "crates/new.rs", "scripts/new.py",
+        for path in ("src/new.rs", "crates/new.rs", "bundled/new.py",
                      "docs/PROGRESSIVE_DISCOVERABILITY.md", "docs/trackers/operator-rules.md"):
             with self.subTest(incremental_path=path):
                 full = self.root / path

@@ -130,7 +130,7 @@ use population::{read_derived_checks, DerivedChecks, DerivedDoc, DocSource, Scan
 ///
 /// **The wire string is pinned beside its variant on purpose, never derived
 /// from the variant name.** These strings are this tool's public vocabulary:
-/// `docs/issues/`, the guides and `get_guide("tracker-conventions")` name
+/// `docs/issues/`, `docs/PROBES.md` and the augmentation sidecars name
 /// checks like `augmentation_declared_but_absent` in prose, and readers match
 /// on them in `doctor`'s JSON. Deriving the string from the identifier would
 /// make a variant rename a silent breaking change to that vocabulary —
@@ -4539,8 +4539,8 @@ struct CorpusTokens {
 /// measured false claim.** `body_defined_indices` answers "does THIS body define the token",
 /// which is right for the ledger-scoped *count* and wrong for "does this citation resolve":
 /// `link_scan` binds a token to its defining heading wherever that heading lives, and
-/// `tracker-conventions` § *Compaction and archival* prescribes moving definitions into an
-/// archive companion — so a definer outside the ledger is a supported end state, not an
+/// compaction moves definitions into an archive companion (the heading is kept) — so a
+/// definer outside the ledger is a supported end state, not an
 /// anomaly. Measured 2026-08-31: `doctor` named 31 `PV-N` tokens as resolving to nothing
 /// while the companion defining them carried live incoming entry links
 /// (`docs/issues/archive/2026-08-31-entry-without-definition-claims-broken-refs-that-resolve.md`).
@@ -4678,8 +4678,10 @@ fn citing_sources_clause(corpus: &CorpusTokens, broken: &[String]) -> String {
 /// **Not status alone.** Measured 2026-08-20: of 465 citer rows a status-only filter
 /// missed, statuses were `fixed 352 · closed 59 · draft 17 · unknown 12 · wontfix 11 ·
 /// mitigated 10 · active 3 · done 1` — NONE said `archived`. This repo archives a file
-/// by MOVING it into `docs/issues/archive/` or `docs/trackers/archive/` (per
-/// `get_guide("tracker-conventions")`) while `status:` keeps meaning the bug/tracker
+/// by MOVING it into `docs/issues/archive/` or `docs/trackers/archive/`
+/// (`docs/issues/_TEMPLATE.md` § archive trigger for a bug, `get_guide("librarian")`
+/// § *Archiving / Moving Trackers* for a tracker) while `status:` keeps
+/// meaning the bug/tracker
 /// OUTCOME, not archival state. So archived-ness is encoded by location for roughly
 /// 70% of this corpus's archived rows, and a status-only filter reads all of them as
 /// live.
@@ -4960,7 +4962,7 @@ fn entry_indegree_over(
         let mut it = defs.iter();
         match (it.next(), it.next()) {
             // Exactly one definer resolves even when archived — archived is not
-            // nonexistent (`get_guide("tracker-conventions")`).
+            // nonexistent (`link_scan::resolve::resolve` applies the same rule).
             (Some(only), None) => Some(only.clone()),
             (Some(_), Some(_)) => {
                 let mut act = defs.iter().filter(|p| active_paths.contains(*p));
@@ -5051,7 +5053,7 @@ fn entry_indegree_over(
 /// a documenting sub-section, the shape every ledger in this repo that grew
 /// past a one-line entry actually uses (`docs/trackers/prompt-hamsa-audit-log.md`
 /// nests `### A-28` five times under its own `## A-28`). By the letter of
-/// `get_guide("tracker-conventions")` § *Entry headings* that sub-heading still
+/// the entry-heading grammar (`## <ID> — <title>`) that sub-heading still
 /// "defines" — level is not the discriminator there, and `entry_sections` and
 /// `def_re` are unchanged — but promoting every such nest to "defined N times"
 /// makes this check fire on 3 of 3 real ledgers on day one, none of them a
@@ -6078,8 +6080,8 @@ fn scan_undefined_entries(
                      `{}` are uncitable — `link_scan` defines a token only from a \
                      `## {prefix}-N — <title>` heading, and index rows define nothing. Every \
                      citation of every entry here resolves to nothing. This is the ledger's entry \
-                     format, not one row's omission: fixing it means giving each entry a heading, \
-                     per get_guide(\"tracker-conventions\") § Entry headings.",
+                     format, not one row's omission: fixing it means giving each entry a heading \
+                     `## <ID> — <title>` (the token, whitespace, a dash, whitespace, the title).",
                     ledger.claimed.len(),
                     ledger.collection
                 ),
@@ -6165,8 +6167,7 @@ fn scan_undefined_entries(
                          binds a token to. {}{}Uncited: {} — nothing is broken there yet, and that is \
                          consistent with a ledger whose convention is to define an entry when \
                          something first cites it. This check reads the citation graph, so the split \
-                         is measured rather than assumed. \
-                         See get_guide(\"tracker-conventions\") § Entry headings.",
+                         is measured rather than assumed.",
                     undefined.len(),
                     ledger.claimed.len(),
                     ledger.collection,
@@ -6182,9 +6183,8 @@ fn scan_undefined_entries(
                     "{} of {} `{}` entries have no `## <ID> — <title>` heading IN THIS FILE: \
                          {}{}. All {} of the cited ones are defined in a sibling artifact (e.g. \
                          {token} in `{path}`), so `link_scan` resolves them and no reference is \
-                         broken. That is the supported end state of the compaction ladder in \
-                         get_guide(\"tracker-conventions\") § Compaction and archival — \"live body → \
-                         archived section (heading kept)\" — not an omission. Do NOT add a heading \
+                         broken. That is the supported end state of compaction: keep the entry's heading when you archive it, \
+                         and the archived section defines the token — not an omission. Do NOT add a heading \
                          here to close this: a second definer makes the token ambiguous, and an \
                          ambiguous token resolves to nothing, which would manufacture the break this \
                          finding used to claim. Uncited: {}.",
@@ -6203,7 +6203,7 @@ fn scan_undefined_entries(
                      a ledger defining an entry only once something cites it looks like, and it is \
                      equally what a ledger that simply never wrote the headings looks like — this \
                      check reads the citation graph, not intent, and will not guess between them. \
-                     See get_guide(\"tracker-conventions\") § Entry headings.",
+                     An entry is defined by a `## <ID> — <title>` heading.",
                     undefined.len(),
                     ledger.claimed.len(),
                     ledger.collection,
@@ -6617,8 +6617,9 @@ fn cited_archive_basenames(text: &str) -> std::collections::BTreeSet<String> {
 /// **Why nothing else reports it.** `audit_doc_refs` does find these as missing paths, but
 /// `cap_code_comment` forces High→Med for a source comment, on purpose, so `--fail-on high`
 /// stays silent (`severity.rs`). `ArchiveDrop` does not apply either: it keys on whether the
-/// *citing* document is archived, not the target. And the archive sweep in
-/// `get_guide("tracker-conventions")` is triggered BY an archive move, so a citation written
+/// *citing* document is archived, not the target. And the citation re-point step
+/// (`get_guide("librarian")` § *Archiving / Moving Trackers*) runs only on an archive
+/// move, so a citation written
 /// before one schedules no repair at all — no event fires, no sweep runs, no procedure owns
 /// the fix. See `bug-fix-session-log:F-69` and `claim-decay:DC-2`.
 ///
@@ -7908,9 +7909,9 @@ pub(crate) fn fix_anchor_gap(content: &str) -> Option<FixAnchorGap> {
 }
 
 /// Where the fix anchor is explained. It is the repo's bug template, not a shipped guide: the
-/// bug-file procedure is one repo's pattern (until 2026-11-11 `tracker-conventions` § *Closing a
-/// bug* held it). A test pins the template to the tokens this check enforces, so the pointer
-/// cannot outlive the explanation.
+/// bug-file procedure is one repo's pattern (until 2026-11-11 `tracker-conventions` held it).
+/// A test pins the template to the tokens this check enforces, so the pointer cannot outlive
+/// the explanation.
 pub(crate) const CLOSING_SECTION: &str =
     "the repo's bug template (codescout: docs/issues/_TEMPLATE.md)";
 
@@ -8293,10 +8294,10 @@ fn commit_like_hashes(content: &str) -> Vec<String> {
 ///
 /// **Live files only, and that is a measurement rather than a preference.** Of 355 archived
 /// bug files, 58 carry the structured pointer and 297 do not; reporting those would be 297
-/// findings against records `get_guide("tracker-conventions")` explicitly calls *"stale
-/// instructions, not open debt"*. Of 14 live terminal files, 4 are anchored and 10 are not.
-/// The check fires where the remedy is still cheap and still owed: the guide requires the
-/// anchor **at archive time**, so a live terminal record is exactly the one about to need it.
+/// findings against archived records, which are stale instructions, not open debt.
+/// Of 14 live terminal files, 4 are anchored and 10 are not. The check fires where the
+/// remedy is still cheap and still owed: `docs/issues/_TEMPLATE.md` requires the anchor
+/// **before archiving**, so a live terminal record is exactly the one about to need it.
 ///
 /// **`wontfix` is excluded** — nothing was fixed, so no commit exists to point at. `fixed`
 /// and `mitigated` both imply a change landed.
@@ -8502,7 +8503,7 @@ fn scan_terminal_status_without_fix_anchor(
 /// file. What IS given up: an author who records a real fix in PROSE and forgets to flip status
 /// used to fire here and no longer does. They are still caught the moment status goes terminal,
 /// by the sibling. **And the shape is reachable rather than decoration** — 167 of 833 archived
-/// bug records carry it, `get_guide("tracker-conventions")` prescribes it at archive time, and
+/// bug records carry it, `docs/issues/_TEMPLATE.md` prescribes it at archive time, and
 /// [`scan_terminal_status_without_fix_anchor`] refuses a terminal record that omits it — so the
 /// window this check watches is *provenance written, status not yet flipped*, and a corpus-wide
 /// **0** today means that window is empty, not that the check is unreachable.
@@ -8581,8 +8582,7 @@ fn scan_non_terminal_status_with_fix_anchor(
             "non_terminal_status_with_fix_anchor",
             format!(
                 "status is `{status}` but the body DECLARES {} structured fix pointer(s) — {} \
-                 — in the `- **SHA:**` / `- **patch-id:**` shape that \
-                 `get_guide(\"tracker-conventions\")` prescribes at archive time, i.e. the shape \
+                 — in the `- **SHA:**` / `- **patch-id:**` shape \
                  written only when closing a bug. The queryable field and the declaration \
                  disagree and only the declaration is true, so every triage query hands this out \
                  as unstarted work. Flip to `fixed` or `mitigated` with `closed:`, or — if the \
@@ -9057,7 +9057,7 @@ fn scan_open_bug_cited_from_source_walking(
                  `doc(action=\"find\", kind=\"bug\", filter={{\"status\": …}})` reads the \
                  catalog, and this signal is in a working tree the catalog cannot see. ASK \
                  before you claim it — resolve the writer with \
-                 `python3 scripts/file-provenance.py <path>`, which names the session and the \
+                 `python3 bundled/file-provenance.py <path>`, which names the session and the \
                  socket. Do NOT mark it `taken` yourself: the claim belongs to whoever holds \
                  the edit, and claiming their work is the failure this exists to prevent. \
                  Measured 2026-09-16: a session reached an `open`, unclaimed bug whose filer \
@@ -15623,7 +15623,7 @@ mod tests {
     ///
     /// The count is ledger-scoped and correct — the heading really is absent from this body.
     /// The consequence clause was not: `link_scan` binds a token to its defining heading
-    /// wherever that heading lives, and `tracker-conventions` § *Compaction and archival*
+    /// wherever that heading lives, and compaction
     /// prescribes exactly this shape — "live body → archived section (heading kept)" — and
     /// states a unique definer resolves even when archived. So the check was asserting a
     /// graph property it never consulted, about the supported end state of its own ladder.
@@ -15714,6 +15714,201 @@ mod tests {
              must keep saying so: {detail}"
         );
     }
+
+    /// A remedy states its rule inline; it never points at a section of a guide.
+    ///
+    /// `tracker-conventions` is one small guide with two sections (`Citing`, `Two entry lines
+    /// the server reads`); the sections the remedies below used to cite (`Entry headings`,
+    /// `Compaction and archival`) no longer exist, and a doctor result is read by an agent
+    /// that cannot follow a pointer to nowhere. Every message that used to carry one is
+    /// built here on the fixture that reaches it: `ledger_defines_nothing`, the three
+    /// `entry_without_definition` branches (cited-and-broken, resolved elsewhere, uncited),
+    /// `non_terminal_status_with_fix_anchor`, `entry_defined_twice` and
+    /// `cited_prefix_with_no_definer`.
+    ///
+    /// Each message is asserted on twice: no `§` and no `get_guide(` (the pointer is gone),
+    /// and a phrase only its own remedy carries is present (the rule stands inline, it was
+    /// not just deleted). The phrase is not one the message repeats elsewhere, or deleting
+    /// the remedy would leave the assert green.
+    #[tokio::test]
+    async fn doctor_remedies_cite_no_guide_section() {
+        fn unscoped_scan(cat: &Catalog) -> Vec<Violation> {
+            let mut ds = scope::DoctorScope::new(
+                super::super::scope::Scope::All,
+                &unscoped_ctx(),
+                &unscoped_conn(),
+            )
+            .unwrap();
+            scan_undefined_entries(&mut ds, &cat.conn).unwrap()
+        }
+        let ledger = "# L\n\n## BL-1 — first\n\n## BL-2 — second\n\n| ID | task |\n| BL-3 | c |\n";
+        let tmp = tempfile::tempdir().unwrap();
+        let mut details: Vec<(&str, String, &str)> = Vec::new();
+
+        // ledger_defines_nothing: rows only, no heading anywhere.
+        let cat = Catalog::open_in_memory().unwrap();
+        seed_tracker(
+            &cat,
+            "queue",
+            tmp.path(),
+            "# Queue\n\n| ID | task |\n| BL-1 | a |\n| BL-2 | b |\n",
+            &["BL-1", "BL-2"],
+        );
+        let v = unscoped_scan(&cat);
+        assert_eq!(v[0].check, "ledger_defines_nothing", "{v:?}");
+        details.push((
+            "ledger_defines_nothing",
+            v[0].detail.clone(),
+            "(the token, whitespace, a dash, whitespace, the title)",
+        ));
+
+        // entry_without_definition, cited and defined nowhere.
+        let cat = Catalog::open_in_memory().unwrap();
+        seed_tracker(&cat, "log", tmp.path(), ledger, &["BL-1", "BL-2", "BL-3"]);
+        let v = unscoped_scan(&cat);
+        assert!(
+            v[0].detail.contains("resolve to nothing"),
+            "wrong branch: {v:?}"
+        );
+        details.push((
+            "entry_without_definition/broken",
+            v[0].detail.clone(),
+            "the only shape `link_scan` binds a token to",
+        ));
+
+        // entry_without_definition, cited and defined in a sibling.
+        let cat = Catalog::open_in_memory().unwrap();
+        seed_tracker(&cat, "log", tmp.path(), ledger, &["BL-1", "BL-2", "BL-3"]);
+        seed_ledger(
+            &cat,
+            "archive",
+            &tmp.path().join("archive.md"),
+            "# A\n\n## BL-3 — third, archived\n",
+        );
+        let v = unscoped_scan(&cat);
+        assert!(v[0].detail.contains("archive.md"), "wrong branch: {v:?}");
+        details.push((
+            "entry_without_definition/elsewhere",
+            v[0].detail.clone(),
+            "keep the entry's heading when you archive it",
+        ));
+
+        // entry_without_definition, cited by nothing.
+        let cat = Catalog::open_in_memory().unwrap();
+        seed_tracker(
+            &cat,
+            "log",
+            tmp.path(),
+            "# L\n\n## BL-1 — first\n\n## BL-2 — second\n",
+            &["BL-1", "BL-2", "BL-3"],
+        );
+        let v = unscoped_scan(&cat);
+        assert!(
+            v[0].detail.contains("Nothing in the catalog cites"),
+            "wrong branch: {v:?}"
+        );
+        details.push((
+            "entry_without_definition/uncited",
+            v[0].detail.clone(),
+            "An entry is defined by a `## <ID> — <title>` heading.",
+        ));
+
+        // entry_defined_twice: one heading allocated twice.
+        let dup = tmp.path().join("dup.md");
+        std::fs::write(
+            &dup,
+            "---\nentry_prefix: [BL]\n---\n# L\n\n## BL-1 — first\n\ntext\n\n## BL-1 — second\n",
+        )
+        .unwrap();
+        let cat = Catalog::open_in_memory().unwrap();
+        seed_artifact(
+            &cat,
+            "dup",
+            &crate::util::fs::RepoPath::from(dup.as_path()).into_string(),
+        );
+        let v = {
+            let mut ds = scope::DoctorScope::new(
+                super::super::scope::Scope::All,
+                &unscoped_ctx(),
+                &unscoped_conn(),
+            )
+            .unwrap();
+            scan_entry_defined_twice(&mut ds, &cat.conn).unwrap()
+        };
+        assert_eq!(v.len(), 1, "{v:?}");
+        details.push((
+            "entry_defined_twice",
+            v[0].detail.clone(),
+            "give the LATER entry a fresh id",
+        ));
+
+        // cited_prefix_with_no_definer: a prefix cited in two files that nothing defines.
+        let cat = Catalog::open_in_memory().unwrap();
+        seed_ledger(
+            &cat,
+            "a",
+            &tmp.path().join("a.md"),
+            "See T-1 and T-2 for the plan.\n",
+        );
+        seed_ledger(
+            &cat,
+            "b",
+            &tmp.path().join("b.md"),
+            "T-1 is still open; so is T-3.\n",
+        );
+        let v = {
+            let mut ds = scope::DoctorScope::new(
+                super::super::scope::Scope::All,
+                &unscoped_ctx(),
+                &unscoped_conn(),
+            )
+            .unwrap();
+            scan_cited_prefix_with_no_definer(&mut ds, &cat.conn).unwrap()
+        };
+        assert_eq!(v.len(), 1, "{v:?}");
+        details.push((
+            "cited_prefix_with_no_definer",
+            v[0].detail.clone(),
+            "Either define the namespace",
+        ));
+
+        // non_terminal_status_with_fix_anchor.
+        let (_tmp2, root, _live) = git_fixture_with_commit();
+        let cat = Catalog::open_in_memory().unwrap();
+        seed_live_bug(
+            &cat,
+            &root,
+            "anchored",
+            "open",
+            "",
+            &declared_fix_provenance(),
+        );
+        let ctx = ctx_rooted_at(cat, &root);
+        let v = {
+            let cat = ctx.catalog.lock();
+            let mut scope =
+                scope::DoctorScope::new(super::super::scope::Scope::All, &ctx, &cat.conn).unwrap();
+            scan_non_terminal_status_with_fix_anchor(&mut scope, &cat.conn).unwrap()
+        };
+        assert_eq!(v.len(), 1, "{v:?}");
+        details.push((
+            "non_terminal_status_with_fix_anchor",
+            v[0].detail.clone(),
+            "`- **SHA:**`",
+        ));
+
+        for (name, detail, own_remedy) in &details {
+            assert!(
+                !detail.contains('§') && !detail.contains("get_guide("),
+                "{name} points at a guide section instead of stating its rule: {detail}"
+            );
+            assert!(
+                detail.contains(own_remedy),
+                "{name} must carry its own remedy ({own_remedy:?}) inline: {detail}"
+            );
+        }
+    }
+
     /// docs/issues/archive/2026-09-24-residual-corpus-cited-tokens-excludes-doc-examples.md
     ///
     /// `corpus_cited_tokens` cannot tell a documentation example of citation syntax from a
@@ -15819,8 +16014,8 @@ mod tests {
     /// file-stem qualifier and a cross-repo qualifier are **one syntactic shape**, so
     /// `link_scan` emits both as `CrossRepoToken` and leaves resolution to decide. Matching
     /// only bare `EntryToken`s would therefore read a qualified citation as no citation at
-    /// all — and `get_guide("tracker-conventions")` tells authors to qualify precisely when
-    /// several ledgers share a prefix, which is when ambiguity makes it most necessary.
+    /// all — and the bare `<stem>:TOKEN` qualifier is the form the existing ledgers use when
+    /// several of them share a prefix, which is when ambiguity makes it most necessary.
     #[test]
     fn undefined_entries_counts_a_stem_qualified_citation() {
         let tmp = tempfile::tempdir().unwrap();
@@ -21515,8 +21710,8 @@ root = "work/elsewhere/ghost"
             &b,
             "## F-1 — stream B's first finding\n\nprose\n",
         );
-        // Qualified by file STEM — the form `get_guide("tracker-conventions")`
-        // prescribes whenever several ledgers share a prefix.
+        // Qualified by file STEM — the form the existing ledgers use whenever several of
+        // them share a prefix.
         seed_ledger(&cat, "c", &c, "see stream-a-log:F-1 for why\n");
 
         let deg = entry_indegree(
@@ -21728,8 +21923,9 @@ root = "work/elsewhere/ghost"
         let citer = tmp.path().join("citer.md");
 
         // Two RAW definers for the same token: one archived, one active. Per
-        // `get_guide("tracker-conventions")` and `link_scan::resolve::resolve`'s own
-        // tie-break (`resolve.rs:306-315`), the sole ACTIVE definer wins and the token is
+        // `link_scan::resolve::resolve`'s tie-break (`resolve.rs`, the `_ =>` arm of
+        // `match definers.len()`), the sole ACTIVE
+        // definer wins and the token is
         // NOT ambiguous — an archived co-definer never creates ambiguity. This is
         // mutation MR-5's target: the OLD rule ("ambiguous whenever raw definer count > 1")
         // would drop this token; the current rule must not.
@@ -21774,8 +21970,9 @@ root = "work/elsewhere/ghost"
         seed_ledger(&cat, "b", &active_citer, "see R-1\n");
 
         // This repo archives files by MOVING them under an `archive/` directory while
-        // leaving `status:` at the bug's OUTCOME (e.g. `fixed`), per
-        // `get_guide("tracker-conventions")`. A status-only archived filter reads this row
+        // leaving `status:` at the bug's OUTCOME (e.g. `fixed`), as
+        // `docs/issues/_TEMPLATE.md`'s archive trigger prescribes for a bug file.
+        // A status-only archived filter reads this row
         // as live; it must not count toward exposure.
         std::fs::create_dir_all(&archive_dir).unwrap();
         std::fs::write(&located_citer, "also see R-1\n").unwrap();

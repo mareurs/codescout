@@ -21,7 +21,7 @@
 5. `call_graph(symbol="Name", path="...", direction="callers")` — transitive blast radius; `direction="callees"` for flow tracing
 6. `memory(action="read", query="...")` — search memories by meaning
 
-7. `read_file("path/to/file.md")` — heading-addressed by default, returns heading map + `@file_ref` for large files. **Iron Law 4:** subsequent reads MUST use `@file_ref` (not the original path): `read_file("@file_ref", heading="## Section")` or `start_line=/end_line=`.
+7. `read_file("path/to/file.md")` returns the heading map; `heading="## Section"` returns one section.
 
 ## Retrieval Stack
 `semantic_search` queries the index built by `index(action="build")`. If a call returns `retrieval stack offline`, follow the hint in the error: it names the fix for the active backend.

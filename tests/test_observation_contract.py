@@ -7,7 +7,7 @@ from pathlib import Path
 
 import pytest
 
-sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "scripts"))
+sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "bundled"))
 from observation_contract import canonical_json, fingerprint, decode_observation
 
 FIXTURE = json.loads((Path(__file__).parent / "fixtures/operation-observations-v1.json").read_text())

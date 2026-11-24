@@ -22,7 +22,7 @@ from a hint, an error message, or a system-prompt pointer.
 | Topic                     | Covers                                                                    |
 | ------------------------- | ------------------------------------------------------------------------- |
 | `librarian`               | artifact model, filter syntax, trackers, augmentations                    |
-| `tracker-conventions`     | frontmatter, archive flow, status vocabulary                              |
+| `tracker-conventions`     | boxes; citation grammar; Valid and Rests on                               |
 | `progressive-disclosure`  | `MAX_INLINE_TOKENS`, the `@ref` buffer, overflow patterns                 |
 | `error-handling`          | `RecoverableError` vs `anyhow::bail`, `is_error` routing                  |
 
@@ -48,7 +48,7 @@ List topics + one-line summaries (no `topic` arg):
   "topics": ["error-handling", "librarian", "progressive-disclosure", "tracker-conventions"],
   "summaries": {
     "librarian": "artifact model, filter syntax, trackers, augmentations",
-    "tracker-conventions": "frontmatter, archive flow, status vocabulary",
+    "tracker-conventions": "boxes; citation grammar; Valid and Rests on",
     "progressive-disclosure": "MAX_INLINE_TOKENS, @ref buffer, overflow patterns",
     "error-handling": "RecoverableError vs anyhow::bail, is_error routing"
   }

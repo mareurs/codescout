@@ -1,0 +1,47 @@
+---
+kind: entry
+status: in-force
+title: '`cargo test` Fails From Native `Bash` But Passes Via `run_command` — Export `CODESCOUT_EMBEDDER_URL`'
+anchors:
+- src/tools/memory/tests.rs sha256:bc7cee15487302962fd6441f9d60ea6d6492492399e17c2ab3f51e1ef0e3220d
+- docs/issues/archive/2026-08-27-cargo-test-fails-from-bash-passes-via-run-command.md sha256:bf5d2587b997e770353e528b7046f0f370e86145f8aa576f36286c183aa59afd
+- docs/trackers/tool-usage-patterns.md sha256:725e2f5f2880e211093026e0c467e59fb25c091b64f45f5f2e2fb46f245e169e
+created: 2026-11-23
+entry_kind: gotcha
+log:
+- '2026-11-23 in-force created codescout:0bed4486-6e89-40e4-a3bd-d29d9c5c4294'
+revisit_by: 2027-02-21
+status_since: 2026-11-23
+---
+
+RESOLVED 2026-08-28. Root cause: stale `CODESCOUT_EMBED_MODEL=all-minilm` / `CODESCOUT_EMBED_URL=…:48080/v1` in the `settings.json` `env` of the `-sdd` and `-kat` profiles. `~/.claude` was already correct.
+
+Symptom: `cargo test` from native `Bash` failed `tools::memory::tests::write_and_read_roundtrip` with `semantic anchor creation failed: dense embed connect failed: http://127.0.0.1:48080/v1/embeddings`. Nothing listens on 48080; the dense embedder is `codescout-dense-amd` on 48081. Via `run_command` the suite passed. Since 2026-08-27 a warning no longer fails the test (`src/tools/memory/tests.rs`).
+
+Cause:
+- `settings.json` -> `env` feeds Claude Code and its native `Bash` children; `.claude.json` -> `.mcpServers.<server>.env` feeds the MCP server and its `run_command` children.
+- The first carried the stale pair, the second the correct `CodeRankEmbed` / `…:48081/v1`. Both names are `apply_embed_overrides` inputs (`src/config/project.rs`) at highest precedence.
+- Not the cause: `load_startup_env()` and `~/.config/codescout/.env`. Do not re-propose it.
+- The symptom is profile-scoped.
+
+Fix: the stale vars were deleted from `~/.claude-sdd/settings.json` and `~/.claude-kat/settings.json` (backups `*.bak-20260827`); no `EMBED` vars remain in any profile's `settings.json` (verified). Write-up: `docs/issues/archive/2026-08-27-cargo-test-fails-from-bash-passes-via-run-command.md`.
+
+Also installed: `~/.cargo/config.toml` carries an `[env]` fallback (`force = false`, an explicit value still overrides):
+
+```toml
+[env]
+CODESCOUT_EMBEDDER_URL = { value = "http://127.0.0.1:48081", force = false }
+```
+- It is deliberately NOT in the repo's `.cargo/config.toml`, which is tracked, carries the `cargo rb` alias, `sccache` and the mold linker, and is used by `.github/workflows/ci.yml` and `scripts/build-windows.sh`. A missing cargo `include` target fails hard (`exit 101`; unverified).
+- Without the block: `export CODESCOUT_EMBEDDER_URL=http://127.0.0.1:48081`, or `set -a; . ~/.config/codescout/.env; set +a`.
+- A suspect result from native `Bash`: run `env | grep -i EMBED` in that shell first.
+
+Lessons:
+- At a divergence, diff values, not names.
+- Bisect additively from a known-good base (`env -i HOME=… PATH=… bash -lc …` passes; add variables back until it breaks). One-at-a-time elimination gives a false negative with two independently sufficient causes.
+
+Related facts:
+- `usage.db` records only codescout MCP calls, so native `Bash` work is invisible to `/analyze-usage`, `docs/trackers/tool-usage-patterns.md` and `pika_observations`.
+- `run_command` allows a foreground `cargo test 2>&1 | grep X`. It reports the FILTER's `exit_code` (the producer's is `producer_exit_code`) and keeps the producer's stream, up to 4 MiB, as `unfiltered_output`. A background pipe, or one the capture cannot splice into, is still refused by IL-3.
+
+CONCLUDED 2026-09-20: native `Bash`, `Write` and `Edit` are DENIED in `permissions.deny` of `settings.json` in all four profiles (`~/.claude`, `~/.claude-sdd`, `~/.claude-kat`, `~/.claude-stef`; verified). `hooks/pre-tool-guard.mjs` of codescout-companion also hard-denies them. Verdict: `docs/trackers/archive/shell-gating-session-log.md` § Promotion status; hook inventory: `docs/architecture/companion-plugin.md`. Eval data showing Opus better with native `Bash` is not grounds to reopen the verdict.

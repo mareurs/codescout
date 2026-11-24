@@ -32,7 +32,7 @@ main() {
     ROOT=$(pwd -P)
     SCRIPT_DIR=$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd -P)
     PATHS="$SCRIPT_DIR/fmt_paths.py"
-    PROVENANCE="${FMT_MINE_PROVENANCE:-$ROOT/scripts/file-provenance.py}"
+    PROVENANCE="${FMT_MINE_PROVENANCE:-$SCRIPT_DIR/file-provenance.py}"
     if [ -n "$EXCLUSIVE" ]; then
         python3 -c 'import pathlib,sys; p=pathlib.Path(sys.argv[1]); raise SystemExit(0 if p.is_absolute() and p.resolve(strict=True)==pathlib.Path(sys.argv[2]) else 2)' "$EXCLUSIVE" "$ROOT" || {
             echo "fmt-mine: exclusive declaration must match the actual Git root" >&2; return 2;

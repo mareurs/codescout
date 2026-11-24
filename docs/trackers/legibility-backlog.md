@@ -56,7 +56,7 @@ Ranked by the legibility engine — **Tier 1** = biting-now (structural defect +
 | `src/server.rs::CodeScoutServer/call_tool_inner` | 1 | over_budget_body | 27 | 3868/2500 | 288 | 9/0/5 |
 | `scripts/run-artifact-bench.py::main` | 1 | over_budget_body | 27 | 3097/2500 | 210 | 8/1/6 |
 | `src/main.rs::main` | 1 | over_budget_body | 27 | 3007/2500 | 286 | 8/1/6 |
-| `scripts/file-provenance.py::main` | 1 | over_budget_body | 27 | 2656/2500 | 183 | 8/1/6 |
+| `bundled/file-provenance.py::main` | 1 | over_budget_body | 27 | 2656/2500 | 183 | 8/1/6 |
 | `src/tools/read_file.rs::read_from_buffer` | 1 | over_budget_body | 25 | 2766/2500 | 233 | 7/0/6 |
 | `src/tools/read_file.rs::(file)` | 1 | un_mappable_file | 25 | 2755/2500 | 5016 | 7/0/6 |
 | `scripts/measure/observability.py::coverage` | 1 | over_budget_body | 24 | 3211/2500 | 231 | 8/0/2 |

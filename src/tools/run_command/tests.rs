@@ -153,18 +153,9 @@ fn build_buffered_onboarding_instructions_claude() {
         instructions.contains("read_file"),
         "must tell how to read via read_file (Task 7: read_markdown was folded into it)"
     );
-    // Must have numbered checklist
     assert!(
-        instructions.contains("1. read_file"),
-        "must have numbered phase checklist"
-    );
-    assert!(
-        instructions.contains("## THE IRON LAW"),
-        "checklist must start with THE IRON LAW"
-    );
-    assert!(
-        instructions.contains("## Return Contract"),
-        "checklist must end with Return Contract"
+        !instructions.contains("heading=\""),
+        "must not script heading reads: the prompt's own heading map orders them"
     );
 }
 
@@ -184,10 +175,9 @@ fn build_buffered_onboarding_instructions_generic() {
         instructions.contains("read_file"),
         "must tell how to read via read_file (Task 7: read_markdown was folded into it)"
     );
-    // Must have numbered checklist
     assert!(
-        instructions.contains("1. read_file"),
-        "must have numbered phase checklist"
+        !instructions.contains("heading=\""),
+        "must not script heading reads: the prompt's own heading map orders them"
     );
 }
 
@@ -4629,7 +4619,7 @@ async fn following_the_stderr_marker_reads_the_whole_stream_back() {
 }
 // ---- wip_authors is bounded: files x peers is the only thing that sized it ----
 //
-// Measured 2026-10-05 against scripts/attribute-red.py: a red naming 5 dirty files answers in
+// Measured 2026-10-05 against bundled/attribute-red.py: a red naming 5 dirty files answers in
 // 1,466 B, 150 in 35,976 B. Nothing capped the field, and the backstop in `call_content` says the
 // tool's own buffer holds what it cuts, which is false for a diagnostic computed from the streams.
 
@@ -5093,12 +5083,12 @@ fn system_prompt_points_to_tool_guide_resource() {
     // ONBOARDING_VERSION so a bump cannot be silent — it must be paired with an edit here.
     // Bumping is required when the `onboarding_prompt` surface changes, because already-
     // onboarded projects cache the rendered prompt; see src/prompts/README.md. Last moved
-    // to 35 when the memory teaching moved from recall/remember to read-with-query/add.
-    assert_eq!(ONBOARDING_VERSION, 35);
+    // to 36 when stale onboarding text (fused headings, a retired Iron Law 4) was removed.
+    assert_eq!(ONBOARDING_VERSION, 36);
 }
 
 #[test]
-fn system_prompt_draft_read_file_hint_mentions_file_ref_reuse() {
+fn system_prompt_draft_read_file_hint_is_heading_addressed() {
     let draft = build_system_prompt_draft(
         &["rust".to_string()],
         &["src/main.rs".to_string()],
@@ -5107,12 +5097,12 @@ fn system_prompt_draft_read_file_hint_mentions_file_ref_reuse() {
         &[],
     );
     assert!(
-        draft.contains("@file_ref") || draft.contains("@file_"),
-        "draft must teach @file_* reuse for read_file (heading-addressed); got:\n{draft}"
+        draft.contains("heading=\"## Section\""),
+        "draft must teach the heading-addressed read_file form; got:\n{draft}"
     );
     assert!(
-        draft.contains("Iron Law 4"),
-        "draft must cite Iron Law 4 in the read_file guidance; got:\n{draft}"
+        !draft.contains("MUST use `@file_ref`"),
+        "a path+heading read works, so the draft must not require an @file_ref re-read; got:\n{draft}"
     );
 }
 

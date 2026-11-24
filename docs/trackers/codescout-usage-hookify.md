@@ -532,7 +532,7 @@ separates dirt you inherited from dirt you made — written on every edit, clean
 
 **It claims only what `git status --porcelain` proves, and deliberately does not name a peer.**
 An earlier session of your own leaves an identical trace, and naming an unchecked cause ends
-the search for the real one. It *names* `scripts/file-provenance.py` as the next step rather
+the search for the real one. It *names* `bundled/file-provenance.py` as the next step rather
 than calling it: that scan costs ~7s, grows with the corpus, and on a solo checkout would fire
 on the user's own stale edit.
 

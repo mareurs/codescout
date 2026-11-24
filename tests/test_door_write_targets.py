@@ -17,8 +17,8 @@ from test_harness_history import claude_call, claude_result, history
 from test_harness_provenance import checkout  # noqa: F401  (checkout is a fixture)
 from test_write_targets_cache import CATALOG, fp, wt  # noqa: F401  (fixtures)
 
-SCRIPTS = Path(__file__).resolve().parent.parent / "scripts"
-sys.path.insert(0, str(SCRIPTS))
+BUNDLED = Path(__file__).resolve().parent.parent / "bundled"
+sys.path.insert(0, str(BUNDLED))
 
 SHELLS = ("Bash", "mcp__codescout__run_command")
 UPDATE = '{"action":"update","rel_path":"docs/a.md","new_rel_path":"docs/b.md","id":"fixture-artifact-id"}'

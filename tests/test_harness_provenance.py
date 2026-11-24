@@ -11,7 +11,7 @@ import pytest
 
 from test_harness_history import claude_call, claude_result, codex_meta, codex_call, codex_result, codex_item, history
 
-SCRIPTS = Path(__file__).resolve().parents[1] / "scripts"
+BUNDLED = Path(__file__).resolve().parents[1] / "bundled"
 
 
 @pytest.fixture
@@ -56,7 +56,7 @@ def add_writes(root, env, harness, sid, paths, **patch):
 
 
 def invoke(root, env, *args):
-    return subprocess.run([sys.executable, str(SCRIPTS / "file-provenance.py"), *args],
+    return subprocess.run([sys.executable, str(BUNDLED / "file-provenance.py"), *args],
                           cwd=root, env=env, text=True, capture_output=True)
 
 
@@ -247,7 +247,7 @@ def test_explicit_context_and_native_conflict_are_actionable(checkout, tmp_path)
 
 
 def _script(name, file):
-    spec = importlib.util.spec_from_file_location(name, SCRIPTS / file)
+    spec = importlib.util.spec_from_file_location(name, BUNDLED / file)
     module = importlib.util.module_from_spec(spec)
     spec.loader.exec_module(module)
     return module
@@ -341,7 +341,7 @@ def test_duplicate_discovery_copied_original_event_and_gaps(checkout):
     root, env = checkout
     source = add_writes(root, env, "codex", "me", ["own.rs"])
     history(source.parent / "copy.jsonl", [json.loads(line) for line in source.read_text().splitlines()])
-    spec = importlib.util.spec_from_file_location("fp_scan", SCRIPTS / "file-provenance.py")
+    spec = importlib.util.spec_from_file_location("fp_scan", BUNDLED / "file-provenance.py")
     fp = importlib.util.module_from_spec(spec)
     spec.loader.exec_module(fp)
     assert hasattr(fp, "scan_provenance"), "mixed-host scan is not implemented"
@@ -359,7 +359,7 @@ def test_unreadable_codex_source_cannot_hide_behind_claude_scan(checkout, monkey
     root, env = checkout
     add_writes(root, env, "claude-code", "me", ["own.rs"])
     source = add_writes(root, env, "codex", "peer", ["own.rs"])
-    spec = importlib.util.spec_from_file_location("fp_unreadable", SCRIPTS / "file-provenance.py")
+    spec = importlib.util.spec_from_file_location("fp_unreadable", BUNDLED / "file-provenance.py")
     fp = importlib.util.module_from_spec(spec)
     spec.loader.exec_module(fp)
     assert hasattr(fp, "scan_provenance"), "coverage-aware scan is not implemented"
@@ -534,7 +534,7 @@ def test_stock_capture_cannot_upgrade_formatter_refusal(checkout,kind):
     assert verdicts(result)["own.rs"]=="UNKNOWN",result.stdout+result.stderr
     (root/"Cargo.toml").write_text('[package]\nname="stock-observation-fixture"\nversion="0.1.0"\nedition="2021"\n[lib]\npath="own.rs"\n')
     before=(root/"own.rs").read_bytes()
-    fmt=subprocess.run(["bash",str(SCRIPTS/"fmt-mine.sh")],cwd=root,env=env | {"FMT_MINE_PROVENANCE":str(SCRIPTS/"file-provenance.py"),"RUSTUP_HOME":os.environ.get("RUSTUP_HOME",str(Path.home()/".rustup")),"CARGO_HOME":os.environ.get("CARGO_HOME",str(Path.home()/".cargo"))},capture_output=True,text=True)
+    fmt=subprocess.run(["bash",str(BUNDLED/"fmt-mine.sh")],cwd=root,env=env | {"FMT_MINE_PROVENANCE":str(BUNDLED/"file-provenance.py"),"RUSTUP_HOME":os.environ.get("RUSTUP_HOME",str(Path.home()/".rustup")),"CARGO_HOME":os.environ.get("CARGO_HOME",str(Path.home()/".cargo"))},capture_output=True,text=True)
     assert fmt.returncode!=0,fmt.stdout+fmt.stderr
     assert (root/"own.rs").read_bytes()==before
     assert "UNKNOWN" in fmt.stdout+fmt.stderr,fmt.stdout+fmt.stderr

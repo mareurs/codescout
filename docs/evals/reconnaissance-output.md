@@ -6,6 +6,10 @@ This eval scores the complementary half: once loaded, does the model **scout the
 before acting** and **externalize the gap as a useful F-N/W-N entry** — or does it act on the
 unscouted seam and reproduce a recorded miss?
 
+*Vocabulary:* the cases below say "F-N/W-N entry", the shape of the 2026-09-04 baseline. Since
+claude-plugins `6479434` the skill files a `friction` or `win` entry in the project's `recon`
+box (`codescout box recon add`); read "F-N/W-N entry" as that entry. The cases were not re-run.
+
 **Substrate:** the per-project R-N ledger `docs/trackers/reconnaissance-patterns.md`. Its
 **misses** (recorded cases where the skill's guidance existed but did not fire) are the hard
 cases; its **hits** are positive controls. Each Case names the R-N it is derived from, so a

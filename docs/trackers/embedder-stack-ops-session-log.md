@@ -708,7 +708,7 @@ unit it actually had.
 **Open question, PARTLY answered by the third instance.** The first two were caught
 by a peer — § *Observer Blindness* position 2, a reviewer who does not share the
 author's context — with no position-3 mechanism proposed. The third produced one.
-Run with its **default** window, `scripts/file-provenance.py` returns `UNKNOWN` for
+Run with its **default** window, `bundled/file-provenance.py` returns `UNKNOWN` for
 `src/tools/output_buffer.rs` and refuses to let that be read as a finding:
 
 > no record of any session writing this path in the window. That is a statement about
@@ -1018,7 +1018,7 @@ touched could reach that test.
 
 1. `git show HEAD:src/prompts/guides/librarian.md | grep -c "link_scan(write=true)"`
    → **0**; working tree → **1**. The offending text exists only uncommitted.
-2. `python3 scripts/file-provenance.py src/prompts/guides/librarian.md src/hardware.rs`
+2. `python3 bundled/file-provenance.py src/prompts/guides/librarian.md src/hardware.rs`
    → `PEER` / `MINE`, naming sessionId `a3bf229c-…`, name
    `rekey-prefix-entry-id-namespace`, profile `.claude-kat`, **[LIVE]**, with the
    socket to reach it.

@@ -14,12 +14,12 @@ import pytest
 
 from test_harness_provenance import add_writes, checkout  # noqa: F401  (checkout is a fixture)
 
-SCRIPTS = Path(__file__).resolve().parents[1] / "scripts"
-sys.path.insert(0, str(SCRIPTS))
+BUNDLED = Path(__file__).resolve().parents[1] / "bundled"
+sys.path.insert(0, str(BUNDLED))
 
 
 def _load(name="fp_policy_loop"):
-    spec = importlib.util.spec_from_file_location(name, SCRIPTS / "file-provenance.py")
+    spec = importlib.util.spec_from_file_location(name, BUNDLED / "file-provenance.py")
     module = importlib.util.module_from_spec(spec)
     spec.loader.exec_module(module)
     return module

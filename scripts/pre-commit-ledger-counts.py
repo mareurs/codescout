@@ -1003,7 +1003,7 @@ def _emit_divergence_note() -> None:
         "If you did not write those edits, another session holds them -- and this hook's\n"
         "CODE runs from the working tree, so their edit went live for you the moment they\n"
         "saved it, with no commit in between. Name the owner:\n"
-        "    python3 scripts/file-provenance.py <path>\n"
+        "    python3 bundled/file-provenance.py <path>\n"
         "then ask them whether that edit is ready to STAGE. Ask that, not \"is it yours\":\n"
         "it has three answers they can actually give -- yes, not yet, or I will revert it --\n"
         "and each one tells you what to do next. Waiting clears nothing on its own: the\n"
@@ -1409,7 +1409,7 @@ def main() -> int:
             "their in-flight work. Ask them -- the question has an answer they can give\n"
             "('landing now' or 'backed out'), which is why this sends you to a person and not\n"
             "to a file:\n"
-            "    python3 scripts/file-provenance.py docs/trackers/issue-clusters.md\n"
+            "    python3 bundled/file-provenance.py docs/trackers/issue-clusters.md\n"
             "Do NOT edit their files. Do NOT reach for --no-verify: this same run carries the\n"
             "one-tag and growth checks your own bug files need, so silencing a refusal that is\n"
             "not yours silences two that are.",
@@ -1479,7 +1479,7 @@ def main() -> int:
             "peer's in-flight filing refuses you for work you cannot see. Ask them; the question\n"
             "has an answer they can give ('landing now' or 'backed out'), which is why this\n"
             "sends you to a person rather than to a file:\n"
-            f"    python3 scripts/file-provenance.py {LEDGER}\n"
+            f"    python3 bundled/file-provenance.py {LEDGER}\n"
             "Do NOT edit their files. Do NOT reach for --no-verify: this same run carries the\n"
             "one-tag and growth checks your own bug files need, so silencing a refusal that is\n"
             "not yours silences two that are.",
@@ -1527,7 +1527,7 @@ def main() -> int:
             "in flight appears here until the second lands. This message cannot tell the cases\n"
             "apart -- these two can, and the first is the one to run:\n"
             f"    git diff HEAD -- {LEDGER}\n"
-            f"    python3 scripts/file-provenance.py {LEDGER}\n"
+            f"    python3 bundled/file-provenance.py {LEDGER}\n"
             "If it is theirs, wait or ask; do NOT add the row for them and do NOT reach for\n"
             "--no-verify, which also silences the one-tag and growth checks your own files need.",
             file=sys.stderr,
@@ -1571,7 +1571,7 @@ def main() -> int:
             f"{LEDGER_DIR}/<entry>.md and only its author knows what was checked and when;\n"
             "writing a basis you did not verify is worse than the bare verdict, because it reads\n"
             "as established for the same reason. Ask them:\n"
-            f"    python3 scripts/file-provenance.py {LEDGER_DIR}/\n"
+            f"    python3 bundled/file-provenance.py {LEDGER_DIR}/\n"
             "Do NOT reach for --no-verify: this same run carries the one-tag and growth checks\n"
             "your own bug files need.",
             file=sys.stderr,
@@ -1603,7 +1603,7 @@ def main() -> int:
             f"IF THE ENTRY NAMED ABOVE IS NOT YOURS, THIS IS NOT YOUR DEFECT to silence: the field\n"
             f"lives in {LEDGER_DIR}/<entry>.md. Do NOT delete the falsifier to get the commit\n"
             "through -- that re-creates the stale field this check exists to catch. Ask the author:\n"
-            f"    python3 scripts/file-provenance.py {LEDGER_DIR}/\n"
+            f"    python3 bundled/file-provenance.py {LEDGER_DIR}/\n"
             "Do NOT reach for --no-verify: this same run carries the one-tag and growth checks\n"
             "your own bug files need.",
             file=sys.stderr,
