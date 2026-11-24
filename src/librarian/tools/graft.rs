@@ -105,13 +105,20 @@ pub async fn call(ctx: &ToolContext, args: Value) -> Result<Value> {
             } else {
                 json!({"id": into_id, "rel_path": target.rel_path, "made": made})
             };
+            // The source row by `key` and `rel_path`, never its absolute path (E4a-R10).
+            let (from_rel, from_key) = names_of_row(ctx, &from.abs_path);
             return Ok(json!({
                 "dry_run": true,
                 "grafted": false,
                 "from_id": a.from_id,
                 "into_id": into_id,
                 "requested_into_id": a.into_id,
-                "would_delete_row": would_delete_row,
+                "would_delete_row": {
+                    "id": a.from_id,
+                    "key": from_key,
+                    "rel_path": from_rel,
+                    "title": from.title,
+                },
                 "would_survive": {
                     "id": into_id,
                     "key": target.key,
@@ -209,6 +216,30 @@ async fn rowless_destination(
     }
 }
 
+/// `(rel_path, key)` of the old row whose path is `abs_path`: the path below the session's git
+/// root, or its main checkout in a linked worktree, and the key that path gives; both `None` for a
+/// row outside both, which is then named by its id alone. Never an absolute path (E4a-R10).
+fn names_of_row(ctx: &ToolContext, abs_path: &std::path::Path) -> (Option<String>, Option<String>) {
+    use crate::librarian::derived::diff::{scope_of, Scope};
+    let Some(project) = ctx.current_project.as_deref() else {
+        return (None, None);
+    };
+    let rel = abs_path.to_str().and_then(|abs_path| {
+        std::iter::once(project.git_root.as_path())
+            .chain(project.main_root.as_deref())
+            .find_map(|root| match scope_of(root, abs_path) {
+                Scope::Inside(rel) => Some(rel),
+                Scope::OtherRoot | Scope::Worktree => None,
+            })
+    });
+    let key = rel.as_deref().and_then(|rel| {
+        crate::librarian::identity::key::key_of(rel)
+            .ok()
+            .map(|k| k.as_str().to_string())
+    });
+    (rel, key)
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -293,5 +324,56 @@ mod tests {
         let ctx = TestToolContextBuilder::new(cat).build();
         let err = call(&ctx, json!({"from_id":"a"})).await.unwrap_err();
         assert!(err.to_string().contains("into_id"));
+    }
+
+    /// Global Constraint 1, E6b-R25: with the write gate closed (a checkout that has not opted in,
+    /// the rollback switch, a linked worktree with the switch), a 16-hex `into_id` of a file that
+    /// exists and has no row is today's unknown `into_id`, dry run and force, and the graft makes no
+    /// row: the catalog is byte-identical before and after. Every leg is run before the one
+    /// assertion, so a failure shows each leg's answer.
+    // mutation: drop the `derived_writes_open` early return in `rowless_destination` (take the
+    // session's project instead); the switch legs then make the row and graft into it.
+    #[tokio::test]
+    async fn a_closed_gate_graft_into_an_id_with_no_row_makes_no_row() {
+        use crate::librarian::tools::artifact::Artifact;
+        use crate::librarian::tools::testfixture::{catalog_snapshot, id_at, old_arm_legs};
+        use crate::librarian::tools::Tool;
+
+        const NEW: &str = "docs/new.md";
+        let (mut got, mut expected) = (Vec::new(), Vec::new());
+        for leg in old_arm_legs(&[("docs/plan.md", "# Plan\n")]) {
+            let session_root = leg.ctx.current_project.as_deref().unwrap().git_root.clone();
+            std::fs::write(session_root.join(NEW), "# New\n").unwrap();
+            let (from, into) = (id_at(&leg.root, "docs/plan.md"), id_at(&leg.root, NEW));
+            let before = catalog_snapshot(&leg.ctx, &leg.root);
+
+            for force in [false, true] {
+                let answer = match Artifact
+                    .call(
+                        &leg.ctx,
+                        json!({"action": "graft", "from_id": from, "into_id": into,
+                               "force": force}),
+                    )
+                    .await
+                {
+                    Ok(out) => format!("answered: {out}"),
+                    Err(e) => match e.downcast_ref::<LibrarianRecoverableError>() {
+                        Some(rec) => rec.message.clone(),
+                        None => format!("not recoverable: {e:#}"),
+                    },
+                };
+                got.push(format!("{} force={force}: {answer}", leg.label));
+                let refusal = if force {
+                    format!("graft: unknown into_id `{into}`")
+                } else {
+                    format!("unknown into_id `{into}`")
+                };
+                expected.push(format!("{} force={force}: {refusal}", leg.label));
+            }
+            let unchanged = catalog_snapshot(&leg.ctx, &leg.root) == before;
+            got.push(format!("{}: catalog unchanged={unchanged}", leg.label));
+            expected.push(format!("{}: catalog unchanged=true", leg.label));
+        }
+        assert_eq!(got, expected);
     }
 }

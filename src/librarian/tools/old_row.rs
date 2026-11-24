@@ -1051,15 +1051,13 @@ mod tests {
             .await
             .unwrap();
         assert_eq!(dry["would_make_row"]["rel_path"], json!(PLAN), "{dry}");
-        for field in [
-            "into_id",
-            "requested_into_id",
-            "would_survive",
-            "would_make_row",
-            "hint",
-        ] {
-            texts.push(dry[field].to_string());
-        }
+        assert_eq!(
+            dry["would_delete_row"],
+            json!({"id": from, "key": "old", "rel_path": "docs/old.md", "title": null}),
+            "the source row is named by key and rel_path: {dry}"
+        );
+        // The whole answer, every field.
+        texts.push(dry.to_string());
 
         let tmp_path = tmp.path().display().to_string();
         for text in &texts {

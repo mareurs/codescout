@@ -16,16 +16,19 @@ use crate::librarian::derived::guard::opted_in;
 pub(crate) const ROWS_NOT_MAINTAINED: &str = "this checkout's old-catalog rows are not kept: every checkout of its umbrellas reads its derived index";
 
 /// Whether the old catalog's rows of the checkout at `git_root` are still kept: `false` exactly when
-/// the rollback switch is not set, the checkout has opted in, and every member of every umbrella of
+/// the context reads the derived index (`ctx.derived` is `DerivedSource::Checkout`), the rollback
+/// switch is not set, the checkout has opted in, and every member of every umbrella of
 /// `ctx.workspace.umbrellas` that contains the checkout (a member at or above it, or inside it) has
-/// a git root that has opted in. A linked worktree uses its main checkout's umbrellas. A checkout
+/// a git root that has opted in. A context that does not read the derived index keeps rows: its
+/// writes and `reindex` take the old arm, which makes them (Global Constraint 1, ruling T14-W1). A
+/// linked worktree uses its main checkout's umbrellas. A checkout
 /// in no umbrella needs only its own opt-in. An opt-in git cannot read, and a member with no git
 /// repository, keep the rows maintained.
 ///
 /// Unlike `scope::derived_members`, which reads the session's first umbrella only and refuses when
 /// an opt-in cannot be read, this reads every umbrella and never refuses. Takes no catalog lock.
 pub(crate) fn old_rows_maintained(ctx: &ToolContext, git_root: &Path) -> bool {
-    if ctx.derived_writes_off {
+    if ctx.derived != super::DerivedSource::Checkout || ctx.derived_writes_off {
         return true;
     }
     if !matches!(opted_in(git_root), Ok(true)) {
@@ -150,6 +153,29 @@ mod tests {
         assert!(
             !old_rows_maintained(&session(plain(&root), vec![], false), &root),
             "only the switch differs"
+        );
+    }
+
+    /// Ruling T14-W1 (Global Constraint 1): a context that does not read the derived index keeps
+    /// rows, on an opted-in solo checkout with writes on too: its writes and `reindex` take the old
+    /// arm, which makes them.
+    // mutation: drop the `ctx.derived != DerivedSource::Checkout` guard of `old_rows_maintained`.
+    #[test]
+    fn a_context_that_does_not_read_the_derived_index_is_maintained() {
+        let (_tmp, base) = base();
+        let root = repo(&base, "a", true);
+        let absent = TestToolContextBuilder::new(Catalog::open_in_memory().unwrap())
+            .with_current_project(Arc::new(plain(&root)))
+            .build();
+        assert_eq!(
+            absent.derived,
+            crate::librarian::tools::DerivedSource::Absent
+        );
+        assert!(!absent.derived_writes_off, "precondition: writes on");
+        assert!(old_rows_maintained(&absent, &root));
+        assert!(
+            !old_rows_maintained(&session(plain(&root), vec![], false), &root),
+            "only the derived source differs"
         );
     }
 
