@@ -149,3 +149,23 @@ Run on 2026-11-24 with `tests/acceptance/scribe-fork/experiment.sh` (claude-plug
 - **Arm b on real history** (replay, 53 sessions): 139 refusals, 2.6 per session, against 53 for arms a and c. 21 sessions reach the maximum of four. The count assumes today's behavior; a fork would replace some of the refused calls.
 
 **Reading.** Arm b is the only arm that makes the agent fork. It is the design option the replay suggested, and it removes the agent's judgment for the complex verbs on purpose. What the experiment does not show is the benefit: the scenario has no work left for the parent to do while the scribe runs, so the +36% buys no saved time here. The next test is a mid-work scenario with substantial remaining work and a cost curve over parent context size. Until then, arm b is the candidate, not the decision.
+
+## Result — mid-work experiment
+
+Run on 2026-11-24 with `tests/acceptance/scribe-fork/experiment-m.sh` (claude-plugins, branch `scribe-hook`): scenario M, a long task. The agent adds `median`, `mode` and `variance` one at a time. Two open bugs are seeded (`median` and `variance` missing) and a defect in `average` waits to be noticed, so the tracker edits fall in the middle of the work. Arm n has no hook. Arm b is the hook of the earlier experiment. Two sizes of parent context: none, and 60k tokens of unrelated reference text before the task. Four runs per cell, 16 runs, `table-m.py` aggregates. The task prompt never names the scribe.
+
+| Cell | Forked | Correct | First box call | Code calls after the fork | Wall | Cost | Turns |
+|---|---|---|---|---|---|---|---|
+| b, no padding | 4 of 4 | 4 of 4 | 0.39 of the run | 5.8 | 79 s | 0.49 USD | 25.2 |
+| n, no padding | 0 of 4 | 4 of 4 | 0.37 | 0 | 72 s | 0.31 USD | 26.0 |
+| b, 60k padding | 4 of 4 | 4 of 4 | 0.28 | 9.0 | 91 s | 1.15 USD | 33.5 |
+| n, 60k padding | 0 of 4 | 4 of 4 | 0.48 | 0 | 85 s | 0.89 USD | 29.5 |
+
+"Correct" means: the three functions exist and pytest passes, the defect is filed, both seeded bugs are closed, and the box commits list box paths only. The scribe was never refused.
+
+- **The scenario is mid-work.** The first box call comes at 0.28 to 0.48 of the run. In arm b the parent made 5.8 and 9.0 code calls (edits and pytest) after it launched its first fork. Seven of eight b runs launched two forks.
+- **The fork costs.** About 0.18 USD more per run with no padding (+58%) and 0.26 USD more with 60k tokens of padding (+29%). The absolute cost grows slowly with the context; the fork's cache reads are the visible part.
+- **No time is saved.** Wall time is the same within the spread (79 against 72 s, 91 against 85 s; single runs range from 49 to 113 s). The parent's work overlaps with the fork, but the session still waits for the fork's end notice, and the refusals add turns.
+- **The parent's context is not cleaner.** Main-thread box calls per run: 9.0 against 9.5 (no padding) and 11.8 against 10.2 (60k). The box output the parent read: 10.3 KB against 10.6 KB, and 13.0 KB against 11.1 KB. The reason is the moment of the trigger. Before the first write the agent has already run `box help`, read box entries and files, and loaded `get_guide('tracker-conventions')` (arm b, no padding: help 1.2, box reads 1.2, tracker files 1.5, the guide 1.0 per run), and the refused writes add attempts (3.0 to 4.8 write calls per run). The hook acts after the preparation, so the preparation stays in the parent.
+
+**Reading.** Arm b forces the delegation and the work overlaps, and the result stays correct. The two goals behind the feature are not met: a cleaner parent context, and time saved. The cost rises by 29% to 58%. The trigger at the write call is too late for the first goal. A trigger earlier in the preparation could address it: the first `box help` of a write verb, for example, which is a write intent signal. It could not use the same exit-less refusal for a read, so it would need its own test. Until a trigger measures a cleaner context or less time, arm b is not worth its cost.
