@@ -25,14 +25,16 @@ Audit IDs are `A-N`, monotonic, never reused.
 ## Index
 
 > Rendered from `params.audits` (`entry_collection`) — the catalog is the source
-> of truth and this table is its **git-durable snapshot**. Add a row with
-> `doc(action="append_entry", id=…, entry_collection="audits", id_prefix="A", entry={…}, anchor_heading="## Protocol — subtract-and-measure (P-1..P-8)", title=…, body=…)`
-> and change one with `doc(action="update_entry", …, entry_id="A-N", fields={…})`.
-> Do **not** use `artifact_augment(merge=true, params={audits: […]})` — RFC 7396
+> of truth and this table is its **git-durable snapshot**. Add an entry with
+> `doc(action="append_entry", id=…, entry_collection="audits", id_prefix="A", entry={…}, anchor_heading=…, title=…, body=…)`,
+> where `anchor_heading` is the FIRST `## A-N — …` heading below `## Protocol — subtract-and-measure (P-1..P-8)`,
+> verbatim: entries run newest-first under the Protocol, then A-1 onward.
+> Change one with `doc(action="update_entry", …, entry_id="A-N", fields={…})`.
+> Do **not** use `doc(action="augment", merge=true, augment={params:{audits: […]}})` — RFC 7396
 > array semantics REPLACE the whole collection rather than merging into it.
 > This table does not re-render itself: after any entry write, update the row here
 > too, or the committed snapshot and the catalog disagree. `librarian(action="doctor")`
-> reports the gap as `snapshot_drift`. Query rows with `artifact(get, entry_filter={…})`.
+> reports the gap as `snapshot_drift`. Query rows with `doc(action="get", entry_filter={…})`.
 
 | ID | Date | Artifact | Gap (1-line) | Recommended move | Prediction | Confidence | Outcome |
 |----|------|----------|--------------|------------------|------------|------------|---------|
@@ -104,9 +106,9 @@ Audit IDs are `A-N`, monotonic, never reused.
 
 ## Protocol — subtract-and-measure (P-1..P-8)
 
-Codified 2026-07-07 (fable-tuning FT-11) from what A-1..A-14 actually validated. Binding for any change to a codescout prompt surface (the three `source.md`-derived surfaces, `builders.rs`, guides, CLAUDE.md, companion hook text). Worked example: A-14; reusable template: `prompt-engineering/scenarios/fable-tidying/`. P-3's base-arm-first rule is promoted to cross-repo craft as **prompt-hamsa Heuristic 12** (claude-plugins:`5202cca`, 2026-07-07) — the skill now demands it on every snippet-addition audit, in any repo. **P-2a's observable table is cross-repo too, and for a sharper reason: the failure that produced it happened in `claude-plugins`, outside this protocol's stated binding.** A gate only works where the form is filled in, so the table travels with the pre-registration rather than with this repo — mirrored at `claude-plugins:docs/templates/eval-pre-registration.md`.
+Binding for any change to a codescout prompt surface (the two `source.md` slices, `builders.rs`, guides, CLAUDE.md, companion hook text). Worked example: A-14; reusable template: `prompt-engineering/scenarios/fable-tidying/`. P-3's base-arm-first rule is also cross-repo craft as **prompt-hamsa Heuristic 12**. P-2a's observable table travels with the pre-registration rather than with this repo: it is mirrored at `claude-plugins:docs/templates/eval-pre-registration.md`.
 
-- **P-1 — Name the failure first.** A prompt change needs a locally observed failure (field transcript, tracker entry) or an explicitly-flagged imported claim (migration guide, forum). An imported claim is a hypothesis to test, not evidence to act on (A-14: FND-8 imported, did not manifest).
+- **P-1 — Name the failure first.** A prompt change needs a locally observed failure (field transcript, tracker entry) or an explicitly-flagged imported claim (migration guide, forum). An imported claim is a hypothesis to test, not evidence to act on (A-14).
 - **P-2 — Pre-register before running.** Append the A-N row (gap, move, prediction, confidence) **with a decision rule** — numeric ship/no-ship thresholds — before any arm runs. Outcome stays empty until evidence lands. A post-hoc threshold is a rationalization. **And fill the observable table below — it is a required field of the pre-registration, not a later check.**
 
   **P-2a — the observable table (required).** For each observable the decision rule reads, write down what it RETURNS in three worlds, before running anything:
@@ -119,19 +121,13 @@ Codified 2026-07-07 (fable-tuning FT-11) from what A-1..A-14 actually validated.
 
   **Stop rule: if two rows hold the same value, the observable is dead — fix it before running.** Most often the collision is *works* against *absent*, which is the signature of a failure signal defined as an ABSENCE: it reads the same when the treatment worked and when the treatment was never attended to at all, so the rule returns "holds" in both worlds and the eval measures nothing.
 
-  This is P-6's three-way split, moved from a check you are supposed to perform into a form you have to fill in. The move is not decoration — see P-6.
-- **P-3 — Base arm first; additions must prove the deficit.** Before measuring any snippet/instruction, run the no-change arm against a stimulus that tempts the failure. Base arm at ceiling → do NOT ship, skip the treatment arm (FND-9; A-4/A-6/A-8/A-9/A-14 all landed here). Subtraction is the default direction; an addition ships only over a demonstrated deficit.
-- **P-4 — Deletions carry the inverted burden.** For removals (the subtract half), the eval is that the cut does NOT regress what the text claimed to protect: regression scenarios or an observational window on real sessions (A-2: −70% CLAUDE.md, then 0 dead-name calls / 4,743 post-cut).
+  This is P-6's three-way split as a form you have to fill in rather than a check you are supposed to perform.
+- **P-3 — Base arm first; additions must prove the deficit.** Before measuring any snippet/instruction, run the no-change arm against a stimulus that tempts the failure. Base arm at ceiling → do NOT ship, skip the treatment arm (FND-9; A-4, A-6, A-8, A-9, A-14). Subtraction is the default direction; an addition ships only over a demonstrated deficit.
+- **P-4 — Deletions carry the inverted burden.** For removals (the subtract half), the eval is that the cut does NOT regress what the text claimed to protect: regression scenarios or an observational window on real sessions (worked example: A-2).
 - **P-5 — Mechanical checks over judges wherever the behavior is trace-observable** (tool calls, diff shape, file state). Judge rubrics only for genuinely semantic properties — one concept per rubric, tested on the realistic in-between response, response↔score bound (see `prompt-engineering/docs/integrations/claude-code-skills.md` § honest rubric).
-- **P-6 — Mutation-test the checker before the arms.** Feed it a passing trace, a failing trace, and an absent-behavior trace; all three must split correctly (H9: mutate the output, not the prompt). An untested checker is a green bar, not an eval. **Pre-fill the split as P-2a's table rather than trusting yourself to run it** — that promotion was earned by a measured failure, recorded as `claude-plugins:A-3` (2026-08-27):
-
-  - The rule was **present in three places** when the pre-registration that violated it was written — this bullet, the global memory `behavior-eval-bind-the-artifact` (*"only a POSITIVE CONTROL separates the treatment does nothing from the treatment never reached the model"*), and H9 which this bullet cites. Knowing it did not install it.
-  - It was applied **partially**. An amendment caught that the first observable failed *works-vs-fails*, swapped in a replacement, and never re-ran the third trace against the replacement. A half-run split reads as a run split.
-  - The absent-behaviour trace was **already collected**. It sat in the design as the baseline arm, scored, and printed in the same table as the treatment — but it had been designated the instrument control *for a different observable*, so its column was never read as the absent trace *for this one*. The data that falsified the observable was in the scoring script's own output.
-
-  Hence the field. A bullet asks you to remember; a row with a blank in it does not let you proceed without answering. **Do not respond to a recurrence by restating this rule a fourth time** — the failure mode is non-application of a present rule, and H10's measured finding is that the lever for that is a structural gate, never more text.
-- **P-7 — Pin the generator model run-scoped** (`session.model` in `prompt_tdd.yaml`; restore after). Fable-targeted changes are measured on fable. Ambient `/model` drift invalidated two "high-confidence" calls historically (A-7 noise post-mortem).
-- **P-8 — Ship only on the ship branch; fill the outcome either way.** The A-N row gets its outcome the day evidence lands — ceilings and refutations are recorded with the same care as wins (they are the majority result: 6 of 9 intervention audits to date landed no-ship). A shipped change gets a follow-up measurement window before the row closes.
+- **P-6 — Mutation-test the checker before the arms.** Feed it a passing trace, a failing trace, and an absent-behavior trace; all three must split correctly (H9: mutate the output, not the prompt). An untested checker is a green bar, not an eval. **Pre-fill the split as P-2a's table rather than trusting yourself to run it** (the measured failure behind that: `claude-plugins:A-3`). Re-run all three traces against any observable you swap in; an already-collected baseline arm is the absent trace for every observable, not only the one it was designated for. **Do not respond to a recurrence by restating this rule again** — the failure mode is non-application of a present rule, and H10's finding is that the lever for that is a structural gate, never more text.
+- **P-7 — Pin the generator model run-scoped** (`session.model` in `prompt_tdd.yaml`; restore after). Fable-targeted changes are measured on fable; ambient `/model` drift invalidates a call (A-7).
+- **P-8 — Ship only on the ship branch; fill the outcome either way.** The A-N row gets its outcome the day evidence lands — ceilings and refutations are recorded with the same care as wins. A shipped change gets a follow-up measurement window before the row closes.
 
 **Baseline note (P-8a):** "original Fable captures" = the early-Fable JSONL corpus (~130 sessions, Jun 13–Jul 6, `~/.claude-sdd`) — a *stimulus source* (real transcripts → scenario fixtures), not an executable fixture. Executable baselines are prompt-tdd scenarios; `--compare` against `.prompt-tdd/baselines/` tags where regression tracking is needed.
 ## A-54 — system-prompt.md: two main-session-only bullets removed from the file injected into subagents
