@@ -3463,6 +3463,7 @@ mod tests {
                 render_template: None,
                 append_mode: false,
                 history_cap: None,
+                owner: None,
             },
         )
         .unwrap();
@@ -3623,6 +3624,7 @@ mod tests {
                     render_template: Some("{{ rows | length }}".into()),
                     append_mode: true,
                     history_cap: Some(9),
+                    owner: None,
                 }
                 .to_row(&id),
             )

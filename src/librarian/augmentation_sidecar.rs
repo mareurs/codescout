@@ -61,6 +61,13 @@ pub struct AugmentationSidecar {
     pub append_mode: bool,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub history_cap: Option<i64>,
+    /// The repo-relative path of the document that holds this sidecar, `/`-joined. Not part of the
+    /// shape: the catalog row has no such column, so `from_row` leaves it `None` and the writer
+    /// that knows the document sets it. [`rel_path_for`] is not injective, so two documents can
+    /// map to one file, and this is how the next writer tells whose file it meets (see
+    /// [`refuse_foreign_owner`]). A file written before the field existed has none.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub owner: Option<String>,
 }
 
 /// Where an artifact's sidecar lives by default.
@@ -106,6 +113,49 @@ pub fn rel_path_for(repo_root: &Path, artifact_abs_path: &Path) -> String {
     format!("{SIDECAR_DIR}/{stem}.yaml")
 }
 
+/// The owner a sidecar records for `artifact_abs`: its path relative to `repo_root`, joined with
+/// `/` on every platform. A path outside the root is kept whole, as [`rel_path_for`] keeps it.
+pub fn owner_for(repo_root: &Path, artifact_abs: &Path) -> String {
+    artifact_abs
+        .strip_prefix(repo_root)
+        .unwrap_or(artifact_abs)
+        .components()
+        .map(|c| c.as_os_str().to_string_lossy().into_owned())
+        .collect::<Vec<_>>()
+        .join("/")
+}
+
+/// Refuse to replace a sidecar that another document holds.
+///
+/// [`rel_path_for`] is not injective, so `docs/a-b.md` and `docs/a/b.md` map to one file. The file
+/// records its [`AugmentationSidecar::owner`]; a writer for `owner` calls this before it writes. The
+/// refusal needs all three: the file exists and parses, it names an owner other than `owner`, and
+/// that owner's file still exists under `repo_root`. Each other case returns `Ok`:
+/// - no file, or a file that does not parse (the write replaces it, as before);
+/// - no owner, a file written before the field existed (it cannot be told from `owner`'s own);
+/// - an owner whose file is gone, because a path outlives nothing: a document that moved leaves its
+///   old path empty, and its sidecar must follow it.
+pub fn refuse_foreign_owner(repo_root: &Path, sidecar_abs: &Path, owner: &str) -> Result<()> {
+    let Ok(existing) = read(sidecar_abs) else {
+        return Ok(());
+    };
+    let Some(held_by) = existing.owner else {
+        return Ok(());
+    };
+    if held_by == owner || !repo_root.join(&held_by).is_file() {
+        return Ok(());
+    }
+    let sidecar = sidecar_abs
+        .strip_prefix(repo_root)
+        .unwrap_or(sidecar_abs)
+        .display();
+    anyhow::bail!(
+        "its sidecar path {sidecar} is already the sidecar of {held_by}, which still exists: the \
+         name joins the components of a path with `-`, so the two documents share one file; \
+         nothing was written or stamped for this one"
+    )
+}
+
 impl AugmentationSidecar {
     /// Project a catalog row onto its committable shape, dropping `params` and every
     /// bookkeeping column (`refresh_count`, `last_refreshed_at`, `refreshed_at_commit`,
@@ -125,6 +175,7 @@ impl AugmentationSidecar {
             render_template: row.render_template.clone(),
             append_mode: row.append_mode,
             history_cap: row.history_cap,
+            owner: None,
         }
     }
 
@@ -423,12 +474,17 @@ pub fn write_through(
     let Some(row) = crate::librarian::catalog::augmentation::get(cat, artifact_id)? else {
         return Ok(WriteThrough::default());
     };
-    let rendered = serde_yml::to_string(&AugmentationSidecar::from_row(&row))
-        .context("serializing augmentation sidecar")?;
+    // The owner is not part of the shape and the row has none: carry the committed file's, so a
+    // rewrite keeps it and a call that changes nothing still renders the bytes on disk.
+    let door = crate::librarian::read_door::for_catalog(cat);
+    let mut shape = AugmentationSidecar::from_row(&row);
+    shape.owner = read_through(&door, &path)
+        .ok()
+        .and_then(|committed| committed.owner);
+    let rendered = serde_yml::to_string(&shape).context("serializing augmentation sidecar")?;
     // Byte comparison, so a call that changes no shape leaves the file — and its mtime —
     // untouched. `params` are not part of this rendering, so a params-only write is a no-op
     // here by construction rather than by the caller remembering to skip it.
-    let door = crate::librarian::read_door::for_catalog(cat);
     if door.text(&path).is_ok_and(|on_disk| on_disk == rendered) {
         return Ok(WriteThrough::default());
     }
@@ -496,6 +552,7 @@ pub fn drifting_fields(
         render_template,
         append_mode,
         history_cap,
+        owner: _,
     } = committed;
 
     let live = AugmentationSidecar::from_row(row);
@@ -670,6 +727,50 @@ mod tests {
         assert_eq!(out.written.as_deref(), Some("docs/augmentations/t.yaml"));
         let on_disk = std::fs::read_to_string(aug_dir.join("t.yaml")).unwrap();
         assert!(on_disk.contains("Maintain the T-N table."), "{on_disk}");
+    }
+
+    /// A sidecar names its owner, and keeping the shape true must not drop that line: the render
+    /// carries the committed owner, so a rewrite keeps it and a call that changes nothing is still
+    /// a byte-for-byte no-op (the second call below).
+    #[test]
+    fn write_through_keeps_the_owner_of_the_sidecar_it_rewrites() {
+        use crate::librarian::catalog::{artifact, augmentation, Catalog};
+        let repo = tempfile::tempdir().unwrap();
+        std::fs::create_dir_all(repo.path().join(".git")).unwrap();
+        let aug_dir = repo.path().join("docs/augmentations");
+        std::fs::create_dir_all(&aug_dir).unwrap();
+        std::fs::write(aug_dir.join("t.yaml"), "prompt: STALE\nowner: tracker.md\n").unwrap();
+        let art = repo.path().join("tracker.md");
+        std::fs::write(
+            &art,
+            "---\nkind: tracker\nexpects_augmentation: docs/augmentations/t.yaml\n---\n\n# T\n",
+        )
+        .unwrap();
+        let cat = Catalog::open_in_memory().unwrap();
+        artifact::upsert(
+            &cat,
+            &artifact::TestArtifactRowBuilder::new("abc123")
+                .with_abs_path(&art)
+                .build(),
+        )
+        .unwrap();
+        augmentation::upsert(&cat, &row()).unwrap();
+
+        let first = write_through(&cat, "abc123", Authored::All).unwrap();
+        let after_first = std::fs::read_to_string(aug_dir.join("t.yaml")).unwrap();
+        let second = write_through(&cat, "abc123", Authored::All).unwrap();
+
+        assert_eq!(first.written.as_deref(), Some("docs/augmentations/t.yaml"));
+        assert!(
+            after_first.contains("Maintain the T-N table."),
+            "{after_first}"
+        );
+        assert!(after_first.contains("owner: tracker.md"), "{after_first}");
+        assert_eq!(second.written, None, "the second call changes nothing");
+        assert_eq!(
+            std::fs::read_to_string(aug_dir.join("t.yaml")).unwrap(),
+            after_first
+        );
     }
 
     // ---- a sidecar that is a link is never written through ---------------------------------
