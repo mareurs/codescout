@@ -266,7 +266,6 @@ Required subsections:
 - `## Navigation Strategy`
 - `## Project Rules`
 
-See `src/prompts/builders.rs::build_system_prompt_draft` for the generator.
 
 ```
 ---
