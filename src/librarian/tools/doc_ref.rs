@@ -510,9 +510,16 @@ fn read_by_hex(
         artifact::get(&cat, &id)?.map(|row| row.abs_path)
     };
     let Some(abs_path) = stored else {
+        // In a linked-worktree session a document with no row is also named by the hash of its
+        // session path, the id `ensure_old_row` inserts for it (R19) and a rowless `create`
+        // answers (T12-I1).
         let old_ids = old_ids(ctx, project)?;
         for document in query::documents(&fresh.conn)? {
-            if old_ids.id_for(&document.rel_path) == id {
+            let session_id = project
+                .main_root
+                .is_some()
+                .then(|| artifact_id_from_abs(&project.git_root.join(&document.rel_path)));
+            if old_ids.id_for(&document.rel_path) == id || session_id.as_deref() == Some(&id) {
                 return Ok(ReadResolution::Checkout(ReadTarget {
                     rel_path: document.rel_path,
                     old_id: id,
@@ -3432,7 +3439,9 @@ mod tests {
 
     /// In a linked-worktree session an id with no old row matches the old id E4a-R8 gives: the id
     /// of the path under the main checkout, for a committed document and for one only the
-    /// worktree's working tree holds. The id of the worktree's own path is no old id there.
+    /// worktree's working tree holds. It also matches the id of the worktree's own path, the id
+    /// `ensure_old_row` inserts there and a rowless `create` answers (T12-I1). An id of no
+    /// document's path is refused.
     #[test]
     fn a_hex_id_with_no_old_row_resolves_through_old_id_for_in_a_worktree_session() {
         let (_tmp, main, wt, project) = linked_worktree(&[("docs/plan.md", "# Plan\n")]);
@@ -3441,17 +3450,18 @@ mod tests {
         let fresh = fresh_of(&wt);
 
         for rel in ["docs/plan.md", "docs/draft.md"] {
-            let id = id_at(&main, rel);
-            assert_eq!(
-                read_at(&ctx, &fresh, &id).unwrap(),
-                in_checkout(rel, &id, true),
-                "{rel}"
-            );
+            for id in [id_at(&main, rel), id_at(&wt, rel)] {
+                assert_eq!(
+                    read_at(&ctx, &fresh, &id).unwrap(),
+                    in_checkout(rel, &id, true),
+                    "{rel} {id}"
+                );
+            }
         }
         assert!(
-            read_refusal(&ctx, &fresh, &id_at(&wt, "docs/plan.md"))
+            read_refusal(&ctx, &fresh, &id_at(&wt, "docs/missing.md"))
                 .contains("is not among this checkout"),
-            "the worktree path's id is not an old id in a worktree session"
+            "an id of no document's path is refused"
         );
     }
 

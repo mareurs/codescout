@@ -264,6 +264,102 @@ async fn a_derived_create_in_a_stopped_worktree_writes_no_row_and_leaves_the_mai
     assert_eq!(count(&ctx, "artifact_link"), 0, "no worktree_of");
 }
 
+/// T12-I1: in a stopped linked worktree a create writes no row, and where the key cannot address
+/// the file its answer carries `id`, the hash of the session's path (R19). That id resolves in the
+/// same session: `doc(get)` names the file before any row exists, a typed write by that id rows
+/// the document at that very id, and the id still names the file after. With a main-checkout row
+/// at `<main_root>/<rel>` the typed write forks it, and the fork's shadow has the same id.
+// mutation: drop the session-path match of `read_by_hex`'s no-row branch.
+#[tokio::test]
+async fn a_stopped_worktree_resolves_the_id_its_rowless_create_answers() {
+    const KEYLESS: &str = "docs/Spec Notes.md";
+    for with_main_row in [false, true] {
+        let label = if with_main_row { "fork" } else { "insert" };
+        let (_tmp, main, wt, project) = linked_worktree(&[]);
+        let main_row = TestArtifactRowBuilder::new(&id_at(&main, KEYLESS))
+            .with_abs_path(main.join(KEYLESS))
+            .with_kind("spec")
+            .with_status("draft")
+            .with_title("Spec Notes")
+            .build();
+        let rows: &[ArtifactRow] = if with_main_row {
+            std::slice::from_ref(&main_row)
+        } else {
+            &[]
+        };
+        let ctx = derived_ctx(project, rows);
+        assert!(!old_rows_maintained(&ctx, &wt), "{label}: precondition");
+
+        let out = create(&ctx, plain_args(KEYLESS, "Spec Notes"))
+            .await
+            .unwrap_or_else(|e| panic!("{label}: create: {e:#}"));
+        let id = out["id"]
+            .as_str()
+            .unwrap_or_else(|| panic!("{label}: a keyless file is answered by id: {out}"))
+            .to_string();
+        assert_eq!(id, id_at(&wt, KEYLESS), "{label}: the session path's id");
+        assert!(row_of(&ctx, &wt, KEYLESS).is_none(), "{label}: no row yet");
+
+        let get = |id: String| {
+            let ctx = &ctx;
+            async move {
+                Artifact
+                    .call(ctx, json!({"action": "get", "id": id}))
+                    .await
+                    .unwrap_or_else(|e| panic!("{label}: get by the answered id: {e:#}"))
+            }
+        };
+        assert_eq!(get(id.clone()).await["rel_path"], json!(KEYLESS), "{label}");
+
+        Artifact
+            .call(
+                &ctx,
+                json!({"action": "event_create", "id": id,
+                       "event": {"kind": "note", "payload": {"text": "hello"}}}),
+            )
+            .await
+            .unwrap_or_else(|e| panic!("{label}: event_create by the answered id: {e:#}"));
+        let row = row_of(&ctx, &wt, KEYLESS).expect("the typed write rows the document");
+        let at_path: Vec<String> = {
+            let cat = ctx.catalog.lock();
+            let mut stmt = cat
+                .conn
+                .prepare("SELECT id FROM artifact WHERE abs_path = ?1")
+                .unwrap();
+            stmt.query_map(
+                [crate::util::fs::to_forward_slash(&wt.join(KEYLESS))],
+                |r| r.get(0),
+            )
+            .unwrap()
+            .collect::<Result<_, _>>()
+            .unwrap()
+        };
+        assert_eq!(
+            at_path,
+            vec![id.clone()],
+            "{label}: the row at the worktree path"
+        );
+        let forks: i64 = ctx
+            .catalog
+            .lock()
+            .conn
+            .query_row(
+                "SELECT count(*) FROM events WHERE kind = 'worktree_fork'",
+                [],
+                |r| r.get(0),
+            )
+            .unwrap();
+        assert_eq!(
+            forks,
+            i64::from(with_main_row),
+            "{label}: forked only from a main row"
+        );
+        assert_eq!(row.id, id, "{label}: the row has the answered id");
+        assert_eq!(row.abs_path, wt.join(KEYLESS), "{label}");
+        assert_eq!(get(id.clone()).await["rel_path"], json!(KEYLESS), "{label}");
+    }
+}
+
 /// Every column of the row `id`, unmasked.
 fn raw_row(ctx: &ToolContext, id: &str) -> Vec<String> {
     let cat = ctx.catalog.lock();
