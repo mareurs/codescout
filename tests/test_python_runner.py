@@ -673,3 +673,20 @@ def test_the_sweep_of_test_coordination_roots_can_be_switched_off(tmp_path):
     result = run_gate_fixture(fixture, "--check", CODESCOUT_GATE_TEST_ROOTS_BASE="off")
     assert result.returncode == 0, result.stderr
     assert stale.exists()
+
+
+def test_the_light_lane_collects_a_test_inside_a_template_bundle(project):
+    folder = ".codescout/box/templates/sprint/tests"
+    (project / folder).mkdir(parents=True)
+    (project / folder / "test_sweep.py").write_text(
+        "from pathlib import Path\n"
+        "def test_ok():\n"
+        "    with Path('ran.txt').open('a') as stream:\n"
+        f"        stream.write({folder!r} + '\\n')\n"
+    )
+    result = run_runner(project, "--lane", "light")
+    assert result.returncode == 0, result.stdout + result.stderr
+    assert "Selected (3 files):" in result.stdout
+    assert ".codescout/box/templates/sprint/tests/test_sweep.py" in result.stdout
+    ran = (project / "ran.txt").read_text().splitlines()
+    assert sorted(ran) == sorted([folder, "test_alpha.py", "test_future_suite.py"])
