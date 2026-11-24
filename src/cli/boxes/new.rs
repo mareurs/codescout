@@ -357,9 +357,9 @@ pub async fn create(args: &BoxArgs, cwd: &Path) -> Outcome {
 
 /// The refusal of a make: its reason, and whether the key-space hint goes under it. Only the
 /// refusal of the door can carry the hint; the other reasons name a template file as a remedy.
-struct Refusal {
-    reason: String,
-    key_space_hint: bool,
+pub(super) struct Refusal {
+    pub(super) reason: String,
+    pub(super) key_space_hint: bool,
 }
 
 impl From<String> for Refusal {
@@ -787,11 +787,24 @@ async fn through_the_door(root: &Path, input: &Value) -> Result<(), String> {
     Ok(())
 }
 
+/// What a make leaves behind, for the answer: the box made, the files copied, and what the commit
+/// of it holds besides.
+pub(super) struct Made {
+    pub root: PathBuf,
+    pub rel_path: String,
+    pub key: String,
+    pub name: String,
+    pub written: Vec<String>,
+    pub verbs: Vec<String>,
+    pub notes: Vec<String>,
+    pub also_commit: Vec<String>,
+}
+
 /// The make itself. `Err` is the reason of a refusal, before or after the door. The order keeps a
 /// make from leaving half a box: everything is read and checked first, the verbs and tests are
 /// copied next, and the readme goes through the door last, so a refusal of the door is undone by
 /// removing the copies.
-async fn make(args: &BoxArgs, cwd: &Path, json: bool) -> Result<Outcome, Refusal> {
+pub(super) async fn make_box(args: &BoxArgs, cwd: &Path, _json: bool) -> Result<Made, Refusal> {
     // Before the project and the template are looked up: a `--project` among the template's
     // arguments is refused with where it goes, wherever the make would have failed first.
     if has_project_flag(&args.args) {
@@ -818,7 +831,10 @@ async fn make(args: &BoxArgs, cwd: &Path, json: bool) -> Result<Outcome, Refusal
         });
     }
     let written: Vec<String> = copied.files.iter().map(|f| rel_of(&root, f)).collect();
-    let verbs = templates::verbs(&template);
+    let verbs: Vec<String> = templates::verbs(&template)
+        .into_iter()
+        .map(String::from)
+        .collect();
     if template.version_defaulted {
         notes.push(format!(
             "the template {name} has no version; taken as {}",
@@ -828,15 +844,39 @@ async fn make(args: &BoxArgs, cwd: &Path, json: bool) -> Result<Outcome, Refusal
     notes.extend(left_out_note(&template.left_out));
     // The key gate reads the key-space file from the index, so a change of it that is not
     // committed yet goes into the commit of the box.
-    let also_commit: Vec<&str> = if key_space_uncommitted(&root) {
-        vec![KEY_SPACE_FILE_REL]
+    let also_commit: Vec<String> = if key_space_uncommitted(&root) {
+        vec![KEY_SPACE_FILE_REL.to_string()]
     } else {
         Vec::new()
     };
+    Ok(Made {
+        root,
+        rel_path,
+        key,
+        name: name.to_string(),
+        written,
+        verbs,
+        notes,
+        also_commit,
+    })
+}
+
+/// The answer of a make, as text or as JSON.
+fn render_made(made: &Made, cwd: &Path, json: bool) -> Outcome {
+    let Made {
+        root,
+        rel_path,
+        key,
+        name,
+        written,
+        verbs,
+        notes,
+        also_commit,
+    } = made;
     // The paths are relative to the git root, and git reads a pathspec from the directory it runs
     // in: from any other directory (a subfolder, or `--project` at another repository) the lines
     // carry `git -C <root>`.
-    let from_root = std::fs::canonicalize(cwd).is_ok_and(|c| c == root);
+    let from_root = std::fs::canonicalize(cwd).is_ok_and(|c| c == *root);
     let stdout = if json {
         let mut v = json!({"done": true, "key": key, "rel_path": rel_path, "template": name});
         if !verbs.is_empty() {
@@ -854,25 +894,25 @@ async fn make(args: &BoxArgs, cwd: &Path, json: bool) -> Result<Outcome, Refusal
         // A path with a control character (a unix file name may hold one) is never printed raw:
         // the commit line names the folder of the copy instead.
         let commit_files: Vec<String> = if written.iter().any(|p| p.chars().any(char::is_control)) {
-            vec![rel_of(&root, &names::scripts_dir(&root, Some(&key)))]
+            vec![rel_of(root, &names::scripts_dir(root, Some(key)))]
         } else {
             written.clone()
         };
         let paths = std::iter::once(rel_path.as_str())
             .chain(commit_files.iter().map(String::as_str))
-            .chain(also_commit.iter().copied())
+            .chain(also_commit.iter().map(String::as_str))
             .map(|p| quoted_root(Path::new(p)))
             .collect::<Vec<_>>()
             .join(" ");
         let git = if from_root {
             "git".to_string()
         } else {
-            format!("git -C {}", quoted_root(&root))
+            format!("git -C {}", quoted_root(root))
         };
         let copy_line = if verbs.is_empty() {
             String::new()
         } else {
-            let scripts = names::scripts_dir(&root, Some(&key));
+            let scripts = names::scripts_dir(root, Some(key));
             format!(
                 "copied:     {} {} and their tests to {}/\n",
                 if verbs.len() == 1 { "verb" } else { "verbs" },
@@ -881,7 +921,7 @@ async fn make(args: &BoxArgs, cwd: &Path, json: bool) -> Result<Outcome, Refusal
                     .map(|v| visible(v))
                     .collect::<Vec<_>>()
                     .join(", "),
-                rel_of(&root, &scripts)
+                rel_of(root, &scripts)
             )
         };
         format!(
@@ -900,11 +940,13 @@ async fn make(args: &BoxArgs, cwd: &Path, json: bool) -> Result<Outcome, Refusal
             git = git,
         )
     };
-    Ok(super::read::with_notes(
-        Outcome { code: 0, stdout },
-        &notes,
-        json,
-    ))
+    super::read::with_notes(Outcome { code: 0, stdout }, notes, json)
+}
+
+/// The make and its answer.
+async fn make(args: &BoxArgs, cwd: &Path, json: bool) -> Result<Outcome, Refusal> {
+    let made = make_box(args, cwd, json).await?;
+    Ok(render_made(&made, cwd, json))
 }
 #[cfg(test)]
 mod tests {
