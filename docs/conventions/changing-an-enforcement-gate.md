@@ -174,3 +174,4 @@ Every refusal prints the exact remedy and the valid values.
   copied twice before it was extracted, and the third suite written on 2026-10-16 would have been the
   third copy.
 - Leaving a gate edit uncommitted in the shared tree.
+- Hardening a path enumerator with `-z` where its consumer splits on lines. `-z` and NUL-splitting travel together or neither travels: `git ls-files --others -z` counts 1 line for 2 files, and `.splitlines()` returns the right count with the wrong rows.
