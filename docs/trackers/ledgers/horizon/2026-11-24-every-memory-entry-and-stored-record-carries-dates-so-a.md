@@ -6,7 +6,11 @@ created: 2026-11-24
 entry_kind: idea
 log:
 - '2026-11-24 open created codescout:0129f6f1-98b8-4cfa-8db5-5151906e966a'
+- '2026-11-24 edited:source codescout:0129f6f1-98b8-4cfa-8db5-5151906e966a'
+- '2026-11-24 edited:when codescout:0129f6f1-98b8-4cfa-8db5-5151906e966a'
+source: operator request 2026-11-24, session 0129f6f1
 status_since: 2026-11-24
+when: now
 ---
 
 **Priority: max.** The operator asked to file this as high, max priority: an enhancement that must not be forgotten.
