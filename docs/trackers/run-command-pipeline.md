@@ -1,7 +1,7 @@
 ---
 id: '5d022cd3b41009f4'
 kind: tracker
-status: 'draft — R3 recorded; #7 settled, #3 re-opened'
+status: draft — R1–R7 recorded; the one-tap case shipped, per-stage stages= unbuilt
 title: run_command(pipeline=[...]) design
 tags:
 - run_command
@@ -13,66 +13,27 @@ tags:
 
 ## Why
 
-IL3 banned all pipes to log-trimmers because piping discards the buffer. The deny hook was promoted 2026-05-18 after 50+ slips. But the ban has a cost: legitimate **staged filtering** of live commands has no first-class API — agents either:
+`run_command(pipeline=[...])` (rulings below call the field `stages`) would give a live command staged filtering: each stage's stdout stored as its own `@cmd_*`, stage k+1 reading stage k, the funnel queryable per stage.
 
-1. Pipe anyway (now blocked), or
-2. Re-run from the buffer (clumsy, costs a second invocation per stage).
+**Shipped.**
+- A pipe that starts from a buffer (`grep PATTERN @cmd_x | sort`) runs: the capture already exists.
+- The one-tap case (`43d3a25ee`; design `docs/superpowers/specs/2026-10-21-il3-run-to-completion-pipe-design.md`, with its *Amendments during the build*): `run_command("A | B | C")` whose last stage is a terminal filter runs `A | tee <cap> | { B | C … }` and returns the filter's result plus `unfiltered_output`, a handle to A's own redacted stdout. The refusal stays for background pipes and for pipes the capture cannot serve. This is R3's Strategy C for ONE tap (the producer).
 
-`pipeline=[...]` is the missing primitive: each stage's stdout buffered as its own `@cmd_*`, stage k+1 reads stage k via stdin. Funnel is materialized, debuggable, queryable per-stage.
-
-The hook fix (shipped 2026-05-18) is the **read-side** half — pipes that start from a buffer (`grep PATTERN @cmd_x | sort`) are now allowed because the capture already happened. `pipeline=` is the **write-side** half — staging on a live command.
+**Unbuilt.** Per-stage handles: `run_command` has no `pipeline` or `stages` parameter. The design is ruled (R1–R7); no code exists.
 
 ## Design surfaces (open)
 
-1. **Schema shape.** `pipeline: Vec<String>` (additional stages after `command`)? Or
-   `command` + `pipeline: Vec<String>` where pipeline[0] is stage 1? Or
-   replace `command` entirely with a stages array when pipeline given?
-   Lean: `command` = stage 0 (current behavior preserved), `pipeline` = stages 1..N.
+Each surface and where it was ruled. Build against the ruling, not the surface's first wording.
 
-2. **Mutual exclusivity.** Pipeline cannot co-exist with:
-   - `run_in_background` (would need a streaming abstraction)
-   - `interactive` (no stdin loop semantics for staged pipes)
-   - `@ack_*` handle as `command` (ack flow is single-stage)
-
-3. **Timeout policy.** Total wall-clock across all stages, or per-stage?
-   Lean: total. Caller passes `timeout_secs`; each stage gets `remaining = total - elapsed`.
-   Simpler, matches user mental model.
-
-4. **Pipefail semantics.** Stop on first non-zero, keep prior buffers, surface failing
-   stage clearly. (Matches `set -o pipefail`.)
-
-5. **Output shape.**
-   ```json
-   {
-     "stages": [
-       {"stage": 0, "cmd": "cargo test", "ref": "@cmd_a", "exit_code": 0, "preview": "..."},
-       {"stage": 1, "cmd": "grep FAILED",  "ref": "@cmd_b", "exit_code": 0, "preview": "..."},
-       {"stage": 2, "cmd": "head -20",     "ref": "@cmd_c", "exit_code": 0, "preview": "..."}
-     ],
-     "final_ref": "@cmd_c",
-     "stopped_at": null
-   }
-   ```
-   On pipefail: `stopped_at: 2` + truncated stages array + error stage's stderr/exit_code.
-
-6. **Per-stage dangerous-command gate?** Each stage runs `is_dangerous_command`?
-   Lean: yes — `pipeline=["cargo test", "rm -rf /"]` should be caught at stage 1.
-   But `@ack_*` flow per-stage gets ugly. Initial cut: any dangerous stage → outright reject
-   the whole pipeline call with a clear hint. Defer ack-handle support.
-
-7. **Implementation strategy.**
-   - **A. Reuse `run_command_inner`.** Each stage spawns via inner with synthesized
-     `<stage> < <tempfile_of_prev_stage>`. Buffer stage stdout via `OutputBuffer.store`.
-     Pro: reuses timeout, killpg, security checks. Con: re-runs `resolve_refs` per stage.
-   - **B. New `run_pipeline_inner`.** Spawns each stage directly, pipes stdouts in memory.
-     Pro: cleaner data flow. Con: duplicates process-group/killpg/SIGPIPE machinery.
-   Lean: **A**. Reuse machinery; the per-stage `resolve_refs` is cheap and consistent.
-
-8. **format_compact display.**
-   ```
-   ✓ pipeline 3/3 stages  (queries @cmd_a @cmd_b @cmd_c)
-   ✗ pipeline 2/3 — stage 1 (grep FAILED) exit 1  (query @cmd_b for err)
-   ```
+| # | Surface | Ruling |
+|---|---|---|
+| 1 | Schema | R6: top-level `stages: [str]` XOR `command: str`; `detect_il3_violation` runs on every stage, never on a joined string |
+| 2 | Mutual exclusivity | R2: no `run_in_background`, `interactive`, or `@ack_*` handle as the command |
+| 3 | Timeout | R5: total wall-clock on the one `bash -c` child; no per-stage budget in the schema |
+| 4, 5, 8 | Pipefail, output shape, display | R4: classify each stage from `PIPESTATUS`, never from the aggregate status or a bare `set -o pipefail` |
+| 6 | Per-stage dangerous-command gate | R7: evaluate the predicate per command, refuse the whole call, name the offender; `is_dangerous_command` does not decompose yet |
+| 7 | Strategy | R3: C, a shell-pipeline rewrite with a tee tap per stage, generalizing `inject_tee` (`src/tools/run_command/inner.rs`) |
+| 9 | Extract `exec_one_stage` first | not a prerequisite under Strategy C (`design-backlog-session-log:F-8`); `symbols(name="exec_one_stage")` finds nothing |
 
 ## Architectural review (Snow Lion, 2026-05-18)
 
@@ -189,14 +150,7 @@ together" signal pointed at this fix correctly. See
 
 ## Tracker updates
 
-- Open #1 (schema) — leans `stages` XOR `command`, not `command + pipeline`. (Concern 3.)
-- Open #7 (strategy) — add **Strategy C: shell-pipeline rewrite with per-stage tee taps**. Lean C unless per-stage timeout requirement emerges. (Concern 1.)
-- New open #9 — extract `exec_one_stage` from `run_command_inner` before adding any new mode. Prerequisite for any strategy. (Concern 2.) **[Superseded 2026-10-30: under Strategy C #9 is not a prerequisite. See the Concern 2 correction (`design-backlog-session-log:F-8`).]**
-- ~~New open #10 — companion hook must read `tool_input.stages` if schema lands as `stages`.~~
-  **VOID 2026-09-01** — no wired companion hook exists (no `hooks.json` PreToolUse matcher
-  targets `run_command`, measured 2026-08-27). Nothing to update. The enforcement this item
-  was protecting lives at `src/tools/run_command/mod.rs:211`; see the correction on Concern 3.
-- **2026-10-22 — the one-tap case shipped** (merge `43d3a25ee` on `experiments`; design `docs/superpowers/specs/2026-10-21-il3-run-to-completion-pipe-design.md`, which has an *Amendments during the build* section). `run_command("A | B | C")` whose last stage is a terminal filter now runs `A | tee <cap> | { B | C … }` and returns the filter's result plus `unfiltered_output`, a handle to A's own redacted stdout. The IL-3 refusal is retired for those foreground pipes; it stays for background pipes and for pipes the capture cannot serve. This is R3's Strategy C for ONE tap (the producer), **not** `pipeline=[...]`: open #1–#9 above are unchanged and `pipeline=` is still unbuilt. What the build learned that bears on `pipeline=`: (1) splice at the FIRST pipe, not the last — in a chain the last-pipe tap holds an intermediate stream (measured: `seq 1 1000 | grep 7 | head -2` handed back 271 lines, not 1000); (2) drain the stream, bounded at the store limit (`head -c`), or an early-exit stage such as `head` ends the producer and cuts its own capture, while an unbounded drain lets an endless producer run to the timeout; (3) the capture file needs its own bound (`ulimit -f` in the tee's subshell with SIGXFSZ ignored; `/tmp` is tmpfs, so an unbounded capture is RAM); (4) a shell scanner cannot be made complete — gate every rewrite on the shell parsing both texts (`set -n` probe); (5) re-running a stage on a partial capture is NOT safe by construction (it loses producer-side variables and cwd, and repeats side effects): replay only an allowlisted pure filter; (6) a pipe reports its LAST stage's exit status; `PIPESTATUS` (R4) is not available under `sh -c`, and a `producer_exit_code` is an open decision.
+- The one-tap case shipped (see § Why). What its build teaches `stages`: (1) splice at the FIRST pipe, not the last: in a chain the last-pipe tap holds an intermediate stream (`seq 1 1000 | grep 7 | head -2` handed back 271 lines, not 1000); (2) drain the stream, bounded at the store limit (`head -c`), or an early-exit stage such as `head` ends the producer and cuts its own capture; (3) the capture file needs its own bound (`ulimit -f` in the tee's subshell with SIGXFSZ ignored; `/tmp` is tmpfs, so an unbounded capture is RAM); (4) a shell scanner cannot be complete: gate every rewrite on the shell parsing both texts (`set -n` probe); (5) re-running a stage on a partial capture is not safe (it loses producer-side variables and cwd and repeats side effects): replay only an allowlisted pure filter; (6) a pipe reports its LAST stage's exit status, `PIPESTATUS` (R4) is not available under `sh -c`, and a `producer_exit_code` is an open decision.
 
 
 ## Rulings
@@ -633,36 +587,11 @@ re-introduce exactly the blindness this ruling exists to prevent, one layer down
 
 ## Resume
 
-Hook smartening shipped 2026-05-18 (see commit on `experiments`). IL3 prompt rewrite shipped
-same day. Pipeline= design tracker opened, implementation pending its own dedicated session.
-
-**Revised 2026-09-01 after a substrate scout** (`design-backlog-session-log:F-3`). The line
-that stood here read *"resolve open items 1, 3, 6 → write `run_pipeline_inner` per strategy
-A"*. **Strategy A is rejected** by § *Architectural review* Concern 1 — *"two
-pipeline-buffering mechanisms in tree"* — and § *Tracker updates* records *"Lean C."* The
-Resume was written before the review and never updated, so the file's entry point routed an
-implementer to the design its own review threw out. Corrected:
+Design ruled, code not started. The one-tap case is the only shipped part (§ Why).
 
 Open the next session with:
 
-1. **Read § *Architectural review* before § *Design surfaces*.** The review supersedes the
-   leans stated in the surfaces list wherever the two differ (#1 and #7 both changed).
-2. **Rule #7 first — it forces #3.** Strategy **C** (shell-pipeline rewrite with per-stage
-   tee taps, generalizing `inject_tee`) makes per-stage timeout and per-stage cancellation
-   *impossible by construction*. That is the one irreversible choice in the set: rule it
-   knowing a long `cargo test` stage can then only be cancelled as a whole.
-3. **#1 is `stages` XOR `command`** — see the Concern 3 correction; the argument now rests on
-   `src/tools/run_command/mod.rs:211`, not on the retired companion hook.
-4. **#9 is a prerequisite under every strategy** **[Superseded 2026-10-30: under Strategy C #9 is not a prerequisite. See the Concern 2 correction (`design-backlog-session-log:F-8`).]** — extract `exec_one_stage` from
-   `run_command_inner` first. Verified 2026-09-01: `symbols(name="exec_one_stage")` returns
-   **0 matches**, and `run_command_inner` is `src/tools/run_command/inner.rs:279-605`
-   (326 lines).
-5. Then #2, #4, #5, #6, #8 — all decidable as written. Note #6 (per-stage dangerous-command
-   gate) now has a sibling defect worth ruling once for both:
-   `docs/issues/archive/2026-09-01-source-gate-refuses-the-whole-compound-command.md` (fixed for
-   `check_source_file_access`'s naming half 2026-09-11; `is_dangerous_command` decomposition is
-   still unbuilt, see R7's status note).
-6. Tests (§ *Tests needed*), then prompt update (§ *Prompt rewrites*).
-
-**Line references in § *Architectural review* were re-anchored 2026-09-01** and are accurate
-as of that date; prefer the symbol names, which do not rot.
+1. Read § *Architectural review* (its corrections included), then the rulings R1–R7. The table in § *Design surfaces* maps each surface to its ruling.
+2. The implementer's seam is `run_command_inner` (`src/tools/run_command/inner.rs`) and `inject_tee`; the IL-3 gate is `detect_il3_violation` (`src/util/path_security.rs`, called from `src/tools/run_command/mod.rs`). Prefer symbol names to line numbers.
+3. Residual from R7: `is_dangerous_command` still matches the whole string.
+4. Tests (§ *Tests needed*), then the prompt update (§ *Prompt rewrites*).

@@ -30,7 +30,9 @@ prevented none of the four. A standing policy caught one.
    parameter that would reveal it" qualifies it.
 2. **Who can.** This predicts the **reviewer**, and it is one who does *not share the author's
    context* rather than a more careful one — which is why self-review is structurally unavailable
-   here, and peer review is a different instrument rather than a redundancy.
+   here, and peer review is a different instrument rather than a redundancy. **Independence is of
+   sample**: a different scope, sample time or instrument. State the scope and the unit of what you
+   checked, so the peer can tell whether their sample is independent of yours.
 3. **The check that runs when nobody is worried.** Best shape is making the correct path end in a
    safe state, so compliance leaves nothing armed (`73066479` — the lean lane runs third precisely
    so the gate cannot be *followed correctly* and still arm the next session). Next best is an

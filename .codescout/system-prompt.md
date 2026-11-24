@@ -43,5 +43,5 @@
 - `codescout box check` reports box candidates (a topic that at least candidate_min open root-ledger entries hold) and prints how to grow or reject one
 - `RecoverableError` for expected failures, `anyhow::bail!` for genuine bugs
 - Tool rename/addition touches FOUR prompt surfaces (two `source.md` slices, `builders.rs`, this file); bump `ONBOARDING_VERSION` for the `onboarding_prompt` slice or `builders.rs`, never for the server-instructions slice
-- Subagents MUST restore the home project after activating a different workspace project
+- To work in another project, pass workspace=<absolute root> on each call: activating replaces the active project for every caller on this server. If you did activate, activate home again before the turn ends
 - Cite a fix by SHA **and** patch-id — `experiments` is rebased routinely and the SHA alone dies

@@ -85,7 +85,9 @@ pub fn root_form(args: BoxArgs) -> BoxArgs {
 /// but the line says so instead of acting on the root ledger. Otherwise a call that is not a help
 /// request (`asks_for_help`) is refused when the root ledger is not a live collection, except
 /// `find`: the key-less `find` searches every live box and never reads the ledger (its `--meaning`
-/// form refuses with its own line). A call that was not moved is never refused here.
+/// form refuses with its own line). The refusal of `check` adds one line per old folder of the box
+/// system ([`legacy_folder_problems`]), so a repository that has not moved yet still hears of it. A
+/// call that was not moved is never refused here.
 pub fn refusal(args: &BoxArgs, root: &Path, asks_for_help: bool) -> Option<String> {
     if !args.root_form {
         return None;
@@ -102,9 +104,16 @@ pub fn refusal(args: &BoxArgs, root: &Path, asks_for_help: bool) -> Option<Strin
     }
     let needs_ledger = !asks_for_help && args.verb.as_deref() != Some("find");
     (needs_ledger && !is_live_collection(root, ROOT_LEDGER)).then(|| {
-        format!(
+        let mut reason = format!(
             "this repository has no root ledger; make it with: codescout box new {ROOT_LEDGER} --title Runtime"
-        )
+        );
+        if args.verb.as_deref() == Some("check") {
+            for sentence in legacy_folder_problems(root) {
+                reason.push('\n');
+                reason.push_str(&sentence);
+            }
+        }
+        reason
     })
 }
 
@@ -193,7 +202,10 @@ const OLD_FOLDERS: [(&str, &str, bool); 3] = [
 /// One sentence per old folder of the box system that exists, with the command that moves it. A
 /// folder whose new place exists too is to be merged by hand: `git mv` onto it would nest the old
 /// folder in the new one. A state folder with a batched record adds the order to flush after the move
-/// (or the merge): this binary flushes only the records of the new folder.
+/// (or the merge): this binary flushes only the records of the new folder. An old path that is a
+/// link is removed with `rm`, never `rm -rf` (the link's target is the new folder). An old scripts
+/// or templates folder that holds nothing but cache files ([`holds_only_cache`]) is removed whole:
+/// a merge or a checkout removes the tracked files and leaves the ignored `__pycache__`.
 fn legacy_folder_problems(root: &Path) -> Vec<String> {
     let is_dir = |rel: &str| std::fs::metadata(root.join(rel)).is_ok_and(|m| m.is_dir());
     let pending =
@@ -202,8 +214,14 @@ fn legacy_folder_problems(root: &Path) -> Vec<String> {
         });
     OLD_FOLDERS
         .iter()
-        .filter(|(old, _, _)| is_dir(old))
-        .map(|&(old, new, tracked)| {
+        .filter_map(|&(old, new, tracked)| {
+            let kind = old_kind(root, old)?;
+            if kind == OldKind::Link {
+                return Some(format!("{old} is a link; remove it: rm {old}"));
+            }
+            if old != OLD_STATE_DIR && holds_only_cache(&root.join(old)) {
+                return Some(format!("{old} holds only cache files; remove it: rm -rf {old}"));
+            }
             let (mut sentence, then) = if is_dir(new) {
                 (
                     format!("{old} and {new} both exist; merge them by hand"),
@@ -223,9 +241,95 @@ fn legacy_folder_problems(root: &Path) -> Vec<String> {
                     "; it holds pending records: run codescout box flush {then}"
                 ));
             }
-            sentence
+            Some(sentence)
         })
         .collect()
+}
+
+/// How an old folder of the box system sits at its path.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+enum OldKind {
+    /// A symbolic link, whatever it points at.
+    Link,
+    /// A folder.
+    Folder,
+}
+
+/// The kind of the old path `old` under `root`, or `None` when no folder and no link is there. The
+/// path is not followed: a link is a link.
+fn old_kind(root: &Path, old: &str) -> Option<OldKind> {
+    let meta = std::fs::symlink_metadata(root.join(old)).ok()?;
+    if meta.file_type().is_symlink() {
+        Some(OldKind::Link)
+    } else if meta.is_dir() {
+        Some(OldKind::Folder)
+    } else {
+        None
+    }
+}
+
+/// How many entries [`holds_only_cache`] looks at before it gives up.
+// cap-class: NOT_A_CAP — a bound on a walk that only classifies a folder; no result is cut
+const CACHE_WALK_ENTRIES: usize = 2000;
+
+/// Whether the folder `dir` holds cache files and no other file: every file below it sits under a
+/// `__pycache__` folder or ends in `.pyc` or `.pyo`, and there is at least one. It lists names and
+/// reads no file. A link or any other file, or a walk past [`CACHE_WALK_ENTRIES`] entries, says no.
+fn holds_only_cache(dir: &Path) -> bool {
+    fn walk(dir: &Path, in_cache: bool, seen: &mut usize, files: &mut usize) -> bool {
+        let Ok(entries) = std::fs::read_dir(dir) else {
+            return false;
+        };
+        for entry in entries {
+            *seen += 1;
+            if *seen > CACHE_WALK_ENTRIES {
+                return false;
+            }
+            let Ok(entry) = entry else { return false };
+            let Ok(file_type) = entry.file_type() else {
+                return false;
+            };
+            let name = entry.file_name();
+            let name = name.to_string_lossy();
+            let ok = if file_type.is_dir() {
+                walk(
+                    &entry.path(),
+                    in_cache || name == "__pycache__",
+                    seen,
+                    files,
+                )
+            } else {
+                *files += 1;
+                file_type.is_file()
+                    && (in_cache || name.ends_with(".pyc") || name.ends_with(".pyo"))
+            };
+            if !ok {
+                return false;
+            }
+        }
+        true
+    }
+    let mut files = 0;
+    walk(dir, false, &mut 0, &mut files) && files > 0
+}
+
+/// The old folders that exist, as paths under the repository (a link counts).
+pub(super) fn old_folders_present(root: &Path) -> Vec<&'static str> {
+    OLD_FOLDERS
+        .iter()
+        .filter(|&&(old, _, _)| old_kind(root, old).is_some())
+        .map(|&(old, _, _)| old)
+        .collect()
+}
+
+/// The clause that ends a refusal about the new folder `new` when its old folder exists: it names
+/// the old place and the command that says what to do. Empty when the old folder does not exist.
+pub(super) fn old_place_pointer(root: &Path, new: &str) -> String {
+    OLD_FOLDERS
+        .iter()
+        .find(|&&(old, n, _)| n == new && old_kind(root, old).is_some())
+        .map(|&(old, n, _)| format!("; {old} is the old place of {n}: run codescout box check"))
+        .unwrap_or_default()
 }
 
 /// What is wrong with the root box beyond its ledger, one sentence each: an old folder of the box
@@ -479,6 +583,175 @@ mod tests {
             problems.iter().all(|p| !p.contains("git mv")),
             "{problems:?}"
         );
+    }
+
+    const SCRIPTS_CACHE: &str =
+        ".codescout/scripts holds only cache files; remove it: rm -rf .codescout/scripts";
+
+    #[test]
+    fn an_old_folder_of_cache_files_is_removed_whole_alone_or_beside_the_new_folder() {
+        for cache in [
+            ".codescout/scripts/frictions/__pycache__/find.cpython-312.pyc",
+            ".codescout/scripts/__pycache__/a",
+            ".codescout/scripts/frictions/find.pyc",
+            ".codescout/scripts/frictions/find.pyo",
+        ] {
+            let repo = repo_with(&[cache]);
+            assert_eq!(root_problems(repo.path()), [SCRIPTS_CACHE], "{cache}");
+            let repo = repo_with(&[cache, ".codescout/box/scripts/frictions/find.py"]);
+            assert_eq!(
+                root_problems(repo.path()),
+                [SCRIPTS_CACHE],
+                "{cache} beside the new folder"
+            );
+        }
+        let repo = repo_with(&[".codescout/templates/__pycache__/x.pyc"]);
+        assert_eq!(
+            root_problems(repo.path()),
+            [".codescout/templates holds only cache files; remove it: rm -rf .codescout/templates"]
+        );
+    }
+
+    /// A folder with no file at all has no cache file to remove: it keeps the sentence of the move.
+    #[test]
+    fn an_old_folder_with_no_file_keeps_the_sentence_of_the_move() {
+        let repo = tempfile::tempdir().unwrap();
+        std::fs::create_dir_all(repo.path().join(".codescout/scripts/frictions")).unwrap();
+        assert_eq!(
+            root_problems(repo.path()),
+            [
+                ".codescout/scripts is the old place of .codescout/box/scripts; move it: mkdir -p .codescout/box && git mv .codescout/scripts .codescout/box/scripts"
+            ]
+        );
+    }
+
+    #[test]
+    fn an_old_folder_with_one_real_file_keeps_the_sentences_of_the_move() {
+        for real in [
+            ".codescout/scripts/frictions/find.py",
+            ".codescout/scripts/readme.md",
+            ".codescout/scripts/frictions/find.pyc.bak",
+        ] {
+            let repo = repo_with(&[real, ".codescout/scripts/frictions/__pycache__/find.pyc"]);
+            assert_eq!(
+                root_problems(repo.path()),
+                [
+                    ".codescout/scripts is the old place of .codescout/box/scripts; move it: mkdir -p .codescout/box && git mv .codescout/scripts .codescout/box/scripts"
+                ],
+                "{real}"
+            );
+            let repo = repo_with(&[
+                real,
+                ".codescout/scripts/frictions/__pycache__/find.pyc",
+                ".codescout/box/scripts/x.py",
+            ]);
+            assert_eq!(
+                root_problems(repo.path()),
+                [".codescout/scripts and .codescout/box/scripts both exist; merge them by hand"],
+                "{real}"
+            );
+        }
+    }
+
+    /// The state folder keeps files of its own: a cache file there is not the old folder gone.
+    #[test]
+    fn an_old_state_folder_is_never_cache_only() {
+        let repo = repo_with(&[".codescout/state/__pycache__/x.pyc"]);
+        assert_eq!(
+            root_problems(repo.path()),
+            [
+                ".codescout/state is the old place of .codescout/box/state; move it: mkdir -p .codescout/box && mv .codescout/state .codescout/box/state"
+            ]
+        );
+    }
+
+    #[test]
+    fn a_walk_past_the_bound_is_not_cache_only() {
+        let repo = tempfile::tempdir().unwrap();
+        let cache = repo.path().join(".codescout/scripts/__pycache__");
+        std::fs::create_dir_all(&cache).unwrap();
+        for i in 0..CACHE_WALK_ENTRIES {
+            std::fs::write(cache.join(format!("f{i}.pyc")), "x").unwrap();
+        }
+        // Exactly the bound, plus the `__pycache__` folder itself, is one entry too many.
+        assert_eq!(
+            root_problems(repo.path()),
+            [
+                ".codescout/scripts is the old place of .codescout/box/scripts; move it: mkdir -p .codescout/box && git mv .codescout/scripts .codescout/box/scripts"
+            ]
+        );
+        std::fs::remove_file(cache.join("f0.pyc")).unwrap();
+        std::fs::remove_file(cache.join("f1.pyc")).unwrap();
+        assert_eq!(root_problems(repo.path()), [SCRIPTS_CACHE]);
+    }
+
+    /// A link at an old path is removed with `rm`: `rm -rf` of it, with a slash, deletes its target.
+    #[test]
+    fn a_link_at_an_old_path_is_removed_with_rm() {
+        for (old, new) in [
+            (".codescout/scripts", "box/scripts"),
+            (".codescout/templates", "box/templates"),
+            (".codescout/state", "box/state"),
+        ] {
+            // A link to a folder that exists, and a link that points nowhere.
+            for target_exists in [true, false] {
+                let repo = repo_with(&[]);
+                let target = repo.path().join(".codescout").join(new);
+                if target_exists {
+                    std::fs::create_dir_all(&target).unwrap();
+                    std::fs::write(target.join("a"), "x\n").unwrap();
+                }
+                std::fs::create_dir_all(repo.path().join(".codescout")).unwrap();
+                std::os::unix::fs::symlink(new, repo.path().join(old)).unwrap();
+                assert_eq!(
+                    root_problems(repo.path()),
+                    [format!("{old} is a link; remove it: rm {old}")],
+                    "{old} {target_exists}"
+                );
+            }
+        }
+    }
+
+    #[test]
+    fn the_pointer_names_the_old_place_of_one_folder_or_nothing() {
+        let repo = repo_with(&[".codescout/scripts/a"]);
+        assert_eq!(
+            old_place_pointer(repo.path(), SCRIPTS_DIR),
+            "; .codescout/scripts is the old place of .codescout/box/scripts: run codescout box check"
+        );
+        assert_eq!(old_place_pointer(repo.path(), TEMPLATES_DIR), "");
+        assert_eq!(old_folders_present(repo.path()), [".codescout/scripts"]);
+        let repo = repo_with(&[".codescout/box/scripts/a"]);
+        assert_eq!(old_place_pointer(repo.path(), SCRIPTS_DIR), "");
+        assert!(old_folders_present(repo.path()).is_empty());
+    }
+
+    /// The refusal of `check` with no root ledger keeps its reason and adds one line per sentence;
+    /// any other call, and a repository with no old folder, keep the reason alone.
+    #[test]
+    fn the_refusal_of_check_with_no_ledger_adds_a_line_per_old_folder() {
+        let reason = format!(
+            "this repository has no root ledger; make it with: codescout box new {ROOT_LEDGER} --title Runtime"
+        );
+        let asked = |verb: &str| root_form(call(verb, None, &[]));
+        let bare = repo_with(&[]);
+        assert_eq!(
+            refusal(&asked("check"), bare.path(), false),
+            Some(reason.clone())
+        );
+        let repo = repo_with(&[
+            ".codescout/scripts/a.py",
+            ".codescout/templates/__pycache__/x.pyc",
+        ]);
+        assert_eq!(
+            refusal(&asked("check"), repo.path(), false),
+            Some(format!(
+                "{reason}\n{}\n{}",
+                ".codescout/scripts is the old place of .codescout/box/scripts; move it: mkdir -p .codescout/box && git mv .codescout/scripts .codescout/box/scripts",
+                ".codescout/templates holds only cache files; remove it: rm -rf .codescout/templates"
+            ))
+        );
+        assert_eq!(refusal(&asked("list"), repo.path(), false), Some(reason));
     }
 
     #[test]

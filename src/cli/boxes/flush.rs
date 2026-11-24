@@ -1155,6 +1155,39 @@ mod tests {
         );
     }
 
+    // mutation: skip the hold check for the session's own flush (the sweep keeps its own check).
+    // The hold is a real `refs/holds/<sid>` ref, read through `hold_exists`.
+    #[test]
+    fn a_session_flush_commits_nothing_while_the_session_holds_a_publish_hold() {
+        let t = repo();
+        add(&t, "s1", A, "a\n", 1);
+        let records = file_text(&t, "s1").unwrap();
+        t.g(&["update-ref", "refs/holds/s1", "HEAD"]);
+        let before = head(&t);
+        let held = |sid: &str| hold_exists(t.repo.path(), sid);
+        let flush_s1 = || {
+            flush_locked(
+                &t.git(),
+                t.repo.path(),
+                &session("s1"),
+                &live,
+                &held,
+                SystemTime::now(),
+            )
+            .unwrap()
+        };
+        let report = flush_s1();
+        assert_eq!((report.sha.as_deref(), report.committed.len()), (None, 0));
+        assert_eq!(head(&t), before, "nothing is committed");
+        assert_eq!(file_text(&t, "s1").as_deref(), Some(records.as_str()));
+
+        // The hold gone, the same call commits the chain.
+        t.g(&["update-ref", "-d", "refs/holds/s1"]);
+        let report = flush_s1();
+        assert_eq!(report.committed, vec![A.to_string()]);
+        assert_eq!(file_text(&t, "s1"), None);
+    }
+
     // mutation: commit the chain once per session file, or leave the other session's records.
     #[test]
     fn a_chain_held_in_two_session_files_is_committed_once_with_a_co_author_and_leaves_neither_file(

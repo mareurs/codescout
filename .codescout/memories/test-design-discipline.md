@@ -254,7 +254,9 @@ TDD cycle, so this shape is common rather than exotic — which is why it needs 
 than an instinct.
 
 **Rule: if a new test never showed a red you can attribute to behaviour, break the thing it
-claims to guard and watch it fail.** One mutation, once, before you call it evidence.
+claims to guard and watch it fail.** One mutation, once, before you call it evidence. Then read
+**which assertion fired**, not only that one did: arms that fire apart are two properties, and two
+assertions that always fire together are one.
 
 Measured 2026-08-29 (`bug-fix-session-log:W-73`). `guard_stale_binary`'s wiring test would have
 shipped looking like proof: the policy unit tests (`Some(true)` refuses, `Some(false)`/`None`

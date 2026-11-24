@@ -22,7 +22,8 @@ The first project activated in a session is home; any other is foreign. `read_on
 to false at home and true elsewhere, and an explicit value wins at either. A read-only
 refusal names `ack="@ack_…"`: replay the refused call with it to make that one write.
 
-Activation is process-wide, so after activating a foreign root, activate home again before
+Activation is per MCP server process: one process serves one client session and its subagents,
+and a peer session runs its own. After activating a foreign root, activate home again before
 the turn ends.
 
 ## Path-relative annotation

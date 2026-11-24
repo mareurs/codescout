@@ -279,7 +279,8 @@ mode. An unbatched `commit: new-entries` add commits on the worktree's branch. A
 `commit: batched` box records in that worktree's own state folder
 (`.codescout/box/state/batched/`), and a flush there commits on the worktree's branch. A pending
 entry is not in that branch until the flush: run `codescout box flush` before you merge that
-branch.
+branch. Only `codescout box` records: the MCP `memory` tool writes the entry file and commits
+nothing.
 
 ## Archiving / Moving Trackers
 <!-- serves: doc.move, doc.delete -->

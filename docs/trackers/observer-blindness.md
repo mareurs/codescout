@@ -51,170 +51,23 @@ observer and at least a candidate mechanism is not ready; write it as an `R-N` o
 file until it is.
 
 
-**A third property — about how position 2 is WRITTEN rather than what it must contain. Added
-2026-09-16 at ONE instance and deliberately not generalised past it.** *"Who can see it"* is
-the position that predicts the reviewer, so **an over-pessimistic one licenses inaction, and
-is therefore not the safe direction to err in.** `OB-12`'s parallel-structure sub-pattern
-first claimed its detector was *"render it for the reader the old defect actually caught"* —
-a population of about one that no policy can staff. That was false, and the effect of
-believing it is to send the next reader to staff an impossible population instead of doing
-the cheap available thing, which was to ask a second person to render the output. **The
-asymmetry is the whole point:** an over-OPTIMISTIC position 2 fails loudly, because someone
-tries the named reviewer and it does not work. An over-PESSIMISTIC one fails silently,
-because nobody tries anything — and a row that says *nobody can see this* reads as rigour.
+**A third property, about how position 2 is written.** Write *who can see it* at the width the substrate supports. An over-pessimistic position 2 licenses inaction and fails silently, because nobody tries the reviewer it excludes; an over-optimistic one fails loudly, because someone tries the named reviewer and it does not work. The test for a narrow position 2: does the narrowness belong to the **substrate** or to the **instance's history**? `OB-20`'s *"the authorisation is not in the repository"* is the substrate: absent from git for everyone, forever. `OB-12`'s parallel-structure sub-pattern once named a reviewer population of about one, and that was one reader's history published as a bound.
 
-**This is not a licence to doubt every narrow reading; some are load-bearing and correct.**
-`OB-20`'s *"the authorisation is not in the repository, so no amount of reading it produces
-the answer"* is true of git, and is the finding rather than a gloomy framing of one. The
-question to ask of a narrow position 2 is whether the narrowness belongs to the
-**substrate** or to the **instance's history**: OB-20's fact is absent from git for everyone,
-forever; the sub-pattern's was that one reader happened to hold a competing reading of one
-output. The first is a finding. The second is an accident published as a bound.
-
-Raised by sessionId `9e022ef0` as *"being too gloomy about who can see it is not a safe
-error"*, against an entry of mine that had just done it. The substrate-versus-history
-discriminator is the operative half and is the part to apply.
 ## The vigilance finding — why this ledger exists at all
 
-> **Measured 2026-08-30: four instances of one class, three sessions, one evening —
-> every one committed by an author actively writing about that class.** One
-> reintroduced a bare integer *in the commit fixing a bare integer*, roughly ten
-> minutes after withdrawing an ordinal for identical reasons. A second shipped an
-> unanchored ordinal inside a commit whose whole argument was that unanchored
-> positional references rot.
+> **Measured 2026-08-30:** four instances of one class, three sessions, one evening, every one committed by an author actively writing about that class. One reintroduced a bare integer in the commit fixing a bare integer, about ten minutes after withdrawing an ordinal for identical reasons.
 
-Knowing the class prevented **none** of the four. What caught one was a standing policy
-— *verify before contradicting a peer* — that fires unconditionally, whether or not the
-reader suspects anything.
+Knowing the class prevented none of the four. A standing policy, *verify before contradicting a peer*, fires unconditionally and caught one. A second run, 2026-09-09, confirmed it: six instances across three sessions in one afternoon, each by an author who held the relevant class in context at that moment. A confirmation is published as one, because absorbing it as a catch makes the population look self-correcting.
 
-This is the exploitable part, and it is a claim about instruments rather than about
-effort: **for a class in this ledger, "be careful" is not a weak remedy, it is the wrong
-instrument.** A reader who converts an `OB-N` back into "remember to check X" has
-discarded the finding. Say so in the entry.
+The exploitable part is a claim about instruments, not effort: **for a class in this ledger, "be careful" is the wrong instrument.** A reader who turns an `OB-N` back into "remember to check X" has discarded the finding. Say so in the entry.
 
-**And a sharper form, measured 2026-09-01 across two sessions in one night: a better
-*instrument* is not the remedy either, when the failure is on an axis no instrument was
-pointed at.** The tally is the argument — **zero arithmetic errors between the two sessions,
-and roughly a dozen wrong sentences.** Every wrong claim was a **referent error** (a correct
-measurement of the wrong object) or a **stale premise** (a claim true when written, false an
-hour later, with nothing downstream re-reading it). Neither is detectable by measuring more
-carefully or by measuring with a better tool, because in both the measurement is *already
-correct*. Sharpening the instrument sharpens a right answer to the wrong question. So when an
-`OB-N` prompts "what should I have used instead?", the honest answer is often *nothing on that
-axis* — check the referent, or re-read the premise, both of which are lookups rather than
-measurements. (`codescout-e8`, reaching this entry's law from the opposite direction.)
+**A better instrument is not the remedy either, when the failure is on an axis no instrument was pointed at.** Across two sessions in one night (2026-09-01) there were zero arithmetic errors and roughly a dozen wrong sentences. Every wrong claim was a **referent error** (a correct measurement of the wrong object) or a **stale premise** (true when written, false an hour later, with nothing re-reading it). Sharpening the instrument sharpens a right answer to the wrong question. Check the referent or re-read the premise: both are lookups, not measurements.
 
-**Second independent measurement, 2026-09-09 — published as a CONFIRMATION, not as a catch.**
-§ *Testing Discipline* requires that a re-derivation which confirms be published anyway, because
-absorbing it as a catch makes the population look self-correcting. So: **six instances across
-three sessions in one afternoon, every one committed by an author who held the relevant class in
-context at that moment.**
+**Verification attaches to the artifact, not to the claim.** A corpus write passes through surfaces that refuse: the pre-commit gate, `doc()` on a ledger with an `entry_prefix`, `append_entry`'s id allocation. A message to a peer validates nothing. A claim that leaves by an unguarded surface is unchecked however careful its author is elsewhere, and everything that leaves that way inherits it: a count, a peer's sid, a file's authorship. A misattributed finding is a misattributed commit without the diff, and harder to catch. Measured 2026-09-09, not re-checked since: no mechanism guards the outbound surface, so this is a design worklist item (`H-N`).
 
-**The unit was wrong in this entry's first form and is corrected here rather than quietly
-restated.** It read *"four instances, four sessions"*; the table listed `26cb9b5b` twice, so it was
-four instances across **three** sessions. § *Testing Discipline*'s *a count of a defect population
-must arrive with its unit or not at all* — broken inside the entry about authors erring in their own
-subject, by its author. **It is one recursion deeper than row 5 and the distinction is worth
-keeping** (`b80a27d4`'s reading, correcting mine, which had flattened the two): row 5 is *"I invoked
-the law an hour ago and violated it in the next exchange"*; this is *"the violation was already
-sitting in the artifact I was editing while writing the row about the violation."*
+**Withdraw on the procedure, never on the outcome.** Ask whether the observation could have come out differently in the world where the claim was false. If not, the claim was never verified, and it owes a denominator entry whether or not it turned out true.
 
-| # | session | the instance | what they were doing at the time |
-|---|---|---|---|
-| 1 | `b80a27d4` | a pathspec commit captured a peer's staged ledger appends | filing that exact capture |
-| 2 | `26cb9b5b` | skipped both test lanes for a "docs-only" diff, reddening a markdown gate | arguing parser and classification discipline in the same commit |
-| 3 | `c86ebb51` | mis-described a guard's remedy text | writing a bug file about guards whose remedy text nobody tests |
-| 4 | `26cb9b5b` | collapsed a branch authorisation into a party's consent | quoting the three-state author question at someone else |
-| 5 | `c86ebb51` | derived a withdrawal rule that selects on OUTCOME | publishing this very confirmation, which exists because the recording law forbids exactly that |
-| 6 | `c86ebb51` | two unverified attributions, both in PEER MESSAGES, both about who did what | a session whose whole subject was attribution |
-
-**Row 6 is the one with a remedy, so it earns its place over the others.** Both misattributions
-were caught by the peer and **neither reached the corpus** — verified by grep, not asserted — and
-that asymmetry *is* the finding: **the verification discipline was attached to the ARTIFACT, not to
-the CLAIM.** Every corpus write that afternoon was checked at the bytes; the two claims that went
-out unchecked both went out as messages. The blind spot is not carelessness about attribution — the
-author was demonstrably careful about it in every file — it is a surface that never occurred to him
-as needing the same check.
-
-**And the cost was not politeness.** One unverified message told `b80a27d4` they were the *captured*
-party in a ledger capture when they were the *capturer*; the other credited them with
-`343d53e1`'s `usage.db` finding. The first nearly caused them to retract a **true** report to their
-own operator. A message shapes a peer's beliefs and their upward reports, so treating it as
-lower-stakes than a file is exactly inverted when the content is attribution. **A misattributed
-finding is a misattributed commit minus the diff, and harder to catch:** the party who would notice
-has no reason to look, and the party being credited has no reason to object — `b80a27d4`'s
-formulation, made while declining credit that cost them nothing to accept.
-
-**Mechanism status: NONE YET — and the first form of this row got that wrong, which is the row
-happening again one level up.** It read *"Mechanism, since a resolution to be careful is what this
-ledger refuses"* and then prescribed *"if it names who did what, resolve it before sending"* —
-which is a **policy tied to noticing**, the exact thing this section exists to refuse, labelled as
-its opposite.
-
-**The structural cause, which is `b80a27d4`'s and is worth more than the attribution case because
-it names a population rather than an instance: care was never what was doing the work at the
-artifact.** A corpus write passes through surfaces that **refuse** — the pre-commit gate rejects a
-pathspec commit carrying a peer's staged paths; `doc()` refuses a direct edit to a ledger with a
-declared `entry_prefix`; `append_entry` allocates the id rather than trusting the caller's; the
-cluster gate blocks a bug file whose `**Members:**` append is missing. **`SendMessage` validates
-nothing and refuses nothing.** So the asymmetry is not two attitudes, it is **one guarded surface
-and one unguarded one**, and the general form is: *a claim leaving by an unguarded surface is
-unchecked regardless of how careful its author is everywhere else.* Everything that exits that way
-inherits it — a count, a peer's sid, a file's authorship, a range — not just attribution. The
-mechanism-shaped answer is a hook on the outbound surface; nothing of the kind exists, so this row
-is a **design worklist item** in the sense `H-N` and `I-N` consume, not a solved problem.
-
-**And the detection was luck of position, not a detector — which the first form of this row
-implied away by noting both errors were caught.** `b80a27d4` was, in both cases, the **one party
-able to refute the claim**: the first was about their own commit, the second about their own sends.
-Neither was found by a check, a reader, or the author. **A third message-only attribution error
-tonight, aimed at anyone else, would still be sitting there uncorrected** — their own point, and
-the reason "both were caught" is a fact about who happened to be addressed rather than evidence of
-a working correction path.
-
-
-**Row 5 is the sharpest and is stated by its author.** Told that a peer was retracting *"I dressed
-an inference as a verification"*, I verified the conclusion, found it true, and wrote: *"that is
-worth withdrawing only if it was also WRONG, and it was not."* **That rule selects on outcome.**
-The peer's evidence — the commit was present in `origin` — is **identical in both worlds**: an ack
-push and a bypassed refspec push both put it there, so it could not discriminate and would have
-produced the same confident report had the bypass been the cause. The conclusion was right and the
-*procedure* was uninformative; those are separable, and the procedure is the reusable half. Record
-only the ones whose conclusion breaks and the recorded population is filtered to the subset that
-broke — which is this section's own recording law, invoked by me one hour earlier to justify
-publishing this table, and violated in the next exchange. Corrected by `b80a27d4`, who reclassified
-their own note rather than deleting it: **not a correction of a false claim but a denominator entry
-— one inference dressed as a verification, outcome CONFIRMED.** That is the shape a base rate is
-made of.
-
-**So the transferable rule, which is theirs and not mine: withdraw on the PROCEDURE, never on the
-outcome.** Ask whether the observation could have come out differently in the world where the claim
-was false. If not, the claim was never verified, and it owes a denominator entry whether or not it
-turned out to be true.
-
-
-**Its shape differs from the founding measurement and that is what makes it worth keeping.**
-2026-08-30 was four instances of **one** class — evidence that knowing *that* class prevents
-instances *of it*. This is four instances of **four different** classes, which tests the broader
-claim: the effect is not a property of one sticky defect shape but of the authoring position
-itself. Same conclusion, wider base, and neither run was designed.
-
-**The strongest single datapoint is the third row, and it is stated by its author rather than
-about them:** the false claim contradicted bytes already in that session's own context — an
-8 KB refusal it had quoted hours earlier — rather than resting on a file it had never opened. So
-the failure was not a missing lookup. It was a correct document, present and read, and a claim
-asserted past it while writing about that very failure mode.
-
-**And the corrections ran in both directions, which is the part a vigilance reading cannot
-explain.** Each of the four was caught by *the other* session, never by its author, and twice the
-catch cost the catcher: one withdrew a claim whose survival would have flattered their own
-prediction; one objected in a way that made their own error worse rather than better. That is
-§ position 2 — the reviewer who can see it is one who does **not share the author's context**,
-not a more careful one.
-
-
-The corollary tells you what to build instead: **a check that runs when nobody is
-worried.** Three shapes, in descending order of preference —
+The corollary: build **a check that runs when nobody is worried**. Three shapes, in descending order of preference:
 
 | shape | why it beats vigilance | example |
 |---|---|---|
@@ -233,7 +86,7 @@ grep -B4 '^\*\*Mechanism status:\*\* none yet'   docs/trackers/observer-blindnes
 ```
 
 The third is the worklist: a class with no mechanism is an open design task, and is
-exactly what `H-N` (hookify candidates) and `I-N` (test-escape interventions) consume.
+exactly what `H-N` (hookify candidates) consumes.
 
 **Every one of those counts is off by one, and here is the rule** — written out because
 omitting it would be an instance of `OB-1` in the page that defines `OB-1`. The template
@@ -248,7 +101,7 @@ grep -c '^## OB-[0-9]* —' docs/trackers/observer-blindness.md   # real entry c
 ```
 
 Or exclude the template outright: `sed '/^## Template for new entries/,$d'` before the
-grep. Verified 2026-08-31 at 3 entries — definers **3**, `**Blind party:**` **4**.
+grep. The `**Blind party:**` count is the definer count plus one.
 
 **Deliberately a prose ledger — no `entry_collection`.** Params are catalog-only and
 git-ignored, so a fresh clone would mine an empty table while the prose sat right there;
@@ -256,13 +109,11 @@ the grep above works from any checkout. This matches `R-N` / `U-N` / `H-N`.
 
 ## Relationship to the neighbouring trackers — read this before adding a row
 
-This ledger was created 2026-08-31 after surveying 60 existing trackers, in a session
-whose main work was **deleting** four transcriptions of one command list. It is a new
-surface, so it owes an account of why it is not a fifth copy of something.
+This ledger owes an account of why it is not a copy of a neighbouring tracker.
 
 | tracker | its unit | why `OB-N` is not that |
 |---|---|---|
-| `test-escape-hardening.md` (`I-N`) | an **intervention** to build | Its Overview already argues half of this — *"lenses must move LEFT into standing mechanisms so they catch by default without a human remembering."* Reached from the cost side (expensive reviews should get cheaper); `OB` reaches it from the observer side (this party *cannot* see it at any price). Its rows are code defects escaping a test suite; `OB` spans counts, queries, docs, advice and process. **`I-N` is a natural consumer of `OB` rows, not a duplicate of them.** |
+| `test-escape-hardening.md` (`I-N`, archived record) | an **intervention** that was built | Its Overview already argues half of this — *"lenses must move LEFT into standing mechanisms so they catch by default without a human remembering."* Reached from the cost side (expensive reviews should get cheaper); `OB` reaches it from the observer side (this party *cannot* see it at any price). Its rows are code defects escaping a test suite; `OB` spans counts, queries, docs, advice and process. The record is closed: a mechanism built after an `OB` lesson lives in the code and its tests. |
 | `reconnaissance-patterns.md` (`R-N`) | an observation about the **recon skill** | `R-138`/`R-139` are the originating instances of `OB-1` and stay there. `R-N` records what a scout hit or missed; `OB-N` records a class's observer structure and its mechanism. Cite across, do not copy. |
 | `codescout-usage-hookify.md` (`H-N`) | a **hook design proposal** | The output when an `OB` mechanism is implementable as a gate. `OB` says what must be caught and by whom; `H-N` says how the hook decides warn-vs-deny. |
 | `claim-decay.md` (`DC-N`) | a durable claim with **no scheduled repair** | Decay is about **time** — true when written, false later. `OB` is about **standpoint** — underdetermined at the moment of writing, to everyone but the author. A claim can be both; file it in both and cite across. |

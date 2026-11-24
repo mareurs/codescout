@@ -19,15 +19,13 @@ snapshot_anchor: '| ID | Date | Reviewer | Author | Outcome | Fix | Bug | Cluste
 
 **What this holds:** one entry per defect or wrong claim that a reviewer **other than the author** caught. The reviewer might be Codex, an Opus review subagent or a human. For each: what the author had built or claimed, how the reviewer found it, what happened, and the lesson in a form that can be moved to where future work will read it.
 
-**Why it exists:** a correction recorded only in a review document, a bug file or a commit message is read once and then forgotten. Authors repeat defects their own context hides (`observer-blindness`, and the 2026-09-24 model-vs-context experiment, `docs/evals/review-model-vs-context-2026-09-24.md`). Here the lessons live in one queryable place, each with a named home and a promotion status. Distributing them later is then a filter, not a re-reading of the review documents.
+**Why it exists:** a correction recorded only in a review document, a bug file or a commit message is read once and then forgotten. Authors repeat defects their own context hides (`observer-blindness`; the measurement is `docs/evals/review-model-vs-context-2026-09-24.md`). Here the lessons live in one queryable place, each with a named home and a promotion status. Distributing them later is then a filter, not a re-reading of the review documents.
 
 **Boundaries:**
 - A catch the author made **themselves** is not a row here. That belongs in a session log (F-N or W-N).
 - A defect **class** goes to `observer-blindness` (OB-N) or `issue-clusters` (IC-N).
-- A **mechanism** built after a lesson goes to `test-escape-hardening` (I-N).
+- A **mechanism** built after a lesson lives in the code and its tests. The row's `fix` cites it.
 - A row here cites those ids; it does not replace them.
-
-**Seeded 2026-09-27** from the rule-tell local-classifier campaign (2026-09-24 to 2026-09-27): the Codex reviews and their bug files, and the Opus review of `phase1b/step5_gate.py`.
 
 ## How to distribute a lesson
 
@@ -454,6 +452,4 @@ Each entry below is condensed from its source document, which remains authoritat
 
 ## History
 
-### 2026-09-27 — created
-
-Created at the operator's request, after the phase-1b campaign stopped, from the campaign's reviews. The rows are seeded from the review documents and bug files, and cite them.
+New catches are written above this heading, at the end of § Catches.

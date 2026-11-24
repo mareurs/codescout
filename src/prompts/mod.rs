@@ -4259,6 +4259,10 @@ mod redesign_invariants {
             librarian.contains("run `codescout box flush` before you merge that branch"),
             "the librarian guide says a pending entry of a worktree is not in its branch until the flush"
             );
+        assert!(
+            librarian.contains("Only `codescout box` records: the MCP `memory` tool writes the entry file and commits nothing"),
+            "the librarian guide says the MCP route records nothing"
+            );
         let runtime = flat("librarian-runtime");
         assert!(
             runtime.contains("box writes there too, and a batched box records in that worktree's own state folder"),

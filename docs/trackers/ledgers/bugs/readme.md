@@ -59,6 +59,10 @@ The bugs of this repository. One entry per bug. An entry ends as `fixed`, `mitig
 
 Search first: `codescout box bugs find "<words>"`. Then `codescout box bugs add --title "..."`, and fill the sections of the template below. Bugs filed before 2026-11-22 are files in `docs/issues/`; `codescout doc find --kind bug` lists them, not the entries of this box.
 
+## Before you work a bug
+
+Reproduce the bug on `HEAD` before you read its **Fix** as guidance: the cause, scope and counts of a filing are hypotheses to re-derive. A regression test that cites a bug id in its name or doc comment pins the current behavior as intended; close the entry `wontfix` and name that test.
+
 ## How an entry ends
 
 A `fixed` or `mitigated` entry needs a `## Fix provenance` section with two bullets: `- **SHA:** <sha> (<branch>)` and `- **patch-id:** <id>` (`codescout box bugs provenance <entry> <sha>` writes both). With no commit at all, set `no_fix_commit` to the reason. Set `unverified` to what is not established; discharge it with CLEARED, REFUTED, RESOLVED or WITHDRAWN as its first word.
