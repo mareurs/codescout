@@ -4379,9 +4379,20 @@ mod tests {
             if actions.is_empty() {
                 continue;
             }
+            // The description ships in `tools/list` beside the ADVERTISED schema, so it owes
+            // an inventory of the advertised actions only; an action kept callable but hidden
+            // from the list (`advertised::DOC_HIDDEN`) is one the description must not teach.
+            // `long_docs()` serves the callable surface and still owes every action.
+            let advertised =
+                crate::librarian::advertised::advertised_schema(t.name(), schema.clone());
+            let listed: Vec<&str> = advertised
+                .pointer("/properties/action/enum")
+                .and_then(Value::as_array)
+                .map(|a| a.iter().filter_map(Value::as_str).collect())
+                .unwrap_or_default();
 
             let d = t.description();
-            let missing: Vec<&str> = actions
+            let missing: Vec<&str> = listed
                 .iter()
                 .copied()
                 .filter(|a| !names_action(d, a))
@@ -6780,6 +6791,11 @@ mod tests {
     /// 1_165 characters below the entry above; the `doc` schema 15_684 → 14_519, row
     /// 17_166 → 16_001; no other row moves. The constant is NOT lowered, for the reason given
     /// above.
+    /// 2026-11-24 (IRON LAW 7, prompt-hamsa A-55): the `doc` and `librarian` descriptions stop
+    /// restating their action enums (`doc`'s named nine hidden actions), and their long
+    /// parameter texts name the pattern (JSON Merge Patch, a MongoDB-style filter) in place
+    /// of explaining it. Measured: TOTAL 53_797 → 48_373 (headroom 9_201); `doc` 16_009 →
+    /// 12_931, `librarian` 10_227 → 8_417. Not lowered, for the same reason.
     // cap-class: NOT_A_CAP — test-only ratchet on the advertised tool surface; it bounds no runtime path
     const TOOL_SURFACE_CHAR_BUDGET: usize = 57_574;
 

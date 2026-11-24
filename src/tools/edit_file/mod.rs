@@ -496,12 +496,12 @@ impl Tool for EditFile {
                         "set": {
                             "type": "object",
                             "additionalProperties": true,
-                            "description": "Key → value pairs to set. Existing keys are updated in place; new keys are appended."
+                            "description": "Key → value pairs to set (upsert)."
                         },
                         "delete": {
                             "type": "array",
                             "items": { "type": "string" },
-                            "description": "Keys to remove from the block. Missing keys are silently ignored (idempotent)."
+                            "description": "Keys to remove; a missing key is ignored."
                         }
                     }
                 },
@@ -520,7 +520,7 @@ impl Tool for EditFile {
                             "at": { "type": "string", "enum": ["end-of-section", "after-heading-line"] },
                             "include_subsections": { "type": "boolean" }
                         },
-                        "description": "Either the text grammar (old_string+new_string) or the markdown grammar (heading+action) — not mixed within one edits[] call."
+                        "description": "A text item (old_string+new_string) or a markdown item (heading+action)."
                     },
                     "description": "Batch mode: array of edit operations applied atomically. Top-level new_string not used. Every item must use the same grammar (text or markdown)."
                 }
