@@ -481,9 +481,10 @@ pub(crate) const TWIN_READ_BY_PROGRAM: &str =
 /// A home is any document that holds one record or one subject: a document with no frontmatter, or
 /// frontmatter that parses, that is not a ledger and not a collection index. A ledger declares an
 /// `entry_prefix` (its `### ` headings are entries) or an augmentation (`expects_augmentation`, a
-/// flat tracker whose records live in its headings or table); a collection index has frontmatter
-/// `kind: collection` (shared by many writers). A box entry (`entry_kind`), a bug file and a spec
-/// are homes. No heading is read, since an entry document defines its own token in its title and a
+/// flat tracker whose records live in its headings or table), or is a `kind: tracker` document with
+/// at least two token-headed entry sections; a collection index has frontmatter `kind: collection`
+/// (shared by many writers). A box entry (`entry_kind`), a bug file and a spec are homes: headings
+/// are read only for a tracker, since an entry document defines its own token in its title and a
 /// spec names tokens in its headings. The `single_writer` flag is not read: it is a writer's
 /// habit, and the rule does not depend on it.
 pub(crate) fn twin_home_refusal(doc: &str, kind: &str) -> Option<&'static str> {
@@ -502,8 +503,14 @@ pub(crate) fn twin_home_refusal(doc: &str, kind: &str) -> Option<&'static str> {
                 crate::librarian::augmentation_sidecar::Declaration::Absent
             )
         });
+    // A flat tracker numbers its records in its headings (`## F-3 — …`): from two such headings the
+    // document is a ledger, read with the reader the derived index uses for entry sections. A spec,
+    // a bug file and a box entry name tokens too, so only `kind: tracker` counts.
+    let holds_entries = fm.as_ref().and_then(|fm| fm.kind.as_deref()) == Some("tracker")
+        && crate::librarian::tools::link_scan::extract::entry_sections(doc).len() >= 2;
     if !crate::librarian::catalog::augmentation::raw_declared_prefixes(fm.as_ref()).is_empty()
         || declares_augmentation
+        || holds_entries
     {
         return Some("not a single-writer document: a ledger");
     }
@@ -695,6 +702,77 @@ mod tests {
             let doc = format!("---\nkind: tracker\nexpects_augmentation: {off}\n---\n\n# T\n");
             assert_eq!(twin_home_refusal(&doc, "note"), None, "{off}");
         }
+    }
+
+    /// A flat tracker (`kind: tracker`) that holds two or more token-headed entry sections is a
+    /// ledger although it declares neither `entry_prefix` nor an augmentation. The shapes are those
+    /// of `local-onnx-embedding-session-log`, `bistriceanu/index` and `codex-pilot-checks`.
+    #[test]
+    fn a_flat_tracker_with_token_headed_entries_is_a_ledger() {
+        for (label, doc) in [
+            (
+                "session log",
+                "---\nid: '20e3e2dd94bc242e'\nkind: tracker\nstatus: done\ntitle: Session Log\n---\n\n# Session log\n\n## F-1 \u{2014} Guards correct\n\nbody\n\n## F-2 \u{2014} A guard whose operands defaulted\n",
+            ),
+            (
+                "external reports",
+                "---\nid: f370d00812848704\nkind: tracker\nstatus: active\n---\n\n## B-1 \u{2014} `force=true` is discarded\n\n### B-2 \u{2014} a nested one\n",
+            ),
+            (
+                "pilot checks",
+                "---\nkind: tracker\n---\n\n## T-1 \u{2014} Record the environment\n\n## T-2 \u{2014} Build a pilot binary\n\n## T-3 \u{2014} Make a throwaway project\n",
+            ),
+        ] {
+            assert_eq!(
+                twin_home_refusal(doc, "note"),
+                Some("not a single-writer document: a ledger"),
+                "{label}"
+            );
+        }
+    }
+
+    /// The same headings in a document that is not `kind: tracker` leave a home (a spec numbers its
+    /// decisions, an entry defines its own token in its title, a bug file names findings), and a
+    /// tracker with one such heading or none, or with the headings in a code fence, is a home.
+    #[test]
+    fn token_headings_make_a_ledger_of_a_tracker_only_and_only_from_two() {
+        for (label, doc) in [
+            (
+                "spec",
+                "---\nkind: spec\n---\n\n# C-1 \u{2014} Dedup\n\n### ADR-1 \u{2014} one\n\n### ADR-2 \u{2014} two\n\n### ADR-3 \u{2014} three\n\n### ADR-4 \u{2014} four\n",
+            ),
+            (
+                "bug file",
+                "---\nkind: bug\nstatus: open\n---\n\n## F-1 \u{2014} a\n\n## F-2 \u{2014} b\n",
+            ),
+            (
+                "box entry",
+                "---\nkind: entry\nentry_kind: finding\n---\n\n# F-7 \u{2014} one finding\n\n## F-8 \u{2014} a sub\n",
+            ),
+            (
+                "no kind",
+                "---\ntitle: x\n---\n\n## F-1 \u{2014} a\n\n## F-2 \u{2014} b\n",
+            ),
+            (
+                "tracker with one",
+                "---\nkind: tracker\n---\n\n## F-1 \u{2014} a\n\n## Notes\n",
+            ),
+            (
+                "tracker with none",
+                "---\nkind: tracker\n---\n\n## Plain\n",
+            ),
+            (
+                "tracker, headings in a fence",
+                "---\nkind: tracker\n---\n\n```\n## F-1 \u{2014} a\n\n## F-2 \u{2014} b\n```\n",
+            ),
+        ] {
+            assert_eq!(twin_home_refusal(doc, "note"), None, "{label}");
+        }
+        // An event section a note adds defines no token, so the document stays what it was.
+        let tracker = "---\nkind: tracker\n---\n\n## F-1 \u{2014} a\n";
+        let with_event =
+            splice_event(tracker, &note("ev-1", "F-2 \u{2014} looks like an entry")).unwrap();
+        assert_eq!(twin_home_refusal(&with_event, "note"), None);
     }
 
     /// A bug file, a spec, an entry document and a box entry stay homes even when they name an

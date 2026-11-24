@@ -84,11 +84,13 @@ the row and skips the line.
 
 An event is written as text when the document is a home: any document but a ledger or a
 collection index. A ledger declares `entry_prefix` or an augmentation
-(`expects_augmentation`, as a flat tracker does); a collection index has
+(`expects_augmentation`, as a flat tracker does), or is a `kind: tracker` document with two
+or more entry headings of the shape `## F-3 — title`; a collection index has
 `kind: collection`. A box entry, a bug file and a spec are homes, and the `single_writer`
 flag is not read. A live `event create` also writes no section into a document that code or
 a harness reads by its content: a file under a dot directory (`.codescout/`, `.github/`), a
-page of an mdBook, a root `CLAUDE.md` or `AGENTS.md`. The row is recorded all the same. The
+page of an mdBook, a root `CLAUDE.md` or `AGENTS.md`, a file that an `include_str!` of a
+Rust file of the checkout names. The row is recorded all the same. The
 kind must be `note`, `verdict`, `intent`, `reviewed` or `external_signal`.
 Each event is one section under a `## Events` heading at the end of the body:
 

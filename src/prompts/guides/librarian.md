@@ -212,10 +212,11 @@ A document that is not a ledger or a collection index also keeps its `note`, `ve
 `intent`, `reviewed` and `external_signal` events as text: one
 `### <kind> — <UTC time> — <author>` section each under a closing `## Events` heading. The
 text is written before the row, `text_twin` reports `written` or `skipped: <reason>`, and a
-failed text write records no row. A ledger (it declares `entry_prefix` or an augmentation, as
-a flat tracker does) and a collection index (`kind: collection`) keep the row only, and so
-does a document that code or a harness reads by content (a file under a dot directory, a page
-of an mdBook, a root `CLAUDE.md` or `AGENTS.md`).
+failed text write records no row. A ledger (it declares `entry_prefix` or an augmentation, or it is
+a `kind: tracker` document with two or more `## F-3 — …` entry headings) and a collection
+index (`kind: collection`) keep the row only, and so does a document that code or a harness
+reads by content (a file under a dot directory, a page of an mdBook, a root `CLAUDE.md` or
+`AGENTS.md`, a file that an `include_str!` names).
 
 Body forensics: on a checkout that has not opted in, every body write records a
 `field_patch` event (`prev_bytes`, `new_bytes`, `edits_count`, `mode`, `forced`,
