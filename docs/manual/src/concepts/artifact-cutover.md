@@ -655,10 +655,10 @@ checkout's row. A body write records no `field_patch` event. Every `doc` write h
 checkout write lock, `.codescout/checkout.lock`, for the whole call.
 
 Typed events, links, `params` and citations keep old-catalog rows, made on demand; `append_entry`
-allocates its id from the file. A typed write in a linked worktree forks the main checkout's row
-and `merge_worktree` folds it. From a worktree, `params`, `commit_refresh` and an entry-prefix
-claim of `update` are refused; the main checkout applies them to the document's existing row and
-refuses when it has none.
+allocates its id from the file. A write of events, links or citations in a linked worktree forks
+the main checkout's row and `merge_worktree` folds it. A worktree refuses `params` (any action),
+`commit_refresh` and an entry-prefix claim; in the main checkout `update` applies them only to an
+existing row.
 
 Once every checkout of a repository's umbrellas has opted in, its rows are not kept: `reindex`
 skips its old phase (`old_phase_skipped`), `create` writes no row unless `augment` is set, and
