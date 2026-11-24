@@ -3,6 +3,7 @@
 //! A `.hidden/` folder of a box is never committed; the repository's `.gitignore` says so, and git
 //! is the judge of whether it does.
 
+use std::collections::HashSet;
 use std::io::Write;
 use std::path::{Path, PathBuf};
 
@@ -673,27 +674,127 @@ pub(super) struct FileReport {
     pub notes: Vec<String>,
 }
 
-/// The links of an entry body to files of the box folder `dir`, as `files/<key>/…` or
-/// `.hidden/<key>/…` (relative to the box folder), in order, each once. A link is a run of text
-/// that ends at whitespace, `(`, `)`, `[`, `]`, `<`, `>`, a quote or a backtick, with trailing `.`,
-/// `,` and `;` stripped; it begins with `files/` or `.hidden/`, or with `<dir>/files/` or
-/// `<dir>/.hidden/`, and names a path of at least a key and a file name below it, with no `..`.
-/// Anything else (`profiles/…`, `other/files/…`, `files/<key>` alone) is not a link.
-fn links_of(text: &str, dir: &str) -> Vec<String> {
+/// More words joined onto a link that is not on disk, for a name with spaces.
+const JOINED_WORDS: usize = 5;
+
+fn is_delimiter(c: char) -> bool {
+    matches!(c, '(' | ')' | '[' | ']' | '<' | '>' | '"' | '\'' | '`')
+}
+
+/// `token` without trailing `. , ; : ? ! *` and without a `:<digits>` line suffix.
+fn strip_tail(token: &str) -> &str {
+    const TAIL: [char; 7] = ['.', ',', ';', ':', '?', '!', '*'];
+    let t = token.trim_end_matches(TAIL);
+    let digits = t.len() - t.trim_end_matches(|c: char| c.is_ascii_digit()).len();
+    match t[..t.len() - digits].strip_suffix(':') {
+        Some(head) if digits > 0 => head.trim_end_matches(TAIL),
+        _ => t,
+    }
+}
+
+fn percent_decoded(s: &str) -> String {
+    let b = s.as_bytes();
+    let mut out = Vec::with_capacity(b.len());
+    let mut i = 0;
+    while i < b.len() {
+        let hex = b
+            .get(i + 1..i + 3)
+            .and_then(|h| std::str::from_utf8(h).ok());
+        match (b[i], hex.and_then(|h| u8::from_str_radix(h, 16).ok())) {
+            (b'%', Some(byte)) => {
+                out.push(byte);
+                i += 3;
+            }
+            (c, _) => {
+                out.push(c);
+                i += 1;
+            }
+        }
+    }
+    String::from_utf8_lossy(&out).into_owned()
+}
+
+/// The destinations of the markdown links `[text](dest)` and `[text](<dest>)` of `text`, percent
+/// decoded, and `text` with each destination blanked. The angle form may hold spaces.
+fn markdown_dests(text: &str) -> (Vec<String>, String) {
+    let (mut dests, mut rest_text, mut rest) = (Vec::new(), String::new(), text);
+    while let Some(i) = rest.find("](") {
+        rest_text.push_str(&rest[..i + 2]);
+        let after = &rest[i + 2..];
+        let (dest, used) = match after.strip_prefix('<') {
+            Some(a) => a.find('>').map_or(("", 0), |j| (&a[..j], j + 2)),
+            None => {
+                let j = after
+                    .find(|c: char| c.is_whitespace() || c == ')')
+                    .unwrap_or(after.len());
+                (&after[..j], j)
+            }
+        };
+        dests.push(percent_decoded(dest));
+        rest_text.push_str(&" ".repeat(used));
+        rest = &after[used..];
+    }
+    rest_text.push_str(rest);
+    (dests, rest_text)
+}
+
+/// The links of an entry body that name no file on disk, as `files/<key>/…` or `.hidden/<key>/…`
+/// (relative to the box folder `base`, whose repo-relative path is `dir`), each once.
+///
+/// A link is the destination of a markdown link (taken whole, `<…>` may hold spaces, `%20` decoded),
+/// or a run of text that ends at whitespace, `( ) [ ] < >`, a quote or a backtick. Trailing
+/// `. , ; : ? ! *` and a `:<digits>` suffix are stripped. It begins with `files/` or `.hidden/` (or
+/// `<dir>/files/`, `<dir>/.hidden/`), its second segment is the key of an entry of this box (`keys`),
+/// a third names a path below it, and no segment is empty or `..`; a token with `* { }` or `…` is a
+/// pattern and not a link. When the token is not on disk, up to [`JOINED_WORDS`] following words are
+/// joined onto it (a name with spaces, as `show` prints it) and the link stands if any such name
+/// exists. Anything else (`profiles/…`, `other/files/…`, `files/<key>` alone, a key of no entry) is
+/// not a link.
+fn unresolved_links(text: &str, dir: &str, keys: &HashSet<String>, base: &Path) -> Vec<String> {
     let prefix = format!("{}/", dir.trim_matches('/'));
-    let mut out: Vec<String> = Vec::new();
-    let tokens = text.split(|c: char| {
-        c.is_whitespace() || matches!(c, '(' | ')' | '[' | ']' | '<' | '>' | '"' | '\'' | '`')
-    });
-    for token in tokens {
-        let token = token.trim_end_matches(['.', ',', ';']);
-        let rel = token.strip_prefix(&prefix).unwrap_or(token);
+    let rel_of = |t: &str| {
+        strip_tail(t)
+            .strip_prefix(&prefix)
+            .map_or_else(|| strip_tail(t).to_string(), str::to_string)
+    };
+    let is_link = |rel: &str| {
         let segs: Vec<&str> = rel.split('/').collect();
-        let named = segs.len() >= 3
+        segs.len() >= 3
             && [FILES_DIR, HIDDEN_DIR].contains(&segs[0])
-            && segs.iter().all(|s| !s.is_empty() && *s != "..");
-        if named && !out.iter().any(|l| l == rel) {
-            out.push(rel.to_string());
+            && keys.contains(segs[1])
+            && segs.iter().all(|s| !s.is_empty() && *s != "..")
+            && !rel.contains(['*', '{', '}', '…'])
+    };
+    let (dests, rest) = markdown_dests(text);
+    let words: Vec<&str> = rest.split_whitespace().collect();
+    let mut found: Vec<(String, Vec<String>)> = dests.iter().map(|d| (rel_of(d), vec![])).collect();
+    for (i, word) in words.iter().enumerate() {
+        let pieces: Vec<&str> = word.split(is_delimiter).collect();
+        for (n, piece) in pieces.iter().enumerate() {
+            let mut joined = Vec::new();
+            if n + 1 == pieces.len() {
+                let mut name = piece.to_string();
+                for follower in words.iter().skip(i + 1).take(JOINED_WORDS) {
+                    let head = follower.split(is_delimiter).next().unwrap_or("");
+                    name = format!("{name} {head}");
+                    joined.push(rel_of(&name));
+                    if head.len() < follower.len() {
+                        break;
+                    }
+                }
+            }
+            found.push((rel_of(piece), joined));
+        }
+    }
+    let mut out: Vec<String> = Vec::new();
+    for (rel, joined) in found {
+        let on_disk = |r: &str| base.join(r).exists();
+        if is_link(&rel)
+            && !on_disk(&rel)
+            && !joined.iter().any(|j| on_disk(j))
+            && !out.contains(&rel)
+        {
+            out.push(rel);
         }
     }
     out
@@ -712,13 +813,14 @@ pub(super) fn file_report(root: &Path, loaded: &LoadedCollection) -> FileReport 
     let base = root.join(dir);
     let mut report = FileReport::default();
     let node = loaded.node();
+    let keys: HashSet<String> = node.entries.iter().map(|e| e.key.to_string()).collect();
 
     if let Ok(read) = std::fs::read_dir(base.join(FILES_DIR)) {
         let mut orphans: Vec<String> = read
             .flatten()
             .filter(|e| std::fs::metadata(e.path()).is_ok_and(|m| m.is_dir()))
             .filter_map(|e| e.file_name().into_string().ok())
-            .filter(|name| !node.entries.iter().any(|e| e.key.to_string() == *name))
+            .filter(|name| !keys.contains(name))
             .collect();
         orphans.sort();
         report.findings.extend(orphans.into_iter().map(|name| {
@@ -735,7 +837,9 @@ pub(super) fn file_report(root: &Path, loaded: &LoadedCollection) -> FileReport 
                 let p = e.path();
                 if e.file_type().is_ok_and(|k| k.is_dir()) {
                     stack.push(p);
-                } else if let Ok(m) = std::fs::metadata(&p) {
+                } else if let Ok(m) = e.metadata() {
+                    // `metadata` of a directory entry does not follow a link: git commits a link as a
+                    // small blob, so a link is never a big committed file.
                     if m.is_file() && m.len() > BIG_FILE_BYTES {
                         if let Ok(below) = p.strip_prefix(&base) {
                             big.push((below.to_string_lossy().replace('\\', "/"), m.len()));
@@ -761,10 +865,7 @@ pub(super) fn file_report(root: &Path, loaded: &LoadedCollection) -> FileReport 
         let Ok(text) = std::fs::read_to_string(root.join(&entry.rel_path)) else {
             continue;
         };
-        for link in links_of(&text, dir) {
-            if base.join(&link).exists() {
-                continue;
-            }
+        for link in unresolved_links(&text, dir, &keys, &base) {
             if link.starts_with(HIDDEN_DIR) {
                 report.notes.push(format!(
                     "{}: links {link}, which is not on this machine",

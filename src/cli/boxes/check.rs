@@ -287,7 +287,7 @@ pub fn findings(root: &Path, key: &str) -> Result<Findings> {
         notes,
         tag_drift,
         files: file_report.findings,
-        })
+    })
 }
 
 /// What the root check adds to the findings of the ledger `runtime`: more lists of findings, notes
@@ -502,19 +502,19 @@ pub(super) fn check_with(
             }),
             Some(e) => {
                 let own = json!({
-                "scope": f.scope,
-                "problems": f.problems,
-                "log_disagreements": f.log_disagreements,
-                "shadowed": f.shadowed,
-                "unread": unread_json(&f.unread),
-                "supersedes_target_live": f.supersedes_target_live,
-                "suspect": f.suspect,
-                "readme_over_budget": readme_over_budget,
-                "reserved_key": f.reserved_key,
-                "tag_drift": f.tag_drift,
-                "promoted_without_target": f.promoted_without_target,
-                "files": f.files,
-                "notes": f.notes,
+                    "scope": f.scope,
+                    "problems": f.problems,
+                    "log_disagreements": f.log_disagreements,
+                    "shadowed": f.shadowed,
+                    "unread": unread_json(&f.unread),
+                    "supersedes_target_live": f.supersedes_target_live,
+                    "suspect": f.suspect,
+                    "readme_over_budget": readme_over_budget,
+                    "reserved_key": f.reserved_key,
+                    "tag_drift": f.tag_drift,
+                    "promoted_without_target": f.promoted_without_target,
+                    "files": f.files,
+                    "notes": f.notes,
                 });
                 let mut object = serde_json::Map::new();
                 object.insert("shown".to_string(), json!(true));
@@ -1407,6 +1407,117 @@ mod tests {
         let (text, o) = r.check(false);
         assert_eq!(o.code, 0, "{text}");
         assert!(text.contains("no findings."), "{text}");
+    }
+
+    /// `check` of the box `l` with an open entry `a` whose body is `body`, and the files `files`
+    /// (paths below the box folder) on disk.
+    fn link_check(body: &str, files: &[&str]) -> (String, Outcome) {
+        let r = file_repo();
+        ignore_hidden_line(&r);
+        body_entry(&r, "a", "open", body);
+        for f in files {
+            r.write(&format!("{FILES_DIR_L}/{f}"), "x");
+        }
+        r.check(false)
+    }
+
+    fn assert_clean(body: &str, files: &[&str]) {
+        let (text, o) = link_check(body, files);
+        assert_eq!(o.code, 0, "{body:?}: {text}");
+        assert!(text.contains("no findings."), "{body:?}: {text}");
+    }
+
+    #[test]
+    fn a_link_to_a_name_with_spaces_is_found_by_its_words() {
+        assert_clean("see files/a/my file.pdf for it\n", &["files/a/my file.pdf"]);
+        let (text, o) = link_check("see files/a/my gone.pdf for it\n", &[]);
+        assert_eq!(o.code, 1, "{text}");
+        assert!(
+            text.contains("a.md: links files/a/my, which does not exist\n"),
+            "{text}"
+        );
+    }
+
+    #[test]
+    fn a_link_loses_a_trailing_colon_question_bang_and_line_number() {
+        for body in [
+            "files/a/d.pdf: it says\n",
+            "files/a/d.pdf? and\n",
+            "files/a/d.pdf! and\n",
+            "files/a/d.pdf:12 and\n",
+            "files/a/d.pdf:12.\n",
+            "**files/a/d.pdf**\n",
+        ] {
+            assert_clean(body, &["files/a/d.pdf"]);
+        }
+        let (text, o) = link_check("files/a/gone.py:12 here\n", &[]);
+        assert_eq!(o.code, 1, "{text}");
+        assert!(text.contains("links files/a/gone.py, which"), "{text}");
+    }
+
+    #[test]
+    fn a_markdown_destination_is_taken_whole_and_percent_decoded() {
+        assert_clean("[x](files/a/my%20file.pdf)\n", &["files/a/my file.pdf"]);
+        assert_clean(
+            "[x](<files/a/sp ace.pdf>) and more\n",
+            &["files/a/sp ace.pdf"],
+        );
+        let (text, o) = link_check("[x](<files/a/no such.pdf>) and more\n", &[]);
+        assert_eq!(o.code, 1, "{text}");
+        assert!(
+            text.contains("links files/a/no such.pdf, which does not exist\n"),
+            "{text}"
+        );
+    }
+
+    #[test]
+    fn a_placeholder_pattern_or_a_key_of_no_entry_is_not_a_link() {
+        for body in [
+            "files/KEY/x.py\n",
+            "files/{key}/x.py\n",
+            "files/a/*.png\n",
+            "files/a/\u{2026}\n",
+            "files/other/x.py\n",
+            ".hidden/other/x.log\n",
+        ] {
+            assert_clean(body, &[]);
+        }
+    }
+
+    #[test]
+    fn a_broken_link_of_a_real_key_is_a_finding_and_a_hidden_one_a_note() {
+        let (text, o) = link_check("files/a/gone.pdf and .hidden/a/gone.log\n", &[]);
+        assert_eq!(o.code, 1, "{text}");
+        assert!(
+            text.contains(&format!(
+                "- {FILES_DIR_L}/a.md: links files/a/gone.pdf, which does not exist\n"
+            )),
+            "{text}"
+        );
+        assert!(
+            text.contains(&format!(
+                "- {FILES_DIR_L}/a.md: links .hidden/a/gone.log, which is not on this machine\n"
+            )),
+            "{text}"
+        );
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn a_symlink_in_files_is_not_a_committed_big_file() {
+        let r = file_repo();
+        body_entry(&r, "a", "open", "text\n");
+        let big = r.0.path().join("target-of-link.bin");
+        std::fs::File::create(&big)
+            .unwrap()
+            .set_len(6 * 1024 * 1024)
+            .unwrap();
+        let link = r.0.path().join(FILES_DIR_L).join("files/a/link.bin");
+        std::fs::create_dir_all(link.parent().unwrap()).unwrap();
+        std::os::unix::fs::symlink(&big, &link).unwrap();
+        let (text, o) = r.check(false);
+        assert_eq!(o.code, 0, "{text}");
+        assert!(!text.contains("committed"), "{text}");
     }
 
     #[test]
