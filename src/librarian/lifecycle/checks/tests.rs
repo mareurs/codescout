@@ -130,6 +130,59 @@ fn an_event_section_in_a_box_entry_adds_no_box_check_problem() {
     assert_eq!(f_after, f_before, "the box checks give the same problems");
 }
 
+/// An event that names a CLOSED target (its `**Mutates:**` line) on an open box entry: the line is
+/// the event's own text, whose `mutates` column holds the target, so it is no forward relation
+/// of the entry and `cited_target_closed` stays quiet, as the derived index does.
+#[test]
+fn an_event_naming_a_closed_target_adds_no_cited_target_closed_to_a_box_entry() {
+    use crate::librarian::catalog::event_text::{splice_event, EventText};
+
+    const README: &str = "---\ntitle: R\nentry_kinds: [finding]\nstatuses: {open: open, fixed: terminal}\ninitial_status: open\nreview_every: 30d\n---\n";
+    const PATH: &str = "docs/trackers/ledgers/r/2026-10-01-a-finding.md";
+    let before_text = "---\nkind: entry\nentry_kind: finding\ntitle: A finding\nstatus: open\nstatus_since: 2026-10-01\ncreated: 2026-10-01\nlog:\n- '2026-10-01 open created codescout:a'\n---\n\nBody.\n";
+    let event = EventText {
+        id: "ev-1".to_owned(),
+        kind: "note".to_owned(),
+        created_at_ms: 1_794_637_800_000,
+        author: Some("alice".to_owned()),
+        anchor_commit: None,
+        head_commit: None,
+        parent: None,
+        resolves: None,
+        source: None,
+        mutates: vec!["[[2026-10-05-the-bug]]".to_owned()],
+        payload: serde_json::json!({ "text": "touches the bug" }),
+    };
+    let after_text = splice_event(before_text, &event).unwrap();
+    assert!(after_text.contains("**Mutates:** [[2026-10-05-the-bug]]"));
+
+    let build = |text: &str| {
+        LifecycleTree::build(vec![
+            doc("docs/trackers/ledgers/r/readme.md", README),
+            doc(PATH, text),
+            doc("docs/issues/2026-10-05-the-bug.md", BUG),
+        ])
+    };
+    let (before, after) = (build(before_text), build(&after_text));
+    assert_eq!(
+        after.collections[0].entries[0].relations, before.collections[0].entries[0].relations,
+        "the event's Mutates line is no relation of the entry"
+    );
+    assert!(before.collections[0].entries[0].relations.is_empty());
+    let policy = CheckPolicy::default();
+    let (f_before, f_after) = (
+        check(&before, today(), &policy),
+        check(&after, today(), &policy),
+    );
+    assert!(
+        !f_after
+            .iter()
+            .any(|x| matches!(x, Finding::CitedTargetClosed { .. })),
+        "{f_after:?}"
+    );
+    assert_eq!(f_after, f_before);
+}
+
 #[test]
 fn each_check_fires_on_its_case() {
     let f = check(&tree(), d("2026-11-11"), &CheckPolicy::default());

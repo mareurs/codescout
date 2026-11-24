@@ -28,7 +28,7 @@ use crate::librarian::lifecycle::anchor::{hash_text, target_text, AnchorTarget};
 use crate::librarian::lifecycle::checks::local_target;
 use crate::librarian::lifecycle::entry::{parse_entry, EntryMeta};
 use crate::librarian::lifecycle::layout::{place, Placement, TRACKERS_DIR};
-use crate::librarian::lifecycle::relations::{relations, Relation};
+use crate::librarian::lifecycle::relations::{relations_outside_events, Relation};
 use crate::librarian::lifecycle::scan::{
     git, is_tracker_file, portable_reason, require_top_level, GitFor,
 };
@@ -250,7 +250,7 @@ fn parse_doc(rel_path: &str, text: &str) -> Option<Doc> {
         rel_path: rel_path.to_string(),
         placement: place(rel_path).and_then(Result::ok),
         meta,
-        relations: relations(text),
+        relations: relations_outside_events(text),
         closed,
     })
 }

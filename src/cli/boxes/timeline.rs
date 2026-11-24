@@ -1151,6 +1151,57 @@ mod tests {
         assert_eq!((target.as_str(), holder.as_str()), ("2026-11-01-far", "o"));
     }
 
+    /// An event section in a decision is that event's own text: its `**Mutates:**` line is no
+    /// forward citation of the decision, so a note naming an ended decision makes it no more
+    /// suspect than before.
+    #[test]
+    fn an_event_that_names_an_ended_decision_does_not_make_a_decision_suspect() {
+        use crate::librarian::catalog::event_text::{splice_event, EventText};
+        let mine = decision(
+            "Mine",
+            "open",
+            "2026-11-05",
+            &anchored("src/a.rs#f", '1'),
+            "Body.",
+        );
+        let far = decision("Far", "superseded", "2026-11-10", "", "");
+        let event = EventText {
+            id: "ev-1".to_owned(),
+            kind: "note".to_owned(),
+            created_at_ms: 1_794_637_800_000,
+            author: None,
+            anchor_commit: None,
+            head_commit: None,
+            parent: None,
+            resolves: None,
+            source: None,
+            mutates: vec!["[[2026-11-01-far]]".to_owned()],
+            payload: json!({"text": "touches far"}),
+        };
+        let with_event = splice_event(&mine, &event).unwrap();
+        assert_ne!(with_event, mine, "control: the splice wrote");
+        let judge = |text: &str| {
+            let (_dir, loaded) = loaded_box(BOX_README, &[("2026-11-05-mine", text.to_string())]);
+            let docs = set(&[
+                (
+                    "docs/trackers/ledgers/s/2026-11-05-mine.md".to_string(),
+                    text.to_string(),
+                ),
+                (
+                    "docs/trackers/ledgers/o/2026-11-01-far.md".to_string(),
+                    far.clone(),
+                ),
+            ]);
+            judge_box_with(&loaded, || Ok(docs), &|_| hash_of('1'))
+                .unwrap()
+                .into_iter()
+                .map(|j| j.reasons)
+                .collect::<Vec<_>>()
+        };
+        assert_eq!(judge(&mine), [Vec::<String>::new()], "control: fresh");
+        assert_eq!(judge(&with_event), judge(&mine));
+    }
+
     // ---- arguments ----
 
     #[test]

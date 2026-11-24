@@ -646,7 +646,11 @@ mod tests {
             "---\nsingle_writer: [true\n---\n\n# Doc\n",
             "---\ntitle: x\n\n# never closed\n",
         ] {
-            assert!(twin_home_refusal(doc, "note").is_some(), "{doc}");
+            assert_eq!(
+                twin_home_refusal(doc, "note"),
+                Some("not a single-writer document: frontmatter does not parse"),
+                "{doc}"
+            );
         }
     }
 

@@ -10,7 +10,7 @@ use chrono::NaiveDate;
 
 use super::entry::{parse_date, parse_entry, EntryError, EntryMeta};
 use super::layout::{has_nested_readme, place, Lifecycle, Placement, PlacementError, Role};
-use super::relations::{relations, Relation};
+use super::relations::{relations_outside_events, Relation};
 use super::schema::{parse_schema, CollectionSchema, SchemaError};
 use crate::librarian::frontmatter::{self, Frontmatter};
 use crate::librarian::identity::key::{components, is_folder_index, key_of, Key};
@@ -283,7 +283,7 @@ impl LifecycleTree {
                     key,
                     archived: placement.archived,
                     meta,
-                    relations: relations(&doc.text),
+                    relations: relations_outside_events(&doc.text),
                 }),
                 Err(errors) => {
                     collection.unparsed.push(doc.rel_path.clone());

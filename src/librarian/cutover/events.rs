@@ -11,7 +11,8 @@ use std::collections::{BTreeMap, BTreeSet};
 use serde_json::{json, Value};
 
 use crate::librarian::catalog::event_text::{
-    parse_event_sections, splice_event, twin_home_refusal, EventSource, EventText,
+    parse_event_sections, splice_event, twin_home_refusal, twin_kind_refusal, EventSource,
+    EventText,
 };
 use crate::librarian::cutover::entries::item;
 use crate::librarian::cutover::old_rows::{OldEvent, OldObservation};
@@ -74,7 +75,7 @@ pub fn export_events(
         let report =
             |status, reason: &str| item(rel_path, Class::Event, status, reason, detail.clone());
         if let Some(why) = twin_home_refusal(&text, &event.kind) {
-            items.push(report(no_home_status(why), &no_home(why)));
+            items.push(report(no_home_status(&event.kind), &no_home(why)));
             continue;
         }
         if held.contains_key(&event.id) {
@@ -116,7 +117,7 @@ pub fn export_events(
         let report =
             |status, reason: &str| item(rel_path, Class::Observation, status, reason, None);
         if let Some(why) = twin_home_refusal(&text, "note") {
-            items.push(report(no_home_status(why), &no_home(why)));
+            items.push(report(no_home_status("note"), &no_home(why)));
             continue;
         }
         if notes_of_artifact.iter().any(|note| carries(note, row)) {
@@ -210,8 +211,8 @@ fn no_home(why: &str) -> String {
 /// The status of a row whose document refuses it: a kind with no text twin stays `skipped` (the
 /// planner and the spec give it another home), a document that is a ledger, a collection index or
 /// unreadable has no section for it, so the fact is lost: `unrecoverable`.
-fn no_home_status(why: &str) -> Status {
-    if why == "kind has no text twin" {
+fn no_home_status(kind: &str) -> Status {
+    if twin_kind_refusal(kind).is_some() {
         Status::Skipped
     } else {
         Status::Unrecoverable
@@ -500,6 +501,8 @@ mod tests {
             "---\ntitle: x\n---\n\n# Doc\n",
             "---\nkind: spec\n---\n\n# Doc\n",
             "---\nkind: entry\nentry_kind: finding\n---\n\nBody.\n",
+            // A bug file: `kind: bug`, no `entry_kind`.
+            "---\nkind: bug\ntitle: X\nstatus: open\n---\n\n# X\n",
         ] {
             let (out, items) = run(text, &[&e], &[], &[&e]);
             assert_eq!(only(&items).status, Status::Moved, "{text}");

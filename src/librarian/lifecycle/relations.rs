@@ -135,6 +135,28 @@ pub fn relations(doc: &str) -> Vec<Relation> {
         .collect()
 }
 
+/// [`relations`] of `doc` without the lines that lie inside an event section. A section's own
+/// text (its `**Mutates:**` line included) is the event's, whose `mutates` column holds the
+/// target; it is no relation of the document. This is the reader the lifecycle checks and the
+/// timeline use, so an event written into a box entry changes none of their findings, and it is
+/// the same rule as the derived index's (`derived::build::relation_rels`).
+pub fn relations_outside_events(doc: &str) -> Vec<Relation> {
+    use crate::librarian::catalog::event_text::parse_event_sections_spanned;
+    let spans: Vec<_> = parse_event_sections_spanned(doc)
+        .into_iter()
+        .map(|(_, span)| span)
+        .collect();
+    let mut all = relations(doc);
+    if !spans.is_empty() {
+        all.retain(|r| {
+            !spans
+                .iter()
+                .any(|s| (s.heading_line..=s.end_line).contains(&r.line))
+        });
+    }
+    all
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -234,6 +256,24 @@ mod tests {
         assert!(relations("  **Rests on:** [[x-doc]]\n").is_empty());
         assert!(relations("- **Rests on:** [[x-doc]]\n").is_empty());
         assert!(relations("> **Rests on:** [[x-doc]]\n").is_empty());
+    }
+
+    /// The raw reader takes an event's `**Mutates:**` line as a relation; the reader the lifecycle
+    /// uses leaves the event's own lines out and keeps the document's.
+    #[test]
+    fn relations_outside_events_leave_an_event_sections_own_lines_out() {
+        let doc = "---\ntitle: t\n---\n\n**Rests on:** [[kept]]\n\n## Events\n\n### note — 2026-11-14T06:30:00Z — unknown\n<!-- event {\"id\":\"e1\",\"kind\":\"note\",\"created_at_ms\":1794637800000} -->\n**Mutates:** [[target]]\n\n> hello\n";
+        let raw: Vec<String> = relations(doc).iter().map(|r| r.label.clone()).collect();
+        assert_eq!(
+            raw,
+            ["Rests on", "Mutates"],
+            "control: the raw reader sees both"
+        );
+        let kept: Vec<String> = relations_outside_events(doc)
+            .iter()
+            .map(|r| r.label.clone())
+            .collect();
+        assert_eq!(kept, ["Rests on"]);
     }
 
     #[test]
