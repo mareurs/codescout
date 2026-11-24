@@ -464,11 +464,11 @@ fn stalled_streams(root: &Path, today: NaiveDate, cols: &[CollectionLine]) -> Ve
 }
 
 /// The folder of the tests of the root verbs. Its key `tests` is one of `RESERVED_KEYS`.
-const ROOT_VERB_TESTS_DIR: &str = ".codescout/scripts/tests";
+const ROOT_VERB_TESTS_DIR: &str = ".codescout/box/scripts/tests";
 
-/// The folders of `.codescout/scripts/` and `.codescout/state/` whose box is not a collection,
+/// The folders of `.codescout/box/scripts/` and `.codescout/box/state/` whose box is not a collection,
 /// as repo-relative paths, scripts first. Two folders belong to no box and are never listed: the
-/// folder of the batched records ([`batch::BATCH_DIR`]) and `.codescout/scripts/tests`, which holds
+/// folder of the batched records ([`batch::BATCH_DIR`]) and `.codescout/box/scripts/tests`, which holds
 /// the tests of the root verbs (the key `tests` is reserved for it).
 fn missing_boxes(root: &Path, live: &BTreeSet<&str>) -> Vec<String> {
     [SCRIPTS_DIR, STATE_DIR]
@@ -1147,46 +1147,49 @@ mod tests {
     fn a_bytecode_folder_is_not_a_missing_box_and_a_real_one_is() {
         let d = tempfile::tempdir().unwrap();
         for p in [
-            ".codescout/scripts/__pycache__",
-            ".codescout/state/__pycache__",
-            ".codescout/scripts/nobox",
-            ".codescout/state/live",
+            ".codescout/box/scripts/__pycache__",
+            ".codescout/box/state/__pycache__",
+            ".codescout/box/scripts/nobox",
+            ".codescout/box/state/live",
         ] {
             std::fs::create_dir_all(d.path().join(p)).unwrap();
         }
         let live: BTreeSet<&str> = ["live"].into_iter().collect();
         assert_eq!(
             missing_boxes(d.path(), &live),
-            [".codescout/scripts/nobox".to_string()]
+            [".codescout/box/scripts/nobox".to_string()]
         );
     }
     // mutation: drop the BATCH_DIR filter from `missing_boxes`; every root view of a checkout with
-    // batched records then says `box missing: .codescout/state/batched`.
+    // batched records then says `box missing: .codescout/box/state/batched`.
     #[test]
     fn the_folder_of_the_batched_records_is_not_a_missing_box() {
         let d = tempfile::tempdir().unwrap();
-        for p in [super::super::batch::BATCH_DIR, ".codescout/state/lost"] {
+        for p in [super::super::batch::BATCH_DIR, ".codescout/box/state/lost"] {
             std::fs::create_dir_all(d.path().join(p)).unwrap();
         }
         assert_eq!(
             missing_boxes(d.path(), &BTreeSet::new()),
-            [".codescout/state/lost".to_string()]
+            [".codescout/box/state/lost".to_string()]
         );
     }
 
     // mutation: drop the ROOT_VERB_TESTS_DIR filter from `missing_boxes`; every root view of a
-    // checkout whose root verbs have tests then says `box missing: .codescout/scripts/tests`.
+    // checkout whose root verbs have tests then says `box missing: .codescout/box/scripts/tests`.
     #[test]
     fn the_folder_of_the_root_verb_tests_is_not_a_missing_box() {
         let d = tempfile::tempdir().unwrap();
-        for p in [".codescout/scripts/tests", ".codescout/scripts/other"] {
+        for p in [
+            ".codescout/box/scripts/tests",
+            ".codescout/box/scripts/other",
+        ] {
             std::fs::create_dir_all(d.path().join(p)).unwrap();
         }
-        std::fs::write(d.path().join(".codescout/scripts/tests/test_x.py"), "").unwrap();
-        std::fs::write(d.path().join(".codescout/scripts/other/x.py"), "").unwrap();
+        std::fs::write(d.path().join(".codescout/box/scripts/tests/test_x.py"), "").unwrap();
+        std::fs::write(d.path().join(".codescout/box/scripts/other/x.py"), "").unwrap();
         assert_eq!(
             missing_boxes(d.path(), &BTreeSet::new()),
-            [".codescout/scripts/other".to_string()]
+            [".codescout/box/scripts/other".to_string()]
         );
     }
 
@@ -1736,7 +1739,7 @@ mod tests {
     fn a_torn_record_line_is_one_torn_line_and_the_good_records_still_show() {
         let t = batched();
         write_as(&t, "s1", A, Some("a\n"), 1);
-        let file = t.repo.path().join(".codescout/state/batched/s1.jsonl");
+        let file = t.repo.path().join(".codescout/box/state/batched/s1.jsonl");
         let mut text = std::fs::read_to_string(&file).unwrap();
         text.push_str("{not json\n");
         std::fs::write(&file, text).unwrap();
@@ -1825,7 +1828,7 @@ mod tests {
         files.extend(runtime_entries(30));
         for s in ["s1", "s2", "s3"] {
             files.push((
-                format!(".codescout/scripts/{s}.py"),
+                format!(".codescout/box/scripts/{s}.py"),
                 format!("\"\"\"Script {s}.\"\"\"\n").into_bytes(),
             ));
         }
@@ -1973,7 +1976,7 @@ mod tests {
         ));
         for s in ["alpha", "beta"] {
             files.push((
-                format!(".codescout/scripts/{s}.py"),
+                format!(".codescout/box/scripts/{s}.py"),
                 format!("\"\"\"Script {s}.\"\"\"\n").into_bytes(),
             ));
         }
@@ -2138,7 +2141,7 @@ mod tests {
         let mut files = base_files();
         for i in 0..100 {
             files.push((
-                format!(".codescout/scripts/s{i:03}.py"),
+                format!(".codescout/box/scripts/s{i:03}.py"),
                 format!("\"\"\"Script {i}.\"\"\"\n").into_bytes(),
             ));
         }
@@ -2152,7 +2155,7 @@ mod tests {
         let mut files = base_files();
         for i in 0..100 {
             files.push((
-                format!(".codescout/templates/t{i:03}/readme.md"),
+                format!(".codescout/box/templates/t{i:03}/readme.md"),
                 template.as_bytes().to_vec(),
             ));
         }
@@ -2187,11 +2190,11 @@ mod tests {
                 format!("docs/trackers/ledgers/bad{i:02}/readme.md"),
                 b"---\ntitle: [unclosed\n---\n".to_vec(),
             ));
-            files.push((format!(".codescout/state/gone{i:02}/x"), b"x".to_vec()));
+            files.push((format!(".codescout/box/state/gone{i:02}/x"), b"x".to_vec()));
         }
         for i in 0..100 {
             files.push((
-                format!(".codescout/scripts/{}{i:03}.py", "s".repeat(200)),
+                format!(".codescout/box/scripts/{}{i:03}.py", "s".repeat(200)),
                 b"\"\"\"S.\"\"\"\n".to_vec(),
             ));
         }

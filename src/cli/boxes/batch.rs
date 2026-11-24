@@ -1,7 +1,7 @@
 //! Batch records: what a write to a box in `commit: batched` mode leaves behind until a flush
 //! commits it.
 //!
-//! Each session appends one JSON line per write to `<root>/.codescout/state/batched/<session>.jsonl`:
+//! Each session appends one JSON line per write to `<root>/.codescout/box/state/batched/<session>.jsonl`:
 //! the path, and the git blob the file held before the write (`pre`) and after it (`post`). The
 //! records of one path, from every session and ordered by time, form a chain. [`judge`] reads a
 //! chain against the blob HEAD holds and the blob the working file holds, and says whether a flush
@@ -23,7 +23,7 @@ use std::time::SystemTime;
 use super::run_verb::make_state_dir;
 
 /// The folder of the session files, relative to the root of the repository.
-pub const BATCH_DIR: &str = ".codescout/state/batched";
+pub const BATCH_DIR: &str = ".codescout/box/state/batched";
 
 /// The git blob a file holds, or that it does not exist.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]

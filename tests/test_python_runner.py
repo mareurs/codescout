@@ -79,7 +79,7 @@ def test_default_lane_discovers_future_test_files(project):
 
 
 def test_the_light_lane_collects_a_test_inside_a_box(project):
-    for folder in (".codescout/scripts/k/tests", ".codescout/scripts/j/tests"):
+    for folder in (".codescout/box/scripts/k/tests", ".codescout/box/scripts/j/tests"):
         (project / folder).mkdir(parents=True)
         (project / folder / "test_check.py").write_text(
             "from pathlib import Path\n"
@@ -91,10 +91,10 @@ def test_the_light_lane_collects_a_test_inside_a_box(project):
     assert result.returncode == 0, result.stdout + result.stderr
     assert "Selected (4 files):" in result.stdout
     for folder in ("k", "j"):
-        assert f".codescout/scripts/{folder}/tests/test_check.py" in result.stdout
+        assert f".codescout/box/scripts/{folder}/tests/test_check.py" in result.stdout
     ran = (project / "ran.txt").read_text().splitlines()
     assert sorted(ran) == sorted([
-        ".codescout/scripts/j/tests", ".codescout/scripts/k/tests",
+        ".codescout/box/scripts/j/tests", ".codescout/box/scripts/k/tests",
         "test_alpha.py", "test_future_suite.py",
     ])
 

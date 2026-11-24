@@ -3,7 +3,7 @@
 import re
 from pathlib import Path
 
-TEMPLATE = Path(__file__).resolve().parent.parent / ".codescout" / "templates" / "adr" / "readme.md"
+TEMPLATE = Path(__file__).resolve().parent.parent / ".codescout" / "box" / "templates" / "adr" / "readme.md"
 README = Path(__file__).resolve().parent.parent / "docs" / "trackers" / "ledgers" / "adr" / "readme.md"
 RESERVED = [
     "entry_kind",

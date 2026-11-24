@@ -4,7 +4,7 @@
 //! The root box owns the singleton ledger [`ROOT_LEDGER`]. `codescout box <verb> [args…]`, where
 //! `<verb>` is a core verb, acts on that ledger: [`root_form`] moves such a call one place, so the
 //! rest of the dispatch reads it as `codescout box runtime <verb> [args…]` and only the usage row
-//! tells the two apart. A root script `.codescout/scripts/<verb>.py` in the key position is no core
+//! tells the two apart. A root script `.codescout/box/scripts/<verb>.py` in the key position is no core
 //! verb: it runs as a root verb, with no ledger (`as_root_verb` in the parent module).
 
 use std::collections::{BTreeMap, BTreeSet};
@@ -234,7 +234,7 @@ fn render_candidates(found: &[Candidate]) -> String {
 }
 
 /// `codescout box check`: the findings of the ledger `runtime`, then four root findings (open
-/// entries with no topic, a folder `.codescout/scripts/runtime/`, a root script a live box
+/// entries with no topic, a folder `.codescout/box/scripts/runtime/`, a root script a live box
 /// shadows, a live box a reserved word names), then the box candidates, then a root `check.py` if
 /// there is one. Exit `1` when any finding exists; candidates alone keep the exit `0`. The scope line
 /// names what the check read: the ledger folder, the root scripts and the keys of the live

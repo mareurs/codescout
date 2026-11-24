@@ -1909,7 +1909,7 @@ mod with_a_doc_tool {
             "the main checkout is as it was"
         );
         assert!(
-            !wt.join(".codescout/state/batched").exists(),
+            !wt.join(".codescout/box/state/batched").exists(),
             "the memory route records nothing"
         );
     }

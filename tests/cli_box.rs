@@ -179,7 +179,7 @@ fn a_collection_box_opens_through_the_binary() {
         "---\ntitle: L\nentry_kinds: [f]\nstatuses: {open: open, fixed: terminal}\ninitial_status: open\n---\nBody.\n",
     )
     .unwrap();
-    let scripts = fx.root.join(".codescout/scripts/l");
+    let scripts = fx.root.join(".codescout/box/scripts/l");
     std::fs::create_dir_all(&scripts).unwrap();
     std::fs::write(scripts.join("file.py"), "\"\"\"File one.\"\"\"\n").unwrap();
     let out = boxed(&fx, &["l"]);
@@ -237,7 +237,7 @@ fn box_with_verb(fx: &Fixture, name: &str, text: &str) {
     let dir = fx.root.join("docs/trackers/ledgers/l");
     std::fs::create_dir_all(&dir).unwrap();
     std::fs::write(dir.join("readme.md"), LEDGER).unwrap();
-    let scripts = fx.root.join(".codescout/scripts/l");
+    let scripts = fx.root.join(".codescout/box/scripts/l");
     std::fs::create_dir_all(&scripts).unwrap();
     std::fs::write(scripts.join(format!("{name}.py")), text).unwrap();
     git(&fx.root, &["add", "-A"]);
@@ -363,7 +363,7 @@ fn the_verb_sees_its_box() {
     let lines: Vec<&str> = stdout.lines().collect();
     assert_eq!(lines[0], "l docs/trackers/ledgers/l True", "{stdout}");
     assert!(
-        lines[1].ends_with("/proj/.codescout/state/l") && lines[1].starts_with('/'),
+        lines[1].ends_with("/proj/.codescout/box/state/l") && lines[1].starts_with('/'),
         "{stdout}"
     );
     assert_eq!(lines[2], "True");
@@ -381,7 +381,7 @@ fn state_written_by_a_verb_leaves_git_status_clean() {
     );
     let out = boxed(&fx, &["l", "mark"]);
     assert_eq!(out.status.code(), Some(0), "{}", text(&out.stderr));
-    assert!(fx.root.join(".codescout/state/l/cursor").is_file());
+    assert!(fx.root.join(".codescout/box/state/l/cursor").is_file());
     assert_eq!(git(&fx.root, &["status", "--porcelain"]), "");
 }
 
@@ -512,12 +512,12 @@ fn a_verb_that_files_through_the_add_helper_in_a_committing_box_commits_one_entr
     let fx = fixture();
     committing_box(&fx);
     std::fs::write(
-        fx.root.join(".codescout/scripts/l/mk.py"),
+        fx.root.join(".codescout/box/scripts/l/mk.py"),
         "import codescout\n\
          print(codescout.box.add(entry_kind='f', title='First', body='b'))\n",
     )
     .unwrap();
-    git(&fx.root, &["add", ".codescout/scripts/l/mk.py"]);
+    git(&fx.root, &["add", ".codescout/box/scripts/l/mk.py"]);
     git(&fx.root, &["commit", "-q", "-m", "the verb"]);
     let head = git(&fx.root, &["rev-parse", "HEAD"]);
     let out = boxed(&fx, &["l", "mk"]);
@@ -602,8 +602,9 @@ fn frictions_note_style_verb_records_and_flush_commits() {
         text(&out.stderr)
     );
     assert_eq!(git(&fx.root, &["rev-parse", "HEAD"]), head, "no commit yet");
-    let record = std::fs::read_to_string(fx.root.join(".codescout/state/batched/s-batch.jsonl"))
-        .expect("a record file for the session");
+    let record =
+        std::fs::read_to_string(fx.root.join(".codescout/box/state/batched/s-batch.jsonl"))
+            .expect("a record file for the session");
     assert_eq!(record.lines().count(), 1, "{record}");
     assert!(
         record.contains("\"verb\":\"mk\"") && record.contains("-first.md"),
@@ -634,7 +635,7 @@ fn frictions_note_style_verb_records_and_flush_commits() {
     assert_eq!(git(&fx.root, &["status", "--porcelain", "--", "docs"]), "");
     assert!(
         !fx.root
-            .join(".codescout/state/batched/s-batch.jsonl")
+            .join(".codescout/box/state/batched/s-batch.jsonl")
             .exists(),
         "the flush removed the committed record"
     );
@@ -868,7 +869,7 @@ fn the_check_py_code_passes_through_and_a_clean_box_with_check_py_exits_0() {
     assert!(text(&out.stdout).contains("no findings."));
 
     std::fs::write(
-        fx.root.join(".codescout/scripts/l/check.py"),
+        fx.root.join(".codescout/box/scripts/l/check.py"),
         "print('fine')\n",
     )
     .unwrap();
@@ -1909,7 +1910,7 @@ fn a_repository_singleton_template_makes_its_one_ledger() {
     singleton_notes_template(&fx);
     std::fs::write(
         fx.root.join(".codescout/key-space.toml"),
-        "exclude = [\".codescout/templates\"]\n",
+        "exclude = [\".codescout/box/templates\"]\n",
     )
     .unwrap();
     let made = boxed(&fx, &["new", "notes", "--title", "N"]);
@@ -1959,12 +1960,13 @@ fn a_singleton_template_without_the_key_space_exclusion_is_refused_with_the_reme
     let mut lines = shown.lines();
     let first = lines.next().unwrap();
     assert!(
-        first.starts_with("NOT DONE — ") && first.contains(".codescout/templates/notes/readme.md"),
+        first.starts_with("NOT DONE — ")
+            && first.contains(".codescout/box/templates/notes/readme.md"),
         "{shown}"
     );
     assert_eq!(
         lines.next(),
-        Some("list .codescout/templates under exclude in .codescout/key-space.toml: a template file is not a document, and commit that file together with the new box"),
+        Some("list .codescout/box/templates under exclude in .codescout/key-space.toml: a template file is not a document, and commit that file together with the new box"),
         "{shown}"
     );
     assert_eq!(lines.next(), None, "{shown}");
@@ -1973,7 +1975,7 @@ fn a_singleton_template_without_the_key_space_exclusion_is_refused_with_the_reme
 
 /// The repository template `notes`: a ledger, and one per repository.
 fn singleton_notes_template(fx: &Fixture) {
-    let dir = fx.root.join(".codescout/templates");
+    let dir = fx.root.join(".codescout/box/templates");
     std::fs::create_dir_all(dir.join("notes")).unwrap();
     std::fs::write(
         dir.join("notes/readme.md"),
@@ -2183,7 +2185,7 @@ fn project_after_the_template_name_is_read_as_before_it_in_each_spelling_and_fro
 #[test]
 fn a_broken_worklog_folder_is_listed_as_broken_only_and_another_template_still_makes() {
     let fx = repo_fixture();
-    let dir = fx.root.join(".codescout/templates");
+    let dir = fx.root.join(".codescout/box/templates");
     std::fs::create_dir_all(dir.join("worklog")).unwrap();
     std::fs::create_dir_all(dir.join("ledgerish")).unwrap();
     std::fs::write(
@@ -2235,7 +2237,7 @@ fn a_broken_worklog_folder_is_listed_as_broken_only_and_another_template_still_m
 #[test]
 fn a_stray_template_file_is_listed_as_broken_with_the_move_remedy_and_claims_its_name() {
     let fx = repo_fixture();
-    let dir = fx.root.join(".codescout/templates");
+    let dir = fx.root.join(".codescout/box/templates");
     std::fs::create_dir_all(&dir).unwrap();
     std::fs::write(dir.join("worklog.md"), "---\nsummary: no lifetime\n---\n").unwrap();
     let list = boxed(&fx, &["new"]);
@@ -2270,14 +2272,14 @@ fn a_stray_template_file_is_listed_as_broken_with_the_move_remedy_and_claims_its
 }
 
 /// The remedy of a stray `worklog.md` with no folder of its name.
-const STRAY_REMEDY: &str = "a template is a folder; run git mv .codescout/templates/worklog.md .codescout/templates/worklog/readme.md";
+const STRAY_REMEDY: &str = "a template is a folder; run git mv .codescout/box/templates/worklog.md .codescout/box/templates/worklog/readme.md";
 
 /// A stray `notes.md` beside a good folder `notes/` leaves the folder the template: the box is
 /// made from it, and the file is listed as broken with the remedy to delete it.
 #[test]
 fn a_stray_file_beside_a_good_template_folder_does_not_disable_the_folder() {
     let fx = repo_fixture();
-    let dir = fx.root.join(".codescout/templates");
+    let dir = fx.root.join(".codescout/box/templates");
     std::fs::create_dir_all(dir.join("notes")).unwrap();
     std::fs::write(dir.join("notes/readme.md"), BUNDLE_README).unwrap();
     std::fs::write(dir.join("notes.md"), "stray\n").unwrap();
@@ -2353,7 +2355,7 @@ def test_the_verb_loads_by_path_and_the_box_has_its_key(monkeypatch):
 const BUNDLE_README: &str = include_str!("../src/cli/boxes/templates/worklog/readme.md");
 
 /// The readme of the `adr` template of this repository.
-const ADR_README: &str = include_str!("../.codescout/templates/adr/readme.md");
+const ADR_README: &str = include_str!("../.codescout/box/templates/adr/readme.md");
 
 /// A bundle folder `name` in `parent`: the readme, the verb `note` and its test.
 fn bundle_in(parent: &std::path::Path, name: &str) -> std::path::PathBuf {
@@ -2427,8 +2429,8 @@ fn files_under(dir: &std::path::Path) -> Vec<std::path::PathBuf> {
 }
 
 const RECON_README: &str = "docs/trackers/streams/recon/readme.md";
-const RECON_NOTE: &str = ".codescout/scripts/recon/note.py";
-const RECON_TEST: &str = ".codescout/scripts/recon/tests/test_note.py";
+const RECON_NOTE: &str = ".codescout/box/scripts/recon/note.py";
+const RECON_TEST: &str = ".codescout/box/scripts/recon/tests/test_note.py";
 
 #[test]
 fn box_new_from_a_path_copies_the_verbs_and_tests_and_records_the_version() {
@@ -2444,7 +2446,7 @@ fn box_new_from_a_path_copies_the_verbs_and_tests_and_records_the_version() {
     assert!(
         shown.lines().any(|l| l.starts_with("copied:")
             && l.contains("note")
-            && l.contains(".codescout/scripts/recon/")),
+            && l.contains(".codescout/box/scripts/recon/")),
         "the answer names the verb: {shown}"
     );
     assert_eq!(
@@ -2471,6 +2473,48 @@ fn box_new_from_a_path_copies_the_verbs_and_tests_and_records_the_version() {
     );
     let open = boxed(&fx, &["recon"]);
     assert_eq!(open.status.code(), Some(0), "{}", text(&open.stdout));
+}
+
+/// Everything a make from a bundle with verbs writes sits under `.codescout/box/` (its verbs and
+/// tests) or `docs/trackers/` (its readme): the box system keeps nothing in `.codescout/box/scripts`,
+/// `.codescout/box/state` or `.codescout/box/templates`.
+#[test]
+fn box_folders_hold_everything_a_make_writes_under_the_box_dir() {
+    let fx = repo_fixture();
+    let (_tmp, bundle) = recon_bundle();
+    let out = new_recon(&fx, &bundle);
+    assert_eq!(
+        out.status.code(),
+        Some(0),
+        "{}\n{}",
+        text(&out.stdout),
+        text(&out.stderr)
+    );
+    let status = porcelain(&fx);
+    let written: Vec<&str> = status
+        .lines()
+        .filter_map(|l| l.get(3..))
+        .map(str::trim)
+        .collect();
+    assert!(
+        written
+            .iter()
+            .any(|p| p.starts_with(".codescout/box/scripts/recon/")),
+        "the verbs are under the box folder: {status}"
+    );
+    // The fixture's own configuration and the write lock are not the box system's.
+    let not_the_boxes =
+        |p: &str| p == ".codescout/project.toml" || p.starts_with(".codescout/write.lock");
+    for p in &written {
+        assert!(
+            p.starts_with(".codescout/box/") || p.starts_with("docs/trackers/") || not_the_boxes(p),
+            "{p} is written outside `.codescout/box/` and `docs/trackers/`: {status}"
+        );
+    }
+    for folder in ["scripts", "state", "templates"] {
+        let old = format!(".codescout/{folder}");
+        assert!(!fx.root.join(&old).exists(), "{old} must not be written");
+    }
 }
 
 /// The bytes of the fixture test follow the convention, so they pass where the make put them.
@@ -2550,7 +2594,7 @@ fn a_key_that_is_a_path_is_refused_as_no_key_before_a_folder_is_read() {
     );
     assert!(!shown.contains("exists"), "{shown}");
     assert_eq!(porcelain(&fx), "", "the refused make wrote nothing");
-    assert!(!fx.root.join(".codescout/scripts").exists());
+    assert!(!fx.root.join(".codescout/box/scripts").exists());
 }
 
 /// The names of the verbs in the answer are shown as the list shows them: a control character of a
@@ -2580,7 +2624,7 @@ fn a_verb_name_with_a_control_character_is_never_printed_raw() {
     );
     assert!(fx
         .root
-        .join(".codescout/scripts/recon/e\u{1b}sc.py")
+        .join(".codescout/box/scripts/recon/e\u{1b}sc.py")
         .is_file());
 }
 
@@ -2601,7 +2645,7 @@ fn a_bare_name_beside_a_bundle_folder_of_that_name_says_to_give_the_path() {
     );
     assert_eq!(shown.lines().count(), 1, "{shown}");
     assert!(!fx.root.join("docs/trackers/streams/recon").exists());
-    assert!(!fx.root.join(".codescout/scripts").exists());
+    assert!(!fx.root.join(".codescout/box/scripts").exists());
     // Where no such folder is, the refusal is the plain one.
     let out = new_in_dir(&fx, tmp.path(), &["recon", "recon", "--title", "Recon"]);
     let shown = text(&out.stdout);
@@ -2664,7 +2708,9 @@ fn a_relative_path_is_read_from_the_folder_inside_the_repository_the_call_runs_i
     let shown = text(&out.stdout);
     assert_eq!(out.status.code(), Some(0), "{shown}");
     assert!(
-        fx.root.join(".codescout/scripts/mine/note.py").is_file(),
+        fx.root
+            .join(".codescout/box/scripts/mine/note.py")
+            .is_file(),
         "{shown}"
     );
     let readme =
@@ -2681,7 +2727,7 @@ fn box_new_from_a_path_refuses_a_name_clash_and_writes_nothing() {
     // A built-in name always clashes.
     let worklog = bundle_in(tmp.path(), "worklog");
     // A repository template clashes when the bundle is another folder.
-    let adr_repo = fx.root.join(".codescout/templates/adr");
+    let adr_repo = fx.root.join(".codescout/box/templates/adr");
     std::fs::create_dir_all(&adr_repo).unwrap();
     std::fs::write(adr_repo.join("readme.md"), ADR_README).unwrap();
     let adr_other = bundle_in(&tmp.path().join("other"), "adr");
@@ -2696,15 +2742,18 @@ fn box_new_from_a_path_refuses_a_name_clash_and_writes_nothing() {
             "{shown}"
         );
         assert!(!fx.root.join("docs/trackers").exists(), "{shown}");
-        assert!(!fx.root.join(".codescout/scripts").exists(), "{shown}");
+        assert!(!fx.root.join(".codescout/box/scripts").exists(), "{shown}");
     }
 }
 
 #[test]
 fn box_new_by_path_to_the_repositorys_own_template_is_not_a_clash() {
-    for arg in [".codescout/templates/adr", "./.codescout/templates/adr/"] {
+    for arg in [
+        ".codescout/box/templates/adr",
+        "./.codescout/box/templates/adr/",
+    ] {
         let fx = repo_fixture();
-        let adr = fx.root.join(".codescout/templates/adr");
+        let adr = fx.root.join(".codescout/box/templates/adr");
         std::fs::create_dir_all(&adr).unwrap();
         std::fs::write(adr.join("readme.md"), ADR_README).unwrap();
         let out = boxed(&fx, &["new", arg, "k", "--title", "K"]);
@@ -2734,7 +2783,7 @@ fn box_new_from_a_path_refuses_a_path_that_is_no_template_folder_and_writes_noth
             "{arg:?}: {shown}"
         );
         assert!(!fx.root.join("docs/trackers").exists(), "{shown}");
-        assert!(!fx.root.join(".codescout/scripts").exists(), "{shown}");
+        assert!(!fx.root.join(".codescout/box/scripts").exists(), "{shown}");
     }
 }
 
@@ -2751,7 +2800,7 @@ fn box_new_from_a_path_refuses_a_verb_without_a_test_and_writes_nothing() {
         "{shown}"
     );
     assert!(!fx.root.join("docs/trackers").exists(), "{shown}");
-    assert!(!fx.root.join(".codescout/scripts").exists(), "{shown}");
+    assert!(!fx.root.join(".codescout/box/scripts").exists(), "{shown}");
 }
 
 #[test]
@@ -2781,7 +2830,7 @@ fn box_new_refuses_before_writing_when_a_file_of_the_copy_exists() {
             "{planted}: the refusal wrote nothing"
         );
         assert_eq!(
-            files_under(&fx.root.join(".codescout/scripts")),
+            files_under(&fx.root.join(".codescout/box/scripts")),
             [path],
             "{planted}: nothing else was copied"
         );
@@ -2814,9 +2863,9 @@ fn box_new_refuses_a_link_among_the_folders_of_the_copy_and_writes_nothing() {
     use std::os::unix::fs::symlink;
     for link_rel in [
         ".codescout",
-        ".codescout/scripts",
-        ".codescout/scripts/recon",
-        ".codescout/scripts/recon/tests",
+        ".codescout/box/scripts",
+        ".codescout/box/scripts/recon",
+        ".codescout/box/scripts/recon/tests",
     ] {
         for outside in [true, false] {
             let fx = repo_fixture();
@@ -2885,7 +2934,7 @@ fn a_repeated_make_of_a_bundle_with_verbs_is_refused_and_changes_nothing() {
     assert_eq!(first.status.code(), Some(0), "{}", text(&first.stdout));
     let snapshot = |fx: &Fixture| {
         let mut all = entries_under(&fx.root.join("docs"));
-        all.extend(entries_under(&fx.root.join(".codescout/scripts")));
+        all.extend(entries_under(&fx.root.join(".codescout/box/scripts")));
         let bytes: Vec<Vec<u8>> = [RECON_README, RECON_NOTE, RECON_TEST]
             .iter()
             .map(|p| std::fs::read(fx.root.join(p)).unwrap())
@@ -2913,7 +2962,7 @@ fn a_copy_that_fails_after_the_checks_leaves_no_box_and_no_verb() {
     let fx = repo_fixture();
     let (_tmp, bundle) = recon_bundle();
     // A file stands where the folder of the tests goes: no check looks at it, the second copy fails.
-    let tests = fx.root.join(".codescout/scripts/recon/tests");
+    let tests = fx.root.join(".codescout/box/scripts/recon/tests");
     std::fs::create_dir_all(tests.parent().unwrap()).unwrap();
     std::fs::write(&tests, "a file\n").unwrap();
     let out = new_recon(&fx, &bundle);
@@ -2936,7 +2985,7 @@ fn a_copy_that_fails_after_the_checks_leaves_no_box_and_no_verb() {
     );
     assert_eq!(std::fs::read_to_string(&tests).unwrap(), "a file\n");
     assert_eq!(
-        files_under(&fx.root.join(".codescout/scripts")),
+        files_under(&fx.root.join(".codescout/box/scripts")),
         [tests],
         "the scripts folder is as it was"
     );
@@ -2952,8 +3001,10 @@ fn a_door_refusal_after_the_copy_leaves_nothing_behind() {
     let (_tmp, bundle) = recon_ledger_bundle();
     let made = boxed(&fx, &["new", "worklog", "recon", "--title", "Recon"]);
     assert_eq!(made.status.code(), Some(0), "{}", text(&made.stdout));
-    let keep = fx.root.join(".codescout/scripts/recon/keep.py");
-    let keep_test = fx.root.join(".codescout/scripts/recon/tests/test_keep.py");
+    let keep = fx.root.join(".codescout/box/scripts/recon/keep.py");
+    let keep_test = fx
+        .root
+        .join(".codescout/box/scripts/recon/tests/test_keep.py");
     std::fs::create_dir_all(keep_test.parent().unwrap()).unwrap();
     std::fs::write(&keep, "print('keep')\n").unwrap();
     std::fs::write(&keep_test, "def test_keep():\n    pass\n").unwrap();
@@ -2996,7 +3047,7 @@ fn a_door_refusal_after_the_copy_removes_the_folders_it_made() {
     assert_eq!(made.status.code(), Some(0), "{}", text(&made.stdout));
     git(&fx.root, &["add", "-A"]);
     git(&fx.root, &["commit", "-q", "-m", "recon"]);
-    assert!(!fx.root.join(".codescout/scripts").exists());
+    assert!(!fx.root.join(".codescout/box/scripts").exists());
     let out = new_recon(&fx, &bundle);
     let shown = text(&out.stdout);
     assert_eq!(out.status.code(), Some(2), "{shown}");
@@ -3005,7 +3056,7 @@ fn a_door_refusal_after_the_copy_removes_the_folders_it_made() {
         "the door refused: {shown}"
     );
     assert!(
-        !fx.root.join(".codescout/scripts").exists(),
+        !fx.root.join(".codescout/box/scripts").exists(),
         "the folders the make created are gone: {shown}"
     );
     assert!(fx.root.join(".codescout").is_dir());
@@ -3028,7 +3079,7 @@ fn a_door_failure_at_its_file_step_after_the_copy_leaves_nothing_behind() {
         shown.starts_with("NOT DONE — could not create ") && shown.contains("was taken back"),
         "the door failed at its file step: {shown}"
     );
-    assert!(!fx.root.join(".codescout/scripts").exists(), "{shown}");
+    assert!(!fx.root.join(".codescout/box/scripts").exists(), "{shown}");
     assert_eq!(
         std::fs::read_to_string(fx.root.join("docs/trackers/streams")).unwrap(),
         "a file\n"
@@ -3076,7 +3127,7 @@ fn box_new_names_at_most_five_files_a_bundle_leaves_out() {
     );
     assert!(!fx
         .root
-        .join(".codescout/scripts/recon/notes-1.txt")
+        .join(".codescout/box/scripts/recon/notes-1.txt")
         .exists());
 }
 
@@ -3114,7 +3165,7 @@ fn box_new_json_names_the_verbs_and_the_files_it_copied() {
 #[test]
 fn box_new_lists_a_broken_template_by_its_entry() {
     let fx = repo_fixture();
-    let dir = fx.root.join(".codescout/templates/broken");
+    let dir = fx.root.join(".codescout/box/templates/broken");
     std::fs::create_dir_all(&dir).unwrap();
     std::fs::write(dir.join("readme.md"), "no frontmatter\n").unwrap();
     let out = boxed(&fx, &["new", "--json"]);
@@ -3137,12 +3188,12 @@ fn the_key_space_hint_is_a_json_key_under_json() {
         v["not_done"]
             .as_str()
             .unwrap()
-            .contains(".codescout/templates/notes/readme.md"),
+            .contains(".codescout/box/templates/notes/readme.md"),
         "{v}"
     );
     assert_eq!(
         v["hint"],
-        "list .codescout/templates under exclude in .codescout/key-space.toml: a template file is not a document, and commit that file together with the new box",
+        "list .codescout/box/templates under exclude in .codescout/key-space.toml: a template file is not a document, and commit that file together with the new box",
         "{v}"
     );
 }
@@ -3173,7 +3224,7 @@ fn a_title_with_braces_quotes_and_a_dollar_is_written_as_typed() {
 
 const NOTES_README: &str = "docs/trackers/ledgers/notes/readme.md";
 const KEY_SPACE_TOML: &str = ".codescout/key-space.toml";
-const EXCLUDES_TEMPLATES: &str = "exclude = [\".codescout/templates\"]\n";
+const EXCLUDES_TEMPLATES: &str = "exclude = [\".codescout/box/templates\"]\n";
 
 /// A repository with the singleton template `notes` committed, and the key-space file in one of
 /// three states: `"clean"` (committed, with the template folder excluded), `"modified"` (committed
@@ -6298,7 +6349,7 @@ const FRICTION_F: &str = "docs/trackers/ledgers/frictions/f.md";
 const BUG_OLD: &str = "docs/trackers/ledgers/bugs/old.md";
 
 /// What the batched verbs do for one write: put `text` in `rel`, and append the record of the
-/// write to the file of `session` under `.codescout/state/batched/`. The blob is written with
+/// write to the file of `session` under `.codescout/box/state/batched/`. The blob is written with
 /// `git hash-object -w`, as the record format wants; `at` is the fixed 27-character form, and
 /// `n` (under 60) orders the records.
 fn recorded_write(fx: &Fixture, session: &str, box_key: &str, rel: &str, text: &str, n: u32) {
@@ -6311,7 +6362,7 @@ fn recorded_write(fx: &Fixture, session: &str, box_key: &str, rel: &str, text: &
     };
     std::fs::write(&file, text).unwrap();
     let post = git(&fx.root, &["hash-object", "-w", rel]);
-    let dir = fx.root.join(".codescout/state/batched");
+    let dir = fx.root.join(".codescout/box/state/batched");
     std::fs::create_dir_all(&dir).unwrap();
     std::fs::write(dir.join(".gitignore"), "*\n").unwrap();
     let record = serde_json::json!({
@@ -6336,7 +6387,7 @@ fn recorded_write(fx: &Fixture, session: &str, box_key: &str, rel: &str, text: &
 fn session_records(fx: &Fixture, session: &str) -> Option<String> {
     std::fs::read_to_string(
         fx.root
-            .join(".codescout/state/batched")
+            .join(".codescout/box/state/batched")
             .join(format!("{session}.jsonl")),
     )
     .ok()
@@ -6651,7 +6702,7 @@ fn flush_help_is_answered_in_a_linked_worktree() {
 #[test]
 fn a_root_script_named_flush_does_not_shadow_the_flush_command() {
     let fx = flush_fixture();
-    let dir = fx.root.join(".codescout/scripts");
+    let dir = fx.root.join(".codescout/box/scripts");
     std::fs::create_dir_all(&dir).unwrap();
     std::fs::write(
         dir.join("flush.py"),
@@ -6674,7 +6725,7 @@ fn batched_entry_by(fx: &Fixture, sid: &str) -> std::path::PathBuf {
     let out = boxed_in(fx, Some(sid), &["l", "mk"]);
     assert_eq!(out.status.code(), Some(0), "{}", text(&out.stderr));
     fx.root
-        .join(format!(".codescout/state/batched/{sid}.jsonl"))
+        .join(format!(".codescout/box/state/batched/{sid}.jsonl"))
 }
 
 /// Makes the file look unchanged for two hours: past the quiet hour of the sweep.
@@ -6827,8 +6878,10 @@ fn a_view_in_a_linked_worktree_sweeps_only_that_worktrees_records() {
     };
     add(&wt, "s-dead-wt", "Born in the worktree");
     add(&fx.root, "s-dead-main", "Born in main");
-    let wt_record = wt.join(".codescout/state/batched/s-dead-wt.jsonl");
-    let main_record = fx.root.join(".codescout/state/batched/s-dead-main.jsonl");
+    let wt_record = wt.join(".codescout/box/state/batched/s-dead-wt.jsonl");
+    let main_record = fx
+        .root
+        .join(".codescout/box/state/batched/s-dead-main.jsonl");
     age(&wt_record);
     age(&main_record);
     let (main_head, wt_head) = (
@@ -6978,7 +7031,7 @@ fn runtime_box(fx: &Fixture, scripts: &[(&str, &str)]) {
         text(&out.stdout),
         text(&out.stderr)
     );
-    let dir = fx.root.join(".codescout/scripts");
+    let dir = fx.root.join(".codescout/box/scripts");
     for (stem, body) in scripts {
         std::fs::create_dir_all(&dir).unwrap();
         std::fs::write(dir.join(format!("{stem}.py")), body).unwrap();
@@ -7334,7 +7387,7 @@ fn a_root_script_runs_without_a_key() {
     // With no root ledger: a root script is a root verb and needs none.
     let fx = fixture();
     identity_repo(&fx);
-    let dir = fx.root.join(".codescout/scripts");
+    let dir = fx.root.join(".codescout/box/scripts");
     std::fs::create_dir_all(&dir).unwrap();
     std::fs::write(dir.join("hello.py"), "print('hi')\n").unwrap();
     git(&fx.root, &["add", "-A"]);
@@ -7691,7 +7744,7 @@ fn a_live_box_key_that_fails_a_strict_load_still_wins_over_a_root_script_of_its_
     let stream = fx.root.join("docs/trackers/streams/k");
     std::fs::create_dir_all(&stream).unwrap();
     std::fs::write(stream.join("readme.md"), LEDGER).unwrap();
-    let scripts = fx.root.join(".codescout/scripts");
+    let scripts = fx.root.join(".codescout/box/scripts");
     std::fs::create_dir_all(&scripts).unwrap();
     std::fs::write(scripts.join("k.py"), "print('the script ran')\n").unwrap();
     git(&fx.root, &["add", "-A"]);
@@ -7891,7 +7944,7 @@ fn root_check_reports_findings_and_candidates() {
     }
     // A folder of scripts under the root ledger's name, a root script a box shadows, and a live
     // collection that a reserved word names.
-    let scripts = fx.root.join(".codescout/scripts");
+    let scripts = fx.root.join(".codescout/box/scripts");
     std::fs::create_dir_all(scripts.join("runtime")).unwrap();
     std::fs::write(scripts.join("runtime/x.py"), "print('x')\n").unwrap();
     let out = boxed(&fx, &["new", "worklog", "frictions", "--title", "F"]);
@@ -7923,8 +7976,8 @@ fn root_check_reports_findings_and_candidates() {
         .collect();
     assert_eq!(problems.len(), 4, "{v}");
     for needle in [
-        ".codescout/scripts/runtime/",
-        ".codescout/scripts/frictions.py",
+        ".codescout/box/scripts/runtime/",
+        ".codescout/box/scripts/frictions.py",
         "the box list",
         "the box help is unreachable",
     ] {
@@ -7952,7 +8005,7 @@ fn root_check_reports_findings_and_candidates() {
     let scope = v["scope"].as_str().expect(&stdout);
     for needle in [
         "docs/trackers/ledgers/runtime",
-        ".codescout/scripts/",
+        ".codescout/box/scripts/",
         "live collections",
     ] {
         assert!(scope.contains(needle), "{needle:?} in {scope}");
@@ -7968,7 +8021,7 @@ fn root_check_reports_findings_and_candidates() {
             .lines()
             .next()
             .unwrap()
-            .contains(".codescout/scripts/"),
+            .contains(".codescout/box/scripts/"),
         "{shown}"
     );
     for needle in [
@@ -8185,11 +8238,11 @@ fn a_batched_add_in_a_linked_worktree_of_an_opted_in_checkout_records_there_thro
         main_before,
         "nothing was written in main"
     );
-    let records = std::fs::read_to_string(wt.join(".codescout/state/batched/sess-w.jsonl"))
+    let records = std::fs::read_to_string(wt.join(".codescout/box/state/batched/sess-w.jsonl"))
         .expect("the worktree's own state folder holds the session's record file");
     assert_eq!(records.lines().count(), 1, "{records}");
     assert!(
-        !fx.root.join(".codescout/state/batched").exists(),
+        !fx.root.join(".codescout/box/state/batched").exists(),
         "the main checkout holds no record"
     );
     assert_eq!(
@@ -8249,7 +8302,8 @@ fn a_batched_add_in_a_linked_worktree_is_flushed_on_the_worktrees_branch_through
         "{message}"
     );
     assert!(
-        !wt.join(".codescout/state/batched/sess-w.jsonl").exists(),
+        !wt.join(".codescout/box/state/batched/sess-w.jsonl")
+            .exists(),
         "the record is gone"
     );
     assert_eq!(

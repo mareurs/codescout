@@ -960,14 +960,14 @@ async fn a_readme_key_equal_to_an_existing_stem_is_refused() {
 }
 
 const KEY_SPACE: &str = ".codescout/key-space.toml";
-const TEMPLATE_FILE: &str = ".codescout/templates/frictions.md";
+const TEMPLATE_FILE: &str = ".codescout/box/templates/frictions.md";
 
 /// A path under an excluded subtree holds no key (`.codescout/key-space.toml`, the rule the key gate
 /// reads), so a collection may take the stem of a template file.
 #[tokio::test]
 async fn a_key_equal_to_a_stem_under_an_excluded_subtree_is_allowed() {
     let tmp = checkout(&[
-        (KEY_SPACE, "exclude = [\".codescout/templates\"]\n"),
+        (KEY_SPACE, "exclude = [\".codescout/box/templates\"]\n"),
         (TEMPLATE_FILE, "---\nlifetime: ledger\n---\n"),
     ]);
     let ctx = mk_ctx(tmp.path());
@@ -983,7 +983,7 @@ async fn a_key_equal_to_a_stem_under_an_excluded_subtree_is_allowed() {
 async fn the_same_stem_outside_the_excluded_subtree_is_still_refused() {
     let other = "docs/notes/frictions.md";
     let tmp = checkout(&[
-        (KEY_SPACE, "exclude = [\".codescout/templates\"]\n"),
+        (KEY_SPACE, "exclude = [\".codescout/box/templates\"]\n"),
         (TEMPLATE_FILE, "---\nlifetime: ledger\n---\n"),
         (other, "# Notes\n"),
     ]);

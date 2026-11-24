@@ -19,7 +19,7 @@ A refusal prints `NOT DONE — <reason>` and exits 2:
   - a frontmatter line that the verb needs has a shape it cannot read (a folded or block scalar);
   - a live entry of this box has the same title (case, spacing and punctuation aside).
 
-This verb is temporary: delete it, with `.codescout/scripts/bugs/tests/test_import.py`, when `docs/issues/` holds
+This verb is temporary: delete it, with `.codescout/box/scripts/bugs/tests/test_import.py`, when `docs/issues/` holds
 no bug that should move.
 """
 import json

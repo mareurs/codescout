@@ -1,8 +1,8 @@
 //! Plain names and verb discovery for `codescout box`.
 //!
 //! A box key and a verb name are plain names: they are checked before a path is built from them.
-//! A verb is a file `.codescout/scripts/<box-key>/<verb>.py` (the root box and its ledger
-//! `runtime`: directly in `.codescout/scripts/`). Its name is the file stem and its description is
+//! A verb is a file `.codescout/box/scripts/<box-key>/<verb>.py` (the root box and its ledger
+//! `runtime`: directly in `.codescout/box/scripts/`). Its name is the file stem and its description is
 //! the first line of its module docstring, read as text: the binary never starts Python to list
 //! verbs.
 
@@ -14,10 +14,16 @@ use super::new::ROOT_LEDGER;
 use crate::librarian::lifecycle::collection::is_live_collection;
 use crate::librarian::lifecycle::layout::{Lifecycle, TRACKERS_DIR};
 
+/// The one folder the box system keeps in a repository, repo-relative: templates, verbs and the
+/// state of the verbs. `SCRIPTS_DIR`, `STATE_DIR`, `TEMPLATES_DIR` and `BATCH_DIR` are this folder
+/// plus a name (a `const` cannot join `&str` constants, so each spells its literal; a unit test
+/// pins that each is so derived).
+#[cfg_attr(not(test), allow(dead_code))] // the other four spell their literals; the test reads this one
+pub const BOX_DIR: &str = ".codescout/box";
 /// Where verbs live, repo-relative.
-pub const SCRIPTS_DIR: &str = ".codescout/scripts";
+pub const SCRIPTS_DIR: &str = ".codescout/box/scripts";
 /// Where a box keeps its state, repo-relative.
-pub const STATE_DIR: &str = ".codescout/state";
+pub const STATE_DIR: &str = ".codescout/box/state";
 
 /// One verb of a box.
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -146,7 +152,7 @@ pub fn script(root: &Path, box_key: Option<&str>, name: &str) -> Option<Verb> {
 
 /// The names of the folders directly under `<root>/<base>` (repo-relative `base`), sorted. Only
 /// plain names and real directories (a linked folder is followed by `metadata`, as a path would).
-/// The callers pass `.codescout/scripts`, `.codescout/state` and the lifecycle folders of
+/// The callers pass `.codescout/box/scripts`, `.codescout/box/state` and the lifecycle folders of
 /// `docs/trackers`. A `__pycache__` folder (the bytecode cache Python writes beside an imported
 /// module) is no box and is left out.
 pub fn folders(root: &Path, base: &str) -> Vec<String> {
@@ -314,6 +320,18 @@ fn one_quote_docstring(first: &str) -> String {
 mod tests {
     use super::*;
 
+    /// Every folder the box system keeps in a repository sits under `BOX_DIR`.
+    #[test]
+    fn the_box_folders_derive_from_one_constant() {
+        use super::super::batch::BATCH_DIR;
+        use super::super::templates::TEMPLATES_DIR;
+        assert_eq!(BOX_DIR, ".codescout/box");
+        assert_eq!(SCRIPTS_DIR, format!("{BOX_DIR}/scripts"));
+        assert_eq!(STATE_DIR, format!("{BOX_DIR}/state"));
+        assert_eq!(TEMPLATES_DIR, format!("{BOX_DIR}/templates"));
+        assert_eq!(BATCH_DIR, format!("{STATE_DIR}/batched"));
+    }
+
     #[test]
     fn plain_name_refuses_paths() {
         for bad in ["", "..", "a/b", "a\\b", ".x", "/abs", "a:b", "C:x"] {
@@ -432,7 +450,7 @@ mod tests {
     #[test]
     fn verbs_are_py_files_sorted_by_stem() {
         let d = tempfile::tempdir().unwrap();
-        let dir = d.path().join(".codescout/scripts/l");
+        let dir = d.path().join(".codescout/box/scripts/l");
         std::fs::create_dir_all(&dir).unwrap();
         std::fs::write(dir.join("b.py"), "\"\"\"B.\"\"\"\n").unwrap();
         std::fs::write(dir.join("a.py"), "").unwrap();
@@ -453,7 +471,7 @@ mod tests {
     #[test]
     fn verbs_leave_out_core_names_and_shadowed_names_the_scripts_that_never_run() {
         let d = tempfile::tempdir().unwrap();
-        let dir = d.path().join(".codescout/scripts/l");
+        let dir = d.path().join(".codescout/box/scripts/l");
         std::fs::create_dir_all(&dir).unwrap();
         for name in ["check", "list", "note", "show"] {
             std::fs::write(dir.join(format!("{name}.py")), "").unwrap();
@@ -467,8 +485,8 @@ mod tests {
         assert_eq!(
             shadowed(d.path(), "l"),
             [
-                ".codescout/scripts/l/list.py",
-                ".codescout/scripts/l/show.py"
+                ".codescout/box/scripts/l/list.py",
+                ".codescout/box/scripts/l/show.py"
             ]
         );
         assert_eq!(
@@ -480,7 +498,7 @@ mod tests {
     #[test]
     fn script_returns_none_for_a_name_that_never_runs_a_script() {
         let d = tempfile::tempdir().unwrap();
-        let dir = d.path().join(".codescout/scripts/l");
+        let dir = d.path().join(".codescout/box/scripts/l");
         std::fs::create_dir_all(&dir).unwrap();
         for name in [
             "add", "check", "close", "edit", "end", "find", "help", "list", "now", "promote",

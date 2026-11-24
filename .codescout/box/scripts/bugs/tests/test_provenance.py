@@ -13,7 +13,8 @@ from pathlib import Path
 
 import pytest
 
-ROOT = Path(__file__).resolve().parents[4]
+ROOT = Path(__file__).resolve().parents[5]
+assert (ROOT / "Cargo.toml").is_file(), f"{ROOT} is not the repository root (no Cargo.toml)"
 VERB_PATH = Path(__file__).resolve().parent.parent / "provenance.py"
 DOCTOR_PATH = ROOT / "src" / "librarian" / "tools" / "doctor.rs"
 BOX_DIR = "docs/trackers/ledgers/bugs"

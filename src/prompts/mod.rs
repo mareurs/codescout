@@ -2085,10 +2085,12 @@ mod tests {
             "the scripting guide must point at `help(doc)`, not `help(codescout)`"
         );
         // A kept script has no single home: the guide must not name one.
-        assert!(
-            !body.contains(".codescout/scripts"),
-            "the scripting guide must not name `.codescout/scripts`"
-        );
+        for home in [".codescout/box/scripts", ".codescout/scripts"] {
+            assert!(
+                !body.contains(home),
+                "the scripting guide must not name `{home}`"
+            );
+        }
     }
 
     #[test]

@@ -272,7 +272,7 @@ an id whose file is gone.
 Box writes run from a linked worktree too, in its own folder, whatever the box's `commit`
 mode. An unbatched `commit: new-entries` add commits on the worktree's branch. A
 `commit: batched` box records in that worktree's own state folder
-(`.codescout/state/batched/`), and a flush there commits on the worktree's branch. A pending
+(`.codescout/box/state/batched/`), and a flush there commits on the worktree's branch. A pending
 entry is not in that branch until the flush: run `codescout box flush` before you merge that
 branch.
 

@@ -33,7 +33,10 @@ def missing_tests(scripts):
 
 
 def test_every_verb_of_this_repository_has_its_test():
-    assert missing_tests(ROOT / ".codescout" / "scripts") == []
+    scripts = ROOT / ".codescout" / "box" / "scripts"
+    assert scripts.is_dir(), f"{scripts} is the folder of the verbs"
+    assert list(scripts.glob("*/*.py")), "the scanner has verbs to look at"
+    assert missing_tests(scripts) == []
 
 
 def test_the_scanner_wants_the_test_inside_the_box(tmp_path):

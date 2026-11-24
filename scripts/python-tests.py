@@ -21,10 +21,10 @@ def main():
                         help="repository root (defaults to this script's repository)")
     args = parser.parse_args()
     root = args.root.resolve()
-    # A verb's test lives inside its box: `.codescout/scripts/<key>/tests/test_<verb>.py`, or
-    # `.codescout/scripts/tests/test_<verb>.py` for a root verb.
+    # A verb's test lives inside its box: `.codescout/box/scripts/<key>/tests/test_<verb>.py`, or
+    # `.codescout/box/scripts/tests/test_<verb>.py` for a root verb.
     candidates = [*(root / "tests").glob("test_*.py"),
-                  *(root / ".codescout" / "scripts").glob("**/tests/test_*.py")]
+                  *(root / ".codescout" / "box" / "scripts").glob("**/tests/test_*.py")]
     inventory = sorted(path.relative_to(root).as_posix() for path in candidates if path.is_file())
     missing = sorted(HEAVY_TESTS - set(inventory))
     if missing:

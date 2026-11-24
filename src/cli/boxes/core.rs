@@ -2,7 +2,7 @@
 //!
 //! `add`, `check`, `close`, `decisions`, `edit`, `end`, `find`, `help`, `list`, `now`, `promote`, `reaffirm`, `show`,
 //! `supersede` and `timeline` are reserved names in every box: a script
-//! `.codescout/scripts/<key>/<name>.py` with one of them is never run as a verb. The one exception
+//! `.codescout/box/scripts/<key>/<name>.py` with one of them is never run as a verb. The one exception
 //! is `check.py`, which runs after the findings of the core `check`. This module holds the table
 //! of the fifteen, which of them write ([`WRITES`]), the card that teaches them and the text of
 //! `help`. `run_a_verb` (`src/cli/boxes/mod.rs`) asks it first.
@@ -243,7 +243,7 @@ pub fn help_text(root: &Path, key: Option<&str>, verb: Option<&str>) -> Result<S
         let mut text = format!("{}\n  {}\n", core.usage, core.summary);
         // `check` runs the box's `check.py` after its findings, so its first docstring line is
         // part of what `check` does in a box. With no key the line is left out, although the
-        // key-less `check` and `codescout box runtime check` both run `.codescout/scripts/check.py`
+        // key-less `check` and `codescout box runtime check` both run `.codescout/box/scripts/check.py`
         // after their findings.
         if verb == "check" && key.is_some() {
             if let Some(check) = names::script(root, key, "check") {
@@ -296,7 +296,7 @@ mod tests {
 
     fn repo_with_script(key: &str, verb: &str, text: &str) -> tempfile::TempDir {
         let dir = tempfile::tempdir().unwrap();
-        let scripts = dir.path().join(".codescout/scripts").join(key);
+        let scripts = dir.path().join(".codescout/box/scripts").join(key);
         std::fs::create_dir_all(&scripts).unwrap();
         std::fs::write(scripts.join(format!("{verb}.py")), text).unwrap();
         dir
@@ -566,9 +566,9 @@ mod tests {
     #[test]
     fn help_of_check_at_the_root_box_is_the_core_usage_only() {
         // With no key the help is the core usage only, although the key-less `check` runs a
-        // `check.py` directly in `.codescout/scripts/` after its findings.
+        // `check.py` directly in `.codescout/box/scripts/` after its findings.
         let dir = tempfile::tempdir().unwrap();
-        let scripts = dir.path().join(".codescout/scripts");
+        let scripts = dir.path().join(".codescout/box/scripts");
         std::fs::create_dir_all(&scripts).unwrap();
         std::fs::write(scripts.join("check.py"), "\"\"\"Root check.\"\"\"\n").unwrap();
         let text = help_text(dir.path(), None, Some("check")).unwrap();

@@ -215,7 +215,7 @@ enum Commands {
 
     /// Open a box: the repository's root box, or the box of one collection. A view starts with the
     /// core line of the verbs every box has (the card, at the first call of a Claude Code session),
-    /// then what the box declares, its own verbs (`.codescout/scripts/<key>/<verb>.py`, listed from
+    /// then what the box declares, its own verbs (`.codescout/box/scripts/<key>/<verb>.py`, listed from
     /// the file names and the first docstring line), the hot view and the readme. The root view is
     /// short and routes: the head of the index, the hot view of the root ledger `runtime`, one line
     /// per box, the box candidates, the root verbs, the templates and one line of state. It is
@@ -226,7 +226,7 @@ enum Commands {
     /// verb (`add`, `list`, `show`, `now`, `close`, `edit`, `find`, `check`); `codescout box runtime
     /// <verb>` is the same ledger as a normal box. The key-less `find` searches every live box, and
     /// the key-less `check` also reports the box candidates. A root script
-    /// `.codescout/scripts/<verb>.py` runs as `codescout box <verb>` as a root verb (no ledger
+    /// `.codescout/box/scripts/<verb>.py` runs as `codescout box <verb>` as a root verb (no ledger
     /// needed, nothing is committed); `codescout box runtime <verb>` runs it as a verb of the root
     /// ledger, which commits the entries it creates. Flags of `box` itself (`--project`, `--json`,
     /// `--help`) go before the verb.
@@ -245,13 +245,13 @@ enum Commands {
     /// A box write is refused in a linked git worktree unless the checkout opted in to the derived index.
     /// `codescout box help` prints the card; `codescout box <key> help check` adds the first
     /// docstring line of `check.py`. A verb that is not a core verb runs the script
-    /// `.codescout/scripts/<key>/<verb>.py` through `codescout py`; its exit code passes through,
+    /// `.codescout/box/scripts/<key>/<verb>.py` through `codescout py`; its exit code passes through,
     /// 70 is the runner's failure. `codescout box <key> check` prints the findings, then runs
     /// `check.py` (exit 1 findings). A script verb's new files are committed when the readme says
     /// `commit: new-entries`; `git config codescout.boxCommit false` forbids it in a checkout. Exit
     /// 1 when the commit step failed.
     ///
-    /// `codescout box new` lists the templates (built in, or a folder `.codescout/templates/<name>/`
+    /// `codescout box new` lists the templates (built in, or a folder `.codescout/box/templates/<name>/`
     /// of the repository); `codescout box new <template> <key> --title "<title>"` makes the box and
     /// prints the commit line; `<template>` is a name, or the path of a template folder
     /// (`./recon`). `codescout box new -h` prints its usage.

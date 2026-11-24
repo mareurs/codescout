@@ -6,7 +6,7 @@
 //! the header keys `lifetime`, `singleton`, `summary` and `version`, then the schema keys of a
 //! collection readme; its body is the readme body, which may hold `{title}`. The binary ships
 //! `issues`, `runtime` and `worklog`; a repository adds its own as
-//! `.codescout/templates/<name>/readme.md`, and a repository folder replaces a built-in one of the
+//! `.codescout/box/templates/<name>/readme.md`, and a repository folder replaces a built-in one of the
 //! same name. The name of a template is the folder name and is a key.
 //!
 //! A template is checked when it is read: [`parse`] renders the readme as a collection readme and
@@ -26,7 +26,7 @@ use crate::librarian::lifecycle::schema::{KEY_TEMPLATE, KEY_TEMPLATE_VERSION, SC
 use crate::librarian::read_door::{ReadDoor, ReadError};
 
 /// Where a repository keeps its templates, relative to the repository root.
-pub const TEMPLATES_DIR: &str = ".codescout/templates";
+pub const TEMPLATES_DIR: &str = ".codescout/box/templates";
 
 /// The file of a bundle that holds the readme.
 const README: &str = "readme.md";
@@ -260,7 +260,7 @@ pub fn builtin() -> Vec<Template> {
     ]
 }
 
-/// The built-in templates and the template folders directly in `<root>/.codescout/templates`,
+/// The built-in templates and the template folders directly in `<root>/.codescout/box/templates`,
 /// sorted by name. A repository folder replaces a built-in one of the same name. An entry that is
 /// no template (a folder [`read_bundle`] refuses, a stray `<name>.md` file) goes to `broken` and
 /// stops nothing, and it claims its name: a built-in template of that name is not offered beside
@@ -1005,7 +1005,7 @@ mod tests {
             loaded.broken,
             [(
                 "notes.md".to_string(),
-                "a template is a folder; run git mv .codescout/templates/notes.md .codescout/templates/notes/readme.md".to_string()
+                "a template is a folder; run git mv .codescout/box/templates/notes.md .codescout/box/templates/notes/readme.md".to_string()
             )]
         );
         assert_eq!(loaded.templates, builtin());
@@ -1315,7 +1315,7 @@ mod tests {
         let notes = plant(&t, "notes", LEDGER);
         put(&notes, "tests/test_x.py", "def test_x(): pass\n");
         put(dir.path(), "src/x.py", "REPO-SECRET = 1\n");
-        std::os::unix::fs::symlink("../../../src/x.py", notes.join("x.py")).unwrap();
+        std::os::unix::fs::symlink("../../../../src/x.py", notes.join("x.py")).unwrap();
         assert_eq!(
             std::fs::read_to_string(notes.join("x.py")).unwrap(),
             "REPO-SECRET = 1\n",

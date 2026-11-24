@@ -76,8 +76,8 @@ class DoorUnitTests(unittest.TestCase):
     def test_unit_of_py_and_doc_rows(self):
         self.assertEqual(self.probe.door_unit("call:py", '{"script":"-","args":[]}'), "call:py/-")
         self.assertEqual(
-            self.probe.door_unit("call:py", '{"script":".codescout/scripts/repoint.py","args":[]}'),
-            "call:py/.codescout/scripts/repoint.py")
+            self.probe.door_unit("call:py", '{"script":".codescout/box/scripts/repoint.py","args":[]}'),
+            "call:py/.codescout/box/scripts/repoint.py")
         self.assertEqual(self.probe.door_unit("call:doc", '{"action":"find"}'), "call:doc/find")
         self.assertEqual(self.probe.door_unit("call:doc", '{"filter":{}}'), "call:doc")
 
