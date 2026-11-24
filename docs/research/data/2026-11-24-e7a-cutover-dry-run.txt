@@ -421,3 +421,15 @@ Old roots given: 0
 - docs/usage-reports/2026-05-27-usage-analysis.md — code names its path at src/lsp/manager.rs:31 and 1 more
 - src/prompts/README.md — code names its path at src/librarian/tools/audit_doc_refs/mod.rs:2920 and 17 more
 
+
+# Fixed-point run after the fix waves (2026-11-24, branch head 9f53e284f)
+
+Binary: branch feat/e7a-cutover-d12-20261124 at 9f53e284f (release build, gate slot 0). This run replaces the tallies above, which came from 128bbd727, before the fix waves (O1 ledger rule, O2/O3, the `include_str!` live check, the `kind: tracker` ledger rule, neutral guard texts).
+Method: `git clone` of the main checkout at fce381e475aa into a scratch directory; `cutover plan`, then `cutover export`, then `git add -A` and `git commit` in the scratch clone, then `cutover plan` again. Old catalog: a `sqlite3 .backup` snapshot of the machine catalog taken 2026-11-24, with `--old-root` set to the main checkout path (the old rows carry that path). Nothing was written to the main checkout or to the machine catalog.
+
+First plan (before export): params_entry 406 moved / 18 already exported / 121 unrecoverable; params_other 23 unrecoverable; augmentation_shape 22 moved / 14 already / 7 skipped / 4 unrecoverable; event 29 moved / 7,694 skipped / 21 unrecoverable; observation 27 carried by their note events / 18 unrecoverable; manual_link 10 moved; write_cite 3 moved / 10 unrecoverable; rename 4 moved / 66 unrecoverable; citation 4,011 moved / 6,660 skipped / 2,325 unrecoverable. `## Edited files that code reads` listed 300 files.
+Export: written 803, renamed 4, unchanged 3, refused 0; exit 0. The scratch commit changed 784 files (5,250 insertions, 4,429 deletions).
+Second plan (after the commit): `moved` is 0 in every class, so a plan writes nothing and `cutover build` would not refuse. Already exported: params_entry 424, augmentation_shape 36, event 29, manual_link 10, write_cite 3, rename 4. `## Edited files that code reads`: None.
+Unrecoverable after the commit: params_entry 121 ("entry id is not a token"), params_other 23, augmentation_shape 4, event 21 (14 of them on ledgers), observation 18, write_cite 10, rename 66, citation 2,562.
+
+Open item found by this run: the citation count rose from 2,325 to 2,562. The 237 extra items carry the reason "escape or entity in the text run". I checked every one of them (file:line in the scratch clone): all 237 lines hold a `[[slug:TOKEN]]` form that `export` wrote. A second plan therefore reports a form that the export already wrote as unrecoverable instead of as already exported. It writes nothing, so the fixed point holds; the count is noise. The migration-run plan must classify a canonical `[[slug:TOKEN]]` form as already exported, together with the idempotence of a repeated `export` (final-review Important 4).
