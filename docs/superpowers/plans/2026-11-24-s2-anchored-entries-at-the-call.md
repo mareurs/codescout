@@ -27,7 +27,7 @@
 1. **A path spelled in another way:** an absolute path under the root, `./src/x.rs`, or a `workspace=` pin to a member project. The lookup must normalise against `project_root_for(ctx.workspace_override)`, and a path outside the root (or with `..`) must deliver nothing. Test in Task 2.
 2. **A box write in the same session:** an entry that gains an anchor through `supersede`, or a new entry, must be seen on the next call without a restart. This is the cache invalidation. Test in Task 1.
 3. **A buffer ref or a directory as `path`** (`@tool_…`, `src/`): it must deliver nothing and must not touch the disk beyond the fingerprint. Test in Task 2.
-4. **A file that 20 entries anchor** (the replay maximum): the answer carries 3 lines and `+17 more`, and the later calls drain the rest, 3 at a time. Test in Task 2.
+4. **A file that 20 entries anchor** (20 is the most entries the replay delivered to one (session, agent) pair, not to one file; today the most entries on one file is 4): the answer carries 3 lines and `+17 more`, and the later calls drain the rest, 3 at a time. Test in Task 2.
 5. **A refused or failed call:** `call_content` returns early on `Err` before the fan-out, so a failed edit delivers nothing, and the entry arrives on the next successful call. This is a property to keep. Test in Task 2.
 
 ---
@@ -86,8 +86,8 @@ The index is `HashMap<String /*file*/, Vec<AnchoredEntry>>`, built from every co
 The block, exact text (one `trailing_block`; `{rest}` is the count of entries still not stamped after this answer):
 
 ```
-<!-- box entries anchored at {path}, once per session; read one: codescout box <box> show <key> -->
-- {box_key} [[{key}]] {title}
+<!-- box entries anchored at {path}, once per agent; read one: codescout box <box> show <key> --full -->
+- {box_key} {key}: {title}
 +{rest} more arrive on the next call that names this file
 ```
 
@@ -103,7 +103,7 @@ The path rule in `call_content`: take `input.get("path").and_then(Value::as_str)
   - `the_anchored_block_starts_on_its_own_line`: `guide_emit::seam_defects` is empty.
 - [ ] **Step 2: Write the failing registry tests** in `engines/mod.rs`: extend the engine-id list assertion (line ~377) with `"anchored-entries"`, and add `"anchored:laws/x"` to the keys the disjointness gate checks, so that exactly one engine owns it.
 - [ ] **Step 3: Write the failing end-to-end tests** in `src/tools/core/tests.rs`, with a fixture project holding a box entry anchored at `src/a.rs`:
-  - `a_read_of_an_anchored_file_carries_the_entry_line`: the content of the call has the header and `- notes [[e1]] T`.
+  - `a_read_of_an_anchored_file_carries_the_entry_line`: the content of the call has the header and `- notes e1: T`.
   - `an_absolute_path_under_the_root_is_matched` and `a_dot_slash_path_is_matched`.
   - `a_buffer_ref_a_directory_or_a_path_outside_the_root_delivers_nothing` (`@tool_x`, `src/`, `../a.rs`).
   - `a_failed_call_delivers_nothing_and_the_next_success_does`: a tool that errors, then succeeds, on the same path.

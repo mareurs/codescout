@@ -17,8 +17,8 @@ topic: prompt-surfaces
 
 # Retrieval engine coordination — one selector, one ledger, one operator surface
 
-Seven retrieval engines are known; four ship, and only three are coordinated at all — the
-fourth spends the same context window while participating in no ledger and no budget. This
+Eight retrieval engines are known; five ship, and only four are coordinated at all — the
+fifth spends the same context window while participating in no ledger and no budget. This
 spec is about the thing between them, which already exists in the tree, has no name, and
 cannot be seen.
 
@@ -42,9 +42,9 @@ That purpose has never been written down anywhere. This spec is its home.
 
 ## The family
 
-**Seven engines.** Six were enumerated 2026-08-27 by walking the surface inventory in
+**Eight engines.** Six were enumerated 2026-08-27 by walking the surface inventory in
 `src/prompts/README.md` § *Surfaces* plus the tracker corpus; the seventh was found
-2026-09-02 by enumerating ledger write sites instead — see the note under the table, which
+2026-09-02 by enumerating ledger write sites instead, and the eighth shipped 2026-11-24 — see the note under the table, which
 is also the reason to read this roster as open rather than closed. **This table is canonical and
 lives only here** (§ *Gates*, gate 5); the operator-rules spec, which held it until
 2026-09-02, now points at this section.
