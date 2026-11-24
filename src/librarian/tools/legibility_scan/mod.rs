@@ -443,9 +443,9 @@ async fn ensure_tracker(ctx: &ToolContext) -> Result<(String, String)> {
 /// The backlog tracker the first item of a `find` answer names, as `(old id, TRACKER_REL_PATH)`, or
 /// `None` when the answer has no item. The old id is the item's `id`, else the one the session
 /// gives the document at the item's `rel_path` (E4c2-R4: the derived path leaves `id` out where a
-/// key can address the document). A hit the old catalog has no row for gets one on a checkout whose
-/// rows are not kept, and is refused naming `reindex` on one that keeps them
-/// ([`tracker_row`](crate::librarian::tools::tracker_row), E4a-R10, E6b-R25).
+/// key can address the document). A hit the old catalog has no row for gets one, at the item's own
+/// `rel_path`, on a checkout whose rows are not kept, and is refused naming `reindex` on one that
+/// keeps them ([`tracker_row`](crate::librarian::tools::tracker_row), E4a-R10, E6b-R25).
 fn tracker_of_hit(ctx: &ToolContext, found: &Value) -> Result<Option<(String, String)>> {
     let Some(first) = found
         .get("items")
@@ -457,7 +457,7 @@ fn tracker_of_hit(ctx: &ToolContext, found: &Value) -> Result<Option<(String, St
     let Some(id) = crate::librarian::tools::derived_read::old_id_of_item(ctx, first)? else {
         return Ok(None);
     };
-    let id = crate::librarian::tools::tracker_row(ctx, &id, TRACKER_REL_PATH)?;
+    let id = crate::librarian::tools::tracker_row(ctx, &id, first, TRACKER_REL_PATH)?;
     Ok(Some((id, TRACKER_REL_PATH.to_string())))
 }
 
@@ -1259,6 +1259,68 @@ mod tests {
             .expect("the backlog has its row");
         assert_eq!(row.abs_path, root.join(TRACKER_REL_PATH));
         assert!(!out.to_string().contains("reindex"), "{out}");
+    }
+
+    /// E6b final review I-2: in a monorepo subproject (the project below its git root) on a stopped
+    /// checkout, the `find` hit is `sub/docs/trackers/legibility-backlog.md`, and its row is made
+    /// for that path, never for `<git root>/docs/trackers/legibility-backlog.md` (the root
+    /// project's backlog, here present and rowless too), whose row stays unmade.
+    // mutation: `tracker_row` builds the row's facts from `TRACKER_REL_PATH` below the git root.
+    #[tokio::test]
+    async fn a_subproject_scan_on_a_stopped_checkout_rows_its_own_tracker() {
+        use crate::librarian::current_project::CurrentProject;
+        use crate::librarian::derived::testkit::opted_in;
+        use crate::librarian::tools::testfixture::{derived_ctx, id_at, plain};
+
+        let body =
+            "---\nkind: tracker\ntitle: Legibility Backlog\n---\n## Backlog (auto-managed)\n";
+        let sub_rel = format!("sub/{TRACKER_REL_PATH}");
+        let (_tmp, root) = opted_in(&[(sub_rel.as_str(), body), (TRACKER_REL_PATH, body)]);
+        let project = CurrentProject {
+            abs_path: root.join("sub"),
+            ..plain(&root)
+        };
+        let ctx = derived_ctx(project, &[]);
+        assert!(
+            !crate::librarian::tools::row_upkeep::old_rows_maintained(&ctx, &root),
+            "precondition: a checkout whose rows are not kept"
+        );
+        let found = crate::librarian::tools::find::call(
+            &ctx,
+            json!({
+                "action": "find",
+                "filter": { "rel_path": { "contains": TRACKER_REL_PATH } },
+                "include_archived": true
+            }),
+        )
+        .await
+        .unwrap();
+        let hit = found["items"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .find(|item| item["rel_path"] == json!(sub_rel))
+            .unwrap_or_else(|| panic!("precondition: the subproject's backlog is a hit: {found}"))
+            .clone();
+        let answer = json!({ "items": [hit] });
+
+        let (id, rel) = tracker_of_hit(&ctx, &answer)
+            .unwrap()
+            .expect("the hit names a tracker");
+
+        assert_eq!(id, id_at(&root, &sub_rel), "the hit's own row");
+        assert_eq!(rel, TRACKER_REL_PATH, "relative to the project root");
+        let cat = ctx.catalog.lock();
+        let row = crate::librarian::catalog::artifact::get(&cat, &id)
+            .unwrap()
+            .expect("the subproject's backlog has its row");
+        assert_eq!(row.abs_path, root.join(&sub_rel));
+        assert!(
+            crate::librarian::catalog::artifact::get(&cat, &id_at(&root, TRACKER_REL_PATH))
+                .unwrap()
+                .is_none(),
+            "the root project's backlog gets no row"
+        );
     }
 
     /// E4c-2: the derived path leaves `id` and `abs_path` out of a `find` item where a key can

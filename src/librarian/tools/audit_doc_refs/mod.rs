@@ -1132,11 +1132,11 @@ async fn ensure_default_tracker(ctx: &ToolContext) -> Result<(String, String)> {
 /// The tracker the first item of a `find` answer names, as `(old id, rel_path)`, or `None` when
 /// the answer has no item. The old id is the item's `id`, else the one the session gives the
 /// document at the item's `rel_path` (E4c2-R4: the derived path leaves `id` out where a key can
-/// address the document). A hit that the old catalog has no row for gets one on a checkout whose
-/// rows are not kept, and is refused naming `reindex` on one that keeps them
-/// ([`tracker_row`](crate::librarian::tools::tracker_row), E4a-R10, E6b-R25). The `rel_path` is
-/// relative to the project root: the item's `abs_path` made relative
-/// to it, else `tracker_rel_path`, which the `find` matched.
+/// address the document). A hit that the old catalog has no row for gets one, at the item's own
+/// `rel_path`, on a checkout whose rows are not kept, and is refused naming `reindex` on one that
+/// keeps them ([`tracker_row`](crate::librarian::tools::tracker_row), E4a-R10, E6b-R25). The
+/// `rel_path` returned is relative to the project root: the item's `abs_path` made relative to it,
+/// else `tracker_rel_path`, which the `find` matched.
 fn tracker_of_hit(
     ctx: &ToolContext,
     found: &Value,
@@ -1152,7 +1152,7 @@ fn tracker_of_hit(
     let Some(id) = crate::librarian::tools::derived_read::old_id_of_item(ctx, first)? else {
         return Ok(None);
     };
-    let id = crate::librarian::tools::tracker_row(ctx, &id, tracker_rel_path)?;
+    let id = crate::librarian::tools::tracker_row(ctx, &id, first, tracker_rel_path)?;
     let project_root = ctx
         .current_project
         .as_ref()
@@ -2729,6 +2729,67 @@ mod tests {
             ensure_default_tracker(&ctx).await.unwrap(),
             (created_id, rel.to_string()),
             "the next run finds the tracker it made"
+        );
+    }
+
+    /// E6b final review I-2: in a monorepo subproject (the project below its git root) on a stopped
+    /// checkout, the `find` hit is `sub/docs/trackers/doc-ref-audit.md`, and its row is made for that
+    /// path, never for `<git root>/docs/trackers/doc-ref-audit.md` (the root project's tracker, here
+    /// present and rowless too), whose row stays unmade.
+    // mutation: `tracker_row` builds the row's facts from `tracker_rel_path` below the git root.
+    #[tokio::test]
+    async fn a_subproject_audit_on_a_stopped_checkout_rows_its_own_tracker() {
+        use crate::librarian::current_project::CurrentProject;
+        use crate::librarian::derived::testkit::opted_in;
+        use crate::librarian::tools::testfixture::{derived_ctx, id_at, plain};
+
+        let rel = "docs/trackers/doc-ref-audit.md";
+        let body = "---\nkind: tracker\ntitle: Doc Ref Audit\n---\nAuto-managed.\n";
+        let sub_rel = format!("sub/{rel}");
+        let (_tmp, root) = opted_in(&[(sub_rel.as_str(), body), (rel, body)]);
+        let project = CurrentProject {
+            abs_path: root.join("sub"),
+            ..plain(&root)
+        };
+        let ctx = derived_ctx(project, &[]);
+        assert!(
+            !crate::librarian::tools::row_upkeep::old_rows_maintained(&ctx, &root),
+            "precondition: a checkout whose rows are not kept"
+        );
+        let found = crate::librarian::tools::find::call(
+            &ctx,
+            json!({
+                "action": "find",
+                "filter": { "rel_path": { "contains": rel } },
+                "include_archived": true
+            }),
+        )
+        .await
+        .unwrap();
+        let hit = found["items"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .find(|item| item["rel_path"] == json!(sub_rel))
+            .unwrap_or_else(|| panic!("precondition: the subproject's tracker is a hit: {found}"))
+            .clone();
+        let answer = json!({ "items": [hit] });
+
+        let (id, _) = tracker_of_hit(&ctx, &answer, rel)
+            .unwrap()
+            .expect("the hit names a tracker");
+
+        assert_eq!(id, id_at(&root, &sub_rel), "the hit's own row");
+        let cat = ctx.catalog.lock();
+        let row = crate::librarian::catalog::artifact::get(&cat, &id)
+            .unwrap()
+            .expect("the subproject's tracker has its row");
+        assert_eq!(row.abs_path, root.join(&sub_rel));
+        assert!(
+            crate::librarian::catalog::artifact::get(&cat, &id_at(&root, rel))
+                .unwrap()
+                .is_none(),
+            "the root project's tracker gets no row"
         );
     }
 
