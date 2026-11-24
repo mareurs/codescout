@@ -4244,6 +4244,106 @@ mod tests {
         // Nothing went wrong, so stderr is silent: a box that is not batched is no failure to say.
         assert_eq!(notes, "");
     }
+
+    // mutation: `land_decision` records every group under one box's key (or plan), so a decision
+    // closed in a second batched box is filed under the box that took the new decision.
+    #[tokio::test]
+    async fn a_supersede_across_two_batched_boxes_records_each_file_under_its_own_box() {
+        let r = batched_decision_box();
+        r.write(
+            "docs/trackers/ledgers/j/readme.md",
+            "---\ntitle: J\nentry_kinds: [decision]\nstatuses: {open: open, superseded: terminal}\ninitial_status: open\ncommit: batched\n---\nThe readme body.\n",
+        );
+        let old = "2026-11-01-j-old";
+        let old_rel = format!("docs/trackers/ledgers/j/{old}.md");
+        r.write(
+            &old_rel,
+            "---\nentry_kind: decision\ntitle: J old\nstatus: open\nstatus_since: 2026-11-01\ncreated: 2026-11-01\n---\nWe chose j.\n",
+        );
+        committed(&r);
+        let before = head_blob_of(&r, &old_rel);
+        let door = FakeDoor::new(&r);
+
+        let (out, notes) = supersede_as(
+            &door,
+            &rec("s1"),
+            "k",
+            &[old.to_string()],
+            &[],
+            &new_choice(),
+            false,
+        )
+        .await;
+
+        assert_eq!(out.code, 0, "{out:?} {notes}");
+        let lines: Vec<&str> = out.stdout.lines().collect();
+        assert_eq!(lines.len(), 2, "{out:?}");
+        assert_eq!(lines[1], PENDING, "both files are recorded: no commit line");
+        assert_eq!(notes, "");
+        let new_rel = format!("docs/trackers/ledgers/k/{}.md", lines[0]);
+        let recs = records(&door);
+        assert_eq!(recs.len(), 2, "one record for each file written: {recs:?}");
+        let created = record_of(&recs, &new_rel);
+        assert_eq!(created.box_key, "k", "the new decision is in the box `k`");
+        assert_eq!(created.pre, Blob::Absent);
+        let closed = record_of(&recs, &old_rel);
+        assert_eq!(closed.box_key, "j", "the closed decision is in the box `j`");
+        assert_eq!(closed.pre, before);
+        assert_eq!(closed.post, blob(&r, &old_rel));
+        assert_ne!(closed.pre, closed.post);
+    }
+
+    // mutation: a closed decision that cannot be read before the write is recorded anyway, or goes
+    // unsaid on stderr, or is left off the commit line.
+    #[tokio::test]
+    async fn a_batched_supersede_of_an_old_that_is_a_symbolic_link_says_so_and_keeps_it_on_the_line(
+    ) {
+        let r = batched_decision_box();
+        let old = "2026-11-01-old-choice";
+        let old_rel = decision_entry(&r, old, "Old choice", "", "We chose old.\n");
+        // The old decision is a link to a file that holds it: `blob_of` refuses to read it.
+        let target = "src/old-choice-target.md";
+        r.write(
+            target,
+            &std::fs::read_to_string(r.path().join(&old_rel)).unwrap(),
+        );
+        std::fs::remove_file(r.path().join(&old_rel)).unwrap();
+        std::os::unix::fs::symlink(r.path().join(target), r.path().join(&old_rel)).unwrap();
+        committed(&r);
+        let door = FakeDoor::new(&r);
+
+        let (out, notes) = supersede_as(
+            &door,
+            &rec("s1"),
+            "k",
+            &[old.to_string()],
+            &[],
+            &new_choice(),
+            false,
+        )
+        .await;
+
+        assert_eq!(out.code, 0, "{out:?} {notes}");
+        let lines: Vec<&str> = out.stdout.lines().collect();
+        assert_eq!(lines.len(), 2, "{out:?}");
+        let new_rel = format!("docs/trackers/ledgers/k/{}.md", lines[0]);
+        let recs = records(&door);
+        assert_eq!(recs.len(), 1, "only the new decision is recorded: {recs:?}");
+        assert_eq!(recs[0].path, new_rel);
+        assert_eq!(
+            lines[1],
+            format!(
+                "git add -- {old_rel} && git commit -m 'docs(trackers): k: supersede {}' -- {old_rel}",
+                lines[0]
+            ),
+            "the link stays on the commit line"
+        );
+        assert!(
+            notes.starts_with("not recorded: ") && notes.contains("is a symbolic link"),
+            "{notes}"
+        );
+    }
+
     /// The file name of the one entry of the box `k` whose name ends with `-new-choice.md`.
     fn new_choice_file(r: &Repo) -> String {
         let names: Vec<String> = files_of_box_k(r)
