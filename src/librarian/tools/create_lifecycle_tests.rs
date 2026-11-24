@@ -944,6 +944,25 @@ fn new_box(extra: Value) -> Value {
     json!({"repo": "r", "kind": "box", "rel_path": BOX_README, "title": "Work", "extra": extra})
 }
 
+// mutation: drop the old-layout check from `checked_collection` or `box_mode`.
+#[tokio::test]
+async fn a_collection_or_box_create_on_the_old_layout_is_refused_and_writes_nothing() {
+    use crate::librarian::lifecycle::layout::OLD_LAYOUT;
+    let tmp = checkout(&[("docs/trackers/ledgers/bugs/readme.md", "x\n")]);
+    let ctx = mk_ctx(tmp.path());
+
+    for args in [new_ledger(ledger_schema()), new_box(json!({}))] {
+        let text = refusal(&ctx, args).await;
+        assert!(text.contains(OLD_LAYOUT), "{text}");
+    }
+
+    assert!(
+        !tmp.path().join("docs/boxes").exists(),
+        "docs/boxes was made"
+    );
+    assert_eq!(artifact_count(&ctx), 0);
+}
+
 // mutation: render the box readme with an id, another kind or no summary; skip the key check; set
 // another catalog kind.
 #[tokio::test]

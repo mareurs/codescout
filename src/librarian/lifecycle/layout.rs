@@ -1,6 +1,6 @@
 //! Where a box file sits under `docs/boxes/<box>/<collection>/`, and what that makes it.
 //!
-//! Pure path logic: nothing here reads the filesystem. Below `docs/boxes/`, `<box>/readme.md` is
+//! Path logic only, but for [`old_layout`], the one function that lists folders. Below `docs/boxes/`, `<box>/readme.md` is
 //! a box readme (see `box_folder`), `<box>/<collection>/readme.md` is a collection readme and
 //! `<box>/<collection>/<key>.md` is an entry. Any other shape is a placement error.
 
@@ -16,6 +16,42 @@ pub const TRACKERS_DIR: &str = "docs/trackers";
 pub const FILES_DIR: &str = "files";
 /// The reserved folder of a collection that holds files git never commits.
 pub const HIDDEN_DIR: &str = ".hidden";
+
+/// The refusal of every box command (but `migrate` and `help`) on the old layout, printed as
+/// `NOT DONE — {OLD_LAYOUT}`.
+pub const OLD_LAYOUT: &str = "the boxes use the old layout (docs/trackers/<lifecycle>/); run codescout box migrate (a dry run) first";
+
+/// The folders `docs/trackers/<lifecycle>/` that held collections in the old layout.
+const OLD_LIFECYCLES: [&str; 3] = ["ledgers", "streams", "temp"];
+
+/// The old collection folders: `docs/trackers/{ledgers,streams,temp}/<key>/` that hold a
+/// `readme.md`, as sorted repository-relative paths with `/`. A flat file, or a folder without a
+/// readme, is no collection. A missing `docs/trackers` gives an empty list. A lifecycle folder that
+/// cannot be read (other than missing) is listed as itself, and a folder name that is not UTF-8 is
+/// listed lossy: neither may read as "no old layout".
+pub fn old_layout(root: &std::path::Path) -> Vec<String> {
+    let mut found = Vec::new();
+    for lifecycle in OLD_LIFECYCLES {
+        let rel = format!("{TRACKERS_DIR}/{lifecycle}");
+        let entries = match std::fs::read_dir(root.join(&rel)) {
+            Ok(entries) => entries,
+            Err(e) if e.kind() == std::io::ErrorKind::NotFound => continue,
+            Err(_) => {
+                found.push(rel);
+                continue;
+            }
+        };
+        for entry in entries.flatten() {
+            let dir = entry.path();
+            let has_readme = std::fs::metadata(dir.join("readme.md")).is_ok_and(|m| m.is_file());
+            if has_readme && std::fs::metadata(&dir).is_ok_and(|m| m.is_dir()) {
+                found.push(format!("{rel}/{}", entry.file_name().to_string_lossy()));
+            }
+        }
+    }
+    found.sort();
+    found
+}
 
 /// What a file is within its collection.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
@@ -146,6 +182,65 @@ pub fn entry_files_of(rel_path: &str) -> Option<EntryFilesPath> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    fn touch(root: &std::path::Path, rel: &str) {
+        let p = root.join(rel);
+        std::fs::create_dir_all(p.parent().unwrap()).unwrap();
+        std::fs::write(p, "x\n").unwrap();
+    }
+
+    #[test]
+    fn a_missing_docs_trackers_is_an_empty_list() {
+        let dir = tempfile::tempdir().unwrap();
+        assert!(old_layout(dir.path()).is_empty());
+    }
+
+    #[test]
+    fn flat_files_and_folders_without_a_readme_do_not_count() {
+        let dir = tempfile::tempdir().unwrap();
+        touch(dir.path(), "docs/trackers/temp/note.md");
+        touch(dir.path(), "docs/trackers/ledgers/loose/entry.md");
+        touch(dir.path(), "docs/trackers/other/x/readme.md");
+        assert!(old_layout(dir.path()).is_empty());
+    }
+
+    #[test]
+    fn old_collections_are_listed_sorted() {
+        let dir = tempfile::tempdir().unwrap();
+        touch(dir.path(), "docs/trackers/temp/z/readme.md");
+        touch(dir.path(), "docs/trackers/streams/s/readme.md");
+        touch(dir.path(), "docs/trackers/ledgers/b/readme.md");
+        touch(dir.path(), "docs/trackers/ledgers/a/readme.md");
+        assert_eq!(
+            old_layout(dir.path()),
+            [
+                "docs/trackers/ledgers/a",
+                "docs/trackers/ledgers/b",
+                "docs/trackers/streams/s",
+                "docs/trackers/temp/z",
+            ]
+        );
+    }
+
+    // mutation: treat a read error as an empty folder.
+    #[test]
+    fn a_lifecycle_folder_that_is_a_file_is_listed_not_ignored() {
+        let dir = tempfile::tempdir().unwrap();
+        touch(dir.path(), "docs/trackers/streams");
+        assert_eq!(old_layout(dir.path()), ["docs/trackers/streams"]);
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn a_non_utf8_folder_name_is_listed_lossy() {
+        use std::os::unix::ffi::OsStrExt;
+        let dir = tempfile::tempdir().unwrap();
+        let name = std::ffi::OsStr::from_bytes(b"b\xffd");
+        let folder = dir.path().join("docs/trackers/ledgers").join(name);
+        std::fs::create_dir_all(&folder).unwrap();
+        std::fs::write(folder.join("readme.md"), "x\n").unwrap();
+        assert_eq!(old_layout(dir.path()), ["docs/trackers/ledgers/b\u{fffd}d"]);
+    }
 
     fn p(path: &str) -> Placement {
         place(path).expect("in tree").expect("valid")

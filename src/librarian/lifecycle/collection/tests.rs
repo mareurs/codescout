@@ -203,6 +203,29 @@ fn an_unknown_key_is_not_found() {
     ));
 }
 
+// The dir-level loaders are the ones `get_table`, `lifecycle_update`, `lifecycle_anchors` and the
+// decisions read call: they refuse on the old layout too.
+// mutation: put the check in `load_collection_in` only.
+#[test]
+fn an_old_layout_refuses_the_dir_level_loaders_too() {
+    let dir = tempfile::tempdir().unwrap();
+    let old = dir.path().join("docs/trackers/ledgers/bugs");
+    std::fs::create_dir_all(&old).unwrap();
+    std::fs::write(old.join("readme.md"), "x\n").unwrap();
+    let new = dir.path().join("docs/boxes/runtime/bugs");
+    std::fs::create_dir_all(&new).unwrap();
+    std::fs::write(new.join("readme.md"), "x\n").unwrap();
+    let dir_path = "docs/boxes/runtime/bugs";
+    assert!(matches!(
+        load_collection_dir(dir.path(), dir_path),
+        Err(CollectionLoadError::OldLayout)
+    ));
+    assert!(matches!(
+        load_collection_dir_lenient(dir.path(), dir_path),
+        Err(CollectionLoadError::OldLayout)
+    ));
+}
+
 // mutation: drop the old-layout check at the start of the load, and the new layout is read beside it.
 #[test]
 fn an_old_layout_refuses_the_load_before_any_collection_is_read() {

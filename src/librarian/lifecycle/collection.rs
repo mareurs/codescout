@@ -111,7 +111,7 @@ pub enum CollectionLoadError {
     Broken(Vec<String>),
 
     /// The repository still has the old tracker layout: nothing is read in both layouts.
-    #[error("{}", crate::cli::boxes::migrate::OLD_LAYOUT)]
+    #[error("{}", super::layout::OLD_LAYOUT)]
     OldLayout,
 }
 
@@ -169,11 +169,22 @@ fn load_collection_in(
     target: &str,
     mode: Mode,
 ) -> Result<LoadedCollection, CollectionLoadError> {
-    if !crate::cli::boxes::migrate::old_layout(root).is_empty() {
-        return Err(CollectionLoadError::OldLayout);
-    }
+    // Before `resolve`, which would read the new layout and answer `NotFound` for a name that the
+    // old layout holds.
+    refuse_old_layout(root)?;
     let address = resolve(root, target)?;
     load_collection_dir_in(root, &address.dir(), mode)
+}
+
+/// `OldLayout` while the checkout has `docs/trackers/<lifecycle>/<key>/` collections: nothing is
+/// read in both layouts. Task 10's `box migrate` must validate what it writes without these
+/// loaders, which refuse on exactly the checkout it works on.
+pub fn refuse_old_layout(root: &Path) -> Result<(), CollectionLoadError> {
+    if super::layout::old_layout(root).is_empty() {
+        Ok(())
+    } else {
+        Err(CollectionLoadError::OldLayout)
+    }
 }
 
 /// Whether `target` names one collection: the test [`load_collection`] makes before it reads an
@@ -310,6 +321,7 @@ fn load_collection_dir_in(
     mode: Mode,
 ) -> Result<LoadedCollection, CollectionLoadError> {
     let not_a_collection = || CollectionLoadError::NotACollectionDir(dir.to_string());
+    refuse_old_layout(root)?;
     let probe = format!("{}/readme.md", components(dir).join("/"));
     let placement = match place(&probe) {
         Some(Ok(p)) if p.role == Role::CollectionReadme => p,

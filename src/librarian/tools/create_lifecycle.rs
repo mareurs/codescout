@@ -26,7 +26,9 @@ use crate::librarian::identity::key_space::{self, KEY_SPACE_FILE_REL};
 use crate::librarian::lifecycle::box_folder::{
     box_readme_of, has_readme, parse_box_readme, BOX_KIND,
 };
-use crate::librarian::lifecycle::collection::{collection_readme, load_collection};
+use crate::librarian::lifecycle::collection::{
+    collection_readme, load_collection, refuse_old_layout,
+};
 use crate::librarian::lifecycle::layout::{place, Placement, PlacementError, Role, BOXES_DIR};
 use crate::librarian::lifecycle::scan::list_checkout_paths;
 use crate::librarian::lifecycle::schema::{SchemaError, KEY_LIFETIME};
@@ -570,6 +572,7 @@ struct CheckedCollection {
 /// the schema keys in `extra` and the prose in `body`, and the readme's key `<box>-<collection>`
 /// against every key of the checkout under `root`.
 fn checked_collection(root: &Path, a: &Args) -> Result<CheckedCollection> {
+    refuse_old_layout(root).map_err(|e| refuse(e.to_string()))?;
     let input = collection_args(a)?;
     let (placement, rel_path) = place_readme(input.rel_path)?;
     check_folder_is_free(root, &placement.collection_dir)?;
@@ -676,6 +679,7 @@ pub(super) async fn box_mode(ctx: &ToolContext, a: &Args) -> Result<Value> {
     let input = box_args(a)?;
     let (key, rel_path) = place_box_readme(input.rel_path)?;
     let root = resolve_base_dir(ctx, a.repo.as_deref())?;
+    refuse_old_layout(&root).map_err(|e| refuse(e.to_string()))?;
     if has_readme(&root.join(BOXES_DIR).join(key.as_str())) {
         return Err(refuse(format!(
             "the box {key} has a readme already; change that readme, or give another box name"

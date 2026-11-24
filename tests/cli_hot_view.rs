@@ -109,3 +109,23 @@ fn a_project_that_is_not_a_git_repository_exits_2_and_says_not_shown() {
     let text = String::from_utf8_lossy(&out.stdout);
     assert!(text.starts_with("NOT SHOWN — "), "{text}");
 }
+
+// mutation: print `NOT DONE` instead of the documented `NOT SHOWN`, or load the new layout beside the old.
+#[test]
+fn an_old_layout_exits_2_and_says_not_shown_with_the_migrate_command() {
+    let dir = repo_with_ledger();
+    write(dir.path(), "docs/trackers/ledgers/bugs/readme.md", "x\n");
+    let line = "the boxes use the old layout (docs/trackers/<lifecycle>/); run codescout box migrate (a dry run) first";
+    let out = hot_view(dir.path(), &["l"]);
+    assert_eq!(out.status.code(), Some(2), "{out:?}");
+    let text = String::from_utf8_lossy(&out.stdout);
+    assert_eq!(
+        text.lines().next(),
+        Some(format!("NOT SHOWN — {line}").as_str())
+    );
+    let out = hot_view(dir.path(), &["l", "--json"]);
+    assert_eq!(out.status.code(), Some(2), "{out:?}");
+    let v: serde_json::Value = serde_json::from_slice(&out.stdout).unwrap();
+    assert_eq!(v["shown"], false);
+    assert_eq!(v["not_shown"], line);
+}

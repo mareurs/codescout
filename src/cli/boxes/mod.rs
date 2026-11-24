@@ -137,11 +137,18 @@ fn not_done(json: bool, reason: &str) -> Outcome {
     Outcome { code: 2, stdout }
 }
 
-/// The refusal of a call on the old tracker layout, or `None` when the call may go on: `migrate` and
-/// every request for help run on it, and so does a call whose root does not resolve (its own path
-/// reports why). Nothing is written: this runs before anything else of the call.
-fn old_layout_refusal(args: &BoxArgs, cwd: &Path) -> Option<Outcome> {
-    if matches!(args.key.as_deref(), Some("migrate" | "help")) || asks_for_help(args) {
+/// Whether the call, as typed (before [`moved`] rewrites it), runs on the old tracker layout:
+/// `migrate`, which moves it, and `help`.
+fn runs_on_the_old_layout(typed: &BoxArgs) -> bool {
+    matches!(typed.key.as_deref(), Some("migrate" | "help"))
+}
+
+/// The refusal of a call on the old tracker layout, or `None` when the call may go on: a call that
+/// [`runs_on_the_old_layout`] as typed, every request for help, and a call whose root does not
+/// resolve (its own path reports why). Nothing is written: this runs before anything else of the
+/// call.
+fn old_layout_refusal(args: &BoxArgs, cwd: &Path, typed_runs_on_it: bool) -> Option<Outcome> {
+    if typed_runs_on_it || asks_for_help(args) {
         return None;
     }
     let found = migrate::old_layout(&project_root(args, cwd).ok()?);
@@ -1059,8 +1066,9 @@ pub async fn run(args: BoxArgs) -> Result<()> {
     use std::io::Write;
 
     let cwd = std::env::current_dir().unwrap_or_else(|_| PathBuf::from("."));
+    let typed_runs_on_it = runs_on_the_old_layout(&args);
     let args = moved(args, &cwd);
-    if let Some(out) = old_layout_refusal(&args, &cwd) {
+    if let Some(out) = old_layout_refusal(&args, &cwd, typed_runs_on_it) {
         let mut stdout = std::io::stdout();
         let _ = stdout.write_all(out.stdout.as_bytes());
         let _ = stdout.flush();
@@ -1220,6 +1228,46 @@ mod tests {
             help,
             root_form: false,
         }
+    }
+
+    /// A checkout (a `.git` folder is enough) with one collection of the old layout.
+    fn old_layout_checkout() -> tempfile::TempDir {
+        let dir = tempfile::tempdir().unwrap();
+        std::fs::create_dir_all(dir.path().join(".git")).unwrap();
+        let old = dir.path().join("docs/trackers/ledgers/bugs");
+        std::fs::create_dir_all(&old).unwrap();
+        std::fs::write(old.join("readme.md"), "x\n").unwrap();
+        dir
+    }
+
+    // mutation: skip the refusal by the moved key instead of the typed one, or never skip.
+    #[test]
+    fn a_typed_migrate_is_not_refused_on_the_old_layout_and_any_other_word_is() {
+        let dir = old_layout_checkout();
+        let migrate = args_of(Some("migrate"), None, &[], false);
+        assert!(runs_on_the_old_layout(&migrate));
+        assert!(old_layout_refusal(&migrate, dir.path(), true).is_none());
+        let list = args_of(Some("bugs"), Some("list"), &[], false);
+        assert!(!runs_on_the_old_layout(&list));
+        let out = old_layout_refusal(&list, dir.path(), false).expect("refused");
+        assert_eq!(out.code, 2);
+        assert_eq!(
+            out.stdout.lines().next(),
+            Some(format!("NOT DONE — {}", migrate::OLD_LAYOUT).as_str())
+        );
+    }
+
+    #[test]
+    fn the_json_refusal_of_the_old_layout_names_the_line_and_the_folders() {
+        let dir = old_layout_checkout();
+        let mut args = args_of(Some("bugs"), Some("list"), &[], false);
+        args.json = true;
+        let out = old_layout_refusal(&args, dir.path(), false).expect("refused");
+        assert_eq!(out.code, 2);
+        let v: serde_json::Value = serde_json::from_str(&out.stdout).unwrap();
+        assert_eq!(v["done"], false);
+        assert_eq!(v["not_done"], migrate::OLD_LAYOUT);
+        assert_eq!(v["old_layout"], json!(["docs/trackers/ledgers/bugs"]));
     }
 
     #[test]
