@@ -146,6 +146,7 @@ where
     let mut lines = Vec::new();
     let mut made: Vec<String> = Vec::new();
     let mut also_commit: Vec<String> = Vec::new();
+    let mut hidden_notes: Vec<String> = Vec::new();
     if index_missing {
         match make_index(&root) {
             Ok(true) => made.push(ROOT_INDEX.to_string()),
@@ -172,6 +173,13 @@ where
                 made.extend(m.written);
                 // Committed with the rest, but not written by this step: not said as made.
                 also_commit = m.also_commit;
+                // The `.hidden/` line of `.gitignore` is in the commit: say why. The other notes of
+                // the make are not forwarded.
+                hidden_notes = m
+                    .notes
+                    .into_iter()
+                    .filter(|n| n.contains(".hidden/"))
+                    .collect();
             }
             // Two calls at once: the other one made it, and the view shows it.
             Err(_) if !root_ledger_is_missing(&root) => {}
@@ -196,6 +204,7 @@ where
         // of the ignore is taken.
         let mut head = vec![format!("skeleton: made {}", made.join(", "))];
         head.extend(ignored_lines(&root, &made));
+        head.extend(hidden_notes.iter().map(|n| format!("skeleton: {n}")));
         head.push(format!("skeleton: {add}"));
         head.push(format!("skeleton: {commit}"));
         lines.splice(0..0, head);

@@ -14,8 +14,6 @@ const HIDDEN_LINE: &str = ".hidden/";
 /// Whether git ignores the `.hidden/` folder of the collection at `collection_dir` (relative to
 /// `root`). Git decides, so a pattern written another way (`**/.hidden`) counts; a git that cannot
 /// run answers false.
-// Consumed by the attach and check verbs of the later tasks of the files plan.
-#[allow(dead_code)]
 pub(super) fn hidden_is_ignored(root: &Path, collection_dir: &str) -> bool {
     let dir = collection_dir.trim_matches('/');
     let probe = if dir.is_empty() {
@@ -38,18 +36,23 @@ pub(super) fn ensure_hidden_ignored(root: &Path, collection_dir: &str) -> std::i
         return Ok(false);
     }
     let path = root.join(".gitignore");
-    let mut text = match std::fs::read(&path) {
+    let existing = match std::fs::read(&path) {
         Ok(bytes) => bytes,
         Err(e) if e.kind() == std::io::ErrorKind::NotFound => Vec::new(),
         Err(e) => return Err(e),
     };
-    if !text.is_empty() && !text.ends_with(b"\n") {
-        text.push(b'\n');
+    let mut add = Vec::new();
+    if !existing.is_empty() && !existing.ends_with(b"\n") {
+        add.push(b'\n');
     }
-    text.extend_from_slice(HIDDEN_LINE.as_bytes());
-    text.push(b'\n');
-    let mut file = std::fs::File::create(&path)?;
-    file.write_all(&text)?;
+    add.extend_from_slice(HIDDEN_LINE.as_bytes());
+    add.push(b'\n');
+    // Append, never rewrite: a failed write keeps the file, and a peer's edit is not undone.
+    let mut file = std::fs::OpenOptions::new()
+        .create(true)
+        .append(true)
+        .open(&path)?;
+    file.write_all(&add)?;
     Ok(true)
 }
 
@@ -64,6 +67,20 @@ mod tests {
         let d = tempfile::tempdir().unwrap();
         let out = std::process::Command::new("git")
             .args(["init", "-q", "-b", "main"])
+            .current_dir(d.path())
+            .env_remove("GIT_DIR")
+            .env_remove("GIT_INDEX_FILE")
+            .env_remove("GIT_WORK_TREE")
+            .output()
+            .unwrap();
+        assert!(out.status.success());
+        // A global excludes file of the developer must not decide these tests: the repository's own
+        // configuration points at an empty one.
+        let empty = d.path().join(".git").join("empty-excludes");
+        std::fs::write(&empty, "").unwrap();
+        let out = std::process::Command::new("git")
+            .args(["config", "core.excludesFile"])
+            .arg(&empty)
             .current_dir(d.path())
             .env_remove("GIT_DIR")
             .env_remove("GIT_INDEX_FILE")

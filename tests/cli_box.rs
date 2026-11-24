@@ -1688,6 +1688,21 @@ fn repo_fixture() -> Fixture {
 }
 
 #[test]
+fn a_subfolder_gitignore_that_undoes_the_line_is_named_not_hidden_behind_a_promise() {
+    let fx = bare_repo_fixture();
+    std::fs::create_dir_all(fx.root.join("docs")).unwrap();
+    std::fs::write(fx.root.join("docs/.gitignore"), "!.hidden/\n").unwrap();
+    let out = boxed(&fx, &["new", "worklog", "one", "--title", "One"]);
+    let shown = text(&out.stdout);
+    assert_eq!(out.status.code(), Some(0), "{shown}");
+    assert!(
+        shown.contains("but git still does not ignore docs/trackers/streams/one/.hidden/"),
+        "{shown}"
+    );
+    assert!(!shown.contains("are never committed"), "{shown}");
+}
+
+#[test]
 fn box_new_adds_the_hidden_line_and_names_gitignore_in_the_commit_line() {
     let fx = bare_repo_fixture();
     let first = boxed(&fx, &["new", "worklog", "one", "--title", "One"]);
@@ -9283,7 +9298,7 @@ fn a_refused_skeleton_ledger_leaves_the_view_and_the_old_line() {
 }
 
 // mutation: drop `ignored_lines` from the end of `ensure_with`; the ignored index is then silent.
-// The bytes assertion fails if the step ever writes `.gitignore`.
+// The step writes the `.hidden/` line of the first box; the bytes assertion pins it.
 #[test]
 fn a_gitignored_skeleton_index_is_named_with_its_whitelist_line_and_the_gitignore_is_unchanged() {
     let fx = repo_fixture();
@@ -9296,6 +9311,12 @@ fn a_gitignored_skeleton_index_is_named_with_its_whitelist_line_and_the_gitignor
             "skeleton: .gitignore ignores .codescout/harness.md; add the line !/.codescout/harness.md\n"
         ),
         "{shown}"
+    );
+    assert!(
+        shown.contains(
+            "skeleton: added the line .hidden/ to .gitignore: the local files of a box are never committed\n"
+        ),
+        "the step says why .gitignore is in the commit: {shown}"
     );
     // The way out comes before the add and the commit that need it.
     let at = |needle: &str| {
