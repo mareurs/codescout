@@ -119,6 +119,58 @@ pub(crate) fn break_derived_index(root: &std::path::Path) -> Vec<u8> {
 /// The text every call over a [`break_derived_index`]-ed checkout is refused with.
 pub(crate) const BROKEN_INDEX_REFUSAL: &str = "the derived index of this checkout cannot be opened";
 
+/// The row the old indexer makes for the file `rel` under `root` (`OldRowFacts`), not inserted.
+pub(crate) fn indexed_row(
+    root: &std::path::Path,
+    rel: &str,
+) -> crate::librarian::catalog::artifact::ArtifactRow {
+    let reader = super::TestToolContextBuilder::new(
+        crate::librarian::catalog::Catalog::open_in_memory().unwrap(),
+    )
+    .with_current_project(std::sync::Arc::new(plain(root)))
+    .build();
+    super::old_row::OldRowFacts::read(&reader, &root.join(rel), rel, "repo")
+        .unwrap()
+        .new_row()
+}
+
+/// No text names `reindex`, a temp directory, or any of `paths` in either spelling.
+pub(crate) fn assert_names_no_path(texts: &[String], paths: &[&std::path::Path]) {
+    for msg in texts {
+        assert!(!msg.contains("reindex"), "{msg}");
+        for path in paths {
+            for spelled in [
+                path.display().to_string(),
+                crate::util::fs::to_forward_slash(path),
+            ] {
+                assert!(!msg.contains(&spelled), "names a path: {msg}");
+            }
+        }
+        assert!(!msg.contains("/tmp") && !msg.contains("/dev/shm"), "{msg}");
+    }
+}
+
+/// Make the file at `path` read-only; `false` when this user can write it anyway (root), so a
+/// refused write cannot be set up, the file then made writable again.
+pub(crate) fn make_read_only(path: &std::path::Path) -> bool {
+    let mut perms = std::fs::metadata(path).unwrap().permissions();
+    perms.set_readonly(true);
+    std::fs::set_permissions(path, perms).unwrap();
+    if std::fs::OpenOptions::new().write(true).open(path).is_ok() {
+        make_writable(path);
+        return false;
+    }
+    true
+}
+
+/// Undo [`make_read_only`].
+#[allow(clippy::permissions_set_readonly_false)]
+pub(crate) fn make_writable(path: &std::path::Path) {
+    let mut perms = std::fs::metadata(path).unwrap().permissions();
+    perms.set_readonly(false);
+    std::fs::set_permissions(path, perms).unwrap();
+}
+
 /// One way a write takes the old arm ([`old_arm_legs`]): its label, the temp dir that holds it, the
 /// checkout whose files the old catalog holds rows for (the main checkout for the worktree leg),
 /// and the session's context. The worktree leg's session root is `ctx.current_project`'s git root.

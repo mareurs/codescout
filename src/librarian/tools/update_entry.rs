@@ -69,7 +69,27 @@ pub(crate) fn preflight(args: &Value) -> Result<()> {
 /// every other row, and getting that wrong silently deleted them.
 /// docs/issues/archive/2026-08-16-params-merge-patch-wipes-entry-arrays-with-no-guard.md
 pub async fn call(ctx: &ToolContext, args: Value) -> Result<Value> {
-    let a = parse_args(args)?;
+    let mut a = parse_args(args)?;
+    // E6b (R16, R21, R26): with the write gate open, `id` is the text the caller typed (the door
+    // left it) and the checkout's derived index names the tracker; a refusal there is the answer.
+    // Only a tracker the index does not hold (a hex id only the old catalog holds) comes back here
+    // for the old arm.
+    if let Some(project) = super::derived_writes_open(ctx)? {
+        if let super::write_target::WriteResolution::Derived(target) =
+            super::write_target::resolve_for_write(ctx, project, "id", &a.id).await?
+        {
+            return call_derived(ctx, project, &target, a);
+        }
+    }
+    // The old arm resolves its own `id` (R26): a hex id is only trimmed, so an id the door
+    // resolved is unchanged, and a key that reached here unresolved (the gate closed since the
+    // door, a direct caller) gets the old resolver's answer.
+    a.id = super::doc_ref::resolve_one(
+        ctx,
+        "id",
+        &a.id,
+        crate::librarian::catalog::cite_text::KeyUse::Write,
+    )?;
     let mut cat = ctx.catalog.lock();
     let _armed = super::arm_write_roots(ctx, &cat);
     let target = super::worktree::resolve_write_target(&mut cat, ctx, &a.id)?;
@@ -80,6 +100,66 @@ pub async fn call(ctx: &ToolContext, args: Value) -> Result<Value> {
         &a.entry_id,
         a.fields,
     )?;
+    Ok(answer(outcome, &target))
+}
+
+/// The derived arm of `update_entry` (E6b-R16, R21) on `project`'s checkout, for the tracker
+/// `target` the index holds. Params live in the old catalog, so a linked worktree is refused naming
+/// the main checkout. In the main checkout the patch's own refusals run first, then
+/// [`ensure_old_row`](super::old_row::ensure_old_row) gives the tracker its row (and a declared
+/// sidecar's augmentation), an augmentation is required, and today's `augmentation::update_entry`
+/// runs unchanged on that row, its snapshot write under the catalog lock (R21's named exception).
+/// The answer and every refusal name the tracker by `rel_path` (and `key`), with `artifact_id` only
+/// where the key cannot address it.
+fn call_derived(
+    ctx: &ToolContext,
+    project: &crate::librarian::current_project::CurrentProject,
+    target: &super::write_target::WriteTarget,
+    a: Args,
+) -> Result<Value> {
+    use super::old_row::{
+        ensure_old_row, refuse_catalog_only_in_worktree, refuse_without_augmentation, OldRowFacts,
+    };
+    if project.main_root.is_some() {
+        return Err(refuse_catalog_only_in_worktree(
+            "update_entry",
+            &target.rel_path,
+            "a params entry",
+        ));
+    }
+    augmentation::refuse_entry_patch(&a.fields)?;
+    let facts = OldRowFacts::read(ctx, &target.abs_path, &target.rel_path, "repo")?;
+    let (id, outcome) = {
+        let mut cat = ctx.catalog.lock();
+        let ensured = ensure_old_row(&mut cat, ctx, &facts)?;
+        if augmentation::get(&cat, &ensured.id)?.is_none() {
+            return Err(refuse_without_augmentation(
+                "update_entry",
+                target,
+                "an augmentation with an entry_collection",
+            ));
+        }
+        let _armed = super::arm_write_roots(ctx, &cat);
+        let outcome = augmentation::update_entry(
+            &mut cat,
+            &ensured.id,
+            &a.entry_collection,
+            &a.entry_id,
+            a.fields,
+        )
+        .map_err(|e| target.rel_named(project, &ensured.id, e))?;
+        (ensured.id, outcome)
+    };
+    let mut out = answer(outcome, &id);
+    if let Some(obj) = out.as_object_mut() {
+        obj.remove("artifact_id");
+    }
+    super::append_entry_derived::name_ledger(ctx, project, target, &id, &mut out);
+    Ok(out)
+}
+
+/// The answer of a patch of the entry `outcome` names, on the row `target`.
+fn answer(outcome: augmentation::UpdateEntryOutcome, target: &str) -> Value {
     let mut out = json!({
         "entry_id": outcome.entry_id,
         "artifact_id": target,
@@ -117,7 +197,7 @@ pub async fn call(ctx: &ToolContext, args: Value) -> Result<Value> {
     if let Some(note) = outcome.undefined_in_body {
         out["undefined_in_body"] = json!(note);
     }
-    Ok(out)
+    out
 }
 
 #[cfg(test)]
@@ -239,7 +319,7 @@ mod tests {
         let ctx = mk_ctx();
         seed_with_body(
             &ctx,
-            "art1",
+            "fa0e000000000001",
             &path,
             "# Q\n\n| ID | status |\n| T-1 | open |\n| T-2 | open |\n| T-3 | open |\n",
             &["T-1", "T-2", "T-3", "T-4"],
@@ -247,7 +327,7 @@ mod tests {
 
         let result = call(
             &ctx,
-            json!({"id": "art1", "entry_collection": "tasks",
+            json!({"id": "fa0e000000000001", "entry_collection": "tasks",
                    "entry_id": "T-1", "fields": {"status": "done"}}),
         )
         .await
@@ -337,7 +417,7 @@ mod tests {
         let ctx = mk_ctx();
         seed_rendered(
             &ctx,
-            "art1",
+            "fa0e000000000001",
             &path,
             // The T-2 row is deliberately NOT what the template would render for it
             // (`stale-on-purpose` vs `open`): if this were a block re-render it would be
@@ -349,7 +429,7 @@ mod tests {
 
         let result = call(
             &ctx,
-            json!({"id": "art1", "entry_collection": "tasks",
+            json!({"id": "fa0e000000000001", "entry_collection": "tasks",
                    "entry_id": "T-1", "fields": {"status": "done"}}),
         )
         .await
@@ -407,7 +487,7 @@ mod tests {
         let ctx = mk_ctx();
         seed_rendered(
             &ctx,
-            "art1",
+            "fa0e000000000001",
             &path,
             "---\nkind: tracker\nsnapshot_anchor: '| ID | status |'\n---\n\n# Q\n\n\
              | ID | status |\n| T-1 | open |\n| T-2 | open |\n\n\
@@ -419,7 +499,7 @@ mod tests {
 
         let result = call(
             &ctx,
-            json!({"id": "art1", "entry_collection": "tasks",
+            json!({"id": "fa0e000000000001", "entry_collection": "tasks",
                    "entry_id": "T-3", "fields": {"status": "done"}}),
         )
         .await
@@ -473,7 +553,7 @@ mod tests {
         let ctx = mk_ctx();
         seed_rendered(
             &ctx,
-            "art1",
+            "fa0e000000000001",
             &path,
             "---\nkind: tracker\nsnapshot_anchor: '| ID | status |'\n---\n\n# Q\n\n\
              | ID | status |\n| T-1 | open |\n\ntail\n",
@@ -487,7 +567,7 @@ mod tests {
         let before = std::fs::read_to_string(&path).unwrap();
         let result = call(
             &ctx,
-            json!({"id": "art1", "entry_collection": "tasks",
+            json!({"id": "fa0e000000000001", "entry_collection": "tasks",
                    "entry_id": "T-1", "fields": {"owner": "b"}}),
         )
         .await
@@ -519,7 +599,7 @@ mod tests {
         let before = "---\nkind: tracker\n---\n\n# Q\n\n| ID | status |\n| T-1 | open |\n\ntail\n";
         seed_rendered(
             &ctx,
-            "art1",
+            "fa0e000000000001",
             &path,
             before,
             "| ID | status |\n{% for t in tasks %}| {{ t.id }} | {{ t.status }} |\n{% endfor %}",
@@ -528,7 +608,7 @@ mod tests {
 
         let result = call(
             &ctx,
-            json!({"id": "art1", "entry_collection": "tasks",
+            json!({"id": "fa0e000000000001", "entry_collection": "tasks",
                    "entry_id": "T-1", "fields": {"status": "done"}}),
         )
         .await
@@ -568,7 +648,7 @@ mod tests {
         let before = "---\nkind: tracker\nsnapshot_anchor: '| ID | status | note |'\n---\n\n# Q\n\n| ID | status | note |\n| T-1 | open | keep-me |\n\ntail\n";
         seed_rendered(
             &ctx,
-            "art1",
+            "fa0e000000000001",
             &path,
             before,
             "| ID | status | note |\n{% for t in tasks %}| {{ t.id }} | {{ t.status }} | {{ t.note }} |\n{% endfor %}",
@@ -578,7 +658,7 @@ mod tests {
         // Deleting `note` makes the template render its cell empty rather than fail.
         let err = call(
             &ctx,
-            json!({"id": "art1", "entry_collection": "tasks",
+            json!({"id": "fa0e000000000001", "entry_collection": "tasks",
                    "entry_id": "T-1", "fields": {"note": null}}),
         )
         .await
@@ -595,7 +675,9 @@ mod tests {
             "the body must be byte-identical after a refused splice"
         );
         let cat = ctx.catalog.lock();
-        let aug = augmentation::get(&cat, "art1").unwrap().unwrap();
+        let aug = augmentation::get(&cat, "fa0e000000000001")
+            .unwrap()
+            .unwrap();
         let params: Value = serde_json::from_str(&aug.params).unwrap();
         assert_eq!(
             params["tasks"][0]["note"], "keep-me",
@@ -613,7 +695,7 @@ mod tests {
         let ctx = mk_ctx();
         seed_with_body(
             &ctx,
-            "art1",
+            "fa0e000000000001",
             &path,
             "# Q\n\n| ID | status |\n| T-1 | open |\n| T-2 | open |\n| T-3 | open |\n",
             &["T-1", "T-2", "T-3", "T-4"],
@@ -621,7 +703,7 @@ mod tests {
 
         let result = call(
             &ctx,
-            json!({"id": "art1", "entry_collection": "tasks",
+            json!({"id": "fa0e000000000001", "entry_collection": "tasks",
                    "entry_id": "T-4", "fields": {"status": "done"}}),
         )
         .await
@@ -642,7 +724,7 @@ mod tests {
         let ctx = mk_ctx();
         seed_with_body(
             &ctx,
-            "art1",
+            "fa0e000000000001",
             &path,
             "# Notes\n\nprose only.\n",
             &["T-1", "T-2"],
@@ -650,7 +732,7 @@ mod tests {
 
         let result = call(
             &ctx,
-            json!({"id": "art1", "entry_collection": "tasks",
+            json!({"id": "fa0e000000000001", "entry_collection": "tasks",
                    "entry_id": "T-1", "fields": {"status": "done"}}),
         )
         .await
@@ -675,14 +757,14 @@ mod tests {
     /// with the whole advisory deleted.
     #[tokio::test]
     async fn patching_a_headings_only_ledger_says_no_snapshot_exists_to_be_behind() {
-        let patch = json!({"id": "art1", "entry_collection": "tasks",
+        let patch = json!({"id": "fa0e000000000001", "entry_collection": "tasks",
                            "entry_id": "T-1", "fields": {"status": "done"}});
 
         let tmp = tempfile::tempdir().unwrap();
         let ctx = mk_ctx();
         seed_with_body(
             &ctx,
-            "art1",
+            "fa0e000000000001",
             &tmp.path().join("log.md"),
             "# L\n\n## T-1 — first\n\nbody\n\n## T-2 — second\n\nbody\n\n## T-3 — third\n\nbody\n",
             &["T-1", "T-2", "T-3"],
@@ -698,7 +780,7 @@ mod tests {
         let ctx = mk_ctx();
         seed_with_body(
             &ctx,
-            "art1",
+            "fa0e000000000001",
             &tmp.path().join("log.md"),
             "# L\n\n| ID | status |\n|---|---|\n| T-1 | open |\n| T-2 | open |\n| T-3 | open |\n",
             &["T-1", "T-2", "T-3"],
@@ -723,14 +805,14 @@ mod tests {
         let headings = "## T-1 — one\n\nb\n\n## T-2 — two\n\nb\n\n## T-3 — three\n\nb\n\n\
                         ## T-4 — four\n\nb\n\n## T-5 — five\n\nb\n\n";
         let rows = &["T-1", "T-2", "T-3", "T-4", "T-5"];
-        let patch = json!({"id": "art1", "entry_collection": "tasks",
+        let patch = json!({"id": "fa0e000000000001", "entry_collection": "tasks",
                            "entry_id": "T-4", "fields": {"status": "done"}});
 
         let tmp = tempfile::tempdir().unwrap();
         let ctx = mk_ctx();
         seed_with_body(
             &ctx,
-            "art1",
+            "fa0e000000000001",
             &tmp.path().join("log.md"),
             // Load-bearing: the ids are the FIRST cell of each row. In any later cell they
             // would not be counted at all and this would be a heading-only body again.
@@ -747,7 +829,7 @@ mod tests {
         let ctx = mk_ctx();
         seed_with_body(
             &ctx,
-            "art1",
+            "fa0e000000000001",
             &tmp.path().join("log.md"),
             &format!(
                 "# L\n\n{headings}| ID | status |\n|---|---|\n| T-1 | x |\n| T-2 | y |\n| T-3 | z |\n"
@@ -778,7 +860,7 @@ mod tests {
         let ctx = mk_ctx();
         seed_with_body(
             &ctx,
-            "art1",
+            "fa0e000000000001",
             &path,
             "# Q\n\n| ID | status |\n| T-1 | open |\n| T-2 | open |\n| T-3 | open |\n",
             &["T-1", "T-2", "T-3"],
@@ -786,7 +868,7 @@ mod tests {
 
         let result = call(
             &ctx,
-            json!({"id": "art1", "entry_collection": "tasks",
+            json!({"id": "fa0e000000000001", "entry_collection": "tasks",
                    "entry_id": "T-1", "fields": {"status": "done"}}),
         )
         .await
@@ -820,7 +902,7 @@ mod tests {
         let ctx = mk_ctx();
         seed_with_body(
             &ctx,
-            "art1",
+            "fa0e000000000001",
             &path,
             "# L\n\n## T-1 — first\n\nbody\n\n## T-2 — second\n\nbody\n",
             &["T-1", "T-2"],
@@ -828,7 +910,7 @@ mod tests {
 
         let result = call(
             &ctx,
-            json!({"id": "art1", "entry_collection": "tasks",
+            json!({"id": "fa0e000000000001", "entry_collection": "tasks",
                    "entry_id": "T-1", "fields": {"status": "done"}}),
         )
         .await
@@ -851,7 +933,7 @@ mod tests {
         let ctx = mk_ctx();
         seed_with_body(
             &ctx,
-            "art1",
+            "fa0e000000000001",
             &path,
             "# L\n\n## T-1 — first\n\nbody\n\n| ID | status |\n| T-2 | open |\n",
             &["T-1", "T-2"],
@@ -859,7 +941,7 @@ mod tests {
 
         let result = call(
             &ctx,
-            json!({"id": "art1", "entry_collection": "tasks",
+            json!({"id": "fa0e000000000001", "entry_collection": "tasks",
                    "entry_id": "T-2", "fields": {"status": "done"}}),
         )
         .await
@@ -881,13 +963,13 @@ mod tests {
     #[tokio::test]
     async fn call_patches_one_row_and_reports_what_changed() {
         let ctx = mk_ctx();
-        seed(&ctx, "art1");
+        seed(&ctx, "fa0e000000000001");
 
         let out = call(
             &ctx,
             json!({
                 "action": "update_entry",
-                "id": "art1",
+                "id": "fa0e000000000001",
                 "entry_collection": "tasks",
                 "entry_id": "T-2",
                 "fields": {"status": "done"}
@@ -901,7 +983,9 @@ mod tests {
         assert_eq!(out["entries_total"], 2);
 
         let cat = ctx.catalog.lock();
-        let row = augmentation::get(&cat, "art1").unwrap().unwrap();
+        let row = augmentation::get(&cat, "fa0e000000000001")
+            .unwrap()
+            .unwrap();
         let params: Value = serde_json::from_str(&row.params).unwrap();
         assert_eq!(params["tasks"][0]["status"], "open");
         assert_eq!(params["tasks"][1]["status"], "done");
@@ -910,12 +994,12 @@ mod tests {
     #[tokio::test]
     async fn call_rejects_non_object_fields() {
         let ctx = mk_ctx();
-        seed(&ctx, "art1");
+        seed(&ctx, "fa0e000000000001");
 
         let err = call(
             &ctx,
             json!({
-                "id": "art1",
+                "id": "fa0e000000000001",
                 "entry_collection": "tasks",
                 "entry_id": "T-1",
                 "fields": ["status"]
@@ -953,11 +1037,11 @@ mod tests {
             ),
         ] {
             let ctx = mk_ctx();
-            seed(&ctx, "art1");
+            seed(&ctx, "fa0e000000000001");
 
             let mut args = json!({
                 "action": "update_entry",
-                "id": "art1",
+                "id": "fa0e000000000001",
                 "entry_collection": "tasks",
                 "entry_id": "T-1",
             });
@@ -977,7 +1061,9 @@ mod tests {
 
             // And it must not have written anything on the way to that error.
             let cat = ctx.catalog.lock();
-            let row = augmentation::get(&cat, "art1").unwrap().unwrap();
+            let row = augmentation::get(&cat, "fa0e000000000001")
+                .unwrap()
+                .unwrap();
             let params: Value = serde_json::from_str(&row.params).unwrap();
             assert_eq!(params["tasks"][0]["status"], "open", "{label}");
         }
@@ -986,12 +1072,12 @@ mod tests {
     #[tokio::test]
     async fn call_rejects_an_empty_fields_patch() {
         let ctx = mk_ctx();
-        seed(&ctx, "art1");
+        seed(&ctx, "fa0e000000000001");
 
         let err = call(
             &ctx,
             json!({
-                "id": "art1",
+                "id": "fa0e000000000001",
                 "entry_collection": "tasks",
                 "entry_id": "T-1",
                 "fields": {}
@@ -1005,12 +1091,12 @@ mod tests {
     #[tokio::test]
     async fn call_surfaces_the_known_ids_when_the_entry_id_is_wrong() {
         let ctx = mk_ctx();
-        seed(&ctx, "art1");
+        seed(&ctx, "fa0e000000000001");
 
         let err = call(
             &ctx,
             json!({
-                "id": "art1",
+                "id": "fa0e000000000001",
                 "entry_collection": "tasks",
                 "entry_id": "T-7",
                 "fields": {"status": "done"}
@@ -1025,5 +1111,340 @@ mod tests {
             "must list the ids that do exist, or the caller re-reads the whole \
              collection to find its typo: {msg}"
         );
+    }
+
+    /// The derived arm of `update_entry` (E6b Task 11: R16, R21, R26): the tracker resolved over
+    /// the checkout's derived index, its row made by `ensure_old_row`, then today's catalog
+    /// function on that row. Refused from a linked worktree; no refusal names an absolute path, a
+    /// 16-hex id in place of `rel_path`, or `reindex`.
+    mod derived {
+        use super::super::call;
+        use crate::librarian::catalog::artifact;
+        use crate::librarian::catalog::augmentation::{self, AugmentationRow};
+        use crate::librarian::derived::testkit::{linked_worktree, opted_in};
+        use crate::librarian::tools::artifact::Artifact;
+        use crate::librarian::tools::testfixture::{
+            assert_names_no_path, break_derived_index, catalog_snapshot, derived_ctx, id_at,
+            indexed_row, old_arm_legs, plain, BROKEN_INDEX_REFUSAL,
+        };
+        use crate::librarian::tools::{Tool, ToolContext};
+        use serde_json::{json, Value};
+        use std::path::{Path, PathBuf};
+
+        const QUEUE: &str = "docs/trackers/queue.md";
+        const QUEUE_TEXT: &str = "---\nkind: tracker\ntitle: Queue\nstatus: active\nsnapshot_anchor: '| ID | status |'\n---\n\n# Queue\n\n| ID | status |\n| T-1 | open |\n| T-2 | open |\n\n## T-1 — First\n\n## T-2 — Second\n";
+        const TEMPLATE: &str =
+            "| ID | status |\n{% for t in tasks %}| {{ t.id }} | {{ t.status }} |\n{% endfor %}";
+        const TASKS: &str = "docs/trackers/tasks.md";
+        const SIDECAR: &str = "docs/augmentations/tasks.yaml";
+
+        /// The tracker `tasks`, declaring the sidecar when `declared`.
+        fn tasks_text(declared: bool) -> String {
+            let declaration = if declared {
+                format!("expects_augmentation: {SIDECAR}\n")
+            } else {
+                String::new()
+            };
+            format!(
+                "---\nkind: tracker\ntitle: Tasks\nstatus: active\nentry_prefix: T\n{declaration}---\n\n# Tasks\n\n## Archive\n"
+            )
+        }
+
+        /// The augmentation of the row `id`: the collection `tasks` holding T-1 and T-2.
+        fn aug(id: &str, render_template: Option<&str>) -> AugmentationRow {
+            AugmentationRow {
+                artifact_id: id.into(),
+                prompt: "p".into(),
+                params: json!({"tasks": [{"id": "T-1", "status": "open"},
+                                         {"id": "T-2", "status": "open"}]})
+                .to_string(),
+                last_refreshed_at: None,
+                refresh_count: 0,
+                created_at: "2026-01-01T00:00:00.000Z".into(),
+                updated_at: "2026-01-01T00:00:00.000Z".into(),
+                render_template: render_template.map(str::to_string),
+                params_schema: None,
+                append_mode: false,
+                history_cap: None,
+                entry_collection: Some("tasks".into()),
+                refreshed_at_commit: None,
+            }
+        }
+
+        async fn update_entry(ctx: &ToolContext, args: Value) -> anyhow::Result<Value> {
+            let mut args = args;
+            args["action"] = json!("update_entry");
+            Artifact.call(ctx, args).await
+        }
+
+        fn patch(id: &str, collection: &str, entry: &str) -> Value {
+            json!({"id": id, "entry_collection": collection, "entry_id": entry,
+                   "fields": {"status": "done"}})
+        }
+
+        fn refusal(result: anyhow::Result<Value>) -> String {
+            format!(
+                "{:#}",
+                result.expect_err("the update_entry must be refused")
+            )
+        }
+
+        fn read(path: &Path) -> String {
+            std::fs::read_to_string(path).unwrap()
+        }
+
+        fn params_of(ctx: &ToolContext, id: &str) -> Value {
+            serde_json::from_str(
+                &augmentation::get(&ctx.catalog.lock(), id)
+                    .unwrap()
+                    .unwrap()
+                    .params,
+            )
+            .unwrap()
+        }
+
+        /// An opted-in checkout holding the queue, its row and augmentation (with the template
+        /// that renders its snapshot) in the old catalog; the session's context.
+        fn queue_checkout() -> (tempfile::TempDir, PathBuf, ToolContext, String) {
+            let (tmp, root) = opted_in(&[(QUEUE, QUEUE_TEXT)]);
+            let ctx = derived_ctx(plain(&root), &[indexed_row(&root, QUEUE)]);
+            let id = id_at(&root, QUEUE);
+            augmentation::upsert(&ctx.catalog.lock(), &aug(&id, Some(TEMPLATE))).unwrap();
+            (tmp, root, ctx, id)
+        }
+
+        /// R16, R21: in the main checkout the patch runs today's `augmentation::update_entry` on
+        /// the row at the tracker's path: the params row changes and the snapshot row in the body
+        /// is re-rendered. The answer names the tracker by key and `rel_path`, without
+        /// `artifact_id` (the key addresses it).
+        #[tokio::test]
+        async fn update_entry_on_the_main_checkout_patches_the_row_and_resyncs_the_snapshot() {
+            let (_tmp, root, ctx, id) = queue_checkout();
+
+            let out = update_entry(&ctx, patch("queue", "tasks", "T-1"))
+                .await
+                .unwrap();
+
+            assert_eq!(
+                out,
+                json!({"entry_id": "T-1", "changed_fields": ["status"], "entries_total": 2,
+                       "row_resynced": true, "key": "queue", "rel_path": QUEUE}),
+                "{out}"
+            );
+            assert_eq!(params_of(&ctx, &id)["tasks"][0]["status"], json!("done"));
+            let text = read(&root.join(QUEUE));
+            assert!(
+                text.contains("| T-1 | done |\n| T-2 | open |"),
+                "the patched row is re-rendered, the other left: {text}"
+            );
+        }
+
+        /// R21: a declared tracker with no row gets its row and its augmentation from the committed
+        /// sidecar through `ensure_old_row`: the patch then reaches today's catalog function (the
+        /// sidecar's params are empty, so the first patch finds no entry array, named by
+        /// `rel_path`); after an append the patch lands.
+        #[tokio::test]
+        async fn update_entry_on_a_declared_tracker_with_no_row_gets_its_augmentation_from_ensure_old_row(
+        ) {
+            let (_tmp, root) = opted_in(&[
+                (TASKS, &tasks_text(true)),
+                (SIDECAR, "prompt: Track tasks.\nentry_collection: items\n"),
+            ]);
+            let ctx = derived_ctx(plain(&root), &[]);
+            let id = id_at(&root, TASKS);
+
+            let msg = refusal(update_entry(&ctx, patch("tasks", "items", "T-1")).await);
+
+            assert_eq!(
+                msg,
+                format!("update_entry: `items` holds no entry array on artifact `{TASKS}`"),
+                "the augmentation came from the sidecar, so the patch reached the collection"
+            );
+            assert!(artifact::get(&ctx.catalog.lock(), &id).unwrap().is_some());
+            assert_eq!(
+                augmentation::get(&ctx.catalog.lock(), &id)
+                    .unwrap()
+                    .expect("attached from the committed sidecar")
+                    .prompt,
+                "Track tasks."
+            );
+
+            Artifact
+                .call(
+                    &ctx,
+                    json!({"action": "append_entry", "id": "tasks", "id_prefix": "T",
+                           "entry_collection": "items", "entry": {"status": "open"},
+                           "title": "First", "body": "b", "anchor_heading": "## Archive"}),
+                )
+                .await
+                .unwrap();
+            let out = update_entry(&ctx, patch("tasks", "items", "T-1"))
+                .await
+                .unwrap();
+            assert_eq!(out["changed_fields"], json!(["status"]), "{out}");
+            assert_eq!(params_of(&ctx, &id)["items"][0]["status"], json!("done"));
+        }
+
+        /// R16, R21: params live in the old catalog and are applied only from the main checkout: a
+        /// patch from a linked worktree is refused naming it, before anything is written.
+        #[tokio::test]
+        async fn update_entry_in_a_worktree_refuses_naming_the_main_checkout() {
+            let (_tmp, main, wt, project) = linked_worktree(&[(QUEUE, QUEUE_TEXT)]);
+            let main_row = indexed_row(&main, QUEUE);
+            let ctx = derived_ctx(project, std::slice::from_ref(&main_row));
+            augmentation::upsert(&ctx.catalog.lock(), &aug(&main_row.id, Some(TEMPLATE))).unwrap();
+            let snapshot = catalog_snapshot(&ctx, &main);
+
+            let err = update_entry(&ctx, patch("queue", "tasks", "T-1"))
+                .await
+                .unwrap_err();
+
+            let refusal = err
+                .downcast_ref::<crate::librarian::tools::LibrarianRecoverableError>()
+                .expect("recoverable");
+            assert_eq!(
+                refusal.message,
+                format!(
+                    "doc(action=\"update_entry\") on `{QUEUE}` from a linked worktree cannot \
+                     apply a params entry: it is kept in the old catalog and applied only from \
+                     the main checkout"
+                )
+            );
+            assert_eq!(
+                refusal.hint.as_deref(),
+                Some("Run it in the main checkout. Nothing has been written.")
+            );
+            assert_eq!(catalog_snapshot(&ctx, &main), snapshot);
+            for root in [&main, &wt] {
+                assert_eq!(read(&root.join(QUEUE)), QUEUE_TEXT);
+            }
+        }
+
+        /// E4a-R10: no refusal of the derived arm names an absolute path or `reindex`, and none
+        /// names the row's 16-hex id where `rel_path` names the tracker (unlike the old catalog's
+        /// own texts, `augmentation.rs`'s "artifact `<id>` has no augmentation").
+        #[tokio::test]
+        async fn refusals_name_no_absolute_path() {
+            let (tmp, root, ctx, id) = queue_checkout();
+            for (rel, text) in [
+                (TASKS, tasks_text(true)),
+                ("docs/trackers/bare.md", tasks_text(false)),
+                ("docs/x/dup.md", "# X\n".to_string()),
+                ("docs/y/dup.md", "# Y\n".to_string()),
+            ] {
+                std::fs::create_dir_all(root.join(rel).parent().unwrap()).unwrap();
+                std::fs::write(root.join(rel), text).unwrap();
+            }
+            std::fs::create_dir_all(root.join(SIDECAR).parent().unwrap()).unwrap();
+            std::fs::write(root.join(SIDECAR), "prompt: p\nentry_collection: items\n").unwrap();
+            let mut texts = Vec::new();
+            for args in [
+                patch("nothing-has-this-key", "tasks", "T-1"),
+                patch("dup", "tasks", "T-1"),
+                patch("bare", "tasks", "T-1"),
+                patch("tasks", "items", "T-1"),
+                patch("queue", "tasks", "T-9"),
+                patch("queue", "other", "T-1"),
+                json!({"id": "queue", "entry_collection": "tasks", "entry_id": "T-1",
+                       "fields": {}}),
+            ] {
+                texts.push(refusal(update_entry(&ctx, args).await));
+            }
+            let bare = id_at(&root, "docs/trackers/bare.md");
+            let tasks = id_at(&root, TASKS);
+            // A worktree.
+            let (wt_tmp, main, wt, project) = linked_worktree(&[(QUEUE, QUEUE_TEXT)]);
+            let wctx = derived_ctx(project, &[indexed_row(&main, QUEUE)]);
+            texts.push(refusal(
+                update_entry(&wctx, patch("queue", "tasks", "T-1")).await,
+            ));
+            // A broken index.
+            break_derived_index(&root);
+            let broken = refusal(update_entry(&ctx, patch("queue", "tasks", "T-1")).await);
+            assert!(broken.contains(BROKEN_INDEX_REFUSAL), "{broken}");
+            texts.push(broken);
+
+            assert_eq!(texts.len(), 9, "{texts:#?}");
+            assert_names_no_path(&texts, &[tmp.path(), &root, wt_tmp.path(), &main, &wt]);
+            for msg in &texts {
+                for hex in [&id, &bare, &tasks] {
+                    assert!(!msg.contains(hex.as_str()), "names a 16-hex id: {msg}");
+                }
+            }
+        }
+
+        /// A checkout that has not opted in, and an opted-in one with the rollback switch set,
+        /// patch as the old arm did: the two legs write alike (compared by `catalog_snapshot` and
+        /// the file), each answering as the old arm answers there. A linked worktree with the
+        /// switch set forks the main row and its augmentation as the old arm does.
+        #[tokio::test]
+        async fn update_entry_writes_exactly_as_before() {
+            let [not_opted, switch, worktree] = old_arm_legs(&[(QUEUE, QUEUE_TEXT)]);
+            let fwd = |path: PathBuf| crate::util::fs::to_forward_slash(&path);
+
+            let mut written = Vec::new();
+            for leg in [&not_opted, &switch, &worktree] {
+                let id = id_at(&leg.root, QUEUE);
+                augmentation::upsert(&leg.ctx.catalog.lock(), &aug(&id, Some(TEMPLATE))).unwrap();
+            }
+            for leg in [&not_opted, &switch] {
+                let (label, root, ctx) = (leg.label, &leg.root, &leg.ctx);
+                let out = update_entry(ctx, patch("queue", "tasks", "T-1"))
+                    .await
+                    .unwrap_or_else(|e| panic!("{label}: {e:#}"));
+                let want = if std::ptr::eq(leg, &not_opted) {
+                    json!({"entry_id": "T-1", "artifact_id": id_at(root, QUEUE),
+                           "changed_fields": ["status"], "entries_total": 2,
+                           "row_resynced": true,
+                           "abs_path": fwd(root.join(QUEUE)), "rel_path": QUEUE})
+                } else {
+                    json!({"entry_id": "T-1", "changed_fields": ["status"], "entries_total": 2,
+                           "row_resynced": true, "key": "queue", "rel_path": QUEUE})
+                };
+                assert_eq!(out, want, "{label}");
+                written.push((read(&root.join(QUEUE)), catalog_snapshot(ctx, root)));
+            }
+            assert!(written[0].0.contains("| T-1 | done |"), "{}", written[0].0);
+            assert_eq!(written[0], written[1], "the two legs write alike");
+
+            let wt_root = worktree
+                .ctx
+                .current_project
+                .as_ref()
+                .unwrap()
+                .git_root
+                .clone();
+            update_entry(&worktree.ctx, patch("queue", "tasks", "T-1"))
+                .await
+                .unwrap();
+            assert_eq!(
+                params_of(&worktree.ctx, &id_at(&wt_root, QUEUE))["tasks"][0]["status"],
+                json!("done"),
+                "the old arm forks the main row in a worktree"
+            );
+            assert_eq!(
+                params_of(&worktree.ctx, &id_at(&worktree.root, QUEUE))["tasks"][0]["status"],
+                json!("open"),
+                "the main row's params are merge_worktree's to move"
+            );
+        }
+
+        /// R26 (T10-C1): the old arm resolves its `id` on entry, so a key that reaches it
+        /// unresolved (the gate closed between the door and the verb, or a direct caller of
+        /// `update_entry::call`) resolves to the row's id, never used as given.
+        #[tokio::test]
+        async fn update_entry_resolves_a_key_that_reaches_its_old_arm_unresolved() {
+            let [not_opted, switch, _worktree] = old_arm_legs(&[(QUEUE, QUEUE_TEXT)]);
+            for leg in [&not_opted, &switch] {
+                let (label, root, ctx) = (leg.label, &leg.root, &leg.ctx);
+                let id = id_at(root, QUEUE);
+                augmentation::upsert(&ctx.catalog.lock(), &aug(&id, None)).unwrap();
+                let out = call(ctx, patch("[[queue]]", "tasks", "T-2"))
+                    .await
+                    .unwrap_or_else(|e| panic!("{label}: {e:#}"));
+                assert_eq!(out["artifact_id"], json!(id), "{label}: {out}");
+                assert_eq!(params_of(ctx, &id)["tasks"][1]["status"], json!("done"));
+            }
+        }
     }
 }

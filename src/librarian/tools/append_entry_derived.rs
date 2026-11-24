@@ -29,7 +29,8 @@ use anyhow::Result;
 use serde_json::{json, Value};
 
 use super::old_row::{
-    ensure_old_row, refresh_old_row_if_present, refuse_catalog_only_in_worktree, OldRowFacts,
+    ensure_old_row, refresh_old_row_if_present, refuse_catalog_only_in_worktree,
+    refuse_without_augmentation, OldRowFacts,
 };
 use super::write_target::{resolve_in, resolve_many, WriteResolution, WriteTarget};
 use super::{LibrarianRecoverableError, ToolContext};
@@ -401,17 +402,10 @@ fn append_params(
         let mut cat = ctx.catalog.lock();
         let ensured = ensure_old_row(&mut cat, ctx, &facts)?;
         if augmentation::get(&cat, &ensured.id)?.is_none() {
-            let address = target.key.as_deref().unwrap_or(&target.old_id);
-            return Err(LibrarianRecoverableError::with_hint(
-                format!(
-                    "doc(action=\"append_entry\") on `{rel}` needs an augmentation with an \
-                     entry_collection, and the document has none"
-                ),
-                format!(
-                    "Give it one: doc(action=\"augment\", id=\"{address}\", augment={{\"prompt\": \
-                     \"…\", \"entry_collection\": \"…\"}}), or declare a committed sidecar with \
-                     expects_augmentation: <path>.yaml. Nothing has been written."
-                ),
+            return Err(refuse_without_augmentation(
+                "append_entry",
+                target,
+                "an augmentation with an entry_collection",
             ));
         }
         let _armed = super::arm_write_roots(ctx, &cat);
@@ -435,26 +429,18 @@ fn append_params(
 }
 
 /// Name the ledger in `out` by `key` and `rel_path`, and by `artifact_id` (`id`) only where the key
-/// cannot address it ([`super::written_names`]; asked with no catalog lock held, it may run git).
-fn name_ledger(
+/// cannot address it ([`WriteTarget::names`]; asked with no catalog lock held, it may run git).
+pub(super) fn name_ledger(
     ctx: &ToolContext,
     project: &CurrentProject,
     target: &WriteTarget,
     id: &str,
     out: &mut Value,
 ) {
-    let (key, rel_path, needs_id) =
-        match super::written_names(ctx, project, &target.abs_path, false) {
-            Some(names) => (names.key, names.rel_path, names.needs_id),
-            None => (
-                target.key.clone(),
-                target.rel_path.clone(),
-                target.key.is_none(),
-            ),
-        };
-    out["key"] = json!(key);
-    out["rel_path"] = json!(rel_path);
-    if needs_id {
+    let names = target.names(ctx, project);
+    out["key"] = json!(names.key);
+    out["rel_path"] = json!(names.rel_path);
+    if names.needs_id {
         out["artifact_id"] = json!(id);
     }
 }

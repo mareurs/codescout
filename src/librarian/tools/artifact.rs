@@ -1071,10 +1071,10 @@ pub(crate) mod tests {
         }
     }
 
-    /// E6b-R26: with the write gate open, `append_entry` (an action with a derived arm) names no
-    /// target, so `name_the_target` does not re-resolve the text the caller typed; the derived arm
-    /// names its own result. With the gate closed it is named as before, and an action without a
-    /// derived arm is named either way.
+    /// E6b-R26: with the write gate open, an action with a derived arm (since E6b Task 11 every action
+    /// `write_target_id` names: `append_entry`, `update_entry`, `augment`, `link`) names no target, so
+    /// `name_the_target` does not re-resolve the text the caller typed; the derived arm names its own
+    /// result. With the gate closed each is named as before.
     #[test]
     fn an_action_with_a_derived_arm_names_no_target_while_the_write_gate_is_open() {
         use crate::librarian::tools::testfixture::{derived_ctx, plain};
@@ -1086,16 +1086,13 @@ pub(crate) mod tests {
             .with_derived_reads()
             .with_derived_writes_off()
             .build();
-        let args = json!({"id": "log"});
-        assert!(write_target_id(&open, "append_entry", &args).is_none());
-        assert_eq!(
-            write_target_id(&closed, "append_entry", &args).map(|t| t.id),
-            Some("log".to_string())
-        );
-        for ctx in [&open, &closed] {
+        let args = json!({"id": "log", "src_id": "log", "dst_id": "log", "rel": "implements"});
+        for action in ["append_entry", "update_entry", "augment", "link"] {
+            assert!(write_target_id(&open, action, &args).is_none(), "{action}");
             assert_eq!(
-                write_target_id(ctx, "update_entry", &args).map(|t| t.id),
-                Some("log".to_string())
+                write_target_id(&closed, action, &args).map(|t| t.id),
+                Some("log".to_string()),
+                "{action}"
             );
         }
     }

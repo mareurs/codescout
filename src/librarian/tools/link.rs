@@ -8,10 +8,10 @@ use crate::librarian::catalog::link_text::{is_superseding, label_for_rel, splice
 use crate::librarian::catalog::{artifact, links, Catalog};
 
 #[derive(Deserialize)]
-struct Args {
-    src_id: String,
-    dst_id: String,
-    rel: String,
+pub(super) struct Args {
+    pub(super) src_id: String,
+    pub(super) dst_id: String,
+    pub(super) rel: String,
 }
 /// Argument parse for `link`: pure, no catalog or filesystem access. `call` runs it first, and
 /// [`preflight`] runs it alone so the worktree write guard can sit behind it.
@@ -28,14 +28,14 @@ pub(crate) fn preflight(args: &Value) -> Result<()> {
 }
 
 /// How `doc(link)` names itself and its text in the error that follows a failed catalog write.
-const TWIN_WHAT: TwinWhat = TwinWhat {
+pub(super) const TWIN_WHAT: TwinWhat = TwinWhat {
     caller: "doc(link)",
     recorded: "link",
     added: "relation line",
 };
 
 /// What `call` does about the relation line in the source document.
-enum Twin {
+pub(super) enum Twin {
     /// A rule leaves the line out, for this reason; the row is still recorded.
     Skip(String),
     /// The source document's new bytes, and the bytes they replace.
@@ -74,27 +74,41 @@ fn plan_relation_line(ctx: &ToolContext, cat: &Catalog, src_id: &str, a: &Args) 
             Err(e) => return Ok(Twin::Skip(format!("target not nameable: {e:#}"))),
         };
     let doc_label = document_label(&path);
+    splice_line(ctx, &path, &doc_label, &label, &form)
+}
+
+/// The relation line `**<label>:** <form>` spliced into the document at `path`, named `shown` in
+/// every error, without writing anything: [`Twin::Skip`] when the identical line is there already.
+/// A document that cannot be read, or whose text cannot take the line, is an error. Both arms of
+/// `call` plan their line here.
+pub(super) fn splice_line(
+    ctx: &ToolContext,
+    path: &std::path::Path,
+    shown: &str,
+    label: &str,
+    form: &str,
+) -> Result<Twin> {
     // The read goes through the write door's leaf rule: a link is never written through, so it is
     // not read either.
     let text = crate::librarian::read_door::ReadDoor::new(super::managed_roots(ctx))
-        .text_for_write(&path)
+        .text_for_write(path)
         .map_err(|e| {
             lower_error(
                 e.into_anyhow(),
-                &path,
-                &doc_label,
-                format!("doc(link): cannot read {doc_label}, so no link was recorded"),
+                path,
+                shown,
+                format!("doc(link): cannot read {shown}, so no link was recorded"),
             )
         })?;
-    match splice_relation(&text, &label, &form) {
+    match splice_relation(&text, label, form) {
         Ok(None) => Ok(Twin::Skip("already present".to_string())),
         Ok(Some(written)) => Ok(Twin::Write(TwinWrite {
-            path,
+            path: path.to_path_buf(),
             original: text,
             written,
         })),
         Err(e) => Err(LibrarianRecoverableError::new(format!(
-            "doc(link): the relation line could not be added to {doc_label}, so no link was \
+            "doc(link): the relation line could not be added to {shown}, so no link was \
              recorded: {e:#}"
         ))),
     }
@@ -103,7 +117,7 @@ fn plan_relation_line(ctx: &ToolContext, cat: &Catalog, src_id: &str, a: &Args) 
 /// `lead`, then the text of the lower layer's error `e` with the document's path replaced by
 /// `label` (the read door and the write door write `path.display()` into their text). A hint the
 /// lower layer gave stays a hint, scrubbed the same way.
-fn lower_error(
+pub(super) fn lower_error(
     e: anyhow::Error,
     path: &std::path::Path,
     label: &str,
@@ -134,7 +148,7 @@ fn undo_twin(twin: &Option<TwinWrite>, e: anyhow::Error) -> anyhow::Error {
 /// `e` with a sentence that says the destination was already changed. A `supersedes` link writes
 /// the destination's `status: superseded` before the source document and the row, so an error
 /// after that write must not claim less than happened.
-fn note_destination_change(e: anyhow::Error, dst_label: &str) -> anyhow::Error {
+pub(super) fn note_destination_change(e: anyhow::Error, dst_label: &str) -> anyhow::Error {
     let sentence = format!(
         "The destination {dst_label} was already changed to `status: superseded` (the catalog \
          row still says the old status). Repeat the call after fixing the cause: the status \
@@ -143,8 +157,71 @@ fn note_destination_change(e: anyhow::Error, dst_label: &str) -> anyhow::Error {
     crate::librarian::catalog::dual_write::with_sentence(e, &sentence)
 }
 
+/// The `artifact_link` row of a link of `rel` from `src_id` to `dst_id`: any spelling the label
+/// reader takes as `Supersedes` is stored as the canonical `supersedes`.
+pub(super) fn link_row(src_id: &str, dst_id: &str, rel: &str, now: i64) -> links::LinkRow {
+    links::LinkRow {
+        src_id: src_id.to_string(),
+        dst_id: dst_id.to_string(),
+        rel: if is_superseding(rel) {
+            "supersedes".to_string()
+        } else {
+            rel.to_string()
+        },
+        created_at: now,
+    }
+}
+
+/// The `superseded_by` event a superseding link records, best-effort, on its source `src_id`.
+pub(super) fn superseded_by_event(
+    src_id: &str,
+    dst_id: &str,
+    now: i64,
+) -> crate::librarian::catalog::events::EventRow {
+    crate::librarian::catalog::events::EventRow {
+        id: ulid::Ulid::new().to_string(),
+        artifact_id: src_id.to_string(),
+        kind: "superseded_by".into(),
+        payload: serde_json::json!({"target_artifact_id": dst_id}).to_string(),
+        anchor_commit: None,
+        head_commit: None,
+        author: None,
+        created_at: now,
+    }
+}
+
+/// The refusal of a superseding link whose destination is a lifecycle entry: an entry's status is
+/// written by `doc(action="update")` alone, which also records it in the entry's log.
+pub(super) fn superseding_an_entry() -> anyhow::Error {
+    super::entry_status_refusal(
+        "set the status with doc(action=\"update\") and cite the successor in the entry body",
+    )
+}
+
 pub async fn call(ctx: &ToolContext, args: Value) -> Result<Value> {
-    let a = parse_args(args)?;
+    let mut a = parse_args(args)?;
+
+    // E6b (R12, R17, R26): with the write gate open, `src_id` and `dst_id` are the text the caller
+    // typed (the door left them) and the checkout's derived index names each end; a refusal there
+    // is the answer. Only a source the index does not hold, or the destination of a superseding
+    // link, comes back here for the old arm.
+    if let Some(project) = super::derived_writes_open(ctx)? {
+        if let Some(out) = super::link_derived::call(ctx, project, &a).await? {
+            return Ok(out);
+        }
+    }
+    // The old arm resolves its own key fields (R26): a hex id is only trimmed, so an id the door
+    // resolved is unchanged, and a key that reached here unresolved (the gate closed since the
+    // door, a direct caller) gets the old resolver's answer.
+    for (field, text) in [("src_id", &mut a.src_id), ("dst_id", &mut a.dst_id)] {
+        *text = super::doc_ref::resolve_one(
+            ctx,
+            field,
+            text,
+            crate::librarian::catalog::cite_text::KeyUse::Write,
+        )?;
+    }
+    let a = a;
     let now = chrono::Utc::now().timestamp_millis();
     // Any spelling the label reader takes as `Supersedes` is the same fact as the text line it
     // writes, so it moves the destination's status and its row stores the canonical rel.
@@ -194,9 +271,7 @@ pub async fn call(ctx: &ToolContext, args: Value) -> Result<Value> {
     // A lifecycle entry's status is written by `doc(action="update")` alone, which also records
     // it in the entry's log; refuse before anything is written.
     if superseding && super::places_as_entry(ctx, &dst.abs_path)? {
-        return Err(super::entry_status_refusal(
-            "set the status with doc(action=\"update\") and cite the successor in the entry body",
-        ));
+        return Err(superseding_an_entry());
     }
 
     // FILE BEFORE CATALOG, and the order is load-bearing. This project declares the file
@@ -271,16 +346,7 @@ pub async fn call(ctx: &ToolContext, args: Value) -> Result<Value> {
             }
         };
 
-        let row = links::LinkRow {
-            src_id: src_id.clone(),
-            dst_id: a.dst_id.clone(),
-            rel: if superseding {
-                "supersedes".to_string()
-            } else {
-                a.rel.clone()
-            },
-            created_at: now,
-        };
+        let row = link_row(&src_id, &a.dst_id, &a.rel, now);
         if let Err(e) = links::insert_with(&tx, &row) {
             return Err(undo_twin(&twin_file, e));
         }
@@ -304,16 +370,7 @@ pub async fn call(ctx: &ToolContext, args: Value) -> Result<Value> {
 
         let _ = crate::librarian::catalog::events::insert(
             &cat,
-            &crate::librarian::catalog::events::EventRow {
-                id: ulid::Ulid::new().to_string(),
-                artifact_id: src_id.clone(),
-                kind: "superseded_by".into(),
-                payload: serde_json::json!({"target_artifact_id": a.dst_id}).to_string(),
-                anchor_commit: None,
-                head_commit: None,
-                author: None,
-                created_at: now,
-            },
+            &superseded_by_event(&src_id, &a.dst_id, now),
         );
         // The names below may run git; the catalog lock is not held across it.
         drop(cat);
@@ -679,13 +736,13 @@ mod tests {
     #[tokio::test]
     async fn basic_link_insert() {
         let cat = Catalog::open_in_memory().unwrap();
-        artifact::upsert(&cat, &mk_row("a")).unwrap();
-        artifact::upsert(&cat, &mk_row("b")).unwrap();
+        artifact::upsert(&cat, &mk_row("a000000000000001")).unwrap();
+        artifact::upsert(&cat, &mk_row("b000000000000002")).unwrap();
         let ctx = mk_ctx(cat);
 
         let v = call(
             &ctx,
-            json!({"src_id": "a", "dst_id": "b", "rel": "implements"}),
+            json!({"src_id": "a000000000000001", "dst_id": "b000000000000002", "rel": "implements"}),
         )
         .await
         .unwrap();
@@ -697,7 +754,7 @@ mod tests {
                 .is_some_and(|t| t.starts_with("skipped: target not nameable")),
             "response: {v}"
         );
-        let out = links::outgoing(&ctx.catalog.lock(), "a").unwrap();
+        let out = links::outgoing(&ctx.catalog.lock(), "a000000000000001").unwrap();
         assert_eq!(out.len(), 1);
         assert_eq!(out[0].rel, "implements");
     }
@@ -761,12 +818,12 @@ mod tests {
     #[tokio::test]
     async fn unknown_dst_errors() {
         let cat = Catalog::open_in_memory().unwrap();
-        artifact::upsert(&cat, &mk_row("a")).unwrap();
+        artifact::upsert(&cat, &mk_row("a000000000000001")).unwrap();
         let ctx = mk_ctx(cat);
 
         let err = call(
             &ctx,
-            json!({"src_id": "a", "dst_id": "nonexistent", "rel": "ref"}),
+            json!({"src_id": "a000000000000001", "dst_id": "0e0000000000000f", "rel": "ref"}),
         )
         .await
         .unwrap_err();
@@ -780,14 +837,14 @@ mod tests {
     #[tokio::test]
     async fn repeating_link_is_idempotent() {
         let cat = Catalog::open_in_memory().unwrap();
-        artifact::upsert(&cat, &mk_row("a")).unwrap();
-        artifact::upsert(&cat, &mk_row("b")).unwrap();
+        artifact::upsert(&cat, &mk_row("a000000000000001")).unwrap();
+        artifact::upsert(&cat, &mk_row("b000000000000002")).unwrap();
         let ctx = mk_ctx(cat);
 
         // First link — ok.
         call(
             &ctx,
-            json!({"src_id": "a", "dst_id": "b", "rel": "implements"}),
+            json!({"src_id": "a000000000000001", "dst_id": "b000000000000002", "rel": "implements"}),
         )
         .await
         .unwrap();
@@ -795,7 +852,7 @@ mod tests {
         // Same link again — must not error.
         let v = call(
             &ctx,
-            json!({"src_id": "a", "dst_id": "b", "rel": "implements"}),
+            json!({"src_id": "a000000000000001", "dst_id": "b000000000000002", "rel": "implements"}),
         )
         .await
         .unwrap();
@@ -807,7 +864,7 @@ mod tests {
             .lock()
             .conn
             .query_row(
-                "SELECT count(*) FROM artifact_link WHERE src_id = 'a' AND dst_id = 'b'",
+                "SELECT count(*) FROM artifact_link WHERE src_id = 'a000000000000001' AND dst_id = 'b000000000000002'",
                 [],
                 |r| r.get(0),
             )
@@ -822,7 +879,7 @@ mod tests {
 
         let err = call(
             &ctx,
-            json!({"src_id": "ghost", "dst_id": "also_ghost", "rel": "implements"}),
+            json!({"src_id": "6b0000000000000d", "dst_id": "a6b000000000000e", "rel": "implements"}),
         )
         .await
         .unwrap_err();
@@ -858,7 +915,10 @@ mod tests {
         let src = root.join("docs/src.md");
         std::fs::write(&src, SRC_TEXT).unwrap();
         std::fs::write(root.join("docs/dst.md"), DST_TEXT).unwrap();
-        for (id, rel) in [("src", "docs/src.md"), ("dst", "docs/dst.md")] {
+        for (id, rel) in [
+            ("5c0000000000000a", "docs/src.md"),
+            ("d50000000000000b", "docs/dst.md"),
+        ] {
             artifact::upsert(
                 &ctx.catalog.lock(),
                 &TestArtifactRowBuilder::new(id)
@@ -891,7 +951,11 @@ mod tests {
     }
 
     async fn link(ctx: &ToolContext, rel: &str) -> Result<Value> {
-        call(ctx, json!({"src_id": "src", "dst_id": "dst", "rel": rel})).await
+        call(
+            ctx,
+            json!({"src_id": "5c0000000000000a", "dst_id": "d50000000000000b", "rel": rel}),
+        )
+        .await
     }
 
     /// The error as a caller sees it: the message, the hint and the chain.
@@ -906,7 +970,7 @@ mod tests {
     #[tokio::test]
     async fn a_link_writes_a_relation_line_and_a_row() {
         let r = repo();
-        let sha_before = row_sha(&r.ctx, "src");
+        let sha_before = row_sha(&r.ctx, "5c0000000000000a");
 
         link(&r.ctx, "implements").await.unwrap();
 
@@ -919,16 +983,16 @@ mod tests {
         let read = relations(&text);
         assert_eq!(read.len(), 1, "{read:?}");
         assert_eq!(read[0].label, "Implements");
-        let out = links::outgoing(&r.ctx.catalog.lock(), "src").unwrap();
+        let out = links::outgoing(&r.ctx.catalog.lock(), "5c0000000000000a").unwrap();
         assert_eq!(out.len(), 1);
         assert_eq!(out[0].rel, "implements");
         assert_ne!(
-            row_sha(&r.ctx, "src"),
+            row_sha(&r.ctx, "5c0000000000000a"),
             sha_before,
             "the row follows the file"
         );
         assert_eq!(
-            row_sha(&r.ctx, "src"),
+            row_sha(&r.ctx, "5c0000000000000a"),
             crate::librarian::util::sha_of_bytes(text.as_bytes()),
             "the row records the sha of the bytes the call wrote"
         );
@@ -975,7 +1039,7 @@ mod tests {
             .lock()
             .conn
             .query_row(
-                "SELECT count(*) FROM events WHERE artifact_id='src' AND kind='superseded_by'",
+                "SELECT count(*) FROM events WHERE artifact_id='5c0000000000000a' AND kind='superseded_by'",
                 [],
                 |r| r.get(0),
             )
@@ -1017,7 +1081,7 @@ mod tests {
         std::fs::write(r.root.join("contrib/x.md"), "x\n").unwrap();
         artifact::upsert(
             &r.ctx.catalog.lock(),
-            &TestArtifactRowBuilder::new("outside")
+            &TestArtifactRowBuilder::new("0c0000000000000c")
                 .with_abs_path(r.root.join("contrib/x.md"))
                 .build(),
         )
@@ -1025,7 +1089,7 @@ mod tests {
 
         let v = call(
             &r.ctx,
-            json!({"src_id": "src", "dst_id": "outside", "rel": "implements"}),
+            json!({"src_id": "5c0000000000000a", "dst_id": "0c0000000000000c", "rel": "implements"}),
         )
         .await
         .unwrap();
@@ -1052,7 +1116,7 @@ mod tests {
         let twin = v["text_twin"].as_str().unwrap();
         assert!(twin.starts_with("skipped: rel is not a label: "), "{twin}");
         assert_eq!(std::fs::read_to_string(&r.src).unwrap(), SRC_TEXT);
-        let out = links::outgoing(&r.ctx.catalog.lock(), "src").unwrap();
+        let out = links::outgoing(&r.ctx.catalog.lock(), "5c0000000000000a").unwrap();
         assert_eq!(out.len(), 1);
         assert_eq!(out[0].rel, "depends2");
     }
@@ -1094,7 +1158,7 @@ mod tests {
     #[tokio::test]
     async fn a_failed_commit_restores_the_source_file() {
         let r = repo();
-        let sha_before = row_sha(&r.ctx, "src");
+        let sha_before = row_sha(&r.ctx, "5c0000000000000a");
         // A deferred foreign-key violation raised by the `artifact_link` INSERT: every statement
         // and the file write succeed, and only the COMMIT fails.
         r.ctx
@@ -1120,7 +1184,11 @@ mod tests {
             "the file is back to its old bytes"
         );
         assert_eq!(link_rows(&r.ctx), 0, "no row remains");
-        assert_eq!(row_sha(&r.ctx, "src"), sha_before, "the row is untouched");
+        assert_eq!(
+            row_sha(&r.ctx, "5c0000000000000a"),
+            sha_before,
+            "the row is untouched"
+        );
         let msg = shown(&err);
         assert!(msg.contains("doc(link): the catalog write failed"), "{msg}");
         assert!(msg.contains("no link was recorded"), "{msg}");
@@ -1144,7 +1212,7 @@ mod tests {
         std::os::unix::fs::symlink(&real, &link_path).unwrap();
         artifact::upsert(
             &r.ctx.catalog.lock(),
-            &TestArtifactRowBuilder::new("linked")
+            &TestArtifactRowBuilder::new("11d0000000000010")
                 .with_abs_path(link_path.clone())
                 .build(),
         )
@@ -1152,7 +1220,7 @@ mod tests {
 
         let err = call(
             &r.ctx,
-            json!({"src_id": "linked", "dst_id": "dst", "rel": "implements"}),
+            json!({"src_id": "11d0000000000010", "dst_id": "d50000000000000b", "rel": "implements"}),
         )
         .await
         .unwrap_err();
@@ -1268,14 +1336,16 @@ mod tests {
         let text = format!("{SRC_TEXT}\n```\nunclosed\n");
         std::fs::write(&r.src, &text).unwrap();
 
-        let err = supersedes(&r.ctx, "src", "dst").await.unwrap_err();
+        let err = supersedes(&r.ctx, "5c0000000000000a", "d50000000000000b")
+            .await
+            .unwrap_err();
 
         let msg = shown(&err);
         assert!(msg.contains("no link was recorded"), "{msg}");
         assert_eq!(dst_text(&r), DST_TEXT, "the destination is byte-identical");
         assert_eq!(std::fs::read_to_string(&r.src).unwrap(), text);
         assert_eq!(link_rows(&r.ctx), 0);
-        let row = artifact::get(&r.ctx.catalog.lock(), "dst")
+        let row = artifact::get(&r.ctx.catalog.lock(), "d50000000000000b")
             .unwrap()
             .unwrap();
         assert_eq!(row.status, "active", "the catalog status did not move");
@@ -1290,7 +1360,9 @@ mod tests {
         let r = repo();
         std::fs::remove_file(&r.src).unwrap();
 
-        let err = supersedes(&r.ctx, "src", "dst").await.unwrap_err();
+        let err = supersedes(&r.ctx, "5c0000000000000a", "d50000000000000b")
+            .await
+            .unwrap_err();
 
         assert!(shown(&err).contains("no link was recorded"), "{err:#}");
         assert_eq!(dst_text(&r), DST_TEXT, "the destination is byte-identical");
@@ -1308,13 +1380,15 @@ mod tests {
         std::os::unix::fs::symlink(&real, &link_path).unwrap();
         artifact::upsert(
             &r.ctx.catalog.lock(),
-            &TestArtifactRowBuilder::new("linked")
+            &TestArtifactRowBuilder::new("11d0000000000010")
                 .with_abs_path(link_path)
                 .build(),
         )
         .unwrap();
 
-        let err = supersedes(&r.ctx, "linked", "dst").await.unwrap_err();
+        let err = supersedes(&r.ctx, "11d0000000000010", "d50000000000000b")
+            .await
+            .unwrap_err();
 
         assert!(shown(&err).contains("no link was recorded"), "{err:#}");
         assert_eq!(dst_text(&r), DST_TEXT, "the destination is byte-identical");
@@ -1329,7 +1403,9 @@ mod tests {
     async fn a_self_supersedes_keeps_both_the_new_status_and_the_line() {
         let r = repo();
 
-        let v = supersedes(&r.ctx, "dst", "dst").await.unwrap();
+        let v = supersedes(&r.ctx, "d50000000000000b", "d50000000000000b")
+            .await
+            .unwrap();
 
         assert_eq!(v["text_twin"], json!("written"), "{v}");
         let text = dst_text(&r);
@@ -1355,7 +1431,9 @@ mod tests {
             return;
         }
 
-        let err = supersedes(&r.ctx, "src", "dst").await.unwrap_err();
+        let err = supersedes(&r.ctx, "5c0000000000000a", "d50000000000000b")
+            .await
+            .unwrap_err();
 
         let msg = shown(&err);
         assert!(msg.contains("doc(link): cannot write `[[src]]`"), "{msg}");

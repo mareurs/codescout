@@ -203,6 +203,23 @@ fn process_goal_tracker_merge(
     }
 }
 
+/// The refusal of a replace (`merge=false`) without a prompt.
+fn prompt_required() -> anyhow::Error {
+    LibrarianRecoverableError::new("prompt is required (set merge=true to patch params only)")
+}
+
+/// The refusal of a replace whose initial `params` (none is `{}`) violate the `params_schema` it
+/// gives; nothing to check without one. Needs no row.
+fn validate_initial_params(schema: Option<&Value>, params: Option<&Value>) -> Result<()> {
+    let Some(schema) = schema else {
+        return Ok(());
+    };
+    let empty = json!({});
+    crate::librarian::tools::schema_validate::validate(schema, params.unwrap_or(&empty)).map_err(
+        |e| LibrarianRecoverableError::new(format!("initial params violate params_schema: {e}")),
+    )
+}
+
 /// Create/replace path (merge=false): prompt required, artifact must exist,
 /// optional initial-schema validation, then upsert. Locks the catalog internally —
 /// the body has no await, so the guard never crosses a suspension point.
@@ -210,9 +227,7 @@ fn create_or_replace_augmentation(ctx: &ToolContext, a: Args) -> Result<Value> {
     let cat = ctx.catalog.lock();
 
     // Create/replace path — prompt is required
-    let prompt = a.prompt.ok_or_else(|| {
-        LibrarianRecoverableError::new("prompt is required (set merge=true to patch params only)")
-    })?;
+    let prompt = a.prompt.ok_or_else(prompt_required)?;
 
     if artifact::get(&cat, &a.id)?.is_none() {
         return Err(LibrarianRecoverableError::new(format!(
@@ -221,6 +236,7 @@ fn create_or_replace_augmentation(ctx: &ToolContext, a: Args) -> Result<Value> {
         )));
     }
 
+    validate_initial_params(a.params_schema.as_ref(), a.params.as_ref())?;
     let params_str = a
         .params
         .map(|p| serde_json::to_string(&p))
@@ -232,15 +248,6 @@ fn create_or_replace_augmentation(ctx: &ToolContext, a: Args) -> Result<Value> {
         .as_ref()
         .map(serde_json::to_string)
         .transpose()?;
-
-    if let Some(schema) = &a.params_schema {
-        let parsed_params: Value = serde_json::from_str(&params_str)?;
-        crate::librarian::tools::schema_validate::validate(schema, &parsed_params).map_err(
-            |e| {
-                LibrarianRecoverableError::new(format!("initial params violate params_schema: {e}"))
-            },
-        )?;
-    }
 
     let now = chrono::Utc::now()
         .format("%Y-%m-%dT%H:%M:%S%.3fZ")
@@ -381,9 +388,91 @@ pub(crate) async fn call(ctx: &ToolContext, args: Value) -> Result<Value> {
         a.params = Some(parsed);
     }
 
+    // E6b (R12, R21, R26): with the write gate open, `id` is the text the caller typed (the door
+    // left it) and the checkout's derived index names the document; a refusal there is the answer.
+    // Only a document the index does not hold (a hex id only the old catalog holds) comes back here
+    // for the old arm.
+    if let Some(project) = super::derived_writes_open(ctx)? {
+        if let super::write_target::WriteResolution::Derived(target) =
+            super::write_target::resolve_for_write(ctx, project, "id", &a.id).await?
+        {
+            return call_derived(ctx, project, &target, a).await;
+        }
+    }
+    // The old arm resolves its own `id` (R26): a hex id is only trimmed, so an id the door
+    // resolved is unchanged, and a key that reached here unresolved (the gate closed since the
+    // door, a direct caller) gets the old resolver's answer.
+    a.id = super::doc_ref::resolve_one(
+        ctx,
+        "id",
+        &a.id,
+        crate::librarian::catalog::cite_text::KeyUse::Write,
+    )?;
     {
         let mut cat = ctx.catalog.lock();
         a.id = super::worktree::resolve_write_target(&mut cat, ctx, &a.id)?;
+    }
+    apply(ctx, a).await
+}
+
+/// The derived arm of `augment` (E6b-R21) on `project`'s checkout, for the document `target` the
+/// index holds. The augmentation lives in the old catalog, so a linked worktree is refused naming
+/// the main checkout. In the main checkout the refusals that need no row run first (a replace's
+/// prompt and initial params), then [`ensure_old_row`](super::old_row::ensure_old_row) gives the
+/// document its row (and a declared sidecar's augmentation); a merge needs an augmentation; then
+/// today's augment runs unchanged on that row ([`apply`]), its sidecar write under the catalog lock
+/// (R21's named exception). The answer and every refusal name the document by `rel_path`.
+async fn call_derived(
+    ctx: &ToolContext,
+    project: &crate::librarian::current_project::CurrentProject,
+    target: &super::write_target::WriteTarget,
+    mut a: Args,
+) -> Result<Value> {
+    use super::old_row::{
+        ensure_old_row, refuse_catalog_only_in_worktree, refuse_without_augmentation, OldRowFacts,
+    };
+    if project.main_root.is_some() {
+        return Err(refuse_catalog_only_in_worktree(
+            "augment",
+            &target.rel_path,
+            "an augmentation",
+        ));
+    }
+    if !a.merge {
+        if a.prompt.is_none() {
+            return Err(prompt_required());
+        }
+        validate_initial_params(a.params_schema.as_ref(), a.params.as_ref())?;
+    }
+    let facts = OldRowFacts::read(ctx, &target.abs_path, &target.rel_path, "repo")?;
+    let id = {
+        let mut cat = ctx.catalog.lock();
+        let ensured = ensure_old_row(&mut cat, ctx, &facts)?;
+        if a.merge && augmentation::get(&cat, &ensured.id)?.is_none() {
+            return Err(refuse_without_augmentation(
+                "augment",
+                target,
+                "an augmentation to merge into",
+            ));
+        }
+        ensured.id
+    };
+    a.id = id.clone();
+    let out = apply(ctx, a)
+        .await
+        .map_err(|e| target.rel_named(project, &id, e))?;
+    Ok(super::write_target::name_answer(
+        &target.names(ctx, project),
+        &id,
+        out,
+    ))
+}
+
+/// Today's augment on the row `a.id`, which both arms have resolved: the sidecar preflight, then a
+/// merge or a replace.
+async fn apply(ctx: &ToolContext, a: Args) -> Result<Value> {
+    {
+        let cat = ctx.catalog.lock();
         // BEFORE any row moves: `sidecar_write_through` runs after the upsert (it renders the new
         // row), so a refusal found only there left the catalog ahead of the repository. A declared
         // sidecar that leaves the repository, or is a link, is refused here with nothing written.
@@ -582,11 +671,11 @@ mod tests {
     #[tokio::test]
     async fn creates_augmentation_row() {
         let ctx = mk_ctx();
-        seed_artifact(&ctx, "art1");
+        seed_artifact(&ctx, "fa0e000000000001");
         let result = call(
             &ctx,
             json!({
-                "id": "art1",
+                "id": "fa0e000000000001",
                 "prompt": "Keep me updated",
                 "params": {"format": "table"}
             }),
@@ -595,7 +684,9 @@ mod tests {
         .unwrap();
         assert_eq!(result, json!("ok"));
         let cat = ctx.catalog.lock();
-        let row = augmentation::get(&cat, "art1").unwrap().unwrap();
+        let row = augmentation::get(&cat, "fa0e000000000001")
+            .unwrap()
+            .unwrap();
         assert_eq!(row.prompt, "Keep me updated");
         let params: Value = serde_json::from_str(&row.params).unwrap();
         assert_eq!(params["format"], "table");
@@ -604,15 +695,17 @@ mod tests {
     #[tokio::test]
     async fn idempotent_update_replaces_prompt() {
         let ctx = mk_ctx();
-        seed_artifact(&ctx, "art1");
-        call(&ctx, json!({"id": "art1", "prompt": "Old"}))
+        seed_artifact(&ctx, "fa0e000000000001");
+        call(&ctx, json!({"id": "fa0e000000000001", "prompt": "Old"}))
             .await
             .unwrap();
-        call(&ctx, json!({"id": "art1", "prompt": "New"}))
+        call(&ctx, json!({"id": "fa0e000000000001", "prompt": "New"}))
             .await
             .unwrap();
         let cat = ctx.catalog.lock();
-        let row = augmentation::get(&cat, "art1").unwrap().unwrap();
+        let row = augmentation::get(&cat, "fa0e000000000001")
+            .unwrap()
+            .unwrap();
         assert_eq!(row.prompt, "New");
     }
 
@@ -628,11 +721,11 @@ mod tests {
     #[tokio::test]
     async fn persists_render_template_and_params_schema() {
         let ctx = mk_ctx();
-        seed_artifact(&ctx, "rt-art");
+        seed_artifact(&ctx, "fa0e000000000015");
         call(
             &ctx,
             json!({
-                "id": "rt-art",
+                "id": "fa0e000000000015",
                 "prompt": "p",
                 "render_template": "**Status:** {{ status }}",
                 "params_schema": {
@@ -644,7 +737,7 @@ mod tests {
         )
         .await
         .unwrap();
-        let row = augmentation::get(&ctx.catalog.lock(), "rt-art")
+        let row = augmentation::get(&ctx.catalog.lock(), "fa0e000000000015")
             .unwrap()
             .unwrap();
         assert_eq!(
@@ -657,11 +750,11 @@ mod tests {
     #[tokio::test]
     async fn rejects_initial_params_violating_schema() {
         let ctx = mk_ctx();
-        seed_artifact(&ctx, "bad-init");
+        seed_artifact(&ctx, "fa0e000000000009");
         let err = call(
             &ctx,
             json!({
-                "id": "bad-init",
+                "id": "fa0e000000000009",
                 "prompt": "p",
                 "params_schema": {
                     "type": "object",
@@ -682,11 +775,11 @@ mod tests {
     #[tokio::test]
     async fn merge_true_patches_params_without_touching_prompt() {
         let ctx = mk_ctx();
-        seed_artifact(&ctx, "aug-1");
+        seed_artifact(&ctx, "fa0e000000000005");
         // First, augment with a prompt and initial params
         call(
             &ctx,
-            json!({"id": "aug-1", "prompt": "do stuff", "params": {"a": 1, "b": 2}}),
+            json!({"id": "fa0e000000000005", "prompt": "do stuff", "params": {"a": 1, "b": 2}}),
         )
         .await
         .unwrap();
@@ -694,13 +787,13 @@ mod tests {
         // Now merge-patch: add c, delete b
         call(
             &ctx,
-            json!({"id": "aug-1", "merge": true, "params": {"c": 3, "b": null}}),
+            json!({"id": "fa0e000000000005", "merge": true, "params": {"c": 3, "b": null}}),
         )
         .await
         .unwrap();
 
         let cat = ctx.catalog.lock();
-        let aug = crate::librarian::catalog::augmentation::get(&cat, "aug-1")
+        let aug = crate::librarian::catalog::augmentation::get(&cat, "fa0e000000000005")
             .unwrap()
             .unwrap();
         assert_eq!(aug.prompt, "do stuff", "prompt must be unchanged");
@@ -715,12 +808,12 @@ mod tests {
     #[tokio::test]
     async fn merge_true_patches_sibling_fields_preserving_rest() {
         let ctx = mk_ctx();
-        seed_artifact(&ctx, "aug-sib");
+        seed_artifact(&ctx, "fa0e000000000008");
         // Initial full augmentation with every caller-controlled field set.
         call(
             &ctx,
             json!({
-                "id": "aug-sib",
+                "id": "fa0e000000000008",
                 "prompt": "keep the list",
                 "params": {"items": [{"id": "X-1", "status": "open"}]},
                 "params_schema": {
@@ -743,7 +836,7 @@ mod tests {
         call(
             &ctx,
             json!({
-                "id": "aug-sib",
+                "id": "fa0e000000000008",
                 "merge": true,
                 "params": {"items": [
                     {"id": "X-1", "status": "open"},
@@ -762,7 +855,7 @@ mod tests {
         .unwrap();
 
         let cat = ctx.catalog.lock();
-        let aug = crate::librarian::catalog::augmentation::get(&cat, "aug-sib")
+        let aug = crate::librarian::catalog::augmentation::get(&cat, "fa0e000000000008")
             .unwrap()
             .unwrap();
         // Fields NOT provided in the merge call are preserved (not reset to None).
@@ -791,10 +884,10 @@ mod tests {
     #[tokio::test]
     async fn merge_true_without_existing_augmentation_errors() {
         let ctx = mk_ctx();
-        seed_artifact(&ctx, "aug-2");
+        seed_artifact(&ctx, "fa0e000000000006");
         let err = call(
             &ctx,
-            json!({"id": "aug-2", "merge": true, "params": {"x": 1}}),
+            json!({"id": "fa0e000000000006", "merge": true, "params": {"x": 1}}),
         )
         .await;
         assert!(err.is_err());
@@ -808,8 +901,8 @@ mod tests {
     #[tokio::test]
     async fn non_merge_without_prompt_errors() {
         let ctx = mk_ctx();
-        seed_artifact(&ctx, "aug-3");
-        let err = call(&ctx, json!({"id": "aug-3", "params": {"x": 1}})).await;
+        seed_artifact(&ctx, "fa0e000000000007");
+        let err = call(&ctx, json!({"id": "fa0e000000000007", "params": {"x": 1}})).await;
         assert!(err.is_err());
         let msg = err.unwrap_err().to_string();
         assert!(msg.contains("prompt"), "error must mention prompt");
@@ -818,11 +911,11 @@ mod tests {
     #[tokio::test]
     async fn persists_append_mode_and_history_cap() {
         let ctx = mk_ctx();
-        seed_artifact(&ctx, "a99");
+        seed_artifact(&ctx, "fa0e000000000002");
         call(
             &ctx,
             serde_json::json!({
-                "id": "a99",
+                "id": "fa0e000000000002",
                 "prompt": "track me",
                 "append_mode": true,
                 "history_cap": 10,
@@ -831,7 +924,9 @@ mod tests {
         .await
         .unwrap();
         let cat = ctx.catalog.lock();
-        let row = augmentation::get(&cat, "a99").unwrap().unwrap();
+        let row = augmentation::get(&cat, "fa0e000000000002")
+            .unwrap()
+            .unwrap();
         assert!(row.append_mode);
         assert_eq!(row.history_cap, Some(10));
     }
@@ -839,15 +934,17 @@ mod tests {
     #[tokio::test]
     async fn append_mode_defaults_to_false_when_absent() {
         let ctx = mk_ctx();
-        seed_artifact(&ctx, "a100");
+        seed_artifact(&ctx, "fa0e000000000003");
         call(
             &ctx,
-            serde_json::json!({"id": "a100", "prompt": "no append"}),
+            serde_json::json!({"id": "fa0e000000000003", "prompt": "no append"}),
         )
         .await
         .unwrap();
         let cat = ctx.catalog.lock();
-        let row = augmentation::get(&cat, "a100").unwrap().unwrap();
+        let row = augmentation::get(&cat, "fa0e000000000003")
+            .unwrap()
+            .unwrap();
         assert!(!row.append_mode);
         assert_eq!(row.history_cap, None);
     }
@@ -862,10 +959,10 @@ mod tests {
     #[tokio::test]
     async fn rejects_an_unknown_field_instead_of_silently_dropping_it() {
         let ctx = mk_ctx();
-        seed_artifact(&ctx, "a101");
+        seed_artifact(&ctx, "fa0e000000000004");
         let err = call(
             &ctx,
-            serde_json::json!({"id": "a101", "prompt": "p", "render_tempalte": "typo"}),
+            serde_json::json!({"id": "fa0e000000000004", "prompt": "p", "render_tempalte": "typo"}),
         )
         .await
         .expect_err("a misspelled shape field must be rejected, not silently dropped");
@@ -951,7 +1048,7 @@ mod tests {
     #[tokio::test]
     async fn gate_check_event_not_emitted_when_gate_blocks() {
         let ctx = mk_ctx();
-        let goal_id = "g-block";
+        let goal_id = "fa0e00000000000d";
         seed_artifact(&ctx, goal_id);
         // Seed with 1 child (too few — D9 blocks the gate).
         call(
@@ -1010,11 +1107,11 @@ mod tests {
     #[tokio::test]
     async fn persists_entry_collection() {
         let ctx = mk_ctx();
-        seed_artifact(&ctx, "ec-tool");
+        seed_artifact(&ctx, "fa0e00000000000a");
         call(
             &ctx,
             json!({
-                "id": "ec-tool",
+                "id": "fa0e00000000000a",
                 "prompt": "maintain the failures list",
                 "params": { "failures": [] },
                 "entry_collection": "failures"
@@ -1024,7 +1121,9 @@ mod tests {
         .unwrap();
         let row = {
             let cat = ctx.catalog.lock();
-            augmentation::get(&cat, "ec-tool").unwrap().unwrap()
+            augmentation::get(&cat, "fa0e00000000000a")
+                .unwrap()
+                .unwrap()
         };
         assert_eq!(row.entry_collection.as_deref(), Some("failures"));
     }
@@ -1051,10 +1150,10 @@ mod tests {
     #[tokio::test]
     async fn merge_true_that_replaces_the_entry_collection_reports_entries_removed() {
         let ctx = mk_ctx();
-        seed_three_rows(&ctx, "ec-shrink").await;
+        seed_three_rows(&ctx, "fa0e00000000000b").await;
         let result = call(
             &ctx,
-            json!({"id": "ec-shrink", "merge": true, "params": {"rows": [{"id": "R-1"}]}}),
+            json!({"id": "fa0e00000000000b", "merge": true, "params": {"rows": [{"id": "R-1"}]}}),
         )
         .await
         .unwrap();
@@ -1075,11 +1174,11 @@ mod tests {
     #[tokio::test]
     async fn sibling_field_merge_that_replaces_the_entry_collection_reports_entries_removed() {
         let ctx = mk_ctx();
-        seed_three_rows(&ctx, "ec-shrink-sib").await;
+        seed_three_rows(&ctx, "fa0e00000000000c").await;
         let result = call(
             &ctx,
             json!({
-                "id": "ec-shrink-sib",
+                "id": "fa0e00000000000c",
                 "merge": true,
                 "prompt": "keep rows, reworded",
                 "params": {"rows": [{"id": "R-1"}]}
@@ -1109,7 +1208,7 @@ mod tests {
         for (label, patch) in [("keep", keep), ("grow", grow)] {
             for sibling in [false, true] {
                 let ctx = mk_ctx();
-                let id = format!("ec-{label}-{sibling}");
+                let id = "fa0e0000000000ff".to_string();
                 seed_three_rows(&ctx, &id).await;
                 let mut args = json!({"id": id, "merge": true, "params": patch.clone()});
                 if sibling {
@@ -1128,7 +1227,7 @@ mod tests {
     #[tokio::test]
     async fn params_path_reads_params_from_file() {
         let ctx = mk_ctx();
-        seed_artifact(&ctx, "pp-art");
+        seed_artifact(&ctx, "fa0e000000000010");
         let tmp = tempfile::NamedTempFile::new().unwrap();
         let payload =
             serde_json::to_string(&json!({"findings": [{"uf": "UF-1"}, {"uf": "UF-2"}]})).unwrap();
@@ -1136,7 +1235,7 @@ mod tests {
         let result = call(
             &ctx,
             json!({
-                "id": "pp-art",
+                "id": "fa0e000000000010",
                 "prompt": "keep findings",
                 "params_path": tmp.path().to_str().unwrap()
             }),
@@ -1145,7 +1244,9 @@ mod tests {
         .unwrap();
         assert_eq!(result, json!("ok"));
         let cat = ctx.catalog.lock();
-        let row = augmentation::get(&cat, "pp-art").unwrap().unwrap();
+        let row = augmentation::get(&cat, "fa0e000000000010")
+            .unwrap()
+            .unwrap();
         let params: Value = serde_json::from_str(&row.params).unwrap();
         assert_eq!(params["findings"].as_array().unwrap().len(), 2);
         assert_eq!(params["findings"][0]["uf"], "UF-1");
@@ -1155,11 +1256,11 @@ mod tests {
     #[tokio::test]
     async fn params_path_works_with_merge() {
         let ctx = mk_ctx();
-        seed_artifact(&ctx, "pp-merge");
+        seed_artifact(&ctx, "fa0e000000000013");
         call(
             &ctx,
             json!({
-                "id": "pp-merge",
+                "id": "fa0e000000000013",
                 "prompt": "p",
                 "params": {"findings": [{"uf": "UF-1", "dev_status": "open"}]}
             }),
@@ -1175,7 +1276,7 @@ mod tests {
         call(
             &ctx,
             json!({
-                "id": "pp-merge",
+                "id": "fa0e000000000013",
                 "merge": true,
                 "params_path": tmp.path().to_str().unwrap()
             }),
@@ -1183,7 +1284,9 @@ mod tests {
         .await
         .unwrap();
         let cat = ctx.catalog.lock();
-        let row = augmentation::get(&cat, "pp-merge").unwrap().unwrap();
+        let row = augmentation::get(&cat, "fa0e000000000013")
+            .unwrap()
+            .unwrap();
         let params: Value = serde_json::from_str(&row.params).unwrap();
         assert_eq!(params["findings"][0]["dev_status"], "fixed-verified");
     }
@@ -1191,13 +1294,13 @@ mod tests {
     #[tokio::test]
     async fn params_and_params_path_conflict_errors() {
         let ctx = mk_ctx();
-        seed_artifact(&ctx, "pp-conflict");
+        seed_artifact(&ctx, "fa0e000000000012");
         let tmp = tempfile::NamedTempFile::new().unwrap();
         std::fs::write(tmp.path(), "{}").unwrap();
         let err = call(
             &ctx,
             json!({
-                "id": "pp-conflict",
+                "id": "fa0e000000000012",
                 "prompt": "x",
                 "params": {"a": 1},
                 "params_path": tmp.path().to_str().unwrap()
@@ -1214,13 +1317,13 @@ mod tests {
     #[tokio::test]
     async fn params_path_invalid_json_errors() {
         let ctx = mk_ctx();
-        seed_artifact(&ctx, "pp-bad");
+        seed_artifact(&ctx, "fa0e000000000011");
         let tmp = tempfile::NamedTempFile::new().unwrap();
         std::fs::write(tmp.path(), "{not json").unwrap();
         let err = call(
             &ctx,
             json!({
-                "id": "pp-bad",
+                "id": "fa0e000000000011",
                 "prompt": "p",
                 "params_path": tmp.path().to_str().unwrap()
             }),
@@ -1243,13 +1346,13 @@ mod tests {
     #[tokio::test]
     async fn params_path_bare_array_is_refused_not_silently_dropped() {
         let ctx = mk_ctx();
-        seed_artifact(&ctx, "pp-arr");
+        seed_artifact(&ctx, "fa0e00000000000e");
         let tmp = tempfile::NamedTempFile::new().unwrap();
         std::fs::write(tmp.path(), r#"[{"id": "F-1"}, {"id": "F-2"}]"#).unwrap();
         let err = call(
             &ctx,
             json!({
-                "id": "pp-arr",
+                "id": "fa0e00000000000e",
                 "prompt": "p",
                 "params_path": tmp.path().to_str().unwrap()
             }),
@@ -1271,10 +1374,10 @@ mod tests {
     #[tokio::test]
     async fn params_path_bare_array_is_refused_on_the_merge_path_too() {
         let ctx = mk_ctx();
-        seed_artifact(&ctx, "pp-arr-merge");
+        seed_artifact(&ctx, "fa0e00000000000f");
         call(
             &ctx,
-            json!({"id": "pp-arr-merge", "prompt": "p", "params": {"keep": 1}}),
+            json!({"id": "fa0e00000000000f", "prompt": "p", "params": {"keep": 1}}),
         )
         .await
         .unwrap();
@@ -1284,7 +1387,7 @@ mod tests {
         let err = call(
             &ctx,
             json!({
-                "id": "pp-arr-merge",
+                "id": "fa0e00000000000f",
                 "merge": true,
                 "params_path": tmp.path().to_str().unwrap()
             }),
@@ -1295,7 +1398,7 @@ mod tests {
 
         // A refused call must not disturb what was already stored.
         let cat = ctx.catalog.lock();
-        let row = crate::librarian::catalog::augmentation::get(&cat, "pp-arr-merge")
+        let row = crate::librarian::catalog::augmentation::get(&cat, "fa0e00000000000f")
             .unwrap()
             .unwrap();
         let params: Value = serde_json::from_str(&row.params).unwrap();
@@ -1306,13 +1409,13 @@ mod tests {
     #[tokio::test]
     async fn params_path_scalar_is_refused() {
         let ctx = mk_ctx();
-        seed_artifact(&ctx, "pp-scalar");
+        seed_artifact(&ctx, "fa0e000000000014");
         let tmp = tempfile::NamedTempFile::new().unwrap();
         std::fs::write(tmp.path(), "42").unwrap();
         let err = call(
             &ctx,
             json!({
-                "id": "pp-scalar",
+                "id": "fa0e000000000014",
                 "prompt": "p",
                 "params_path": tmp.path().to_str().unwrap()
             }),
@@ -1374,15 +1477,15 @@ mod tests {
         use crate::librarian::augmentation_sidecar as sc;
         let tmp = tempfile::tempdir().unwrap();
         let ctx = mk_ctx();
-        let sidecar = seed_declared_on_disk(&ctx, tmp.path(), "art1");
+        let sidecar = seed_declared_on_disk(&ctx, tmp.path(), "fa0e000000000001");
 
-        call(&ctx, json!({"id": "art1", "prompt": "before"}))
+        call(&ctx, json!({"id": "fa0e000000000001", "prompt": "before"}))
             .await
             .unwrap();
-        export_sidecar(&ctx, &sidecar, "art1");
+        export_sidecar(&ctx, &sidecar, "fa0e000000000001");
         assert_eq!(sc::read(&sidecar).unwrap().prompt, "before");
 
-        call(&ctx, json!({"id": "art1", "prompt": "after"}))
+        call(&ctx, json!({"id": "fa0e000000000001", "prompt": "after"}))
             .await
             .unwrap();
 
@@ -1402,17 +1505,17 @@ mod tests {
         use crate::librarian::augmentation_sidecar as sc;
         let tmp = tempfile::tempdir().unwrap();
         let ctx = mk_ctx();
-        let sidecar = seed_declared_on_disk(&ctx, tmp.path(), "art1");
+        let sidecar = seed_declared_on_disk(&ctx, tmp.path(), "fa0e000000000001");
 
-        call(&ctx, json!({"id": "art1", "prompt": "p"}))
+        call(&ctx, json!({"id": "fa0e000000000001", "prompt": "p"}))
             .await
             .unwrap();
-        export_sidecar(&ctx, &sidecar, "art1");
+        export_sidecar(&ctx, &sidecar, "fa0e000000000001");
         assert_eq!(sc::read(&sidecar).unwrap().entry_collection, None);
 
         call(
             &ctx,
-            json!({"id": "art1", "merge": true, "entry_collection": "rows"}),
+            json!({"id": "fa0e000000000001", "merge": true, "entry_collection": "rows"}),
         )
         .await
         .unwrap();
@@ -1430,15 +1533,15 @@ mod tests {
     async fn a_params_only_merge_leaves_the_committed_sidecar_byte_identical() {
         let tmp = tempfile::tempdir().unwrap();
         let ctx = mk_ctx();
-        let sidecar = seed_declared_on_disk(&ctx, tmp.path(), "art1");
+        let sidecar = seed_declared_on_disk(&ctx, tmp.path(), "fa0e000000000001");
 
         call(
             &ctx,
-            json!({"id": "art1", "prompt": "p", "params": {"a": 1}}),
+            json!({"id": "fa0e000000000001", "prompt": "p", "params": {"a": 1}}),
         )
         .await
         .unwrap();
-        export_sidecar(&ctx, &sidecar, "art1");
+        export_sidecar(&ctx, &sidecar, "fa0e000000000001");
 
         // A trailing comment no serializer emits. Without it this test would pass even for an
         // unconditional rewrite, since `params` are not part of the rendering and canonical
@@ -1450,7 +1553,7 @@ mod tests {
 
         call(
             &ctx,
-            json!({"id": "art1", "merge": true, "params": {"a": 2}}),
+            json!({"id": "fa0e000000000001", "merge": true, "params": {"a": 2}}),
         )
         .await
         .unwrap();
@@ -1464,7 +1567,9 @@ mod tests {
         // Positive control: without this the assertion above would also pass if the merge had
         // silently done nothing at all.
         let cat = ctx.catalog.lock();
-        let row = augmentation::get(&cat, "art1").unwrap().unwrap();
+        let row = augmentation::get(&cat, "fa0e000000000001")
+            .unwrap()
+            .unwrap();
         assert!(
             row.params.contains("\"a\":2"),
             "the merge itself must still have happened: {}",
@@ -1479,9 +1584,9 @@ mod tests {
     async fn write_through_never_creates_a_sidecar_that_does_not_exist() {
         let tmp = tempfile::tempdir().unwrap();
         let ctx = mk_ctx();
-        let sidecar = seed_declared_on_disk(&ctx, tmp.path(), "art1");
+        let sidecar = seed_declared_on_disk(&ctx, tmp.path(), "fa0e000000000001");
 
-        call(&ctx, json!({"id": "art1", "prompt": "p"}))
+        call(&ctx, json!({"id": "fa0e000000000001", "prompt": "p"}))
             .await
             .unwrap();
 
@@ -1501,7 +1606,7 @@ mod tests {
     fn a_refusal_from_write_through_stays_recoverable_and_keeps_its_own_remedy() {
         let tmp = tempfile::tempdir().unwrap();
         let ctx = mk_ctx();
-        let sidecar = seed_declared_on_disk(&ctx, tmp.path(), "art1");
+        let sidecar = seed_declared_on_disk(&ctx, tmp.path(), "fa0e000000000001");
         let outside = tempfile::tempdir().unwrap();
         std::fs::write(outside.path().join("t.yaml"), "prompt: OUTSIDE\n").unwrap();
         std::fs::create_dir_all(tmp.path().join("docs")).unwrap();
@@ -1514,7 +1619,7 @@ mod tests {
         augmentation::upsert(
             &cat,
             &augmentation::AugmentationRow {
-                artifact_id: "art1".into(),
+                artifact_id: "fa0e000000000001".into(),
                 prompt: "p".into(),
                 params: "{}".into(),
                 last_refreshed_at: None,
@@ -1534,7 +1639,7 @@ mod tests {
         let err = sidecar_write_through(
             &ctx,
             &cat,
-            "art1",
+            "fa0e000000000001",
             crate::librarian::augmentation_sidecar::Authored::All,
         )
         .expect_err("the sidecar resolves outside the repository");
@@ -1574,12 +1679,12 @@ mod tests {
         use crate::librarian::augmentation_sidecar as sc;
         let tmp = tempfile::tempdir().unwrap();
         let ctx = mk_ctx();
-        let sidecar = seed_declared_on_disk(&ctx, tmp.path(), "art1");
+        let sidecar = seed_declared_on_disk(&ctx, tmp.path(), "fa0e000000000001");
 
-        call(&ctx, json!({"id": "art1", "prompt": "p"}))
+        call(&ctx, json!({"id": "fa0e000000000001", "prompt": "p"}))
             .await
             .unwrap();
-        export_sidecar(&ctx, &sidecar, "art1");
+        export_sidecar(&ctx, &sidecar, "fa0e000000000001");
 
         // The load-bearing fixture detail: the committed sidecar holds a
         // `render_template` the catalog row does not. That asymmetry IS the case under
@@ -1592,7 +1697,7 @@ mod tests {
 
         let err = call(
             &ctx,
-            json!({"id": "art1", "merge": true, "entry_collection": "rows"}),
+            json!({"id": "fa0e000000000001", "merge": true, "entry_collection": "rows"}),
         )
         .await
         .expect_err("republishing an unnamed field over a disagreeing sidecar must refuse");
@@ -1627,18 +1732,18 @@ mod tests {
         use crate::librarian::augmentation_sidecar as sc;
         let tmp = tempfile::tempdir().unwrap();
         let ctx = mk_ctx();
-        let sidecar = seed_declared_on_disk(&ctx, tmp.path(), "art1");
+        let sidecar = seed_declared_on_disk(&ctx, tmp.path(), "fa0e000000000001");
 
-        call(&ctx, json!({"id": "art1", "prompt": "p"}))
+        call(&ctx, json!({"id": "fa0e000000000001", "prompt": "p"}))
             .await
             .unwrap();
-        export_sidecar(&ctx, &sidecar, "art1");
+        export_sidecar(&ctx, &sidecar, "fa0e000000000001");
 
         let mut committed = sc::read(&sidecar).unwrap();
         committed.render_template = Some("about to be replaced, deliberately".into());
         sc::write(&sidecar, &committed).unwrap();
 
-        call(&ctx, json!({"id": "art1", "prompt": "p2"}))
+        call(&ctx, json!({"id": "fa0e000000000001", "prompt": "p2"}))
             .await
             .expect("a replace call speaks for the whole shape and must not be refused");
 
@@ -1648,5 +1753,303 @@ mod tests {
             "replace semantics reset the omitted field, and the sidecar must follow the \
                  row rather than keep a value the row no longer holds"
         );
+    }
+
+    /// The derived arm of `augment` (E6b Task 11: R12, R21, R26): the document resolved over the
+    /// checkout's derived index, its row made by `ensure_old_row`, then today's catalog functions on
+    /// that row. Refused from a linked worktree; no refusal names an absolute path or `reindex`.
+    mod derived {
+        use super::super::call;
+        use crate::librarian::catalog::{artifact, augmentation};
+        use crate::librarian::derived::testkit::{linked_worktree, opted_in};
+        use crate::librarian::tools::artifact::Artifact;
+        use crate::librarian::tools::testfixture::{
+            assert_names_no_path, break_derived_index, catalog_snapshot, derived_ctx, id_at,
+            indexed_row, make_read_only, make_writable, old_arm_legs, plain, BROKEN_INDEX_REFUSAL,
+        };
+        use crate::librarian::tools::{Tool, ToolContext};
+        use serde_json::{json, Value};
+        use std::path::{Path, PathBuf};
+
+        const TASKS: &str = "docs/trackers/tasks.md";
+        const SIDECAR: &str = "docs/augmentations/tasks.yaml";
+        const SIDECAR_TEXT: &str = "prompt: Old.\nentry_collection: items\n";
+        /// R21's hint, for the document `tasks`.
+        const AUGMENT_HINT: &str = "Give it one: doc(action=\"augment\", id=\"tasks\", \
+             augment={\"prompt\": \"…\", \"entry_collection\": \"…\"}), or declare a committed \
+             sidecar with expects_augmentation: <path>.yaml. Nothing has been written.";
+
+        /// The tracker's text, declaring the sidecar when `declared`.
+        fn tasks_text(declared: bool) -> String {
+            let declaration = if declared {
+                format!("expects_augmentation: {SIDECAR}\n")
+            } else {
+                String::new()
+            };
+            format!(
+                "---\nkind: tracker\ntitle: Tasks\nstatus: active\n{declaration}---\n\n# Tasks\n"
+            )
+        }
+
+        async fn augment(ctx: &ToolContext, id: &str, augment: Value) -> anyhow::Result<Value> {
+            Artifact
+                .call(
+                    ctx,
+                    json!({"action": "augment", "id": id, "augment": augment}),
+                )
+                .await
+        }
+
+        async fn merge(ctx: &ToolContext, id: &str, params: Value) -> anyhow::Result<Value> {
+            Artifact
+                .call(
+                    ctx,
+                    json!({"action": "augment", "id": id, "merge": true,
+                           "augment": {"params": params}}),
+                )
+                .await
+        }
+
+        fn refusal(result: anyhow::Result<Value>) -> String {
+            format!("{:#}", result.expect_err("the augment must be refused"))
+        }
+
+        fn read(path: &Path) -> String {
+            std::fs::read_to_string(path).unwrap()
+        }
+
+        fn derived(files: &[(&str, &str)]) -> (tempfile::TempDir, PathBuf, ToolContext) {
+            let (tmp, root) = opted_in(files);
+            let ctx = derived_ctx(plain(&root), &[]);
+            (tmp, root, ctx)
+        }
+
+        /// R21: a replace on a document the old catalog has no row for makes the row at its path
+        /// (`ensure_old_row`, which attaches the declared sidecar), then runs today's replace on
+        /// it, which publishes the new shape to the committed sidecar. The answer names the
+        /// document by key and `rel_path`.
+        #[tokio::test]
+        async fn augment_replace_on_a_document_with_no_row_rows_it_and_writes_the_sidecar() {
+            let (_tmp, root, ctx) = derived(&[(TASKS, &tasks_text(true)), (SIDECAR, SIDECAR_TEXT)]);
+
+            let out = augment(
+                &ctx,
+                "tasks",
+                json!({"prompt": "New.", "entry_collection": "items"}),
+            )
+            .await
+            .unwrap();
+
+            assert_eq!(
+                out,
+                json!({"status": "ok", "key": "tasks", "rel_path": TASKS}),
+                "{out}"
+            );
+            let id = id_at(&root, TASKS);
+            let row = artifact::get(&ctx.catalog.lock(), &id)
+                .unwrap()
+                .expect("a row at the document's path");
+            assert_eq!(row.abs_path, root.join(TASKS));
+            let aug = augmentation::get(&ctx.catalog.lock(), &id)
+                .unwrap()
+                .unwrap();
+            assert_eq!(aug.prompt, "New.");
+            let sidecar = read(&root.join(SIDECAR));
+            assert!(
+                sidecar.contains("prompt: New.") && !sidecar.contains("Old."),
+                "the replace is published to the committed sidecar: {sidecar}"
+            );
+            assert_eq!(read(&root.join(TASKS)), tasks_text(true));
+        }
+
+        /// R21: a merge needs an augmentation; a document with none (and no declared sidecar) is
+        /// refused naming its `rel_path`, with R21's hint, and nothing is written.
+        #[tokio::test]
+        async fn augment_merge_without_an_augmentation_refuses_naming_rel_path() {
+            let (_tmp, root, ctx) = derived(&[(TASKS, &tasks_text(false))]);
+
+            let err = merge(&ctx, "tasks", json!({"x": 1})).await.unwrap_err();
+
+            let refusal = err
+                .downcast_ref::<crate::librarian::tools::LibrarianRecoverableError>()
+                .expect("recoverable");
+            assert_eq!(
+                refusal.message,
+                format!(
+                    "doc(action=\"augment\") on `{TASKS}` needs an augmentation to merge into, \
+                     and the document has none"
+                )
+            );
+            assert_eq!(refusal.hint.as_deref(), Some(AUGMENT_HINT));
+            assert_eq!(read(&root.join(TASKS)), tasks_text(false));
+            let augmentations: i64 = ctx
+                .catalog
+                .lock()
+                .conn
+                .query_row("SELECT count(*) FROM artifact_augmentation", [], |r| {
+                    r.get(0)
+                })
+                .unwrap();
+            assert_eq!(augmentations, 0);
+        }
+
+        /// R16, R21: an augmentation lives in the old catalog and is applied only from the main
+        /// checkout: a replace and a merge from a linked worktree are refused naming it, before
+        /// anything is written (no shadow, no fork).
+        #[tokio::test]
+        async fn augment_in_a_worktree_refuses_naming_the_main_checkout() {
+            let (_tmp, main, wt, project) = linked_worktree(&[(TASKS, &tasks_text(false))]);
+            let ctx = derived_ctx(project, &[indexed_row(&main, TASKS)]);
+            let snapshot = catalog_snapshot(&ctx, &main);
+            let want = format!(
+                "doc(action=\"augment\") on `{TASKS}` from a linked worktree cannot apply an \
+                 augmentation: it is kept in the old catalog and applied only from the main \
+                 checkout"
+            );
+
+            for result in [
+                augment(&ctx, "tasks", json!({"prompt": "p"})).await,
+                merge(&ctx, "tasks", json!({"x": 1})).await,
+            ] {
+                let err = result.unwrap_err();
+                let refusal = err
+                    .downcast_ref::<crate::librarian::tools::LibrarianRecoverableError>()
+                    .expect("recoverable");
+                assert_eq!(refusal.message, want);
+                assert_eq!(
+                    refusal.hint.as_deref(),
+                    Some("Run it in the main checkout. Nothing has been written.")
+                );
+            }
+            assert_eq!(catalog_snapshot(&ctx, &main), snapshot);
+            for root in [&main, &wt] {
+                assert_eq!(read(&root.join(TASKS)), tasks_text(false));
+            }
+        }
+
+        /// E4a-R10: no refusal of the derived arm names an absolute path or `reindex`.
+        #[tokio::test]
+        async fn refusals_name_no_absolute_path() {
+            let (tmp, root, ctx) = derived(&[
+                (TASKS, &tasks_text(true)),
+                (SIDECAR, SIDECAR_TEXT),
+                ("docs/plain.md", "# Plain\n"),
+                ("docs/x/dup.md", "# X\n"),
+                ("docs/y/dup.md", "# Y\n"),
+            ]);
+            let mut texts = vec![
+                refusal(augment(&ctx, "nothing-has-this-key", json!({"prompt": "p"})).await),
+                refusal(augment(&ctx, "dup", json!({"prompt": "p"})).await),
+                refusal(merge(&ctx, "plain", json!({"x": 1})).await),
+                refusal(augment(&ctx, "tasks", json!({})).await),
+                refusal(
+                    augment(
+                        &ctx,
+                        "tasks",
+                        json!({"prompt": "p", "params": {"n": "x"},
+                               "params_schema": {"type": "object",
+                                                 "properties": {"n": {"type": "integer"}}}}),
+                    )
+                    .await,
+                ),
+            ];
+            // A committed sidecar that cannot be written after the catalog moved.
+            let sidecar = root.join(SIDECAR);
+            // A user a read-only file does not bind (root) cannot set this case up; skipped.
+            if make_read_only(&sidecar) {
+                texts.push(refusal(
+                    augment(&ctx, "tasks", json!({"prompt": "p2"})).await,
+                ));
+                make_writable(&sidecar);
+            }
+            // A worktree.
+            let (wt_tmp, main, wt, project) = linked_worktree(&[(TASKS, &tasks_text(false))]);
+            let wctx = derived_ctx(project, &[indexed_row(&main, TASKS)]);
+            texts.push(refusal(
+                augment(&wctx, "tasks", json!({"prompt": "p"})).await,
+            ));
+            // A broken index.
+            break_derived_index(&root);
+            let broken = refusal(augment(&ctx, "tasks", json!({"prompt": "p"})).await);
+            assert!(broken.contains(BROKEN_INDEX_REFUSAL), "{broken}");
+            texts.push(broken);
+
+            assert!(texts.len() >= 7, "{texts:#?}");
+            assert_names_no_path(&texts, &[tmp.path(), &root, wt_tmp.path(), &main, &wt]);
+            let id = id_at(&root, TASKS);
+            for msg in &texts {
+                assert!(!msg.contains(&id), "names the row's id: {msg}");
+            }
+        }
+
+        /// A checkout that has not opted in, and an opted-in one with the rollback switch set,
+        /// augment as the old arm did: a replace then a merge write alike (compared by
+        /// `catalog_snapshot`), each leg answering as the old arm answers there. A linked worktree
+        /// with the switch set forks the main row as the old arm does.
+        #[tokio::test]
+        async fn augment_writes_exactly_as_before() {
+            let text = tasks_text(false);
+            let [not_opted, switch, worktree] = old_arm_legs(&[(TASKS, &text)]);
+            let fwd = |path: PathBuf| crate::util::fs::to_forward_slash(&path);
+
+            let mut written = Vec::new();
+            for leg in [&not_opted, &switch] {
+                let (label, root, ctx) = (leg.label, &leg.root, &leg.ctx);
+                let replaced = augment(ctx, "tasks", json!({"prompt": "p", "params": {"a": 1}}))
+                    .await
+                    .unwrap_or_else(|e| panic!("{label}: {e:#}"));
+                let merged = merge(ctx, "tasks", json!({"b": 2}))
+                    .await
+                    .unwrap_or_else(|e| panic!("{label}: {e:#}"));
+                let want = if std::ptr::eq(leg, &not_opted) {
+                    json!({"status": "ok", "abs_path": fwd(root.join(TASKS)), "rel_path": TASKS})
+                } else {
+                    json!({"status": "ok", "key": "tasks", "rel_path": TASKS})
+                };
+                assert_eq!(replaced, want, "{label}");
+                assert_eq!(merged, want, "{label}");
+                written.push((read(&root.join(TASKS)), catalog_snapshot(ctx, root)));
+            }
+            assert!(written[0].1.contains("\"b\":2"), "{}", written[0].1);
+            assert_eq!(written[0], written[1], "the two legs write alike");
+
+            let wt_root = worktree
+                .ctx
+                .current_project
+                .as_ref()
+                .unwrap()
+                .git_root
+                .clone();
+            augment(
+                &worktree.ctx,
+                "tasks",
+                json!({"prompt": "from the worktree"}),
+            )
+            .await
+            .unwrap();
+            let shadow = augmentation::get(&worktree.ctx.catalog.lock(), &id_at(&wt_root, TASKS))
+                .unwrap()
+                .expect("the old arm forks the main row in a worktree");
+            assert_eq!(shadow.prompt, "from the worktree");
+        }
+
+        /// R26 (T10-C1): the old arm resolves its `id` on entry, so a key that reaches it
+        /// unresolved (the gate closed between the door and the verb, or a direct caller of
+        /// `augment::call`) resolves to the row's id, never used as given.
+        #[tokio::test]
+        async fn augment_resolves_a_key_that_reaches_its_old_arm_unresolved() {
+            let text = tasks_text(false);
+            let [not_opted, switch, _worktree] = old_arm_legs(&[(TASKS, &text)]);
+            for leg in [&not_opted, &switch] {
+                let (label, root, ctx) = (leg.label, &leg.root, &leg.ctx);
+                call(ctx, json!({"id": "[[tasks]]", "prompt": "direct"}))
+                    .await
+                    .unwrap_or_else(|e| panic!("{label}: {e:#}"));
+                let aug = augmentation::get(&ctx.catalog.lock(), &id_at(root, TASKS))
+                    .unwrap()
+                    .unwrap_or_else(|| panic!("{label}: on the row's id"));
+                assert_eq!(aug.prompt, "direct", "{label}");
+            }
+        }
     }
 }

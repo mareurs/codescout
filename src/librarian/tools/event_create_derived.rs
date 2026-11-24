@@ -191,10 +191,8 @@ fn field_write_of(a: &Args) -> Option<(String, Value)> {
     }
 }
 
-/// The `[[key]]` form of each `also_mutates` target, or the reason the twin is skipped: a target
-/// of the index with no key, or whose key another document holds, has no form that names it alone;
-/// a hex id only the old catalog holds is named as the old arm names it (`grammar_form_of`, its
-/// refusal the reason). The catalog lock is taken only for that read.
+/// The `[[key]]` form of each `also_mutates` target ([`target_form`]), or the first reason the twin
+/// is skipped.
 fn mutates_forms(
     ctx: &ToolContext,
     project: &CurrentProject,
@@ -203,44 +201,60 @@ fn mutates_forms(
 ) -> Result<std::result::Result<Vec<String>, String>> {
     let mut forms = Vec::with_capacity(refs.len());
     for (r, resolution) in refs {
-        match resolution {
-            WriteResolution::Derived(t) => {
-                let Some(key) = t.key.as_deref() else {
-                    return Ok(Err(format!(
-                        "target not nameable: `{}` has no key",
-                        t.rel_path
-                    )));
-                };
-                let holders = query::documents_with_key(&fresh.conn, key)?.len();
-                if holders > 1 {
-                    return Ok(Err(format!(
-                        "target not nameable: the key `{key}` of `{}` is held by {holders} \
-                         documents",
-                        t.rel_path
-                    )));
-                }
-                forms.push(format!("[[{key}]]"));
-            }
-            WriteResolution::OldArm => {
-                let hex = old_hex(r)?;
-                let cat = ctx.catalog.lock();
-                match crate::librarian::catalog::cite_text::grammar_form_of(
-                    &cat.conn,
-                    &project.git_root,
-                    &hex,
-                ) {
-                    Ok(form) => forms.push(form),
-                    Err(e) => return Ok(Err(format!("target not nameable: {e:#}"))),
-                }
-            }
+        match target_form(ctx, project, fresh, &r.field, r.text, resolution)? {
+            Ok(form) => forms.push(form),
+            Err(reason) => return Ok(Err(reason)),
         }
     }
     Ok(Ok(forms))
 }
 
+/// The `[[key]]` form that names the target `text` (of the field `field`, resolved to
+/// `resolution`) in a line of text, or the reason it has none: a target of the index with no key,
+/// or whose key another document holds, has no form that names it alone; a hex id only the old
+/// catalog holds is named as the old arm names it (`grammar_form_of`, its refusal the reason). The
+/// catalog lock is taken only for that read. Each reason starts `target not nameable: `.
+pub(super) fn target_form(
+    ctx: &ToolContext,
+    project: &CurrentProject,
+    fresh: &Fresh,
+    field: &str,
+    text: &str,
+    resolution: &WriteResolution,
+) -> Result<std::result::Result<String, String>> {
+    match resolution {
+        WriteResolution::Derived(t) => {
+            let Some(key) = t.key.as_deref() else {
+                return Ok(Err(format!(
+                    "target not nameable: `{}` has no key",
+                    t.rel_path
+                )));
+            };
+            let holders = query::documents_with_key(&fresh.conn, key)?.len();
+            if holders > 1 {
+                return Ok(Err(format!(
+                    "target not nameable: the key `{key}` of `{}` is held by {holders} documents",
+                    t.rel_path
+                )));
+            }
+            Ok(Ok(format!("[[{key}]]")))
+        }
+        WriteResolution::OldArm => {
+            let hex = old_hex(field, text)?;
+            let cat = ctx.catalog.lock();
+            Ok(crate::librarian::catalog::cite_text::grammar_form_of(
+                &cat.conn,
+                &project.git_root,
+                &hex,
+            )
+            .map_err(|e| format!("target not nameable: {e:#}")))
+        }
+    }
+}
+
 /// The 16-hex id a ref resolved to the old arm carries, trimmed as the resolver trims it.
-fn old_hex(r: &Ref<'_>) -> Result<String> {
-    match super::doc_ref::classify(&r.field, r.text)? {
+pub(super) fn old_hex(field: &str, text: &str) -> Result<String> {
+    match super::doc_ref::classify(field, text)? {
         super::doc_ref::Input::Hex(hex) => Ok(hex),
         super::doc_ref::Input::Document(_) => {
             anyhow::bail!("internal: a key resolved to the old catalog for a write")
@@ -272,7 +286,7 @@ fn ensure_rows(
         refs.iter()
             .map(|(r, resolution)| match resolution {
                 WriteResolution::Derived(t) => facts_of(t).map(Ok),
-                WriteResolution::OldArm => old_hex(r).map(Err),
+                WriteResolution::OldArm => old_hex(&r.field, r.text).map(Err),
             })
             .collect()
     };
@@ -381,7 +395,11 @@ fn record_in_one_transaction(
 /// newest first, if it still holds this call's bytes ([`TwinWrite::undo`], with no catalog lock
 /// held), and the text names the document by `rel`. A refusal stays recoverable with its hint. With
 /// nothing written, `e` is returned as it is.
-fn undone(rel: &str, written: &[(TwinWrite, &TwinWhat)], e: anyhow::Error) -> anyhow::Error {
+pub(super) fn undone(
+    rel: &str,
+    written: &[(TwinWrite, &TwinWhat)],
+    e: anyhow::Error,
+) -> anyhow::Error {
     if written.is_empty() {
         return e;
     }

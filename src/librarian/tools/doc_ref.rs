@@ -47,13 +47,20 @@ use std::path::{Path, PathBuf};
 const DERIVED_READ_ACTIONS: [&str; 4] = ["get", "event_list", "graph", "state_at"];
 
 /// The actions whose verb has a derived arm (E6a-R2): when the write gate is open
-/// ([`derived_writes_open`](super::derived_writes_open)), their `id` is left as given by
-/// [`resolve_doc_refs`] and the verb resolves it over the checkout's derived index
-/// (`write_target::resolve_for_write`). A write action joins this list in the commit that gives its
-/// verb a derived arm, not before: a listed action whose verb has none would receive an unresolved
-/// key.
-pub(crate) const DERIVED_WRITE_ACTIONS: [&str; 4] =
-    ["update", "delete", "append_entry", "event_create"];
+/// ([`derived_writes_open`](super::derived_writes_open)), their key fields ([`key_fields`]) are
+/// left as given by [`resolve_doc_refs`] and the verb resolves them over the checkout's derived
+/// index (`write_target::resolve_for_write`, `resolve_many`). A write action joins this list in the
+/// commit that gives its verb a derived arm, not before: a listed action whose verb has none would
+/// receive an unresolved key.
+pub(crate) const DERIVED_WRITE_ACTIONS: [&str; 7] = [
+    "update",
+    "delete",
+    "append_entry",
+    "event_create",
+    "link",
+    "augment",
+    "update_entry",
+];
 
 /// The top-level `doc` arguments of `action` that name a document and so take a key: `id` for
 /// the actions the schema's `id` description lists, `src_id` and `dst_id` for `link`, and none for
@@ -89,9 +96,9 @@ pub(crate) fn key_fields(action: &str) -> &'static [&'static str] {
 ///
 /// When the call reads the checkout's derived index ([`derived_checkout`](super::derived_checkout)
 /// is `Some`), the `id` of a derived-read action ([`DERIVED_READ_ACTIONS`]) is left as given: the
-/// action resolves it over the index (E4a-R14, E4b2-R3). So is the `id` of a derived-write action
-/// ([`DERIVED_WRITE_ACTIONS`]) when the write gate is open (E6a-R2), with `event_create`'s nested
-/// fields (E6b-R26).
+/// action resolves it over the index (E4a-R14, E4b2-R3). So are the key fields of a derived-write
+/// action ([`DERIVED_WRITE_ACTIONS`]) when the write gate is open (E6a-R2), with `event_create`'s
+/// nested fields (E6b-R26).
 ///
 /// The catalog lock is held only inside the resolver and released before this returns: the verbs
 /// lock the catalog themselves and the mutex is not reentrant.
@@ -120,10 +127,11 @@ pub(crate) fn resolve_doc_refs(ctx: &ToolContext, args: &mut Value) -> Result<()
         {
             continue;
         }
-        // E6a-R2: with the write gate open, a write action that has a derived arm resolves its own
-        // `id` over the index (`write_target::resolve_for_write`), and takes the old arm for a hex
-        // id the index does not hold. A closed gate resolves here, as before.
-        if field == "id"
+        // E6a-R2, E6b-R26: with the write gate open, a write action that has a derived arm resolves
+        // its own key fields over the index (`write_target::resolve_for_write`, `resolve_many`;
+        // `link`'s `src_id` and `dst_id` too), and takes the old arm for a hex id the index does not
+        // hold. A closed gate resolves here, as before.
+        if key_fields(&action).contains(&field)
             && DERIVED_WRITE_ACTIONS.contains(&action.as_str())
             && super::derived_writes_open(ctx)?.is_some()
         {
@@ -2205,10 +2213,10 @@ mod tests {
             "precondition: the stale row's file is gone"
         );
 
-        // `update`, `delete`, `append_entry` and `event_create` have a derived arm (E6a, E6b Tasks
-        // 9-10): with the write gate open the door leaves their key to the verb, so the old
-        // resolver's refusals below are pinned for them with the gate closed, and for `move` (R14:
-        // on the old resolver through E6b) with it open.
+        // Every action of `DERIVED_WRITE_ACTIONS` has a derived arm (E6a, E6b Tasks 9-11): with the
+        // write gate open the door leaves its key fields to the verb, so the old resolver's
+        // refusals below are pinned for them with the gate closed, and for `move` (R14: on the old
+        // resolver through E6b) with it open.
         for writes_off in [false, true] {
             let with_stale = ctx_at_with(
                 &root,
@@ -2236,15 +2244,26 @@ mod tests {
             }
 
             let actions: &[&str] = if writes_off {
-                &["update", "append_entry", "event_create", "delete"]
+                &[
+                    "update",
+                    "append_entry",
+                    "event_create",
+                    "delete",
+                    "augment",
+                    "update_entry",
+                ]
             } else {
                 for ctx in [&with_stale, &no_row, &lone_stale] {
                     for action in DERIVED_WRITE_ACTIONS {
-                        assert_eq!(
-                            resolved(ctx, json!({"action": action, "id": "plan"})).unwrap()["id"],
-                            json!("plan"),
-                            "{action}: reaches the verb unresolved"
-                        );
+                        for &field in key_fields(action) {
+                            let mut args = json!({"action": action});
+                            args[field] = json!("plan");
+                            assert_eq!(
+                                resolved(ctx, args).unwrap()[field],
+                                json!("plan"),
+                                "{action} {field}: reaches the verb unresolved"
+                            );
+                        }
                     }
                 }
                 &["move"]
@@ -2273,14 +2292,19 @@ mod tests {
                 "{action}"
             );
             }
-            assert_eq!(
-            refusal(
-                &no_row,
-                json!({"action": "link", "src_id": live, "dst_id": "plan", "rel": "cites"})
-            ),
-            "`dst_id`: no catalogued document of this repository has the key `plan`; if the file \
-             exists, run librarian(action=\"reindex\") and retry, or pass its 16-hex id"
-        );
+            // `link` has a derived arm (E6b Task 11): its `dst_id` is the old resolver's only with
+            // the gate closed.
+            if writes_off {
+                assert_eq!(
+                    refusal(
+                        &no_row,
+                        json!({"action": "link", "src_id": live, "dst_id": "plan", "rel": "cites"})
+                    ),
+                    "`dst_id`: no catalogued document of this repository has the key `plan`; if \
+                     the file exists, run librarian(action=\"reindex\") and retry, or pass its \
+                     16-hex id"
+                );
+            }
             // `gather` reads, and it resolves over the old catalog on the derived path too: a read is
             // not refused for the gone file.
             assert_eq!(
@@ -2302,22 +2326,42 @@ mod tests {
 
         let open = ctx_at(&root, &rows, true);
         assert!(super::super::derived_writes_open(&open).unwrap().is_some());
+        // Each action's key fields: `id`, or `link`'s `src_id` and `dst_id`.
+        let args_of = |action: &str, field: &str, typed: &str| {
+            let mut args = json!({"action": action});
+            args[field] = json!(typed);
+            args
+        };
         for action in DERIVED_WRITE_ACTIONS {
-            for typed in ["plan", "[[plan]]", " plan ", live.as_str()] {
-                let args = resolved(&open, json!({"action": action, "id": typed})).unwrap();
-                assert_eq!(args["id"], json!(typed), "{action} {typed}: left as typed");
+            for &field in key_fields(action) {
+                for typed in ["plan", "[[plan]]", " plan ", live.as_str()] {
+                    let args = resolved(&open, args_of(action, field, typed)).unwrap();
+                    assert_eq!(
+                        args[field],
+                        json!(typed),
+                        "{action} {field} {typed}: left as typed"
+                    );
+                }
+                // No row at all: the door still has nothing to refuse.
+                let no_row = ctx_at(&root, &[], true);
+                assert_eq!(
+                    resolved(&no_row, args_of(action, field, "plan")).unwrap()[field],
+                    json!("plan"),
+                    "{action} {field}"
+                );
             }
-            // No row at all: the door still has nothing to refuse.
-            let no_row = ctx_at(&root, &[], true);
-            assert_eq!(
-                resolved(&no_row, json!({"action": action, "id": "plan"})).unwrap()["id"],
-                json!("plan"),
-                "{action}"
-            );
         }
         assert_eq!(
             DERIVED_WRITE_ACTIONS.as_slice(),
-            ["update", "delete", "append_entry", "event_create"]
+            [
+                "update",
+                "delete",
+                "append_entry",
+                "event_create",
+                "link",
+                "augment",
+                "update_entry"
+            ]
         );
         // An action without a derived arm resolves, as before (`move` stays on the old resolver
         // through E6b, R14).
@@ -2331,16 +2375,18 @@ mod tests {
         assert!(super::super::derived_writes_open(&off).unwrap().is_none());
         let reads_old = ctx_at(&root, &rows, false);
         for action in DERIVED_WRITE_ACTIONS {
-            assert_eq!(
-                resolved(&off, json!({"action": action, "id": "plan"})).unwrap()["id"],
-                json!(live),
-                "{action}"
-            );
-            assert_eq!(
-                resolved(&reads_old, json!({"action": action, "id": "plan"})).unwrap()["id"],
-                json!(live),
-                "{action}"
-            );
+            for &field in key_fields(action) {
+                assert_eq!(
+                    resolved(&off, args_of(action, field, "plan")).unwrap()[field],
+                    json!(live),
+                    "{action} {field}"
+                );
+                assert_eq!(
+                    resolved(&reads_old, args_of(action, field, "plan")).unwrap()[field],
+                    json!(live),
+                    "{action} {field}"
+                );
+            }
         }
     }
 
@@ -2408,6 +2454,48 @@ mod tests {
             assert_eq!(
                 resolved(ctx, args("[[plan]]", "other", ["[[other]]", "plan"])).unwrap(),
                 args(&plan, &other, [&other, &plan]),
+                "resolved at the door"
+            );
+        }
+    }
+
+    /// E6b Task 11, R26: with the write gate open, both of `link`'s key fields (`src_id` and
+    /// `dst_id`, not only `id`) reach the verb as typed, with or without an old row; the rollback
+    /// switch and a context that does not read the derived index resolve them at the door.
+    #[test]
+    fn link_keys_reach_the_verb_unresolved_when_the_gate_is_open() {
+        let (_tmp, root) = opted_in(&[("docs/plan.md", "# Plan\n"), ("docs/other.md", "# O\n")]);
+        let plan = id_at(&root, "docs/plan.md");
+        let other = id_at(&root, "docs/other.md");
+        let rows = [
+            (plan.as_str(), abs(&root, "docs/plan.md")),
+            (other.as_str(), abs(&root, "docs/other.md")),
+        ];
+        let args = |src: &str, dst: &str| json!({"action": "link", "src_id": src, "dst_id": dst, "rel": "supersedes"});
+
+        for ctx in [ctx_at(&root, &rows, true), ctx_at(&root, &[], true)] {
+            assert!(super::super::derived_writes_open(&ctx).unwrap().is_some());
+            for (src, dst) in [
+                ("plan", "[[other]]"),
+                (" [[plan]] ", other.as_str()),
+                (plan.as_str(), "other"),
+            ] {
+                let typed = args(src, dst);
+                assert_eq!(
+                    resolved(&ctx, typed.clone()).unwrap(),
+                    typed,
+                    "left as typed"
+                );
+            }
+        }
+
+        let off = ctx_at_with(&root, &rows, true, true);
+        let reads_old = ctx_at(&root, &rows, false);
+        for ctx in [&off, &reads_old] {
+            assert!(super::super::derived_writes_open(ctx).unwrap().is_none());
+            assert_eq!(
+                resolved(ctx, args("plan", "[[other]]")).unwrap(),
+                args(&plan, &other),
                 "resolved at the door"
             );
         }
@@ -2701,7 +2789,7 @@ mod tests {
     /// E4b2-R3: every action of `DERIVED_READ_ACTIONS` takes its `id` as given when the call reads
     /// the derived index, where the old resolver refuses a key of a document it has no row for. An
     /// action that is not in the list is resolved by the old resolver in a derived context too: that
-    /// holds for `move`; `update`, `delete`, `append_entry` and `event_create`, which have a derived arm, are in `DERIVED_WRITE_ACTIONS`. An action joins the list in the commit that makes its call `with_subject`
+    /// holds for `move`; the actions that have a derived arm are in `DERIVED_WRITE_ACTIONS`. An action joins the list in the commit that makes its call `with_subject`
     /// (the pin below then fails, and its author moves the action's assertion to the listed half).
     #[test]
     fn only_the_listed_actions_keep_their_id_as_given_in_a_derived_context() {

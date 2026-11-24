@@ -55,6 +55,72 @@ pub(crate) struct WriteTarget {
     pub old_id: String,
 }
 
+impl WriteTarget {
+    /// The names a derived write's answer gives this document (E4c2-R3, R6, E6b-R26): its `key`
+    /// and `rel_path`, and whether the answer keeps its 16-hex id ([`super::written_names`],
+    /// asked with no catalog lock held: it may run git); the index's names when no managed root
+    /// holds the file.
+    pub(crate) fn names(
+        &self,
+        ctx: &ToolContext,
+        project: &CurrentProject,
+    ) -> super::derived_read::DocNames {
+        super::written_names(ctx, project, &self.abs_path, false).unwrap_or_else(|| {
+            super::derived_read::DocNames::new(self.rel_path.clone(), self.key.clone())
+        })
+    }
+
+    /// `e`, an error of an old-catalog function a derived write ran on this document's row `id`,
+    /// with the document named by `rel_path` (E4a-R10): the row's id, the file's path and any other
+    /// path below the session's git root are replaced. A refusal stays recoverable with its hint.
+    pub(crate) fn rel_named(
+        &self,
+        project: &CurrentProject,
+        id: &str,
+        e: anyhow::Error,
+    ) -> anyhow::Error {
+        let shown = format!("`{}`", self.rel_path);
+        let root = project.git_root.display().to_string();
+        let root_fwd = crate::util::fs::to_forward_slash(&project.git_root);
+        let rename = |text: &str| -> String {
+            text.replace(&self.abs_path.display().to_string(), &shown)
+                .replace(&crate::util::fs::to_forward_slash(&self.abs_path), &shown)
+                .replace(&format!("{root}/"), "")
+                .replace(&format!("{root_fwd}/"), "")
+                .replace(&format!("`{id}`"), &shown)
+                .replace(&format!("'{id}'"), &shown)
+                .replace(id, &shown)
+        };
+        match e.downcast::<LibrarianRecoverableError>() {
+            Ok(refusal) => anyhow::Error::new(LibrarianRecoverableError {
+                message: rename(&refusal.message),
+                hint: refusal.hint.as_deref().map(rename),
+            }),
+            Err(e) => anyhow::anyhow!(rename(&format!("{e:#}"))),
+        }
+    }
+}
+
+/// `out`, the answer of a derived write to the document named `names` whose row is `id`: a bare
+/// status string becomes `{"status": …}`, then `key` and `rel_path` are added, and `id` where the
+/// key cannot address the file, as the dispatcher names the old arm's answer on an opted-in
+/// checkout (`artifact.rs`, `name_the_target`).
+pub(crate) fn name_answer(
+    names: &super::derived_read::DocNames,
+    id: &str,
+    out: serde_json::Value,
+) -> serde_json::Value {
+    let mut out = match out {
+        serde_json::Value::String(status) => serde_json::json!({ "status": status }),
+        other => other,
+    };
+    if let Some(obj) = out.as_object_mut() {
+        obj.insert("id".to_string(), serde_json::json!(id));
+        names.put(obj);
+    }
+    out
+}
+
 /// Which arm a write takes ([`resolve_for_write`]).
 // One value lives per write call and is matched at once, so the size of the variant costs nothing
 // worth a `Box` in every caller's pattern.

@@ -364,38 +364,16 @@ fn locate_entry(arr: &[Value], entry_id: &str) -> EntryMatch {
     }
 }
 
-/// Patch the fields of ONE entry in `params.<entry_collection>`, leaving every
-/// other row untouched.
-///
-/// The counterpart `append_entry` never had. Without it, flipping one row's
-/// status — the most common maintenance action on a task tracker — had no choice
-/// but to go through `merge_params`, whose RFC 7396 array semantics replace the
-/// whole collection. `append_entry` exists precisely so nobody hand-rolls that
-/// read-then-write; this closes the other half.
-///
-/// `fields` is merged shallowly onto the matched row: a `null` value deletes the
-/// key, matching the params merge-patch semantics callers already know. `id` is
-/// rejected — entry ids key `entry_cite` rows (`<slug>:<local>`), so re-keying a
-/// row through a field patch would strand every citation of it.
-///
-/// A row is addressed by its `id`, or by its `key` when it has no `id` (see
-/// [`locate_entry`]); a patch may not rewrite the `key` that is a row's only address.
-///
-/// Runs in a single `IMMEDIATE` transaction, like `append_entry`.
-/// docs/issues/archive/2026-08-16-params-merge-patch-wipes-entry-arrays-with-no-guard.md
-pub fn update_entry(
-    cat: &mut Catalog,
-    artifact_id: &str,
-    entry_collection: &str,
-    entry_id: &str,
-    fields: Value,
-) -> Result<UpdateEntryOutcome> {
+/// The refusals of an [`update_entry`] patch that need neither the catalog nor the tracker: `fields`
+/// that is not an object, an empty patch, and a patch of `id`. The patch's fields when it passes.
+/// The derived arm runs it before it makes any row.
+pub fn refuse_entry_patch(fields: &Value) -> Result<&serde_json::Map<String, Value>> {
     let Some(patch) = fields.as_object() else {
         return Err(LibrarianRecoverableError::new(
             "update_entry: `fields` must be a JSON object",
         ));
     };
-    // An empty patch passes every guard below and completes having touched
+    // An empty patch passes every guard of `update_entry` and completes having touched
     // nothing, reporting success with `changed_fields: []` — which reads as "this
     // changed nothing" rather than "your patch never arrived". That is how a
     // typo'd param name became a silent no-op: an undeclared key is dropped before
@@ -422,6 +400,36 @@ pub fn update_entry(
                 .to_string(),
         ));
     }
+    Ok(patch)
+}
+
+/// Patch the fields of ONE entry in `params.<entry_collection>`, leaving every
+/// other row untouched.
+///
+/// The counterpart `append_entry` never had. Without it, flipping one row's
+/// status — the most common maintenance action on a task tracker — had no choice
+/// but to go through `merge_params`, whose RFC 7396 array semantics replace the
+/// whole collection. `append_entry` exists precisely so nobody hand-rolls that
+/// read-then-write; this closes the other half.
+///
+/// `fields` is merged shallowly onto the matched row: a `null` value deletes the
+/// key, matching the params merge-patch semantics callers already know. `id` is
+/// rejected — entry ids key `entry_cite` rows (`<slug>:<local>`), so re-keying a
+/// row through a field patch would strand every citation of it.
+///
+/// A row is addressed by its `id`, or by its `key` when it has no `id` (see
+/// [`locate_entry`]); a patch may not rewrite the `key` that is a row's only address.
+///
+/// Runs in a single `IMMEDIATE` transaction, like `append_entry`.
+/// docs/issues/archive/2026-08-16-params-merge-patch-wipes-entry-arrays-with-no-guard.md
+pub fn update_entry(
+    cat: &mut Catalog,
+    artifact_id: &str,
+    entry_collection: &str,
+    entry_id: &str,
+    fields: Value,
+) -> Result<UpdateEntryOutcome> {
+    let patch = refuse_entry_patch(&fields)?;
 
     let roots = cat.write_roots();
     let tx = cat

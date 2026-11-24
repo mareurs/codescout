@@ -2827,12 +2827,12 @@ mod tests {
     async fn entry_filter_returns_matching_rows() {
         use crate::librarian::tools::augment::call as augment_call;
         let cat = crate::librarian::catalog::Catalog::open_in_memory().unwrap();
-        artifact::upsert(&cat, &mk_row("roadmap")).unwrap();
+        artifact::upsert(&cat, &mk_row("0ad0000000000001")).unwrap();
         let ctx = mk_ctx(cat);
         augment_call(
             &ctx,
             json!({
-                "id": "roadmap",
+                "id": "0ad0000000000001",
                 "prompt": "maintain items",
                 "params": { "items": [
                     {"id": "R-1", "category": "hardware", "status": "open"},
@@ -2848,7 +2848,7 @@ mod tests {
         let out = call(
             &ctx,
             json!({
-                "id": "roadmap",
+                "id": "0ad0000000000001",
                 "entry_filter": {"and": [
                     {"category": {"eq": "hardware"}},
                     {"status": {"eq": "open"}}
@@ -2867,12 +2867,12 @@ mod tests {
     async fn entry_filter_warns_on_unknown_field() {
         use crate::librarian::tools::augment::call as augment_call;
         let cat = crate::librarian::catalog::Catalog::open_in_memory().unwrap();
-        artifact::upsert(&cat, &mk_row("roadmap2")).unwrap();
+        artifact::upsert(&cat, &mk_row("0ad0000000000002")).unwrap();
         let ctx = mk_ctx(cat);
         augment_call(
             &ctx,
             json!({
-                "id": "roadmap2",
+                "id": "0ad0000000000002",
                 "prompt": "maintain items",
                 "params": { "items": [
                     {"id": "R-1", "category": "hardware", "status": "open"},
@@ -2888,7 +2888,7 @@ mod tests {
         // plus a filter_warnings.unknown_fields entry (F-7).
         let out = call(
             &ctx,
-            json!({ "id": "roadmap2", "entry_filter": {"statuss": {"eq": "open"}} }),
+            json!({ "id": "0ad0000000000002", "entry_filter": {"statuss": {"eq": "open"}} }),
         )
         .await
         .unwrap();
@@ -2903,7 +2903,7 @@ mod tests {
         // A genuinely-present field produces NO warning, even on zero matches.
         let out2 = call(
             &ctx,
-            json!({ "id": "roadmap2", "entry_filter": {"status": {"eq": "nonexistent"}} }),
+            json!({ "id": "0ad0000000000002", "entry_filter": {"status": {"eq": "nonexistent"}} }),
         )
         .await
         .unwrap();
@@ -2939,12 +2939,12 @@ mod tests {
     async fn entry_filter_missing_collection_key_is_error() {
         use crate::librarian::tools::augment::call as augment_call;
         let cat = crate::librarian::catalog::Catalog::open_in_memory().unwrap();
-        artifact::upsert(&cat, &mk_row("rm2")).unwrap();
+        artifact::upsert(&cat, &mk_row("0ad0000000000003")).unwrap();
         let ctx = mk_ctx(cat);
         augment_call(
             &ctx,
             json!({
-                "id": "rm2",
+                "id": "0ad0000000000003",
                 "prompt": "p",
                 "params": { "items": [] },
                 "entry_collection": "nonexistent"
@@ -2955,7 +2955,7 @@ mod tests {
         let err = call(
             &ctx,
             json!({
-                "id": "rm2",
+                "id": "0ad0000000000003",
                 "entry_filter": {"x": {"eq": "y"}}
             }),
         )

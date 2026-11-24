@@ -990,6 +990,9 @@ pub(crate) mod find_semantic_derived;
 pub mod update;
 
 pub mod link;
+// Not a registered `Tool`: the derived arm of `link` (E6b Task 11): both ends resolved over the
+// index, the files written first, then each end given its row on demand.
+pub(crate) mod link_derived;
 
 pub mod append_entry;
 // Not a registered `Tool`: the derived arm of `append_entry` (E6b Task 9): the ledger and its cites
@@ -1132,6 +1135,10 @@ mod append_entry_derived_tests;
 /// The derived arm of `doc(event_create)`: every ref over the index, a row for each foreign-key end.
 #[cfg(test)]
 mod event_create_derived_tests;
+
+/// The derived arm of `doc(link)`: both ends over the index, the files first, then their rows.
+#[cfg(test)]
+mod link_derived_tests;
 
 /// The dispatcher's write actions, by a main-checkout id in a worktree session, name the id passed.
 #[cfg(test)]

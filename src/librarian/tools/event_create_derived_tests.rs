@@ -683,9 +683,9 @@ async fn a_mutates_target_outside_the_key_space_skips_the_twin_and_keeps_the_row
 }
 
 /// The goal tracker's auto-close note of `augment` (`augment.rs`, a hex id) is recorded through
-/// the derived arm: it lands on the document's row, and with the index broken it is not recorded
-/// (the derived arm refuses, and `augment` ignores the note's error), which the old arm would not
-/// do.
+/// the derived arm: it lands on the document's row. With the index broken nothing is recorded:
+/// `augment` has a derived arm too (E6b Task 11), so the merge itself is refused (R1) and no note
+/// is attempted.
 #[tokio::test]
 async fn the_gate_check_note_of_augment_records_through_the_derived_arm() {
     const GOAL: &str = "docs/goal.md";
@@ -727,19 +727,25 @@ async fn the_gate_check_note_of_augment_records_through_the_derived_arm() {
         if broken {
             break_derived_index(&root);
         }
-        super::augment::call(
+        let merged = super::augment::call(
             &ctx,
             json!({"id": id, "merge": true, "params": {"status": "done"}}),
         )
-        .await
-        .unwrap();
-        (tmp, ctx, id)
+        .await;
+        (tmp, ctx, id, merged)
     };
 
-    let (_tmp, ctx, id) = close(false).await;
+    let (_tmp, ctx, id, merged) = close(false).await;
+    merged.unwrap();
     assert_eq!(gate_notes(&ctx, &id), 1);
-    let (_tmp, ctx, id) = close(true).await;
-    assert_eq!(gate_notes(&ctx, &id), 0, "the derived arm refused it");
+    let (_tmp, ctx, id, merged) = close(true).await;
+    let msg = refusal(merged);
+    assert!(msg.contains(BROKEN_INDEX_REFUSAL), "{msg}");
+    assert_eq!(
+        gate_notes(&ctx, &id),
+        0,
+        "the merge was refused, so no note"
+    );
 }
 
 /// E4a-R10: no refusal of the derived arm names an absolute path or `reindex`.
