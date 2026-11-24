@@ -12,6 +12,9 @@ entry_kinds:
 hot_cap: 12
 initial_status: new
 key_style: name
+memory_kinds:
+- law
+- gotcha
 owner: every session
 statuses:
   new: open
