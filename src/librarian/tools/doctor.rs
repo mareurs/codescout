@@ -7985,11 +7985,16 @@ pub(crate) fn closing_advisory(
     ))
 }
 
-/// Whether any component of `path` is `archive`. A component, not a substring, so a directory
-/// such as `archived-notes/` does not count.
+/// Whether `path` is in an archive folder: a component `archive`, and not below `docs/boxes/`. A
+/// component, not a substring, so a directory such as `archived-notes/` does not count. Below
+/// `docs/boxes/` there is no archive folder: `archive` there is the name of a box or a collection,
+/// and an entry is archived by its `archived:` line.
 pub(crate) fn in_archive_dir(path: &Path) -> bool {
-    path.components()
-        .any(|c| c.as_os_str() == std::ffi::OsStr::new("archive"))
+    let parts: Vec<&std::ffi::OsStr> = path.components().map(|c| c.as_os_str()).collect();
+    let below_boxes = parts
+        .windows(2)
+        .any(|w| w[0] == std::ffi::OsStr::new("docs") && w[1] == std::ffi::OsStr::new("boxes"));
+    !below_boxes && parts.iter().any(|c| *c == std::ffi::OsStr::new("archive"))
 }
 /// Whether the record is a bug the fix-anchor checks cover: a `kind: bug` file, or a box entry
 /// (catalog kind `entry`) whose frontmatter says `entry_kind: bug`. The match is exact: `Bug` and
@@ -25845,12 +25850,21 @@ body
     }
 
     #[test]
-    fn the_archive_folder_of_a_box_is_an_archive_dir() {
-        assert!(in_archive_dir(std::path::Path::new(
-            "/r/docs/boxes/bugs/bugs/archive/x.md"
-        )));
-        assert!(!in_archive_dir(std::path::Path::new(BOX_ENTRY_PATH)));
+    fn a_box_or_collection_named_archive_is_no_archive_dir() {
+        for no in [
+            "/r/docs/boxes/archive/archive/x.md",
+            "/r/docs/boxes/quality/archive/x.md",
+            "/r/docs/boxes/archive/bugs/x.md",
+            "docs/boxes/archive/archive/x.md",
+            BOX_ENTRY_PATH,
+        ] {
+            assert!(!in_archive_dir(std::path::Path::new(no)), "{no}");
+        }
+        for yes in ["/r/docs/issues/archive/x.md", "docs/trackers/archive/x.md"] {
+            assert!(in_archive_dir(std::path::Path::new(yes)), "{yes}");
+        }
     }
+
     #[test]
     fn the_archive_refusal_of_a_box_entry_does_not_name_the_sweep_that_skips_it() {
         // Doctor's sweep selects `kind = 'bug'`: a box entry was never in its population, so the

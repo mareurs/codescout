@@ -811,7 +811,7 @@ mod tests {
 
     use crate::librarian::lifecycle::collection::load_collection_dir;
 
-    const LEDGER_DIR: &str = "docs/trackers/ledgers/runtime";
+    const LEDGER_DIR: &str = "docs/boxes/runtime/runtime";
 
     /// A ledger readme with kinds `note` and `decision`, the fields `topics` and `not_a_box`, and
     /// the statuses `open` and `done`; `extra` is more frontmatter lines (`candidate_min`).
@@ -844,6 +844,10 @@ mod tests {
             std::fs::write(path, text).unwrap();
         };
         write(
+            "docs/boxes/runtime/readme.md".to_string(),
+            crate::librarian::lifecycle::testkit::BOX,
+        );
+        write(
             format!("{LEDGER_DIR}/readme.md"),
             &ledger_readme(readme_extra),
         );
@@ -854,7 +858,6 @@ mod tests {
     }
 
     #[test]
-    #[ignore = "needs Task 6 (the box view, the root view and the core verbs on the box layout)"]
     fn a_topic_with_five_open_entries_is_a_candidate() {
         let mut entries = notes("g", 5, "2026-11-01", "gate");
         entries.extend(notes("d", 4, "2026-11-01", "docs"));
@@ -872,7 +875,6 @@ mod tests {
     }
 
     #[test]
-    #[ignore = "needs Task 6 (the box view, the root view and the core verbs on the box layout)"]
     fn topics_are_trimmed_and_lowercased() {
         let mut entries = notes("a", 3, "2026-11-01", "\"Gate \"");
         entries.extend(notes("b", 2, "2026-11-01", "gate"));
@@ -919,7 +921,6 @@ mod tests {
     }
 
     #[test]
-    #[ignore = "needs Task 6 (the box view, the root view and the core verbs on the box layout)"]
     fn a_not_a_box_decision_hides_its_topic_until_new_entries_come() {
         let mut entries = notes("old", 6, "2026-11-01", "gate");
         entries.push((
@@ -944,7 +945,6 @@ mod tests {
     }
     /// Only entries created strictly after the decision count again: one created on its date does not.
     #[test]
-    #[ignore = "needs Task 6 (the box view, the root view and the core verbs on the box layout)"]
     fn an_entry_created_on_the_decision_date_does_not_count() {
         let mut entries = vec![(
             "no-gate".to_string(),
@@ -962,7 +962,6 @@ mod tests {
     }
 
     #[test]
-    #[ignore = "needs Task 6 (the box view, the root view and the core verbs on the box layout)"]
     fn the_newest_not_a_box_decision_counts() {
         let mut entries = notes("a", 5, "2026-11-01", "gate");
         entries.extend(notes("b", 5, "2026-11-12", "gate"));
@@ -976,7 +975,6 @@ mod tests {
     }
 
     #[test]
-    #[ignore = "needs Task 6 (the box view, the root view and the core verbs on the box layout)"]
     fn terminal_and_archived_entries_do_not_count() {
         let mut entries = notes("g", 4, "2026-11-01", "gate");
         entries.push((
@@ -1002,7 +1000,6 @@ mod tests {
     }
 
     #[test]
-    #[ignore = "needs Task 6 (the box view, the root view and the core verbs on the box layout)"]
     fn candidate_min_from_the_readme_is_used() {
         let entries = notes("g", 2, "2026-11-01", "gate");
         let got = candidates(&ledger("candidate_min: 2\n", &entries));
@@ -1012,7 +1009,6 @@ mod tests {
     }
 
     #[test]
-    #[ignore = "needs Task 6 (the box view, the root view and the core verbs on the box layout)"]
     fn candidates_sort_by_open_count_then_topic() {
         let mut entries = notes("a", 5, "2026-11-01", "beta");
         entries.extend(notes("b", 6, "2026-11-01", "alpha"));

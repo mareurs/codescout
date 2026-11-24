@@ -1829,6 +1829,47 @@ mod tests {
         assert_eq!(state_of(&c, &key), State::Fresh);
     }
 
+    // mutation: `locate_entry` skips an unparsed file whose path holds `/archive/` (there is no
+    // archive folder; an entry is archived by its `archived:` line).
+    #[tokio::test]
+    async fn reaffirm_repairs_a_corrupt_decision_of_a_collection_named_archive() {
+        let c = checkout();
+        put(
+            &c.root,
+            "docs/boxes/archive/archive/readme.md",
+            &readme(true),
+        );
+        commit_all(&c.root);
+        let door = LibrarianDoor::new(&c.ctx).unwrap();
+        let (key, rel) = anchored(&door, "archive", "Rely on alpha").await;
+        let corrupt: String = read(&c.root, &rel)
+            .split_inclusive('\n')
+            .filter(|line| !line.starts_with("- src/lib.rs#alpha"))
+            .map(|line| {
+                if line == "anchors:\n" {
+                    "anchors: [\"not an anchor\"]\n"
+                } else {
+                    line
+                }
+            })
+            .collect();
+        assert!(corrupt.contains("not an anchor"), "{corrupt}");
+        put(&c.root, &rel, &corrupt);
+        reindex(&c);
+        commit_all(&c.root);
+
+        box_reaffirm(
+            &door,
+            "archive",
+            &key,
+            Some(&[ALPHA_TARGET.to_string()]),
+            None,
+        )
+        .await
+        .unwrap_or_else(|e| panic!("`--anchor` repairs the corrupt list: {e:#}"));
+        assert!(!read(&c.root, &rel).contains("not an anchor"));
+    }
+
     #[tokio::test]
     async fn reaffirm_with_anchors_replaces_the_list_and_a_reason_goes_under_reaffirmed() {
         let c = checkout();

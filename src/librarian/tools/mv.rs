@@ -4109,6 +4109,25 @@ mod tests {
             .exists());
     }
 
+    // mutation: `in_archive_dir` counts a box or collection named `archive` below `docs/boxes/`.
+    #[tokio::test]
+    async fn moving_an_unanchored_fixed_bug_into_a_collection_named_archive_is_not_an_archive_move()
+    {
+        let tmp = tempfile::tempdir().unwrap();
+        let rel = "docs/boxes/b/b/2026-09-28-example.md";
+        let dest = "docs/boxes/archive/archive/2026-09-28-example.md";
+        let ctx = mk_bug_ctx(tmp.path(), rel, "fixed", "## Summary\n\nNo pointer here.\n");
+
+        mv::call(
+            &ctx,
+            serde_json::json!({"id": "bbccddee11223344", "new_rel_path": dest}),
+        )
+        .await
+        .expect("a collection named archive is no archive folder");
+        assert!(tmp.path().join(dest).exists());
+        assert!(!tmp.path().join(rel).exists());
+    }
+
     /// Regression for
     /// `docs/issues/archive/2026-09-20-the-fix-anchor-check-accepts-a-sha-with-no-patch-id.md`, at the
     /// move surface: the SHA half alone dies at rebase, so the move guard demands the pair too.

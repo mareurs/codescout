@@ -1926,8 +1926,8 @@ pub async fn reaffirm(
 }
 
 /// The key that `reaffirm` hands the box function for `entry`: the entry as `show` names it
-/// ([`resolve`]), which must not be archived (a write changes the entries that are not in
-/// `archive/`). A decision whose `anchors` list does not read is not an entry to `resolve`, so a
+/// ([`resolve`]), which must not be archived (a write skips an entry whose frontmatter has
+/// `archived:`). A decision whose `anchors` list does not read is not an entry to `resolve`, so a
 /// key (or one fragment of a key) of such a file names it too: that is how
 /// `reaffirm <entry> --anchor <target>` repairs the list. A box that cannot be read whole is left
 /// to the box function, which refuses it in its own words.
@@ -1942,7 +1942,8 @@ fn reaffirm_subject(root: &Path, key: &str, entry: &str) -> Result<String, Refus
     match resolve(&all, entry, key) {
         Ok(row) if row.node.archived => Err(Refusal {
             reason: format!(
-                "the entry {} is archived; a write changes the entries that are not in archive/",
+                "the entry {} is archived (its frontmatter has `archived:`), and a write skips an \
+                 archived entry",
                 row.node.key
             ),
             hint: Some(format!(
@@ -1956,7 +1957,6 @@ fn reaffirm_subject(root: &Path, key: &str, entry: &str) -> Result<String, Refus
             let wanted = entry.trim().to_lowercase();
             let stems: Vec<String> = super::read::unparsed_only(&loaded)
                 .into_iter()
-                .filter(|p| !p.contains("/archive/"))
                 .map(|p| {
                     let name = p.rsplit('/').next().unwrap_or(p);
                     name.strip_suffix(".md").unwrap_or(name).to_string()
@@ -1995,7 +1995,7 @@ fn subject_rel(root: &Path, key: &str, subject: &str) -> Option<String> {
     }
     if let Some(p) = super::read::unparsed_only(&loaded)
         .into_iter()
-        .find(|p| !p.contains("/archive/") && stem_of(p) == subject)
+        .find(|p| stem_of(p) == subject)
     {
         return Some(p.to_string());
     }
@@ -2156,11 +2156,12 @@ mod tests {
             self.calls.lock().unwrap().clone()
         }
 
-        /// The file of the box `k` whose catalog id is `id`.
+        /// The file of the box `k`, `j` or `archive` whose catalog id is `id`.
         pub(super) fn file_of(&self, id: &str) -> Option<PathBuf> {
             let mut dirs = vec![
                 self.root.join("docs/boxes/k/k"),
                 self.root.join("docs/boxes/j/j"),
+                self.root.join("docs/boxes/archive/archive"),
             ];
             while let Some(dir) = dirs.pop() {
                 let Ok(entries) = std::fs::read_dir(&dir) else {
@@ -6820,6 +6821,38 @@ mod tests {
             &rec("s1"),
             "k",
             "2026-11-01-a",
+            &["src/a.rs".to_string()],
+            None,
+            false,
+        )
+        .await;
+        assert_eq!(out.code, 0, "{out:?} {notes}");
+        assert_eq!(notes, "");
+        let recs = records(&door);
+        assert_eq!(recs.len(), 1, "{recs:?}");
+        assert_eq!(recs[0].path, rel);
+    }
+
+    // mutation: a path filter on `/archive/` in `reaffirm_subject`, `subject_rel` or `locate_entry`
+    // (there is no archive folder; an entry is archived by its `archived:` line).
+    #[tokio::test]
+    async fn reaffirm_reaches_a_corrupt_decision_of_a_collection_named_archive_and_records_it() {
+        let r = Repo::new();
+        r.write("docs/boxes/archive/archive/readme.md", BATCHED_DECISIONS);
+        r.write("src/a.rs", "pub fn a() {}\n");
+        let rel = "docs/boxes/archive/archive/2026-11-01-keep-a.md";
+        r.write(
+            rel,
+            "---\nentry_kind: decision\ntitle: Keep a\nstatus: open\nstatus_since: 2026-11-01\ncreated: 2026-11-01\nanchors: [\"not an anchor\"]\n---\nWe keep a.\n",
+        );
+        committed(&r);
+        let door = FakeDoor::new(&r);
+
+        let (out, notes) = reaffirm_as(
+            &door,
+            &rec("s1"),
+            "archive",
+            "keep-a",
             &["src/a.rs".to_string()],
             None,
             false,

@@ -1850,11 +1850,7 @@ pub(super) async fn locate_entry(
             rel_path: rel_of(&e.path),
         });
     }
-    if let Some(rel) = bx
-        .unparsed
-        .iter()
-        .find(|p| !p.contains("/archive/") && stem_of(p) == subject)
-    {
+    if let Some(rel) = bx.unparsed.iter().find(|p| stem_of(p) == subject) {
         return Ok(EntryRef {
             id: entry_handle(names_entries_by_key(door), &root.join(rel)),
             key: stem_of(rel),

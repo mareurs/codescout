@@ -18,7 +18,7 @@
 //! - `StreamAllTerminal` and `LedgerQuiet` look only at collections that have not ended.
 //!   `LedgerQuiet` counts every entry of such a ledger, archived ones too, as activity.
 //! - `CollectionInvalid` (the eighth check) reports every collection-level problem: a readme whose
-//!   schema fails, a frontmatter block that does not parse, a nested collection, a second readme
+//!   schema fails, a frontmatter block that does not parse, a second readme
 //!   in one collection folder (only the first in path order is the readme), a file that is not
 //!   Markdown, a name that is no key. Archived or not, it is a data-integrity finding.
 

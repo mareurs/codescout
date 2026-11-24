@@ -277,24 +277,6 @@ mod tests {
     }
 
     #[test]
-    fn an_archived_collection_is_not_found_by_key_and_exits_2_not_shown() {
-        let r = Repo::new();
-        r.write(
-            "docs/trackers/ledgers/archive/l/readme.md",
-            "---\ntitle: L\nlifetime: ledger\nentry_kinds: [f]\nstatuses: {open: open, fixed: terminal}\ninitial_status: open\n---\n",
-        );
-        let out = r.run("l", false);
-        assert_eq!(out.code, 2, "{out:?}");
-        assert!(out.stdout.starts_with("NOT SHOWN — "), "{out:?}");
-        // `load_collection` never looks in `archive/`, so the NotFound guard answers here; the
-        // `ArchivedCollection` guard is covered by `hot_view::tests::an_archived_collection_has_no_hot_view`.
-        assert!(
-            out.stdout.contains("no collection \"l\" has a readme"),
-            "the not-found guard answers: {out:?}"
-        );
-    }
-
-    #[test]
     fn a_project_that_is_not_a_git_repository_exits_2_not_shown() {
         let dir = tempfile::tempdir().unwrap();
         if lookup_git_root(dir.path()).is_some() {

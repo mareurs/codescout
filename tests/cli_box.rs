@@ -1905,28 +1905,7 @@ fn new_refuses_on_one_line_and_writes_nothing() {
             "{args:?}: {shown}"
         );
     }
-    assert!(!fx.root.join("docs/trackers").exists());
-}
-
-#[test]
-#[ignore = "needs Task 5 (the CLI takes an address; tests/cli_box.rs fixtures)"]
-fn a_key_taken_in_another_lifecycle_folder_is_refused() {
-    let fx = repo_fixture();
-    let ledger = fx.root.join("docs/boxes/taken/taken");
-    std::fs::create_dir_all(&ledger).unwrap();
-    std::fs::write(
-        ledger.join("readme.md"),
-        "---\nkind: collection\ntitle: Taken\nlifetime: ledger\nentry_kinds: [note]\nstatuses: {open: open, done: terminal}\ninitial_status: open\nkey_style: dated\n---\n",
-    )
-    .unwrap();
-    let out = boxed(&fx, &["new", "worklog", "taken", "--title", "T"]);
-    let shown = text(&out.stdout);
-    assert_eq!(out.status.code(), Some(2), "{shown}");
-    assert!(
-        shown.contains("docs/boxes/taken/taken/readme.md"),
-        "names the holder: {shown}"
-    );
-    assert!(!fx.root.join("docs/boxes/taken/taken").exists());
+    assert!(!fx.root.join("docs/boxes").exists());
 }
 
 #[test]
@@ -1952,7 +1931,7 @@ fn a_repository_singleton_template_takes_only_its_own_name_and_no_exit_when() {
         "{}",
         text(&with_exit.stdout)
     );
-    assert!(!fx.root.join("docs/trackers").exists());
+    assert!(!fx.root.join("docs/boxes").exists());
 }
 
 /// The gate side: `codescout key-gate` (in process, over the index of the fixture) reports no key
@@ -2022,7 +2001,7 @@ fn a_singleton_template_without_the_key_space_exclusion_is_refused_with_the_reme
         "{shown}"
     );
     assert_eq!(lines.next(), None, "{shown}");
-    assert!(!fx.root.join("docs/trackers").exists());
+    assert!(!fx.root.join("docs/boxes").exists());
 }
 
 /// The repository template `notes`: a ledger, and one per repository.
@@ -2219,7 +2198,7 @@ fn project_after_the_template_name_is_read_as_before_it_in_each_spelling_and_fro
             "{args:?}: {shown}"
         );
     }
-    assert!(!fx.root.join("docs/trackers").exists());
+    assert!(!fx.root.join("docs/boxes").exists());
     // The same flag from outside the repository makes the box in the repository it names.
     let out = boxed_at(
         &fx,
@@ -2274,7 +2253,7 @@ fn a_broken_worklog_folder_is_listed_as_broken_only_and_another_template_still_m
         "{shown}"
     );
     assert_eq!(shown.lines().count(), 1, "{shown}");
-    assert!(!fx.root.join("docs/trackers").exists());
+    assert!(!fx.root.join("docs/boxes").exists());
 
     let made = boxed(&fx, &["new", "ledgerish", "my-ledger", "--title", "L"]);
     assert_eq!(made.status.code(), Some(0), "{}", text(&made.stdout));
@@ -2320,7 +2299,7 @@ fn a_stray_template_file_is_listed_as_broken_with_the_move_remedy_and_claims_its
     );
     // The remedy names a file of the templates folder; the key-space hint is no part of it.
     assert_eq!(shown.lines().count(), 1, "{shown}");
-    assert!(!fx.root.join("docs/trackers").exists());
+    assert!(!fx.root.join("docs/boxes").exists());
 }
 
 /// The remedy of a stray `worklog.md` with no folder of its name.
@@ -2480,7 +2459,7 @@ fn files_under(dir: &std::path::Path) -> Vec<std::path::PathBuf> {
     found
 }
 
-const RECON_README: &str = "docs/trackers/streams/recon/readme.md";
+const RECON_README: &str = "docs/boxes/recon/recon/readme.md";
 const RECON_NOTE: &str = ".codescout/box/scripts/recon/note.py";
 const RECON_TEST: &str = ".codescout/box/scripts/recon/tests/test_note.py";
 
@@ -2757,7 +2736,7 @@ fn a_bare_name_that_a_template_has_is_the_template_and_says_nothing() {
     let shown = text(&out.stdout);
     assert_eq!(out.status.code(), Some(0), "{shown}");
     assert!(
-        shown.starts_with("created docs/trackers/streams/k/readme.md from template worklog\n"),
+        shown.starts_with("created docs/boxes/k/k/readme.md from template worklog\n"),
         "{shown}"
     );
     assert!(!shown.contains("note:"), "{shown}");
@@ -2786,7 +2765,7 @@ fn a_bare_name_with_a_broken_entry_of_that_name_is_refused() {
     );
     assert!(!shown.contains("note:"), "{shown}");
     assert_eq!(shown.lines().count(), 1, "{shown}");
-    assert!(!fx.root.join("docs/trackers/streams/recon").exists());
+    assert!(!fx.root.join("docs/boxes/recon").exists());
     assert!(!fx.root.join(".codescout/box/scripts").exists());
 }
 
@@ -2805,7 +2784,7 @@ fn a_bare_name_whose_folder_is_a_broken_bundle_gets_the_bundles_reason() {
         shown,
         "NOT DONE — the bundle ./recon is broken: the verb `note` has no test; add tests/test_note.py\n"
     );
-    assert!(!fx.root.join("docs/trackers/streams/recon").exists());
+    assert!(!fx.root.join("docs/boxes/recon").exists());
     assert!(!fx.root.join(".codescout/box/scripts").exists());
 }
 
@@ -2827,7 +2806,7 @@ fn box_new_of_a_name_with_no_template_and_no_folder_is_refused_as_before() {
     let out = new_in_dir(&fx, tmp.path(), &["recon", "recon", "--title", "Recon"]);
     assert_eq!(out.status.code(), Some(2));
     assert_eq!(text(&out.stdout), plain);
-    assert!(!fx.root.join("docs/trackers").exists());
+    assert!(!fx.root.join("docs/boxes").exists());
     assert!(!fx.root.join(".codescout/box/scripts").exists());
 }
 
@@ -2858,7 +2837,7 @@ fn a_template_folder_without_a_readme_named_like_a_builtin_is_refused_with_the_r
         text(&out.stdout),
         "NOT DONE — the template worklog is broken (worklog/): .codescout/box/templates/worklog/ has no readme.md; add .codescout/box/templates/worklog/readme.md, or move the folder out of .codescout/box/templates\n"
     );
-    assert!(!fx.root.join("docs/trackers").exists());
+    assert!(!fx.root.join("docs/boxes").exists());
 }
 
 #[test]
@@ -2941,7 +2920,7 @@ fn box_new_from_a_path_refuses_a_name_clash_and_writes_nothing() {
                 && shown.lines().count() == 1,
             "{shown}"
         );
-        assert!(!fx.root.join("docs/trackers").exists(), "{shown}");
+        assert!(!fx.root.join("docs/boxes").exists(), "{shown}");
         assert!(!fx.root.join(".codescout/box/scripts").exists(), "{shown}");
     }
 }
@@ -2982,7 +2961,7 @@ fn box_new_from_a_path_refuses_a_path_that_is_no_template_folder_and_writes_noth
             shown.starts_with("NOT DONE — ") && shown.lines().count() == 1 && shown.contains("; "),
             "{arg:?}: {shown}"
         );
-        assert!(!fx.root.join("docs/trackers").exists(), "{shown}");
+        assert!(!fx.root.join("docs/boxes").exists(), "{shown}");
         assert!(!fx.root.join(".codescout/box/scripts").exists(), "{shown}");
     }
 }
@@ -2999,7 +2978,7 @@ fn box_new_from_a_path_refuses_a_verb_without_a_test_and_writes_nothing() {
         shown.starts_with("NOT DONE — ") && shown.contains("note") && shown.contains("; "),
         "{shown}"
     );
-    assert!(!fx.root.join("docs/trackers").exists(), "{shown}");
+    assert!(!fx.root.join("docs/boxes").exists(), "{shown}");
     assert!(!fx.root.join(".codescout/box/scripts").exists(), "{shown}");
 }
 
@@ -3098,7 +3077,7 @@ fn box_new_refuses_a_link_among_the_folders_of_the_copy_and_writes_nothing() {
                     && shown.lines().count() == 1,
                 "{case}"
             );
-            assert!(!fx.root.join("docs/trackers").exists(), "{case}");
+            assert!(!fx.root.join("docs/boxes").exists(), "{case}");
             let after = entries_under(&target);
             let wrote = |names: &[std::path::PathBuf]| {
                 names
@@ -3177,7 +3156,7 @@ fn a_copy_that_fails_after_the_checks_leaves_no_box_and_no_verb() {
     );
     assert!(!fx.root.join(RECON_README).exists(), "no readme: {shown}");
     assert!(
-        !fx.root.join("docs/trackers/streams/recon").exists(),
+        !fx.root.join("docs/boxes/recon").exists(),
         "no box folder: {shown}"
     );
     assert!(
@@ -3615,7 +3594,7 @@ fn every_way_to_ask_for_the_help_of_new_after_its_arguments_makes_nothing() {
             "{tail:?}"
         );
     }
-    assert!(!fx.root.join("docs/trackers").exists());
+    assert!(!fx.root.join("docs/boxes").exists());
 }
 
 // mutation: `is_make` without `!new_asks_for_help(args)`. Here `-h` is the VALUE of `--title`, so a
@@ -3631,7 +3610,7 @@ fn a_help_flag_in_the_place_of_the_title_value_makes_nothing() {
     );
     assert_eq!(out.status.code(), Some(0), "{}", text(&out.stdout));
     assert_eq!(text(&out.stdout), codescout::cli::boxes::new::NEW_USAGE);
-    assert!(!fx.root.join("docs/trackers").exists());
+    assert!(!fx.root.join("docs/boxes").exists());
 }
 
 #[test]
@@ -4369,10 +4348,7 @@ fn a_box_named_decisions_or_timeline_is_refused_by_box_new() {
             "{shown}"
         );
     }
-    assert!(
-        !fx.root.join("docs/trackers").exists(),
-        "nothing was written"
-    );
+    assert!(!fx.root.join("docs/boxes").exists(), "nothing was written");
 }
 
 #[test]
@@ -7143,7 +7119,7 @@ fn work_stream(fx: &Fixture, status: &str) {
 // mutation: leave `end` out of the dispatch of `write`; rename the folder to another path than
 // `streams/archive/<key>`; print one line for the stage and the commit, or a line that names one folder.
 #[test]
-#[ignore = "needs Task 5 (the CLI takes an address; tests/cli_box.rs fixtures)"]
+#[ignore = "needs Task 6: end writes ended: and moves nothing; rewrite or delete"]
 fn core_end_moves_a_finished_stream_and_prints_the_lines_that_commit_the_move() {
     let fx = fixture();
     work_stream(&fx, "done");
@@ -7705,7 +7681,7 @@ fn keyless_without_a_runtime_ledger_names_the_remedy() {
         shown,
         "NOT DONE — this repository has no root ledger; make it with: codescout box new runtime --title Runtime\n"
     );
-    assert!(!fx.root.join("docs/trackers").exists(), "nothing written");
+    assert!(!fx.root.join("docs/boxes").exists(), "nothing written");
     // The sync path (a read) and the semantic search refuse the same way; the help of a key-less
     // verb needs no ledger.
     for words in [&["list"][..], &["show", "x"][..]] {
@@ -7864,7 +7840,7 @@ fn new_refuses_a_reserved_word_as_key() {
         "{shown}"
     );
     assert_eq!(shown.lines().count(), 1, "{shown}");
-    assert!(!fx.root.join("docs/trackers").exists(), "nothing written");
+    assert!(!fx.root.join("docs/boxes").exists(), "nothing written");
 }
 
 #[test]
@@ -9022,7 +8998,7 @@ fn promote_in_a_linked_worktree_of_an_opted_in_checkout_writes_both_boxes_in_the
 
 // mutation: as above for the verb `end`.
 #[test]
-#[ignore = "needs Task 5 (the CLI takes an address; tests/cli_box.rs fixtures)"]
+#[ignore = "needs Task 6: end writes ended: and moves nothing; rewrite or delete"]
 fn end_in_a_linked_worktree_of_an_opted_in_checkout_moves_the_stream_in_the_worktree() {
     let files = [
         ("docs/boxes/work/work/readme.md", WORK_STREAM.to_string()),
