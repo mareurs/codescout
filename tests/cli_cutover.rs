@@ -217,7 +217,7 @@ fn make_old_catalog(db: &Path) {
         .unwrap();
         events::insert(
             &cat,
-            &note("ev-shared", "docs/shared.md", "a note nobody holds"),
+            &note("ev-shared", "docs/ledger.md", "a note a ledger cannot hold"),
         )
         .unwrap();
         observations::insert(
@@ -384,7 +384,7 @@ fn the_cutover_exports_every_class_and_leaves_the_old_catalog_unchanged() {
         ("params_entry", [2, 0, 0, 0]),
         ("params_other", [0, 0, 0, 1]),
         ("augmentation_shape", [1, 0, 0, 0]),
-        ("event", [1, 0, 1, 0]),
+        ("event", [1, 0, 0, 1]),
         ("observation", [1, 0, 0, 0]),
         ("manual_link", [1, 0, 0, 0]),
         ("rename", [1, 0, 0, 1]),
@@ -438,10 +438,11 @@ fn the_cutover_exports_every_class_and_leaves_the_old_catalog_unchanged() {
     let other = items(&exported, "params_other", "unrecoverable");
     assert_eq!(other.len(), 1);
     assert_eq!(other[0]["detail"], "gather_from");
-    let skipped = items(&exported, "event", "skipped");
+    // The ledger declares an augmentation, so a note on it has no home.
+    let homeless = items(&exported, "event", "unrecoverable");
     assert_eq!(
-        skipped[0]["reason"],
-        "no committed home yet: not a single-writer document"
+        homeless[0]["reason"],
+        "no committed home: not a single-writer document: a ledger"
     );
     let frozen = items(&exported, "rename", "unrecoverable");
     assert_eq!(frozen[0]["path"], "src/render_prompt.md");
@@ -509,7 +510,7 @@ fn the_cutover_exports_every_class_and_leaves_the_old_catalog_unchanged() {
             ("params_entry", [0, 2, 0, 0]),
             ("params_other", [0, 0, 0, 1]),
             ("augmentation_shape", [0, 1, 0, 0]),
-            ("event", [0, 1, 1, 0]),
+            ("event", [0, 1, 0, 1]),
             ("observation", [0, 1, 0, 0]),
             ("manual_link", [0, 1, 0, 0]),
             ("rename", [0, 1, 0, 1]),

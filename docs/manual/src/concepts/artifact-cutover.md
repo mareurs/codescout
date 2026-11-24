@@ -157,7 +157,7 @@ The classes are:
 | `params_entry` | An entry of an augmentation's entry collection. `moved` writes a section for an entry that the text does not define. It also writes a `params-entry` block with the fields that a defined entry's section lacks. |
 | `params_other` | A params key outside the entry collection. It has no committed home. |
 | `augmentation_shape` | The prompt and the shape of an augmentation. They go to a sidecar file. |
-| `event` | An event. It goes into the `## Events` section of any document but a ledger or a collection index. |
+| `event` | An event. It goes into the `## Events` section of any document but a ledger or a collection index. A ledger declares `entry_prefix` or an augmentation (`expects_augmentation`). |
 | `observation` | An observation. It goes the same way as an event. |
 | `manual_link` | A link made by hand. It becomes a relation line under `## Relations`. |
 | `write_cite` | A citation that a tool call wrote. It becomes a `**Cites:** [[key]]` line as the last line of the citing entry's own text. |
@@ -240,12 +240,15 @@ A `skipped` event has one of these reasons:
 - `the worktree overlay is removed`
 
 An event or an observation is `unrecoverable` with one of these reasons when its document
-cannot hold a section: a ledger declares `entry_prefix`, and a collection index has
-`kind: collection`. A box entry, a bug file and a spec are homes.
+cannot hold a section. A ledger declares `entry_prefix` or an augmentation
+(`expects_augmentation`, as a flat tracker does), and a collection index has
+`kind: collection`. A box entry, a bug file and a spec are homes. The cutover edits a
+file that code or a harness reads like any other home: the live `event_create` is the
+writer that leaves such a file alone.
 
-- `no committed home yet: not a single-writer document: a ledger`
-- `no committed home yet: not a single-writer document: a collection index`
-- `no committed home yet: not a single-writer document: frontmatter does not parse`
+- `no committed home: not a single-writer document: a ledger`
+- `no committed home: not a single-writer document: a collection index`
+- `no committed home: not a single-writer document: frontmatter does not parse`
 
 A `skipped` observation has this reason:
 

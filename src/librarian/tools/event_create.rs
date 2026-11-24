@@ -397,8 +397,27 @@ pub(super) const TWIN_WHAT: TwinWhat = TwinWhat {
     added: "section",
 };
 
+/// `Some(reason)` when the document at `abs_path` is one that code or a harness reads by its
+/// content, so a live event writes no text twin into it (E7a O2). Judged from the path and the
+/// checkout's `book.toml` files ([`crate::librarian::cutover::code_refs::read_by_a_program`]); a
+/// path under no git root and no managed root is judged by no rule.
+pub(super) fn read_by_a_program_refusal(
+    ctx: &ToolContext,
+    abs_path: &std::path::Path,
+) -> Option<&'static str> {
+    let root = crate::librarian::current_project::lookup_git_root(abs_path).or_else(|| {
+        super::managed_roots(ctx)
+            .into_iter()
+            .find(|root| abs_path.starts_with(root))
+    })?;
+    let rel = abs_path.strip_prefix(&root).ok()?.to_string_lossy();
+    crate::librarian::cutover::code_refs::read_by_a_program(&root, &rel)
+        .then_some(crate::librarian::catalog::event_text::TWIN_READ_BY_PROGRAM)
+}
+
 /// The document at the write target when it is a home for this event kind (any document but a
-/// ledger or a collection index; the `single_writer` flag is not read), or the reason it takes no
+/// ledger or a collection index, and not one that code or a harness reads by content; the
+/// `single_writer` flag is not read), or the reason it takes no
 /// text twin. A document whose file cannot be read has its own reason, which names the cause by the
 /// document's label and never by its path. The rules about the kind and the document's text are
 /// `event_text::twin_home_refusal`'s, shared with the cutover.
@@ -412,9 +431,12 @@ fn single_writer_target(
         return Err(reason.to_string());
     }
     let Ok(Some(row)) = crate::librarian::catalog::artifact::get(cat, artifact_id) else {
-        return Err("not a single-writer document".to_string());
+        return Err("the document has no row".to_string());
     };
     let path = row.abs_path;
+    if let Some(reason) = read_by_a_program_refusal(ctx, &path) {
+        return Err(reason.to_string());
+    }
     let text =
         match crate::librarian::read_door::ReadDoor::new(super::managed_roots(ctx)).text(&path) {
             Ok(text) => text,
@@ -1409,6 +1431,63 @@ pub(crate) mod tests {
             assert_eq!(std::fs::read_to_string(&path).unwrap(), text, "{label}");
             assert_eq!(event_rows(&ctx, "d0c1000000000000"), 1, "{label}");
         }
+    }
+
+    /// O2: a document that code or a harness reads by its content (a dot directory, a root
+    /// `CLAUDE.md` or `AGENTS.md`, a page of an mdBook) takes no section, and the row is kept.
+    /// A nested `CLAUDE.md` and a page beside the book source are not read so.
+    #[tokio::test]
+    async fn a_document_a_harness_reads_gets_the_row_and_no_section() {
+        const SKIPPED: &str = "skipped: the document is read by code or a harness, so no event section is written into it";
+        let text = "# Page\n\nbody\n";
+        for (rel, read_by_program) in [
+            ("CLAUDE.md", true),
+            ("AGENTS.md", true),
+            (".github/PULL_REQUEST_TEMPLATE.md", true),
+            (".codescout/system-prompt.md", true),
+            ("docs/manual/src/page.md", true),
+            ("docs/CLAUDE.md", false),
+            ("docs/manual/notes.md", false),
+        ] {
+            let tmp = TempDir::new().unwrap();
+            let ctx = mk_ctx(tmp.path().to_path_buf());
+            let book = tmp.path().join("docs/manual/book.toml");
+            std::fs::create_dir_all(book.parent().unwrap()).unwrap();
+            std::fs::write(&book, "[book]\ntitle = \"M\"\n").unwrap();
+            let path = tmp.path().join(rel);
+            std::fs::create_dir_all(path.parent().unwrap()).unwrap();
+            std::fs::write(&path, text).unwrap();
+            art_insert(
+                &ctx.catalog.lock(),
+                &TestArtifactRowBuilder::new("d0c1000000000000")
+                    .with_abs_path(path.clone())
+                    .build(),
+            )
+            .unwrap();
+            let r = note(&ctx, "d0c1000000000000", "a thought").await.unwrap();
+            assert_eq!(event_rows(&ctx, "d0c1000000000000"), 1, "{rel}");
+            if read_by_program {
+                assert_eq!(r["text_twin"], SKIPPED, "{rel}");
+                assert_eq!(std::fs::read_to_string(&path).unwrap(), text, "{rel}");
+            } else {
+                assert_eq!(r["text_twin"], "written", "{rel}");
+            }
+        }
+    }
+
+    /// A target that has no row is not a document the twin could judge, and the reason says so: it
+    /// is not "not a single-writer document", which names a document that was read.
+    #[test]
+    fn a_target_with_no_row_says_the_document_has_no_row() {
+        let tmp = TempDir::new().unwrap();
+        let ctx = mk_ctx(tmp.path().to_path_buf());
+        let cat = ctx.catalog.lock();
+        assert_eq!(
+            single_writer_target(&ctx, &cat, "d0c1000000000000", "note")
+                .err()
+                .as_deref(),
+            Some("the document has no row")
+        );
     }
 
     /// A target that cannot be read has no text to judge, and saying it is "not a single-writer

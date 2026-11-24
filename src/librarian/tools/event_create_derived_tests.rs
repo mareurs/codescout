@@ -488,6 +488,43 @@ async fn a_note_on_a_flagged_ledger_records_the_row_and_skips_the_twin() {
     );
 }
 
+/// O2: a note on a document that code or a harness reads by its content (a dot directory, a root
+/// `CLAUDE.md` or `AGENTS.md`, a page of an mdBook) records its row and writes no section: the
+/// text is a program's input, so no event is spliced into it.
+#[tokio::test]
+async fn a_note_on_a_document_a_harness_reads_records_the_row_and_skips_the_twin() {
+    let plain_text = "# Page\n\nbody\n";
+    let book = ("docs/manual/book.toml", "[book]\ntitle = \"M\"\n");
+    for (rel, read_by_program) in [
+        ("CLAUDE.md", true),
+        ("AGENTS.md", true),
+        (".github/pull-request-template.md", true),
+        (".codescout/system-prompt.md", true),
+        ("docs/manual/src/page.md", true),
+        // Controls: a nested CLAUDE.md and a page beside the book source are not read so.
+        ("docs/CLAUDE.md", false),
+        ("docs/manual/notes.md", false),
+    ] {
+        let (_tmp, root, ctx) = derived(&[(rel, plain_text), book]);
+        let key = crate::librarian::identity::key::key_of(rel).unwrap();
+        let out = event(&ctx, key.as_str(), note("a thought")).await.unwrap();
+        if read_by_program {
+            assert_eq!(
+                out["text_twin"],
+                json!("skipped: the document is read by code or a harness, so no event section is written into it"),
+                "{rel}: {out}"
+            );
+            assert_eq!(read(&root.join(rel)), plain_text, "{rel}");
+            assert!(
+                event_row(&ctx, out["event_id"].as_str().unwrap()).is_some(),
+                "{rel}: the row is kept"
+            );
+        } else {
+            assert_eq!(out["text_twin"], json!("written"), "{rel}: {out}");
+        }
+    }
+}
+
 /// E7a R3: a verdict on a spec with no flag is a home: the section is written and the derived
 /// `event_list`, which reads the file's sections, lists it.
 #[tokio::test]

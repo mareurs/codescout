@@ -146,8 +146,9 @@ pub struct ExportPlan {
     pub items: Vec<Item>,
     /// The planned files, by final path.
     pub files: BTreeMap<String, FileChange>,
-    /// R2: `(path, reason)` of each file the plan edits that code reads by path, sorted by path.
-    /// The reason is the `code ...` text of [`CodeRefs::rename_block`].
+    /// R2, O3: `(path, reason)` of each file the plan edits that a program reads (a path code names,
+    /// a dot directory, an mdBook page, a root `CLAUDE.md` or `AGENTS.md`), sorted by path. The
+    /// reason is that of [`CodeRefs::read_block`].
     pub edited_code_read: Vec<(String, String)>,
     pub out_of_scope: OutOfScope,
 }
@@ -306,9 +307,9 @@ fn plan_file_renames(
     RenameSet { planned, in_head }
 }
 
-/// R2: each file of `plan` whose text differs from `HEAD` and that code reads by path, with the
-/// reason of [`CodeRefs::code_block`]. A new file (a sidecar) is no edit. A file under a dot
-/// directory or in an mdBook is listed too when code names it: only its citation forms stay.
+/// R2, O3: each file of `plan` whose text differs from `HEAD` and that a program reads: the
+/// reason of [`CodeRefs::read_block`] (a path code names, a file under a dot directory, an mdBook
+/// page, a root `CLAUDE.md` or `AGENTS.md`). A new file (a sidecar) is no edit.
 fn edited_code_read(code: &CodeRefs, plan: &ExportPlan) -> Vec<(String, String)> {
     plan.files
         .values()
@@ -319,7 +320,7 @@ fn edited_code_read(code: &CodeRefs, plan: &ExportPlan) -> Vec<(String, String)>
         })
         .filter_map(|f| {
             let head_path = f.renamed_from.as_deref().unwrap_or(&f.path);
-            let why = code.code_block(head_path)?;
+            let why = code.read_block(head_path)?;
             Some((f.path.clone(), why))
         })
         .collect()
@@ -2767,7 +2768,7 @@ mod tests {
         assert_eq!(events[0].status, Status::Unrecoverable, "{:?}", events[0]);
         assert_eq!(
             events[0].reason,
-            "no committed home yet: not a single-writer document: a ledger"
+            "no committed home: not a single-writer document: a ledger"
         );
         assert!(
             !plan.files.contains_key("docs/trackers/log.md")
@@ -2776,9 +2777,9 @@ mod tests {
     }
 
     #[test]
-    fn events_go_into_the_text_the_augmentation_step_left() {
-        // Task 6 stamps the declaration into the same document; the events then start from that
-        // text, not from `HEAD`'s.
+    fn a_document_the_augmentation_step_declares_is_a_ledger_for_its_events() {
+        // The plan stamps `expects_augmentation` into the document, and a document that declares an
+        // augmentation is a ledger (O1): its note has no home, the declaration is still written.
         let plan = plan_of_files(
             &[("docs/n.md", SINGLE_WRITER_MD.as_bytes())],
             |cat, root| {
@@ -2792,7 +2793,17 @@ mod tests {
             declared_in(text).as_deref(),
             Some("docs/augmentations/docs-n.yaml")
         );
-        assert!(text.contains("<!-- event {\"id\":\"e1\""), "{text}");
+        assert!(!text.contains("<!-- event "), "{text}");
+        let events = items_of(&plan, Class::Event);
+        assert_eq!(events.len(), 1, "{events:?}");
+        assert_eq!(events[0].status, Status::Unrecoverable, "{:?}", events[0]);
+        assert!(
+            events[0]
+                .reason
+                .ends_with("not a single-writer document: a ledger"),
+            "{:?}",
+            events[0]
+        );
     }
     #[test]
     fn an_observation_a_live_note_recorded_is_carried_by_that_note() {
@@ -3636,6 +3647,49 @@ mod tests {
             render_json(&plain, &h)["edited_code_read"],
             serde_json::json!([])
         );
+    }
+
+    /// E7a O3: the report lists every edited file that a program reads by name or content, whether
+    /// or not code names it: a file under a dot directory, a page of an mdBook, and the root
+    /// `CLAUDE.md` and `AGENTS.md`. A nested `CLAUDE.md` is no harness file.
+    #[test]
+    fn an_edited_harness_file_is_listed_though_no_code_names_it() {
+        let plan = plan_of_files(
+            &[
+                ("docs/ledger.md", b"# L\n\n## F-9 \xe2\x80\x94 nine\n"),
+                ("CLAUDE.md", b"# C\n\nsee F-9.\n"),
+                ("AGENTS.md", b"# A\n\nsee F-9.\n"),
+                ("docs/CLAUDE.md", b"# N\n\nsee F-9.\n"),
+                (".github/x.md", SINGLE_WRITER_MD.as_bytes()),
+                ("docs/manual/book.toml", b"[book]\nsrc = \"src\"\n"),
+                ("docs/manual/src/p.md", SINGLE_WRITER_MD.as_bytes()),
+            ],
+            |cat, root| {
+                add_doc(cat, root, "gh", ".github/x.md");
+                add_event(cat, "e1", "gh", "note", r#"{"text":"hello"}"#);
+                add_doc(cat, root, "pg", "docs/manual/src/p.md");
+                add_event(cat, "e2", "pg", "note", r#"{"text":"hello"}"#);
+            },
+        );
+        let listed: Vec<(&str, &str)> = plan
+            .edited_code_read
+            .iter()
+            .map(|(p, why)| (p.as_str(), why.as_str()))
+            .collect();
+        let paths: Vec<&str> = listed.iter().map(|(p, _)| *p).collect();
+        assert_eq!(
+            paths,
+            [
+                ".github/x.md",
+                "AGENTS.md",
+                "CLAUDE.md",
+                "docs/manual/src/p.md"
+            ],
+            "{listed:?}"
+        );
+        assert!(listed[0].1.contains("directory .github"), "{listed:?}");
+        assert!(listed[1].1.contains("harness"), "{listed:?}");
+        assert!(listed[3].1.contains("mdBook reads it"), "{listed:?}");
     }
 
     #[test]

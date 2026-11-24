@@ -99,6 +99,20 @@ impl CodeRefs {
             .or_else(|| self.code_block(rel_path))
     }
 
+    /// E7a O3: `Some(why)` when a program reads the markdown file at `rel_path`, so an edit of its
+    /// text is listed in the report: a path that code names ([`CodeRefs::code_block`], first, since
+    /// it names the place), a dot directory or an mdBook page ([`CodeRefs::rewrite_block`]), and a
+    /// root `CLAUDE.md` or `AGENTS.md`, which a harness loads by name.
+    pub fn read_block(&self, rel_path: &str) -> Option<String> {
+        self.code_block(rel_path)
+            .or_else(|| self.rewrite_block(rel_path))
+            .or_else(|| {
+                let parts = components(rel_path);
+                matches!(parts.as_slice(), [name] if name == "CLAUDE.md" || name == "AGENTS.md")
+                    .then(|| "a harness loads the root instruction file by name".to_owned())
+            })
+    }
+
     /// D12 (1): `Some(why)` when code of `HEAD` names the path of the markdown file at
     /// `rel_path`, as `code names its path at <path>:<line>` or `code in its folder names the
     /// file at <path>:<line>`. A dot directory and an mdBook are not looked at here.
@@ -128,14 +142,13 @@ impl CodeRefs {
     pub fn rewrite_block(&self, rel_path: &str) -> Option<String> {
         let parts = components(rel_path);
         let normal = parts.join("/");
-        let dirs = &parts[..parts.len().saturating_sub(1)];
-        if let Some(dot) = dirs.iter().find(|c| c.starts_with('.')) {
+        if let Some(dot) = dot_directory(&parts) {
             return Some(format!(
                 "it lies under the directory {dot}, whose files other tools read by name"
             ));
         }
         for (src, book_toml) in &self.book_srcs {
-            if src.is_empty() || normal.starts_with(&format!("{src}/")) {
+            if in_book_src(&normal, src) {
                 return Some(format!(
                     "mdBook reads it: {book_toml} names its folder as the book source"
                 ));
@@ -147,6 +160,52 @@ impl CodeRefs {
 
 /// The mode of a symlink tree entry.
 pub(crate) const LINK_MODE: i32 = 0o120000;
+
+/// The first directory component of `parts` (a normalised path) that is a dot directory; the file
+/// name is not one.
+fn dot_directory(parts: &[String]) -> Option<&String> {
+    parts[..parts.len().saturating_sub(1)]
+        .iter()
+        .find(|c| c.starts_with('.'))
+}
+
+/// Whether the normalised path `normal` lies in the book source folder `src` (empty: the whole
+/// tree).
+fn in_book_src(normal: &str, src: &str) -> bool {
+    src.is_empty() || normal.starts_with(&format!("{src}/"))
+}
+
+/// E7a O2: whether a program other than codescout reads the markdown file at `rel_path` of the
+/// checkout at `root` by its content, judged from the path alone: a file under a dot directory
+/// (`.codescout/`, `.github/`), a root `CLAUDE.md` or `AGENTS.md`, or a page of an mdBook whose
+/// `book.toml` stands in a folder of the path (read from `root`, not from `HEAD`). A file that code
+/// names (an `include_str!`) is not seen here: that needs a walk of every blob of the commit
+/// ([`CodeRefs::load`]), which a per-call writer does not make.
+pub(crate) fn read_by_a_program(root: &std::path::Path, rel_path: &str) -> bool {
+    let parts = components(rel_path);
+    if dot_directory(&parts).is_some() {
+        return true;
+    }
+    if let [name] = parts.as_slice() {
+        if name == "CLAUDE.md" || name == "AGENTS.md" {
+            return true;
+        }
+    }
+    let normal = parts.join("/");
+    (0..parts.len()).any(|depth| {
+        let folder = parts[..depth].join("/");
+        let book_toml = if folder.is_empty() {
+            "book.toml".to_owned()
+        } else {
+            format!("{folder}/book.toml")
+        };
+        let path = root.join(&book_toml);
+        let is_file = std::fs::symlink_metadata(&path).is_ok_and(|m| m.is_file());
+        is_file
+            && std::fs::read_to_string(&path)
+                .is_ok_and(|text| in_book_src(&normal, &book_src_dir(&book_toml, &text)))
+    })
+}
 
 fn is_markdown(path: &str) -> bool {
     path.len() >= 3 && path.as_bytes()[path.len() - 3..].eq_ignore_ascii_case(b".md")
@@ -483,5 +542,30 @@ mod tests {
         let why = refs.rewrite_block(book).expect("an mdBook page");
         assert!(why.contains("mdBook reads it"), "{why}");
         assert_eq!(refs.rewrite_block(book), refs.rename_block(book));
+    }
+
+    /// E7a O2: the live writer's rule reads the path and the checkout's `book.toml` files.
+    #[test]
+    fn the_live_path_rule_reads_dot_directories_root_instruction_files_and_book_sources() {
+        let dir = tempfile::tempdir().unwrap();
+        let root = dir.path();
+        std::fs::create_dir_all(root.join("book")).unwrap();
+        std::fs::write(root.join("book/book.toml"), "[book]\nsrc = \"pages\"\n").unwrap();
+        std::fs::write(root.join("book.toml"), "[book]\n").unwrap();
+        for (rel, read) in [
+            (".codescout/system-prompt.md", true),
+            (".github/ISSUE_TEMPLATE/bug.md", true),
+            ("CLAUDE.md", true),
+            ("AGENTS.md", true),
+            ("./CLAUDE.md", true),
+            ("src/page.md", true),
+            ("book/pages/a/b.md", true),
+            ("book/src/a.md", false),
+            ("docs/CLAUDE.md", false),
+            ("docs/github/x.md", false),
+            ("docs/x.md", false),
+        ] {
+            assert_eq!(read_by_a_program(root, rel), read, "{rel}");
+        }
     }
 }

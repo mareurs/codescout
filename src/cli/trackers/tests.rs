@@ -971,19 +971,21 @@ async fn an_old_catalog_with_rows_only_for_another_repository_counts_as_none() {
 }
 
 /// An old catalog that still holds a fact of the source that the cutover writes into it (a
-/// note on a `single_writer` document is spliced into the file) is a refusal; one that holds
+/// note on a document that is no ledger is spliced into the file) is a refusal; one that holds
 /// only the document row is not. That source has no old link form (`[F-2](x.md)` is
-/// replaced, and `title` gives way to `single_writer` on the same line), because the cutover
-/// also rewrites an old link form, and that alone refuses: the last case. Breaks if the
-/// cutover plan is not consulted, or if it is not scoped to the sources.
+/// replaced, and its frontmatter gives way to `single_writer`, which declares no augmentation, so
+/// the document is no ledger), because the cutover also rewrites an old link form, and that alone
+/// refuses: the last case. Breaks if the cutover plan is not consulted, or if it is not scoped to
+/// the sources.
 #[tokio::test]
 async fn apply_refuses_a_source_with_catalog_only_facts() {
     let line = "docs/trackers/x.md: the identity cutover still has catalog facts or old \
                 citation forms to move into this file. Run codescout cutover export, commit \
                 the result, then run this again.\n";
-    let single_writer = X_TRACKER
-        .replace("[F-2](x.md)", "F-2 again")
-        .replace("title: X log", "single_writer: true");
+    let single_writer = X_TRACKER.replace("[F-2](x.md)", "F-2 again").replace(
+        "{title: X log, expects_augmentation: docs/augmentations/docs-trackers-x.yaml}",
+        "{single_writer: true}",
+    );
     let with_catalog = |w: &Work, event: bool| {
         let dir = tempfile::tempdir().unwrap();
         let db = std::fs::canonicalize(dir.path())
@@ -1071,6 +1073,30 @@ async fn a_fact_the_cutover_cannot_home_is_listed_as_dropped() {
             "docs/trackers/x.md frontmatter expects_augmentation: \"docs/augmentations/docs-trackers-x.yaml\"",
             "docs/trackers/x.md frontmatter title: \"X log\""
         ])
+    );
+
+    // A flat tracker declares an augmentation, so it is a ledger: a note on it has no home, is
+    // listed as dropped, and does not refuse.
+    let w = work_repo(&[(X, &no_link)]);
+    let dir = tempfile::tempdir().unwrap();
+    let db = std::fs::canonicalize(dir.path())
+        .unwrap()
+        .join("catalog.db");
+    old_catalog_file(&db, |cat| {
+        add_doc(cat, &w.root, "x1", X);
+        add_event(cat, "e1", "x1", "note", r#"{"text": "hello"}"#);
+    });
+    let env = ApplyEnv {
+        librarian_db: Some(db.into()),
+        ..test_env()
+    };
+    let out = apply_with(&w, BASE, true, false, &env).await;
+    assert_eq!(out.code, 0, "{}", out.stdout);
+    let dropped = json_of(&out)["review"]["dropped"].to_string();
+    assert!(
+        dropped.contains("a note event on docs/trackers/x.md is not carried")
+            && dropped.contains("not a single-writer document: a ledger"),
+        "{dropped}"
     );
 }
 

@@ -340,6 +340,9 @@ fn twin(
     if let Some(reason) = twin_kind_refusal(&a.kind) {
         return Ok(Twin::Skipped(reason.to_string()));
     }
+    if let Some(reason) = super::event_create::read_by_a_program_refusal(ctx, &target.abs_path) {
+        return Ok(Twin::Skipped(reason.to_string()));
+    }
     let shown = format!("`{}`", target.rel_path);
     let path = &target.abs_path;
     let text =

@@ -18,8 +18,12 @@ use crate::librarian::cutover::entries::item;
 use crate::librarian::cutover::old_rows::{OldEvent, OldObservation};
 use crate::librarian::cutover::plan::{Class, Item, RewriteAdded, Status};
 
-/// The start of the reason of a row that stays a row because its document is no home for it.
-const REASON_NO_HOME: &str = "no committed home yet";
+/// The start of the reason of a `skipped` row: its kind has no text twin, so the planner or the spec
+/// gives it another home later.
+const REASON_NO_HOME_YET: &str = "no committed home yet";
+/// The start of the reason of an `unrecoverable` row: its document is no home, and no later step
+/// gives the fact one.
+const REASON_NO_HOME: &str = "no committed home";
 const REASON_CARRIED: &str = "carried by its note event";
 const REASON_HELD: &str = "the text already holds it";
 const REASON_WRITTEN: &str = "section written";
@@ -39,9 +43,9 @@ const REASON_REWRITE_UNREADABLE: &str =
 ///
 /// Events go in `created_at_ms` order (ties by id), then observations (the same order), after the
 /// sections the text already holds, whatever the order of the input. A row is:
-/// - `unrecoverable` with `no committed home yet: <why>` when the text is no home for a `note` (a
+/// - `unrecoverable` with `no committed home: <why>` when the text is no home for a `note` (a
 ///   ledger or a collection index, or frontmatter that does not parse; `event_create`'s rules);
-///   `skipped` with the same prefix when the kind has no twin;
+///   `skipped` with `no committed home yet: <why>` when the kind has no twin;
 /// - `already_exported` when the text holds a section with its id; for an observation
 ///   (`observation-<rowid>`) the held section must also have the content this run would write
 ///   (the rewritten text, its source, its creation time). `splice_event` is not called, so a rerun
@@ -75,7 +79,10 @@ pub fn export_events(
         let report =
             |status, reason: &str| item(rel_path, Class::Event, status, reason, detail.clone());
         if let Some(why) = twin_home_refusal(&text, &event.kind) {
-            items.push(report(no_home_status(&event.kind), &no_home(why)));
+            items.push(report(
+                no_home_status(&event.kind),
+                &no_home(&event.kind, why),
+            ));
             continue;
         }
         if held.contains_key(&event.id) {
@@ -117,7 +124,7 @@ pub fn export_events(
         let report =
             |status, reason: &str| item(rel_path, Class::Observation, status, reason, None);
         if let Some(why) = twin_home_refusal(&text, "note") {
-            items.push(report(no_home_status("note"), &no_home(why)));
+            items.push(report(no_home_status("note"), &no_home("note", why)));
             continue;
         }
         if notes_of_artifact.iter().any(|note| carries(note, row)) {
@@ -204,8 +211,14 @@ fn sorted_observations<'a>(rows: &[&'a OldObservation]) -> Vec<&'a OldObservatio
     sorted
 }
 
-fn no_home(why: &str) -> String {
-    format!("{REASON_NO_HOME}: {why}")
+/// The reason of a row of `kind` whose document refuses it: `skipped` (a kind with no twin) says the
+/// home may come later, `unrecoverable` says the fact has none.
+fn no_home(kind: &str, why: &str) -> String {
+    let start = match no_home_status(kind) {
+        Status::Skipped => REASON_NO_HOME_YET,
+        _ => REASON_NO_HOME,
+    };
+    format!("{start}: {why}")
 }
 
 /// The status of a row whose document refuses it: a kind with no text twin stays `skipped` (the
@@ -533,7 +546,7 @@ mod tests {
             assert_eq!(out, text);
             let item = only(&items);
             assert_eq!(item.status, Status::Unrecoverable);
-            assert_eq!(item.reason, format!("no committed home yet: {why}"));
+            assert_eq!(item.reason, format!("no committed home: {why}"));
             assert_eq!(item.class, Class::Event);
             assert_eq!(item.path.as_deref(), Some(REL));
             assert_eq!(item.detail.as_deref(), Some("note"));

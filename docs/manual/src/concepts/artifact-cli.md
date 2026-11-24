@@ -82,9 +82,13 @@ first letter capitalised. `depends_on` gives `Depends on`. The same link run
 twice leaves one line and one row. A rel that cannot make a valid label keeps
 the row and skips the line.
 
-An event is written as text when the document is a home: any document but a ledger
-(one that declares `entry_prefix`) or a collection index (`kind: collection`). A box
-entry, a bug file and a spec are homes, and the `single_writer` flag is not read. The
+An event is written as text when the document is a home: any document but a ledger or a
+collection index. A ledger declares `entry_prefix` or an augmentation
+(`expects_augmentation`, as a flat tracker does); a collection index has
+`kind: collection`. A box entry, a bug file and a spec are homes, and the `single_writer`
+flag is not read. A live `event create` also writes no section into a document that code or
+a harness reads by its content: a file under a dot directory (`.codescout/`, `.github/`), a
+page of an mdBook, a root `CLAUDE.md` or `AGENTS.md`. The row is recorded all the same. The
 kind must be `note`, `verdict`, `intent`, `reviewed` or `external_signal`.
 Each event is one section under a `## Events` heading at the end of the body:
 
@@ -106,10 +110,11 @@ is a blockquote for a `note` whose payload is only text, and a fenced
 Both commands report a skipped text in `text_twin` as `skipped: <reason>`.
 A plain `link` prints `ok` when the line was written; `--json` shows
 `{"status": "ok", "abs_path": …, "rel_path": …}`. `event create`
-skips with `not a single-writer document` (the target has no row),
+skips with `the document has no row`,
 `not a single-writer document: a ledger`,
 `not a single-writer document: a collection index`,
 `not a single-writer document: frontmatter does not parse`,
+`the document is read by code or a harness, so no event section is written into it`,
 `document unreadable: <why>` or `kind has no text twin`. It also skips with
 `target not nameable: <why>`. `link` skips with
 `rel is not a label: <why>`, `target not nameable: <why>`, `source file is not in this worktree` or `already present`.

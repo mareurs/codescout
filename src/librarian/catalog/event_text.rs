@@ -467,16 +467,25 @@ pub(crate) fn twin_kind_refusal(kind: &str) -> Option<&'static str> {
     (!TWIN_KINDS.contains(&kind)).then_some("kind has no text twin")
 }
 
+/// The reason a live `event_create` skips the text twin of a document that code or a harness reads
+/// by its content (a dot directory, a root `CLAUDE.md` or `AGENTS.md`, a page of an mdBook): the
+/// row is recorded, no section is written.
+pub(crate) const TWIN_READ_BY_PROGRAM: &str =
+    "the document is read by code or a harness, so no event section is written into it";
+
 /// `None` when the document with text `doc` is a home for an event of `kind`; else the reason
 /// `event_create` gives for the skipped twin: `"kind has no text twin"`, `"not a single-writer
 /// document: frontmatter does not parse"`, `"not a single-writer document: a ledger"` or
 /// `"not a single-writer document: a collection index"`, judged in that order.
 ///
 /// A home is any document that holds one record or one subject: a document with no frontmatter, or
-/// frontmatter that parses, that declares no `entry_prefix` (a ledger: its `### ` headings are
-/// entries) and has no frontmatter `kind: collection` (a collection index, shared by many writers).
-/// A box entry (`entry_kind`), a bug file and a spec are homes. The `single_writer` flag is not
-/// read: it is a writer's habit, and the rule does not depend on it.
+/// frontmatter that parses, that is not a ledger and not a collection index. A ledger declares an
+/// `entry_prefix` (its `### ` headings are entries) or an augmentation (`expects_augmentation`, a
+/// flat tracker whose records live in its headings or table); a collection index has frontmatter
+/// `kind: collection` (shared by many writers). A box entry (`entry_kind`), a bug file and a spec
+/// are homes. No heading is read, since an entry document defines its own token in its title and a
+/// spec names tokens in its headings. The `single_writer` flag is not read: it is a writer's
+/// habit, and the rule does not depend on it.
 pub(crate) fn twin_home_refusal(doc: &str, kind: &str) -> Option<&'static str> {
     if let Some(reason) = twin_kind_refusal(kind) {
         return Some(reason);
@@ -484,7 +493,18 @@ pub(crate) fn twin_home_refusal(doc: &str, kind: &str) -> Option<&'static str> {
     let Ok((fm, _)) = frontmatter::parse(doc) else {
         return Some("not a single-writer document: frontmatter does not parse");
     };
-    if !crate::librarian::catalog::augmentation::raw_declared_prefixes(fm.as_ref()).is_empty() {
+    let declares_augmentation = fm
+        .as_ref()
+        .and_then(|fm| fm.extra.get("expects_augmentation"))
+        .is_some_and(|v| {
+            !matches!(
+                crate::librarian::augmentation_sidecar::parse_declaration(v),
+                crate::librarian::augmentation_sidecar::Declaration::Absent
+            )
+        });
+    if !crate::librarian::catalog::augmentation::raw_declared_prefixes(fm.as_ref()).is_empty()
+        || declares_augmentation
+    {
         return Some("not a single-writer document: a ledger");
     }
     if fm.as_ref().and_then(|fm| fm.kind.as_deref()) == Some("collection") {
@@ -628,6 +648,74 @@ mod tests {
                 Some("not a single-writer document: a ledger"),
                 "{label}"
             );
+        }
+    }
+
+    /// A flat tracker that declares an augmentation (`expects_augmentation`) holds its records in
+    /// the document's headings or table, so it is a ledger although it declares no `entry_prefix`.
+    /// The shapes are those of `open-issue-work-queue`, `legibility-backlog`, `provenance-subsystem`
+    /// and `windows-platform-support`.
+    #[test]
+    fn a_flat_tracker_that_declares_an_augmentation_is_a_ledger() {
+        for (label, doc) in [
+            (
+                "open-issue-work-queue",
+                "---\nid: '9a892c2a5976e296'\nkind: tracker\nstatus: active\ntitle: Open-Issue Work Queue (BL-N)\ntopic: work-queue\nexpects_augmentation: docs/augmentations/docs-trackers-open-issue-work-queue.yaml\nsnapshot_anchor: '| ID | Ph | Task | Status | Bug |'\n---\n\n## Per-entry detail\n### BL-47 — a queued item\n",
+            ),
+            (
+                "legibility-backlog",
+                "---\nid: cd886c414f6751b4\nkind: tracker\nstatus: draft\ntitle: Legibility Backlog\nexpects_augmentation: docs/augmentations/docs-trackers-legibility-backlog.yaml\n---\n\n## Backlog (auto-managed)\n",
+            ),
+            (
+                "provenance-subsystem",
+                "---\nid: e12cd7e0060ed9b8\nkind: tracker\nexpects_augmentation: docs/augmentations/docs-trackers-provenance-subsystem.yaml\n---\n\n#### PV-1 — a finding\n",
+            ),
+            (
+                "windows-platform-support",
+                "---\nid: '52451519052d207c'\nkind: tracker\nexpects_augmentation: docs/augmentations/docs-trackers-windows-platform-support.yaml\nentry_high_water_WIN: 38\n---\n\n### WIN-1 — a hang\n",
+            ),
+            ("declared true", "---\nkind: tracker\nexpects_augmentation: true\n---\n\n# T\n"),
+            (
+                "declared as a string",
+                "---\nkind: tracker\nexpects_augmentation: \"true\"\n---\n\n# T\n",
+            ),
+            (
+                "declaration nobody can read",
+                "---\nkind: tracker\nexpects_augmentation: ture\n---\n\n# T\n",
+            ),
+        ] {
+            assert_eq!(
+                twin_home_refusal(doc, "note"),
+                Some("not a single-writer document: a ledger"),
+                "{label}"
+            );
+        }
+        // A declaration switched off is no declaration.
+        for off in ["false", "\"no\"", "0"] {
+            let doc = format!("---\nkind: tracker\nexpects_augmentation: {off}\n---\n\n# T\n");
+            assert_eq!(twin_home_refusal(&doc, "note"), None, "{off}");
+        }
+    }
+
+    /// A bug file, a spec, an entry document and a box entry stay homes even when they name an
+    /// entry token in a heading: the rule reads no heading.
+    #[test]
+    fn a_bug_file_a_spec_and_a_box_entry_stay_homes() {
+        for (label, doc) in [
+            (
+                "bug",
+                "---\nkind: bug\nstatus: open\n---\n\n# A bug\n\n## F-1 — a finding\n",
+            ),
+            (
+                "spec",
+                "---\nkind: spec\ntitle: S\n---\n\n# S\n\n### D1 — a decision\n",
+            ),
+            (
+                "box entry",
+                "---\nkind: entry\nentry_kind: finding\n---\n\n# F-7 — one finding\n",
+            ),
+        ] {
+            assert_eq!(twin_home_refusal(doc, "note"), None, "{label}");
         }
     }
 
