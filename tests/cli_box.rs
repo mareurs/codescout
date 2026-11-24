@@ -2628,37 +2628,180 @@ fn a_verb_name_with_a_control_character_is_never_printed_raw() {
         .is_file());
 }
 
-/// A bare name that is no template, beside a folder of that name with a readme in the folder the
-/// call runs in, says to give the folder as a path; it is never read as one.
-#[test]
-fn a_bare_name_beside_a_bundle_folder_of_that_name_says_to_give_the_path() {
-    let fx = repo_fixture();
-    let (tmp, bundle) = recon_bundle();
-    let bundles = bundle.parent().unwrap().to_path_buf();
-    let out = new_in_dir(&fx, &bundles, &["recon", "recon", "--title", "Recon"]);
-    let shown = text(&out.stdout);
-    assert_eq!(out.status.code(), Some(2), "{shown}");
-    assert!(
-        shown.starts_with("NOT DONE — no template named \"recon\"; the templates are: ")
-            && shown.trim_end().ends_with("; for the folder, give ./recon"),
-        "{shown}"
-    );
-    assert_eq!(shown.lines().count(), 1, "{shown}");
-    assert!(!fx.root.join("docs/trackers/streams/recon").exists());
-    assert!(!fx.root.join(".codescout/box/scripts").exists());
-    // Where no such folder is, the refusal is the plain one.
-    let out = new_in_dir(&fx, tmp.path(), &["recon", "recon", "--title", "Recon"]);
-    let shown = text(&out.stdout);
-    assert_eq!(out.status.code(), Some(2), "{shown}");
-    assert!(!shown.contains("for the folder"), "{shown}");
-}
-
 /// `codescout box new --project <fixture> <args…>` run in `dir`, a folder a path argument is read
 /// from (it need not be inside the fixture project).
 fn new_in_dir(fx: &Fixture, dir: &std::path::Path, args: &[&str]) -> Output {
     let mut all = vec!["new", "--project", fx.root.to_str().unwrap()];
     all.extend_from_slice(args);
     boxed_at(fx, dir, None, &all)
+}
+
+/// A bare name that no template has, beside a folder of that name with `readme.md` in the working
+/// directory of the call, is read as the folder `./<name>`: the same box as `box new ./<name>`,
+/// and one line that says what was understood.
+#[test]
+fn a_bare_name_that_no_template_has_is_read_as_the_folder_and_says_so() {
+    let (_tmp, bundle) = recon_bundle();
+    let bundles = bundle.parent().unwrap().to_path_buf();
+    let note = "note: read ./recon as the template folder";
+    // The bare name and `./recon` make the same box, with the same answer but for the note.
+    let by_path = repo_fixture();
+    let by_path_out = new_in_dir(
+        &by_path,
+        &bundles,
+        &["./recon", "recon", "--title", "Recon"],
+    );
+    let by_path_shown = text(&by_path_out.stdout);
+    assert_eq!(by_path_out.status.code(), Some(0), "{by_path_shown}");
+    assert!(!by_path_shown.contains("note:"), "{by_path_shown}");
+    let fx = repo_fixture();
+    let out = new_in_dir(&fx, &bundles, &["recon", "recon", "--title", "Recon"]);
+    let shown = text(&out.stdout);
+    assert_eq!(out.status.code(), Some(0), "{shown}\n{}", text(&out.stderr));
+    // The answers differ only in the path of each fixture repository.
+    let at_root = |shown: &str, fx: &Fixture| shown.replace(fx.root.to_str().unwrap(), "<root>");
+    assert_eq!(
+        at_root(&shown, &fx),
+        format!("{}{note}\n", at_root(&by_path_shown, &by_path))
+    );
+    for rel in [RECON_README, RECON_NOTE, RECON_TEST] {
+        assert_eq!(
+            std::fs::read(fx.root.join(rel)).unwrap(),
+            std::fs::read(by_path.root.join(rel)).unwrap(),
+            "{rel}"
+        );
+    }
+    // The JSON answer carries the same text in its notes.
+    let fx = repo_fixture();
+    let out = new_in_dir(
+        &fx,
+        &bundles,
+        &["recon", "recon", "--title", "Recon", "--json"],
+    );
+    let shown = text(&out.stdout);
+    assert_eq!(out.status.code(), Some(0), "{shown}");
+    let v: serde_json::Value = serde_json::from_str(&shown).expect("one JSON object");
+    assert_eq!(v["done"], true, "{v}");
+    assert_eq!(
+        v["notes"],
+        serde_json::json!(["read ./recon as the template folder"]),
+        "{v}"
+    );
+}
+
+/// A bare name that a template has is the template: it says nothing, and the folder of that name
+/// in the working directory is not read.
+#[test]
+fn a_bare_name_that_a_template_has_is_the_template_and_says_nothing() {
+    let fx = repo_fixture();
+    let tmp = tempfile::tempdir().unwrap();
+    bundle_in(tmp.path(), "worklog");
+    let out = new_in_dir(&fx, tmp.path(), &["worklog", "k", "--title", "K"]);
+    let shown = text(&out.stdout);
+    assert_eq!(out.status.code(), Some(0), "{shown}");
+    assert!(
+        shown.starts_with("created docs/trackers/streams/k/readme.md from template worklog\n"),
+        "{shown}"
+    );
+    assert!(!shown.contains("note:"), "{shown}");
+    assert!(
+        !fx.root.join(".codescout/box/scripts").exists(),
+        "the built-in has no verb: the folder was not read"
+    );
+}
+
+/// A bare name with a broken entry of that name is refused as broken: the folder of that name in
+/// the working directory is not read.
+#[test]
+fn a_bare_name_with_a_broken_entry_of_that_name_is_refused() {
+    let fx = repo_fixture();
+    let broken = fx.root.join(".codescout/box/templates/recon");
+    std::fs::create_dir_all(&broken).unwrap();
+    std::fs::write(broken.join("readme.md"), "---\nsummary: no lifetime\n---\n").unwrap();
+    let (_tmp, bundle) = recon_bundle();
+    let bundles = bundle.parent().unwrap().to_path_buf();
+    let out = new_in_dir(&fx, &bundles, &["recon", "recon", "--title", "Recon"]);
+    let shown = text(&out.stdout);
+    assert_eq!(out.status.code(), Some(2), "{shown}");
+    assert!(
+        shown.starts_with("NOT DONE — the template recon is broken (recon/): "),
+        "{shown}"
+    );
+    assert!(!shown.contains("note:"), "{shown}");
+    assert_eq!(shown.lines().count(), 1, "{shown}");
+    assert!(!fx.root.join("docs/trackers/streams/recon").exists());
+    assert!(!fx.root.join(".codescout/box/scripts").exists());
+}
+
+/// A bare name whose folder is itself a broken bundle gets the reason of the bundle, which names
+/// the folder as it is read; the refusal never says that no template has the name.
+#[test]
+fn a_bare_name_whose_folder_is_a_broken_bundle_gets_the_bundles_reason() {
+    let fx = repo_fixture();
+    let (_tmp, bundle) = recon_bundle();
+    std::fs::remove_file(bundle.join("tests/test_note.py")).unwrap();
+    let bundles = bundle.parent().unwrap().to_path_buf();
+    let out = new_in_dir(&fx, &bundles, &["recon", "recon", "--title", "Recon"]);
+    let shown = text(&out.stdout);
+    assert_eq!(out.status.code(), Some(2), "{shown}");
+    assert_eq!(
+        shown,
+        "NOT DONE — the bundle ./recon is broken: the verb `note` has no test; add tests/test_note.py\n"
+    );
+    assert!(!fx.root.join("docs/trackers/streams/recon").exists());
+    assert!(!fx.root.join(".codescout/box/scripts").exists());
+}
+
+/// A name that no template has, where the working directory holds no folder of that name with a
+/// `readme.md`, is refused as it always was: the reason and the list of templates.
+#[test]
+fn box_new_of_a_name_with_no_template_and_no_folder_is_refused_as_before() {
+    let fx = repo_fixture();
+    let plain =
+        "NOT DONE — no template named \"recon\"; the templates are: issues, runtime, worklog\n";
+    // No folder of that name.
+    let tmp = tempfile::tempdir().unwrap();
+    let out = new_in_dir(&fx, tmp.path(), &["recon", "recon", "--title", "Recon"]);
+    assert_eq!(out.status.code(), Some(2));
+    assert_eq!(text(&out.stdout), plain);
+    // A folder of that name with no `readme.md` in it.
+    std::fs::create_dir_all(tmp.path().join("recon")).unwrap();
+    std::fs::write(tmp.path().join("recon/note.py"), BUNDLE_NOTE_PY).unwrap();
+    let out = new_in_dir(&fx, tmp.path(), &["recon", "recon", "--title", "Recon"]);
+    assert_eq!(out.status.code(), Some(2));
+    assert_eq!(text(&out.stdout), plain);
+    assert!(!fx.root.join("docs/trackers").exists());
+    assert!(!fx.root.join(".codescout/box/scripts").exists());
+}
+
+/// A folder of the templates folder with no `readme.md`, named like a built-in, claims the name:
+/// the list shows it as broken and offers no `worklog`, and the make refuses with the reason.
+#[test]
+fn a_template_folder_without_a_readme_named_like_a_builtin_is_refused_with_the_reason() {
+    let fx = repo_fixture();
+    let folder = fx.root.join(".codescout/box/templates/worklog");
+    std::fs::create_dir_all(&folder).unwrap();
+    std::fs::write(folder.join("note.py"), BUNDLE_NOTE_PY).unwrap();
+    let list = boxed(&fx, &["new"]);
+    let shown = text(&list.stdout);
+    assert_eq!(list.status.code(), Some(0), "{shown}");
+    assert!(
+        !shown
+            .lines()
+            .any(|l| l.trim_start().starts_with("worklog ")),
+        "worklog is offered beside its folder without a readme: {shown}"
+    );
+    assert!(
+        shown.contains("broken: worklog/: worklog/ has no readme.md; add worklog/readme.md\n"),
+        "{shown}"
+    );
+    let out = boxed(&fx, &["new", "worklog", "k", "--title", "K"]);
+    assert_eq!(out.status.code(), Some(2));
+    assert_eq!(
+        text(&out.stdout),
+        "NOT DONE — the template worklog is broken (worklog/): worklog/ has no readme.md; add worklog/readme.md\n"
+    );
+    assert!(!fx.root.join("docs/trackers").exists());
 }
 
 #[test]
