@@ -172,6 +172,53 @@ pub(super) fn attach(
     sources: &[PathBuf],
     hidden: bool,
 ) -> Result<Vec<Attached>, Refusal> {
+    let plan = plan_attach(root, collection_dir, entry_key, sources, hidden)?;
+    let mut copied: Vec<&str> = Vec::new();
+    for (src, a) in plan.iter().filter(|(_, a)| !a.unchanged) {
+        let dest = root.join(&a.rel);
+        let done = dest
+            .parent()
+            .map_or(Ok(()), std::fs::create_dir_all)
+            .and_then(|()| std::fs::copy(src, &dest).map(|_| ()));
+        if let Err(e) = done {
+            let before = if copied.is_empty() {
+                String::new()
+            } else {
+                format!(" (copied before it: {})", copied.join(", "))
+            };
+            return Err(Refusal::new(format!(
+                "cannot copy {} to {}: {e}{before}",
+                src.display(),
+                a.rel
+            )));
+        }
+        copied.push(&a.rel);
+    }
+    Ok(plan.into_iter().map(|(_, a)| a).collect())
+}
+
+/// The read-only part of [`attach`]: the refusal it would give for a destination that holds other
+/// bytes, is no regular file or cannot be read, with nothing copied. It depends on the folder and the
+/// sources alone, so a verb that changes something else asks it first.
+pub(super) fn check_destinations(
+    root: &Path,
+    collection_dir: &str,
+    entry_key: &str,
+    sources: &[PathBuf],
+    hidden: bool,
+) -> Result<(), Refusal> {
+    plan_attach(root, collection_dir, entry_key, sources, hidden).map(|_| ())
+}
+
+/// Where each of `sources` goes, read-only: the destination of every file (one per name) and
+/// whether it holds the bytes already.
+fn plan_attach<'a>(
+    root: &Path,
+    collection_dir: &str,
+    entry_key: &str,
+    sources: &'a [PathBuf],
+    hidden: bool,
+) -> Result<Vec<(&'a PathBuf, Attached)>, Refusal> {
     let dir = collection_dir.trim_matches('/');
     let folder = format!(
         "{dir}{}{}/{entry_key}",
@@ -222,28 +269,7 @@ pub(super) fn attach(
             },
         ));
     }
-    let mut copied: Vec<&str> = Vec::new();
-    for (src, a) in plan.iter().filter(|(_, a)| !a.unchanged) {
-        let dest = root.join(&a.rel);
-        let done = dest
-            .parent()
-            .map_or(Ok(()), std::fs::create_dir_all)
-            .and_then(|()| std::fs::copy(src, &dest).map(|_| ()));
-        if let Err(e) = done {
-            let before = if copied.is_empty() {
-                String::new()
-            } else {
-                format!(" (copied before it: {})", copied.join(", "))
-            };
-            return Err(Refusal::new(format!(
-                "cannot copy {} to {}: {e}{before}",
-                src.display(),
-                a.rel
-            )));
-        }
-        copied.push(&a.rel);
-    }
-    Ok(plan.into_iter().map(|(_, a)| a).collect())
+    Ok(plan)
 }
 
 /// One line per attached file: `attached: <rel> (committed)` or `(hidden)`, and `(unchanged)`
@@ -303,6 +329,30 @@ pub(super) fn hidden_in_worktree(key: &str, verb: &str, wt: &LinkedWorktree) -> 
     }
 }
 
+/// What a refusal says when this call added the line `.hidden/` to `.gitignore`.
+const GITIGNORE_STAYS: &str = "this call added the line .hidden/ to .gitignore; it stays there";
+
+/// `r`, a refusal that follows [`prepare_hidden`] in the box `key`: when that call appended the line
+/// (`added`) the hint says so and prints the git line that commits `.gitignore`, because the next
+/// call finds the line and says nothing of it.
+pub(super) fn with_gitignore_note(r: Refusal, key: &str, added: bool) -> Refusal {
+    if !added {
+        return r;
+    }
+    let mut hint = r.hint.unwrap_or_default();
+    if !hint.is_empty() {
+        hint.push('\n');
+    }
+    hint.push_str(GITIGNORE_STAYS);
+    let line = commit_line(key, "ignore", ".hidden/", &[".gitignore"]);
+    hint.push('\n');
+    hint.push_str(&line.unwrap_or_else(|why| why));
+    Refusal {
+        reason: r.reason,
+        hint: Some(hint),
+    }
+}
+
 /// With `--hidden`, before anything is filed: make git ignore the `.hidden/` folder of the box at
 /// `collection_dir` ([`ensure_hidden_ignored`]), then ask git again. `Ok(true)` when this call added
 /// the line to `.gitignore`. The refusal says why git would still see the files (the line cannot be
@@ -336,7 +386,8 @@ pub(super) fn prepare_hidden(root: &Path, collection_dir: &str) -> Result<bool, 
     };
     let mut hint = remedy.to_string();
     if appended {
-        hint.push_str("\nthis call added the line .hidden/ to .gitignore; it stays there");
+        hint.push('\n');
+        hint.push_str(GITIGNORE_STAYS);
     }
     Err(Refusal {
         reason: format!(

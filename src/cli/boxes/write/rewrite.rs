@@ -11,16 +11,17 @@ use serde_json::{json, Map, Value};
 use super::super::batch;
 use super::super::door::LibrarianDoor;
 use super::super::files::{
-    attach_step, check_sources, hidden_in_worktree, prepare_hidden, root_relative_notes, AttachStep,
+    attach_step, check_destinations, check_sources, hidden_in_worktree, prepare_hidden,
+    root_relative_notes, with_gitignore_note, AttachStep,
 };
 use super::super::read::{resolve, rows, Row};
 use super::super::record::{
     changed_files, record_or_commit, say_not_recorded, Landing, Lock, Recorder, Step, Writes,
 };
 use super::{
-    changed, context_of, ignored_note, input_of, is_json_arg, no_value_note, pending_answer,
-    project_flag, refusal_of, refused, take_last, text_arg, unknown_box, worktree_write_refusal,
-    Flag, Refusal, Source,
+    attach_arg, changed, context_of, ignored_note, input_of, is_json_arg, no_value_note,
+    pending_answer, project_flag, refusal_of, refused, take_last, text_arg, unknown_box,
+    worktree_write_refusal, Flag, Refusal, Source,
 };
 use crate::cli::hot_view::Outcome;
 use crate::cli::text_fields::TextArg;
@@ -162,12 +163,13 @@ fn rewrite_flags(
                 i += 3;
             }
             "--attach" => {
-                match args.get(i + 1) {
+                let (path, used) = attach_arg(args, i, notes);
+                match path {
                     Some(path) if verb.takes_attach() => a.attach.push(path.clone()),
                     Some(_) => notes.push(not_for_verb(arg, name)),
-                    None => notes.push(no_value_note(arg)),
+                    None => {}
                 }
-                i += 2;
+                i += used;
             }
             "--hidden" => {
                 if verb.takes_attach() {
@@ -415,18 +417,20 @@ pub(super) fn rewrite_args(
     };
     let nothing_to_change =
         a.json.is_none() && a.texts.is_empty() && flags.iter().all(|f| f.value.is_none());
-    let change = if !a.attach.is_empty() && nothing_to_change {
-        None
-    } else {
-        let src = Source {
-            json: a.json.as_deref(),
-            flags,
-            texts: &a.texts,
-            encoded: a.encoded,
-            json_on_stdin: nothing_to_change,
-            none_given,
-        };
-        Some(change_of(verb, &input_of(&src, stdin)?)?)
+    let src = Source {
+        json: a.json.as_deref(),
+        flags,
+        texts: &a.texts,
+        encoded: a.encoded,
+        json_on_stdin: nothing_to_change,
+        none_given,
+    };
+    // Nothing else is given: stdin is read as a plain `edit` reads it, and with `--attach` an empty
+    // stdin means the files alone.
+    let change = match input_of(&src, stdin) {
+        Ok(obj) => Some(change_of(verb, &obj)?),
+        Err(r) if !a.attach.is_empty() && nothing_to_change && r.reason == none_given => None,
+        Err(r) => return Err(r),
     };
     let mut attach = Vec::new();
     if !a.attach.is_empty() {
@@ -547,6 +551,15 @@ pub(super) async fn rewrite(
             Err(r) => return refused(json, &r),
         }
     }
+    // A name that holds other bytes depends on the folder and the sources alone: it is found
+    // before the entry is changed, so a refusal writes nothing.
+    if let (false, Some((dir, _, _)), Some((entry_key, _))) =
+        (rw.attach.is_empty(), &plan, &located)
+    {
+        if let Err(r) = check_destinations(root, dir, entry_key, &rw.attach, rw.hidden) {
+            return refused(json, &with_gitignore_note(r, key, gitignore_added));
+        }
+    }
     let (entry_key, rel) = match change {
         Some(change) => {
             let done = match change {
@@ -561,7 +574,12 @@ pub(super) async fn rewrite(
             };
             let answer = match done {
                 Ok(answer) => answer,
-                Err(e) => return refused(json, &refusal_of(e)),
+                Err(e) => {
+                    return refused(
+                        json,
+                        &with_gitignore_note(refusal_of(e), key, gitignore_added),
+                    )
+                }
             };
             // The key and the path are the resolved entry's. The box functions refuse a box that
             // cannot be read whole, so an answer without a resolved entry is not expected; its path
@@ -683,7 +701,7 @@ fn with_files(
 ) -> Outcome {
     let failed = step.failed.as_ref();
     if let (Some(r), false) = (failed, entry_changed) {
-        return refused(json, r);
+        return refused(json, &with_gitignore_note(r.clone(), key, step.gitignore));
     }
     let failed = failed.map(|r| Refusal {
         reason: format!(
@@ -2334,8 +2352,9 @@ mod tests {
         let main = crate::util::fs::to_forward_slash(&s.main);
         assert!(out.stdout.starts_with("NOT DONE — "), "{}", out.stdout);
         assert!(
-            out.stdout
-                .contains(&format!("codescout box --project {main} k edit")),
+            out.stdout.contains(&format!(
+                "codescout box --project {main} k edit … --attach F --hidden"
+            )),
             "the remedy names the verb and the main checkout: {}",
             out.stdout
         );
@@ -2457,20 +2476,52 @@ mod tests {
         assert_eq!(files_of_box_k(&r), before, "no copy, no .hidden folder");
     }
 
-    // mutation: a copy that fails after the change says nothing, or exits 0.
+    // mutation: the destination is checked after the door changed the entry.
     #[tokio::test]
-    async fn edit_whose_copy_is_refused_after_the_change_says_the_entry_is_changed_and_exits_1() {
+    async fn edit_whose_attach_name_holds_other_bytes_is_refused_with_the_entry_unchanged() {
         let r = box_with_cache(GOAL_AND_NOW);
         let (_d, src) = outside_file("a.pdf", "first");
         let door = FakeDoor::new(&r);
         let out = rewrite_through(&door, "edit", &["cache", "--attach", &src], "", false).await;
         assert_eq!(out.code, 0, "{out:?}");
-        // Other bytes under a name that exists: refused, nothing is copied. With an attach alone
-        // nothing was done (exit 2); with a change the entry is changed (exit 1).
         std::fs::write(&src, "second").unwrap();
-        let out = rewrite_through(&door, "edit", &["cache", "--attach", &src], "", false).await;
-        assert_eq!(out.code, 2, "{out:?}");
-        assert!(out.stdout.starts_with("NOT DONE — "), "{}", out.stdout);
+        let file = k_file("files", CACHE_KEY, "a.pdf");
+        // Alone, and with a change: exit 2, the entry bytes stay, the file stays.
+        for args in [
+            &["cache", "--attach", src.as_str()][..],
+            &[
+                "cache",
+                "--old",
+                "keep me",
+                "--new",
+                "kept",
+                "--attach",
+                src.as_str(),
+            ][..],
+        ] {
+            let calls = door.calls().len();
+            let out = rewrite_through(&door, "edit", args, "", false).await;
+            assert_eq!(out.code, 2, "{out:?}");
+            assert!(out.stdout.starts_with("NOT DONE — "), "{}", out.stdout);
+            assert!(out.stdout.contains("holds other bytes"), "{}", out.stdout);
+            assert_eq!(file_text(&r, CACHE), GOAL_AND_NOW_FILE, "entry bytes");
+            assert_eq!(door.calls().len(), calls, "no door call");
+            assert_eq!(file_text(&r, &file), "first");
+        }
+    }
+
+    // mutation: a copy that fails after the change says nothing, or exits 0.
+    #[cfg(unix)]
+    #[tokio::test]
+    async fn edit_whose_copy_fails_on_io_after_the_change_says_the_entry_is_changed_and_exits_1() {
+        use std::os::unix::fs::PermissionsExt;
+        let r = box_with_cache(GOAL_AND_NOW);
+        let files = r.path().join("docs/trackers/ledgers/k/files");
+        std::fs::create_dir_all(&files).unwrap();
+        std::fs::set_permissions(&files, std::fs::Permissions::from_mode(0o555)).unwrap();
+        let can_write = std::fs::create_dir(files.join("probe")).is_ok();
+        let (_d, src) = outside_file("a.pdf", "A");
+        let door = FakeDoor::new(&r);
         let out = rewrite_through(
             &door,
             "edit",
@@ -2481,6 +2532,10 @@ mod tests {
             false,
         )
         .await;
+        std::fs::set_permissions(&files, std::fs::Permissions::from_mode(0o755)).unwrap();
+        if can_write {
+            return; // a user that ignores permissions (root): no I/O failure to make
+        }
         assert_eq!(out.code, 1, "{out:?}");
         assert!(out.stdout.starts_with("NOT DONE — "), "{}", out.stdout);
         assert!(
@@ -2490,6 +2545,101 @@ mod tests {
             out.stdout
         );
         assert!(file_text(&r, CACHE).contains("kept"));
-        assert_eq!(file_text(&r, &k_file("files", CACHE_KEY, "a.pdf")), "first");
+    }
+
+    // mutation: `--attach` followed by a flag takes the flag as its path.
+    #[tokio::test]
+    async fn an_attach_whose_value_is_the_next_flag_has_no_value_and_the_flag_is_read() {
+        let mut notes = Vec::new();
+        let a = rewrite_flags(
+            RewriteVerb::Now,
+            &strings(&["cache", "--attach", "--text", "body", "-"]),
+            &mut notes,
+        )
+        .unwrap();
+        assert_eq!(a.texts.len(), 1, "the --text is read: {a:?}");
+        assert_eq!(notes, vec![no_value_note("--attach")]);
+        let mut notes = Vec::new();
+        let a = rewrite_flags(
+            RewriteVerb::Edit,
+            &strings(&["cache", "--attach", "--old", "a", "--new", "b"]),
+            &mut notes,
+        )
+        .unwrap();
+        assert!(a.attach.is_empty());
+        assert_eq!(
+            (a.old.as_deref(), a.new.as_deref()),
+            (Some("a"), Some("b")),
+            "{a:?}"
+        );
+        assert_eq!(notes, vec![no_value_note("--attach")]);
+    }
+
+    // mutation: stdin is not read when `--attach` is given, or an empty stdin refuses.
+    #[tokio::test]
+    async fn edit_with_attach_reads_the_json_on_stdin_as_a_plain_edit_does() {
+        let r = box_with_cache(GOAL_AND_NOW);
+        let (_d, src) = outside_file("a.pdf", "A");
+        let door = FakeDoor::new(&r);
+        let out = rewrite_through(
+            &door,
+            "edit",
+            &["cache", "--attach", &src],
+            "{\"old\": \"keep me\", \"new\": \"via stdin\"}\n",
+            false,
+        )
+        .await;
+        assert_eq!(out.code, 0, "{out:?}");
+        assert!(file_text(&r, CACHE).contains("via stdin"));
+        assert!(r.path().join(k_file("files", CACHE_KEY, "a.pdf")).is_file());
+        // An empty stdin: the files alone, the entry stays byte-identical.
+        let r = box_with_cache(GOAL_AND_NOW);
+        let door = FakeDoor::new(&r);
+        let out = rewrite_through(&door, "edit", &["cache", "--attach", &src], "  \n", false).await;
+        assert_eq!(out.code, 0, "{out:?}");
+        assert_eq!(file_text(&r, CACHE), GOAL_AND_NOW_FILE);
+        assert!(r.path().join(k_file("files", CACHE_KEY, "a.pdf")).is_file());
+        // A stdin that is no JSON is refused, not taken for "no change".
+        let out = rewrite_through(
+            &door,
+            "edit",
+            &["cache", "--attach", &src],
+            "not json",
+            false,
+        )
+        .await;
+        assert_eq!(out.code, 2, "{out:?}");
+    }
+
+    // mutation: a refusal after `prepare_hidden` appended the line says nothing of `.gitignore`.
+    #[tokio::test]
+    async fn an_edit_refused_after_the_gitignore_line_was_added_names_the_line_and_its_commit() {
+        let r = box_with_cache(GOAL_AND_NOW);
+        no_global_excludes(&r);
+        let (_d, src) = outside_file("s.pdf", "S");
+        let door = FakeDoor::new(&r);
+        let args = [
+            "cache", "--old", "NOTTHERE", "--new", "X", "--attach", &src, "--hidden",
+        ];
+        let out = rewrite_through(&door, "edit", &args, "", false).await;
+        assert_eq!(out.code, 2, "{out:?}");
+        assert_eq!(file_text(&r, ".gitignore"), ".hidden/\n");
+        assert!(
+            out.stdout
+                .contains("this call added the line .hidden/ to .gitignore; it stays there"),
+            "{}",
+            out.stdout
+        );
+        assert!(
+            out.stdout.contains(
+                "git add -- .gitignore && git commit -m 'docs(trackers): k: ignore .hidden/' -- .gitignore"
+            ),
+            "{}",
+            out.stdout
+        );
+        // The line is there now: the next refusal says nothing of it.
+        let out = rewrite_through(&door, "edit", &args, "", false).await;
+        assert_eq!(out.code, 2, "{out:?}");
+        assert!(!out.stdout.contains(".gitignore"), "{}", out.stdout);
     }
 }

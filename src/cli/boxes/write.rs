@@ -316,6 +316,23 @@ pub(super) fn no_value_note(flag: &str) -> String {
     format!("`{flag}` had no value; ignored")
 }
 
+/// The value of the `--attach` at `args[i]` and the number of arguments it takes. A value that starts
+/// with `--` is the next flag, not a path: it is left to be read as a flag, and `--attach` has no value
+/// (ignored, with the note of [`no_value_note`]). `add` and `edit` read `--attach` through it.
+pub(super) fn attach_arg<'a>(
+    args: &'a [String],
+    i: usize,
+    notes: &mut Vec<String>,
+) -> (Option<&'a String>, usize) {
+    match args.get(i + 1) {
+        Some(path) if !path.starts_with("--") => (Some(path), 2),
+        _ => {
+            notes.push(no_value_note("--attach"));
+            (None, 1)
+        }
+    }
+}
+
 /// The note for arguments a verb has no use for: they are ignored, and `how` says where what they
 /// may have meant goes.
 pub(super) fn ignored_note(words: &[&str], how: &str) -> String {
@@ -354,11 +371,9 @@ fn add_args(args: &[String], notes: &mut Vec<String>) -> Result<AddArgs, String>
                 i += 2;
             }
             "--attach" => {
-                match args.get(i + 1) {
-                    Some(path) => a.attach.push(path.clone()),
-                    None => notes.push(no_value_note(arg)),
-                }
-                i += 2;
+                let (path, used) = attach_arg(args, i, notes);
+                a.attach.extend(path.cloned());
+                i += used;
             }
             "--hidden" => {
                 a.hidden = true;
@@ -968,7 +983,12 @@ async fn file(
         if let Some((dir, schema, _)) = plan.as_mut() {
             match set_up_memory(door, key, dir, schema, &mut entry).await {
                 Ok(setup) => readme_setup = setup,
-                Err(r) => return refused(json, &r),
+                Err(r) => {
+                    return refused(
+                        json,
+                        &super::files::with_gitignore_note(r, key, gitignore_added),
+                    )
+                }
             }
         }
     }
@@ -992,7 +1012,7 @@ async fn file(
     let created = match filed {
         Ok(created) => created,
         Err(e) => {
-            let refusal = refusal_of(e);
+            let refusal = super::files::with_gitignore_note(refusal_of(e), key, gitignore_added);
             // A refusal writes nothing: the readme goes back to what it was before the set-up.
             if let Some(setup) = &readme_setup {
                 if let Err(why) = update_readme(door, key, &setup.undo).await {
@@ -3495,6 +3515,73 @@ mod tests {
         assert!(door.calls().is_empty(), "no door call: {:?}", door.calls());
         assert_eq!(files_of_box_k(&r), before);
         assert_eq!(git(r.path(), &["rev-parse", "HEAD"]), head);
+    }
+
+    // mutation: the refusal of an add after `prepare_hidden` appended the line says nothing of it.
+    #[tokio::test]
+    async fn add_refused_after_the_gitignore_line_was_added_names_the_line_and_its_commit() {
+        let r = box_k(&["finding"], true);
+        no_global_excludes(&r);
+        entry_with(
+            &r,
+            "2026-11-05-cache-policy",
+            "Cache policy",
+            "open",
+            false,
+            GOAL_AND_NOW,
+        );
+        committed(&r);
+        let (_d, src) = outside_file("s.pdf", "S");
+        let door = FakeDoor::new(&r);
+        // A live entry has the title: the door refuses the add after `.hidden/` was settled.
+        let (out, notes) = add_through(
+            &door,
+            &[
+                "--title",
+                "Cache policy",
+                "--text",
+                "body",
+                "-",
+                "--attach",
+                &src,
+                "--hidden",
+            ],
+            "b\n",
+            false,
+        )
+        .await;
+        assert_eq!(out.code, 2, "{out:?} {notes}");
+        assert_eq!(
+            std::fs::read_to_string(r.path().join(".gitignore")).unwrap(),
+            ".hidden/\n"
+        );
+        assert!(
+            out.stdout
+                .contains("this call added the line .hidden/ to .gitignore; it stays there"),
+            "{}",
+            out.stdout
+        );
+        assert!(
+            out.stdout.contains(
+                "git add -- .gitignore && git commit -m 'docs(trackers): k: ignore .hidden/' -- .gitignore"
+            ),
+            "{}",
+            out.stdout
+        );
+    }
+
+    // mutation: `add --attach` takes the next flag as its path.
+    #[test]
+    fn add_attach_followed_by_a_flag_has_no_value_and_the_flag_is_read() {
+        let mut notes = Vec::new();
+        let a = add_args(
+            &strings(&["--attach", "--title", "T", "--attach"]),
+            &mut notes,
+        )
+        .unwrap();
+        assert!(a.attach.is_empty(), "{:?}", a.attach);
+        assert_eq!(a.title.as_deref(), Some("T"));
+        assert_eq!(notes, vec![no_value_note("--attach"); 2]);
     }
 
     // mutation: drop the worktree test of `--hidden` from `add`, or run it after the entry is filed.
