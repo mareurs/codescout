@@ -742,7 +742,10 @@ pub async fn add(
     };
     if entry.hidden {
         if let Some(wt) = linked_worktree(root) {
-            return Ok(refused(json, &super::files::hidden_in_worktree(key, &wt)));
+            return Ok(refused(
+                json,
+                &super::files::hidden_in_worktree(key, "add", &wt),
+            ));
         }
     }
     let ctx = context_of(root).await?;
@@ -3325,7 +3328,7 @@ mod tests {
 
     /// A file outside the repository to attach: its folder (kept alive by the caller) and its
     /// absolute path.
-    fn outside_file(name: &str, bytes: &str) -> (tempfile::TempDir, String) {
+    pub(super) fn outside_file(name: &str, bytes: &str) -> (tempfile::TempDir, String) {
         let d = tempfile::tempdir().unwrap();
         let p = d.path().join(name);
         std::fs::write(&p, bytes).unwrap();
@@ -3336,12 +3339,12 @@ mod tests {
     const CACHE_KEY: &str = "2026-11-21-cache-policy";
 
     /// The path of the file `name` of the entry `entry` of the box `k`, below `files/` or `.hidden/`.
-    fn k_file(folder: &str, entry: &str, name: &str) -> String {
+    pub(super) fn k_file(folder: &str, entry: &str, name: &str) -> String {
         format!("docs/trackers/ledgers/k/{folder}/{entry}/{name}")
     }
 
     /// The repository of `r` reads no excludes file of the machine: only its own `.gitignore` decides.
-    fn no_global_excludes(r: &Repo) {
+    pub(super) fn no_global_excludes(r: &Repo) {
         let empty = r.path().join(".git/empty-excludes");
         std::fs::write(&empty, "").unwrap();
         git(
@@ -4203,8 +4206,15 @@ mod tests {
             .find(|v| v.name() == verb)
             .expect("a verb that changes an entry");
         let mut notes = Vec::new();
-        let out = match rewrite_args(verb, &strings(args), &mut stdin.as_bytes(), &mut Vec::new()) {
-            Ok((entry, change)) => rewrite(door, "k", &entry, &change, json, rec, &mut notes).await,
+        let out = match rewrite_args(
+            door.root(),
+            "k",
+            verb,
+            &strings(args),
+            &mut stdin.as_bytes(),
+            &mut Vec::new(),
+        ) {
+            Ok(rw) => rewrite(door, "k", &rw, json, rec, &mut notes).await,
             Err(r) => refused(json, &r),
         };
         (out, String::from_utf8(notes).unwrap())
@@ -4549,7 +4559,7 @@ mod tests {
         format!("anchors:\n- \"src/a.rs sha256:{hash}\"\n")
     }
 
-    fn files_of_box_k(r: &Repo) -> Vec<String> {
+    pub(super) fn files_of_box_k(r: &Repo) -> Vec<String> {
         let mut names: Vec<String> = std::fs::read_dir(r.path().join("docs/trackers/ledgers/k"))
             .unwrap()
             .flatten()
@@ -6530,10 +6540,15 @@ mod tests {
         stdin: &str,
     ) -> Outcome {
         let mut notes = Vec::new();
-        match rewrite_args(verb, &strings(args), &mut stdin.as_bytes(), &mut Vec::new()) {
-            Ok((entry, change)) => {
-                rewrite(door, "k", &entry, &change, false, rec, &mut notes).await
-            }
+        match rewrite_args(
+            door.root(),
+            "k",
+            verb,
+            &strings(args),
+            &mut stdin.as_bytes(),
+            &mut Vec::new(),
+        ) {
+            Ok(rw) => rewrite(door, "k", &rw, false, rec, &mut notes).await,
             Err(r) => refused(false, &r),
         }
     }

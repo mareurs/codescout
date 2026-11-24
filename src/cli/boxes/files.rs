@@ -287,7 +287,7 @@ pub(super) fn ignore_hidden(root: &Path, collection_dir: &str) -> (bool, Option<
 
 /// The refusal of `--attach --hidden` in the linked worktree `wt`: a local file lives in one
 /// checkout, and git deletes the worktree's files with it.
-pub(super) fn hidden_in_worktree(key: &str, wt: &LinkedWorktree) -> Refusal {
+pub(super) fn hidden_in_worktree(key: &str, verb: &str, wt: &LinkedWorktree) -> Refusal {
     let slash = crate::util::fs::to_forward_slash;
     let (checkout, main) = (slash(&wt.checkout), slash(&wt.main));
     Refusal {
@@ -297,7 +297,7 @@ pub(super) fn hidden_in_worktree(key: &str, wt: &LinkedWorktree) -> Refusal {
              with it"
         ),
         hint: Some(format!(
-            "run it in the main checkout: codescout box --project {main} {key} add … --attach F \
+            "run it in the main checkout: codescout box --project {main} {key} {verb} … --attach F \
              --hidden; without --hidden the file is committed on this branch"
         )),
     }

@@ -49,8 +49,8 @@ pub const CORE: &[CoreVerb] = &[
     },
     CoreVerb {
         name: "edit",
-        usage: "codescout box <key> edit <entry> [--old T --new T] [--text FIELD SOURCE] [JSON]",
-        summary: "replace the one occurrence of old with new in the entry (none, or two or more, refuse and say how many); or, with the JSON {\"title\": …, \"fields\": {…}}, set the title and the declared fields of its frontmatter (a declared field set to null is deleted; revisit_by can be moved, not deleted; the readme decides what is accepted; a body change and a frontmatter change are two calls; a refusal writes nothing; the entry keeps its file name); --text sources are raw text, not JSON; commits nothing and prints the git commit line to run",
+        usage: "codescout box <key> edit <entry> [--old T --new T] [--text FIELD SOURCE] [--attach F]... [--hidden] [JSON]",
+        summary: "replace the one occurrence of old with new in the entry (none, or two or more, refuse and say how many); or, with the JSON {\"title\": …, \"fields\": {…}}, set the title and the declared fields of its frontmatter (a declared field set to null is deleted; revisit_by can be moved, not deleted; the readme decides what is accepted; a body change and a frontmatter change are two calls; a refusal writes nothing; the entry keeps its file name); --text sources are raw text, not JSON; --attach F (repeats) copies a file into files/<entry-key>/ of the box, and with --hidden into .hidden/<entry-key>/, never committed (not in a linked worktree); --attach alone changes no entry file; the answer names each file `committed` or `hidden`; commits nothing and prints the git commit line to run, naming the committed files",
     },
     CoreVerb {
         name: "end",
@@ -143,17 +143,17 @@ pub const CARD: &str = concat!(
     "  find <text>   title/body [--all|--meaning Q]\n",
     "  add           file an entry [--title T] [--kind K] [--attach F [--hidden]]\n",
     "  now <entry>   replace its Now [--text body -]\n",
-    "  edit <entry>  replace old by new, or set title/fields [--old T --new T] [JSON]\n",
+    "  edit <entry>  old->new, or set title/fields [--old T --new T] [--attach F [--hidden]]\n",
     "  close <entry> <status>  to a terminal status [--text reason -]\n",
     "  promote <entry>  to another box [--to BOX|--to-file F]\n",
     "  end           move a finished stream to archive\n",
     "  check         its findings\n",
-    "  help [verb]   this card or one verb\n",
+    "  help [verb]   this card or a verb\n",
     "  decisions timeline supersede reaffirm (codescout box help decisions)\n",
     "<entry>: key or fragment of key/title.\n",
     "Input: JSON (arg, @file, stdin); --text FIELD SOURCE (raw, -=stdin), --encoded (program JSON).\n",
-    "now, edit, close, promote, end print the git line and commit nothing. A linked worktree writes where opted in (derived index).\n",
-    "Exit 2: refused, nothing written (NOT DONE/NOT SHOWN). Exit 1: failed after writing; names the files. --json: one object.\n",
+    "now, edit, close, promote, end print the git line, commit nothing. A linked worktree writes where opted in (derived index).\n",
+    "Exit 2: refused, nothing written (NOT DONE/NOT SHOWN). Exit 1: failed after writing; names files. --json: one object.\n",
 );
 
 /// What `codescout box help` adds to the card at the root: the commands that need no box key.
