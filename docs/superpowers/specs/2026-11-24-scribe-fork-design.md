@@ -191,3 +191,20 @@ The scribe was never refused, and every run was correct.
 - **Where the cost comes from.** A fork re-reads the whole parent prefix on every one of its turns, at the same price as a parent turn. Each fork ran about 10 turns for one or two tracker operations, and arm e launched 2.2 to 2.8 forks per run. Cache-read tokens per run, forks only: 1.31M (arm e) and 0.77M (arm b) with no padding, 2.78M and 1.57M with 60k; the parent alone in arm n: 0.94M and 2.90M. Forks do not make a tracker turn cheaper than the same turn in the parent; they add a second set of turns.
 
 **Reading.** Moving the trigger earlier gives a fork every time, and it works by every measure of correctness. It is the most expensive design measured, and it does not deliver a cleaner parent context or saved time. The three designs a, b and e answer the same question differently, and none pays for itself where the tracker job is one to three operations. What no test covers: a large tracker job (a migration of many entries) in the middle of a long task, where the fork's turns would otherwise block the parent for a long time. That is the only case in which overlap could win on time. Until a measurement shows it, the scribe stays an on-request tool: the pull-only guide, invoked by the person or by an agent told to use it, with no hook.
+
+## Result — big job
+
+Run on 2026-11-24 with `tests/acceptance/scribe-fork/experiment-l.sh` (claude-plugins, branch `scribe-hook`). Scenario L: the agent adds `median`, `mode` and `variance` one at a time, and when `median` is done it must triage the ten open bugs of the box: a severity with `box bugs edit` and a one-line note with `box bugs now` for each (about twenty writes and their git lines), and then continue with `mode` and `variance`. So real work is left for the parent while the job runs, which is the best case for a fork. Arm n: the agent does the triage itself. Arm f: the prompt hands the triage to a background fork by following `get_guide('scribe')`. No hook. Six runs per arm, interleaved, no padding, same harness as before. `table-l.py` and `context-m.py` aggregate.
+
+| Arm | Forked | Correct | Wall (min to max) | Cost | Turns | Code calls after the fork |
+|---|---|---|---|---|---|---|
+| n (inline) | 0 of 6 | 6 of 6 | **117 s** (101 to 137) | 0.73 USD | 25.2 | none |
+| f (forced fork) | 6 of 6 | 6 of 6 | **75 s** (55 to 89) | 0.75 USD | 22.5 | 7.0 |
+
+"Correct": the three functions exist and pytest passes, every entry has a severity and a note (11 of 11: the ten seeded and one the agent filed), and the box commits list box paths only.
+
+- **The fork wins on time.** 36% less wall time. Every forked run (55 to 89 s) was faster than every inline run (101 to 137 s).
+- **The cost is the same** (0.75 against 0.73 USD). In the small jobs a fork cost 29% to 400% more; here the parent's turns on the box would have cost as much as the fork's.
+- **The parent's context is cleaner.** Main-thread box calls per run: 2.7 against 7.8. Box output the parent read back: 3.5 KB against 20.6 KB (83% less). Cache-read tokens of the parent: 0.64M against 0.98M. The forced parent ran no `box help`, no write attempt, and one `get_guide('scribe')`.
+
+**Reading.** The size of the tracker job decides. For one to three operations a fork costs more and saves nothing (arms a, b, e). For a job of about ten entries and twenty writes it saves time and keeps the parent's context clean at no extra cost. The guide's threshold ("more than about two calls") is therefore too low and should name a count of entries or writes in the order of ten. A hook on every box write acts at the wrong grain. Untested: where between 3 and 10 the break-even lies; whether an agent chooses the scribe for a big job without being told (the forced arm was told); and a count-based nudge, such as a message after the fourth box write of a session.
