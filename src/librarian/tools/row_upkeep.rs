@@ -12,7 +12,7 @@ use crate::librarian::current_project::{is_linked_worktree, lookup_git_root, wor
 use crate::librarian::derived::guard::opted_in;
 
 /// The reason doctor gives for a catalog-only identity check it does not run on a checkout whose
-/// rows are not maintained (E6b-R20).
+/// rows are not maintained (E6b-R20), and `reindex` for the old phase it skips there (R11).
 pub(crate) const ROWS_NOT_MAINTAINED: &str = "this checkout's old-catalog rows are not kept: every checkout of its umbrellas reads its derived index";
 
 /// Whether the old catalog's rows of the checkout at `git_root` are still kept: `false` exactly when

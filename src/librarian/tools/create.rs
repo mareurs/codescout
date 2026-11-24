@@ -604,11 +604,15 @@ pub(super) async fn write_new(
     };
     // Prevention: refuse writing a temp-dir-rooted artifact into the real shared
     // catalog. See docs/issues/archive/2026-07-17-tmp-probe-artifacts-pollute-global-catalog.md.
-    super::temp_write_guard::guard_temp_workspace_write(
-        &base_dir,
-        &ctx.catalog.lock().conn,
-        &ctx.temp_guard,
-    )?;
+    // The old arm only: on the derived arm `ensure_old_row` runs this guard before every row it
+    // inserts (I-4), and a create that writes no row (E6b-R15) puts nothing in the catalog.
+    if derived.is_none() {
+        super::temp_write_guard::guard_temp_workspace_write(
+            &base_dir,
+            &ctx.catalog.lock().conn,
+            &ctx.temp_guard,
+        )?;
+    }
 
     // Normalise FIRST: the validator must see the path that will be joined. It used to run on the
     // raw string, and on Unix `a\..\..\escaped.md` (a backslash is an ordinary name character)
@@ -839,13 +843,16 @@ fn commit_failed(cause: anyhow::Error, full: &std::path::Path, shown: &str) -> a
 /// The derived arm of [`write_new`] (E6b-R24), once every refusal that needs no row has run: the
 /// file is published first with `write_new_utf8` (no clobber, in both write modes, so the first
 /// writer of a path wins and a loser writes no row), then rowed by [`record_created_row`] under the
-/// catalog lock. A failure after the publish removes the call's own file with no catalog lock held
-/// ([`commit_failed`]) and refuses naming `rel_path`; no text names an absolute path.
+/// catalog lock when the checkout keeps old-catalog rows or `augment` needs one (E6b-R15, R18); a
+/// create on a checkout whose rows are not kept writes the file alone. A failure after the publish
+/// removes the call's own file with no catalog lock held ([`commit_failed`]) and refuses naming
+/// `rel_path`; no text names an absolute path.
 ///
 /// The row facts are read from the published file at its path below the git root (a monorepo
 /// subproject's file lies below the project folder), so the row holds the indexer's formula
 /// (`derive_metadata`), not the create's fields. The answer is `{"key", "rel_path"}`, with `id` (the
-/// row's) only where the key cannot address the file ([`super::written_names`]).
+/// row's, or the hash of the file's path when no row is written) only where the key cannot address
+/// the file ([`super::written_names`]).
 fn write_new_derived(
     ctx: &ToolContext,
     project: &crate::librarian::current_project::CurrentProject,
@@ -859,6 +866,11 @@ fn write_new_derived(
         .strip_prefix(&project.git_root)
         .map(|rel| crate::util::fs::RepoPath::from(rel).into_string())
         .unwrap_or_else(|_| rel_path.to_string());
+    // E6b-R11, R15, R18: on a checkout whose old-catalog rows are not kept, the create writes no
+    // row unless `augment` needs one (the augmentation lives in the old catalog). Asked before the
+    // publish, with no catalog lock held: the rule opens umbrella members with git.
+    let writes_row =
+        augment.is_some() || super::row_upkeep::old_rows_maintained(ctx, &project.git_root);
     if let Err(e) = crate::util::fs::write_new_utf8(full, content) {
         // `AlreadyExists` with the leaf present is a path another writer took first; any other
         // `AlreadyExists` is a file where a directory is needed.
@@ -876,12 +888,18 @@ fn write_new_derived(
     }
 
     // From here the file is this call's own: `write_new_utf8` published it only because the path
-    // was free.
-    let recorded = super::old_row::OldRowFacts::read(ctx, full, &below_git_root, "generated")
-        .and_then(|facts| {
-            let mut cat = ctx.catalog.lock();
-            record_created_row(&mut cat, ctx, project, &facts, augment)
-        });
+    // was free. With no row to write, the id is the one `ensure_old_row` would give it: the hash of
+    // the session's path.
+    let recorded = if writes_row {
+        super::old_row::OldRowFacts::read(ctx, full, &below_git_root, "generated").and_then(
+            |facts| {
+                let mut cat = ctx.catalog.lock();
+                record_created_row(&mut cat, ctx, project, &facts, augment)
+            },
+        )
+    } else {
+        Ok(crate::librarian::ids::artifact_id_from_abs(full))
+    };
     let id = match recorded {
         Ok(id) => id,
         Err(e) => {

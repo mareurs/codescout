@@ -1708,15 +1708,20 @@ fn cli_audit_doc_refs_on_an_opted_in_repository_finds_its_tracker() {
 /// The hook passes open and says so on stderr (`SKIPPED`, `NOT CHECKED`) whenever it cannot ask its
 /// question, and that is also exit 0: the control asserts neither word, so a pass is the audit's.
 /// `tests/pre-commit-dead-artifact-ids.sh` drives the hook's filter and wording through a stub.
+///
+/// The row comes from a `create` with the rollback switch set (`CODESCOUT_DERIVED_WRITES=0`): a
+/// solo opted-in checkout keeps no old-catalog rows, so a create with writes on makes none (E6b Task
+/// 12); the stopped twin is `the_dead_id_hook_cannot_call_an_id_dead_over_a_stopped_checkouts_empty_catalog`.
 #[test]
 fn the_dead_id_hook_refuses_a_dead_id_on_an_opted_in_fixture() {
     let tmp = TempDir::new().unwrap();
     let root = opted_in_repo(&tmp, &[("docs/plan.md", PLAN)]);
     // A row in the old catalog: only a non-empty catalog can call an id dead.
-    let created = doc_json(
-        &tmp,
-        &root,
-        &[
+    let out = run_cmd(&tmp)
+        .current_dir(&root)
+        .env("CODESCOUT_DERIVED_WRITES", "0")
+        .args([
+            "doc",
             "create",
             "--kind",
             "note",
@@ -1726,8 +1731,12 @@ fn the_dead_id_hook_refuses_a_dead_id_on_an_opted_in_fixture() {
             "docs/evt.md",
             "--body",
             "body",
-        ],
-    );
+            "--json",
+        ])
+        .assert()
+        .success();
+    let created: serde_json::Value =
+        serde_json::from_slice(&out.get_output().stdout).expect("the create answers JSON");
     assert_eq!(created["key"], "evt", "{created}");
     let live = id_at(&root, "docs/evt.md");
     let dead = "0123456789abcdef";
@@ -1791,12 +1800,73 @@ fn the_dead_id_hook_refuses_a_dead_id_on_an_opted_in_fixture() {
     );
 }
 
+/// The stopped twin of [`the_dead_id_hook_refuses_a_dead_id_on_an_opted_in_fixture`] (E6b Task 12):
+/// on a solo opted-in checkout with writes on, `create` writes the file and no old-catalog row, so
+/// the catalog stays empty, and an empty catalog cannot call an id dead: the hook does not refuse
+/// the citation and the commit passes.
+#[test]
+fn the_dead_id_hook_cannot_call_an_id_dead_over_a_stopped_checkouts_empty_catalog() {
+    let tmp = TempDir::new().unwrap();
+    let root = opted_in_repo(&tmp, &[("docs/plan.md", PLAN)]);
+    let created = doc_json(
+        &tmp,
+        &root,
+        &[
+            "create",
+            "--kind",
+            "note",
+            "--title",
+            "evt",
+            "--rel-path",
+            "docs/evt.md",
+            "--body",
+            "body",
+        ],
+    );
+    assert_eq!(created["key"], "evt", "{created}");
+    assert!(root.join("docs/evt.md").is_file());
+    let dead = "0123456789abcdef";
+
+    std::fs::write(
+        root.join("docs/cite.md"),
+        format!("# Cite\n\nSee `{dead}`.\n"),
+    )
+    .unwrap();
+    git(&root, &["add", "docs/cite.md"]);
+    let mut cmd = std::process::Command::new("bash");
+    cmd.arg(concat!(
+        env!("CARGO_MANIFEST_DIR"),
+        "/scripts/pre-commit-dead-artifact-ids.sh"
+    ))
+    .current_dir(&root)
+    .env("CODESCOUT_BIN", pinned_binary())
+    .env("LIBRARIAN_DB", tmp.path().join("cat.db"))
+    .env("LIBRARIAN_WORKSPACE", tmp.path().join("workspace.toml"))
+    .env("CODESCOUT_ENV_FILE", tmp.path().join("no-startup.env"))
+    .env("CODESCOUT_QDRANT_URL", "http://127.0.0.1:1")
+    .env_remove("CLAUDE_CODE_SESSION_ID")
+    .env_remove("GIT_DIR")
+    .env_remove("GIT_WORK_TREE")
+    .env_remove("GIT_INDEX_FILE")
+    .env_remove("LIBRARIAN_EMBED_MODEL")
+    .env_remove("LIBRARIAN_EMBED_URL")
+    .env_remove("LIBRARIAN_EMBED_API_KEY");
+    for name in codescout::config::embedding_env::all_names() {
+        cmd.env_remove(name);
+    }
+    let out = cmd.output().expect("bash runs the hook");
+    let stderr = String::from_utf8_lossy(&out.stderr).into_owned();
+    assert_eq!(out.status.code(), Some(0), "{stderr}");
+    assert!(!stderr.contains("REFUSED"), "{stderr}");
+}
+
 #[test]
 fn cli_event_list_on_an_opted_in_repository_lists_dual_written_notes() {
     let tmp = TempDir::new().unwrap();
     let root = opted_in_repo(&tmp, &[("docs/seed.md", PLAN)]);
-    // A single-writer document takes a note's text twin. `create` writes the file and the old
-    // catalog's row (the event needs it); the derived index lists the file.
+    // A single-writer document takes a note's text twin. `create` writes the file (on this
+    // checkout, whose old-catalog rows are not kept, no row); the event rows the document it needs
+    // through `ensure_old_row`; the derived index lists the file.
     let created = doc_json(
         &tmp,
         &root,

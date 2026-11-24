@@ -18,7 +18,7 @@ use crate::librarian::catalog::Catalog;
 use crate::librarian::current_project::CurrentProject;
 use crate::librarian::derived::testkit::{committed_checkout, git, linked_worktree, opted_in};
 use crate::librarian::lifecycle::scan::{key_listings_of, list_checkout_paths};
-use crate::librarian::tools::testfixture::{derived_ctx, id_at, plain};
+use crate::librarian::tools::testfixture::{derived_ctx, id_at, mixed_umbrella, plain};
 use crate::librarian::workspace::Root;
 
 fn spec(rel_path: &str) -> Value {
@@ -122,11 +122,12 @@ fn ledger_checkout(extra: &[(&str, &str)]) -> (tempfile::TempDir, PathBuf, ToolC
 }
 
 /// A uniquely keyed new file: `{key, rel_path}` and nothing else, after one listing of the git
-/// root. A name that gives no key keeps `id` (R3 (a)) and asks for no listing.
+/// root. A name that gives no key keeps `id` (R3 (a)) and asks for no listing. It asserts the row,
+/// so it runs in a mixed umbrella, where rows are kept (E6b Task 12); the stopped twin is
+/// [`create_on_a_stopped_checkout_answers_alike_and_writes_no_row`].
 #[tokio::test]
 async fn create_on_the_derived_path_returns_key_and_rel_path_without_id_or_abs_path() {
-    let (_tmp, root) = opted_in(&[]);
-    let ctx = derived_ctx(plain(&root), &[]);
+    let (_tmp, root, ctx) = mixed_umbrella(&[]);
     let listed = key_listings_of(&root);
 
     let v = create::call(&ctx, spec("docs/specs/my-spec.md"))
@@ -156,6 +157,45 @@ async fn create_on_the_derived_path_returns_key_and_rel_path_without_id_or_abs_p
         listed,
         "a null key has no holders to count"
     );
+}
+
+/// The stopped twin of [`create_on_the_derived_path_returns_key_and_rel_path_without_id_or_abs_path`]
+/// (E6b Task 12): on a solo opted-in checkout the answers are the same, `{key, rel_path}` after one
+/// listing, and `id` (the hash of the file's path) for a null key, and no row is written.
+#[tokio::test]
+async fn create_on_a_stopped_checkout_answers_alike_and_writes_no_row() {
+    let (_tmp, root) = opted_in(&[]);
+    let ctx = derived_ctx(plain(&root), &[]);
+    assert!(
+        !crate::librarian::tools::row_upkeep::old_rows_maintained(&ctx, &root),
+        "precondition: the checkout's rows are not kept"
+    );
+    let listed = key_listings_of(&root);
+
+    let v = create::call(&ctx, spec("docs/specs/my-spec.md"))
+        .await
+        .unwrap();
+    assert_eq!(sorted_keys(&v), ["key", "rel_path"], "{v}");
+    assert_eq!(v["key"], json!("my-spec"));
+    assert_eq!(v["rel_path"], json!("docs/specs/my-spec.md"));
+    assert_eq!(key_listings_of(&root) - listed, 1, "one listing per write");
+    assert!(root.join("docs/specs/my-spec.md").is_file());
+
+    let listed = key_listings_of(&root);
+    let v = create::call(&ctx, spec("docs/Spec Notes.md"))
+        .await
+        .unwrap();
+    assert_eq!(sorted_keys(&v), ["id", "key", "rel_path"], "{v}");
+    assert_eq!(v["key"], Value::Null, "{v}");
+    assert_eq!(v["id"], json!(id_at(&root, "docs/Spec Notes.md")), "{v}");
+    assert_eq!(key_listings_of(&root), listed);
+    let rows: i64 = ctx
+        .catalog
+        .lock()
+        .conn
+        .query_row("SELECT count(*) FROM artifact", [], |r| r.get(0))
+        .unwrap();
+    assert_eq!(rows, 0, "no row");
 }
 
 /// R3 (b): another file of the checkout already has the key, so the key names neither and the

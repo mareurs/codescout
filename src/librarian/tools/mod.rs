@@ -1145,6 +1145,10 @@ mod delete_derived_tests;
 #[cfg(test)]
 mod create_derived_tests;
 
+/// `reindex` and the row-upkeep rule: a checkout whose rows are not kept skips the old phase.
+#[cfg(test)]
+mod reindex_upkeep_tests;
+
 /// The derived arm of `doc(append_entry)`: the id allocated from the ledger's file.
 #[cfg(test)]
 mod append_entry_derived_tests;

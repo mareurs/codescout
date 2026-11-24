@@ -498,6 +498,73 @@ mod tests {
         );
     }
 
+    /// T14-C1 (E6b Task 12): on a checkout whose old-catalog rows are not kept (solo opted in,
+    /// writes on) `create` rows no entry, and the box writes whose refusals wrap a missing catalog
+    /// row (`without_a_catalog_row`, and `reaffirm`'s `set_anchors` refusal) never reach one: the
+    /// anchors by the key and by the hex id `created_old_id` gives, `reaffirm` (its anchors, then its
+    /// `doc(get)` rewrite) and `set` (its `doc(get)` probe) all resolve over the derived index, and
+    /// the old catalog stays empty.
+    #[tokio::test]
+    async fn a_stopped_checkout_writes_box_entries_that_have_no_row() {
+        use crate::memory::intent::boxes::{box_set, created_old_id, file_entry, NewBoxEntry};
+        use crate::memory::intent::decisions::box_reaffirm;
+        let (_tmp, root, ctx) = anchor_checkout(false);
+        assert!(
+            !crate::librarian::tools::row_upkeep::old_rows_maintained(&ctx, &root),
+            "precondition: the checkout's rows are not kept"
+        );
+        let door = LibrarianDoor::new(&ctx).unwrap();
+        let created = file_entry(
+            &door,
+            "log",
+            &NewBoxEntry {
+                kind: Some("decision"),
+                title: "Pick X",
+                body: "Body.\n",
+                status: None,
+                fields: None,
+            },
+        )
+        .await
+        .unwrap();
+        assert_eq!(row_count(&ctx), 0, "precondition: the entry has no row");
+        let anchor = Anchor::parse(&format!("src/a.rs#f sha256:{}", "c".repeat(64))).unwrap();
+
+        let key = created["key"].as_str().unwrap().to_string();
+        door.set_anchors(&key, std::slice::from_ref(&anchor))
+            .await
+            .unwrap_or_else(|e| panic!("anchors by key: {e:#}"));
+        door.set_anchors(&created_old_id(door.root(), &created), &[anchor])
+            .await
+            .unwrap_or_else(|e| panic!("anchors by the hex id: {e:#}"));
+        box_reaffirm(
+            &door,
+            "log",
+            "Pick X",
+            Some(&["src/a.rs".to_string()]),
+            Some("still right"),
+        )
+        .await
+        .unwrap_or_else(|e| panic!("reaffirm: {e:#}"));
+        box_set(
+            &door,
+            "log",
+            "Pick X",
+            Some("Pick X again"),
+            &serde_json::Map::new(),
+        )
+        .await
+        .unwrap_or_else(|e| panic!("set: {e:#}"));
+
+        let file = root.join(created["rel_path"].as_str().unwrap());
+        let text = std::fs::read_to_string(&file).unwrap();
+        assert!(
+            text.contains("still right") && text.contains("Pick X again"),
+            "{text}"
+        );
+        assert_eq!(row_count(&ctx), 0, "no write made a row");
+    }
+
     /// The twin with the write gate closed (the rollback switch): the door still addresses the
     /// entry by the old catalog's id, as before E6a.
     #[tokio::test]

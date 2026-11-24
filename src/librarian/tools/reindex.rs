@@ -481,7 +481,53 @@ pub async fn call(ctx: &ToolContext, args: Value) -> Result<Value> {
 
     let want_embeddings = ctx.embedding.is_some();
 
-    for abs_root in &targets {
+    // E6b-R11, R18: a target whose checkout keeps no old-catalog rows skips the old phase (the old
+    // indexer, its embeds and the sidecar restore below), and the answer names it in
+    // `old_phase_skipped`; the commit backfill and the derived phase still run for it. A target with
+    // no git repository has no checkout to ask about and is indexed as before. Asked once per
+    // target, with no catalog lock held: the rule opens umbrella members with git.
+    let mut old_phase_skipped: Vec<Value> = Vec::new();
+    let mut old_phase_runs: Vec<bool> = Vec::with_capacity(targets.len());
+    for target in &targets {
+        let runs = match crate::librarian::current_project::lookup_git_root(target) {
+            Some(git_root) if !super::row_upkeep::old_rows_maintained(ctx, &git_root) => {
+                old_phase_skipped.push(json!({
+                    "checkout": crate::librarian::derived::fanout::checkout_name(&git_root),
+                    "reason": super::row_upkeep::ROWS_NOT_MAINTAINED,
+                }));
+                false
+            }
+            _ => true,
+        };
+        old_phase_runs.push(runs);
+    }
+    let old_phase_targets: Vec<std::path::PathBuf> = targets
+        .iter()
+        .zip(&old_phase_runs)
+        .filter(|(_, runs)| **runs)
+        .map(|(target, _)| target.clone())
+        .collect();
+    // The `commits` table backs `state_at(commit=)` and the derived `update`'s provenance, so it is
+    // filled for every target, whether its old phase runs or not.
+    let backfill = |abs_root: &std::path::Path, errors: &mut Vec<String>| {
+        let cat = ctx.catalog.lock();
+        // Derive a git_root for git backfill from the abs_root path.
+        if let Err(e) = backfill_commits(&cat, abs_root) {
+            // F-5 fix: surface the failure instead of swallowing it. The
+            // backfill populates the `commits` table that `state_at(commit=)`
+            // depends on; silent failure produced the "commit not indexed"
+            // error that misleads callers into running reindex over and over.
+            let msg = format!("{}: {}", abs_root.display(), e);
+            tracing::warn!("backfill_commits failed for {}", msg);
+            errors.push(msg);
+        }
+    };
+
+    for (abs_root, runs) in targets.iter().zip(&old_phase_runs) {
+        if !runs {
+            backfill(abs_root, &mut backfill_errors);
+            continue;
+        }
         let (report, embed_queue) = {
             let cat = ctx.catalog.lock();
             indexer::index_repo_sync(
@@ -798,27 +844,16 @@ pub async fn call(ctx: &ToolContext, args: Value) -> Result<Value> {
             }
         }
 
-        {
-            let cat = ctx.catalog.lock();
-            // Derive a git_root for git backfill from the abs_root path.
-            if let Err(e) = backfill_commits(&cat, abs_root) {
-                // F-5 fix: surface the failure instead of swallowing it. The
-                // backfill populates the `commits` table that `state_at(commit=)`
-                // depends on; silent failure produced the "commit not indexed"
-                // error that misleads callers into running reindex over and over.
-                let msg = format!("{}: {}", abs_root.display(), e);
-                tracing::warn!("backfill_commits failed for {}", msg);
-                backfill_errors.push(msg);
-            }
-        }
+        backfill(abs_root, &mut backfill_errors);
     }
 
     // Re-attach augmentation shape from committed sidecars. Runs after the walk, because
     // an artifact indexed for the first time in THIS call must be eligible — the fresh-clone
-    // case is exactly one where the row and its restore both land in the same reindex.
+    // case is exactly one where the row and its restore both land in the same reindex. A target
+    // whose old phase is skipped is not repaired: its rows are not kept.
     let (augmentations_restored, augmentation_restore_errors) = {
         let cat = ctx.catalog.lock();
-        restore_declared_augmentations(&cat, &targets)
+        restore_declared_augmentations(&cat, &old_phase_targets)
     };
 
     // Persist the durable half of the degraded signal. `embed_note` above is an
@@ -1011,6 +1046,10 @@ pub async fn call(ctx: &ToolContext, args: Value) -> Result<Value> {
         "skipped_roots": skipped_roots,
         "vectorless": total_vectorless,
         "vectorless_note": match total_vectorless {
+            None if want_embeddings && !old_phase_skipped.is_empty() => {
+                "not measured -- the old phase of the target(s) in `old_phase_skipped` did not run"
+                    .to_string()
+            }
             None => "not measured -- embeddings are disabled for this run".to_string(),
             Some(0) => "every indexed artifact has a vector".to_string(),
             Some(n) => format!(
@@ -1104,6 +1143,9 @@ pub async fn call(ctx: &ToolContext, args: Value) -> Result<Value> {
     });
     if let Some(report) = derived_embed {
         out["derived_embed"] = report;
+    }
+    if !old_phase_skipped.is_empty() {
+        out["old_phase_skipped"] = json!(old_phase_skipped);
     }
     Ok(out)
 }

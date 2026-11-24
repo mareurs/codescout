@@ -387,6 +387,59 @@ pub(crate) fn mixed_umbrella(files: &[(&str, &str)]) -> (TempDir, PathBuf, super
     (tmp, root, ctx)
 }
 
+/// A repository that has not opted in, `<temp dir>/sibling` with one document committed: the other
+/// member of a mixed umbrella ([`in_mixed_umbrella`]).
+pub(crate) fn sibling_repo() -> (TempDir, PathBuf) {
+    let tmp = tempfile::tempdir().unwrap();
+    let sibling = std::fs::canonicalize(tmp.path()).unwrap().join("sibling");
+    crate::librarian::derived::testkit::committed_checkout(
+        &sibling,
+        &[("docs/sibling.md", "# Sibling\n")],
+    );
+    (tmp, sibling)
+}
+
+/// [`derived_ctx`] in an umbrella `u` whose other member ([`sibling_repo`], in the returned temp
+/// dir) has not opted in, so the checkout's old-catalog rows are kept (E6b-R18), as in
+/// [`mixed_umbrella`]. The member is the main checkout of a linked-worktree `project`, else its git
+/// root.
+pub(crate) fn in_mixed_umbrella(
+    project: crate::librarian::current_project::CurrentProject,
+    rows: &[crate::librarian::catalog::artifact::ArtifactRow],
+) -> (TempDir, super::ToolContext) {
+    let (tmp, sibling) = sibling_repo();
+    let member = project
+        .main_root
+        .clone()
+        .unwrap_or_else(|| project.git_root.clone());
+    let project = crate::librarian::current_project::CurrentProject {
+        umbrella: Some("u".into()),
+        ..project
+    };
+    let cat = crate::librarian::catalog::Catalog::open_in_memory().unwrap();
+    for row in rows {
+        crate::librarian::catalog::artifact::upsert(&cat, row).unwrap();
+    }
+    let git_root = project.git_root.clone();
+    let ctx = super::TestToolContextBuilder::new(cat)
+        .with_root(crate::librarian::workspace::Root {
+            name: "r".into(),
+            path: git_root.clone(),
+        })
+        .with_umbrellas(vec![crate::librarian::workspace::Umbrella {
+            name: "u".into(),
+            members: vec![member, sibling],
+        }])
+        .with_current_project(std::sync::Arc::new(project))
+        .with_derived_reads()
+        .build();
+    assert!(
+        super::row_upkeep::old_rows_maintained(&ctx, &git_root),
+        "precondition: a mixed umbrella keeps the checkout's rows"
+    );
+    (tmp, ctx)
+}
+
 #[test]
 fn repo_with_worktree_gives_a_worktree_git_has_registered() {
     let (_tmp, main, worktree) = repo_with_worktree();

@@ -417,11 +417,16 @@ async fn a_derived_update_that_refuses_leaves_the_file_unchanged() {
 }
 
 /// Review Focus 5: a document `create` made (its row exists), a derived update of it, then the typed
-/// writes that still resolve through the old row: all work.
+/// writes that still resolve through the old row: all work. Its premise is a checkout whose rows are
+/// kept, so it runs in a mixed umbrella (Task 12; a stopped checkout's twin is
+/// `create_derived_tests::a_typed_write_after_a_rowless_create_rows_the_document_on_demand`).
 #[tokio::test]
 async fn a_typed_write_after_a_create_and_a_derived_update_still_resolves() {
-    let (_tmp, root) = opted_in(&[]);
-    let ctx = derived_ctx(plain(&root), &[]);
+    let (_tmp, root, ctx) = crate::librarian::tools::testfixture::mixed_umbrella(&[]);
+    assert!(
+        crate::librarian::tools::row_upkeep::old_rows_maintained(&ctx, &root),
+        "precondition: the checkout's rows are kept"
+    );
     for name in ["made", "other"] {
         Artifact
             .call(

@@ -1897,7 +1897,7 @@ mod tests {
         let root = std::fs::canonicalize(tmp.path()).unwrap().join("proj");
         std::fs::create_dir_all(root.join(".codescout")).unwrap();
         git2::Repository::init(&root).unwrap();
-        assemble(tmp, root, false).await
+        assemble(tmp, root, false, vec![]).await
     }
 
     /// [`fixture`] over a checkout that has opted in to the derived read (a committed root
@@ -1906,16 +1906,38 @@ mod tests {
     /// addresses the document (E4c-2).
     async fn derived_fixture() -> Fixture {
         let (tmp, root) = crate::librarian::derived::testkit::opted_in(&[]);
-        assemble(tmp, root, true).await
+        assemble(tmp, root, true, vec![]).await
     }
 
-    async fn assemble(tmp: TempDir, root: PathBuf, derived: bool) -> Fixture {
+    /// [`derived_fixture`] in an umbrella whose other member has not opted in, so the checkout's
+    /// old-catalog rows are kept (E6b-R18) and `create` rows its files.
+    async fn mixed_derived_fixture() -> Fixture {
+        let (tmp, root) = crate::librarian::derived::testkit::opted_in(&[]);
+        let sibling = std::fs::canonicalize(tmp.path()).unwrap().join("sibling");
+        crate::librarian::derived::testkit::committed_checkout(
+            &sibling,
+            &[("docs/sibling.md", "# Sibling\n")],
+        );
+        let umbrella = crate::librarian::workspace::Umbrella {
+            name: "u".into(),
+            members: vec![root.clone(), sibling],
+        };
+        assemble(tmp, root, true, vec![umbrella]).await
+    }
+
+    async fn assemble(
+        tmp: TempDir,
+        root: PathBuf,
+        derived: bool,
+        umbrellas: Vec<crate::librarian::workspace::Umbrella>,
+    ) -> Fixture {
         let store = Arc::new(InMemoryArtifactStore::default());
         let mut builder = TestToolContextBuilder::new(Catalog::open_in_memory().unwrap())
             .with_root(Root {
                 name: "r".into(),
                 path: root.clone(),
             })
+            .with_umbrellas(umbrellas)
             .with_embedding(Arc::new(EmbeddingService::new(Arc::new(UnitEmbedder))))
             .with_artifact_store(store.clone());
         if derived {
@@ -4477,10 +4499,12 @@ mod tests {
     /// semantic `find` is answered from the old catalog (items with `abs_path`, no `rel_path`)
     /// while the readme's `get` head carries `rel_path` and no `abs_path` (E4c2-R3). The
     /// repository-relative folder filter matches the old catalog's absolute paths, and the entries
-    /// are found.
+    /// are found. The old catalog holds the entries' rows only where rows are kept, so the checkout
+    /// is in a mixed umbrella (E6b Task 12); the stopped twin is
+    /// [`box_query_on_a_stopped_checkout_with_no_derived_vector_store_finds_no_row`].
     #[tokio::test]
     async fn box_query_on_the_derived_path_finds_its_entries() {
-        let fx = derived_fixture().await;
+        let fx = mixed_derived_fixture().await;
         make_box(&fx, "notes").await;
         make_box(&fx, "other").await;
         add(&fx, "notes", "Alpha one", "alpha\n").await;
@@ -4517,5 +4541,36 @@ mod tests {
                 .is_some_and(|p| p.starts_with(&format!("{}/", box_dir(&fx, "notes")))),
             "the entry's shown path is the item's abs_path: {answer}"
         );
+    }
+
+    /// The stopped twin of [`box_query_on_the_derived_path_finds_its_entries`] (E6b Task 12): on a
+    /// solo opted-in checkout `create` rows no entry, so a semantic `find` answered from the old
+    /// catalog (no derived vector store) holds none of them, and the query answers no entry, naming
+    /// the box. The derived semantic page serves such a checkout
+    /// ([`a_box_query_reads_derived_items_named_by_rel_path_and_key`]).
+    #[tokio::test]
+    async fn box_query_on_a_stopped_checkout_with_no_derived_vector_store_finds_no_row() {
+        let fx = derived_fixture().await;
+        make_box(&fx, "notes").await;
+        add(&fx, "notes", "Alpha one", "alpha\n").await;
+        embed_all(&fx).await;
+        let rows: i64 = fx
+            .lib
+            .catalog
+            .lock()
+            .conn
+            .query_row("SELECT count(*) FROM artifact", [], |r| r.get(0))
+            .unwrap();
+        assert_eq!(
+            rows, 0,
+            "precondition: the stopped checkout's creates wrote no row"
+        );
+
+        let answer = box_query(&door(&fx).await, "notes", "alpha", 10)
+            .await
+            .unwrap();
+
+        assert_eq!(answer["count"], json!(0), "{answer}");
+        assert!(answer.to_string().contains("`notes`"), "{answer}");
     }
 }
