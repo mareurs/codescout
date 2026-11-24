@@ -12,7 +12,7 @@ entry_prefix:
 - F
 - W
 snapshot_anchor: '| ID | Date | Severity | Category | Status | Title |'
-entry_high_water_F: 12
+entry_high_water_F: 13
 ---
 
 # Memory Architecture — Session Log
@@ -37,6 +37,7 @@ Frictions (F-N) and wins (W-N) of the work stream that designs where memories li
 | F-10 | 2026-11-23 | high | measurement | open | **S1 ran: the pass rule holds, but 20 of the 44 missed pairs reach no entry, and the plan was wrong in four places** |
 | F-11 | 2026-11-23 | med | plan-drift | fixed-verified | **B6 as planned compares paths and thresholds a meaning layer that is blind to today's entries: built as a target check plus a words hint** |
 | F-12 | 2026-11-23 | med | measurement | open | **Task A3 measured: title words and title embeddings do not separate duplicates from neighbours; the first 200 characters of the body help** |
+| F-13 | 2026-11-24 | high | measurement | open | **S2 replayed before the build: delivery at the path reaches 8.7% of (session, agent) pairs, the pass rule cannot fail, and reach is the open question** |
 
 ## Wins Index
 
@@ -327,6 +328,37 @@ The project model beats MiniLM, and a short body helps most. A longer body does 
 **Round 4, held-out (thresholds fixed before labelling: 0.62 and 0.78 on CodeRankEmbed title + 200 body characters).** 77 pairs not used before, labelled by three Opus subagents from the bodies: 2 `same`, 11 `related`, 64 `distinct`. By stratum: 8 pairs at >= 0.78 gave 1 `same` and 3 `related`; 30 pairs in 0.62..0.78 (sampled from 423) gave 1 `same` and 6 `related`; 25 pairs in 0.45..0.62 (sampled from 39,547), 4 pairs that only the words rule flags and 10 controls were all `distinct`. So at >= 0.62 the precision for `same` is 2 of 38 (0.05), and 11 of 38 (0.29) for `same` or `related`. Round 3 reported 0.67 at 0.78: that was tuned in-sample on 12 positives and does not hold. The held-out pool is also harder than round 2: round 2 had taken the top 69 pairs, so the obvious duplicates were already used. The bodies of the `distinct` high scorers show the pattern again: different mutations of one review (pairs 60, 64), different leases of one pool (51), a proposal and the decision that adopts it (41, `related`).
 
 **Decision for the plan (final for A3):** the words hint stays as built, capped at 3, with no refusal. No similarity threshold, word or embedding, refuses or auto-edits an add. The embedding signal finds neighbours that a reader of the new entry should open (29% `same` or `related` at >= 0.62), not duplicates (5%). If it is built, it is a `related` hint only and needs the llama-server at add time. Files: `a3v3_*` in the session scratchpad. Files: `a3v2_*.json` and `a3_*.py` in the session scratchpad, which a reboot clears; the pair list and labels belong in a `debug` box entry if the work continues.
+
+## F-13 — S2 replayed before the build: delivery at the path reaches 8.7% of (session, agent) pairs, the pass rule cannot fail, and reach is the open question
+
+**Observed:** A replay of the S2 rule over `.codescout/usage.db` (216,692 rows with a session, 2026-10-26 to 2026-11-24; 1,168 (session, agent) pairs, 952 of them subagents). The rule: a codescout call whose `path` or `file_path` argument names a file that a `laws` entry anchors gets one line (`- [[key]] title`) per entry, once per pair, plus one header line per file. The `laws` box as it is today: 19 entries, all `in-force`; 9 have anchors, on 15 files; 10 have none.
+
+| Measure | Today's anchors | Anchored also at the files the entry names |
+|---|---|---|
+| Pairs that receive at least one line | 102 of 1,168 (8.7%) | 160 (13.7%) |
+| Bytes per pair, average (max) | 27 (918) | 44 (1,131) |
+| Pairs that edit any file / a `laws`-anchored file | 515 / 34 | 515 / 54 |
+| (pair, anchoring entry) at an edit | 46 | 75 |
+| delivered before the first edit / only in the edit's answer | 38 / 8 | 66 / 9 |
+
+The what-if column adds 13 anchors to 5 entries, each a file that the entry's body already names (`s2_named_files.json`).
+
+**What follows for S2:**
+- The ADR pass rule ("delivered or read" rises from 9.4% to at least 50% of the combinations) cannot fail. An edit call carries its own path, so every (pair, anchoring entry) combination at an edit is delivered by construction: 46 of 46. The informative part is the order: 38 of 46 (83%) arrive at a read before the edit, and 8 arrive in the edit's answer, after the change.
+- The byte rule holds by a wide margin: 27 B per pair on average against the 2 KB limit.
+- Reach is small. Only 34 of the 515 pairs that edit a file edit one that a `laws` entry anchors; the baseline of F-3 had 164 such pairs on the topic anchors. Five anchor files are archived issues with 0 calls in the window.
+- The 8 paths of the S1 reach gap carry 1,351 calls (`src/lsp/client.rs` 373, `src/util/path_security.rs` 352, `CLAUDE.md` 233, `Cargo.toml` 161, `src/memory/anchors.rs` 72, `src/librarian/catalog/audit/mod.rs` 56, `.codescout/system-prompt.md` 52, `src/tools/mod.rs` 52). No `laws` entry anchors any of them, and no entry body names any of them.
+
+**Code facts for the build (read 2026-11-24):**
+- The place: a post-phase engine like `emit_operator_rules` (`src/engines/emitters.rs`), which appends `trailing_block`s and records each delivery in the `GuideLedger`. `call_tool_inner` only wraps the dispatch; the fan-out runs in `Tool::call_content` (`src/tools/core/types.rs`), which already reads `input.get("path")` before `self.call` consumes the input (`write_path`).
+- A subagent has its own ledger: `adopt_request_conversation` (`src/server.rs`) keys it by the stamped principal `<session_id>/<agent_id>`, so a line delivered to the parent is still delivered to its subagent. Without the companion stamp, parent and subagent share one ledger.
+- The lookup: `open_box` (`src/memory/intent/boxes.rs`) reads a box from its folder through `load_collection_lenient` and `lifecycle::listing::rows`; each row has `meta.anchors` and `live`. The engines are sync and run under the ledger lock, so the lookup must run before the lock.
+
+**Blind spots:** the replay sees codescout calls only. A native `Read` or `Edit`, and a `run_command` that reads a file, carry no path that the server sees. A pair is counted from its first call, with no minimum of calls. The `laws` entries are one day old, so no pair in the window could read them by name: the replay measures delivery, not use.
+
+**Re-run:** `python3 -I docs/research/data/2026-11-24-s2-delivery-replay/s2_replay.py <repo root> [s2_named_files.json]`.
+
+**Valid:** dated 2026-11-24
 
 ## Template for new entries
 
