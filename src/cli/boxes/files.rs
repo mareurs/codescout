@@ -17,25 +17,44 @@ use crate::memory::intent::boxes::LinkedWorktree;
 /// The line that keeps the `.hidden/` folders of every box out of a commit.
 const HIDDEN_LINE: &str = ".hidden/";
 
+/// What the answer says when a call added [`HIDDEN_LINE`] to `.gitignore`.
+const HIDDEN_ADDED: &str =
+    "added the line .hidden/ to .gitignore: the local files of a box are never committed";
+
 /// Whether git ignores the `.hidden/` folder of the collection at `collection_dir` (relative to
 /// `root`). Git decides, so a pattern written another way (`**/.hidden`) counts; a git that cannot
 /// run answers false.
 pub(super) fn hidden_is_ignored(root: &Path, collection_dir: &str) -> bool {
+    ignore_verdict(root, collection_dir).unwrap_or(false)
+}
+
+/// What `git check-ignore` says of a path below the `.hidden/` folder of `collection_dir`: ignored
+/// or not, or why git gave no verdict (it could not start, or failed).
+fn ignore_verdict(root: &Path, collection_dir: &str) -> Result<bool, String> {
     let dir = collection_dir.trim_matches('/');
     let probe = if dir.is_empty() {
         format!("{HIDDEN_LINE}probe")
     } else {
         format!("{dir}/{HIDDEN_LINE}probe")
     };
-    git(root)
+    let out = git(root)
         .args(["check-ignore", "-q", "--", &probe])
         .output()
-        .is_ok_and(|out| out.status.success())
+        .map_err(|e| e.to_string())?;
+    match out.status.code() {
+        Some(0) => Ok(true),
+        Some(1) => Ok(false),
+        _ => Err(format!(
+            "git check-ignore failed: {}",
+            String::from_utf8_lossy(&out.stderr).trim()
+        )),
+    }
 }
 
 /// Make sure git ignores the `.hidden/` folder of the collection at `collection_dir`. `Ok(true)`:
 /// the line `.hidden/` was appended to `<root>/.gitignore` (the file is created when absent, and a
-/// newline goes first when it does not end in one); `Ok(false)`: git already ignores the folder.
+/// newline goes first when it does not end in one); `Ok(false)`: git already ignores the folder, or
+/// the file holds the line already (then another one would change nothing: something overrides it).
 /// The line goes last, so it wins over a `!.hidden/` before it.
 pub(super) fn ensure_hidden_ignored(root: &Path, collection_dir: &str) -> std::io::Result<bool> {
     if hidden_is_ignored(root, collection_dir) {
@@ -47,6 +66,12 @@ pub(super) fn ensure_hidden_ignored(root: &Path, collection_dir: &str) -> std::i
         Err(e) if e.kind() == std::io::ErrorKind::NotFound => Vec::new(),
         Err(e) => return Err(e),
     };
+    if String::from_utf8_lossy(&existing)
+        .lines()
+        .any(|l| l.trim() == HIDDEN_LINE)
+    {
+        return Ok(false);
+    }
     let mut add = Vec::new();
     if !existing.is_empty() && !existing.ends_with(b"\n") {
         add.push(b'\n');
@@ -79,16 +104,9 @@ pub(super) struct Attached {
 /// path, a folder, a link to a folder, and two sources of one file name with other bytes are
 /// refused, naming them. A source given twice, or two of one name and the same bytes, is taken once.
 pub(super) fn check_sources(root: &Path, sources: &[String]) -> Result<Vec<PathBuf>, Refusal> {
-    let cwd = std::env::current_dir().ok();
     let mut taken: Vec<(&str, PathBuf)> = Vec::new();
     for raw in sources {
-        let given = Path::new(raw);
-        let exists = |p: &Path| std::fs::symlink_metadata(p).is_ok();
-        let path = match &cwd {
-            _ if given.is_absolute() => given.to_path_buf(),
-            Some(cwd) if exists(&cwd.join(given)) || !exists(&root.join(given)) => cwd.join(given),
-            _ => root.join(given),
-        };
+        let (path, _) = resolve_source(root, raw);
         let cannot = |why: String| Refusal::new(format!("cannot attach {raw}: {why}"));
         let meta = std::fs::metadata(&path).map_err(|e| {
             cannot(if e.kind() == std::io::ErrorKind::NotFound {
@@ -250,13 +268,7 @@ pub(super) fn attach_lines(attached: &[Attached]) -> Vec<String> {
 pub(super) fn ignore_hidden(root: &Path, collection_dir: &str) -> (bool, Option<String>) {
     match ensure_hidden_ignored(root, collection_dir) {
         // A `.gitignore` in a subfolder can override the line of the root one.
-        Ok(true) if hidden_is_ignored(root, collection_dir) => (
-            true,
-            Some(
-                "added the line .hidden/ to .gitignore: the local files of a box are never committed"
-                    .to_string(),
-            ),
-        ),
+        Ok(true) if hidden_is_ignored(root, collection_dir) => (true, Some(HIDDEN_ADDED.to_string())),
         Ok(true) => (
             true,
             Some(format!(
@@ -291,39 +303,152 @@ pub(super) fn hidden_in_worktree(key: &str, wt: &LinkedWorktree) -> Refusal {
     }
 }
 
+/// With `--hidden`, before anything is filed: make git ignore the `.hidden/` folder of the box at
+/// `collection_dir` ([`ensure_hidden_ignored`]), then ask git again. `Ok(true)` when this call added
+/// the line to `.gitignore`. The refusal says why git would still see the files (the line cannot be
+/// written, git cannot run, or a `!` line overrides it) and what to do.
+pub(super) fn prepare_hidden(root: &Path, collection_dir: &str) -> Result<bool, Refusal> {
+    let dir = collection_dir.trim_matches('/');
+    let folder = if dir.is_empty() {
+        HIDDEN_LINE.to_string()
+    } else {
+        format!("{dir}/{HIDDEN_LINE}")
+    };
+    let appended = ensure_hidden_ignored(root, collection_dir).map_err(|e| Refusal {
+        reason: format!(
+            "`--hidden` keeps a file out of git, and the line .hidden/ could not be added to \
+             .gitignore: {e}; nothing is filed"
+        ),
+        hint: Some(
+            "make .gitignore writable, or attach without --hidden to commit the file".to_string(),
+        ),
+    })?;
+    let (cause, remedy) = match ignore_verdict(root, collection_dir) {
+        Ok(true) => return Ok(appended),
+        Ok(false) => (
+            override_of(root, dir),
+            "remove that override, or attach without --hidden to commit the file",
+        ),
+        Err(why) => (
+            format!("git could not be run ({why})"),
+            "run it where git works, or attach without --hidden to commit the file",
+        ),
+    };
+    let mut hint = remedy.to_string();
+    if appended {
+        hint.push_str("\nthis call added the line .hidden/ to .gitignore; it stays there");
+    }
+    Err(Refusal {
+        reason: format!(
+            "`--hidden` keeps a file out of git, and git would not ignore {folder}: {cause}; \
+             nothing is filed"
+        ),
+        hint: Some(hint),
+    })
+}
+
+/// What overrides the line `.hidden/` for the box folder `dir`: the `.gitignore` nearest to it, on
+/// the way from the root, that has a `!` line naming `.hidden`.
+fn override_of(root: &Path, dir: &str) -> String {
+    let mut at = String::new();
+    let mut found = None;
+    for part in std::iter::once("").chain(dir.split('/').filter(|p| !p.is_empty())) {
+        if !part.is_empty() {
+            if !at.is_empty() {
+                at.push('/');
+            }
+            at.push_str(part);
+        }
+        let rel = if at.is_empty() {
+            ".gitignore".to_string()
+        } else {
+            format!("{at}/.gitignore")
+        };
+        let negates = std::fs::read_to_string(root.join(&rel)).is_ok_and(|text| {
+            text.lines().any(|l| {
+                let l = l.trim();
+                l.starts_with('!') && l.contains(".hidden")
+            })
+        });
+        if negates {
+            found = Some(rel);
+        }
+    }
+    match found {
+        Some(rel) => format!("{rel} has a `!` line for .hidden, which overrides the line .hidden/"),
+        None => "a .gitignore in a subfolder, or .git/info/exclude, overrides the line .hidden/"
+            .to_string(),
+    }
+}
+
+/// Where the source `raw` is read from: absolute as given, else relative to the current folder,
+/// or to `root` when only there it exists (`true`).
+fn resolve_source(root: &Path, raw: &str) -> (PathBuf, bool) {
+    let given = Path::new(raw);
+    if given.is_absolute() {
+        return (given.to_path_buf(), false);
+    }
+    let exists = |p: &Path| std::fs::symlink_metadata(p).is_ok();
+    match std::env::current_dir() {
+        Ok(cwd) if exists(&cwd.join(given)) || !exists(&root.join(given)) => {
+            (cwd.join(given), false)
+        }
+        _ => (root.join(given), true),
+    }
+}
+
+/// One note for each relative source that [`check_sources`] read from `root` and not from the
+/// current folder, saying how it understood the path.
+pub(super) fn root_relative_notes(root: &Path, sources: &[String]) -> Vec<String> {
+    let mut notes: Vec<String> = Vec::new();
+    for raw in sources {
+        let (path, from_root) = resolve_source(root, raw);
+        let note = format!(
+            "understood {raw} as {} (relative to the project root)",
+            crate::util::fs::to_forward_slash(&path)
+        );
+        if from_root && !notes.contains(&note) {
+            notes.push(note);
+        }
+    }
+    notes
+}
+
 /// What `add --attach` did beside the entry it filed.
 pub(super) struct AttachStep {
     pub attached: Vec<Attached>,
-    /// `.gitignore` gained the line `.hidden/`.
+    /// `.gitignore` gained the line `.hidden/` ([`prepare_hidden`], before the entry was filed).
     pub gitignore: bool,
-    /// What happened to the `.gitignore` line, when something did ([`ignore_hidden`]).
-    pub note: Option<String>,
     /// Why no file is attached: the copy was refused after the entry was filed.
     pub failed: Option<Refusal>,
 }
 
-/// Attach `sources` to the entry `entry_key` of the box folder `collection_dir`: with `hidden`,
-/// first make git ignore `.hidden/` ([`ignore_hidden`]), then copy ([`attach`]).
+/// Attach `sources` to the entry `entry_key` of the box folder `collection_dir` ([`attach`]).
+/// `gitignore` says whether [`prepare_hidden`] added the `.gitignore` line for this call. A hidden
+/// copy runs only while git ignores the folder.
 pub(super) fn attach_step(
     root: &Path,
     collection_dir: &str,
     entry_key: &str,
     sources: &[PathBuf],
     hidden: bool,
+    gitignore: bool,
 ) -> AttachStep {
-    let (gitignore, note) = if hidden {
-        ignore_hidden(root, collection_dir)
+    let copied = if hidden && !hidden_is_ignored(root, collection_dir) {
+        Err(Refusal::new(format!(
+            "git does not ignore {}/{HIDDEN_LINE}, so no hidden file is copied",
+            collection_dir.trim_matches('/')
+        )))
     } else {
-        (false, None)
+        attach(root, collection_dir, entry_key, sources, hidden)
     };
-    let (attached, failed) = match attach(root, collection_dir, entry_key, sources, hidden) {
+    let (attached, failed) = match copied {
         Ok(attached) => (attached, None),
         Err(r) => (Vec::new(), Some(r)),
     };
     AttachStep {
         attached,
         gitignore,
-        note,
         failed,
     }
 }
@@ -364,15 +489,14 @@ impl AttachStep {
             fields.insert("files_commit".into(), json!(line.as_ref().ok()));
             lines.push(line.unwrap_or_else(|why| why));
         }
-        if let Some(note) = &self.note {
-            lines.push(note.clone());
-            let mut gitignore = json!({"path": ".gitignore", "note": note});
-            if self.gitignore {
-                let line = commit_line(key, "ignore", ".hidden/", &[".gitignore"]);
-                gitignore["commit"] = json!(line.as_ref().ok());
-                lines.push(line.unwrap_or_else(|why| why));
-            }
-            fields.insert("gitignore".into(), gitignore);
+        if self.gitignore {
+            lines.push(HIDDEN_ADDED.to_string());
+            let line = commit_line(key, "ignore", ".hidden/", &[".gitignore"]);
+            fields.insert(
+                "gitignore".into(),
+                json!({"path": ".gitignore", "note": HIDDEN_ADDED, "commit": line.as_ref().ok()}),
+            );
+            lines.push(line.unwrap_or_else(|why| why));
         }
         (lines, fields)
     }
@@ -655,7 +779,57 @@ mod tests {
     fn a_relative_source_is_read_from_the_root_when_the_current_folder_lacks_it() {
         let root = tempfile::tempdir().unwrap();
         std::fs::write(root.path().join("only-at-root-7f3a.txt"), "r").unwrap();
-        let paths = check_sources(root.path(), &["only-at-root-7f3a.txt".to_string()]).unwrap();
+        let raw = ["only-at-root-7f3a.txt".to_string()];
+        let paths = check_sources(root.path(), &raw).unwrap();
         assert_eq!(paths, [root.path().join("only-at-root-7f3a.txt")]);
+        // The answer says how it read the path, once per path.
+        let twice = [raw[0].clone(), raw[0].clone()];
+        assert_eq!(
+            root_relative_notes(root.path(), &twice),
+            [format!(
+                "understood only-at-root-7f3a.txt as {} (relative to the project root)",
+                crate::util::fs::to_forward_slash(&root.path().join("only-at-root-7f3a.txt"))
+            )]
+        );
+        // An absolute path, or one the current folder holds, needs no note.
+        let abs = [paths[0].to_string_lossy().into_owned()];
+        assert!(root_relative_notes(root.path(), &abs).is_empty());
+        assert!(root_relative_notes(root.path(), &["Cargo.toml".to_string()]).is_empty());
+    }
+
+    #[test]
+    fn ensure_adds_no_second_line_when_a_subfolder_overrides_it() {
+        let d = repo();
+        std::fs::create_dir_all(d.path().join("docs")).unwrap();
+        std::fs::write(d.path().join("docs/.gitignore"), "!.hidden/\n").unwrap();
+        assert!(ensure_hidden_ignored(d.path(), DIR).unwrap());
+        assert!(!ensure_hidden_ignored(d.path(), DIR).unwrap());
+        assert_eq!(ignore_of(&d), ".hidden/\n", "one line, however many calls");
+        assert!(!hidden_is_ignored(d.path(), DIR));
+    }
+
+    #[test]
+    fn prepare_hidden_refuses_when_git_would_still_see_the_folder_and_names_the_override() {
+        let d = repo();
+        std::fs::create_dir_all(d.path().join("docs")).unwrap();
+        std::fs::write(d.path().join("docs/.gitignore"), "!.hidden/\n").unwrap();
+        let why = prepare_hidden(d.path(), DIR).unwrap_err();
+        assert!(why.reason.contains("docs/.gitignore"), "{why:?}");
+        assert!(why.reason.contains(&format!("{DIR}/.hidden/")), "{why:?}");
+        let hint = why.hint.clone().unwrap();
+        assert!(hint.contains("without --hidden"), "{hint}");
+        assert!(
+            hint.contains("this call added the line .hidden/ to .gitignore"),
+            "{hint}"
+        );
+        // The line is there now: a second refusal says nothing of an added line.
+        let again = prepare_hidden(d.path(), DIR).unwrap_err();
+        assert!(
+            !again.hint.clone().unwrap().contains("this call added"),
+            "{again:?}"
+        );
+        // With the override gone it passes, and adds nothing.
+        std::fs::remove_file(d.path().join("docs/.gitignore")).unwrap();
+        assert!(!prepare_hidden(d.path(), DIR).unwrap());
     }
 }

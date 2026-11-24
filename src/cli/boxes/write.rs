@@ -579,6 +579,7 @@ fn parse(
     if !a.attach.is_empty() {
         entry.attach = super::files::check_sources(root, &a.attach)?;
         entry.hidden = a.hidden;
+        notes.extend(super::files::root_relative_notes(root, &a.attach));
     }
     Ok(entry)
 }
@@ -947,6 +948,14 @@ async fn file(
         }
         Err(_) => None,
     };
+    // `--hidden` needs git to ignore the box's `.hidden/`: settled before anything is filed.
+    let mut gitignore_added = false;
+    if let (true, Some((dir, _, _))) = (entry.hidden, &plan) {
+        match super::files::prepare_hidden(root, dir) {
+            Ok(added) => gitignore_added = added,
+            Err(r) => return refused(json, &r),
+        }
+    }
     // A memory takes its kind and its first status from the readme: a box without the kind is
     // set up here, and the answer names the change.
     let mut entry = entry.clone();
@@ -1050,7 +1059,14 @@ async fn file(
             || rel.rsplit_once('/').map_or("", |(d, _)| d).to_string(),
             |(dir, _, _)| dir.clone(),
         );
-        super::files::attach_step(root, &dir, &entry_key, &entry.attach, entry.hidden)
+        super::files::attach_step(
+            root,
+            &dir,
+            &entry_key,
+            &entry.attach,
+            entry.hidden,
+            gitignore_added,
+        )
     });
     let mut created_rels = vec![rel.clone()];
     created_rels.extend(children.iter().map(|(_, rel)| rel.clone()));
@@ -3649,6 +3665,183 @@ mod tests {
             git(r.path(), &["show", "--name-only", "--format=", "HEAD"]),
             NEW_ENTRY,
             "the entry is filed and committed without the file"
+        );
+    }
+
+    /// The box `k` in a repository whose `docs/.gitignore` says `!.hidden/`, which overrides the root
+    /// line, with the readme `commit:` mode `mode` (`None`: never), all committed.
+    fn box_under_an_override(mode: Option<&str>) -> Repo {
+        let r = box_k(&["finding"], false);
+        r.write(
+            "docs/trackers/ledgers/k/readme.md",
+            &format!(
+                "---\ntitle: K\nentry_kinds: [finding]\nstatuses: {{open: open, blocked: blocked, done: terminal}}\ninitial_status: open\n{}---\nThe readme body.\n",
+                mode.map(|m| format!("commit: {m}\n")).unwrap_or_default()
+            ),
+        );
+        r.write("docs/.gitignore", "!.hidden/\n");
+        no_global_excludes(&r);
+        committed(&r);
+        r
+    }
+
+    // mutation: copy into a `.hidden/` git does not ignore, or append the line on every call.
+    #[tokio::test]
+    async fn a_hidden_attach_that_git_would_still_see_is_refused_before_anything_is_filed() {
+        for mode in [Some("new-entries"), Some("batched"), None] {
+            let r = box_under_an_override(mode);
+            let head = git(r.path(), &["rev-parse", "HEAD"]);
+            let (_d, src) = outside_file("scan.pdf", "secret");
+            let door = FakeDoor::new(&r);
+            for attempt in 0..2 {
+                let (out, notes) = add_as(
+                    &door,
+                    &rec("s1"),
+                    &[
+                        "--title",
+                        "Cache policy",
+                        "--text",
+                        "body",
+                        "-",
+                        "--attach",
+                        &src,
+                        "--hidden",
+                    ],
+                    "b\n",
+                    false,
+                )
+                .await;
+                assert_eq!(out.code, 2, "{mode:?} {out:?} {notes}");
+                assert!(out.stdout.starts_with("NOT DONE — "), "{}", out.stdout);
+                assert!(out.stdout.contains("docs/.gitignore"), "{}", out.stdout);
+                assert_eq!(
+                    out.stdout
+                        .contains("this call added the line .hidden/ to .gitignore"),
+                    attempt == 0,
+                    "{}",
+                    out.stdout
+                );
+            }
+            assert!(door.calls().is_empty(), "{mode:?}: {:?}", door.calls());
+            assert!(
+                !r.path().join("docs/trackers/ledgers/k/.hidden").exists(),
+                "{mode:?}: no .hidden folder"
+            );
+            assert_eq!(files_of_box_k(&r), ["readme.md"], "{mode:?}");
+            assert_eq!(
+                std::fs::read_to_string(r.path().join(".gitignore")).unwrap(),
+                ".hidden/\n",
+                "{mode:?}: one line after two attempts"
+            );
+            assert_eq!(git(r.path(), &["rev-parse", "HEAD"]), head, "{mode:?}");
+            assert!(records_or_none(r.path()).is_empty(), "{mode:?}");
+        }
+    }
+
+    /// Every record of the checkout at `root`, or none when no record was ever written.
+    fn records_or_none(root: &Path) -> Vec<BatchRecord> {
+        match batch::read_records(root) {
+            Ok(set) => set.by_session.into_values().flatten().collect(),
+            Err(_) => Vec::new(),
+        }
+    }
+
+    // mutation: copy the hidden file when the line cannot be written.
+    #[cfg(unix)]
+    #[tokio::test]
+    async fn a_hidden_attach_whose_gitignore_cannot_be_written_is_refused_naming_the_error() {
+        use std::os::unix::fs::PermissionsExt;
+        let r = box_k(&["finding"], true);
+        r.write(".gitignore", "target\n");
+        no_global_excludes(&r);
+        committed(&r);
+        let gitignore = r.path().join(".gitignore");
+        std::fs::set_permissions(&gitignore, std::fs::Permissions::from_mode(0o444)).unwrap();
+        let (_d, src) = outside_file("scan.pdf", "secret");
+        let door = FakeDoor::new(&r);
+        let (out, notes) = add_through(
+            &door,
+            &[
+                "--title",
+                "Cache policy",
+                "--text",
+                "body",
+                "-",
+                "--attach",
+                &src,
+                "--hidden",
+            ],
+            "b\n",
+            false,
+        )
+        .await;
+        std::fs::set_permissions(&gitignore, std::fs::Permissions::from_mode(0o644)).unwrap();
+        assert_eq!(out.code, 2, "{out:?} {notes}");
+        assert!(
+            out.stdout.contains("could not be added to .gitignore"),
+            "{}",
+            out.stdout
+        );
+        assert!(out.stdout.contains("ermission denied"), "{}", out.stdout);
+        assert!(door.calls().is_empty(), "{:?}", door.calls());
+        assert_eq!(std::fs::read_to_string(&gitignore).unwrap(), "target\n");
+    }
+
+    #[tokio::test]
+    async fn a_committed_attach_under_an_override_of_hidden_still_works() {
+        let r = box_under_an_override(Some("new-entries"));
+        let (_d, src) = outside_file("a.pdf", "A");
+        let door = FakeDoor::new(&r);
+        let (out, notes) = add_through(
+            &door,
+            &[
+                "--title",
+                "Cache policy",
+                "--text",
+                "body",
+                "-",
+                "--attach",
+                &src,
+            ],
+            "b\n",
+            false,
+        )
+        .await;
+        assert_eq!(out.code, 0, "{out:?} {notes}");
+        let file = k_file("files", CACHE_KEY, "a.pdf");
+        assert_eq!(
+            git(r.path(), &["show", "--name-only", "--format=", "HEAD"]),
+            format!("{NEW_ENTRY}\n{file}")
+        );
+        assert!(!r.path().join(".gitignore").exists(), "no line is needed");
+    }
+
+    #[test]
+    fn a_source_found_only_at_the_root_is_said_in_one_note() {
+        let r = Repo::new();
+        std::fs::write(r.path().join("only-at-root-9c1e.txt"), "r").unwrap();
+        let mut notes = Vec::new();
+        let entry = parse(
+            r.path(),
+            &strings(&[
+                "--title",
+                "T",
+                "--text",
+                "body",
+                "-",
+                "--attach",
+                "only-at-root-9c1e.txt",
+            ]),
+            &mut "b\n".as_bytes(),
+            &mut notes,
+        )
+        .unwrap();
+        assert_eq!(entry.attach, [r.path().join("only-at-root-9c1e.txt")]);
+        assert_eq!(notes.len(), 1, "{notes:?}");
+        assert!(
+            notes[0].starts_with("understood only-at-root-9c1e.txt as ")
+                && notes[0].ends_with("(relative to the project root)"),
+            "{notes:?}"
         );
     }
 
