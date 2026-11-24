@@ -148,3 +148,72 @@ def test_a_decision_header_names_the_lines_adr_requires(load):
         "decision (1) — adr needs a **Scope:** line and an **Unanchored:** line; "
         "check with codescout box adr check"
     )
+
+
+def test_a_terminal_entry_is_neither_counted_nor_listed(load):
+    verb, _ = load()
+    entries = [entry("note", status=s, key=f"k-{s}") for s in ("done", "promoted", "dropped")]
+    entries.append(entry("note", key="k-open"))
+    lines = verb.sweep_lines(BOX, entries)
+    assert lines[0] == f"1 open in {BOX}:"
+    assert [l for l in lines if "close" in l] == [f"  codescout box {BOX} close k-open done  # T"]
+    assert not any("k-done" in l or "k-promoted" in l or "k-dropped" in l for l in lines)
+
+
+def test_a_status_the_readme_does_not_declare_is_named_not_placed(load):
+    verb, _ = load()
+    lines = verb.sweep_lines(BOX, [entry("note", status="blocked", title="stuck")])
+    assert lines == [
+        f"nothing open in {BOX}, but end will refuse:",
+        "stuck (1) — end refuses a status the readme does not declare",
+        f"  # stuck (status blocked; close it: codescout box {BOX} close {KEY} done|dropped)",
+    ]
+
+
+def test_an_open_entry_and_a_stuck_one_are_both_printed(load):
+    verb, _ = load()
+    lines = verb.sweep_lines(
+        BOX, [entry("note", status="blocked", key="k-b"), entry("bug", key="k-o")]
+    )
+    assert lines[0] == f"1 open in {BOX}:"
+    assert lines.index("bug (1)") < lines.index(
+        "stuck (1) — end refuses a status the readme does not declare"
+    )
+
+
+def test_a_file_the_core_cannot_judge_is_named(load):
+    verb, _ = load()
+    lines = verb.sweep_lines(
+        BOX,
+        [],
+        unjudged=[("docs/x/broken.md", "does not parse as an entry"), ("docs/x/b.md", "bad bytes")],
+    )
+    assert lines == [
+        f"nothing open in {BOX}, but end will refuse:",
+        "unjudged (2) — end refuses a file it cannot read as an entry",
+        "  # docs/x/broken.md (does not parse as an entry)",
+        "  # docs/x/b.md (bad bytes)",
+    ]
+
+
+def test_the_verb_names_the_unparsed_and_unread_files_the_core_reports(load, capsys, monkeypatch):
+    monkeypatch.delenv("CODESCOUT_PROJECT", raising=False)
+    verb, _ = load(
+        answer={
+            "entries": [],
+            "unparsed": ["a.md"],
+            "unread": [{"path": "b.md", "reason": "bad"}],
+        }
+    )
+    assert verb.main([]) == 0
+    out = capsys.readouterr().out
+    assert "  # a.md (does not parse as an entry)" in out
+    assert "  # b.md (bad)" in out
+
+
+def test_an_argument_is_refused_and_nothing_is_read(load, capsys):
+    verb, fake = load(answer={"entries": []})
+    assert verb.main(["--all"]) == 2
+    out = capsys.readouterr().out
+    assert out.startswith("NOT DONE — ") and "--all" in out
+    assert fake.calls == []

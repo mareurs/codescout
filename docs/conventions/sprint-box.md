@@ -33,6 +33,8 @@ A heavy plan, run with subagents over many tasks, produces details that are true
 
 The table lives in `.codescout/box/templates/sprint/sweep.py` (`COMMANDS`); a new destination is one line there.
 
+`sweep` also prints what `end` will refuse, after the open entries. `stuck` is an entry whose status the readme does not declare (a hand edit such as `blocked`): close it with the `close` line it prints. `unjudged` is a file the core cannot read as an entry: fix or remove the file. With no open entry and one of these, the first line is `nothing open in <box>, but end will refuse:`. `sweep` takes no argument and refuses one.
+
 ## What the destinations accept
 
 Checked on 2026-11-24: each command that `sweep` prints was run against a clone of this repository, one entry of each kind. All six were accepted, and each printed the `git add` and `git commit` lines to run. Notes:
