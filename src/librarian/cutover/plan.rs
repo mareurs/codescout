@@ -1671,6 +1671,80 @@ mod tests {
         );
     }
 
+    /// One tree with every kind of fact the export writes, committed and planned again: params
+    /// entries (a section and a fields block), a note on a box entry, a manual link, a write cite, a
+    /// file code names, an mdBook page that takes a note and keeps its old forms, and old citation
+    /// forms in prose. The second plan writes nothing and moves nothing (Review Focus 5).
+    #[test]
+    fn the_plan_of_a_tree_with_every_kind_of_fact_is_a_fixed_point() {
+        const LEDGER: &str = "---\nkind: tracker\nentry_prefix: F\n---\n\n# L\n\n## F-1 \u{2014} one\n\nbody one\n\n## F-9 \u{2014} nine\n\nbody nine\n";
+        const ENTRY: &str = "docs/trackers/ledgers/r/2026-10-01-a-finding.md";
+        const PAGE_MD: &str = "# Page\n\nsee F-9.\n";
+        let files: [(&str, &[u8]); 9] = [
+            ("docs/ledger.md", LEDGER.as_bytes()),
+            ("docs/other.md", OTHER_MD.as_bytes()),
+            (ENTRY, BOX_ENTRY_MD.as_bytes()),
+            ("docs/n.md", SINGLE_WRITER_MD.as_bytes()),
+            ("docs/t.md", b"# T\n\nsee F-9.\n"),
+            CODE_NAMES_T,
+            ("docs/manual/book.toml", b"[book]\nsrc = \"src\"\n"),
+            ("docs/manual/src/p.md", PAGE_MD.as_bytes()),
+            ("docs/b.md", b"# B\n\nalso F-9.\n"),
+        ];
+        let (first, second) = plan_commit_and_replan(&files, |cat, root| {
+            let slug = add_doc(cat, root, "led", "docs/ledger.md");
+            add_doc(cat, root, OTHER_ID, "docs/other.md");
+            add_doc(cat, root, "ent", ENTRY);
+            add_doc(cat, root, "nn", "docs/n.md");
+            add_doc(cat, root, "pg", "docs/manual/src/p.md");
+            add_augmentation(
+                cat,
+                "led",
+                r#"{"entries":[{"id":"F-1","next":"ship it"},{"id":"F-2","title":"two"}]}"#,
+                Some("entries"),
+            );
+            write_cite(cat, &slug, "F-1", OTHER_ID);
+            add_event(cat, "e-ent", "ent", "note", r#"{"text":"wait for F-9"}"#);
+            add_event(cat, "e-pg", "pg", "note", r#"{"text":"wait for F-9"}"#);
+            add_link(cat, "nn", OTHER_ID, "depends_on");
+        });
+
+        // Every fact has a file text in the first plan.
+        let ledger = &first.files["docs/ledger.md"].new_text;
+        assert!(ledger.contains("## F-2 \u{2014} two"), "{ledger}");
+        assert!(ledger.contains("```params-entry\n"), "{ledger}");
+        assert!(ledger.contains("**Cites:** [[other]]"), "{ledger}");
+        assert!(ledger.contains("expects_augmentation:"), "{ledger}");
+        let entry = &first.files[ENTRY].new_text;
+        assert!(entry.contains("> wait for [[ledger:F-9]]\n"), "{entry}");
+        assert!(first.files["docs/n.md"]
+            .new_text
+            .contains("**Depends on:** [[other]]"));
+        assert!(first.files["docs/t.md"].new_text.contains("[[ledger:F-9]]"));
+        assert!(first.files["docs/b.md"].new_text.contains("[[ledger:F-9]]"));
+        let page = &first.files["docs/manual/src/p.md"].new_text;
+        assert!(
+            page.contains("\nsee F-9.\n") && page.contains("> wait for F-9\n"),
+            "{page}"
+        );
+        assert!(
+            first.edited_code_read.iter().any(|(p, _)| p == "docs/t.md")
+                && first
+                    .edited_code_read
+                    .iter()
+                    .any(|(p, why)| p == "docs/manual/src/p.md" && why.contains("mdBook")),
+            "{:?}",
+            first.edited_code_read
+        );
+
+        assert_fixed_point(&second);
+        assert!(
+            second.edited_code_read.is_empty(),
+            "{:?}",
+            second.edited_code_read
+        );
+    }
+
     #[test]
     fn a_write_cite_of_a_document_head_lacks_is_unrecoverable_with_that_reason() {
         let plan = plan_of_files(&[("docs/other.md", OTHER_MD.as_bytes())], |cat, root| {
