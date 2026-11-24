@@ -5691,18 +5691,15 @@ fn box_flush_json_carries_the_report() {
     assert_eq!(v["flush"]["committed"], serde_json::json!([BUG_OLD]));
 }
 
-// mutation: drop the `linked_worktree` test from `flush::flush_run_at`; the flush then exits 0 with
-// nothing to commit in this fixture (the worktree holds no records), and the main checkout's record stays.
+// mutation: leave the refusal of a linked worktree in `flush::flush_run_at`; the flush then exits 2
+// with NOT DONE. Records live in the checkout that wrote them, so a flush in a worktree whose own
+// folder holds none changes nothing, and the main checkout's record is not its business.
 #[test]
-fn flush_in_a_linked_worktree_is_refused_naming_the_main_checkout() {
+fn flush_in_a_linked_worktree_leaves_the_main_checkouts_records_alone() {
     let fx = flush_fixture();
     recorded_write(&fx, "s1", "bugs", BUG_A, "a\n", 1);
     let wt = fx.state.path().join("wt");
     git(&fx.root, &["worktree", "add", "-q", wt.to_str().unwrap()]);
-    let main = std::fs::canonicalize(&fx.root).unwrap();
-    let main = main.to_str().unwrap();
-    let wt_canon = std::fs::canonicalize(&wt).unwrap();
-    let wt_canon = wt_canon.to_str().unwrap();
     let records = session_records(&fx, "s1");
     assert!(records.is_some());
     let before = commit_count(&fx);
@@ -5710,18 +5707,12 @@ fn flush_in_a_linked_worktree_is_refused_naming_the_main_checkout() {
 
     let out = boxed_at(&fx, &wt, Some("s1"), &["flush", "--session", "s1"]);
     let shown = text(&out.stdout);
-    assert_eq!(out.status.code(), Some(2), "{shown}{}", text(&out.stderr));
-    assert_eq!(shown.lines().count(), 1, "one line: {shown}");
-    let reason = shown.strip_prefix("NOT DONE — ").expect(&shown);
-    for fact in [
-        "linked worktree",
-        wt_canon,
-        &format!("main checkout {main}"),
-        &format!("codescout box --project {main} flush"),
-    ] {
-        assert!(reason.contains(fact), "{fact:?} missing: {reason}");
-    }
-    assert_eq!(session_records(&fx, "s1"), records, "the record stays");
+    assert_eq!(out.status.code(), Some(0), "{shown}{}", text(&out.stderr));
+    assert_eq!(
+        session_records(&fx, "s1"),
+        records,
+        "the main checkout's record stays"
+    );
     assert_eq!(
         commit_count(&fx),
         before,
@@ -5733,29 +5724,13 @@ fn flush_in_a_linked_worktree_is_refused_naming_the_main_checkout() {
         "the worktree has no new commit"
     );
 
-    // Under --json the refusal is one object.
-    let json = boxed_at(
-        &fx,
-        &wt,
-        Some("s1"),
-        &["flush", "--session", "s1", "--json"],
-    );
-    assert_eq!(json.status.code(), Some(2), "{}", text(&json.stdout));
-    let v: serde_json::Value = serde_json::from_str(&text(&json.stdout)).unwrap();
-    assert_eq!(v["done"], false, "{v}");
-    assert!(
-        v["not_done"].as_str().unwrap().contains("linked worktree"),
-        "{v}"
-    );
-    assert_eq!(session_records(&fx, "s1"), records);
-
     // The main checkout still flushes the same record.
     let ok = boxed_in(&fx, Some("s1"), &["flush"]);
     assert_eq!(ok.status.code(), Some(0), "{}", text(&ok.stdout));
     assert_eq!(commit_count(&fx), before + 1);
 }
-// mutation: move the `linked_worktree` test of `flush::flush_run_at` before the parse of the words; a
-// `flush --help` run from a linked worktree is then refused with NOT DONE and exit 2.
+
+// `flush --help` is answered from a linked worktree, as from anywhere.
 #[test]
 fn flush_help_is_answered_in_a_linked_worktree() {
     let fx = flush_fixture();
@@ -5924,35 +5899,62 @@ fn a_call_that_is_not_a_view_gets_its_sweep_lines_on_stderr_only() {
     );
 }
 
-// mutation: drop the `linked_worktree` test from `pending::sweep_at`; a view from a worktree then
-// sweeps the worktree's own batched folder.
+// mutation: leave the `linked_worktree` test in `pending::sweep_at` (a view from a worktree then
+// sweeps nothing), or sweep the main checkout's batched folder from a worktree call.
 #[test]
-fn a_view_in_a_linked_worktree_neither_flushes_nor_sweeps() {
-    let fx = fixture();
-    committing_box_as(&fx, "batched");
-    let record = batched_entry_by(&fx, "s-dead");
-    age(&record);
-    let wt = fx.root.parent().unwrap().join("wt");
-    git(&fx.root, &["worktree", "add", "-q", wt.to_str().unwrap()]);
-    let copy = wt.join(".codescout/state/batched");
-    std::fs::create_dir_all(&copy).unwrap();
-    std::fs::copy(&record, copy.join("s-dead.jsonl")).unwrap();
-    age(&copy.join("s-dead.jsonl"));
-    let head = git(&fx.root, &["rev-parse", "HEAD"]);
+fn a_view_in_a_linked_worktree_sweeps_only_that_worktrees_records() {
+    let (fx, wt) = opted_in_worktree("commit: batched\n");
+    // A dead session's batched add in each checkout, through the binary.
+    let add = |dir: &std::path::Path, sid: &str, title: &str| {
+        let out = boxed_at(
+            &fx,
+            dir,
+            Some(sid),
+            &[
+                "l",
+                "add",
+                &format!(r#"{{"title": "{title}", "kind": "f", "body": "x\n"}}"#),
+            ],
+        );
+        assert_eq!(
+            out.status.code(),
+            Some(0),
+            "{}{}",
+            text(&out.stdout),
+            text(&out.stderr)
+        );
+    };
+    add(&wt, "s-dead-wt", "Born in the worktree");
+    add(&fx.root, "s-dead-main", "Born in main");
+    let wt_record = wt.join(".codescout/state/batched/s-dead-wt.jsonl");
+    let main_record = fx.root.join(".codescout/state/batched/s-dead-main.jsonl");
+    age(&wt_record);
+    age(&main_record);
+    let (main_head, wt_head) = (
+        git(&fx.root, &["rev-parse", "HEAD"]),
+        git(&wt, &["rev-parse", "HEAD"]),
+    );
+
     let out = boxed_at(&fx, &wt, None, &["l"]);
+
     assert_eq!(out.status.code(), Some(0), "{}", text(&out.stderr));
     assert!(
-        !text(&out.stdout).contains("sweep:"),
+        text(&out.stdout).contains("sweep: committed 1 entries in l: "),
         "{}",
         text(&out.stdout)
     );
-    assert!(
-        !text(&out.stderr).contains("sweep:"),
-        "{}",
-        text(&out.stderr)
+    assert_ne!(
+        git(&wt, &["rev-parse", "HEAD"]),
+        wt_head,
+        "the sweep committed on the worktree's branch"
     );
-    assert_eq!(git(&fx.root, &["rev-parse", "HEAD"]), head, "no commit");
-    assert!(record.exists() && copy.join("s-dead.jsonl").exists());
+    assert!(!wt_record.exists(), "the worktree's record is gone");
+    assert_eq!(
+        git(&fx.root, &["rev-parse", "HEAD"]),
+        main_head,
+        "main did not move"
+    );
+    assert!(main_record.exists(), "the main checkout's record stays");
 }
 
 // ---- the core `end` ------------------------------------------------------------------------------
@@ -7299,6 +7301,62 @@ fn a_batched_add_in_a_linked_worktree_of_an_opted_in_checkout_records_there_thro
         main_head,
         "nothing is committed in main"
     );
+}
+
+// mutation: leave the refusal of a linked worktree in `flush::flush_run_at` (the flush then exits 2),
+// or run the flush in the main checkout (the commit then lands on main).
+#[test]
+fn a_batched_add_in_a_linked_worktree_is_flushed_on_the_worktrees_branch_through_the_binary() {
+    let (fx, wt) = opted_in_worktree("commit: batched\n");
+    let main_before = box_l_files(&fx.root);
+    let main_head = git(&fx.root, &["rev-parse", "HEAD"]);
+    let add = boxed_at(
+        &fx,
+        &wt,
+        Some("sess-w"),
+        &[
+            "l",
+            "add",
+            r#"{"title": "Born here", "kind": "f", "body": "x\n"}"#,
+        ],
+    );
+    assert_eq!(
+        add.status.code(),
+        Some(0),
+        "{}{}",
+        text(&add.stdout),
+        text(&add.stderr)
+    );
+    let wt_head = git(&wt, &["rev-parse", "HEAD"]);
+
+    let out = boxed_at(&fx, &wt, Some("sess-w"), &["flush"]);
+
+    let shown = text(&out.stdout);
+    assert_eq!(out.status.code(), Some(0), "{shown}{}", text(&out.stderr));
+    assert!(shown.starts_with("committed 1 entries in l: "), "{shown}");
+    assert_eq!(
+        git(&wt, &["rev-parse", "HEAD~1"]),
+        wt_head,
+        "one new commit on the worktree's branch"
+    );
+    let files = git(&wt, &["show", "--name-only", "--format=", "HEAD"]);
+    assert_eq!(files.lines().count(), 1, "{files}");
+    assert!(files.starts_with("docs/trackers/ledgers/l/"), "{files}");
+    let message = git(&wt, &["log", "-1", "--format=%B"]);
+    assert!(
+        message.starts_with("docs(trackers): box flush: 1 entries in l"),
+        "{message}"
+    );
+    assert!(
+        !wt.join(".codescout/state/batched/sess-w.jsonl").exists(),
+        "the record is gone"
+    );
+    assert_eq!(
+        git(&fx.root, &["rev-parse", "HEAD"]),
+        main_head,
+        "main did not move"
+    );
+    assert_eq!(box_l_files(&fx.root), main_before);
 }
 
 // mutation: make `librarian::derived_writes_off_in_env` return `false`; the first two writes then run

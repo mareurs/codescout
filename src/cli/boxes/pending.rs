@@ -3,9 +3,10 @@
 //! A batched box records its writes and a flush commits them at the end of a turn
 //! ([`super::flush`]). Two things must not stay unseen in between: records that wait, and paths
 //! that a flush cannot commit (stuck). [`read`] lists both for the views, read-only: it takes no
-//! lock, commits nothing and removes no record. [`sweep`] is the other half: every call in the
-//! main checkout first flushes the chains of sessions that are gone ([`Flusher::DeadSweep`]), so
-//! records never pile up behind a session that was killed.
+//! lock, commits nothing and removes no record. [`sweep`] is the other half: every call in a
+//! checkout first flushes the chains of sessions that are gone ([`Flusher::DeadSweep`]), so
+//! records never pile up behind a session that was killed. A checkout holds its own records: a call
+//! in a linked worktree reads and sweeps that worktree's folder, and never the main checkout's.
 //!
 //! Neither costs anything where nothing is batched: both return before any registry, git or lock
 //! use when `.codescout/state/batched/` does not exist.
@@ -258,9 +259,7 @@ pub(super) async fn sweep(args: &BoxArgs, cwd: &Path) -> Vec<String> {
 /// a chain of a due session is eligible or done. A dead session whose chains are stuck or held,
 /// or whose file holds no record, would make every call wait for the lock and drop the result.
 pub(super) async fn sweep_at(root: &Path, home: Option<PathBuf>, now: SystemTime) -> Vec<String> {
-    if !root.join(BATCH_DIR).is_dir()
-        || crate::memory::intent::boxes::linked_worktree(root).is_some()
-    {
+    if !root.join(BATCH_DIR).is_dir() {
         return Vec::new();
     }
     let failed = |e: &anyhow::Error| vec![format!("sweep: {}", one_line(e))];
@@ -350,6 +349,7 @@ pub(super) fn attach(args: &BoxArgs, out: &mut Outcome, lines: &[String]) {
 pub(super) mod fixtures {
     use super::super::batch::{self, BatchRecord};
     use super::super::commit::tests::T;
+    use std::path::Path;
     use std::time::{Duration, UNIX_EPOCH};
 
     /// A valid record time `n` seconds past a fixed minute.
@@ -360,10 +360,25 @@ pub(super) mod fixtures {
     /// One write to `rel` by session `sid` as a batched verb of the box `l` makes it: the file is
     /// written (`None`: removed) and the record names the blob before and after.
     pub(in crate::cli::boxes) fn write_as(t: &T, sid: &str, rel: &str, text: Option<&str>, n: u64) {
-        let root = t.repo.path();
+        write_in(t.repo.path(), sid, rel, text, n)
+    }
+
+    /// [`write_as`] in the checkout at `root`, which need not be the main checkout of the repository:
+    /// the record goes to that checkout's own state folder.
+    pub(in crate::cli::boxes) fn write_in(
+        root: &Path,
+        sid: &str,
+        rel: &str,
+        text: Option<&str>,
+        n: u64,
+    ) {
         let pre = batch::blob_of(root, rel).unwrap();
         match text {
-            Some(s) => t.write(rel, s),
+            Some(s) => {
+                let file = root.join(rel);
+                std::fs::create_dir_all(file.parent().unwrap()).unwrap();
+                std::fs::write(file, s).unwrap();
+            }
             None => std::fs::remove_file(root.join(rel)).unwrap(),
         }
         let post = batch::blob_of(root, rel).unwrap();
@@ -386,7 +401,7 @@ pub(super) mod fixtures {
 
 #[cfg(test)]
 mod tests {
-    use super::fixtures::write_as;
+    use super::fixtures::{write_as, write_in};
     use super::*;
     use crate::cli::boxes::commit::tests::{readme_line, repo_with_readme, T};
     use std::time::Duration;
@@ -453,30 +468,89 @@ mod tests {
         assert!(record_file(&t, "dead-1").exists());
     }
 
-    // mutation: drop the `linked_worktree` test from `sweep_at`; the worktree's own batched folder is
-    // then swept, and its record file is gone.
+    // mutation: leave the `linked_worktree` test in `sweep_at` (the worktree's dead records are then
+    // never swept), or sweep the main checkout's records from a call made in the worktree.
     #[tokio::test]
-    async fn a_box_call_in_a_linked_worktree_neither_flushes_nor_sweeps() {
+    async fn a_box_call_in_a_linked_worktree_sweeps_that_worktrees_dead_records() {
         let t = repo();
-        write_as(&t, "dead-1", A, Some("a\n"), 1);
+        write_as(
+            &t,
+            "dead-main",
+            "docs/trackers/ledgers/l/main.md",
+            Some("m\n"),
+            1,
+        );
         let wt = t.home.path().join("wt");
         t.g(&["worktree", "add", "-q", wt.to_str().unwrap()]);
-        // A batched folder in the worktree, with a dead session's record that is due.
-        let copy = wt.join(BATCH_DIR);
-        std::fs::create_dir_all(&copy).unwrap();
-        std::fs::copy(record_file(&t, "dead-1"), copy.join("dead-1.jsonl")).unwrap();
-        let before = commits(&t);
+        // A dead session's write in the worktree: the file and its record, in the worktree's own
+        // state folder.
+        write_in(&wt, "dead-wt", A, Some("a\n"), 2);
+        let head_of = |p: &Path| {
+            git2::Repository::open(p)
+                .unwrap()
+                .head()
+                .unwrap()
+                .target()
+                .unwrap()
+        };
+        let (main_head, wt_head) = (head_of(t.repo.path()), head_of(&wt));
+
         let lines = sweep_at(&wt, None, later()).await;
-        assert!(lines.is_empty(), "{lines:?}");
-        assert_eq!(commits(&t), before, "no commit");
+
         assert!(
-            copy.join("dead-1.jsonl").exists(),
-            "the worktree's records stay"
+            lines
+                .first()
+                .is_some_and(|l| l.starts_with("sweep: committed 1 entries")),
+            "{lines:?}"
+        );
+        assert_ne!(head_of(&wt), wt_head, "the sweep committed in the worktree");
+        let repo = git2::Repository::open(&wt).unwrap();
+        let tree = repo.find_commit(head_of(&wt)).unwrap().tree().unwrap();
+        assert!(
+            tree.get_path(Path::new(A)).is_ok(),
+            "the worktree's entry is in its commit"
         );
         assert!(
-            record_file(&t, "dead-1").exists(),
+            !wt.join(BATCH_DIR).join("dead-wt.jsonl").exists(),
+            "the worktree's record is gone"
+        );
+        assert_eq!(head_of(t.repo.path()), main_head, "main did not move");
+        assert!(
+            record_file(&t, "dead-main").exists(),
             "the main checkout's records stay"
         );
+    }
+
+    // mutation: skip the hold check for a call made in a worktree. The hold is a ref of the shared git
+    // directory, so a worktree sees the hold the main checkout's tooling set.
+    #[tokio::test]
+    async fn a_box_call_in_a_linked_worktree_keeps_a_held_sessions_records() {
+        let t = repo();
+        let wt = t.home.path().join("wt");
+        t.g(&["worktree", "add", "-q", wt.to_str().unwrap()]);
+        write_in(&wt, "dead-wt", A, Some("a\n"), 1);
+        t.g(&["update-ref", "refs/holds/dead-wt", "HEAD"]);
+        let wt_head = git2::Repository::open(&wt)
+            .unwrap()
+            .head()
+            .unwrap()
+            .target()
+            .unwrap();
+
+        let lines = sweep_at(&wt, None, later()).await;
+
+        assert!(lines.is_empty(), "{lines:?}");
+        assert!(
+            wt.join(BATCH_DIR).join("dead-wt.jsonl").exists(),
+            "the held session's record stays"
+        );
+        let now = git2::Repository::open(&wt)
+            .unwrap()
+            .head()
+            .unwrap()
+            .target()
+            .unwrap();
+        assert_eq!(now, wt_head, "nothing is committed");
     }
 
     // The guard: a checkout with no batched folder returns before the registry, git or the lock.
