@@ -203,6 +203,28 @@ fn an_unknown_key_is_not_found() {
     ));
 }
 
+// mutation: drop the old-layout check at the start of the load, and the new layout is read beside it.
+#[test]
+fn an_old_layout_refuses_the_load_before_any_collection_is_read() {
+    let dir = tempfile::tempdir().unwrap();
+    let old = dir.path().join("docs/trackers/ledgers/bugs");
+    std::fs::create_dir_all(&old).unwrap();
+    std::fs::write(old.join("readme.md"), "x\n").unwrap();
+    for target in ["bugs", "runtime/bugs"] {
+        assert!(
+            matches!(
+                load_collection(dir.path(), target),
+                Err(CollectionLoadError::OldLayout)
+            ),
+            "{target}"
+        );
+        assert!(matches!(
+            load_collection_lenient(dir.path(), target),
+            Err(CollectionLoadError::OldLayout)
+        ));
+    }
+}
+
 #[test]
 fn a_bad_key_is_refused_before_any_read() {
     // The root does not exist: a read would not give `BadKey`.
@@ -635,6 +657,7 @@ fn every_load_error_text_names_its_remedy() {
         CollectionLoadError::NotACollectionDir("docs".into()),
         CollectionLoadError::Unreadable("docs/boxes/x/x/readme.md: denied".into()),
         CollectionLoadError::Broken(inner),
+        CollectionLoadError::OldLayout,
     ];
     // No wildcard: a new variant fails to compile here until a case is added above.
     let _exhaustive = |e: &CollectionLoadError| match e {
@@ -643,9 +666,12 @@ fn every_load_error_text_names_its_remedy() {
         | CollectionLoadError::Ambiguous { .. }
         | CollectionLoadError::NotACollectionDir(_)
         | CollectionLoadError::Unreadable(_)
-        | CollectionLoadError::Broken(_) => (),
+        | CollectionLoadError::Broken(_)
+        | CollectionLoadError::OldLayout => (),
     };
-    const OPENERS: [&str; 7] = ["pass", "use", "remove", "declare", "fix", "give", "name"];
+    const OPENERS: [&str; 8] = [
+        "pass", "use", "remove", "declare", "fix", "give", "name", "run",
+    ];
     for e in all {
         let text = e.to_string();
         let parts: Vec<&str> = text.split("; ").collect();

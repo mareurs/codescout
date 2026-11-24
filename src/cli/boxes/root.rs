@@ -214,7 +214,7 @@ fn legacy_folder_problems(root: &Path) -> Vec<String> {
         std::fs::read_dir(root.join(OLD_STATE_DIR).join("batched")).is_ok_and(|mut it| {
             it.any(|e| e.is_ok_and(|e| e.path().extension().is_some_and(|x| x == "jsonl")))
         });
-    OLD_FOLDERS
+    let mut problems: Vec<String> = OLD_FOLDERS
         .iter()
         .filter_map(|&(old, new, tracked)| {
             let kind = old_kind(root, old)?;
@@ -245,7 +245,11 @@ fn legacy_folder_problems(root: &Path) -> Vec<String> {
             }
             Some(sentence)
         })
-        .collect()
+        .collect();
+    if !super::migrate::old_layout(root).is_empty() {
+        problems.push(super::migrate::OLD_LAYOUT.to_string());
+    }
+    problems
 }
 
 /// How an old folder of the box system sits at its path.

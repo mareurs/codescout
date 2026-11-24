@@ -59,6 +59,7 @@ pub mod door;
 pub mod end;
 mod files;
 pub mod flush;
+pub mod migrate;
 mod names;
 pub mod new;
 mod on_box;
@@ -134,6 +135,27 @@ fn not_done(json: bool, reason: &str) -> Outcome {
         format!("NOT DONE — {reason}\n")
     };
     Outcome { code: 2, stdout }
+}
+
+/// The refusal of a call on the old tracker layout, or `None` when the call may go on: `migrate` and
+/// every request for help run on it, and so does a call whose root does not resolve (its own path
+/// reports why). Nothing is written: this runs before anything else of the call.
+fn old_layout_refusal(args: &BoxArgs, cwd: &Path) -> Option<Outcome> {
+    if matches!(args.key.as_deref(), Some("migrate" | "help")) || asks_for_help(args) {
+        return None;
+    }
+    let found = migrate::old_layout(&project_root(args, cwd).ok()?);
+    if found.is_empty() {
+        return None;
+    }
+    if wants_json(args) {
+        let stdout = format!(
+            "{}\n",
+            json!({"done": false, "not_done": migrate::OLD_LAYOUT, "old_layout": found})
+        );
+        return Some(Outcome { code: 2, stdout });
+    }
+    Some(not_done(false, &migrate::refusal_text(&found)))
 }
 
 /// The git root the call works in: `--project` (or `.`) taken from `cwd`, then the git root at or
@@ -1038,6 +1060,12 @@ pub async fn run(args: BoxArgs) -> Result<()> {
 
     let cwd = std::env::current_dir().unwrap_or_else(|_| PathBuf::from("."));
     let args = moved(args, &cwd);
+    if let Some(out) = old_layout_refusal(&args, &cwd) {
+        let mut stdout = std::io::stdout();
+        let _ = stdout.write_all(out.stdout.as_bytes());
+        let _ = stdout.flush();
+        std::process::exit(out.code);
+    }
     let exe = self_exe();
     let exe_ref = exe.as_deref().map_err(|e| e.to_string());
     let session = Session::from_env();

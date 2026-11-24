@@ -109,6 +109,10 @@ pub enum CollectionLoadError {
     /// The readme gave no collection: the `Display` of each `TreeProblem` of the folder.
     #[error("the collection cannot be loaded: {}; fix each problem named", .0.join(" | "))]
     Broken(Vec<String>),
+
+    /// The repository still has the old tracker layout: nothing is read in both layouts.
+    #[error("{}", crate::cli::boxes::migrate::OLD_LAYOUT)]
+    OldLayout,
 }
 
 /// The address `target` names: an address `<box>/<collection>` whose folder holds a readme, or
@@ -165,6 +169,9 @@ fn load_collection_in(
     target: &str,
     mode: Mode,
 ) -> Result<LoadedCollection, CollectionLoadError> {
+    if !crate::cli::boxes::migrate::old_layout(root).is_empty() {
+        return Err(CollectionLoadError::OldLayout);
+    }
     let address = resolve(root, target)?;
     load_collection_dir_in(root, &address.dir(), mode)
 }

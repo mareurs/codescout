@@ -144,12 +144,39 @@ fn show(args: &HotViewArgs, cwd: &Path, today: NaiveDate, note_unread: bool) -> 
     Ok(Outcome { code: 0, stdout })
 }
 
+/// The refusal of the hot view on the old tracker layout: `NOT DONE — <the old layout line>` (the
+/// same line as every box command), exit 2. The `--json` object is a view that was not shown.
+fn old_layout_outcome(json: bool, found: &[String]) -> Outcome {
+    use crate::cli::boxes::migrate::{refusal_text, OLD_LAYOUT};
+    let stdout = if json {
+        format!(
+            "{}\n",
+            json!({"shown": false, "not_shown": OLD_LAYOUT, "old_layout": found})
+        )
+    } else {
+        format!("NOT DONE — {}\n", refusal_text(found))
+    };
+    Outcome { code: 2, stdout }
+}
+
 /// Evaluate with the current directory and today's date, print, and exit with the code when it is
 /// not `0`.
 pub async fn run(args: HotViewArgs) -> Result<()> {
     use std::io::Write;
 
     let cwd = std::env::current_dir().unwrap_or_else(|_| PathBuf::from("."));
+    let start = cwd.join(args.project.as_deref().unwrap_or(Path::new(".")));
+    let old = std::fs::canonicalize(&start)
+        .ok()
+        .and_then(|s| lookup_git_root(&s))
+        .map(|root| crate::cli::boxes::migrate::old_layout(&root))
+        .filter(|found| !found.is_empty());
+    if let Some(found) = old {
+        let out = old_layout_outcome(args.json, &found);
+        let _ = std::io::stdout().write_all(out.stdout.as_bytes());
+        let _ = std::io::stdout().flush();
+        std::process::exit(out.code);
+    }
     let out = evaluate(&args, &cwd, Utc::now().date_naive());
     let mut stdout = std::io::stdout();
     let _ = stdout.write_all(out.stdout.as_bytes());

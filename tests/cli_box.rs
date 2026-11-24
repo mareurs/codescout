@@ -10305,3 +10305,79 @@ fn a_write_on_a_box_refuses_a_fragment_that_ties_in_one_collection_and_writes_no
     );
     assert_eq!(docs_files(&fx), before, "nothing written");
 }
+
+// ---- the old layout is refused ----------------------------------------------------------------------
+
+const OLD_LAYOUT_LINE: &str = "NOT DONE — the boxes use the old layout (docs/trackers/<lifecycle>/); run codescout box migrate (a dry run) first";
+
+/// A collection of the old layout: `docs/trackers/<lifecycle>/<key>/readme.md`.
+fn old_collection(fx: &Fixture, lifecycle: &str, key: &str) {
+    let dir = fx.root.join(format!("docs/trackers/{lifecycle}/{key}"));
+    std::fs::create_dir_all(&dir).unwrap();
+    std::fs::write(dir.join("readme.md"), BUGS).unwrap();
+}
+
+/// Every file under the project except `.git`, as sorted relative paths.
+fn tree_files(fx: &Fixture) -> Vec<String> {
+    let mut out: Vec<String> = entries_under(&fx.root)
+        .into_iter()
+        .filter(|p| p.is_file() && !p.starts_with(fx.root.join(".git")))
+        .map(|p| {
+            p.strip_prefix(&fx.root)
+                .unwrap()
+                .to_string_lossy()
+                .into_owned()
+        })
+        .collect();
+    out.sort();
+    out
+}
+
+// mutation: skip the refusal for one of the entry points, or let it write before it refuses.
+#[test]
+fn an_old_layout_refuses_every_box_command() {
+    let fx = fixture();
+    old_collection(&fx, "ledgers", "bugs");
+    let before = tree_files(&fx);
+    for args in [
+        &[][..],
+        &["bugs", "list"][..],
+        &["add", r#"{"title":"t","kind":"bug"}"#][..],
+    ] {
+        let out = boxed(&fx, args);
+        let stdout = text(&out.stdout);
+        assert_eq!(out.status.code(), Some(2), "{args:?}: {stdout}");
+        assert_eq!(
+            stdout.lines().next(),
+            Some(OLD_LAYOUT_LINE),
+            "{args:?}: {stdout}"
+        );
+    }
+    assert_eq!(tree_files(&fx), before, "nothing written");
+}
+
+#[test]
+fn flat_files_under_docs_trackers_temp_do_not_trigger_the_refusal() {
+    let fx = fixture();
+    let dir = fx.root.join("docs/trackers/temp");
+    std::fs::create_dir_all(&dir).unwrap();
+    std::fs::write(dir.join("note.md"), "x\n").unwrap();
+    // a folder with no readme is no collection either
+    std::fs::create_dir_all(fx.root.join("docs/trackers/ledgers/loose")).unwrap();
+    let out = boxed(&fx, &[]);
+    assert!(
+        !text(&out.stdout).contains("the boxes use the old layout"),
+        "{}",
+        text(&out.stdout)
+    );
+}
+
+#[test]
+fn help_runs_on_an_old_layout() {
+    let fx = fixture();
+    old_collection(&fx, "streams", "log");
+    let out = boxed(&fx, &["help"]);
+    let stdout = text(&out.stdout);
+    assert_eq!(out.status.code(), Some(0), "{stdout}");
+    assert!(!stdout.contains("the boxes use the old layout"), "{stdout}");
+}
