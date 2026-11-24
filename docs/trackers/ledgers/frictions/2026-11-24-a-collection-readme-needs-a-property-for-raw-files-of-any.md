@@ -30,3 +30,7 @@ tool: codescout box
 **Owner preference (2026-11-24):** raw documents should not be committed by default. The folder is then gitignored, and the files exist on one machine only. A collection could choose per readme: tracked or ignored. Today a nested `.gitignore` with `*` does this by hand.
 
 **Limits to decide:** a size cap per file, because the folder is committed; a rule for secrets (a scan with an IBAN must not be committed, so a gitignored variant of the folder may be needed); how the derived index treats the folder.
+
+## Now
+
+2026-11-24: designed and approved in `docs/superpowers/specs/2026-11-24-box-memories-and-attachments-design.md` (approach A). Raw files are files of an entry in `files/<entry-key>/`, local (gitignored) by default; `--attach <file> [--track]` on `add` and `edit`. No readme key: one default for every box. The plan follows.
