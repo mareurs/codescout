@@ -1312,7 +1312,7 @@ mod tests {
         v["collections"].as_array().unwrap().clone()
     }
 
-    const STREAM_README: &str = "---\ntitle: S\nentry_kinds: [f]\nstatuses: {open: open, done: terminal}\ninitial_status: open\nexit_when: it ships\n---\n";
+    const STREAM_README: &str = "---\ntitle: S\nlifetime: stream\nentry_kinds: [f]\nstatuses: {open: open, done: terminal}\ninitial_status: open\nexit_when: it ships\n---\n";
 
     #[test]
     fn a_stream_collection_is_listed_with_its_lifecycle_and_hot_count() {
@@ -1350,7 +1350,7 @@ mod tests {
 
     #[test]
     fn root_json_items_carry_dir_and_hot_cap() {
-        let capped = "---\ntitle: A\nentry_kinds: [f]\nstatuses: {open: open, done: terminal}\ninitial_status: open\nhot_cap: 5\n---\n";
+        let capped = "---\ntitle: A\nlifetime: ledger\nentry_kinds: [f]\nstatuses: {open: open, done: terminal}\ninitial_status: open\nhot_cap: 5\n---\n";
         let c = listed(&[
             ("docs/trackers/ledgers/a/readme.md", capped),
             ("docs/trackers/streams/b/readme.md", STREAM_README),
@@ -1981,7 +1981,7 @@ mod tests {
 
     /// The root ledger readme of the root-view tests: kinds, the `topics` field the candidates read,
     /// the statuses `open` and `done`.
-    const RUNTIME_README: &str = "---\ntitle: Runtime\nentry_kinds: [note, question]\nfields:\n  topics:\n    type: list\nstatuses: {open: open, done: terminal}\ninitial_status: open\n---\nThe root ledger.\n";
+    const RUNTIME_README: &str = "---\ntitle: Runtime\nlifetime: ledger\nentry_kinds: [note, question]\nfields:\n  topics:\n    type: list\nstatuses: {open: open, done: terminal}\ninitial_status: open\n---\nThe root ledger.\n";
 
     /// A box readme whose body is `# Title`, a blank line and `body`.
     fn box_readme(body: &str) -> String {

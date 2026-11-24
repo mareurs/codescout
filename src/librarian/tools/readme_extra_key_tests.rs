@@ -25,7 +25,7 @@ const README: &str = "docs/trackers/ledgers/d/readme.md";
 
 fn readme(extra: &str) -> String {
     format!(
-        "---\ntitle: Named\nentry_kinds: [decision]\nstatuses: {{open: open, done: terminal}}\n\
+        "---\ntitle: Named\nlifetime: ledger\nentry_kinds: [decision]\nstatuses: {{open: open, done: terminal}}\n\
          initial_status: open\nkey_style: name\n{extra}---\n\n# Named\n"
     )
 }

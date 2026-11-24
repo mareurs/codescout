@@ -929,7 +929,7 @@ mod tests {
 
     fn readme_text(extra: &str) -> String {
         format!(
-            "---\ntitle: S\nentry_kinds: [f]\nstatuses: {{open: open, done: terminal}}\ninitial_status: open\nexit_when: it ships\n{extra}---\nThe readme body.\n"
+            "---\ntitle: S\nlifetime: stream\nentry_kinds: [f]\nstatuses: {{open: open, done: terminal}}\ninitial_status: open\nexit_when: it ships\n{extra}---\nThe readme body.\n"
         )
     }
 
@@ -1862,7 +1862,7 @@ mod tests {
     fn bug_stream(r: &Repo, key: &str, status: &str, extra_frontmatter: &str) {
         r.write(
             &format!("{}/readme.md", stream_dir(key)),
-            "---\ntitle: S\nentry_kinds: [f, bug]\nstatuses: {open: open, done: terminal, fixed: terminal, mitigated: terminal}\ninitial_status: open\nexit_when: it ships\n---\nThe readme body.\n",
+            "---\ntitle: S\nlifetime: stream\nentry_kinds: [f, bug]\nstatuses: {open: open, done: terminal, fixed: terminal, mitigated: terminal}\ninitial_status: open\nexit_when: it ships\n---\nThe readme body.\n",
         );
         r.write(
             &format!("{}/2026-11-17-a-bug.md", stream_dir(key)),

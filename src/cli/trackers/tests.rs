@@ -1552,7 +1552,7 @@ async fn an_ambiguous_collection_key_fails_the_hot_view_item() {
         &w.root,
         &[(
             "docs/trackers/streams/x/readme.md",
-            "---\nkind: collection\ntitle: X stream\nentry_kinds: [note]\nstatuses: {open: open}\ninitial_status: open\n---\n",
+            "---\nkind: collection\ntitle: X stream\nlifetime: ledger\nentry_kinds: [note]\nstatuses: {open: open}\ninitial_status: open\n---\n",
         )],
     );
     let out = run_check(&w, BASE, true);

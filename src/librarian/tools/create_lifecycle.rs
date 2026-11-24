@@ -23,7 +23,7 @@ use crate::librarian::identity::key_space::{self, KEY_SPACE_FILE_REL};
 use crate::librarian::lifecycle::collection::{collection_readme, load_collection};
 use crate::librarian::lifecycle::layout::{place, Placement, PlacementError, Role};
 use crate::librarian::lifecycle::scan::list_checkout_paths;
-use crate::librarian::lifecycle::schema::SchemaError;
+use crate::librarian::lifecycle::schema::{SchemaError, KEY_LIFETIME};
 use crate::librarian::lifecycle::write::{new_entry, NewEntry, WriteProblem};
 
 /// The catalog kind, and the frontmatter `kind`, of an entry.
@@ -388,7 +388,13 @@ fn collection_args(a: &Args) -> Result<CollectionArgs<'_>> {
 fn schema_refusal(problems: &[SchemaError]) -> anyhow::Error {
     let joined = problems
         .iter()
-        .map(|p| p.to_string().replace("; ", ", "))
+        .map(|p| match p {
+            SchemaError::MissingKey(KEY_LIFETIME) => {
+                "required key `lifetime` is missing: give `lifetime: ledger | stream` in `extra`"
+                    .to_string()
+            }
+            p => p.to_string().replace("; ", ", "),
+        })
         .collect::<Vec<_>>()
         .join(" | ");
     refuse(format!(
@@ -492,7 +498,7 @@ pub(super) async fn collection_mode(ctx: &ToolContext, a: &Args) -> Result<Value
     let root = resolve_base_dir(ctx, a.repo.as_deref())?;
     check_folder_is_free(&root, &placement.collection_dir)?;
     let body = a.body.as_deref().unwrap_or("");
-    let text = collection_readme(placement.lifecycle, input.title, &a.extra, body)
+    let text = collection_readme(input.title, &a.extra, body)
         .map_err(|problems| schema_refusal(&problems))?;
     check_key(
         &root,

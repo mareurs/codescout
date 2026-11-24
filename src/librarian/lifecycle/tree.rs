@@ -226,7 +226,7 @@ impl LifecycleTree {
             };
             match placement.role {
                 Role::Entry => pending.push((doc, placement, Some(fm))),
-                Role::CollectionReadme => match parse_schema(placement.lifecycle, &fm) {
+                Role::CollectionReadme => match parse_schema(&fm) {
                     Ok(schema) => {
                         collections
                             .entry(placement.collection_dir.clone())

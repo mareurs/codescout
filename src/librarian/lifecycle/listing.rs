@@ -77,7 +77,7 @@ mod tests {
         };
         write(
             format!("{DIR}/readme.md"),
-            "---\ntitle: K\nentry_kinds: [note]\nstatuses: {open: open, done: terminal}\ninitial_status: open\n---\n",
+            "---\ntitle: K\nlifetime: ledger\nentry_kinds: [note]\nstatuses: {open: open, done: terminal}\ninitial_status: open\n---\n",
         );
         for (stem, status, created) in entries {
             write(

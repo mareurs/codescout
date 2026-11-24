@@ -516,7 +516,7 @@ mod tests {
         for (rel, text) in [
             (
                 "docs/trackers/ledgers/l/readme.md",
-                "---\ntitle: L\nentry_kinds: [f]\nstatuses: {open: open, fixed: terminal}\ninitial_status: open\n---\n",
+                "---\ntitle: L\nlifetime: ledger\nentry_kinds: [f]\nstatuses: {open: open, fixed: terminal}\ninitial_status: open\n---\n",
             ),
             (
                 "docs/trackers/ledgers/l/2026-11-10-one.md",

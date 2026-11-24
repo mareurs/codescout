@@ -3,7 +3,6 @@ use serde_json::{json, Value};
 use super::*;
 use crate::librarian::frontmatter::{self, Frontmatter};
 use crate::librarian::lifecycle::collection::collection_readme;
-use crate::librarian::lifecycle::layout::Lifecycle;
 use crate::librarian::lifecycle::schema::parse_schema;
 use crate::librarian::tracker_migration::mapping::{
     parse_mapping, ExtraRecordSpec, IndexTableSpec, Override, PossibleSpec, SectionSpec,
@@ -522,13 +521,14 @@ fn a_key_change_rewrites_old_key_citations_in_other_files_only() {
 
 fn existing_schema() -> CollectionSchema {
     let extra: BTreeMap<String, Value> = serde_json::from_value(json!({
+        "lifetime": "ledger",
         "entry_kinds": ["finding"],
         "statuses": {"open": "open", "parked": "deferred", "fixed": "terminal"},
         "initial_status": "open"
     }))
     .unwrap();
-    let text = collection_readme(Lifecycle::Ledger, "X", &extra, "").unwrap();
-    parse_schema(Lifecycle::Ledger, &fm(&text)).unwrap()
+    let text = collection_readme("X", &extra, "").unwrap();
+    parse_schema(&fm(&text)).unwrap()
 }
 
 fn existing_mapping() -> Mapping {

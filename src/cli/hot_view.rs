@@ -198,7 +198,7 @@ mod tests {
         fn ledger(&self, key: &str) {
             self.write(
                 &format!("docs/trackers/ledgers/{key}/readme.md"),
-                "---\ntitle: L\nentry_kinds: [f]\nstatuses: {open: open, waiting: blocked, later: deferred, fixed: terminal}\ninitial_status: open\n---\n",
+                "---\ntitle: L\nlifetime: ledger\nentry_kinds: [f]\nstatuses: {open: open, waiting: blocked, later: deferred, fixed: terminal}\ninitial_status: open\n---\n",
             );
         }
 
@@ -281,7 +281,7 @@ mod tests {
         let r = Repo::new();
         r.write(
             "docs/trackers/ledgers/archive/l/readme.md",
-            "---\ntitle: L\nentry_kinds: [f]\nstatuses: {open: open, fixed: terminal}\ninitial_status: open\n---\n",
+            "---\ntitle: L\nlifetime: ledger\nentry_kinds: [f]\nstatuses: {open: open, fixed: terminal}\ninitial_status: open\n---\n",
         );
         let out = r.run("l", false);
         assert_eq!(out.code, 2, "{out:?}");

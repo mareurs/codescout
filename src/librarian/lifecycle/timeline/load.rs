@@ -491,7 +491,7 @@ mod tests {
     use crate::librarian::lifecycle::testkit::k;
     use std::path::Path;
 
-    const README: &str = "---\ntitle: L\nentry_kinds: [decision]\nstatuses: {open: open, superseded: terminal}\ninitial_status: open\nreview_every: 30d\n---\n";
+    const README: &str = "---\ntitle: L\nlifetime: ledger\nentry_kinds: [decision]\nstatuses: {open: open, superseded: terminal}\ninitial_status: open\nreview_every: 30d\n---\n";
 
     /// A temporary git repository with the machine's git configuration shut out (this machine
     /// signs commits).

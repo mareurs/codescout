@@ -20,7 +20,7 @@ const ENTRY: &str = "docs/trackers/ledgers/d/2026-11-01-pick-x.md";
 
 /// A ledger `d`: one entry kind, two open words (`fixed` among them, a word the bug stamp of the
 /// generic path reacts to), a blocked word and a terminal word, and one declared field.
-const LEDGER: &str = "---\ntitle: Decisions\nentry_kinds: [decision]\n\
+const LEDGER: &str = "---\ntitle: Decisions\nlifetime: ledger\nentry_kinds: [decision]\n\
     statuses: {open: open, fixed: open, waiting: blocked, done: terminal}\n\
     initial_status: open\nfields:\n  area: {type: scalar}\nreview_every: 30d\n---\n\n# Decisions\n";
 
@@ -334,7 +334,7 @@ async fn an_entry_with_kind_bug_gets_no_closed_stamp() {
 }
 /// A ledger `d` of bugs, with the status words of the `issues` template that the closing checks
 /// read, and the `no_fix_commit` field a box bug uses to say it has no fix commit.
-const BUGS_LEDGER: &str = "---\ntitle: Bugs\nentry_kinds: [bug, friction]\n\
+const BUGS_LEDGER: &str = "---\ntitle: Bugs\nlifetime: ledger\nentry_kinds: [bug, friction]\n\
     statuses: {open: open, fixed: terminal, mitigated: terminal, wontfix: terminal}\n\
     initial_status: open\nfields:\n  no_fix_commit: {type: scalar}\n---\n\n# Bugs\n";
 

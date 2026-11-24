@@ -17,7 +17,7 @@ const README: &str = "docs/trackers/ledgers/d/readme.md";
 const HEADER: &str = "| Entry | Kind | Status | Created | Closed | Archived |";
 
 /// A ledger `d`: one entry kind, an open, a blocked and a terminal word, and one declared field.
-const LEDGER: &str = "---\ntitle: Decisions\nentry_kinds: [decision]\n\
+const LEDGER: &str = "---\ntitle: Decisions\nlifetime: ledger\nentry_kinds: [decision]\n\
     statuses: {open: open, waiting: blocked, done: terminal}\n\
     initial_status: open\nfields:\n  area: {type: scalar}\nreview_every: 30d\n---\n\n\
     # Decisions\n\nWhat we decided.\n";
@@ -188,7 +188,7 @@ async fn entry_filter_filters_on_status_since() {
 const GLOSSARY: &str = "docs/trackers/ledgers/g/readme.md";
 
 /// A glossary `g`: named keys, one entry kind, and a declared list field `aliases`.
-const GLOSSARY_README: &str = "---\ntitle: Glossary\nentry_kinds: [term]\n\
+const GLOSSARY_README: &str = "---\ntitle: Glossary\nlifetime: ledger\nentry_kinds: [term]\n\
     statuses: {open: open, gone: terminal}\n\
     initial_status: open\nkey_style: name\nfields:\n  aliases: {type: list}\n---\n\n\
     # Glossary\n\nWhat we call things.\n";
@@ -400,11 +400,11 @@ async fn a_line_range_returns_lines_and_loads_no_collection() {
     let tmp = two_entry_project();
     let ctx = mk_ctx(tmp.path());
     let id = seed(&ctx, tmp.path(), README, "collection");
-    // The readme's body is file lines 11-13 (ten frontmatter lines).
+    // The readme's body is file lines 12-14 (eleven frontmatter lines).
     for range in [
-        json!({"start_line": 11, "end_line": 13}),
-        json!({"start_line": 13}),
-        json!({"end_line": 13}),
+        json!({"start_line": 12, "end_line": 14}),
+        json!({"start_line": 14}),
+        json!({"end_line": 14}),
     ] {
         let mut args = json!({"id": id});
         args.as_object_mut()
@@ -418,7 +418,7 @@ async fn a_line_range_returns_lines_and_loads_no_collection() {
     let tmp = project(&[(README, &broken)]);
     let ctx = mk_ctx(tmp.path());
     let id = seed(&ctx, tmp.path(), README, "collection");
-    let out = get(&ctx, json!({"id": id, "start_line": 11, "end_line": 13}))
+    let out = get(&ctx, json!({"id": id, "start_line": 12, "end_line": 14}))
         .await
         .unwrap();
     assert!(out.get("table").is_none(), "{out}");

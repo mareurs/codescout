@@ -1332,7 +1332,7 @@ mod tests {
         r.write(
             &format!("docs/trackers/ledgers/{key}/readme.md"),
             &format!(
-                "---\ntitle: {key}\nentry_kinds: [{kinds}]\nstatuses: {{{statuses}}}\ninitial_status: open\n---\nThe readme body.\n"
+                "---\ntitle: {key}\nlifetime: ledger\nentry_kinds: [{kinds}]\nstatuses: {{{statuses}}}\ninitial_status: open\n---\nThe readme body.\n"
             ),
         );
     }

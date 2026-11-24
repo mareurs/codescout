@@ -715,6 +715,7 @@ fn extra_of(v: serde_json::Value) -> BTreeMap<String, Value> {
 
 fn ledger_extra() -> BTreeMap<String, Value> {
     extra_of(serde_json::json!({
+        "lifetime": "ledger",
         "entry_kinds": ["friction"],
         "statuses": {"open": "open", "parked": "deferred", "fixed": "terminal"},
         "initial_status": "open",
@@ -731,6 +732,7 @@ fn ledger_extra() -> BTreeMap<String, Value> {
 
 fn stream_extra() -> BTreeMap<String, Value> {
     extra_of(serde_json::json!({
+        "lifetime": "stream",
         "entry_kinds": ["step"],
         "statuses": {"open": "open", "done": "terminal"},
         "initial_status": "open",
@@ -741,13 +743,13 @@ fn stream_extra() -> BTreeMap<String, Value> {
 #[test]
 fn a_full_ledger_readme_renders_and_parses() {
     let body = "# Frictions\n\n## Entry template\nWrite what happened.\n";
-    let text = collection_readme(Lifecycle::Ledger, "Frictions", &ledger_extra(), body).unwrap();
+    let text = collection_readme("Frictions", &ledger_extra(), body).unwrap();
     assert!(text.starts_with("---\n"), "{text}");
     assert!(text.ends_with("Write what happened.\n"), "{text}");
     let (fm, rest) = frontmatter::parse(&text).unwrap();
     let fm = fm.unwrap();
     assert!(rest.contains("# Frictions"));
-    let schema = parse_schema(Lifecycle::Ledger, &fm).unwrap();
+    let schema = parse_schema(&fm).unwrap();
     assert_eq!(schema.title, "Frictions");
     assert_eq!(schema.entry_kinds, vec!["friction".to_string()]);
     assert_eq!(schema.statuses.len(), 3);
@@ -759,9 +761,9 @@ fn a_full_ledger_readme_renders_and_parses() {
     assert_eq!(schema.review_every_days, Some(30));
     assert_eq!(schema.exit_when, None);
     // A stream renders with its `exit_when`.
-    let text = collection_readme(Lifecycle::Stream, "Steps", &stream_extra(), "").unwrap();
+    let text = collection_readme("Steps", &stream_extra(), "").unwrap();
     let (fm, _) = frontmatter::parse(&text).unwrap();
-    let schema = parse_schema(Lifecycle::Stream, &fm.unwrap()).unwrap();
+    let schema = parse_schema(&fm.unwrap()).unwrap();
     assert_eq!(schema.exit_when.as_deref(), Some("it ships"));
 }
 
@@ -770,9 +772,9 @@ fn a_collection_readme_with_the_hot_view_keys_renders_and_parses() {
     let mut extra = ledger_extra();
     extra.insert("hot_cap".into(), serde_json::json!(5));
     extra.insert("stale_after".into(), serde_json::json!("45d"));
-    let text = collection_readme(Lifecycle::Ledger, "Frictions", &extra, "").unwrap();
+    let text = collection_readme("Frictions", &extra, "").unwrap();
     let (fm, _) = frontmatter::parse(&text).unwrap();
-    let schema = parse_schema(Lifecycle::Ledger, &fm.unwrap()).unwrap();
+    let schema = parse_schema(&fm.unwrap()).unwrap();
     assert_eq!(schema.hot_cap, Some(5));
     assert_eq!(schema.stale_after_days, Some(45));
 }
@@ -781,9 +783,9 @@ fn a_collection_readme_with_the_hot_view_keys_renders_and_parses() {
 fn a_collection_readme_can_carry_commit() {
     let mut extra = ledger_extra();
     extra.insert("commit".into(), serde_json::json!("new-entries"));
-    let text = collection_readme(Lifecycle::Ledger, "Frictions", &extra, "").unwrap();
+    let text = collection_readme("Frictions", &extra, "").unwrap();
     let (fm, _) = frontmatter::parse(&text).unwrap();
-    let schema = parse_schema(Lifecycle::Ledger, &fm.unwrap()).unwrap();
+    let schema = parse_schema(&fm.unwrap()).unwrap();
     assert_eq!(
         schema.commit,
         crate::librarian::lifecycle::schema::CommitMode::NewEntries,
@@ -795,17 +797,15 @@ fn a_collection_readme_can_carry_commit() {
 fn a_stream_without_exit_when_is_refused() {
     let mut extra = stream_extra();
     extra.remove("exit_when");
-    for lifecycle in [Lifecycle::Stream, Lifecycle::Temp] {
-        let errs = collection_readme(lifecycle, "Steps", &extra, "").unwrap_err();
-        assert!(errs.contains(&SchemaError::ExitRequired), "{errs:?}");
-    }
+    let errs = collection_readme("Steps", &extra, "").unwrap_err();
+    assert!(errs.contains(&SchemaError::ExitRequired), "{errs:?}");
 }
 
 #[test]
 fn a_ledger_with_exit_when_is_refused() {
     let mut extra = ledger_extra();
     extra.insert("exit_when".into(), Value::from("never"));
-    let errs = collection_readme(Lifecycle::Ledger, "Frictions", &extra, "").unwrap_err();
+    let errs = collection_readme("Frictions", &extra, "").unwrap_err();
     assert!(errs.contains(&SchemaError::ExitRefused), "{errs:?}");
 }
 
@@ -816,7 +816,7 @@ fn an_unknown_status_class_is_refused() {
         "statuses".into(),
         serde_json::json!({"open": "open", "napping": "sleepy", "fixed": "terminal"}),
     );
-    let errs = collection_readme(Lifecycle::Ledger, "Frictions", &extra, "").unwrap_err();
+    let errs = collection_readme("Frictions", &extra, "").unwrap_err();
     assert_eq!(
         errs,
         vec![SchemaError::UnknownClass {
@@ -828,7 +828,7 @@ fn an_unknown_status_class_is_refused() {
 
 #[test]
 fn the_readme_carries_kind_collection_and_no_id() {
-    let text = collection_readme(Lifecycle::Ledger, "Frictions", &ledger_extra(), "x").unwrap();
+    let text = collection_readme("Frictions", &ledger_extra(), "x").unwrap();
     let (fm, _) = frontmatter::parse(&text).unwrap();
     let fm = fm.unwrap();
     assert_eq!(fm.kind.as_deref(), Some("collection"));
@@ -840,7 +840,7 @@ fn the_readme_carries_kind_collection_and_no_id() {
 #[test]
 fn an_empty_title_is_missing_title() {
     for title in ["", "   "] {
-        let errs = collection_readme(Lifecycle::Ledger, title, &ledger_extra(), "").unwrap_err();
+        let errs = collection_readme(title, &ledger_extra(), "").unwrap_err();
         assert_eq!(errs, vec![SchemaError::MissingTitle], "{title:?}");
     }
 }
@@ -852,7 +852,7 @@ fn an_unknown_key_in_extra_is_refused_naming_the_key() {
     for key in ["colour", "id", "kind"] {
         let mut extra = ledger_extra();
         extra.insert(key.into(), Value::from("red"));
-        let errs = collection_readme(Lifecycle::Ledger, "Frictions", &extra, "").unwrap_err();
+        let errs = collection_readme("Frictions", &extra, "").unwrap_err();
         assert_eq!(errs.len(), 1, "{key}: {errs:?}");
         match &errs[0] {
             SchemaError::Malformed { detail, .. } => {
@@ -868,7 +868,7 @@ fn an_unknown_key_in_extra_is_refused_naming_the_key() {
 #[test]
 fn the_rendered_readme_loads_through_load_collection_dir() {
     let body = "# Frictions\n\n## Entry template\nWrite what happened.\n\n## After\nx\n";
-    let text = collection_readme(Lifecycle::Ledger, "Frictions", &ledger_extra(), body).unwrap();
+    let text = collection_readme("Frictions", &ledger_extra(), body).unwrap();
     let t = checkout(&[("docs/trackers/ledgers/frictions/readme.md", &text)]);
     let loaded = load_collection_dir(t.path(), "docs/trackers/ledgers/frictions").unwrap();
     assert_eq!(loaded.key, k("frictions"));
@@ -888,6 +888,7 @@ fn a_collection_readme_keeps_entry_cap_and_anchored_kinds() {
     // `collection_readme` takes only the keys of `SCHEMA_KEYS` and `parse_schema` reads only the keys
     // it knows, so a key that one of them did not know would be dropped without a word.
     let mut extra = extra_of(serde_json::json!({
+        "lifetime": "ledger",
         "entry_kinds": ["law", "gotcha"],
         "statuses": {"new": "open", "in-force": "deferred", "gone": "terminal"},
         "initial_status": "new"
@@ -895,10 +896,10 @@ fn a_collection_readme_keeps_entry_cap_and_anchored_kinds() {
     extra.insert("entry_cap".into(), serde_json::json!(8192));
     extra.insert("anchored_kinds".into(), serde_json::json!(["law"]));
     extra.insert("shared_anchor_kinds".into(), serde_json::json!(["gotcha"]));
-    let text = collection_readme(Lifecycle::Ledger, "Laws", &extra, "").unwrap();
+    let text = collection_readme("Laws", &extra, "").unwrap();
     assert!(text.contains("entry_cap: 8192"), "{text}");
     let (fm, _) = frontmatter::parse(&text).unwrap();
-    let schema = parse_schema(Lifecycle::Ledger, &fm.unwrap()).unwrap();
+    let schema = parse_schema(&fm.unwrap()).unwrap();
     assert_eq!(schema.entry_cap, Some(8192), "{text}");
     assert_eq!(schema.anchored_kinds, ["law"], "{text}");
     assert_eq!(schema.shared_anchor_kinds, ["gotcha"], "{text}");

@@ -930,7 +930,8 @@ mod with_a_doc_tool {
                     "rel_path": "docs/trackers/ledgers/notes/readme.md",
                     "title": "Box notes",
                     "extra": {
-                        "entry_kinds": ["finding"],
+                        "lifetime": "ledger",
+                "entry_kinds": ["finding"],
                         "statuses": { "open": "open", "done": "terminal" },
                         "initial_status": "open"
                     },
@@ -1692,7 +1693,7 @@ mod with_a_doc_tool {
         ToolContext,
     ) {
         let readme = format!(
-            "---\nkind: collection\ntitle: Box notes\nentry_kinds: [finding]\n\
+            "---\nkind: collection\ntitle: Box notes\nlifetime: ledger\nentry_kinds: [finding]\n\
              statuses: {{open: open, done: terminal}}\ninitial_status: open\n{}---\nA box.\n",
             if batched { "commit: batched\n" } else { "" }
         );

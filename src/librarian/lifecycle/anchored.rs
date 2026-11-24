@@ -170,15 +170,15 @@ mod tests {
     /// A box `key` under `lifecycle_dir` with statuses `open` and `done` (terminal); a stream or a
     /// temp box names its exit.
     fn write_box(root: &Path, lifecycle_dir: &str, key: &str) {
-        let exit = if lifecycle_dir == "ledgers" {
-            ""
+        let (lifetime, exit) = if lifecycle_dir == "ledgers" {
+            ("ledger", "")
         } else {
-            "exit_when: it ships\n"
+            ("stream", "exit_when: it ships\n")
         };
         write(
             root,
             &format!("docs/trackers/{lifecycle_dir}/{key}/readme.md"),
-            &format!("---\ntitle: K\nentry_kinds: [note]\nstatuses: {{open: open, done: terminal}}\ninitial_status: open\n{exit}---\n"),
+            &format!("---\ntitle: K\nlifetime: {lifetime}\nentry_kinds: [note]\nstatuses: {{open: open, done: terminal}}\ninitial_status: open\n{exit}---\n"),
         );
     }
 

@@ -40,7 +40,9 @@ use crate::librarian::identity::grammar::{extract, Reference};
 use crate::librarian::lifecycle::collection::collection_readme;
 use crate::librarian::lifecycle::layout::{place, Lifecycle, ARCHIVE_DIR, TRACKERS_DIR};
 use crate::librarian::lifecycle::naming::{archive_rel_path, entry_stem};
-use crate::librarian::lifecycle::schema::{parse_schema, CollectionSchema, FieldType, StatusClass};
+use crate::librarian::lifecycle::schema::{
+    parse_schema, CollectionSchema, FieldType, Lifetime, StatusClass, KEY_LIFETIME,
+};
 use crate::librarian::lifecycle::write::{
     entry_template, render_entry, NewEntry, RenderRules, WriteProblem,
 };
@@ -1087,6 +1089,20 @@ fn new_readme(
         Some(Ok(Value::Object(map))) => map.into_iter().collect(),
         Some(_) => return Err(vec!["schema in the mapping is not a table".to_string()]),
     };
+    // The target folder names the lifetime; a `schema.lifetime` of the mapping wins.
+    let lifetime = match lifecycle {
+        Lifecycle::Ledger => Lifetime::Ledger,
+        Lifecycle::Stream => Lifetime::Stream,
+        Lifecycle::Temp => {
+            return Err(vec![format!(
+                "target.lifecycle \"{}\" has no lifetime. Use ledgers or streams.",
+                m.target.lifecycle
+            )])
+        }
+    };
+    extra
+        .entry(KEY_LIFETIME.to_string())
+        .or_insert_with(|| Value::String(lifetime.name().to_string()));
     let title = match extra.remove("title") {
         None => key.to_string(),
         Some(Value::String(title)) => title,
@@ -1094,15 +1110,15 @@ fn new_readme(
     };
     let invalid =
         |e: &dyn std::fmt::Display| format!("the schema in the mapping is not valid: {e}");
-    let text = collection_readme(lifecycle, &title, &extra, body)
+    let text = collection_readme(&title, &extra, body)
         .map_err(|errs| errs.iter().map(|e| invalid(e)).collect::<Vec<_>>())?;
     let Ok((Some(fm), _)) = frontmatter::parse(&text) else {
         return Err(vec![
             "the rendered readme does not read back. Check schema in the mapping.".to_string(),
         ]);
     };
-    let schema = parse_schema(lifecycle, &fm)
-        .map_err(|errs| errs.iter().map(|e| invalid(e)).collect::<Vec<_>>())?;
+    let schema =
+        parse_schema(&fm).map_err(|errs| errs.iter().map(|e| invalid(e)).collect::<Vec<_>>())?;
     Ok((text, schema))
 }
 

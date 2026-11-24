@@ -4195,7 +4195,7 @@ fn write_anchored_box(root: &std::path::Path, entries: &[(&str, &str)]) {
     write("src/a.rs", "fn a() {}\n");
     write(
         "docs/trackers/ledgers/notes/readme.md",
-        "---\ntitle: K\nentry_kinds: [note]\nstatuses: {open: open, done: terminal}\n\
+        "---\ntitle: K\nlifetime: ledger\nentry_kinds: [note]\nstatuses: {open: open, done: terminal}\n\
          initial_status: open\n---\n",
     );
     let hash = "c".repeat(64);

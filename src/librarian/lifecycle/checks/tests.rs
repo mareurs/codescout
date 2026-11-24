@@ -560,7 +560,7 @@ fn display_escapes_control_characters_from_outside_text() {
     // A quoted YAML key and class with a real newline reach the findings as-is. The key "a\nb" is
     // an unknown-class word and also a status word the entry log cannot carry, so the readme
     // gives two findings: `UnknownClass` and `Malformed { statuses }`.
-    let readme = "---\ntitle: S\nentry_kinds: [f]\nstatuses: {open: open, done: terminal, \"a\\nb\": \"c\\nd\"}\ninitial_status: open\nexit_when: it ships\n---\n";
+    let readme = "---\ntitle: S\nlifetime: stream\nentry_kinds: [f]\nstatuses: {open: open, done: terminal, \"a\\nb\": \"c\\nd\"}\ninitial_status: open\nexit_when: it ships\n---\n";
     let f = run(vec![doc("docs/trackers/streams/s/readme.md", readme)]);
     assert_eq!(f.len(), 2, "{f:?}");
     let unknown = f
@@ -1024,7 +1024,7 @@ fn every_tree_problem_kind_is_reported() {
 
 #[test]
 fn a_ledger_with_no_entries_is_quiet_and_only_when_it_asks_for_review() {
-    let no_review = "---\ntitle: L\nentry_kinds: [f]\nstatuses: {open: open, fixed: terminal}\ninitial_status: open\n---\n";
+    let no_review = "---\ntitle: L\nlifetime: ledger\nentry_kinds: [f]\nstatuses: {open: open, fixed: terminal}\ninitial_status: open\n---\n";
     let f = run(vec![
         doc("docs/trackers/ledgers/l/readme.md", LEDGER),
         doc("docs/trackers/ledgers/plain/readme.md", no_review),
@@ -1220,7 +1220,7 @@ fn a_citation_in_entry_form_fires_once_and_a_cross_repo_or_closed_source_one_doe
 // ---- defining conditions of each check ----
 
 /// A ledger readme with a `deferred`-class word, reviewed every 30 days.
-const LEDGER_DEFERRED: &str = "---\ntitle: L\nentry_kinds: [f]\nstatuses: {open: open, waiting: blocked, later: deferred, fixed: terminal}\ninitial_status: open\nreview_every: 30d\n---\n";
+const LEDGER_DEFERRED: &str = "---\ntitle: L\nlifetime: ledger\nentry_kinds: [f]\nstatuses: {open: open, waiting: blocked, later: deferred, fixed: terminal}\ninitial_status: open\nreview_every: 30d\n---\n";
 
 fn of_kind(f: &[Finding], pick: fn(&Finding) -> bool) -> Vec<&Finding> {
     f.iter().filter(|x| pick(x)).collect()
@@ -1424,7 +1424,7 @@ fn an_archived_entry_counts_toward_ledger_activity() {
 // ---- entry_invalid: one finding per `validate_entry` problem, for every entry ----
 
 /// A ledger readme that also declares an enum field `severity`.
-const LEDGER_TYPED: &str = "---\ntitle: L\nentry_kinds: [f]\nstatuses: {open: open, waiting: blocked, fixed: terminal}\ninitial_status: open\nfields:\n  severity: {type: enum, values: [low, high]}\n---\n";
+const LEDGER_TYPED: &str = "---\ntitle: L\nlifetime: ledger\nentry_kinds: [f]\nstatuses: {open: open, waiting: blocked, fixed: terminal}\ninitial_status: open\nfields:\n  severity: {type: enum, values: [low, high]}\n---\n";
 
 fn is_entry_invalid(f: &Finding) -> bool {
     matches!(f, Finding::EntryInvalid { .. })

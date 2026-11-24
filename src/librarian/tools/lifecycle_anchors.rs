@@ -259,7 +259,8 @@ mod tests {
     const README: &str = "docs/trackers/ledgers/d/readme.md";
     const DECISION: &str = "docs/trackers/ledgers/d/2026-11-01-pick-x.md";
     const FINDING: &str = "docs/trackers/ledgers/d/2026-11-01-a-finding.md";
-    const LEDGER: &str = "---\ntitle: Decisions\nentry_kinds: [decision, finding]\n\
+    const LEDGER: &str =
+        "---\ntitle: Decisions\nlifetime: ledger\nentry_kinds: [decision, finding]\n\
         statuses: {open: open, done: terminal}\ninitial_status: open\n---\n\n# Decisions\n";
 
     /// An open entry of `entry_kind`; `more` is added to its frontmatter lines.
@@ -384,7 +385,8 @@ mod tests {
     const LAW: &str = "docs/trackers/ledgers/l/2026-11-01-a-law.md";
     const LAW_DECISION: &str = "docs/trackers/ledgers/l/2026-11-01-a-decision.md";
     /// A box whose readme anchors `law` and not `decision`.
-    const LAWS: &str = "---\ntitle: Laws\nentry_kinds: [law, decision]\nanchored_kinds: [law]\n\
+    const LAWS: &str =
+        "---\ntitle: Laws\nlifetime: ledger\nentry_kinds: [law, decision]\nanchored_kinds: [law]\n\
         statuses: {open: open, done: terminal}\ninitial_status: open\n---\n\n# Laws\n";
 
     #[tokio::test]

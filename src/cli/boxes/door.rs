@@ -134,7 +134,7 @@ pub(super) mod worktree_testkit {
     /// The readme of the box `key` (`kinds` entry kinds), with `commit: <commit>` when given.
     pub(in crate::cli::boxes) fn readme(key: &str, kinds: &str, commit: Option<&str>) -> String {
         format!(
-            "---\nkind: collection\ntitle: {key}\nentry_kinds: [{kinds}]\n\
+            "---\nkind: collection\ntitle: {key}\nlifetime: ledger\nentry_kinds: [{kinds}]\n\
              statuses: {{open: open, done: terminal, superseded: terminal, promoted: terminal}}\n\
              initial_status: open\n{}---\nThe readme body.\n",
             commit.map(|c| format!("commit: {c}\n")).unwrap_or_default()
@@ -225,7 +225,7 @@ mod tests {
         std::fs::create_dir_all(&dir).unwrap();
         std::fs::write(
             dir.join("readme.md"),
-            "---\nkind: collection\ntitle: Probe\nentry_kinds: [finding, question]\n\
+            "---\nkind: collection\ntitle: Probe\nlifetime: ledger\nentry_kinds: [finding, question]\n\
              statuses: {open: open, done: terminal}\ninitial_status: open\n---\nA box.\n",
         )
         .unwrap();
@@ -369,7 +369,7 @@ mod tests {
     fn opted_in_checkout_with_a_box() -> (TempDir, PathBuf, ToolContext) {
         let (tmp, root) = crate::librarian::derived::testkit::opted_in(&[(
             "docs/trackers/ledgers/log/readme.md",
-            "---\nkind: collection\ntitle: Log\nentry_kinds: [decision, finding]\n\
+            "---\nkind: collection\ntitle: Log\nlifetime: ledger\nentry_kinds: [decision, finding]\n\
              statuses: {open: open, done: terminal}\ninitial_status: open\n---\nA box.\n",
         )]);
         let project = current_project::resolve(&root, &WorkspaceConfig::default()).unwrap();
@@ -463,7 +463,7 @@ mod tests {
         let (tmp, root) = crate::librarian::derived::testkit::opted_in(&[
             (
                 "docs/trackers/ledgers/log/readme.md",
-                "---\nkind: collection\ntitle: Log\nentry_kinds: [decision, finding]\n\
+                "---\nkind: collection\ntitle: Log\nlifetime: ledger\nentry_kinds: [decision, finding]\n\
                  statuses: {open: open, done: terminal}\ninitial_status: open\n---\nA box.\n",
             ),
             ("src/a.rs", "fn f() {}\n"),
@@ -692,7 +692,7 @@ mod tests {
         std::fs::create_dir_all(&dir).unwrap();
         std::fs::write(
             dir.join("readme.md"),
-            "---\nkind: collection\ntitle: Log\nentry_kinds: [decision, finding]\n\
+            "---\nkind: collection\ntitle: Log\nlifetime: ledger\nentry_kinds: [decision, finding]\n\
              statuses: {open: open, done: terminal}\ninitial_status: open\n---\nA box.\n",
         )
         .unwrap();

@@ -177,7 +177,7 @@ fn a_collection_box_opens_through_the_binary() {
     std::fs::create_dir_all(&dir).unwrap();
     std::fs::write(
         dir.join("readme.md"),
-        "---\ntitle: L\nentry_kinds: [f]\nstatuses: {open: open, fixed: terminal}\ninitial_status: open\n---\nBody.\n",
+        "---\ntitle: L\nlifetime: ledger\nentry_kinds: [f]\nstatuses: {open: open, fixed: terminal}\ninitial_status: open\n---\nBody.\n",
     )
     .unwrap();
     let scripts = fx.root.join(".codescout/box/scripts/l");
@@ -200,7 +200,7 @@ fn list_and_find_filter_on_a_tag_through_the_binary() {
     std::fs::create_dir_all(&dir).unwrap();
     std::fs::write(
         dir.join("readme.md"),
-        "---\ntitle: L\nentry_kinds: [f]\nstatuses: {open: open, fixed: terminal}\ninitial_status: open\n---\nBody.\n",
+        "---\ntitle: L\nlifetime: ledger\nentry_kinds: [f]\nstatuses: {open: open, fixed: terminal}\ninitial_status: open\n---\nBody.\n",
     )
     .unwrap();
     for (name, tags) in [("2026-11-10-one", "[system]"), ("2026-11-09-two", "[]")] {
@@ -229,7 +229,7 @@ fn list_and_find_filter_on_a_tag_through_the_binary() {
 
 // ---- running a verb ---------------------------------------------------------------------------
 
-const LEDGER: &str = "---\ntitle: L\nentry_kinds: [f]\nstatuses: {open: open, waiting: blocked, fixed: terminal}\ninitial_status: open\n---\nBody.\n";
+const LEDGER: &str = "---\ntitle: L\nlifetime: ledger\nentry_kinds: [f]\nstatuses: {open: open, waiting: blocked, fixed: terminal}\ninitial_status: open\n---\nBody.\n";
 
 /// The ledger `l` with the verb `name`, in a real git repository with everything committed.
 fn box_with_verb(fx: &Fixture, name: &str, text: &str) {
@@ -1779,7 +1779,7 @@ fn new_worklog_makes_a_stream_that_opens_and_checks_clean() {
     ] {
         assert!(readme.contains(needle), "{needle:?} missing in\n{readme}");
     }
-    assert!(!readme.contains("lifetime:") && !readme.contains("{title}"));
+    assert!(readme.contains("lifetime: stream\n") && !readme.contains("{title}"));
     let open = boxed(&fx, &["my-stream"]);
     assert_eq!(open.status.code(), Some(0), "{}", text(&open.stdout));
     let check = boxed(&fx, &["my-stream", "check"]);
@@ -1807,7 +1807,7 @@ fn new_issues_makes_a_ledger_that_opens_lists_and_checks_clean_with_a_zombie_ent
     ] {
         assert!(readme.contains(needle), "{needle:?} missing in\n{readme}");
     }
-    assert!(!readme.contains("lifetime:") && !readme.contains("{title}"));
+    assert!(readme.contains("lifetime: ledger\n") && !readme.contains("{title}"));
     // A zombie entry, which is class `open`, needs no `revisit_by`.
     let entry = "docs/trackers/ledgers/bugs/2026-11-22-a-zombie.md";
     std::fs::write(
@@ -1917,7 +1917,7 @@ fn a_key_taken_in_another_lifecycle_folder_is_refused() {
     std::fs::create_dir_all(&ledger).unwrap();
     std::fs::write(
         ledger.join("readme.md"),
-        "---\nkind: collection\ntitle: Taken\nentry_kinds: [note]\nstatuses: {open: open, done: terminal}\ninitial_status: open\nkey_style: dated\n---\n",
+        "---\nkind: collection\ntitle: Taken\nlifetime: ledger\nentry_kinds: [note]\nstatuses: {open: open, done: terminal}\ninitial_status: open\nkey_style: dated\n---\n",
     )
     .unwrap();
     let out = boxed(&fx, &["new", "worklog", "taken", "--title", "T"]);
@@ -3794,7 +3794,7 @@ fn a_file_that_is_not_utf8_does_not_close_the_box_to_readers_and_writers_stay_st
 use codescout::librarian::lifecycle::anchor::{hash_text, parse_target, target_text};
 
 /// A box that holds decisions: a decision ends as `superseded` or `dropped`, or is carried out as `done`.
-const DECISION_BOX: &str = "---\ntitle: D\nentry_kinds: [decision]\nstatuses: {open: open, done: terminal, superseded: terminal, dropped: terminal}\ninitial_status: open\n---\nBody.\n";
+const DECISION_BOX: &str = "---\ntitle: D\nlifetime: ledger\nentry_kinds: [decision]\nstatuses: {open: open, done: terminal, superseded: terminal, dropped: terminal}\ninitial_status: open\n---\nBody.\n";
 
 const LIB_RS: &str = "pub fn alpha() -> u32 {\n    1\n}\n\npub fn beta() -> u32 {\n    2\n}\n";
 
@@ -4543,7 +4543,7 @@ fn the_help_of_decisions_and_timeline_is_their_usage_at_the_root_and_in_a_box() 
 
 // ---- the core `add` ------------------------------------------------------------------------------
 
-const RESIDUALS: &str = "---\ntitle: Residuals\ncommit: new-entries\nentry_kinds: [residual, finding]\nfields:\n  direction:\n    type: enum\n    values: [collections, box, code-mode]\nstatuses: {new: open, open: open, blocked: blocked, done: terminal}\ninitial_status: new\n---\nBody.\n";
+const RESIDUALS: &str = "---\ntitle: Residuals\ncommit: new-entries\nlifetime: ledger\nentry_kinds: [residual, finding]\nfields:\n  direction:\n    type: enum\n    values: [collections, box, code-mode]\nstatuses: {new: open, open: open, blocked: blocked, done: terminal}\ninitial_status: new\n---\nBody.\n";
 
 /// The box `residuals` (a ledger with `commit: new-entries`, two kinds and the `direction` field)
 /// in a real git repository with everything committed, a local identity and a hooks folder of its
@@ -4588,7 +4588,7 @@ fn core_add_over_the_cap_files_the_children_and_commits_them_with_the_index() {
     std::fs::create_dir_all(&dir).unwrap();
     std::fs::write(
         dir.join("readme.md"),
-        "---\ntitle: Capped\ncommit: new-entries\nentry_cap: 200\nentry_kinds: [note]\nstatuses: {open: open, done: terminal}\ninitial_status: open\n---\nBody.\n",
+        "---\ntitle: Capped\ncommit: new-entries\nentry_cap: 200\nlifetime: ledger\nentry_kinds: [note]\nstatuses: {open: open, done: terminal}\ninitial_status: open\n---\nBody.\n",
     )
     .unwrap();
     git(&fx.root, &["add", "-A"]);
@@ -4979,7 +4979,7 @@ fn core_now_and_edit_change_the_entry_and_print_a_commit_line_that_commits_it() 
     }
 }
 
-const PLAIN: &str = "---\ntitle: Plain\nentry_kinds: [note]\nstatuses: {open: open, done: terminal}\ninitial_status: open\n---\nBody.\n";
+const PLAIN: &str = "---\ntitle: Plain\nlifetime: ledger\nentry_kinds: [note]\nstatuses: {open: open, done: terminal}\ninitial_status: open\n---\nBody.\n";
 
 // mutation: print `git commit … -- <path>` without the `git add -- <path> &&` before it.
 #[test]
@@ -5311,8 +5311,8 @@ fn core_close_twice_the_second_is_refused_names_the_status_and_leaves_the_entry_
 
 // ---- the core `promote` --------------------------------------------------------------------------
 
-const NOTES: &str = "---\ntitle: Notes\ncommit: new-entries\nentry_kinds: [note]\nstatuses: {open: open, promoted: terminal, done: terminal}\ninitial_status: open\n---\nBody.\n";
-const LESSONS: &str = "---\ntitle: Lessons\ncommit: new-entries\nentry_kinds: [lesson]\nstatuses: {open: open, done: terminal}\ninitial_status: open\n---\nBody.\n";
+const NOTES: &str = "---\ntitle: Notes\ncommit: new-entries\nlifetime: ledger\nentry_kinds: [note]\nstatuses: {open: open, promoted: terminal, done: terminal}\ninitial_status: open\n---\nBody.\n";
+const LESSONS: &str = "---\ntitle: Lessons\ncommit: new-entries\nlifetime: ledger\nentry_kinds: [lesson]\nstatuses: {open: open, done: terminal}\ninitial_status: open\n---\nBody.\n";
 
 /// The boxes `notes` (declares `promoted: terminal`) and `lessons` beside `residuals` (which does
 /// not), all committed, and one entry `Cache rule` in `notes`; its key.
@@ -6042,12 +6042,12 @@ fn decision_repo() -> Fixture {
     put(
         &fx,
         "docs/trackers/ledgers/n/readme.md",
-        "---\ntitle: N\nentry_kinds: [decision]\nstatuses: {open: open, done: terminal}\ninitial_status: open\n---\nBody.\n",
+        "---\ntitle: N\nlifetime: ledger\nentry_kinds: [decision]\nstatuses: {open: open, done: terminal}\ninitial_status: open\n---\nBody.\n",
     );
     put(
         &fx,
         "docs/trackers/ledgers/f/readme.md",
-        "---\ntitle: F\nentry_kinds: [finding]\nstatuses: {open: open, done: terminal}\ninitial_status: open\n---\nBody.\n",
+        "---\ntitle: F\nlifetime: ledger\nentry_kinds: [finding]\nstatuses: {open: open, done: terminal}\ninitial_status: open\n---\nBody.\n",
     );
     commit_all(&fx);
     fx
@@ -7120,7 +7120,7 @@ fn a_view_in_a_linked_worktree_sweeps_only_that_worktrees_records() {
 
 // ---- the core `end` ------------------------------------------------------------------------------
 
-const WORK_STREAM: &str = "---\ntitle: Work\nentry_kinds: [task]\nstatuses: {open: open, done: terminal}\ninitial_status: open\nexit_when: it ships\n---\nBody.\n";
+const WORK_STREAM: &str = "---\ntitle: Work\nlifetime: stream\nentry_kinds: [task]\nstatuses: {open: open, done: terminal}\ninitial_status: open\nexit_when: it ships\n---\nBody.\n";
 
 fn stream_entry(status: &str) -> String {
     format!(
@@ -7762,7 +7762,7 @@ fn aa_box_with_a_lock_entry(fx: &Fixture) {
     std::fs::create_dir_all(&dir).unwrap();
     std::fs::write(
         dir.join("readme.md"),
-        "---\ntitle: A\nentry_kinds: [f]\nstatuses: {open: open, fixed: terminal}\ninitial_status: open\n---\nBox aa.\n",
+        "---\ntitle: A\nlifetime: ledger\nentry_kinds: [f]\nstatuses: {open: open, fixed: terminal}\ninitial_status: open\n---\nBox aa.\n",
     )
     .unwrap();
     std::fs::write(
@@ -8487,7 +8487,7 @@ fn opted_in_worktree(commit: &str) -> (Fixture, std::path::PathBuf) {
     std::fs::write(
         dir.join("readme.md"),
         format!(
-            "---\nkind: collection\ntitle: L\nentry_kinds: [f]\nstatuses: {{open: open, fixed: terminal}}\ninitial_status: open\n{commit}---\nBody.\n"
+            "---\nkind: collection\ntitle: L\nlifetime: ledger\nentry_kinds: [f]\nstatuses: {{open: open, fixed: terminal}}\ninitial_status: open\n{commit}---\nBody.\n"
         ),
     )
     .unwrap();

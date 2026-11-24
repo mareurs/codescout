@@ -363,7 +363,6 @@ const README_KIND: &str = "collection";
 /// [`parse_schema`], so a text that returns `Ok` is a readme whose schema parses; every problem
 /// found is returned, the unknown keys first.
 pub fn collection_readme(
-    lifecycle: Lifecycle,
     title: &str,
     extra: &BTreeMap<String, Value>,
     body: &str,
@@ -399,7 +398,7 @@ pub fn collection_readme(
     let text = frontmatter::write(&fm, &body);
     match frontmatter::parse(&text) {
         Ok((Some(reread), _)) => {
-            if let Err(found) = parse_schema(lifecycle, &reread) {
+            if let Err(found) = parse_schema(&reread) {
                 errs.extend(found);
             }
         }

@@ -2073,7 +2073,8 @@ mod tests {
                     "rel_path": format!("docs/trackers/ledgers/{key}/readme.md"),
                     "title": format!("Box {key}"),
                     "extra": {
-                        "entry_kinds": ["finding"],
+                        "lifetime": "ledger",
+                "entry_kinds": ["finding"],
                         "statuses": {
                             "open": "open", "parked": "blocked",
                             "done": "terminal", "dropped": "terminal"
@@ -3856,7 +3857,8 @@ mod tests {
                     "rel_path": format!("docs/trackers/ledgers/{key}/readme.md"),
                     "title": format!("Box {key}"),
                     "extra": {
-                        "entry_kinds": ["finding"],
+                        "lifetime": "ledger",
+                "entry_kinds": ["finding"],
                         "fields": {"severity": {"type": "enum", "values": ["low", "high"]}},
                         "statuses": {
                             "open": "open", "parked": "blocked",
@@ -4103,7 +4105,7 @@ mod tests {
         std::fs::create_dir_all(&dir).unwrap();
         std::fs::write(
             dir.join("readme.md"),
-            "---\nkind: collection\ntitle: Box on disk\nentry_kinds: [finding, question]\n\
+            "---\nkind: collection\ntitle: Box on disk\nlifetime: ledger\nentry_kinds: [finding, question]\n\
              fields:\n  severity: {type: enum, values: [low, high]}\n\
              statuses: {open: open, parked: blocked, done: terminal}\ninitial_status: open\n---\n\
              A box.\n",

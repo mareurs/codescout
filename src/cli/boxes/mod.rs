@@ -1006,7 +1006,7 @@ mod tests {
         pub(crate) fn ledger(&self, key: &str) {
             self.write(
                         &format!("docs/trackers/ledgers/{key}/readme.md"),
-                        "---\ntitle: L\nentry_kinds: [f]\nstatuses: {open: open, fixed: terminal}\ninitial_status: open\n---\nThe readme body.\n",
+                        "---\ntitle: L\nlifetime: ledger\nentry_kinds: [f]\nstatuses: {open: open, fixed: terminal}\ninitial_status: open\n---\nThe readme body.\n",
                     );
         }
 
@@ -1872,7 +1872,7 @@ mod tests {
     fn write_limits_box(r: &Repo) {
         r.write(
             "docs/trackers/ledgers/laws/readme.md",
-            "---\ntitle: Laws\nentry_kinds: [law, gotcha]\nstatuses: {new: open, gone: terminal}\ninitial_status: new\nentry_cap: 8192\nanchored_kinds: [law]\n---\nThe readme body.\n",
+            "---\ntitle: Laws\nlifetime: ledger\nentry_kinds: [law, gotcha]\nstatuses: {new: open, gone: terminal}\ninitial_status: new\nentry_cap: 8192\nanchored_kinds: [law]\n---\nThe readme body.\n",
         );
     }
 

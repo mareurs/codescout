@@ -1042,7 +1042,7 @@ mod tests {
         )
     }
 
-    const BOX_README: &str = "---\ntitle: S\nentry_kinds: [decision, note]\nstatuses: {open: open, done: terminal, superseded: terminal}\ninitial_status: open\n---\nBody.\n";
+    const BOX_README: &str = "---\ntitle: S\nlifetime: ledger\nentry_kinds: [decision, note]\nstatuses: {open: open, done: terminal, superseded: terminal}\ninitial_status: open\n---\nBody.\n";
 
     /// The ledger `s` of a temp directory, loaded: `readme.md` and the files `(name, text)`.
     fn loaded_box(readme: &str, files: &[(&str, String)]) -> (tempfile::TempDir, LoadedCollection) {

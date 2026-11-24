@@ -303,7 +303,7 @@ mod tests {
     /// A ledger readme declaring `{open: open, waiting: blocked, later: deferred, fixed: terminal}`;
     /// `extra` is more frontmatter lines (`hot_cap`, `stale_after`).
     fn readme(extra: &str) -> String {
-        format!("---\ntitle: L\nentry_kinds: [f]\nstatuses: {{open: open, waiting: blocked, later: deferred, fixed: terminal}}\ninitial_status: open\n{extra}---\n")
+        format!("---\ntitle: L\nlifetime: ledger\nentry_kinds: [f]\nstatuses: {{open: open, waiting: blocked, later: deferred, fixed: terminal}}\ninitial_status: open\n{extra}---\n")
     }
 
     /// An entry of kind `f` whose `created` and `status_since` are set independently: the shared

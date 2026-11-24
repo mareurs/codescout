@@ -6,6 +6,7 @@
 
 use std::collections::BTreeSet;
 
+use super::schema::Lifetime;
 use crate::librarian::identity::key::{components, is_folder_index, Key, KeyError};
 
 /// The tracker root, repo-relative.
@@ -19,7 +20,8 @@ pub const FILES_DIR: &str = "files";
 /// The reserved folder of a box that holds files git never commits.
 pub const HIDDEN_DIR: &str = ".hidden";
 
-/// How a collection ages: a ledger lives on, a stream or a temp collection must end.
+/// The folder a collection sits in under the old layout: a ledger lives on, a stream or a temp
+/// collection must end.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
 pub enum Lifecycle {
     Ledger,
@@ -47,9 +49,12 @@ impl Lifecycle {
         }
     }
 
-    /// True when a collection of this lifecycle must name its exit condition.
-    pub fn requires_exit(self) -> bool {
-        matches!(self, Lifecycle::Stream | Lifecycle::Temp)
+    /// The folder of a collection whose readme says `lifetime`.
+    pub fn of(lifetime: Lifetime) -> Lifecycle {
+        match lifetime {
+            Lifetime::Ledger => Lifecycle::Ledger,
+            Lifetime::Stream => Lifecycle::Stream,
+        }
     }
 }
 

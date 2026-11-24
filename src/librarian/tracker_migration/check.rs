@@ -756,7 +756,7 @@ Body three.
 
     fn readme(extra: &str, body: &str) -> String {
         format!(
-            "---\nkind: collection\ntitle: X\nentry_kinds: [finding]\nstatuses: {{open: open, fixed: terminal}}\ninitial_status: open\n{extra}---\n\n{body}\n"
+            "---\nkind: collection\ntitle: X\nlifetime: ledger\nentry_kinds: [finding]\nstatuses: {{open: open, fixed: terminal}}\ninitial_status: open\n{extra}---\n\n{body}\n"
         )
     }
 

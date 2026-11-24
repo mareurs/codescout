@@ -813,7 +813,7 @@ mod tests {
             ""
         };
         format!(
-            "---\nkind: collection\ntitle: Box\nentry_kinds: [decision, finding]\n\
+            "---\nkind: collection\ntitle: Box\nlifetime: ledger\nentry_kinds: [decision, finding]\n\
              statuses: {{open: open, done: terminal, dropped: terminal{superseded}}}\n\
              initial_status: open\n---\nA box.\n"
         )
@@ -1111,10 +1111,12 @@ mod tests {
         put(
             &c.root,
             "docs/trackers/streams/z/readme.md",
-            &readme(true).replace(
-                "initial_status: open\n",
-                "initial_status: open\nexit_when: the work is done\n",
-            ),
+            &readme(true)
+                .replace("lifetime: ledger\n", "lifetime: stream\n")
+                .replace(
+                    "initial_status: open\n",
+                    "initial_status: open\nexit_when: the work is done\n",
+                ),
         );
         let (kept, _) = add_decision(&door, "z", "Keep the queue").await;
         std::fs::create_dir_all(c.root.join("docs/trackers/streams/archive")).unwrap();
@@ -1672,7 +1674,7 @@ mod tests {
         put(
             &c.root,
             "docs/trackers/ledgers/p/readme.md",
-            "---\nkind: collection\ntitle: P\nentry_kinds: [decision]\n\
+            "---\nkind: collection\ntitle: P\nlifetime: ledger\nentry_kinds: [decision]\n\
              statuses: {open: open, parked: blocked, done: terminal}\n\
              initial_status: open\n---\nA box.\n",
         );
@@ -2032,7 +2034,7 @@ mod tests {
         put(
             &c.root,
             "docs/trackers/ledgers/f/readme.md",
-            "---\nkind: collection\ntitle: F\nentry_kinds: [finding]\nstatuses: {open: open, done: terminal}\ninitial_status: open\n---\nA box.\n",
+            "---\nkind: collection\ntitle: F\nlifetime: ledger\nentry_kinds: [finding]\nstatuses: {open: open, done: terminal}\ninitial_status: open\n---\nA box.\n",
         );
         let door = LibrarianDoor::new(&c.ctx).unwrap();
         let before = snapshot(&c.root);
@@ -2077,7 +2079,7 @@ mod tests {
         put(
             &c.root,
             "docs/trackers/ledgers/l/readme.md",
-            "---\nkind: collection\ntitle: L\nentry_kinds: [law, decision]\nanchored_kinds: [law]\nstatuses: {open: open, done: terminal}\ninitial_status: open\n---\nA box.\n",
+            "---\nkind: collection\ntitle: L\nlifetime: ledger\nentry_kinds: [law, decision]\nanchored_kinds: [law]\nstatuses: {open: open, done: terminal}\ninitial_status: open\n---\nA box.\n",
         );
         let door = LibrarianDoor::new(&c.ctx).unwrap();
 

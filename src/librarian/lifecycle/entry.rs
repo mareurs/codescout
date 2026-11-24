@@ -386,13 +386,12 @@ pub fn validate_entry(schema: &CollectionSchema, meta: &EntryMeta) -> Vec<EntryP
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::librarian::lifecycle::layout::Lifecycle;
     use crate::librarian::lifecycle::schema::parse_schema;
     use crate::librarian::lifecycle::testkit::{d, fm};
 
     fn schema() -> CollectionSchema {
-        let y = "title: F\nentry_kinds: [friction]\nstatuses: {open: open, waiting: blocked, fixed: terminal}\ninitial_status: open\nfields:\n  severity: {type: enum, values: [low, high]}\n";
-        parse_schema(Lifecycle::Ledger, &fm(y)).unwrap()
+        let y = "title: F\nlifetime: ledger\nentry_kinds: [friction]\nstatuses: {open: open, waiting: blocked, fixed: terminal}\ninitial_status: open\nfields:\n  severity: {type: enum, values: [low, high]}\n";
+        parse_schema(&fm(y)).unwrap()
     }
     const BASE: &str =
         "entry_kind: friction\ntitle: T\nstatus_since: 2026-11-11\ncreated: 2026-11-10\n";
@@ -466,8 +465,8 @@ mod tests {
 
     #[test]
     fn a_deferred_entry_without_revisit_by_is_revisit_missing() {
-        let y = "title: F\nentry_kinds: [friction]\nstatuses: {open: open, parked: deferred, fixed: terminal}\ninitial_status: open\n";
-        let s = parse_schema(Lifecycle::Ledger, &fm(y)).unwrap();
+        let y = "title: F\nlifetime: ledger\nentry_kinds: [friction]\nstatuses: {open: open, parked: deferred, fixed: terminal}\ninitial_status: open\n";
+        let s = parse_schema(&fm(y)).unwrap();
         let parked = parse_entry(&fm(&format!("{BASE}status: parked\n"))).unwrap();
         assert_eq!(class_of(&s, &parked), Some(StatusClass::Deferred));
         assert_eq!(
@@ -712,8 +711,8 @@ mod tests {
     }
 
     fn typed_schema() -> CollectionSchema {
-        let y = "title: F\nentry_kinds: [friction]\nstatuses: {open: open, fixed: terminal}\ninitial_status: open\nfields:\n  severity: {type: enum, values: [low, high]}\n  refs: {type: list}\n  count: {type: scalar}\n";
-        parse_schema(Lifecycle::Ledger, &fm(y)).unwrap()
+        let y = "title: F\nlifetime: ledger\nentry_kinds: [friction]\nstatuses: {open: open, fixed: terminal}\ninitial_status: open\nfields:\n  severity: {type: enum, values: [low, high]}\n  refs: {type: list}\n  count: {type: scalar}\n";
+        parse_schema(&fm(y)).unwrap()
     }
 
     fn problems(extra: &str) -> Vec<EntryProblem> {

@@ -816,7 +816,7 @@ mod tests {
     /// A ledger readme with kinds `note` and `decision`, the fields `topics` and `not_a_box`, and
     /// the statuses `open` and `done`; `extra` is more frontmatter lines (`candidate_min`).
     fn ledger_readme(extra: &str) -> String {
-        format!("---\ntitle: R\nentry_kinds: [note, decision]\nfields:\n  topics:\n    type: list\n  not_a_box:\n    type: scalar\nstatuses: {{open: open, done: terminal}}\ninitial_status: open\n{extra}---\n")
+        format!("---\ntitle: R\nlifetime: ledger\nentry_kinds: [note, decision]\nfields:\n  topics:\n    type: list\n  not_a_box:\n    type: scalar\nstatuses: {{open: open, done: terminal}}\ninitial_status: open\n{extra}---\n")
     }
 
     /// An entry file: `extra` is more frontmatter lines.

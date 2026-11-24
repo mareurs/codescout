@@ -23,7 +23,7 @@ const TEMPLATE: &str = "What was decided, and why.";
 /// template. Keys are dated.
 fn ledger() -> String {
     format!(
-        "---\ntitle: Decisions\nentry_kinds: [decision]\n\
+        "---\ntitle: Decisions\nlifetime: ledger\nentry_kinds: [decision]\n\
          statuses: {{open: open, waiting: blocked, done: terminal}}\ninitial_status: open\n\
          fields:\n  area: {{type: scalar}}\nreview_every: 30d\n---\n\n# Decisions\n\n\
          ## Entry template\n\n{TEMPLATE}\n"
@@ -31,10 +31,10 @@ fn ledger() -> String {
 }
 
 /// A ledger whose keys are bare names (`key_style: name`).
-const NAMED_LEDGER: &str = "---\ntitle: Named\nentry_kinds: [decision]\nstatuses: {open: open, done: terminal}\ninitial_status: open\nkey_style: name\n---\n";
+const NAMED_LEDGER: &str = "---\ntitle: Named\nlifetime: ledger\nentry_kinds: [decision]\nstatuses: {open: open, done: terminal}\ninitial_status: open\nkey_style: name\n---\n";
 
 /// A stream readme.
-const STREAM: &str = "---\ntitle: S\nentry_kinds: [f]\nstatuses: {open: open, done: terminal}\ninitial_status: open\nexit_when: it ships\n---\n";
+const STREAM: &str = "---\ntitle: S\nlifetime: stream\nentry_kinds: [f]\nstatuses: {open: open, done: terminal}\ninitial_status: open\nexit_when: it ships\n---\n";
 
 fn today() -> NaiveDate {
     chrono::Utc::now().date_naive()
@@ -585,7 +585,8 @@ const NEW_README: &str = "docs/trackers/ledgers/frictions/readme.md";
 /// The schema keys of a valid ledger.
 fn ledger_schema() -> Value {
     json!({
-        "entry_kinds": ["friction"],
+        "lifetime": "ledger",
+    "entry_kinds": ["friction"],
         "statuses": {"open": "open", "done": "terminal"},
         "initial_status": "open"
     })
@@ -790,9 +791,11 @@ async fn a_stream_without_exit_when_is_refused_and_writes_nothing() {
     let ctx = mk_ctx(tmp.path());
     let dir = "docs/trackers/streams/campaign";
 
+    let mut schema = ledger_schema();
+    schema["lifetime"] = json!("stream");
     let text = refusal(
         &ctx,
-        collection_at(&format!("{dir}/readme.md"), ledger_schema()),
+        collection_at(&format!("{dir}/readme.md"), schema.clone()),
     )
     .await;
 
@@ -801,7 +804,6 @@ async fn a_stream_without_exit_when_is_refused_and_writes_nothing() {
     assert_no_collection_written(tmp.path(), &ctx, &[dir]);
 
     // The same schema with its exit condition is a stream.
-    let mut schema = ledger_schema();
     schema["exit_when"] = json!("the campaign ships");
     call(&ctx, collection_at(&format!("{dir}/readme.md"), schema))
         .await

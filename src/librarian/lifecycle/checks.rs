@@ -29,9 +29,9 @@ use chrono::{Days, NaiveDate};
 use serde::Serialize;
 
 use super::entry::{class_of, revisit_due, validate_entry, EntryProblem};
-use super::layout::{Lifecycle, PlacementError};
+use super::layout::PlacementError;
 use super::relations::{is_backward, Relation};
-use super::schema::{SchemaError, StatusClass};
+use super::schema::{Lifetime, SchemaError, StatusClass};
 use super::table::key_as_str;
 use super::tree::{CollectionNode, EntryNode, LifecycleTree, TreeProblem};
 use crate::librarian::identity::grammar::Reference;
@@ -322,8 +322,8 @@ fn check_entry(
             }
         }
     } else {
-        match collection.lifecycle {
-            Lifecycle::Ledger => {
+        match collection.schema.lifetime {
+            Lifetime::Ledger => {
                 if let Some(closed) = meta.closed {
                     let grace = Days::new(u64::from(policy.terminal_grace_days));
                     if closed
@@ -337,9 +337,9 @@ fn check_entry(
                     }
                 }
             }
-            // A stream or temp collection is archived whole and judged by `StreamAllTerminal`,
-            // so a terminal entry of one is never late by itself.
-            Lifecycle::Stream | Lifecycle::Temp => {}
+            // A stream is ended whole and judged by `StreamAllTerminal`, so a terminal entry of
+            // one is never late by itself.
+            Lifetime::Stream => {}
         }
     }
 }
@@ -355,8 +355,8 @@ fn check_collection(collection: &CollectionNode, today: NaiveDate, out: &mut Vec
     if collection.archived {
         return;
     }
-    match collection.lifecycle {
-        Lifecycle::Stream | Lifecycle::Temp => {
+    match collection.schema.lifetime {
+        Lifetime::Stream => {
             let all_terminal = !collection.entries.is_empty()
                 && collection.unparsed.is_empty()
                 && collection
@@ -369,7 +369,7 @@ fn check_collection(collection: &CollectionNode, today: NaiveDate, out: &mut Vec
                 });
             }
         }
-        Lifecycle::Ledger => {
+        Lifetime::Ledger => {
             let Some(days) = collection.schema.review_every_days else {
                 return;
             };

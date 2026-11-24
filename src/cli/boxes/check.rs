@@ -537,7 +537,7 @@ mod tests {
     use super::*;
     use serde_json::Value;
 
-    const README: &str = "---\ntitle: L\nentry_kinds: [f]\nstatuses: {open: open, fixed: terminal}\ninitial_status: open\n---\nBody.\n";
+    const README: &str = "---\ntitle: L\nlifetime: ledger\nentry_kinds: [f]\nstatuses: {open: open, fixed: terminal}\ninitial_status: open\n---\nBody.\n";
 
     struct Repo(tempfile::TempDir);
 
@@ -869,7 +869,7 @@ mod tests {
             "{text}"
         );
     }
-    const PROMOTING_README: &str = "---\ntitle: L\nentry_kinds: [f]\nstatuses: {open: open, promoted: terminal}\ninitial_status: open\n---\nBody.\n";
+    const PROMOTING_README: &str = "---\ntitle: L\nlifetime: ledger\nentry_kinds: [f]\nstatuses: {open: open, promoted: terminal}\ninitial_status: open\n---\nBody.\n";
 
     /// A box whose readme declares `promoted: terminal`, with one entry `a` of status `promoted`
     /// whose body is `body`.
@@ -959,7 +959,7 @@ mod tests {
     }
 
     /// A box that holds decisions: a decision ends as `superseded` or `dropped`, or is carried out as `done`.
-    const DECISION_README: &str = "---\ntitle: D\nentry_kinds: [decision]\nstatuses: {open: open, done: terminal, superseded: terminal, dropped: terminal}\ninitial_status: open\n---\nBody.\n";
+    const DECISION_README: &str = "---\ntitle: D\nlifetime: ledger\nentry_kinds: [decision]\nstatuses: {open: open, done: terminal, superseded: terminal, dropped: terminal}\ninitial_status: open\n---\nBody.\n";
 
     impl Repo {
         /// A decision of the box `boxname`: `extra` is more frontmatter lines, `body` the text below.

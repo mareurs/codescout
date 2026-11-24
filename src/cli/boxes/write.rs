@@ -2352,7 +2352,7 @@ mod tests {
         r.write(
             "docs/trackers/ledgers/k/readme.md",
             &format!(
-                "---\ntitle: K\nentry_kinds: [{}]\nstatuses: {{open: open, blocked: blocked, done: terminal}}\ninitial_status: open\n{}---\nThe readme body.\n",
+                "---\ntitle: K\nlifetime: ledger\nentry_kinds: [{}]\nstatuses: {{open: open, blocked: blocked, done: terminal}}\ninitial_status: open\n{}---\nThe readme body.\n",
                 kinds.join(", "),
                 if commit { "commit: new-entries\n" } else { "" }
             ),
@@ -4245,7 +4245,7 @@ mod tests {
 
     // ---- a batched box records its writes instead of committing them ----------------------------
 
-    pub(super) const BATCHED_README: &str = "---\ntitle: K\nentry_kinds: [finding]\nstatuses: {open: open, blocked: blocked, done: terminal}\ninitial_status: open\ncommit: batched\n---\nThe readme body.\n";
+    pub(super) const BATCHED_README: &str = "---\ntitle: K\nlifetime: ledger\nentry_kinds: [finding]\nstatuses: {open: open, blocked: blocked, done: terminal}\ninitial_status: open\ncommit: batched\n---\nThe readme body.\n";
 
     /// The box `k` with `commit: batched` and no entry, all committed.
     fn batched_box() -> Repo {
@@ -4911,7 +4911,7 @@ mod tests {
         let r = Repo::new();
         r.write(
             "docs/trackers/ledgers/k/readme.md",
-            "---\ntitle: K\nentry_kinds: [decision, finding]\nstatuses: {open: open, done: terminal, superseded: terminal}\ninitial_status: open\n---\nThe readme body.\n",
+            "---\ntitle: K\nlifetime: ledger\nentry_kinds: [decision, finding]\nstatuses: {open: open, done: terminal, superseded: terminal}\ninitial_status: open\n---\nThe readme body.\n",
         );
         r.write("src/a.rs", "pub fn a() {}\n");
         r
@@ -5609,7 +5609,7 @@ mod tests {
     }
     // ---- a batched box records the decision verbs too --------------------------------------------
 
-    const BATCHED_DECISIONS: &str = "---\ntitle: K\nentry_kinds: [decision, finding]\nstatuses: {open: open, done: terminal, superseded: terminal}\ninitial_status: open\ncommit: batched\n---\nThe readme body.\n";
+    const BATCHED_DECISIONS: &str = "---\ntitle: K\nlifetime: ledger\nentry_kinds: [decision, finding]\nstatuses: {open: open, done: terminal, superseded: terminal}\ninitial_status: open\ncommit: batched\n---\nThe readme body.\n";
 
     /// [`decision_box`] with `commit: batched`.
     fn batched_decision_box() -> Repo {
@@ -5834,7 +5834,7 @@ mod tests {
         let r = batched_decision_box();
         r.write(
             "docs/trackers/ledgers/j/readme.md",
-            "---\ntitle: J\nentry_kinds: [decision]\nstatuses: {open: open, superseded: terminal}\ninitial_status: open\n---\nThe readme body.\n",
+            "---\ntitle: J\nlifetime: ledger\nentry_kinds: [decision]\nstatuses: {open: open, superseded: terminal}\ninitial_status: open\n---\nThe readme body.\n",
         );
         let old = "2026-11-01-j-old";
         let old_rel = format!("docs/trackers/ledgers/j/{old}.md");

@@ -1803,7 +1803,7 @@ mod tests {
     fn two_terminals(r: &Repo) {
         r.write(
                 "docs/trackers/ledgers/k/readme.md",
-                "---\ntitle: K\nentry_kinds: [finding]\nstatuses: {open: open, blocked: blocked, done: terminal, dropped: terminal}\ninitial_status: open\n---\nThe readme body.\n",
+                "---\ntitle: K\nlifetime: ledger\nentry_kinds: [finding]\nstatuses: {open: open, blocked: blocked, done: terminal, dropped: terminal}\ninitial_status: open\n---\nThe readme body.\n",
             );
     }
 

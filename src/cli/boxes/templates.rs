@@ -21,8 +21,9 @@ use serde_json::Value;
 use crate::librarian::frontmatter::{self, Frontmatter};
 use crate::librarian::identity::key::Key;
 use crate::librarian::lifecycle::collection::collection_readme;
-use crate::librarian::lifecycle::layout::Lifecycle;
-use crate::librarian::lifecycle::schema::{KEY_TEMPLATE, KEY_TEMPLATE_VERSION, SCHEMA_KEYS};
+use crate::librarian::lifecycle::schema::{
+    Lifetime, KEY_LIFETIME, KEY_TEMPLATE, KEY_TEMPLATE_VERSION, SCHEMA_KEYS,
+};
 use crate::librarian::read_door::{ReadDoor, ReadError};
 
 /// Where a repository keeps its templates, relative to the repository root.
@@ -34,39 +35,6 @@ const README: &str = "readme.md";
 /// The longest `summary`, in characters.
 // cap-class: NOT_A_CAP — bounds the length of an INPUT field of a template file; a longer summary makes the template broken, refused by name, and nothing is shortened
 const SUMMARY_MAX: usize = 100;
-
-/// How long a box lives, and so where it sits.
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
-pub enum Lifetime {
-    Scratch,
-    Stream,
-    Ledger,
-}
-
-impl Lifetime {
-    pub fn name(self) -> &'static str {
-        match self {
-            Lifetime::Scratch => "scratch",
-            Lifetime::Stream => "stream",
-            Lifetime::Ledger => "ledger",
-        }
-    }
-
-    /// The lifecycle folder of a box in git; `None` for `Scratch` (it is not in git).
-    pub fn lifecycle(self) -> Option<Lifecycle> {
-        match self {
-            Lifetime::Scratch => None,
-            Lifetime::Stream => Some(Lifecycle::Stream),
-            Lifetime::Ledger => Some(Lifecycle::Ledger),
-        }
-    }
-
-    fn from_name(s: &str) -> Option<Lifetime> {
-        [Lifetime::Scratch, Lifetime::Stream, Lifetime::Ledger]
-            .into_iter()
-            .find(|l| l.name() == s)
-    }
-}
 
 /// Where a template came from.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -136,7 +104,7 @@ pub fn parse(name: &str, text: &str, origin: Origin) -> Result<Template, String>
                 .into(),
         );
     }
-    let lifetime = take_lifetime(&mut extra)?;
+    let lifetime = take_lifetime(&extra)?;
     let summary = take_summary(&mut extra)?;
     let singleton = take_singleton(&mut extra)?;
     let (version, version_defaulted) = take_version(&mut extra)?;
@@ -144,7 +112,7 @@ pub fn parse(name: &str, text: &str, origin: Origin) -> Result<Template, String>
         let schema: Vec<&str> = SCHEMA_KEYS
             .iter()
             .copied()
-            .filter(|k| *k != KEY_TEMPLATE && *k != KEY_TEMPLATE_VERSION)
+            .filter(|k| ![KEY_LIFETIME, KEY_TEMPLATE, KEY_TEMPLATE_VERSION].contains(k))
             .collect();
         return Err(format!(
             "unknown key {k:?}; a template takes lifetime, singleton, summary, version and {}",
@@ -152,8 +120,7 @@ pub fn parse(name: &str, text: &str, origin: Origin) -> Result<Template, String>
         ));
     }
     let body = body.trim_start_matches(['\r', '\n']).to_string();
-    let lifecycle = lifetime.lifecycle().unwrap_or(Lifecycle::Temp);
-    collection_readme(lifecycle, "x", &extra, &body).map_err(|errs| {
+    collection_readme("x", &extra, &body).map_err(|errs| {
         errs.iter()
             .map(|e| e.to_string())
             .collect::<Vec<_>>()
@@ -195,13 +162,15 @@ fn refuse_typed_keys(fm: &Frontmatter) -> Result<(), String> {
     }
 }
 
-fn take_lifetime(extra: &mut BTreeMap<String, Value>) -> Result<Lifetime, String> {
+/// The template's `lifetime`. The key stays in `extra`: it is a schema key, and the readme of a
+/// box made from the template spells it.
+fn take_lifetime(extra: &BTreeMap<String, Value>) -> Result<Lifetime, String> {
     let v = extra
-        .remove("lifetime")
-        .ok_or("`lifetime` is required: scratch, stream or ledger")?;
+        .get(KEY_LIFETIME)
+        .ok_or("`lifetime` is required: stream or ledger")?;
     v.as_str()
         .and_then(Lifetime::from_name)
-        .ok_or_else(|| format!("`lifetime` {v} must be scratch, stream or ledger"))
+        .ok_or_else(|| format!("`lifetime` {v} must be stream or ledger"))
 }
 
 fn take_summary(extra: &mut BTreeMap<String, Value>) -> Result<String, String> {
@@ -615,7 +584,8 @@ mod tests {
             (Lifetime::Stream, false, Origin::Builtin)
         );
         assert!(w.extra.contains_key("statuses") && w.extra.contains_key("exit_when"));
-        assert!(!w.extra.contains_key("lifetime") && !w.extra.contains_key("summary"));
+        assert_eq!(w.extra["lifetime"], "stream");
+        assert!(!w.extra.contains_key("summary"));
         assert!(!w.extra.contains_key("version"));
         assert!(w.body.starts_with("# {title}"));
     }
@@ -667,7 +637,8 @@ mod tests {
         );
         assert!(t.extra.contains_key("statuses") && t.extra.contains_key("fields"));
         assert!(!t.extra.contains_key("exit_when"));
-        assert!(!t.extra.contains_key("lifetime") && !t.extra.contains_key("summary"));
+        assert_eq!(t.extra["lifetime"], "ledger");
+        assert!(!t.extra.contains_key("summary"));
         assert!(t.body.starts_with("# {title}"));
         let fields = t.extra["fields"].as_object().expect("fields is a map");
         let mut keys: Vec<&str> = fields.keys().map(String::as_str).collect();
@@ -743,7 +714,7 @@ mod tests {
             extra: r.extra.clone(),
             ..Default::default()
         };
-        let schema = crate::librarian::lifecycle::schema::parse_schema(Lifecycle::Ledger, &fm)
+        let schema = crate::librarian::lifecycle::schema::parse_schema(&fm)
             .expect("the runtime schema parses");
         // The whole schema of spec D4.
         assert_eq!(
@@ -840,6 +811,18 @@ mod tests {
     }
 
     #[test]
+    fn a_template_lifetime_reaches_the_readme() {
+        let w = builtin_named("worklog");
+        assert_eq!(w.lifetime, Lifetime::Stream);
+        let readme = collection_readme("x", &w.extra, &w.body).unwrap();
+        assert!(readme.contains("lifetime: stream\n"), "{readme}");
+
+        let scratch = "---\nlifetime: scratch\nsummary: s\nentry_kinds: [note]\nstatuses: {open: open, done: terminal}\ninitial_status: open\nkey_style: dated\n---\n\n# {title}\n";
+        let err = parse("notes", scratch, Origin::Repo).unwrap_err();
+        assert!(err.contains("stream or ledger"), "{err}");
+    }
+
+    #[test]
     fn parse_refuses_each_broken_header_with_its_reason() {
         let ok = "---\nlifetime: ledger\nsummary: s\nentry_kinds: [note]\nstatuses: {open: open, done: terminal}\ninitial_status: open\nkey_style: dated\n---\n\n# {title}\n";
         assert!(parse("notes", ok, Origin::Repo).is_ok());
@@ -847,7 +830,7 @@ mod tests {
             (ok.replace("lifetime: ledger\n", ""), "lifetime"),
             (
                 ok.replace("lifetime: ledger", "lifetime: forever"),
-                "scratch, stream or ledger",
+                "stream or ledger",
             ),
             (ok.replace("summary: s\n", ""), "summary"),
             (ok.replace("summary: s", "title: T\nsummary: s"), "title"),

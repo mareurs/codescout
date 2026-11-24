@@ -387,8 +387,8 @@ mod tests {
     #[test]
     fn two_nodes_with_one_collection_key_both_contribute_and_each_keeps_its_own_classes() {
         // The same word `parked` is `blocked` in the ledger `c` and `deferred` in the stream `c`.
-        let ledger = "---\ntitle: L\nentry_kinds: [f]\nstatuses: {open: open, parked: blocked, fixed: terminal}\ninitial_status: open\nreview_every: 30d\n---\n";
-        let stream = "---\ntitle: S\nentry_kinds: [f]\nstatuses: {open: open, parked: deferred, fixed: terminal}\ninitial_status: open\nexit_when: it ships\n---\n";
+        let ledger = "---\ntitle: L\nlifetime: ledger\nentry_kinds: [f]\nstatuses: {open: open, parked: blocked, fixed: terminal}\ninitial_status: open\nreview_every: 30d\n---\n";
+        let stream = "---\ntitle: S\nlifetime: stream\nentry_kinds: [f]\nstatuses: {open: open, parked: deferred, fixed: terminal}\ninitial_status: open\nexit_when: it ships\n---\n";
         let tree = LifecycleTree::build([
             doc("docs/trackers/ledgers/c/readme.md", ledger),
             doc(

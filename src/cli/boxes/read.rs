@@ -1894,7 +1894,7 @@ mod tests {
         let r = Repo::new();
         r.write(
             "docs/trackers/ledgers/t/readme.md",
-            "---\ntitle: T\nentry_kinds: [f]\nfields:\n  topics:\n    type: list\nstatuses: {open: open, fixed: terminal}\ninitial_status: open\n---\n",
+            "---\ntitle: T\nlifetime: ledger\nentry_kinds: [f]\nfields:\n  topics:\n    type: list\nstatuses: {open: open, fixed: terminal}\ninitial_status: open\n---\n",
         );
         for (stem, status, topics) in entries {
             r.write(
@@ -4008,7 +4008,7 @@ mod tests {
         for key in ["probe", "other"] {
             r.write(
                 &format!("docs/trackers/ledgers/{key}/readme.md"),
-                "---\nkind: collection\ntitle: Box\nentry_kinds: [finding]\n\
+                "---\nkind: collection\ntitle: Box\nlifetime: ledger\nentry_kinds: [finding]\n\
                  statuses: {open: open, done: terminal}\ninitial_status: open\n---\nA box.\n",
             );
         }

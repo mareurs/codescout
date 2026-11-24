@@ -9,13 +9,13 @@ use std::path::{Path, PathBuf};
 use serde_json::{json, Value};
 
 use super::root::is_reserved_key;
-use super::templates::{self, Lifetime, Loaded, Origin, Template, TEMPLATES_DIR};
+use super::templates::{self, Loaded, Origin, Template, TEMPLATES_DIR};
 use super::{names, not_done, wants_json, BoxArgs};
 use crate::cli::hot_view::Outcome;
 use crate::librarian::identity::key::Key;
 use crate::librarian::identity::key_space::KEY_SPACE_FILE_REL;
-use crate::librarian::lifecycle::layout::TRACKERS_DIR;
-use crate::librarian::lifecycle::schema::{KEY_TEMPLATE, KEY_TEMPLATE_VERSION};
+use crate::librarian::lifecycle::layout::{Lifecycle, TRACKERS_DIR};
+use crate::librarian::lifecycle::schema::{Lifetime, KEY_TEMPLATE, KEY_TEMPLATE_VERSION};
 
 /// Words that are not box keys at the key position: `codescout box flush`, `codescout box help`,
 /// `codescout box new`, `codescout box decisions` and `codescout box timeline` are the binary's own
@@ -298,9 +298,7 @@ pub fn parse_args(args: &[String]) -> Result<(NewArgs, Vec<String>), String> {
 /// The argument object of `doc(action="create", kind="collection")` for this template and these
 /// arguments, with the key of the new box.
 pub fn door_input(t: &Template, a: &NewArgs) -> Result<(String, Value), String> {
-    let Some(lifecycle) = t.lifetime.lifecycle() else {
-        return Err("a scratch box is not made with new; give a template whose lifetime is stream or ledger (codescout box new lists them)".into());
-    };
+    let lifecycle = Lifecycle::of(t.lifetime);
     let key = match (t.singleton, a.key.as_deref()) {
         (true, None) => t.name.clone(),
         (true, Some(k)) if k == t.name => t.name.clone(),
@@ -1097,7 +1095,8 @@ mod tests {
         assert_eq!(v["extra"]["template"], "worklog");
         assert_eq!(v["extra"]["owner"], "me");
         assert_eq!(v["extra"]["exit_when"], "every entry is terminal");
-        assert!(v["extra"].get("lifetime").is_none() && v["extra"].get("summary").is_none());
+        assert_eq!(v["extra"]["lifetime"], "stream");
+        assert!(v["extra"].get("summary").is_none());
         assert!(v["body"].as_str().unwrap().starts_with("# My stream\n"));
     }
     #[test]
@@ -1172,14 +1171,11 @@ mod tests {
     /// Every refusal of `door_input` and `parse_args` is one line with a `; <what to do>` part.
     #[test]
     fn each_refusal_has_a_remedy_after_a_semicolon() {
-        let mut scratch = worklog();
-        scratch.lifetime = Lifetime::Scratch;
         let mut ledger = worklog();
         ledger.lifetime = Lifetime::Ledger;
         let mut single = worklog();
         single.singleton = true;
         for (what, err) in [
-            ("scratch", door_input(&scratch, &args_of(Some("k"), "T"))),
             (
                 "exit-when",
                 door_input(
@@ -1386,11 +1382,6 @@ mod tests {
         assert!(door_input(&ledger, &with_exit)
             .unwrap_err()
             .contains("ledger"));
-        let mut scratch = worklog();
-        scratch.lifetime = Lifetime::Scratch;
-        assert!(door_input(&scratch, &other)
-            .unwrap_err()
-            .contains("scratch"));
     }
 
     fn with_files(rels: &[&str]) -> Template {

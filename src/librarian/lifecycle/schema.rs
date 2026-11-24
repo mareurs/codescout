@@ -8,8 +8,40 @@ use std::collections::BTreeMap;
 
 use serde_json::Value;
 
-use super::layout::Lifecycle;
+use chrono::NaiveDate;
+
 use crate::librarian::frontmatter::Frontmatter;
+
+/// How a collection ages, as its readme says in `lifetime`: a ledger lives on, a stream must end.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
+pub enum Lifetime {
+    Ledger,
+    Stream,
+}
+
+impl Lifetime {
+    /// The word the readme spells: `ledger` or `stream`.
+    pub fn name(self) -> &'static str {
+        match self {
+            Lifetime::Ledger => "ledger",
+            Lifetime::Stream => "stream",
+        }
+    }
+
+    /// The lifetime a readme word names; `None` for any other word.
+    pub fn from_name(s: &str) -> Option<Lifetime> {
+        match s {
+            "ledger" => Some(Lifetime::Ledger),
+            "stream" => Some(Lifetime::Stream),
+            _ => None,
+        }
+    }
+
+    /// True when a collection of this lifetime must name its exit condition.
+    pub fn requires_exit(self) -> bool {
+        matches!(self, Lifetime::Stream)
+    }
+}
 
 /// What a status word means for the lifecycle checks. Exactly four classes.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash, serde::Serialize)]
@@ -92,6 +124,10 @@ impl std::fmt::Display for FieldType {
 #[derive(Clone, Debug, PartialEq)]
 pub struct CollectionSchema {
     pub title: String,
+    /// What the readme key `lifetime` says: a ledger lives on, a stream must end.
+    pub lifetime: Lifetime,
+    /// The day the stream ended (`ended`); `None` while it runs. Only a stream may have one.
+    pub ended: Option<NaiveDate>,
     pub entry_kinds: Vec<String>,
     pub statuses: BTreeMap<String, StatusClass>,
     pub initial_status: String,
@@ -197,10 +233,12 @@ pub enum SchemaError {
     InitialNotOpen(String),
     #[error("`initial_status` {0:?} is not a declared status")]
     InitialUndeclared(String),
-    #[error("`exit_when` is required for a stream or temp collection")]
+    #[error("`exit_when` is required for a stream")]
     ExitRequired,
     #[error("`exit_when` is not allowed on a ledger")]
     ExitRefused,
+    #[error("`ended` is allowed only on a stream")]
+    EndedOnLedger,
     #[error("field name {name:?} is reserved (a table column or a frontmatter key no write can set); give the field another name")]
     FieldNameReserved { name: String },
 }
@@ -231,6 +269,8 @@ fn is_reserved_field_name(name: &str) -> bool {
 
 /// The frontmatter keys of a collection readme that [`parse_schema`] reads, besides `title`.
 /// The readme renderer writes the same names, so a key is spelled once.
+pub const KEY_LIFETIME: &str = "lifetime";
+pub const KEY_ENDED: &str = "ended";
 pub const KEY_ENTRY_KINDS: &str = "entry_kinds";
 pub const KEY_STATUSES: &str = "statuses";
 pub const KEY_INITIAL_STATUS: &str = "initial_status";
@@ -263,7 +303,8 @@ pub const KEY_MEMORY_KINDS: &str = "memory_kinds";
 pub const KEY_SHARED_ANCHOR_KINDS: &str = "shared_anchor_kinds";
 
 /// Every schema key, in the order a readme lists them.
-pub const SCHEMA_KEYS: [&str; 19] = [
+pub const SCHEMA_KEYS: [&str; 21] = [
+    KEY_LIFETIME,
     KEY_ENTRY_KINDS,
     KEY_STATUSES,
     KEY_INITIAL_STATUS,
@@ -271,6 +312,7 @@ pub const SCHEMA_KEYS: [&str; 19] = [
     KEY_FIELDS,
     KEY_OWNER,
     KEY_EXIT_WHEN,
+    KEY_ENDED,
     KEY_WRITER,
     KEY_REVIEW_EVERY,
     KEY_HOT_CAP,
@@ -475,6 +517,18 @@ fn parse_days(fm: &Frontmatter, key: &'static str, errs: &mut Vec<SchemaError>) 
     days
 }
 
+/// The `ended` day: absent is `None`; a value that is no `YYYY-MM-DD` date is malformed.
+fn parse_ended(fm: &Frontmatter, errs: &mut Vec<SchemaError>) -> Option<NaiveDate> {
+    let raw = present(fm, KEY_ENDED)?;
+    let date = raw
+        .as_str()
+        .and_then(|s| NaiveDate::parse_from_str(s, "%Y-%m-%d").ok());
+    if date.is_none() {
+        errs.push(malformed(KEY_ENDED, "must be a date, `YYYY-MM-DD`"));
+    }
+    date
+}
+
 /// A JSON number that is a whole number from 1 to `u32::MAX`.
 fn parse_hot_cap(fm: &Frontmatter, errs: &mut Vec<SchemaError>) -> Option<u32> {
     parse_count(fm, KEY_HOT_CAP, errs)
@@ -574,11 +628,22 @@ fn parse_template_key(fm: &Frontmatter, errs: &mut Vec<SchemaError>) -> Option<S
 }
 
 /// Parse a collection's schema from its `readme.md` frontmatter, collecting every error.
-pub fn parse_schema(
-    lifecycle: Lifecycle,
-    fm: &Frontmatter,
-) -> Result<CollectionSchema, Vec<SchemaError>> {
+pub fn parse_schema(fm: &Frontmatter) -> Result<CollectionSchema, Vec<SchemaError>> {
     let mut errs = Vec::new();
+
+    let lifetime = match present(fm, KEY_LIFETIME) {
+        None => {
+            errs.push(SchemaError::MissingKey(KEY_LIFETIME));
+            None
+        }
+        Some(v) => match v.as_str().and_then(Lifetime::from_name) {
+            Some(l) => Some(l),
+            None => {
+                errs.push(malformed(KEY_LIFETIME, "must be `ledger` or `stream`"));
+                None
+            }
+        },
+    };
 
     let title = match fm.title.as_deref().map(str::trim) {
         Some(t) if !t.is_empty() => Some(t.to_string()),
@@ -628,6 +693,7 @@ pub fn parse_schema(
     let fields = parse_fields(fm, &mut errs);
     let owner = optional_string(fm, KEY_OWNER, &mut errs);
     let exit_when = optional_string(fm, KEY_EXIT_WHEN, &mut errs);
+    let ended = parse_ended(fm, &mut errs);
     let writer = optional_string(fm, KEY_WRITER, &mut errs);
     let review_every_days = parse_days(fm, KEY_REVIEW_EVERY, &mut errs);
     let hot_cap = parse_hot_cap(fm, &mut errs);
@@ -648,39 +714,48 @@ pub fn parse_schema(
 
     // A malformed `exit_when` still counts as declared; it is reported as malformed above.
     let exit_declared = present(fm, KEY_EXIT_WHEN).is_some();
-    if lifecycle.requires_exit() && !exit_declared {
-        errs.push(SchemaError::ExitRequired);
-    } else if !lifecycle.requires_exit() && exit_declared {
-        errs.push(SchemaError::ExitRefused);
+    if let Some(lifetime) = lifetime {
+        if lifetime.requires_exit() && !exit_declared {
+            errs.push(SchemaError::ExitRequired);
+        } else if !lifetime.requires_exit() && exit_declared {
+            errs.push(SchemaError::ExitRefused);
+        }
+        if !lifetime.requires_exit() && present(fm, KEY_ENDED).is_some() {
+            errs.push(SchemaError::EndedOnLedger);
+        }
     }
 
-    match (title, entry_kinds, statuses, initial_status) {
-        (Some(title), Some(entry_kinds), Some((_, statuses)), Some(initial_status))
-            if errs.is_empty() =>
-        {
-            Ok(CollectionSchema {
-                title,
-                entry_kinds,
-                statuses,
-                initial_status,
-                key_style,
-                fields,
-                owner,
-                exit_when,
-                writer,
-                review_every_days,
-                hot_cap,
-                stale_after_days,
-                commit,
-                template_name,
-                template_version,
-                candidate_min,
-                entry_cap,
-                anchored_kinds,
-                memory_kinds,
-                shared_anchor_kinds,
-            })
-        }
+    match (lifetime, title, entry_kinds, statuses, initial_status) {
+        (
+            Some(lifetime),
+            Some(title),
+            Some(entry_kinds),
+            Some((_, statuses)),
+            Some(initial_status),
+        ) if errs.is_empty() => Ok(CollectionSchema {
+            title,
+            lifetime,
+            ended,
+            entry_kinds,
+            statuses,
+            initial_status,
+            key_style,
+            fields,
+            owner,
+            exit_when,
+            writer,
+            review_every_days,
+            hot_cap,
+            stale_after_days,
+            commit,
+            template_name,
+            template_version,
+            candidate_min,
+            entry_cap,
+            anchored_kinds,
+            memory_kinds,
+            shared_anchor_kinds,
+        }),
         _ => Err(errs),
     }
 }
@@ -690,11 +765,11 @@ mod tests {
     use super::*;
     use crate::librarian::lifecycle::testkit::fm;
 
-    const LEDGER: &str = "title: Frictions\nentry_kinds: [friction]\nstatuses: {open: open, parked: deferred, fixed: terminal}\ninitial_status: open\nkey_style: dated\nfields:\n  severity: {type: enum, values: [low, med, high]}\n  covers: {type: list}\nreview_every: 30d\n";
+    const LEDGER: &str = "title: Frictions\nlifetime: ledger\nentry_kinds: [friction]\nstatuses: {open: open, parked: deferred, fixed: terminal}\ninitial_status: open\nkey_style: dated\nfields:\n  severity: {type: enum, values: [low, med, high]}\n  covers: {type: list}\nreview_every: 30d\n";
 
     #[test]
     fn a_full_ledger_schema_parses() {
-        let s = parse_schema(Lifecycle::Ledger, &fm(LEDGER)).unwrap();
+        let s = parse_schema(&fm(LEDGER)).unwrap();
         assert_eq!(s.statuses.get("parked"), Some(&StatusClass::Deferred));
         assert_eq!(s.initial_status, "open");
         assert_eq!(s.key_style, KeyStyle::Dated);
@@ -712,7 +787,7 @@ mod tests {
     #[test]
     fn hot_view_keys_parse() {
         let text = format!("{LEDGER}hot_cap: 5\nstale_after: 45d\n");
-        let s = parse_schema(Lifecycle::Ledger, &fm(&text)).unwrap();
+        let s = parse_schema(&fm(&text)).unwrap();
         assert_eq!(s.hot_cap, Some(5));
         assert_eq!(s.stale_after_days, Some(45));
     }
@@ -720,36 +795,35 @@ mod tests {
     fn hot_cap_accepts_both_ends_of_its_range() {
         for (raw, want) in [("1", 1), ("4294967295", u32::MAX)] {
             let text = format!("{LEDGER}hot_cap: {raw}\n");
-            let s = parse_schema(Lifecycle::Ledger, &fm(&text))
-                .unwrap_or_else(|e| panic!("{raw} is accepted: {e:?}"));
+            let s = parse_schema(&fm(&text)).unwrap_or_else(|e| panic!("{raw} is accepted: {e:?}"));
             assert_eq!(s.hot_cap, Some(want), "{raw}");
         }
     }
 
     #[test]
     fn absent_hot_view_keys_are_none() {
-        let s = parse_schema(Lifecycle::Ledger, &fm(LEDGER)).unwrap();
+        let s = parse_schema(&fm(LEDGER)).unwrap();
         assert_eq!(s.hot_cap, None);
         assert_eq!(s.stale_after_days, None);
     }
 
     #[test]
     fn commit_is_absent_by_default() {
-        let s = parse_schema(Lifecycle::Ledger, &fm(LEDGER)).unwrap();
+        let s = parse_schema(&fm(LEDGER)).unwrap();
         assert_eq!(s.commit, CommitMode::Never);
     }
 
     #[test]
     fn commit_new_entries_is_read() {
         let text = format!("{LEDGER}commit: new-entries\n");
-        let s = parse_schema(Lifecycle::Ledger, &fm(&text)).unwrap();
+        let s = parse_schema(&fm(&text)).unwrap();
         assert_eq!(s.commit, CommitMode::NewEntries);
     }
 
     #[test]
     fn commit_batched_is_read() {
         let text = format!("{LEDGER}commit: batched\n");
-        let s = parse_schema(Lifecycle::Ledger, &fm(&text)).unwrap();
+        let s = parse_schema(&fm(&text)).unwrap();
         assert_eq!(s.commit, CommitMode::Batched);
     }
 
@@ -767,7 +841,7 @@ mod tests {
             "[batched]",
         ] {
             let text = format!("{LEDGER}commit: {bad}\n");
-            let errs = parse_schema(Lifecycle::Ledger, &fm(&text)).unwrap_err();
+            let errs = parse_schema(&fm(&text)).unwrap_err();
             assert!(
                 errs.iter().any(|e| matches!(
                     e,
@@ -780,24 +854,26 @@ mod tests {
     }
 
     #[test]
-    fn schema_keys_has_nineteen_keys_and_the_write_keys_come_last() {
-        assert_eq!(SCHEMA_KEYS.len(), 19);
-        assert_eq!(SCHEMA_KEYS[11], "commit");
-        assert_eq!(SCHEMA_KEYS[12], "template");
-        assert_eq!(SCHEMA_KEYS[13], "template_version");
-        assert_eq!(SCHEMA_KEYS[14], "candidate_min");
-        assert_eq!(SCHEMA_KEYS[15], "entry_cap");
-        assert_eq!(SCHEMA_KEYS[16], "anchored_kinds");
-        assert_eq!(SCHEMA_KEYS[17], "memory_kinds");
-        assert_eq!(SCHEMA_KEYS[18], "shared_anchor_kinds");
+    fn schema_keys_has_twenty_one_keys_and_the_write_keys_come_last() {
+        assert_eq!(SCHEMA_KEYS.len(), 21);
+        assert_eq!(SCHEMA_KEYS[0], "lifetime");
+        assert_eq!(SCHEMA_KEYS[8], "ended");
+        assert_eq!(SCHEMA_KEYS[13], "commit");
+        assert_eq!(SCHEMA_KEYS[14], "template");
+        assert_eq!(SCHEMA_KEYS[15], "template_version");
+        assert_eq!(SCHEMA_KEYS[16], "candidate_min");
+        assert_eq!(SCHEMA_KEYS[17], "entry_cap");
+        assert_eq!(SCHEMA_KEYS[18], "anchored_kinds");
+        assert_eq!(SCHEMA_KEYS[19], "memory_kinds");
+        assert_eq!(SCHEMA_KEYS[20], "shared_anchor_kinds");
     }
 
     /// A box of two kinds, the shape of the `laws` box: a new entry is `new` (open), a confirmed one
     /// `in-force` (deferred).
-    const LAWS: &str = "title: Laws\nentry_kinds: [law, gotcha]\nstatuses: {new: open, in-force: deferred, gone: terminal}\ninitial_status: new\nkey_style: name\n";
+    const LAWS: &str = "title: Laws\nlifetime: ledger\nentry_kinds: [law, gotcha]\nstatuses: {new: open, in-force: deferred, gone: terminal}\ninitial_status: new\nkey_style: name\n";
 
     fn laws(extra: &str) -> Result<CollectionSchema, Vec<SchemaError>> {
-        parse_schema(Lifecycle::Ledger, &fm(&format!("{LAWS}{extra}")))
+        parse_schema(&fm(&format!("{LAWS}{extra}")))
     }
 
     #[test]
@@ -986,11 +1062,7 @@ mod tests {
 
     #[test]
     fn a_box_anchors_decisions_unless_its_readme_names_other_kinds() {
-        let plain = parse_schema(
-            Lifecycle::Ledger,
-            &fm("title: D\nentry_kinds: [decision, finding]\nstatuses: {open: open, done: terminal}\ninitial_status: open\n"),
-        )
-        .unwrap();
+        let plain = parse_schema(&fm("title: D\nlifetime: ledger\nentry_kinds: [decision, finding]\nstatuses: {open: open, done: terminal}\ninitial_status: open\n")).unwrap();
         assert!(plain.holds_anchors("decision"));
         assert!(!plain.holds_anchors("finding"));
 
@@ -1005,11 +1077,7 @@ mod tests {
 
     #[test]
     fn anchored_lists_the_kinds_a_box_anchors_and_names_decision_when_the_readme_sets_none() {
-        let plain = parse_schema(
-            Lifecycle::Ledger,
-            &fm("title: D\nentry_kinds: [decision, finding]\nstatuses: {open: open, done: terminal}\ninitial_status: open\n"),
-        )
-        .unwrap();
+        let plain = parse_schema(&fm("title: D\nlifetime: ledger\nentry_kinds: [decision, finding]\nstatuses: {open: open, done: terminal}\ninitial_status: open\n")).unwrap();
         assert_eq!(plain.anchored(), ["decision"]);
 
         let named = laws("anchored_kinds: [law, gotcha]\n").unwrap();
@@ -1019,7 +1087,7 @@ mod tests {
     #[test]
     fn the_write_contract_is_absent_for_a_box_that_sets_neither_key() {
         assert_eq!(laws("").unwrap().write_contract(), None);
-        let s = parse_schema(Lifecycle::Ledger, &fm(LEDGER)).unwrap();
+        let s = parse_schema(&fm(LEDGER)).unwrap();
         assert_eq!(s.write_contract(), None);
     }
 
@@ -1058,9 +1126,9 @@ mod tests {
     #[test]
     fn template_is_read_as_a_name_and_absent_is_none() {
         let text = format!("{LEDGER}template: worklog\n");
-        let s = parse_schema(Lifecycle::Ledger, &fm(&text)).unwrap();
+        let s = parse_schema(&fm(&text)).unwrap();
         assert_eq!(s.template_name.as_deref(), Some("worklog"));
-        let s = parse_schema(Lifecycle::Ledger, &fm(LEDGER)).unwrap();
+        let s = parse_schema(&fm(LEDGER)).unwrap();
         assert_eq!(s.template_name, None);
     }
 
@@ -1068,7 +1136,7 @@ mod tests {
     fn a_template_value_that_is_no_name_is_malformed() {
         for bad in ["\"Work Log\"", "\"a/b\"", "\"\"", "5", "[worklog]"] {
             let text = format!("{LEDGER}template: {bad}\n");
-            let errs = parse_schema(Lifecycle::Ledger, &fm(&text)).unwrap_err();
+            let errs = parse_schema(&fm(&text)).unwrap_err();
             assert!(
                 errs.iter().any(|e| matches!(
                     e,
@@ -1083,7 +1151,7 @@ mod tests {
     fn a_bad_hot_cap_is_malformed_naming_the_key() {
         for bad in ["0", "\"5\"", "2.5", "-1", "true", "5000000000"] {
             let text = format!("{LEDGER}hot_cap: {bad}\n");
-            let errs = parse_schema(Lifecycle::Ledger, &fm(&text)).unwrap_err();
+            let errs = parse_schema(&fm(&text)).unwrap_err();
             assert!(
                 errs.iter()
                     .any(|e| matches!(e, SchemaError::Malformed { key: "hot_cap", .. })),
@@ -1095,13 +1163,13 @@ mod tests {
     #[test]
     fn candidate_min_parses_and_refuses_bad_values() {
         let text = format!("{LEDGER}candidate_min: 3\n");
-        let s = parse_schema(Lifecycle::Ledger, &fm(&text)).unwrap();
+        let s = parse_schema(&fm(&text)).unwrap();
         assert_eq!(s.candidate_min, Some(3));
-        let s = parse_schema(Lifecycle::Ledger, &fm(LEDGER)).unwrap();
+        let s = parse_schema(&fm(LEDGER)).unwrap();
         assert_eq!(s.candidate_min, None);
         for bad in ["0", "-1", "\"five\""] {
             let text = format!("{LEDGER}candidate_min: {bad}\n");
-            let errs = parse_schema(Lifecycle::Ledger, &fm(&text)).unwrap_err();
+            let errs = parse_schema(&fm(&text)).unwrap_err();
             assert!(
                 errs.iter().any(|e| matches!(
                     e,
@@ -1119,7 +1187,7 @@ mod tests {
     fn a_bad_stale_after_is_malformed_naming_the_key() {
         for bad in ["45", "\"45\"", "\"0d\"", "\"d\""] {
             let text = format!("{LEDGER}stale_after: {bad}\n");
-            let errs = parse_schema(Lifecycle::Ledger, &fm(&text)).unwrap_err();
+            let errs = parse_schema(&fm(&text)).unwrap_err();
             assert!(
                 errs.iter().any(|e| matches!(
                     e,
@@ -1134,25 +1202,71 @@ mod tests {
     }
 
     #[test]
-    fn exit_when_is_required_for_streams_and_temp_and_refused_for_ledgers() {
-        let stream = "title: S\nentry_kinds: [friction]\nstatuses: {open: open, done: terminal}\ninitial_status: open\n";
-        assert!(parse_schema(Lifecycle::Stream, &fm(stream))
-            .unwrap_err()
-            .contains(&SchemaError::ExitRequired));
-        assert!(parse_schema(Lifecycle::Temp, &fm(stream))
-            .unwrap_err()
-            .contains(&SchemaError::ExitRequired));
-        let with_exit = format!("{stream}exit_when: the design ships\n");
-        assert!(parse_schema(Lifecycle::Stream, &fm(&with_exit)).is_ok());
-        assert!(parse_schema(Lifecycle::Ledger, &fm(&with_exit))
+    fn lifetime_is_required_and_read_from_the_readme() {
+        let body = "title: S\nentry_kinds: [friction]\nstatuses: {open: open, done: terminal}\ninitial_status: open\n";
+        let errs = parse_schema(&fm(body)).unwrap_err();
+        assert!(
+            errs.contains(&SchemaError::MissingKey("lifetime")),
+            "{errs:?}"
+        );
+
+        let ledger = format!("{body}lifetime: ledger\n");
+        let s = parse_schema(&fm(&ledger)).unwrap();
+        assert_eq!(s.lifetime, Lifetime::Ledger);
+        let with_exit = format!("{ledger}exit_when: the design ships\n");
+        assert!(parse_schema(&fm(&with_exit))
             .unwrap_err()
             .contains(&SchemaError::ExitRefused));
+
+        let stream = format!("{body}lifetime: stream\n");
+        assert!(parse_schema(&fm(&stream))
+            .unwrap_err()
+            .contains(&SchemaError::ExitRequired));
+        let stream_ok = format!("{stream}exit_when: the design ships\n");
+        let s = parse_schema(&fm(&stream_ok)).unwrap();
+        assert_eq!(s.lifetime, Lifetime::Stream);
+
+        let errs = parse_schema(&fm(&format!("{body}lifetime: temp\n"))).unwrap_err();
+        assert!(
+            errs.iter().any(|e| matches!(
+                e,
+                SchemaError::Malformed {
+                    key: "lifetime",
+                    ..
+                }
+            )),
+            "{errs:?}"
+        );
+    }
+
+    #[test]
+    fn ended_is_a_date_on_a_stream_only() {
+        let stream = "title: S\nlifetime: stream\nexit_when: it ships\nentry_kinds: [f]\nstatuses: {open: open, done: terminal}\ninitial_status: open\n";
+        let s = parse_schema(&fm(&format!("{stream}ended: 2026-12-01\n"))).unwrap();
+        assert_eq!(
+            s.ended,
+            Some(chrono::NaiveDate::from_ymd_opt(2026, 12, 1).unwrap())
+        );
+        assert_eq!(parse_schema(&fm(stream)).unwrap().ended, None);
+
+        let ledger = "title: L\nlifetime: ledger\nentry_kinds: [f]\nstatuses: {open: open, done: terminal}\ninitial_status: open\n";
+        let errs = parse_schema(&fm(&format!("{ledger}ended: 2026-12-01\n"))).unwrap_err();
+        assert!(errs.contains(&SchemaError::EndedOnLedger), "{errs:?}");
+
+        for bad in ["soon", "2026-13-01", "20261201"] {
+            let errs = parse_schema(&fm(&format!("{stream}ended: {bad}\n"))).unwrap_err();
+            assert!(
+                errs.iter()
+                    .any(|e| matches!(e, SchemaError::Malformed { key: "ended", .. })),
+                "{bad}: {errs:?}"
+            );
+        }
     }
 
     #[test]
     fn every_error_is_reported_with_the_offending_word() {
         let bad = "entry_kinds: []\nstatuses: {open: open, later: someday}\ninitial_status: shipped\nreview_every: monthly\n";
-        let errs = parse_schema(Lifecycle::Ledger, &fm(bad)).unwrap_err();
+        let errs = parse_schema(&fm(bad)).unwrap_err();
         assert!(errs.contains(&SchemaError::MissingTitle));
         assert!(errs.contains(&SchemaError::UnknownClass {
             word: "later".into(),
@@ -1178,15 +1292,15 @@ mod tests {
 
     #[test]
     fn a_readme_without_the_key_is_missing_key() {
-        let base = "title: T\nentry_kinds: [k]\nstatuses: {open: open, done: terminal}\ninitial_status: open\n";
-        assert!(parse_schema(Lifecycle::Ledger, &fm(base)).is_ok());
+        let base = "title: T\nlifetime: ledger\nentry_kinds: [k]\nstatuses: {open: open, done: terminal}\ninitial_status: open\n";
+        assert!(parse_schema(&fm(base)).is_ok());
         for key in ["entry_kinds", "statuses", "initial_status"] {
             let without: String = base
                 .lines()
                 .filter(|l| !l.starts_with(&format!("{key}:")))
                 .map(|l| format!("{l}\n"))
                 .collect();
-            let errs = parse_schema(Lifecycle::Ledger, &fm(&without)).unwrap_err();
+            let errs = parse_schema(&fm(&without)).unwrap_err();
             assert!(
                 errs.iter()
                     .any(|e| matches!(e, SchemaError::MissingKey(k) if *k == key)),
@@ -1197,18 +1311,18 @@ mod tests {
 
     #[test]
     fn the_initial_status_must_be_open_class() {
-        let y = "title: T\nentry_kinds: [k]\nstatuses: {open: open, done: terminal}\ninitial_status: done\n";
-        assert!(parse_schema(Lifecycle::Ledger, &fm(y))
+        let y = "title: T\nlifetime: ledger\nentry_kinds: [k]\nstatuses: {open: open, done: terminal}\ninitial_status: done\n";
+        assert!(parse_schema(&fm(y))
             .unwrap_err()
             .contains(&SchemaError::InitialNotOpen("done".into())));
     }
     #[test]
     fn a_status_word_the_entry_log_cannot_carry_is_refused_with_the_rule() {
-        let base = "title: T\nentry_kinds: [k]\ninitial_status: open\n";
+        let base = "title: T\nlifetime: ledger\nentry_kinds: [k]\ninitial_status: open\n";
         for word in ["a -> b", "a->b", "->", " x", "x ", "x\t", "a\nb", ""] {
             let key = serde_json::to_string(word).unwrap();
             let readme = format!("{base}statuses: {{open: open, done: terminal, {key}: open}}\n");
-            let errs = parse_schema(Lifecycle::Ledger, &fm(&readme)).unwrap_err();
+            let errs = parse_schema(&fm(&readme)).unwrap_err();
             let named = errs.iter().any(|e| {
                 matches!(e, SchemaError::Malformed { key: "statuses", detail }
                     if detail.contains(super::super::log::CARRYABLE_RULE) && detail.contains(&format!("{word:?}")))
@@ -1221,16 +1335,16 @@ mod tests {
         }
         // A normal word still parses.
         let ok = format!("{base}statuses: {{open: open, in progress: open, done: terminal}}\n");
-        assert!(parse_schema(Lifecycle::Ledger, &fm(&ok)).is_ok());
+        assert!(parse_schema(&fm(&ok)).is_ok());
     }
 
     #[test]
     fn a_declared_field_named_like_a_reserved_name_is_refused() {
-        let base = "title: T\nentry_kinds: [k]\nstatuses: {open: open, done: terminal}\ninitial_status: open\n";
+        let base = "title: T\nlifetime: ledger\nentry_kinds: [k]\nstatuses: {open: open, done: terminal}\ninitial_status: open\n";
         // One name from each of the three sets: a table column, `entry::RESERVED`, a frontmatter key.
         for name in ["archived", "created", "owners"] {
             let readme = format!("{base}fields:\n  {name}: {{type: scalar}}\n");
-            let errs = parse_schema(Lifecycle::Ledger, &fm(&readme)).unwrap_err();
+            let errs = parse_schema(&fm(&readme)).unwrap_err();
             assert!(
                 errs.contains(&SchemaError::FieldNameReserved { name: name.into() }),
                 "{name}: {errs:?}"
@@ -1238,7 +1352,7 @@ mod tests {
         }
         // An unreserved name still parses.
         let ok = format!("{base}fields:\n  owner: {{type: scalar}}\n");
-        assert!(parse_schema(Lifecycle::Ledger, &fm(&ok)).is_ok());
+        assert!(parse_schema(&fm(&ok)).is_ok());
     }
 
     #[test]
@@ -1255,14 +1369,14 @@ mod tests {
 
     #[test]
     fn every_name_in_the_three_reserved_sets_is_refused() {
-        let base = "title: T\nentry_kinds: [k]\nstatuses: {open: open, done: terminal}\ninitial_status: open\n";
+        let base = "title: T\nlifetime: ledger\nentry_kinds: [k]\nstatuses: {open: open, done: terminal}\ninitial_status: open\n";
         let all = TABLE_COLUMNS
             .iter()
             .chain(crate::librarian::lifecycle::entry::RESERVED.iter())
             .chain(crate::librarian::frontmatter::RESERVED_KEYS.iter());
         for name in all {
             let readme = format!("{base}fields:\n  {name}: {{type: list}}\n");
-            let errs = parse_schema(Lifecycle::Ledger, &fm(&readme)).unwrap_err();
+            let errs = parse_schema(&fm(&readme)).unwrap_err();
             assert!(
                 errs.contains(&SchemaError::FieldNameReserved {
                     name: (*name).into()

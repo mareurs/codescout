@@ -31,14 +31,14 @@ pub(crate) fn doc(path: &str, text: &str) -> DocInput {
 }
 
 /// A ledger readme: one entry kind `f`, a `blocked` word and a `terminal` word, reviewed every 30 days.
-pub(crate) const LEDGER: &str = "---\ntitle: L\nentry_kinds: [f]\nstatuses: {open: open, waiting: blocked, fixed: terminal}\ninitial_status: open\nreview_every: 30d\n---\n";
+pub(crate) const LEDGER: &str = "---\ntitle: L\nlifetime: ledger\nentry_kinds: [f]\nstatuses: {open: open, waiting: blocked, fixed: terminal}\ninitial_status: open\nreview_every: 30d\n---\n";
 
 /// A stream readme: one entry kind `f`, an exit condition.
-pub(crate) const STREAM: &str = "---\ntitle: S\nentry_kinds: [f]\nstatuses: {open: open, done: terminal}\ninitial_status: open\nexit_when: it ships\n---\n";
+pub(crate) const STREAM: &str = "---\ntitle: S\nlifetime: stream\nentry_kinds: [f]\nstatuses: {open: open, done: terminal}\ninitial_status: open\nexit_when: it ships\n---\n";
 
 /// A stream readme with no `exit_when`: a stream must declare one, so its schema fails with
 /// `SchemaError::ExitRequired`.
-pub(crate) const STREAM_NO_EXIT: &str = "---\ntitle: S\nentry_kinds: [f]\nstatuses: {open: open, done: terminal}\ninitial_status: open\n---\n";
+pub(crate) const STREAM_NO_EXIT: &str = "---\ntitle: S\nlifetime: stream\nentry_kinds: [f]\nstatuses: {open: open, done: terminal}\ninitial_status: open\n---\n";
 
 /// An entry of kind `f` (status since and created 2026-10-01); `extra` is more frontmatter lines.
 pub(crate) fn entry(status: &str, extra: &str, body: &str) -> String {

@@ -1058,7 +1058,7 @@ pub(super) mod tests {
     /// A readme whose frontmatter ends with `line`: empty, or one `key: value` line.
     pub(in crate::cli::boxes) fn readme_line(line: &str) -> String {
         format!(
-            "---\ntitle: L\nentry_kinds: [f]\nstatuses: {{open: open, fixed: terminal}}\ninitial_status: open\n{line}---\n"
+            "---\ntitle: L\nlifetime: ledger\nentry_kinds: [f]\nstatuses: {{open: open, fixed: terminal}}\ninitial_status: open\n{line}---\n"
         )
     }
 

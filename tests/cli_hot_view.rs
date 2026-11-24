@@ -59,7 +59,7 @@ fn repo_with_ledger() -> tempfile::TempDir {
     write(
         dir.path(),
         "docs/trackers/ledgers/l/readme.md",
-        "---\ntitle: L\nentry_kinds: [f]\nstatuses: {open: open, fixed: terminal}\ninitial_status: open\n---\n",
+        "---\ntitle: L\nlifetime: ledger\nentry_kinds: [f]\nstatuses: {open: open, fixed: terminal}\ninitial_status: open\n---\n",
     );
     write(
         dir.path(),

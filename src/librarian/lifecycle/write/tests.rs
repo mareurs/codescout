@@ -48,7 +48,6 @@ fn a_crlf_readme_body_works() {
 
 use crate::librarian::frontmatter::{self, Frontmatter};
 use crate::librarian::lifecycle::entry::{parse_entry, validate_entry, EntryError, EntryMeta};
-use crate::librarian::lifecycle::layout::Lifecycle;
 use crate::librarian::lifecycle::naming::StemError;
 use crate::librarian::lifecycle::schema::{parse_schema, CollectionSchema, FieldType};
 use crate::librarian::lifecycle::testkit::{d, fm};
@@ -56,24 +55,16 @@ use crate::librarian::statements::Validity;
 use serde_json::{json, Value};
 use std::collections::BTreeMap;
 
-const SCHEMA_YAML: &str = "title: F\nentry_kinds: [friction, note]\nstatuses: {open: open, waiting: blocked, parked: deferred, fixed: terminal, wontfix: terminal}\ninitial_status: open\nfields:\n  severity: {type: enum, values: [low, high]}\n";
+const SCHEMA_YAML: &str = "title: F\nlifetime: ledger\nentry_kinds: [friction, note]\nstatuses: {open: open, waiting: blocked, parked: deferred, fixed: terminal, wontfix: terminal}\ninitial_status: open\nfields:\n  severity: {type: enum, values: [low, high]}\n";
 const DIR: &str = "docs/trackers/ledgers/f";
 const ACTOR: &str = "codescout:test";
 
 fn schema() -> CollectionSchema {
-    parse_schema(
-        Lifecycle::Ledger,
-        &fm(&format!("{SCHEMA_YAML}key_style: dated\n")),
-    )
-    .unwrap()
+    parse_schema(&fm(&format!("{SCHEMA_YAML}key_style: dated\n"))).unwrap()
 }
 
 fn name_schema() -> CollectionSchema {
-    parse_schema(
-        Lifecycle::Ledger,
-        &fm(&format!("{SCHEMA_YAML}key_style: name\n")),
-    )
-    .unwrap()
+    parse_schema(&fm(&format!("{SCHEMA_YAML}key_style: name\n"))).unwrap()
 }
 
 fn input<'a>(kind: &'a str, title: &'a str) -> NewEntry<'a> {
@@ -1950,8 +1941,7 @@ fn a_status_and_a_title_in_one_update_add_a_change_and_an_edit() {
 /// `StatusNotLoggable` branches of `write` guard against.
 fn odd_schema(initial: &str) -> CollectionSchema {
     let mut schema = parse_schema(
-        Lifecycle::Ledger,
-        &fm("title: F\nentry_kinds: [friction]\nstatuses: {open: open, done: terminal}\ninitial_status: open\nkey_style: dated\n"),
+        &fm("title: F\nlifetime: ledger\nentry_kinds: [friction]\nstatuses: {open: open, done: terminal}\ninitial_status: open\nkey_style: dated\n"),
     )
     .unwrap();
     schema.statuses.insert(
