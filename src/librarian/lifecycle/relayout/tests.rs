@@ -67,6 +67,7 @@ fn input<'a>(
         existing_boxes: BTreeSet::new(),
         reserved: reserved(),
         root_ledger: None,
+        moved: Vec::new(),
         today: d(TODAY),
     }
 }
@@ -969,6 +970,7 @@ fn a_second_plan_after_the_moves_is_empty() {
         existing_boxes: boxes_of(&tree),
         reserved: reserved(),
         root_ledger: None,
+        moved: Vec::new(),
         today: d(TODAY),
     };
     let first = plan_relayout(&first_input);
@@ -1021,6 +1023,7 @@ fn a_second_plan_after_the_moves_is_empty() {
         existing_boxes: boxes_of(&tree),
         reserved: reserved(),
         root_ledger: None,
+        moved: Vec::new(),
         today: d(TODAY),
     });
     assert!(second.is_empty(), "{second:#?}");
@@ -1065,6 +1068,7 @@ fn runtime_plan(
         existing_boxes: boxes_of(tree),
         reserved: reserved(),
         root_ledger: root_ledger.map(str::to_string),
+        moved: Vec::new(),
         today: d(TODAY),
     })
 }
@@ -1200,4 +1204,46 @@ fn a_box_readme_has_no_summary_when_its_first_collection_has_none() {
             "---\nkind: box\ntitle: Bugs\n---\n\n# Bugs\n"
         )])
     );
+}
+
+// A late branch cites an entry of a collection an earlier run moved: the citation is rewritten, and
+// a pair whose old folder moves now is left to the move.
+// mutation: leave `moved` out of the rewriter's paths, or let a `moved` pair win over a folder that
+// moves now.
+#[test]
+fn a_citation_of_a_collection_an_earlier_run_moved_is_rewritten() {
+    let m = Mapping::default();
+    let tf = files(&[
+        ("docs/boxes/quality/bugs/readme.md", &readme("Bugs")),
+        (
+            "docs/late.md",
+            "See docs/trackers/ledgers/bugs/x.md and docs/trackers/ledgers/recon/y.md.\n",
+        ),
+    ]);
+    let mut i = input(
+        &m,
+        vec![old(
+            "ledgers",
+            "recon",
+            &["readme.md"],
+            Some(&readme("Recon")),
+        )],
+        &tf,
+    );
+    i.moved = pairs(&[
+        ("docs/trackers/ledgers/bugs", "docs/boxes/quality/bugs"),
+        ("docs/trackers/ledgers/recon", "docs/boxes/elsewhere/recon"),
+    ]);
+    let plan = plan_relayout(&i);
+    assert_eq!(plan.problems, Vec::<String>::new());
+    assert_eq!(plan.rewrites.len(), 1, "{:?}", plan.rewrites);
+    assert_eq!(
+        plan.rewrites[0].text,
+        "See docs/boxes/quality/bugs/x.md and docs/boxes/recon/recon/y.md.\n"
+    );
+    assert_eq!(plan.rewrites[0].count, 2);
+    // With nothing left to move, the citation alone keeps the plan from being empty.
+    let mut i = input(&m, Vec::new(), &tf);
+    i.moved = pairs(&[("docs/trackers/ledgers/bugs", "docs/boxes/quality/bugs")]);
+    assert!(!plan_relayout(&i).is_empty());
 }

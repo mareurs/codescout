@@ -23,18 +23,19 @@ use crate::librarian::lifecycle::schema::{
 };
 
 /// Words that are not box keys at the key position: `codescout box flush`, `codescout box help`,
-/// `codescout box new`, `codescout box decisions` and `codescout box timeline` are the binary's own
-/// commands, `scratch` is the folder scratch boxes live under, `tests` is the folder of the tests
-/// of the root verbs (`.codescout/box/scripts/tests`), and `batched` is the state folder of the
-/// batched records (`.codescout/box/state/batched`, beside the state folders of the boxes). A box
-/// cannot be made under one of them. It lives here, beside the one function that refuses them
-/// ([`door_input`]), so `core.rs` (which prints [`NEW_USAGE`]) and this file do not import each
-/// other.
+/// `codescout box migrate`, `codescout box new`, `codescout box decisions` and `codescout box
+/// timeline` are the binary's own commands, `scratch` is the folder scratch boxes live under,
+/// `tests` is the folder of the tests of the root verbs (`.codescout/box/scripts/tests`), and
+/// `batched` is the state folder of the batched records (`.codescout/box/state/batched`, beside the
+/// state folders of the boxes). A box cannot be made under one of them. It lives here, beside the
+/// one function that refuses them ([`door_input`]), so `core.rs` (which prints [`NEW_USAGE`]) and
+/// this file do not import each other.
 pub const RESERVED_KEYS: &[&str] = &[
     "batched",
     "decisions",
     "flush",
     "help",
+    "migrate",
     "new",
     "scratch",
     "tests",
@@ -1550,6 +1551,7 @@ mod tests {
                 "decisions",
                 "flush",
                 "help",
+                "migrate",
                 "new",
                 "scratch",
                 "tests",

@@ -24,7 +24,9 @@
 //! folder in the sync path. A script with a core name is never run,
 //! except `check.py`, which runs after the core `check`; the open view lists the others as
 //! `shadowed scripts, never run:`. The keys `help` (`codescout box help`), `new` (`codescout box
-//! new`), `flush` (`codescout box flush`), `scratch` (the folder scratch boxes live under),
+//! new`), `flush` (`codescout box flush`), `migrate` (`codescout box migrate`, which moves the old
+//! tracker layout and is the one command besides `help` that runs on it), `scratch` (the folder
+//! scratch boxes live under),
 //! `decisions` and `timeline` (the same two verbs over every box, with no key) are reserved, and so
 //! is every core verb name ([`root::is_reserved_key`]): no box has them.
 //!
@@ -199,6 +201,15 @@ fn show(
         (Some("flush"), _) => Ok(not_done(
             json,
             "a flush runs in `run`, not in `evaluate`: nothing is flushed here",
+        )),
+        // `migrate` is async (its `--apply` takes the write lock) and runs in `run`
+        // (`migrate::migrate_run`); its help is answered here too.
+        (Some("migrate"), _) if migrate::asks_for_help(args) => {
+            help(json, root, None, Some("migrate"))
+        }
+        (Some("migrate"), _) => Ok(not_done(
+            json,
+            "a migrate runs in `run`, not in `evaluate`: nothing is read or moved here",
         )),
         // `new` is a reserved key too: `codescout box new` lists the templates, and its help in any
         // spelling is the usage of `new`. `box <key> help new` stays the lookup of a script verb.
@@ -491,13 +502,13 @@ fn wants_json(args: &BoxArgs) -> bool {
     args.json || binarys_own && args.args.iter().any(|a| a == "--json")
 }
 
-/// Whether the key of the call is `flush`, `help`, `new`, `decisions` or `timeline`: the binary's
-/// own commands, which take no box. Everything that follows such a key is the binary's, so a
-/// `--json` among it counts.
+/// Whether the key of the call is `flush`, `help`, `migrate`, `new`, `decisions` or `timeline`: the
+/// binary's own commands, which take no box. Everything that follows such a key is the binary's, so
+/// a `--json` among it counts.
 fn is_root_command(args: &BoxArgs) -> bool {
     matches!(
         args.key.as_deref(),
-        Some("flush" | "help" | "new" | "decisions" | "timeline")
+        Some("flush" | "help" | "migrate" | "new" | "decisions" | "timeline")
     )
 }
 
@@ -977,6 +988,15 @@ fn usage_input(args: &BoxArgs) -> Option<serde_json::Value> {
             // `new` is the binary's own command, with no box key: its help is `help new` however it
             // is typed, and a run of it is the verb `new` with what follows the key.
             (Some("new"), _) if new_asks_for_help(args) => (None, "help", vec!["new".to_string()]),
+            // `migrate` is the binary's own command too, with no box key.
+            (Some("migrate"), _) if migrate::asks_for_help(args) => {
+                (None, "help", vec!["migrate".to_string()])
+            }
+            (Some("migrate"), verb) => (
+                None,
+                "migrate",
+                verb.map(str::to_string).into_iter().chain(rest()).collect(),
+            ),
             // A root view is the verb with no box: its help is `help` of the verb, and a run is
             // the verb with what follows the key.
             (Some(view @ ("decisions" | "timeline")), _) if root_view_asks_for_help(args) => {
@@ -1091,6 +1111,8 @@ pub async fn run(args: BoxArgs) -> Result<()> {
         meaning_run(&args, &cwd, &session).await
     } else if flush::is_flush(&args) {
         flush::flush_run(&args, &cwd, &session).await
+    } else if migrate::is_migrate(&args) {
+        migrate::migrate_run(&args, &cwd).await
     } else {
         evaluate_run(
             &args,

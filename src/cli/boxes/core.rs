@@ -164,6 +164,7 @@ pub const ROOT_HELP: &str = concat!(
     "  codescout box new    make a collection, and its box, from a template (codescout box help new)\n",
     "  codescout box decisions | timeline   the same views over every box (codescout box help decisions)\n",
     "  codescout box flush  commit this session's batched entries (codescout box flush --help)\n",
+    "  codescout box migrate  move the old docs/trackers layout to docs/boxes (codescout box help migrate)\n",
     "  codescout box add|list|show|now|close|edit ...  act on the root ledger runtime/runtime\n",
     "  codescout box runtime/runtime ...  the same ledger, as a normal collection view\n",
     "  codescout box find <text>  search every live box\n",
@@ -226,7 +227,8 @@ pub fn first_box_call(session: &Session) -> bool {
 }
 
 /// The text of `help`. Without `verb` it is the [`CARD`], and at the root (no `key`) the card and
-/// [`ROOT_HELP`]; `new` at the root is the usage of `codescout box new`; a core verb gives its
+/// [`ROOT_HELP`]; `new` and `migrate` at the root are the usages of `codescout box new` and
+/// `codescout box migrate`; a core verb gives its
 /// usage and summary; a script verb of `key` (`None`: the root box) gives its module docstring.
 /// Any other verb is a [`NotDone`] naming the verbs the box has. `new` is reserved at the key
 /// position only, so `box <key> help new` looks `new` up as a script verb of the box.
@@ -240,6 +242,9 @@ pub fn help_text(root: &Path, key: Option<&str>, verb: Option<&str>) -> Result<S
     };
     if key.is_none() && verb == "new" {
         return Ok(NEW_USAGE.to_string());
+    }
+    if key.is_none() && verb == "migrate" {
+        return Ok(super::migrate::MIGRATE_USAGE.to_string());
     }
     // The collection `key` names; a key that names none has no script verbs.
     let address = key.and_then(|k| resolve(root, k).ok());

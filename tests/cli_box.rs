@@ -2345,15 +2345,15 @@ fn new_refuses_on_one_line_and_writes_nothing() {
         ),
         (
             &["new", "worklog", "new", "--title", "T"][..],
-            "the box name \"new\" is reserved (batched, decisions, flush, help, new, scratch, tests, timeline)",
+            "the box name \"new\" is reserved (batched, decisions, flush, help, migrate, new, scratch, tests, timeline)",
         ),
         (
             &["new", "worklog", "help", "--title", "T"][..],
-            "the box name \"help\" is reserved (batched, decisions, flush, help, new, scratch, tests, timeline)",
+            "the box name \"help\" is reserved (batched, decisions, flush, help, migrate, new, scratch, tests, timeline)",
         ),
         (
             &["new", "worklog", "scratch", "--title", "T"][..],
-            "the box name \"scratch\" is reserved (batched, decisions, flush, help, new, scratch, tests, timeline)",
+            "the box name \"scratch\" is reserved (batched, decisions, flush, help, migrate, new, scratch, tests, timeline)",
         ),
         (
             &["new", "worklog", "Bad_Key", "--title", "T"][..],
@@ -4040,7 +4040,7 @@ fn a_refusal_under_json_is_one_not_done_object() {
     assert_eq!(v["done"], false);
     assert_eq!(
         v["not_done"].as_str().unwrap(),
-        "the box name \"new\" is reserved (batched, decisions, flush, help, new, scratch, tests, timeline); give another name",
+        "the box name \"new\" is reserved (batched, decisions, flush, help, migrate, new, scratch, tests, timeline); give another name",
         "{v}"
     );
 }
@@ -4827,7 +4827,7 @@ fn a_box_named_decisions_or_timeline_is_refused_by_box_new() {
         assert_eq!(out.status.code(), Some(2), "{key}: {shown}");
         assert!(
             shown.starts_with(&format!(
-                "NOT DONE — the box name \"{key}\" is reserved (batched, decisions, flush, help, new, scratch, tests, timeline)"
+                "NOT DONE — the box name \"{key}\" is reserved (batched, decisions, flush, help, migrate, new, scratch, tests, timeline)"
             )),
             "{shown}"
         );
@@ -7314,7 +7314,7 @@ fn flush_is_a_reserved_key() {
     assert_eq!(out.status.code(), Some(2), "{shown}");
     assert!(
         shown.starts_with(
-            "NOT DONE — the box name \"flush\" is reserved (batched, decisions, flush, help, new, scratch, tests, timeline)"
+            "NOT DONE — the box name \"flush\" is reserved (batched, decisions, flush, help, migrate, new, scratch, tests, timeline)"
         ),
         "{shown}"
     );
@@ -10382,8 +10382,10 @@ fn help_runs_on_an_old_layout() {
     assert!(!stdout.contains("the boxes use the old layout"), "{stdout}");
 }
 
-// mutation: decide the skip from the key after `moved` instead of the word as typed. A root script
-// `migrate.py` is moved to a root verb with no key, which the skip must still know as `migrate`.
+// `migrate` is the binary's own command: a root script `migrate.py` never takes the word, and the
+// built-in runs on the old layout (a dry run).
+// mutation: decide the skip from the key after `moved` instead of the word as typed, or leave
+// `migrate` out of the commands no root script takes.
 #[test]
 fn a_typed_migrate_runs_on_the_old_layout_even_when_a_root_script_takes_the_word() {
     let fx = fixture();
@@ -10397,5 +10399,571 @@ fn a_typed_migrate_runs_on_the_old_layout_even_when_a_root_script_takes_the_word
     let out = boxed(&fx, &["migrate"]);
     let stdout = text(&out.stdout);
     assert_eq!(out.status.code(), Some(0), "{stdout}{}", text(&out.stderr));
-    assert_eq!(stdout, "hi\n");
+    assert!(!stdout.contains("hi\n"), "the script did not run: {stdout}");
+    assert!(
+        stdout.contains("move docs/trackers/ledgers/bugs -> docs/boxes/bugs/bugs (1 file(s))"),
+        "{stdout}"
+    );
+}
+
+// ---- codescout box migrate ------------------------------------------------------------------------
+
+/// The readme of an old ledger: no `lifetime:` line, which the folder `ledgers/` stood for.
+const OLD_BUGS: &str = "---\ntitle: Bugs\nentry_kinds: [bug]\nstatuses: {open: open, fixed: terminal}\ninitial_status: open\n---\nBody.\n";
+/// The readme of an old stream.
+const OLD_RECON: &str = "---\ntitle: Recon\nexit_when: the plan holds\nentry_kinds: [friction]\nstatuses: {open: open, done: terminal}\ninitial_status: open\n---\nBody.\n";
+
+fn old_entry(kind: &str, status: &str) -> String {
+    format!(
+        "---\nentry_kind: {kind}\ntitle: t\nstatus: {status}\nstatus_since: 2026-11-10\ncreated: 2026-11-10\n---\nBody.\n"
+    )
+}
+
+/// A real repository with the old layout, everything committed: the ledger `bugs` (two live
+/// entries, one archived, a verb folder), the stream `recon` (one entry) and a note that cites a bug
+/// and the stream by path.
+fn old_layout_repo() -> Fixture {
+    let fx = fixture();
+    identity_repo(&fx);
+    put(&fx, "docs/trackers/ledgers/bugs/readme.md", OLD_BUGS);
+    put(
+        &fx,
+        "docs/trackers/ledgers/bugs/2026-11-10-x.md",
+        &old_entry("bug", "open"),
+    );
+    put(
+        &fx,
+        "docs/trackers/ledgers/bugs/2026-11-11-y.md",
+        &old_entry("bug", "open"),
+    );
+    put(
+        &fx,
+        "docs/trackers/ledgers/bugs/archive/2026-11-01-old.md",
+        &old_entry("bug", "fixed"),
+    );
+    put(&fx, "docs/trackers/streams/recon/readme.md", OLD_RECON);
+    put(
+        &fx,
+        "docs/trackers/streams/recon/2026-11-12-f.md",
+        &old_entry("friction", "open"),
+    );
+    put(
+        &fx,
+        ".codescout/box/scripts/bugs/dupes.py",
+        "\"\"\"Find duplicate bugs.\"\"\"\nprint('dupes')\n",
+    );
+    put(
+        &fx,
+        "docs/notes.md",
+        "See docs/trackers/ledgers/bugs/2026-11-10-x.md and the stream docs/trackers/streams/recon.\n",
+    );
+    git(&fx.root, &["add", "-A"]);
+    git(&fx.root, &["commit", "-q", "-m", "first"]);
+    fx
+}
+
+/// Every file under the project except `.git` and the write lock's own files, with its bytes.
+fn tree_bytes(fx: &Fixture) -> Vec<(String, Vec<u8>)> {
+    tree_files(fx)
+        .into_iter()
+        .filter(|p| !p.starts_with(".codescout/write"))
+        .map(|p| {
+            let bytes = std::fs::read(fx.root.join(&p)).unwrap();
+            (p, bytes)
+        })
+        .collect()
+}
+
+/// `git status --porcelain` without the write lock's own files.
+fn status_lines(fx: &Fixture) -> Vec<String> {
+    git(
+        &fx.root,
+        &["status", "--porcelain", "--untracked-files=all"],
+    )
+    .lines()
+    .filter(|l| !l.contains(".codescout/write"))
+    .map(str::to_string)
+    .collect()
+}
+
+/// The `.md` files of a collection folder that are not its readme, its `archive/` included.
+fn entry_count(fx: &Fixture, rel: &str) -> usize {
+    entries_under(&fx.root.join(rel))
+        .into_iter()
+        .filter(|p| {
+            p.is_file()
+                && p.extension().is_some_and(|e| e == "md")
+                && p.file_name().is_some_and(|n| n != "readme.md")
+        })
+        .count()
+}
+
+/// Run the `commit:` line of an applied migrate's output in the fixture.
+fn run_commit_line(fx: &Fixture, stdout: &str) {
+    let line = stdout
+        .lines()
+        .find_map(|l| l.strip_prefix("commit: "))
+        .unwrap_or_else(|| panic!("no commit line: {stdout}"));
+    let out = Command::new("sh")
+        .arg("-c")
+        .arg(line)
+        .current_dir(&fx.root)
+        .output()
+        .unwrap();
+    assert!(
+        out.status.success(),
+        "{line}: {}{}",
+        text(&out.stdout),
+        text(&out.stderr)
+    );
+}
+
+// mutation: write anything in the dry run (a readme, a rewrite, a move), or leave a planned move,
+// readme, box, verb folder or rewrite out of the lines.
+#[test]
+fn migrate_dry_run_writes_nothing_and_lists_every_move() {
+    let fx = old_layout_repo();
+    let before = tree_bytes(&fx);
+    let status = status_lines(&fx);
+    let out = boxed(&fx, &["migrate"]);
+    let stdout = text(&out.stdout);
+    assert_eq!(out.status.code(), Some(0), "{stdout}{}", text(&out.stderr));
+    let lines: Vec<&str> = stdout.lines().collect();
+    for want in [
+        "mapping: none (every collection becomes a box of one)",
+        "move docs/trackers/ledgers/bugs -> docs/boxes/bugs/bugs (4 file(s))",
+        "move docs/trackers/streams/recon -> docs/boxes/recon/recon (2 file(s))",
+        "readme docs/boxes/bugs/bugs/readme.md: lifetime ledger",
+        "readme docs/boxes/recon/recon/readme.md: lifetime stream",
+        "box docs/boxes/bugs/readme.md",
+        "box docs/boxes/recon/readme.md",
+        "verbs .codescout/box/scripts/bugs -> .codescout/box/scripts/bugs/bugs",
+        "rewrite docs/notes.md: 2 citation(s)",
+    ] {
+        assert!(lines.contains(&want), "missing {want:?}:\n{stdout}");
+    }
+    assert!(
+        lines.iter().any(
+            |l| l.starts_with("rewrite docs/boxes/bugs/bugs/2026-11-01-old.md: ")
+                && l.contains("archived: ")
+        ),
+        "the archived entry gains its line: {stdout}"
+    );
+    assert!(
+        lines.last().is_some_and(|l| l.starts_with("summary: ")),
+        "{stdout}"
+    );
+    assert_eq!(tree_bytes(&fx), before, "the dry run wrote nothing");
+    assert_eq!(status_lines(&fx), status, "git status is unchanged");
+}
+
+// mutation: move with a plain rename (no `R` in git status), drop a file, leave the readme without
+// its `lifetime:` line, or leave the citation old.
+#[test]
+fn migrate_apply_moves_with_git_mv_and_keeps_entry_counts() {
+    let fx = old_layout_repo();
+    let counts = [
+        entry_count(&fx, "docs/trackers/ledgers/bugs"),
+        entry_count(&fx, "docs/trackers/streams/recon"),
+    ];
+    let out = boxed(&fx, &["migrate", "--apply"]);
+    let stdout = text(&out.stdout);
+    assert_eq!(out.status.code(), Some(0), "{stdout}{}", text(&out.stderr));
+    let status = status_lines(&fx);
+    for moved in [
+        "docs/trackers/ledgers/bugs/2026-11-10-x.md -> docs/boxes/bugs/bugs/2026-11-10-x.md",
+        "docs/trackers/streams/recon/2026-11-12-f.md -> docs/boxes/recon/recon/2026-11-12-f.md",
+        ".codescout/box/scripts/bugs/dupes.py -> .codescout/box/scripts/bugs/bugs/dupes.py",
+    ] {
+        assert!(
+            status
+                .iter()
+                .any(|l| l.starts_with('R') && l.ends_with(moved)),
+            "a staged rename {moved}: {status:#?}"
+        );
+    }
+    assert_eq!(
+        [
+            entry_count(&fx, "docs/boxes/bugs/bugs"),
+            entry_count(&fx, "docs/boxes/recon/recon"),
+        ],
+        counts
+    );
+    assert!(!fx.root.join("docs/trackers/ledgers/bugs").exists());
+    assert!(!fx.root.join("docs/boxes/bugs/bugs/archive").exists());
+    let readme = std::fs::read_to_string(fx.root.join("docs/boxes/bugs/bugs/readme.md")).unwrap();
+    assert!(readme.contains("\nlifetime: ledger\n"), "{readme}");
+    let archived =
+        std::fs::read_to_string(fx.root.join("docs/boxes/bugs/bugs/2026-11-01-old.md")).unwrap();
+    assert!(archived.contains("\narchived: "), "{archived}");
+    let notes = std::fs::read_to_string(fx.root.join("docs/notes.md")).unwrap();
+    assert_eq!(
+        notes,
+        "See docs/boxes/bugs/bugs/2026-11-10-x.md and the stream docs/boxes/recon/recon.\n"
+    );
+    for key in ["bugs", "recon"] {
+        let out = boxed(&fx, &[key, "check"]);
+        assert_eq!(
+            out.status.code(),
+            Some(0),
+            "check {key}: {}{}",
+            text(&out.stdout),
+            text(&out.stderr)
+        );
+    }
+    // The old layout is gone, so a box command runs.
+    let out = boxed(&fx, &["bugs", "list"]);
+    assert_eq!(out.status.code(), Some(0), "{}", text(&out.stdout));
+    // Nothing was committed; the printed line commits all of it.
+    assert_eq!(git(&fx.root, &["rev-list", "--count", "HEAD"]), "1");
+    run_commit_line(&fx, &stdout);
+    assert_eq!(status_lines(&fx), Vec::<String>::new());
+}
+
+/// A mapping file outside the project: `quality` holds `bugs` and `recon`.
+fn quality_mapping(fx: &Fixture) -> std::path::PathBuf {
+    let path = fx.state.path().join("mapping.json");
+    std::fs::write(&path, "{\"boxes\": {\"quality\": [\"bugs\", \"recon\"]}}\n").unwrap();
+    path
+}
+
+// mutation: ignore the mapping (each collection its own box), or write no box readme for the box
+// the mapping names.
+#[test]
+fn migrate_with_a_mapping_groups_collections() {
+    let fx = old_layout_repo();
+    let mapping = quality_mapping(&fx);
+    let out = boxed(&fx, &["migrate", "--mapping", mapping.to_str().unwrap()]);
+    let stdout = text(&out.stdout);
+    assert_eq!(out.status.code(), Some(0), "{stdout}");
+    assert_eq!(
+        stdout.lines().next(),
+        Some(format!("mapping: {} (1 box)", mapping.display()).as_str())
+    );
+    for want in [
+        "move docs/trackers/ledgers/bugs -> docs/boxes/quality/bugs (4 file(s))",
+        "move docs/trackers/streams/recon -> docs/boxes/quality/recon (2 file(s))",
+        "box docs/boxes/quality/readme.md",
+        "verbs .codescout/box/scripts/bugs -> .codescout/box/scripts/quality/bugs",
+    ] {
+        assert!(
+            stdout.lines().any(|l| l == want),
+            "missing {want:?}:\n{stdout}"
+        );
+    }
+    let out = boxed(
+        &fx,
+        &["migrate", "--mapping", mapping.to_str().unwrap(), "--apply"],
+    );
+    assert_eq!(out.status.code(), Some(0), "{}", text(&out.stdout));
+    assert!(fx.root.join("docs/boxes/quality/readme.md").is_file());
+    assert!(fx.root.join("docs/boxes/quality/bugs/readme.md").is_file());
+    assert!(fx.root.join("docs/boxes/quality/recon/readme.md").is_file());
+    assert!(fx
+        .root
+        .join(".codescout/box/scripts/quality/bugs/dupes.py")
+        .is_file());
+    let out = boxed(&fx, &["quality/bugs", "check"]);
+    assert_eq!(out.status.code(), Some(0), "{}", text(&out.stdout));
+}
+
+// mutation: write no mapping on apply, write it reformatted, or read none on the next run.
+#[test]
+fn the_mapping_is_kept_for_the_next_run() {
+    let fx = old_layout_repo();
+    let mapping = quality_mapping(&fx);
+    let out = boxed(
+        &fx,
+        &["migrate", "--mapping", mapping.to_str().unwrap(), "--apply"],
+    );
+    let stdout = text(&out.stdout);
+    assert_eq!(out.status.code(), Some(0), "{stdout}");
+    assert_eq!(
+        std::fs::read(fx.root.join(".codescout/box/migrate.json")).unwrap(),
+        std::fs::read(&mapping).unwrap(),
+        "the mapping is kept byte for byte"
+    );
+    run_commit_line(&fx, &stdout);
+    assert_eq!(status_lines(&fx), Vec::<String>::new(), "it was committed");
+    let out = boxed(&fx, &["migrate"]);
+    let stdout = text(&out.stdout);
+    assert_eq!(out.status.code(), Some(0), "{stdout}");
+    assert_eq!(
+        stdout.lines().collect::<Vec<_>>(),
+        [
+            "mapping: .codescout/box/migrate.json (1 box)",
+            "nothing to migrate"
+        ]
+    );
+}
+
+// Review Focus 4: a branch that files an entry in the old folder after the move is folded in by a
+// second run, which moves the entry to the collection the mapping names and rewrites its citation.
+// mutation: skip an old folder without a readme, move it to a box of its own, or leave the
+// citation old.
+#[test]
+fn a_late_branch_entry_is_folded_in_by_a_second_run() {
+    let fx = old_layout_repo();
+    let mapping = quality_mapping(&fx);
+    let out = boxed(
+        &fx,
+        &["migrate", "--mapping", mapping.to_str().unwrap(), "--apply"],
+    );
+    let stdout = text(&out.stdout);
+    assert_eq!(out.status.code(), Some(0), "{stdout}");
+    run_commit_line(&fx, &stdout);
+    // The late branch lands: an entry in the old folder, and a note that cites it.
+    put(
+        &fx,
+        "docs/trackers/ledgers/bugs/2026-12-01-late.md",
+        &old_entry("bug", "open"),
+    );
+    put(
+        &fx,
+        "docs/late.md",
+        "The late one: docs/trackers/ledgers/bugs/2026-12-01-late.md\nAn old one: docs/trackers/streams/recon/2026-11-12-f.md\n",
+    );
+    git(&fx.root, &["add", "-A"]);
+    git(&fx.root, &["commit", "-q", "-m", "late"]);
+
+    let out = boxed(&fx, &["migrate", "--apply"]);
+    let stdout = text(&out.stdout);
+    assert_eq!(out.status.code(), Some(0), "{stdout}{}", text(&out.stderr));
+    assert!(
+        stdout
+            .lines()
+            .any(|l| l == "move docs/trackers/ledgers/bugs -> docs/boxes/quality/bugs (1 file(s))"),
+        "{stdout}"
+    );
+    assert!(fx
+        .root
+        .join("docs/boxes/quality/bugs/2026-12-01-late.md")
+        .is_file());
+    assert!(!fx.root.join("docs/trackers/ledgers/bugs").exists());
+    // The citation of the late entry, and one of a collection the first run moved (`recon`, which
+    // has no old folder left), are both rewritten.
+    assert_eq!(
+        std::fs::read_to_string(fx.root.join("docs/late.md")).unwrap(),
+        "The late one: docs/boxes/quality/bugs/2026-12-01-late.md\nAn old one: docs/boxes/quality/recon/2026-11-12-f.md\n"
+    );
+    run_commit_line(&fx, &stdout);
+
+    let out = boxed(&fx, &["migrate"]);
+    let stdout = text(&out.stdout);
+    assert_eq!(out.status.code(), Some(0), "{stdout}");
+    assert_eq!(
+        stdout.lines().last(),
+        Some("nothing to migrate"),
+        "{stdout}"
+    );
+}
+
+// mutation: skip the uncommitted check, check only the moved files, or write before it.
+#[test]
+fn migrate_refuses_over_uncommitted_changes_it_would_write() {
+    let fx = old_layout_repo();
+    // An edit not committed, in a file whose citations the migration rewrites.
+    put(
+        &fx,
+        "docs/notes.md",
+        "Edited. See docs/trackers/ledgers/bugs/2026-11-10-x.md\n",
+    );
+    let before = tree_bytes(&fx);
+    let out = boxed(&fx, &["migrate", "--apply"]);
+    let stdout = text(&out.stdout);
+    assert_eq!(out.status.code(), Some(2), "{stdout}");
+    assert!(stdout.starts_with("NOT DONE — "), "{stdout}");
+    assert!(stdout.contains("docs/notes.md"), "names the path: {stdout}");
+    assert_eq!(tree_bytes(&fx), before, "nothing written");
+}
+
+// mutation: move a folder whose destination exists, or move some folders before the refusal.
+#[test]
+fn a_destination_that_already_exists_refuses_before_anything_moves() {
+    let fx = old_layout_repo();
+    let mapping = quality_mapping(&fx);
+    put(
+        &fx,
+        ".codescout/box/scripts/quality/bugs/other.py",
+        "print(1)\n",
+    );
+    git(&fx.root, &["add", "-A"]);
+    git(&fx.root, &["commit", "-q", "-m", "a folder in the way"]);
+    let before = tree_bytes(&fx);
+    let out = boxed(
+        &fx,
+        &["migrate", "--mapping", mapping.to_str().unwrap(), "--apply"],
+    );
+    let stdout = text(&out.stdout);
+    assert_eq!(out.status.code(), Some(2), "{stdout}");
+    assert!(
+        stdout.contains(".codescout/box/scripts/quality/bugs exists"),
+        "{stdout}"
+    );
+    assert_eq!(tree_bytes(&fx), before, "nothing moved");
+}
+
+// mutation: leave the untracked file behind, or say nothing of it.
+#[test]
+fn an_untracked_file_in_an_old_collection_moves_and_is_listed_by_hand() {
+    let fx = old_layout_repo();
+    put(
+        &fx,
+        "docs/trackers/ledgers/bugs/2026-11-20-draft.md",
+        &old_entry("bug", "open"),
+    );
+    let out = boxed(&fx, &["migrate"]);
+    let stdout = text(&out.stdout);
+    assert_eq!(out.status.code(), Some(0), "{stdout}");
+    assert!(
+        stdout
+            .lines()
+            .any(|l| l.starts_with("by hand docs/boxes/bugs/bugs/2026-11-20-draft.md: untracked")),
+        "{stdout}"
+    );
+    let out = boxed(&fx, &["migrate", "--apply"]);
+    assert_eq!(out.status.code(), Some(0), "{}", text(&out.stdout));
+    assert!(fx
+        .root
+        .join("docs/boxes/bugs/bugs/2026-11-20-draft.md")
+        .is_file());
+    assert!(!fx.root.join("docs/trackers/ledgers/bugs").exists());
+}
+
+// mutation: print text under --json, or leave a list out of the object.
+#[test]
+fn migrate_json_carries_the_same_lists() {
+    let fx = old_layout_repo();
+    let out = boxed(&fx, &["--json", "migrate"]);
+    let stdout = text(&out.stdout);
+    assert_eq!(out.status.code(), Some(0), "{stdout}");
+    let v: serde_json::Value = serde_json::from_str(&stdout).unwrap();
+    for key in [
+        "moves", "readmes", "boxes", "verbs", "rewrites", "by_hand", "skipped", "problems",
+        "summary",
+    ] {
+        assert!(v.get(key).is_some(), "{key}: {v}");
+    }
+    assert_eq!(v["moves"][0]["from"], "docs/trackers/ledgers/bugs");
+    assert_eq!(v["moves"][0]["to"], "docs/boxes/bugs/bugs");
+    assert_eq!(v["moves"][0]["files"], 4);
+    assert_eq!(v["boxes"].as_array().unwrap().len(), 2);
+    assert_eq!(v["applied"], false);
+    // `--json` after the word is the call's too.
+    let out = boxed(&fx, &["migrate", "--json"]);
+    assert_eq!(
+        serde_json::from_str::<serde_json::Value>(&text(&out.stdout)).unwrap(),
+        v
+    );
+}
+
+// mutation: apply a plan that holds problems, or hide them from the dry run.
+#[test]
+fn problems_are_listed_by_the_dry_run_and_refuse_apply() {
+    let fx = old_layout_repo();
+    put(&fx, "docs/trackers/ledgers/bugs/sub/a.md", "x\n");
+    git(&fx.root, &["add", "-A"]);
+    git(&fx.root, &["commit", "-q", "-m", "a subfolder"]);
+    let out = boxed(&fx, &["migrate"]);
+    let stdout = text(&out.stdout);
+    assert_eq!(out.status.code(), Some(0), "{stdout}");
+    assert!(
+        stdout
+            .lines()
+            .any(|l| l.starts_with("problem: docs/trackers/ledgers/bugs/sub/a.md")),
+        "{stdout}"
+    );
+    let before = tree_bytes(&fx);
+    let out = boxed(&fx, &["migrate", "--apply"]);
+    let stdout = text(&out.stdout);
+    assert_eq!(out.status.code(), Some(2), "{stdout}");
+    assert!(stdout.starts_with("NOT DONE — "), "{stdout}");
+    assert_eq!(tree_bytes(&fx), before, "nothing written");
+}
+
+// mutation: rewrite a non-UTF-8 file lossily, or say nothing of it.
+#[test]
+fn a_text_file_that_is_not_utf8_is_listed_by_hand_and_left() {
+    let fx = old_layout_repo();
+    let bytes = b"caf\xe9 docs/trackers/ledgers/bugs/2026-11-10-x.md\n".to_vec();
+    std::fs::write(fx.root.join("docs/latin1.md"), &bytes).unwrap();
+    git(&fx.root, &["add", "-A"]);
+    git(&fx.root, &["commit", "-q", "-m", "latin1"]);
+    let out = boxed(&fx, &["migrate"]);
+    let stdout = text(&out.stdout);
+    assert!(
+        stdout
+            .lines()
+            .any(|l| l.starts_with("by hand docs/latin1.md: not UTF-8")),
+        "{stdout}"
+    );
+    let out = boxed(&fx, &["migrate", "--apply"]);
+    assert_eq!(out.status.code(), Some(0), "{}", text(&out.stdout));
+    assert_eq!(
+        std::fs::read(fx.root.join("docs/latin1.md")).unwrap(),
+        bytes
+    );
+}
+
+// mutation: skip the refresh in an opted-in checkout, or refresh one that has not opted in.
+#[test]
+fn an_opted_in_checkout_gets_its_derived_index_refreshed() {
+    let fx = old_layout_repo();
+    let out = boxed(&fx, &["migrate", "--apply"]);
+    assert_eq!(out.status.code(), Some(0), "{}", text(&out.stdout));
+    assert!(!text(&out.stdout).contains("derived index"));
+    assert!(!fx.root.join(".codescout/derived.db").exists());
+
+    let fx = old_layout_repo();
+    put(&fx, ".gitignore", "/.codescout/derived.db*\n");
+    git(&fx.root, &["add", "-A"]);
+    git(&fx.root, &["commit", "-q", "-m", "opt in"]);
+    let out = boxed(&fx, &["migrate", "--apply"]);
+    let stdout = text(&out.stdout);
+    assert_eq!(out.status.code(), Some(0), "{stdout}");
+    assert!(
+        stdout.lines().any(|l| l == "derived index: refreshed"),
+        "{stdout}"
+    );
+    assert!(fx.root.join(".codescout/derived.db").is_file());
+}
+
+// mutation: drop the form, the default skip or the dry-run-first rule from the help.
+#[test]
+fn migrate_help_shows_the_mapping_form_and_the_rules() {
+    let fx = old_layout_repo();
+    for args in [&["migrate", "--help"][..], &["help", "migrate"][..]] {
+        let out = boxed(&fx, args);
+        let stdout = text(&out.stdout);
+        assert_eq!(out.status.code(), Some(0), "{args:?}: {stdout}");
+        for want in [
+            "\"boxes\"",
+            "\"skip\"",
+            ".codescout/audit/",
+            "docs/research/data/",
+            "dry run",
+            "src/",
+            "../other-repo/docs/trackers/",
+        ] {
+            assert!(stdout.contains(want), "{args:?}: {want:?}\n{stdout}");
+        }
+    }
+}
+
+// mutation: write the mapping when it fails to parse, or exit 0.
+#[test]
+fn a_mapping_that_does_not_parse_lists_every_problem_and_writes_nothing() {
+    let fx = old_layout_repo();
+    let path = fx.state.path().join("bad.json");
+    std::fs::write(&path, "{\"boxes\": {\"Q\": [], \"b\": [\"x\", \"x\"]}}").unwrap();
+    let before = tree_bytes(&fx);
+    let out = boxed(
+        &fx,
+        &["migrate", "--mapping", path.to_str().unwrap(), "--apply"],
+    );
+    let stdout = text(&out.stdout);
+    assert_eq!(out.status.code(), Some(2), "{stdout}");
+    assert!(stdout.contains("\"Q\""), "{stdout}");
+    assert!(stdout.contains("listed 2 times"), "{stdout}");
+    assert_eq!(tree_bytes(&fx), before);
 }

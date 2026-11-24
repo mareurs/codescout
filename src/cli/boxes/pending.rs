@@ -238,9 +238,10 @@ impl Pending {
 // ---- the sweep ----------------------------------------------------------------------------------
 
 /// The sweep of one `codescout box` call: the lines to show. A call that is `flush` sweeps already,
-/// and a call whose root cannot be resolved is the call's own refusal.
+/// a call that is `migrate` commits nothing and writes nothing in its dry run, so no sweep commits
+/// before it, and a call whose root cannot be resolved is the call's own refusal.
 pub(super) async fn sweep(args: &BoxArgs, cwd: &Path) -> Vec<String> {
-    if super::flush::is_flush(args) {
+    if super::flush::is_flush(args) || super::migrate::is_migrate(args) {
         return Vec::new();
     }
     let Ok(root) = super::project_root(args, cwd) else {

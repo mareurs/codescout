@@ -266,6 +266,11 @@ enum Commands {
     /// The session is `CLAUDE_CODE_SESSION_ID`; `--session` must name the same id. Exit 0 flush
     /// ran (stuck paths are printed, not errors); 1 the commit step failed or a commit stands; 2 `NOT DONE`.
     ///
+    /// `codescout box migrate [--mapping <file>] [--apply] [--json]` moves the old tracker layout
+    /// `docs/trackers/<lifecycle>/<key>/` to `docs/boxes/<box>/<key>/` and rewrites its citations.
+    /// Without `--apply` it is a dry run that writes nothing; `--apply` commits nothing and prints
+    /// the commit line. `codescout box help migrate` prints its usage.
+    ///
     /// A verb runs with your full rights. A permission rule that allows every `codescout box` call
     /// allows every script in the repository.
     #[command(name = "box")]

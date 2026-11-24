@@ -154,6 +154,11 @@ pub struct RelayoutInput<'a> {
     /// The address `<box>/<collection>` of the root ledger, whose verbs are the root verbs at the
     /// top of the scripts folder: its scripts folder never moves (its state folder does).
     pub root_ledger: Option<String>,
+    /// `(old folder, new folder)` of each collection an earlier run moved:
+    /// `docs/trackers/<lifecycle>/<key>` to `docs/boxes/<box>/<key>`. Their old paths are rewritten
+    /// as those of the collections that move now, so a later run folds in a citation that a late
+    /// branch brought. A pair whose old folder is in `old` is left out: that folder moves now.
+    pub moved: Vec<(String, String)>,
     /// The date an archived entry's `archived:` line takes.
     pub today: NaiveDate,
 }
@@ -388,6 +393,13 @@ pub fn plan_relayout(input: &RelayoutInput) -> RelayoutPlan {
         .map(|m| (m.old.dir.clone(), m.new_dir.clone()))
         .collect();
     paths.extend(plan.verb_dirs.iter().cloned());
+    paths.extend(
+        input
+            .moved
+            .iter()
+            .filter(|(old, _)| !input.old.iter().any(|o| o.dir == *old))
+            .cloned(),
+    );
     let rewriter = Rewriter::new(&paths, &plan.keys);
     let new_path_of = |path: &str| -> String {
         if let Some(to) = moved_to.get(path) {
