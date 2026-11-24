@@ -14,14 +14,13 @@ Agents are the main users of every surface here: MCP tools, `codescout box`, scr
 4. **Token economy.** Every byte an agent reads costs: output, hints, guides.
 5. **Few turns.** One call that answers beats a call and a follow-up.
 6. **Lenient.** Do what the agent meant, and say in one line what you understood. Refuse only what you cannot read or undo ([adr](docs/trackers/ledgers/adr/2026-11-23-a-box-verb-does-what-the-agent-meant-and-says-what-it.md)).
+7. **Known by name.** Name the pattern a modern model knows (progressive disclosure, JSON Merge Patch, a MongoDB-style filter), then state only where codescout differs. Give the goal and the done-condition, not the steps.
 
 A design that adds a surface, a mode, a format or a guide names which of these it costs, and why the cost is worth it.
 
 ## What belongs in this file
 
 A line earns residency here only if a session that never opens another doc would act wrongly without it. Measurements, incident history, derivations and attributions belong in `docs/conventions/<topic>.md` or the tracker that holds them; leave a one-line pointer under the same heading, because scripts and other docs cite this file's sections by name. Tracker promotion paths end in `docs/conventions/`, not here.
-
-`claude_md_stays_within_its_byte_budget` (`src/prompts/mod.rs`) caps this file; its red names the remedy.
 
 ## Development Commands
 
@@ -66,10 +65,6 @@ The prompt surfaces (the `src/prompts/` ones and `.codescout/system-prompt.md`),
 ## Companion Plugin: codescout-companion
 
 `codescout-companion` (`../claude-plugins/codescout-companion/`) is always active here, and its hooks print `[cs-hint]` advisories. Hook inventory and cross-repo flow → [`docs/architecture/companion-plugin.md`](docs/architecture/companion-plugin.md).
-
-## Language-Specific LSP Issues
-
-See codescout memory `gotchas` (LSP section) when a language server misbehaves.
 
 ## Boxes
 
