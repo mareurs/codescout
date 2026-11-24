@@ -1,0 +1,739 @@
+# E6b Task 16 measurement: `create`, `append_entry`, `event_create` and `reindex` on an opted-in checkout, derived arm against old arm; the refresh a derived write pays; opt-in reads; checkout-lock hold, 2026-11-24
+
+Question: what does a write cost on an opted-in checkout now that `create`, `append_entry` and `event_create` take the
+derived arm (E6b Tasks 7 to 15), against the old arm (`CODESCOUT_DERIVED_WRITES=0` on the same checkout); what does
+`reindex` cost on a checkout whose old-catalog rows are not kept, against one whose rows are; where do the ~100 ms go
+that E6a measured for a derived write that follows a previous write (`2026-11-23-e6a-derived-writes.txt`); how many
+times does one write read the opt-in (R26); and how long is the checkout write lock held (R27). This file records
+method, commands, numbers and what they cannot show. It is a measurement of this machine at that moment, not a
+benchmark.
+
+## Instruments
+
+1. Wall time of one fresh `codescout` process, spawn to exit, `time.perf_counter()` around `subprocess.run` in a Python
+   driver (`python3 -I`), as in the E6a file. It includes process start, config and classifier loading, every opt-in
+   read, the derived read (`open_fresh`, which may refresh the index), the file write, row upkeep and the answer. No
+   resident server: no warm handle is shared between calls. Blind spot: it cannot say which step spent the time.
+2. Wall time of one `tools/call` round trip to a `codescout start` stdio server (only for `reindex`: the CLI has no route
+   to `librarian`; `codescout call` serves `doc` only and refuses `librarian`). One server per arm, eleven calls; the
+   first call is reported apart. Blind spot: a warm server, so process start is not in it; the CLI and MCP numbers are
+   not comparable with each other.
+3. `tracing` probes in an instrumented build (not the timed binary; see Binaries): spans and `info` events with elapsed
+   microseconds around `is_current` (`src/librarian/derived/reader.rs:177`) and `refresh_at` (`:207`), the whole of
+   `open_fresh` (with its caller through `#[track_caller]`), the time from `open_fresh_body`'s start to `is_current`
+   (`pre_us`), each opt-in read (`guard::opted_in`, with the call site through `#[track_caller]` on `opted_in`,
+   `derived_checkout`, `derived_writes_open` and `old_rows_maintained`), and the checkout lock (`.codescout/checkout.lock`):
+   the wait to acquire it and its hold from the acquire's return to the guard's drop, at both production acquire sites
+   (`Artifact::call`, `src/librarian/tools/artifact.rs:651`, and the box door's `set_anchors`, `src/cli/boxes/door.rs:82`).
+   The reader's own `derived index refreshed ... refresh=Updated { history, work }` log line gives the refresh kind and
+   the count of documents reread. Blind spots: a probe measures the span it wraps and nothing between spans; the hold
+   ends when the guard drops, which can be a few microseconds after the last write; a read of the opt-in made by code
+   that does not go through `guard::opted_in` (none found by `references`) would not be counted; the box door's
+   `set_anchors` site was instrumented but no run reached it.
+4. Old-catalog row counts: `select count(*)` over the scratch catalog through a read-only connection.
+
+p50 is the median of the runs; p90 is the nearest-rank value (the ceil(0.9 n)-th smallest, the 9th of 10). n = 10 per
+row unless a row says otherwise.
+
+## Binaries and machine
+
+- Timed binary: release build of commit `7529adcbf` (E6b Task 15, fix round 1; worktree clean), `cargo build --release`
+  through `TMPDIR=/dev/shm scripts/with-slot.sh` in the worktree `e6b-derived-writes-20261123` (1 m 56 s), copied to
+  `/dev/shm/e6b-measure/codescout-clean` (sha256 prefix e150cb9ad7ee268b); `codescout version` printed
+  `git_sha 7529adcbf, git_dirty false`. Run by absolute path; not installed, not copied onto PATH.
+- Instrumented binary: the same commit plus the measurement patch (instrument 3), built the same way (1 m 43 s), copied
+  to `/dev/shm/e6b-measure/codescout-probe` (sha256 prefix c662bff056976381). The patch was reverted after the build and
+  is not committed: `e6b-task16-instrumentation.patch` (187 lines, six files) in the session scratchpad. Its numbers are
+  the probe rows below; every table of write latency between arms comes from the timed binary.
+- AMD Ryzen Threadripper PRO 3975WX, 64 threads, Linux 7.3.5-zen1, `/dev/shm` (tmpfs). The machine was NOT idle: other
+  sessions were building; the 1-minute load average read 4 to 22 around the runs (it is printed before and after each
+  phase).
+
+## Scratch checkout (opted in)
+
+`bash e6b_setup.sh <worktree> /dev/shm/e6b-measure/codescout-clean` (source below) clones the worktree at `7529adcbf`
+into `/dev/shm/e6b-measure/w/tip`: 11,955 commits, 7,362 tracked files, root `.gitignore` line `/.codescout/derived.db*`
+(the opt-in; the script asserts it). It builds the derived index (cold, one `doc find`), creates with `call doc create`
+two trackers (`e6b-ledger-old`, entry prefix `QO`, on the old arm; `e6b-ledger-der`, prefix `QD`, on the derived arm)
+and two notes (`e6b-target-old` on the old arm, `e6b-target-der` on the derived arm), commits them, and adds a linked
+worktree `../wt` (unused by these runs). The old-arm creates made two old-catalog rows; the derived creates made none.
+
+The checkout is solo (no umbrella in the scratch workspace file), so on the derived arm its rows are not maintained:
+`old_rows_maintained` (`src/librarian/tools/row_upkeep.rs:30`) answers `false` for a context that reads the derived index,
+has no rollback switch, and has opted in, with no umbrella holding it.
+
+Environment of every run, set by the driver from a copy of the caller's environment with every `CODESCOUT_*`,
+`LIBRARIAN_*` and `RUST_LOG` variable removed: `TMPDIR=/dev/shm/e6b-measure`, `LIBRARIAN_DB=/dev/shm/e6b-measure/w/cat.db`
+(the knob `LibrarianEnv::from_env` reads, `src/librarian/mod.rs`), `LIBRARIAN_WORKSPACE` (an empty `ws.toml`),
+`CODESCOUT_ENV_FILE` (a file that does not exist), `CODESCOUT_QDRANT_URL=http://127.0.0.1:1` (a closed port); no embedder.
+Old arm: the same plus `CODESCOUT_DERIVED_WRITES=0`. Probe runs add
+`RUST_LOG=e6b_probe=info,codescout::librarian::derived::reader=info,warn`.
+
+### The two `reindex` arms
+
+Stopped: the derived arm as above (`old_rows_maintained` is `false`; the answer carried
+`old_phase_skipped: [{checkout: "codescout", reason: "this checkout's old-catalog rows are not kept: ..."}]` and
+`unchanged: 0`). Maintained: the same checkout with `CODESCOUT_DERIVED_WRITES=0`, which sets `derived_writes_off`, so
+`old_rows_maintained` returns `true` at its first test (`row_upkeep.rs:31`); the answer had no `old_phase_skipped` and
+`unchanged: 3377`. Chosen over a mixed umbrella because it changes one input of the rule on the same checkout and the
+same targets; a mixed umbrella adds a second member (another checkout) to the workspace, so its reindex could differ by
+more than the old phase. `reindex` reads `derived_writes_off` nowhere else (`grep` over `src/librarian/tools/reindex.rs`).
+
+For the MCP runs only, the clone got an untracked, gitignored `.codescout/project.toml` with `languages = ["python"]`,
+removed afterwards. Without it the server pre-warms the language servers of the detected languages
+(`PREWARM_LANGUAGES` is java, kotlin, rust, `src/lsp/mod.rs:31`): a first attempt started rust-analyzer and the Kotlin
+server, ran rustc for minutes and gave a 22.4 s first `reindex`; that attempt is discarded. The derived index's input
+digest reads committed blobs only, so the untracked file does not change it.
+
+## Commands
+
+```
+bash e6b_setup.sh <worktree e6b-derived-writes-20261123 at 7529adcbf> /dev/shm/e6b-measure/codescout-clean
+python3 -I e6b_measure.py timing      # timed binary, CLI
+python3 -I e6b_measure.py probe       # instrumented binary, CLI
+for arm in stopped maintained maintained stopped; do python3 -I e6b_reindex_mcp.py $arm 11; done   # timed binary, MCP
+python3 -I e6b_measure.py sweep       # instrumented binary, CLI
+```
+
+The timed writes (cwd `tip`), each a fresh process, each writing something new:
+
+- `codescout call doc '{"action":"create","rel_path":"docs/timing/c-<arm>-<tag>-<n>.md","kind":"note","title":...,"body":"b"}'`
+- `codescout call doc '{"action":"append_entry","id":"e6b-ledger-<old|der>","id_prefix":"<QO|QD>","title":...,"body":"It broke.","anchor_heading":"## Archive"}'`
+- `codescout call doc '{"action":"event_create","id":"e6b-target-<old|der>","event":{"kind":"note","payload":{"text":...}}}'`
+- `codescout doc update e6b-target-der --body <text> --json` (sweep only)
+- MCP: `tools/call` `librarian` `{"action":"reindex"}`
+
+"Back-to-back": one untimed `doc find` before the block, then ten timed writes in a row, so every write after the first
+follows the previous write's own edit. "After a find": an untimed `doc find` before each timed write, so each write meets
+a current index. Each verb ran pass 1 (old block, then derived block) and pass 2 (derived block, then old block).
+
+## Results
+
+All times are milliseconds.
+
+### Write latency, timed binary (CLI, fresh process each)
+
+| verb | mode | arm | min | p50 | p90 | max |
+|---|---|---|---|---|---|---|
+| create | back-to-back, pass 1 | old | 84.3 | 87.5 | 90.4 | 90.5 |
+| create | back-to-back, pass 1 | derived | 81.8 | 85.2 | 86.0 | 86.3 |
+| create | back-to-back, pass 2 | old | 81.9 | 85.4 | 86.8 | 90.2 |
+| create | back-to-back, pass 2 | derived | 81.9 | 84.0 | 86.6 | 89.5 |
+| create | after a find | old | 83.2 | 85.5 | 88.7 | 89.1 |
+| create | after a find | derived | 82.9 | 85.3 | 88.7 | 88.8 |
+| append_entry | back-to-back, pass 1 | old | 82.9 | 87.4 | 89.4 | 89.5 |
+| append_entry | back-to-back, pass 1 | derived | 130.5 | 1062.5 | 1079.3 | 1088.1 |
+| append_entry | back-to-back, pass 2 | old | 85.1 | 87.7 | 89.4 | 91.2 |
+| append_entry | back-to-back, pass 2 | derived | 132.6 | 1058.7 | 1066.2 | 1087.9 |
+| append_entry | after a find | old | 85.2 | 87.9 | 89.1 | 90.4 |
+| append_entry | after a find | derived | 129.1 | 134.6 | 137.9 | 138.0 |
+| event_create | back-to-back, pass 1 | old | 61.0 | 64.1 | 64.8 | 65.5 |
+| event_create | back-to-back, pass 1 | derived | 110.7 | 112.4 | 114.8 | 115.3 |
+| event_create | back-to-back, pass 2 | old | 62.0 | 63.9 | 67.4 | 67.4 |
+| event_create | back-to-back, pass 2 | derived | 108.5 | 110.8 | 111.5 | 114.6 |
+| event_create | after a find | old | 61.0 | 65.6 | 66.3 | 68.9 |
+| event_create | after a find | derived | 109.4 | 113.9 | 115.5 | 116.1 |
+
+- `create`: the arms are equal within the spread (p50 84.0 to 85.3 derived, 85.4 to 87.5 old). The probe runs show why:
+  a derived `create` opens no derived index (`open_fresh` was called 0 times in 23 probe runs; `check_key` is file-only).
+- `event_create`: the derived arm is about 47 ms slower at p50 (110.8 to 113.9 against 63.9 to 65.6), whether or not a
+  write came just before: the probe runs show that each derived `event_create` met a current index (10 of 10, both modes),
+  because a `note` event writes no file (its text twin is skipped), so nothing changes the working tree.
+- `append_entry` after a find: derived 134.6 against old 87.9 at p50, about 47 ms. Back-to-back: derived 1059 to 1063
+  (the first call of each block, which follows the find, is 131 to 133). **These back-to-back blocks ran with the 60
+  notes the `create` blocks had written still uncommitted in the working tree**, and the sweep below shows that the
+  refresh rereads every uncommitted document: the 1 s is not the cost of a write that follows one other write on an
+  otherwise clean tree. The clean-tree figure is the sweep's 214 ms.
+- Old-catalog rows: the derived `create` and `append_entry` made no row (the stopped checkout). The first derived
+  `event_create` on `e6b-target-der` made one row: `ensure_old_row` gives an event's foreign-key end a row, as
+  `src/librarian/tools/event_create_derived.rs` (module doc, step 2) states.
+
+### Where the time of a derived write goes (instrumented binary)
+
+A derived `append_entry` or `event_create` makes one `open_fresh` call (from `get_derived.rs:310`), in the write call,
+under the checkout lock. Its parts, p50 over 10:
+
+| part | append_entry, index current | append_entry back-to-back (~100 uncommitted documents) | event_create, index current |
+|---|---|---|---|
+| `pre_us` (canonicalize, repository open, guard, seed check, schema open) | 8 to 10 (five printed samples over both verbs and both index states; not collected per run) | | |
+| `is_current` | 35.5 | 35.5 (current in 1 of 10) | 35.6 |
+| `refresh_at` | not called | 1399.5 (p90 1421.3, n=9) | not called |
+| `open_fresh`, whole | 45.7 | 1436.2 | 45.9 |
+| checkout lock hold | 70.8 | 1460.5 | 49.5 |
+| process wall | 133.0 | 1522.0 | 111.4 |
+
+`is_current` costs about 35 ms on every derived write even when the index is current: `layer_matches`
+(`src/librarian/derived/worktree.rs:357`) computes the working tree's changed markdown (`changed_markdown`) and reads
+every such file to compare its hash with the stored layer. A refresh computes the layer again in `working_tree_layer`
+(`worktree.rs:412`).
+
+### The sweep: `refresh_at` against the count of uncommitted documents (instrumented binary)
+
+The sweep committed every file under `docs/timing` (`git status --porcelain` then listed 1 path), then ran ten
+back-to-back derived `append_entry` and ten back-to-back derived `doc update e6b-target-der --body`; then wrote 100
+untracked notes under `docs/timing/u/` (103 uncommitted paths) and ran both again.
+
+| uncommitted documents | write | refresh work (9 of 10 calls) | `refresh_at` p50 / p90 | wall p50 / p90 (first call) |
+|---|---|---|---|---|
+| 1 (the ledger) | append_entry | `Incremental { reread: 1 }` | 81.9 / 83.4 | 214.3 / 217.6 (127.6) |
+| 2 (ledger, note) | update --body | `Incremental { reread: 2 }` | 93.7 / 100.4 | 229.3 / 233.2 (134.2) |
+| 102 | append_entry | `Incremental { reread: 102 }` | 1473.7 / 1506.0 | 1619.2 / 1649.2 (150.1) |
+| 102 | update --body | `Incremental { reread: 102 }` | 1477.8 / 1517.2 | 1621.9 / 1638.1 (141.8) |
+
+**Profile result for the ~100 ms.** On a tree with one uncommitted document, a derived `append_entry` that follows a
+previous one costs 214 ms against 128 ms for the first call after a find, 86 ms more; `refresh_at` is 82 ms of it, and
+`is_current` returns `false` on those calls. This reproduces E6a's ~100 ms and puts it in `refresh_at`, the first suspect,
+not in a second read: each call makes one `open_fresh`. **The refresh rereads every document of the working-tree layer,
+not only the one the previous write changed**: `changes::plan` adds every path of the stored layer and of the new layer to
+the reread set (`src/librarian/derived/changes.rs:112-113`) whatever their hashes, and the logged reread count equals
+the uncommitted-document count in every sweep row. Over these two points the cost is about 14 ms per reread document
+((1474 - 82) / (102 - 1)) on a base of about 68 ms. What inside the per-document reread spends 14 ms (parse, sidecar,
+history step, key-index re-resolution) was not profiled: no span was placed below `refresh_at`.
+
+### `reindex`, stopped against maintained (MCP, timed binary, one warm server per arm)
+
+| server run | arm | first call | min | p50 | p90 | max (calls 2 to 11) |
+|---|---|---|---|---|---|---|
+| 1 | stopped | 376.5 | 346.2 | 353.1 | 369.8 | 372.4 |
+| 2 | maintained | 6376.8 | 1049.9 | 1053.7 | 1080.2 | 1080.4 |
+| 3 | maintained | 1084.9 | 1041.8 | 1067.3 | 1076.7 | 1082.6 |
+| 4 | stopped | 380.2 | 353.5 | 358.2 | 379.0 | 379.3 |
+
+The first maintained call wrote the old catalog's rows of the checkout for the first time (the scratch catalog went from
+the few dozen rows of the setup and the old-arm creates to 3,377); every later maintained call found them all `unchanged`. **A reindex that skips the old phase
+took 353 to 358 ms at p50 against 1054 to 1067 ms with it, about 700 ms (3 times) less**, on a catalog that already held
+the rows. Two strace'd stopped calls before these runs took 779 and 721 ms (strace attached to the server; not used).
+
+### Opt-in reads per write call (R26; instrumented binary, every probe run)
+
+| write | arm | reads per call (every run) | call sites |
+|---|---|---|---|
+| create | derived | 3 | lock gate `artifact.rs:651`; verb gate `create.rs:602`; row upkeep `create.rs:873` |
+| append_entry | derived | 4 | door `doc_ref.rs:136` (the `id` field); lock gate `artifact.rs:651`; `write_target_id` `artifact.rs:221`; verb gate `append_entry.rs:295` |
+| event_create | derived | 4 | door `doc_ref.rs:136` (`id`); door `doc_ref.rs:144` (the event's nested refs); lock gate `artifact.rs:651`; verb gate `event_create.rs:679` |
+| create, append_entry | old | 2 | lock gate `artifact.rs:651`; `derived_checkout_for_result` (`tools/mod.rs:717`) |
+| event_create | old | 1 | lock gate `artifact.rs:651` |
+
+(Line numbers are of `7529adcbf`.) Each read took 0.38 to 0.62 ms (the first in a process about 0.6, later ones about
+0.4), so four reads cost about 1.8 ms of a 111 to 135 ms call. On the old arm `derived_writes_open` returns before
+reading (`derived_writes_off`), so the door and verb gates read nothing there. **The derived arm reads the opt-in 3 or 4
+times per call, not twice (door and verb) as the plan's "Not in E6b" line counts**: the lock gate, `write_target_id` and
+the create's row-upkeep rule each read it too, and an `event_create` door reads it once per field group.
+
+### Checkout-lock hold (R27; instrumented binary, 129 holds)
+
+| write | arm | mode | n | p50 | max |
+|---|---|---|---|---|---|
+| create | old | back-to-back / after a find | 10 / 10 | 23.6 / 23.7 | 24.4 / 24.8 |
+| create | derived | back-to-back / after a find | 10 / 10 | 22.0 / 22.7 | 23.4 / 24.9 |
+| append_entry | old | back-to-back / after a find | 10 / 10 | 23.9 / 23.8 | 24.8 / 24.9 |
+| append_entry | derived | back-to-back (~100 uncommitted) / after a find | 10 / 10 | 1460.5 / 70.8 | 1493.8 / 72.6 |
+| event_create | old | back-to-back / after a find | 10 / 10 | 0.7 / 0.7 | 0.9 / 0.9 |
+| event_create | derived | back-to-back / after a find | 10 / 10 | 49.5 / 49.2 | 50.7 / 53.5 |
+| append_entry | derived | cold index (`derived.db*` deleted before each) | 3 | 6669.3 | 6707.9 |
+| event_create | derived | cold index | 3 | 6618.2 | 6670.6 |
+| create | derived | cold index | 3 | 21.0 | 22.8 |
+
+The wait to acquire was 55 to 87 microseconds in every sampled run (no contention). **Longest hold: 6707.9 ms, a derived
+`append_entry` on a cold index**: the full build (`refresh=Updated { history: Walked, work: Full(NoCheckout) }`, about
+6.6 s) runs inside the write call, so inside the hold, as R27 says. Longest hold on a built index: 1493.8 ms (a derived
+`append_entry` with about 100 uncommitted documents to reread). A derived `create` holds it for 21 to 25 ms whatever
+the index state, since it never opens the index.
+
+A cold-index write against a concurrent write (timed binary; one run): with `derived.db*` deleted, a derived
+`append_entry` A was started, and 0.5 s later a derived `create` B. B was refused after 5.05 s with
+`write lock held by codescout-cli call doc.append_entry` (hint "Held for 5s. ..."); A finished after 6.85 s. The refusal
+names the route's project write lock (`.codescout/write.lock`), which the CLI route takes for the whole call before the
+checkout lock; the default wait is 5 s (`DEFAULT_WRITE_LOCK_TIMEOUT_SECS`, `src/config/project.rs:319`). So on this route
+a second write is refused while a cold-index write runs; this run does not show the checkout lock itself refusing,
+because the write lock is met first here (the project root and the git root are one directory).
+
+## Findings
+
+1. The refresh a derived write pays after a previous write rereads every uncommitted markdown document of the checkout,
+   not only the one that changed (`changes.rs:112-113`); measured about 14 ms per document, 82 ms with 1, 1474 ms with
+   102. The derived `append_entry` (and `update`, and every derived write that resolves over the index after a file
+   edit) therefore slows with the count of uncommitted documents, and holds the checkout lock for it. No entry of the
+   bugs box holds it (`codescout box bugs find` over reread, worktree_layer, refresh_at, "derived index", cold,
+   "write lock", "lock timeout", "held for", with `--all`); none in `docs/issues` found by `grep`.
+2. A cold-index derived write holds the checkout lock (and on the CLI route the project write lock) for the full build,
+   6.6 to 6.7 s here, longer than the default 5 s lock wait, and a concurrent write was refused after 5 s. R27 states the
+   whole-call hold; the 5 s wait against a 6.7 s build is what this measurement adds. No bug entry found (same searches).
+3. The derived arm reads the opt-in 3 (create) or 4 (append_entry, event_create) times per call, not twice; about 0.4 to
+   0.6 ms each, under 2% of the call.
+4. `is_current` costs about 35 ms on every derived write that opens the index, even when it is current (a working-tree
+   status and a read of every changed markdown file); with the 8 to 10 ms before it, that is the 45 ms `open_fresh` of
+   a current index, nearly all of the 47 ms by which a derived `append_entry` or `event_create` exceeds the old arm.
+
+## What the numbers show
+
+- On this checkout and machine, a derived `create` costs what the old arm costs (about 85 ms); a derived `event_create`
+  and a derived `append_entry` that meet a current index cost about 47 ms more than the old arm (111 to 135 against 64
+  to 88 ms), most of it the `open_fresh` of a current index.
+- A derived write that follows a file edit pays a refresh whose cost grows with the uncommitted-document count: 214 ms
+  wall with one such document, about 1.6 s with about 100.
+- `reindex` with the old phase skipped took about 355 ms against about 1060 ms with it, on a warm server with the rows
+  already in the catalog.
+- The checkout lock is held for the whole write call; its longest hold was 6.7 s, on a cold index.
+
+## What they cannot show
+
+- n = 10 per row (3 for the cold rows, 1 for the contention run): a p90 of 10 runs is the 9th value and cannot show a
+  tail rarer than about 1 in 10. The machine was loaded by other sessions' builds (load average 4 to 22), which moves all
+  runs of a phase together; the spread inside a row is a few ms and the differences between arms are 40 ms or more.
+- The write-latency arms come from the timed binary and the breakdown from the instrumented one; the two are different
+  processes and runs, so their numbers are compared by size, not subtracted.
+- The sweep has two points per write; "14 ms per document" is the slope through them, not a fitted model, and the
+  sweep's 100 extra documents are small notes. Larger or entry-heavy documents may cost more per reread.
+- The back-to-back `append_entry` rows of the timing table ran on a tree whose uncommitted-document count was not logged
+  by the timed binary; the "60 notes" is what the driver had written by then, not a measured count.
+- After the MCP maintained runs the scratch catalog held a row for every committed document (3,377), so the sweep's
+  derived writes may refresh an existing row (`refresh_old_row_if_present`) where the timing runs found none; the sweep
+  measures `refresh_at`, which reads the derived index only.
+- `reindex` was timed only through MCP on a warm server; the CLI cannot call it. Its first call after server start and
+  its cost with an embedder were not measured (no embedder, Qdrant on a closed port).
+- No MCP-route `doc` write was timed; M-6 (the MCP box route reads the gate on every call) was not measured: the opt-in
+  counts are of the CLI route through `Artifact::call`.
+- tmpfs only (no disk latency), one checkout of 7,362 tracked files, one solo checkout (no umbrella); the linked worktree
+  was not exercised.
+
+## The machine-wide catalog
+
+Not touched. Every process ran with `LIBRARIAN_DB` set to the scratch file. `~/.local/share/librarian/catalog.db` had
+mtime `2026-11-24 10:34:17.473343282 +0200` before the first run (read at 11:3x local) and the same after the last
+(read at about 12:00 local), although other sessions use the file. `strace -f -e trace=openat,open,creat` over five CLI
+writes (derived and old `append_entry`, derived `create`, derived and old `event_create`) recorded 0 opens of any path
+under `~/.local/share/librarian` and 30 of `/dev/shm/e6b-measure/w/cat.db*`; the same trace over a two-call stopped
+`reindex` server recorded no `catalog.db` path outside the clone. Other writes outside `/dev/shm`: the discarded first
+MCP attempt let the language-server pre-warm write under `~/.cache/codescout/kotlin-lsp-home/`; each server wrote a
+heartbeat log under `~/.cache/codescout/heartbeats/`.
+
+## Appendix: `e6b_setup.sh`
+
+```bash
+#!/usr/bin/env bash
+# E6b Task 16 scratch setup: an opted-in clone, a scratch old catalog, a ledger and a target
+# document per arm, and a linked worktree.
+# Usage: bash e6b_setup.sh <repo to clone> <binary>
+set -eu
+SRC="$1"
+B="$2"
+M=/dev/shm/e6b-measure
+W=$M/w
+rm -rf "$W"; mkdir -p "$W"; : > "$W/ws.toml"
+for v in $(env | grep -oE '^(CODESCOUT|LIBRARIAN)_[A-Z0-9_]*'); do unset "$v"; done
+export TMPDIR=$M
+export LIBRARIAN_DB=$W/cat.db
+export LIBRARIAN_WORKSPACE=$W/ws.toml
+export CODESCOUT_ENV_FILE=$W/none.env
+export CODESCOUT_QDRANT_URL=http://127.0.0.1:1
+git clone --quiet "$SRC" "$W/tip"
+cd "$W/tip"
+git config user.name T; git config user.email t@example.invalid; git config commit.gpgsign false
+grep -qx '/.codescout/derived.db\*' .gitignore            # the opt-in line
+"$B" doc find --limit 1 --json >/dev/null 2>&1             # builds the derived index (cold)
+BODY='| ID | Title |
+|----|-------|
+
+## Entries
+
+Newest first.
+
+## Archive
+
+Old things.
+'
+mk() {  # mk <arm env> <rel_path> <kind> <title> <extra json>
+  local envv="$1" rel="$2" kind="$3" title="$4" extra="$5"
+  local args
+  args=$(python3 -I -c 'import json,sys; print(json.dumps({"action":"create","rel_path":sys.argv[1],"kind":sys.argv[2],"title":sys.argv[3],"body":sys.argv[4],"extra":json.loads(sys.argv[5])}))' "$rel" "$kind" "$title" "$BODY" "$extra")
+  env $envv "$B" call doc "$args" > "$W/mk.out" 2>&1 || { cat "$W/mk.out"; exit 1; }
+}
+# Old arm (rollback switch): rows are made. Derived arm: a stopped solo checkout, no rows.
+mk CODESCOUT_DERIVED_WRITES=0 docs/timing/e6b-ledger-old.md tracker "ledger old" '{"entry_prefix":["QO"]}'
+mk E6B_ARM=derived docs/timing/e6b-ledger-der.md tracker "ledger der" '{"entry_prefix":["QD"]}'
+mk CODESCOUT_DERIVED_WRITES=0 docs/timing/e6b-target-old.md note "target old" '{}'
+mk E6B_ARM=derived docs/timing/e6b-target-der.md note "target der" '{}'
+git add docs/timing
+git commit -q -m "e6b timing fixtures" -- docs/timing
+git worktree add -q ../wt -b wtb
+echo setup done: $(git -C "$W/tip" rev-parse --short HEAD) $(git -C "$W/wt" rev-parse --short HEAD)
+```
+
+## Appendix: `e6b_env.sh` (one run in the scratch environment; used for the strace and contention runs)
+
+```bash
+#!/usr/bin/env bash
+# run one codescout command in the scratch environment: e6b_env.sh <binary> <cwd> [VAR=val ...] -- args...
+B="$1"; shift; CWD="$1"; shift
+for v in $(env | grep -oE '^(CODESCOUT|LIBRARIAN)_[A-Z0-9_]*'); do unset "$v"; done
+W=/dev/shm/e6b-measure/w
+export TMPDIR=/dev/shm/e6b-measure LIBRARIAN_DB=$W/cat.db LIBRARIAN_WORKSPACE=$W/ws.toml CODESCOUT_ENV_FILE=$W/none.env CODESCOUT_QDRANT_URL=http://127.0.0.1:1
+while [ "$1" != "--" ]; do export "$1"; shift; done; shift
+cd "$CWD" && exec "$B" "$@"
+```
+
+## Appendix: `e6b_measure.py`
+
+A scratch driver, not committed as a probe (`docs/PROBES.md` § Adding a probe: it is tied to this scratch layout). Its
+`reindex` phase stops at its first call (`codescout call` refuses `librarian`); `e6b_reindex_mcp.py` below replaced it.
+
+```python
+#!/usr/bin/env python3
+"""E6b Task 16 measurement driver (scratch; its source is reproduced in the data file).
+
+Run with: python3 -I e6b_measure.py <phase>   (phase: timing | reindex | probe | all)
+Everything happens under /dev/shm/e6b-measure; the old catalog is the scratch file
+LIBRARIAN_DB=/dev/shm/e6b-measure/w/cat.db, never ~/.local/share/librarian/catalog.db.
+"""
+import collections
+import json
+import math
+import os
+import re
+import sqlite3
+import statistics
+import subprocess
+import sys
+import time
+
+M = "/dev/shm/e6b-measure"
+CLEAN = f"{M}/codescout-clean"
+PROBE = f"{M}/codescout-probe"
+W = f"{M}/w"
+TIP, WT = f"{W}/tip", f"{W}/wt"
+CAT = f"{W}/cat.db"
+ENV = {k: v for k, v in os.environ.items() if not k.startswith(("CODESCOUT_", "LIBRARIAN_", "RUST_LOG"))}
+ENV.update(
+    TMPDIR=M,
+    LIBRARIAN_DB=CAT,
+    LIBRARIAN_WORKSPACE=f"{W}/ws.toml",
+    CODESCOUT_ENV_FILE=f"{W}/none.env",
+    CODESCOUT_QDRANT_URL="http://127.0.0.1:1",
+)
+OLD = {"CODESCOUT_DERIVED_WRITES": "0"}
+PROBE_ENV = {"RUST_LOG": "e6b_probe=info,codescout::librarian::derived::reader=info,warn"}
+ARMS = ("old", "derived")
+SEQ = collections.Counter()
+
+
+def run(args, cwd=TIP, extra=None, binary=CLEAN, ok=True):
+    env = dict(ENV)
+    env.update(extra or {})
+    t = time.perf_counter()
+    p = subprocess.run([binary, *args], cwd=cwd, env=env, capture_output=True, text=True)
+    dt = time.perf_counter() - t
+    if ok and p.returncode != 0:
+        sys.exit(f"FAILED rc={p.returncode}: {args} in {cwd}\n{p.stdout[-800:]}\n{p.stderr[-800:]}")
+    return dt, p
+
+
+def arm_env(arm):
+    return OLD if arm == "old" else None
+
+
+def find():
+    run(["doc", "find", "--limit", "1", "--json"])
+
+
+def write_args(verb, arm, tag):
+    """The `call doc` JSON of one write; every call writes something new."""
+    SEQ[(verb, arm)] += 1
+    n = SEQ[(verb, arm)]
+    if verb == "create":
+        return {"action": "create", "rel_path": f"docs/timing/c-{arm}-{tag}-{n}.md", "kind": "note",
+                "title": f"c {arm} {tag} {n}", "body": "b"}
+    if verb == "append_entry":
+        return {"action": "append_entry", "id": f"e6b-ledger-{arm[:3]}", "id_prefix": "QO" if arm == "old" else "QD",
+                "title": f"a {arm} {tag} {n}", "body": "It broke.", "anchor_heading": "## Archive"}
+    if verb == "event_create":
+        return {"action": "event_create", "id": f"e6b-target-{arm[:3]}",
+                "event": {"kind": "note", "payload": {"text": f"e {arm} {tag} {n}"}}}
+    raise ValueError(verb)
+
+
+def write(verb, arm, tag, binary=CLEAN, probe=False):
+    extra = dict(arm_env(arm) or {})
+    if probe:
+        extra.update(PROBE_ENV)
+    dt, p = run(["call", "doc", json.dumps(write_args(verb, arm, tag))], extra=extra, binary=binary)
+    return dt, p
+
+
+def stats(xs):
+    xs = sorted(xs)
+    n = len(xs)
+    return dict(n=n, min=xs[0], p50=statistics.median(xs), p90=xs[math.ceil(0.9 * n) - 1], max=xs[-1])
+
+
+def show(label, xs, unit=1000.0):
+    s = stats(xs)
+    print(f"{label:58s} n={s['n']:2d} min={s['min']*unit:8.1f} p50={s['p50']*unit:8.1f} p90={s['p90']*unit:8.1f} max={s['max']*unit:8.1f}")
+    print(f"{'':58s} all={[round(x*unit, 1) for x in xs]}")
+
+
+def counts():
+    c = sqlite3.connect(f"file:{CAT}?mode=ro", uri=True)
+    out = {t: c.execute(f"select count(*) from {t}").fetchone()[0] for t in ("artifact", "events", "catalog_audit")}
+    c.close()
+    return out
+
+
+def timing():
+    print("== timing: `codescout call doc <write>`, fresh process each, spawn to exit (ms)")
+    for verb in ("create", "append_entry", "event_create"):
+        for tag, order in (("p1", ("old", "derived")), ("p2", ("derived", "old"))):
+            res = {}
+            for arm in order:
+                find()  # the index current before the block
+                res[arm] = [write(verb, arm, tag)[0] for _ in range(10)]
+            for arm in ARMS:
+                show(f"{verb} back-to-back, pass {tag} ({order[0]} first), {arm}", res[arm])
+        for arm in ARMS:
+            xs = []
+            for _ in range(10):
+                find()
+                xs.append(write(verb, arm, "cur")[0])
+            show(f"{verb} after an untimed find each, {arm}", xs)
+    print("counts:", counts())
+
+
+def reindex():
+    print("\n== reindex: `codescout call librarian {action: reindex}` (ms)")
+    find()
+    dt, p = run(["call", "librarian", json.dumps({"action": "reindex"})], extra=OLD)
+    print(f"maintained arm, first run on the scratch catalog: {dt*1000:.1f} ms; counts {counts()}")
+    print("   answer:", p.stdout.strip().replace("\n", " ")[:900])
+    dt, p = run(["call", "librarian", json.dumps({"action": "reindex"})])
+    print(f"stopped arm, first run: {dt*1000:.1f} ms; counts {counts()}")
+    print("   answer:", p.stdout.strip().replace("\n", " ")[:900])
+    for tag, order in (("p1", ("stopped", "maintained")), ("p2", ("maintained", "stopped"))):
+        res = {}
+        for arm in order:
+            xs = []
+            for _ in range(10):
+                dt, p = run(["call", "librarian", json.dumps({"action": "reindex"})], extra=OLD if arm == "maintained" else None)
+                xs.append(dt)
+            res[arm] = xs
+            print(f"   last {arm} answer:", p.stdout.strip().replace("\n", " ")[:600])
+        for arm in ("stopped", "maintained"):
+            show(f"reindex, pass {tag} ({order[0]} first), {arm}", res[arm])
+    print("counts:", counts())
+
+
+PROBE_RE = re.compile(r'probe="(\w+)"(.*)')
+
+
+def parse_probe(stderr):
+    out = []
+    for line in stderr.splitlines():
+        m = PROBE_RE.search(line)
+        if not m:
+            continue
+        kv = dict(re.findall(r'(\w+)=("[^"]*"|\S+)', m.group(2)))
+        kv = {k: v.strip('"') for k, v in kv.items()}
+        kv["probe"] = m.group(1)
+        out.append(kv)
+    return out
+
+
+def probe_block(verb, arm, n, tag, before=None):
+    reads = collections.Counter()
+    per_call_reads = []
+    cur, ref, of, holds, walls = [], [], [], [], []
+    current_flags = collections.Counter()
+    for _ in range(n):
+        if before:
+            before()
+        dt, p = write(verb, arm, tag, binary=PROBE, probe=True)
+        walls.append(dt)
+        recs = parse_probe(p.stderr)
+        k = 0
+        for r in recs:
+            if r["probe"] == "opt_in_read":
+                reads[r["at"].rsplit(":", 1)[0]] += 1
+                k += 1
+            elif r["probe"] == "is_current":
+                cur.append(int(r["us"]) / 1e6)
+                current_flags[r.get("current")] += 1
+            elif r["probe"] == "refresh_at":
+                ref.append(int(r["us"]) / 1e6)
+            elif r["probe"] == "open_fresh":
+                of.append(int(r["us"]) / 1e6)
+            elif r["probe"] == "checkout_lock_hold":
+                holds.append(int(r["us"]) / 1e6)
+        per_call_reads.append(k)
+        if before is None and verb == "append_entry" and len(walls) == 1:
+            print("   sample stderr lines:", [l[27:] for l in p.stderr.splitlines() if "e6b" in l or "refreshed" in l])
+    print(f"-- probe {verb} {arm} {tag}: opt-in reads per call {sorted(set(per_call_reads))}; by call site {dict(reads)}")
+    print(f"   is_current results {dict(current_flags)}; open_fresh calls {len(of)}; refresh_at calls {len(ref)}; lock holds {len(holds)}")
+    show(f"   wall {verb} {arm} {tag}", walls)
+    if of:
+        show(f"   open_fresh {verb} {arm} {tag}", of)
+    if cur:
+        show(f"   is_current {verb} {arm} {tag}", cur)
+    if ref:
+        show(f"   refresh_at {verb} {arm} {tag}", ref)
+    if holds:
+        show(f"   checkout lock hold {verb} {arm} {tag}", holds)
+    return holds
+
+
+def probe():
+    print("\n== probe binary (instrumented; not the timed binary)")
+    all_holds = []
+    for verb in ("create", "append_entry", "event_create"):
+        for arm in ARMS:
+            find()
+            all_holds += probe_block(verb, arm, 10, "pb")
+            all_holds += probe_block(verb, arm, 10, "pf", before=find)
+
+    def cold():
+        for f in os.listdir(f"{TIP}/.codescout"):
+            if f.startswith("derived.db"):
+                os.remove(f"{TIP}/.codescout/{f}")
+
+    for verb in ("append_entry", "event_create", "create"):
+        all_holds += probe_block(verb, "derived", 3, "cold", before=cold)
+    find()
+    print(f"\nlongest checkout lock hold over every probe run: {max(all_holds)*1000:.1f} ms of {len(all_holds)} holds")
+
+def sweep_block(label, args_of, n=10):
+    refs, walls, rereads = [], [], collections.Counter()
+    for i in range(n):
+        dt, p = run(args_of(i), extra=PROBE_ENV, binary=PROBE)
+        walls.append(dt)
+        for r in parse_probe(p.stderr):
+            if r["probe"] == "refresh_at":
+                refs.append(int(r["us"]) / 1e6)
+        for line in p.stderr.splitlines():
+            m = re.search(r"refresh=Updated \{ history: (\w+).*work: (.*) \}$", line)
+            if m:
+                rereads[m.group(2).strip()] += 1
+    print(f"-- sweep {label}: refresh work {dict(rereads)}")
+    show(f"   wall {label}", walls)
+    if refs:
+        show(f"   refresh_at {label}", refs)
+
+
+def sweep():
+    print("\n== sweep: refresh_at against the uncommitted-document count (probe binary)")
+    subprocess.run(["git", "add", "-A", "docs/timing"], cwd=TIP, check=True)
+    subprocess.run(["git", "commit", "-q", "-m", "sweep: commit the timing documents", "--", "docs/timing"], cwd=TIP, check=True)
+    st = subprocess.run(["git", "status", "--porcelain"], cwd=TIP, capture_output=True, text=True).stdout
+    print("uncommitted paths after the commit:", len(st.splitlines()))
+    find()
+    app = lambda tag: (lambda i: ["call", "doc", json.dumps(write_args("append_entry", "derived", tag))])
+    upd = lambda tag: (lambda i: ["doc", "update", "e6b-target-der", "--body", f"body {tag} {i}", "--json"])
+    for k in (0, 100):
+        if k:
+            os.makedirs(f"{TIP}/docs/timing/u", exist_ok=True)
+            for j in range(k):
+                with open(f"{TIP}/docs/timing/u/u-{j}.md", "w") as f:
+                    f.write(f"---\nkind: note\ntitle: u {j}\nstatus: draft\n---\n\n# u {j}\n\nplain body\n")
+            st = subprocess.run(["git", "status", "--porcelain", "-uall"], cwd=TIP, capture_output=True, text=True).stdout
+            print(f"uncommitted paths with {k} untracked notes:", len(st.splitlines()))
+        find()
+        sweep_block(f"append_entry back-to-back, {k} extra untracked docs", app(f"s{k}"))
+        find()
+        sweep_block(f"update --body back-to-back, {k} extra untracked docs", upd(f"s{k}"))
+
+
+if __name__ == "__main__":
+    phase = sys.argv[1] if len(sys.argv) > 1 else "all"
+    if phase in ("timing", "all"):
+        timing()
+    if phase in ("reindex", "all"):
+        reindex()
+    if phase in ("probe", "all"):
+        probe()
+    if phase in ("sweep", "all"):
+        sweep()
+```
+
+## Appendix: `e6b_reindex_mcp.py`
+
+```python
+#!/usr/bin/env python3
+"""E6b Task 16: time `librarian(action="reindex")` through one MCP stdio server per arm.
+
+Run with: python3 -I e6b_reindex_mcp.py <stopped|maintained> <n>
+The CLI has no route to `librarian` (`codescout call` serves `doc` only), so each arm runs one
+`codescout start` server (stdio) in the scratch clone and times each tools/call round trip.
+"""
+import json
+import math
+import os
+import statistics
+import subprocess
+import sys
+import time
+
+M = "/dev/shm/e6b-measure"
+B = f"{M}/codescout-clean"
+W = f"{M}/w"
+TIP = f"{W}/tip"
+ENV = {k: v for k, v in os.environ.items() if not k.startswith(("CODESCOUT_", "LIBRARIAN_", "RUST_LOG"))}
+ENV.update(TMPDIR=M, LIBRARIAN_DB=f"{W}/cat.db", LIBRARIAN_WORKSPACE=f"{W}/ws.toml",
+           CODESCOUT_ENV_FILE=f"{W}/none.env", CODESCOUT_QDRANT_URL="http://127.0.0.1:1")
+
+
+def main():
+    arm, n = sys.argv[1], int(sys.argv[2])
+    env = dict(ENV)
+    if arm == "maintained":
+        env["CODESCOUT_DERIVED_WRITES"] = "0"
+    err = open(f"{M}/reindex-{arm}.stderr", "w")
+    p = subprocess.Popen([B, "start", "--project", TIP], cwd=TIP, env=env, stdin=subprocess.PIPE,
+                         stdout=subprocess.PIPE, stderr=err, text=True, bufsize=1)
+    rid = 0
+
+    def call(method, params=None, notify=False):
+        nonlocal rid
+        msg = {"jsonrpc": "2.0", "method": method}
+        if params is not None:
+            msg["params"] = params
+        if not notify:
+            rid += 1
+            msg["id"] = rid
+        p.stdin.write(json.dumps(msg) + "\n")
+        p.stdin.flush()
+        if notify:
+            return None
+        while True:
+            line = p.stdout.readline()
+            if not line:
+                sys.exit(f"server closed; see {M}/reindex-{arm}.stderr")
+            r = json.loads(line)
+            if r.get("id") == rid:
+                return r
+
+    call("initialize", {"protocolVersion": "2025-06-18", "capabilities": {},
+                        "clientInfo": {"name": "e6b-measure", "version": "0"}})
+    call("notifications/initialized", notify=True)
+    xs = []
+    for i in range(n):
+        t = time.perf_counter()
+        r = call("tools/call", {"name": "librarian", "arguments": {"action": "reindex"}})
+        dt = time.perf_counter() - t
+        res = r.get("result", {})
+        text = " ".join(c.get("text", "") for c in res.get("content", []))
+        if r.get("error") or res.get("isError"):
+            print(f"{arm} call {i}: ERROR {json.dumps(r)[:1500]}")
+            break
+        xs.append(dt)
+        if i in (0, n - 1):
+            print(f"{arm} call {i} ({dt*1000:.1f} ms) answer: {text}")
+    p.stdin.close()
+    p.wait(timeout=30)
+    if len(xs) > 1:
+        first, rest = xs[0], sorted(xs[1:])
+        print(f"{arm}: first call {first*1000:.1f} ms")
+        k = len(rest)
+        print(f"{arm}: calls 2..{n}: n={k} min={rest[0]*1000:.1f} p50={statistics.median(rest)*1000:.1f} "
+              f"p90={rest[math.ceil(0.9*k)-1]*1000:.1f} max={rest[-1]*1000:.1f} ms")
+        print(f"{arm}: all(ms)={[round(x*1000, 1) for x in xs]}")
+
+
+main()
+```
