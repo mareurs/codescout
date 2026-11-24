@@ -38,9 +38,10 @@
 //! repository with no root ledger refuses a moved core verb with the command that makes it.
 //!
 //! `codescout box new` lists the templates, built in or folders `.codescout/box/templates/<name>/` of
-//! the repository; `codescout box new <template> <key> --title "<title>"` takes a template folder
-//! by name or by path, copies its verbs and their tests into the repository, writes the readme of
-//! a box from it and prints the commit line. The box owns the copies from then on.
+//! the repository; `codescout box new <template> <box>/<collection> --title "<title>"` takes a
+//! template folder by name or by path, copies its verbs and their tests into the repository,
+//! writes the readme of the collection from it (and the box readme when the box has none) and
+//! prints the commit line. The collection owns the copies from then on.
 //!
 //! The first bare `codescout box` call of a repository makes the root index and the root ledger
 //! when they are missing ([`skeleton::ensure`]) and prints the commit line; no other call does.

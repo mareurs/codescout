@@ -161,7 +161,7 @@ pub const CARD: &str = concat!(
 /// What `codescout box help` adds to the card at the root: the commands that need no box key.
 pub const ROOT_HELP: &str = concat!(
     "Without a key:\n",
-    "  codescout box new    make a box from a template (codescout box help new)\n",
+    "  codescout box new    make a collection, and its box, from a template (codescout box help new)\n",
     "  codescout box decisions | timeline   the same views over every box (codescout box help decisions)\n",
     "  codescout box flush  commit this session's batched entries (codescout box flush --help)\n",
     "  codescout box add|list|show|now|close|edit ...  act on the root ledger runtime/runtime\n",

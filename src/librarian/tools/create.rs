@@ -311,7 +311,8 @@ fn resolve_status(kind: &str, requested: Option<&str>) -> anyhow::Result<String>
 /// Without `collection`, a plain create needs `rel_path`, `kind`, `title` and `body`; the first
 /// one missing is named in serde's own words, as when the four were required by the struct. With
 /// `collection`, the entry-mode checks of `create_lifecycle::check_args` apply instead; with
-/// `kind` `"collection"`, the collection-mode checks of `check_collection_args` (no `body` needed).
+/// `kind` `"collection"`, the collection-mode checks of `check_collection_args`, and with `kind`
+/// `"box"` the box-mode checks of `check_box_args` (no `body` needed in either).
 fn parse_args(args: Value) -> Result<Args> {
     let hint = create_hint(&args);
     let a: Args = serde_json::from_value(args)
@@ -322,6 +323,10 @@ fn parse_args(args: Value) -> Result<Args> {
     }
     if a.kind.as_deref() == Some("collection") {
         super::create_lifecycle::check_collection_args(&a)?;
+        return Ok(a);
+    }
+    if a.kind.as_deref() == Some("box") {
+        super::create_lifecycle::check_box_args(&a)?;
         return Ok(a);
     }
     let missing = [
@@ -344,20 +349,24 @@ const CREATE_REQUIRES: &str =
     "doc(action=\"create\") requires 'rel_path', 'kind', 'title' and 'body'";
 const CREATE_HINT: &str = "e.g. doc(action=\"create\", rel_path=\"docs/plans/my-plan.md\", kind=\"plan\", title=\"My plan\", body=\"# My plan\"). rel_path is relative to the repo root and does NOT include the repo name.";
 
-/// The corrected calls of the two lifecycle modes of `create`, for a serde refusal in either.
+/// The corrected calls of the three lifecycle modes of `create`, for a serde refusal in any of them.
 /// Their own checks (`create_lifecycle`) refuse with a text that says what to change and carry no
 /// example, so the example of the plain create (`CREATE_HINT`) would be the wrong one to show.
-const CREATE_ENTRY_HINT: &str = "e.g. doc(action=\"create\", collection=\"<key>\", kind=\"<entry kind>\", title=\"My entry\"). An entry's path comes from its collection and title, so pass no rel_path.";
-const CREATE_COLLECTION_HINT: &str = "e.g. doc(action=\"create\", kind=\"collection\", rel_path=\"docs/trackers/<ledgers|streams|temp>/<key>/readme.md\", title=\"My collection\"). A collection needs no body.";
+const CREATE_ENTRY_HINT: &str = "e.g. doc(action=\"create\", collection=\"<box>/<collection>\", kind=\"<entry kind>\", title=\"My entry\"). An entry's path comes from its collection and title, so pass no rel_path.";
+const CREATE_COLLECTION_HINT: &str = "e.g. doc(action=\"create\", kind=\"collection\", rel_path=\"docs/boxes/<box>/<collection>/readme.md\", title=\"My collection\", extra={\"lifetime\": \"ledger\", ...}). A collection needs no body.";
+const CREATE_BOX_HINT: &str = "e.g. doc(action=\"create\", kind=\"box\", rel_path=\"docs/boxes/<box>/readme.md\", title=\"My box\", extra={\"summary\": \"one line\"}). A box needs no body.";
 
 /// Which example a serde refusal of `create` shows: a call with `collection` is an entry create,
-/// one with `kind` `"collection"` makes a collection, and any other is a plain create. Read from
-/// the raw arguments, because the refusal means they did not parse into `Args`.
+/// one with `kind` `"collection"` makes a collection, one with `kind` `"box"` a box readme, and any
+/// other is a plain create. Read from the raw arguments, because the refusal means they did not
+/// parse into `Args`.
 fn create_hint(args: &serde_json::Value) -> &'static str {
     if args.get("collection").is_some_and(|c| !c.is_null()) {
         CREATE_ENTRY_HINT
     } else if args.get("kind").and_then(|k| k.as_str()) == Some("collection") {
         CREATE_COLLECTION_HINT
+    } else if args.get("kind").and_then(|k| k.as_str()) == Some("box") {
+        CREATE_BOX_HINT
     } else {
         CREATE_HINT
     }
@@ -388,6 +397,9 @@ pub async fn call(ctx: &ToolContext, args: Value) -> Result<Value> {
     }
     if a.kind.as_deref() == Some("collection") {
         return super::create_lifecycle::collection_mode(ctx, &a).await;
+    }
+    if a.kind.as_deref() == Some("box") {
+        return super::create_lifecycle::box_mode(ctx, &a).await;
     }
 
     // F4: `params_path` is advertised on the shared `augment` schema object (honored

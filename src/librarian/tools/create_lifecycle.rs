@@ -1,7 +1,9 @@
 //! `doc(action="create")` in a lifecycle collection. Entry mode: `collection` names the
 //! collection by its key, and the call makes an entry in it from the collection's schema and
 //! `## Entry template`. Collection mode: `kind: "collection"` and a `rel_path` make a collection
-//! readme from a title, the schema keys in `extra` and a body. Either way the new document's key
+//! readme from a title, the schema keys in `extra` and a body. Box mode: `kind: "box"` and a
+//! `rel_path` make a box readme from a title, an optional `summary` in `extra` and a body. Each
+//! way the new document's key
 //! is checked against every key of the checkout before anything is written, and the file is made
 //! through [`write_new`] in exclusive mode, so every guard `create` has applies and a second
 //! writer never harms the first.
@@ -18,10 +20,14 @@ use super::create::{
     WriteMode,
 };
 use super::{LibrarianRecoverableError, ToolContext};
+use crate::librarian::frontmatter::{self, Frontmatter};
 use crate::librarian::identity::key::{key_of, Key, KeyError};
 use crate::librarian::identity::key_space::{self, KEY_SPACE_FILE_REL};
+use crate::librarian::lifecycle::box_folder::{
+    box_readme_of, has_readme, parse_box_readme, BOX_KIND,
+};
 use crate::librarian::lifecycle::collection::{collection_readme, load_collection};
-use crate::librarian::lifecycle::layout::{place, Placement, PlacementError, Role};
+use crate::librarian::lifecycle::layout::{place, Placement, PlacementError, Role, BOXES_DIR};
 use crate::librarian::lifecycle::scan::list_checkout_paths;
 use crate::librarian::lifecycle::schema::{SchemaError, KEY_LIFETIME};
 use crate::librarian::lifecycle::write::{new_entry, NewEntry, WriteProblem};
@@ -143,6 +149,7 @@ fn problems_refusal(problems: &[WriteProblem]) -> anyhow::Error {
 enum KeyOwner {
     Entry,
     Collection,
+    Box,
 }
 
 impl KeyOwner {
@@ -150,6 +157,7 @@ impl KeyOwner {
         match self {
             KeyOwner::Entry => "entry",
             KeyOwner::Collection => "collection",
+            KeyOwner::Box => "box",
         }
     }
 
@@ -157,6 +165,7 @@ impl KeyOwner {
         match self {
             KeyOwner::Entry => "give a title that makes another key",
             KeyOwner::Collection => "give the collection another folder name",
+            KeyOwner::Box => "give the box another folder name",
         }
     }
 
@@ -164,6 +173,7 @@ impl KeyOwner {
         match self {
             KeyOwner::Entry => "give another title, or update the entry that is there",
             KeyOwner::Collection => "give another folder name, or use the collection that is there",
+            KeyOwner::Box => "give another folder name, or use the box that is there",
         }
     }
 }
@@ -308,7 +318,10 @@ const COLLECTION_KIND: &str = "collection";
 const COLLECTION_STATUS: &str = "active";
 
 /// Where a collection readme lives, as the refusals spell it.
-const READMES_AT: &str = "docs/trackers/<ledgers|streams|temp>/<key>/readme.md";
+const READMES_AT: &str = "docs/boxes/<box>/<collection>/readme.md";
+
+/// Where a box readme lives, as the refusals spell it.
+const BOX_READMES_AT: &str = "docs/boxes/<box>/readme.md";
 
 /// The arguments of a collection create, checked: the path and the title.
 struct CollectionArgs<'a> {
@@ -324,15 +337,51 @@ pub(super) fn check_collection_args(a: &Args) -> Result<()> {
 }
 
 fn collection_args(a: &Args) -> Result<CollectionArgs<'_>> {
-    let Some(rel_path) = a.rel_path.as_deref() else {
+    readme_args(a, "collection", READMES_AT)
+}
+
+/// The checks of a box create that read no file and no catalog, as [`check_collection_args`] for a
+/// collection. A box readme takes one key of its own in `extra`, `summary`.
+pub(super) fn check_box_args(a: &Args) -> Result<()> {
+    box_args(a).map(|_| ())
+}
+
+fn box_args(a: &Args) -> Result<CollectionArgs<'_>> {
+    let input = readme_args(a, "box", BOX_READMES_AT)?;
+    let unknown: Vec<&str> = a
+        .extra
+        .keys()
+        .map(String::as_str)
+        .filter(|k| *k != "summary")
+        .collect();
+    if !unknown.is_empty() {
         return Err(refuse(format!(
-            "a collection needs `rel_path`; pass {READMES_AT}"
+            "a box readme takes only `summary` in extra, and this call gives {}; remove them",
+            unknown.join(", ")
         )));
+    }
+    if a.extra.get("summary").is_some_and(|s| {
+        !s.as_str()
+            .is_some_and(|s| !s.contains(['\n', '\r']) && !s.trim().is_empty())
+    }) {
+        return Err(refuse(
+            "extra.summary is not one line of text; pass the summary as one line",
+        ));
+    }
+    Ok(input)
+}
+
+/// The checks a collection and a box readme share: `rel_path` and a one-line `title` are given,
+/// and none of the arguments the readme has no place for. `noun` names the readme in the
+/// refusals and `at` the path it takes.
+fn readme_args<'a>(a: &'a Args, noun: &str, at: &str) -> Result<CollectionArgs<'a>> {
+    let Some(rel_path) = a.rel_path.as_deref() else {
+        return Err(refuse(format!("a {noun} needs `rel_path`; pass {at}")));
     };
     let Some(title) = a.title.as_deref() else {
-        return Err(refuse(
-            "a collection needs `title`; pass the collection's title",
-        ));
+        return Err(refuse(format!(
+            "a {noun} needs `title`; pass the {noun}'s title"
+        )));
     };
     let refused: Vec<&str> = [
         ("owners", !a.owners.is_empty()),
@@ -354,25 +403,27 @@ fn collection_args(a: &Args) -> Result<CollectionArgs<'_>> {
             ""
         };
         return Err(refuse(format!(
-            "a collection takes no owners, topic, time_scope, augment, status or tags at create, \
+            "a {noun} takes no owners, topic, time_scope, augment, status or tags at create, \
              and this call gives {}; remove them{tags_remedy}",
             refused.join(", ")
         )));
     }
     if title.trim().is_empty() {
-        return Err(refuse("`title` is empty; pass the collection's title"));
+        return Err(refuse(format!("`title` is empty; pass the {noun}'s title")));
     }
-    // A collection title is read on one line (the table, the doctor, the listing).
+    // A readme's title is read on one line (the table, the doctor, the listing).
     if title.contains(['\n', '\r']) {
-        return Err(refuse(
-            "`title` has a line break, and a collection's title is one line; pass the title \
-             without it",
-        ));
+        return Err(refuse(format!(
+            "`title` has a line break, and a {noun}'s title is one line; pass the title without it"
+        )));
     }
     for (key, why) in [
-        ("title", "the collection's title is the `title` argument"),
-        ("id", "a collection readme carries no id"),
-        ("kind", "a collection's kind is fixed"),
+        (
+            "title",
+            format!("the {noun}'s title is the `title` argument"),
+        ),
+        ("id", format!("a {noun} readme carries no id")),
+        ("kind", format!("a {noun}'s kind is fixed")),
     ] {
         if a.extra.contains_key(key) {
             return Err(refuse(format!(
@@ -402,42 +453,26 @@ fn schema_refusal(problems: &[SchemaError]) -> anyhow::Error {
     ))
 }
 
-/// Place `rel_path` as the readme of a live collection, or refuse it. Returns the placement and
-/// the canonical path, `<collection_dir>/readme.md`.
+/// Place `rel_path` as the readme of a collection, or refuse it. Returns the placement and the
+/// canonical path, `<collection_dir>/readme.md`.
 fn place_readme(rel_path: &str) -> Result<(Placement, String)> {
-    let rel = crate::librarian::util::normalize_rel_path(rel_path);
-    validate_rel_path(&rel).map_err(|e| {
-        refuse(format!(
-            "rel_path {rel:?} is not a path inside the checkout ({}); give {READMES_AT}",
-            format!("{e:#}").replace("; ", ", ")
-        ))
-    })?;
+    let rel = inside_the_checkout(rel_path, READMES_AT)?;
     let placement = match place(&rel) {
         None => {
             return Err(refuse(format!(
-                "rel_path {rel} is not below docs/trackers/ledgers, streams or temp; give \
-                 {READMES_AT}"
+                "rel_path {rel} is not the readme of a collection folder; give {READMES_AT}"
             )))
         }
         Some(Err(PlacementError::BadKey { error, .. })) => {
-            let what = match error {
-                KeyError::NonCanonical { key, .. } => format!(
-                    "{key:?} is not a key (lowercase letters and digits, with single hyphens \
-                     between runs)"
-                ),
-                KeyError::HexShaped { key, .. } => {
-                    format!("{key:?} is 16 hex characters, the shape of a repo id")
-                }
-                KeyError::NotMarkdown(name) => format!("{name:?} is not a markdown name"),
-            };
             return Err(refuse(format!(
-                "the collection folder of {rel} has no valid key: {what}; give {READMES_AT}"
+                "a folder of {rel} has no valid name: {}; give {READMES_AT}",
+                bad_name(error)
             )));
         }
         Some(Err(_)) => {
             return Err(refuse(format!(
                 "rel_path {rel} is not the readme of a collection folder (a folder below a \
-                 lifecycle folder holds it); give {READMES_AT}"
+                 box folder holds it); give {READMES_AT}"
             )))
         }
         Some(Ok(p)) => p,
@@ -452,6 +487,51 @@ fn place_readme(rel_path: &str) -> Result<(Placement, String)> {
     // id and its row are the ones a reindex of it gives.
     let rel = format!("{}/readme.md", placement.collection_dir);
     Ok((placement, rel))
+}
+
+/// `rel_path` normalized, or the refusal of a path that is not inside the checkout; `at` is the
+/// path the refusal names.
+fn inside_the_checkout(rel_path: &str, at: &str) -> Result<String> {
+    let rel = crate::librarian::util::normalize_rel_path(rel_path);
+    validate_rel_path(&rel).map_err(|e| {
+        refuse(format!(
+            "rel_path {rel:?} is not a path inside the checkout ({}); give {at}",
+            format!("{e:#}").replace("; ", ", ")
+        ))
+    })?;
+    Ok(rel)
+}
+
+/// Why a folder name is no key, in one clause.
+fn bad_name(error: KeyError) -> String {
+    match error {
+        KeyError::NonCanonical { key, .. } => format!(
+            "{key:?} is not a key (lowercase letters and digits, with single hyphens between runs)"
+        ),
+        KeyError::HexShaped { key, .. } => {
+            format!("{key:?} is 16 hex characters, the shape of a repo id")
+        }
+        KeyError::NotMarkdown(name) => format!("{name:?} is not a markdown name"),
+    }
+}
+
+/// Place `rel_path` as the readme of a box, or refuse it. Returns the box key and the canonical
+/// path, `docs/boxes/<box>/readme.md`.
+fn place_box_readme(rel_path: &str) -> Result<(Key, String)> {
+    let rel = inside_the_checkout(rel_path, BOX_READMES_AT)?;
+    match box_readme_of(&rel) {
+        Some(Ok(key)) if rel.ends_with("/readme.md") => {
+            let rel = format!("{BOXES_DIR}/{key}/readme.md");
+            Ok((key, rel))
+        }
+        Some(Err(PlacementError::BadKey { error, .. })) => Err(refuse(format!(
+            "the box folder of {rel} has no valid name: {}; give {BOX_READMES_AT}",
+            bad_name(error)
+        ))),
+        _ => Err(refuse(format!(
+            "rel_path {rel} is not `readme.md` directly in a box folder; give {BOX_READMES_AT}"
+        ))),
+    }
 }
 
 /// Refuse a collection folder that already holds anything: the readme goes into an absent or an
@@ -477,15 +557,15 @@ fn check_folder_is_free(root: &Path, dir: &str) -> Result<()> {
     Ok(())
 }
 
-/// Create a lifecycle collection: validate `rel_path` as `<lifecycle>/<key>/readme.md` of a live
-/// collection in a free folder, render the readme from `title`, the schema keys in `extra` and
-/// the prose in `body`, check the collection's key against every key of the checkout, then write
-/// it with [`write_new`] in exclusive mode. The catalog row has kind `collection` and status
+/// Create a collection: validate `rel_path` as `docs/boxes/<box>/<collection>/readme.md` in a free
+/// folder, render the readme from `title`, the schema keys in `extra` and the prose in `body`,
+/// check the readme's key `<box>-<collection>` against every key of the checkout, then write it
+/// with [`write_new`] in exclusive mode. The catalog row has kind `collection` and status
 /// `active`; the file carries no `id:`. Returns `{"id", "abs_path", "rel_path", "key",
 /// "collection"}`, on the derived path `{"key", "rel_path", "collection"}` plus `id` where the key
-/// cannot address the readme. The readme names its own collection, so the flat-tracker guide
-/// sections (which describe augmentations and prefix ledgers) do not match its path under
-/// `docs/trackers/`, as for an entry.
+/// cannot address the readme; `key` and `collection` are the collection's name. The readme names
+/// its own collection, as an entry does, so the flat-tracker guide sections (which describe
+/// augmentations and prefix ledgers) do not match it.
 pub(super) async fn collection_mode(ctx: &ToolContext, a: &Args) -> Result<Value> {
     let input = collection_args(a)?;
     let (placement, rel_path) = place_readme(input.rel_path)?;
@@ -522,5 +602,73 @@ pub(super) async fn collection_mode(ctx: &ToolContext, a: &Args) -> Result<Value
     let mut result = write_new(ctx, a.repo.as_deref(), art, WriteMode::Exclusive).await?;
     result["key"] = json!(placement.address.collection.as_str());
     result["collection"] = json!(placement.address.collection.as_str());
+    Ok(result)
+}
+
+/// Render the text of a box readme: `kind: box`, the `title`, the optional `summary`, then `body`.
+/// The text is read back with [`parse_box_readme`], so an `Ok` is a readme the box tree reads.
+fn box_readme(
+    key: &Key,
+    title: &str,
+    extra: &BTreeMap<String, Value>,
+    body: &str,
+) -> Result<String> {
+    let fm = Frontmatter {
+        kind: Some(BOX_KIND.to_string()),
+        title: Some(title.trim().to_string()),
+        extra: extra.clone(),
+        ..Frontmatter::default()
+    };
+    let body = if body.trim().is_empty() {
+        String::new()
+    } else {
+        frontmatter::render_body(body)
+    };
+    let text = frontmatter::write(&fm, &body);
+    parse_box_readme(key.clone(), &text).map_err(|problem| {
+        refuse(format!(
+            "the box readme cannot be created: {}; fix the title or the summary",
+            problem.replace("; ", ", ")
+        ))
+    })?;
+    Ok(text)
+}
+
+/// Create a box readme: validate `rel_path` as `docs/boxes/<box>/readme.md` of a box with no readme,
+/// render it from `title`, an optional `summary` in `extra` and the prose in `body`, check the box
+/// key against every key of the checkout, then write it with [`write_new`] in exclusive mode. The
+/// catalog row has kind `box` and status `active`; the file carries no `id:`. Returns what
+/// [`write_new`] returns (`key` is the box key), and `box`, the box key.
+pub(super) async fn box_mode(ctx: &ToolContext, a: &Args) -> Result<Value> {
+    let input = box_args(a)?;
+    let (key, rel_path) = place_box_readme(input.rel_path)?;
+    let root = resolve_base_dir(ctx, a.repo.as_deref())?;
+    if has_readme(&root.join(BOXES_DIR).join(key.as_str())) {
+        return Err(refuse(format!(
+            "the box {key} has a readme already; change that readme, or give another box name"
+        )));
+    }
+    let body = a.body.as_deref().unwrap_or("");
+    let text = box_readme(&key, input.title, &a.extra, body)?;
+    check_key(&root, &rel_path, &key, KeyOwner::Box)?;
+    let art = NewArtifact {
+        rel_path,
+        content: Content::Rendered(text),
+        kind: BOX_KIND.to_string(),
+        status: COLLECTION_STATUS.to_string(),
+        title: input.title.trim().to_string(),
+        tags: Vec::new(),
+        owners: Vec::new(),
+        topic: None,
+        time_scope: None,
+        extra: &a.extra,
+        body_for_checks: body,
+        augment: None,
+        // `check_key` above refused every other holder of the document's key (not across a
+        // parallel create, as for a collection).
+        key_is_unique: true,
+    };
+    let mut result = write_new(ctx, a.repo.as_deref(), art, WriteMode::Exclusive).await?;
+    result["box"] = json!(key.as_str());
     Ok(result)
 }

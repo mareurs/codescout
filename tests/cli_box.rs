@@ -1901,15 +1901,16 @@ fn new_worklog_makes_a_stream_that_opens_and_checks_clean() {
     let shown = text(&out.stdout);
     assert_eq!(out.status.code(), Some(0), "{shown}\n{}", text(&out.stderr));
     let rel = "docs/boxes/my-stream/my-stream/readme.md";
+    let box_rel = "docs/boxes/my-stream/readme.md";
     assert!(
         shown.starts_with(&format!("created {rel} from template worklog")),
         "{shown}"
     );
     assert!(
         shown.contains("open it:    codescout box my-stream\n")
-            && shown.contains(&format!("commit it:  git add {rel}\n"))
+            && shown.contains(&format!("commit it:  git add {box_rel} {rel}\n"))
             && shown.contains(&format!(
-                "            git commit -m \"docs(trackers): the box my-stream, made from the template worklog\" -- {rel}\n"
+                "            git commit -m \"docs(trackers): the box my-stream, made from the template worklog\" -- {box_rel} {rel}\n"
             )),
         "{shown}"
     );
@@ -1986,6 +1987,189 @@ fn box_new_runtime_makes_the_root_ledger() {
     }
     let check = boxed(&fx, &["runtime", "check"]);
     assert_eq!(check.status.code(), Some(0), "{}", text(&check.stdout));
+}
+
+/// The frontmatter of the markdown file at `rel` of the fixture, parsed.
+fn front_of(fx: &Fixture, rel: &str) -> serde_json::Value {
+    let text = std::fs::read_to_string(fx.root.join(rel))
+        .unwrap_or_else(|e| panic!("{rel} is not there: {e}"));
+    let front = text
+        .strip_prefix("---\n")
+        .and_then(|t| t.split_once("\n---\n"))
+        .unwrap_or_else(|| panic!("{rel} has no frontmatter:\n{text}"))
+        .0;
+    serde_yml::from_str(front).unwrap()
+}
+
+/// An address makes the collection in that box, and the box with its readme when it is missing:
+/// the box readme goes through the door, the answer says so in one line, and the commit line names
+/// both readmes.
+// mutation: write no box readme; write it with another title or kind; leave it out of the commit
+// line or the answer.
+#[test]
+fn new_with_an_address_makes_the_box_too() {
+    let fx = repo_fixture();
+    let out = boxed(&fx, &["new", "worklog", "work/notes", "--title", "Notes"]);
+    let shown = text(&out.stdout);
+    assert_eq!(out.status.code(), Some(0), "{shown}\n{}", text(&out.stderr));
+    let box_readme = "docs/boxes/work/readme.md";
+    let rel = "docs/boxes/work/notes/readme.md";
+    let made = front_of(&fx, box_readme);
+    assert_eq!(made["kind"], "box", "{made}");
+    assert_eq!(made["title"], "Work", "{made}");
+    assert_eq!(front_of(&fx, rel)["lifetime"], "stream");
+    assert!(
+        shown.starts_with(&format!("created {rel} from template worklog\n")),
+        "{shown}"
+    );
+    assert!(
+        shown.contains(
+            "made the box work (title \"Work\"); change its title in docs/boxes/work/readme.md\n"
+        ),
+        "{shown}"
+    );
+    assert!(
+        shown.contains("open it:    codescout box work/notes\n"),
+        "{shown}"
+    );
+    assert_eq!(
+        printed_add(&shown),
+        ["git", "add", box_readme, rel],
+        "{shown}"
+    );
+    assert!(
+        shown.contains(&format!(" -- {box_readme} {rel}\n")),
+        "{shown}"
+    );
+    // The box and the collection open, and the box checks clean.
+    for target in ["work", "work/notes"] {
+        let open = boxed(&fx, &[target]);
+        assert_eq!(
+            open.status.code(),
+            Some(0),
+            "{target}: {}",
+            text(&open.stdout)
+        );
+    }
+    let check = boxed(&fx, &["work", "check"]);
+    assert_eq!(check.status.code(), Some(0), "{}", text(&check.stdout));
+}
+
+/// A bare name is the box and the collection: `docs/boxes/<name>/<name>/readme.md`, and the box
+/// readme of `<name>`.
+#[test]
+fn new_with_a_bare_name_makes_a_box_of_one() {
+    let fx = repo_fixture();
+    let out = boxed(&fx, &["new", "worklog", "notes", "--title", "My notes"]);
+    let shown = text(&out.stdout);
+    assert_eq!(out.status.code(), Some(0), "{shown}\n{}", text(&out.stderr));
+    assert!(fx.root.join("docs/boxes/notes/notes/readme.md").is_file());
+    assert_eq!(
+        front_of(&fx, "docs/boxes/notes/readme.md")["title"],
+        "Notes"
+    );
+    assert!(
+        shown.contains(
+            "made the box notes (title \"Notes\"); change its title in docs/boxes/notes/readme.md\n"
+        ),
+        "{shown}"
+    );
+    assert!(
+        shown.contains("open it:    codescout box notes\n"),
+        "{shown}"
+    );
+    let check = boxed(&fx, &["notes", "check"]);
+    assert_eq!(check.status.code(), Some(0), "{}", text(&check.stdout));
+}
+
+/// A box that has its readme keeps it byte for byte: no box line, and the commit line names the new
+/// collection alone.
+// mutation: rewrite the box readme of an existing box, or name it in the answer.
+#[test]
+fn new_into_an_existing_box_keeps_its_readme() {
+    let fx = repo_fixture();
+    let box_readme = fx.root.join("docs/boxes/work/readme.md");
+    std::fs::create_dir_all(box_readme.parent().unwrap()).unwrap();
+    let mine = "---\nkind: box\ntitle: Our work\nsummary: What we do.\n---\n\nThe body.\n";
+    std::fs::write(&box_readme, mine).unwrap();
+    let out = boxed(&fx, &["new", "worklog", "work/log", "--title", "Log"]);
+    let shown = text(&out.stdout);
+    assert_eq!(out.status.code(), Some(0), "{shown}\n{}", text(&out.stderr));
+    assert_eq!(std::fs::read_to_string(&box_readme).unwrap(), mine);
+    assert!(!shown.contains("made the box"), "{shown}");
+    assert_eq!(
+        printed_add(&shown),
+        ["git", "add", "docs/boxes/work/log/readme.md"],
+        "{shown}"
+    );
+}
+
+/// A bare collection name that another box holds already is allowed (an address is unique), and the
+/// answer says in one line that the bare name now names two collections.
+#[test]
+fn new_of_a_collection_name_another_box_holds_says_so() {
+    let fx = repo_fixture();
+    let first = boxed(&fx, &["new", "worklog", "work/notes", "--title", "N"]);
+    assert_eq!(first.status.code(), Some(0), "{}", text(&first.stdout));
+    let out = boxed(&fx, &["new", "worklog", "notes", "--title", "N"]);
+    let shown = text(&out.stdout);
+    assert_eq!(out.status.code(), Some(0), "{shown}");
+    let notes: Vec<&str> = shown.lines().filter(|l| l.starts_with("note: ")).collect();
+    assert_eq!(
+        notes,
+        ["note: work/notes holds the collection name notes too; where a bare name is read, write the address notes/notes"],
+        "{shown}"
+    );
+    // A collection name no other box holds has no such note.
+    let out = boxed(&fx, &["new", "worklog", "work/log", "--title", "L"]);
+    assert!(
+        !text(&out.stdout).contains("note: "),
+        "{}",
+        text(&out.stdout)
+    );
+}
+
+/// The box readme is written first; when the door then refuses the collection, the answer says that
+/// the box readme was written and stays, and the copies are undone.
+#[test]
+fn a_collection_the_door_refuses_after_the_box_readme_says_what_was_written() {
+    let fx = repo_fixture();
+    // A document that holds the collection readme's key `work-notes`.
+    std::fs::create_dir_all(fx.root.join("docs/notes")).unwrap();
+    std::fs::write(fx.root.join("docs/notes/work-notes.md"), "# Held\n").unwrap();
+    let out = boxed(&fx, &["new", "worklog", "work/notes", "--title", "N"]);
+    let shown = text(&out.stdout);
+    assert_eq!(out.status.code(), Some(2), "{shown}");
+    assert!(
+        shown.starts_with("NOT DONE — ")
+            && shown.lines().count() == 1
+            && shown.contains("docs/notes/work-notes.md")
+            && shown.contains(
+                "the box readme docs/boxes/work/readme.md was written and stays: commit it with a collection, or remove it"
+            ),
+        "{shown}"
+    );
+    assert!(fx.root.join("docs/boxes/work/readme.md").is_file());
+    assert!(!fx.root.join("docs/boxes/work/notes").exists());
+}
+
+/// A new box may not take the name of a root verb, which it would hide; an existing box keeps it.
+#[test]
+fn new_refuses_a_box_named_like_a_root_verb() {
+    let fx = repo_fixture();
+    let scripts = fx.root.join(".codescout/box/scripts");
+    std::fs::create_dir_all(&scripts).unwrap();
+    std::fs::write(scripts.join("tally.py"), "print('x')\n").unwrap();
+    for target in ["tally", "tally/notes"] {
+        let out = boxed(&fx, &["new", "worklog", target, "--title", "T"]);
+        let shown = text(&out.stdout);
+        assert_eq!(out.status.code(), Some(2), "{target}: {shown}");
+        assert!(
+            shown.starts_with("NOT DONE — the box name \"tally\" is the root verb .codescout/box/scripts/tally.py; give another name"),
+            "{target}: {shown}"
+        );
+    }
+    assert!(!fx.root.join("docs/boxes").exists());
 }
 
 #[test]
@@ -2085,7 +2269,6 @@ fn a_repository_singleton_template_takes_only_its_own_name_and_no_exit_when() {
 /// problem for the repository after the make, and reports the clash when the exclusion is not in
 /// the index. The door and the gate read one rule.
 #[test]
-#[ignore = "needs Task 7 (box new writes the box readme `<box>`, the key a singleton template's readme holds; until then the collection readme `<box>-<collection>` clashes with no template, so the door and the gate see no clash)"]
 fn a_repository_singleton_template_makes_its_one_ledger() {
     let fx = repo_fixture();
     singleton_notes_template(&fx);
@@ -2129,7 +2312,6 @@ fn a_repository_singleton_template_makes_its_one_ledger() {
 /// With no exclusion the door refuses a singleton whose template file holds its key, and the
 /// refusal says what to add. Nothing is made.
 #[test]
-#[ignore = "needs Task 7 (box new writes the box readme `<box>`, the key a singleton template's readme holds; until then the collection readme `<box>-<collection>` clashes with no template, so the door and the gate see no clash)"]
 fn a_singleton_template_without_the_key_space_exclusion_is_refused_with_the_remedy() {
     let fx = repo_fixture();
     singleton_notes_template(&fx);
@@ -2202,15 +2384,16 @@ fn the_printed_commit_line_runs_from_a_subdirectory() {
     let root = fx.root.canonicalize().unwrap();
     let words = printed_add(&shown);
     let rel = "docs/boxes/from-sub/from-sub/readme.md";
+    let box_rel = "docs/boxes/from-sub/readme.md";
     assert_eq!(
         words,
-        ["git", "-C", root.to_str().unwrap(), "add", rel],
+        ["git", "-C", root.to_str().unwrap(), "add", box_rel, rel],
         "{shown}"
     );
-    let commit = shown.lines().nth(3).unwrap();
+    let commit = shown.lines().find(|l| l.contains(" commit -m ")).unwrap();
     assert!(
         commit.trim_start().starts_with(&format!(
-            "git -C {} commit -m \"docs(trackers): the box from-sub, made from the template worklog\" -- {rel}",
+            "git -C {} commit -m \"docs(trackers): the box from-sub, made from the template worklog\" -- {box_rel} {rel}",
             root.display()
         )),
         "{shown}"
@@ -2218,8 +2401,9 @@ fn the_printed_commit_line_runs_from_a_subdirectory() {
     let added = run_printed_add(&words, &sub);
     assert!(added.status.success(), "{}", text(&added.stderr));
     assert_eq!(
-        git(&fx.root, &["status", "--porcelain", "--", rel]),
-        format!("A  {rel}")
+        git(&fx.root, &["status", "--porcelain", "--", box_rel, rel]),
+        // git sorts by path: `from-sub/from-sub/` before `from-sub/readme.md`.
+        format!("A  {rel}\nA  {box_rel}")
     );
 
     // Control: the root-relative line, run in the same subfolder, does not find the file.
@@ -2258,16 +2442,17 @@ fn the_printed_commit_line_names_the_repository_given_by_project() {
     assert_eq!(out.status.code(), Some(0), "{shown}");
     let words = printed_add(&shown);
     let rel = "docs/boxes/y/y/readme.md";
+    let box_rel = "docs/boxes/y/readme.md";
     assert_eq!(
         words,
-        ["git", "-C", root.to_str().unwrap(), "add", rel],
+        ["git", "-C", root.to_str().unwrap(), "add", box_rel, rel],
         "{shown}"
     );
     let added = run_printed_add(&words, outside);
     assert!(added.status.success(), "{}", text(&added.stderr));
     assert_eq!(
-        git(&fx.root, &["status", "--porcelain", "--", rel]),
-        format!("A  {rel}")
+        git(&fx.root, &["status", "--porcelain", "--", box_rel, rel]),
+        format!("A  {box_rel}\nA  {rel}")
     );
     // `--json` names the root too, and only then.
     let json = boxed_at(
@@ -2617,7 +2802,12 @@ fn box_new_from_a_path_copies_the_verbs_and_tests_and_records_the_version() {
     );
     assert_eq!(
         git_add_paths(&shown),
-        [RECON_README, RECON_NOTE, RECON_TEST],
+        [
+            "docs/boxes/recon/readme.md",
+            RECON_README,
+            RECON_NOTE,
+            RECON_TEST
+        ],
         "{shown}"
     );
     assert_eq!(
@@ -2759,7 +2949,9 @@ fn a_key_that_is_a_path_is_refused_as_no_key_before_a_folder_is_read() {
     let shown = text(&out.stdout);
     assert_eq!(out.status.code(), Some(2), "{shown}");
     assert!(
-        shown.starts_with("NOT DONE — \"../ledgers\" is not a key; "),
+        shown.starts_with(
+            "NOT DONE — \"../ledgers\" is not a key or an address <box>/<collection>; "
+        ),
         "{shown}"
     );
     assert!(!shown.contains("exists"), "{shown}");
@@ -3259,8 +3451,8 @@ fn a_repeated_make_of_a_bundle_with_verbs_is_refused_and_changes_nothing() {
     let shown = text(&out.stdout);
     assert_eq!(out.status.code(), Some(2), "{shown}");
     assert!(
-        shown.starts_with("NOT DONE — the box recon exists")
-            && shown.contains("; give another key")
+        shown.starts_with("NOT DONE — the collection recon/recon exists")
+            && shown.contains("; give another name")
             && !shown.contains("move")
             && shown.lines().count() == 1,
         "{shown}"
@@ -3305,11 +3497,12 @@ fn a_copy_that_fails_after_the_checks_leaves_no_box_and_no_verb() {
 }
 
 /// A document elsewhere holds the key `recon-recon`, the key of the readme the make writes at
-/// `docs/boxes/recon/recon/readme.md`. The box folder is free, so `check_box_is_free` lets it pass,
-/// and only the door, which reads the key space of the repository, refuses it. This refusal comes
-/// after the copy, and the copy is undone; the files that were in the scripts folder before stay.
+/// `docs/boxes/recon/recon/readme.md`. The collection folder is free, so `check_box_is_free` lets it
+/// pass, and only the door, which reads the key space of the repository, refuses it. This refusal
+/// comes after the copy and after the box readme, and the copy is undone; the files that were in
+/// the scripts folder before stay, and the box readme the door wrote stays and is named.
 #[test]
-fn a_door_refusal_after_the_copy_leaves_nothing_behind() {
+fn a_door_refusal_after_the_copy_leaves_only_the_box_readme_and_names_it() {
     let fx = repo_fixture();
     let (_tmp, bundle) = recon_bundle();
     let holder = fx.root.join("docs/notes/recon-recon.md");
@@ -3345,13 +3538,20 @@ fn a_door_refusal_after_the_copy_leaves_nothing_behind() {
     );
     assert_eq!(
         porcelain_without_the_lock(&fx),
-        "",
-        "the refused make changed nothing"
+        "?? docs/boxes/recon/readme.md",
+        "the refused make left the box readme alone"
     );
-    assert!(!fx.root.join("docs/boxes/recon").exists());
+    assert!(
+        shown.contains(
+            "the box readme docs/boxes/recon/readme.md was written and stays: commit it with a collection, or remove it"
+        ),
+        "{shown}"
+    );
+    assert!(!fx.root.join("docs/boxes/recon/recon").exists());
 }
 
-/// A refusal after the copy also removes the folders the make created, and only those.
+/// A refusal after the copy also removes the folders the make created, and only those; the box
+/// readme the door wrote first stays.
 #[test]
 fn a_door_refusal_after_the_copy_removes_the_folders_it_made() {
     let fx = repo_fixture();
@@ -3374,7 +3574,10 @@ fn a_door_refusal_after_the_copy_removes_the_folders_it_made() {
         "the folders the make created are gone: {shown}"
     );
     assert!(fx.root.join(".codescout").is_dir());
-    assert_eq!(porcelain_without_the_lock(&fx), "");
+    assert_eq!(
+        porcelain_without_the_lock(&fx),
+        "?? docs/boxes/recon/readme.md"
+    );
 }
 
 /// [`porcelain`] without the write lock the door takes (`.codescout/write.lock*`), which is no
@@ -3500,7 +3703,6 @@ fn box_new_lists_a_broken_template_by_its_entry() {
 
 /// The refusal about a key that a template file holds is one `hint` key under `--json`.
 #[test]
-#[ignore = "needs Task 7 (box new writes the box readme `<box>`, the key a singleton template's readme holds; until then the collection readme `<box>-<collection>` clashes with no template, so the door and the gate see no clash)"]
 fn the_key_space_hint_is_a_json_key_under_json() {
     let fx = repo_fixture();
     singleton_notes_template(&fx);
@@ -3547,6 +3749,7 @@ fn a_title_with_braces_quotes_and_a_dollar_is_written_as_typed() {
 }
 
 const NOTES_README: &str = "docs/boxes/notes/notes/readme.md";
+const NOTES_BOX_README: &str = "docs/boxes/notes/readme.md";
 const KEY_SPACE_TOML: &str = ".codescout/key-space.toml";
 const EXCLUDES_TEMPLATES: &str = "exclude = [\".codescout/box/templates\"]\n";
 
@@ -3576,16 +3779,18 @@ fn notes_repo_with_key_space(state: &str) -> Fixture {
 fn the_commit_line_names_the_key_space_file_when_it_is_not_committed() {
     let only_box = format!(
         "created {NOTES_README} from template notes\n\
+         made the box notes (title \"Notes\"); change its title in {NOTES_BOX_README}\n\
          open it:    codescout box notes\n\
-         commit it:  git add {NOTES_README}\n\
-         \x20           git commit -m \"docs(trackers): the box notes, made from the template notes\" -- {NOTES_README}\n\
+         commit it:  git add {NOTES_BOX_README} {NOTES_README}\n\
+         \x20           git commit -m \"docs(trackers): the box notes, made from the template notes\" -- {NOTES_BOX_README} {NOTES_README}\n\
          note: the template notes has no version; taken as 1\n"
     );
     let with_key_space = format!(
         "created {NOTES_README} from template notes\n\
+         made the box notes (title \"Notes\"); change its title in {NOTES_BOX_README}\n\
          open it:    codescout box notes\n\
-         commit it:  git add {NOTES_README} {KEY_SPACE_TOML}\n\
-         \x20           git commit -m \"docs(trackers): the box notes, made from the template notes\" -- {NOTES_README} {KEY_SPACE_TOML}\n\
+         commit it:  git add {NOTES_BOX_README} {NOTES_README} {KEY_SPACE_TOML}\n\
+         \x20           git commit -m \"docs(trackers): the box notes, made from the template notes\" -- {NOTES_BOX_README} {NOTES_README} {KEY_SPACE_TOML}\n\
          note: the template notes has no version; taken as 1\n"
     );
     for (state, want) in [
@@ -3623,7 +3828,6 @@ fn json_names_the_key_space_file_only_when_it_is_not_committed() {
 /// reads the key-space file from the index, so an edit that is not in the commit does not count.
 /// (`codescout key-gate --staged`, in process, over the index after the printed `git add`.)
 #[test]
-#[ignore = "needs Task 7 (box new writes the box readme `<box>`, the key a singleton template's readme holds; until then the collection readme `<box>-<collection>` clashes with no template, so the door and the gate see no clash)"]
 fn the_printed_commit_passes_the_key_gate_and_the_readme_alone_does_not() {
     let gate = |fx: &Fixture| {
         codescout::cli::key_gate::evaluate(
@@ -3645,10 +3849,11 @@ fn the_printed_commit_passes_the_key_gate_and_the_readme_alone_does_not() {
         .expect("a commit line")
         .split_whitespace()
         .collect();
-    assert_eq!(printed, [NOTES_README, KEY_SPACE_TOML]);
+    assert_eq!(printed, [NOTES_BOX_README, NOTES_README, KEY_SPACE_TOML]);
 
-    // Control: the readme alone, the key-space edit left out of the index.
-    git(&fx.root, &["add", "--", NOTES_README]);
+    // Control: the two readmes alone, the key-space edit left out of the index: the box readme
+    // `notes` clashes with the template file `.codescout/box/templates/notes/readme.md`.
+    git(&fx.root, &["add", "--", NOTES_BOX_README, NOTES_README]);
     let alone = gate(&fx);
     assert_eq!(alone.code, 1, "{}", alone.stdout);
 
@@ -3781,8 +3986,8 @@ fn a_make_leaves_one_call_box_row_and_the_doors_own_call_doc_row() {
     );
     assert_eq!(
         rows_of(&fx, "call:doc"),
-        1,
-        "the door's own row is there too"
+        2,
+        "the door's own rows are there too: the box readme and the collection readme"
     );
     // A refused make is one error row naming the reason, and the door writes no row for it.
     let refused = boxed_in(
@@ -3796,8 +4001,8 @@ fn a_make_leaves_one_call_box_row_and_the_doors_own_call_doc_row() {
     assert_eq!(rows.len(), 2, "{rows:?}");
     assert_eq!(
         rows_of(&fx, "call:doc"),
-        1,
-        "a make refused before the door writes no second door row"
+        2,
+        "a make refused before the door writes no further door row"
     );
     assert_eq!(rows[1].outcome, "error", "{:?}", rows[1]);
     let reason = reason.trim_end().strip_prefix("NOT DONE — ").unwrap();
@@ -8356,8 +8561,20 @@ fn root_check_reports_findings_and_candidates() {
     std::fs::write(scripts.join("runtime/runtime/x.py"), "print('x')\n").unwrap();
     std::fs::create_dir_all(scripts.join("runtime/residuals")).unwrap();
     std::fs::write(scripts.join("runtime/residuals/y.py"), "print('y')\n").unwrap();
-    let out = boxed(&fx, &["new", "worklog", "frictions", "--title", "F"]);
-    assert_eq!(out.status.code(), Some(0), "{}", text(&out.stdout));
+    // The box `frictions` hides the root script `frictions.py`; `box new` refuses that name, so the
+    // box is written by hand.
+    let frictions = fx.root.join("docs/boxes/frictions");
+    std::fs::create_dir_all(frictions.join("frictions")).unwrap();
+    std::fs::write(
+        frictions.join("readme.md"),
+        "---\nkind: box\ntitle: Frictions\n---\n",
+    )
+    .unwrap();
+    std::fs::write(
+        frictions.join("frictions/readme.md"),
+        "---\nkind: collection\ntitle: F\nlifetime: ledger\nentry_kinds: [note]\nstatuses: {open: open, done: terminal}\ninitial_status: open\n---\n",
+    )
+    .unwrap();
     let list = fx.root.join("docs/boxes/list/list");
     std::fs::create_dir_all(&list).unwrap();
     std::fs::write(list.join("readme.md"), "---\ntitle: L\n---\n").unwrap();

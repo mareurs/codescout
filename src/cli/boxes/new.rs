@@ -1,4 +1,5 @@
-//! `codescout box new`: make a box from a template, or list the templates.
+//! `codescout box new`: make a collection from a template, and its box when it is missing, or list
+//! the templates.
 //!
 //! Without arguments it lists the templates ([`list`]): the built-in ones and the folders of
 //! `.codescout/box/templates/`, and each entry that is not a template with the reason.
@@ -14,9 +15,12 @@ use super::{names, not_done, wants_json, BoxArgs};
 use crate::cli::hot_view::Outcome;
 use crate::librarian::identity::key::Key;
 use crate::librarian::identity::key_space::KEY_SPACE_FILE_REL;
-use crate::librarian::lifecycle::address::Address;
+use crate::librarian::lifecycle::address::{parse_target, Address, Target};
+use crate::librarian::lifecycle::box_folder::{collection_addresses, has_readme};
 use crate::librarian::lifecycle::layout::BOXES_DIR;
-use crate::librarian::lifecycle::schema::{Lifetime, KEY_TEMPLATE, KEY_TEMPLATE_VERSION};
+use crate::librarian::lifecycle::schema::{
+    Lifetime, KEY_LIFETIME, KEY_TEMPLATE, KEY_TEMPLATE_VERSION,
+};
 
 /// Words that are not box keys at the key position: `codescout box flush`, `codescout box help`,
 /// `codescout box new`, `codescout box decisions` and `codescout box timeline` are the binary's own
@@ -48,13 +52,14 @@ pub const ROOT_LEDGER_NAME: &str = "runtime";
 
 /// The usage of `codescout box new`, the answer of every spelling of its help.
 pub const NEW_USAGE: &str = concat!(
-    "codescout box new                                       the templates\n",
-    "codescout box new <template> <key> --title \"<title>\"    make a box from a template: a name, or the path of a template folder\n",
+    "codescout box new                                                    the templates\n",
+    "codescout box new <template> <box>/<collection> --title \"<title>\"    make a collection from a template (a name, or the path of a template folder), and its box when it is missing\n",
+    "codescout box new <template> <name> --title \"<title>\"               the same with the box and the collection both <name>\n",
     "  [--owner \"<who>\"]        the owner line of the readme\n",
     "  [--exit-when \"<text>\"]   a stream's end condition, in place of the template's\n",
     "  [--json]                 one JSON object\n",
     "A --project <dir> goes before the template name: codescout box new --project <dir> <template> ...\n",
-    "A template is built in, or a folder .codescout/box/templates/<name>/ of the repository, or any folder given by path (readme.md, <verb>.py, tests/test_<verb>.py); a name no template has is read as the folder ./<name> when it holds readme.md. box new copies the verbs and their tests into .codescout/box/scripts/<key>/<key>/.\n",
+    "A template is built in, or a folder .codescout/box/templates/<name>/ of the repository, or any folder given by path (readme.md, <verb>.py, tests/test_<verb>.py); a name no template has is read as the folder ./<name> when it holds readme.md. box new copies the verbs and their tests into .codescout/box/scripts/<box>/<collection>/.\n",
     "A -h or --help after new asks for this help, also when it stands where a value would.\n",
     "A singleton template of a repository needs .codescout/box/templates under exclude in .codescout/key-space.toml.\n",
 );
@@ -109,8 +114,9 @@ pub fn list(root: &Path, json: bool) -> Outcome {
             .max()
             .unwrap_or(0);
         let cell_w = cells.iter().map(String::len).max().unwrap_or(0);
-        let mut out =
-            String::from("templates   (codescout box new <template> <key> --title \"<title>\")\n");
+        let mut out = String::from(
+            "templates   (codescout box new <template> <box>/<collection> --title \"<title>\")\n",
+        );
         for (t, cell) in loaded.templates.iter().zip(&cells) {
             out.push_str(&format!(
                 "  {:<name_w$}   {cell:<cell_w$}   {}\n",
@@ -302,11 +308,12 @@ pub fn parse_args(args: &[String]) -> Result<(NewArgs, Vec<String>), String> {
 }
 
 /// The argument object of `doc(action="create", kind="collection")` for this template and these
-/// arguments, with the key of the new box.
-pub fn door_input(t: &Template, a: &NewArgs) -> Result<(String, Value), String> {
-    let key = match (t.singleton, a.key.as_deref()) {
+/// arguments, with the address of the new collection: `<box>/<collection>`, or a bare name that is
+/// both.
+pub fn door_input(t: &Template, a: &NewArgs) -> Result<(Address, Value), String> {
+    let given = match (t.singleton, a.key.as_deref()) {
         (true, None) => t.name.clone(),
-        (true, Some(k)) if k == t.name => t.name.clone(),
+        (true, Some(k)) if k == t.name || k == format!("{0}/{0}", t.name) => t.name.clone(),
         (true, Some(k)) => {
             return Err(format!(
             "the template {name} makes one box, with the key {name}; {k:?} is not it (give no key)",
@@ -316,18 +323,20 @@ pub fn door_input(t: &Template, a: &NewArgs) -> Result<(String, Value), String> 
         (false, Some(k)) => k.to_string(),
         (false, None) => {
             return Err(format!(
-            "the template {name} needs a key: codescout box new {name} <key> --title \"<title>\"",
+            "the template {name} needs a key: codescout box new {name} <box>/<collection> --title \"<title>\"",
             name = t.name
         ))
         }
     };
-    if RESERVED_KEYS.contains(&key.as_str()) {
+    let address = address_of(&given)?;
+    let key = address.box_key.as_str();
+    if RESERVED_KEYS.contains(&key) {
         return Err(format!(
             "the key {key:?} is reserved ({}); give another key",
             RESERVED_KEYS.join(", ")
         ));
     }
-    if is_reserved_key(&key) {
+    if is_reserved_key(key) {
         return Err(format!(
             "the key {key:?} is reserved (a core verb name: {}); give another key",
             super::core::CORE
@@ -341,6 +350,7 @@ pub fn door_input(t: &Template, a: &NewArgs) -> Result<(String, Value), String> 
         return Err("a ledger has no end condition: --exit-when belongs to a stream; drop --exit-when, or give a stream template".into());
     }
     let mut extra = t.extra.clone();
+    extra.insert(KEY_LIFETIME.to_string(), json!(t.lifetime.name()));
     extra.insert(KEY_TEMPLATE.to_string(), json!(t.name));
     extra.insert(KEY_TEMPLATE_VERSION.to_string(), json!(t.version));
     if let Some(owner) = &a.owner {
@@ -349,8 +359,7 @@ pub fn door_input(t: &Template, a: &NewArgs) -> Result<(String, Value), String> 
     if let Some(exit_when) = &a.exit_when {
         extra.insert("exit_when".to_string(), json!(exit_when));
     }
-    // The box and the collection share the key until `box new` takes an address.
-    let rel_path = format!("{BOXES_DIR}/{key}/{key}/readme.md");
+    let rel_path = format!("{}/readme.md", address.dir());
     // `str::replace` reads the template body once: a `{title}` inside the title stays as typed.
     // The title is trimmed once, so `title:` and the heading of the body read the same.
     let title = a.title.trim();
@@ -363,7 +372,61 @@ pub fn door_input(t: &Template, a: &NewArgs) -> Result<(String, Value), String> 
         "extra": extra,
         "body": body,
     });
-    Ok((key, input))
+    Ok((address, input))
+}
+
+/// The address `given` names: `<box>/<collection>`, or a bare name that is the box and the
+/// collection both.
+fn address_of(given: &str) -> Result<Address, String> {
+    match parse_target(given) {
+        Ok(Target::Address(address)) => Ok(address),
+        Ok(Target::Bare(name)) => Ok(Address {
+            box_key: name.clone(),
+            collection: name,
+        }),
+        Err(_) => Err(format!(
+            "{given:?} is not a key or an address <box>/<collection>; give lowercase letters, digits and single hyphens, as in notes or work/notes"
+        )),
+    }
+}
+
+/// How the answer names the collection `address`: its bare name for a box of the same name, else
+/// its address. Either opens it with `codescout box <target>`.
+fn target_of(address: &Address) -> String {
+    if address.box_key == address.collection {
+        address.collection.to_string()
+    } else {
+        address.to_string()
+    }
+}
+
+/// The path of the readme of the box `box_key`.
+fn box_readme_rel(box_key: &str) -> String {
+    format!("{BOXES_DIR}/{box_key}/readme.md")
+}
+
+/// The title a box made by `box new` takes: its key with the first letter upper-cased.
+fn box_title(box_key: &str) -> String {
+    let mut chars = box_key.chars();
+    chars
+        .next()
+        .map(|first| first.to_uppercase().chain(chars).collect())
+        .unwrap_or_default()
+}
+
+/// The argument object of `doc(action="create", kind="box")` for the box readme of `box_key`, and
+/// its path and title.
+fn box_door_input(box_key: &str) -> (String, String, Value) {
+    let rel_path = box_readme_rel(box_key);
+    let title = box_title(box_key);
+    let input = json!({
+        "action": "create",
+        "kind": "box",
+        "rel_path": rel_path,
+        "title": title,
+        "body": format!("# {title}\n"),
+    });
+    (rel_path, title, input)
 }
 
 /// Make the box `args` names, through the `doc` door.
@@ -647,47 +710,21 @@ fn rel_of(root: &Path, path: &Path) -> String {
         .into_owned()
 }
 
-/// Refuse a key that is no key, before a path is built from it: a template with files would read
-/// and write below the scripts folder at that path. A template with no files writes none: the door
-/// judges its key.
-fn check_key(key: &str, t: &Template) -> Result<(), String> {
-    if !t.files.is_empty() && Key::parse(key).is_err() {
-        return Err(format!(
-            "{key:?} is not a key; give lowercase letters, digits and hyphens"
-        ));
-    }
-    Ok(())
+/// The folder the verbs of the collection `address` are copied to,
+/// `.codescout/box/scripts/<box>/<collection>` (the root ledger's verbs are the root scripts).
+fn bundle_dir(root: &Path, address: &Address) -> PathBuf {
+    names::scripts_dir(root, Some(address))
 }
 
-/// The folder the verbs of the box `key` are copied to: the folder of the collection `<key>/<key>`
-/// that `box new` makes, `.codescout/box/scripts/<key>/<key>` (the root ledger's verbs are the root
-/// scripts). `None` for a key that is no key.
-fn bundle_dir(root: &Path, key: &str) -> Option<PathBuf> {
-    let key = Key::parse(key).ok()?;
-    Some(names::scripts_dir(
-        root,
-        Some(&Address {
-            box_key: key.clone(),
-            collection: key,
-        }),
-    ))
-}
-
-/// Refuse, before anything is written: a key that is no key (it would build a path out of the
-/// scripts folder); a link among the folders the copy goes through, `.codescout` down to the folder
-/// of the tests, whatever it points at (outside the repository the copy would write there, inside it
-/// into the scripts of another box); and a file that exists where a copy would write one. A
-/// template with no files writes none: the door judges its key.
-fn check_destinations(root: &Path, key: &str, t: &Template) -> Result<(), String> {
+/// Refuse, before anything is written: a link among the folders the copy goes through, `.codescout`
+/// down to the folder of the tests, whatever it points at (outside the repository the copy would
+/// write there, inside it into the scripts of another collection); and a file that exists where a
+/// copy would write one. A template with no files writes none.
+fn check_destinations(root: &Path, address: &Address, t: &Template) -> Result<(), String> {
     if t.files.is_empty() {
         return Ok(());
     }
-    check_key(key, t)?;
-    let Some(scripts) = bundle_dir(root, key) else {
-        return Err(format!(
-            "{key:?} is not a key; give lowercase letters, digits and hyphens"
-        ));
-    };
+    let scripts = bundle_dir(root, address);
     for file in &t.files {
         let dest = scripts.join(&file.rel);
         let below = dest.strip_prefix(root).unwrap_or(&dest);
@@ -719,18 +756,14 @@ fn check_destinations(root: &Path, key: &str, t: &Template) -> Result<(), String
     }
 }
 
-/// Refuse a make of a box whose folder holds anything, as the door does (its rule: a collection
-/// folder that already holds files is refused). A repeat of a make would otherwise copy, be
-/// refused by the door and undo, and its remedy would lead an agent to move the verbs of the box
-/// that is there. Only a template with files asks: the door answers for the others.
-fn check_box_is_free(root: &Path, key: &str, rel_path: &str, t: &Template) -> Result<(), String> {
-    if t.files.is_empty() {
-        return Ok(());
-    }
-    let Some(dir) = Path::new(rel_path).parent() else {
-        return Ok(());
-    };
-    let path = root.join(dir);
+/// Refuse a make of a collection whose folder holds anything, as the door does (its rule: a
+/// collection folder that already holds files is refused). Checked for every template, before the
+/// box readme and the copies are written: a repeat of a make would otherwise write them, be refused
+/// by the door, and its remedy would lead an agent to move the verbs of the collection that is
+/// there.
+fn check_box_is_free(root: &Path, address: &Address) -> Result<(), String> {
+    let dir = address.dir();
+    let path = root.join(&dir);
     let taken = match path.symlink_metadata() {
         Err(_) => false,
         Ok(m) if m.is_dir() => std::fs::read_dir(&path).map_or(true, |mut e| e.next().is_some()),
@@ -738,11 +771,50 @@ fn check_box_is_free(root: &Path, key: &str, rel_path: &str, t: &Template) -> Re
     };
     if taken {
         return Err(format!(
-            "the box {key} exists ({} holds files); give another key",
-            dir.display()
+            "the collection {address} exists ({dir} holds files); give another name"
         ));
     }
     Ok(())
+}
+
+/// Refuse a new box or collection name that is the name of a root verb
+/// (`.codescout/box/scripts/<name>.py`): `codescout box <name>` would open the box and never run
+/// the verb again. A name a box or a collection has already hides the verb, and is left as it is.
+fn check_root_verbs(root: &Path, address: &Address) -> Result<(), String> {
+    for (what, name) in [
+        ("box", address.box_key.as_str()),
+        ("collection", address.collection.as_str()),
+    ] {
+        if names::names_a_box(root, name) {
+            continue;
+        }
+        if let Some(verb) = names::script(root, None, name) {
+            return Err(format!(
+                "the {what} name {name:?} is the root verb {}; give another name",
+                rel_of(root, &verb.path)
+            ));
+        }
+    }
+    Ok(())
+}
+
+/// The note when other boxes hold a collection named as the new one: a bare name then names more
+/// than one collection. `None` when no other box holds it.
+fn second_holder_note(root: &Path, address: &Address) -> Option<String> {
+    let others: Vec<String> = collection_addresses(root)
+        .into_iter()
+        .filter(|a| a.collection == address.collection && a.box_key != address.box_key)
+        .map(|a| a.to_string())
+        .collect();
+    if others.is_empty() {
+        return None;
+    }
+    Some(format!(
+        "{} {} the collection name {} too; where a bare name is read, write the address {address}",
+        others.join(", "),
+        if others.len() == 1 { "holds" } else { "hold" },
+        address.collection
+    ))
 }
 
 /// Make `dir` and the folders above it that are missing, noting each one made in `made`.
@@ -763,19 +835,15 @@ fn make_dirs(dir: &Path, made: &mut Vec<PathBuf>) -> std::io::Result<()> {
     Ok(())
 }
 
-/// Copy the verbs and the tests of `t` into the scripts folder of the box `key`, as new files.
-/// A copy that fails removes what it wrote, and returns the reason (with the paths the undo could
-/// not remove, when there are any).
-fn copy_bundle(root: &Path, key: &str, t: &Template) -> Result<Copied, String> {
+/// Copy the verbs and the tests of `t` into the scripts folder of the collection `address`, as new
+/// files. A copy that fails removes what it wrote, and returns the reason (with the paths the undo
+/// could not remove, when there are any).
+fn copy_bundle(root: &Path, address: &Address, t: &Template) -> Result<Copied, String> {
     let mut copied = Copied::default();
     if t.files.is_empty() {
         return Ok(copied);
     }
-    let Some(scripts) = bundle_dir(root, key) else {
-        return Err(format!(
-            "{key:?} is not a key; give lowercase letters, digits and hyphens"
-        ));
-    };
+    let scripts = bundle_dir(root, address);
     for file in &t.files {
         let dest = scripts.join(&file.rel);
         let wrote = dest
@@ -846,12 +914,17 @@ async fn through_the_door(root: &Path, input: &Value) -> Result<(), String> {
     Ok(())
 }
 
-/// What a make leaves behind, for the answer: the box made, the files copied, and what the commit
-/// of it holds besides.
+/// What a make leaves behind, for the answer: the collection made, the box readme when the make
+/// wrote one, the files copied, and what the commit of it holds besides.
 pub(super) struct Made {
     pub(super) root: PathBuf,
     pub(super) rel_path: String,
-    pub(super) key: String,
+    /// The collection made, as `box new` was given it: an address, or the bare name of a box and
+    /// collection that share it.
+    pub(super) target: String,
+    pub(super) address: Address,
+    /// The box readme the make wrote (the box had none), and its title.
+    pub(super) made_box: Option<(String, String)>,
     pub(super) name: String,
     pub(super) written: Vec<String>,
     pub(super) verbs: Vec<String>,
@@ -860,9 +933,10 @@ pub(super) struct Made {
 }
 
 /// The make itself. `Err` is the reason of a refusal, before or after the door. The order keeps a
-/// make from leaving half a box: everything is read and checked first, the verbs and tests are
-/// copied next, and the readme goes through the door last, so a refusal of the door is undone by
-/// removing the copies.
+/// make from leaving half a collection: everything is read and checked first, the verbs and tests
+/// are copied next, and the readmes go through the door last (the box readme first, when the box
+/// has none), so a refusal of the door is undone by removing the copies. A box readme the door
+/// wrote before it refused the collection stays, and the refusal says so.
 pub(super) async fn make_box(args: &BoxArgs, cwd: &Path) -> Result<Made, Refusal> {
     // Before the project and the template are looked up: a `--project` among the template's
     // arguments is refused with where it goes, wherever the make would have failed first.
@@ -875,15 +949,38 @@ pub(super) async fn make_box(args: &BoxArgs, cwd: &Path) -> Result<Made, Refusal
     let name = template.name.as_str();
     let (new_args, parse_notes) = parse_args(&args.args)?;
     let mut notes: Vec<String> = read_note.into_iter().chain(parse_notes).collect();
-    let (key, input) = door_input(&template, &new_args)?;
+    let (address, input) = door_input(&template, &new_args)?;
+    let target = target_of(&address);
     let rel_path = input["rel_path"].as_str().unwrap_or_default().to_string();
-    check_key(&key, &template)?;
-    check_box_is_free(&root, &key, &rel_path, &template)?;
-    check_destinations(&root, &key, &template)?;
-    let copied = copy_bundle(&root, &key, &template)?;
+    check_root_verbs(&root, &address)?;
+    check_box_is_free(&root, &address)?;
+    check_destinations(&root, &address, &template)?;
+    // The door's own checks of the collection call that read no file (a title with a line break,
+    // a key the readme has no place for), before the box readme is written.
+    crate::librarian::tools::create::preflight(&input).map_err(|e| format!("{e:#}"))?;
+    let box_key = address.box_key.as_str();
+    let new_box =
+        (!has_readme(&root.join(BOXES_DIR).join(box_key))).then(|| box_door_input(box_key));
+    notes.extend(second_holder_note(&root, &address));
+    let copied = copy_bundle(&root, &address, &template)?;
+    if let Some((_, _, box_input)) = &new_box {
+        if let Err(reason) = through_the_door(&root, box_input).await {
+            let left = copied.undo();
+            let reason = with_leftovers(reason, &root, &left);
+            return Err(Refusal {
+                key_space_hint: names_a_template_file(&reason),
+                reason,
+            });
+        }
+    }
     if let Err(reason) = through_the_door(&root, &input).await {
         let left = copied.undo();
-        let reason = with_leftovers(reason, &root, &left);
+        let mut reason = with_leftovers(reason, &root, &left);
+        if let Some((box_rel, _, _)) = &new_box {
+            reason.push_str(&format!(
+                "; the box readme {box_rel} was written and stays: commit it with a collection, or remove it"
+            ));
+        }
         return Err(Refusal {
             key_space_hint: names_a_template_file(&reason),
             reason,
@@ -908,8 +1005,8 @@ pub(super) async fn make_box(args: &BoxArgs, cwd: &Path) -> Result<Made, Refusal
     } else {
         Vec::new()
     };
-    // The local files of a box (`.hidden/`) are never committed: the repository ignores the
-    // folder from the first box on. A failure is a note; the box is made.
+    // The local files of a collection (`.hidden/`) are never committed: the repository ignores the
+    // folder from the first collection on. A failure is a note; the collection is made.
     let collection_dir = Path::new(&rel_path)
         .parent()
         .map(|p| p.to_string_lossy().into_owned())
@@ -922,7 +1019,9 @@ pub(super) async fn make_box(args: &BoxArgs, cwd: &Path) -> Result<Made, Refusal
     Ok(Made {
         root,
         rel_path,
-        key,
+        target,
+        address,
+        made_box: new_box.map(|(box_rel, title, _)| (box_rel, title)),
         name: name.to_string(),
         written,
         verbs,
@@ -936,7 +1035,9 @@ fn render_made(made: &Made, cwd: &Path, json: bool) -> Outcome {
     let Made {
         root,
         rel_path,
-        key,
+        target,
+        address,
+        made_box,
         name,
         written,
         verbs,
@@ -947,8 +1048,12 @@ fn render_made(made: &Made, cwd: &Path, json: bool) -> Outcome {
     // in: from any other directory (a subfolder, or `--project` at another repository) the lines
     // carry `git -C <root>`.
     let from_root = is_at_root(root, cwd);
+    let scripts = bundle_dir(root, address);
     let stdout = if json {
-        let mut v = json!({"done": true, "key": key, "rel_path": rel_path, "template": name});
+        let mut v = json!({"done": true, "key": target, "rel_path": rel_path, "template": name});
+        if let Some((box_rel, title)) = made_box {
+            v["made_box"] = json!({"rel_path": box_rel, "title": title});
+        }
         if !verbs.is_empty() {
             v["verbs"] = json!(verbs);
             v["files"] = json!(written);
@@ -963,24 +1068,40 @@ fn render_made(made: &Made, cwd: &Path, json: bool) -> Outcome {
     } else {
         // A path with a control character (a unix file name may hold one) is never printed raw:
         // the commit line names the folder of the copy instead.
-        let commit_files: Vec<String> = match bundle_dir(root, key) {
-            Some(dir) if written.iter().any(|p| p.chars().any(char::is_control)) => {
-                vec![rel_of(root, &dir)]
-            }
-            _ => written.clone(),
+        let commit_files: Vec<String> = if written.iter().any(|p| p.chars().any(char::is_control)) {
+            vec![rel_of(root, &scripts)]
+        } else {
+            written.clone()
         };
-        let paths: Vec<&str> = std::iter::once(rel_path.as_str())
+        let paths: Vec<&str> = made_box
+            .iter()
+            .map(|(box_rel, _)| box_rel.as_str())
+            .chain(std::iter::once(rel_path.as_str()))
             .chain(commit_files.iter().map(String::as_str))
             .chain(also_commit.iter().map(String::as_str))
             .collect();
+        let what = if address.box_key == address.collection {
+            "box"
+        } else {
+            "collection"
+        };
         let (add, commit) = commit_commands(
             root,
             from_root,
             &paths,
-            &format!("docs(trackers): the box {key}, made from the template {name}"),
+            &format!("docs(trackers): the {what} {target}, made from the template {name}"),
         );
-        let copy_line = match bundle_dir(root, key) {
-            Some(scripts) if !verbs.is_empty() => format!(
+        let box_line = match made_box {
+            Some((box_rel, title)) => format!(
+                "made the box {} (title {title:?}); change its title in {box_rel}\n",
+                address.box_key
+            ),
+            None => String::new(),
+        };
+        let copy_line = if verbs.is_empty() {
+            String::new()
+        } else {
+            format!(
                 "copied:     {} {} and their tests to {}/\n",
                 if verbs.len() == 1 { "verb" } else { "verbs" },
                 verbs
@@ -989,21 +1110,22 @@ fn render_made(made: &Made, cwd: &Path, json: bool) -> Outcome {
                     .collect::<Vec<_>>()
                     .join(", "),
                 rel_of(root, &scripts)
-            ),
-            _ => String::new(),
+            )
         };
         format!(
             concat!(
                 "created {rel} from template {name}\n",
+                "{box_line}",
                 "{copy}",
-                "open it:    codescout box {key}\n",
+                "open it:    codescout box {target}\n",
                 "commit it:  {add}\n",
                 "            {commit}\n",
             ),
             rel = rel_path,
+            box_line = box_line,
             copy = copy_line,
             name = name,
-            key = key,
+            target = target,
             add = add,
             commit = commit,
         )
@@ -1117,7 +1239,7 @@ mod tests {
             exit_when: None,
         };
         let (key, v) = door_input(&worklog(), &args).unwrap();
-        assert_eq!(key, "my-stream");
+        assert_eq!(key.to_string(), "my-stream/my-stream");
         assert_eq!(v["action"], "create");
         assert_eq!(v["kind"], "collection");
         assert_eq!(v["rel_path"], "docs/boxes/my-stream/my-stream/readme.md");
@@ -1130,16 +1252,16 @@ mod tests {
         assert!(v["body"].as_str().unwrap().starts_with("# My stream\n"));
     }
     #[test]
-    #[ignore = "needs Task 7 (box new makes a collection at an address)"]
     fn door_input_of_issues_makes_the_bugs_box_path() {
         let issues = templates::builtin()
             .into_iter()
             .find(|t| t.name == "issues")
             .expect("the built-in issues template");
         let (key, v) = door_input(&issues, &args_of(Some("bugs"), "Bugs")).unwrap();
-        assert_eq!(key, "bugs");
+        assert_eq!(key.to_string(), "bugs/bugs");
         assert_eq!(v["kind"], "collection");
-        assert_eq!(v["rel_path"], "docs/trackers/ledgers/bugs/readme.md");
+        assert_eq!(v["rel_path"], "docs/boxes/bugs/bugs/readme.md");
+        assert_eq!(v["extra"]["lifetime"], "ledger");
         assert_eq!(v["extra"]["template"], "issues");
         assert!(v["extra"].get("exit_when").is_none());
         assert!(v["body"].as_str().unwrap().starts_with("# Bugs\n"));
@@ -1399,11 +1521,29 @@ mod tests {
         ledger.lifetime = Lifetime::Ledger;
         ledger.singleton = true;
         ledger.extra.remove("exit_when");
-        assert_eq!(door_input(&ledger, &no_key).unwrap().0, "notes");
         assert_eq!(
-            door_input(&ledger, &args_of(Some("notes"), "T")).unwrap().0,
-            "notes"
+            door_input(&ledger, &no_key).unwrap().0.to_string(),
+            "notes/notes"
         );
+        assert_eq!(
+            door_input(&ledger, &args_of(Some("notes"), "T"))
+                .unwrap()
+                .0
+                .to_string(),
+            "notes/notes"
+        );
+        // The address of the one collection is the same make.
+        assert_eq!(
+            door_input(&ledger, &args_of(Some("notes/notes"), "T"))
+                .unwrap()
+                .0
+                .to_string(),
+            "notes/notes"
+        );
+        for other in ["other", "work/notes", "notes/other"] {
+            let err = door_input(&ledger, &args_of(Some(other), "T")).unwrap_err();
+            assert!(err.contains("makes one box"), "{other}: {err}");
+        }
         let other = args_of(Some("other"), "T");
         assert!(door_input(&ledger, &other).unwrap_err().contains("notes"));
         let with_exit = NewArgs {
@@ -1490,7 +1630,7 @@ mod tests {
     fn copy_bundle_writes_the_files_and_undo_removes_them_and_the_folders_it_made() {
         let dir = tempfile::tempdir().unwrap();
         let t = with_files(&["note.py", "tests/test_note.py"]);
-        let copied = copy_bundle(dir.path(), "recon", &t).unwrap();
+        let copied = copy_bundle(dir.path(), &recon(), &t).unwrap();
         let scripts = dir.path().join(".codescout/box/scripts/recon/recon");
         assert_eq!(
             std::fs::read(scripts.join("note.py")).unwrap(),
@@ -1516,14 +1656,14 @@ mod tests {
         std::fs::create_dir_all(&scripts).unwrap();
         std::fs::write(scripts.join("keep.py"), "keep").unwrap();
         let t = with_files(&["note.py", "tests/test_note.py"]);
-        let copied = copy_bundle(dir.path(), "recon", &t).unwrap();
+        let copied = copy_bundle(dir.path(), &recon(), &t).unwrap();
         assert_eq!(copied.dirs, [scripts.join("tests")]);
         copied.undo();
         assert_eq!(std::fs::read(scripts.join("keep.py")).unwrap(), b"keep");
         assert!(!scripts.join("note.py").exists() && !scripts.join("tests").exists());
         // A folder the make made that another file entered since is not removed.
         let t = with_files(&["tests/test_x.py"]);
-        let copied = copy_bundle(dir.path(), "recon", &t).unwrap();
+        let copied = copy_bundle(dir.path(), &recon(), &t).unwrap();
         std::fs::write(scripts.join("tests/other.py"), "other").unwrap();
         copied.undo();
         assert!(scripts.join("tests/other.py").is_file());
@@ -1538,7 +1678,7 @@ mod tests {
         // A file stands where the folder `tests` must go: the second file cannot be written.
         std::fs::write(scripts.join("tests"), "a file").unwrap();
         let t = with_files(&["note.py", "tests/test_note.py"]);
-        let err = copy_bundle(dir.path(), "recon", &t).unwrap_err();
+        let err = copy_bundle(dir.path(), &recon(), &t).unwrap_err();
         assert!(err.contains("; ") && !err.contains('\n'), "{err}");
         assert!(
             !scripts.join("note.py").exists(),
@@ -1553,7 +1693,7 @@ mod tests {
         let scripts = dir.path().join(".codescout/box/scripts/recon/recon");
         std::fs::create_dir_all(&scripts).unwrap();
         std::fs::write(scripts.join("note.py"), "mine").unwrap();
-        let err = copy_bundle(dir.path(), "recon", &with_files(&["note.py"])).unwrap_err();
+        let err = copy_bundle(dir.path(), &recon(), &with_files(&["note.py"])).unwrap_err();
         assert!(err.contains("note.py"), "{err}");
         assert_eq!(std::fs::read(scripts.join("note.py")).unwrap(), b"mine");
     }
@@ -1562,20 +1702,16 @@ mod tests {
     fn the_destinations_are_checked_before_anything_is_written() {
         let dir = tempfile::tempdir().unwrap();
         let t = with_files(&["note.py", "tests/test_note.py"]);
-        assert!(check_destinations(dir.path(), "recon", &t).is_ok());
+        assert!(check_destinations(dir.path(), &recon(), &t).is_ok());
         let scripts = dir.path().join(".codescout/box/scripts/recon/recon");
         std::fs::create_dir_all(scripts.join("tests")).unwrap();
         std::fs::write(scripts.join("tests/test_note.py"), "mine").unwrap();
-        let err = check_destinations(dir.path(), "recon", &t).unwrap_err();
+        let err = check_destinations(dir.path(), &recon(), &t).unwrap_err();
         assert!(
             err.contains(".codescout/box/scripts/recon/recon/tests/test_note.py")
                 && err.contains("; "),
             "{err}"
         );
-        // A key that is no key is refused before a path is built from it.
-        let err = check_destinations(dir.path(), "../out", &t).unwrap_err();
-        assert!(err.contains("not a key") && err.contains("; "), "{err}");
-        assert!(check_destinations(dir.path(), "../out", &worklog()).is_ok());
     }
 
     #[test]
@@ -1659,7 +1795,7 @@ mod tests {
                 let link = repo.path().join(link_rel);
                 std::fs::create_dir_all(link.parent().unwrap()).unwrap();
                 symlink(&target, &link).unwrap();
-                let err = check_destinations(repo.path(), "recon", &t).unwrap_err();
+                let err = check_destinations(repo.path(), &recon(), &t).unwrap_err();
                 assert!(
                     err.contains(&format!("{link_rel} is a link"))
                         && err.contains("; replace the link with the folder itself")
@@ -1673,25 +1809,74 @@ mod tests {
         let repo = tempfile::tempdir().unwrap();
         std::fs::create_dir_all(repo.path().join(".codescout/box/scripts/recon/recon/tests"))
             .unwrap();
-        assert!(check_destinations(repo.path(), "recon", &t).is_ok());
+        assert!(check_destinations(repo.path(), &recon(), &t).is_ok());
     }
 
     #[test]
-    fn a_box_folder_that_holds_anything_is_refused_and_an_empty_or_absent_one_is_not() {
+    fn a_collection_folder_that_holds_anything_is_refused_and_an_empty_or_absent_one_is_not() {
         let dir = tempfile::tempdir().unwrap();
-        let rel = "docs/trackers/streams/recon/readme.md";
-        let t = with_files(&["note.py", "tests/test_note.py"]);
-        assert!(check_box_is_free(dir.path(), "recon", rel, &t).is_ok());
-        let folder = dir.path().join("docs/trackers/streams/recon");
+        let address = at("work/recon");
+        assert!(check_box_is_free(dir.path(), &address).is_ok());
+        let folder = dir.path().join("docs/boxes/work/recon");
         std::fs::create_dir_all(&folder).unwrap();
-        assert!(check_box_is_free(dir.path(), "recon", rel, &t).is_ok());
+        assert!(check_box_is_free(dir.path(), &address).is_ok());
+        // Another collection of the box is no reason.
+        std::fs::create_dir_all(dir.path().join("docs/boxes/work/other")).unwrap();
+        std::fs::write(dir.path().join("docs/boxes/work/other/readme.md"), "x").unwrap();
+        assert!(check_box_is_free(dir.path(), &address).is_ok());
         std::fs::write(folder.join("readme.md"), "x").unwrap();
-        let err = check_box_is_free(dir.path(), "recon", rel, &t).unwrap_err();
-        assert!(
-            err.starts_with("the box recon exists") && err.ends_with("; give another key"),
-            "{err}"
+        let err = check_box_is_free(dir.path(), &address).unwrap_err();
+        assert_eq!(
+            err,
+            "the collection work/recon exists (docs/boxes/work/recon holds files); give another name"
         );
-        // A template with no files leaves the answer to the door.
-        assert!(check_box_is_free(dir.path(), "recon", rel, &worklog()).is_ok());
+    }
+
+    fn at(address: &str) -> Address {
+        address_of(address).unwrap()
+    }
+
+    fn recon() -> Address {
+        at("recon")
+    }
+
+    // mutation: read an address as a bare name, or a bare name as a box without a collection.
+    #[test]
+    fn door_input_of_an_address_makes_that_collection() {
+        let (address, v) = door_input(&worklog(), &args_of(Some("work/notes"), "Notes")).unwrap();
+        assert_eq!(address.to_string(), "work/notes");
+        assert_eq!(v["rel_path"], "docs/boxes/work/notes/readme.md");
+        assert_eq!(v["extra"]["lifetime"], "stream");
+        assert_eq!(target_of(&address), "work/notes");
+        assert_eq!(target_of(&recon()), "recon");
+        // A reserved word is refused as a box name; a collection may take it, the address tells
+        // it apart.
+        let err = door_input(&worklog(), &args_of(Some("new/notes"), "T")).unwrap_err();
+        assert!(err.contains("\"new\" is reserved"), "{err}");
+        assert!(door_input(&worklog(), &args_of(Some("work/new"), "T")).is_ok());
+        // A target that is neither a name nor an address is refused before a path is built from it.
+        for bad in ["../out", "a/b/c", "Bad_Key", "a/", "/a", "a//b"] {
+            let err = door_input(&worklog(), &args_of(Some(bad), "T")).unwrap_err();
+            assert!(
+                err.starts_with(&format!(
+                    "{bad:?} is not a key or an address <box>/<collection>; "
+                )),
+                "{bad}: {err}"
+            );
+        }
+    }
+
+    #[test]
+    fn a_new_box_is_titled_by_its_key_and_written_through_the_door() {
+        assert_eq!(box_title("work"), "Work");
+        assert_eq!(box_title("my-stream"), "My-stream");
+        assert_eq!(box_title("9lives"), "9lives");
+        let (rel, title, v) = box_door_input("work");
+        assert_eq!(rel, "docs/boxes/work/readme.md");
+        assert_eq!(title, "Work");
+        assert_eq!(
+            v,
+            json!({"action": "create", "kind": "box", "rel_path": rel, "title": "Work", "body": "# Work\n"})
+        );
     }
 }

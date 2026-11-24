@@ -390,11 +390,13 @@ fn render_candidates(found: &[Candidate]) -> String {
             c.entries.join(", ")
         ));
     }
-    text.push_str(
-        "to grow a box: make it with codescout box new <template> <key> --title <title>, and add the line **Grown from:** [[runtime]] to its readme\n\
-         to move an entry into it: codescout box promote <entry> --to <key>\n\
+    // The root ledger's readme key, `<box>-<collection>`, is what a `[[...]]` citation of it names.
+    let grown_from = ROOT_LEDGER.replace('/', "-");
+    text.push_str(&format!(
+        "to grow a box: make it with codescout box new <template> <box>/<collection> --title <title>, and add the line **Grown from:** [[{grown_from}]] to its readme\n\
+         to move an entry into it: codescout box promote <entry> --to <box>/<collection>\n\
          to reject a candidate: file a `decision` entry with `not_a_box: <topic>` and a `topics` value\n",
-    );
+    ));
     text
 }
 
@@ -1047,16 +1049,20 @@ mod tests {
             "{text}"
         );
         assert!(
-            text.contains("codescout box new <template> <key> --title <title>"),
+            text.contains("codescout box new <template> <box>/<collection> --title <title>"),
             "{text}"
         );
-        assert!(text.contains("**Grown from:** [[runtime]]"), "{text}");
+        // The root ledger's readme key: `[[runtime]]` names the box readme.
+        assert!(
+            text.contains("**Grown from:** [[runtime-runtime]]"),
+            "{text}"
+        );
         assert!(
             text.contains("`decision` entry with `not_a_box: <topic>` and a `topics` value"),
             "{text}"
         );
         assert!(
-            text.contains("codescout box promote <entry> --to <key>"),
+            text.contains("codescout box promote <entry> --to <box>/<collection>"),
             "{text}"
         );
         assert!(render_candidates(&[]).is_empty());

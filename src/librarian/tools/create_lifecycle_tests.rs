@@ -224,7 +224,6 @@ async fn a_lifecycle_entry_create_on_the_derived_path_lists_nothing_and_drops_id
 /// create still lists nothing. Entries are ignored by a name pattern here (the readme is listed),
 /// the collection by its folder.
 #[tokio::test]
-#[ignore = "needs Task 7 (a collection is created at an address)"]
 async fn a_lifecycle_create_into_a_folder_git_ignores_keeps_id_and_lists_nothing() {
     use crate::librarian::derived::testkit::opted_in;
     use crate::librarian::lifecycle::scan::{key_listings_of, list_checkout_paths};
@@ -259,7 +258,7 @@ async fn a_lifecycle_create_into_a_folder_git_ignores_keeps_id_and_lists_nothing
         "an entry create lists nothing"
     );
 
-    let (_tmp, root) = opted_in(&[("docs/trackers/ledgers/.gitignore", "frictions/\n")]);
+    let (_tmp, root) = opted_in(&[("docs/boxes/.gitignore", "work/frictions/\n")]);
     let ctx = derived_ctx(plain(&root), &[]);
     let listed = key_listings_of(&root);
     let v = call(&ctx, new_ledger(ledger_schema())).await.unwrap();
@@ -397,9 +396,10 @@ async fn a_key_equal_to_a_docs_issues_stem_is_refused() {
 }
 
 #[tokio::test]
-#[ignore = "needs Task 7 (a collection is created at an address)"]
 async fn a_key_equal_to_another_collections_readme_folder_is_refused() {
-    let other = "docs/boxes/pick-x/pick-x/readme.md";
+    // The readme of `pick/x` holds the key `pick-x` (`<box>-<collection>`), the key the title
+    // `Pick X` gives an entry of a named ledger.
+    let other = "docs/boxes/pick/x/readme.md";
     let tmp = checkout(&[(README, NAMED_LEDGER), (other, STREAM)]);
     let ctx = mk_ctx(tmp.path());
 
@@ -490,7 +490,6 @@ fn a_malformed_entry_call_is_refused_by_preflight_with_its_own_error() {
 }
 
 #[tokio::test]
-#[ignore = "needs Task 7 (a collection is created at an address)"]
 async fn an_unknown_collection_names_the_remedy() {
     let tmp = checkout(&[(README, &ledger())]);
     let ctx = mk_ctx(tmp.path());
@@ -501,7 +500,7 @@ async fn an_unknown_collection_names_the_remedy() {
 
     assert!(text.contains("\"nope\""), "{text}");
     assert!(
-        text.contains("pass the key of an existing collection"),
+        text.contains("pass the address or the name of an existing collection"),
         "{text}"
     );
     assert_nothing_written(tmp.path(), &ctx);
@@ -602,8 +601,8 @@ const DOC_SURFACE_BEFORE_COLLECTION: usize = 19_512;
 // Collection mode: `kind: "collection"` and a `rel_path` make a collection readme.
 // ---------------------------------------------------------------------------------------------
 
-const NEW_DIR: &str = "docs/trackers/ledgers/frictions";
-const NEW_README: &str = "docs/trackers/ledgers/frictions/readme.md";
+const NEW_DIR: &str = "docs/boxes/work/frictions";
+const NEW_README: &str = "docs/boxes/work/frictions/readme.md";
 
 /// The schema keys of a valid ledger.
 fn ledger_schema() -> Value {
@@ -641,7 +640,6 @@ fn assert_one_remedy(text: &str) {
 }
 
 #[tokio::test]
-#[ignore = "needs Task 7 (a collection is created at an address)"]
 async fn creates_a_ledger_collection_that_load_collection_reads() {
     use crate::librarian::lifecycle::collection::load_collection_dir;
     let tmp = checkout(&[]);
@@ -658,10 +656,9 @@ async fn creates_a_ledger_collection_that_load_collection_reads() {
     );
     assert_eq!(v["key"], json!("frictions"));
     // A collection readme names its own collection, as an entry does: the key keeps the flat-tracker
-    // guide sections, which describe augmentations and prefix ledgers, from matching a path under
-    // `docs/trackers/` that is not a flat tracker (measured on 2026-11-20: without it a create of a
-    // readme injected four sections of `tracker-conventions` that tell the reader to declare a
-    // ledger and attach an augmentation).
+    // guide sections, which describe augmentations and prefix ledgers, from matching a collection
+    // readme (measured on 2026-11-20: without it a create of a readme injected four sections of
+    // `tracker-conventions` that tell the reader to declare a ledger and attach an augmentation).
     assert_eq!(v["collection"], json!("frictions"));
     assert!(!crate::util::librarian_response::names_path_containing(
         &v,
@@ -691,7 +688,6 @@ async fn creates_a_ledger_collection_that_load_collection_reads() {
 /// (E4c2-R6): the readme's result is `{key, rel_path, collection}`, the entry made in it at once names its
 /// path by `rel_path` and not `abs_path`, and neither call asks `key_holders_in_checkout`.
 #[tokio::test]
-#[ignore = "needs Task 7 (a collection is created at an address)"]
 async fn creates_a_ledger_collection_that_load_collection_reads_on_the_derived_path() {
     use crate::librarian::derived::testkit::opted_in;
     use crate::librarian::lifecycle::collection::load_collection_dir;
@@ -708,8 +704,7 @@ async fn creates_a_ledger_collection_that_load_collection_reads_on_the_derived_p
     assert_eq!(keys, ["collection", "key", "rel_path"], "{v}");
     assert_eq!(v["key"], json!("frictions"));
     assert_eq!(v["rel_path"], json!(NEW_README));
-    // As on the legacy path: the readme names its own collection, so its `rel_path` under
-    // `docs/trackers/` does not route the flat-tracker guide sections to it.
+    // As on the legacy path: the readme names its own collection.
     assert_eq!(v["collection"], json!("frictions"));
     assert!(!crate::util::librarian_response::names_path_containing(
         &v,
@@ -747,7 +742,6 @@ async fn creates_a_ledger_collection_that_load_collection_reads_on_the_derived_p
 }
 
 #[tokio::test]
-#[ignore = "needs Task 7 (a collection is created at an address)"]
 async fn a_collection_create_accepts_hot_cap() {
     use crate::librarian::lifecycle::collection::load_collection_dir;
     let tmp = checkout(&[]);
@@ -765,11 +759,10 @@ async fn a_collection_create_accepts_hot_cap() {
 /// the canonical path: the row's id and `abs_path` are the ones a reindex of the file gives, so
 /// no second row is ever made for it.
 #[tokio::test]
-#[ignore = "needs Task 7 (a collection is created at an address)"]
 async fn a_non_canonical_rel_path_writes_and_catalogues_the_canonical_path() {
     for spelled in [
-        "docs/./trackers/ledgers/frictions/readme.md",
-        "docs/trackers//ledgers/frictions/readme.md",
+        "docs/./boxes/work/frictions/readme.md",
+        "docs/boxes//work/frictions/readme.md",
     ] {
         let tmp = checkout(&[]);
         let ctx = mk_ctx(tmp.path());
@@ -796,7 +789,6 @@ async fn a_non_canonical_rel_path_writes_and_catalogues_the_canonical_path() {
 }
 
 #[tokio::test]
-#[ignore = "needs Task 7 (a collection is created at an address)"]
 async fn the_readme_has_kind_collection_and_no_id() {
     let tmp = checkout(&[]);
     let ctx = mk_ctx(tmp.path());
@@ -839,7 +831,6 @@ async fn a_stream_without_exit_when_is_refused_and_writes_nothing() {
 }
 
 #[tokio::test]
-#[ignore = "needs Task 7 (a collection is created at an address)"]
 async fn an_unknown_status_class_is_refused() {
     let tmp = checkout(&[]);
     let ctx = mk_ctx(tmp.path());
@@ -854,7 +845,6 @@ async fn an_unknown_status_class_is_refused() {
 }
 
 #[tokio::test]
-#[ignore = "needs Task 7 (a collection is created at an address)"]
 async fn several_schema_problems_are_joined_into_one_text() {
     let tmp = checkout(&[]);
     let ctx = mk_ctx(tmp.path());
@@ -888,25 +878,6 @@ async fn a_nested_path_is_refused() {
 }
 
 #[tokio::test]
-async fn an_archive_path_is_refused() {
-    let tmp = checkout(&[]);
-    let ctx = mk_ctx(tmp.path());
-    for rel in [
-        "docs/trackers/ledgers/archive/frictions/readme.md",
-        "docs/trackers/ledgers/archive/readme.md",
-    ] {
-        let text = refusal(&ctx, collection_at(rel, ledger_schema())).await;
-        assert!(text.contains("archive"), "{text}");
-        assert_one_remedy(&text);
-        assert_no_collection_written(
-            tmp.path(),
-            &ctx,
-            &["docs/trackers/ledgers/archive", NEW_DIR],
-        );
-    }
-}
-
-#[tokio::test]
 async fn a_folder_that_already_holds_files_is_refused() {
     let notes = format!("{NEW_DIR}/notes.md");
     let tmp = checkout(&[(&notes, "# Notes\n")]);
@@ -925,7 +896,6 @@ async fn a_folder_that_already_holds_files_is_refused() {
 }
 
 #[tokio::test]
-#[ignore = "needs Task 7 (a collection is created at an address)"]
 async fn an_empty_existing_folder_takes_the_collection() {
     let tmp = checkout(&[]);
     std::fs::create_dir_all(tmp.path().join(NEW_DIR)).unwrap();
@@ -937,27 +907,133 @@ async fn an_empty_existing_folder_takes_the_collection() {
 }
 
 #[tokio::test]
-async fn a_path_outside_the_lifecycle_folders_is_refused() {
+async fn a_path_that_is_not_a_collection_readme_is_refused() {
     let tmp = checkout(&[]);
     let ctx = mk_ctx(tmp.path());
     for (rel, dir) in [
-        (
-            "docs/trackers/misc/frictions/readme.md",
-            "docs/trackers/misc",
-        ),
+        // The old layout is no place for a collection.
+        ("docs/trackers/ledgers/frictions/readme.md", "docs/trackers"),
         ("docs/frictions/readme.md", "docs/frictions"),
-        (
-            "docs/trackers/frictions/readme.md",
-            "docs/trackers/frictions",
-        ),
-        ("docs/trackers/ledgers/readme.md", "docs/trackers/ledgers"),
-        ("docs/trackers/ledgers/Bad_Name/readme.md", "docs/trackers"),
+        ("docs/boxes/readme.md", "docs/boxes"),
+        // A box readme is made with kind "box".
+        ("docs/boxes/work/readme.md", "docs/boxes/work"),
+        ("docs/boxes/Bad_Name/frictions/readme.md", "docs/boxes"),
+        ("docs/boxes/work/Bad_Name/readme.md", "docs/boxes"),
     ] {
         let text = refusal(&ctx, collection_at(rel, ledger_schema())).await;
         assert!(text.contains(rel), "{text}");
+        assert!(text.contains(READMES_AT), "{text}");
         assert_one_remedy(&text);
         assert_no_collection_written(tmp.path(), &ctx, &[dir]);
     }
+}
+
+// ---------------------------------------------------------------------------------------------
+// Box mode: `kind: "box"` and a `rel_path` make a box readme.
+// ---------------------------------------------------------------------------------------------
+
+const READMES_AT: &str = "docs/boxes/<box>/<collection>/readme.md";
+const BOX_README: &str = "docs/boxes/work/readme.md";
+
+fn new_box(extra: Value) -> Value {
+    json!({"repo": "r", "kind": "box", "rel_path": BOX_README, "title": "Work", "extra": extra})
+}
+
+// mutation: render the box readme with an id, another kind or no summary; skip the key check; set
+// another catalog kind.
+#[tokio::test]
+async fn creates_a_box_readme_that_the_box_tree_reads() {
+    use crate::librarian::identity::key::Key;
+    use crate::librarian::lifecycle::box_folder::parse_box_readme;
+    let tmp = checkout(&[]);
+    let ctx = mk_ctx(tmp.path());
+
+    let v = call(&ctx, new_box(json!({"summary": "What we do."})))
+        .await
+        .unwrap();
+
+    assert_eq!(v["key"], json!("work"), "{v}");
+    assert_eq!(v["box"], json!("work"), "{v}");
+    assert!(v["abs_path"].as_str().unwrap().ends_with(BOX_README), "{v}");
+    let text = std::fs::read_to_string(tmp.path().join(BOX_README)).unwrap();
+    let parsed = parse_box_readme(Key::parse("work").unwrap(), &text)
+        .unwrap_or_else(|e| panic!("{e}: {text}"));
+    assert_eq!(parsed.title, "Work");
+    assert_eq!(parsed.summary.as_deref(), Some("What we do."));
+    assert!(!text.contains("\nid:"), "{text}");
+    let row = artifact::get(&ctx.catalog.lock(), v["id"].as_str().unwrap())
+        .unwrap()
+        .unwrap();
+    assert_eq!(row.kind, "box");
+    assert_eq!(row.title.as_deref(), Some("Work"));
+}
+
+/// The box key is checked against every key of the checkout, as a collection's is.
+#[tokio::test]
+async fn a_box_key_another_document_holds_is_refused() {
+    let held = "docs/notes/work.md";
+    let tmp = checkout(&[(held, "# Work\n")]);
+    let ctx = mk_ctx(tmp.path());
+
+    let text = refusal(&ctx, new_box(json!({}))).await;
+
+    assert!(text.contains(held), "names the holder: {text}");
+    assert!(text.contains(BOX_README), "names the new path: {text}");
+    assert_one_remedy(&text);
+    assert!(!tmp.path().join(BOX_README).exists());
+    assert_eq!(artifact_count(&ctx), 0);
+}
+
+#[tokio::test]
+async fn a_box_call_refuses_what_a_box_readme_has_no_place_for() {
+    let tmp = checkout(&[]);
+    let ctx = mk_ctx(tmp.path());
+    let at = |rel: &str| {
+        let mut args = new_box(json!({}));
+        args["rel_path"] = json!(rel);
+        args
+    };
+    for (args, says) in [
+        (at(NEW_README), NEW_README),
+        (at("docs/boxes/Bad_Name/readme.md"), "Bad_Name"),
+        (at("docs/work/readme.md"), "docs/boxes/<box>/readme.md"),
+        (new_box(json!({"lifetime": "ledger"})), "lifetime"),
+        (new_box(json!({"summary": "two\nlines"})), "summary"),
+        (new_box(json!({"summary": ["a"]})), "summary"),
+    ] {
+        let text = refusal(&ctx, args.clone()).await;
+        assert!(text.contains(says), "{args} -> {text}");
+        assert_one_remedy(&text);
+    }
+    assert_eq!(artifact_count(&ctx), 0);
+    assert!(!tmp.path().join("docs").exists());
+    // `body` is optional, and a call with no title is refused before anything is read.
+    let pre = format!(
+        "{:#}",
+        preflight(&json!({"action": "create", "kind": "box", "rel_path": BOX_README})).unwrap_err()
+    );
+    assert!(
+        pre.contains("`title`") && !pre.contains("missing field"),
+        "{pre}"
+    );
+}
+
+/// A box that has a readme keeps it: the call is refused and the file is unchanged.
+#[tokio::test]
+async fn a_box_that_has_a_readme_is_refused() {
+    let mine = "---\nkind: box\ntitle: Mine\n---\n";
+    let tmp = checkout(&[("docs/boxes/work/README.md", mine)]);
+    let ctx = mk_ctx(tmp.path());
+
+    let text = refusal(&ctx, new_box(json!({}))).await;
+
+    assert!(text.contains("readme already"), "{text}");
+    assert_one_remedy(&text);
+    assert!(!tmp.path().join(BOX_README).exists());
+    assert_eq!(
+        std::fs::read_to_string(tmp.path().join("docs/boxes/work/README.md")).unwrap(),
+        mine
+    );
 }
 
 #[tokio::test]
@@ -968,7 +1044,7 @@ async fn a_path_with_a_parent_component_is_refused() {
     let text = refusal(
         &ctx,
         collection_at(
-            "docs/trackers/ledgers/../ledgers/frictions/readme.md",
+            "docs/boxes/work/../work/frictions/readme.md",
             ledger_schema(),
         ),
     )
@@ -979,9 +1055,8 @@ async fn a_path_with_a_parent_component_is_refused() {
 }
 
 #[tokio::test]
-#[ignore = "needs Task 7 (a collection is created at an address)"]
 async fn a_readme_key_equal_to_an_existing_stem_is_refused() {
-    let issue = "docs/issues/frictions.md";
+    let issue = "docs/issues/work-frictions.md";
     let tmp = checkout(&[(issue, "# BUG: x\n")]);
     let ctx = mk_ctx(tmp.path());
 
@@ -994,12 +1069,11 @@ async fn a_readme_key_equal_to_an_existing_stem_is_refused() {
 }
 
 const KEY_SPACE: &str = ".codescout/key-space.toml";
-const TEMPLATE_FILE: &str = ".codescout/box/templates/frictions.md";
+const TEMPLATE_FILE: &str = ".codescout/box/templates/work-frictions.md";
 
 /// A path under an excluded subtree holds no key (`.codescout/key-space.toml`, the rule the key gate
 /// reads), so a collection may take the stem of a template file.
 #[tokio::test]
-#[ignore = "needs Task 7 (a collection is created at an address)"]
 async fn a_key_equal_to_a_stem_under_an_excluded_subtree_is_allowed() {
     let tmp = checkout(&[
         (KEY_SPACE, "exclude = [\".codescout/box/templates\"]\n"),
@@ -1015,9 +1089,8 @@ async fn a_key_equal_to_a_stem_under_an_excluded_subtree_is_allowed() {
 
 /// The exclusion is by subtree: the same stem anywhere else still holds the key.
 #[tokio::test]
-#[ignore = "needs Task 7 (a collection is created at an address)"]
 async fn the_same_stem_outside_the_excluded_subtree_is_still_refused() {
-    let other = "docs/notes/frictions.md";
+    let other = "docs/notes/work-frictions.md";
     let tmp = checkout(&[
         (KEY_SPACE, "exclude = [\".codescout/box/templates\"]\n"),
         (TEMPLATE_FILE, "---\nlifetime: ledger\n---\n"),
@@ -1034,7 +1107,6 @@ async fn the_same_stem_outside_the_excluded_subtree_is_still_refused() {
 
 /// With no `key-space.toml` nothing is outside the key space: the template file holds its key.
 #[tokio::test]
-#[ignore = "needs Task 7 (a collection is created at an address)"]
 async fn without_a_key_space_file_a_template_stem_still_holds_its_key() {
     let tmp = checkout(&[(TEMPLATE_FILE, "---\nlifetime: ledger\n---\n")]);
     let ctx = mk_ctx(tmp.path());
@@ -1051,7 +1123,6 @@ async fn without_a_key_space_file_a_template_stem_still_holds_its_key() {
 /// document holding the key, the create goes through, so a half-edited file of a peer does not
 /// stop every create in a shared checkout.
 #[tokio::test]
-#[ignore = "needs Task 7 (a collection is created at an address)"]
 async fn a_malformed_key_space_file_with_no_holder_does_not_stop_a_create() {
     let tmp = checkout(&[(KEY_SPACE, "exclude = [\n")]);
     let ctx = mk_ctx(tmp.path());
@@ -1064,7 +1135,6 @@ async fn a_malformed_key_space_file_with_no_holder_does_not_stop_a_create() {
 /// With the same malformed file, a path the valid file would exclude counts as a holder, so the
 /// door refuses. The refusal names the holder and the file that could not be read.
 #[tokio::test]
-#[ignore = "needs Task 7 (a collection is created at an address)"]
 async fn a_malformed_key_space_file_names_itself_when_a_holder_stops_the_create() {
     let tmp = checkout(&[
         (KEY_SPACE, "exclude = [\n"),
@@ -1079,20 +1149,6 @@ async fn a_malformed_key_space_file_names_itself_when_a_holder_stops_the_create(
         text.contains(KEY_SPACE),
         "names the unreadable file: {text}"
     );
-    assert_one_remedy(&text);
-    assert_no_collection_written(tmp.path(), &ctx, &[NEW_DIR]);
-}
-
-#[tokio::test]
-#[ignore = "needs Task 7 (a collection is created at an address)"]
-async fn an_archived_collection_blocks_a_live_one_with_its_key() {
-    let archived = "docs/trackers/ledgers/archive/frictions/readme.md";
-    let tmp = checkout(&[(archived, "---\ntitle: Old\n---\n")]);
-    let ctx = mk_ctx(tmp.path());
-
-    let text = refusal(&ctx, new_ledger(ledger_schema())).await;
-
-    assert!(text.contains(archived), "{text}");
     assert_one_remedy(&text);
     assert_no_collection_written(tmp.path(), &ctx, &[NEW_DIR]);
 }
@@ -1177,7 +1233,6 @@ fn a_collection_call_without_rel_path_or_title_is_refused_by_preflight() {
 }
 
 #[tokio::test]
-#[ignore = "needs Task 7 (a collection is created at an address)"]
 async fn a_collection_create_obeys_requirements_toml() {
     let tmp = checkout(&[(
         ".codescout/requirements.toml",
@@ -1192,7 +1247,6 @@ async fn a_collection_create_obeys_requirements_toml() {
 }
 
 #[tokio::test]
-#[ignore = "needs Task 7 (a collection is created at an address)"]
 async fn a_root_below_the_git_top_level_refuses_a_collection() {
     let tmp = checkout(&[]);
     let sub = tmp.path().join("sub");
@@ -1224,7 +1278,6 @@ async fn a_collection_with_tags_is_refused_and_names_doc_update() {
 /// The remedy the tags refusal names works: `doc(update)` on a created collection's readme sets
 /// the tags in the file and in the row, and the readme still loads as the same collection.
 #[tokio::test]
-#[ignore = "needs Task 7 (a collection is created at an address)"]
 async fn doc_update_sets_tags_on_a_created_collection() {
     use crate::librarian::lifecycle::collection::load_collection_dir;
     let tmp = checkout(&[]);

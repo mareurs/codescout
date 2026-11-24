@@ -253,11 +253,13 @@ enum Commands {
     /// 1 when the commit step failed.
     ///
     /// `codescout box new` lists the templates (built in, or a folder `.codescout/box/templates/<name>/`
-    /// of the repository); `codescout box new <template> <key> --title "<title>"` makes the box and
-    /// prints the commit line; `<template>` is a name, or the path of a template folder
-    /// (`./recon`), and a name that no template has is read as the folder `./<name>` when it holds
-    /// `readme.md`. `box new` copies the verbs of the template and their tests into
-    /// `.codescout/box/scripts/<key>/<key>/`. `codescout box new -h` prints its usage.
+    /// of the repository); `codescout box new <template> <box>/<collection> --title "<title>"` makes
+    /// the collection, and the box readme when the box has none, and prints the commit line (a
+    /// bare `<name>` is the box and the collection both); `<template>` is a name, or the path of a
+    /// template folder (`./recon`), and a name that no template has is read as the folder
+    /// `./<name>` when it holds `readme.md`. `box new` copies the verbs of the template and their
+    /// tests into `.codescout/box/scripts/<box>/<collection>/`. `codescout box new -h` prints its
+    /// usage.
     ///
     /// `codescout box flush [--session <id>] [--json]` commits the entries this session wrote in
     /// batched boxes (`commit: batched`), in one commit, and the entries of sessions that are gone.
