@@ -89,7 +89,7 @@ Instrument: `git log --since=2026-11-15` on `experiments`, the subject `<box>: <
 - the core verbs `add`, `now`, `edit` and `close`, and the script verbs that run them through `codescout.box.*`, write the file and record the write;
 - the decision verbs `supersede` and `reaffirm` record each file they write, one record per file with the blob read before the door writes it (`Absent` for the new decision of `supersede`). A file in a box that is not batched stays on the printed commit line, and the answer is `PENDING` only when no file is left for that line;
 - `run_and_commit` records each file in `VerbRun.created` of a script verb, in place of `commit_new_entries` (operator decision 4). It records only what the per-run check of `refusal` accepts today, so a script verb's new entries join the batch, and an edit made by a script verb (for example `frictions promote`) does not: that verb keeps printing its commit line;
-- a script verb run in a linked worktree is refused, as the core write verbs are;
+- a script verb run in a linked worktree runs where the write gate is open and records in that worktree's own state folder, as the core write verbs do, and is refused where the gate is closed (amended 2026-11-24, D6);
 - none of them commits, and none prints a commit line. They print one line: `pending: committed at the end of the turn (codescout box flush)`.
 **Context:** the operator wants these two boxes committed, with fewer commits.
 **Alternatives considered:** a separate key such as `commit_batch: turn` (rejected: two keys that can disagree); one global switch per checkout (rejected: the other boxes keep their behaviour).
@@ -145,7 +145,7 @@ The commit subject is `docs(trackers): box flush: <n> entries in <boxes>`; the b
 
 ### D4: the end of a turn runs flush through a companion `Stop` hook
 
-**Decision:** the companion plugin adds `hooks/box-flush-stop.mjs` to `Stop`. It reads `session_id` and `cwd` from the hook input, and takes the main checkout of the git repository at `cwd` as the project root. When a record file of that session, or of a session with the same `pid` (D5), exists under `.codescout/state/batched/`, it runs `codescout box flush --session <id>` with a timeout; otherwise it exits at once without running `codescout`. It never blocks the stop: any failure is logged to `codescout-companion.log` and the hook returns `continue: true`.
+**Decision:** the companion plugin adds `hooks/box-flush-stop.mjs` to `Stop`. It reads `session_id` and `cwd` from the hook input, and looks at every checkout of the git repository at `cwd` (`git worktree list`, the main checkout first: `cwd` is where the session started, not where it wrote). For each checkout whose `.codescout/state/batched/` holds a record file of that session, or of a session with the same `pid` (D5), it runs `codescout box flush --project <checkout> --session <id>`, one after another under one timeout (a checkout not started before the timeout waits for the next turn); when no checkout holds one it exits at once without running `codescout`. (Amended 2026-11-24, D6.) It never blocks the stop: any failure is logged to `codescout-companion.log` and the hook returns `continue: true`.
 
 - The hook keeps `CLAUDE_CODE_SESSION_ID` set to the session's id in the child's environment (unlike `goal-stop-hook.mjs`), so the pre-commit hold check and the `Session-Id` stamp see the session.
 - `flush` is not a session's first box call: it prints no card and writes no first-call row.
@@ -161,7 +161,7 @@ The commit subject is `docs(trackers): box flush: <n> entries in <boxes>`; the b
 **Decision:**
 
 - A write verb batches only when `CLAUDE_CODE_SESSION_ID` is set. In a plain shell, a Codex thread or a script with no session id, `batched` behaves as `new-entries`: `add` commits at once and `now`, `edit` and `close` print the commit line. Nothing then waits for a hook that will not run.
-- Every `codescout box` call (the root view or a box) in the main checkout checks the record files of other sessions. For a session that `SessionRegistry` reports not live, and whose record file has not changed in the last hour, it runs flush for those chains (step 2 of D3). `UnresolvableHere` counts as not live under the same one-hour rule. In a linked worktree the call neither flushes nor sweeps.
+- Every `codescout box` call (the root view or a box) in the main checkout checks the record files of other sessions. For a session that `SessionRegistry` reports not live, and whose record file has not changed in the last hour, it runs flush for those chains (step 2 of D3). `UnresolvableHere` counts as not live under the same one-hour rule. In a linked worktree the call sweeps that worktree's own record folder, and never the main checkout's (amended 2026-11-24, D6).
 - **After `/clear`.** A record can carry the id from before the `/clear` while the `Stop` hook names the new one. Flush for a session also takes the record files whose `pid` equals that session's `pid`, so the same process flushes both ids.
 - The view prints the count of pending records per session and every stuck path (D3, rule 8), so records never pile up unseen.
 
@@ -172,9 +172,9 @@ The commit subject is `docs(trackers): box flush: <n> entries in <boxes>`; the b
 **Revisit-when:** a read verb's commit surprises an operator.
 **Confidence:** medium.
 
-### D6: linked worktrees and holds need no new rule
+### D6: records live in the checkout that wrote them; holds need no new rule
 
-**Decision:** the core write verbs are refused in a linked worktree (part 2), and D1 adds the same refusal for script verbs of a batched box, so record files exist only in the main checkout. A session with a hold keeps its records, because its chains are not eligible (D3); after `hold-publish.sh release` its next flush commits them.
+**Decision (amended 2026-11-24):** a record file lives in the state folder of the checkout that wrote it, the main checkout or a linked worktree, and a flush commits on the branch of the checkout it runs in. A box write in a linked worktree runs where the write gate is open (the checkout opted in to the derived index and the rollback switch is not set), batched or not; with the gate closed it is refused, naming the main checkout. A session with a hold keeps its records, because its chains are not eligible (D3); the hold is a ref of the shared git directory, so every checkout sees it; after `hold-publish.sh release` its next flush commits them. A batched entry belongs to the branch it was written on: it reaches another branch when its branch merges. Plan: `docs/superpowers/plans/2026-11-24-batched-boxes-in-a-linked-worktree.md`; horizon entry `2026-11-23-batched-boxes-write-and-flush-in-a-linked-worktree-records`. The first decision of D6 (core and script verbs refused in a linked worktree, so records existed only in the main checkout) is replaced by this one.
 **Confidence:** high.
 
 ### D7: `residuals` and `frictions` switch to `batched`; the others stay
@@ -205,7 +205,7 @@ The commit subject is `docs(trackers): box flush: <n> entries in <boxes>`; the b
 - A batched entry moved by `close` into `archive/`: after flush the shared index holds neither the old path nor a staged deletion.
 - A recorded entry committed by hand: the next flush drops its records and makes no commit.
 - An entry edited by `edit_file` after its record: flush lists it as stuck, and the next `codescout box` call shows it.
-- `frictions note` in a batched box records its new entry and makes no commit; run in a linked worktree it is refused.
+- `frictions note` in a batched box records its new entry and makes no commit; run in a linked worktree with the write gate open it records in that worktree's own state folder, and where the gate is closed it is refused.
 - Records written under one id, a `Stop` hook with another id and the same `pid`: one flush commits both.
 - The `Stop` hook with no record file exits without running `codescout`.
 

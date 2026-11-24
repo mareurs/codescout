@@ -441,9 +441,11 @@ checkout). `delete` refuses an id whose file is gone.
 this back to the old arm.
 
 Box writes (`add`, `now`, `edit`, `close`, `supersede`, `reaffirm`, `promote`, `end`) also run
-from a linked worktree there, in its own folder, for an unbatched box only. A batched
-box needs the main checkout. An unbatched `commit: new-entries` add made in a
-worktree commits on the worktree's branch.
+from a linked worktree there, in its own folder, whatever the box's `commit` mode. An
+unbatched `commit: new-entries` add made in a worktree commits on the worktree's branch. A
+`commit: batched` box records in that worktree's own state folder
+(`.codescout/state/batched/`), and a flush from the worktree commits on the worktree's
+branch.
 
 ## Archiving / Moving Trackers
 <!-- serves: doc.move, doc.delete -->

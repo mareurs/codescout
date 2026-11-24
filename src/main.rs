@@ -242,7 +242,7 @@ enum Commands {
     /// `git commit` line to run. In a box whose readme says `commit: batched`, all of these
     /// record the write instead and print `pending: committed at the end of the turn`;
     /// `codescout box flush` commits it. `decisions` and `timeline` also run with no key, over every box.
-    /// A box write is refused in a linked git worktree, unless the checkout opted in to the derived index and the box is not batched.
+    /// A box write is refused in a linked git worktree unless the checkout opted in to the derived index.
     /// `codescout box help` prints the card; `codescout box <key> help check` adds the first
     /// docstring line of `check.py`. A verb that is not a core verb runs the script
     /// `.codescout/scripts/<key>/<verb>.py` through `codescout py`; its exit code passes through,

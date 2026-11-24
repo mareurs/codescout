@@ -13,9 +13,9 @@
 //! (`src/cli/boxes/mod.rs`); each verb
 //! takes the project write lock once for every door call of the verb. A root inside a linked git
 //! worktree ([`linked_worktree`]) writes where the write gate is open (the checkout has opted in to
-//! the derived index and the rollback switch is not set) and the box is not batched, in the
-//! worktree's own files; otherwise the verb refuses before it opens anything
-//! ([`worktree_write_refusal`]).
+//! the derived index and the rollback switch is not set), in the worktree's own files, and a
+//! batched box records in the worktree's own state folder; otherwise the verb refuses before it
+//! opens anything ([`worktree_write_refusal`]).
 //!
 //! `now <entry>`, `edit <entry>` and `close <entry> <status>` change an entry that exists. The entry
 //! is named as `show` names it ([`resolve`]: a key, a fragment of a key or of the title; a tie is

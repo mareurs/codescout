@@ -4195,4 +4195,37 @@ mod redesign_invariants {
         // Sentinel: `crate::librarian::INSTRUCTIONS` does not exist. Reintroducing it
         // must remove this test; the no-op test records that intent.
     }
+
+    /// The guides say where a batched box records and flushes in a linked worktree: in that
+    /// worktree's own state folder, on its own branch, for every box whatever its `commit` mode.
+    // mutation: restore "for an unbatched box only" in either guide.
+    #[test]
+    fn the_guides_say_a_batched_box_writes_and_flushes_in_a_linked_worktree() {
+        let flat = |topic: &str| {
+            topic_body(topic)
+                .unwrap()
+                .split_whitespace()
+                .collect::<Vec<_>>()
+                .join(" ")
+        };
+        let librarian = flat("librarian");
+        assert!(
+            librarian
+                .contains("A `commit: batched` box records in that worktree's own state folder"),
+            "the librarian guide says where a batched box records in a worktree"
+        );
+        assert!(
+            !librarian.contains("for an unbatched box only"),
+            "the librarian guide no longer restricts worktree box writes to unbatched boxes"
+        );
+        let runtime = flat("librarian-runtime");
+        assert!(
+            runtime.contains("box writes there too, and a batched box records in that worktree's own state folder"),
+            "the runtime guide says batched boxes write in a worktree"
+        );
+        assert!(
+            !runtime.contains("only for an unbatched box"),
+            "the runtime guide no longer restricts worktree box writes to unbatched boxes"
+        );
+    }
 }

@@ -656,9 +656,10 @@ events, `params`, link rows and the typed actions still write the old catalog. F
 `params`, `commit_refresh` and an entry-prefix claim of `update` are refused; the main checkout
 applies them to the document's existing row and refuses when it has none.
 
-A box write from a linked worktree runs there, in the worktree's own folder, for a box that is
-not batched. A batched box is written only from the main checkout. An unbatched
-`commit: new-entries` add made in a worktree commits on the worktree's branch.
+A box write from a linked worktree runs there, in the worktree's own folder, whatever the box's
+`commit` mode. An unbatched `commit: new-entries` add made in a worktree commits on the
+worktree's branch. A `commit: batched` box records in that worktree's own state folder, and
+`codescout box flush` there commits on the worktree's branch.
 
 `CODESCOUT_DERIVED_WRITES=0` in the environment of the server, read once when it starts (once
 per CLI process), sends `update`, `delete` and the box writes back to the old arm.

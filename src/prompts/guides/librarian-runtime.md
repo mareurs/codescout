@@ -70,8 +70,8 @@ catalog from disk — never the other way around.
 
 On an opted-in checkout (root `.gitignore` commits `/.codescout/derived.db*`) `update`, `delete`
 and box writes resolve their key over the derived index and edit files in the session's own
-checkout (a linked worktree edits its own file and forks nothing; box writes there only for an
-unbatched box). The catalog write of `update` and `delete` keeps an existing old row at that
+checkout (a linked worktree edits its own file and forks nothing; box writes there too, and a
+batched box records in that worktree's own state folder). The catalog write of `update` and `delete` keeps an existing old row at that
 path in step, and a body write records no `field_patch` event. `create` (a box `add`,
 `supersede` or `promote` calls it for the new entry, and it inserts that entry's old row), typed
 events, params, link rows and the typed actions still use the old catalog. `CODESCOUT_DERIVED_WRITES=0`, read once at server
