@@ -27,4 +27,6 @@ tool: codescout box
 - `box <key> add` takes an `--attach <file>` flag that copies the file into the folder and sets `path`.
 - The hot view and `show` list the files of an entry.
 
+**Owner preference (2026-11-24):** raw documents should not be committed by default. The folder is then gitignored, and the files exist on one machine only. A collection could choose per readme: tracked or ignored. Today a nested `.gitignore` with `*` does this by hand.
+
 **Limits to decide:** a size cap per file, because the folder is committed; a rule for secrets (a scan with an IBAN must not be committed, so a gitignored variant of the folder may be needed); how the derived index treats the folder.
