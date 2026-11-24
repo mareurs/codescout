@@ -1132,8 +1132,10 @@ async fn ensure_default_tracker(ctx: &ToolContext) -> Result<(String, String)> {
 /// The tracker the first item of a `find` answer names, as `(old id, rel_path)`, or `None` when
 /// the answer has no item. The old id is the item's `id`, else the one the session gives the
 /// document at the item's `rel_path` (E4c2-R4: the derived path leaves `id` out where a key can
-/// address the document). A hit that the old catalog has no row for is refused naming `reindex`
-/// (E4a-R10). The `rel_path` is relative to the project root: the item's `abs_path` made relative
+/// address the document). A hit that the old catalog has no row for gets one on a checkout whose
+/// rows are not kept, and is refused naming `reindex` on one that keeps them
+/// ([`tracker_row`](crate::librarian::tools::tracker_row), E4a-R10, E6b-R25). The `rel_path` is
+/// relative to the project root: the item's `abs_path` made relative
 /// to it, else `tracker_rel_path`, which the `find` matched.
 fn tracker_of_hit(
     ctx: &ToolContext,
@@ -1150,7 +1152,7 @@ fn tracker_of_hit(
     let Some(id) = crate::librarian::tools::derived_read::old_id_of_item(ctx, first)? else {
         return Ok(None);
     };
-    crate::librarian::tools::refuse_without_old_row(ctx, &id, tracker_rel_path)?;
+    let id = crate::librarian::tools::tracker_row(ctx, &id, tracker_rel_path)?;
     let project_root = ctx
         .current_project
         .as_ref()
@@ -2645,18 +2647,18 @@ mod tests {
     }
 
     /// C1: a tracker that the derived index holds but the old catalog this audit writes does not is
-    /// refused naming `reindex` (E4a-R10). Before the fix its id was returned, and the upsert went on
-    /// to an augment of an id with no row.
+    /// refused naming `reindex` (E4a-R10) on a checkout whose rows are kept (a mixed umbrella's
+    /// member); on one whose rows are not kept it gets its row (E6b-R25). Before the fix its id was
+    /// returned, and the upsert went on to an augment of an id with no row.
     // mutation: drop the old-row check in `ensure_default_tracker`.
     #[tokio::test]
     async fn a_tracker_the_old_catalog_lacks_is_refused_naming_reindex() {
         use crate::librarian::derived::testkit::opted_in;
-        use crate::librarian::tools::testfixture::{derived_ctx, plain};
+        use crate::librarian::tools::testfixture::{derived_ctx, id_at, mixed_umbrella, plain};
 
         let rel = "docs/trackers/doc-ref-audit.md";
         let body = "---\nkind: tracker\ntitle: Doc Ref Audit\n---\nAuto-managed.\n";
-        let (_tmp, root) = opted_in(&[(rel, body)]);
-        let ctx = derived_ctx(plain(&root), &[]);
+        let (_tmp, root, ctx) = mixed_umbrella(&[(rel, body)]);
         let err = ensure_default_tracker(&ctx)
             .await
             .expect_err("the tracker must be refused");
@@ -2665,6 +2667,17 @@ mod tests {
             .unwrap_or_else(|| panic!("not a recoverable refusal: {err:#}"));
         assert!(refusal.message.contains("reindex"), "{}", refusal.message);
         assert!(refusal.message.contains(rel), "{}", refusal.message);
+        assert_eq!(std::fs::read_to_string(root.join(rel)).unwrap(), body);
+
+        let (_tmp, root) = opted_in(&[(rel, body)]);
+        let stopped = derived_ctx(plain(&root), &[]);
+        let (id, _) = ensure_default_tracker(&stopped).await.unwrap();
+        assert_eq!(id, id_at(&root, rel));
+        assert!(
+            crate::librarian::catalog::artifact::get(&stopped.catalog.lock(), &id)
+                .unwrap()
+                .is_some()
+        );
         assert_eq!(std::fs::read_to_string(root.join(rel)).unwrap(), body);
     }
 

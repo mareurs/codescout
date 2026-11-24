@@ -30,11 +30,12 @@
 //! row, so the answer has no row count and no reindex step. Typed events stay keyed by the hash of
 //! the old path until events have a file home, so the answer keeps one count: the moved files
 //! whose old id holds typed events ([`typed_event_files`]), each listed with its old and new id and
-//! the sentence that they stay under the old id. In a linked worktree the old id of a file is the one
-//! a derived read gives it: the id of the worktree's own row where the old catalog holds one at the
-//! worktree's path, else the hash of the path under the main checkout. It offers no `graft` step: `doc(graft)` needs a
-//! row at the new id, which nothing creates on this checkout (a test runs it and pins the
-//! refusal). A move with no such file says nothing about the catalog.
+//! the sentence that they stay under the old id and the `graft` call that carries them (`next`). In a
+//! linked worktree the old id of a file is the one a derived read gives it: the id of the
+//! worktree's own row where the old catalog holds one at the worktree's path, else the hash of the
+//! path under the main checkout. `doc(graft)` gives the new id a row when the derived index holds
+//! the file and the old catalog has none (E6b-R25; in a worktree that row is the worktree path's,
+//! and the graft answers both ids). A move with no such file says nothing about the catalog.
 //!
 //! Nothing is committed. The answer is the new path, then the two lines that stage and commit the
 //! move (`git add -A -- <old> <new>`, `git commit -m … -- <old> <new>`; a stream git never tracked
@@ -267,9 +268,9 @@ enum CatalogAsk<'a> {
     /// ([`catalog_counts`]); the answer then names the reindex and graft steps.
     Rows(&'a parking_lot::Mutex<Catalog>),
     /// A checkout whose write gate is open (E6a-R8): the derived index does not need a row, so the
-    /// row count, the reindex step and the graft step go. Typed events stay keyed by the hash of
-    /// the old path until events have a file home, so the one question is which moved files hold
-    /// them ([`typed_event_files`]); the answer lists them and says they stay under the old id.
+    /// row count and the reindex step go. Typed events stay keyed by the hash of the old path until
+    /// a graft carries them, so the one question is which moved files hold them
+    /// ([`typed_event_files`]); the answer lists them with the graft call of each.
     TypedEvents(&'a parking_lot::Mutex<Catalog>, Result<OldIds, String>),
 }
 
@@ -569,22 +570,29 @@ fn typed_event_files(cat: &Catalog, ids: &OldIds, moved: &Moved) -> Result<Vec<K
 }
 
 /// The sentence when moved files hold typed events: they stay keyed by the hash of the old path
-/// until events have a file home. It offers no `graft`: that call needs a row at the new id, and
-/// nothing creates one on this checkout.
+/// until a graft carries them; each `kept_under_old_id` entry names that call (`next`). `graft`
+/// gives the new id a row when the derived index holds the file and the old catalog has none
+/// (E6b-R25).
 const TYPED_EVENTS_STEP: &str =
-    "typed events of these files stay under the id of the old path, where they can still be read \
-     by that id; no step on this checkout carries them to the new path yet";
+    "typed events of these files stay under the id of the old path; carry each to the new path \
+     with doc(action=\"graft\", from_id=<old_id>, into_id=<new_id>, force=true)";
 
 /// The sentence when the catalog could not be read, so no file was checked for typed events.
 const TYPED_EVENTS_UNREADABLE: &str =
     "typed events not counted: the catalog could not be read; the typed events of a moved file stay \
-     under the id of the old path (the hash of its old path), and no step on this checkout \
-     carries them to the new path yet";
+     under the id of the old path (the hash of its old path), and doc(action=\"graft\", \
+     from_id=<old_id>, into_id=<new_id>, force=true) carries them to the new path";
+
+/// The `graft` call that carries the typed events of one moved file from its old id to its new one.
+fn graft_call(old: &str, new: &str) -> String {
+    format!("doc(action=\"graft\", from_id=\"{old}\", into_id=\"{new}\", force=true)")
+}
 
 /// The answer of an end on a checkout whose write gate is open (E6a-R8): the new folder, the two
 /// commit lines and how many files moved, then, only when the catalog holds typed events for moved
-/// files (or could not be read), the sentence that they stay under the old id and one line per file;
-/// under `--json` one object with the same (`kept_under_old_id`). A move with no such file says
+/// files (or could not be read), the sentence that they stay under the old id and the graft that
+/// carries them, and one line per file; under `--json` one object with the same
+/// (`kept_under_old_id`, each entry with its `next` graft call). A move with no such file says
 /// nothing about the catalog.
 fn derived_answer(
     json: bool,
@@ -613,7 +621,10 @@ fn derived_answer(
                 v["typed_events"] = json!(k.len());
                 v["kept_under_old_id"] = json!(k
                     .iter()
-                    .map(|(path, old, new)| json!({"path": path, "old_id": old, "new_id": new}))
+                    .map(
+                        |(path, old, new)| json!({"path": path, "old_id": old, "new_id": new,
+                                                   "next": graft_call(old, new)})
+                    )
                     .collect::<Vec<_>>());
             }
             Err(why) => v["catalog_error"] = json!(why),
@@ -1658,12 +1669,13 @@ mod tests {
         (tmp, root, ctx)
     }
 
-    /// R8: on a checkout whose write gate is open `end` reports no row count and no reindex step;
-    /// it lists the moved files whose old id holds typed events, and those only (here `ONE`, not
-    /// the readme or `TWO`, which have rows but no events), and offers no graft step.
+    /// R8, E6b-R25: on a checkout whose write gate is open `end` reports no row count and no reindex
+    /// step; it lists the moved files whose old id holds typed events, and those only (here `ONE`,
+    /// not the readme or `TWO`, which have rows but no events), and names the graft that carries
+    /// them: the sentence, and under --json each entry's `next` with the call filled in.
+    // mutation: drop `"next"` from the `kept_under_old_id` entries in `derived_answer`.
     #[test]
-    fn end_on_a_derived_checkout_reports_no_row_counts_and_lists_the_old_id_only_for_files_with_typed_events(
-    ) {
+    fn end_on_a_derived_checkout_names_the_graft_step_for_files_with_typed_events() {
         let (_tmp, root, ctx) = stream_fixture("open");
         let one = old_id_of(&root, ONE);
         let new_one = artifact_id_from_abs(&root.join(format!("{}/{ONE}.md", archive_dir("s"))));
@@ -1674,13 +1686,11 @@ mod tests {
         assert!(archived_dir_exists(&root) && !root.join(stream_dir("s")).exists());
         let text = &out.stdout;
         assert!(text.contains("3 files moved"), "{text}");
-        for gone in ["have a catalog row", "reindex", "catalog rows", "graft"] {
+        for gone in ["have a catalog row", "reindex", "catalog rows", "no step"] {
             assert!(!text.contains(gone), "{gone:?} is not said: {text}");
         }
         assert!(
-            text.contains("1 with typed events")
-                && text.contains("stay under the id of the old path")
-                && text.contains("no step on this checkout carries them to the new path yet"),
+            text.contains("1 with typed events") && text.contains(TYPED_EVENTS_STEP),
             "{text}"
         );
         assert!(
@@ -1712,41 +1722,230 @@ mod tests {
         }
         assert_eq!(v["files"], 3, "{v}");
         assert_eq!(v["typed_events"], 1, "{v}");
+        let (old, new) = (
+            old_id_of(&root, ONE),
+            artifact_id_from_abs(&root.join(format!("{}/{ONE}.md", archive_dir("s")))),
+        );
         assert_eq!(
             v["kept_under_old_id"],
             json!([{"path": format!("{}/{ONE}.md", stream_dir("s")),
-                    "old_id": old_id_of(&root, ONE),
-                    "new_id": artifact_id_from_abs(
-                        &root.join(format!("{}/{ONE}.md", archive_dir("s"))))}]),
+            "old_id": old, "new_id": new,
+            "next": format!(
+                "doc(action=\"graft\", from_id=\"{old}\", into_id=\"{new}\", force=true)"
+            )}]),
             "{v}"
         );
     }
 
-    /// The premise of the derived answer: `doc(graft)` from the old id to the id of the new path
-    /// refuses, because nothing creates a row at the new path on this checkout. This is why the
-    /// answer offers no graft step. When a later slice makes the step possible, this test fails
-    /// loudly and the answer should offer it again.
+    /// E6b-R25 (the ledger's R8 residual): after `end` on a checkout whose rows are not kept, the
+    /// graft `end` names for a moved file with typed events runs. The new path has no row, so
+    /// `graft` makes it through `ensure_old_row` (the id `end` named, in a plain checkout), folds the
+    /// old row into it and carries the event; the answer names both ids, the document by
+    /// `rel_path`, and no absolute path.
+    // mutation: return `Ok(None)` from `graft::rowless_destination` (the graft then refuses
+    // "unknown into_id", as before E6b).
     #[tokio::test]
-    async fn doc_graft_from_the_old_id_to_the_new_path_refuses_on_a_derived_checkout() {
+    async fn graft_into_a_new_path_with_no_row_rows_it_and_carries_the_events() {
+        use crate::librarian::catalog::{artifact, events};
         let (_tmp, root, ctx) = stream_fixture("open");
+        assert!(
+            !crate::librarian::tools::row_upkeep::old_rows_maintained(&ctx, &root),
+            "precondition: a checkout whose rows are not kept"
+        );
+        let new_rel = format!("{}/{ONE}.md", archive_dir("s"));
         let from = old_id_of(&root, ONE);
-        let into = artifact_id_from_abs(&root.join(format!("{}/{ONE}.md", archive_dir("s"))));
-        let out = end_in(&root, "s", false, Some(catalog_ask(&ctx)));
-        assert!(out.stdout.contains(&from), "{out:?}");
+        let into = artifact_id_from_abs(&root.join(&new_rel));
+        let out = end_in(&root, "s", true, Some(catalog_ask(&ctx)));
+        let v: Value = serde_json::from_str(&out.stdout).unwrap();
+        assert_eq!(
+            v["kept_under_old_id"][0]["next"],
+            json!(graft_call(&from, &into)),
+            "{v}"
+        );
+        assert!(
+            artifact::get(&ctx.catalog.lock(), &into).unwrap().is_none(),
+            "precondition: the new path has no row"
+        );
+
+        let done = doc_call(
+            &ctx,
+            json!({"action": "graft", "from_id": from, "into_id": into, "force": true}),
+        )
+        .await
+        .unwrap();
+
+        assert_eq!(done["grafted"], json!(true), "{done}");
+        assert_eq!(done["into_id"], json!(into), "{done}");
+        assert_eq!(done["requested_into_id"], json!(into), "{done}");
+        assert_eq!(done["rel_path"], json!(new_rel), "{done}");
+        assert_eq!(done["row"], json!("inserted"), "{done}");
+        assert_eq!(done["report"]["events_repointed"], json!(1), "{done}");
+        assert!(!done.to_string().contains(&root.display().to_string()));
+        let cat = ctx.catalog.lock();
+        let row = artifact::get(&cat, &into)
+            .unwrap()
+            .expect("the new path has its row");
+        assert_eq!(row.abs_path, root.join(&new_rel));
+        assert!(
+            artifact::get(&cat, &from).unwrap().is_none(),
+            "the old row is folded"
+        );
+        assert_eq!(
+            events::latest_for_artifact(&cat, &into)
+                .unwrap()
+                .map(|e| e.id),
+            Some("01H".to_string()),
+            "the typed event moved to the new id"
+        );
+    }
+
+    /// The `doc` tool's answer to `args` on `ctx`, as an agent's call reaches it.
+    async fn doc_call(ctx: &ToolContext, args: Value) -> anyhow::Result<Value> {
         let doc = crate::librarian::tools::all_tools()
             .into_iter()
             .find(|t| t.name() == "doc")
             .unwrap();
+        doc.call(ctx, args).await
+    }
 
-        let dry = doc
-            .call(
-                &ctx,
-                json!({"action": "graft", "from_id": from, "into_id": into}),
+    /// E6b-R25: a dry run of that graft makes no row, and says which row `force=true` would make
+    /// (its id, its `rel_path`, how it comes by it) and that it grafts into it.
+    // mutation: call `ensure_old_row` in the dry run instead of `planned_old_row`.
+    #[tokio::test]
+    async fn a_graft_dry_run_into_a_path_with_no_row_creates_no_row() {
+        use crate::librarian::tools::testfixture::catalog_snapshot;
+        let (_tmp, root, ctx) = stream_fixture("open");
+        let new_rel = format!("{}/{ONE}.md", archive_dir("s"));
+        let from = old_id_of(&root, ONE);
+        let into = artifact_id_from_abs(&root.join(&new_rel));
+        end_in(&root, "s", false, Some(catalog_ask(&ctx)));
+        let before = catalog_snapshot(&ctx, &root);
+
+        let dry = doc_call(
+            &ctx,
+            json!({"action": "graft", "from_id": from, "into_id": into}),
+        )
+        .await
+        .unwrap();
+
+        assert_eq!(dry["dry_run"], json!(true), "{dry}");
+        assert_eq!(dry["grafted"], json!(false), "{dry}");
+        assert_eq!(dry["into_id"], json!(into), "{dry}");
+        assert_eq!(dry["requested_into_id"], json!(into), "{dry}");
+        assert_eq!(
+            dry["would_make_row"],
+            json!({"id": into, "rel_path": new_rel, "made": "inserted"}),
+            "{dry}"
+        );
+        assert_eq!(dry["would_survive"]["rel_path"], json!(new_rel), "{dry}");
+        assert_eq!(dry["would_delete_row"]["id"], json!(from), "{dry}");
+        assert_eq!(dry["would_move"]["has_events"], json!(true), "{dry}");
+        assert!(
+            dry["hint"].as_str().unwrap().contains(&format!(
+                "force=true makes the row `{into}` for `{new_rel}`"
+            )),
+            "{dry}"
+        );
+        assert_eq!(
+            catalog_snapshot(&ctx, &root),
+            before,
+            "a dry run creates no row"
+        );
+    }
+
+    /// E6b-R25, M-4: in a linked worktree `end` names the main path's hash as the new id (the id a
+    /// derived read gives the file). The graft rows the worktree's own path through
+    /// `ensure_old_row` and grafts into the id that returns, the worktree path's hash, and answers
+    /// both: `into_id` the row it grafted into, `requested_into_id` the id it was given. No row is
+    /// made at the main checkout's path.
+    // mutation: graft into `a.into_id` instead of `ensured.id` (the graft then refuses "unknown
+    // into_id").
+    #[tokio::test]
+    async fn graft_in_a_worktree_grafts_into_the_id_ensure_old_row_returns_and_answers_both() {
+        use crate::librarian::catalog::artifact::{self, upsert, TestArtifactRowBuilder};
+        use crate::librarian::catalog::events::{self, insert, EventRow};
+        use crate::librarian::tools::testfixture::derived_ctx;
+
+        let readme = readme_text("");
+        let (one, two) = (done_entry(ONE), done_entry(TWO));
+        let (readme_path, one_path, two_path) = (
+            format!("{}/readme.md", stream_dir("s")),
+            format!("{}/{ONE}.md", stream_dir("s")),
+            format!("{}/{TWO}.md", stream_dir("s")),
+        );
+        let (_tmp, main, wt, project) = crate::librarian::derived::testkit::linked_worktree(&[
+            (readme_path.as_str(), readme.as_str()),
+            (one_path.as_str(), one.as_str()),
+            (two_path.as_str(), two.as_str()),
+        ]);
+        let ctx = derived_ctx(project, &[]);
+        // TWO: the worktree holds a row at its own path, and an event sits under that id.
+        let from = artifact_id_from_abs(&wt.join(&two_path));
+        {
+            let cat = ctx.catalog.lock();
+            upsert(
+                &cat,
+                &TestArtifactRowBuilder::new(&from)
+                    .with_abs_path(wt.join(&two_path))
+                    .build(),
             )
-            .await;
+            .unwrap();
+            insert(
+                &cat,
+                &EventRow {
+                    id: "01B".into(),
+                    artifact_id: from.clone(),
+                    kind: "note".into(),
+                    payload: "{}".into(),
+                    anchor_commit: None,
+                    head_commit: None,
+                    author: None,
+                    created_at: 1,
+                },
+            )
+            .unwrap();
+        }
+        let new_rel = format!("{}/{TWO}.md", archive_dir("s"));
+        let requested = artifact_id_from_abs(&main.join(&new_rel));
+        let out = end_in(&wt, "s", true, Some(catalog_ask(&ctx)));
+        let v: Value = serde_json::from_str(&out.stdout).unwrap();
+        assert_eq!(
+            v["kept_under_old_id"][0]["next"],
+            json!(graft_call(&from, &requested)),
+            "precondition: `end` names the main path's hash: {v}"
+        );
 
-        let why = format!("{:#}", dry.expect_err("the graft has no row to move into"));
-        assert!(why.contains("unknown into_id"), "{why}");
+        let done = doc_call(
+            &ctx,
+            json!({"action": "graft", "from_id": from, "into_id": requested, "force": true}),
+        )
+        .await
+        .unwrap();
+
+        let grafted_into = artifact_id_from_abs(&wt.join(&new_rel));
+        assert_ne!(grafted_into, requested, "precondition: two different ids");
+        assert_eq!(done["grafted"], json!(true), "{done}");
+        assert_eq!(done["into_id"], json!(grafted_into), "{done}");
+        assert_eq!(done["requested_into_id"], json!(requested), "{done}");
+        assert_eq!(done["rel_path"], json!(new_rel), "{done}");
+        let cat = ctx.catalog.lock();
+        assert_eq!(
+            artifact::get(&cat, &grafted_into)
+                .unwrap()
+                .map(|row| row.abs_path),
+            Some(wt.join(&new_rel)),
+            "the row is the worktree path's"
+        );
+        assert!(
+            artifact::get(&cat, &requested).unwrap().is_none(),
+            "no row at the main checkout's path"
+        );
+        assert_eq!(
+            events::latest_for_artifact(&cat, &grafted_into)
+                .unwrap()
+                .map(|e| e.id),
+            Some("01B".to_string())
+        );
     }
 
     fn archived_dir_exists(root: &Path) -> bool {
@@ -1792,7 +1991,7 @@ mod tests {
     }
 
     /// A catalog that cannot be read is not "no typed events": the answer says the events were not
-    /// counted and that they stay under the old id, with no reindex and no graft step.
+    /// counted, that they stay under the old id and which graft carries them, with no reindex step.
     #[test]
     fn a_derived_end_whose_catalog_cannot_be_read_says_so() {
         let (_tmp, root, ctx) = stream_fixture("open");
@@ -1809,12 +2008,13 @@ mod tests {
         assert!(
             out.stdout.contains("typed events not counted")
                 && out.stdout.contains("stay under the id of the old path")
-                && out.stdout.contains("no step on this checkout carries them"),
+                && out.stdout.contains(
+                    "doc(action=\"graft\", from_id=<old_id>, into_id=<new_id>, force=true) \
+                     carries them to the new path"
+                ),
             "{out:?}"
         );
-        for gone in ["reindex", "graft"] {
-            assert!(!out.stdout.contains(gone), "{gone:?} is not said: {out:?}");
-        }
+        assert!(!out.stdout.contains("reindex"), "{out:?}");
         let (_tmp, root, ctx) = stream_fixture("open");
         ctx.catalog
             .lock()
@@ -1966,13 +2166,15 @@ mod tests {
             artifact_id_from_abs(&main.join(format!("{}/{name}.md", archive_dir("s"))))
         };
         assert_eq!(v["typed_events"], 2, "{v}");
+        let one_old = artifact_id_from_abs(&main.join(&one_path));
+        let two_old = artifact_id_from_abs(&wt.join(&two_path));
         assert_eq!(
             v["kept_under_old_id"],
             json!([
-                {"path": one_path, "old_id": artifact_id_from_abs(&main.join(&one_path)),
-                 "new_id": new_of(ONE)},
-                {"path": two_path, "old_id": artifact_id_from_abs(&wt.join(&two_path)),
-                 "new_id": new_of(TWO)},
+                {"path": one_path, "old_id": one_old, "new_id": new_of(ONE),
+                 "next": graft_call(&one_old, &new_of(ONE))},
+                {"path": two_path, "old_id": two_old, "new_id": new_of(TWO),
+                 "next": graft_call(&two_old, &new_of(TWO))},
             ]),
             "{v}"
         );

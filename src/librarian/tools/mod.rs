@@ -236,15 +236,32 @@ pub(crate) fn derived_writes_open(
     }
 }
 
-/// Refuse a tracker `id`, found by `find` at `rel_path`, that the old catalog holds no row for: a
-/// document of the checkout's derived index that no reindex has recorded yet. The scans that call
-/// this (`legibility_scan`, `audit_doc_refs`) read and write the tracker's augmentation, which
-/// lives in the old catalog, so the remedy is `reindex` (E4a-R10). The catalog lock is held for
-/// the one lookup only, never across an `.await`.
-pub(crate) fn refuse_without_old_row(ctx: &ToolContext, id: &str, rel_path: &str) -> Result<()> {
+/// The old-catalog row of a tracker `id`, found by `find` at `rel_path` (below the session's git
+/// root), as the id the scan reads and writes: the scans that call this (`legibility_scan`,
+/// `audit_doc_refs`) read and write the tracker's augmentation, which lives in the old catalog.
+///
+/// `id` when the old catalog holds its row. Otherwise, on a checkout whose old-catalog rows are
+/// not kept (`row_upkeep::old_rows_maintained`, E6b-R25), the row is made with
+/// `old_row::ensure_old_row` and its id returned; on a checkout that keeps rows the document is
+/// one no reindex has recorded yet, and the remedy is `reindex` (E4a-R10). The catalog lock is
+/// held for one lookup and for the row's making only, never across an `.await`, a file read or a
+/// git call.
+pub(crate) fn tracker_row(ctx: &ToolContext, id: &str, rel_path: &str) -> Result<String> {
     let has_row = crate::librarian::catalog::artifact::get(&ctx.catalog.lock(), id)?.is_some();
     if has_row {
-        return Ok(());
+        return Ok(id.to_string());
+    }
+    if let Some(project) = ctx.current_project.as_deref() {
+        if !row_upkeep::old_rows_maintained(ctx, &project.git_root) {
+            let facts = old_row::OldRowFacts::read(
+                ctx,
+                &project.git_root.join(rel_path),
+                rel_path,
+                "repo",
+            )?;
+            let mut cat = ctx.catalog.lock();
+            return Ok(old_row::ensure_old_row(&mut cat, ctx, &facts)?.id);
+        }
     }
     Err(LibrarianRecoverableError::new(format!(
         "{rel_path} is a document of this checkout, but the catalog this scan writes has no row \

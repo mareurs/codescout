@@ -777,3 +777,100 @@ async fn ctx_chunks(ctx: &ToolContext, id: &str) -> usize {
         .filter(|(chunk, _)| chunk.starts_with(&format!("{id}-")))
         .count()
 }
+
+/// E6b-R25, the stale-row repair: a committed document the working tree deleted, whose old row is
+/// still at its path, is deleted again by key and by hex id. The row goes with its cascade and its
+/// vectors, the answer says the file was already gone and names no absolute path, and the other
+/// document's row, history and vectors stay. A dry run first drops nothing and names the row.
+// mutation: answer `Write(refusal)` for every resolver refusal in `resolve_for_delete` (no `Gone`).
+#[tokio::test]
+async fn delete_of_a_document_deleted_from_the_working_tree_drops_its_row_and_vectors() {
+    let (alpha, beta) = (spec_text("Alpha"), spec_text("Beta"));
+    for by in ["key", "hex"] {
+        let (_tmp, root) = opted_in(&[(ALPHA, alpha.as_str()), (BETA, beta.as_str())]);
+        std::fs::remove_file(root.join(ALPHA)).unwrap();
+        let store = Arc::new(InMemoryArtifactStore::default());
+        let (a, b) = (id_at(&root, ALPHA), id_at(&root, BETA));
+        vectors(&store, &a).await;
+        vectors(&store, &b).await;
+        let mut ctx = derived_ctx(plain(&root), &[row(&root, ALPHA), row(&root, BETA)]);
+        ctx.artifact_store = Some(store.clone());
+        give_history(&ctx, &a, "alpha-slug", &b);
+        let id = if by == "key" {
+            "alpha".to_string()
+        } else {
+            a.clone()
+        };
+
+        let dry = delete(&ctx, &id, false).await.unwrap();
+        assert_eq!(dry["dry_run"], json!(true), "{by}: {dry}");
+        assert_eq!(dry["file"], json!("already gone"), "{by}: {dry}");
+        assert_eq!(dry["old_catalog_row"], json!(true), "{by}: {dry}");
+        assert_eq!(dry["cascades"]["has_events"], json!(true), "{by}: {dry}");
+        assert!(history_of(&ctx, &a, "alpha-slug")["row"] == json!(true));
+        assert_eq!(store.chunks_under(&a), 2, "{by}: a dry run drops nothing");
+
+        let out = delete(&ctx, &id, true).await.unwrap();
+        assert_eq!(
+            out,
+            json!({"key": "alpha", "rel_path": ALPHA, "deleted": true,
+                   "file": "already gone", "vectors_deleted": true}),
+            "{by}: {out}"
+        );
+        assert!(!out.to_string().contains(&root.display().to_string()));
+        assert_eq!(history_of(&ctx, &a, "alpha-slug"), no_history(), "{by}");
+        assert_eq!(store.chunks_under(&a), 0, "{by}: its vectors");
+        assert_eq!(
+            store.chunks_under(&b),
+            2,
+            "{by}: another document's vectors"
+        );
+        assert!(old_row(&ctx, &root, BETA).is_some(), "{by}");
+        assert!(root.join(BETA).exists(), "{by}");
+    }
+}
+
+/// E6b-R25: a document whose working-tree file is gone and whose path holds no old row has nothing
+/// to delete: by key and by hex, dry run and force, the call is refused, names the file by its
+/// `rel_path`, and writes nothing.
+// mutation: answer `{"deleted": false}` instead of refusing when `call_gone` finds no row.
+#[tokio::test]
+async fn delete_of_a_gone_document_with_no_row_refuses_and_writes_nothing() {
+    let (alpha, beta) = (spec_text("Alpha"), spec_text("Beta"));
+    let (_tmp, root) = opted_in(&[(ALPHA, alpha.as_str()), (BETA, beta.as_str())]);
+    std::fs::remove_file(root.join(ALPHA)).unwrap();
+    let ctx = derived_ctx(plain(&root), &[row(&root, BETA)]);
+    let before = catalog_snapshot(&ctx, &root);
+
+    for id in ["alpha".to_string(), id_at(&root, ALPHA)] {
+        for force in [false, true] {
+            let err = delete(&ctx, &id, force)
+                .await
+                .expect_err("nothing to delete");
+            let rec = err
+                .downcast_ref::<super::LibrarianRecoverableError>()
+                .unwrap_or_else(|| panic!("{id}: not recoverable: {err:#}"));
+            if id == "alpha" {
+                assert_eq!(
+                    rec.message,
+                    format!(
+                        "`id`: the file `{ALPHA}` is deleted in this checkout's working tree, and \
+                         the old catalog has no row at its path, so there is nothing to delete"
+                    ),
+                    "{id} {force}"
+                );
+            } else {
+                // A hex id with no row names nothing the index or the old catalog holds: the
+                // resolver's refusal, unchanged.
+                assert!(
+                    rec.message.contains("not among this checkout"),
+                    "{}",
+                    rec.message
+                );
+            }
+            assert!(!rec.message.contains(&root.display().to_string()));
+        }
+    }
+    assert_eq!(catalog_snapshot(&ctx, &root), before, "nothing is written");
+    assert!(root.join(BETA).exists());
+}

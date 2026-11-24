@@ -392,6 +392,13 @@ pub async fn call(ctx: &ToolContext, args: Value) -> Result<Value> {
         )));
     }
 
+    // E6b-R25: a hex id with no row, on a checkout whose rows are not kept, is refused with the
+    // plain reason (the upkeep rule opens git, so it is asked with no catalog lock held, and only
+    // once the row is missing). A checkout that keeps rows gives "unknown id" below.
+    if artifact::get(&ctx.catalog.lock(), &a.id)?.is_none() {
+        super::old_row::refuse_rowless_if_stopped(ctx, "move", &a.id)?;
+    }
+
     // The catalog guard lives in an EXPLICIT BLOCK, and the block is the fix rather
     // than a tidy-up. `refile` below is `async`, and this guard is a
     // `parking_lot::MutexGuard` -- not `Send`, so holding it across that `.await`

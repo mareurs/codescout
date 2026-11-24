@@ -178,19 +178,22 @@ pub(crate) fn grammar_form_of(
 ///   `doc(move)` before a reindex leaves such a row, and a write to it would reach a dead row
 ///   (bug 9cc05c1207754967). A read is not refused: it reports the missing file itself.
 ///
-/// The three `reindex` refusals share one remedy ([`REINDEX_AND_RETRY`]).
+/// The three refusals that a new row can clear end in one remedy, `remedy`: [`document_id_of`]
+/// passes [`REINDEX_AND_RETRY`], and a caller whose checkout keeps no rows passes the rollback one
+/// (E6b-R25).
 ///
 /// Only [`Reference::File`] is resolved here; another variant is an internal error, because the
 /// caller filters them.
 ///
 /// Its callers are the `doc` actions that take a key, not a cite, so a refusal here is plain
 /// (see [`neutral_refusal`]): it never starts "cite refused:".
-pub(crate) fn document_id_of(
+pub(crate) fn document_id_of_with_remedy(
     conn: &rusqlite::Connection,
     main_root: &Path,
     worktree_root: Option<&Path>,
     reference: &Reference,
     key_use: KeyUse,
+    remedy: &str,
 ) -> Result<String> {
     let Reference::File { repo, key } = reference else {
         return Err(anyhow::anyhow!(
@@ -235,7 +238,7 @@ pub(crate) fn document_id_of(
             return Err(neutral_refusal(format!(
                 "the key `{key}` does not name one document: {}; name the one you mean by its \
                  16-hex id instead, and if one of these files was moved or deleted, \
-                 {REINDEX_AND_RETRY}",
+                 {remedy}",
                 problem.render()
             )));
         }
@@ -252,7 +255,7 @@ pub(crate) fn document_id_of(
             {
                 return Err(neutral_refusal(format!(
                     "the key `{key}` names a catalogued document whose file {rel} is not on disk; \
-                     if it was moved or deleted, {REINDEX_AND_RETRY}, or pass the 16-hex id of \
+                     if it was moved or deleted, {remedy}, or pass the 16-hex id of \
                      the document you mean"
                 )));
             }
@@ -261,12 +264,31 @@ pub(crate) fn document_id_of(
         [] if !outside.is_empty() => Err(outside_key_space_refusal(key)),
         [] => Err(neutral_refusal(format!(
             "no catalogued document of this repository has the key `{key}`; if the file exists, \
-             {REINDEX_AND_RETRY}, or pass its 16-hex id"
+             {remedy}, or pass its 16-hex id"
         ))),
         _ => Err(anyhow::anyhow!(
             "internal: the key check passed a key held by several documents"
         )),
     }
+}
+
+/// [`document_id_of_with_remedy`] whose refusals that a new row can clear name
+/// [`REINDEX_AND_RETRY`]: the remedy of a checkout whose old-catalog rows are kept.
+pub(crate) fn document_id_of(
+    conn: &rusqlite::Connection,
+    main_root: &Path,
+    worktree_root: Option<&Path>,
+    reference: &Reference,
+    key_use: KeyUse,
+) -> Result<String> {
+    document_id_of_with_remedy(
+        conn,
+        main_root,
+        worktree_root,
+        reference,
+        key_use,
+        REINDEX_AND_RETRY,
+    )
 }
 
 /// Whether a key is resolved for a call that reads the document or one that writes it

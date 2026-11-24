@@ -443,8 +443,9 @@ async fn ensure_tracker(ctx: &ToolContext) -> Result<(String, String)> {
 /// The backlog tracker the first item of a `find` answer names, as `(old id, TRACKER_REL_PATH)`, or
 /// `None` when the answer has no item. The old id is the item's `id`, else the one the session
 /// gives the document at the item's `rel_path` (E4c2-R4: the derived path leaves `id` out where a
-/// key can address the document). A hit the old catalog has no row for is refused naming
-/// `reindex` (E4a-R10).
+/// key can address the document). A hit the old catalog has no row for gets one on a checkout whose
+/// rows are not kept, and is refused naming `reindex` on one that keeps them
+/// ([`tracker_row`](crate::librarian::tools::tracker_row), E4a-R10, E6b-R25).
 fn tracker_of_hit(ctx: &ToolContext, found: &Value) -> Result<Option<(String, String)>> {
     let Some(first) = found
         .get("items")
@@ -456,7 +457,7 @@ fn tracker_of_hit(ctx: &ToolContext, found: &Value) -> Result<Option<(String, St
     let Some(id) = crate::librarian::tools::derived_read::old_id_of_item(ctx, first)? else {
         return Ok(None);
     };
-    crate::librarian::tools::refuse_without_old_row(ctx, &id, TRACKER_REL_PATH)?;
+    let id = crate::librarian::tools::tracker_row(ctx, &id, TRACKER_REL_PATH)?;
     Ok(Some((id, TRACKER_REL_PATH.to_string())))
 }
 
@@ -1191,17 +1192,20 @@ mod tests {
 
     /// C1: a backlog that the derived index holds but the old catalog this scan writes does not (no
     /// reindex has run since it was committed) is refused naming `reindex` (E4a-R10: these flows
-    /// write the old catalog). Before the fix the scan went on to an augment of an id with no row.
+    /// write the old catalog) on a checkout whose rows are kept (a mixed umbrella's member). Before
+    /// the fix the scan went on to an augment of an id with no row.
     // mutation: drop the old-row check in `ensure_tracker`.
     #[tokio::test]
     async fn a_backlog_the_old_catalog_lacks_is_refused_naming_reindex() {
-        use crate::librarian::derived::testkit::opted_in;
-        use crate::librarian::tools::testfixture::{derived_ctx, plain};
+        use crate::librarian::tools::testfixture::mixed_umbrella;
 
         let body =
             "---\nkind: tracker\ntitle: Legibility Backlog\n---\n## Backlog (auto-managed)\n";
-        let (_tmp, root) = opted_in(&[(TRACKER_REL_PATH, body)]);
-        let ctx = derived_ctx(plain(&root), &[]);
+        let (_tmp, root, ctx) = mixed_umbrella(&[(TRACKER_REL_PATH, body)]);
+        assert!(
+            crate::librarian::tools::row_upkeep::old_rows_maintained(&ctx, &root),
+            "precondition: a checkout whose rows are kept"
+        );
         let err = call(&ctx, json!({ "action": "legibility_scan", "write": true }))
             .await
             .expect_err("the scan must be refused");
@@ -1219,6 +1223,42 @@ mod tests {
             body,
             "the committed backlog was written"
         );
+    }
+
+    /// E6b-R25: on a checkout whose old-catalog rows are not kept, the same backlog with no row is
+    /// not refused: the scan makes its row through `ensure_old_row` (the hash of its path, the id
+    /// the session gives it) and runs.
+    // mutation: refuse in `tracker_row` whatever the upkeep rule says.
+    #[tokio::test]
+    async fn a_scan_on_a_stopped_checkout_rows_its_tracker_instead_of_refusing() {
+        use crate::librarian::derived::testkit::opted_in;
+        use crate::librarian::tools::testfixture::{derived_ctx, id_at, plain};
+
+        let body =
+            "---\nkind: tracker\ntitle: Legibility Backlog\n---\n## Backlog (auto-managed)\n";
+        let (_tmp, root) = opted_in(&[(TRACKER_REL_PATH, body)]);
+        let ctx = derived_ctx(plain(&root), &[]);
+        assert!(
+            !crate::librarian::tools::row_upkeep::old_rows_maintained(&ctx, &root),
+            "precondition: a checkout whose rows are not kept"
+        );
+        let id = id_at(&root, TRACKER_REL_PATH);
+        assert!(
+            crate::librarian::catalog::artifact::get(&ctx.catalog.lock(), &id)
+                .unwrap()
+                .is_none()
+        );
+
+        let out = call(&ctx, json!({ "action": "legibility_scan", "write": true }))
+            .await
+            .unwrap_or_else(|e| panic!("the scan must run: {e:#}"));
+
+        assert_eq!(out["ok"], json!(true), "{out}");
+        let row = crate::librarian::catalog::artifact::get(&ctx.catalog.lock(), &id)
+            .unwrap()
+            .expect("the backlog has its row");
+        assert_eq!(row.abs_path, root.join(TRACKER_REL_PATH));
+        assert!(!out.to_string().contains("reindex"), "{out}");
     }
 
     /// E4c-2: the derived path leaves `id` and `abs_path` out of a `find` item where a key can

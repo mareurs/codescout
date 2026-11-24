@@ -20,8 +20,8 @@
 use super::{LibrarianRecoverableError, ToolContext};
 use crate::librarian::catalog::artifact;
 use crate::librarian::catalog::cite_text::{
-    another_repository_refusal, chosen_rows_under, document_id_of, outside_key_space_refusal,
-    KeyUse,
+    another_repository_refusal, chosen_rows_under, document_id_of, document_id_of_with_remedy,
+    outside_key_space_refusal, KeyUse,
 };
 use crate::librarian::current_project::CurrentProject;
 use crate::librarian::derived::build::NAME_COMMITTED;
@@ -259,7 +259,9 @@ fn key_use_of(action: &str) -> KeyUse {
 }
 
 /// The id `text` names, for the argument `field`, read from the old catalog: [`classify`], then
-/// the session's view of the repository (`document_id_of`), for a read or a write (`key_use`).
+/// the session's view of the repository (`document_id_of`), for a read or a write (`key_use`). On a
+/// checkout whose old-catalog rows are not kept (`row_upkeep::old_rows_maintained`), a refusal that
+/// a new row can clear names the rollback remedy (`old_row::ROWS_STOPPED_REMEDY`, E6b-R25).
 pub(crate) fn resolve_one(
     ctx: &ToolContext,
     field: &str,
@@ -279,18 +281,32 @@ pub(crate) fn resolve_one(
         )));
     };
     // The lock is taken for the resolver alone: the block ends before anything else runs.
-    let resolved = {
+    let resolve = |remedy: Option<&str>| {
         let cat = ctx.catalog.lock();
-        match project.main_root.as_deref() {
-            None => document_id_of(&cat.conn, &project.git_root, None, &reference, key_use),
-            Some(main_root) => document_id_of(
+        let (main_root, worktree_root) = match project.main_root.as_deref() {
+            None => (project.git_root.as_path(), None),
+            Some(main_root) => (main_root, Some(project.git_root.as_path())),
+        };
+        match remedy {
+            None => document_id_of(&cat.conn, main_root, worktree_root, &reference, key_use),
+            Some(remedy) => document_id_of_with_remedy(
                 &cat.conn,
                 main_root,
-                Some(&project.git_root),
+                worktree_root,
                 &reference,
                 key_use,
+                remedy,
             ),
         }
+    };
+    let resolved = match resolve(None) {
+        // E6b-R25: on a checkout whose rows are not kept, only the old arm makes a row, so a
+        // refusal a new row can clear names the rollback. The upkeep rule (it opens git) is asked
+        // on a refusal only, with no catalog lock held, never on a resolution that succeeds (M-7).
+        Err(_) if !super::row_upkeep::old_rows_maintained(ctx, &project.git_root) => {
+            resolve(Some(super::old_row::ROWS_STOPPED_REMEDY))
+        }
+        other => other,
     };
     resolved.map_err(|e| name_the_field(field, e))
 }
@@ -2268,29 +2284,42 @@ mod tests {
                 }
                 &["move"]
             };
+            // E6b-R25: with the gate open this solo checkout keeps no old-catalog rows, so the
+            // remedy a new row can clear names the rollback.
+            let remedy = if writes_off {
+                "run librarian(action=\"reindex\") and retry"
+            } else {
+                crate::librarian::tools::old_row::ROWS_STOPPED_REMEDY
+            };
             for action in actions {
                 assert_eq!(
                     refusal(&with_stale, json!({"action": action, "id": "plan"})),
-                    "`id`: the key `plan` does not name one document: the key plan is held by 2 \
-                 documents (docs/old/plan.md, docs/plan.md); rename all but one, or exclude a \
-                 subtree in .codescout/key-space.toml; name the one you mean by its 16-hex id \
-                 instead, and if one of these files was moved or deleted, run \
-                 librarian(action=\"reindex\") and retry",
+                    format!(
+                        "`id`: the key `plan` does not name one document: the key plan is held by \
+                         2 documents (docs/old/plan.md, docs/plan.md); rename all but one, or \
+                         exclude a subtree in .codescout/key-space.toml; name the one you mean by \
+                         its 16-hex id instead, and if one of these files was moved or deleted, \
+                         {remedy}"
+                    ),
                     "{action}"
                 );
                 assert_eq!(
-                refusal(&no_row, json!({"action": action, "id": "plan"})),
-                "`id`: no catalogued document of this repository has the key `plan`; if the file \
-                 exists, run librarian(action=\"reindex\") and retry, or pass its 16-hex id",
-                "{action}"
-            );
+                    refusal(&no_row, json!({"action": action, "id": "plan"})),
+                    format!(
+                        "`id`: no catalogued document of this repository has the key `plan`; if \
+                         the file exists, {remedy}, or pass its 16-hex id"
+                    ),
+                    "{action}"
+                );
                 assert_eq!(
-                refusal(&lone_stale, json!({"action": action, "id": "plan"})),
-                "`id`: the key `plan` names a catalogued document whose file docs/old/plan.md is \
-                 not on disk; if it was moved or deleted, run librarian(action=\"reindex\") and \
-                 retry, or pass the 16-hex id of the document you mean",
-                "{action}"
-            );
+                    refusal(&lone_stale, json!({"action": action, "id": "plan"})),
+                    format!(
+                        "`id`: the key `plan` names a catalogued document whose file \
+                         docs/old/plan.md is not on disk; if it was moved or deleted, {remedy}, \
+                         or pass the 16-hex id of the document you mean"
+                    ),
+                    "{action}"
+                );
             }
             // `link` has a derived arm (E6b Task 11): its `dst_id` is the old resolver's only with
             // the gate closed.
@@ -2312,6 +2341,239 @@ mod tests {
                 json!(stale)
             );
         }
+    }
+
+    /// The `doc` tool's answer to `args`, as an agent's call reaches it (the door, then the verb).
+    async fn doc_tool(ctx: &ToolContext, args: Value) -> Result<Value> {
+        use crate::librarian::tools::Tool;
+        crate::librarian::tools::artifact::Artifact
+            .call(ctx, args)
+            .await
+    }
+
+    /// The recoverable refusal `doc_tool` gave, as `(message, hint)`.
+    async fn doc_refusal(ctx: &ToolContext, args: Value) -> (String, Option<String>) {
+        let err = doc_tool(ctx, args.clone())
+            .await
+            .expect_err("the call must be refused");
+        let rec = err
+            .downcast::<LibrarianRecoverableError>()
+            .unwrap_or_else(|e| panic!("{args}: a refusal must be recoverable, got: {e:#}"));
+        (rec.message, rec.hint)
+    }
+
+    /// E6b-R25: on a checkout whose old-catalog rows are not kept, the R14 verbs that resolve a key
+    /// through the old resolver (`move`, `rekey_prefix`, `gather`) refuse a key with no row naming
+    /// the rollback remedy, never "run reindex and retry" alone: only the old arm makes a row there.
+    /// Nothing is written.
+    // mutation: drop the `old_rows_maintained` arm of `resolve_one` (the remedy is then reindex's).
+    #[tokio::test]
+    async fn move_rekey_and_gather_by_key_on_a_stopped_checkout_name_the_rollback_remedy_not_reindex(
+    ) {
+        use crate::librarian::tools::old_row::ROWS_STOPPED_REMEDY;
+        use crate::librarian::tools::testfixture::{catalog_snapshot, derived_ctx, plain};
+
+        let (_tmp, root) = opted_in(&[("docs/plan.md", "# Plan\n")]);
+        let ctx = derived_ctx(plain(&root), &[]);
+        assert!(
+            !crate::librarian::tools::row_upkeep::old_rows_maintained(&ctx, &root),
+            "precondition: a checkout whose rows are not kept"
+        );
+        let before = catalog_snapshot(&ctx, &root);
+
+        for args in [
+            json!({"action": "move", "id": "plan", "new_rel_path": "docs/moved.md"}),
+            json!({"action": "rekey_prefix", "id": "plan", "from": "T", "to": "U"}),
+            json!({"action": "rekey_prefix", "id": "plan", "from": "T", "to": "U", "force": true}),
+            json!({"action": "gather", "id": "[[plan]]"}),
+        ] {
+            let (message, _) = doc_refusal(&ctx, args.clone()).await;
+            assert_eq!(
+                message,
+                format!(
+                    "`id`: no catalogued document of this repository has the key `plan`; if the \
+                     file exists, {ROWS_STOPPED_REMEDY}, or pass its 16-hex id"
+                ),
+                "{args}"
+            );
+            assert!(
+                !message.contains("run librarian(action=\"reindex\") and retry"),
+                "{message}"
+            );
+        }
+        assert_eq!(catalog_snapshot(&ctx, &root), before, "nothing is written");
+        assert!(root.join("docs/plan.md").exists() && !root.join("docs/moved.md").exists());
+    }
+
+    /// E6b-R25: on a checkout whose old-catalog rows are not kept, a hex id with no row is refused by
+    /// `move`, `graft` (its `from_id`, dry run and force), `gather` and `rekey_prefix` (preview and
+    /// apply: no report) with the plain reason and the rollback remedy, and nothing is written: no
+    /// row for the graft's `into_id` either.
+    // mutation: make `old_row::refuse_rowless_if_stopped` answer `Ok(())` always.
+    #[tokio::test]
+    async fn move_graft_gather_and_rekey_by_hex_with_no_row_on_a_stopped_checkout_refuse_with_the_plain_reason(
+    ) {
+        use crate::librarian::tools::old_row::ROWS_STOPPED_REMEDY;
+        use crate::librarian::tools::testfixture::{catalog_snapshot, derived_ctx, plain};
+
+        let (_tmp, root) = opted_in(&[("docs/plan.md", "# Plan\n"), ("docs/other.md", "# O\n")]);
+        let (hex, other) = (id_at(&root, "docs/plan.md"), id_at(&root, "docs/other.md"));
+        let ctx = derived_ctx(plain(&root), &[]);
+        let before = catalog_snapshot(&ctx, &root);
+
+        for (action, args) in [
+            (
+                "move",
+                json!({"action": "move", "id": hex, "new_rel_path": "docs/moved.md"}),
+            ),
+            (
+                "graft",
+                json!({"action": "graft", "from_id": hex, "into_id": other}),
+            ),
+            (
+                "graft",
+                json!({"action": "graft", "from_id": hex, "into_id": other, "force": true}),
+            ),
+            ("gather", json!({"action": "gather", "id": hex})),
+            (
+                "rekey_prefix",
+                json!({"action": "rekey_prefix", "id": hex, "from": "T", "to": "U"}),
+            ),
+            (
+                "rekey_prefix",
+                json!({"action": "rekey_prefix", "id": hex, "from": "T", "to": "U", "force": true}),
+            ),
+        ] {
+            let (message, hint) = doc_refusal(&ctx, args.clone()).await;
+            assert_eq!(
+                message,
+                format!(
+                    "doc(action=\"{action}\"): the old catalog has no row for the id `{hex}`, and \
+                     this checkout's rows are not kept: every checkout of its umbrellas reads its \
+                     derived index"
+                ),
+                "{args}"
+            );
+            assert_eq!(
+                hint,
+                Some(format!(
+                    "`{action}` works on old-catalog rows: {ROWS_STOPPED_REMEDY}. Nothing has been \
+                     written."
+                )),
+                "{args}"
+            );
+        }
+        assert_eq!(catalog_snapshot(&ctx, &root), before, "nothing is written");
+        assert!(root.join("docs/plan.md").exists() && !root.join("docs/moved.md").exists());
+    }
+
+    /// E6b-R25 applies only where rows are not kept: on a checkout that keeps them (an opted-in
+    /// member of a mixed umbrella, write gate open) and on the three old-arm legs, the R14 verbs'
+    /// answers to a document with no row are today's, by key and by hex, and nothing is written.
+    /// Per leg the exact answer, and the catalogs compare equal across the legs (T7-D1).
+    // mutation: drop the `old_rows_maintained` check from `refuse_rowless_if_stopped` (refuse
+    // whenever the row is missing).
+    #[tokio::test]
+    async fn the_r14_refusals_are_unchanged_on_a_maintained_checkout() {
+        use crate::librarian::tools::testfixture::{
+            catalog_snapshot, mixed_umbrella, old_arm_legs,
+        };
+
+        const REINDEX: &str = "run librarian(action=\"reindex\") and retry";
+        let no_key = |key: &str| {
+            format!(
+                "`id`: no catalogued document of this repository has the key `{key}`; if the file \
+                 exists, {REINDEX}, or pass its 16-hex id"
+            )
+        };
+        // The answers to a hex id `hex` with no row, by action.
+        async fn hex_answers(ctx: &ToolContext, hex: &str) -> Vec<String> {
+            let mut out = Vec::new();
+            for args in [
+                json!({"action": "move", "id": hex, "new_rel_path": "docs/moved.md"}),
+                json!({"action": "graft", "from_id": hex, "into_id": "fedcba9876543210"}),
+                json!({"action": "graft", "from_id": hex, "into_id": "fedcba9876543210",
+                       "force": true}),
+                json!({"action": "gather", "id": hex}),
+            ] {
+                out.push(doc_refusal(ctx, args).await.0);
+            }
+            let preview = doc_tool(
+                ctx,
+                json!({"action": "rekey_prefix", "id": hex, "from": "T", "to": "U"}),
+            )
+            .await
+            .expect("a rekey preview of an id with no row answers a report");
+            out.push(format!("applied={}", preview["applied"]));
+            out
+        }
+        let expected_hex = |hex: &str| {
+            vec![
+                format!("unknown id `{hex}`"),
+                format!("unknown from_id `{hex}`"),
+                format!("graft: unknown from_id `{hex}`"),
+                format!(
+                    "no augmentation for artifact '{hex}' — call doc(action=\"augment\") first"
+                ),
+                "applied=false".to_string(),
+            ]
+        };
+
+        // A mixed umbrella's opted-in member: gate open, rows kept.
+        let (_tmp, root, ctx) = mixed_umbrella(&[("docs/plan.md", "# Plan\n")]);
+        assert!(crate::librarian::tools::derived_writes_open(&ctx)
+            .unwrap()
+            .is_some());
+        assert!(crate::librarian::tools::row_upkeep::old_rows_maintained(
+            &ctx, &root
+        ));
+        let before = catalog_snapshot(&ctx, &root);
+        for args in [
+            json!({"action": "move", "id": "plan", "new_rel_path": "docs/moved.md"}),
+            json!({"action": "rekey_prefix", "id": "plan", "from": "T", "to": "U"}),
+            json!({"action": "gather", "id": "plan"}),
+        ] {
+            assert_eq!(
+                doc_refusal(&ctx, args.clone()).await.0,
+                no_key("plan"),
+                "{args}"
+            );
+        }
+        let hex = id_at(&root, "docs/plan.md");
+        assert_eq!(hex_answers(&ctx, &hex).await, expected_hex(&hex));
+        assert_eq!(catalog_snapshot(&ctx, &root), before, "nothing is written");
+
+        // The three old-arm legs: not opted in, the rollback switch, a worktree with the switch.
+        let legs = old_arm_legs(&[("docs/plan.md", "# Plan\n")]);
+        let mut after = Vec::new();
+        for leg in &legs {
+            let before = catalog_snapshot(&leg.ctx, &leg.root);
+            assert_eq!(
+                doc_refusal(
+                    &leg.ctx,
+                    json!({"action": "move", "id": "nothing-has-this", "new_rel_path": "x.md"})
+                )
+                .await
+                .0,
+                no_key("nothing-has-this"),
+                "{}",
+                leg.label
+            );
+            let hex = "0123456789abcdef";
+            assert_eq!(
+                hex_answers(&leg.ctx, hex).await,
+                expected_hex(hex),
+                "{}",
+                leg.label
+            );
+            let snapshot = catalog_snapshot(&leg.ctx, &leg.root);
+            assert_eq!(snapshot, before, "{}: nothing is written", leg.label);
+            after.push(snapshot);
+        }
+        assert!(
+            after.windows(2).all(|w| w[0] == w[1]),
+            "the legs' catalogs agree"
+        );
     }
 
     /// E6a-R2: with the write gate open, a key (or a bracketed key, or a hex id) in the `id` of

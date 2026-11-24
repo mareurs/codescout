@@ -59,6 +59,12 @@ pub async fn call(ctx: &ToolContext, args: Value) -> Result<Value> {
     // Read before the catalog lock (it takes none), for the `next_step` text only: a repository
     // git cannot read keeps the old text rather than failing a call whose writes have landed.
     let reads_derived_index = matches!(super::derived_checkout(ctx), Ok(Some(_)));
+    // E6b-R25: a hex id with no row, on a checkout whose rows are not kept, is refused with the
+    // plain reason before any report is made (the upkeep rule opens git, so it is asked with no
+    // catalog lock held). A checkout that keeps rows answers the report as before.
+    if crate::librarian::catalog::artifact::get(&ctx.catalog.lock(), &a.id)?.is_none() {
+        super::old_row::refuse_rowless_if_stopped(ctx, "rekey_prefix", &a.id)?;
+    }
     let mut cat = ctx.catalog.lock();
     let _armed = super::arm_write_roots(ctx, &cat);
     let target = super::worktree::resolve_write_target(&mut cat, ctx, &a.id)?;

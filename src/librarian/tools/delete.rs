@@ -45,9 +45,10 @@ pub(crate) fn preflight(args: &Value) -> Result<()> {
 /// not opted in, the rollback switch, or a 16-hex id only the old catalog holds) a missing
 /// file is not fatal — the catalog row is still dropped, so `delete` also repairs a
 /// stale entry for an already-removed file. On an opted-in checkout the derived arm
-/// resolves the target over the index first and refuses an id whose file is gone, so it
-/// repairs no stale row: a file that vanishes between that resolution and the removal is
-/// tolerated, and the row at the target's path is dropped.
+/// resolves the target over the index first; a document whose working-tree file is gone has its
+/// row at that path dropped (the stale-row repair, E6b-R25), and one with no row there is refused.
+/// A file that vanishes between the resolution and the removal is tolerated, and the row at the
+/// target's path is dropped.
 ///
 /// **The vectors need an explicit delete, and only on Qdrant.** This comment
 /// claimed until 2026-09-04 that "the `artifact_vec` trigger drops its embedding
@@ -63,10 +64,15 @@ pub async fn call(ctx: &ToolContext, args: Value) -> Result<Value> {
     // and the derived index names the document. A refusal here is the answer: the old arm is never
     // tried, so the two stores are never mixed (E6a-R1).
     if let Some(project) = super::derived_writes_open(ctx)? {
-        if let super::write_target::WriteResolution::Derived(target) =
-            super::write_target::resolve_for_write(ctx, project, "id", &a.id).await?
-        {
-            return call_derived(ctx, a.force.unwrap_or(false), target).await;
+        use super::write_target::{resolve_for_delete, DeleteResolution, WriteResolution};
+        match resolve_for_delete(ctx, project, "id", &a.id).await? {
+            DeleteResolution::Write(WriteResolution::Derived(target)) => {
+                return call_derived(ctx, a.force.unwrap_or(false), target).await;
+            }
+            DeleteResolution::Gone { rel_path, key } => {
+                return call_gone(ctx, project, a.force.unwrap_or(false), &rel_path, key).await;
+            }
+            DeleteResolution::Write(WriteResolution::OldArm) => {}
         }
     }
     // The old arm resolves its own `id` (E6b-R26): a hex id is only trimmed, so the id the door
@@ -402,34 +408,102 @@ async fn call_derived(
     Ok(out)
 }
 
+/// The stale-row repair of the derived arm (E6b-R25): the document's working-tree file is gone
+/// (`DeleteResolution::Gone`), so `delete` drops the old-catalog row at `<git root>/<rel>` (in a
+/// linked worktree the worktree's own path, never the main checkout's row) with its cascade, then
+/// that row's vectors. No file is removed. A dry run reports the row's cascades and drops nothing.
+/// With no row at that path there is nothing to delete: the call is refused and writes nothing.
+/// The answer names the document by `key` and `rel_path`, and by the row's `id` only when no key
+/// names it; no text names an absolute path or `reindex`.
+async fn call_gone(
+    ctx: &ToolContext,
+    project: &crate::librarian::current_project::CurrentProject,
+    force: bool,
+    rel: &str,
+    key: Option<String>,
+) -> Result<Value> {
+    use super::old_row::row_id_at;
+    let abs_path = project.git_root.join(rel);
+    let nothing_to_delete = || {
+        super::LibrarianRecoverableError::new(format!(
+            "`id`: the file `{rel}` is deleted in this checkout's working tree, and the old \
+             catalog has no row at its path, so there is nothing to delete"
+        ))
+    };
+    let mut out = json!({"key": key, "rel_path": rel, "file": "already gone"});
+
+    if !force {
+        let (id, cascades) = {
+            let cat = ctx.catalog.lock();
+            let Some(id) = row_id_at(&cat, &abs_path)? else {
+                return Err(nothing_to_delete());
+            };
+            let cascades = cascades_of(&cat, Some(&id))?;
+            (id, cascades)
+        };
+        if key.is_none() {
+            out["id"] = json!(id);
+        }
+        let handle = key.unwrap_or(id);
+        out["dry_run"] = json!(true);
+        out["deleted"] = json!(false);
+        out["old_catalog_row"] = json!(true);
+        out["cascades"] = cascades;
+        out["recoverable"] = json!(recoverable_sentence(
+            "the file is already gone from the working tree, so this delete drops only its \
+             catalog row",
+            "origin='scan' rows are not rebuilt on this checkout, whose derived index reads \
+             citations from the files",
+        ));
+        out["hint"] = json!(format!(
+            "re-run with force=true to apply: doc(action=\"delete\", id=\"{handle}\", force=true)"
+        ));
+        return Ok(out);
+    }
+
+    let (id, existed) = {
+        let cat = ctx.catalog.lock();
+        let Some(id) = row_id_at(&cat, &abs_path)? else {
+            return Err(nothing_to_delete());
+        };
+        let existed = artifact::delete(&cat, &id)?;
+        (id, existed)
+    };
+    // The vectors of the row that went, after the catalog delete (see the old arm).
+    let vectors_deleted = match ctx.artifact_store.as_ref() {
+        Some(store) => {
+            store
+                .delete(&id)
+                .await
+                .map_err(|e| file_and_row_deleted_but_vectors_kept(e, rel, &id))?;
+            true
+        }
+        None => false,
+    };
+    if key.is_none() {
+        out["id"] = json!(id);
+    }
+    out["deleted"] = json!(existed);
+    out["vectors_deleted"] = json!(vectors_deleted);
+    Ok(out)
+}
+
 /// The derived arm removed the file, and the catalog write that follows failed: the error says the
 /// file is gone, what was not done (the row, `id` where the read named it, and the vectors, which
-/// the vector delete comes after), and what can still finish it. A second `delete` cannot: the
-/// resolver refuses a document whose file is gone. `reindex` drops the row of a vanished file (a
-/// row that holds events or an augmentation is kept, emptied, by the indexer), and the rollback
-/// switch, read at server start, sends `delete` by id to the old arm, which drops the row whole
-/// when the file is missing. Names the file by `rel`, never an absolute path.
+/// the vector delete comes after), and what finishes it: a second `delete`, which drops the row of
+/// a document whose file is gone (the stale-row repair, E6b-R25). Names the file by `rel`, never an
+/// absolute path.
 fn file_deleted_but_row_kept(e: anyhow::Error, rel: &str, id: Option<&str>) -> anyhow::Error {
     let row = match id {
         Some(id) => format!("The catalog row `{id}` is still there"),
         None => "A catalog row at this path may still be there".to_string(),
     };
-    let finish = match id {
-        Some(id) => format!(
-            "`doc(action=\"delete\", id=\"{id}\", force=true)` drops it whole when the server \
-             started with CODESCOUT_DERIVED_WRITES=0"
-        ),
-        None => "`doc(action=\"delete\", id=<the row's 16-hex id>, force=true)` drops it whole \
-                 when the server started with CODESCOUT_DERIVED_WRITES=0"
-            .to_string(),
-    };
     super::LibrarianRecoverableError::with_hint(
         "doc(action=\"delete\") removed the file but not its catalog row",
         format!(
             "`{rel}` is deleted. {row} and the vectors are untouched, because the catalog write \
-             failed. Delete again is refused: the file is gone. `librarian(action=\"reindex\")` drops the \
-             row of a vanished file (one that holds events or an augmentation stays, emptied); \
-             {finish}. Underlying error: {e}"
+             failed. Delete it again: a delete of a document whose file is gone drops its row. \
+             Underlying error: {e}"
         ),
     )
 }
@@ -1453,15 +1527,15 @@ mod tests {
     }
 
     /// A derived delete whose catalog delete fails after the file went says the file is gone, names
-    /// the row that stayed and the steps that can still finish it (E6a final review I-2). Real
-    /// contention, as `update`'s twin: an on-disk catalog and a second connection that holds the
-    /// write lock past the busy timeout (about 5 s).
+    /// the row that stayed, and says to delete again: a delete of a document whose file is gone
+    /// drops its row (E6b-R25). Real contention, as `update`'s twin: an on-disk catalog and a second
+    /// connection that holds the write lock past the busy timeout (about 5 s).
     ///
     /// mutation: return the bare error of `artifact::delete` from `call_derived` (drop the
     /// `file_deleted_but_row_kept` wrap); the message is then "database is locked" alone.
     #[cfg(unix)]
     #[tokio::test]
-    async fn a_derived_delete_whose_catalog_delete_fails_says_the_file_is_gone_and_the_row_stays() {
+    async fn a_derived_delete_whose_catalog_delete_fails_says_delete_again() {
         let tmp = tempfile::tempdir().unwrap();
         let db = tmp.path().join("catalog.db");
         let ctx = mk_ctx_in(tmp.path(), Catalog::open(&db).unwrap(), None);
@@ -1482,16 +1556,22 @@ mod tests {
             rec.message
         );
         let hint = rec.hint.as_deref().unwrap_or("");
-        for part in [
-            "`docs/trackers/doomed.md` is deleted",
-            &format!("The catalog row `{ID}` is still there"),
-            "Delete again is refused",
-            "`librarian(action=\"reindex\")` drops the row of a vanished file",
-            &format!("id=\"{ID}\", force=true"),
-            "CODESCOUT_DERIVED_WRITES=0",
-            "database is locked",
-        ] {
-            assert!(hint.contains(part), "missing {part:?}: {hint}");
+        let underlying = hint
+            .split_once("Underlying error: ")
+            .map(|(_, e)| e)
+            .unwrap_or_default();
+        assert!(underlying.contains("database is locked"), "{hint}");
+        assert_eq!(
+            hint,
+            format!(
+                "`docs/trackers/doomed.md` is deleted. The catalog row `{ID}` is still there and \
+                 the vectors are untouched, because the catalog write failed. Delete it again: a \
+                 delete of a document whose file is gone drops its row. Underlying error: \
+                 {underlying}"
+            )
+        );
+        for gone in ["reindex", "CODESCOUT_DERIVED_WRITES", "is refused"] {
+            assert!(!hint.contains(gone), "{gone:?}: {hint}");
         }
         assert!(
             !hint.contains(&tmp.path().display().to_string()),

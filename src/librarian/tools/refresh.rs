@@ -30,10 +30,18 @@ pub async fn call(ctx: &ToolContext, args: Value) -> Result<Value> {
         super::deser_error(e, "gather", "doc(action=\"gather\") requires 'id'", "e.g. doc(action=\"gather\", id=\"<key>\"). To list stale augmented artifacts instead, call doc(action=\"list_stale\"), which needs no id.")
     })?;
 
-    let aug_row = {
+    let (has_row, aug_row) = {
         let cat = ctx.catalog.lock();
-        augmentation::get(&cat, &a.id)?
+        (
+            crate::librarian::catalog::artifact::get(&cat, &a.id)?.is_some(),
+            augmentation::get(&cat, &a.id)?,
+        )
     };
+    // E6b-R25: a hex id with no row, on a checkout whose rows are not kept, is refused with the
+    // plain reason, asked with no catalog lock held. A checkout that keeps rows answers below.
+    if !has_row {
+        super::old_row::refuse_rowless_if_stopped(ctx, "gather", &a.id)?;
+    }
 
     let aug = aug_row.ok_or_else(|| {
         LibrarianRecoverableError::new(format!(

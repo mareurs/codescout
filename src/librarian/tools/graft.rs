@@ -34,7 +34,41 @@ pub(crate) fn preflight(args: &Value) -> Result<()> {
 }
 
 pub async fn call(ctx: &ToolContext, args: Value) -> Result<Value> {
+    use super::old_row::{ensure_old_row, planned_old_row, OldRowFacts, RowMade};
+    use crate::librarian::catalog::artifact;
+
     let a = parse_args(args)?;
+
+    // Every refusal that needs no row runs before anything is written (E6b-R17). A `from_id` with
+    // no row, on a checkout whose rows are not kept, is refused with the plain reason (E6b-R25);
+    // the upkeep rule opens git, so it is asked with no catalog lock held.
+    let (from_held, into_held) = {
+        let cat = ctx.catalog.lock();
+        (
+            artifact::get(&cat, &a.from_id)?.is_some(),
+            artifact::get(&cat, &a.into_id)?.is_some(),
+        )
+    };
+    if !from_held {
+        super::old_row::refuse_rowless_if_stopped(ctx, "graft", &a.from_id)?;
+    }
+    // E6b-R25: with the write gate open, a 16-hex `into_id` the old catalog has no row for and the
+    // derived index holds (the id `box end` names for a moved file) gets its row through
+    // `ensure_old_row`, and the graft goes into the id that returns.
+    let destination = if from_held && !into_held {
+        rowless_destination(ctx, &a.into_id).await?
+    } else {
+        None
+    };
+    let facts = match &destination {
+        Some(target) => Some(OldRowFacts::read(
+            ctx,
+            &target.abs_path,
+            &target.rel_path,
+            "repo",
+        )?),
+        None => None,
+    };
 
     let mut cat = ctx.catalog.lock();
 
@@ -47,10 +81,53 @@ pub async fn call(ctx: &ToolContext, args: Value) -> Result<Value> {
     // mistake it prevents is not — a graft in the wrong direction folds the row you meant
     // to keep into the one you meant to discard, and nothing rebuilds it.
     if !a.force.unwrap_or(false) {
-        use crate::librarian::catalog::{artifact, augmentation, events, links, observations};
+        use crate::librarian::catalog::{augmentation, events, links, observations};
         let from = artifact::get(&cat, &a.from_id)?.ok_or_else(|| {
             LibrarianRecoverableError::new(format!("unknown from_id `{}`", a.from_id))
         })?;
+        let would_move = json!({
+            "augmentation": augmentation::get(&cat, &a.from_id)?.is_some(),
+            "links_out": links::outgoing(&cat, &a.from_id)?.len(),
+            "links_in": links::incoming(&cat, &a.from_id)?.len(),
+            "observations": observations::list_for_artifact(&cat, &a.from_id)?.len(),
+            "has_events": events::latest_for_artifact(&cat, &a.from_id)?.is_some(),
+        });
+        let would_delete_row = json!({
+            "id": a.from_id,
+            "title": from.title,
+            "abs_path": from.abs_path.display().to_string(),
+        });
+        if let (Some(target), Some(facts)) = (&destination, &facts) {
+            // No row is made by a preview: it names the row `force=true` would graft into.
+            let (into_id, made) = planned_old_row(&cat, ctx, facts)?;
+            let would_make_row = if made == "found" {
+                Value::Null
+            } else {
+                json!({"id": into_id, "rel_path": target.rel_path, "made": made})
+            };
+            return Ok(json!({
+                "dry_run": true,
+                "grafted": false,
+                "from_id": a.from_id,
+                "into_id": into_id,
+                "requested_into_id": a.into_id,
+                "would_delete_row": would_delete_row,
+                "would_survive": {
+                    "id": into_id,
+                    "key": target.key,
+                    "rel_path": target.rel_path,
+                    "title": facts.meta.title,
+                },
+                "would_make_row": would_make_row,
+                "would_move": would_move,
+                "hint": format!(
+                    "check the direction — `{}` disappears. The old catalog has no row for \
+                     `{}`: force=true makes the row `{into_id}` for `{}` and grafts into it. \
+                     Re-run with force=true to apply.",
+                    a.from_id, a.into_id, target.rel_path
+                ),
+            }));
+        }
         let into = artifact::get(&cat, &a.into_id)?.ok_or_else(|| {
             LibrarianRecoverableError::new(format!("unknown into_id `{}`", a.into_id))
         })?;
@@ -59,27 +136,39 @@ pub async fn call(ctx: &ToolContext, args: Value) -> Result<Value> {
             "grafted": false,
             "from_id": a.from_id,
             "into_id": a.into_id,
-            "would_delete_row": {
-                "id": a.from_id,
-                "title": from.title,
-                "abs_path": from.abs_path.display().to_string(),
-            },
+            "would_delete_row": would_delete_row,
             "would_survive": {
                 "id": a.into_id,
                 "title": into.title,
                 "abs_path": into.abs_path.display().to_string(),
             },
-            "would_move": {
-                "augmentation": augmentation::get(&cat, &a.from_id)?.is_some(),
-                "links_out": links::outgoing(&cat, &a.from_id)?.len(),
-                "links_in": links::incoming(&cat, &a.from_id)?.len(),
-                "observations": observations::list_for_artifact(&cat, &a.from_id)?.len(),
-                "has_events": events::latest_for_artifact(&cat, &a.from_id)?.is_some(),
-            },
+            "would_move": would_move,
             "hint": format!(
                 "check the direction — `{}` disappears. Re-run with force=true to apply.",
                 a.from_id
             ),
+        }));
+    }
+
+    if let (Some(target), Some(facts)) = (&destination, &facts) {
+        let ensured = ensure_old_row(&mut cat, ctx, facts)?;
+        let report =
+            crate::librarian::catalog::graft::graft_rows(&mut cat, &a.from_id, &ensured.id)?;
+        drop(cat);
+        let made = match ensured.made {
+            RowMade::Found => "found",
+            RowMade::Forked => "forked",
+            RowMade::Inserted(_) => "inserted",
+        };
+        return Ok(json!({
+            "grafted": true,
+            "from_id": a.from_id,
+            "into_id": ensured.id,
+            "requested_into_id": a.into_id,
+            "key": target.key,
+            "rel_path": target.rel_path,
+            "row": made,
+            "report": report,
         }));
     }
 
@@ -92,6 +181,32 @@ pub async fn call(ctx: &ToolContext, args: Value) -> Result<Value> {
         "into_id": a.into_id,
         "report": report,
     }))
+}
+
+/// The document of the derived index a 16-hex `into_id` names when the old catalog has no row for
+/// it and the write gate is open (E6b-R25): `Some` for a document of the session's checkout,
+/// `None` otherwise (the gate is closed, the text is not a 16-hex id, or the index does not hold
+/// it), and the caller then refuses it as an unknown `into_id`. A derived index that cannot be
+/// read is an error, never `None`.
+async fn rowless_destination(
+    ctx: &ToolContext,
+    into_id: &str,
+) -> Result<Option<super::write_target::WriteTarget>> {
+    use super::write_target::{resolve_in, WriteResolution};
+    if !crate::librarian::identity::repo_name::is_hex16(into_id) {
+        return Ok(None);
+    }
+    let Some(project) = super::derived_writes_open(ctx)? else {
+        return Ok(None);
+    };
+    // Read with no catalog lock held (E4a-R20); an index that cannot be read refuses.
+    let fresh = super::get_derived::read_fresh(project, Ok).await?;
+    match resolve_in(ctx, project, &fresh, "into_id", into_id) {
+        Ok(WriteResolution::Derived(target)) => Ok(Some(target)),
+        Ok(WriteResolution::OldArm) => Ok(None),
+        Err(e) if e.downcast_ref::<LibrarianRecoverableError>().is_some() => Ok(None),
+        Err(e) => Err(e),
+    }
 }
 
 #[cfg(test)]

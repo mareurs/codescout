@@ -219,6 +219,93 @@ pub(crate) fn resolve_in(
     }
 }
 
+/// What a `delete` names ([`resolve_for_delete`]): a [`WriteResolution`] as every write gets, or a
+/// document of the checkout whose working-tree file is gone.
+// One value lives per call and is matched at once (as `WriteResolution`).
+#[allow(clippy::large_enum_variant)]
+#[derive(Debug, Clone, PartialEq)]
+pub(crate) enum DeleteResolution {
+    /// What [`resolve_for_write`] answers.
+    Write(WriteResolution),
+    /// A document of the session's checkout whose file is not on disk: a committed document the
+    /// working tree deleted (named by its key), or the file of an old-catalog row inside the
+    /// checkout (named by its hex id). `delete` drops the row at `<git root>/<rel_path>`, the stale-row
+    /// repair (E6b-R25).
+    Gone {
+        rel_path: String,
+        key: Option<String>,
+    },
+}
+
+/// Resolve the text of the key field `field` for a `delete` of the session's checkout: what
+/// [`resolve_for_write`] answers, except that a refusal for a document whose working-tree file is
+/// gone is [`DeleteResolution::Gone`] (E6b-R25), so `delete` can drop its stale row. Gone means the
+/// file at `<git root>/<rel_path>` is not on disk and either an unqualified key names exactly one
+/// document (a committed document the working tree deleted, or the one holder the index saw before
+/// its file went), or a hex id names an old-catalog row whose path lies below the session's git
+/// root or its main checkout. Every other refusal is [`resolve_for_write`]'s, unchanged. A key is
+/// never resolved from an old row.
+pub(crate) async fn resolve_for_delete(
+    ctx: &ToolContext,
+    project: &CurrentProject,
+    field: &str,
+    text: &str,
+) -> Result<DeleteResolution> {
+    let input = classify(field, text)?;
+    let fresh = read_fresh(project, Ok).await?;
+    let refusal = match resolve_in(ctx, project, &fresh, field, text) {
+        Ok(resolution) => return Ok(DeleteResolution::Write(resolution)),
+        Err(e) if e.downcast_ref::<LibrarianRecoverableError>().is_some() => e,
+        Err(e) => return Err(e),
+    };
+    let gone_file = |rel: &str| {
+        matches!(
+            std::fs::symlink_metadata(project.git_root.join(rel)),
+            Err(e) if e.kind() == std::io::ErrorKind::NotFound
+        )
+    };
+    let candidate: Option<(String, Option<String>)> = match &input {
+        Input::Document(Reference::File { repo: None, key }) => {
+            let live = query::documents_with_key(&fresh.conn, key.as_str())?;
+            let deleted = query::deleted_with_key(&fresh.conn, key.as_str())?;
+            match (live.as_slice(), deleted.as_slice()) {
+                ([], [rel]) | ([rel], []) => Some((rel.clone(), Some(key.as_str().to_string()))),
+                _ => None,
+            }
+        }
+        Input::Document(_) => None,
+        Input::Hex(id) => {
+            let stored = {
+                let cat = ctx.catalog.lock();
+                artifact::get(&cat, id)?.map(|row| row.abs_path)
+            };
+            stored
+                .as_deref()
+                .and_then(Path::to_str)
+                .and_then(|abs_path| {
+                    std::iter::once(project.git_root.as_path())
+                        .chain(project.main_root.as_deref())
+                        .find_map(|root| match scope_of(root, abs_path) {
+                            Scope::Inside(rel) => Some(rel),
+                            Scope::OtherRoot | Scope::Worktree => None,
+                        })
+                })
+                .map(|rel| {
+                    let key = crate::librarian::identity::key::key_of(&rel)
+                        .ok()
+                        .map(|k| k.as_str().to_string());
+                    (rel, key)
+                })
+        }
+    };
+    match candidate {
+        Some((rel_path, key)) if gone_file(&rel_path) => {
+            Ok(DeleteResolution::Gone { rel_path, key })
+        }
+        _ => Err(refusal),
+    }
+}
+
 /// `refusal` led by `field`, as every refusal of the resolvers is.
 fn refused(field: &str, message: String) -> anyhow::Error {
     LibrarianRecoverableError::new(format!("`{field}`: {message}"))

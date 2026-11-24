@@ -390,6 +390,66 @@ pub(crate) fn refuse_without_augmentation(
     )
 }
 
+/// The rollback remedy of a call that needs an old-catalog row on a checkout whose rows are not
+/// kept (E6b-R25): only the old arm makes a row, and only a reindex with writes off reaches it.
+pub(crate) const ROWS_STOPPED_REMEDY: &str =
+    "start the server with CODESCOUT_DERIVED_WRITES=0, run librarian(action=\"reindex\"), and retry";
+
+/// The refusal of an R14 verb (`move`, `rekey_prefix`, `gather`, `graft`) whose document has no
+/// old-catalog row on a checkout whose rows are not kept (E6b-R25): `action` is the `doc` action,
+/// `named` the document as the caller named it. Nothing has been written when it is returned.
+pub(crate) fn rowless_refusal(action: &str, named: &str) -> anyhow::Error {
+    LibrarianRecoverableError::with_hint(
+        format!(
+            "doc(action=\"{action}\"): the old catalog has no row for {named}, and this \
+             checkout's rows are not kept: every checkout of its umbrellas reads its derived index"
+        ),
+        format!(
+            "`{action}` works on old-catalog rows: {ROWS_STOPPED_REMEDY}. Nothing has been written."
+        ),
+    )
+}
+
+/// [`rowless_refusal`] of the hex id `id`, which the old catalog holds no row for, when the
+/// session's checkout keeps no rows ([`old_rows_maintained`](super::row_upkeep::old_rows_maintained)
+/// is `false`); `Ok` otherwise, so the caller gives its own refusal. Asked only once the row is
+/// known to be missing, with no catalog lock held: the upkeep rule opens git repositories.
+pub(crate) fn refuse_rowless_if_stopped(ctx: &ToolContext, action: &str, id: &str) -> Result<()> {
+    let Some(project) = ctx.current_project.as_deref() else {
+        return Ok(());
+    };
+    if super::row_upkeep::old_rows_maintained(ctx, &project.git_root) {
+        return Ok(());
+    }
+    Err(rowless_refusal(action, &format!("the id `{id}`")))
+}
+
+/// The row [`ensure_old_row`] would name for `facts`, without writing: `(id, made)` where `made`
+/// is `"found"` (a row is at the file's path), `"forked"` (a linked worktree forks the main
+/// checkout's row into a shadow) or `"inserted"` (a new row, the hash of the session's path). For a
+/// dry run that says which row a write would make. Takes the catalog the caller holds.
+pub(crate) fn planned_old_row(
+    cat: &Catalog,
+    ctx: &ToolContext,
+    facts: &OldRowFacts,
+) -> Result<(String, &'static str)> {
+    if let Some(id) = row_id_at(cat, &facts.abs_path)? {
+        return Ok((id, "found"));
+    }
+    if let Some(project) = ctx.current_project.as_deref() {
+        if let Some(main_root) = project.main_root.as_deref() {
+            if let Some(main_id) = row_id_at(cat, &main_root.join(&facts.rel_path))? {
+                if let Some(row) = artifact::get(cat, &main_id)? {
+                    let (shadow_id, _) =
+                        super::worktree::shadow_coordinates(project, main_root, &row);
+                    return Ok((shadow_id, "forked"));
+                }
+            }
+        }
+    }
+    Ok((facts.new_row().id, "inserted"))
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -936,5 +996,80 @@ mod tests {
             refusal.hint.as_deref(),
             Some("Run it in the main checkout. Nothing has been written.")
         );
+    }
+
+    /// E6b-R25 (E4a-R10): no new text names an absolute path or a temp directory: the rowless
+    /// refusal of each R14 verb (message and hint), the by-key refusal with the rollback remedy, the
+    /// refusal of a delete with nothing to delete, and the new fields of a graft's dry run into a
+    /// path with no row (`into_id`, `would_survive`, `would_make_row`, `hint`). The rollback remedy
+    /// names `reindex` by design, so that word is not checked here.
+    #[tokio::test]
+    async fn refusals_name_no_absolute_path() {
+        use crate::librarian::derived::testkit::opted_in;
+        use crate::librarian::tools::testfixture::derived_ctx;
+        use crate::librarian::tools::Tool;
+        use serde_json::json;
+
+        let (tmp, root) = opted_in(&[(PLAN, SPEC), ("docs/gone.md", "# Gone\n")]);
+        std::fs::remove_file(root.join("docs/gone.md")).unwrap();
+        let (hex, plan) = ("0123456789abcdef", id_at(&root, PLAN));
+        let from = id_at(&root, "docs/old.md");
+        let ctx = derived_ctx(
+            plain(&root),
+            &[TestArtifactRowBuilder::new(&from)
+                .with_abs_path(root.join("docs/old.md"))
+                .build()],
+        );
+        let doc = |args: serde_json::Value| {
+            let ctx = &ctx;
+            async move {
+                crate::librarian::tools::artifact::Artifact
+                    .call(ctx, args)
+                    .await
+            }
+        };
+
+        let mut texts: Vec<String> = Vec::new();
+        for args in [
+            json!({"action": "move", "id": hex, "new_rel_path": "docs/x.md"}),
+            json!({"action": "graft", "from_id": hex, "into_id": plan, "force": true}),
+            json!({"action": "gather", "id": hex}),
+            json!({"action": "rekey_prefix", "id": hex, "from": "T", "to": "U"}),
+            json!({"action": "move", "id": "nothing-has-this", "new_rel_path": "docs/x.md"}),
+            json!({"action": "gather", "id": "nothing-has-this"}),
+            json!({"action": "delete", "id": "gone", "force": true}),
+            json!({"action": "delete", "id": "gone"}),
+        ] {
+            let err = doc(args.clone()).await.expect_err("refused");
+            let rec = err
+                .downcast::<LibrarianRecoverableError>()
+                .unwrap_or_else(|e| panic!("{args}: not recoverable: {e:#}"));
+            texts.push(rec.message);
+            texts.extend(rec.hint);
+        }
+        let dry = doc(json!({"action": "graft", "from_id": from, "into_id": plan}))
+            .await
+            .unwrap();
+        assert_eq!(dry["would_make_row"]["rel_path"], json!(PLAN), "{dry}");
+        for field in [
+            "into_id",
+            "requested_into_id",
+            "would_survive",
+            "would_make_row",
+            "hint",
+        ] {
+            texts.push(dry[field].to_string());
+        }
+
+        let tmp_path = tmp.path().display().to_string();
+        for text in &texts {
+            for path in [root.display().to_string(), tmp_path.clone()] {
+                assert!(!text.contains(&path), "names a path: {text}");
+            }
+            assert!(
+                !text.contains("/tmp") && !text.contains("/dev/shm"),
+                "{text}"
+            );
+        }
     }
 }
