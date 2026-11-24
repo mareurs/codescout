@@ -1253,6 +1253,34 @@ mod tests {
         assert!(loaded.templates.iter().all(|t| t.name != "cr"));
     }
 
+    /// A verb of a repository template that links to a file of the repository outside the bundle
+    /// (`src/x.py`) is refused: the door of `load` is rooted at the bundle, not at the repository.
+    #[cfg(unix)]
+    #[test]
+    fn a_verb_linked_to_a_file_of_the_repository_outside_its_bundle_is_broken() {
+        let (dir, t) = folder();
+        let notes = plant(&t, "notes", LEDGER);
+        put(&notes, "tests/test_x.py", "def test_x(): pass\n");
+        put(dir.path(), "src/x.py", "REPO-SECRET = 1\n");
+        std::os::unix::fs::symlink("../../../src/x.py", notes.join("x.py")).unwrap();
+        assert_eq!(
+            std::fs::read_to_string(notes.join("x.py")).unwrap(),
+            "REPO-SECRET = 1\n",
+            "the link reaches the file of the repository"
+        );
+        let loaded = load(dir.path());
+        assert_eq!(loaded.templates, builtin());
+        assert_eq!(
+            loaded.broken,
+            [(
+                "notes/".to_string(),
+                "cannot read it: refusing to read `x.py`: it resolves outside the template folder"
+                    .to_string()
+            )]
+        );
+        assert!(!format!("{:?}", loaded.broken).contains("REPO-SECRET"));
+    }
+
     /// A bundle with one verb `x` and its test, in a fresh folder.
     fn bundle_with_verb(verb: &str) -> (tempfile::TempDir, std::path::PathBuf) {
         let dir = tempfile::tempdir().unwrap();
@@ -1366,6 +1394,20 @@ mod tests {
         let x = t.files.iter().find(|f| f.rel == "x.py").unwrap();
         assert_eq!(x.bytes, b"inside = 1\n");
         assert_eq!(t.left_out, ["lib/impl.txt"]);
+
+        // A target beside the bundle, in the folder that holds it, is outside the bundle: a door
+        // rooted at the parent of the bundle would admit it, the door of the bundle does not.
+        let sibling = dir.path().join("elsewhere/secret.py");
+        std::fs::create_dir_all(sibling.parent().unwrap()).unwrap();
+        std::fs::write(&sibling, "SIBLING-SECRET = 1\n").unwrap();
+        std::fs::remove_file(b.join("x.py")).unwrap();
+        std::os::unix::fs::symlink(&sibling, b.join("x.py")).unwrap();
+        let err = read_bundle(&b, "notes", Origin::Repo).unwrap_err();
+        assert!(
+            err.starts_with("cannot read it: refusing to read `x.py`"),
+            "{err}"
+        );
+        assert!(!err.contains("SIBLING-SECRET"), "{err}");
 
         let outside = tempfile::tempdir().unwrap();
         let secret = outside.path().join("secret.py");
