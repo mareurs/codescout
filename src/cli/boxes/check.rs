@@ -22,6 +22,7 @@ use serde_json::json;
 use std::io::Write;
 use std::path::Path;
 
+use super::batch::BATCH_DIR;
 use super::names::{plain_name, script, shadowed};
 use super::new::RESERVED_KEYS;
 use super::read::{clipped, clipped_to, unread_json, UNREAD_PATH_CLIP};
@@ -87,7 +88,7 @@ pub struct Findings {
     /// `new`, `decisions`, `timeline` (the binary answers `codescout box <that key>` before it looks
     /// up a box, so no command line reaches `check` of such a box) or `batched` (no command of the
     /// binary answers it, so `codescout box batched check` does reach the box, but the box's state
-    /// folder `.codescout/state/batched/` is the folder of the batched records).
+    /// folder `.codescout/box/state/batched/` is the folder of the batched records).
     pub reserved_key: Option<String>,
     /// The key of each entry (archived ones included) whose status is `promoted` and whose text has
     /// no `**Promoted to:**` line. The label counts, not its value: a file path is a target too.
@@ -343,7 +344,7 @@ fn render_text(f: &Findings, extra: Option<&Addendum>) -> String {
         .map(|key| {
             if key == "batched" {
                 return format!(
-                    "`{key}`: the box shares `.codescout/state/batched/` with the batched records, so its state folder would collide with them; give the box another key"
+                    "`{key}`: the box shares `{BATCH_DIR}/` with the batched records, so its state folder would collide with them; give the box another key"
                 );
             }
             format!(
@@ -776,7 +777,7 @@ mod tests {
             );
             assert!(text.contains("give the box another key"), "{text}");
             if key == "batched" {
-                assert!(text.contains(".codescout/state/batched"), "{text}");
+                assert!(text.contains(".codescout/box/state/batched"), "{text}");
                 assert!(
                     !text.contains("answers"),
                     "no dispatcher arm answers it: {text}"
@@ -1146,7 +1147,7 @@ mod tests {
     #[test]
     fn a_check_py_that_cannot_run_without_a_binary_is_not_done() {
         let r = Repo::new();
-        r.write(".codescout/scripts/l/check.py", "print(1)\n");
+        r.write(".codescout/box/scripts/l/check.py", "print(1)\n");
         let (text, o) = r.check(false);
         assert_eq!(o.code, 2);
         assert_eq!(text, "", "nothing printed before the refusal");
@@ -1156,20 +1157,20 @@ mod tests {
     #[test]
     fn a_script_with_a_core_name_is_a_finding_and_check_py_is_not() {
         let r = Repo::new();
-        r.write(".codescout/scripts/l/find.py", "\"\"\"Shadow.\"\"\"\n");
+        r.write(".codescout/box/scripts/l/find.py", "\"\"\"Shadow.\"\"\"\n");
         let f = findings(r.0.path(), "l").unwrap();
-        assert_eq!(f.shadowed, [".codescout/scripts/l/find.py".to_string()]);
+        assert_eq!(f.shadowed, [".codescout/box/scripts/l/find.py".to_string()]);
         assert!(!f.is_empty(), "a shadowed script alone is a finding");
         let text = render_text(&f, None);
         assert!(
             text.contains(
-                "- .codescout/scripts/l/find.py: a script with the name of a core verb is never run; give it another name\n"
+                "- .codescout/box/scripts/l/find.py: a script with the name of a core verb is never run; give it another name\n"
             ),
             "{text}"
         );
         // `check.py` runs after the findings: it is no shadowed script.
-        std::fs::remove_file(r.0.path().join(".codescout/scripts/l/find.py")).unwrap();
-        r.write(".codescout/scripts/l/check.py", "print(1)\n");
+        std::fs::remove_file(r.0.path().join(".codescout/box/scripts/l/find.py")).unwrap();
+        r.write(".codescout/box/scripts/l/check.py", "print(1)\n");
         let f = findings(r.0.path(), "l").unwrap();
         assert!(f.shadowed.is_empty(), "{f:?}");
         assert!(f.is_empty(), "{f:?}");

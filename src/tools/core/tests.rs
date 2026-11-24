@@ -4181,27 +4181,25 @@ impl Tool for PathTool {
     }
 }
 
-const ANCHORED_E2E_HEADER: &str = "<!-- box entries anchored at src/a.rs, once per session; \
-                                   read one: codescout box <box> show <key> -->";
+const ANCHORED_E2E_HEADER: &str = "<!-- box entries anchored at src/a.rs, once per agent; \
+                                   read one: codescout box <box> show <key> --full -->";
 
-/// A project with a box `notes` whose entry `e1` (title `T`) anchors `src/a.rs`, and whose
-/// entries `buf` and `dir` anchor `@tool_x` and `src/`, so that only the path rule of
-/// `call_content` keeps those two from arriving.
-async fn anchored_project() -> (tempfile::TempDir, std::path::PathBuf, ToolContext) {
-    let tmp = tempfile::tempdir().unwrap();
-    let root = tmp.path().canonicalize().unwrap();
+/// Writes, under `root`, the file `src/a.rs` and a box `notes` with one live entry per
+/// `(key, anchor target)`, each titled `T`.
+fn write_anchored_box(root: &std::path::Path, entries: &[(&str, &str)]) {
     let write = |rel: &str, text: &str| {
         let path = root.join(rel);
         std::fs::create_dir_all(path.parent().unwrap()).unwrap();
         std::fs::write(path, text).unwrap();
     };
+    write("src/a.rs", "fn a() {}\n");
     write(
         "docs/trackers/ledgers/notes/readme.md",
         "---\ntitle: K\nentry_kinds: [note]\nstatuses: {open: open, done: terminal}\n\
          initial_status: open\n---\n",
     );
     let hash = "c".repeat(64);
-    for (key, target) in [("e1", "src/a.rs"), ("buf", "@tool_x"), ("dir", "src/")] {
+    for (key, target) in entries {
         write(
             &format!("docs/trackers/ledgers/notes/{key}.md"),
             &format!(
@@ -4210,6 +4208,23 @@ async fn anchored_project() -> (tempfile::TempDir, std::path::PathBuf, ToolConte
             ),
         );
     }
+}
+
+/// A project with the file `src/a.rs` and a box `notes` whose entry `e1` (title `T`) anchors
+/// `src/a.rs`, and whose entries `buf`, `dir` and `srcdir` anchor `@tool_x`, `src/` and the
+/// directory `src`, so that only the path rule of `call_content` keeps those three from arriving.
+async fn anchored_project() -> (tempfile::TempDir, std::path::PathBuf, ToolContext) {
+    let tmp = tempfile::tempdir().unwrap();
+    let root = tmp.path().canonicalize().unwrap();
+    write_anchored_box(
+        &root,
+        &[
+            ("e1", "src/a.rs"),
+            ("buf", "@tool_x"),
+            ("dir", "src/"),
+            ("srcdir", "src"),
+        ],
+    );
     let ctx = rooted_ctx(&root).await;
     (tmp, root, ctx)
 }
@@ -4226,7 +4241,7 @@ async fn a_read_of_an_anchored_file_carries_the_entry_line() {
     let tool = PathTool::new(0);
     let text = path_call(&tool, &ctx, "src/a.rs").await.unwrap();
     assert!(
-        text.contains(&format!("{ANCHORED_E2E_HEADER}\n- notes [[e1]] T")),
+        text.contains(&format!("{ANCHORED_E2E_HEADER}\n- notes e1: T")),
         "{text}"
     );
     assert!(
@@ -4247,7 +4262,7 @@ async fn an_absolute_path_under_the_root_is_matched() {
     let text = path_call(&PathTool::new(0), &ctx, &abs.to_string_lossy())
         .await
         .unwrap();
-    assert!(text.contains("- notes [[e1]] T"), "{text}");
+    assert!(text.contains("- notes e1: T"), "{text}");
     assert!(
         text.contains(ANCHORED_E2E_HEADER),
         "the header names the relative path: {text}"
@@ -4260,7 +4275,7 @@ async fn a_dot_slash_path_is_matched() {
     let text = path_call(&PathTool::new(0), &ctx, "./src/a.rs")
         .await
         .unwrap();
-    assert!(text.contains("- notes [[e1]] T"), "{text}");
+    assert!(text.contains("- notes e1: T"), "{text}");
     assert!(text.contains(ANCHORED_E2E_HEADER), "{text}");
 }
 
@@ -4283,7 +4298,56 @@ async fn a_buffer_ref_a_directory_or_a_path_outside_the_root_delivers_nothing() 
     }
     // The ledger was not spent by any of them.
     let text = path_call(&tool, &ctx, "src/a.rs").await.unwrap();
-    assert!(text.contains("- notes [[e1]] T"), "{text}");
+    assert!(text.contains("- notes e1: T"), "{text}");
+}
+
+/// A directory path passes the path rule but is not a file, so the lookup does not run: the
+/// entry `srcdir`, anchored at the directory `src`, does not arrive.
+#[tokio::test]
+async fn a_directory_path_delivers_nothing() {
+    let (_tmp, _root, ctx) = anchored_project().await;
+    let text = path_call(&PathTool::new(0), &ctx, "src").await.unwrap();
+    assert!(
+        !text.contains("box entries anchored"),
+        "a directory must deliver nothing: {text}"
+    );
+    assert!(
+        !ctx.guide_hints_emitted
+            .lock()
+            .contains("anchored:notes/srcdir"),
+        "a directory must stamp nothing"
+    );
+}
+
+/// Review focus 1: a call pinned with `workspace=` to another root matches the path, relative
+/// to that root, against that root's own boxes, not the default root's.
+#[tokio::test]
+async fn a_pinned_call_matches_the_boxes_of_the_pinned_root() {
+    let (_tmp, _root, mut ctx) = anchored_project().await;
+    let pinned_tmp = tempfile::tempdir().unwrap();
+    let pinned = pinned_tmp.path().canonicalize().unwrap();
+    std::fs::create_dir_all(pinned.join(".codescout")).unwrap();
+    write_anchored_box(&pinned, &[("pinned", "src/a.rs")]);
+    ctx.workspace_override = Some(pinned.clone());
+    let tool = PathTool::new(0);
+    let text = path_call(&tool, &ctx, "src/a.rs").await.unwrap();
+    assert!(text.contains("- notes pinned: T"), "{text}");
+    assert!(
+        !text.contains("- notes e1: T"),
+        "the default root's box must not answer a pinned call: {text}"
+    );
+    // A fresh ledger, so the absolute spelling under the pinned root is seen on its own.
+    ctx.guide_hints_emitted = std::sync::Arc::new(parking_lot::Mutex::new(
+        crate::tools::guide_ledger::GuideLedger::mid_session(),
+    ));
+    let abs = pinned.join("src/a.rs");
+    let text = path_call(&tool, &ctx, &abs.to_string_lossy())
+        .await
+        .unwrap();
+    assert!(
+        text.contains("- notes pinned: T"),
+        "an absolute path under the pinned root is matched: {text}"
+    );
 }
 
 #[tokio::test]
@@ -4296,7 +4360,7 @@ async fn a_failed_call_delivers_nothing_and_the_next_success_does() {
         "a failed call must not stamp the entry"
     );
     let text = path_call(&tool, &ctx, "src/a.rs").await.unwrap();
-    assert!(text.contains("- notes [[e1]] T"), "{text}");
+    assert!(text.contains("- notes e1: T"), "{text}");
 }
 
 /// The path rule on its own, so each clause has a test that reds when it goes.

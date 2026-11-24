@@ -211,12 +211,12 @@ pub(crate) fn emit_anchored_entries(ctx: &PostCtx<'_>, ledger: &mut GuideLedger)
         return Emitted::Declined;
     }
     let mut text = format!(
-        "<!-- box entries anchored at {path}, once per session; \
-         read one: codescout box <box> show <key> -->"
+        "<!-- box entries anchored at {path}, once per agent; \
+         read one: codescout box <box> show <key> --full -->"
     );
     for (e, key) in fresh.iter().take(ANCHORED_SHOWN) {
         ledger.insert(key.clone());
-        text.push_str(&format!("\n- {} [[{}]] {}", e.box_key, e.key, e.title));
+        text.push_str(&format!("\n- {} {}: {}", e.box_key, e.key, e.title));
     }
     let rest = fresh.len().saturating_sub(ANCHORED_SHOWN);
     if rest > 0 {
@@ -550,8 +550,8 @@ mod tests {
         e.blocks[0].as_text().map(|t| t.text.clone()).unwrap()
     }
 
-    const ANCHORED_HEADER: &str = "<!-- box entries anchored at src/a.rs, once per session; \
-                               read one: codescout box <box> show <key> -->";
+    const ANCHORED_HEADER: &str = "<!-- box entries anchored at src/a.rs, once per agent; \
+                               read one: codescout box <box> show <key> --full -->";
 
     #[test]
     fn anchored_entries_are_delivered_once_per_ledger() {
@@ -564,7 +564,7 @@ mod tests {
         ));
         assert_eq!(
             text,
-            format!("\n{ANCHORED_HEADER}\n- laws [[e01]] Title 1\n- laws [[e02]] Title 2")
+            format!("\n{ANCHORED_HEADER}\n- laws e01: Title 1\n- laws e02: Title 2")
         );
         assert!(ledger.contains("anchored:laws/e01"));
         assert!(ledger.contains("anchored:laws/e02"));
@@ -586,8 +586,8 @@ mod tests {
         assert_eq!(
             first,
             format!(
-                "\n{ANCHORED_HEADER}\n- laws [[e01]] Title 1\n- laws [[e02]] Title 2\n\
-             - laws [[e03]] Title 3\n+2 more arrive on the next call that names this file"
+                "\n{ANCHORED_HEADER}\n- laws e01: Title 1\n- laws e02: Title 2\n\
+             - laws e03: Title 3\n+2 more arrive on the next call that names this file"
             )
         );
         assert!(
@@ -600,7 +600,7 @@ mod tests {
         ));
         assert_eq!(
             second,
-            format!("\n{ANCHORED_HEADER}\n- laws [[e04]] Title 4\n- laws [[e05]] Title 5")
+            format!("\n{ANCHORED_HEADER}\n- laws e04: Title 4\n- laws e05: Title 5")
         );
         assert!(matches!(
             emit_anchored_entries(&anchored_ctx(&v, &entries), &mut ledger),
@@ -608,7 +608,8 @@ mod tests {
         ));
     }
 
-    /// Review focus 4: the replay maximum, 20 entries on one file, drains 3 at a time.
+    /// Review focus 4: 20 entries on one file (20 is the most entries the replay delivered to one
+    /// pair; today no file holds more than 4) drain 3 at a time.
     #[test]
     fn twenty_anchored_entries_drain_three_at_a_time() {
         let v = json!({});
@@ -659,7 +660,7 @@ mod tests {
             &mut subagent,
         ));
         assert_eq!(a, b);
-        assert!(a.contains("- laws [[e02]] Title 2"));
+        assert!(a.contains("- laws e02: Title 2"));
     }
 
     #[test]

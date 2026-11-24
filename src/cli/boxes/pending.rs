@@ -9,7 +9,7 @@
 //! in a linked worktree reads and sweeps that worktree's folder, and never the main checkout's.
 //!
 //! Neither costs anything where nothing is batched: both return before any registry, git or lock
-//! use when `.codescout/state/batched/` does not exist.
+//! use when `.codescout/box/state/batched/` does not exist.
 
 use std::path::{Path, PathBuf};
 use std::time::SystemTime;

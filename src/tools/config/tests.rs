@@ -2461,6 +2461,43 @@ async fn activate_project_includes_memories_and_index() {
 }
 
 #[tokio::test]
+async fn activate_project_names_top_level_memories_and_counts_namespaces() {
+    let dir = tempdir().unwrap();
+    let mem = dir.path().join(".codescout").join("memories");
+    std::fs::create_dir_all(mem.join("research")).unwrap();
+    std::fs::write(mem.join("architecture.md"), "# Architecture\n").unwrap();
+    std::fs::write(mem.join("research").join("a.md"), "# A\n").unwrap();
+    std::fs::write(mem.join("research").join("b.md"), "# B\n").unwrap();
+    let ctx = ToolContext {
+        agent: Agent::new(None).await.unwrap(),
+        lsp: lsp(),
+        output_buffer: std::sync::Arc::new(crate::tools::output_buffer::OutputBuffer::new(20)),
+        progress: None,
+        peer: None,
+        section_coverage: std::sync::Arc::new(std::sync::Mutex::new(
+            crate::tools::section_coverage::SectionCoverage::new(),
+        )),
+        guide_hints_emitted: std::sync::Arc::new(parking_lot::Mutex::new(Default::default())),
+        workspace_override: None,
+    };
+    let result = ActivateProject
+        .call(json!({"path": dir.path().to_str().unwrap()}), &ctx)
+        .await
+        .unwrap();
+    assert_eq!(result["memories"], json!(["architecture"]), "{result:#}");
+    assert_eq!(
+        result["memory_namespaces"],
+        json!({"research": 2}),
+        "{result:#}"
+    );
+    assert!(
+        format_activate_project(&result).contains("· 3 memories ·"),
+        "the compact count covers every topic: {}",
+        format_activate_project(&result)
+    );
+}
+
+#[tokio::test]
 async fn activate_project_rw_hint_promotes_project_status() {
     let dir = tempdir().unwrap();
     std::fs::create_dir_all(dir.path().join(".codescout")).unwrap();

@@ -1,7 +1,7 @@
 """Tests for `scripts/repoint_files.py`: repoint the citations of moved files in tracked plain files.
 
 The helper runs `git`, so each test builds a real repository in `tmp_path`. It shares its rewrite
-rules with the verb `.codescout/scripts/repoint.py` (one pass, no chaining, whole names only), so
+rules with the verb `.codescout/box/scripts/repoint.py` (one pass, no chaining, whole names only), so
 this file pins what is its own: the file set, the uncommitted-changes guard, the relative links and
 the exclusions.
 """

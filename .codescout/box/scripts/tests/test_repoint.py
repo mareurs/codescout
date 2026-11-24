@@ -14,7 +14,9 @@ from pathlib import Path
 import pytest
 
 VERB_PATH = Path(__file__).resolve().parent.parent / "repoint.py"
-HELPER_PATH = Path(__file__).resolve().parents[3] / "src" / "cli" / "py" / "codescout.py"
+REPO = Path(__file__).resolve().parents[4]
+assert (REPO / "Cargo.toml").is_file(), f"{REPO} is not the repository root (no Cargo.toml)"
+HELPER_PATH = REPO / "src" / "cli" / "py" / "codescout.py"
 REFUSAL = "NOT DONE — "
 
 OLD = "docs/issues/2026-11-19-a-bug.md"

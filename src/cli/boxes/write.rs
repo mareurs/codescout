@@ -595,7 +595,7 @@ pub(super) fn refusal_text(r: Refusal) -> String {
 ///
 /// An unbatched `commit: new-entries` add made in a worktree commits on the worktree's own branch:
 /// its commit step runs git in the verb's root (`commit_new_entries`). A batched box records its
-/// writes in that worktree's own state folder (`<root>/.codescout/state/batched/`), and a flush in
+/// writes in that worktree's own state folder (`<root>/.codescout/box/state/batched/`), and a flush in
 /// the worktree commits them on its branch.
 pub(super) fn worktree_write_refusal(root: &Path, key: &str, verb: &str) -> Option<Refusal> {
     worktree_write_refusal_with(
@@ -2887,7 +2887,7 @@ mod tests {
     async fn a_failed_record_is_said_on_stderr_and_the_written_entry_stays_a_success() {
         let r = batched_box_with_cache(GOAL_AND_NOW);
         // A file where the record folder's parent should be: the record cannot be written.
-        r.write(".codescout/state", "not a folder\n");
+        r.write(".codescout/box/state", "not a folder\n");
         let door = FakeDoor::new(&r);
         let (out, notes) = add_as(
             &door,
@@ -5118,7 +5118,7 @@ mod tests {
         let old_rel = decision_entry(&r, old, "Old choice", "", "We chose old.\n");
         committed(&r);
         // A file where the record folder's parent should be: the record cannot be written.
-        r.write(".codescout/state", "not a folder\n");
+        r.write(".codescout/box/state", "not a folder\n");
         let door = FakeDoor::new(&r);
 
         let (out, notes) = supersede_as(

@@ -1,7 +1,7 @@
 //! `codescout box new`: make a box from a template, or list the templates.
 //!
 //! Without arguments it lists the templates ([`list`]): the built-in ones and the folders of
-//! `.codescout/templates/`, and each entry that is not a template with the reason.
+//! `.codescout/box/templates/`, and each entry that is not a template with the reason.
 
 use std::io::Write;
 use std::path::{Path, PathBuf};
@@ -20,8 +20,8 @@ use crate::librarian::lifecycle::schema::{KEY_TEMPLATE, KEY_TEMPLATE_VERSION};
 /// Words that are not box keys at the key position: `codescout box flush`, `codescout box help`,
 /// `codescout box new`, `codescout box decisions` and `codescout box timeline` are the binary's own
 /// commands, `scratch` is the folder scratch boxes live under, `tests` is the folder of the tests
-/// of the root verbs (`.codescout/scripts/tests`), and `batched` is the state folder of the
-/// batched records (`.codescout/state/batched`, beside the state folders of the boxes). A box
+/// of the root verbs (`.codescout/box/scripts/tests`), and `batched` is the state folder of the
+/// batched records (`.codescout/box/state/batched`, beside the state folders of the boxes). A box
 /// cannot be made under one of them. It lives here, beside the one function that refuses them
 /// ([`door_input`]), so `core.rs` (which prints [`NEW_USAGE`]) and this file do not import each
 /// other.
@@ -48,9 +48,9 @@ pub const NEW_USAGE: &str = concat!(
     "  [--exit-when \"<text>\"]   a stream's end condition, in place of the template's\n",
     "  [--json]                 one JSON object\n",
     "A --project <dir> goes before the template name: codescout box new --project <dir> <template> ...\n",
-    "A template is built in, or a folder .codescout/templates/<name>/ of the repository, or any folder given by path (readme.md, <verb>.py, tests/test_<verb>.py); box new copies its verbs and their tests into .codescout/scripts/<key>/.\n",
+    "A template is built in, or a folder .codescout/box/templates/<name>/ of the repository, or any folder given by path (readme.md, <verb>.py, tests/test_<verb>.py); box new copies its verbs and their tests into .codescout/box/scripts/<key>/.\n",
     "A -h or --help after new asks for this help, also when it stands where a value would.\n",
-    "A singleton template of a repository needs .codescout/templates under exclude in .codescout/key-space.toml.\n",
+    "A singleton template of a repository needs .codescout/box/templates under exclude in .codescout/key-space.toml.\n",
 );
 
 /// The templates, as text or as one JSON object. Always shown (exit 0): a file that is not a
@@ -379,11 +379,11 @@ impl From<&str> for Refusal {
 
 /// The remedy of a key that a template file already holds. The key gate reads the key-space file
 /// from the index and `HEAD`, so the file goes into the same commit as the box.
-const KEY_SPACE_HINT: &str = "list .codescout/templates under exclude in .codescout/key-space.toml: a template file is not a document, and commit that file together with the new box";
+const KEY_SPACE_HINT: &str = "list .codescout/box/templates under exclude in .codescout/key-space.toml: a template file is not a document, and commit that file together with the new box";
 
 /// Whether `reason` names a file of the repository's template folder: a word of it that STARTS
-/// with `.codescout/templates/` (a word ends at a space, a quote, a comma or a bracket), so
-/// `foo/.codescout/templates/x.md` is another file.
+/// with `.codescout/box/templates/` (a word ends at a space, a quote, a comma or a bracket), so
+/// `foo/.codescout/box/templates/x.md` is another file.
 fn names_a_template_file(reason: &str) -> bool {
     let prefix = format!("{TEMPLATES_DIR}/");
     reason
@@ -508,7 +508,7 @@ fn by_path(given: &str, cwd: &Path, root: &Path, loaded: &Loaded) -> Result<Temp
 
 /// Refuse a bundle whose name is also the name of a template, so that a box made from it cannot be
 /// told from a box made from the other one. A built-in name always clashes; the folder of a
-/// repository template does not clash with itself (`box new .codescout/templates/adr k` is
+/// repository template does not clash with itself (`box new .codescout/box/templates/adr k` is
 /// `box new adr k`).
 fn refuse_a_clash(name: &str, real: &Path, root: &Path, loaded: &Loaded) -> Result<(), String> {
     let is_repo_folder = std::fs::canonicalize(root.join(TEMPLATES_DIR).join(name))
@@ -526,9 +526,9 @@ fn refuse_a_clash(name: &str, real: &Path, root: &Path, loaded: &Loaded) -> Resu
             .iter()
             .any(|(e, _)| e == &format!("{name}/") || e == &format!("{name}.md"));
     let home = if builtin {
-        "built in"
+        "built in".to_string()
     } else if repo && !is_repo_folder {
-        "in .codescout/templates"
+        format!("in {TEMPLATES_DIR}")
     } else {
         return Ok(());
     };
@@ -1058,20 +1058,20 @@ mod tests {
             )
         };
         assert!(names_a_template_file(&door(
-            ".codescout/templates/notes/readme.md"
+            ".codescout/box/templates/notes/readme.md"
         )));
         assert!(names_a_template_file(&door(
-            "docs/notes.md, .codescout/templates/notes/readme.md"
+            "docs/notes.md, .codescout/box/templates/notes/readme.md"
         )));
         assert!(names_a_template_file(&door(
-            "\".codescout/templates/notes/readme.md\""
+            "\".codescout/box/templates/notes/readme.md\""
         )));
         assert!(!names_a_template_file(&door(
-            "foo/.codescout/templates/notes/readme.md"
+            "foo/.codescout/box/templates/notes/readme.md"
         )));
         assert!(!names_a_template_file(&door("docs/notes.md")));
         assert!(!names_a_template_file(
-            "the key is in the .codescout/templates folder"
+            "the key is in the .codescout/box/templates folder"
         ));
     }
 
@@ -1375,7 +1375,7 @@ mod tests {
         let dir = tempfile::tempdir().unwrap();
         let t = with_files(&["note.py", "tests/test_note.py"]);
         let copied = copy_bundle(dir.path(), "recon", &t).unwrap();
-        let scripts = dir.path().join(".codescout/scripts/recon");
+        let scripts = dir.path().join(".codescout/box/scripts/recon");
         assert_eq!(
             std::fs::read(scripts.join("note.py")).unwrap(),
             b"bytes of note.py\n"
@@ -1396,7 +1396,7 @@ mod tests {
     #[test]
     fn undo_leaves_the_folders_and_the_files_that_were_there_before() {
         let dir = tempfile::tempdir().unwrap();
-        let scripts = dir.path().join(".codescout/scripts/recon");
+        let scripts = dir.path().join(".codescout/box/scripts/recon");
         std::fs::create_dir_all(&scripts).unwrap();
         std::fs::write(scripts.join("keep.py"), "keep").unwrap();
         let t = with_files(&["note.py", "tests/test_note.py"]);
@@ -1417,7 +1417,7 @@ mod tests {
     #[test]
     fn a_copy_that_fails_removes_what_it_copied() {
         let dir = tempfile::tempdir().unwrap();
-        let scripts = dir.path().join(".codescout/scripts/recon");
+        let scripts = dir.path().join(".codescout/box/scripts/recon");
         std::fs::create_dir_all(&scripts).unwrap();
         // A file stands where the folder `tests` must go: the second file cannot be written.
         std::fs::write(scripts.join("tests"), "a file").unwrap();
@@ -1434,7 +1434,7 @@ mod tests {
     #[test]
     fn a_copy_never_overwrites_a_file() {
         let dir = tempfile::tempdir().unwrap();
-        let scripts = dir.path().join(".codescout/scripts/recon");
+        let scripts = dir.path().join(".codescout/box/scripts/recon");
         std::fs::create_dir_all(&scripts).unwrap();
         std::fs::write(scripts.join("note.py"), "mine").unwrap();
         let err = copy_bundle(dir.path(), "recon", &with_files(&["note.py"])).unwrap_err();
@@ -1447,12 +1447,12 @@ mod tests {
         let dir = tempfile::tempdir().unwrap();
         let t = with_files(&["note.py", "tests/test_note.py"]);
         assert!(check_destinations(dir.path(), "recon", &t).is_ok());
-        let scripts = dir.path().join(".codescout/scripts/recon");
+        let scripts = dir.path().join(".codescout/box/scripts/recon");
         std::fs::create_dir_all(scripts.join("tests")).unwrap();
         std::fs::write(scripts.join("tests/test_note.py"), "mine").unwrap();
         let err = check_destinations(dir.path(), "recon", &t).unwrap_err();
         assert!(
-            err.contains(".codescout/scripts/recon/tests/test_note.py") && err.contains("; "),
+            err.contains(".codescout/box/scripts/recon/tests/test_note.py") && err.contains("; "),
             "{err}"
         );
         // A key that is no key is refused before a path is built from it.
@@ -1525,9 +1525,9 @@ mod tests {
         // Each level, and a link to another folder of the repository as well as to one outside.
         for (level, link_rel) in [
             ("codescout", ".codescout"),
-            ("scripts", ".codescout/scripts"),
-            ("key", ".codescout/scripts/recon"),
-            ("tests", ".codescout/scripts/recon/tests"),
+            ("scripts", ".codescout/box/scripts"),
+            ("key", ".codescout/box/scripts/recon"),
+            ("tests", ".codescout/box/scripts/recon/tests"),
         ] {
             for outside in [true, false] {
                 let repo = tempfile::tempdir().unwrap();
@@ -1553,7 +1553,7 @@ mod tests {
         }
         // A real folder at each level is no link.
         let repo = tempfile::tempdir().unwrap();
-        std::fs::create_dir_all(repo.path().join(".codescout/scripts/recon/tests")).unwrap();
+        std::fs::create_dir_all(repo.path().join(".codescout/box/scripts/recon/tests")).unwrap();
         assert!(check_destinations(repo.path(), "recon", &t).is_ok());
     }
 

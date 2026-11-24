@@ -1,6 +1,6 @@
 """A box verb writes only through the door: it never opens a file for writing.
 
-`codescout box <key> <verb>` runs a script from `.codescout/scripts/<key>/`. A verb creates its
+`codescout box <key> <verb>` runs a script from `.codescout/box/scripts/<key>/`. A verb creates its
 entries with `codescout.doc.create`, which goes through the write door and records what it made.
 A verb that wrote a file itself would skip the door, the key check and the commit step. This test
 walks the syntax tree of every script, outside the `tests/` folders, and flags the calls that write. The scanner is a function
@@ -18,7 +18,7 @@ Not seen: a call built from strings (`getattr(os, name)`), or an alias (`o = os`
 import ast
 from pathlib import Path
 
-SCRIPTS = Path(__file__).resolve().parents[1] / ".codescout" / "scripts"
+SCRIPTS = Path(__file__).resolve().parents[1] / ".codescout" / "box" / "scripts"
 
 ATTRIBUTE_CALLS = {"write_text", "write_bytes", "mkdir", "touch", "unlink", "rename", "rmdir"}
 OS_NAMES = {

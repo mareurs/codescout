@@ -864,6 +864,89 @@ pub(crate) async fn union_with_workspace_memories(
     topics
 }
 
+/// A memory list in the short form every status surface shows: top-level topics by name, each
+/// namespace (`research/…`) by its count, as the SessionStart banner does.
+/// `memory(action="list")` names the namespaced topics.
+pub(crate) struct MemoryListShort {
+    pub(crate) top: Vec<String>,
+    pub(crate) namespaces: std::collections::BTreeMap<String, usize>,
+}
+
+impl MemoryListShort {
+    pub(crate) fn of(names: &[String]) -> Self {
+        let mut top = Vec::new();
+        let mut namespaces = std::collections::BTreeMap::new();
+        for name in names {
+            match name.split_once('/') {
+                Some((ns, _)) => *namespaces.entry(ns.to_string()).or_insert(0) += 1,
+                None => top.push(name.clone()),
+            }
+        }
+        Self { top, namespaces }
+    }
+
+    /// `a, b (+ infra/ 2, research/ 50; memory(action="list") names them)`.
+    pub(crate) fn line(&self) -> String {
+        let mut out = self.top.join(", ");
+        if !self.namespaces.is_empty() {
+            let more: Vec<String> = self
+                .namespaces
+                .iter()
+                .map(|(ns, n)| format!("{ns}/ {n}"))
+                .collect();
+            if !out.is_empty() {
+                out.push(' ');
+            }
+            out.push_str(&format!(
+                "(+ {}; memory(action=\"list\") names them)",
+                more.join(", ")
+            ));
+        }
+        out
+    }
+}
+
+#[cfg(test)]
+mod memory_list_short_tests {
+    use super::MemoryListShort;
+
+    fn names(v: &[&str]) -> Vec<String> {
+        v.iter().map(|s| s.to_string()).collect()
+    }
+
+    #[test]
+    fn namespaced_topics_collapse_to_a_count_per_namespace() {
+        let short = MemoryListShort::of(&names(&[
+            "architecture",
+            "infra/a",
+            "research/x",
+            "research/y/z",
+            "conventions",
+        ]));
+        assert_eq!(short.top, names(&["architecture", "conventions"]));
+        assert_eq!(
+            short.line(),
+            "architecture, conventions (+ infra/ 1, research/ 2; memory(action=\"list\") names them)"
+        );
+    }
+
+    #[test]
+    fn a_flat_list_renders_as_before() {
+        let short = MemoryListShort::of(&names(&["architecture", "conventions"]));
+        assert!(short.namespaces.is_empty());
+        assert_eq!(short.line(), "architecture, conventions");
+    }
+
+    #[test]
+    fn only_namespaced_topics_render_without_a_leading_space() {
+        let short = MemoryListShort::of(&names(&["research/x"]));
+        assert_eq!(
+            short.line(),
+            "(+ research/ 1; memory(action=\"list\") names them)"
+        );
+    }
+}
+
 /// How many caller-supplied section names a read echoes back under `missing`; the rest are counted
 /// under `missing_names_omitted`. Each kept name is clipped to `INPUT_ECHO_CLIP` escaped bytes, so
 /// the list is bounded at about 40 x 303 B: wider than the inline limit on purpose, because the

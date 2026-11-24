@@ -1866,9 +1866,13 @@ pub trait Tool: Send + Sync {
         // `self.call` (a failed call returned above and delivers nothing) and BEFORE the ledger
         // lock of the post-phase fan-out, never under it. A cold rebuild of the index holds the
         // lookup's own mutex for tens of milliseconds, so it runs on the blocking pool rather
-        // than parking a runtime worker. The lookup never fails the call.
+        // than parking a runtime worker. The lookup never fails the call. An anchor names a file,
+        // so a path that is not one (a directory, a glob, a missing file) skips the lookup and its
+        // fingerprint stat of every entry file, for the cost of one stat.
         let anchored_path: Option<String> = match (named_path.as_deref(), project_root.as_deref()) {
-            (Some(path), Some(root)) => anchored_rel_path(path, root),
+            (Some(path), Some(root)) => {
+                anchored_rel_path(path, root).filter(|rel| root.join(rel).is_file())
+            }
             _ => None,
         };
         let anchored: Vec<crate::librarian::lifecycle::anchored::AnchoredEntry> =

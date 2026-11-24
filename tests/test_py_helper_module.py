@@ -358,7 +358,7 @@ def test_every_doc_method_is_named_after_its_action(module, stub):
 BOX_VARIABLES = {
     "CODESCOUT_BOX_KEY": "frictions",
     "CODESCOUT_BOX_DIR": "docs/trackers/ledgers/frictions",
-    "CODESCOUT_BOX_STATE": "/repo/.codescout/state/frictions",
+    "CODESCOUT_BOX_STATE": "/repo/.codescout/box/state/frictions",
 }
 
 
@@ -367,7 +367,7 @@ def test_box_reads_its_three_variables(module, monkeypatch):
         monkeypatch.setenv(name, value)
     assert module.box.key() == "frictions"
     assert module.box.dir() == "docs/trackers/ledgers/frictions"
-    assert module.box.state_dir() == "/repo/.codescout/state/frictions"
+    assert module.box.state_dir() == "/repo/.codescout/box/state/frictions"
     assert "box" in module.__all__
 
 
@@ -910,7 +910,7 @@ def test_a_note_without_a_line_break_is_ended_with_one(module, in_box, capsys):
 
 # --- codescout.git: read-only git answers for a box verb -------------------------------------
 #
-# A verb under `.codescout/scripts/` may not import `subprocess`
+# A verb under `.codescout/box/scripts/` may not import `subprocess`
 # (`test_box_verbs_write_only_through_the_door.py`), so the patch-id of a fix comes from here.
 # These tests run the real `git` in a repository of `tmp_path`: the oracle for a patch-id is git's
 # own `git show <sha> | git patch-id --stable`, never a value the module computed.

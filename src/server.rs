@@ -1295,22 +1295,25 @@ impl CodeScoutServer {
 
         // The half of `## Project Status` that the 2048-char instructions channel could not
         // carry: the `Substitutable` segments, and the user's own custom instructions when they
-        // did not fit (the trim note says they left; this is where they went). With custom
-        // instructions present, several of these segments never arrived at all. Here they arrive
-        // whole: no fitting, no memory-name cap, no trim note.
+        // did not fit (the trim note says they left; this is where they went). A segment the
+        // response already holds (a `workspace(activate)` answer's `memories`) is not repeated.
         //
         // Status is fetched only when the gate is open, so the ordinary path costs one
-        // relaxed atomic load and nothing else. The gate is claimed AFTER the block is
-        // known to be non-empty, mirroring the root check above: consuming it to emit
+        // relaxed atomic load and nothing else. The gate is claimed once something was
+        // delivered, by the block or by the response itself: consuming it to deliver
         // nothing would silently spend the one chance this session had.
         if !self
             .status_block_emitted_since_activation
             .load(std::sync::atomic::Ordering::Relaxed)
         {
             if let Some(status) = self.agent.project_status().await {
-                if let Some(block) = crate::prompts::build_status_response_block(&status) {
+                let carried = status_segments_carried(tool_name, &call_result);
+                let block = crate::prompts::build_status_response_block(&status, &carried);
+                if block.is_some() || !carried.is_empty() {
                     self.status_block_emitted_since_activation
                         .store(true, std::sync::atomic::Ordering::Relaxed);
+                }
+                if let Some(block) = block {
                     call_result.content.push(Content::text(block));
                 }
             }
@@ -2428,6 +2431,33 @@ impl CodeScoutServer {
 fn tool_skips_server_timeout(name: &str, arguments: &Value) -> bool {
     matches!(name, "index" | "index_library" | "run_command")
         || (name == "librarian" && arguments["action"] == "reindex")
+}
+
+/// The `## Project Status (details)` segments, by label, that a `workspace` response already
+/// holds, so the block that rides it does not repeat them. A response that is not JSON (a
+/// buffered summary) carries none.
+fn status_segments_carried(tool_name: &str, result: &CallToolResult) -> Vec<&'static str> {
+    if tool_name != "workspace" {
+        return Vec::new();
+    }
+    let Some(val) = result
+        .content
+        .iter()
+        .find_map(|c| c.as_text())
+        .and_then(|t| serde_json::from_str::<Value>(&t.text).ok())
+    else {
+        return Vec::new();
+    };
+    [
+        ("languages", "languages"),
+        ("memories", "memories"),
+        ("index", "index status"),
+        ("workspace", "workspace table"),
+    ]
+    .into_iter()
+    .filter(|(key, _)| val.get(key).is_some_and(|v| !v.is_null()))
+    .map(|(_, label)| label)
+    .collect()
 }
 
 /// The server's one buffer pool: 50 handles and [`MAX_POOL_BYTES`] of text. A setting that
@@ -6942,7 +6972,8 @@ mod tests {
             ]),
             worktree: None,
         };
-        let status_block = crate::prompts::build_status_response_block(&status).unwrap_or_default();
+        let status_block =
+            crate::prompts::build_status_response_block(&status, &[]).unwrap_or_default();
         assert!(
             status_block.contains("## Workspace Projects"),
             "fixture must actually render the workspace table, or this surface is inert \
@@ -11237,6 +11268,38 @@ mod tests {
                 "tool '{tool_name}' must not re-emit it inside one activation window"
             );
         }
+    }
+
+    /// A `workspace` response that already holds the status segments gets none of them again,
+    /// and it claims the gate, so the next response does not repeat them either.
+    #[tokio::test]
+    async fn a_workspace_response_carrying_the_segments_is_not_repeated_and_claims_the_gate() {
+        let (_dir, server) = make_server().await;
+        let joined = |r: &CallToolResult| -> String {
+            r.content
+                .iter()
+                .filter_map(|c| c.as_text().map(|t| t.text.clone()))
+                .collect::<Vec<_>>()
+                .join("\n")
+        };
+        let activate = CallToolResult::success(vec![Content::text(
+            r#"{"languages":["rust"],"memories":["architecture"],"index":{"status":"ok"}}"#,
+        )]);
+        let first = joined(&server.post_process(activate, "workspace", None).await);
+        assert!(!first.contains("**Memories:**"), "{first}");
+        assert!(!first.contains("**Semantic index:**"), "{first}");
+
+        let next = server
+            .post_process(
+                CallToolResult::success(vec![Content::text("{}")]),
+                "read_file",
+                None,
+            )
+            .await;
+        assert!(
+            !joined(&next).contains("## Project Status (details)"),
+            "the activate response delivered the segments; the next call must not repeat them"
+        );
     }
 
     /// **Compaction re-arms it, and the re-armed block rides the compaction call's own
