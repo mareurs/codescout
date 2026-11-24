@@ -191,13 +191,13 @@ What the `fix` schema does not say:
 The report is project-scoped too; a foreign finding appears only when a local artifact
 cites it. On a derived-index checkout, file checks read each scope checkout (`project` adds a
 worktree's main checkout, `repo` every checkout, `umbrella` every member) from its own store;
-catalog-row checks read old rows (`not_run` if unkept). `summary.served` names each checkout's
-source
-(`derived`, `old_catalog`, `pending`, `failed`); all but `derived` are checked on the
-old catalog. Rows name documents by `key`, relative `path` (+ `checkout`). `duplicate_key` (one
-row per holder: `by_check` counts holders) and `invalid_key` run per `derived` checkout and
-are `by_check` keys once they ran on at least one checkout; `summary.not_run` lists the
-`pending` and `failed` checkouts, not `old_catalog`.
+catalog-row checks read old rows. `summary.served` names each checkout's source (`derived`,
+`old_catalog`, `pending`, `failed`); all but `derived` are checked on the old catalog. Rows
+name documents by `key`, relative `path` (+ `checkout`). `duplicate_key` (one row per holder:
+`by_check` counts holders) and `invalid_key` run per `derived` checkout and are `by_check` keys
+once they ran on at least one checkout; `summary.not_run` lists the `pending` and `failed`
+checkouts, not `old_catalog`, under the key checks, and a checkout whose rows are not kept under
+the catalog-row checks.
 
 ## doc — Event Log
 <!-- serves: doc.event_create, doc.event_list -->
@@ -270,9 +270,9 @@ citations keep old rows, made on demand (`append_entry` allocates from the file)
 write of events, links or citations forks the main checkout's row and `merge_worktree` folds it;
 a worktree refuses `params` (any action), `commit_refresh` and an entry-prefix claim, and in the
 main checkout `update` applies them only to an existing row. Once every checkout of its
-umbrellas has opted in,
-`reindex` and `create` make no rows (`create` with `augment` does) and doctor lists the row
-checks under `not_run`. `delete` refuses an id whose file is gone.
+umbrellas has opted in, `reindex` and `create` make no rows (`create` with `augment` does) and
+doctor lists the row checks under `not_run`. `delete` of a document whose file is gone drops its
+row at that path, and is refused when there is no row there.
 
 Box writes run from a linked worktree too, in its own folder, whatever the box's `commit`
 mode. An unbatched `commit: new-entries` add commits on the worktree's branch. A
