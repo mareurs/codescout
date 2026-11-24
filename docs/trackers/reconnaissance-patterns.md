@@ -24,17 +24,13 @@ skill).
 
 ## The seven laws (distilled 2026-08-16)
 
-Ninety-one entries written over three months state **seven laws**. Read these
-first; the entries below are the evidence for how each was earned, not seven
-different things to remember.
-
-The distillation was produced by classifying every entry's full text (three
-parallel passes, 99 graded instances — more than 91 because nine ids carried two
-lessons each). Counts are of instances, not ids.
+The entries state **seven laws**. Read these first; the entries below are the
+evidence for how each was earned, not seven different things to remember. The
+distillation is recorded as prompt-hamsa `A-23`.
 
 ---
 
-### A — Ground truth is the artifact. Everything else is a claim about it. (35 · 35%)
+### A — Ground truth is the artifact. Everything else is a claim about it.
 
 **Law.** A doc, a bug file, a plan, an error message, a memory, a subagent's
 report, a commit message, and your own prior belief are all *claims*. Open the
@@ -55,7 +51,7 @@ one, you are not verifying — you are re-reading your own belief.
 
 ---
 
-### B — The instrument decides the answer. (18 · 18%)
+### B — The instrument decides the answer.
 
 **Law.** A result is evidence about the *configuration that produced it* before
 it is evidence about the code. Build features, feature flags, which binary, which
@@ -72,7 +68,7 @@ facts, and mtime answers neither (R-89).
 
 ---
 
-### E — The blast radius is wider than the thing you edited. (17 · 17%)
+### E — The blast radius is wider than the thing you edited.
 
 **Law.** Changing a symbol obliges enumerating what consumes it — callers, trait
 implementors, data fixtures, generated surfaces, serde shapes, other copies of
@@ -83,22 +79,22 @@ fixtures, or a second hand-written copy.
 
 ---
 
-### C — A search that finds nothing is evidence about the search. (16 · 16%)
+### C — A search that finds nothing is evidence about the search.
 
 **Law.** Absence is a claim about coverage. A file-scoped grep cannot prove
 "never", a bounded search cannot authorise a deletion, and a view is not the set.
 
-**Chain.** R-3 → R-113 → R-77 → R-79 → R-87 — the entries themselves label these
-"third", "fourth", "fifth" recurrence. This is the law the ledger has failed
-hardest to internalise.
+**Chain.** R-3 → R-113 → R-77 → R-79 → R-87 — the entries label each
+other as recurrences of one law (R-93).
 
 **Do.** Phrase the query as the question you actually have, scope it to the tree
 rather than the file, and require two independent positive signals before letting
-a negative result authorise removal.
+a negative result authorise removal. When verifying that a deployment landed,
+compare the artifact (`diff -q` against the source); do not search it.
 
 ---
 
-### D — A test that cannot fail is not coverage. (7 · 7%)
+### D — A test that cannot fail is not coverage.
 
 **Law.** A test proves something only if it runs and only about what it
 exercises. Three ways it silently doesn't: never compiled (feature-gated into a
@@ -113,7 +109,7 @@ the function.
 
 ---
 
-### F — A subagent knows only what the brief told it. (3 · 3%)
+### F — A subagent knows only what the brief told it.
 
 **Law.** Dispatch is a seam. Session state, pinned refs, and what the controller
 already discovered do not travel unless written down; a SHA in a brief is a claim
@@ -123,7 +119,7 @@ with an expiry date.
 
 ---
 
-### G — The answer may already be on record. (3 · 3%)
+### G — The answer may already be on record.
 
 **Law.** Not a falsified claim — a lookup never performed. The bug ledger, an
 existing comment, a concurrent session's measurement, or an in-repo implementation
@@ -133,159 +129,42 @@ of the convention you are about to hand-roll.
 
 ---
 
-### What this pass found about the ledger itself
+### Classifying an entry against the laws
 
-- **Graph clustering does not work here**, tried twice: all `R-N` mentions as
-  edges put 80 of 91 in one component; explicit `kin`/`recurrence` edges only,
-  60 of 91. That is not a method failure, it is the finding — everything is kin
-  to everything because these are seven laws restated with different nouns.
-- **57 of 91 entries cite kin.** Authors have been hand-linking clusters for
-  three months; the clusters existed and had no name until now.
-- **Six entries are labelled recurrences outright**, and the C-chain contains a
-  self-declared *fifth*. The ledger records its own failures to prevent.
-- **Only 14 of 55 body entries carry a `Status:` line** — corrected 2026-08-16 from
-  "16 of 63". That figure came from `grep -c 'Status:'`, which counts this bullet's
-  own two prose mentions of the word alongside the field's actual uses; anchoring
-  the pattern to line-start gives 14, then and now. The denominator moved too: 63
-  predates the archive pass, and 55 body entries survive it. So **41 entries carry
-  no disposition at all**. (Law B on this ledger's own instrument — a count of a
-  word also counts the document's discussion of it.) Only two record a
-  discharge — R-1 and R-3, both promoted to SKILL.md in May and still sitting in
-  the active file. There is no disposition field, which is why `Promote-when`
-  criteria go unharvested and why the archive policy had nothing to enforce
-  against. **Adding a `Status:` to every entry is the single highest-value
-  structural change to this tracker.**
-- **Removal recovers less than entry counts imply.** Archiving 13 of 91 entries
-  cut 5.8%, not ~14%, because roughly a third of the corpus lives in
-  self-contained index-table rows rather than bodies. Second measurement of the
-  same effect that day (the D1 guide dedup realised 41% of its byte estimate).
-- **The disposition backlog is 25 entries, not "every entry without a `Status:`
-  field"** (measured 2026-08-16). 57 body entries, 18 now carry the field. But 43
-  carry a `Promote-when` criterion, and three of those — R-89, R-90, R-91 — were
-  already adjudicated **in prose** (`Promote-when: FIRED …`) with no field to grep;
-  a field-presence count misses them entirely. Those three are now normalized, which
-  leaves **25 entries with an unharvested `Promote-when`** as the actionable queue.
-  Note the shape: *field presence* and *adjudication presence* are different
-  questions, and only the second one matters.
-- **Twice in one sweep the instrument counted the document's discussion of a token
-  as a use of it.** `grep -c 'Status:'` matched the bullet above that describes the
-  field; a `/FIRED|fired/` adjudication probe matched R-45's "the tell that should
-  have fired", promoting an unfired entry into the adjudicated set. Field detection
-  needs a **structural** anchor — line-start, a key prefix — never a keyword. Prose
-  and field share a vocabulary by construction, so this is not a pattern-quality
-  problem that a better keyword fixes.
+Classify each entry's full text against A-G above, one primary theme each, and
+record `dup-of` strictly (near-identical law, not merely same theme). Read
+**both** formats — heading entries and self-contained index rows — or the
+row-only part of the corpus is invisible. The chains recorded under each law are
+findings, not a summary to re-derive.
 
-### Reproducing the per-entry assignment
+Detect a field (`Status:`, `Promote-when:`) by a **structural** anchor
+(line-start, a key prefix), never by a keyword: prose and field share a
+vocabulary, so `grep -c 'Status:'` also counts sentences about the field.
 
-The per-entry table (theme, canonical law, `promote-when` state, `dup-of`) is
-deliberately **not** transcribed here. It is not the expensive part: deriving the
-seven themes was, and they are above. Re-classifying entries against a taxonomy
-that already exists is mechanical, and transcribing 99 rows across two suffix
-schemes — this file's date-based `b`, and the reading-order `a`/`b` one classifier
-used — is exactly where a wrong id would enter and be trusted.
+### Open questions
 
-To reproduce: classify each entry's full text against A-G above, one primary
-theme each, and record `dup-of` strictly (near-identical law, not merely same
-theme). Read **both** formats — heading entries and self-contained index rows —
-or roughly a third of the corpus is invisible, which is the error that produced
-the id collisions in the first place.
-
-The chains recorded under each law are the durable output of that pass and should
-be treated as findings, not as a summary to re-derive.
-
-### Still open after this pass
-
-1. **Three supersessions for R-67..R-91 are NOT applied.** The classifier that
-   found them labelled collisions `a`/`b` by reading order while this file's
-   suffixes go by date, so its `R-73b` and this file's `R-113` are different
-   entries. They need per-entry re-identification against the suffixed file
-   before archiving — acting on that mapping would let the id-collision defect
-   corrupt the cleanup meant to fix it.
-2. **R-90's `Promote-when` may already have fired.** Its criterion is "a third
-   instance"; its own body documents one (`543086d1`, the mirror-direction
-   annexation). If it has, the ratified policy says promote — and R-90's
-   promotion target is adopting per-session git worktrees as the default for
-   concurrent sessions. That is a workflow change and needs a human call.
-3. ~~**The promotion protocol is written but NOT DEPLOYED.**~~ **DEPLOYED and
-   verified 2026-08-16.** The reconnaissance skill's Sync flow gained a third
-   destination (the session-opening surface, gated on a measured base arm and a
-   one-to-two slot budget) and an audit-on-promote step with four staleness modes
-   — `claude-plugins:c889e83`. Bumped 1.16.4 → 1.16.5 and reinstalled to all three
-   profiles; each cache copy is 30,078 bytes and `diff -q` against the source repo
-   reports identical. The protocol now governs.
-
-   *Verification note worth keeping.* The first check reported the third
-   destination MISSING — `grep "three destinations"` returned 0 because the source
-   reads `**three** destinations` and the markup breaks a literal match. A false
-   negative produced by query shape, which is law C exactly, on the very pass that
-   deployed law C's home. What settled it was `diff -q` against source: a whole-file
-   comparison cannot be defeated by pattern shape, whereas a grep is only ever
-   evidence about the pattern. **When verifying that a deployment landed, compare
-   the artifact, do not search it.**
-
-4. ~~**C is promoted in its weakest form, and that explains its recurrence.**~~
-   **RE-PROMOTED 2026-08-16.** Phase 1 now carries all four mechanisms — scope
-   (R-3), shape (R-77), encoding (this session), and R-79's hard rule that a
-   negative search result must never authorise a deletion. The audit that
-   produced it also found the protocol's own `Outgrown` precedent text **false**:
-   it claimed a *fifth* self-labelled recurrence, where the entries self-label
-   **four**, and R-87 is the law's *hit* rather than a failure. Corrected in the
-   same pass. Full record: **R-93**.
-
-   *Note for the next pass.* The `## Index` table's rows stop at **R-86**;
-   R-87..R-93 exist as sections only. Entry identity is therefore the section
-   headings, not the index — which is exactly what made `grep "^## R-(77|79) "`
-   return a false zero during this audit, since R-77 and R-79 are index rows with
-   no section. Either backfill the rows or state the convention change at the
-   table's head: a half-maintained index is worse than none, because it reads as
-   complete.
-
-5. **B may be outgrown too, by the unreachable mode rather than the wording one.**
+1. **Three supersessions among R-67..R-91 are not applied.** The classifier that
+   found them numbered collisions by reading order, not by this file's ids, so
+   each needs re-identifying against the current ids before archiving.
+2. **B may be outgrown by the unreachable mode rather than the wording one.**
    The skill's substrate law already names *"a test suite importing an installed
-   wheel instead of the working tree"*, which is R-89's stale-build case exactly
-   — yet R-89 recurred ×4 citing a session-log entry as its parent, never the
-   promoted law. The text was general enough and was never fetched. Fix is
-   placement (destination 3), not a better sentence.
-
-6. **The A-chain and C-chain are candidates for promotion, not archiving.** A at
-   35% and the five-deep C recurrence are the two laws this project demonstrably
-   cannot hold in working memory; they belong in a surface that is delivered, not
-   in a 228 KB file that must be opened. Note the constraint: seven of ten
-   `get_guide` topics have no trigger at all
-   (`docs/issues/2026-08-16-cap-evicted-guidance-lands-in-guides-nothing-triggers.md`,
-   BL-25), so "put it in a guide" is not by itself delivery.
+   wheel instead of the working tree"*, which is R-89's stale-build case, yet
+   R-89's recurrences cite a session-log entry as their parent, never the
+   promoted law. The fix is placement (the session-opening destination), not a
+   better sentence.
+3. **The A-chain and C-chain are candidates for promotion, not archiving.** They
+   are the two laws this project demonstrably cannot hold in working memory; they
+   belong in a surface that is delivered, not in a file that must be opened. A
+   `get_guide` topic is delivery only when something triggers it
+   (`src/prompts/README.md`, rule 8).
 
 ## Index
 
-> **Id-suffix convention (2026-08-16).** Nine ids had been allocated twice, to
-> unrelated lessons — the ledger carries two entry formats (`## R-N` + body, and
-> a self-contained index row), and allocating by `grep '^## R-'` is blind to the
-> second, so numbers already taken by rows were handed to new bodies. Resolved by
-> **suffix, not renumber**: for each collision the EARLIER instance keeps the bare
-> number, so the 57 existing kin-citations still resolve to what they most likely
-> meant, and the later instance takes `b` — R-55b, R-56b, R-57b, R-58b, R-59b,
-> R-72b, R-73b, R-74b, R-76b. Renumbering was rejected: it would have destroyed
-> which instance a citation meant, and that information exists nowhere else.
->
-> When allocating a new id, count **both** formats —
-> `grep -o '^## R-[0-9]*' <file>` **and** `grep -o '^| R-[0-9]*' <file>`. The
-> heading-only grep is what caused this.
-> (`docs/issues/2026-08-16-reconnaissance-ledger-reuses-ten-ids-for-different-lessons.md`)
->
-> **2026-08-21 correction.** The seven suffixed ids that survived (R-55b, R-57b, R-58b, R-72b,
-> R-73b, R-74b, R-76b) were STILL not valid entry tokens under this grammar — suffixing never
-> fixes that, regardless of which instance keeps the bare number. Renumbered to fresh ids
-> (R-109–R-115) instead, since the "preserve which instance a citation meant" benefit this
-> note describes turned out to be false at the resolver: the bare-number instance was usually
-> the row-only one, so citations resolved to nothing rather than to the intended lesson. See
+> Entry identity is the `## R-N — <title>` section heading, and every section has a
+> row here. `append_entry` allocates the next id past every id the body and this
+> table hold, so never compute or suffix an id. R-109–R-115 stand for the seven
+> suffixed ids older citations name (`R-55b` …), see
 > `docs/issues/archive/2026-08-16-reconnaissance-ledger-reuses-ten-ids-for-different-lessons.md`.
->
-> **Seven of the nine survive in-file (checked 2026-08-16).** R-56b and R-59b were
-> split by `52fca682` and then archived by `b6bb6377`, the first R-N archive pass —
-> so a both-formats count returns seven, not nine. The list above is the *record of
-> the split*, not an inventory of what the file now holds; read it as history. This
-> is R-94's law applied to this note — a declaration inventory and a delivery
-> inventory diverge, and no gate connects prose counts to the entries they count.
 
 | ID | Date | Verdict | Pattern | Evidence (session-log) |
 |----|------|---------|---------|------------------------|
@@ -8790,28 +8669,17 @@ The same scout found the plan's Step 6 positive control ("the correction commits
      No `entry_collection`: entries here are `## R-N` body sections, not params
      rows. Passing `anchor_heading` + `title` + `body` TOGETHER is what makes the
      server write the section itself — omit any of the three and it only reserves
-     the id, leaving the section yours to write.
+     the id, leaving the section yours to write. An augmentation being present
+     does not push this ledger off the section-writing path; `append_entry`'s
+     own `seed_prose` test pins that.
 
      The server formats the heading as `## R-N — <title>`, which is the only shape
      `link_scan` defines a token in (`def_re` = `^\s*([A-Z]{1,3}-\d+)\s+[—–-]\s+`),
-     so `## R-100` alone defines NOTHING and every citation of it dangles. A first
-     cut of the 2026-08-17 archive migration used bare headings and pushed the
-     project's dangling count UP, 720 → 761. Letting the server write the heading
-     is what removes that failure mode rather than warning about it.
+     so `## R-100` alone defines NOTHING and every citation of it dangles.
 
      Never compute the id, and never suffix one. A max read at the start of a pass
-     is stale by the time you write (R-98: a peer took R-97 with a four-minute
-     margin), and allocating from a stale max is how the first nine collisions
-     happened. `R-72b` is not a valid entry token at all, since digit→letter is not
-     a word boundary.
-
-     SUPERSEDED 2026-08-20 — this used to be TWO steps: reserve the id, then write
-     the section via `doc(action="update", patch={body_edits:[…]})`, because
-     `append_entry` wrote nothing without `entry_collection` and `edit_file` is
-     refused on a guarded ledger. That two-step was an instance-level workaround,
-     and it carried its own failure mode — a reserved id whose section never
-     landed. An augmentation being present does not push this ledger off the
-     section-writing path; `append_entry`'s own `seed_prose` test pins that.
+     is stale by the time you write (R-98). `R-72b` is not a valid entry token at
+     all, since digit→letter is not a word boundary.
 
   2. THE INDEX ROW RIDES THE SAME CALL — `index_row`, with `{id}` filled in with the
      id just allocated, and `index_after_line` naming this table's separator line, so
@@ -8825,25 +8693,18 @@ The same scout found the plan's Step 6 positive control ("the correction commits
        comm -23 <(grep -o '^## R-[0-9]*b\?' <file> | sed 's/^## //' | sort -u) \
                 <(grep -o '^| R-[0-9]*b\?' <file> | sed 's/^| //'  | sort -u)
 
-     Empty output = clean. This check found 13 orphaned bodies on 2026-08-16.
-     Never write a row BEFORE the call: the allocator counts an id claimed by an
-     index row, so a pre-written row consumes the id it names.
+     Empty output = clean. Never write a row BEFORE the call: the allocator counts
+     an id claimed by an index row, so a pre-written row consumes the id it names.
 
   REQUIRED FIELDS — `**Status:**` IS NOT OPTIONAL. It is the disposition field,
-  and it is the only thing that makes a fired `Promote-when` harvestable. Its
-  absence is why 39 of 57 entries carried no disposition and why criteria went
-  unharvested for three months. Write it even when the answer is
-  "open — single datapoint".
+  and it is the only thing that makes a fired `Promote-when` harvestable. Write it
+  even when the answer is "open — single datapoint".
 
-  WHEN A CRITERION FIRES, UPDATE THE STATUS LINE. Recording a firing only in
-  prose leaves it invisible to every field-presence sweep — that is exactly how
-  R-89, R-90 and R-91 sat fully adjudicated and uncounted. And note the trap that
-  cost three probes across 2026-08-16/17: detect these fields by STRUCTURAL
-  anchor (line-start, key prefix), never by keyword. Prose and field share a
-  vocabulary by construction, so `grep -c 'Status:'` also counts sentences *about*
-  Status, `/fired/` matches "the tell that should have fired", and a test
-  asserting a hint does not say `merge=true` fails on the hint that warns against
-  it.
+  WHEN A CRITERION FIRES, UPDATE THE STATUS LINE. A firing recorded only in prose
+  is invisible to every field-presence sweep. Detect these fields by STRUCTURAL
+  anchor (line-start, key prefix), never by keyword: prose and field share a
+  vocabulary, so `grep -c 'Status:'` also counts sentences *about* Status, and
+  `/fired/` matches "the tell that should have fired".
 
   Why this block carries all of it: R-99. A convention documented anywhere other
   than the thing authors copy is not a convention. -->
