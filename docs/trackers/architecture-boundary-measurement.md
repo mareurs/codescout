@@ -17,8 +17,8 @@ topic: architecture-boundary-measurement
 Measure the current coupling before deciding whether codescout should be split into
 code-intelligence, execution, and knowledge services.
 
-This is a measurement tracker, not an approved refactor. No architectural boundary is
-settled, and no code should move until the baseline and decision criteria below are complete.
+This is a measurement tracker, not an approved refactor. The bounded review is complete
+(§ Status); it settles no architectural boundary, and any new slice needs its own authorization.
 
 ## Current hypothesis, not a decision
 
@@ -200,30 +200,23 @@ measurements.
 
 ## Resume protocol
 
-Read **Status** and **Bounded baseline and verdict — 2026-09-13** first. Confirm home workspace and fresh git status before doing new work. Do not restart broad measurement merely because shared HEAD moved: preserve the named frozen snapshot and version any changed source-population definition. Design approval is next; runtime implementation is not yet authorized.
-Derived 2026-09-16 from the slice records and the bug ledger below. Deliberately **unprefixed** — `T-N`, `R-N`, `F-N` and `W-N` are owned by other ledgers, and an ID-shaped token here would read as a citation into one of them.
+Read **Status** and **Bounded baseline and verdict — 2026-09-13** first. The work stream has
+no next action: every slice is resolved, every prerequisite is discharged, and nothing from it is
+open.
 
-### Ready — evidence in hand
+To reopen it, confirm the home workspace and a fresh git status first. Do not restart broad
+measurement merely because shared HEAD moved: preserve the named frozen snapshot and version any
+changed source-population definition. Slices 3 and 4 stay unauthorized.
 
-1. **[DONE 2026-09-16]** ~~Archive the six architecture-probe bug files.~~ All six read `status: investigating` and *"No fix commit has been made. SHA and patch-id are therefore not available"*. That blocker had cleared: the fix is `d3a2c24f`, which introduced `scripts/architecture-boundary-probe.py` and its 218-line control suite in one commit. **Prerequisite re-run at current HEAD: 14/14 pass, `self-test: ok`** — re-run rather than cited because `40fb2843` later touched the script (inspected: it only de-hardcodes the `--runtime-binary` default). Recorded `d3a2c24f` + patch-id `f7ee24322b07702e7e87e5f4e17d78422089f2d1` on each file, flipped to `fixed` **through the catalog** (a raw frontmatter edit does not reach it — BL-48), archived via `doc(action="move")`, and repointed the twelve stale citations the moves created — six paths **and** six ids, since `id = sha256(abs_path)` re-keys every row. Verified zero stale remaining, with a control showing the grep fires.
-
-2. **[DONE 2026-09-16]** ~~Commit the `W-3` session-log entry.~~ Landed in `215a5cad`, committed by peer `9403d62d` alongside the six archive moves after the joint-archive guard deadlock (`152f17f5`). The other two dirty files are not ours: `src/librarian/tools/doctor.rs` is attributed to a live peer by `bundled/file-provenance.py`, and the audit `jsonl` is machine noise.
-
-3. **[DONE 2026-09-16, by peer `29420e72`]** ~~`c617b7bbbf85fa0c` — mutation-probe cannot verify a multi-file uncommitted change.~~ Fixed in `d8268215`, archived in `8ab825d6`, while this list was being written. Archiving re-keys the catalog row — `id = sha256(abs_path)` — so the id above is the post-archive one and any id cached for this bug before then has stopped resolving. The probe now carries the **whole working tree** into the isolated worktree — tracked edits, deletions and renames as one applied patch, plus untracked files — instead of only `--file`, and **refuses rather than falling back to `HEAD`** when the patch will not apply, since a verdict from a tree that is neither `HEAD` nor yours describes code nobody has. On a shared checkout it deliberately carries peers' in-flight work too, so the isolated tree matches what your own `cargo test` would compile and an `INCONCLUSIVE` means your real run would also have failed. This is the limitation that forced slice 1's mutations to be staged into the probe worktree by hand.
-
-4. **[DONE 2026-09-16]** ~~`e1aaab73c7d3ba5f` — acking a dangerous command silently drops `run_in_background`.~~ Fixed in `1f36fe26`, patch-id `6e78e0e32346a3aa815454852772111c9e484924`; archived, which re-keyed it by the same rule — the id above is post-archive. Operator chose **honour the flag**: `PendingAckCommand` gains the field, `store_dangerous` takes a fourth argument, and the ack dispatch passes `stored.run_in_background` where it hardcoded `false`. The `PendingAckWrite` `Value` form is the more general shape and was rejected as **unreachable rather than inferior** — `store_dangerous` is called from inside `run_command_inner`, which never receives the input `Value`, so carrying it means an eleventh parameter threaded through a ten-parameter function and re-parsed to recover one bool already in scope. A second parameter dropped the same way is the signal to switch: two concretes, where today there is one. Two tests, **paired so neither is monotone** — backgrounding *everything* passes the positive test alone. Gate green all four lanes. Cluster `IC-15`.
-
-### Blocked on authorization — and on a measurement nobody has taken
-
-Slice 4 is not a next step; slice 3's prerequisite is now discharged but slice 3 itself remains unauthorized.
-
-5. **[PREREQUISITE DISCHARGED 2026-09-16]** ~~Slice 3 prerequisite — audit the unresolved helper paths.~~ Audited; see *Follow-up measurements — 2026-09-16* § *Slice 3's prerequisite*. **Negative result: the unresolved routes hide no context dependency.** All three genuinely-unresolved helpers are pure string/URI functions with zero `ctx` references (control: the same method finds `ctx` in `grep.rs`'s `call`); the five unresolved `edit_file` actions dispatch in a span with zero `ctx` references; `unresolved_live_tools` is 0. So the baseline's helper-expanded footprints are complete with respect to every unresolved route, and slice 3 can be **designed** against them rather than against a population with unknown holes. **This does not authorize slice 3** and does not pick its migration target — the footprints remain lexical and scoped to the five declared populations, and complete-with-respect-to-unresolved-routes is not a call graph. Found on the way: the audit population was **5, not 28** — `20807215e1c20c3d`.
-
-6. **[PREREQUISITE DISCHARGED 2026-09-16]** ~~Slice 4 prerequisite — a crash-injection or shared-edit parity experiment.~~ Run; see *Slice 4 — prerequisite experiment RUN 2026-09-16*. **The result argues against the slice's framing.** The divergence is reachable, `reindex` repairs it, and `doctor` reports nothing — each with a control. So the gap is a missing **detector**, not missing recovery, and the consolidation the slice proposes would force two deliberately-opposite orderings (`create` catalog-first, `update` disk-first) onto one and break whichever lost. Recommended instead: a `doctor` check comparing `file_sha256` to disk. Filed `794db556f3cfdf93`, and **built 2026-09-16 in `6fab2977`** as `row_behind_file`. **CLOSED 2026-09-16, not done.** The remaining four injections were specified *before* `row_behind_file` existed, and the detector changed what they would buy. It compares stored hash to disk bytes and never asks which writer diverged them, so it already covers, at runtime and over all 4,944 rows, whatever the four would demonstrate in the disk-ahead direction. Three of the four were checked without injection: `append_entry` and `doc(update, body_edits)` keep the row current — measured against three ledgers written through them today, all AGREES — and `create` orders catalog-first, disk-last (`create.rs:420` then `:459`), so its failure leaves no file at all, which is `missing_file`'s finding rather than this one's. **Revisit-when:** a writer lands that updates the catalog without writing the file, or one whose failure leaves a file the catalog never records. **Confidence:** medium-high — `augment`'s and `mv`'s write sequences were not read, only their hash-writing call sites.
-
-7. **[DONE 2026-09-16]** ~~`794db556f3cfdf93` — a catalog row left behind by a failed update is repairable but invisible.~~ Filed from the slice-4 experiment; `cluster/selector-narrower-than-its-population`. Fixed in `6fab2977` (patch-id `1a3ef8e279706c0d701077dcb82d2f2e7b16bce7`) and archived. The fix is a `doctor` predicate — `row_behind_file` — and not a change to either write ordering, exactly as recommended. Two things the measurement decided that the reading had not: the `file_mtime` pre-filter the bug file called *"the obvious narrowing"* was **not built** (hashing all 4,943 rows costs 115 ms, so the narrowing buys 90 ms for an unsound selector), and the check is scope-gated because divergence is 124/4,944 globally against 6/1,712 here. Method: `architecture-boundary-session-log:F-3`.
-
-8. **`20807215e1c20c3d` — the probe counts Rust keywords as unresolved helpers.** Filed 2026-09-16 from the slice-3 audit; `cluster/addressing-without-an-escape-hatch`. **Fixed 2026-09-16 in `082b632b`** — patch-id `87a2185ff7b99cf6f0ebbd2d30b90290d524d947`, archived; the audited population is now **5 pairs over 3 names** rather than 28 over 12. Fixing it does not change any conclusion recorded above — it changes the number a future reader must audit to reach them.
+**Slice 4's remaining injections are closed, not owed.** The four writer pairs — `move`,
+`append_entry`, `augment`, `edit_file`'s catalog sync — are not injected, because `doctor`'s
+`row_behind_file` compares the stored hash to the disk bytes for every row whatever writer diverged
+them, so the injections would confirm at test time what the detector reports at runtime.
+`append_entry` and `doc(update, body_edits)` keep the row current, and `create` orders
+catalog-first, disk-last, so its failure leaves no file (`missing_file`'s finding). **Revisit-when:**
+a writer lands that updates the catalog without writing the file, or one whose failure leaves a file
+the catalog never records. **Confidence:** medium-high — `augment`'s and `mv`'s write sequences were
+read only at their hash-writing call sites.
 
 ## Status
 
@@ -246,7 +239,7 @@ Slice 4 is not a next step; slice 3's prerequisite is now discharged but slice 3
 
 **The follow-ups this section used to list as owed are done** — missing-symbol latency repeated with startup and miss separated, unresolved action paths resolved, merges and renames characterised. See **Follow-up measurements — 2026-09-16**. Widening the frozen population remains deliberately not done, gated as a separately versioned measurement.
 
-**Nothing from this work stream is open.** **Closed:** `794db556f3cfdf93` (a catalog row behind its file is repairable but invisible) — fixed 2026-09-16 in `6fab2977`, archived, shipped as `doctor`'s `row_behind_file`; and `20807215e1c20c3d` (the probe counted Rust keywords as unresolved helpers) — fixed 2026-09-16 in `082b632b`, archived, population 28 → 5. **The experiment this section used to list as owed is CLOSED rather than done.** The four remaining writer pairs — `move`, `append_entry`, `augment`, `edit_file`'s catalog sync — were never injected and will not be; the argument and its revisit-trigger are in item 6 below. Short form: the detector the first injection produced is **writer-agnostic**, so the four injections would confirm at test time a property `row_behind_file` already reports at runtime over every row in the catalog.
+**Nothing from this work stream is open.** **Closed:** `794db556f3cfdf93` (a catalog row behind its file is repairable but invisible) — fixed 2026-09-16 in `6fab2977`, archived, shipped as `doctor`'s `row_behind_file`; and `20807215e1c20c3d` (the probe counted Rust keywords as unresolved helpers) — fixed 2026-09-16 in `082b632b`, archived, population 28 → 5. **The experiment this section used to list as owed is CLOSED rather than done.** The four remaining writer pairs — `move`, `append_entry`, `augment`, `edit_file`'s catalog sync — were never injected and will not be; the argument and its revisit-trigger are in § Resume protocol. Short form: the detector the first injection produced is **writer-agnostic**, so the four injections would confirm at test time a property `row_behind_file` already reports at runtime over every row in the catalog.
 
 The measurement work stream — probe, regression tests, this tracker and its seven bug files — is committed in `d3a2c24f`.
 
