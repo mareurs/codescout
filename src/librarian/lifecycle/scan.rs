@@ -17,7 +17,7 @@ use chrono::NaiveDate;
 use serde::Serialize;
 
 use super::checks::{check, CheckPolicy, Finding};
-use super::layout::TRACKERS_DIR;
+use super::layout::{entry_files_of, TRACKERS_DIR};
 use super::tree::{DocInput, LifecycleTree};
 use crate::librarian::read_door::{self, ReadError};
 use crate::util::git_env::GIT_REDIRECTING_ENV;
@@ -151,7 +151,10 @@ fn list_paths(project_root: &Path, git_for: GitFor) -> anyhow::Result<Vec<String
                 String::from_utf8_lossy(raw)
             )
         })?;
-        paths.insert(path.to_string());
+        // Entry files of a box (`files/`, `.hidden/`) are not documents.
+        if entry_files_of(path).is_none() {
+            paths.insert(path.to_string());
+        }
     }
     Ok(paths.into_iter().collect())
 }
@@ -422,6 +425,24 @@ mod tests {
             revisit_by: d("2026-11-01"),
         }));
         assert!(report.skipped.is_empty());
+    }
+
+    #[test]
+    fn the_files_and_hidden_folders_of_a_box_are_neither_scanned_nor_key_holders() {
+        use crate::librarian::identity::key::Key;
+        let dir = checkout();
+        let root = dir.path().canonicalize().unwrap();
+        write(&root, LEDGER_README, LEDGER);
+        write(&root, "docs/trackers/ledgers/l/files/k/readme.md", "# k\n");
+        write(&root, "docs/trackers/ledgers/l/files/k/a.pdf", "%PDF\n");
+        write(&root, "docs/trackers/ledgers/l/.hidden/k/b.md", "# b\n");
+        let loaded = load(&root).unwrap();
+        assert_eq!(rel_paths(&loaded), [LEDGER_README]);
+        let k_holders =
+            key_holders_in_checkout_with(&root, &Key::parse("k").unwrap(), &hermetic).unwrap();
+        assert!(k_holders.is_empty(), "{k_holders:?}");
+        let findings = findings(&root, d("2026-11-11"), &CheckPolicy::default()).unwrap();
+        assert!(findings.skipped.is_empty(), "{:?}", findings.skipped);
     }
 
     #[test]

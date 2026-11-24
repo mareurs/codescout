@@ -12,6 +12,10 @@ use crate::librarian::identity::key::{components, is_folder_index, Key, KeyError
 pub const TRACKERS_DIR: &str = "docs/trackers";
 /// The folder name that holds retired collections and retired entries.
 pub const ARCHIVE_DIR: &str = "archive";
+/// The reserved folder of a box that holds committed entry files.
+pub const FILES_DIR: &str = "files";
+/// The reserved folder of a box that holds files git never commits.
+pub const HIDDEN_DIR: &str = ".hidden";
 
 /// How a collection ages: a ledger lives on, a stream or a temp collection must end.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
@@ -103,11 +107,15 @@ fn collection_depth(segs: &[String]) -> Option<(usize, bool)> {
 }
 
 /// Place a repo-relative path. `None` when it is not below `docs/trackers/<lifecycle>/`
-/// (legacy flat trackers, other docs). `\` is read as `/`. A path with a trailing separator
+/// (legacy flat trackers, other docs) or when it is an entry file of a box (see
+/// [`entry_files_of`]). `\` is read as `/`. A path with a trailing separator
 /// below a lifecycle folder names a directory, so it is `PlacementError::NotMarkdown`.
 pub fn place(rel_path: &str) -> Option<Result<Placement, PlacementError>> {
     let segs = components(rel_path);
     let lifecycle = lifecycle_of(&segs)?;
+    if entry_files_of(rel_path).is_some() {
+        return None;
+    }
     let file = segs.last()?;
     // A trailing separator names a directory, as in `is_folder_index`, never a tracker file.
     if rel_path.ends_with(['/', '\\']) || !file.to_ascii_lowercase().ends_with(".md") {
@@ -140,6 +148,45 @@ pub fn place(rel_path: &str) -> Option<Result<Placement, PlacementError>> {
         role,
         archived,
     }))
+}
+
+/// A file below a box's `files/` or `.hidden/` folder.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct EntryFilesPath {
+    /// Repo-relative folder of the box.
+    pub collection_dir: String,
+    /// True below `.hidden/`, false below `files/`.
+    pub hidden: bool,
+    /// The entry folder below `files/` or `.hidden/`; `None` for a file directly in it.
+    pub entry_key: Option<String>,
+    /// The path below `<entry-key>/`, or the file name when `entry_key` is `None`.
+    pub rest: String,
+}
+
+/// Read a path as an entry file of a box: a file below `<collection>/files/` or
+/// `<collection>/.hidden/`. `None` for every other path. The first segment below the
+/// collection folder decides.
+pub fn entry_files_of(rel_path: &str) -> Option<EntryFilesPath> {
+    let segs = components(rel_path);
+    lifecycle_of(&segs)?;
+    let (depth, _) = collection_depth(&segs)?;
+    let hidden = match segs.get(depth)?.as_str() {
+        FILES_DIR => false,
+        HIDDEN_DIR => true,
+        _ => return None,
+    };
+    let below = &segs[depth + 1..];
+    let (entry_key, rest) = match below {
+        [] => return None,
+        [name] => (None, name.clone()),
+        [key, rest @ ..] => (Some(key.clone()), rest.join("/")),
+    };
+    Some(EntryFilesPath {
+        collection_dir: segs[..depth].join("/"),
+        hidden,
+        entry_key,
+        rest,
+    })
 }
 
 /// True when a folder strictly between the collection folder and the file is in
@@ -267,5 +314,41 @@ mod tests {
             "docs/trackers/ledgers/frictions/2026-01-01-r.md",
             &dirs
         ));
+    }
+
+    #[test]
+    fn place_skips_the_files_and_hidden_folders_of_a_collection() {
+        for path in [
+            "docs/trackers/ledgers/bugs/files/2026-11-24-x/a.pdf",
+            "docs/trackers/ledgers/bugs/files/2026-11-24-x/notes.md",
+            "docs/trackers/ledgers/bugs/.hidden/2026-11-24-x/scan.pdf",
+            "docs/trackers/ledgers/bugs/.hidden/loose.txt",
+            "docs/trackers/streams/archive/s/files/k/a.py",
+        ] {
+            assert!(place(path).is_none(), "{path}");
+        }
+        let readme = place("docs/trackers/ledgers/files/readme.md");
+        assert!(matches!(
+            readme,
+            Some(Ok(Placement {
+                role: Role::CollectionReadme,
+                ..
+            }))
+        ));
+    }
+
+    #[test]
+    fn entry_files_of_names_the_box_the_entry_and_the_state() {
+        let f = entry_files_of("docs/trackers/ledgers/bugs/files/k/sub/a.py").unwrap();
+        assert_eq!(f.collection_dir, "docs/trackers/ledgers/bugs");
+        assert!(!f.hidden);
+        assert_eq!(f.entry_key.as_deref(), Some("k"));
+        assert_eq!(f.rest, "sub/a.py");
+        let h = entry_files_of("docs/trackers/ledgers/bugs/.hidden/loose.txt").unwrap();
+        assert!(h.hidden);
+        assert_eq!(h.entry_key, None);
+        assert_eq!(h.rest, "loose.txt");
+        assert!(entry_files_of("docs/issues/x.md").is_none());
+        assert!(entry_files_of("docs/trackers/ledgers/files/readme.md").is_none());
     }
 }

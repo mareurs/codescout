@@ -366,6 +366,26 @@ mod tests {
     }
 
     #[test]
+    fn a_box_with_entry_files_has_no_tree_problem() {
+        let t = LifecycleTree::build([
+            doc("docs/trackers/ledgers/l/readme.md", LEDGER),
+            doc(
+                "docs/trackers/ledgers/l/2026-10-01-a.md",
+                &entry("open", "", ""),
+            ),
+            doc("docs/trackers/ledgers/l/files/2026-10-01-a/a.pdf", "x"),
+            doc(
+                "docs/trackers/ledgers/l/files/2026-10-01-a/readme.md",
+                "# n\n",
+            ),
+            doc("docs/trackers/ledgers/l/.hidden/2026-10-01-a/b.pdf", "x"),
+        ]);
+        assert!(t.problems.is_empty(), "{:?}", t.problems);
+        assert_eq!(t.collections.len(), 1);
+        assert_eq!(t.collections[0].entries.len(), 1);
+    }
+
+    #[test]
     fn the_result_does_not_depend_on_input_order() {
         let docs = vec![
             doc("docs/trackers/ledgers/l/readme.md", LEDGER),

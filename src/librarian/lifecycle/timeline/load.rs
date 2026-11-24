@@ -136,6 +136,7 @@ fn repo_markdown_with(root: &Path, git_for: GitFor) -> anyhow::Result<Vec<String
         .split(|b| *b == 0)
         .filter(|p| !p.is_empty())
         .filter_map(|p| std::str::from_utf8(p).ok())
+        .filter(|p| crate::librarian::lifecycle::layout::entry_files_of(p).is_none())
         .map(str::to_string)
         .collect();
     Ok(paths.into_iter().collect())

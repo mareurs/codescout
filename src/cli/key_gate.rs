@@ -27,6 +27,7 @@ use crate::librarian::identity::gate::{check_tree, GateProblem, GateReport};
 use crate::librarian::identity::key::markdown_stem;
 use crate::librarian::identity::key_space::{KeySpace, KEY_SPACE_FILE_REL};
 use crate::librarian::identity::repo_name::{self, RepoName};
+use crate::librarian::lifecycle::layout::entry_files_of;
 
 #[derive(Debug, Args)]
 pub struct KeyGateArgs {
@@ -94,14 +95,15 @@ fn looks_markdown(path: &[u8]) -> bool {
         .is_some_and(|dot| name[dot + 1..].eq_ignore_ascii_case(b"md"))
 }
 
-/// Split NUL-terminated git output into paths and keep the markdown ones.
+/// Split NUL-terminated git output into paths and keep the markdown ones. A file below a box's
+/// `files/` or `.hidden/` folder is an entry file, not a document, so it takes no key.
 fn parse_listing(raw: &[u8]) -> Listing {
     let mut out = Listing::default();
     for chunk in raw.split(|&b| b == 0).filter(|c| !c.is_empty()) {
         match std::str::from_utf8(chunk) {
             Ok(path) => {
                 let file_name = path.rsplit('/').next().unwrap_or(path);
-                if markdown_stem(file_name).is_some() {
+                if markdown_stem(file_name).is_some() && entry_files_of(path).is_none() {
                     out.md.push(path.to_string());
                 }
             }
@@ -605,6 +607,26 @@ mod tests {
     }
 
     const KS: &str = ".codescout/key-space.toml";
+
+    #[test]
+    fn a_markdown_file_below_files_or_hidden_of_a_box_takes_no_key() {
+        let r = Repo::new();
+        r.stage(&[
+            ("docs/trackers/ledgers/b/readme.md", "# b\n"),
+            ("docs/x/k.md", "# k\n"),
+            // The same key as `docs/x/k.md`, were it a document.
+            ("docs/trackers/ledgers/b/files/k/readme.md", "# k files\n"),
+            (
+                "docs/trackers/ledgers/b/.hidden/k/readme.md",
+                "# k hidden\n",
+            ),
+        ]);
+        let full = r.full();
+        assert_eq!(full.code, 0, "{full:?}");
+        r.commit();
+        let head = r.staged();
+        assert_eq!(head.code, 0, "{head:?}");
+    }
 
     #[test]
     fn a_staged_new_file_that_collides_with_an_unchanged_one_exits_1() {
