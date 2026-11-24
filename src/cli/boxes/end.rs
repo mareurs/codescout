@@ -40,6 +40,13 @@
 //! Nothing is committed. The answer is the new path, then the two lines that stage and commit the
 //! move (`git add -A -- <old> <new>`, `git commit -m … -- <old> <new>`; a stream git never tracked
 //! has only `<new>` in both), then the catalog step.
+//!
+//! The box keeps two more folders beside its stream: the copy of its verbs
+//! (`.codescout/box/scripts/<key>`) and the state of their runs (`.codescout/box/state/<key>`). The
+//! end removes both ([`release_folders`]): the verb copy when git holds it with no change below it,
+//! the state folder always. A verb copy that git does not hold, or that has changes, stays. The
+//! answer names what went on a `released:` line and what stayed on a `left:` line, and the two commit
+//! lines carry each tracked folder it removed.
 
 use std::collections::BTreeMap;
 use std::path::Path;
@@ -48,6 +55,7 @@ use anyhow::Result;
 use chrono::NaiveDate;
 use serde_json::json;
 
+use super::names::{SCRIPTS_DIR, STATE_DIR};
 use super::promote::quoted;
 use super::write::{context_of, project_flag, refused, worktree_write_refusal, Refusal};
 use crate::cli::hot_view::Outcome;
@@ -315,6 +323,17 @@ struct Moved {
     files: Vec<String>,
     /// Whether git tracks anything under the old folder.
     old_tracked: bool,
+    /// The folders of the box, beside its stream, that `end` removed.
+    released: Vec<Released>,
+    /// The folders of the box that `end` left: path and why.
+    left: Vec<String>,
+}
+
+/// A folder of the box, beside its stream, that `end` removed.
+struct Released {
+    path: String,
+    /// Whether git tracked it, so the removal needs staging.
+    tracked: bool,
 }
 
 /// Every file below `dir` (repo-relative, `/`-separated), as repo-relative `/` paths.
@@ -364,6 +383,54 @@ fn move_dir(
             let _ = std::fs::remove_dir(p);
         }
     })
+}
+
+/// Release the folders the box `key` keeps beside its stream: the copy of its verbs
+/// (`.codescout/box/scripts/<key>`) and the state of their runs (`.codescout/box/state/<key>`).
+/// An ended stream has no use for either, and a `box missing` line per folder stays in the root view
+/// while they remain. One rule keeps this to what can be undone:
+///
+/// - the verb copy goes when git holds it and shows no change below it, so a checkout restores it;
+///   a copy git does not hold, or one with changes, stays and is named in `left`;
+/// - the state folder goes whatever git says: its own `.gitignore` keeps it out of the repository,
+///   and a verb only caches there.
+///
+/// A folder that cannot be removed stays too, and is named. Nothing here fails the end: the stream
+/// has moved by now.
+fn release_folders(root: &Path, key: &str) -> (Vec<Released>, Vec<String>) {
+    let (mut released, mut left) = (Vec::new(), Vec::new());
+    for (dir, is_state) in [
+        (format!("{SCRIPTS_DIR}/{key}"), false),
+        (format!("{STATE_DIR}/{key}"), true),
+    ] {
+        if !root.join(&dir).is_dir() {
+            continue;
+        }
+        let tracked = crate::cli::boxes::open::git(root, &["ls-files", "--", &dir])
+            .map(|listed| !listed.is_empty());
+        let changed = crate::cli::boxes::open::git(root, &["status", "--porcelain", "--", &dir])
+            .map(|listed| !listed.is_empty());
+        if !is_state {
+            let why = match (tracked, changed) {
+                (Some(true), Some(false)) => None,
+                (Some(true), _) => Some("has changes that are not committed"),
+                (Some(false), _) => Some("not committed: git does not hold it"),
+                (None, _) => Some("not committed: git cannot say whether it holds it"),
+            };
+            if let Some(why) = why {
+                left.push(format!("{dir} ({why})"));
+                continue;
+            }
+        }
+        match std::fs::remove_dir_all(root.join(&dir)) {
+            Ok(()) => released.push(Released {
+                path: dir,
+                tracked: tracked == Some(true),
+            }),
+            Err(e) => left.push(format!("{dir} (cannot remove it: {e})")),
+        }
+    }
+    (released, left)
 }
 
 /// The checks and the move: the stream is a live stream, `streams/archive/<key>` is free, no entry is
@@ -486,11 +553,14 @@ fn ended(root: &Path, key: &str) -> Result<Moved, Refusal> {
         std::fs::rename(from, to)
     })
     .map_err(|e| move_failed(key, &old, &new, &e))?;
+    let (released, left) = release_folders(root, key);
     Ok(Moved {
         old,
         new,
         files,
         old_tracked,
+        released,
+        left,
     })
 }
 
@@ -600,7 +670,7 @@ fn derived_answer(
     moved: &Moved,
     kept: &Result<Vec<KeptFile>, String>,
 ) -> Outcome {
-    let (add, commit) = commit_lines(key, &moved.old, &moved.new, moved.old_tracked);
+    let (add, commit) = commit_lines_of(key, moved);
     let files = count(moved.files.len(), "file", "files");
     let (moved_line, note) = match kept {
         Ok(k) if k.is_empty() => (format!("{files} moved"), None),
@@ -615,6 +685,7 @@ fn derived_answer(
             "done": true, "box": key, "from": moved.old, "to": moved.new,
             "add": add, "commit": commit, "files": moved.files.len(),
         });
+        folder_fields(&mut v, moved);
         match kept {
             Ok(k) if k.is_empty() => {}
             Ok(k) => {
@@ -631,7 +702,11 @@ fn derived_answer(
         }
         format!("{v}\n")
     } else {
-        let mut text = format!("{}\n{add}\n{commit}\n{moved_line}\n", moved.new);
+        let mut text = format!(
+            "{}\n{add}\n{commit}\n{moved_line}\n{}",
+            moved.new,
+            folder_lines(moved)
+        );
         if let Some(note) = note {
             text.push_str(note);
             text.push('\n');
@@ -645,19 +720,67 @@ fn derived_answer(
     Outcome { code: 0, stdout }
 }
 
-/// The two lines that stage and commit the move of `old` to `new`; a folder git never tracked
-/// is not a path of either (`git add` refuses a pathspec that matches nothing).
-fn commit_lines(key: &str, old: &str, new: &str, old_tracked: bool) -> (String, String) {
-    let paths = if old_tracked {
-        format!("{} {}", quoted(old), quoted(new))
-    } else {
-        quoted(new)
-    };
+/// The two lines that stage and commit the move of `old` to `new`, and the removal of each tracked
+/// folder in `removed`; a folder git never tracked is not a path of either (`git add` refuses a
+/// pathspec that matches nothing).
+fn commit_lines(
+    key: &str,
+    old: &str,
+    new: &str,
+    old_tracked: bool,
+    removed: &[&str],
+) -> (String, String) {
+    let mut paths = Vec::new();
+    if old_tracked {
+        paths.push(quoted(old));
+    }
+    paths.push(quoted(new));
+    paths.extend(removed.iter().map(|p| quoted(p)));
+    let paths = paths.join(" ");
     let message = quoted(&format!("docs(trackers): {key}: ended"));
     (
         format!("git add -A -- {paths}"),
         format!("git commit -m {message} -- {paths}"),
     )
+}
+
+/// The commit lines of the move `moved`, with the tracked folders it released.
+fn commit_lines_of(key: &str, moved: &Moved) -> (String, String) {
+    let removed: Vec<&str> = moved
+        .released
+        .iter()
+        .filter(|r| r.tracked)
+        .map(|r| r.path.as_str())
+        .collect();
+    commit_lines(key, &moved.old, &moved.new, moved.old_tracked, &removed)
+}
+
+/// The `released:` and `left:` lines of a text answer: the folders of the box beside its stream.
+/// Empty when the box has none.
+fn folder_lines(moved: &Moved) -> String {
+    let mut text = String::new();
+    if !moved.released.is_empty() {
+        let paths: Vec<&str> = moved.released.iter().map(|r| r.path.as_str()).collect();
+        text.push_str(&format!("released: {}\n", paths.join(", ")));
+    }
+    if !moved.left.is_empty() {
+        text.push_str(&format!("left: {}\n", moved.left.join("; ")));
+    }
+    text
+}
+
+/// The same two facts in a JSON answer, each key only when it has something to say.
+fn folder_fields(v: &mut serde_json::Value, moved: &Moved) {
+    if !moved.released.is_empty() {
+        v["released"] = json!(moved
+            .released
+            .iter()
+            .map(|r| r.path.as_str())
+            .collect::<Vec<_>>());
+    }
+    if !moved.left.is_empty() {
+        v["left"] = json!(moved.left);
+    }
 }
 
 /// What the catalog needs after the folder moved, as a command and a sentence.
@@ -680,7 +803,7 @@ fn answer(
     moved: &Moved,
     counts: Option<&Result<CatalogCounts, String>>,
 ) -> Outcome {
-    let (add, commit) = commit_lines(key, &moved.old, &moved.new, moved.old_tracked);
+    let (add, commit) = commit_lines_of(key, moved);
     let files = count(moved.files.len(), "file", "files");
     let (moved_line, step) = match counts {
         Some(Ok(c)) => (
@@ -698,6 +821,7 @@ fn answer(
             "done": true, "box": key, "from": moved.old, "to": moved.new,
             "add": add, "commit": commit, "files": moved.files.len(), "next": step,
         });
+        folder_fields(&mut v, moved);
         match counts {
             Some(Ok(c)) => {
                 v["catalog_rows"] = json!(c.rows);
@@ -715,7 +839,11 @@ fn answer(
         }
         format!("{v}\n")
     } else {
-        format!("{}\n{add}\n{commit}\n{moved_line}\n{step}\n", moved.new)
+        format!(
+            "{}\n{add}\n{commit}\n{moved_line}\n{}{step}\n",
+            moved.new,
+            folder_lines(moved)
+        )
     };
     Outcome { code: 0, stdout }
 }
@@ -964,6 +1092,174 @@ mod tests {
         assert_eq!(out.code, 0, "{out:?}");
         assert!(archived_exists(&r, "s") && !old_exists(&r, "s"));
         assert!(r.path().join(archive_dir("s")).join("readme.md").is_file());
+    }
+
+    /// The verb copy and the state folder a box keeps beside its stream, written the way `box new`
+    /// and a verb run write them. Returns `(scripts, state)`, repo-relative.
+    fn verb_copy(r: &Repo, key: &str) -> (String, String) {
+        let scripts = format!(".codescout/box/scripts/{key}");
+        let state = format!(".codescout/box/state/{key}");
+        r.write(&format!("{scripts}/sweep.py"), "\"\"\"Sweep.\"\"\"\n");
+        r.write(
+            &format!("{scripts}/tests/test_sweep.py"),
+            "def test_sweep():\n    pass\n",
+        );
+        super::super::run_verb::make_state_dir(&r.path().join(&state)).unwrap();
+        r.write(&format!("{state}/seen.json"), "{}\n");
+        (scripts, state)
+    }
+
+    #[test]
+    fn end_releases_the_verb_copy_and_the_state_folder_of_the_box() {
+        let r = Repo::new();
+        stream(&r, "s", "");
+        entry(&r, "s", "2026-11-17-one", "done");
+        let (scripts, state) = verb_copy(&r, "s");
+        commit_at(&r, &scripts, "2026-11-17T00:00:00Z");
+        let out = end_in(r.path(), "s", false, None);
+        assert_eq!(out.code, 0, "{out:?}");
+        assert!(
+            !r.path().join(&scripts).exists() && !r.path().join(&state).exists(),
+            "both folders are gone: {out:?}"
+        );
+        assert!(
+            out.stdout
+                .lines()
+                .any(|l| l == format!("released: {scripts}, {state}")),
+            "the answer names what it removed: {out:?}"
+        );
+        // The printed lines stage the removal too, so the tree is clean once they ran.
+        let lines: Vec<&str> = out.stdout.lines().collect();
+        let paths = format!("docs/trackers/streams/archive/s {scripts}");
+        assert_eq!(lines[1], format!("git add -A -- {paths}"), "{out:?}");
+        assert!(lines[2].ends_with(&format!("-- {paths}")), "{out:?}");
+        git(
+            r.path(),
+            &[
+                "add",
+                "-A",
+                "--",
+                "docs/trackers/streams/archive/s",
+                &scripts,
+            ],
+        );
+        // Every change is staged: nothing is left modified or untracked, and the removal is one.
+        let status = git(r.path(), &["status", "--porcelain"]);
+        assert!(
+            status
+                .lines()
+                .all(|l| l.starts_with("D  ") || l.starts_with("A  ")),
+            "{status}"
+        );
+        assert!(
+            status.contains("D  .codescout/box/scripts/s/sweep.py"),
+            "{status}"
+        );
+    }
+
+    #[test]
+    fn end_leaves_a_verb_copy_git_does_not_hold_and_names_it() {
+        let r = Repo::new();
+        stream(&r, "s", "");
+        entry(&r, "s", "2026-11-17-one", "done");
+        let (scripts, state) = verb_copy(&r, "s");
+        let out = end_in(r.path(), "s", false, None);
+        assert_eq!(out.code, 0, "the stream still ends: {out:?}");
+        assert!(archived_exists(&r, "s") && !old_exists(&r, "s"));
+        assert!(
+            r.path().join(&scripts).join("sweep.py").is_file(),
+            "an uncommitted copy cannot be restored, so it stays: {out:?}"
+        );
+        assert!(!r.path().join(&state).exists(), "the state folder goes");
+        assert!(
+            out.stdout.lines().any(|l| l.starts_with("left: ")
+                && l.contains(&scripts)
+                && l.contains("not committed")),
+            "{out:?}"
+        );
+        assert!(
+            out.stdout
+                .lines()
+                .any(|l| l == format!("released: {state}")),
+            "{out:?}"
+        );
+    }
+
+    #[test]
+    fn end_leaves_a_verb_copy_with_changes_git_does_not_hold() {
+        let r = Repo::new();
+        stream(&r, "s", "");
+        entry(&r, "s", "2026-11-17-one", "done");
+        let (scripts, _state) = verb_copy(&r, "s");
+        commit_at(&r, &scripts, "2026-11-17T00:00:00Z");
+        r.write(
+            &format!("{scripts}/sweep.py"),
+            "\"\"\"Sweep, edited by hand.\"\"\"\n",
+        );
+        let out = end_in(r.path(), "s", false, None);
+        assert_eq!(out.code, 0, "{out:?}");
+        assert!(
+            std::fs::read_to_string(r.path().join(&scripts).join("sweep.py"))
+                .unwrap()
+                .contains("edited by hand"),
+            "the edit is not lost: {out:?}"
+        );
+        assert!(
+            out.stdout
+                .lines()
+                .any(|l| l.starts_with("left: ") && l.contains(&scripts) && l.contains("changes")),
+            "{out:?}"
+        );
+        assert!(
+            !out.stdout
+                .lines()
+                .any(|l| l.starts_with("released: ") && l.contains(&scripts)),
+            "{out:?}"
+        );
+    }
+
+    #[test]
+    fn end_says_nothing_of_folders_a_box_does_not_have() {
+        let r = Repo::new();
+        stream(&r, "s", "");
+        entry(&r, "s", "2026-11-17-one", "done");
+        let out = end_in(r.path(), "s", true, None);
+        let v: Value = serde_json::from_str(&out.stdout).unwrap();
+        assert!(
+            v.get("released").is_none() && v.get("left").is_none(),
+            "{v}"
+        );
+        let p = Repo::new();
+        stream(&p, "s", "");
+        entry(&p, "s", "2026-11-17-one", "done");
+        let out = end_in(p.path(), "s", false, None);
+        assert!(
+            !out.stdout
+                .lines()
+                .any(|l| l.starts_with("released:") || l.starts_with("left:")),
+            "{out:?}"
+        );
+    }
+
+    #[test]
+    fn end_json_lists_the_folders_it_released_and_left() {
+        let r = Repo::new();
+        stream(&r, "s", "");
+        entry(&r, "s", "2026-11-17-one", "done");
+        let (scripts, state) = verb_copy(&r, "s");
+        commit_at(&r, &scripts, "2026-11-17T00:00:00Z");
+        let out = end_in(r.path(), "s", true, None);
+        let v: Value = serde_json::from_str(&out.stdout).unwrap();
+        assert_eq!(v["released"], serde_json::json!([scripts, state]), "{v}");
+        assert!(v.get("left").is_none(), "{v}");
+        let p = Repo::new();
+        stream(&p, "s", "");
+        entry(&p, "s", "2026-11-17-one", "done");
+        let (scripts, _) = verb_copy(&p, "s");
+        let out = end_in(p.path(), "s", true, None);
+        let v: Value = serde_json::from_str(&out.stdout).unwrap();
+        assert_eq!(v["left"].as_array().unwrap().len(), 1, "{v}");
+        assert!(v["left"][0].as_str().unwrap().contains(&scripts), "{v}");
     }
 
     #[test]
@@ -1494,6 +1790,8 @@ mod tests {
                 .map(|n| format!("{}/{n}.md", stream_dir("s")))
                 .collect(),
             old_tracked: false,
+            released: Vec::new(),
+            left: Vec::new(),
         };
         let counts = catalog_counts(&cat, root, &moved).unwrap();
         assert_eq!((counts.rows, counts.with_events), (2, 1), "{counts:?}");
@@ -1549,6 +1847,8 @@ mod tests {
             new: archive_dir("s"),
             files: vec![format!("{}/readme.md", stream_dir("s"))],
             old_tracked: false,
+            released: Vec::new(),
+            left: Vec::new(),
         };
         assert_eq!(
             catalog_counts(&cat, root, &moved).unwrap().rows,
@@ -1968,7 +2268,7 @@ mod tests {
 
         assert_eq!(out.code, 0, "{out:?}");
         let (old, new) = (stream_dir("s"), archive_dir("s"));
-        let (add, commit) = commit_lines("s", &old, &new, true);
+        let (add, commit) = commit_lines("s", &old, &new, true, &[]);
         assert_eq!(
             out.stdout,
             format!("{new}\n{add}\n{commit}\n3 files moved\n")
@@ -2049,6 +2349,8 @@ mod tests {
                         .map(|n| format!("{}/{n}", stream_dir("s")))
                         .collect(),
                     old_tracked: true,
+                    released: Vec::new(),
+                    left: Vec::new(),
                 };
                 let counts = catalog_counts(&ctx.catalog.lock(), &root, &moved);
                 let before = answer(json, "s", &moved, Some(&counts));

@@ -6,9 +6,8 @@ Read-only: the verb creates, updates and closes nothing. It reads the box throug
     codescout box <key> sweep
 
 Output:
-  - `nothing open in <box>; run: codescout box <box> end, then git rm -rq .codescout/box/scripts/<box> && rm -rf
-    .codescout/box/state/<box>` when no entry is open (`end` archives the entries and leaves the copy of this
-    verb and the state folder behind);
+  - `nothing open in <box>; run: codescout box <box> end, then the git lines it prints` when no entry is open (`end`
+    archives the entries and removes the copy of this verb and the state folder);
   - otherwise `<n> open in <box>:`, then for each kind present (decision, invariant, lesson, residual,
     bug, note, then any other kind) a header `<kind> (<count>)`, with a hint where the destination asks
     something of the entry, and one line per open entry,
@@ -57,10 +56,7 @@ def sweep_lines(box, entries):
     """The lines to print for the open `entries` of the box `box`."""
     open_entries = [e for e in entries if e.get("status") == "open"]
     if not open_entries:
-        return [
-            f"nothing open in {box}; run: codescout box {box} end, "
-            f"then git rm -rq .codescout/box/scripts/{box} && rm -rf .codescout/box/state/{box}"
-        ]
+        return [f"nothing open in {box}; run: codescout box {box} end, then the git lines it prints"]
     by_kind = {}
     for e in open_entries:
         by_kind.setdefault(e.get("kind"), []).append(e)

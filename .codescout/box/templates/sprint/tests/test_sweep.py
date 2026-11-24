@@ -82,8 +82,7 @@ def test_the_groups_print_in_a_fixed_order(load):
 def test_nothing_open_prints_the_end_command(load):
     verb, _ = load()
     expected = [
-        f"nothing open in {BOX}; run: codescout box {BOX} end, "
-        f"then git rm -rq .codescout/box/scripts/{BOX} && rm -rf .codescout/box/state/{BOX}"
+        f"nothing open in {BOX}; run: codescout box {BOX} end, then the git lines it prints"
     ]
     assert verb.sweep_lines(BOX, []) == expected
     assert verb.sweep_lines(BOX, [entry("note", status="done")]) == expected
