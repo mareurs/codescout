@@ -465,6 +465,113 @@ pub(super) fn root_relative_notes(root: &Path, sources: &[String]) -> Vec<String
     notes
 }
 
+/// One file of an entry, as `show` lists it.
+pub(super) struct EntryFile {
+    /// The path relative to the box folder: `files/<entry>/a.pdf` or `.hidden/<entry>/a.pdf`.
+    pub rel: String,
+    pub bytes: u64,
+    /// Below `.hidden/` (never committed), not below `files/`.
+    pub hidden: bool,
+}
+
+/// The files of the entry `entry_key` of the box folder `collection_dir`: everything below
+/// `files/<entry_key>/` and `.hidden/<entry_key>/`, sorted by `rel`. A link to a file is a file of
+/// its own name and the size of its target; a folder, a link to a folder and a link that does not
+/// resolve are skipped, so a link loop is never followed. A folder that cannot be read is skipped.
+pub(super) fn entry_files(root: &Path, collection_dir: &str, entry_key: &str) -> Vec<EntryFile> {
+    let dir = collection_dir.trim_matches('/');
+    let mut out = Vec::new();
+    for (top, hidden) in [(FILES_DIR, false), (HIDDEN_DIR, true)] {
+        let base = format!("{top}/{entry_key}");
+        let mut dirs = vec![root.join(dir).join(&base)];
+        while let Some(path) = dirs.pop() {
+            let Ok(read) = std::fs::read_dir(&path) else {
+                continue;
+            };
+            for e in read.flatten() {
+                let p = e.path();
+                let Ok(kind) = e.file_type() else { continue };
+                if kind.is_dir() {
+                    dirs.push(p);
+                    continue;
+                }
+                let Ok(meta) = std::fs::metadata(&p) else {
+                    continue;
+                };
+                if !meta.is_file() {
+                    continue;
+                }
+                let Ok(below) = p.strip_prefix(root.join(dir)) else {
+                    continue;
+                };
+                out.push(EntryFile {
+                    rel: below.to_string_lossy().replace('\\', "/"),
+                    bytes: meta.len(),
+                    hidden,
+                });
+            }
+        }
+    }
+    out.sort_by(|a, b| a.rel.cmp(&b.rel));
+    out
+}
+
+/// A size as `N B` under 1024 bytes, else one decimal of KB, MB or GB (1024 steps, cut not rounded).
+pub(super) fn size_text(bytes: u64) -> String {
+    if bytes < 1024 {
+        return format!("{bytes} B");
+    }
+    let (mut unit, mut scaled) = ("KB", bytes * 10 / 1024);
+    for next in ["MB", "GB"] {
+        if scaled < 10 * 1024 {
+            break;
+        }
+        unit = next;
+        scaled /= 1024;
+    }
+    format!("{}.{} {unit}", scaled / 10, scaled % 10)
+}
+
+/// The lines `show` the files of one entry are printed with: `files:`, one line per file up to
+/// [`FILES_SHOWN`], then `  … N more`. Empty when there is no file.
+pub(super) fn file_lines(files: &[EntryFile]) -> String {
+    if files.is_empty() {
+        return String::new();
+    }
+    let mut text = String::from("files:\n");
+    for f in files.iter().take(FILES_SHOWN) {
+        let state = if f.hidden { "hidden" } else { "committed" };
+        text.push_str(&format!(
+            "  - {} ({}, {state})\n",
+            f.rel,
+            size_text(f.bytes)
+        ));
+    }
+    if files.len() > FILES_SHOWN {
+        text.push_str(&format!("  … {} more\n", files.len() - FILES_SHOWN));
+    }
+    text
+}
+
+/// The JSON of the files of one entry; the caller leaves the key out when there is none.
+pub(super) fn file_values(files: &[EntryFile]) -> Value {
+    Value::Array(
+        files
+            .iter()
+            .map(|f| {
+                json!({
+                    "path": f.rel,
+                    "bytes": f.bytes,
+                    "state": if f.hidden { "hidden" } else { "committed" },
+                })
+            })
+            .collect(),
+    )
+}
+
+/// The files a text `show` lists per entry before it counts the rest.
+const FILES_SHOWN: usize = 20;
+
 /// What `add --attach` did beside the entry it filed.
 pub(super) struct AttachStep {
     pub attached: Vec<Attached>,
@@ -590,6 +697,23 @@ mod tests {
 
     fn ignore_of(d: &tempfile::TempDir) -> String {
         std::fs::read_to_string(d.path().join(".gitignore")).unwrap()
+    }
+
+    #[test]
+    fn size_text_is_bytes_under_1024_else_one_decimal_cut() {
+        for (bytes, text) in [
+            (0, "0 B"),
+            (1023, "1023 B"),
+            (1024, "1.0 KB"),
+            (1536, "1.5 KB"),
+            (1048575, "1023.9 KB"),
+            (1048576, "1.0 MB"),
+            (1468007, "1.4 MB"),
+            (1073741824, "1.0 GB"),
+            (5 * 1073741824, "5.0 GB"),
+        ] {
+            assert_eq!(size_text(bytes), text, "{bytes}");
+        }
     }
 
     #[test]
