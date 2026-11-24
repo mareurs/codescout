@@ -42,8 +42,9 @@ row unless a row says otherwise.
   `/dev/shm/e6b-measure/codescout-clean` (sha256 prefix e150cb9ad7ee268b); `codescout version` printed
   `git_sha 7529adcbf, git_dirty false`. Run by absolute path; not installed, not copied onto PATH.
 - Instrumented binary: the same commit plus the measurement patch (instrument 3), built the same way (1 m 43 s), copied
-  to `/dev/shm/e6b-measure/codescout-probe` (sha256 prefix c662bff056976381). The patch was reverted after the build and
-  is not committed: `e6b-task16-instrumentation.patch` (187 lines, six files) in the session scratchpad. Its numbers are
+  to `/dev/shm/e6b-measure/codescout-probe` (sha256 prefix c662bff056976381). The patch was reverted after the build;
+  it is not committed as code, and its full text is the last appendix of this file ("Appendix: the instrumentation
+  patch", 187 lines, six files; apply it to `7529adcbf` with `git apply`). Its numbers are
   the probe rows below; every table of write latency between arms comes from the timed binary.
 - AMD Ryzen Threadripper PRO 3975WX, 64 threads, Linux 7.3.5-zen1, `/dev/shm` (tmpfs). The machine was NOT idle: other
   sessions were building; the 1-minute load average read 4 to 22 around the runs (it is printed before and after each
@@ -299,12 +300,28 @@ because the write lock is met first here (the project root and the git root are 
 
 ## The machine-wide catalog
 
-Not touched. Every process ran with `LIBRARIAN_DB` set to the scratch file. `~/.local/share/librarian/catalog.db` had
-mtime `2026-11-24 10:34:17.473343282 +0200` before the first run (read at 11:3x local) and the same after the last
-(read at about 12:00 local), although other sessions use the file. `strace -f -e trace=openat,open,creat` over five CLI
-writes (derived and old `append_entry`, derived `create`, derived and old `event_create`) recorded 0 opens of any path
-under `~/.local/share/librarian` and 30 of `/dev/shm/e6b-measure/w/cat.db*`; the same trace over a two-call stopped
-`reindex` server recorded no `catalog.db` path outside the clone. Other writes outside `/dev/shm`: the discarded first
+What was observed, and what it covers:
+
+- The mechanism: every process these runs started got `LIBRARIAN_DB=/dev/shm/e6b-measure/w/cat.db` (the knob
+  `LibrarianEnv::from_env` reads). The drivers set it in the one environment they pass to every process: `ENV` in
+  `e6b_measure.py` (every `run`, so every timed and probe process), `ENV` in `e6b_reindex_mcp.py` (all four timed MCP
+  servers and the discarded first attempt), the exports of `e6b_setup.sh` and of `e6b_env.sh` (the strace and
+  contention runs). Each starts from the caller's environment with every `CODESCOUT_*` and `LIBRARIAN_*` variable removed
+  first. The sources are in the appendices.
+- No open seen in the sampled strace: `strace -f -e trace=openat,open,creat` over five CLI writes (derived and old
+  `append_entry`, derived `create`, derived and old `event_create`) recorded 0 opens of any path under
+  `~/.local/share/librarian` and 30 of `/dev/shm/e6b-measure/w/cat.db*`; the same trace over one two-call stopped
+  `reindex` server recorded no `catalog.db` path outside the clone. Not traced: the roughly 400 other timed and probe
+  processes, the four timed MCP servers and the discarded first MCP attempt.
+- The mtime is not a signal. The catalog runs in WAL mode (`src/librarian/catalog/mod.rs:685-686`), so `catalog.db`
+  changes only at a checkpoint; its unchanged mtime (`2026-11-24 10:34:17.473 +0200`, read before the first run and
+  again after the last) does not show that nothing was written. The `-wal` file is the usable test, and it was not read
+  before the runs. Read afterwards, at 12:10:00 +0200: mtime `2026-11-24 12:05:38.491 +0200`, 4,754,512 bytes. That
+  is after the last run of this measurement (about 12:00) and other sessions use the file, so it cannot show whether
+  these runs wrote to it; it shows only that someone wrote it after they ended.
+
+So the evidence that this measurement did not write the machine-wide catalog is the environment every process got, and
+the sampled strace; it is not a whole-run trace. Other writes outside `/dev/shm`: the discarded first
 MCP attempt let the language-server pre-warm write under `~/.cache/codescout/kotlin-lsp-home/`; each server wrote a
 heartbeat log under `~/.cache/codescout/heartbeats/`.
 
@@ -736,4 +753,200 @@ def main():
 
 
 main()
+```
+
+## Appendix: the instrumentation patch
+
+The probe build of instrument 3: `git apply` it to `7529adcbf`, build the release binary, and run with
+`RUST_LOG=e6b_probe=info,codescout::librarian::derived::reader=info,warn`. Research data, not code: it is not
+meant to be applied to the tree, and the measurement reverted it after the build.
+
+```diff
+diff --git a/src/cli/boxes/door.rs b/src/cli/boxes/door.rs
+index 5eea06042..d3b20a0ef 100644
+--- a/src/cli/boxes/door.rs
++++ b/src/cli/boxes/door.rs
+@@ -78,14 +78,17 @@ impl DocDoor for LibrarianDoor<'_> {
+     /// every `doc` write does (E6b-R27).
+     async fn set_anchors(&self, id: &str, anchors: &[Anchor]) -> Result<Value> {
+         let _checkout = match crate::librarian::tools::derived_checkout(self.ctx) {
+-            Ok(Some(project)) => Some(
+-                crate::agent::acquire_checkout_lock(
++            Ok(Some(project)) => {
++                let e6b_wait = std::time::Instant::now();
++                let guard = crate::agent::acquire_checkout_lock(
+                     &project.git_root,
+                     std::time::Duration::from_secs(self.ctx.write_lock_timeout_secs),
+                     "box.set_anchors",
+                 )
+-                .await?,
+-            ),
++                .await?;
++                let wait_us = e6b_wait.elapsed().as_micros() as u64;
++                Some((guard, crate::librarian::tools::artifact::E6bHold { start: std::time::Instant::now(), label: "box.set_anchors".into(), wait_us }))
++            }
+             _ => None,
+         };
+         write_anchors(self.ctx, id, anchors)
+diff --git a/src/librarian/derived/guard.rs b/src/librarian/derived/guard.rs
+index 7d34db045..29c43f8e0 100644
+--- a/src/librarian/derived/guard.rs
++++ b/src/librarian/derived/guard.rs
+@@ -27,14 +27,21 @@ pub(crate) const IGNORE_LINE: &str = "/.codescout/derived.db*";
+ /// for any other reason is a recoverable refusal: a fixed text with git2's class and code, never
+ /// git2's message (in a linked worktree the repository opens through the main checkout's `.git`,
+ /// so the message can name a path outside the git root).
++#[track_caller]
+ pub(crate) fn opted_in(git_root: &Path) -> Result<bool> {
+-    opted_in_as(git_root, String::new, "this checkout")
++    let e6b_at = std::panic::Location::caller();
++    let e6b_t = std::time::Instant::now();
++    let out = opted_in_as(git_root, String::new, "this checkout");
++    tracing::info!(target: "e6b_probe", probe = "opt_in_read", at = %e6b_at, us = e6b_t.elapsed().as_micros() as u64, "e6b");
++    out
+ }
+ 
+ /// [`opted_in`] for a member of an umbrella: a refusal starts `umbrella member `<name>`: ` (`name`
+ /// is called for a refusal only) and says "its checkout", where the session's own reads "this
+ /// checkout".
++#[track_caller]
+ pub(crate) fn member_opted_in(git_root: &Path, name: impl Fn() -> String) -> Result<bool> {
++    tracing::info!(target: "e6b_probe", probe = "opt_in_read", at = %std::panic::Location::caller(), us = 0u64, member = true, "e6b");
+     opted_in_as(
+         git_root,
+         || format!("umbrella member `{}`: ", name()),
+diff --git a/src/librarian/derived/reader.rs b/src/librarian/derived/reader.rs
+index 004ff9f0b..88b20a8b6 100644
+--- a/src/librarian/derived/reader.rs
++++ b/src/librarian/derived/reader.rs
+@@ -78,8 +78,14 @@ pub(crate) enum Refresh {
+ /// derived index, one made by a newer schema, one that cannot be created), and a `HEAD` that
+ /// moved during the refresh. Synchronous, and it takes no
+ /// catalog lock: a caller on the async runtime runs it on `spawn_blocking` (E4a-R20).
++#[track_caller]
+ pub(crate) fn open_fresh(git_root: &Path) -> anyhow::Result<Fresh> {
+-    open_fresh_body(git_root, true)
++    let e6b_at = std::panic::Location::caller();
++    let _span = tracing::info_span!(target: "e6b_probe", "open_fresh", at = %e6b_at).entered();
++    let e6b_t = std::time::Instant::now();
++    let out = open_fresh_body(git_root, true);
++    tracing::info!(target: "e6b_probe", probe = "open_fresh", at = %e6b_at, us = e6b_t.elapsed().as_micros() as u64, "e6b");
++    out
+ }
+ 
+ /// [`open_fresh`] with the seeding of a new linked worktree's index switched on or off: a test
+@@ -91,6 +97,7 @@ pub(super) fn open_fresh_with(git_root: &Path, seeding: bool) -> anyhow::Result<
+ 
+ /// The body of [`open_fresh`]; `seeding` is true in production.
+ fn open_fresh_body(git_root: &Path, seeding: bool) -> anyhow::Result<Fresh> {
++    let e6b_body_t = std::time::Instant::now();
+     let root = std::fs::canonicalize(git_root)
+         .map_err(|_| LibrarianRecoverableError::new(NOT_A_CHECKOUT_ROOT))?;
+     let repo = open_checkout(&root)?;
+@@ -111,14 +118,28 @@ fn open_fresh_body(git_root: &Path, seeding: bool) -> anyhow::Result<Fresh> {
+     let mut conn = schema::open(&derived_catalog_in(&root)).map_err(|e| {
+         LibrarianRecoverableError::new(format!("{OPEN_PREFIX}{}", open_refusal(&e)))
+     })?;
+-    let refresh = if is_current(&conn, &repo, &head, &root)? {
++    let e6b_pre_us = e6b_body_t.elapsed().as_micros() as u64;
++    let e6b_cur = {
++        let _span = tracing::info_span!(target: "e6b_probe", "is_current").entered();
++        let t = std::time::Instant::now();
++        let r = is_current(&conn, &repo, &head, &root);
++        tracing::info!(target: "e6b_probe", probe = "is_current", us = t.elapsed().as_micros() as u64, pre_us = e6b_pre_us, current = ?r.as_ref().ok(), "e6b");
++        r
++    };
++    let refresh = if e6b_cur? {
+         if seeded == Some(Seeded::Seeded) {
+             tracing::info!(seed_ms, "derived index current after seeding");
+         }
+         Refresh::Current
+     } else {
+         let started = std::time::Instant::now();
+-        let report = refresh_at(&mut conn, &repo, &head, &root)?;
++        let report = {
++            let _span = tracing::info_span!(target: "e6b_probe", "refresh_at").entered();
++            let t = std::time::Instant::now();
++            let r = refresh_at(&mut conn, &repo, &head, &root);
++            tracing::info!(target: "e6b_probe", probe = "refresh_at", us = t.elapsed().as_micros() as u64, "e6b");
++            r
++        }?;
+         let refresh = Refresh::Updated {
+             history: report.history,
+             work: report.work,
+diff --git a/src/librarian/tools/artifact.rs b/src/librarian/tools/artifact.rs
+index 8f5a34266..6386dcdfe 100644
+--- a/src/librarian/tools/artifact.rs
++++ b/src/librarian/tools/artifact.rs
+@@ -649,14 +649,17 @@ impl Tool for Artifact {
+         // be read. No `doc` verb calls this from inside another, so it is never taken twice.
+         let _checkout = if crate::librarian::adapter::librarian_call_is_write("doc", &args) {
+             match super::derived_checkout(ctx) {
+-                Ok(Some(project)) => Some(
+-                    crate::agent::acquire_checkout_lock(
++                Ok(Some(project)) => {
++                    let e6b_wait = std::time::Instant::now();
++                    let guard = crate::agent::acquire_checkout_lock(
+                         &project.git_root,
+                         std::time::Duration::from_secs(ctx.write_lock_timeout_secs),
+                         &format!("doc.{action}"),
+                     )
+-                    .await?,
+-                ),
++                    .await?;
++                    let wait_us = e6b_wait.elapsed().as_micros() as u64;
++                    Some((guard, E6bHold { start: std::time::Instant::now(), label: format!("doc.{action}"), wait_us }))
++                }
+                 _ => None,
+             }
+         } else {
+@@ -2555,3 +2558,16 @@ pub(crate) mod tests {
+         }
+     }
+ }
++
++/// E6b Task 16 measurement only: logs how long the checkout lock was held when dropped.
++pub(crate) struct E6bHold {
++    pub(crate) start: std::time::Instant,
++    pub(crate) label: String,
++    pub(crate) wait_us: u64,
++}
++
++impl Drop for E6bHold {
++    fn drop(&mut self) {
++        tracing::info!(target: "e6b_probe", probe = "checkout_lock_hold", label = %self.label, wait_us = self.wait_us, us = self.start.elapsed().as_micros() as u64, "e6b");
++    }
++}
+diff --git a/src/librarian/tools/mod.rs b/src/librarian/tools/mod.rs
+index 34d334516..14aa2bc55 100644
+--- a/src/librarian/tools/mod.rs
++++ b/src/librarian/tools/mod.rs
+@@ -189,6 +189,7 @@ pub enum DerivedSource {
+ ///
+ /// [`IGNORE_LINE`]: crate::librarian::derived::guard::IGNORE_LINE
+ /// [`opted_in`]: crate::librarian::derived::guard::opted_in
++#[track_caller]
+ pub(crate) fn derived_checkout(
+     ctx: &ToolContext,
+ ) -> Result<Option<&crate::librarian::current_project::CurrentProject>> {
+@@ -221,6 +222,7 @@ pub(crate) fn derived_writes_switch_is_off(value: Option<&str>) -> bool {
+ ///
+ /// Once the gate is open, a derived index that cannot be read refuses the write
+ /// ([`write_target::resolve_for_write`]) and never falls back: a fallback would mix stores.
++#[track_caller]
+ pub(crate) fn derived_writes_open(
+     ctx: &ToolContext,
+ ) -> Result<Option<&crate::librarian::current_project::CurrentProject>> {
+diff --git a/src/librarian/tools/row_upkeep.rs b/src/librarian/tools/row_upkeep.rs
+index 856d04523..32b8810b9 100644
+--- a/src/librarian/tools/row_upkeep.rs
++++ b/src/librarian/tools/row_upkeep.rs
+@@ -27,6 +27,7 @@ pub(crate) const ROWS_NOT_MAINTAINED: &str = "this checkout's old-catalog rows a
+ ///
+ /// Unlike `scope::derived_members`, which reads the session's first umbrella only and refuses when
+ /// an opt-in cannot be read, this reads every umbrella and never refuses. Takes no catalog lock.
++#[track_caller]
+ pub(crate) fn old_rows_maintained(ctx: &ToolContext, git_root: &Path) -> bool {
+     if ctx.derived != super::DerivedSource::Checkout || ctx.derived_writes_off {
+         return true;
 ```
