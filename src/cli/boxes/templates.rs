@@ -555,14 +555,16 @@ fn repo_entries(dir: &Path) -> Vec<Entry> {
                     Entry::Folder { name: name.clone() }
                 } else if has("README.md") {
                     let reason = format!(
-                        "{name}/ holds README.md, and the readme of a template is named {README}; rename it"
+                        "{TEMPLATES_DIR}/{name}/ holds README.md, and the readme of a template is named {README}; rename it"
                     );
                     Entry::Readmeless {
                         name: name.clone(),
                         reason,
                     }
                 } else {
-                    let reason = format!("{name}/ has no {README}; add {name}/{README}");
+                    let reason = format!(
+                        "{TEMPLATES_DIR}/{name}/ has no {README}; add {TEMPLATES_DIR}/{name}/{README}, or move the folder out of {TEMPLATES_DIR}"
+                    );
                     Entry::Readmeless {
                         name: name.clone(),
                         reason,
@@ -1006,7 +1008,7 @@ mod tests {
         assert_eq!(loaded.broken[0].0, "assets/");
         assert_eq!(
             loaded.broken[0].1,
-            "assets/ has no readme.md; add assets/readme.md"
+            ".codescout/box/templates/assets/ has no readme.md; add .codescout/box/templates/assets/readme.md, or move the folder out of .codescout/box/templates"
         );
         assert_eq!(loaded.broken[1].0, "broken/");
         assert!(loaded.broken[1].1.contains("lifetime"));
@@ -1023,7 +1025,7 @@ mod tests {
             loaded.broken,
             [(
                 "notes/".to_string(),
-                "notes/ has no readme.md; add notes/readme.md".to_string()
+                ".codescout/box/templates/notes/ has no readme.md; add .codescout/box/templates/notes/readme.md, or move the folder out of .codescout/box/templates".to_string()
             )]
         );
         assert!(
@@ -1064,7 +1066,7 @@ mod tests {
             loaded.broken,
             [(
                 "notes/".to_string(),
-                "notes/ holds README.md, and the readme of a template is named readme.md; rename it"
+                ".codescout/box/templates/notes/ holds README.md, and the readme of a template is named readme.md; rename it"
                     .to_string()
             )]
         );

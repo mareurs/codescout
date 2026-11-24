@@ -2792,14 +2792,14 @@ fn a_template_folder_without_a_readme_named_like_a_builtin_is_refused_with_the_r
         "worklog is offered beside its folder without a readme: {shown}"
     );
     assert!(
-        shown.contains("broken: worklog/: worklog/ has no readme.md; add worklog/readme.md\n"),
+        shown.contains("broken: worklog/: .codescout/box/templates/worklog/ has no readme.md; add .codescout/box/templates/worklog/readme.md, or move the folder out of .codescout/box/templates\n"),
         "{shown}"
     );
     let out = boxed(&fx, &["new", "worklog", "k", "--title", "K"]);
     assert_eq!(out.status.code(), Some(2));
     assert_eq!(
         text(&out.stdout),
-        "NOT DONE — the template worklog is broken (worklog/): worklog/ has no readme.md; add worklog/readme.md\n"
+        "NOT DONE — the template worklog is broken (worklog/): .codescout/box/templates/worklog/ has no readme.md; add .codescout/box/templates/worklog/readme.md, or move the folder out of .codescout/box/templates\n"
     );
     assert!(!fx.root.join("docs/trackers").exists());
 }
