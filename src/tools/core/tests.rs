@@ -4139,3 +4139,199 @@ async fn an_oversized_result_is_buffered_as_a_marked_prefix_and_the_envelope_say
         rec.message
     );
 }
+
+// ---- anchored-entries: a box entry anchored at a file arrives at the call that names it ----
+
+/// A tool that answers with `{"ok": true}` and fails its first `fail_first` calls.
+struct PathTool {
+    fail_first: usize,
+    calls: std::sync::atomic::AtomicUsize,
+}
+
+impl PathTool {
+    fn new(fail_first: usize) -> Self {
+        Self {
+            fail_first,
+            calls: std::sync::atomic::AtomicUsize::new(0),
+        }
+    }
+}
+
+#[async_trait::async_trait]
+impl Tool for PathTool {
+    fn name(&self) -> &str {
+        "path_tool"
+    }
+    fn description(&self) -> &str {
+        "test path"
+    }
+    fn input_schema(&self) -> serde_json::Value {
+        serde_json::json!({})
+    }
+    async fn call(
+        &self,
+        _input: serde_json::Value,
+        _ctx: &ToolContext,
+    ) -> anyhow::Result<serde_json::Value> {
+        let n = self.calls.fetch_add(1, std::sync::atomic::Ordering::SeqCst);
+        if n < self.fail_first {
+            return Err(RecoverableError::new("path_tool: refused").into());
+        }
+        Ok(serde_json::json!({"ok": true}))
+    }
+}
+
+const ANCHORED_E2E_HEADER: &str = "<!-- box entries anchored at src/a.rs, once per session; \
+                                   read one: codescout box <box> show <key> -->";
+
+/// A project with a box `notes` whose entry `e1` (title `T`) anchors `src/a.rs`, and whose
+/// entries `buf` and `dir` anchor `@tool_x` and `src/`, so that only the path rule of
+/// `call_content` keeps those two from arriving.
+async fn anchored_project() -> (tempfile::TempDir, std::path::PathBuf, ToolContext) {
+    let tmp = tempfile::tempdir().unwrap();
+    let root = tmp.path().canonicalize().unwrap();
+    let write = |rel: &str, text: &str| {
+        let path = root.join(rel);
+        std::fs::create_dir_all(path.parent().unwrap()).unwrap();
+        std::fs::write(path, text).unwrap();
+    };
+    write(
+        "docs/trackers/ledgers/notes/readme.md",
+        "---\ntitle: K\nentry_kinds: [note]\nstatuses: {open: open, done: terminal}\n\
+         initial_status: open\n---\n",
+    );
+    let hash = "c".repeat(64);
+    for (key, target) in [("e1", "src/a.rs"), ("buf", "@tool_x"), ("dir", "src/")] {
+        write(
+            &format!("docs/trackers/ledgers/notes/{key}.md"),
+            &format!(
+                "---\nentry_kind: note\ntitle: T\nstatus: open\nstatus_since: 2026-11-05\n\
+                 created: 2026-11-05\nanchors:\n  - \"{target} sha256:{hash}\"\n---\n"
+            ),
+        );
+    }
+    let ctx = rooted_ctx(&root).await;
+    (tmp, root, ctx)
+}
+
+async fn path_call(tool: &PathTool, ctx: &ToolContext, path: &str) -> anyhow::Result<String> {
+    tool.call_content(serde_json::json!({ "path": path }), ctx)
+        .await
+        .map(|c| joined_text(&c))
+}
+
+#[tokio::test]
+async fn a_read_of_an_anchored_file_carries_the_entry_line() {
+    let (_tmp, _root, ctx) = anchored_project().await;
+    let tool = PathTool::new(0);
+    let text = path_call(&tool, &ctx, "src/a.rs").await.unwrap();
+    assert!(
+        text.contains(&format!("{ANCHORED_E2E_HEADER}\n- notes [[e1]] T")),
+        "{text}"
+    );
+    assert!(
+        !text.contains("more arrive"),
+        "one entry, no `+N more` line: {text}"
+    );
+    let again = path_call(&tool, &ctx, "src/a.rs").await.unwrap();
+    assert!(
+        !again.contains("box entries anchored"),
+        "once per ledger: {again}"
+    );
+}
+
+#[tokio::test]
+async fn an_absolute_path_under_the_root_is_matched() {
+    let (_tmp, root, ctx) = anchored_project().await;
+    let abs = root.join("src/a.rs");
+    let text = path_call(&PathTool::new(0), &ctx, &abs.to_string_lossy())
+        .await
+        .unwrap();
+    assert!(text.contains("- notes [[e1]] T"), "{text}");
+    assert!(
+        text.contains(ANCHORED_E2E_HEADER),
+        "the header names the relative path: {text}"
+    );
+}
+
+#[tokio::test]
+async fn a_dot_slash_path_is_matched() {
+    let (_tmp, _root, ctx) = anchored_project().await;
+    let text = path_call(&PathTool::new(0), &ctx, "./src/a.rs")
+        .await
+        .unwrap();
+    assert!(text.contains("- notes [[e1]] T"), "{text}");
+    assert!(text.contains(ANCHORED_E2E_HEADER), "{text}");
+}
+
+#[tokio::test]
+async fn a_buffer_ref_a_directory_or_a_path_outside_the_root_delivers_nothing() {
+    let (_tmp, _root, ctx) = anchored_project().await;
+    let tool = PathTool::new(0);
+    for path in [
+        "@tool_x",
+        "src/",
+        "../a.rs",
+        "src/../src/a.rs",
+        "/elsewhere/src/a.rs",
+    ] {
+        let text = path_call(&tool, &ctx, path).await.unwrap();
+        assert!(
+            !text.contains("box entries anchored"),
+            "{path:?} must deliver nothing: {text}"
+        );
+    }
+    // The ledger was not spent by any of them.
+    let text = path_call(&tool, &ctx, "src/a.rs").await.unwrap();
+    assert!(text.contains("- notes [[e1]] T"), "{text}");
+}
+
+#[tokio::test]
+async fn a_failed_call_delivers_nothing_and_the_next_success_does() {
+    let (_tmp, _root, ctx) = anchored_project().await;
+    let tool = PathTool::new(1);
+    assert!(path_call(&tool, &ctx, "src/a.rs").await.is_err());
+    assert!(
+        !ctx.guide_hints_emitted.lock().contains("anchored:notes/e1"),
+        "a failed call must not stamp the entry"
+    );
+    let text = path_call(&tool, &ctx, "src/a.rs").await.unwrap();
+    assert!(text.contains("- notes [[e1]] T"), "{text}");
+}
+
+/// The path rule on its own, so each clause has a test that reds when it goes.
+#[test]
+fn the_anchored_path_rule_normalises_or_skips() {
+    use crate::tools::core::types::anchored_rel_path;
+    let root = std::path::Path::new("/r/p");
+    assert_eq!(
+        anchored_rel_path("src/a.rs", root).as_deref(),
+        Some("src/a.rs")
+    );
+    assert_eq!(
+        anchored_rel_path("./src/a.rs", root).as_deref(),
+        Some("src/a.rs")
+    );
+    assert_eq!(
+        anchored_rel_path("/r/p/src/a.rs", root).as_deref(),
+        Some("src/a.rs")
+    );
+    assert_eq!(
+        anchored_rel_path("src\\a.rs", root).as_deref(),
+        Some("src/a.rs")
+    );
+    for skipped in [
+        "@tool_x",
+        "@file_abc",
+        "src/",
+        "../a.rs",
+        "src/../a.rs",
+        "/r/pq/a.rs",
+        "/elsewhere/a.rs",
+        "/r/p",
+        "",
+        ".",
+    ] {
+        assert_eq!(anchored_rel_path(skipped, root), None, "{skipped:?}");
+    }
+}

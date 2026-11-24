@@ -544,6 +544,8 @@ pub(crate) fn attach_door_guide(
             value: answer,
             content_topic: Some(librarian_content_topic(answer)),
             overflowing: false,
+            anchored_path: None,
+            anchored: &[],
         };
         match emit_guide_sections(&ctx, &mut ledger) {
             Emitted::Claimed(emission) => emission

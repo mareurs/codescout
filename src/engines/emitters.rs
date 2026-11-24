@@ -37,6 +37,7 @@
 //! and corpus exclusivity belong to [`super::coordinator`].
 
 use super::coordinator::{Emission, Emitted, PostCtx};
+use crate::librarian::lifecycle::anchored::AnchoredEntry;
 use crate::tools::guide_emit::{
     guide_block, guide_blocks_for, subagent_opener_block, GuideDeliveryShape,
 };
@@ -188,6 +189,48 @@ pub(crate) fn emit_operator_rules(ctx: &PostCtx<'_>, ledger: &mut GuideLedger) -
     })
 }
 
+/// At most this many anchored entries per answer; the rest wait, unstamped, for the next call
+/// that names the file.
+pub(crate) const ANCHORED_SHOWN: usize = 3;
+
+/// Engine `anchored-entries`. The live box entries anchored at the file the call names
+/// (`PostCtx::anchored`, looked up by `call_content` before the ledger lock) arrive as one
+/// trailing block, each once per ledger under `anchored:<box_key>/<key>`, at most
+/// [`ANCHORED_SHOWN`] per answer. Declines when no entry is left to show. Never sets a hint.
+pub(crate) fn emit_anchored_entries(ctx: &PostCtx<'_>, ledger: &mut GuideLedger) -> Emitted {
+    let Some(path) = ctx.anchored_path else {
+        return Emitted::Declined;
+    };
+    let fresh: Vec<(&AnchoredEntry, String)> = ctx
+        .anchored
+        .iter()
+        .map(|e| (e, format!("anchored:{}/{}", e.box_key, e.key)))
+        .filter(|(_, key)| !ledger.contains(key))
+        .collect();
+    if fresh.is_empty() {
+        return Emitted::Declined;
+    }
+    let mut text = format!(
+        "<!-- box entries anchored at {path}, once per session; \
+         read one: codescout box <box> show <key> -->"
+    );
+    for (e, key) in fresh.iter().take(ANCHORED_SHOWN) {
+        ledger.insert(key.clone());
+        text.push_str(&format!("\n- {} [[{}]] {}", e.box_key, e.key, e.title));
+    }
+    let rest = fresh.len().saturating_sub(ANCHORED_SHOWN);
+    if rest > 0 {
+        text.push_str(&format!(
+            "\n+{rest} more arrive on the next call that names this file"
+        ));
+    }
+    Emitted::Claimed(Emission {
+        hint: None,
+        blocks: vec![crate::tools::guide_emit::trailing_block(text)],
+        ..Default::default()
+    })
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -200,6 +243,8 @@ mod tests {
             value,
             content_topic: None,
             overflowing: false,
+            anchored_path: None,
+            anchored: &[],
         }
     }
 
@@ -467,6 +512,181 @@ mod tests {
             panic!("a selector-bearing call must claim")
         };
         assert_eq!(e.blocks.len(), 1, "premise: OP-3 routes on memory.write");
+        let mut reply = vec![Content::text("{\n  \"status\": \"ok\"\n}")];
+        reply.extend(e.blocks);
+        assert!(
+            crate::tools::guide_emit::seam_defects(&reply).is_empty(),
+            "{:?}",
+            crate::tools::guide_emit::seam_defects(&reply)
+        );
+    }
+
+    // ---- anchored-entries ----
+
+    fn anchored(n: usize) -> Vec<AnchoredEntry> {
+        (1..=n)
+            .map(|i| AnchoredEntry {
+                box_key: "laws".to_string(),
+                key: format!("e{i:02}"),
+                title: format!("Title {i}"),
+            })
+            .collect()
+    }
+
+    fn anchored_ctx<'a>(value: &'a serde_json::Value, entries: &'a [AnchoredEntry]) -> PostCtx<'a> {
+        let mut c = ctx(value, Some("read_file"));
+        c.anchored_path = Some("src/a.rs");
+        c.anchored = entries;
+        c
+    }
+
+    /// The one block's text, or a panic naming what came back instead.
+    fn anchored_text(e: Emitted) -> String {
+        let Emitted::Claimed(e) = e else {
+            panic!("expected a claim, got Declined");
+        };
+        assert!(e.hint.is_none(), "the anchored engine never sets a hint");
+        assert_eq!(e.blocks.len(), 1, "one trailing block per answer");
+        e.blocks[0].as_text().map(|t| t.text.clone()).unwrap()
+    }
+
+    const ANCHORED_HEADER: &str = "<!-- box entries anchored at src/a.rs, once per session; \
+                               read one: codescout box <box> show <key> -->";
+
+    #[test]
+    fn anchored_entries_are_delivered_once_per_ledger() {
+        let v = json!({});
+        let entries = anchored(2);
+        let mut ledger = GuideLedger::default();
+        let text = anchored_text(emit_anchored_entries(
+            &anchored_ctx(&v, &entries),
+            &mut ledger,
+        ));
+        assert_eq!(
+            text,
+            format!("\n{ANCHORED_HEADER}\n- laws [[e01]] Title 1\n- laws [[e02]] Title 2")
+        );
+        assert!(ledger.contains("anchored:laws/e01"));
+        assert!(ledger.contains("anchored:laws/e02"));
+        assert!(matches!(
+            emit_anchored_entries(&anchored_ctx(&v, &entries), &mut ledger),
+            Emitted::Declined
+        ));
+    }
+
+    #[test]
+    fn five_anchored_entries_give_three_lines_then_two() {
+        let v = json!({});
+        let entries = anchored(5);
+        let mut ledger = GuideLedger::default();
+        let first = anchored_text(emit_anchored_entries(
+            &anchored_ctx(&v, &entries),
+            &mut ledger,
+        ));
+        assert_eq!(
+            first,
+            format!(
+                "\n{ANCHORED_HEADER}\n- laws [[e01]] Title 1\n- laws [[e02]] Title 2\n\
+             - laws [[e03]] Title 3\n+2 more arrive on the next call that names this file"
+            )
+        );
+        assert!(
+            !ledger.contains("anchored:laws/e04"),
+            "an entry not shown must not be stamped"
+        );
+        let second = anchored_text(emit_anchored_entries(
+            &anchored_ctx(&v, &entries),
+            &mut ledger,
+        ));
+        assert_eq!(
+            second,
+            format!("\n{ANCHORED_HEADER}\n- laws [[e04]] Title 4\n- laws [[e05]] Title 5")
+        );
+        assert!(matches!(
+            emit_anchored_entries(&anchored_ctx(&v, &entries), &mut ledger),
+            Emitted::Declined
+        ));
+    }
+
+    /// Review focus 4: the replay maximum, 20 entries on one file, drains 3 at a time.
+    #[test]
+    fn twenty_anchored_entries_drain_three_at_a_time() {
+        let v = json!({});
+        let entries = anchored(20);
+        let mut ledger = GuideLedger::default();
+        let mut rests = Vec::new();
+        let mut shown = 0;
+        // Bounded: an engine that stopped consulting the ledger would never decline.
+        for _ in 0..=entries.len() {
+            match emit_anchored_entries(&anchored_ctx(&v, &entries), &mut ledger) {
+                Emitted::Declined => break,
+                e => {
+                    let text = anchored_text(e);
+                    shown += text.lines().filter(|l| l.starts_with("- laws ")).count();
+                    rests.push(
+                        text.lines()
+                            .find_map(|l| l.strip_prefix('+'))
+                            .and_then(|l| l.split(' ').next())
+                            .map(|n| n.parse::<usize>().unwrap()),
+                    );
+                }
+            }
+        }
+        assert_eq!(shown, 20);
+        assert_eq!(
+            rests,
+            [17, 14, 11, 8, 5, 2]
+                .into_iter()
+                .map(Some)
+                .chain([None])
+                .collect::<Vec<_>>()
+        );
+    }
+
+    #[test]
+    fn a_second_ledger_gets_the_lines_again() {
+        let v = json!({});
+        let entries = anchored(2);
+        let mut parent = GuideLedger::default();
+        let mut subagent = GuideLedger::default();
+        subagent.set_caller_is_subagent(true);
+        let a = anchored_text(emit_anchored_entries(
+            &anchored_ctx(&v, &entries),
+            &mut parent,
+        ));
+        let b = anchored_text(emit_anchored_entries(
+            &anchored_ctx(&v, &entries),
+            &mut subagent,
+        ));
+        assert_eq!(a, b);
+        assert!(a.contains("- laws [[e02]] Title 2"));
+    }
+
+    #[test]
+    fn no_anchored_entries_is_declined_and_leaves_no_record() {
+        let v = json!({});
+        let mut c = ctx(&v, None);
+        c.anchored_path = Some("src/a.rs");
+        // The opener is spent, so the only engine that could deliver is the anchored one.
+        let mut ledger = GuideLedger::mid_session();
+        assert!(matches!(
+            emit_anchored_entries(&c, &mut ledger),
+            Emitted::Declined
+        ));
+        let e = crate::engines::coordinator::run_post(&c, &mut ledger);
+        assert!(e.deliveries.is_empty(), "{} deliveries", e.deliveries.len());
+        assert!(e.blocks.is_empty());
+    }
+
+    #[test]
+    fn the_anchored_block_starts_on_its_own_line() {
+        let v = json!({"status": "ok"});
+        let entries = anchored(1);
+        let Emitted::Claimed(e) =
+            emit_anchored_entries(&anchored_ctx(&v, &entries), &mut GuideLedger::default())
+        else {
+            panic!("an anchored entry must claim");
+        };
         let mut reply = vec![Content::text("{\n  \"status\": \"ok\"\n}")];
         reply.extend(e.blocks);
         assert!(

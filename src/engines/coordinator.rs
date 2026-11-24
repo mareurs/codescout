@@ -66,6 +66,12 @@ pub(crate) struct PostCtx<'a> {
     /// because the two gates must be distinguished *as written*, and it is
     /// the weakest reference on this page.
     pub overflowing: bool,
+    /// The call's `path`, relative to the project root with forward slashes, when it names a
+    /// file `call_content` could look up; `None` otherwise.
+    pub anchored_path: Option<&'a str>,
+    /// The live box entries anchored at `anchored_path`, in `(box_key, key)` order, looked up
+    /// by `call_content` before it took the ledger lock. Empty when there is no path.
+    pub anchored: &'a [crate::librarian::lifecycle::anchored::AnchoredEntry],
 }
 
 /// One engine's contribution to one response.
@@ -267,6 +273,8 @@ mod tests {
             value: v,
             content_topic: None,
             overflowing: false,
+            anchored_path: None,
+            anchored: &[],
         }
     }
 

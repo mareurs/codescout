@@ -746,6 +746,8 @@ impl Tool for Onboarding {
                     value: &val,
                     content_topic: self.relevant_guide_topic(&val),
                     overflowing: false,
+                    anchored_path: None,
+                    anchored: &[],
                 };
                 let crate::engines::coordinator::Emission {
                     blocks, deliveries, ..
