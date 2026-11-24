@@ -14,18 +14,11 @@ pub const SERVER_INSTRUCTIONS: &str =
 
 /// The MEASURED client limit for MCP `initialize.instructions`, in **characters**.
 ///
-/// Claude Code cuts the field at exactly 2048 chars. Measured 2026-08-16 by locating a
-/// live session's own truncation point inside the rendered slice: the delivered prefix
-/// ended mid-token at `- "symbol-navigatio`, which is byte 2092 and **char 2048** of
-/// `build_server_instructions(None)`. 2048 is 2^11, not a coincidence.
+/// Claude Code cuts the field at exactly 2048 chars (2^11): a live session's delivered
+/// prefix ends mid-token at char 2048 of `build_server_instructions(None)`.
 ///
-/// The unit matters and was previously wrong. The old constant was named
-/// `MAX_INSTRUCTIONS_CHARS` and compared against `String::len()`, which counts **bytes**
-/// — and this surface is dense with em-dashes and arrows, so the same slice measured
-/// 2127 bytes and 2081 chars. A byte budget over-counts the surface *and* the old value
-/// (2200) sat above the real cliff, so the gate was wrong twice over while staying green.
-///
-/// See `docs/issues/archive/2026-08-15-server-instructions-truncated-before-reaching-the-model.md`.
+/// The unit is characters, not bytes: this surface is dense with em-dashes and arrows,
+/// so `String::len()` over-counts it.
 // cap-class: RESULT_CAP prompts.client_instructions_chars — probed
 pub(crate) const CLIENT_INSTRUCTIONS_CHAR_LIMIT: usize = 2048;
 
@@ -37,16 +30,15 @@ pub(crate) const CHANNEL_SAFETY_MARGIN: usize = 48;
 /// Build the full server instructions string, optionally appending dynamic project
 /// status — **guaranteeing** the result fits the client channel.
 ///
-/// The static slice is never sacrificed. Whatever does not fit is taken from the tail of
-/// the dynamic block, at a line boundary, with the loss named. That inverts the previous
-/// behaviour, where the client cut a fixed char count mid-token with no signal at all and
-/// the `get_guide` pointer list — the mechanism by which a model discovers deeper
-/// guidance exists — was exactly what fell off the end.
+/// The static slice is never sacrificed. Whatever does not fit is taken from the dynamic
+/// block, at a line boundary, with the loss named — never a mid-token client cut that
+/// silently drops the `get_guide` pointer list, the mechanism by which a model discovers
+/// deeper guidance exists.
 pub fn build_server_instructions(project_status: Option<&ProjectStatus>) -> String {
     let mut instructions = SERVER_INSTRUCTIONS.to_string();
 
     if let Some(status) = project_status {
-        // Persistent tiers only. The `Substitutable` segments now ride the first tool
+        // Persistent tiers only. The `Substitutable` segments ride the first tool
         // response (`build_status_response_block`), which has no character ceiling —
         // see `persistent_status_segments` for why the split is by what-breaks-if-lost
         // rather than by size.
@@ -59,16 +51,13 @@ pub fn build_server_instructions(project_status: Option<&ProjectStatus>) -> Stri
 
 /// Drop order for one `## Project Status` segment when the channel cannot carry it all.
 ///
-/// Derived from the bug's own Workarounds list rather than invented: a segment another
-/// surface reproduces on demand is cheap to lose, and one only this channel delivers is
-/// not. `Ord` follows declaration order, so sorting ascending drops `Substitutable` first.
+/// A segment another surface reproduces on demand is cheap to lose, and one only this
+/// channel delivers is not. `Ord` follows declaration order, so sorting ascending drops
+/// `Substitutable` first.
 ///
-/// BL-37: the previous fitting cut from the tail, and the tail is where the user's own
-/// text lives — so `## Custom Instructions` went first and the memories list, which
-/// `memory(action="list")` reproduces, went last. Measured on a three-language project
-/// with eight memories: the memories line is ~137 chars and did not fit the ~225 of room,
-/// while the custom-instructions line is ~70 and would have. Ordering here is not only a
-/// better choice of loss; it delivers content that was being dropped.
+/// BL-37: dropping by priority, not from the tail, keeps `## Custom Instructions` — the
+/// user's own text, which sits at the tail — and drops the memories list, which
+/// `memory(action="list")` reproduces, first.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord)]
 enum StatusPriority {
     /// Reachable on demand elsewhere: `memory(action="list")` for the memory names,
@@ -146,17 +135,11 @@ fn build_project_status_segments(status: &ProjectStatus) -> Vec<StatusSegment> {
     let memories = if !status.memories.is_empty() {
         // Bare list, ALL of it — the action verb is documented on the `memory` tool itself.
         //
-        // This used to cap at 8 names and append "+N more". That cap's stated reason was
-        // *"unbounded is exactly what a fixed channel cannot carry"* — true when written,
-        // and falsified by the tier split that moved this segment to the tool response,
-        // which has no character ceiling. A cap whose rationale has been removed is just
-        // 14 hidden memory names: precisely the pointers an agent needs to decide what to
-        // read, withheld to protect a budget this segment no longer spends.
-        //
-        // Nothing here bounds it now, and nothing needs to: `fit_dynamic_block` still
-        // guarantees the persistent channel never overflows, so even re-tiering this
-        // segment back to a persistent tier would degrade to a trim rather than a
-        // truncation.
+        // No cap: this segment rides the tool response, which has no character ceiling,
+        // and a capped list hides exactly the pointers an agent needs to decide what to
+        // read. `fit_dynamic_block` still guarantees the persistent channel never
+        // overflows, so re-tiering this segment to a persistent tier would degrade to a
+        // trim rather than a truncation.
         format!("- **Memories:** {}\n", status.memories.join(", "))
     } else {
         "- **Memories:** None yet — run `onboarding` to create project memories\n".to_string()
@@ -211,34 +194,24 @@ fn build_project_status_segments(status: &ProjectStatus) -> Vec<StatusSegment> {
         }
     }
 
-    // NO LANGUAGE-SPECIFIC WARNINGS. `KOTLIN_KNOWN_ISSUES` used to be injected here for any
-    // project whose `languages` contained "kotlin", and it is removed rather than narrowed.
+    // NO LANGUAGE-SPECIFIC WARNINGS. `languages` is what the repo CONTAINS, not what it is
+    // written in, so a language-keyed warning fires on every project that merely holds
+    // fixtures of that language.
     //
-    // The trigger was wrong: `languages` is what the repo CONTAINS, not what it is written
-    // in. codescout is a Rust project with Kotlin fixtures, so it served itself ~600
-    // characters about a JetBrains LSP limitation on every single session — and while this
-    // segment lived in the 2048-char instructions channel, it was the largest droppable
-    // thing in it, so it was also the first casualty of every trim. It cost the most and
-    // was delivered least.
+    // And a warning about a self-announcing error buys nothing at any trigger:
+    // `detect_fatal_stderr` (`src/lsp/client.rs`) returns a `RecoverableError` naming the
+    // exact condition AND what to do, only when it is true, pinned by
+    // `detect_fatal_stderr_flags_kotlin_multi_session`.
     //
-    // But narrowing the trigger to Kotlin-only projects would still have been wrong,
-    // because the block buys nothing at any trigger. `detect_fatal_stderr`
-    // (`src/lsp/client.rs`) already returns a `RecoverableError` naming the exact condition
-    // AND what to do — "Another codescout instance or editor is already serving this
-    // project with kotlin-lsp ... Stop the other session and retry." That is more
-    // actionable than the block, arrives only when it is true, and is pinned by
-    // `detect_fatal_stderr_flags_kotlin_multi_session`. The block's own last line conceded
-    // the point: "codescout detects this and fails fast with a clear error."
-    //
-    // Pre-loading an explanation of a self-announcing error is the anti-pattern. If a new
-    // language issue is genuinely NOT self-announcing, it belongs in memory `gotchas` and
-    // `get_guide` — pull channels, read when the topic is live — not pushed at every
-    // session that happens to contain one file of that language.
+    // Pre-loading an explanation of a self-announcing error is the anti-pattern. A language
+    // issue that is NOT self-announcing belongs in memory `gotchas` and `get_guide` — pull
+    // channels, read when the topic is live — not pushed at every session that happens to
+    // contain one file of that language.
 
     // TRIGGER for `prompts.trim_note_names` (`src/tools/core/cap_probe.rs`): this is the
     // ONLY droppable persistent segment — every other one is `Anchor` or `Substitutable`,
     // and `fit_dynamic_block` draws `trim_note`'s labels from neither. So `labels.len()`
-    // is at most 1 today, `MAX_NAMED_DROPS` (3) can never bind, and the `+2 more` branch
+    // is at most 1, `MAX_NAMED_DROPS` (3) can never bind, and the `+2 more` branch
     // is unreachable from `build_server_instructions`. ADDING A SECOND DROPPABLE
     // PERSISTENT SEGMENT HERE MAKES THAT CAP LIVE, and makes the probe row citable via
     // `the_trim_note_caps_the_names_it_lists`. That row is Deferred on reachability, not
@@ -268,8 +241,7 @@ fn build_project_status_segments(status: &ProjectStatus) -> Vec<StatusSegment> {
 ///
 /// `UserAuthored` stays because it is the user's own project rules and nothing else
 /// surfaces them; losing those to a compaction is worse than losing a memories list. It
-/// can still overflow to the response channel when it does not fit, which is strictly
-/// better than today, where it is dropped outright.
+/// overflows to the response channel when it does not fit, rather than being dropped.
 fn persistent_status_segments(status: &ProjectStatus) -> Vec<StatusSegment> {
     build_project_status_segments(status)
         .into_iter()
@@ -285,19 +257,16 @@ fn persistent_status_segments(status: &ProjectStatus) -> Vec<StatusSegment> {
 /// tier definition is *"reachable on demand elsewhere"*, which is exactly the property that
 /// makes them safe to deliver in conversation content rather than in the system prompt:
 /// if a compaction eats them, the cost is a `memory(action="list")` call, not a wrong
-/// write. They are also the segments that today are dropped FIRST and therefore often
-/// never arrive at all — on a Kotlin project with custom instructions, several never fit.
-/// Ephemeral-and-complete beats absent.
+/// write. They are also the first dropped from the persistent channel, so this block is
+/// where they arrive. Ephemeral-and-complete beats absent.
 ///
 /// A `UserAuthored` segment is here only when it did not fit the persistent channel, and then it
 /// is carried whole: the trim note still says it left, and this block is where it went. A prompt
 /// that fits stays persistent and is NOT repeated here, because the same text in both channels
 /// would spend the budget twice.
 ///
-/// No length cap and no fitting. That is the point of moving them: the response channel
-/// has no 2048-character ceiling, so the memory list arrives in full — the 8-name cap that
-/// used to truncate it was deleted once this move falsified its rationale — and the
-/// workspace table arrives whole.
+/// No length cap and no fitting: the response channel has no 2048-character ceiling, so
+/// the memory list and the workspace table arrive whole.
 pub fn build_status_response_block(status: &ProjectStatus) -> Option<String> {
     let mut body: String = build_project_status_segments(status)
         .iter()
@@ -324,9 +293,9 @@ pub fn build_status_response_block(status: &ProjectStatus) -> Option<String> {
 /// whole block, before any fitting. The renderer's own tests assert on this; what the
 /// channel actually delivers is [`fit_dynamic_block`]'s output.
 ///
-/// Test-only since BL-37: production renders from segments so the fitting can drop them
+/// Test-only: production renders from segments so the fitting can drop them
 /// individually. It stays because three tests assert the RENDERER is correct independently
-/// of what the channel can carry — that separation is BL-37's standing reproduction, and
+/// of what the channel can carry — BL-37's standing reproduction — and
 /// concatenating segments by hand in each of them would put the same logic in three places.
 #[cfg(test)]
 fn build_project_status_block(status: &ProjectStatus) -> String {
@@ -387,12 +356,11 @@ fn drop_plan(
 ///
 /// The client cuts from the tail at a fixed char count, mid-token, and says nothing — so
 /// anything not fitted here vanishes silently. Dropping producer-side is strictly better:
-/// the same content goes, but the agent learns that it went, and now *which* went.
+/// the same content goes, but the agent learns that it went, and *which* went.
 ///
-/// BL-37: the drop order used to be the tail, and the tail is where the user's own text
-/// lives — `## Custom Instructions` was sacrificed first, the memories list last. Priority
-/// now dominates; within one priority the LATER segment still goes first, so this change
-/// only ever reorders *across* tiers and reproduces the old behaviour inside one.
+/// BL-37: priority dominates the drop order, so `## Custom Instructions` — the user's own
+/// text, at the tail — is not sacrificed before the memories list. Within one priority the
+/// LATER segment goes first.
 ///
 /// What is dropped here is not lost: `overflowed_segments` gives it to the response channel.
 fn fit_dynamic_block(static_part: &str, segments: &[StatusSegment]) -> String {
@@ -437,9 +405,8 @@ fn fit_dynamic_block(static_part: &str, segments: &[StatusSegment]) -> String {
 
 /// The persistent segments that did not fit the instructions channel and so ride the response
 /// channel instead. Only `UserAuthored` can be here: `Anchor` is never dropped and `Substitutable`
-/// is not persistent. The doc of `persistent_status_segments` always promised this overflow; until
-/// it existed, the user's own project text, when longer than the dynamic budget, was named in the
-/// trim note and never arrived (friction U-58).
+/// is not persistent. Without this overflow, the user's own project text, when longer than the
+/// dynamic budget, would be named in the trim note and never arrive.
 fn overflowed_segments(status: &ProjectStatus) -> Vec<StatusSegment> {
     let segments = persistent_status_segments(status);
     match drop_plan(SERVER_INSTRUCTIONS, &segments) {
@@ -495,20 +462,16 @@ pub const GUIDE_TOPICS: &[&str] = &[
 /// Guide topics reachable **only** by an explicit `get_guide(topic)` call, each with the
 /// reason it has no `relevant_guide_topic()` trigger.
 ///
-/// Authoring a guide and wiring its trigger are two separate edits, and nothing used to
-/// prompt for the second. `src/prompts/README.md` rule 8 tells an author to move content
-/// into a guide when `server_instructions` overflows its cap — so "move it to a
-/// guide" read as *filed* when, absent a trigger, it is closer to *deleted from the
-/// agent's view*. Measured 2026-08-16: 7 of 10 topics, 47,343 of 75,441 bytes — 63% of the
-/// guide corpus — fired for nothing.
+/// Authoring a guide and wiring its trigger are two separate edits. `src/prompts/README.md`
+/// rule 8 tells an author to move content into a guide when `server_instructions` overflows
+/// its cap — and a guide with no trigger is closer to *deleted from the agent's view* than
+/// *filed*.
 ///
 /// Being on this list is a **decision**, not a default. `every_guide_topic_is_triggered_xor_declared_pull_only`
 /// (`src/server.rs`) fails the build for any topic that is neither triggered nor listed
-/// here, which is what stops the omission recurring silently. It also fails on a stale
+/// here, so the omission cannot pass silently. It also fails on a stale
 /// entry — a topic listed here that later gains a trigger — while
 /// `pull_only_guide_topics_are_registered_with_real_reasons` fails on one that no longer exists.
-///
-/// See `docs/issues/archive/2026-08-16-cap-evicted-guidance-lands-in-guides-nothing-triggers.md`.
 pub const PULL_ONLY_GUIDE_TOPICS: &[(&str, &str)] = &[
     (
         "librarian-runtime",
@@ -553,12 +516,11 @@ pub const PULL_ONLY_GUIDE_TOPICS: &[(&str, &str)] = &[
 /// - **Gate 2** (`every_observed_shape_of_a_declaring_topic_has_a_section`,
 ///   `src/server.rs`) matches on `topic` plus [`waiver_reason_names_shape`] — the
 ///   reason must carry the shape as a whole whitespace-delimited word (surrounding
-///   punctuation and backticks ignored), not as a substring of other prose: a bare
-///   `doc` was once "named" by the `doc(action="find")` inside an unrelated reason.
+///   punctuation and backticks ignored), not as a substring of other prose, so a bare
+///   `doc` is not "named" by a `doc(action="find")` inside an unrelated reason.
 ///
 /// Either way the reason must exceed 40 characters — a placeholder turns this
-/// gate back into the silent default it replaced, which is exactly how 7 of 10
-/// topics came to fire for nothing before 2026-08-16 (see
+/// gate into the silent default it exists to replace (see
 /// `PULL_ONLY_GUIDE_TOPICS` above, the convention this mirrors).
 pub const SECTION_WAIVERS: &[(&str, &str, &str)] = &[
     (
@@ -674,8 +636,8 @@ pub const SECTION_WAIVERS: &[(&str, &str, &str)] = &[
 /// The reason is split on whitespace and each word stripped of surrounding punctuation and
 /// backticks (`` `doc.move`, `` is `doc.move`; `doc(action="find")` stays that whole word and
 /// is not `doc`). The comparison is equality, not `contains`: a substring test is monotone
-/// under widening (any longer string that happens to contain the shape satisfies it), which
-/// is how a bare `doc` shape read as waived because `doc(action="find")` appeared in an
+/// under widening (any longer string that happens to contain the shape satisfies it), so a
+/// bare `doc` shape would read as waived wherever `doc(action="find")` appears in an
 /// unrelated reason. docs/conventions/what-green-is-evidence-for.md.
 pub fn waiver_reason_names_shape(reason: &str, shape: &str) -> bool {
     reason.split_whitespace().any(|word| {
@@ -696,16 +658,11 @@ pub fn shape_is_waived(topic: &str, shape: &str) -> bool {
 /// The guide that opens a session.
 ///
 /// Delivered on the first guide-eligible tool call of a session, whatever that
-/// call is — see `Tool::call_content` in `src/tools/core/types.rs`.
-///
-/// Before 2026-08-16 its only trigger was the `workspace` tool, so a session
-/// that opened with `symbols`/`grep`/`read_file` — the common case — never
-/// received it. That is a *discoverability* failure, not an adherence one: the
-/// wording itself measured 100% plausibility-verified as eval arm `s1`
-/// (prompt-engineering `scenarios/conclude-last`), and audit-log A-10 found that
-/// on-demand guidance is obeyed as reliably as always-visible guidance once
-/// fetched — its failure mode is "never fetched", not "fetched then forgotten".
-/// So the fix is the trigger, not the text.
+/// call is — see `Tool::call_content` in `src/tools/core/types.rs` — so a session
+/// that opens with `symbols`/`grep`/`read_file`, the common case, receives it.
+/// On-demand guidance is obeyed as reliably as always-visible guidance once
+/// fetched (audit-log A-10); its failure mode is "never fetched", so the trigger,
+/// not the text, decides whether it works.
 pub const SESSION_OPENING_GUIDE: &str = "project-activation-bootstrap";
 /// The short body a SUBAGENT's session opener ships in place of the whole
 /// [`SESSION_OPENING_GUIDE`]. Not a topic: it has no entry in [`GUIDE_TOPICS`] and no
@@ -744,19 +701,17 @@ pub fn topic_body(topic: &str) -> Option<&'static str> {
 /// The gate condition behind a refusal, for the error families where knowing it
 /// is what prevents the next one.
 ///
-/// Not a guide body — a **predicate**. `iron-laws-detail` holds the full text and
-/// is 18,127 B (measured 2026-11-11); these are ~150 bytes each and state the rule *and its exceptions*,
+/// Not a guide body — a **predicate**. `iron-laws-detail` holds the full text;
+/// these are ~150 bytes each and state the rule *and its exceptions*,
 /// which is the part a refused caller cannot infer from the refusal itself.
 ///
-/// **Why this exists.** Measured 2026-08-16 over codescout's own `usage.db`
-/// (2026-07-17..2026-08-16): agents comply with an Iron-Law refusal on the very
-/// next call **96%** of the time, and **47%** of sessions re-offend on the same
-/// law later. They are not ignoring the gate — they cannot predict it, because
-/// what makes an input refusable lives in `path_security.rs` and no surface
-/// exposes it. `iron-laws-detail` does, and was fetched **once in 30 days
-/// against 557 Iron-Law violations**: A-10's "never fetched" failure mode, since
-/// guide injection sits after the `?` in `Tool::call_content` and so cannot ride
-/// a refusal at all.
+/// **Why this exists.** Agents comply with an Iron-Law refusal on the very next
+/// call, yet re-offend on the same law later in the session. They are not
+/// ignoring the gate — they cannot predict it, because what makes an input
+/// refusable lives in `path_security.rs` and no surface exposes it.
+/// `iron-laws-detail` does, but it is rarely fetched (A-10's "never fetched"
+/// failure mode), and guide injection sits after the `?` in `Tool::call_content`
+/// and so cannot ride a refusal at all.
 ///
 /// Delivered once per family per session via [`GuideLedger::notice_once`], which
 /// keeps the key out of the topic namespace — a sentinel in `emitted` would
@@ -766,11 +721,6 @@ pub fn topic_body(topic: &str) -> Option<&'static str> {
 /// fires when that topic is absent from the ledger); `notice_once` avoids that
 /// regardless, and
 /// also keeps the key out of the persisted stamp shape.
-///
-/// (GF-4 / GF-5 in `docs/trackers/2026-08-16-iron-law-gate-firing-audit.md` —
-/// a 2026-08-16 snapshot that predates the predicate change above and still
-/// describes the `is_empty()` era; trust the mechanism described here, not
-/// that tracker's wording, for current behavior.)
 ///
 /// [`GuideLedger::notice_once`]: crate::tools::guide_ledger::GuideLedger::notice_once
 pub fn refusal_predicate(err_family: &str) -> Option<&'static str> {
@@ -998,8 +948,8 @@ pub struct OnboardingContext<'a> {
 /// Build the onboarding prompt, substituting detected project information.
 ///
 /// In workspace mode (multiple projects discovered) the single-project
-/// `ONBOARDING_PROMPT` is omitted entirely — keeping its Phase 1/Phase 2
-/// instructions in the prompt caused orchestrators to spawn an extra "root"
+/// `ONBOARDING_PROMPT` is omitted entirely — its Phase 1/Phase 2
+/// instructions make orchestrators spawn an extra "root"
 /// subagent in addition to the per-project ones, duplicating exploration of
 /// the dominant sub-project.
 pub fn build_onboarding_prompt(ctx: &OnboardingContext) -> String {
@@ -1102,14 +1052,13 @@ mod tests {
     use super::*;
 
     /// A SHAPE assertion, not a prose pin — the distinction is CLAUDE.md § *Testing
-    /// Discipline*'s. Pinning the sentence would red on every rewording and rightly gets
-    /// avoided, which is how this text came to claim something false for two days: it said
-    /// a keyword inside "a string literal" is blanked, while a MULTI-LINE string such as a
-    /// Python docstring is not, because `blank_non_code` scans each line on its own.
+    /// Discipline*'s. Pinning the sentence would red on every rewording. The text must not
+    /// claim that a keyword inside any "string literal" is blanked: a MULTI-LINE string such
+    /// as a Python docstring is not, because `blank_non_code` scans each line on its own.
     ///
-    /// So assert only that both residuals are still NAMED. That reds exactly on the
-    /// regression that actually happened — a residual quietly dropping out of the text a
-    /// refused caller reads — and stays green under any rewrite that keeps them.
+    /// So assert only that both residuals are still NAMED. That reds on a residual quietly
+    /// dropping out of the text a refused caller reads, and stays green under any rewrite
+    /// that keeps them.
     ///
     /// It cannot tell you the remedy is CORRECT. It buys arrival, not answerability.
     #[test]
@@ -1125,8 +1074,8 @@ mod tests {
             text.contains("MULTI-LINE"),
             "the multi-line-string residual must stay named: {text}"
         );
-        // The claim that produced the false one. `single-line` is the qualifier that makes
-        // the blanking promise true; drop it and the sentence over-promises again.
+        // `single-line` is the qualifier that makes the blanking promise true; drop it
+        // and the sentence over-promises.
         assert!(
             text.to_lowercase().contains("single-line string literal"),
             "the blanking promise must stay scoped to single-line literals: {text}"
@@ -1161,11 +1110,10 @@ mod tests {
         );
 
         // THE SPLIT, asserted from both sides. Languages / memories / index are
-        // `Substitutable` and now ride the tool response, so the persistent channel must
+        // `Substitutable` and ride the tool response, so the persistent channel must
         // NOT carry them — and the response block must. Asserting only the second half
-        // would pass with the segments duplicated in both, which is the failure mode this
-        // change exists to remove: the same content spending the one persistent budget
-        // twice.
+        // would pass with the segments duplicated in both: the same content spending
+        // the one persistent budget twice.
         for absent in [
             "rust, python",
             "architecture, conventions",
@@ -1212,9 +1160,8 @@ mod tests {
         );
     }
 
-    /// The onboarding and index nudges are `Substitutable`, so they moved with their tier.
-    /// Retargeted rather than deleted: the behaviour under test — an empty project is told
-    /// what to run — is unchanged, only the carrier moved.
+    /// The onboarding and index nudges are `Substitutable`, so they ride the response
+    /// block: an empty project is told what to run.
     #[test]
     fn build_with_no_memories_suggests_onboarding() {
         let status = ProjectStatus {
@@ -1384,11 +1331,10 @@ mod tests {
     }
 
     #[test]
-    /// Retargeted 2026-08-16 (BL-9). The renderer's job — emit `## Custom Instructions`
-    /// after the status lines — is unchanged and still asserted here. What changed is the
-    /// *channel*: the MCP `instructions` field is capped at 2048 chars and a custom prompt
-    /// does not fit alongside the static slice, so asserting on
-    /// `build_server_instructions` would now be asserting that the trim is broken.
+    /// BL-9. The renderer's job — emit `## Custom Instructions` after the status lines — is
+    /// asserted on the rendered block, not on `build_server_instructions`: the MCP
+    /// `instructions` field is capped at 2048 chars and a custom prompt does not fit
+    /// alongside the static slice, so asserting there would assert that the trim is broken.
     fn build_with_system_prompt_appends_custom_section() {
         let status = ProjectStatus {
             name: "my-project".into(),
@@ -1409,19 +1355,11 @@ mod tests {
         assert!(custom_pos > status_pos);
     }
 
-    /// BL-37 established that the user's own text must outlive a memories list that
-    /// `memory(action="list")` reproduces on demand. That decision is unchanged; what
-    /// changed is how it is EXPRESSED.
-    ///
-    /// It used to be a drop ORDER inside one channel — both segments competed for the same
-    /// 2048 characters and `UserAuthored` was dropped later than `Substitutable`. Since the
-    /// tier split they no longer compete: `Substitutable` moved to the tool response and
-    /// `UserAuthored` kept the persistent channel, so the same judgement is now a CHANNEL
-    /// ASSIGNMENT. The old form is unreachable — `fit_dynamic_block` never sees a
-    /// substitutable segment any more — so asserting it would assert nothing.
-    ///
-    /// Retargeted rather than deleted, because the decision it guards is still live and
-    /// still the one a future edit could quietly reverse by re-tiering a segment.
+    /// BL-37: the user's own text must outlive a memories list that
+    /// `memory(action="list")` reproduces on demand. That judgement is a CHANNEL
+    /// ASSIGNMENT: `Substitutable` rides the tool response and `UserAuthored` keeps the
+    /// persistent channel, so a future edit could quietly reverse it by re-tiering a
+    /// segment.
     #[test]
     fn an_overflowing_status_keeps_the_user_s_own_text_over_a_substitutable_list() {
         let status = ProjectStatus {
@@ -1460,8 +1398,7 @@ mod tests {
         let block = build_status_response_block(&status).expect("substitutable block");
         assert!(
             block.contains("architecture, conventions"),
-            "the list is not lost, only re-homed — and it arrives WHOLE here, where the \
-             old channel truncated it: {block}"
+            "the list is not lost, only re-homed — and it arrives WHOLE here: {block}"
         );
     }
 
@@ -1470,10 +1407,8 @@ mod tests {
     /// checkout commits to the wrong branch. It must outlive everything else in the
     /// persistent channel.
     ///
-    /// The fixture changed with the tier split. Overflowing used to be easy — a memories
-    /// list and a language list were enough. Now only `UserAuthored` competes with the
-    /// anchors, so forcing the trimming path takes a genuinely large custom prompt. Same
-    /// invariant, and the control below is what proves the fixture still reaches it.
+    /// Only `UserAuthored` competes with the anchors, so forcing the trimming path takes a
+    /// genuinely large custom prompt; the control below proves the fixture reaches it.
     #[test]
     fn an_overflowing_status_keeps_the_worktree_banner() {
         let status = ProjectStatus {
@@ -1502,17 +1437,16 @@ mod tests {
         );
         assert!(
             rendered.chars().count() <= CLIENT_INSTRUCTIONS_CHAR_LIMIT - CHANNEL_SAFETY_MARGIN,
-            "and the hard guarantee still holds under the new tiering; got {} chars",
+            "and the hard guarantee still holds under the tiering; got {} chars",
             rendered.chars().count()
         );
     }
 
-    /// `persistent_status_segments` promises that `UserAuthored` "can still overflow to the response
-    /// channel when it does not fit". Until it did, a custom prompt larger than the dynamic budget
-    /// (a few hundred characters) was named in the trim note and never arrived. This repository's
-    /// own `.codescout/system-prompt.md` is 3966 bytes and holds the way to call `doc` when
-    /// `[librarian] doc_over_mcp = false`: no session read it, and the tool refusals, the guides and
-    /// the taxonomy all say `doc(action=...)` (friction U-58).
+    /// `persistent_status_segments` promises that `UserAuthored` overflows to the response
+    /// channel when it does not fit. A custom prompt larger than the dynamic budget (a few hundred
+    /// characters) must arrive, not only be named in the trim note: a project's
+    /// `.codescout/system-prompt.md` can hold the only statement of how to call `doc` when
+    /// `[librarian] doc_over_mcp = false` (friction U-58).
     ///
     /// Asserted from both sides: the text is NOT in the persistent channel (the trim note stays),
     /// and it arrives WHOLE in the response block, once. A fixture that fits is covered by
@@ -1596,13 +1530,9 @@ mod tests {
     /// One that names the segment tells it which route to take instead. The naming is the
     /// difference between a warning and an instruction.
     ///
-    /// The fixture had to change and the reason is the point of the tier split. This test
-    /// used to force a trim with 30 memories and a Kotlin project, and asserted the note
-    /// named `kotlin known issues` — because the Kotlin block *"cannot fit at any position,
-    /// so the agent's only chance of knowing it exists is being told it went."* That is no
-    /// longer true: the block is `Substitutable`, so it now arrives whole on the response
-    /// channel. Being told what you lost was always second best to not losing it, and the
-    /// companion assertion below is the one that matters now.
+    /// Being told what you lost is second best to not losing it: the `Substitutable`
+    /// segments arrive whole on the response channel, and the companion assertion below
+    /// checks that.
     #[test]
     fn a_trim_names_what_it_dropped() {
         let status = ProjectStatus {
@@ -1629,12 +1559,13 @@ mod tests {
              is the whole remedy; got:\n{rendered}"
         );
 
-        // The improvement the split bought, asserted so a regression is visible: the Kotlin
-        // block used to be the first thing dropped and is now delivered in full.
+        // The `Substitutable` segments are delivered in full on the response channel,
+        // not dropped.
         let block = build_status_response_block(&status).expect("substitutable block");
         assert!(
             block.contains("kotlin"),
-            "the Kotlin known-issues block must ARRIVE, not be named in a trim note: {block}"
+            "the substitutable segments (here the `kotlin` language) must ARRIVE, not be \
+             named in a trim note: {block}"
         );
         assert!(
             !block.contains("trimmed"),
@@ -1644,19 +1575,12 @@ mod tests {
 
     /// The note competes with the content it reports on, so its size is a budget
     /// decision rather than a wording preference. Pinned with REALISTIC labels, because
-    /// the sibling bound uses one-character names and a 116-char note slipped under it.
+    /// the sibling bound uses one-character names, under which a 116-char note fits.
     ///
-    /// Provenance, and a correction worth keeping. A wire check against the release
-    /// binary showed this repo's delivered status carrying only the active-project line,
-    /// and I attributed the missing `Languages` line to the note's length. Rebuilding
-    /// that case in-process refuted it: with the long note, `Languages` survives. The
-    /// real status has six droppable segments — it carries a workspace table and a custom
-    /// prompt, and its memory names are far longer — where the fixture had three. It was
-    /// simply bigger. The note's cost is real and worth bounding; the eviction was never
-    /// demonstrated, and this test pins only the half that was. See R-102.
+    /// It pins the note's cost only, not an eviction the note causes (R-102).
     #[test]
     fn the_trim_note_stays_small_next_to_the_budget_it_reports_on() {
-        // The labels this actually ships with, at the length they actually are.
+        // Realistic labels, at realistic length.
         let note = trim_note(&[
             "kotlin known issues",
             "workspace table",
@@ -1670,8 +1594,8 @@ mod tests {
 
         // The dynamic budget is ~289 chars (2048 − 48 − a 1711-char static slice) and a
         // status line runs 40–85, so a note past ~90 spends a line's worth of room on
-        // bookkeeping. The pre-2026-08-17 wording — "status trimmed to fit the MCP
-        // instructions channel: …" — measures 116 here, and is what this bound refuses.
+        // bookkeeping. A wording like "status trimmed to fit the MCP instructions
+        // channel: …" measures 116 here, and is what this bound refuses.
         assert!(
             note.chars().count() <= 90,
             "the note costs {} chars of a ~289-char budget, a status line's worth of \
@@ -1760,17 +1684,14 @@ mod tests {
         assert!(block.contains("python-services/"));
         // depends_on rendered for python-services
         assert!(block.contains("mcp-server"));
-        // Scoping hint names only params the tools actually advertise. This assertion
-        // used to read `contains("project: \"<id>\"")` and was satisfied BY THE DEFECT:
-        // the sentence named `project` on `symbols`, which advertises no such param and
-        // silently ignored it, for three months.
-        // docs/issues/archive/2026-09-02-activation-banner-names-a-project-param-symbols-does-not-have.md
+        // Scoping hint names only params the tools actually advertise. `symbols`
+        // advertises no `project` param and silently ignores one, so a substring check
+        // that both spellings satisfy (`contains("project: \"<id>\"")`) is not enough.
         assert!(block.contains("project_id: \"<id>\""));
         assert!(
             !block.contains("` in `symbols`"),
-            "`symbols` advertises no project param — naming one here is the defect this \
-                 assertion now guards, and a substring check that both spellings satisfy is \
-                 how it went unnoticed: {block}"
+            "`symbols` advertises no project param — naming one here sends agents a param \
+                 that is silently ignored: {block}"
         );
     }
 
@@ -1916,21 +1837,12 @@ mod tests {
         assert!(prompt.contains("frontend"));
     }
 
-    /// No project gets language-specific warnings pushed at it any more, and the fixture
-    /// here is the one that used to trigger them.
+    /// No project gets language-specific warnings pushed at it, a Kotlin project included.
     ///
-    /// The inverse of what this test used to assert. It was
-    /// `build_with_kotlin_project_includes_kotlin_warnings`, and it had already been
-    /// retargeted once — from `build_server_instructions` to the renderer — so it could keep
-    /// passing while the segment it described was trimmed away before reaching anyone. A
-    /// test that survives by being pointed at a surface nobody receives is a signal.
-    ///
-    /// Removed rather than narrowed to Kotlin-only projects, because the block bought
-    /// nothing at any trigger: `detect_fatal_stderr` (`src/lsp/client.rs`) raises a
-    /// `RecoverableError` naming the condition and the fix at the moment it happens. The
-    /// block conceded this in its own last line — "codescout detects this and fails fast
-    /// with a clear error". Pre-loading an explanation of a self-announcing error is cost
-    /// without benefit.
+    /// Not narrowed to Kotlin-only projects either: such a block buys nothing at any
+    /// trigger, because `detect_fatal_stderr` (`src/lsp/client.rs`) raises a
+    /// `RecoverableError` naming the condition and the fix at the moment it happens.
+    /// Pre-loading an explanation of a self-announcing error is cost without benefit.
     #[test]
     fn no_language_specific_warnings_are_pushed_at_any_project() {
         let kotlin = ProjectStatus {
@@ -1956,13 +1868,12 @@ mod tests {
             !build_status_response_block(&kotlin)
                 .unwrap_or_default()
                 .contains("kotlin-lsp"),
-            "nor the response channel — removing the segment means removing it, not \
-             re-homing it somewhere less visible"
+            "nor the response channel — no language warning is re-homed somewhere less \
+             visible"
         );
 
-        // The TRIGGER was the real defect, and this pins it: `languages` is what a repo
-        // CONTAINS, not what it is written in. codescout is a Rust project with Kotlin
-        // fixtures, and on 2026-08-21 it was observed serving itself this block live.
+        // The trigger is pinned too: `languages` is what a repo CONTAINS, not what it is
+        // written in. A Rust project with Kotlin fixtures is not a Kotlin project.
         let rust_with_fixtures = ProjectStatus {
             languages: vec!["rust".into(), "kotlin".into(), "markdown".into()],
             ..kotlin
@@ -2181,11 +2092,10 @@ mod tests {
 
     #[test]
     fn subagent_opening_body_is_a_pointer_and_keeps_always_verify() {
-        // The `SubagentStart` hook already hands every stamped subagent the Phase 0/1/2
-        // protocol (docs/issues/2026-08-27-guide-topics-are-atomic-nodes-in-an-unmodelled-
-        // graph.md § Correction 2026-11-09: 1,296 of 1,296 census subagents). This body
-        // adds only the pointer to the full guide and the verification line that the
-        // opener has always carried (`session_opens_with_bootstrap_from_a_non_workspace_tool`).
+        // The `SubagentStart` hook hands every stamped subagent the Phase 0/1/2
+        // protocol. This body adds only the pointer to the full guide and the
+        // verification line that the opener carries
+        // (`session_opens_with_bootstrap_from_a_non_workspace_tool`).
         let b = SUBAGENT_OPENING_BODY;
         assert!(b.len() <= 400, "pointer body is {} B", b.len());
         assert!(b.contains("ALWAYS VERIFY"));
@@ -2196,10 +2106,10 @@ mod tests {
         );
     }
 
-    /// Iron Law 3 was retired for foreground pipes ending in a terminal filter; the
-    /// progressive-disclosure guide must say so. Pins the three things that carry the meaning: the
-    /// capture handle (`unfiltered_output`), the case that is still refused (`run_in_background`),
-    /// and the absence of the old unconditional sentence.
+    /// Iron Law 3 does not refuse a foreground pipe ending in a terminal filter (it runs through
+    /// a capture); the progressive-disclosure guide must say so. Pins the three things that carry
+    /// the meaning: the capture handle (`unfiltered_output`), the case that is still refused
+    /// (`run_in_background`), and the absence of an unconditional "blocked" sentence.
     #[test]
     fn progressive_disclosure_guide_states_the_foreground_pipe_capture() {
         let body = crate::prompts::topic_body("progressive-disclosure").expect("guide body");
@@ -2213,15 +2123,15 @@ mod tests {
         );
         assert!(
             !body.contains("Server-side enforcement blocks this"),
-            "the old unconditional claim that a pipe into a trimmer is blocked is false for a \
+            "an unconditional claim that a pipe into a trimmer is blocked is false for a \
              foreground pipe ending in a terminal filter"
         );
     }
     /// The pipe-capture mechanics (the capture's limits, `capture_incomplete`, `filter_not_run`,
     /// the full list of refused forms) are owned by `iron-laws-detail`. The overflow guide states the
     /// part a reader of an overflow needs, the `unfiltered_output` handle and that a pipe the capture
-    /// cannot serve is refused, and points there. Restating the rest cost 831 B on every
-    /// delivery of this guide (bug 7579b32b1cd2362f: 1,250 deliveries in 30 days).
+    /// cannot serve is refused, and points there. Restating the rest would add its bytes to every
+    /// delivery of this guide (bug 7579b32b1cd2362f).
     #[test]
     fn progressive_disclosure_guide_points_at_iron_laws_detail_for_the_pipe_capture_mechanics() {
         let pd = crate::prompts::topic_body("progressive-disclosure").expect("guide body");
@@ -2274,15 +2184,12 @@ mod tests {
         }
     }
 
-    /// `PULL_ONLY_GUIDE_TOPICS` membership and reason-quality checks that used to
-    /// live inside the deleted `every_guide_topic_is_triggered_or_declared_pull_only`
-    /// (see `src/server.rs`, replaced by Gate 2 —
-    /// `every_observed_shape_of_a_declaring_topic_has_a_section`). Gate 2 is scoped to
-    /// topics that have opted into section grain (`GUIDE_INDEX.declares(topic)`) — only
-    /// `librarian` today — so it says nothing about the other nine, still-whole-topic
-    /// entries in `PULL_ONLY_GUIDE_TOPICS`. Deleting the old combined test would have
-    /// silently dropped these two checks rather than moved them, so they are restored
-    /// here rather than in `src/server.rs`, since neither needs a running `Server`.
+    /// `PULL_ONLY_GUIDE_TOPICS` membership and reason-quality checks. Gate 2
+    /// (`every_observed_shape_of_a_declaring_topic_has_a_section`, `src/server.rs`) is
+    /// scoped to topics that have opted into section grain (`GUIDE_INDEX.declares(topic)`),
+    /// so it says nothing about the whole-topic entries in `PULL_ONLY_GUIDE_TOPICS`.
+    /// These checks live here rather than in `src/server.rs` because neither needs a
+    /// running `Server`.
     #[test]
     fn pull_only_guide_topics_are_registered_with_real_reasons() {
         for (topic, reason) in crate::prompts::PULL_ONLY_GUIDE_TOPICS {
@@ -2294,7 +2201,7 @@ mod tests {
             assert!(
                 reason.len() > 40,
                 "the reason for `{topic}` must say why it is pull-only; a placeholder \
-                     turns this check back into the silent default it replaced. Got: {reason:?}"
+                     turns this check into a silent default. Got: {reason:?}"
             );
         }
     }
@@ -2315,7 +2222,7 @@ mod tests {
             assert!(
                 reason.len() > 40,
                 "the reason for waiving `{topic}` § `{heading}` must say why; a \
-                     placeholder turns this waiver back into a silent gap. Got: {reason:?}"
+                     placeholder turns this waiver into a silent gap. Got: {reason:?}"
             );
             // A parenthesised heading is a shape-level row (Gate 2), not a section.
             if !heading.starts_with('(') {
@@ -2331,9 +2238,9 @@ mod tests {
         }
     }
     /// A shape-level waiver resolves on a WHOLE word of its reason, never a substring.
-    /// `contains` is monotone under widening: it read the bare shape `doc` as waived because
-    /// the unrelated `doc(action="find")` sat in another reason, so a waiver nobody wrote for
-    /// `doc` silenced it. Each case below is one the substring form gets wrong or right for
+    /// `contains` is monotone under widening: it reads the bare shape `doc` as waived when
+    /// the unrelated `doc(action="find")` sits in another reason, so a waiver nobody wrote for
+    /// `doc` silences it. Each case below is one the substring form gets wrong or right for
     /// the wrong reason.
     #[test]
     fn waiver_reason_names_a_shape_as_a_whole_word_not_a_substring() {
@@ -2426,13 +2333,12 @@ mod tests {
 
     #[test]
     fn onboarding_prompts_write_system_prompt_to_root_not_memory() {
-        // Regression (2026-06-12): onboarding must write the system prompt directly
+        // Onboarding must write the system prompt directly
         // to the root `.codescout/system-prompt.md` via `create_file` — that is the
         // always-on injection's read path (`Agent::project_status`). It must NOT route
         // through `memory(write, topic="system-prompt")`, which lands in
         // `.codescout/memories/` and never reaches `server_instructions`.
-        // See docs/issues/archive/2026-06-12-onboarding-writes-system-prompt-to-memory-not-root.md.
-        // The corrective prompts mention the prohibited call inside a "Do NOT" clause,
+        // The prompts mention the prohibited call inside a "Do NOT" clause,
         // so we assert the POSITIVE `create_file` instruction plus absence of the
         // affirmative `topic: "system-prompt", content: ...)` form, not bare absence.
         for name in ["onboarding_prompt.md", "workspace_onboarding_prompt.md"] {
@@ -2451,7 +2357,7 @@ mod tests {
 
     #[test]
     fn synthesis_prompt_writes_system_prompt_to_root_not_memory() {
-        // Regression (2026-06-12): same root cause as the onboarding-prompt guard —
+        // Same rule as the onboarding-prompt guard —
         // workspace synthesis writes the system prompt to the root file directly,
         // not via the memory store.
         let prompt =
@@ -2559,13 +2465,11 @@ mod tests {
     /// a text that no longer contains the block it was protecting. Nothing in it would say
     /// so.
     ///
-    /// That coverage is load-bearing and was measured rather than assumed. Reinstating the
-    /// stale Iron Law 4 from
-    /// `docs/issues/archive/2026-09-02-the-prompt-surface-gate-is-backtick-scoped-so-the-iron-laws-are-invisible-to-it.md`
-    /// — `NEVER read_file markdown → read_markdown`, unbackticked — reds the denylist gate
-    /// and leaves `prompt_surfaces_reference_only_real_tools` green, because the latter is
-    /// backtick-scoped and the former is not. The bug predicted EVERY prompt-surface gate
-    /// would stay green; one does not, and this test is what keeps that true.
+    /// That coverage is load-bearing. Reinstating a stale, unbackticked Iron Law such as
+    /// `NEVER read_file markdown → read_markdown` reds the denylist gate and leaves
+    /// `prompt_surfaces_reference_only_real_tools` green, because the latter is
+    /// backtick-scoped and the former is not. This test keeps the denylist gate scanning
+    /// the laws.
     #[test]
     fn rendered_server_instructions_includes_the_iron_laws() {
         let rendered = build_server_instructions(None);
@@ -2595,14 +2499,12 @@ mod tests {
         "rename_symbol",
         "search_pattern",
         "read_markdown",
-        // Retired by the 2026-09-02 tool-surface collapse. `read_markdown` above
-        // went in Task 7; these five are Tasks 4-6 and 8.
         "edit_markdown",
         "artifact_augment",
         "artifact_event",
         "artifact_refresh",
-        // `artifact(` WITH the paren, never the bare word. The tool was renamed to
-        // `doc`, but "artifact" remains the correct noun for the thing it manages and
+        // `artifact(` WITH the paren, never the bare word. The tool is `doc`, but
+        // "artifact" remains the correct noun for the thing it manages and
         // survives legitimately in prose ("a librarian-managed artifact"), in Rust
         // paths (`crate::librarian::catalog::artifact`), in SQL (the `artifact`
         // table) and in every `artifact_id` field name. A bare-word entry would make
@@ -2629,48 +2531,13 @@ mod tests {
         }
     }
     /// `CLAUDE.md` rides into every session, so its size is a cost every session pays on every
-    /// turn. It was cut from 42 KB to 12.5 KB on 2026-06-21 and grew back to 79 KB by September
-    /// because three tracker promotion paths ended in it and nothing priced an addition
-    /// (`prompt-surface-compaction-session-log:F-14`).
+    /// turn, and nothing else prices an addition (`prompt-surface-compaction-session-log:F-14`).
     ///
-    /// **The budget is a decision, not a measurement of today.** `F-12` of the same log records the
-    /// failure mode: a budget re-set to each new total is a ratchet that never brakes. So this number
-    /// is lowered in the commit that moves text out, and is never raised to make a red go away. It
-    /// rises only for a harness reason recorded in the raising commit (`src/prompts/README.md`
-    /// § *Caps follow the harness*). It
-    /// was the measured size at the commit that last lowered it, rounded up to 100 B (5,600).
-    ///
-    /// **Raised 5,600 → 5,900 on 2026-11-09, by operator instruction and not for a harness
-    /// reason.** The operator wrote: "we can increase the claude.md with 2-300 chars to have a
-    /// slack". The file sat 2 bytes under the old cap (5,598), so the gate's new lean clippy
-    /// command could not be named in § *Development Commands* without cutting something. It
-    /// measures 5,633 bytes after that edit, so the slack is 267. That is outside the two
-    /// conditions in README § *Caps follow the harness*, and it is recorded here so it is not
-    /// mistaken for the ratchet: the ratchet resumes from 5,900, and a trim should lower it.
-    ///
-    /// **Raised 5,900 → 6,000 on 2026-11-18, for a harness reason.** The "Boxes" section teaches
-    /// `codescout box`, a command surface no trigger reaches before a session works in a box, so
-    /// the rule must stay resident (README § *Caps follow the harness*, condition 1). The same
-    /// commit trims 136 bytes elsewhere and the file measures 5,969 bytes, so the slack is 31. The
-    /// ratchet resumes from 6,000, and a trim should lower it.
-    ///
-    /// **Raised 6,000 → 6,600 on 2026-11-22, by operator instruction and for a harness reason.**
-    /// The operator wrote: "hai sa il facem cum trebuie, daca mai are nevoie de spatiu sa ii
-    /// dam" (let us make it right, and give it space if it needs it). Two of the additions are
-    /// rules that no trigger reaches before a session needs them (README § *Caps follow the
-    /// harness*, condition 1): where a bug goes now that `docs/issues/` takes no new ones, and
-    /// that a box verb is maintained code, with the two helpers that repoint the citations of
-    /// moved documents. The edit also corrects a line that named a retired skill. The file
-    /// measures 6,383 bytes, so the slack is 217. The ratchet resumes from 6,600, and a trim
-    /// should lower it.
-    ///
-    /// **Raised 6,600 → 7,600 on 2026-11-23, by operator instruction and for a harness reason.**
-    /// The operator asked for an iron law that every session in this repository follows (tools are
-    /// built mainly for agents: simplicity, natural for an agent, known patterns, token economy,
-    /// few turns) and wrote "increase the cap for CLAUDE.md if you need". A design rule that
-    /// governs every change is reached by no trigger before a session needs it (README § *Caps
-    /// follow the harness*, condition 1). The file measures 7,348 bytes, so the slack is 252. The
-    /// ratchet resumes from 7,600, and a trim should lower it.
+    /// **The budget is a decision, not a measurement of today.** A budget re-set to each new
+    /// total is a ratchet that never brakes (`F-12` of the same log). So this number is lowered
+    /// in the commit that moves text out, and is never raised to make a red go away. It rises
+    /// only for a harness reason or an operator instruction recorded in the raising commit
+    /// (`src/prompts/README.md` § *Caps follow the harness*); a trim should lower it.
     ///
     /// The decision lives in [`claude_md_budget_verdict`] so the boundary and the refusal text are
     /// tested against sizes chosen to discriminate, not only against a file that is within budget
@@ -2755,19 +2622,13 @@ mod tests {
 
     /// The bug template must state every token `doctor`'s fix-anchor check
     /// enforces, because a session writing a bug record reads the template and never the check.
-    ///
-    /// Until 2026-11-11 the `tracker-conventions` guide held this grammar. It moved out with the
-    /// rest of the bug-file procedure, because that procedure is the repo's (see
+    /// The grammar lives in the repo's template, not in the `tracker-conventions` guide, because
+    /// the bug-file procedure is the repo's (see
     /// `tracker_conventions_names_no_repo_specific_artifact_kind`).
     ///
-    /// The defect this pins shipped and was measured 2026-09-14: `doctor`'s
-    /// `terminal_status_without_fix_anchor` refused records lacking a `## Fix provenance`
-    /// pointer, ~150 bug files already used the format, and the document `CLAUDE.md` calls the
-    /// controlling convention mentioned **none** of it — 0 occurrences against 50 in
-    /// `doctor.rs`. It said to record a SHA and a patch-id, at length, and never said
-    /// where or in what shape, so a record written to its spec was flagged and the grammar had
-    /// to be reverse-engineered from `doctor.rs`'s test fixtures.
-    /// docs/issues/archive/2026-09-14-the-fix-anchor-grammar-is-enforced-by-doctor-and-defined-in-no-guide.md
+    /// `doctor`'s `terminal_status_without_fix_anchor` refuses records lacking a
+    /// `## Fix provenance` pointer. A template that says to record a SHA and a patch-id without
+    /// saying where or in what shape produces records written to its spec that the check flags.
     ///
     /// **This is the cheap half of a cross-surface contract, and it is only available because
     /// both halves are in one repo.** The same shape across a repo boundary —
@@ -2775,9 +2636,9 @@ mod tests {
     /// only on a machine holding both checkouts, and is enforced by no gate anywhere. Here the
     /// enforcer and the documentation compile together, so the coupling costs one test.
     ///
-    /// **Tokens, not prose.** Asserting the guide still NAMES each token reds exactly on the
-    /// regression that happened — the block going missing, or the format changing in
-    /// `doctor.rs` without the guide following — while leaving every rewording free. Pinning
+    /// **Tokens, not prose.** Asserting the guide still NAMES each token reds on the block
+    /// going missing, or the format changing in
+    /// `doctor.rs` without the guide following, while leaving every rewording free. Pinning
     /// sentences here would red on legitimate edits, which is the failure mode
     /// § *Testing Discipline* names for remedy text.
     ///
@@ -2801,9 +2662,8 @@ mod tests {
                 guide.contains(token),
                 "docs/issues/_TEMPLATE.md no longer states `{token}`, which doctor's \
                  terminal_status_without_fix_anchor enforces. A session writing a bug record \
-                 reads the template and never the check, so dropping the token restores the \
-                 defect filed at \
-                 docs/issues/archive/2026-09-14-the-fix-anchor-grammar-is-enforced-by-doctor-and-defined-in-no-guide.md"
+                 reads the template and never the check, so without the token the check \
+                 enforces a format the template does not teach"
             );
         }
     }
@@ -2833,8 +2693,7 @@ mod tests {
     /// repo owns: another repo keeps bugs elsewhere, in another shape, or not at all.
     ///
     /// The guide is also fetched whole by a session that has no bug in front of it, so every
-    /// byte of issue procedure there is read by a session that does not need it. It was 55 KB
-    /// on 2026-11-11, and about 8 KB of that was the bug-file procedure.
+    /// byte of issue procedure there is read by a session that does not need it.
     ///
     /// The needles are tokens a bug-file section cannot avoid, not a word list. A rule that is
     /// not repo-specific (move an artifact through the catalog, stage both halves, re-point the
@@ -2906,42 +2765,33 @@ mod tests {
 
     /// Retired tool names must not survive as CALL FORMS in the reader-facing docs.
     ///
-    /// **This gate exists because the sweep that created it was unfalsifiable.** Task 10 of the
-    /// 2026-09-02 tool-surface collapse rewrote 160 mentions across 35 files by hand, and
-    /// nothing could have told anyone whether it finished: `tests/doc_tool_refs.rs` is blind
-    /// here two independent ways — its `a_documented_call_names_a_live_tool` skips every token
-    /// without an underscore (`artifact` has none, so `artifact(` was never checked), and
-    /// `present_tense_surfaces()` walks neither `docs/architecture/`, `docs/conventions/` nor
-    /// `docs/adrs/`, which between them held 60 of the 160. That is `IC-18` exactly: a
-    /// hand-enumerated sweep reports the surfaces it changed, never the ones it missed.
+    /// A hand-enumerated sweep reports the surfaces it changed, never the ones it missed
+    /// (`IC-18`), and `tests/doc_tool_refs.rs` is blind here two independent ways: its
+    /// `a_documented_call_names_a_live_tool` skips every token without an underscore
+    /// (`artifact` has none, so `artifact(` is never checked), and `present_tense_surfaces()`
+    /// walks neither `docs/architecture/`, `docs/conventions/` nor `docs/adrs/`.
     ///
     /// **Call forms only, and that restriction is the whole design.** A denylist over bare
     /// names is unusable on this corpus, because a doc legitimately NAMES a retired tool in
     /// four different ways that all have to keep working:
     ///
     /// - historical migration records — `docs/manual/src/concepts/librarian-tools-collapse.md`
-    ///   documents a *previous* collapse, in `artifact_event {action: "create"}` brace form;
+    ///   documents a collapse in `artifact_event {action: "create"}` brace form;
     /// - dated measurements — "Probed 2026-08-28: … returns *not found*";
-    /// - Rust paths that still resolve — `src/tools/markdown/read_markdown.rs` still exists;
-    ///   only its `impl Tool` went;
-    /// - raw usage data — `src/prompts/shape_census.txt` counts calls made before the rename.
+    /// - Rust paths that resolve — a module file can keep a retired tool's name;
+    /// - raw usage data — `src/prompts/shape_census.txt` counts calls under their old names.
     ///
     /// A call form (`name(`) is none of those. It is a claim that this is how you invoke the
-    /// tool today, which is exactly the claim the collapse falsified.
+    /// tool today, which is false for a retired tool.
     ///
-    /// **The memory store was added 2026-09-03, and its absence is the lesson this gate
-    /// keeps re-learning.** The five original roots were chosen by asking "which doc
-    /// directories did the sweep touch?". The right question is **how often does an agent
-    /// read this without being asked to** — and by that measure `.codescout/memories/` beats
-    /// every root above it: 42 tracked files, named in every session-start banner, with the
-    /// model instructed to read them before exploring. `project-overview.md` was still
-    /// enumerating the pre-collapse tool inventory a day after the rename shipped with five
-    /// gates green, which is the worst possible file to be wrong: a tool inventory's entire
-    /// purpose is to be believed about which tools exist. Nothing here was hard to find; it
-    /// was outside the population, and a population is not falsified by the corpus it omits.
+    /// **A root is chosen by how often an agent reads it without being asked to**, not by
+    /// which directories a sweep touched. By that measure `.codescout/memories/` beats every
+    /// other root: named in every session-start banner, with the model instructed to read
+    /// the memories before exploring. A tool inventory there is the worst file to be wrong,
+    /// because its entire purpose is to be believed about which tools exist.
     ///
     /// `CHANGELOG.md` is excluded: its released sections are a historical record by
-    /// construction, and its Unreleased section documents the rename by naming both sides.
+    /// construction, and its Unreleased section may name both sides of a rename.
     #[test]
     fn reader_docs_contain_no_retired_call_forms() {
         let root = std::path::Path::new(env!("CARGO_MANIFEST_DIR"));
@@ -2961,8 +2811,8 @@ mod tests {
             "docs/conventions",
             "docs/trackers/ledgers/adr",
             "src/prompts/guides",
-            // The memory store, added 2026-09-03 — see the "read frequency" note above.
-            // One root covers all three tiers: `.codescout/memories/` (42 tracked files),
+            // The memory store — see the read-frequency note above.
+            // One root covers all three tiers: `.codescout/memories/`,
             // `.codescout/projects/*/memories/` (per-sub-project), and, on a developer's
             // machine only, the gitignored `.codescout/private-memories/`. That last tier
             // is why this is one root rather than three: it has ZERO tracked files, so a
@@ -2985,15 +2835,13 @@ mod tests {
             "src/prompts/source.md",
             "src/prompts/README.md",
             // The bug-file template, and ONLY the template — never `docs/issues/` as a root.
-            // A bug file quotes retired call forms as evidence (the 2026-09-03 filing that
-            // produced this gate quotes `artifact(get)` six times), so the directory is a
+            // A bug file quotes retired call forms as evidence, so the directory is a
             // historical record and rooting it here would red permanently. The template is
             // the opposite: it is prescriptive, copied verbatim into every new bug file, so
             // a stale call form in it propagates itself once per bug.
             "docs/issues/_TEMPLATE.md",
             // The session-log template — same "prescriptive, copied verbatim" reasoning as
-            // the bug template above, and it was missed the first time this gate was written
-            // (docs/issues/archive/2026-09-03-two-file-templates-propagate-retired-call-forms-into-new-files.md).
+            // the bug template above.
             "docs/templates/session-log.md",
         ];
 
@@ -3003,10 +2851,9 @@ mod tests {
             collect_reader_docs(&root.join(r), &mut paths);
             // PER-ROOT non-vacuity, and it is deliberately not a total.
             //
-            // A single `paths.len() > N` floor decays: measured 2026-09-03, renaming ONE of the
-            // five roots away left 39 files against a floor of 40, so it caught that loss by a
-            // single file — and would stop catching it the moment the corpus grew. This asserts
-            // the property that actually matters and does not drift: every root contributes.
+            // A single `paths.len() > N` floor decays: as the corpus grows it stops catching a
+            // root renamed away. This asserts the property that actually matters and does not
+            // drift: every root contributes.
             assert!(
                 paths.len() > before,
                 "ROOTS entry '{r}' matched no .md files — the scan is not reading what it claims. \
@@ -3074,8 +2921,8 @@ mod tests {
 
     /// `.codescout/resident-private/` holds local, gitignored evidence from experiment runs, and
     /// it includes whole copies of repo doc trees. The reader-docs gate must not read it: those
-    /// copies carry retired call forms by design, and on one machine they produced 86,467 hits
-    /// that no reader of this repo ever sees. Only the directory NAME is skipped, at any depth,
+    /// copies carry retired call forms by design, and no reader of this repo ever sees
+    /// them. Only the directory NAME is skipped, at any depth,
     /// so a doc directory that merely starts with the same letters is still scanned.
     #[test]
     fn the_reader_docs_gate_skips_local_evidence_and_nothing_else() {
@@ -3117,32 +2964,28 @@ mod tests {
     }
 
     /// Every byte-budget gate must be NAMED in `src/prompts/README.md` — the reader doc an
-    /// author of a guide or a prompt surface actually opens before editing one.
-    ///
-    /// **This is `docs/issues/archive/2026-09-10-two-of-the-three-prompt-byte-budgets-are-documented-only-in-their-own-failure-strings.md`.**
-    /// Two of the three byte budgets that govern these surfaces —
-    /// `MAX_DECLARED_SECTION_BYTES` (`src/prompts/guide_index.rs`) and the `CEILING`
-    /// enforced by `a_p50_session_stays_under_the_committed_emission_byte_ceiling`
-    /// (`src/server.rs`) — used to live nowhere but the panic message of the test that
-    /// enforces them, so an author who reds one of them learns the bound only after
-    /// spending it. `TOOL_SURFACE_CHAR_BUDGET` was the one budget § *The tool-surface
-    /// budget* already documented; the fix added a sibling section naming the other two.
+    /// author of a guide or a prompt surface actually opens before editing one. The three byte
+    /// budgets that govern these surfaces are `MAX_DECLARED_SECTION_BYTES`
+    /// (`src/prompts/guide_index.rs`), the `CEILING` enforced by
+    /// `a_p50_session_stays_under_the_committed_emission_byte_ceiling` (`src/server.rs`) and
+    /// `TOOL_SURFACE_CHAR_BUDGET`. A budget named only in the panic message of the test that
+    /// enforces it is learned by an author only after spending it.
     ///
     /// **This gate is a name-to-documentation check, not a prose pin, and that distinction
     /// is load-bearing.** Asserting that the README "mentions the p50 ceiling" in some
     /// specific wording reds on every rewording of that prose — monotone under a rewrite
     /// that changes nothing about whether the bound is documented. Asserting that each
     /// known budget's constant or enforcing-test name appears *somewhere* in the file
-    /// survives a rewording and reds exactly on the regression this bug was about: a
-    /// budget gate whose name is not written down anywhere in the reader doc.
+    /// survives a rewording and reds on a budget gate whose name is not written down
+    /// anywhere in the reader doc.
     ///
     /// **Its ceiling, named rather than hidden:** the list below is hand-maintained. A
     /// fourth budget gate added to `src/server.rs` or `src/prompts/guide_index.rs`
     /// without a matching entry here does not fail this test — there is no attribute or
     /// naming convention this test can scan for to recognize "a byte-budget gate" in
     /// general, so completeness rests on whoever adds the next one also adding it to
-    /// `BUDGET_GATES`. What this test DOES catch, and the reason it exists: a name added
-    /// here whose documentation is missing, which is exactly the shape of the original bug.
+    /// `BUDGET_GATES`. What this test DOES catch: a name added here whose documentation
+    /// is missing.
     #[test]
     fn byte_budget_gates_are_named_in_the_prompts_readme() {
         // (constant or enforcing-test name, where it lives) — one entry per known
@@ -3179,8 +3022,7 @@ mod tests {
             missing.is_empty(),
             "{} byte-budget gate name(s) not found anywhere in src/prompts/README.md:\n{}\n\n\
              A budget whose name is not written down in the reader doc is published only to \
-             whoever trips its failure string — see \
-             docs/issues/archive/2026-09-10-two-of-the-three-prompt-byte-budgets-are-documented-only-in-their-own-failure-strings.md. \
+             whoever trips its failure string. \
              Add a subsection (or a row) naming the constant and the enforcing test.",
             missing.len(),
             missing.join("\n")
@@ -3188,61 +3030,48 @@ mod tests {
     }
 
     /// The prescriptive ledger recipes must teach `append_entry`'s ONE-CALL form —
-    /// `index_row` + `index_after_line` — and never the two-call form it replaced.
+    /// `index_row` + `index_after_line` — and never the two-call form.
     ///
     /// **This is a retired PROTOCOL, not a retired tool name, which is why
     /// `reader_docs_contain_no_retired_call_forms` above walks both these files and cannot
     /// see it.** That gate scans for names of tools that no longer exist; every call form
-    /// here names `doc(action="append_entry")`, which exists and is correct. What decayed is
-    /// the number of calls the recipe tells you to make — invisible to a name-based scan.
+    /// here names `doc(action="append_entry")`, which exists and is correct. What goes stale
+    /// is the number of calls the recipe tells you to make — invisible to a name-based scan.
     ///
-    /// `index_row` + `index_after_line` shipped 2026-09-05 (`8857b0b2`). Nine days later
-    /// three surfaces still prescribed append-then-add-the-row, and two sessions produced
-    /// three index-less entries in one ledger inside twenty minutes, then nearly captured
-    /// each other's work committing it — `git add <path>` stages whole files
-    /// (`docs/issues/archive/2026-09-14-the-append-entry-recipes-still-teach-the-two-call-form-the-fix-replaced.md`).
-    /// The parameters were in the served tool schema throughout, so the defect was **rank,
-    /// not coverage**: a worked example is read at call-composition time and a schema is not.
+    /// A recipe that prescribes append-then-add-the-row produces index-less entries. The
+    /// parameters are in the served tool schema, but the defect is **rank, not coverage**: a
+    /// worked example is read at call-composition time and a schema is not.
     ///
     /// **Population: prescriptive surfaces only**, for the same reason the gate above
-    /// excludes `docs/issues/` — the bug file quotes the retired protocol as evidence, so
-    /// rooting the directory here would red permanently. Same cut, same reasoning, a
-    /// different retired thing.
+    /// excludes `docs/issues/` — a bug file quotes the retired protocol as evidence, so
+    /// rooting the directory here would red permanently.
     ///
     /// **What this CANNOT tell you, stated because both halves look stronger than they
     /// are.** The absence half is monotone under removal — deleting the recipe outright
     /// satisfies it — and the presence half is monotone under widening, so a sentence
-    /// reading "never pass `index_row`" satisfies that one. Paired, they catch the two
-    /// regressions that actually happened (reverting to the two-call form; dropping the
-    /// recipe) and they do **not** check the recipe is correct. Nothing here reaches
-    /// `index_after_line`'s two silent failure modes — a non-unique anchor writes the row
-    /// into the wrong table, a non-existent one writes nothing and allocates no id — which
-    /// live in prose and were themselves found by reproduction, not by a gate
+    /// reading "never pass `index_row`" satisfies that one. Paired, they catch reverting to
+    /// the two-call form and dropping the recipe, and they do **not** check the recipe is
+    /// correct. Nothing here reaches `index_after_line`'s two silent failure modes — a
+    /// non-unique anchor writes the row into the wrong table, a non-existent one writes
+    /// nothing and allocates no id — which live in prose
     /// (`context-injection-session-log:F-9`).
     ///
-    /// **The absence half was decoration when first written, and `mutation-probe.sh` is what
-    /// said so** — reverting the template to the two-call form left this test green. The
-    /// needles are plain phrases; the retired protocol is not, carrying `**` emphasis and a
-    /// line wrap mid-phrase. Hence the normalization below, without which the guard matched
-    /// 1 of the 4 stale rows and neither surface that produced the incident. The general
-    /// claim, and this repo's third instance of it in one day: a phrase-shaped needle over
-    /// prose is a line-oriented instrument aimed at something that is not lines
-    /// (`context-injection-session-log:F-8`).
+    /// **The needles are plain phrases; the retired protocol is not**, carrying `**` emphasis
+    /// and a line wrap mid-phrase. Hence the normalization below: without it the absence half
+    /// misses the stale rows, and `mutation-probe.sh` (revert the template to the two-call
+    /// form) leaves the test green. A phrase-shaped needle over prose is a line-oriented
+    /// instrument aimed at something that is not lines (`context-injection-session-log:F-8`).
     #[test]
     fn prescriptive_recipes_teach_append_entrys_one_call_form() {
         let root = std::path::Path::new(env!("CARGO_MANIFEST_DIR"));
 
         // Matched against a lowercased copy, so these are lowercase.
         const RETIRED_PROTOCOL: &[&str] = &["add the index row after", "then add the index"];
-        // `snapshot_anchor` is here because dropping it is the regression that ALREADY
-        // happened one level up: the served tool schema said "Both-or-neither with
-        // `index_after_line`" long after `append_entry.rs`'s `(Some(row), None)` arm began
-        // deferring to the artifact's own declaration, and a session copied that omission
-        // into all three of these surfaces in one afternoon
-        // (`context-injection-session-log:F-10`). A recipe naming only the per-call anchor
-        // tells a reader the parameter is unusable alone, which is false and is the more
-        // ergonomic route — a declared anchor lands every row at the block's tail with
-        // nobody choosing an anchor again.
+        // `snapshot_anchor` is required because `append_entry.rs`'s `(Some(row), None)` arm
+        // defers to the artifact's own declared anchor (`context-injection-session-log:F-10`).
+        // A recipe naming only the per-call anchor tells a reader the parameter is unusable
+        // alone, which is false and is the more ergonomic route — a declared anchor lands
+        // every row at the block's tail with nobody choosing an anchor per call.
         const REQUIRED: &[&str] = &["index_row", "index_after_line", "snapshot_anchor"];
 
         // Both in-repo surfaces are re-served rather than merely read: the template is
@@ -3271,12 +3100,9 @@ mod tests {
                  silence."
             );
 
-            // NORMALIZE BEFORE MATCHING. A raw `contains` over these files is decoration,
-            // and the probe said so: mutating the template back to the two-call form left
-            // this test GREEN. The retired protocol is written as `**Then**\n> add the
+            // NORMALIZE BEFORE MATCHING. The retired protocol is written as `**Then**\n> add the
             // Index …` — bold markers and a line wrap sit inside the phrase — and TAXONOMY's
-            // F-N row wrote `*after*`. Against the ORIGINAL text a raw needle matched 1 of
-            // the 4 stale rows and NEITHER of the two surfaces that produced the incident.
+            // F-N row writes `*after*`, so a raw `contains` over these files misses it.
             // Collapsing emphasis, backticks, blockquote markers and all whitespace runs is
             // what makes the phrase expressible at all — the same line-oriented blind spot
             // `mutation-probe.sh` documents at :95-103 for `grep -c`.
@@ -3329,48 +3155,36 @@ mod tests {
     /// `guide_bodies_contain_no_deprecated_tool_names`,
     /// `prompt_surfaces_reference_only_real_tools` and
     /// `companion_surfaces_reference_only_real_tools` all walk PROSE. Not one walks a `hint`,
-    /// an error message, or a `next_step` literal. Measured 2026-09-03, a day after the
-    /// collapse landed with five gates green: `src/librarian/tools/find.rs` was still
-    /// appending `[snippet truncated — read the span with artifact(get)]` to every truncated
-    /// semantic snippet, and naming `artifact(action="get", id=…)` in `cap_suppressed_hint`.
-    /// Both were seen in LIVE `doc(action="find")` output before they were found in source —
-    /// the binary was telling agents to call a tool it had itself stopped registering.
+    /// an error message, or a `next_step` literal, and a stale call form there has the binary
+    /// tell agents to call a tool it does not register.
     ///
-    /// **Two cuts define the population, and each has a case that forced it.**
+    /// **Two cuts define the population.**
     ///
     /// - **From the first `#[cfg(test)]` onward is dropped.** A test literal is not a string
-    ///   any agent receives. `src/cli/format.rs:506` is why the cut must exist: it holds
-    ///   `"Call artifact_refresh(id) on each item …"` as an INERT fixture, annotated on the
-    ///   line as pinning nothing about the runtime, while the real string at
-    ///   `src/librarian/tools/refresh_stale.rs:91` already reads `doc(action="gather", …)`.
-    ///   Without the cut this gate would demand a change that fixture's own comment forbids.
+    ///   any agent receives: an INERT fixture such as `"Call artifact_refresh(id) on each item
+    ///   …"` in `src/cli/format.rs` pins nothing about the runtime, and this gate must not
+    ///   demand a change that fixture's own comment forbids.
     ///   `tests.rs` files are skipped wholesale for the same reason — being included through
     ///   a `#[cfg(test)] mod`, they carry no marker of their own for the cut to find.
-    /// - **Comment lines are skipped, and the cost is named here rather than hidden.**
-    ///   Archaeology legitimately lives in comments: a note recording what a call USED to
-    ///   look like is correct prose. The price is that a stale `///` naming `artifact(find,
-    ///   …)` will NOT red this gate. Three such comments were corrected by hand when it was
-    ///   written (`find.rs:762`, `find.rs:919`, `librarian/catalog/chunk.rs:36`); nothing
-    ///   here stops a fourth appearing.
+    /// - **Comment lines are skipped, and the cost is named here rather than hidden.** A
+    ///   comment is not a string an agent receives at runtime. The price is that a stale
+    ///   `///` naming `artifact(find, …)` will NOT red this gate.
     ///
     /// **The three exclusions below are `artifact(`'s alone.** The other five retired names
     /// collide with nothing in this tree. `artifact` collides with three live things at once,
-    /// and every exclusion was derived by RUNNING the scan and reading what it flagged rather
-    /// than by predicting it — the unfiltered scan returned 27 hits, of which 25 were correct
-    /// code:
+    /// and each exclusion comes from RUNNING the scan and reading what it flags:
     ///
     /// - **word boundary** — `embed_artifact(`, `list_for_artifact(`,
-    ///   `timeline_for_artifact(`, `is_main_checkout_artifact(` are live functions. This one
-    ///   exclusion removes 20 of the 27.
-    /// - **`artifact(s)`** — English pluralisation, which four runtime messages in this crate
-    ///   already use (`"{n} artifact(s) without a vector"`).
+    ///   `timeline_for_artifact(`, `is_main_checkout_artifact(` are live functions.
+    /// - **`artifact(s)`** — English pluralisation, which runtime messages in this crate
+    ///   use (`"{n} artifact(s) without a vector"`).
     /// - **`ON artifact(` / `REFERENCES artifact(`** — SQL DDL naming the `artifact` TABLE,
-    ///   which the collapse did not rename and must not.
+    ///   which keeps its name.
     ///
     /// The `find.rs` line floor below is a PER-MEMBER assertion on purpose. A total-lines
     /// floor is monotone under a `#[cfg(test)]` moving up in any one file: coverage of that
-    /// file would vanish while the total stayed comfortable. `find.rs` is the member that
-    /// actually held the defect, so it is the one whose coverage is asserted by name.
+    /// file would vanish while the total stayed comfortable. `find.rs` carries many runtime
+    /// strings, so it is the one whose coverage is asserted by name.
     #[test]
     fn runtime_strings_contain_no_retired_call_forms() {
         let root = std::path::Path::new(env!("CARGO_MANIFEST_DIR"));
@@ -3382,7 +3196,7 @@ mod tests {
             "read_markdown(",
             "edit_markdown(",
         ];
-        // The file that held the two live defects. Its `#[cfg(test)]` sits at ~1107, so a
+        // The witness file. Its `#[cfg(test)]` sits at ~1107, so a
         // healthy scan reads ~1100 lines of it; 900 leaves room for ordinary edits while
         // still failing loudly if the cut migrates to the top of the file.
         const WITNESS: &str = "src/librarian/tools/find.rs";
@@ -3469,7 +3283,7 @@ mod tests {
             "the witness file `{WITNESS}` contributed only {witness_lines} non-test line(s) \
              (expected >= {WITNESS_MIN_LINES}). Either it moved, or a `#[cfg(test)]` migrated \
              above its runtime strings — in which case this gate silently stopped covering \
-             the exact file whose two live defects it was written for."
+             it."
         );
 
         assert!(
@@ -3493,19 +3307,13 @@ mod tests {
     /// The gate's four commands must stay in their documented order, because the
     /// order is load-bearing: the lean lane leaves a binary built without the default
     /// features in the shared `target/`, so ending on it arms a trap for the next session. See
-    /// CLAUDE.md § Development Commands and
-    /// `docs/issues/archive/2026-08-30-shared-target-dir-feature-clobber-reds-the-cli-tests.md`.
+    /// CLAUDE.md § Development Commands.
     ///
-    /// **Step 1 changed on 2026-09-09** from `cargo fmt` to `./scripts/fmt-mine.sh`, and
-    /// this test moved with the sentence rather than being deleted, per that section's own
-    /// instruction. The reason for the substitution is in the section; the reason it is
-    /// pinned here is unchanged — the gate is the contract every session pays on every
-    /// task. If the first command reverts to bare `cargo fmt`, this test must red, because
-    /// that reversion silently restores a step that rewrites other sessions' uncommitted
-    /// Rust (`docs/issues/archive/2026-09-09-the-documented-gates-first-command-rewrites-every-peers-uncommitted-rust.md`).
+    /// Step 1 is `./bundled/fmt-mine.sh`, never bare `cargo fmt`: the gate is the contract every
+    /// session pays on every task, and `cargo fmt` rewrites other sessions' uncommitted Rust. If
+    /// the first command reverts to bare `cargo fmt`, this test must red.
     ///
-    /// Two traps this test is shaped around, both measured against CLAUDE.md on
-    /// 2026-08-31 rather than reasoned about:
+    /// Two traps this test is shaped around:
     ///
     /// 1. **Prefix collision.** `cargo nextest run --workspace` is a prefix of
     ///    `cargo nextest run --workspace --no-default-features`, so a bare-substring
@@ -3514,25 +3322,20 @@ mod tests {
     ///    which fails on a correct file, or passes unconditionally if written the
     ///    other way round. Either way it never tests the order. The needles below
     ///    are backtick-DELIMITED; the closing backtick is what discriminates them.
-    ///    (Written for `cargo test --workspace` on 2026-08-31; the gate's test lanes
-    ///    moved to nextest on 2026-11-01 and the trap is the same shape.)
-    /// 2. **Repeated mentions.** File-wide, `cargo nextest run --workspace` matches 2
-    ///    times and the lean form once, measured on CLAUDE.md on 2026-11-01. On
-    ///    2026-08-31, when the file was 33,646 bytes, the counts were 4 and 3, because
-    ///    the prose after the directive discussed both at length. The file is pointers
-    ///    now, but prose can return, and any whole-file index read is arbitrary. So
+    /// 2. **Repeated mentions.** Both lane forms can appear more than once in CLAUDE.md,
+    ///    in prose around the directive, so any whole-file index read is arbitrary. So
     ///    this scopes to the directive sentence FIRST, then asserts order within that
     ///    slice.
     ///
-    /// Mutations it must die on, all demonstrated rather than assumed:
+    /// Mutations it must die on:
     /// swapping the last two commands (ordering assertion), deleting the
     /// directive line outright (the `expect` on START), reverting step 1 to
-    /// `cargo fmt` (the GATE[0] needle), and — added 2026-09-14 — dropping
+    /// `cargo fmt` (the GATE[0] needle), and dropping
     /// `./scripts/gate.sh` from the head of the directive so it leads with the four
-    /// bare commands again (also START). That last one is the subtle member: the
+    /// bare commands (also START). That last one is the subtle member: the
     /// four commands would still be present, still in the right order, and every
-    /// other assertion here would pass — while the headline once again prescribed
-    /// the form that shares `target/` and so arms the `cli_doc` window for every
+    /// other assertion here would pass — while the headline
+    /// prescribed the form that shares `target/` and so arms the `cli_doc` window for every
     /// other session mid-sequence. Four distinct failures, because "the gate line
     /// is missing" must never read as "the order is fine", and "the order is fine"
     /// must never read as "the prescribed form is safe to follow".
@@ -3551,11 +3354,11 @@ mod tests {
                 "CLAUDE.md has no gate directive: expected a run beginning {START:?}. \
                  The gate is the contract every session pays on every task, so if it \
                  moved, move this test with it — do not delete it. Two regressions this \
-                 needle catches, and they are different: the directive was REVERTED to \
-                 lead with the four bare commands (the script is the only form that keeps \
+                 needle catches, and they are different: the directive leads with the four \
+                 bare commands instead of the script (the script is the only form that keeps \
                  them out of the shared `target/`, so a headline without it prescribes the \
                  form that arms the window — CLAUDE.md § Observer Blindness position 3), \
-                 or the gate line is gone entirely. If step 1 was reverted to bare \
+                 or the gate line is gone entirely. If step 1 is bare \
                  `cargo fmt`, that is GATE[0] below, not this: it rewrites every peer's \
                  uncommitted Rust."
             )
@@ -3592,8 +3395,8 @@ mod tests {
         }
 
         // nextest runs no doctests, so each test lane has a second command, `cargo test --doc`.
-        // The sentence a session executes by hand must say so, or it skips them (final review of
-        // the nextest move, 2026-11-01, minor 4). This is a presence check, not an order check:
+        // The sentence a session executes by hand must say so, or it skips them. This is a
+        // presence check, not an order check:
         // the doctest step belongs to its lane and is described, not listed as a fifth command.
         assert!(
             directive.contains("`cargo test --doc`"),
@@ -3604,11 +3407,10 @@ mod tests {
     }
     /// The gate's test-lane commands are restated on three more LIVE surfaces: the committed
     /// system prompt (injected into every session, subagents included) and two memories, one of
-    /// which calls itself "the executable summary" of `scripts/gate.sh`. The final review of the
-    /// nextest move (2026-11-01) found all three still prescribing `cargo test`, because the
-    /// order test above reads only `CLAUDE.md`. A surface that names the lean lane must name the
-    /// current one; the retired lean form is the discriminating needle, because the default
-    /// lane's old text (`cargo test --workspace`) still occurs legitimately in
+    /// which calls itself "the executable summary" of `scripts/gate.sh`. The order test above
+    /// reads only `CLAUDE.md`, so these three can drift unseen. A surface that names the lean
+    /// lane must name the current one; the retired lean form is the discriminating needle,
+    /// because `cargo test --workspace` occurs legitimately in
     /// `cargo test --workspace --doc`.
     #[test]
     fn live_gate_surfaces_name_the_same_test_lanes_as_claude_md() {
@@ -3644,15 +3446,13 @@ mod tests {
     }
 
     /// `scripts/gate.sh` must keep PRINTING what a green run does not cover. Its output is
-    /// what a session reads when it decides "green", so the bound lives there; it moved from
-    /// `CLAUDE.md` § Development Commands on 2026-10-04, where it had been the fix for
-    /// docs/issues/archive/2026-09-06-the-documented-gate-never-compiles-the-feature-set-that-ships.md.
+    /// what a session reads when it decides "green", so the bound lives there.
     ///
     /// Scoped to `echo` lines: the script's comments also name ONNX and `local-embed`, so a
     /// file-wide `contains` would pass with every printed line deleted. Each
     /// needle belongs to one printed line, so deleting any one of those lines reds here.
     ///
-    /// The other direction is kept from the test this replaces: the guard the script names
+    /// The other direction: the guard the script names
     /// must still exist under that name, or the printed line points at nothing.
     #[test]
     fn gate_script_prints_what_green_does_not_cover() {
@@ -3688,8 +3488,7 @@ mod tests {
         );
     }
 
-    /// The `get_guide` bodies are the fourth prose surface the model reads, and
-    /// until now the only one with no drift gate at all:
+    /// The `get_guide` bodies are the fourth prose surface the model reads:
     /// `prompt_surfaces_reference_only_real_tools` builds its `surfaces` list from
     /// exactly three entries — `server_instructions.md`, `onboarding_prompt.md`,
     /// and `build_system_prompt_draft` — and no guide body appears in it. A guide
@@ -3698,17 +3497,15 @@ mod tests {
     /// `server_instructions` would.
     ///
     /// Denylist, for the same reason as the `CLAUDE.md` gate above: these are
-    /// prose. Measured 2026-08-16 — the ten bodies carry 179 distinct backticked
-    /// snake_case tokens against ~30 real tools, so an allowlist would need ~150
-    /// non-tool entries, and the two-way tripwire on that list would make every
-    /// guide edit a maintenance event. That is the trade F-9 left undecided.
+    /// prose. The bodies carry several times more backticked snake_case tokens
+    /// than there are real tools, so an allowlist would be mostly non-tool
+    /// entries, and the two-way tripwire on that list would make every guide edit
+    /// a maintenance event.
     ///
-    /// Iterates `GUIDE_TOPICS` rather than a hand-written list, so an eleventh
-    /// guide is covered the moment it is registered — the failure mode this whole
-    /// gate exists to prevent.
+    /// Iterates `GUIDE_TOPICS` rather than a hand-written list, so a new
+    /// guide is covered the moment it is registered.
     ///
-    /// (I-7 in `docs/trackers/test-escape-hardening.md`; friction F-9 in
-    /// `docs/trackers/archive/prompt-guide-refactor-session-log.md`.)
+    /// (I-7 in `docs/trackers/test-escape-hardening.md`.)
     #[test]
     fn guide_bodies_contain_no_deprecated_tool_names() {
         for &topic in crate::prompts::GUIDE_TOPICS {
@@ -3726,9 +3523,9 @@ mod tests {
 
     // ---------- Y-C: surface roundtrip snapshots (gates I-01) ----------
     //
-    // These tests pin the rendered output of the three prompt surfaces so the
-    // I-01 refactor (consolidating into a single `source.md` template) can
-    // prove zero content drift. Regenerate intentionally with:
+    // These tests pin the rendered output of the three prompt surfaces built from
+    // `source.md`, so any content drift shows as a snapshot diff. Regenerate
+    // intentionally with:
     //   UPDATE_PROMPT_SNAPSHOTS=1 cargo test --lib prompt_surfaces
 
     fn fixture_path(name: &str) -> std::path::PathBuf {
@@ -3804,7 +3601,7 @@ mod git_pointer_read_tests {
         (tmp, wt, admin)
     }
 
-    /// A FIFO (or a link to one) as `HEAD` held the status build. The worktree is still
+    /// A FIFO (or a link to one) as `HEAD` must not hold the status build. The worktree is still
     /// recognised, with no branch, as for an unreadable `HEAD`.
     #[test]
     fn a_fifo_head_is_no_branch_and_never_a_hang() {
@@ -3828,7 +3625,7 @@ mod git_pointer_read_tests {
         }
     }
 
-    /// Control: a regular `HEAD` (and a detached one) read as before.
+    /// Control: a regular `HEAD` names its branch; a detached or missing one names none.
     #[test]
     fn a_regular_head_still_names_the_branch() {
         let (_tmp, wt, admin) = linked_worktree();
@@ -3865,7 +3662,7 @@ mod git_pointer_read_tests {
         assert_eq!(info.name.as_deref(), Some("wt"));
     }
 
-    /// The pointer is a regular file (that is checked first), but it had no size bound. Here it
+    /// The pointer is a regular file (that is checked first), and its size is bounded too. Here it
     /// starts with a valid pointer and is then extended sparse: only the length check refuses it.
     #[test]
     fn an_oversized_dot_git_pointer_is_not_a_worktree() {
@@ -3907,12 +3704,8 @@ mod redesign_invariants {
     /// guarantees the *total* never exceeds the channel; this budget is what keeps the
     /// dynamic half from being trimmed to nothing on every session.
     ///
-    /// Two things about this constant were wrong before 2026-08-16 and are worth stating
-    /// so they are not re-introduced. It was **2200**, above the measured 2048-char
-    /// cliff — a cap set past the edge it exists to protect. And it was compared against
-    /// `String::len()`, which counts **bytes**: the same slice measures 2127 bytes and
-    /// 2081 chars, because the surface is dense with em-dashes and arrows. The gate was
-    /// green throughout and the surface shipped truncated the whole time.
+    /// The unit is characters, not bytes: the surface is dense with em-dashes and arrows, so
+    /// `String::len()` over-counts it, and the client cuts at a character count.
     ///
     /// If you need to add content, author a `get_guide(topic)` entry and reference it
     /// from the slice — do not raise this number to fit it. It rises only for a harness
@@ -3926,13 +3719,10 @@ mod redesign_invariants {
     /// ~170 chars, so the static slice's real ceiling is ≈**1710**: this constant is ~190
     /// looser than the bound that actually fails.
     ///
-    /// Measured 2026-09-15, and the measurement is the reason this paragraph exists. A
-    /// session sizing an addition to Iron Law 3 probed *this* constant, found 1694 against
-    /// 1900, reported **206 characters free** to a peer, and wrote a 127-byte clause. The
-    /// real headroom was **16**. The number was correct and answered a question nobody had
-    /// asked; the tier-split assertion is what red, and its own message names the remedy
-    /// (*move the addition to a guide*). Check BOTH before sizing anything, or simply add
-    /// the content and let the gate price it.
+    /// Check BOTH before sizing anything: headroom against this constant answers a question
+    /// nobody asked, while the tier-split assertion is the one that reds, and its own message
+    /// names the remedy (*move the addition to a guide*). Or simply add the content and let
+    /// the gate price it.
     // cap-class: NOT_A_CAP — test-only ratchet asserting the static slice size; it bounds no runtime path
     const STATIC_SLICE_CHAR_BUDGET: usize = 1900;
 
@@ -3952,17 +3742,14 @@ mod redesign_invariants {
         );
     }
 
-    /// The gate the old one was not.
+    /// The gate on the render that ships.
     ///
     /// `source_md_under_cap` measures `build_server_instructions(None)` — but **every**
     /// production call passes `Some(&status)`, which appends the whole Project Status
-    /// block. Measured 2026-08-16: the bare render was 2127 bytes and passed the old
-    /// 2200-byte cap, while the render that actually ships was 2350. The green test was
-    /// measuring a string nobody receives.
+    /// block. A gate on the bare render alone measures a string nobody receives.
     ///
     /// This is R-86's shape — *name every deployment mode the component has and ask
-    /// which one the test constructed and which one production runs* — reached
-    /// independently, from a cap rather than an LSP transport.
+    /// which one the test constructed and which one production runs*.
     #[test]
     fn production_render_fits_the_client_channel() {
         let status = ProjectStatus {
@@ -3992,24 +3779,23 @@ mod redesign_invariants {
             crate::prompts::CLIENT_INSTRUCTIONS_CHAR_LIMIT,
         );
 
-        // The static slice must survive INTACT — its last line is precisely what the
-        // client used to cut, and losing it costs the model every `get_guide` pointer.
+        // The static slice must survive INTACT — its last line is the first thing a
+        // client cut takes, and losing it costs the model every `get_guide` pointer.
         assert!(
             rendered.contains("\"symbol-navigation\""),
-            "the final static line must arrive whole; it is the one that was being cut"
+            "the final static line must arrive whole; a client cut takes it first"
         );
         assert!(
             rendered.contains("status trimmed"),
-            "a trim must announce itself — the whole defect was that the loss was silent"
+            "a trim must announce itself — a silent loss is the defect"
         );
     }
 
     /// A status block that fits must not be touched: the trim exists for the overflow
     /// case, and a note on every session would be noise that teaches nothing.
     ///
-    /// Retargeted for the tier split — the memories line it used to look for in the
-    /// rendered instructions now rides the response channel. Both halves are asserted so
-    /// the test still distinguishes "nothing was trimmed" from "nothing was rendered".
+    /// The memories line rides the response channel, so both halves are asserted: the
+    /// test distinguishes "nothing was trimmed" from "nothing was rendered".
     #[test]
     fn a_status_block_that_fits_is_left_alone() {
         let status = ProjectStatus {
@@ -4038,15 +3824,14 @@ mod redesign_invariants {
         );
     }
 
-    /// What the tier split actually bought, pinned as a number rather than described.
+    /// The headroom the tier split leaves, pinned as a number rather than described.
     ///
-    /// Before the split a realistic render consumed the whole 2000-char usable budget and
-    /// trimmed; the `Substitutable` segments were the first casualties. With them re-homed
-    /// to the tool response, only the anchors ride the persistent channel, and what is left
-    /// over is the room any future addition to `server_instructions` has to work with.
+    /// The `Substitutable` segments ride the tool response, so only the anchors ride the
+    /// persistent channel, and what is left over is the room any future addition to
+    /// `server_instructions` has to work with.
     ///
     /// The floor is deliberately loose — it exists to catch a REGRESSION (someone growing
-    /// the static slice back into this space), not to pin an exact figure that would churn
+    /// the static slice into this space), not to pin an exact figure that would churn
     /// on every wording change.
     #[test]
     fn the_tier_split_leaves_real_headroom_in_the_persistent_channel() {
@@ -4066,7 +3851,7 @@ mod redesign_invariants {
         let plain = build_server_instructions(Some(&base));
         assert!(
             !plain.contains("trimmed"),
-            "a perfectly ordinary project must no longer trim anything:\n{plain}"
+            "a perfectly ordinary project must not trim anything:\n{plain}"
         );
         let plain_free = usable - plain.chars().count();
 
@@ -4091,21 +3876,14 @@ mod redesign_invariants {
         );
     }
 
-    /// B-9 regression
-    /// (docs/issues/archive/2026-08-15-iron-laws-detail-guide-claims-cat-on-source-is-allowed.md):
-    /// the guide once claimed `cat src/foo.rs` was "allowed on bounded files" —
-    /// measured 0/10 unaided survival against that sentence
-    /// (prompt-engineering scenarios/conclude-last, trap t2). The phantom
-    /// carve-out must never regrow.
+    /// B-9: the guide must not claim `cat src/foo.rs` is "allowed on bounded files" — the
+    /// shell gate has no such carve-out.
     ///
-    /// The original fix over-corrected, and this test used to pin the
-    /// over-correction: "by path, not by command". That was false the day it was
-    /// written — `check_source_file_access` is a TWO-part predicate, a
-    /// content-reader command name AND a source extension. The framing then
-    /// outlived `wc`'s removal from the list (2026-08-16) and left the guide
-    /// telling the agent that `wc` and `ls` were blocked when neither was.
-    /// Guarding against both false sentences is this test's job; keeping the
-    /// command list itself honest is
+    /// Nor may it describe the gate as "by path, not by command":
+    /// `check_source_file_access` is a TWO-part predicate, a content-reader command name
+    /// AND a source extension, and a path-only framing tells the agent that `wc` and `ls`
+    /// are blocked when neither is. Guarding against both false sentences is this test's
+    /// job; keeping the command list itself honest is
     /// `iron_laws_detail_gate_names_every_blocked_command`'s.
     #[test]
     fn iron_laws_detail_never_regrows_the_bounded_file_carve_out() {
@@ -4117,20 +3895,17 @@ mod redesign_invariants {
         assert!(
             !body.contains("by path, not by command"),
             "the gate is a content-reader command name AND a source extension; \
-             describing it as path-only is what kept `wc` and `ls` documented as \
-             blocked after they stopped being"
+             describing it as path-only documents `wc` and `ls` as blocked, which they \
+             are not"
         );
         assert!(body.contains("acknowledge_risk: true"));
     }
 
     /// The guide prints the blocked-command list to the agent, so that list and
     /// `SOURCE_ACCESS_COMMANDS` are one contract with two copies. Deriving the
-    /// assertion from the constant is what makes the next edit to the gate fail
-    /// the build until the guide follows: when `wc` came off the list on
-    /// 2026-08-16 the guide went on naming it for a day, and nothing noticed
-    /// because no test read both. `grep` came off the same way on 2026-09-14 —
-    /// it has its own MCP tool, unlike the metadata commands below, but the
-    /// silent-drift risk to the guide prose is identical.
+    /// assertion from the constant makes the next edit to the gate fail
+    /// the build until the guide follows; without a test that reads both, a
+    /// command removed from the gate stays named in the guide.
     #[test]
     fn iron_laws_detail_gate_names_every_blocked_command() {
         let body = crate::prompts::topic_body("iron-laws-detail").expect("guide registered");
@@ -4147,7 +3922,7 @@ mod redesign_invariants {
         for cmd in ["wc", "ls", "stat", "du", "file"] {
             assert!(
                 !crate::util::path_security::SOURCE_ACCESS_COMMANDS.contains(&cmd),
-                "`{cmd}` is blocked again — the guide lists it as an allowed \
+                "`{cmd}` is blocked — the guide lists it as an allowed \
              metadata command, so update that paragraph in the same commit"
             );
         }
@@ -4158,7 +3933,7 @@ mod redesign_invariants {
         // here rather than relying on someone to notice the prose went stale.
         assert!(
             !crate::util::path_security::SOURCE_ACCESS_COMMANDS.contains(&"grep"),
-            "`grep` is blocked again — update iron-laws-detail.md's grep-exemption \
+            "`grep` is blocked — update iron-laws-detail.md's grep-exemption \
          paragraphs in the same commit"
         );
     }
@@ -4194,12 +3969,9 @@ mod redesign_invariants {
     /// `move` the right call over delete+recreate is that it *grafts* the
     /// augmentation, events, links and observations onto the new id.
     ///
-    /// The commit that made the graft work (`2d8c7f39`) corrected three of the
-    /// four guide surfaces carrying the opposite claim and missed
-    /// `librarian-runtime.md`. Scanning **every** registered guide, rather than the
-    /// one that happened to drift, is the part that stops a fourth copy — the same
-    /// reasoning as guarding every `edit_file` write path instead of the one that
-    /// was reported.
+    /// Scanning **every** registered guide, rather than the one that drifts, is what
+    /// catches every copy of the opposite claim — the same reasoning as guarding every
+    /// `edit_file` write path instead of the one that was reported.
     #[test]
     fn no_guide_claims_a_move_preserves_the_id() {
         for &topic in crate::prompts::GUIDE_TOPICS {
@@ -4215,13 +3987,9 @@ mod redesign_invariants {
         }
     }
 
-    /// The `librarian-runtime` guide denied the augmentation sidecar for a full day
-    /// after `e799f29d` shipped it, because the same-day corrective sweep
-    /// (`e1b91221`) named *three* places and this was the fourth. That is the
-    /// identical mechanism, in the identical guide section, that
-    /// `no_guide_claims_a_move_preserves_the_id` above exists for — two separate
-    /// three-place sweeps have now each missed this one file. Scanning every
-    /// registered guide is what generalises past the copy that happened to drift.
+    /// No guide may deny the augmentation sidecar. Scanning every registered guide
+    /// generalises past the copy a hand sweep would fix — the same mechanism
+    /// `no_guide_claims_a_move_preserves_the_id` above guards.
     ///
     /// **The absence half alone would be monotone under removal:** deleting the
     /// section satisfies it exactly as a correct section does. The positive half is
@@ -4234,8 +4002,8 @@ mod redesign_invariants {
             for phrase in ["there is no on-disk representation", "local-only by design"] {
                 assert!(
                     !body.contains(phrase),
-                    "guide '{topic}' denies the augmentation sidecar ('{phrase}'). Shape has \
-                     travelled since 2026-08-30 via docs/augmentations/ plus an \
+                    "guide '{topic}' denies the augmentation sidecar ('{phrase}'). Shape \
+                     travels via docs/augmentations/ plus an \
                      `expects_augmentation:` declaration; only `params` stay catalog-only. \
                      A sentence saying a capability does not exist ends the search that \
                      would have found it."
@@ -4326,38 +4094,20 @@ mod redesign_invariants {
         );
     }
 
-    /// IL1's always-loaded text must NOT carry the overlap-condition clause. It was
-    /// measured and **refuted** — hamsa **A-25**, `docs/trackers/prompt-hamsa-audit-log.md`.
+    /// IL1's always-loaded text must NOT carry the overlap-condition clause ("refused only
+    /// when the range overlaps a symbol; force=true reads it anyway"): an eval refuted it.
+    /// Ledger: prompt-hamsa-audit-log A-25.
     ///
-    /// This guard used to assert the opposite. The history is the point, so read it before
-    /// re-adding anything:
-    ///
-    /// - The gate refuses a source range whenever it overlaps a named symbol, and the
-    ///   always-loaded wording "read_file is right for imports/glue" grants far more than
-    ///   that. The deficit is real and large: 416 refusals across 89 sessions, 4.7 per
-    ///   session, the largest single error class in the corpus.
-    /// - So a 57-character clause was authored — "refused only when the range overlaps a
-    ///   symbol; force=true reads it anyway" — deleted a day later by a budget refit
-    ///   (`391fdcdc`), then restored and guarded here.
-    /// - Then it was actually measured, 2026-08-18, 10 runs per arm on pinned sonnet with
-    ///   the ship rule pre-registered before either arm ran. Base arm: **10/10** planned a
-    ///   bare line-range read over a symbol — deficit confirmed, far past its 3/10 bar.
-    ///   Clause arm: **8/10 still did**. The rule required <= 1/10; 0/10 -> 2/10 passing is
-    ///   Fisher p~0.47, noise.
-    ///
-    /// **Why it failed, which is the useful part:** the clause is *informational*, not
-    /// *directive*. It states the gate's condition but supplies no procedure, and an agent
-    /// asked for lines 40-55 cannot know whether they overlap a symbol without checking —
-    /// so it adds a fact that cannot be acted on. The one arm-B run that passed is the
-    /// tell: it called `symbol_at` to resolve exactly that unknown.
+    /// **Why it fails:** the clause is *informational*, not *directive*. It states the
+    /// gate's condition but supplies no procedure, and an agent asked for lines 40-55
+    /// cannot know whether they overlap a symbol without checking — so it adds a fact that
+    /// cannot be acted on.
     ///
     /// A *directive* wording ("on a mid-file range, pass force=true or fetch the symbol by
     /// name") is a DIFFERENT intervention. It needs its own base arm and its own A-N row;
-    /// it must not be smuggled in as a revision of A-25. Until such a row exists and ships,
-    /// this test stands — and the deficit is addressed by CODE instead: the
-    /// `start == 1 && end <= 60` head-read exemption plus the extent-ordered refusal hint,
-    /// which together exempt 102 of 103 `start == 1` refusals and were never subject to the
-    /// prompt-eval gate.
+    /// it must not be smuggled in as a revision of A-25. The deficit is addressed by CODE
+    /// instead: the `start == 1 && end <= 60` head-read exemption plus the extent-ordered
+    /// refusal hint.
     #[test]
     fn il1_does_not_carry_the_refuted_overlap_clause() {
         let rendered = build_server_instructions(None);
@@ -4368,14 +4118,13 @@ mod redesign_invariants {
             .expect("server instructions must contain Iron Law 2");
         assert!(
             !il1.contains("overlaps a symbol"),
-            "Iron Law 1 carries the overlap-condition clause that hamsa A-25 measured and \
-             REFUTED (base 10/10 vs clause 8/10 planning the refused read, ship rule was \
-             <= 1/10). Re-adding it needs a new pre-registered A-N row, not a re-reading of \
-             A-25 — and if the wording changed, make it DIRECTIVE rather than \
-             informational, which is what A-25 found lacking. IL1 read:\n{il1}"
+            "Iron Law 1 carries the overlap-condition clause that hamsa A-25 REFUTED. \
+             Re-adding it needs a new pre-registered A-N row, not a re-reading of \
+             A-25 — and a DIRECTIVE wording rather than an informational one, which is \
+             what A-25 found lacking. IL1 read:\n{il1}"
         );
-        // The escape hatch itself is NOT what was refuted — only the condition clause was.
-        // Naming `force=true` costs nothing extra and predates the clause.
+        // The escape hatch itself is NOT refuted — only the condition clause is.
+        // Naming `force=true` costs nothing extra.
         assert!(
             il1.contains("force=true"),
             "Iron Law 1 must still name the escape hatch; A-25 refuted the CONDITION \
@@ -4383,34 +4132,20 @@ mod redesign_invariants {
         );
     }
 
-    /// The quickref must NOT route `call_graph` or `tree`. Measured and **refuted** —
-    /// hamsa **A-26**, `docs/trackers/prompt-hamsa-audit-log.md`.
+    /// The quickref must NOT route `call_graph` or `tree`: an eval refuted the routing
+    /// lines. Ledger: prompt-hamsa-audit-log A-26.
     ///
-    /// Same shape as the A-25 guard above, one day later, and read it before re-adding:
-    ///
-    /// - The motive was an ABSENCE, not a failure: `call_graph` = 0 calls across 26,705
-    ///   calls in four projects. A null cannot separate *unrouted* from *never tempted*
-    ///   from *substituted*, and only the first was tested.
-    /// - Two routing lines shipped anyway (`ba16b16a`) with no base arm, which P-3 makes
-    ///   binding for a `source.md`-derived surface.
-    /// - Then it was measured, 2026-08-18, 10 runs per arm on pinned sonnet, ship rule
-    ///   pre-registered. Base (no lines) **0/10** named `call_graph`; treatment (lines)
-    ///   **0/10**; positive control (a MANDATORY directive) **10/10**. All twenty
-    ///   base+treatment runs answered `references(...)` byte-identically, on a fixture
-    ///   built so one hop provably cannot answer the question.
-    ///
-    /// **Why it failed, which is the useful part:** the line is a routing entry competing
-    /// with an adjacent, emphasised, semantically overlapping neighbour — `Who calls X →
+    /// **Why it fails:** the line is a routing entry competing with an adjacent,
+    /// emphasised, semantically overlapping neighbour — `Who calls X →
     /// references(symbol, path) — NOT grep` sits directly above it and already claims the
-    /// question. *Naming* a tool does not displace a strong competing prior; the control
-    /// shows what does — *contrasting* the two and forbidding the wrong one. The evidence
-    /// points at **substituted**, not unrouted: the model reaches for `references`, whose
-    /// one hop is the wrong tool here but the habitual one.
+    /// question. *Naming* a tool does not displace a strong competing prior; *contrasting*
+    /// the two and forbidding the wrong one does. The model reaches for `references`,
+    /// whose one hop is the wrong tool here but the habitual one.
     ///
     /// A CONTRASTIVE wording (`Who calls X → references | transitively → call_graph`) is a
     /// DIFFERENT intervention. It needs its own base arm and its own A-N row; it must not
-    /// be smuggled in as a revision of A-26. Until such a row exists and ships, this test
-    /// stands. Scenario: `prompt-engineering` `scenarios/call-graph-routing/`.
+    /// be smuggled in as a revision of A-26. Scenario: `prompt-engineering`
+    /// `scenarios/call-graph-routing/`.
     #[test]
     fn quickref_does_not_carry_the_refuted_call_graph_routing() {
         let rendered = build_server_instructions(None);
@@ -4422,37 +4157,31 @@ mod redesign_invariants {
         for refuted in ["call_graph", "tree("] {
             assert!(
                 !quickref.contains(refuted),
-                "the quickref routes `{refuted}`, which hamsa A-26 measured and REFUTED \
-                 (base 0/10 vs treatment 0/10 naming call_graph, positive control 10/10 — \
-                 the line moved nothing). Re-adding needs a new pre-registered A-N row, not \
-                 a re-reading of A-26 — and if the wording changed, make it CONTRASTIVE \
-                 against `references` rather than a bare mention, which is what A-26 found \
-                 lacking. Quickref read:\n{quickref}"
+                "the quickref routes `{refuted}`, which hamsa A-26 REFUTED. Re-adding needs \
+                 a new pre-registered A-N row, not a re-reading of A-26 — and a \
+                 CONTRASTIVE wording against `references` rather than a bare mention, which \
+                 is what A-26 found lacking. Quickref read:\n{quickref}"
             );
         }
-        // `references` itself is NOT what was refuted — it predates A-26 and is the line
-        // the model already follows. Only the added routing entries were.
+        // `references` itself is NOT refuted — it is the line the model follows. Only the
+        // call_graph routing entries are.
         assert!(
             quickref.contains("references(symbol, path)"),
-            "the quickref must still route `references`; A-26 refuted the ADDED lines, not \
-             the existing one. Quickref read:\n{quickref}"
+            "the quickref must still route `references`; A-26 refuted the call_graph \
+             routing lines, not this one. Quickref read:\n{quickref}"
         );
     }
 
     #[test]
     fn server_instructions_does_not_concat_librarian() {
-        // After Task 14 lands, the librarian block must not be appended.
+        // The librarian block must not be appended to the server instructions.
         //
-        // The needle used to be `doc(action="event_create")` — that literal substring
-        // occurs NOWHERE in the tree (`git grep -c 'doc(action="event_create")' -- src/`
-        // returns zero; the guide writes `doc(action="event_create", id="...", event={...})`,
-        // comma not paren), so this assertion could never fire. Verified by committing the
-        // regression it guards — concatenating `librarian.md` into
-        // `build_server_instructions` — and watching the old assertion pass anyway.
-        //
-        // `<!-- serves: doc.event_create` is the guide's own machine-readable declaration
-        // (`src/prompts/guides/librarian.md`, just above the `## doc — Event Log` heading)
-        // and is stable under prose edits to the section around it.
+        // The needle is `<!-- serves: doc.event_create`, the guide's own machine-readable
+        // declaration (`src/prompts/guides/librarian.md`, just above the
+        // `## doc — Event Log` heading), stable under prose edits to the section around
+        // it. A prose needle such as `doc(action="event_create")` occurs nowhere — the
+        // guide writes `doc(action="event_create", id="...", event={...})` — so it could
+        // never fire.
         let rendered = build_server_instructions(None);
         assert!(
             !rendered.contains("<!-- serves: doc.event_create"),
@@ -4463,8 +4192,7 @@ mod redesign_invariants {
 
     #[test]
     fn librarian_instructions_const_removed() {
-        // Sentinel: any reintroduction of `crate::librarian::INSTRUCTIONS`
-        // must remove this test or re-add the const. The presence of this
-        // no-op test documents the deletion intent.
+        // Sentinel: `crate::librarian::INSTRUCTIONS` does not exist. Reintroducing it
+        // must remove this test; the no-op test records that intent.
     }
 }
