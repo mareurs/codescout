@@ -16,9 +16,15 @@
 //!    `<root>/.migrating/<box>/<key>`, then each of those to `<root>/<box>/<key>`, so a box named
 //!    like its collection (`scripts/bugs` to `scripts/bugs/bugs`) carries no sibling along. A rerun
 //!    finds a folder still staged and moves it on.
-//! 3. Collection folders: `git mv` for a folder git tracks, `rename` for one it does not; the
-//!    entries of `archive/` then move up into the collection folder. A collection folder that
-//!    exists already (a late branch filed an entry in the old folder) takes the files one by one.
+//! 3. Collection folders: the entries of `archive/` first move up inside the old folder, then the
+//!    folder moves, `git mv` for a folder git tracks, `rename` for one it does not. A collection
+//!    folder that exists already (a late branch filed an entry in the old folder) takes the files
+//!    one by one. An entry left in an `archive/` under a box moves up too.
+//!
+//! Before the first write the run records every path it writes or moves in
+//! `.codescout/box/migrate.progress`. A rerun after a stop reads it: the uncommitted changes the
+//! stopped run made there pass the guard, and the commit line names what both runs moved. A run
+//! that ends removes it.
 //!
 //! It commits nothing: it prints the `git add` / `git commit` line. In a checkout that has opted in
 //! to the derived index, the index is refreshed last. The loaders of the box system refuse the old
@@ -76,7 +82,8 @@ pub const MIGRATE_USAGE: &str = concat!(
     "                   it writes holds uncommitted changes. It commits nothing: it prints the commit line.\n",
     "  --mapping <file> which box takes which collection. Without it, .codescout/box/migrate.json when\n",
     "                   it exists, else every collection becomes a box of one. --apply keeps the file\n",
-    "                   there, byte for byte, for the next run.\n",
+    "                   there, byte for byte, as its first write, so a run that stops and is run\n",
+    "                   again groups the collections the same way.\n",
     "  --json           one JSON object\n",
     "The mapping:\n",
     "  {\"boxes\": {\"<box>\": [\"<collection>\", ...]}, \"skip\": [\"<path prefix>\", ...]}\n",
@@ -223,8 +230,15 @@ pub(super) async fn migrate(
         Ok(work) => work,
         Err(e) => return super::not_done(json, &one_line(&e)),
     };
+    let recorded = read_progress(root);
     if work.nothing_to_do() {
-        return render(json, &source, &work, None);
+        // A run that stopped after its last move: its commit line is still owed.
+        if recorded == Touched::default() {
+            return render(json, &source, &work, None);
+        }
+        let commit = commit_line(root, &recorded);
+        let _ = std::fs::remove_file(root.join(PROGRESS));
+        return render(json, &source, &work, Some((None, commit)));
     }
     if !work.plan.problems.is_empty() {
         return refused(
@@ -240,7 +254,13 @@ pub(super) async fn migrate(
         .keep
         .as_ref()
         .filter(|bytes| !std::fs::read(root.join(KEPT_MAPPING)).is_ok_and(|kept| kept == **bytes));
-    match dirty_paths(root).map(|dirty| work.touched_by(&dirty, keep.is_some())) {
+    // A change a stopped run made in the paths it recorded is this migration's own.
+    let held = dirty_paths(root).map(|dirty| {
+        let mut held = work.touched_by(&dirty, keep.is_some());
+        held.retain(|p| !recorded.holds(p));
+        held
+    });
+    match held {
         Ok(held) if held.is_empty() => {}
         Ok(held) => {
             return refused(
@@ -255,6 +275,11 @@ pub(super) async fn migrate(
         }
         Err(e) => return super::not_done(json, &one_line(&e)),
     }
+    let mut touched = recorded;
+    touched.extend(work.touched(keep.is_some()));
+    if let Err(e) = write_progress(root, &touched) {
+        return super::not_done(json, &one_line(&e));
+    }
     if let Err(e) = apply(root, &work, keep.map(Vec::as_slice), Stage::Folders) {
         let reason = format!("{e:#}");
         let stdout = if json {
@@ -267,7 +292,8 @@ pub(super) async fn migrate(
         return Outcome { code: 1, stdout };
     }
     let derived = refresh_derived(root).await;
-    let commit = work.commit_line(keep.is_some());
+    let commit = commit_line(root, &touched);
+    let _ = std::fs::remove_file(root.join(PROGRESS));
     render(json, &source, &work, Some((derived, commit)))
 }
 
@@ -638,6 +664,9 @@ struct Work {
     plan: RelayoutPlan,
     folders: Vec<FolderMove>,
     verbs: Vec<VerbMove>,
+    /// `(from, to)` of each entry left in a `docs/boxes/<box>/<collection>/archive/` folder (a run
+    /// stopped by an older order of the moves): it moves up into its collection folder.
+    leftovers: Vec<(String, String)>,
     by_hand: Vec<(String, String)>,
     today: NaiveDate,
 }
@@ -659,6 +688,30 @@ fn holds_a_file(dir: &Path) -> bool {
             .flatten()
             .any(|e| !std::fs::symlink_metadata(e.path()).is_ok_and(|m| m.is_dir()))
     })
+}
+
+/// `(from, to)` of each file directly in a `docs/boxes/<box>/<collection>/archive/` folder: an
+/// archived entry a stopped run left where no loader reads it. It belongs in its collection folder.
+fn leftover_archives(root: &Path) -> Vec<(String, String)> {
+    let mut out = Vec::new();
+    for box_key in super::names::folders(root, BOXES_DIR) {
+        for c in super::names::folders(root, &format!("{BOXES_DIR}/{box_key}")) {
+            let dir = format!("{BOXES_DIR}/{box_key}/{c}");
+            let Ok(entries) = std::fs::read_dir(root.join(&dir).join("archive")) else {
+                continue;
+            };
+            for entry in entries.flatten() {
+                if std::fs::symlink_metadata(entry.path()).is_ok_and(|m| m.is_dir()) {
+                    continue;
+                }
+                if let Some(name) = entry.file_name().to_str() {
+                    out.push((format!("{dir}/archive/{name}"), format!("{dir}/{name}")));
+                }
+            }
+        }
+    }
+    out.sort();
+    out
 }
 
 /// Whether git tracks a file below the folder `dir`.
@@ -766,6 +819,13 @@ fn prepare(root: &Path, source: &MappingSource, today: NaiveDate) -> Result<Work
             plan.problems.push(format!("{path} exists; move it away"));
         }
     }
+    let leftovers = leftover_archives(root);
+    for (from, to) in &leftovers {
+        if root.join(to).exists() {
+            plan.problems
+                .push(format!("{to} exists; {from} cannot move there"));
+        }
+    }
     plan.problems.sort();
     plan.problems.dedup();
 
@@ -775,6 +835,7 @@ fn prepare(root: &Path, source: &MappingSource, today: NaiveDate) -> Result<Work
         plan,
         folders,
         verbs,
+        leftovers,
         by_hand: Vec::new(),
         today,
     };
@@ -782,8 +843,7 @@ fn prepare(root: &Path, source: &MappingSource, today: NaiveDate) -> Result<Work
     for file in &work.scan.untracked {
         by_hand.push((
             work.post_path(file),
-            "untracked: it moves with its folder and stays untracked; add it or delete it"
-                .to_string(),
+            "untracked; it moves with its folder, and the commit line adds it".to_string(),
         ));
     }
     let mut paths: Vec<(String, String)> = work
@@ -791,8 +851,25 @@ fn prepare(root: &Path, source: &MappingSource, today: NaiveDate) -> Result<Work
         .iter()
         .map(|f| (f.from.clone(), f.to.clone()))
         .collect();
-    paths.extend(work.plan.verb_dirs.iter().cloned());
     paths.extend(moved);
+    let archives: Vec<(String, String)> = paths
+        .iter()
+        .map(|(old, new)| (format!("{old}/archive"), new.clone()))
+        .collect();
+    paths.extend(archives);
+    paths.extend(work.plan.verb_dirs.iter().cloned());
+    for (from, _) in &work.leftovers {
+        let text = std::fs::read(root.join(from)).unwrap_or_default();
+        if !String::from_utf8_lossy(&text).contains("\narchived:") {
+            by_hand.push((
+                work.post_path(from),
+                format!(
+                    "an archived entry: add archived: {}",
+                    today.format("%Y-%m-%d")
+                ),
+            ));
+        }
+    }
     for (path, lossy) in &work.scan.not_utf8 {
         let (_, count) = rewrite_citations(lossy, &paths, &work.plan.keys);
         if count > 0 {
@@ -821,12 +898,18 @@ fn prepare(root: &Path, source: &MappingSource, today: NaiveDate) -> Result<Work
 impl Work {
     /// True when nothing is left to move, write or fix.
     fn nothing_to_do(&self) -> bool {
-        self.plan.is_empty() && self.plan.problems.is_empty()
+        self.plan.is_empty() && self.plan.problems.is_empty() && self.leftovers.is_empty()
     }
 
     /// The path `path` has after the moves.
     fn post_path(&self, path: &str) -> String {
-        if let Some((_, to)) = self.plan.moves.iter().find(|(from, _)| from == path) {
+        if let Some((_, to)) = self
+            .plan
+            .moves
+            .iter()
+            .chain(&self.leftovers)
+            .find(|(from, _)| from == path)
+        {
             return to.clone();
         }
         for (from, to) in &self.plan.verb_dirs {
@@ -855,91 +938,154 @@ impl Work {
         post.to_string()
     }
 
-    /// The paths of `dirty` this run writes or moves; `keep` when it writes the kept mapping.
-    fn touched_by(&self, dirty: &[String], keep: bool) -> Vec<String> {
-        let mut files: BTreeSet<String> = BTreeSet::new();
-        let mut dirs: Vec<String> = Vec::new();
+    /// The paths this run writes or moves: the texts on both sides of the moves, the collection
+    /// folders, and the verb folders git tracks (with their staging place). `keep` when it writes
+    /// the kept mapping.
+    fn touched(&self, keep: bool) -> Touched {
+        let mut t = Touched::default();
         for (path, _) in self.plan.readmes.iter().chain(&self.plan.box_readmes) {
-            files.insert(path.clone());
-            files.insert(self.pre_path(path));
+            t.files.insert(path.clone());
+            t.files.insert(self.pre_path(path));
         }
         for r in &self.plan.rewrites {
-            files.insert(r.path.clone());
-            files.insert(self.pre_path(&r.path));
+            t.files.insert(r.path.clone());
+            t.files.insert(self.pre_path(&r.path));
+        }
+        for (from, to) in &self.leftovers {
+            t.files.insert(from.clone());
+            t.files.insert(to.clone());
         }
         for f in &self.folders {
-            dirs.push(f.from.clone());
-            dirs.push(f.to.clone());
+            t.dirs.insert(f.from.clone());
+            t.dirs.insert(f.to.clone());
         }
-        for v in &self.verbs {
-            dirs.push(v.from.clone());
-            dirs.push(v.to.clone());
+        for v in self.verbs.iter().filter(|v| v.tracked) {
+            t.dirs.insert(v.from.clone());
+            t.dirs.insert(v.to.clone());
+            t.dirs.insert(staging(&v.to));
         }
         if keep {
-            files.insert(KEPT_MAPPING.to_string());
+            t.files.insert(KEPT_MAPPING.to_string());
         }
-        let mut held: Vec<String> = dirty
-            .iter()
-            .filter(|p| files.contains(*p) || dirs.iter().any(|d| p.starts_with(&format!("{d}/"))))
-            .cloned()
-            .collect();
+        t
+    }
+
+    /// The paths of `dirty` this run writes or moves; `keep` when it writes the kept mapping.
+    fn touched_by(&self, dirty: &[String], keep: bool) -> Vec<String> {
+        let touched = self.touched(keep);
+        let mut held: Vec<String> = dirty.iter().filter(|p| touched.holds(p)).cloned().collect();
         held.sort();
         held.dedup();
         held
     }
+}
 
-    /// The line that commits what an applied run wrote: `git add -A` of what exists now, and a
-    /// commit of that and of the old folders git tracked.
-    fn commit_line(&self, kept: bool) -> Result<String, String> {
-        let mut dirs: Vec<String> = Vec::new();
-        let mut gone: Vec<String> = Vec::new();
-        for f in &self.folders {
-            dirs.push(f.to.clone());
-            if tracked_below(&self.scan.tracked, &f.from) {
-                gone.push(f.from.clone());
-            }
-        }
-        for v in self.verbs.iter().filter(|v| v.tracked) {
-            dirs.push(v.to.clone());
-            gone.push(if v.staged {
-                staging(&v.to)
-            } else {
-                v.from.clone()
-            });
-        }
-        let mut add: BTreeSet<String> = dirs.iter().cloned().collect();
-        let under_a_dir = |p: &str| dirs.iter().any(|d| p.starts_with(&format!("{d}/")));
-        let texts = self
-            .plan
-            .readmes
-            .iter()
-            .chain(&self.plan.box_readmes)
-            .map(|(p, _)| p.clone())
-            .chain(self.plan.rewrites.iter().map(|r| r.path.clone()));
-        for p in texts {
-            if !under_a_dir(&p) {
-                add.insert(p);
-            }
-        }
-        if kept {
-            add.insert(KEPT_MAPPING.to_string());
-        }
-        let quote = |paths: &mut dyn Iterator<Item = &String>| -> Result<String, String> {
-            paths
-                .map(|p| {
-                    shell_quote(p).ok_or_else(|| {
-                        format!("{p:?} holds a line break, so no one-line command can carry it; commit by hand")
-                    })
-                })
-                .collect::<Result<Vec<_>, _>>()
-                .map(|words| words.join(" "))
-        };
-        let added = quote(&mut add.iter())?;
-        let committed = quote(&mut add.iter().chain(gone.iter()))?;
-        Ok(format!(
-            "git add -A -- {added} && git commit -m 'docs(boxes): move the trackers to docs/boxes' -- {committed}"
-        ))
+/// Where an `--apply` records the paths it writes and moves until it ends. A rerun after a stop
+/// reads it: the uncommitted changes the stopped run made in those paths are its own, not ones the
+/// guard protects, and the commit line names what both runs moved. A run that ends removes it.
+const PROGRESS: &str = ".codescout/box/migrate.progress";
+
+/// Files and folders, repo-relative.
+#[derive(Debug, Default, Clone, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
+struct Touched {
+    files: BTreeSet<String>,
+    dirs: BTreeSet<String>,
+}
+
+impl Touched {
+    /// Whether `path` is one of the files, or a folder or a path below one.
+    fn holds(&self, path: &str) -> bool {
+        self.files.contains(path)
+            || self
+                .dirs
+                .iter()
+                .any(|d| path == d || path.starts_with(&format!("{d}/")))
     }
+
+    fn extend(&mut self, other: Touched) {
+        self.files.extend(other.files);
+        self.dirs.extend(other.dirs);
+    }
+}
+
+/// The paths a stopped run recorded; none when no run stopped (or the record cannot be read).
+fn read_progress(root: &Path) -> Touched {
+    std::fs::read(root.join(PROGRESS))
+        .ok()
+        .and_then(|bytes| serde_json::from_slice(&bytes).ok())
+        .unwrap_or_default()
+}
+
+fn write_progress(root: &Path, touched: &Touched) -> Result<()> {
+    let path = root.join(PROGRESS);
+    if let Some(parent) = path.parent() {
+        std::fs::create_dir_all(parent)?;
+    }
+    std::fs::write(&path, serde_json::to_vec(touched)?)
+        .with_context(|| format!("cannot write {PROGRESS}"))
+}
+
+/// `paths` without each one that lies below another of them.
+fn outermost(paths: &BTreeSet<String>) -> Vec<String> {
+    paths
+        .iter()
+        .filter(|p| {
+            !paths
+                .iter()
+                .any(|q| q != *p && p.starts_with(&format!("{q}/")))
+        })
+        .cloned()
+        .collect()
+}
+
+/// The line that commits what the runs recorded in `touched` wrote and moved: `git add -A` of each
+/// path that exists now, and a commit of those and of each gone path that `HEAD` holds (a pathspec
+/// git knows neither in the index nor in `HEAD` would fail the commit). The kept mapping goes in
+/// when it is new or changed, whichever run wrote it.
+fn commit_line(root: &Path, touched: &Touched) -> Result<String, String> {
+    let head: BTreeSet<String> = git(root, &["ls-tree", "-r", "--name-only", "-z", "HEAD"])
+        .map(|bytes| fields(&bytes).into_iter().filter_map(Result::ok).collect())
+        .unwrap_or_default();
+    let in_head = |p: &str| {
+        let prefix = format!("{p}/");
+        head.contains(p)
+            || head
+                .range(prefix.clone()..)
+                .next()
+                .is_some_and(|q| q.starts_with(&prefix))
+    };
+    let mut all: BTreeSet<String> = touched.files.union(&touched.dirs).cloned().collect();
+    let kept_changed = root.join(KEPT_MAPPING).is_file()
+        && git(root, &["status", "--porcelain", "--", KEPT_MAPPING]).is_ok_and(|o| !o.is_empty());
+    if kept_changed {
+        all.insert(KEPT_MAPPING.to_string());
+    }
+    let add: BTreeSet<String> = all
+        .iter()
+        .filter(|p| root.join(p).exists())
+        .cloned()
+        .collect();
+    let commit: BTreeSet<String> = all
+        .iter()
+        .filter(|p| add.contains(*p) || in_head(p))
+        .cloned()
+        .collect();
+    let quote = |paths: Vec<String>| -> Result<String, String> {
+        paths
+            .iter()
+            .map(|p| {
+                shell_quote(p).ok_or_else(|| {
+                    format!("{p:?} holds a line break, so no one-line command can carry it; commit by hand")
+                })
+            })
+            .collect::<Result<Vec<_>, _>>()
+            .map(|words| words.join(" "))
+    };
+    let added = quote(outermost(&add))?;
+    let committed = quote(outermost(&commit))?;
+    Ok(format!(
+        "git add -A -- {added} && git commit -m 'docs(boxes): move the trackers to docs/boxes' -- {committed}"
+    ))
 }
 
 /// The stages of an apply, in order; a run stopped after one is finished by a rerun.
@@ -971,6 +1117,8 @@ fn apply(root: &Path, work: &Work, keep: Option<&[u8]>, last: Stage) -> Result<(
     for (path, text) in &work.plan.box_readmes {
         write(path, text.as_bytes())?;
     }
+    // The kept mapping goes with the texts, not at the end: a run that stops and is run again
+    // without `--mapping` must read the same mapping, or it would make boxes of one.
     if let Some(bytes) = keep {
         write(KEPT_MAPPING, bytes)?;
     }
@@ -999,26 +1147,36 @@ fn apply(root: &Path, work: &Work, keep: Option<&[u8]>, last: Stage) -> Result<(
                 move_path(root, from, to, work.scan.tracked.contains(from))?;
             }
         } else {
+            // The archived entries move up inside the old folder first: a stop before the folder
+            // move leaves plain entries that a rerun moves with the folder, never an `archive/`
+            // under a box.
+            let archive = format!("{}/archive/", f.from);
+            for (from, _) in &f.files {
+                if let Some(rest) = from.strip_prefix(&archive) {
+                    let up = format!("{}/{rest}", f.from);
+                    move_path(root, from, &up, work.scan.tracked.contains(from))?;
+                }
+            }
+            remove_empty_tree(&root.join(&f.from).join("archive"));
             move_path(
                 root,
                 &f.from,
                 &f.to,
                 tracked_below(&work.scan.tracked, &f.from),
             )?;
-            let archive = format!("{}/archive/", f.from);
-            for (from, to) in &f.files {
-                if let Some(rest) = from.strip_prefix(&archive) {
-                    let at = format!("{}/archive/{rest}", f.to);
-                    move_path(root, &at, to, work.scan.tracked.contains(from))?;
-                }
-            }
-            remove_empty_tree(&root.join(&f.to).join("archive"));
         }
         let from = root.join(&f.from);
         remove_empty_tree(&from);
         // The lifecycle folder and `docs/trackers` go when they are left empty.
         for dir in from.ancestors().skip(1).take(2) {
             let _ = std::fs::remove_dir(dir);
+        }
+    }
+    // Entries a run stopped by an older order of the moves left in an `archive/` under a box.
+    for (from, to) in &work.leftovers {
+        move_path(root, from, to, work.scan.tracked.contains(from))?;
+        if let Some((dir, _)) = from.rsplit_once('/') {
+            remove_empty_tree(&root.join(dir));
         }
     }
     Ok(())
@@ -1154,14 +1312,26 @@ fn render(
         .filter_map(|rest| rest.split_once('/').map(|(b, _)| b))
         .collect();
     let citations: usize = plan.rewrites.iter().map(|r| r.count).sum();
-    let summary = if nothing {
+    // Entries left in an `archive/` under a box, by collection folder.
+    let mut leftovers: BTreeMap<&str, usize> = BTreeMap::new();
+    for (_, to) in &work.leftovers {
+        if let Some((dir, _)) = to.rsplit_once('/') {
+            *leftovers.entry(dir).or_default() += 1;
+        }
+    }
+    let summary = if nothing && work.by_hand.is_empty() {
         "nothing to migrate".to_string()
+    } else if nothing {
+        format!(
+            "nothing to migrate except the {} by-hand item(s) above",
+            work.by_hand.len()
+        )
     } else {
         let stats = format!(
             "{} collection folder(s) into {} box(es), {} file(s) moved, {} readme(s), {} new box(es), {} verb folder(s), {} file(s) rewritten ({citations} citation(s)), {} by hand, {} problem(s)",
             work.folders.len(),
             boxes.len(),
-            plan.moves.len(),
+            plan.moves.len() + work.leftovers.len(),
             plan.readmes.len(),
             plan.box_readmes.len(),
             work.verbs.len(),
@@ -1186,7 +1356,9 @@ fn render(
     if json {
         let v = json!({
             "mapping": source.label,
-            "moves": work.folders.iter().map(|f| json!({"from": f.from, "to": f.to, "files": f.files.len()})).collect::<Vec<_>>(),
+            "moves": work.folders.iter().map(|f| json!({"from": f.from, "to": f.to, "files": f.files.len()}))
+                .chain(leftovers.iter().map(|(dir, n)| json!({"from": format!("{dir}/archive"), "to": dir, "files": n})))
+                .collect::<Vec<_>>(),
             "readmes": readmes.iter().map(|(p, l)| json!({"path": p, "lifetime": l})).collect::<Vec<_>>(),
             "boxes": plan.box_readmes.iter().map(|(p, _)| p).collect::<Vec<_>>(),
             "verbs": work.verbs.iter().map(|v| json!({"from": v.from, "to": v.to})).collect::<Vec<_>>(),
@@ -1206,7 +1378,15 @@ fn render(
     }
     let mut out = format!("{mapping_line}\n");
     if nothing {
-        out.push_str("nothing to migrate\n");
+        for (path, reason) in &work.by_hand {
+            out.push_str(&format!("by hand {path}: {reason}\n"));
+        }
+        out.push_str(&format!("{summary}\n"));
+        match commit {
+            Some(Ok(line)) => out.push_str(&format!("commit: {line}\n")),
+            Some(Err(why)) => out.push_str(&format!("commit: by hand: {why}\n")),
+            None => {}
+        }
         return Outcome {
             code: 0,
             stdout: out,
@@ -1219,6 +1399,9 @@ fn render(
             f.to,
             f.files.len()
         ));
+    }
+    for (dir, n) in &leftovers {
+        out.push_str(&format!("move {dir}/archive -> {dir} ({n} file(s))\n"));
     }
     for (path, lifetime) in &readmes {
         match lifetime {
@@ -1414,6 +1597,11 @@ mod tests {
         assert!(want.contains_key(".codescout/box/state/runtime/runtime/t.json"));
         assert!(want.contains_key(".codescout/box/state/runtime/residuals/s.json"));
         assert!(!want.keys().any(|k| k.contains(STAGING)));
+        // A citation of an archived entry names the place it lands, not an `archive/` below it.
+        assert_eq!(
+            String::from_utf8_lossy(&want["docs/notes.md"]),
+            "docs/boxes/runtime/residuals/2026-old.md and .codescout/box/scripts/runtime/residuals/x.py\n"
+        );
         assert!(prepare(whole.path(), &mapping(), today())
             .unwrap()
             .nothing_to_do());

@@ -1247,3 +1247,51 @@ fn a_citation_of_a_collection_an_earlier_run_moved_is_rewritten() {
     i.moved = pairs(&[("docs/trackers/ledgers/bugs", "docs/boxes/quality/bugs")]);
     assert!(!plan_relayout(&i).is_empty());
 }
+
+// An archived entry lands in its collection folder, not in an `archive/` below it, so a citation of
+// it drops the `archive/`: for a collection that moves now, and for one an earlier run moved. A
+// second pass over the rewritten text changes nothing.
+// mutation: drop the `<old>/archive` pairs, or let the shorter folder pair win over them.
+#[test]
+fn a_citation_of_an_archived_entry_points_where_the_entry_lands() {
+    let m = Mapping::default();
+    let note = "Fixed: docs/trackers/ledgers/bugs/archive/x.md, done: docs/trackers/streams/recon/archive/y.md, live: docs/trackers/ledgers/bugs/z.md\n";
+    let tf = files(&[
+        ("docs/boxes/recon/recon/readme.md", &readme("Recon")),
+        ("docs/note.md", note),
+    ]);
+    let mut i = input(
+        &m,
+        vec![old(
+            "ledgers",
+            "bugs",
+            &["readme.md", "archive/x.md", "z.md"],
+            Some(&readme("Bugs")),
+        )],
+        &tf,
+    );
+    i.moved = pairs(&[("docs/trackers/streams/recon", "docs/boxes/recon/recon")]);
+    let plan = plan_relayout(&i);
+    assert_eq!(plan.problems, Vec::<String>::new());
+    let rewritten = plan
+        .rewrites
+        .iter()
+        .find(|r| r.path == "docs/note.md")
+        .unwrap_or_else(|| panic!("{:?}", plan.rewrites));
+    assert_eq!(
+        rewritten.text,
+        "Fixed: docs/boxes/bugs/bugs/x.md, done: docs/boxes/recon/recon/y.md, live: docs/boxes/bugs/bugs/z.md\n"
+    );
+    assert_eq!(rewritten.count, 3);
+    assert_eq!(
+        rewrite_citations(
+            &rewritten.text,
+            &pairs(&[
+                ("docs/trackers/ledgers/bugs", "docs/boxes/bugs/bugs"),
+                ("docs/trackers/ledgers/bugs/archive", "docs/boxes/bugs/bugs"),
+            ]),
+            &[]
+        ),
+        (rewritten.text.clone(), 0)
+    );
+}

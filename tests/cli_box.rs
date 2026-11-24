@@ -10455,7 +10455,7 @@ fn old_layout_repo() -> Fixture {
     put(
         &fx,
         "docs/notes.md",
-        "See docs/trackers/ledgers/bugs/2026-11-10-x.md and the stream docs/trackers/streams/recon.\n",
+        "See docs/trackers/ledgers/bugs/2026-11-10-x.md and the stream docs/trackers/streams/recon.\nThe fixed one: docs/trackers/ledgers/bugs/archive/2026-11-01-old.md\n",
     );
     git(&fx.root, &["add", "-A"]);
     git(&fx.root, &["commit", "-q", "-m", "first"]);
@@ -10538,7 +10538,7 @@ fn migrate_dry_run_writes_nothing_and_lists_every_move() {
         "box docs/boxes/bugs/readme.md",
         "box docs/boxes/recon/readme.md",
         "verbs .codescout/box/scripts/bugs -> .codescout/box/scripts/bugs/bugs",
-        "rewrite docs/notes.md: 2 citation(s)",
+        "rewrite docs/notes.md: 3 citation(s)",
     ] {
         assert!(lines.contains(&want), "missing {want:?}:\n{stdout}");
     }
@@ -10555,6 +10555,11 @@ fn migrate_dry_run_writes_nothing_and_lists_every_move() {
     );
     assert_eq!(tree_bytes(&fx), before, "the dry run wrote nothing");
     assert_eq!(status_lines(&fx), status, "git status is unchanged");
+    // `tree_bytes` leaves the lock's files out: a dry run takes no lock, so it makes none.
+    assert!(
+        !fx.root.join(".codescout/write.lock").exists(),
+        "the dry run took the lock"
+    );
 }
 
 // mutation: move with a plain rename (no `R` in git status), drop a file, leave the readme without
@@ -10599,7 +10604,7 @@ fn migrate_apply_moves_with_git_mv_and_keeps_entry_counts() {
     let notes = std::fs::read_to_string(fx.root.join("docs/notes.md")).unwrap();
     assert_eq!(
         notes,
-        "See docs/boxes/bugs/bugs/2026-11-10-x.md and the stream docs/boxes/recon/recon.\n"
+        "See docs/boxes/bugs/bugs/2026-11-10-x.md and the stream docs/boxes/recon/recon.\nThe fixed one: docs/boxes/bugs/bugs/2026-11-01-old.md\n"
     );
     for key in ["bugs", "recon"] {
         let out = boxed(&fx, &[key, "check"]);
@@ -10816,18 +10821,28 @@ fn an_untracked_file_in_an_old_collection_moves_and_is_listed_by_hand() {
     let stdout = text(&out.stdout);
     assert_eq!(out.status.code(), Some(0), "{stdout}");
     assert!(
-        stdout
-            .lines()
-            .any(|l| l.starts_with("by hand docs/boxes/bugs/bugs/2026-11-20-draft.md: untracked")),
+        stdout.lines().any(|l| l
+            == "by hand docs/boxes/bugs/bugs/2026-11-20-draft.md: untracked; it moves with its folder, and the commit line adds it"),
         "{stdout}"
     );
     let out = boxed(&fx, &["migrate", "--apply"]);
-    assert_eq!(out.status.code(), Some(0), "{}", text(&out.stdout));
+    let stdout = text(&out.stdout);
+    assert_eq!(out.status.code(), Some(0), "{stdout}");
     assert!(fx
         .root
         .join("docs/boxes/bugs/bugs/2026-11-20-draft.md")
         .is_file());
     assert!(!fx.root.join("docs/trackers/ledgers/bugs").exists());
+    // What the line said: the printed commit line adds it.
+    run_commit_line(&fx, &stdout);
+    assert_eq!(
+        git(
+            &fx.root,
+            &["ls-files", "docs/boxes/bugs/bugs/2026-11-20-draft.md"]
+        ),
+        "docs/boxes/bugs/bugs/2026-11-20-draft.md"
+    );
+    assert_eq!(status_lines(&fx), Vec::<String>::new());
 }
 
 // mutation: print text under --json, or leave a list out of the object.
@@ -10966,4 +10981,237 @@ fn a_mapping_that_does_not_parse_lists_every_problem_and_writes_nothing() {
     assert!(stdout.contains("\"Q\""), "{stdout}");
     assert!(stdout.contains("listed 2 times"), "{stdout}");
     assert_eq!(tree_bytes(&fx), before);
+}
+
+// mutation: let a reserved box name or a collection the mapping invents through to the apply.
+#[test]
+fn a_mapping_with_a_reserved_box_or_a_missing_collection_is_refused_with_every_problem() {
+    let fx = old_layout_repo();
+    let path = fx.state.path().join("reserved.json");
+    std::fs::write(
+        &path,
+        "{\"boxes\": {\"migrate\": [\"bugs\"], \"new\": [\"recon\"], \"quality\": [\"nope\"]}}",
+    )
+    .unwrap();
+    let want = [
+        "the box name \"migrate\" is reserved",
+        "the box name \"new\" is reserved",
+        "the mapping puts nope in quality, and no collection nope exists",
+    ];
+    let out = boxed(&fx, &["migrate", "--mapping", path.to_str().unwrap()]);
+    let stdout = text(&out.stdout);
+    assert_eq!(
+        out.status.code(),
+        Some(0),
+        "the dry run lists them: {stdout}"
+    );
+    for w in want {
+        assert!(
+            stdout
+                .lines()
+                .any(|l| l.starts_with("problem: ") && l.contains(w)),
+            "{w}: {stdout}"
+        );
+    }
+    let before = tree_bytes(&fx);
+    let out = boxed(
+        &fx,
+        &["migrate", "--mapping", path.to_str().unwrap(), "--apply"],
+    );
+    let stdout = text(&out.stdout);
+    assert_eq!(out.status.code(), Some(2), "{stdout}");
+    assert!(
+        stdout.starts_with("NOT DONE — the plan holds 3 problem(s)"),
+        "{stdout}"
+    );
+    for w in want {
+        assert!(stdout.contains(w), "{w}: {stdout}");
+    }
+    assert_eq!(tree_bytes(&fx), before, "nothing written");
+}
+
+/// Set the permission bits of `path`.
+fn set_mode(path: &std::path::Path, mode: u32) {
+    use std::os::unix::fs::PermissionsExt;
+    std::fs::set_permissions(path, std::fs::Permissions::from_mode(mode)).unwrap();
+}
+
+/// Whether a folder made read-only still takes a new file (the superuser's case): then a read-only
+/// folder cannot stop a run.
+fn read_only_is_ignored(dir: &std::path::Path) -> bool {
+    let probe = dir.join(".probe");
+    let ignored = std::fs::write(&probe, "").is_ok();
+    let _ = std::fs::remove_file(&probe);
+    ignored
+}
+
+/// [`old_layout_repo`] with an untracked state folder for `bugs`.
+fn old_layout_repo_with_state() -> Fixture {
+    let fx = old_layout_repo();
+    put(&fx, ".codescout/box/state/bugs/s.json", "{}\n");
+    fx
+}
+
+/// The tree of `HEAD`, every file with its bytes, and the status lines.
+type Migrated = (String, Vec<(String, Vec<u8>)>, Vec<String>);
+
+/// What a migration leaves once its commit line ran.
+fn migrated(fx: &Fixture) -> Migrated {
+    (
+        git(&fx.root, &["rev-parse", "HEAD^{tree}"]),
+        tree_bytes(fx),
+        status_lines(fx),
+    )
+}
+
+// A run that fails after a stage (a read-only folder stops it) is finished by `--apply` run again
+// through the CLI and its guard, and the end, once the printed commit line ran, is the end of one
+// whole run: the same `HEAD` tree, the same files with the same bytes, the same status.
+// Stops: after the texts (the scripts folder refuses the staging folder), inside the verb folders
+// (the scripts folder staged, the state folder refused), and inside the collection folders (the
+// lifecycle folder refuses the folder move, after the archived entries moved up inside the old
+// folder).
+// mutation: count the files the stopped run wrote as uncommitted changes of someone else, leave a
+// path the first run moved out of the rerun's commit line, or move the folder before its archived
+// entries.
+#[test]
+fn a_stopped_apply_is_finished_by_a_rerun_through_the_cli() {
+    let whole = old_layout_repo_with_state();
+    let out = boxed(&whole, &["migrate", "--apply"]);
+    let stdout = text(&out.stdout);
+    assert_eq!(out.status.code(), Some(0), "{stdout}");
+    run_commit_line(&whole, &stdout);
+    let want = migrated(&whole);
+
+    for (stop, folder) in [
+        ("texts", ".codescout/box/scripts"),
+        ("verbs", ".codescout/box/state"),
+        ("folders", "docs/trackers/ledgers"),
+    ] {
+        let fx = old_layout_repo_with_state();
+        let dir = fx.root.join(folder);
+        set_mode(&dir, 0o555);
+        if read_only_is_ignored(&dir) {
+            set_mode(&dir, 0o755);
+            eprintln!("skipped: a read-only folder does not stop this user");
+            return;
+        }
+        let out = boxed(&fx, &["migrate", "--apply"]);
+        set_mode(&dir, 0o755);
+        let stdout = text(&out.stdout);
+        assert_eq!(out.status.code(), Some(1), "{stop}: {stdout}");
+        assert!(stdout.starts_with("failed: "), "{stop}: {stdout}");
+        assert!(
+            stdout.contains("run codescout box migrate --apply again"),
+            "{stop}: {stdout}"
+        );
+        match stop {
+            "verbs" => assert!(
+                fx.root
+                    .join(".codescout/box/scripts/.migrating/bugs/bugs/dupes.py")
+                    .is_file(),
+                "the scripts folder is staged"
+            ),
+            "folders" => {
+                assert!(
+                    fx.root
+                        .join("docs/trackers/ledgers/bugs/2026-11-01-old.md")
+                        .is_file(),
+                    "the archived entry moved up before the folder"
+                );
+                assert!(!fx.root.join("docs/trackers/ledgers/bugs/archive").exists());
+            }
+            _ => {}
+        }
+        let out = boxed(&fx, &["migrate", "--apply"]);
+        let stdout = text(&out.stdout);
+        assert_eq!(out.status.code(), Some(0), "{stop} rerun: {stdout}");
+        run_commit_line(&fx, &stdout);
+        assert_eq!(migrated(&fx), want, "{stop}");
+        let out = boxed(&fx, &["migrate"]);
+        assert_eq!(
+            text(&out.stdout).lines().last(),
+            Some("nothing to migrate"),
+            "{stop}"
+        );
+    }
+}
+
+// The state a stop between a folder move and the move of its archived entries left when the folder
+// moved first: the entries sit in `archive/` under a box, where no loader reads them. A run moves
+// them up.
+// mutation: say `nothing to migrate` over a leftover `archive/` folder of a box.
+#[test]
+fn an_entry_left_in_an_archive_folder_of_a_box_is_moved_up() {
+    let fx = old_layout_repo();
+    let out = boxed(&fx, &["migrate", "--apply"]);
+    let stdout = text(&out.stdout);
+    assert_eq!(out.status.code(), Some(0), "{stdout}");
+    run_commit_line(&fx, &stdout);
+    std::fs::create_dir_all(fx.root.join("docs/boxes/bugs/bugs/archive")).unwrap();
+    git(
+        &fx.root,
+        &[
+            "mv",
+            "docs/boxes/bugs/bugs/2026-11-01-old.md",
+            "docs/boxes/bugs/bugs/archive/2026-11-01-old.md",
+        ],
+    );
+    git(&fx.root, &["commit", "-q", "-m", "a stop"]);
+
+    let out = boxed(&fx, &["migrate"]);
+    let stdout = text(&out.stdout);
+    assert_eq!(out.status.code(), Some(0), "{stdout}");
+    assert!(
+        stdout
+            .lines()
+            .any(|l| l == "move docs/boxes/bugs/bugs/archive -> docs/boxes/bugs/bugs (1 file(s))"),
+        "{stdout}"
+    );
+    let out = boxed(&fx, &["migrate", "--apply"]);
+    let stdout = text(&out.stdout);
+    assert_eq!(out.status.code(), Some(0), "{stdout}");
+    assert!(fx
+        .root
+        .join("docs/boxes/bugs/bugs/2026-11-01-old.md")
+        .is_file());
+    assert!(!fx.root.join("docs/boxes/bugs/bugs/archive").exists());
+    run_commit_line(&fx, &stdout);
+    assert_eq!(status_lines(&fx), Vec::<String>::new());
+    let out = boxed(&fx, &["migrate"]);
+    assert_eq!(text(&out.stdout).lines().last(), Some("nothing to migrate"));
+}
+
+// After the migration a file that is not UTF-8 still cites an old path: the run has nothing to
+// move, and says so after the by-hand line, which it does not hide.
+// mutation: print `nothing to migrate` alone while a by-hand item stands.
+#[test]
+fn nothing_to_migrate_still_prints_the_by_hand_items() {
+    let fx = old_layout_repo();
+    let out = boxed(&fx, &["migrate", "--apply"]);
+    let stdout = text(&out.stdout);
+    assert_eq!(out.status.code(), Some(0), "{stdout}");
+    run_commit_line(&fx, &stdout);
+    std::fs::write(
+        fx.root.join("docs/latin1.md"),
+        b"caf\xe9 docs/trackers/ledgers/bugs/2026-11-10-x.md\n",
+    )
+    .unwrap();
+    git(&fx.root, &["add", "-A"]);
+    git(&fx.root, &["commit", "-q", "-m", "latin1"]);
+    let out = boxed(&fx, &["migrate"]);
+    let stdout = text(&out.stdout);
+    assert_eq!(out.status.code(), Some(0), "{stdout}");
+    let lines: Vec<&str> = stdout.lines().collect();
+    assert!(
+        lines
+            .iter()
+            .any(|l| l.starts_with("by hand docs/latin1.md: not UTF-8")),
+        "{stdout}"
+    );
+    assert_eq!(
+        lines.last(),
+        Some(&"nothing to migrate except the 1 by-hand item(s) above"),
+        "{stdout}"
+    );
 }

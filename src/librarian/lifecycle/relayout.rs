@@ -400,6 +400,17 @@ pub fn plan_relayout(input: &RelayoutInput) -> RelayoutPlan {
             .filter(|(old, _)| !input.old.iter().any(|o| o.dir == *old))
             .cloned(),
     );
+    // An archived entry lands in its collection folder, not in an `archive/` below it: a citation
+    // of `<old>/archive/x.md` becomes `<new>/x.md`, for each collection folder pair (the verb pairs
+    // have no archive).
+    let archives: Vec<(String, String)> = paths
+        .iter()
+        .filter(|(old, _)| old.starts_with(&format!("{}/", super::layout::TRACKERS_DIR)))
+        .map(|(old, new)| (format!("{old}/archive"), new.clone()))
+        .collect();
+    paths.extend(archives);
+    // The longest old folder first, so `map_path` (first match) agrees with the rewriter (longest).
+    paths.sort_by(|a, b| b.0.len().cmp(&a.0.len()).then_with(|| a.cmp(b)));
     let rewriter = Rewriter::new(&paths, &plan.keys);
     let new_path_of = |path: &str| -> String {
         if let Some(to) = moved_to.get(path) {
