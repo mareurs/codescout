@@ -216,7 +216,9 @@ failed text write records no row. A ledger (it declares `entry_prefix` or an aug
 a `kind: tracker` document with two or more `## F-3 — …` entry headings) and a collection
 index (`kind: collection`) keep the row only, and so does a document that code or a harness
 reads by content (a file under a dot directory, a page of an mdBook, a root `CLAUDE.md` or
-`AGENTS.md`, a file that an `include_str!` names).
+`AGENTS.md`, a file that an `include_str!` names). A checkout that reads the derived index
+writes the event as text into any home document; the old catalog writes text only into a
+document with `single_writer: true`.
 
 Body forensics: on a checkout that has not opted in, every body write records a
 `field_patch` event (`prev_bytes`, `new_bytes`, `edits_count`, `mode`, `forced`,

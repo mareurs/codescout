@@ -87,7 +87,9 @@ collection index. A ledger declares `entry_prefix` or an augmentation
 (`expects_augmentation`, as a flat tracker does), or is a `kind: tracker` document with two
 or more entry headings of the shape `## F-3 — title`; a collection index has
 `kind: collection`. A box entry, a bug file and a spec are homes, and the `single_writer`
-flag is not read. A live `event create` also writes no section into a document that code or
+flag is not read on a checkout that reads the derived index. The old catalog writes the text
+only into a document with `single_writer: true`, and skips any other with
+`not a single-writer document`. A live `event create` also writes no section into a document that code or
 a harness reads by its content: a file under a dot directory (`.codescout/`, `.github/`), a
 page of an mdBook, a root `CLAUDE.md` or `AGENTS.md`, a file that an `include_str!` of a
 Rust file of the checkout names. The row is recorded all the same. The
@@ -116,6 +118,7 @@ skips with `the document has no row`,
 `not a single-writer document: a ledger`,
 `not a single-writer document: a collection index`,
 `not a single-writer document: frontmatter does not parse`,
+`not a single-writer document` (the old catalog, no flag),
 `the document is read by code or a harness, so no event section is written into it`,
 `document unreadable: <why>` or `kind has no text twin`. It also skips with
 `target not nameable: <why>`. `link` skips with

@@ -415,10 +415,10 @@ pub(super) fn read_by_a_program_refusal(
         .then_some(crate::librarian::catalog::event_text::TWIN_READ_BY_PROGRAM)
 }
 
-/// The document at the write target when it is a home for this event kind (any document but a
-/// ledger or a collection index, and not one that code or a harness reads by content; the
-/// `single_writer` flag is not read), or the reason it takes no
-/// text twin. A document whose file cannot be read has its own reason, which names the cause by the
+/// The document at the write target when it takes a text twin of this event kind on the old
+/// catalog's arm: a home (any document but a ledger or a collection index, and not one that code
+/// or a harness reads by content) whose frontmatter has `single_writer: true`; or the reason it
+/// takes no text twin. A document whose file cannot be read has its own reason, which names the cause by the
 /// document's label and never by its path. The rules about the kind and the document's text are
 /// `event_text::twin_home_refusal`'s, shared with the cutover.
 fn single_writer_target(
@@ -449,10 +449,21 @@ fn single_writer_target(
                 ));
             }
         };
-    match crate::librarian::catalog::event_text::twin_home_refusal(&text, kind) {
-        Some(reason) => Err(reason.to_string()),
-        None => Ok(TwinDocument { path, text }),
+    if let Some(reason) = crate::librarian::catalog::event_text::twin_home_refusal(&text, kind) {
+        return Err(reason.to_string());
     }
+    // The old catalog's arm writes a text twin only into a single-writer document, as it did
+    // before E7a. Any home document takes one on the derived arm and in the cutover (R3); a file
+    // that this arm leaves alone keeps its mtime, which the old catalog's freshness reads. This
+    // arm goes with the old catalog in E7c: delete this condition then.
+    let single_writer = matches!(
+        crate::librarian::frontmatter::parse(&text),
+        Ok((Some(fm), _)) if fm.extra.get("single_writer") == Some(&serde_json::Value::Bool(true))
+    );
+    if !single_writer {
+        return Err("not a single-writer document".to_string());
+    }
+    Ok(TwinDocument { path, text })
 }
 
 /// The grammar form of each `also_mutates` id, or the reason the twin is skipped: a target that
@@ -1377,10 +1388,11 @@ pub(crate) mod tests {
         );
     }
 
-    /// E7a R3: the flag is not read. A spec created without it, a document with a false or a
-    /// string flag, one with no frontmatter and a box entry each get the section and the row.
+    /// The old catalog's arm reads the flag (the derived arm and the cutover do not, E7a R3): a
+    /// document with no flag, a false or a string flag, no frontmatter, or a box entry gets the row
+    /// and no section, as on the arm before E7a. E7c removes this arm.
     #[tokio::test]
-    async fn a_note_on_a_document_without_the_flag_gets_a_section_and_a_row() {
+    async fn a_note_on_a_document_that_is_not_flagged_gets_the_row_and_no_section() {
         for (label, text) in [
             ("no flag", "---\nkind: spec\n---\n\n# Plain\n"),
             ("flag false", "---\nsingle_writer: false\n---\n\n# Plain\n"),
@@ -1396,10 +1408,11 @@ pub(crate) mod tests {
         ] {
             let (_tmp, ctx, path) = twin_fixture(text);
             let r = note(&ctx, "d0c1000000000000", "a thought").await.unwrap();
-            assert_eq!(r["text_twin"], "written", "{label}");
-            let written = std::fs::read_to_string(&path).unwrap();
-            assert!(written.starts_with(text.trim_end()), "{label}: {written}");
-            assert_eq!(parse_event_sections(&written).len(), 1, "{label}");
+            assert_eq!(
+                r["text_twin"], "skipped: not a single-writer document",
+                "{label}"
+            );
+            assert_eq!(std::fs::read_to_string(&path).unwrap(), text, "{label}");
             assert_eq!(event_rows(&ctx, "d0c1000000000000"), 1, "{label}");
         }
     }
@@ -1439,7 +1452,7 @@ pub(crate) mod tests {
     #[tokio::test]
     async fn a_document_a_harness_reads_gets_the_row_and_no_section() {
         const SKIPPED: &str = "skipped: the document is read by code or a harness, so no event section is written into it";
-        let text = "# Page\n\nbody\n";
+        let text = "---\nsingle_writer: true\n---\n\n# Page\n\nbody\n";
         for (rel, read_by_program) in [
             ("CLAUDE.md", true),
             ("AGENTS.md", true),
@@ -1479,7 +1492,7 @@ pub(crate) mod tests {
     /// file no macro names takes one.
     #[tokio::test]
     async fn a_file_an_include_str_names_gets_the_row_and_no_section() {
-        let text = "# Guide\n\nbody\n";
+        let text = "---\nsingle_writer: true\n---\n\n# Guide\n\nbody\n";
         for (rel, embedded) in [
             ("src/prompts/guides/embedded.md", true),
             ("src/prompts/guides/free.md", false),
@@ -1516,6 +1529,38 @@ pub(crate) mod tests {
                 assert_eq!(r["text_twin"], "written", "{rel}");
             }
         }
+    }
+
+    /// The old catalog writes a text twin only into a single-writer document. A tracker with no
+    /// flag takes the rows alone: its file keeps its bytes and its mtime, so a review leaves it
+    /// fresh (a twin written after the review would make the file newer than the review).
+    #[tokio::test]
+    async fn a_document_that_is_not_single_writer_keeps_its_file_and_stays_fresh() {
+        let text = "---\nkind: tracker\nstatus: draft\n---\n\n# Tracker\n\nbody\n";
+        let (_tmp, ctx, path) = twin_fixture(text);
+        let mtime = std::fs::metadata(&path).unwrap().modified().unwrap();
+        for (kind, payload) in [
+            ("note", json!({"text": "a thought"})),
+            ("reviewed", json!({})),
+        ] {
+            let r = call(
+                &ctx,
+                json!({"artifact_id": "d0c1000000000000", "kind": kind, "payload": payload}),
+            )
+            .await
+            .unwrap();
+            assert_eq!(
+                r["text_twin"], "skipped: not a single-writer document",
+                "{kind}: {r}"
+            );
+        }
+        assert_eq!(event_rows(&ctx, "d0c1000000000000"), 2);
+        assert_eq!(std::fs::read_to_string(&path).unwrap(), text);
+        assert_eq!(std::fs::metadata(&path).unwrap().modified().unwrap(), mtime);
+        let got = crate::librarian::tools::get::call(&ctx, json!({"id": "d0c1000000000000"}))
+            .await
+            .unwrap();
+        assert_eq!(got["freshness"], "fresh", "{got}");
     }
 
     /// A target that has no row is not a document the twin could judge, and the reason says so: it
