@@ -89,3 +89,20 @@ Run on 2026-11-24 against a debug build of branch `scribe-fork` at `67c51fea8`: 
 - **Cost, one sample each.** Inline A and B: 0.20 to 0.23 USD, 12 to 18 turns, 30 to 35 s. F: 0.249 USD, 13 turns, 28 s. The fork costs about 0.03 USD more here. The gap is a single sample.
 
 **Reading.** Under the plan's rule (two or more runs fail on the trigger), the slice line is the cause. The guide and the fork contract work. The operator chose approach A2 on this evidence: a hook on the box-write call replaces the slice line (Approaches). Not tested: whether stronger slice wording alone triggers a fork, and whether an agent forks in a longer task where a finding costs more calls.
+
+## Result — hook
+
+Run on 2026-11-24: the hook of branch `scribe-hook` in claude-plugins (commits `c8f7be5`, `51d94a6`), loaded through `--settings` into headless `claude -p` sessions (`tests/acceptance/scribe-fork/run.sh`, `SCRIBE_HOOK` set), against the debug build of branch `scribe-fork` without the slice line. Scratch repository per run, `CLAUDE_CODE_FORK_SUBAGENT=1`, only the built codescout as MCP server. The task prompt never names the scribe.
+
+| Scenario | Runs | Main-agent refusals | Forks | Cost, turns (inline, no hook) |
+|---|---|---|---|---|
+| B (close a fixed bug, file a defect) | 3 | 3 of 3 | **0** | 0.33 to 0.37 USD, 18 to 21 (0.20 to 0.23, 12 to 18) |
+| A (file one defect) | 3 | 3 of 3 | 0 | 0.27 to 0.32 USD, 21 to 26 (0.21, 16 to 18) |
+| F (forced to follow `get_guide('scribe')`) | 1 | 0 | 1 | 0.32 USD |
+
+- **The trigger fires.** The refusal reached the agent in every main-agent run (six of six). The agent saw the recipe at the moment of the edit.
+- **The exit is taken every time.** All six agents repeated the same call and it passed. That includes scenario B, where the work is a close plus a filing, which the guide's own threshold says to fork. Agent reasoning is redacted in the stream, so the reason is not observed. The cost of a fork is a new brief, and a repeat costs nothing, so a repeat is the cheapest reading of the message.
+- **The scribe is never refused (live).** In F the fork made 13 `codescout box` calls and none was refused. The parent made no box write of its own. The fork's three commits list box paths only. This closes Review Focus 1 of the plan.
+- **The hook costs about 0.06 to 0.13 USD per run here** (the refusal, then the repeated call with its body). One sample each, and the baseline runs used another harness setup, so read this as an order of magnitude.
+
+**Reading.** Under the plan's rule (scenario B needs at least 2 of 3 forks), the hook as built does not pass. The detection and the fork exemption work. The "repeat this call" exit defeats the purpose for the verbs that are complex by definition. The next move is a design change, not a retry. Candidates, untested: (1) refuse `close`, `edit`, `promote`, `supersede`, `end`, `now` and `reaffirm` on every main-agent call and keep the single repeat exit for `add` alone, with a stand-down after three refusals as `pre-tool-guard.mjs` does; (2) keep the exit and measure whether a message that quotes the guide's threshold changes the choice. Option 1 follows the earlier finding of this repository that a refusal teaches and advice does not, but it removes the agent's judgment for those verbs.
