@@ -14,20 +14,20 @@ expects_augmentation: docs/augmentations/docs-trackers-codescout-usage-frictions
 # Codescout Usage Frictions — U-N Log
 
 Observed tool-misuse violations. Each U-N is allocated by the Pika at scan
-time. Format from `~/.claude/buddy/skills/codescout-pika/SKILL.md` § Tracker
-Format. Backing rows live in `.codescout/usage.db::pika_observations`.
+time. Format: the buddy plugin's `codescout-pika` skill, `SKILL.md` § Tracker
+Format (`../claude-plugins/buddy/skills/codescout-pika/SKILL.md`). Backing rows
+live in `.codescout/usage.db::pika_observations`. A friction a session hits
+itself goes to the frictions box instead (`codescout box frictions note`).
 
-**Archive policy:** entries with terminal status (`fixed-shipped` to master,
-`wontfix`, `by-design`, `substrate-caught`) graduate to
+**Archive policy:** entries with terminal status (`fixed-shipped`, `wontfix`,
+`by-design`, `substrate-caught`) graduate to
 `docs/trackers/archive/codescout-usage-frictions-<YYYY>-q<n>.md` on the
-quarterly archive pass. The active list keeps only currently-open items
-plus closures still awaiting master cherry-pick. See
-[`docs/trackers/archive/archive-cadence-policy-2026-11-24.md`](archive-cadence-policy-2026-11-24.md).
+quarterly archive pass; a fix verified on `experiments` is terminal. The active
+list keeps the open items. See
+[`docs/trackers/archive/archive-cadence-policy-2026-11-24.md`](archive/archive-cadence-policy-2026-11-24.md).
 
-**Archived to 2026 Q2** (pilot pass, 2026-05-24): U-4, U-9, U-16. See
+**Archived to 2026 Q2:** U-1, U-2, U-3, U-4, U-5, U-6, U-7, U-8, U-9, U-10, U-11, U-14, U-15, U-16, U-17, U-19, U-20, U-21, U-22, U-23, U-24, U-25, U-26, U-27, U-30, U-31, U-33, U-35, U-36, U-39, U-42, U-43, U-44, U-45, in
 [`archive/codescout-usage-frictions-2026-q2.md`](archive/codescout-usage-frictions-2026-q2.md).
-
-**Archived to 2026 Q2** (second pass, 2026-11-02): U-1, U-2, U-3, U-5, U-6, U-7, U-8, U-10, U-11, U-14, U-15, U-17, U-19, U-20, U-21, U-22, U-23, U-24, U-25, U-26, U-27, U-30, U-31, U-33, U-35, U-36, U-39, U-42, U-43, U-44, U-45. Closed or verified fixed on `experiments`; the pass did not wait for master.
 
 ---
 ### U-12 — Recon SKILL body inline-pasted instead of lazy-loaded
@@ -1019,10 +1019,4 @@ anchoring commit
   counts ids the body claims.
 
   `edit_file` is refused here — the ledger declares `entry_prefix`.
-
-  ADDED 2026-09-10. `docs/TAXONOMY.md` had prescribed this exact call, naming this
-  exact anchor, since before the heading existed — so the documented one-call path
-  degraded silently to reserve-only. Found while fixing the same defect in the H-N
-  ledger; 2 of the 6 trackers TAXONOMY names with a concrete artifact id were
-  affected, the other 4 already had the heading.
 -->
