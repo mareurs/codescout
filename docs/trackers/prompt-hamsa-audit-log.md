@@ -9,7 +9,7 @@ tags:
 - audit
 entry_prefix: A
 expects_augmentation: docs/augmentations/docs-trackers-prompt-hamsa-audit-log.yaml
-entry_high_water_A: 54
+entry_high_water_A: 55
 ---
 
 # Prompt Hamsa — Audit Log
@@ -90,6 +90,18 @@ Audit IDs are `A-N`, monotonic, never reused.
 | A-52 | 2026-11-20 | `src/prompts/source.md` (server_instructions slice, line 3) and its snapshot | Line 3 said subagents inherit the rules; law 6 and subagent-guidance.mjs:3-6 say they do not | Delete line 3 (45 B); regenerate the snapshot; commit d795c02cb | The share of subagent briefs that name the guides and the Iron Laws does not fall (N >= 10, model pinned) | medium for the contradiction; behaviour unmeasured (N=0) |  |
 | A-53 | 2026-11-20 | `src/prompts/guides/*.md`, `source.md`, `system-prompt.md` against `project.toml:17` (doc_over_mcp = false) | Since 744c9a513 doc is not advertised here, but the guides still teach doc(...) as a tool call (61 matches in guides, 2 in source.md) | None yet; render by capability, one door form, or leave the default case | A move that makes the text match the advertised tools lowers failed or misrouted doc calls (N >= 10) | medium for the mismatch; agent failure unmeasured (N=0) |  |
 | A-54 | 2026-11-21 | `.codescout/system-prompt.md` (Project Rules), injected verbatim into subagents by the SubagentStart hook | Two bullets address the main session (live-binary refresh needing `/mcp`; 30-minute wake limit); subagents cannot run `/mcp` and get no end wake | Delete both; re-hash this path only in the anchors of three memories; commit 2acea844a | Subagent behaviour unchanged; no new failure pattern in subagent transcripts (UNVERIFIED, N=0) | low (N=0) |  |
+## A-55 — Whole prompt surface: cut known-concept prose, scripts, history and copies in stages
+
+**Valid:** dated 2026-11-24
+
+**Symptom:** operator wants the surface cut hard and the model left freer; no failing output, so every cut is a deletion carrying the H12 burden.
+
+**Baseline (usage.db, 14 days to bf44412a9, MCP calls ≥20):** run_command 48,638 calls 1.92% err; read_file 27,824 4.22%; grep 21,565 0.44%; edit_file 12,333 8.68%; symbols 11,569 0.54%; edit_code 4,607 6.12%; doc 4,006 4.29%; create_file 2,813 3.70%; memory 554 5.60%. Query: `SELECT tool_name, COUNT(*), 100.0*SUM(outcome!='success')/COUNT(*), 100.0*SUM(output_json LIKE '%param_aliases%')/COUNT(*) FROM tool_calls WHERE called_at >= datetime('now','-14 days') AND tool_name NOT LIKE 'call:%' GROUP BY 1`.
+
+**Stage 1 savings (bytes):** onboarding slice −1,239; stored system-prompt draft −170; dispatch text ≈ −1.1 KB; progressive-disclosure guide −945; tools/list ≈ −490 chars (<1% of ~54K). Value was correctness, not size.
+
+**Eval status:** absent for stage 1 (N=0, unverified); stage 2 pairs the A/B arms above.
+
 ## Protocol — subtract-and-measure (P-1..P-8)
 
 Codified 2026-07-07 (fable-tuning FT-11) from what A-1..A-14 actually validated. Binding for any change to a codescout prompt surface (the three `source.md`-derived surfaces, `builders.rs`, guides, CLAUDE.md, companion hook text). Worked example: A-14; reusable template: `prompt-engineering/scenarios/fable-tidying/`. P-3's base-arm-first rule is promoted to cross-repo craft as **prompt-hamsa Heuristic 12** (claude-plugins:`5202cca`, 2026-07-07) — the skill now demands it on every snippet-addition audit, in any repo. **P-2a's observable table is cross-repo too, and for a sharper reason: the failure that produced it happened in `claude-plugins`, outside this protocol's stated binding.** A gate only works where the form is filled in, so the table travels with the pre-registration rather than with this repo — mirrored at `claude-plugins:docs/templates/eval-pre-registration.md`.
