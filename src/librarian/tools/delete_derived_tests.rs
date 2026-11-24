@@ -874,3 +874,37 @@ async fn delete_of_a_gone_document_with_no_row_refuses_and_writes_nothing() {
     assert_eq!(catalog_snapshot(&ctx, &root), before, "nothing is written");
     assert!(root.join(BETA).exists());
 }
+
+/// E6b final review m-C: the retry the failed-catalog-delete text names reaches the row. An
+/// uncommitted document whose file is gone and whose row is still at its path (the state a delete
+/// whose catalog write failed leaves): a retry by key is refused, because the index no longer lists
+/// the file and git never held it, while a retry by the row's hex id drops the row.
+// mutation: answer `Write(refusal)` for a hex id in `resolve_for_delete` (no `Gone` by hex).
+#[tokio::test]
+async fn an_uncommitted_document_whose_file_is_gone_is_reached_by_its_row_id() {
+    let beta = spec_text("Beta");
+    let (_tmp, root) = opted_in(&[(BETA, beta.as_str())]);
+    std::fs::write(root.join(ALPHA), spec_text("Alpha")).unwrap();
+    let ctx = derived_ctx(plain(&root), &[row(&root, ALPHA), row(&root, BETA)]);
+    let seen = delete(&ctx, "alpha", false).await.unwrap();
+    assert_eq!(
+        seen["old_catalog_row"],
+        json!(true),
+        "precondition: the index holds the uncommitted file and its row: {seen}"
+    );
+    std::fs::remove_file(root.join(ALPHA)).unwrap();
+    let a = id_at(&root, ALPHA);
+
+    let by_key = refusal(delete(&ctx, "alpha", true).await);
+    assert!(!by_key.contains(&root.display().to_string()), "{by_key}");
+    assert!(
+        old_row(&ctx, &root, ALPHA).is_some(),
+        "a refused retry drops nothing"
+    );
+
+    let out = delete(&ctx, &a, true).await.unwrap();
+    assert_eq!(out["deleted"], json!(true), "{out}");
+    assert_eq!(out["file"], json!("already gone"), "{out}");
+    assert!(old_row(&ctx, &root, ALPHA).is_none(), "the row is dropped");
+    assert!(old_row(&ctx, &root, BETA).is_some());
+}

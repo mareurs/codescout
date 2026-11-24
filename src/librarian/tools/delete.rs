@@ -380,11 +380,11 @@ async fn call_derived(
     let removed_id = {
         let cat = ctx.catalog.lock();
         match old_row::row_id_at(&cat, abs_path)
-            .map_err(|e| file_deleted_but_row_kept(e, rel, None))?
+            .map_err(|e| file_deleted_but_row_kept(e, rel, None, target.key.as_deref()))?
         {
             Some(id) => {
                 artifact::delete(&cat, &id)
-                    .map_err(|e| file_deleted_but_row_kept(e, rel, Some(&id)))?;
+                    .map_err(|e| file_deleted_but_row_kept(e, rel, Some(&id), None))?;
                 Some(id)
             }
             None => None,
@@ -488,23 +488,41 @@ async fn call_gone(
     Ok(out)
 }
 
-/// The derived arm removed the file, and the catalog write that follows failed: the error says the
+/// The derived arm removed the file, and the catalog step that follows failed: the error says the
 /// file is gone, what was not done (the row, `id` where the read named it, and the vectors, which
-/// the vector delete comes after), and what finishes it: a second `delete`, which drops the row of
-/// a document whose file is gone (the stale-row repair, E6b-R25). Names the file by `rel`, never an
-/// absolute path.
-fn file_deleted_but_row_kept(e: anyhow::Error, rel: &str, id: Option<&str>) -> anyhow::Error {
-    let row = match id {
-        Some(id) => format!("The catalog row `{id}` is still there"),
-        None => "A catalog row at this path may still be there".to_string(),
+/// the vector delete comes after), and the retry that finishes it: a second `delete`, which drops
+/// the row of a document whose file is gone (the stale-row repair, E6b-R25). The retry it names is
+/// one that reaches the row: by the row's hex id when the read named it (a key no longer reaches
+/// the row of a file git never held); with no id, by `key` for a committed document, else by the
+/// row's hex id. Names the file by `rel`, never an absolute path.
+fn file_deleted_but_row_kept(
+    e: anyhow::Error,
+    rel: &str,
+    id: Option<&str>,
+    key: Option<&str>,
+) -> anyhow::Error {
+    let state = match (id, key) {
+        (Some(id), _) => format!(
+            "The catalog row `{id}` is still there and the vectors are untouched, because the \
+             catalog write failed. Delete it again by the row's id, \
+             doc(action=\"delete\", id=\"{id}\", force=true): a delete of a document whose file \
+             is gone drops its row."
+        ),
+        (None, Some(key)) => format!(
+            "A catalog row at this path may still be there and the vectors are untouched, because \
+             the catalog read failed. If `{rel}` is committed, delete it again by its key, \
+             doc(action=\"delete\", id=\"{key}\", force=true): a delete of a committed document \
+             whose file is gone drops its row; a row of a document never committed is dropped by \
+             a delete of its hex id."
+        ),
+        (None, None) => "A catalog row at this path may still be there and the vectors are \
+                         untouched, because the catalog read failed. A delete of that row's hex \
+                         id drops it, as a delete of a document whose file is gone does."
+            .to_string(),
     };
     super::LibrarianRecoverableError::with_hint(
         "doc(action=\"delete\") removed the file but not its catalog row",
-        format!(
-            "`{rel}` is deleted. {row} and the vectors are untouched, because the catalog write \
-             failed. Delete it again: a delete of a document whose file is gone drops its row. \
-             Underlying error: {e}"
-        ),
+        format!("`{rel}` is deleted. {state} Underlying error: {e}"),
     )
 }
 
@@ -1565,9 +1583,9 @@ mod tests {
             hint,
             format!(
                 "`docs/trackers/doomed.md` is deleted. The catalog row `{ID}` is still there and \
-                 the vectors are untouched, because the catalog write failed. Delete it again: a \
-                 delete of a document whose file is gone drops its row. Underlying error: \
-                 {underlying}"
+                 the vectors are untouched, because the catalog write failed. Delete it again by \
+                 the row's id, doc(action=\"delete\", id=\"{ID}\", force=true): a delete of a \
+                 document whose file is gone drops its row. Underlying error: {underlying}"
             )
         );
         for gone in ["reindex", "CODESCOUT_DERIVED_WRITES", "is refused"] {
@@ -1581,6 +1599,48 @@ mod tests {
         assert!(!tmp.path().join("docs/trackers/doomed.md").exists());
         drop(blocker);
         assert!(artifact::get(&ctx.catalog.lock(), ID).unwrap().is_some());
+    }
+
+    /// E6b final review m-C: when the catalog read itself failed (no row id known), the text offers
+    /// the retry by key only for a committed document, and names the hex id as what reaches a row
+    /// otherwise, since a key does not reach the row of a file git never held
+    /// (`an_uncommitted_document_whose_file_is_gone_is_reached_by_its_row_id`). It names no absolute
+    /// path and no `reindex`.
+    // mutation: offer "Delete it again" by key unconditionally when the read failed.
+    #[test]
+    fn a_failed_row_read_names_the_retry_that_reaches_the_row() {
+        let rel = "docs/trackers/doomed.md";
+        let text_of = |key: Option<&str>| {
+            let err =
+                super::file_deleted_but_row_kept(anyhow::anyhow!("disk I/O error"), rel, None, key);
+            let rec = err
+                .downcast_ref::<crate::librarian::tools::LibrarianRecoverableError>()
+                .expect("a recoverable error");
+            assert_eq!(
+                rec.message,
+                "doc(action=\"delete\") removed the file but not its catalog row"
+            );
+            rec.hint.clone().unwrap_or_default()
+        };
+        assert_eq!(
+            text_of(Some("doomed")),
+            "`docs/trackers/doomed.md` is deleted. A catalog row at this path may still be there and \
+         the vectors are untouched, because the catalog read failed. If \
+         `docs/trackers/doomed.md` is committed, delete it again by its key, \
+         doc(action=\"delete\", id=\"doomed\", force=true): a delete of a committed document \
+         whose file is gone drops its row; a row of a document never committed is dropped by a \
+         delete of its hex id. Underlying error: disk I/O error"
+        );
+        assert_eq!(
+            text_of(None),
+            "`docs/trackers/doomed.md` is deleted. A catalog row at this path may still be there and \
+         the vectors are untouched, because the catalog read failed. A delete of that row's hex \
+         id drops it, as a delete of a document whose file is gone does. Underlying error: disk \
+         I/O error"
+        );
+        for text in [text_of(Some("doomed")), text_of(None)] {
+            assert!(!text.contains("reindex"), "{text}");
+        }
     }
 
     /// A vector store whose `delete` fails.
