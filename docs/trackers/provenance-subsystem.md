@@ -1129,12 +1129,13 @@ headline has already drifted once from the measurement beneath it. Declared 2026
   [`docs/TAXONOMY.md`](../TAXONOMY.md).
 - **Append via** `doc(action="append_entry", id="<this>", id_prefix="PV",
   entry_collection="items", entry={...}, anchor_heading="## Conventions for this tracker",
-  title=…, body=…)` — assigns the next ID atomically and writes its section.
-  Add narrative below only when a table row is insufficient. **Add a compact defining heading
-  (§ *Defining sections for cited entries*) as soon as anything cites the entry** — that is a
-  citability requirement, not a narrative one: a params row defines no `PV-N` token, so a cited
-  entry with no heading resolves to nothing. Confirm with `librarian(action="doctor")`.
-- **Query via** `artifact(action="get", id="<this>", entry_filter={"type":
+  title=…, body=…)` — assigns the next ID atomically and writes its `PV-N — <title>` section,
+  which is what makes the entry citable. Add narrative below only when a table row is
+  insufficient. **An entry that has only a params row gets a compact defining heading
+  (§ *Defining sections for cited entries*) as soon as anything cites it** — a params row defines
+  no `PV-N` token, so a cited entry with no heading resolves to nothing. Confirm with
+  `librarian(action="doctor")`.
+- **Query via** `doc(action="get", id="<this>", entry_filter={"type":
   {"eq":"decision"}})` — the entry collection is filterable.
 - **`type` vocabulary:** `finding` (settled measurement result) · `gap`
   (measurement not yet run) · `decision` (open question needing a call) ·
