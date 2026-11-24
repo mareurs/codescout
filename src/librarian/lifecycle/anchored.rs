@@ -245,6 +245,16 @@ mod tests {
             "docs/trackers/ledgers/notes/archive/old-one.md",
             &entry_text("open", &["src/a.rs"]),
         );
+        // The positive control: the box loaded, so the empty answer below is the status rule's.
+        write(
+            t.path(),
+            "docs/trackers/ledgers/notes/live-one.md",
+            &entry_text("open", &["src/b.rs"]),
+        );
+        assert_eq!(
+            anchored_at(t.path(), "src/b.rs"),
+            [found("notes", "live-one")]
+        );
         assert_eq!(anchored_at(t.path(), "src/a.rs"), []);
     }
 
