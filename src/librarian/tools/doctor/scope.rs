@@ -176,6 +176,10 @@ pub(super) struct DoctorScope {
     /// [`Self::admit_doc`], and none of the fifteen scans or their direct-call tests gains a
     /// parameter.
     docs: super::DocSource,
+    /// The roots of the report's checkouts whose old-catalog rows are no longer kept (E6b-R20,
+    /// set by [`Self::skip_row_upkeep_under`]): a row of a [`super::Check::is_row_upkeep`] check
+    /// under one is skipped, never admitted and never tallied. Empty on the old path.
+    stopped: Vec<PathBuf>,
 }
 
 impl DoctorScope {
@@ -269,6 +273,7 @@ impl DoctorScope {
                 crate::librarian::tools::managed_roots(ctx),
             ),
             docs: super::DocSource::Old,
+            stopped: Vec::new(),
         })
     }
 
@@ -294,6 +299,22 @@ impl DoctorScope {
         }
         self.docs = docs;
         Ok(())
+    }
+
+    /// Skip, from here on, the rows of the [`super::Check::is_row_upkeep`] checks under `roots`:
+    /// the report's checkouts whose old-catalog rows are no longer kept (E6b-R20). Those checks
+    /// are `not_run` for such a checkout, so [`Self::admit`] answers `false` for such a row before
+    /// any scope tally: a skipped row is not a row the scope refused.
+    pub(super) fn skip_row_upkeep_under(&mut self, roots: Vec<PathBuf>) {
+        self.stopped = roots;
+    }
+
+    /// Whether a row of `check` at `abs_path` is skipped: `check` is a row-upkeep check and the
+    /// row lies under a root of [`Self::skip_row_upkeep_under`].
+    pub(super) fn skips_row_upkeep(&self, check: &str, abs_path: &str) -> bool {
+        !self.stopped.is_empty()
+            && super::Check::from_wire(check).is_some_and(super::Check::is_row_upkeep)
+            && containing_root(&self.stopped, Path::new(abs_path)).is_some()
     }
 
     /// Where scans 25-44 take their documents from (see the field doc).
@@ -427,6 +448,11 @@ impl DoctorScope {
             "undeclared doctor check name {check:?} — add it to declare_checks! or \
              scoped_out() will hold a bucket no fold ever reads"
         );
+        // E6b-R20: a row-upkeep check's row under a checkout whose rows are no longer kept is
+        // skipped before any tally, so it reaches no `scoped_out` map.
+        if self.skips_row_upkeep(check, abs_path) {
+            return false;
+        }
         if self.would_admit(check, id, abs_path, derived) {
             return true;
         }

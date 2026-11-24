@@ -318,8 +318,8 @@ surfaces only when a local artifact cites it (umbrella siblings only).
 
 On a derived-index checkout, file checks read each scope checkout (`project` adds a worktree's
 main checkout, `repo` every checkout, `umbrella` every member) from its own store; catalog-row
-checks stay on the old catalog. `summary.served` names each checkout's source (`derived`,
-`old_catalog`, `pending`, `failed`); all but `derived` are checked on the old catalog.
+checks read old rows (`not_run` if unkept). `summary.served` names each checkout's source
+(`derived`, `old_catalog`, `pending`, `failed`); all but `derived` are checked on the old catalog.
 Rows name documents by `key`, relative `path` (+ `checkout`). `duplicate_key` (one row per
 holder: `by_check` counts holders) and `invalid_key` run per `derived` checkout and are `by_check`
 keys once they ran on at least one checkout; `summary.not_run` lists the `pending` and `failed`

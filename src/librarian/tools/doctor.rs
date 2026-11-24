@@ -208,6 +208,31 @@ impl Check {
         matches!(self, Check::DuplicateKey | Check::InvalidKey)
     }
 
+    /// Whether this check reads the old catalog's document rows (`abs_path`, `file_sha256`,
+    /// `status`, the frontmatter id against the row's id), so it is `not_run` on a checkout
+    /// whose rows are no longer kept (E6b-R20, `row_upkeep::old_rows_maintained`): its rows
+    /// there are stale, and a stale row is not a defect of the checkout. The scans skip the rows
+    /// under such a checkout for these checks only ([`scope::DoctorScope::skip_row_upkeep_under`]);
+    /// the params, augmentation, registration, commit and vector checks keep running, because
+    /// their state still lives in the catalog. On a run that tried the derived path such a check
+    /// is a `by_check` key when it ran on at least one checkout; the old path runs it always.
+    pub(super) fn is_row_upkeep(self) -> bool {
+        matches!(
+            self,
+            Check::AbsPathMustBeAbsolute
+                | Check::BackslashInAbsPath
+                | Check::AdsColonInAbsPath
+                | Check::DotdotSegmentInAbsPath
+                | Check::AbsPathOutsideManagedRoots
+                | Check::MissingFile
+                | Check::RowBehindFile
+                | Check::FrontmatterIdMismatch
+                | Check::FrontmatterIdIsNotACatalogId
+                | Check::FrontmatterStatusMismatch
+                | Check::WorktreeScopedRow
+        )
+    }
+
     /// Whether this check reports something that is **not a defect**.
     ///
     /// `Violation` has no severity axis and deliberately still does not: its serialized
@@ -1038,19 +1063,31 @@ pub async fn call(ctx: &ToolContext, args: Value) -> Result<Value> {
     all_violations.extend(unregistered_worktree_violations);
     all_violations.extend(scan_active_registrations_with_missing_root(ctx, &cat.conn)?);
     all_violations.extend(retired_vector_violations);
-    // The derived checks' rows, and which checks ran and which did not (E4d-R10, R14).
-    let (derived_rows, derived_ran, not_run, served) = match derived_checks {
-        DerivedChecks::OldPath => (Vec::new(), Vec::new(), None, None),
+    // The derived checks' rows, and which checks ran and which did not (E4d-R10, R14). The old
+    // path runs every row-upkeep check: the old catalog's rows are its store (E6b-R20).
+    let (derived_rows, ran, not_run, served) = match derived_checks {
+        DerivedChecks::OldPath => {
+            let rows_ran = Check::ALL
+                .iter()
+                .copied()
+                .filter(|c| c.is_row_upkeep())
+                .collect();
+            (Vec::new(), rows_ran, None, None)
+        }
         DerivedChecks::Tried {
             rows,
             ran,
             not_run,
             docs,
             served,
+            stopped,
         } => {
             // Scans 25-44 read each member checkout from its own store (E4d-R16): its derived
             // index when it was read, the old catalog otherwise.
             doctor_scope.serve(docs, &cat.conn)?;
+            // The row scans below skip the rows of a checkout whose rows are no longer kept, for
+            // the row-upkeep checks only (E6b-R20).
+            doctor_scope.skip_row_upkeep_under(stopped);
             (rows, ran, Some(not_run), Some(served))
         }
     };
@@ -1483,9 +1520,10 @@ pub async fn call(ctx: &ToolContext, args: Value) -> Result<Value> {
     // which `summary_total_partitions_by_check` asserts.
     // E4d-R10, R14: a derived check is a key only when it ran; one that tried and could not is in
     // `summary.not_run` instead, and the old path's key set is what it was before they existed.
+    // E6b-R20: a row-upkeep check likewise is a key when it ran on at least one checkout.
     let mut by_check: std::collections::BTreeMap<String, usize> = Check::ALL
         .iter()
-        .filter(|c| !c.is_derived_path_only() || derived_ran.contains(c))
+        .filter(|c| !(c.is_derived_path_only() || c.is_row_upkeep()) || ran.contains(c))
         .map(|c| (c.as_str().to_string(), 0usize))
         .collect();
     for v in &all_violations {
@@ -3134,7 +3172,10 @@ fn scan_artifact_paths(
                 // `commits.git_root` the catalog has ever indexed), so
                 // `known_elsewhere_row_is_relevant` checks umbrella membership
                 // specifically, not `known_elsewhere` membership again.
-                if super::containing_root(known_elsewhere, Path::new(abs_path)).is_some()
+                // E6b-R20: a row under a checkout whose rows are no longer kept is not counted
+                // elsewhere either; `admit` below skips it without a tally.
+                if !scope.skips_row_upkeep("abs_path_outside_managed_roots", abs_path)
+                    && super::containing_root(known_elsewhere, Path::new(abs_path)).is_some()
                     && !scope.known_elsewhere_row_is_relevant(id, Path::new(abs_path))
                 {
                     *scoped.entry(outside_roots_group(abs_path)).or_insert(0) += 1;
@@ -17673,7 +17714,7 @@ mod tests {
     /// facts are what keep its fifteen fixtures invisible to the status scan. Widening it
     /// would silently enroll every one of them in a comparison they were not written for,
     /// and several would fire.
-    fn seed_status_tracker(
+    pub(super) fn seed_status_tracker(
         cat: &Catalog,
         id: &str,
         dir: &std::path::Path,

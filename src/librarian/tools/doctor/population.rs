@@ -23,6 +23,7 @@ use crate::librarian::derived::query::{self, CrossRepoCite, DocumentRow, Problem
 use crate::librarian::derived::reader::Fresh;
 use crate::librarian::tools::derived_read::DocNames;
 use crate::librarian::tools::doc_ref::OldIds;
+use crate::librarian::tools::row_upkeep::{old_rows_maintained, ROWS_NOT_MAINTAINED};
 use crate::librarian::tools::scope::Scope;
 use crate::librarian::tools::{comparable_path, ToolContext};
 
@@ -494,13 +495,16 @@ pub(super) enum DerivedChecks {
     OldPath,
     /// The derived path was tried: the rows of the derived checks that ran, the checks that ran on
     /// at least one checkout, the checks that did not run on a checkout of the scope, each with
-    /// its reason, where scans 25-44 take their documents from, and how each member was served.
+    /// its reason, where scans 25-44 take their documents from, how each member was served, and
+    /// the roots of the report's checkouts whose old-catalog rows are no longer kept (E6b-R20),
+    /// whose rows the row-upkeep checks skip.
     Tried {
         rows: Vec<Violation>,
         ran: Vec<Check>,
         not_run: Vec<NotRun>,
         docs: DocSource,
         served: Vec<Served>,
+        stopped: Vec<PathBuf>,
     },
 }
 
@@ -711,11 +715,23 @@ fn member_docs(
 /// the scope served otherwise because its read did not finish or failed gets a `not_run` entry per
 /// key check, named by the member. A key check is a `by_check` key when it ran on at least one
 /// checkout (E4d-R10).
+///
+/// A checkout of the report that has opted in and whose old-catalog rows are no longer kept
+/// (`old_rows_maintained`, E6b-R18) is stopped (E6b-R20): it gets a `not_run` entry per row-upkeep
+/// check ([`Check::is_row_upkeep`]) with [`ROWS_NOT_MAINTAINED`], and its root is in `stopped`,
+/// whose rows those checks skip. They ran when any other member is in the plan: a checkout of the
+/// report that is not stopped, or a member read for the exposure corpus whose rows the scope
+/// admits through the relevance exemption.
 pub(super) async fn read_derived_checks(ctx: &ToolContext, scope: Scope) -> DerivedChecks {
     let derived: Vec<Check> = Check::ALL
         .iter()
         .copied()
         .filter(|c| c.is_derived_path_only())
+        .collect();
+    let row_upkeep: Vec<Check> = Check::ALL
+        .iter()
+        .copied()
+        .filter(|c| c.is_row_upkeep())
         .collect();
     let (cp, session_opt_in) = match crate::librarian::tools::derived_checkout(ctx) {
         Ok(None) => return DerivedChecks::OldPath,
@@ -753,7 +769,18 @@ pub(super) async fn read_derived_checks(ctx: &ToolContext, scope: Scope) -> Deri
     let mut rows = Vec::new();
     let mut not_run = Vec::new();
     let mut ran = false;
+    let mut stopped = Vec::new();
+    let mut rows_ran = false;
     for (index, p) in planned.into_iter().enumerate() {
+        // E6b-R20: asked here, before the report's catalog lock, and only of a checkout of the
+        // report that reads its index; no other member's rows are skipped.
+        let rows_stopped =
+            p.report && matches!(p.state, OptIn::Read) && !old_rows_maintained(ctx, &p.root);
+        if rows_stopped {
+            stopped.push(p.root.clone());
+        } else {
+            rows_ran = true;
+        }
         let read = match p.state {
             OptIn::Read => {
                 let mut fanout = reads.next().expect("one read per member that opted in");
@@ -804,6 +831,13 @@ pub(super) async fn read_derived_checks(ctx: &ToolContext, scope: Scope) -> Deri
                 (source, Vec::new(), Vec::new())
             }
         };
+        if rows_stopped {
+            not_run.extend(row_upkeep.iter().map(|c| NotRun {
+                check: c.as_str().to_string(),
+                reason: ROWS_NOT_MAINTAINED.to_string(),
+                scope: p.name.clone(),
+            }));
+        }
         members.push(Member {
             root: p.root,
             name: p.name,
@@ -823,12 +857,17 @@ pub(super) async fn read_derived_checks(ctx: &ToolContext, scope: Scope) -> Deri
             source: m.source,
         })
         .collect();
+    let mut ran = if ran { derived } else { Vec::new() };
+    if rows_ran {
+        ran.extend(row_upkeep);
+    }
     DerivedChecks::Tried {
         rows,
-        ran: if ran { derived } else { Vec::new() },
+        ran,
         not_run,
         docs: DocSource::of_members(members),
         served,
+        stopped,
     }
 }
 
