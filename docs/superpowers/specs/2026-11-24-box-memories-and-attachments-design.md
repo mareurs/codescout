@@ -1,6 +1,6 @@
 # A box holds its memories and the files of its entries
 
-Date: 2026-11-24. Status: approved by the operator on 2026-11-24.
+Date: 2026-11-24. Status: approved by the operator on 2026-11-24; revised the same day for the `.hidden` folder, and the revision waits for the operator's approval.
 Sources: the horizon entry `2026-11-24-a-box-carries-helper-scripts-that-are-not-verbs-a-readme` and the friction `2026-11-24-a-collection-readme-needs-a-property-for-raw-files-of-any`.
 Rests on: the proposed ADR `2026-11-23-repo-memories-live-in-boxes-only-with-an-entry-cap-a` (memory is an entry of a box).
 
@@ -57,36 +57,44 @@ The operator chose A on 2026-11-24.
 
 ### The files of an entry
 
-- The folder of an entry is `<box folder>/files/<entry-key>/`. The folder itself is the list of its files: the entry has no frontmatter field for them.
-- The body of an entry may link a file by its relative path, for example `files/<entry-key>/migrate.py`.
-- `codescout box <key> add --attach <file>` and `codescout box <key> edit <entry> --attach <file>` copy the file into the folder and say in one line where it went and whether it is tracked. `--attach` may repeat.
-- A file is local (ignored by git) unless the call adds `--track`. There is no readme key that turns the default around (builder's call, 2026-11-24: one default for every box, so no file is ever committed without its own flag).
-- `files/.gitignore` is the one list of tracked files (see Calls of the builder). Every `--attach` sets the line of its file to match its flag, so a local attach of a name that was tracked before removes the old `!` line.
-- To remove a file, delete it. `check` reports a `!` line whose file is gone, and names the line to delete.
+- An entry owns two folders in its box folder, and the path says whether git keeps a file:
+  - `files/<entry-key>/` holds the tracked files. They are committed with the box.
+  - `.hidden/<entry-key>/` holds the local files. They are never committed (the operator, 2026-11-24).
+- The folders themselves are the list of the files: the entry has no frontmatter field for them, and no file lists which ones are tracked.
+- The body of an entry may link a file by its relative path, for example `files/<entry-key>/migrate.py` or `.hidden/<entry-key>/scan.pdf`.
+- `codescout box <key> add --attach <file>` and `codescout box <key> edit <entry> --attach <file>` copy the file into `.hidden/<entry-key>/`. With `--track`, they copy it into `files/<entry-key>/`. The answer says in one line where each file went. `--attach` may repeat, and `--track` applies to every `--attach` of the call. `edit <entry> --attach <file>` with no other change is a valid edit.
+- There is no readme key that turns the default around (builder's call, 2026-11-24: one default for every box, so no file is ever committed without its own flag).
+- `.hidden/` is also the operator's private space. A file placed there by hand, outside any `<entry-key>/` folder, is allowed and is never a finding.
+- To remove a file, delete it. To make a local file tracked, move it from `.hidden/<entry-key>/` to `files/<entry-key>/`.
 - `show <entry>` lists the files of the entry with their size and `tracked` or `local`. The hot view does not list them.
 - Run a script with `codescout py <path>`, as any other script of the repository.
 
+### The `.hidden` convention
+
+- One line in the root `.gitignore`, `.hidden/`, ignores every `.hidden` folder of the repository, in every box.
+- The harness adds the line when it is missing: the skeleton step of the first bare `codescout box` call, and `box new`. The answer names the line, and the commit line that it prints names `.gitignore`. This overrides the anti-goal "never edits `.gitignore`" of `docs/superpowers/specs/2026-11-24-box-skeleton-first-call-design.md` for this one line, at the operator's request of 2026-11-24.
+- `codescout box <key> check` reports a box whose `.hidden/` git does not ignore (`git check-ignore`), and names the line to add. An `--attach` without `--track` is refused in such a repository, because the file would be committed.
+
 ### What the commands do with the folder
 
-- The loader (`place()` and the tree walk) skips `files/` in a collection folder: no file below it is an entry, and no file below it is refused.
-- The `files/` subtrees are outside the key space (`.codescout/key-space.toml`, by whole subtree, as for `.codescout/box/templates`). A tracked `notes.md` or `readme.md` below `files/` then takes no repo-wide key and blocks no box key (builder's call, 2026-11-24; `scan::list_paths` and `key_of` would otherwise key every tracked `.md` there).
-- `check` reports a folder `files/<name>/` whose `<name>` is no entry of the box, and a link in the body of a live entry to a file below `files/` that does not exist. Links in entries of a terminal status are not checked, so a promoted or closed entry keeps its old links without a finding. A local file that is missing is reported as `not on this machine`, not as an error, because a local file exists on one machine only.
-- `end` moves the stream folder, so `files/` moves with it. Nothing to add.
-- `promote` moves `files/<old-key>/` to `files/<new-key>/` in the target box, rewrites `files/<old-key>/` to `files/<new-key>/` in the target body, and names the move in its answer. Each file keeps its own state, tracked or local, and its `!` line moves to the target `files/.gitignore`. The old entry keeps its `**Promoted to:**` line. `promote --to-file` leaves the files where they are and says so in one line (builder's call, 2026-11-24).
-- Commits: in a box with `commit: new-entries`, the commit of `add` or `edit` holds the tracked files it attached and `files/.gitignore`; `promote` names them in its commit line. In a box with `commit: batched` (`frictions`, `residuals`), the first slice attaches local files only and refuses `--track` with the reason, because the flush chain records entries only (`src/cli/boxes/batch.rs`). Builder's call, 2026-11-24; a follow-up can add tracked files to the chain.
+- The loader skips `files/` and `.hidden/` in a collection folder: no file below them is an entry, and no file below them is refused. Two walks reach a box folder, and both need it: `list_files` (`src/librarian/lifecycle/collection.rs:198`) walks the disk and gives every file to `place()` (`src/librarian/lifecycle/layout.rs:108`), which refuses a name that does not end in `.md`. The git scan (`scan::list_paths`) lists only `*.md` files that git does not ignore, so it never sees `.hidden/`.
+- The `files/` subtrees are outside the key space (`.codescout/key-space.toml`, by whole subtree, as for `.codescout/box/templates`). A tracked `notes.md` or `readme.md` below `files/` then takes no repo-wide key and blocks no box key (builder's call, 2026-11-24; `scan::list_paths` and `key_of` would otherwise key every tracked `.md` there). `.hidden/` needs no entry there, because git ignores it.
+- `check` reports a folder `files/<name>/` whose `<name>` is no entry of the box, and a link in the body of a live entry to a file below `files/` that does not exist. A link to a missing file below `.hidden/` is a note, `not on this machine`, not a finding, because a local file exists on one machine only. Links in entries of a terminal status are not checked, so a promoted or closed entry keeps its old links without a finding.
+- `end` moves the stream folder, so `files/` and `.hidden/` move with it. Nothing to add.
+- `promote` moves `files/<old-key>/` and `.hidden/<old-key>/` to the same folders under `<new-key>` in the target box, rewrites `files/<old-key>/` and `.hidden/<old-key>/` in the target body, and names the move in its answer. Each file keeps its state, because the folder carries it. The old entry keeps its `**Promoted to:**` line. `promote --to-file` leaves the files where they are and says so in one line (builder's call, 2026-11-24).
+- Commits: in a box with `commit: new-entries`, the commit of `add` holds the tracked files it attached. `edit` commits nothing today and prints a git line; that line names the tracked files it attached, and so does the commit line of `promote`. In a box with `commit: batched` (`frictions`, `residuals`), the first slice attaches local files only and refuses `--track` with the reason, because the flush chain records entries only (`src/cli/boxes/batch.rs`). Builder's call, 2026-11-24; a follow-up can add tracked files to the chain.
 - `close` leaves the files where they are.
 
 ### Calls of the builder (each open to the operator)
 
-- **Ignore mechanism.** codescout writes `files/.gitignore` when it makes the folder: `*`, `!*/`, `!.gitignore`, and one `!<entry-key>/<file>` line for each tracked file. `!*/` is needed, because git cannot re-include a file whose parent folder is excluded. An agent sees the state with `git check-ignore` or with `show`.
-- **Size.** A tracked file over 1 MB is refused, with the readme key that raises the cap. A local file has no cap.
-- **Linked worktree (the operator, 2026-11-24).** A local file does not exist in a linked worktree, and git deletes it with the worktree. So a local attach in a linked worktree is refused, and the refusal prints the command to run in the main checkout. A tracked attach writes in the worktree and is committed on its branch, as every other box write there. Every verb then reads one root.
+- **Size.** A tracked file over 1 MB is refused, and the refusal says to attach it without `--track`. A local file has no cap. The cap is fixed in the first slice, with no readme key.
+- **Linked worktree (the operator, 2026-11-24).** A local file does not exist in a linked worktree, and git deletes it with the worktree. So an attach to `.hidden/` in a linked worktree is refused, and the refusal prints the command to run in the main checkout. A tracked attach writes in the worktree and is committed on its branch, as every other box write there. Every verb then reads one root.
 - **A box without the kind.** `add --kind memory` on a box whose readme does not list `memory` adds `memory` to `entry_kinds` and `anchored_kinds`, and the status `kept: deferred` when the box has no status of class `deferred`. The answer names each line it added (Iron Law 6: the readme edit can be undone).
 - **First status.** A memory starts in the deferred status of its box, with `revisit_by` 90 days out, so it does not fill the hot view on the day it is written.
 
 ## Constraints
 
-- Iron Law 1: one model for memory (entries) and one for files (the entry folder). This design adds no surface, mode or verb. It adds two flags (`--attach`, `--track`), one entry kind (`memory`) and one readme key (`memory_kinds`).
+- Iron Law 1: one model for memory (entries) and one for files (the entry folder). This design adds no surface, mode or verb. It adds two flags (`--attach`, `--track`), one entry kind (`memory`), one readme key (`memory_kinds`) and one convention: the folder `.hidden/`, which one root `.gitignore` line ignores. The convention costs a line that the harness writes in a file the operator owns; it is worth it because the path then says whether a file is committed, and no list of tracked files can go stale.
 - Token economy: the open view lists memory titles only, and `show` lists files only for the entry asked.
 - Shared checkout: a commit line that codescout prints names tracked files only.
 
