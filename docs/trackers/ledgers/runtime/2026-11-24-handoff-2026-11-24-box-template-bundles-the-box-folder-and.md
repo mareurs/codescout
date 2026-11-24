@@ -1,0 +1,36 @@
+---
+kind: entry
+status: open
+title: 'Handoff 2026-11-24: box template bundles, the box folder, and the lenient follow-up'
+created: 2026-11-24
+entry_kind: note
+log:
+- '2026-11-24 open created codescout:b93b94fc-25c1-47de-aa74-0d437673c264'
+status_since: 2026-11-24
+topics:
+- box-templates
+---
+
+Handoff of one long session (2026-11-24). Close this entry when the open work below is done.
+
+**Merged on experiments (nothing pushed, ever without the operator's word):**
+- 2bf19b41b: template bundles (a template is a folder: readme.md with version, verbs, tests; `box new` by name or path, copies verbs and tests, door last, undo). Plan docs/superpowers/plans/2026-11-24-box-template-bundles.md; spec docs/superpowers/specs/2026-11-24-box-template-bundles-design.md (has the IRON LAW costs).
+- 12a6b5e52: the box folder: templates, scripts and state live under `.codescout/box/` (BOX_DIR in src/cli/boxes/names.rs). `box check` names the move of an old folder. Plan docs/superpowers/plans/2026-11-24-box-dir.md.
+- d0a5d4f03: follow-up fixes: an old folder of cache files gets `rm -rf`, a link gets `rm`, the finding reaches a repository with no root ledger, the "no verb" and "no template" refusals name the old place, the stray-template remedy has `mkdir -p`.
+- Gates were green after each merge. The gate never covers: the three heavy Python suites (never run under --import-mode=importlib), server-stack, local-embed.
+- claude-plugins main: 6487a0a, the Stop hook box-flush-stop.mjs reads `.codescout/box/state/batched` first, then the old folder. The plugin version is still 1.23.2.
+
+**Open work, in order:**
+1. Branch `feat/box-templates-lenient-20261124` (worktree .worktrees/box-templates-lenient-20261124; commits b2913b6e1 plan, cbd81ba0a task, dd5acef0f plan repoint, on top of d0a5d4f03): a template folder with no readme.md is listed as broken; a bare name that no template has is read as `./<name>` when it holds readme.md, with the note `read ./<name> as the template folder`. Rebased onto the new layout and unit-tested (boxes:: 789, prompts:: 160, cli_box 204). Its first full review (opus, agent a475d158a785133bb) was running at the compaction; the diff is `.superpowers/sdd/2026-11-24-box-templates-lenient/review-d0a5d4f03..dd5acef0f.diff` in that worktree (redo the package with the plan's review-package script if lost). Next: read the review; one fix wave if needed; `./scripts/gate.sh` in the worktree; re-read the tip of experiments (docs/RELEASE.md steps 3-5); ask for the merge word.
+2. Operator steps, not done: `./scripts/rb.sh` then `/mcp` (the binary of 11:59 has the move, not the fix wave); in claude-plugins `scripts/release.sh codescout-companion patch`, the version-bump-checklist tracker refresh, a cold restart of the four profiles.
+3. B2, the repositories with an old layout. claude-plugins: `git mv` of `.codescout/scripts` and `.codescout/templates` under `.codescout/box/`; its `.gitignore` ignores `/.codescout/*` except `scripts/` and `templates/`, so add `!/.codescout/box/`; `scripts/sync-frictions-box.sh` (SRC line 9 and DST line 10), `tests/test-frictions-box.sh` (DIR line 8, the ignore and tracked checks lines 21-26), its `.codescout/harness.md` (lines 36-53); move its untracked `.codescout/state`. mirela/backend-kotlin has no root ledger: `mkdir -p .codescout/box && git mv .codescout/templates .codescout/box/templates`, then `mkdir -p .codescout/box/templates/client-log && git mv .codescout/box/templates/client-log.md .codescout/box/templates/client-log/readme.md`.
+4. Optional: `git branch -D feat/box-dir-20261124` (5 of 6 patches equal on experiments; the 6th differs only by my hand resolution of src/prompts/guides/librarian.md).
+5. The peer session kat:e92f6828 designs box collections (docs/superpowers/specs/2026-11-24-box-collections-design.md) on top of these: verbs one level down `<box>/<collection>`. Notices 229, 232, 233, 234 went out. copy_bundle, check_destinations, names.rs scripts_dir, root.rs OLD_FOLDERS, door_input and check_box_is_free (TRACKERS_DIR) change with their move.
+
+**How the work ran (for the resumed session):** Bash is blocked in worktrees by a hook: use the codescout run_command tool with `workspace=<abs worktree>` on every call, never `workspace(action=activate)` in a subagent. Implementers are sonnet, reviewers opus (reconnaissance, and architecture-snow-lion for design); one fix wave at most after the final review. Commit by pathspec in three separate calls (add, diff --cached, commit) with `git -C`. Remove a worktree with scripts/worktree-remove.sh; use `--stop` only after checking that the holder's parent is this session's own MCP server (ss -xp, ps ppid). The SDD ledgers of this session live in the worktrees (git-ignored): the lenient one in .superpowers/sdd/2026-11-24-box-templates-lenient/progress.md.
+
+**Rulings I made on the operator's behalf (cost if wrong):**
+- Bundles: R1 the runner test uses the `project` fixture (a test rewritten). R2 a stray `<name>.md` claims its name, narrowed by R11 (one branch in load). R3 history records citing old paths are not repointed (dead citations in history). R4 read_bundle canonicalizes and roots the door at the bundle (a bundle behind a link would be refused). R5 Origin::Path handled in every match. R8 `<root>/tests` on PYTHONPATH of the runner (sibling suites load twice, latent). R9 a date-pinned cli_box test was fixed, then dropped at the rebase for the peer's fix 80b659076. R10 the traveling-test convention is `Path(__file__).resolve().parent.parent` (13 files change if wrong). R11 a stray file beside a good folder does not disable the folder. R12 and R13 (a folder without readme.md unlisted; a bare name only a hint) were REPLACED on the operator's word "you choose" by the lenient decisions of item 1. R14 the spec names the IRON LAW costs; a stray `<name>.md` stays refused (one format; costs law 6). R15 omit my date commit at the rebase. R16 the visible skip of the traveling test stays eprintln! (silent outside the gate when python3 or pytest is missing). R17 the main.rs help clause waits (one clause missing). R18 the spec's law-6 wording fixed by the controller.
+- Box folder: M1 no read of the old paths, one `box check` finding (a repository not migrated runs no verb until `git mv`). M2 the hook ships first (it did not: the binary was rebuilt at 11:59 by someone else, the hook merged 22 minutes later; batched writes of that window are swept late, nothing found lost). M3 the state of this machine moved by hand after the merge (done, no records). M4 the lenient follow-up waits and is rebased onto the move (done). M5 the flush clause says "after the move". F1 a cache-only old folder is `rm -rf` (a deliberate sourceless .pyc would be deleted). F2 a link at an old path gets `rm`. F3 the ledger-less refusal keeps its reason and exit 2 and appends the sentences, plus pointers and one root-view line. F4 `mkdir -p` in the stray remedy. R19 the hook merge into claude-plugins waited for the operator's "da".
+- Lenient: P1 a readme-less folder claims its name. P2 the bare-name read applies only when no template and no broken entry has the name. P3 two clauses of agent-facing text folded in.
+- Other: I merged the box-folder branch BEFORE its gate on the operator's explicit word (the gate ran after, green).
