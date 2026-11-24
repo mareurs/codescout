@@ -507,8 +507,8 @@ pub const PULL_ONLY_GUIDE_TOPICS: &[(&str, &str)] = &[
     ),
     (
         "scribe",
-        "no tool call marks the moment a finding appears; the server instructions \
-         carry the trigger and the guide holds the recipe",
+        "no tool call marks the moment a finding appears; the companion hook and the fork's \
+         brief name the topic",
     ),
 ];
 
@@ -3806,25 +3806,6 @@ mod redesign_invariants {
             STATIC_SLICE_CHAR_BUDGET,
             crate::prompts::CLIENT_INSTRUCTIONS_CHAR_LIMIT,
         );
-    }
-
-    /// The `Deeper guidance` list is the only thing a parent reads before it decides to hand a
-    /// tracker edit to a fork, so one entry must carry both halves of the trigger: when (a
-    /// tracker edit mid-task) and how (a background fork).
-    #[test]
-    fn server_instructions_carry_the_scribe_trigger() {
-        let rendered = build_server_instructions(None);
-        // Pin the scribe entry itself: another slice line may one day say "background" or "fork".
-        let entry = rendered
-            .lines()
-            .find(|l| l.contains("\"scribe\""))
-            .unwrap_or_else(|| panic!("the server instructions must name \"scribe\":\n{rendered}"));
-        for needed in ["mid-task", "fork", "background"] {
-            assert!(
-                entry.contains(needed),
-                "the scribe entry must carry `{needed}`: {entry}"
-            );
-        }
     }
 
     /// The gate on the render that ships.
