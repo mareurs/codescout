@@ -90,7 +90,7 @@ type OracleSlot = std::sync::RwLock<Option<std::sync::Arc<dyn AugmentedArtifactO
 /// ordering. Production is unaffected either way — one server per process: `run`'s
 /// stdio and HTTP arms each call `CodeScoutServer::from_parts` once (HTTP then clones
 /// it per session), and peer-serve's `peer::server::build_server_for_with_env` calls
-/// `CodeScoutServer::new_with_env` once. F-51 in `docs/trackers/bug-fix-session-log.md`.
+/// `CodeScoutServer::new_with_env` once. F-51 in `docs/trackers/archive/bug-fix-session-log.md`.
 static ORACLE: OracleSlot = std::sync::RwLock::new(None);
 
 /// Install the process-wide oracle. Called when the librarian runtime is built; a
@@ -675,7 +675,7 @@ mod tests {
         }
     }
 
-    /// F-51 / `docs/trackers/bug-fix-session-log.md`.
+    /// F-51 / `docs/trackers/archive/bug-fix-session-log.md`.
     ///
     /// The oracle is per-**server**, not per-process. `OnceLock` made it the latter:
     /// `install` discarded every call after the first (`let _ = ORACLE.set(…)`), so

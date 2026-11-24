@@ -95,7 +95,7 @@ Implemented 2026-10-29 on `experiments` (codescout) and `main` (claude-plugins).
 
 In short: the background supervisor writes a JSON completion record (`$TMPDIR/codescout-bg/<server_pid>-<token>-<handle>.json`) and the spawn response carries its path as `record`. A companion-plugin `PostToolUse` hook on `mcp__codescout__run_command`, with `asyncRewake: true`, waits on that record and exits 2, which wakes an idle session. A heartbeat wake-up covers long jobs, and a read of a still-running job re-arms the watcher.
 
-Commits, codescout: `09cbba443`, `dc8092c79` (record module and its fix), `5392b1d17`, `bdd533f5d` (supervisor writes records). Commits, claude-plugins: `32d8a06`, `2615b82` (hook), `872b634`, `2317650`, `fb79f46` (re-arm), `5ed4847` (registration). Review gaps in an earlier design draft are recorded as F-201 in `docs/trackers/bug-fix-session-log.md`.
+Commits, codescout: `09cbba443`, `dc8092c79` (record module and its fix), `5392b1d17`, `bdd533f5d` (supervisor writes records). Commits, claude-plugins: `32d8a06`, `2615b82` (hook), `872b634`, `2317650`, `fb79f46` (re-arm), `5ed4847` (registration). Review gaps in an earlier design draft are recorded as F-201 in `docs/trackers/archive/bug-fix-session-log.md`.
 
 ## Tests added
 

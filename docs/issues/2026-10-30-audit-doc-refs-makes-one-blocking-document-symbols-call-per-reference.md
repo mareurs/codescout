@@ -39,7 +39,7 @@ Shared rust-analyzer behind the LSP mux.
 
 Two costs, found by sampling stacks (`gdb`, 4 of 4 samples at 5/9/13/17 s on a one-file audit), not by reading the code:
 
-1. **`byte_offset_to_line` (`src/librarian/tools/audit_doc_refs/parser.rs`) counted every `\n` from the top of the file for every pulldown event**, not for every reference: O(events x file size). One tracker file (`docs/trackers/bug-fix-session-log.md`) took 20 s of pure CPU (user 19.8 s, sys 0.1 s) through the CLI. The issue as filed named the wrong cost.
+1. **`byte_offset_to_line` (`src/librarian/tools/audit_doc_refs/parser.rs`) counted every `\n` from the top of the file for every pulldown event**, not for every reference: O(events x file size). One tracker file (`docs/trackers/archive/bug-fix-session-log.md`) took 20 s of pure CPU (user 19.8 s, sys 0.1 s) through the CLI. The issue as filed named the wrong cost.
 2. `resolve_file_symbol` asked the language server for a file's symbols once per reference (`resolver.rs`), with no per-file memo. This is the cost the issue named. It was real but second: 7.5 s of the 22.5 s left after the first fix.
 
 ## Evidence

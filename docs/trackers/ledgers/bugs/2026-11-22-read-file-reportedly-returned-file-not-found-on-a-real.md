@@ -127,7 +127,7 @@ never occurred to verify it against):
   found" — which is consistent with the failed reproduction.
 - A different, already-known mechanism produces the *same error string* for
   a different reason: `docs/adrs/2026-08-27-negative-results-name-their-scope.md (deleted; git log --all -- docs/adrs/2026-08-27-negative-results-name-their-scope.md finds it)`
-  and `docs/trackers/bug-fix-session-log.md:7199` both cite a prior incident
+  and `docs/trackers/archive/bug-fix-session-log.md:7199` both cite a prior incident
   (fix `76e287f8`) where `read_file` → `file not found` because **a subagent
   had reassigned `default_workspace_root`**, so the tree actually searched
   was not the one the caller believed was active — nothing to do with git
@@ -147,7 +147,7 @@ never occurred to verify it against):
 - `src/util/path_security.rs:283-325` (`validate_read_path`) — read in full;
   no git-status/tracked-file check present.
 - `docs/adrs/2026-08-27-negative-results-name-their-scope.md (deleted; git log --all -- docs/adrs/2026-08-27-negative-results-name-their-scope.md finds it)`, line 42, and
-  `docs/trackers/bug-fix-session-log.md:7199` — prior, confirmed, *different*
+  `docs/trackers/archive/bug-fix-session-log.md:7199` — prior, confirmed, *different*
   mechanism (`default_workspace_root` reassignment by a subagent) producing
   the same error string.
 - Live repro transcript today: `create_file` → `ls -la` / `cat` / `git status
@@ -230,6 +230,6 @@ If this bug recurs:
 - `src/tools/markdown/read_markdown.rs:76` (`resolve_markdown_source`)
 - `src/util/path_security.rs:283-325` (`validate_read_path`)
 - `docs/adrs/2026-08-27-negative-results-name-their-scope.md (deleted; git log --all -- docs/adrs/2026-08-27-negative-results-name-their-scope.md finds it)` (row citing fix `76e287f8`); the decision is now `docs/trackers/ledgers/adr/2026-11-23-a-negative-result-names-the-scope-it-examined-and-stays.md`
-- `docs/trackers/bug-fix-session-log.md:7199`
+- `docs/trackers/archive/bug-fix-session-log.md:7199`
 - Related, distinct bugs found via ledger search: `4a154d7effff259b` (open),
   `79b0a012716ff390` (archived, fixed)

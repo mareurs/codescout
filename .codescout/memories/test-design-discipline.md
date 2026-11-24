@@ -239,7 +239,7 @@ Two things the same episode showed about *which* mutants deserve a probe:
   inside the mutated region before running. A mutation you did not verify landed is not a
   mutation you ran.
 
-Related: `docs/trackers/bug-fix-session-log.md` W-48 — the same phase's finding that a review
+Related: `docs/trackers/archive/bug-fix-session-log.md` W-48 — the same phase's finding that a review
 strong enough to leave zero surviving mutants in the *code* still under-counted a
 documentation-defect class by 55%, because mutation testing has no mutant for "this comment's
 stated reason is now false."

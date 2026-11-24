@@ -11,7 +11,7 @@ status_since: 2026-11-24
 
 **Summary:** A session that commits a shared file by path commits every other session's uncommitted edits to that file as well. Both pre-commit guards pass, so the commit holds peer work and its message names none of it. Every session that appends to a tracker on a shared checkout is exposed.
 
-**Symptom:** Entries `F-125` and `W-117`, written to `docs/trackers/bug-fix-session-log.md` by one session and left uncommitted, arrived in commit `4a2ee82d` ("test(attribute-red): a secondary span into a CLEAN file must yield no author"). The message names neither entry. `git log -S'F-125' -- docs/trackers/bug-fix-session-log.md` returns `4a2ee82d`, and the file no longer appeared in `git status --short`.
+**Symptom:** Entries `F-125` and `W-117`, written to `docs/trackers/archive/bug-fix-session-log.md` by one session and left uncommitted, arrived in commit `4a2ee82d` ("test(attribute-red): a secondary span into a CLEAN file must yield no author"). The message names neither entry. `git log -S'F-125' -- docs/trackers/archive/bug-fix-session-log.md` returns `4a2ee82d`, and the file no longer appeared in `git status --short`.
 
 **Reproduction:** On a checkout shared by two sessions (`git rev-parse --short HEAD` at filing: 5343ff14c):
 1. Session A appends a section to a tracker file and leaves it uncommitted.

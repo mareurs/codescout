@@ -1,17 +1,18 @@
 ---
 kind: tracker
-status: active
+status: archived
 title: Session Log — Bug-Fix Work Stream
 tags:
 - session-log
 - bug-fix
 topic: Multi-session bug-fix work stream — frictions and wins from closing open buffer/markdown bugs in docs/issues/
 time_scope: open-ended
+archived_on: 2026-11-24
+entry_high_water_F: 251
+entry_high_water_W: 162
 entry_prefix:
 - F
 - W
-entry_high_water_F: 251
-entry_high_water_W: 162
 ---
 
 # Session Log — Bug-Fix Work Stream

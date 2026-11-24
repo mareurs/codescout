@@ -519,7 +519,7 @@ impl CodeScoutServer {
         });
         // Published ONLY here — see `src/tools/rendezvous.rs` module doc for why
         // this must not move into any shared init path that `codescout mux` also
-        // runs (W-47, docs/trackers/bug-fix-session-log.md).
+        // runs (W-47, docs/trackers/archive/bug-fix-session-log.md).
         let servers_dir = env
             .servers_dir
             .clone()
@@ -13243,7 +13243,7 @@ mod guide_hint_tests {
     /// broken worlds — the command timed out, produced no output, produced too little to
     /// overflow, or was refused by a gate. On the windows-gnu lane that ambiguity cost a
     /// CI round trip, because the only way to tell them apart is the envelope the
-    /// assertion was throwing away (`docs/trackers/bug-fix-session-log.md` W-60).
+    /// assertion was throwing away (`docs/trackers/archive/bug-fix-session-log.md` W-60).
     ///
     /// Truncated on purpose: a PASSING payload here is 2000 lines, and a failure message
     /// that dumps it is its own kind of unreadable.

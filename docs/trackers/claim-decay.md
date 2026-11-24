@@ -268,7 +268,7 @@ sweep *before* writing the entry rather than after (`bug-fix-session-log:F-69`).
 
 **Site:** `src/librarian/tools/doctor.rs:2790` and `:5766`;
 `src/prompts/guides/tracker-conventions.md:384`;
-`docs/trackers/bug-fix-session-log.md:5647`.
+`docs/trackers/archive/bug-fix-session-log.md:5647`.
 
 **Asserted:** `docs/issues/archive/<slug>.md` for two bugs.
 **Actual:** both sat at `docs/issues/<slug>.md` with `status: open`.

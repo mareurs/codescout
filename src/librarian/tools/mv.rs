@@ -981,7 +981,7 @@ pub async fn call(ctx: &ToolContext, args: Value) -> Result<Value> {
         // holding a stale copy is ~95% similar, so a bad move renders identically).
         // Two sessions were misled in opposite directions by the same sentence:
         // docs/issues/archive/2026-09-08-the-archive-move-confirmation-signal-is-a-letter-not-staged-ness.md
-        // docs/trackers/bug-fix-session-log.md § F-111
+        // docs/trackers/archive/bug-fix-session-log.md § F-111
         "stage_hint": "Stage both halves of this move together — `git add -- <old> <new>` \
                        using the two entries of `stage_together` — then confirm in `git \
                        status --short` that both halves are STAGED, i.e. lettered in \
@@ -2676,7 +2676,7 @@ mod tests {
     ///   to a good one (F-111 estimates ~95%; not re-measured here — what is certain is
     ///   that it paired, which is how that session was misled). One session cited that
     ///   `R` as proof the destination held fresh bytes, twice in one day.
-    ///   docs/trackers/bug-fix-session-log.md § F-111
+    ///   docs/trackers/archive/bug-fix-session-log.md § F-111
     ///
     /// **Every surface is asserted here (`stage_hint` and the `librarian` guide) because
     /// nothing else checks that they agree.** They were written together and say the same

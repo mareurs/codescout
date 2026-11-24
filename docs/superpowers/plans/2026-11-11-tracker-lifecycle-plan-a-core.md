@@ -94,7 +94,7 @@ fn archived_entries_and_archived_collections() {
 
 #[test]
 fn outside_the_tree_is_none_and_misplaced_files_are_errors() {
-    assert!(place("docs/trackers/bug-fix-session-log.md").is_none());
+    assert!(place("docs/trackers/archive/bug-fix-session-log.md").is_none());
     assert!(place("docs/trackers/archive/old.md").is_none());
     assert!(place("docs/issues/2026-01-01-x.md").is_none());
     assert!(matches!(place("docs/trackers/ledgers/loose.md"), Some(Err(PlacementError::OutsideCollection(_)))));

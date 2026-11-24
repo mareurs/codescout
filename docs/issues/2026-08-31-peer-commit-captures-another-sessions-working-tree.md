@@ -335,9 +335,9 @@ Two things that window taught, neither of which is "commit faster":
 
 **Capturing commit:** `5c353d8f` (session `f13f8169`, 17:11:13) — *"docs(clusters,trackers): retag the peer-serve notice bug to IC-22, and record what the retag teaches"*.
 **Captured from:** session `ffb95976`.
-**Content:** the whole of `bug-fix-session-log:W-99` in `docs/trackers/bug-fix-session-log.md` — 35 added lines plus one deletion (`entry_high_water_W: 98` → `99`). That commit added **no** entry of its own to that file and no index rows, so its entire change to that path was another session's work.
+**Content:** the whole of `bug-fix-session-log:W-99` in `docs/trackers/archive/bug-fix-session-log.md` — 35 added lines plus one deletion (`entry_high_water_W: 98` → `99`). That commit added **no** entry of its own to that file and no index rows, so its entire change to that path was another session's work.
 
-Verified positively rather than inferred from timing: `git show 5c353d8f -- docs/trackers/bug-fix-session-log.md` contains `+## W-99`.
+Verified positively rather than inferred from timing: `git show 5c353d8f -- docs/trackers/archive/bug-fix-session-log.md` contains `+## W-99`.
 
 Two things here are new.
 
@@ -400,7 +400,7 @@ None subsumes another, and no single session can run more than two. That is the 
 
 The elimination above narrowed to two routes and declined to guess between them. `f13f8169` answered directly, which is the only instrument that closes it (§ *never close an authorship question by elimination — identify positively*):
 
-> `git add` of three paths, then a pathspec commit of those same three. **No `-A`, no `-u`, no `--no-verify`.** Every path was one they had their own edits in — `docs/trackers/bug-fix-session-log.md` included, where they were appending a sibling datapoint to `F-102` that same turn.
+> `git add` of three paths, then a pathspec commit of those same three. **No `-A`, no `-u`, no `--no-verify`.** Every path was one they had their own edits in — `docs/trackers/archive/bug-fix-session-log.md` included, where they were appending a sibling datapoint to `F-102` that same turn.
 
 **Two corrections to the analysis above, both mine.**
 
@@ -427,7 +427,7 @@ So the guard's stated capability covers `W-99` and it would have caught it. What
 > | fact | value |
 > |---|---|
 > | rows for this file under `ffb95976` | **exactly one**, blob `ee8ee52b` |
-> | `git rev-parse 451087cc:docs/trackers/bug-fix-session-log.md` | `ee8ee52b` — the victim's OWN commit, 17:15:34 |
+> | `git rev-parse 451087cc:docs/trackers/archive/bug-fix-session-log.md` | `ee8ee52b` — the victim's OWN commit, 17:15:34 |
 > | `git rev-parse 5c353d8f:…` | `790da5e4`, and `f13f8169` holds the stage-log row for that blob |
 > | `git rev-parse 5c353d8f~1:…` | `0f4259fa`, staged by a third session, `9716a130` |
 >
@@ -507,7 +507,7 @@ Their note on why nobody reaches for it is the actionable half, and is now fixed
 
 `f35591b7` (*"docs(trackers): BL-72 done and measured; F-115 records the axis/constant name
 collision"*, `Session-Id: ffb95976-dc89-4cca-87aa-c026544faf2f`) captured `F-114` and `W-104` from
-`docs/trackers/bug-fix-session-log.md` — two entry sections, two index rows and the
+`docs/trackers/archive/bug-fix-session-log.md` — two entry sections, two index rows and the
 `entry_high_water_F`/`_W` frontmatter bump — written minutes earlier by session
 `d2bc134a-4e6b-470f-b742-1abd5b278279` during a reconnaissance pass. The capturing commit's own
 work was `F-115` into the same ledger plus `open-issue-work-queue.md` and `retrieval-benchmark.md`.
@@ -521,7 +521,7 @@ Neither side was reconstructed from a commit range.
 **`ffb95976` has captured this same file before, by this same mechanism.**
 `docs/issues/archive/2026-09-02-a-pathspec-commit-does-capture-staged-content-and-both-guards-stand-down.md`
 records `cffc3cf2` — *"a pathspec commit, `Session-Id: ffb95976`"* — taking three staged citation
-re-points from `docs/trackers/bug-fix-session-log.md`, and that bug file exists because of it. Two
+re-points from `docs/trackers/archive/bug-fix-session-log.md`, and that bug file exists because of it. Two
 occurrences, same session, same file, same route: a pathspec commit naming a shared ledger commits
 that path's **working tree**, so whatever a peer has written there since goes with it. The recorded
 remedy did not prevent the repeat, and nothing in either session's view would have shown it.
@@ -550,7 +550,7 @@ sections, both rows and both marks were read out of `git show HEAD:` before anyt
 
 The capture surfaced from a step taken for an unrelated reason. After `unreviewed-content` refused a
 pathspec commit, the prescribed remedy is `git add <paths>` then `git diff --cached --name-only`. Four
-paths were added; **three came back**. `docs/trackers/bug-fix-session-log.md` was absent from the
+paths were added; **three came back**. `docs/trackers/archive/bug-fix-session-log.md` was absent from the
 staged list — not conflicting, not erroring, simply not there, because its working tree already
 matched `HEAD`.
 
@@ -574,7 +574,7 @@ bytes rather than from memory. It is filed as **mechanism, not error**: the clas
 this, and a demonstrated blind party is worth more than an argued one.
 
 The capturer is `Session-Id: ffb95976-dc89-4cca-87aa-c026544faf2f`, carried in `f35591b7`'s trailer.
-`git show f35591b7 -- docs/trackers/bug-fix-session-log.md | grep '^+## '` adds **three** entry
+`git show f35591b7 -- docs/trackers/archive/bug-fix-session-log.md | grep '^+## '` adds **three** entry
 headings — `W-104`, `F-114` and `F-115` — while the subject line names only `F-115`, which was the
 only one that session wrote. All three are intact in `HEAD`.
 
@@ -619,14 +619,14 @@ in the first message, this instance would have closed on the spot.
 `4a2ee82d` (sessionId `c9ab2c8d-dd74-43f4-9940-25756379a312`, subject *"test(attribute-red): a
 secondary span into a CLEAN file must yield no author"*) committed `F-125` and `W-117`, two
 `append_entry` writes belonging to `b80a27d4` (`codescout-87`). Verified by trailer rather than
-adjacency: `git log -S'F-125' -- docs/trackers/bug-fix-session-log.md` returns that commit and
+adjacency: `git log -S'F-125' -- docs/trackers/archive/bug-fix-session-log.md` returns that commit and
 its `Session-Id` is `c9ab2c8d`. 58 insertions to the ledger, of which the committing session's
 own addendum was a small fraction. Reported by the captured party.
 
 **What is new is not the capture — it is that this file's hazard survived a session that
 checked for it.** I ran `git status --short` before staging, *specifically* to keep peer work
 out, and printed the unstaged list to confirm. It worked for every file I did not intend to
-commit. It could not work for the one I did: `git add docs/trackers/bug-fix-session-log.md`
+commit. It could not work for the one I did: `git add docs/trackers/archive/bug-fix-session-log.md`
 stages that path's **entire current content**, so a peer's append to a file I was legitimately
 editing arrived inside my own deliberate stage. **A check that catches a peer's separate file
 cannot see a peer's edit to your file** — and `docs/trackers/` is the directory every session
@@ -1029,7 +1029,7 @@ Same layer, third occurrence, **not** filed as a new instance for the reason giv
 is recorded here because it falsifies a check a reader of this section would plausibly reach
 for *instead of* the stat comparison, believing it more precise.
 
-**What happened.** Session `c2a08c22` verified `git diff -- docs/trackers/bug-fix-session-log.md`
+**What happened.** Session `c2a08c22` verified `git diff -- docs/trackers/archive/bug-fix-session-log.md`
 in its own call: **23 insertions / 3 deletions**, its own W-91 correction and nothing else. Ran
 `git add <that one path> && git commit -- <that one path>` roughly 30 seconds later. Peer
 `codescout-e6` wrote `F-93` into the same file inside that gap. The commit landed **66
@@ -1043,7 +1043,7 @@ unmissable, and it is what caught it.
 verification call:
 
 ```
-git diff docs/trackers/bug-fix-session-log.md | grep -c "F-92\|F-91\|W-93"   ->  0
+git diff docs/trackers/archive/bug-fix-session-log.md | grep -c "F-92\|F-91\|W-93"   ->  0
 ```
 
 Zero, correctly — and worthless. The pattern is an **enumeration of the peer entries already
@@ -1107,7 +1107,7 @@ damage — specifically a captured session re-running `append_entry` for content
 ### Second detection, 2026-09-01 `0c32bb85` — and this time a CONTENT check gave a false all-clear
 
 Same layer, same shape, disclosed by the capturing session (`codescout-68`) rather than found by
-the captured one. Verified `git diff` on `docs/trackers/bug-fix-session-log.md` at **23/3**, ran
+the captured one. Verified `git diff` on `docs/trackers/archive/bug-fix-session-log.md` at **23/3**, ran
 `git add && git commit -- <path>` ~30s later, and it landed **66/4**. The 43-line gap is this
 session's `F-93` entry body, written into the window. Confirmed from the other side:
 `git log -S"## F-93 —"` names `0c32bb85`, while `git log -S"| F-93 | 2026-09-01"` names
@@ -1121,7 +1121,7 @@ is a durable attribution error against a live one, and the durable one is cheape
 session ran a content check and got a clean zero:
 
 ```
-git diff docs/trackers/bug-fix-session-log.md | grep -c "F-92\|F-91\|W-93"   ->  0
+git diff docs/trackers/archive/bug-fix-session-log.md | grep -c "F-92\|F-91\|W-93"   ->  0
 ```
 
 That zero is correct and worthless. **The pattern enumerates the peer entries its author already
@@ -1190,7 +1190,7 @@ returned — never before"*. Two writes, necessarily ordered, with a gap between
 written correctly has that window.
 
 So it should be visible in history, and it is. Over all **186** `F-N`/`W-N` entries in
-`docs/trackers/bug-fix-session-log.md`, comparing the first commit to introduce `## <ID> — `
+`docs/trackers/archive/bug-fix-session-log.md`, comparing the first commit to introduce `## <ID> — `
 against the first to introduce `| <ID> | 20`:
 
 | | count |
@@ -1444,7 +1444,7 @@ reading harder.
 
 `2aec3cd4` (sessionId `aa272bed-7d33-4e5e-bcbf-2ccf3b4c4c66`) carried sessionId `codescout-e7`'s
 whole `## F-152` section **and** their `entry_high_water_F: 152` frontmatter bump into
-`docs/trackers/bug-fix-session-log.md`. Additive, nothing lost; they committed the matching index
+`docs/trackers/archive/bug-fix-session-log.md`. Additive, nothing lost; they committed the matching index
 row separately as `432e379f` and named the split in its message, so both halves reconcile from
 the log. Confirmed at the bytes by the capturing session on the captured session's report:
 `git log -S'## F-152' -- <file>` returns `2aec3cd4` and nothing earlier.
@@ -1516,9 +1516,9 @@ selector could not express the failure.
 neither their sid nor their name. Measured, not inferred:
 
 ```
-git show 7a986ac3:docs/trackers/bug-fix-session-log.md | grep -c 'its \*\*Index row\*\* reads'   -> 1
-git show 7a986ac3:docs/trackers/bug-fix-session-log.md | grep -c 'TWO TEXT SURFACES UNDER ONE ID' -> 1
-git show 7a986ac3 --numstat -- docs/trackers/bug-fix-session-log.md                              -> 32  8
+git show 7a986ac3:docs/trackers/archive/bug-fix-session-log.md | grep -c 'its \*\*Index row\*\* reads'   -> 1
+git show 7a986ac3:docs/trackers/archive/bug-fix-session-log.md | grep -c 'TWO TEXT SURFACES UNDER ONE ID' -> 1
+git show 7a986ac3 --numstat -- docs/trackers/archive/bug-fix-session-log.md                              -> 32  8
 git show -s --format='%(trailers:key=Co-Authored-Session-Id,valueonly)' 7a986ac3                 -> empty
 git show -s --format='%B' 7a986ac3 | grep -c 9403d62d                                           -> 0
 ```
