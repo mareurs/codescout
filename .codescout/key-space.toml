@@ -55,6 +55,9 @@ exclude = [
     # named `issues` shares a key with `docs/trackers/ecc-integration/issues.md`, and `runtime`
     # would otherwise hold the key of the singleton box `runtime` that it makes.
     "src/cli/boxes/templates",
+    # The built-in text of the root index, written into a new repository by the first bare
+    # `codescout box` call: a text, not a document of this repository (its H1 repeats the real index's).
+    "src/cli/boxes/skeleton",
     # Persona memory: `.buddy/memory/INDEX.md` shares the key `index` with three trackers.
     ".buddy",
     # Material a reporter sent with his findings, kept as received: a portable skill's `SKILL.md`,

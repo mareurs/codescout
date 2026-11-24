@@ -600,6 +600,16 @@ fn archived_runtime(root: &Path) -> Option<String> {
         .find(|dir| root.join(dir).join("readme.md").is_file())
 }
 
+/// Whether the root ledger is missing: the view would say `runtime: none`. A ledger that exists but
+/// cannot be loaded is not missing, and nor is an archived one (a make of that key is refused). It
+/// reads the collection and does not build the hot view.
+pub(super) fn root_ledger_is_missing(root: &Path) -> bool {
+    matches!(
+        load_collection_lenient(root, ROOT_LEDGER),
+        Err(CollectionLoadError::NotFound(_) | CollectionLoadError::BadKey(_))
+    ) && archived_runtime(root).is_none()
+}
+
 /// The `candidates:` line of the root view; `None` when there is no root ledger to read them from.
 fn candidates_line(runtime: &Runtime) -> Option<String> {
     let Runtime::Loaded { candidates, .. } = runtime else {
@@ -1971,6 +1981,24 @@ mod tests {
             text.contains("runtime (cannot be loaded): the collection at docs/trackers/ledgers/archive/runtime is archived"),
             "{text}"
         );
+    }
+
+    /// The skeleton step makes the root ledger only when none exists, in any form.
+    #[test]
+    fn the_root_ledger_is_missing_only_when_no_form_of_it_exists() {
+        let empty = checkout(&[]);
+        assert!(root_ledger_is_missing(empty.path()));
+        let live = checkout(&[(
+            "docs/trackers/ledgers/runtime/readme.md",
+            RUNTIME_README.as_bytes(),
+        )]);
+        assert!(!root_ledger_is_missing(live.path()));
+        // Archived: the view calls it `Broken`, and a make of the key is refused.
+        let archived = checkout(&[(
+            "docs/trackers/ledgers/archive/runtime/readme.md",
+            RUNTIME_README.as_bytes(),
+        )]);
+        assert!(!root_ledger_is_missing(archived.path()));
     }
 
     /// A root script that a live box names never runs as `codescout box <name>`: the view does not
