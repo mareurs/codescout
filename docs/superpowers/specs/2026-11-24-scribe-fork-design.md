@@ -208,3 +208,15 @@ Run on 2026-11-24 with `tests/acceptance/scribe-fork/experiment-l.sh` (claude-pl
 - **The parent's context is cleaner.** Main-thread box calls per run: 2.7 against 7.8. Box output the parent read back: 3.5 KB against 20.6 KB (83% less). Cache-read tokens of the parent: 0.64M against 0.98M. The forced parent ran no `box help`, no write attempt, and one `get_guide('scribe')`.
 
 **Reading.** The size of the tracker job decides. For one to three operations a fork costs more and saves nothing (arms a, b, e). For a job of about ten entries and twenty writes it saves time and keeps the parent's context clean at no extra cost. The guide's threshold ("more than about two calls") is therefore too low and should name a count of entries or writes in the order of ten. A hook on every box write acts at the wrong grain. Untested: where between 3 and 10 the break-even lies; whether an agent chooses the scribe for a big job without being told (the forced arm was told); and a count-based nudge, such as a message after the fourth box write of a session.
+
+## Result — unprompted use
+
+Scenario L, six runs, arm u: the prompt is the arm n prompt (no mention of a fork or the scribe), and the scratch repository's `CLAUDE.md` holds one line: "A tracker job of about ten entries or twenty box writes, with work left for you, goes to a background fork. See get_guide("scribe")." The binary carries the guide with the count threshold.
+
+| Arm | Forked | Correct | Wall time (min–max) | Cost | Turns |
+|---|---|---|---|---|---|
+| n, inline, no pointer | 0 of 6 | 6 of 6 | 117 s (101–137) | $0.73 | 25.2 |
+| f, fork ordered by the prompt | 6 of 6 | 6 of 6 | 75 s (55–89) | $0.75 | 22.5 |
+| u, pointer in `CLAUDE.md` only | 6 of 6 | 6 of 6 | 78 s (68–99) | $0.75 | 21.8 |
+
+**Reading.** An agent that reads the pointer chooses the scribe for a big job on its own: all six runs called `get_guide('scribe')`, launched `Agent(subagent_type="fork")` and kept working, with the time and cost of the ordered arm. The pointer must sit in text the agent reads before it starts box work. In arm n no run called `get_guide` for any topic (seven runs), so a pointer inside a guide such as `tracker-conventions` would not be reached in this scenario. Open: which codescout-owned channel carries the pointer. Candidates: a line in `server_instructions` (1900-character cap, about 120 free) or the text that `codescout box <key>` prints. Untested: a count-based nudge; a pointer wording that does not name the threshold.
