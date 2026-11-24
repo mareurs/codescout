@@ -22,6 +22,7 @@ use serde_json::json;
 use std::io::Write;
 use std::path::Path;
 
+use super::batch::BATCH_DIR;
 use super::names::{plain_name, script, shadowed};
 use super::new::RESERVED_KEYS;
 use super::read::{clipped, clipped_to, unread_json, UNREAD_PATH_CLIP};
@@ -343,7 +344,7 @@ fn render_text(f: &Findings, extra: Option<&Addendum>) -> String {
         .map(|key| {
             if key == "batched" {
                 return format!(
-                    "`{key}`: the box shares `.codescout/box/state/batched/` with the batched records, so its state folder would collide with them; give the box another key"
+                    "`{key}`: the box shares `{BATCH_DIR}/` with the batched records, so its state folder would collide with them; give the box another key"
                 );
             }
             format!(

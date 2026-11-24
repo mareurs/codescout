@@ -18,7 +18,6 @@ use crate::librarian::lifecycle::layout::{Lifecycle, TRACKERS_DIR};
 /// state of the verbs. `SCRIPTS_DIR`, `STATE_DIR`, `TEMPLATES_DIR` and `BATCH_DIR` are this folder
 /// plus a name (a `const` cannot join `&str` constants, so each spells its literal; a unit test
 /// pins that each is so derived).
-#[cfg_attr(not(test), allow(dead_code))] // the other four spell their literals; the test reads this one
 pub const BOX_DIR: &str = ".codescout/box";
 /// Where verbs live, repo-relative.
 pub const SCRIPTS_DIR: &str = ".codescout/box/scripts";
@@ -324,12 +323,14 @@ mod tests {
     #[test]
     fn the_box_folders_derive_from_one_constant() {
         use super::super::batch::BATCH_DIR;
+        use super::super::open::ROOT_VERB_TESTS_DIR;
         use super::super::templates::TEMPLATES_DIR;
         assert_eq!(BOX_DIR, ".codescout/box");
         assert_eq!(SCRIPTS_DIR, format!("{BOX_DIR}/scripts"));
         assert_eq!(STATE_DIR, format!("{BOX_DIR}/state"));
         assert_eq!(TEMPLATES_DIR, format!("{BOX_DIR}/templates"));
         assert_eq!(BATCH_DIR, format!("{STATE_DIR}/batched"));
+        assert_eq!(ROOT_VERB_TESTS_DIR, format!("{SCRIPTS_DIR}/tests"));
     }
 
     #[test]

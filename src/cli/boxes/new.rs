@@ -526,9 +526,9 @@ fn refuse_a_clash(name: &str, real: &Path, root: &Path, loaded: &Loaded) -> Resu
             .iter()
             .any(|(e, _)| e == &format!("{name}/") || e == &format!("{name}.md"));
     let home = if builtin {
-        "built in"
+        "built in".to_string()
     } else if repo && !is_repo_folder {
-        "in .codescout/box/templates"
+        format!("in {TEMPLATES_DIR}")
     } else {
         return Ok(());
     };

@@ -2476,8 +2476,8 @@ fn box_new_from_a_path_copies_the_verbs_and_tests_and_records_the_version() {
 }
 
 /// Everything a make from a bundle with verbs writes sits under `.codescout/box/` (its verbs and
-/// tests) or `docs/trackers/` (its readme): the box system keeps nothing in `.codescout/box/scripts`,
-/// `.codescout/box/state` or `.codescout/box/templates`.
+/// tests) or `docs/trackers/` (its readme): nothing is written to `.codescout/scripts`,
+/// `.codescout/state` or `.codescout/templates`, the old folders.
 #[test]
 fn box_folders_hold_everything_a_make_writes_under_the_box_dir() {
     let fx = repo_fixture();
@@ -8038,6 +8038,52 @@ fn root_check_reports_findings_and_candidates() {
     assert_eq!(out.status.code(), Some(0), "{shown}");
     assert!(shown.contains("no findings."), "{shown}");
     assert!(!shown.contains("candidates"), "{shown}");
+}
+
+// A repository that still has an old folder of the box system gets one finding per folder, each with
+// its move command, and `check` exits 1. A pending record in the old state folder adds the order to
+// flush first.
+#[test]
+fn root_check_names_the_move_of_an_old_folder() {
+    let fx = fixture();
+    runtime_box(&fx, &[]);
+    let out = boxed(&fx, &["check"]);
+    assert_eq!(out.status.code(), Some(0), "{}", text(&out.stdout));
+    for folder in ["scripts", "templates", "state/batched"] {
+        std::fs::create_dir_all(fx.root.join(".codescout").join(folder)).unwrap();
+    }
+    std::fs::write(fx.root.join(".codescout/state/batched/s1.jsonl"), "{}\n").unwrap();
+
+    let out = boxed(&fx, &["check", "--json"]);
+    let stdout = text(&out.stdout);
+    assert_eq!(out.status.code(), Some(1), "{stdout}");
+    let v: serde_json::Value = serde_json::from_str(&stdout).expect(&stdout);
+    let problems: Vec<&str> = v["root_problems"]
+        .as_array()
+        .expect(&stdout)
+        .iter()
+        .map(|p| p.as_str().unwrap())
+        .collect();
+    assert_eq!(
+        problems,
+        [
+            ".codescout/scripts is the old place of .codescout/box/scripts; move it: mkdir -p .codescout/box && git mv .codescout/scripts .codescout/box/scripts",
+            ".codescout/templates is the old place of .codescout/box/templates; move it: mkdir -p .codescout/box && git mv .codescout/templates .codescout/box/templates",
+            ".codescout/state is the old place of .codescout/box/state; move it: mkdir -p .codescout/box && mv .codescout/state .codescout/box/state; it holds pending records: run codescout box flush first",
+        ]
+    );
+
+    // After the moves the check is clean again.
+    std::fs::create_dir_all(fx.root.join(".codescout/box")).unwrap();
+    for folder in ["scripts", "templates", "state"] {
+        std::fs::rename(
+            fx.root.join(".codescout").join(folder),
+            fx.root.join(".codescout/box").join(folder),
+        )
+        .unwrap();
+    }
+    let out = boxed(&fx, &["check"]);
+    assert_eq!(out.status.code(), Some(0), "{}", text(&out.stdout));
 }
 
 // Candidates are a report, not a finding: a ledger whose only news is a candidate checks exit 0.

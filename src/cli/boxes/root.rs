@@ -16,8 +16,9 @@ use serde_json::Value;
 
 use super::check::{self, Addendum};
 use super::core;
-use super::names::{self, SCRIPTS_DIR};
+use super::names::{self, BOX_DIR, SCRIPTS_DIR, STATE_DIR};
 use super::new::RESERVED_KEYS;
+use super::templates::TEMPLATES_DIR;
 use super::topics::{normal, topics_in};
 use super::{BoxArgs, Outcome};
 use crate::librarian::lifecycle::collection::{
@@ -177,11 +178,53 @@ fn without_topic(loaded: &LoadedCollection) -> Vec<String> {
     keys
 }
 
-/// What is wrong with the root box beyond its ledger, one sentence each: a folder of scripts under
-/// the name of the root ledger, a root script that a live box shadows, and a live box that a
-/// reserved word names.
+/// The old state folder of the box system. Its records of batched writes sit in `batched/`.
+const OLD_STATE_DIR: &str = ".codescout/state";
+
+/// The folders the box system kept directly under `.codescout/` before it had [`BOX_DIR`], each with
+/// the folder that replaces it and whether git tracks it (`state` is never tracked). These are the
+/// old names, not box paths: nothing reads them but the finding of [`legacy_folder_problems`].
+const OLD_FOLDERS: [(&str, &str, bool); 3] = [
+    (".codescout/scripts", SCRIPTS_DIR, true),
+    (".codescout/templates", TEMPLATES_DIR, true),
+    (OLD_STATE_DIR, STATE_DIR, false),
+];
+
+/// One sentence per old folder of the box system that exists, with the command that moves it. A
+/// folder whose new place exists too is to be merged by hand: `git mv` onto it would nest the old
+/// folder in the new one. A state folder with a batched record adds the order to flush it first (the
+/// binary that wrote the records flushes them, and this one reads only the new folder).
+fn legacy_folder_problems(root: &Path) -> Vec<String> {
+    let is_dir = |rel: &str| std::fs::metadata(root.join(rel)).is_ok_and(|m| m.is_dir());
+    let pending =
+        std::fs::read_dir(root.join(OLD_STATE_DIR).join("batched")).is_ok_and(|mut it| {
+            it.any(|e| e.is_ok_and(|e| e.path().extension().is_some_and(|x| x == "jsonl")))
+        });
+    OLD_FOLDERS
+        .iter()
+        .filter(|(old, _, _)| is_dir(old))
+        .map(|&(old, new, tracked)| {
+            let mut sentence = if is_dir(new) {
+                format!("{old} and {new} both exist; merge them by hand")
+            } else {
+                let mv = if tracked { "git mv" } else { "mv" };
+                format!(
+                    "{old} is the old place of {new}; move it: mkdir -p {BOX_DIR} && {mv} {old} {new}"
+                )
+            };
+            if old == OLD_STATE_DIR && pending {
+                sentence.push_str("; it holds pending records: run codescout box flush first");
+            }
+            sentence
+        })
+        .collect()
+}
+
+/// What is wrong with the root box beyond its ledger, one sentence each: an old folder of the box
+/// system, a folder of scripts under the name of the root ledger, a root script that a live box
+/// shadows, and a live box that a reserved word names.
 fn root_problems(root: &Path) -> Vec<String> {
-    let mut out = Vec::new();
+    let mut out = legacy_folder_problems(root);
     let folder = root.join(SCRIPTS_DIR).join(ROOT_LEDGER);
     if std::fs::metadata(&folder).is_ok_and(|m| m.is_dir()) {
         out.push(format!(
@@ -233,9 +276,10 @@ fn render_candidates(found: &[Candidate]) -> String {
     text
 }
 
-/// `codescout box check`: the findings of the ledger `runtime`, then four root findings (open
-/// entries with no topic, a folder `.codescout/box/scripts/runtime/`, a root script a live box
-/// shadows, a live box a reserved word names), then the box candidates, then a root `check.py` if
+/// `codescout box check`: the findings of the ledger `runtime`, then the root findings (open entries
+/// with no topic, then four root problems: an old folder of the box system, a folder
+/// `.codescout/box/scripts/runtime/`, a root script a live box shadows, a live box a reserved word
+/// names), then the box candidates, then a root `check.py` if
 /// there is one. Exit `1` when any finding exists; candidates alone keep the exit `0`. The scope line
 /// names what the check read: the ledger folder, the root scripts and the keys of the live
 /// collections. With `json`: `{"shown", "scope", "findings": <the ledger's object>, "box_check",
@@ -259,7 +303,7 @@ pub fn check_root(
         .count();
     let extra = Addendum {
         scope: format!(
-            "check: {ROOT_LEDGER} ({dir}) and the root box. Scope: the ledger folder {dir}, the scripts in {SCRIPTS_DIR}/ and the keys of {live} live {collections}; a cited target in another folder is not checked.",
+            "check: {ROOT_LEDGER} ({dir}) and the root box. Scope: the ledger folder {dir}, the scripts in {SCRIPTS_DIR}/, the old folders of the box system and the keys of {live} live {collections}; a cited target in another folder is not checked.",
             dir = loaded.dir,
             collections = if live == 1 { "collection" } else { "collections" }
         ),
@@ -300,6 +344,110 @@ mod tests {
             help: false,
             root_form: false,
         }
+    }
+
+    /// A repository directory holding each of `files` (relative paths; the folders are made).
+    fn repo_with(files: &[&str]) -> tempfile::TempDir {
+        let dir = tempfile::tempdir().unwrap();
+        for file in files {
+            let path = dir.path().join(file);
+            std::fs::create_dir_all(path.parent().unwrap()).unwrap();
+            std::fs::write(path, "x\n").unwrap();
+        }
+        dir
+    }
+
+    #[test]
+    fn a_repository_with_no_old_folder_has_no_move_finding() {
+        let repo = repo_with(&[
+            ".codescout/box/scripts/frictions/find.py",
+            ".codescout/box/templates/adr/readme.md",
+            ".codescout/box/state/frictions/x",
+        ]);
+        assert_eq!(root_problems(repo.path()), Vec::<String>::new());
+    }
+
+    #[test]
+    fn an_old_folder_is_one_finding_with_the_command_that_moves_it() {
+        for (old, new, mv) in [
+            (
+                ".codescout/scripts",
+                ".codescout/box/scripts",
+                "git mv .codescout/scripts .codescout/box/scripts",
+            ),
+            (
+                ".codescout/templates",
+                ".codescout/box/templates",
+                "git mv .codescout/templates .codescout/box/templates",
+            ),
+            (
+                ".codescout/state",
+                ".codescout/box/state",
+                "mv .codescout/state .codescout/box/state",
+            ),
+        ] {
+            let repo = repo_with(&[&format!("{old}/a")]);
+            assert_eq!(
+                root_problems(repo.path()),
+                [format!(
+                    "{old} is the old place of {new}; move it: mkdir -p .codescout/box && {mv}"
+                )],
+                "{old}"
+            );
+        }
+    }
+
+    #[test]
+    fn the_three_old_folders_are_three_findings() {
+        let repo = repo_with(&[
+            ".codescout/scripts/a",
+            ".codescout/templates/a",
+            ".codescout/state/a",
+        ]);
+        assert_eq!(root_problems(repo.path()).len(), 3);
+    }
+
+    #[test]
+    fn an_old_state_folder_with_a_pending_record_says_to_flush_first() {
+        let repo = repo_with(&[".codescout/state/batched/s1.jsonl"]);
+        assert_eq!(
+            root_problems(repo.path()),
+            [
+                ".codescout/state is the old place of .codescout/box/state; move it: mkdir -p .codescout/box && mv .codescout/state .codescout/box/state; it holds pending records: run codescout box flush first"
+            ]
+        );
+        // A `batched` folder with only the `.last` marker of a session holds no record.
+        let repo = repo_with(&[".codescout/state/batched/s1.last"]);
+        assert!(
+            !root_problems(repo.path())[0].contains("pending"),
+            "{:?}",
+            root_problems(repo.path())
+        );
+        // Only the state folder is read for records.
+        let repo = repo_with(&[".codescout/scripts/batched/s1.jsonl"]);
+        assert!(!root_problems(repo.path())[0].contains("pending"));
+    }
+
+    #[test]
+    fn both_folders_at_once_say_to_merge_them_by_hand() {
+        let repo = repo_with(&[
+            ".codescout/scripts/old.py",
+            ".codescout/box/scripts/new.py",
+            ".codescout/state/batched/s1.jsonl",
+            ".codescout/box/state/batched/s2.jsonl",
+        ]);
+        let problems = root_problems(repo.path());
+        assert_eq!(
+            problems,
+            [
+                ".codescout/scripts and .codescout/box/scripts both exist; merge them by hand",
+                ".codescout/state and .codescout/box/state both exist; merge them by hand; it holds pending records: run codescout box flush first",
+            ]
+        );
+        assert!(
+            problems.iter().all(|p| !p.contains("git mv")),
+            "{problems:?}"
+        );
     }
 
     #[test]

@@ -464,7 +464,7 @@ fn stalled_streams(root: &Path, today: NaiveDate, cols: &[CollectionLine]) -> Ve
 }
 
 /// The folder of the tests of the root verbs. Its key `tests` is one of `RESERVED_KEYS`.
-const ROOT_VERB_TESTS_DIR: &str = ".codescout/box/scripts/tests";
+pub(super) const ROOT_VERB_TESTS_DIR: &str = ".codescout/box/scripts/tests";
 
 /// The folders of `.codescout/box/scripts/` and `.codescout/box/state/` whose box is not a collection,
 /// as repo-relative paths, scripts first. Two folders belong to no box and are never listed: the
