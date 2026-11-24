@@ -1,12 +1,14 @@
 ---
 kind: entry
-status: open
+status: fixed
 title: 'Skeleton gap: a repository that adopts boxes gets no .codescout/harness.md and no root ledger; nothing creates them, and codescout box reports both missing'
+closed: 2026-11-24
 created: 2026-11-24
 entry_kind: bug
 log:
 - '2026-11-24 open created codescout:9b880af2-23db-4b95-9e16-ebb0c6f8d466'
 - '2026-11-24 edited:title codescout:b93b94fc-25c1-47de-aa74-0d437673c264'
+- '2026-11-24 open -> fixed codescout:b93b94fc-25c1-47de-aa74-0d437673c264'
 severity: medium
 status_since: 2026-11-24
 ---
@@ -26,3 +28,16 @@ status_since: 2026-11-24
 **Tests added:** none.
 
 **Resume:** pick one option, then add a test that `codescout box` in a repository with boxes and no index does not report it missing.
+
+## Fix provenance
+
+- **SHA:** `5f4dca7a84e5b89191c866aa34841a907c809fd3` (`experiments`)
+- **patch-id:** `89b71aed81db85f2e3ded9148ff562ebd691cdd9`
+
+## Closed
+
+Fixed by the first bare `codescout box` call: `skeleton::ensure` (src/cli/boxes/skeleton.rs) makes the root index `.codescout/harness.md` (built-in text `src/cli/boxes/skeleton/root-index.md`) and the root ledger `runtime` when they are missing, says so in `skeleton:` lines after the view (a `skeleton` array under `--json`), prints the commit lines and commits nothing. In a linked worktree it makes nothing. Merged as 2e3a33c52 from feat/box-skeleton-20261124; gate green on all lanes on the merged tree.
+
+Tests added (tests/cli_box.rs, the word `skeleton` in each name): the first bare call makes the skeleton and the second says nothing, an existing index is never touched, a repository with a box and no ledger gets the ledger only, a linked worktree (silent when main has it; one line when it lacks it), a refused ledger leaves the view and the old line, a gitignored index is named and `.gitignore` stays unchanged, only the bare call makes the skeleton, the JSON view carries the lines, `--project` makes it in the named repository, two calls at once leave one valid skeleton; unit tests in skeleton.rs and open.rs.
+
+Open follow-ups (filed as runtime entry 2026-11-24-box-skeleton-review-findings-deferred-at-the-merge-r1-r4-and): R1 the printed plain `git add` exits 1 for a path under an ignored folder; three test and wording Minors. Migration of an old layout by the same check is out of scope for now. The claude-plugins export skill shows the skeleton lines (c98b1ba). The binary needs `./scripts/rb.sh` and `/mcp` to make the call live.
