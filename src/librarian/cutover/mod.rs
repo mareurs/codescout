@@ -34,8 +34,9 @@
 //!   (D-R14, D-R21).
 //! - [`rewrite`] rewrites the old citation forms of one document into the grammar (D-R15).
 //! - [`entries`] recovers the params entries a body does not define, and reports the other params.
-//! - [`events`] writes events and observations into the `## Events` section of a single-writer
-//!   document (D-R6, D-R12), and [`links`] writes manual links as relation lines (D-R19).
+//! - [`events`] writes events and observations into the `## Events` section of a home document (any
+//!   document but a ledger or a collection index, D-R6, D-R12), and [`links`] writes manual links as
+//!   relation lines (D-R19).
 //! - [`write_cites`] writes the entry citations a tool call wrote as `**Cites:**` lines in the
 //!   citing entry.
 //! - [`sidecars`] plans the sidecar and the declaration of an augmentation's shape (D-R24).

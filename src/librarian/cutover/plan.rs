@@ -263,8 +263,8 @@ pub fn plan_export(
     plan_skipped_events(old, &renames.paths(), &mut plan);
     let tables = CitationTables::build(repo, commit, old, &head, &renames, plan.shallow)?;
     plan_citations(&head, &code, &tables, &mut plan);
-    plan_augmentations(repo, commit, old, &head, &tables, &mut plan)?;
-    plan_events_and_links(old, &head, &tables, &mut plan);
+    plan_augmentations(repo, commit, old, &head, &code, &tables, &mut plan)?;
+    plan_events_and_links(old, &head, &code, &tables, &mut plan);
     plan_write_cites(old, &head, &tables, &mut plan);
     plan_outside_links(repo, commit, &head, &renames, &mut plan)?;
     plan.edited_code_read = edited_code_read(&code, &plan);
@@ -327,8 +327,9 @@ fn edited_code_read(code: &CodeRefs, plan: &ExportPlan) -> Vec<(String, String)>
 }
 
 /// Rewrite the old citation forms of every in-space document (D-R5). A document under a dot
-/// directory or in an mdBook keeps its text (D12 (1), R1: [`CodeRefs::rewrite_block`]), and each
-/// rewrite it would have had is an `unrecoverable` item. A path that code names blocks no rewrite.
+/// directory or in an mdBook keeps its citation forms (D12 (1), R1: [`CodeRefs::rewrite_block`]),
+/// and each rewrite it would have had is an `unrecoverable` item. A path that code names blocks no
+/// rewrite.
 ///
 /// The index, the stem table and the id targets all use the final paths (after the renames), so a
 /// form is rendered with the key the file has once the plan is applied. A renamed file is one
@@ -423,19 +424,25 @@ impl CitationTables {
 pub type RewriteAdded<'a> = dyn Fn(&str, &str) -> (String, Vec<Item>) + 'a;
 
 /// The [`RewriteAdded`] of the document at `now` ([`rewrite_added`]). The document is open:
-/// a step edits only a document [`open_document`] opened.
+/// a step edits only a document [`open_document`] opened. With a `frozen` reason (a dot directory,
+/// an mdBook page: [`CodeRefs::rewrite_block`]) the added lines keep their citation forms, as the
+/// committed text of that document does, and each form is an `unrecoverable` item with the reason.
 fn added_text_rewrite<'a>(
     resolver: &'a Resolver<'a>,
     now: &'a str,
     shallow: bool,
+    frozen: Option<&'a str>,
 ) -> impl Fn(&str, &str) -> (String, Vec<Item>) + 'a {
     move |before, after| {
         let (text, findings) = rewrite_added(now, before, after, resolver);
         let items = findings
             .iter()
-            .map(|finding| citation_item(now, finding, None, shallow))
+            .map(|finding| citation_item(now, finding, frozen, shallow))
             .collect();
-        (text, items)
+        match frozen {
+            Some(_) => (after.to_owned(), items),
+            None => (text, items),
+        }
     }
 }
 
@@ -548,6 +555,7 @@ fn plan_augmentations(
     commit: &git2::Commit,
     old: &OldRows,
     head: &Head,
+    code: &CodeRefs,
     tables: &CitationTables,
     plan: &mut ExportPlan,
 ) -> anyhow::Result<()> {
@@ -608,7 +616,8 @@ fn plan_augmentations(
             Committed::Text(text) => Some(text.clone()),
             _ => None,
         };
-        let rewrite = added_text_rewrite(&resolver, &now, plan.shallow);
+        let frozen = code.rewrite_block(&now);
+        let rewrite = added_text_rewrite(&resolver, &now, plan.shallow, frozen.as_deref());
         for row in rows {
             let (next, items) = recover_params_entries(&now, &text, row, &rewrite);
             text = next;
@@ -861,6 +870,7 @@ struct DocumentRows<'a> {
 fn plan_events_and_links(
     old: &OldRows,
     head: &Head,
+    code: &CodeRefs,
     tables: &CitationTables,
     plan: &mut ExportPlan,
 ) {
@@ -923,7 +933,8 @@ fn plan_events_and_links(
                 continue;
             }
         };
-        let rewrite = added_text_rewrite(&resolver, &now, plan.shallow);
+        let frozen = code.rewrite_block(&now);
+        let rewrite = added_text_rewrite(&resolver, &now, plan.shallow, frozen.as_deref());
         let (text, items) = export_events(
             &now,
             &document.base,
@@ -1276,6 +1287,9 @@ fn plan_skipped_events(old: &OldRows, moved: &BTreeMap<String, String>, plan: &m
 fn plan_write_cites(old: &OldRows, head: &Head, tables: &CitationTables, plan: &mut ExportPlan) {
     let mut by_path: BTreeMap<String, Vec<(String, Option<String>)>> = BTreeMap::new();
     for cite in &old.write_cites {
+        // The load keeps a cite only when its citing document is in scope, and `entry_cite.src_slug`
+        // is a foreign key to `artifact.slug`: a cite with no citing row cannot exist, so this
+        // lookup always finds the document.
         let Some(document) = old.documents.get(&cite.src_artifact_id) else {
             plan.items.push(Item {
                 class: Class::WriteCite,
@@ -1669,6 +1683,42 @@ mod tests {
         assert_eq!(cites[0].status, Status::Unrecoverable);
         assert_eq!(cites[0].reason, "document not in HEAD");
         assert!(plan.files.is_empty());
+    }
+
+    /// Two destination ids that name one file (the same path under two spellings of the root) have
+    /// one form: the entry gets one line, and the second cite is already exported.
+    #[test]
+    fn two_destination_ids_naming_one_form_give_one_line() {
+        let ledger = "# L\n\n## R-1 \u{2014} one\n\nbody\n";
+        let dir = tempfile::tempdir().unwrap();
+        let root = std::fs::canonicalize(dir.path()).unwrap();
+        let repo = repo_with(
+            &root,
+            &[
+                ("docs/ledger.md", FILE, ledger.as_bytes()),
+                ("docs/other.md", FILE, OTHER_MD.as_bytes()),
+            ],
+        );
+        let old = old_catalog_with(|cat| {
+            let slug = add_doc(cat, &root, "ledger", "docs/ledger.md");
+            add_doc(cat, &root, OTHER_ID, "docs/other.md");
+            add_doc_at(cat, "fedcba9876543210", "/old/spelling/docs/other.md");
+            write_cite(cat, &slug, "R-1", OTHER_ID);
+            write_cite(cat, &slug, "R-1", "fedcba9876543210");
+        });
+        let map =
+            RootMap::with_old_roots(root.clone(), vec![PathBuf::from("/old/spelling")]).unwrap();
+        let rows = load(&old, &map).unwrap();
+        let commit = open_commit(&repo, "HEAD").unwrap();
+        let plan = plan_export(&repo, &commit, &rows).unwrap();
+        assert_eq!(
+            plan.files["docs/ledger.md"].new_text,
+            "# L\n\n## R-1 \u{2014} one\n\nbody\n\n**Cites:** [[other]]\n"
+        );
+        let mut statuses = statuses_of(&plan, Class::WriteCite);
+        statuses.sort_by_key(|s| format!("{s:?}"));
+        assert_eq!(statuses, [Status::AlreadyExported, Status::Moved]);
+        assert_eq!(plan.population["write_cite"], 2);
     }
 
     /// The plan of the single commit holding `files`, for the old catalog `fill` builds.
@@ -3769,6 +3819,42 @@ mod tests {
         let text = &plan.files[".github/x.md"].new_text;
         assert!(text.contains("\nsee F-9.\n"), "{text}");
         assert!(text.contains("hello"), "{text}");
+        let items = citation_reasons_in(&plan, ".github/x.md");
+        assert_eq!(items.len(), 1, "{items:?}");
+        assert_eq!(items[0].0, Status::Unrecoverable);
+        assert!(items[0].1.starts_with("frozen: "), "{}", items[0].1);
+    }
+
+    /// A section a note adds to a file that keeps its citation forms keeps them too: the file's own
+    /// text and the section it gains read alike, and each form is an `unrecoverable` item, as for
+    /// the committed text. A document that is not frozen gets the rewritten form.
+    #[test]
+    fn a_note_added_to_a_frozen_file_keeps_its_citation_forms() {
+        let doc = b"---\nsingle_writer: true\n---\n\n# X\n";
+        let plan = plan_of_files(
+            &[
+                ("docs/ledger.md", b"# L\n\n## F-9 \xe2\x80\x94 nine\n"),
+                (".github/x.md", doc),
+                ("docs/y.md", doc),
+            ],
+            |cat, root| {
+                for (id, path) in [("gx", ".github/x.md"), ("gy", "docs/y.md")] {
+                    add_doc(cat, root, id, path);
+                    add_event(
+                        cat,
+                        &format!("e-{id}"),
+                        id,
+                        "note",
+                        r#"{"text":"wait for F-9"}"#,
+                    );
+                }
+            },
+        );
+        let frozen = &plan.files[".github/x.md"].new_text;
+        assert!(frozen.contains("> wait for F-9\n"), "{frozen}");
+        assert!(!frozen.contains("[[ledger:F-9]]"), "{frozen}");
+        let free = &plan.files["docs/y.md"].new_text;
+        assert!(free.contains("> wait for [[ledger:F-9]]\n"), "{free}");
         let items = citation_reasons_in(&plan, ".github/x.md");
         assert_eq!(items.len(), 1, "{items:?}");
         assert_eq!(items[0].0, Status::Unrecoverable);

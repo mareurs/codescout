@@ -70,7 +70,7 @@ pub fn export_links(
 }
 
 /// One `unrecoverable` item per manual link of a document the plan cannot edit (`reason` is why:
-/// not in `HEAD`, outside the key space, frozen).
+/// not in `HEAD`, outside the key space).
 pub fn refuse_links(rel_path: &str, links: &[(String, Option<String>)], reason: &str) -> Vec<Item> {
     let mut sorted: Vec<&(String, Option<String>)> = links.iter().collect();
     sorted.sort();

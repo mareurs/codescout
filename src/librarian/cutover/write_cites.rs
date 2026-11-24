@@ -3,8 +3,8 @@
 //! A pure text step like [`links`](super::links). The old catalog holds an entry citation that a
 //! tool call wrote (`entry_cite.origin = 'write'`) as a row. The derived index reads the same fact
 //! from a relation line in the entry's span, so each row becomes one `**Cites:** [[<dst key>]]`
-//! line at the end of the entry's own text, written with the code of a live `doc(link)` call
-//! (`link_text::label_for_rel`).
+//! line at the end of the entry's own text, written with the code of a live `doc(link)` call: the
+//! label `Cites` is the one `link_text::label_for_rel` gives the `cites` rel (a test pins it).
 
 use crate::librarian::catalog::event_text::parse_event_sections_spanned;
 use crate::librarian::cutover::entries::item;
@@ -34,9 +34,9 @@ const LABEL: &str = "Cites";
 /// Cites go in `(src_local, form)` order, whatever the order of the input; the same pair twice is
 /// one line. A cite is:
 /// - `already_exported` when the identical line is already in the entry's text;
-/// - `unrecoverable` when its destination has no form, when the text defines the token no or more
-///   than once, or when the line would not read back as a `cites` relation inside the entry; the
-///   text then stays as it was;
+/// - `unrecoverable` when its destination has no form, when the text does not define the token or
+///   defines it more than once, or when the line would not read back as a `cites` relation inside
+///   the entry; the text then stays as it was;
 /// - `moved` otherwise.
 pub fn export_write_cites(
     rel_path: &str,
@@ -227,6 +227,22 @@ mod tests {
         assert_eq!(out.matches("**Cites:** [[t]]").count(), 1, "{out}");
         let statuses: Vec<Status> = items.iter().map(|i| i.status).collect();
         assert_eq!(statuses, [Status::Moved, Status::AlreadyExported]);
+    }
+
+    /// A parent's cite is not held by an identical line that sits in a nested entry's text: the
+    /// line belongs to the child, so the parent gets its own.
+    #[test]
+    fn a_cite_line_in_a_nested_entry_is_not_held_by_the_parent() {
+        let text = "# L\n\n## R-1 \u{2014} parent\n\nbody\n\n### R-2 \u{2014} child\n\nbody2\n\n**Cites:** [[t]]\n";
+        let (out, items) = export_write_cites(REL, text, &[cite("R-1", Some("[[t]]"))]);
+        assert_eq!(only(&items).status, Status::Moved, "{items:?}");
+        assert_eq!(
+            out,
+            "# L\n\n## R-1 \u{2014} parent\n\nbody\n\n**Cites:** [[t]]\n\n### R-2 \u{2014} child\n\nbody2\n\n**Cites:** [[t]]\n"
+        );
+        // The child's own cite is held by its own line.
+        let (_, items) = export_write_cites(REL, text, &[cite("R-2", Some("[[t]]"))]);
+        assert_eq!(only(&items).status, Status::AlreadyExported, "{items:?}");
     }
 
     #[test]
