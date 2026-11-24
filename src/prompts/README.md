@@ -15,20 +15,17 @@ Read this when touching `source.md` (the single source for the `server_instructi
   - `onboarding_prompt` surface — one-time onboarding, read only when a project is activated for the first time.
 - `build_system_prompt_draft()` in `src/prompts/builders.rs` — generated per-project and embedded into the project's system prompt via onboarding.
 - `.codescout/system-prompt.md` — the committed, `onboarding`-generated system prompt for this repo, injected into every session here at project activation. It is read from disk, so it is the one surface a compile-time `include_str!` never sees. Two gates read it: `server::tests::prompt_surfaces_reference_only_real_tools` (stale tool names) and `prompts::tests::reader_docs_contain_no_retired_call_forms` (retired call forms, via the `.codescout` root).
-- **`tools/list`** — every tool's `description()` + `input_schema()`, delivered **on every request of every session**. The largest surface by an order of magnitude and the only one with a per-request cost: **55,519 characters** as of 2026-09-03. Budgeted — see § The tool-surface budget. **Derive these numbers, don't cite them:** `cargo test --lib tool_surface_report_lengths -- --nocapture` prints the per-tool map, and `python3 scripts/probe_tool_surface.py` prints both cuts below plus the per-parameter table.
+- **`tools/list`** — every tool's `description()` + `input_schema()`, delivered **on every request of every session**. The largest surface by an order of magnitude and the only one with a per-request cost. Budgeted — see § The tool-surface budget. **Derive its numbers, don't cite them:** `cargo test --lib tool_surface_report_lengths -- --nocapture` prints the per-tool map, and `python3 scripts/probe_tool_surface.py` prints both cuts below plus the per-parameter table.
 
   **There are two cuts of that total. They answer different questions, and the second is the one that tells you what to trim.**
 
-  | cut | figures | answers |
+  | cut | splits the total into | answers |
   |---|---|---|
-  | by **field** | schema 48,522 (87.4%) / desc 6,997 (12.6%) | where the bytes sit on the wire |
-  | by **authorship** | **prose 36,715 (66.1%)** / machine 18,804 (33.9%) | how much of it a human wrote |
+  | by **field** | schema / desc | where the bytes sit on the wire |
+  | by **authorship** | **prose** / machine | how much of it a human wrote |
 
-  **The field cut hides the largest bucket in the surface.** `desc` is *tool* descriptions only. The parameter descriptions — 289 strings once nested object fields are counted, **29,718 chars, 53.5% of everything** — are serialized inside `input_schema` and land in the "schema" column. So the surface is two-thirds prose, and the schema/desc ratio is a fact about JSON nesting rather than about where the writing is.
+  **The field cut hides the largest bucket in the surface.** `desc` is *tool* descriptions only. The parameter descriptions are serialized inside `input_schema` and land in the "schema" column, so most of the surface is prose, and the schema/desc ratio is a fact about JSON nesting rather than about where the writing is. "Descriptions" names two populations — the `desc` field, and every human-written string — so read the authorship cut before deciding what to trim.
 
-  *(This bullet said the opposite until 2026-09-03: "**schema is 86% of it**, and an instinct to tighten descriptions is aimed at the wrong 14%." Both its figures were correct and its advice was backwards, because "descriptions" silently means two different populations one clause apart — the `desc` field in one, every human-written string in the other. Nothing could have caught it: the numbers reconciled, and the only tell was that the surface's own instrument had no way to express the second population. That is why `probe_tool_surface.py` now emits the authorship cut — so the correction is **derivable**, not remembered.)*
-
-  Numeric drift here is expected and is not a defect to chase: these figures read `54,976 / 47,549 / 7,427 as of 2026-09-01`, and `57,148 / 48,627 as of 2026-08-18` before that, against a surface ratcheted down *and* grown again — the two-representations-one-truth seam this file's own § budget warns about, occurring in the file that warns about it.
 ## Rules for editing the `server_instructions` surface
 
 1. **Cap hard rules at 5–8.** Beyond 8 behavioral constraints, compliance on all drops. Consolidate, don't accumulate.
@@ -41,7 +38,7 @@ Read this when touching `source.md` (the single source for the `server_instructi
    at runtime (`src/tools/core/param_alias.rs`, per ADR 2026-07-10) and told about it
    on success: a `corrections` key for JSON-output tools, a bare `⚠`-prefixed hint
    string for the two `OutputForm::Text` tools (`read_file`, `grep`), which have no
-   `corrections` key to nest it in. **On the error path too, since `295a928e`** — a
+   `corrections` key to nest it in. **On the error path too** — a
    `RecoverableError` carries the advisory at the same `corrections.param_aliases`
    address for every tool regardless of `output_form()`, because `route_tool_error`
    always emits JSON and there is no compact-text render to prefix. A plain `anyhow`
@@ -50,9 +47,9 @@ Read this when touching `source.md` (the single source for the `server_instructi
    Only document params that change behavior in non-obvious ways.
 6. **Prompt caching matters.** Keep section order stable between releases so the static prefix benefits from automatic caching. Don't reorganize for cosmetic reasons.
 7. **You are the consumer.** When writing or reviewing prompt changes, think as the agent who will read this mid-task. Ask: "Would this have helped me find the right tool chain naturally?" Test by simulating a realistic task and checking whether the prompt guided you to the right flow. Usage data (`usage.db`) is the ground truth — if a tool has near-zero calls despite being useful, the prompt isn't surfacing it.
-8. **1900-CHARACTER cap on the static slice.** The `server_instructions` slice is delivered as the MCP `initialize.instructions` field, which Claude Code silently truncates at **2048 characters** — measured 2026-08-16 by locating a live session's own cut point inside the rendered slice (byte 2092 / char 2048, mid-token). The cap is enforced by `prompts::redesign_invariants::source_md_under_cap` with `STATIC_SLICE_CHAR_BUDGET = 1900`; the remainder funds the dynamic `## Project Status` block, and `build_server_instructions` now *guarantees* the total fits by trimming that block at a line boundary with an explicit note rather than letting the client cut the Iron Laws.
+8. **1900-CHARACTER cap on the static slice.** The `server_instructions` slice is delivered as the MCP `initialize.instructions` field, which Claude Code silently truncates at **2048 characters**, measured at a live session's own cut point inside the rendered slice. The cap is enforced by `prompts::redesign_invariants::source_md_under_cap` with `STATIC_SLICE_CHAR_BUDGET = 1900`; the remainder funds the dynamic `## Project Status` block, and `build_server_instructions` *guarantees* the total fits by trimming that block at a line boundary with an explicit note rather than letting the client cut the Iron Laws.
 
-   **Two things about the old rule were wrong, and both stayed green for months.** The cap was `2200` — *above* the 2048 cliff it existed to protect. And it was compared against `String::len()`, which counts **bytes**: this surface is dense with em-dashes and arrows, so the same slice measured 2127 bytes and 2081 chars. Count characters, not bytes, and never raise the number past the client's measured cut (§ *Caps follow the harness*). (BL-9, `docs/issues/archive/2026-08-15-server-instructions-truncated-before-reaching-the-model.md`.) When the test fails with no harness change behind it, do NOT raise the cap — author a `get_guide(topic)` entry, reference it from the slice, **and give the topic a trigger** (a tool's `relevant_guide_topic()`) or record it in `prompts::PULL_ONLY_GUIDE_TOPICS` with the reason it is pull-only. This instruction used to stop at "author the entry", and that one missing step is why 7 of 10 topics — 47,343 of 75,441 bytes, 63% of the guide corpus — fired for nothing: a guide nothing triggers is not filed, it is removed from the agent's view. `server::tests::every_guide_topic_is_triggered_xor_declared_pull_only` now fails the build rather than letting the omission pass, so the choice is forced but not made for you. Note the budget tension before reaching for a trigger: `librarian` alone is 19.9 KB and already auto-injects on a routine `artifact` call. (Don't put a literal "EDITOR NOTE" HTML comment containing the surface/end marker strings into `source.md` itself; the extractor at `src/prompts/source.rs::extract_surface` does a substring `find` and will match the comment first, breaking the slice — F-5 in `docs/trackers/archive/prompt-guide-refactor-session-log.md`.)
+   **Count characters, not bytes** — this surface is dense with em-dashes and arrows, so `String::len()` over-counts it — and never raise the number past the client's measured cut (§ *Caps follow the harness*; BL-9). When the test fails with no harness change behind it, do NOT raise the cap — author a `get_guide(topic)` entry, reference it from the slice, **and give the topic a trigger** (a tool's `relevant_guide_topic()`) or record it in `prompts::PULL_ONLY_GUIDE_TOPICS` with the reason it is pull-only. A guide nothing triggers is not filed, it is removed from the agent's view. `server::tests::every_guide_topic_is_triggered_xor_declared_pull_only` fails the build rather than letting the omission pass, so the choice is forced but not made for you. Note the budget tension before reaching for a trigger: a triggered guide's bytes land in every session that fires it (§ *Three byte budgets*). (Don't put a literal "EDITOR NOTE" HTML comment containing the surface/end marker strings into `source.md` itself; the extractor at `src/prompts/source.rs::extract_surface` does a substring `find` and will match the comment first, breaking the slice.)
 
 9. **State the current situation, with no history.** Every agent-facing surface (`server_instructions`, `onboarding_prompt`, `builders.rs`, `.codescout/system-prompt.md`, the guides in `src/prompts/guides/`, tool and parameter descriptions, refusal and hint text) says what is true now, in the fewest tokens. No "was removed", "formerly", "no longer", "used to", "since <sha>", incident dates or measurements. The agent cannot act on what a tool used to do, and every history byte is paid on every turn. History is valid in bugs, memories, trackers and ADRs. This README is contributor documentation, not an agent-facing surface. Before a commit that edits a surface, grep it for those phrases.
 
@@ -62,7 +59,7 @@ Read this when touching `source.md` (the single source for the `server_instructi
 
 <!-- audit-doc-refs:ignore-refs `tools/list` — the MCP method name, not a path (the repo root has a tools/ directory, so the audit would read it as a missing file) -->
 
-**No prompt cap in this repo is a hard cap.** Each one is calibrated to what a harness needs or tolerates, and when that changes, the cap follows. Operator ruling, 2026-11-04. This section is the one home of that rule; every "do not raise" elsewhere means *do not raise it to make a red pass* and points here.
+**No prompt cap in this repo is a hard cap.** Each one is calibrated to what a harness needs or tolerates, and when that changes, the cap follows. Operator ruling. This section is the one home of that rule; every "do not raise" elsewhere means *do not raise it to make a red pass* and points here.
 
 | cap | calibrated to |
 |---|---|
@@ -74,10 +71,10 @@ Read this when touching `source.md` (the single source for the `server_instructi
 
 **A cap may rise when both conditions hold:**
 
-1. **A harness reason exists, and the commit names it.** Examples: the client's cut point moved, re-measured at a live session's own cut as BL-9 did; a rule must stay resident because no trigger reaches the act it governs (`operator-rules` OP-3 is that case); a harness reads the surface with a different limit.
+1. **A harness reason exists, and the commit names it.** Examples: the client's cut point moved, re-measured at a live session's own cut; a rule must stay resident because no trigger reaches the act it governs (`operator-rules` OP-3 is that case); a harness reads the surface with a different limit.
 2. **The commit that raises it records the old value, the new value, and the measurement behind the new value.** Without that record, a raise cannot be told apart from the ratchet the cap exists to stop (`prompt-surface-compaction-session-log:F-12`).
 
-**Still forbidden: raising a cap only to make a red test pass.** Content pressure alone is not a harness reason. With no harness change behind it, answer a red as before: move text out, make the edit net-neutral, or move content into a triggered `get_guide` topic (rule 8). A raised cap also stays below any external limit it protects, so the static slice never passes the client's measured cut.
+**Still forbidden: raising a cap only to make a red test pass.** Content pressure alone is not a harness reason. With no harness change behind it, answer a red one of three ways: move text out, make the edit net-neutral, or move content into a triggered `get_guide` topic (rule 8). A raised cap also stays below any external limit it protects, so the static slice never passes the client's measured cut.
 
 After a raise, the ratchet resumes from the new value: lower the cap whenever a trim frees room.
 
@@ -85,16 +82,16 @@ After a raise, the ratchet resumes from the new value: lower the cap whenever a 
 
 <!-- audit-doc-refs:ignore-refs `tools/list` — the MCP method name, not a path (the repo root has a tools/ directory, so the audit would read it as a missing file) -->
 
-`tools/list` is the one prompt surface with a **per-request** cost. Measured 2026-08-18 across four Claude Code sessions and three models, **100.0% of input reads are cache hits**, so this block is re-read at cache-read rates for the life of a session — about 5% of a long session's cached prefix, 10% of a short one's.
+`tools/list` is the one prompt surface with a **per-request** cost. Nearly every input read is a cache hit, so this block is re-read at cache-read rates on every request for the life of a session.
 
-**Budget: `TOOL_SURFACE_CHAR_BUDGET` in `src/server.rs`**, enforced by `server::tests::tool_surface_under_budget`, with `tool_surface_report_lengths` as the per-tool map (`cargo test --lib tool_surface_report_lengths -- --nocapture`). Same instruction as rule 8 above: **do not raise it to pass a red — find the bytes.** A raise needs a harness reason (§ *Caps follow the harness*). Ratchet it *down* whenever a trim frees room. It has already been paid down once: declaring `anchor_heading` cost +808 and was funded by compressing the injected `workspace` description.
+**Budget: `TOOL_SURFACE_CHAR_BUDGET` in `src/server.rs`**, enforced by `server::tests::tool_surface_under_budget`, with `tool_surface_report_lengths` as the per-tool map (`cargo test --lib tool_surface_report_lengths -- --nocapture`). Same instruction as rule 8 above: **do not raise it to pass a red — find the bytes.** A raise needs a harness reason (§ *Caps follow the harness*). Ratchet it *down* whenever a trim frees room.
 
 Two things about it are load-bearing.
 
-- **The budget is on the payload, not the item.** Descriptions were already capped per tool — 300 chars by default, 1800 for `artifact` and `librarian` via `Tool::description_cap` — and the surface still reached ~59K characters, because **a per-item cap does not bound a sum**: growth moved sideways into the then-unmeasured `input_schema()`, and N items may each sit at their own limit. Do not answer a breach by adding a per-tool schema cap; that is the mechanism that produced the breach.
-- **Measure what `list_tools` builds.** `advertised_surface()` counts what `CodeScoutServer::advertised_mcp_tools` returns, the function `list_tools` delegates to, so the availability filter, the schema subtraction and the `inject_workspace_param()` injection, all of which happen *after* `input_schema()` returns, are in the count — the injection alone is **3,818 characters across 23 pinnable tools** (2026-09-01: 23 × one identical 166-char `json!()` literal, `src/server.rs`; `pinnable()` is a name-based exclusion list, never overridden per tool). Summing raw `input_schema()` would measure a string nobody receives, which is the defect `production_render_fits_the_client_channel` exists to prevent on the sibling surface. Keep the helper calling `advertised_mcp_tools`, never a re-derivation of its steps, or the gate is decorative. *(This read `6,528 characters across 24 pinnable tools` until 2026-09-01 — wrong on both numbers: the injected description had since been compressed, and a tool was deleted. A per-tool count written into prose is a snapshot, and the tool count moves whenever the registry or `pinnable()`'s exclusion list does.)*
+- **The budget is on the payload, not the item.** Descriptions are capped per tool (`Tool::description_cap`), but **a per-item cap does not bound a sum**: growth moves sideways into `input_schema()`, and N items may each sit at their own limit. Do not answer a breach by adding a per-tool schema cap; per-item caps are what let the sum grow.
+- **Measure what `list_tools` builds.** `advertised_surface()` counts what `CodeScoutServer::advertised_mcp_tools` returns, the function `list_tools` delegates to, so the availability filter, the schema subtraction and the `inject_workspace_param()` injection, all of which happen *after* `input_schema()` returns, are in the count — the injection adds one identical `json!()` literal to every pinnable tool (`pinnable()` in `src/server.rs` is a name-based exclusion list, never overridden per tool). Summing raw `input_schema()` would measure a string nobody receives, which is the defect `production_render_fits_the_client_channel` exists to prevent on the sibling surface. Keep the helper calling `advertised_mcp_tools`, never a re-derivation of its steps, or the gate is decorative.
 
-**Moving prose from a schema into a `get_guide` topic is not a saving by default.** Both land in the same cached prefix. A guide fired at turn K costs `X × (N−K) × cache_read + X × cache_write`, against the schema's `X × N × cache_read` — break-even at **K ≈ 12.5 turns**, and `librarian` auto-injects on the first `artifact` call. It wins only for sessions that never trigger the guide at all.
+**Moving prose from a schema into a `get_guide` topic is not a saving by default.** Both land in the same cached prefix. A guide fired at turn K costs `X × (N−K) × cache_read + X × cache_write`, against the schema's `X × N × cache_read` — break-even at **K ≈ 12.5 turns**, and `librarian` sections auto-inject on the first `doc` call. It wins only for sessions that never trigger the guide at all.
 
 Full derivation, the rejected alternatives, and the open routing experiment: `docs/superpowers/specs/2026-08-18-tool-surface-budget-design.md`.
 ## Three byte budgets, and two of the margins are invisible until you exceed them
@@ -118,48 +115,33 @@ over. The other two print **nothing on success**: their totals appear only insid
 message, so the single way to learn those margins is to exceed them. That asymmetry is the same
 shape as the rest of this section — a bound published only to whoever already tripped it.
 
-**Derive it; never cite a margin from this file.** § *The tool-surface budget* records what
-happens to a figure written here, twice, and the paragraph you are reading was itself wrong
-about this on 2026-09-10 (below).
+**Derive it; never cite a margin from this file.** A figure written here goes stale with the next edit to the surface.
 
 **The remedy is a net-neutral edit, and the sanctioned raise is the trap.**
 `tool_surface_under_budget`'s message says raising the budget IS allowed when the bytes are
-owed — true, and not a judgement it can make for you. On 2026-09-10 sessionId
-`c86ebb51-7ae3-477d-b755-f25db6180782` fitted a new field name into a shorter replacement phrase
-rather than taking the raise, and swapped an equal-length guide sentence naming the new *field*
-instead of the old *flag* — which was the point of the edit anyway. A field name that fits for
-free is not owed a budget increase.
+owed — true, and not a judgement it can make for you. Fit a new name into a shorter replacement
+phrase, or swap an equal-length sentence; a name that fits for free is not owed a budget
+increase.
 
-**Two ways to mis-read a gate figure, both paid for on 2026-09-10, both about the same instant.**
+**Two ways to mis-read a gate figure.**
 
-- **A gate figure can be inflated by a CONCURRENT WRITE.** `declared_sections_are_within_the_size_cap`
-  reported a section at 2727 B that measured 2457 B on disk, because the guide `.md` is read at
-  runtime and a peer was writing it mid-gate; `tool_surface_under_budget` reads descriptions
-  compiled from a `src` file dirty at the same moment. All three passed on re-run with nothing
-  fixed. **A red here is a claim about one instant on one tree** — re-derive at rest before
-  acting on the number, and prefer the at-rest reader above where one exists.
-- **And a single sample of a tree you are editing cannot support a causal story.** The same
-  afternoon a reader measured `librarian.md` at +1 byte overall while one section had moved
-  420 B, and inferred content redistribution and a too-broad `serves:` declaration. The bytes
-  were right and the inference was wrong — an addition minus an already-applied trim netting +1.
-  What settled it was a **two-state measurement**: revert the guide to `HEAD`'s bytes, re-run,
-  observe the baseline pass.
+- **A gate figure can be inflated by a CONCURRENT WRITE.** The guide `.md` that
+  `declared_sections_are_within_the_size_cap` measures is read at runtime, and
+  `tool_surface_under_budget` reads descriptions compiled from `src` files, so a peer writing
+  mid-gate inflates the figure and a re-run passes with nothing fixed. **A red here is a claim
+  about one instant on one tree** — re-derive at rest before acting on the number, and prefer
+  the at-rest reader above where one exists.
+- **And a single sample of a tree you are editing cannot support a causal story.** A net byte
+  delta can hide an addition minus an already-applied trim. Settle it with a **two-state
+  measurement**: revert the file to `HEAD`'s bytes, re-run, observe the baseline pass.
 
-*(Corrected 2026-09-11. This section shipped at `faf1dc99` claiming all three budgets sat at
-**zero** headroom and that running any of the three tests printed its margin. Both were wrong,
-and wrong in the way the first bullet above describes: the "margin 0 B" and the 47-chars-over
-figures were read out of failure messages produced while a peer held the tree dirty. Measured at
-rest on 2026-09-11 the tool surface had **262** characters of headroom, and the other two tests
-print nothing at all when they pass. Caveat raised by sessionId
-`26cb9b5b-2c9c-489e-97d9-3a907c8b2941`, who had chased one of those false reds the day before;
-re-derived here rather than relayed.)*
 ## Versioning — when to bump ONBOARDING_VERSION
 
 Bump `ONBOARDING_VERSION` in `src/tools/onboarding.rs` when changing a surface that produces the **stored per-project system prompt** — the `onboarding_prompt` slice of `source.md`, or `build_system_prompt_draft()` in `builders.rs`. The bump triggers automatic system-prompt regeneration for all projects onboarded with the previous version.
 
 **Do NOT bump for `server_instructions` changes** — that surface is injected fresh at every MCP session start, with no separate cache of its own to invalidate. But "live on next connect" needs a qualifier a `/mcp` reconnect does not satisfy: see the note below.
 
-**`/mcp` reconnect does NOT refresh `server_instructions` in the same conversation.** MCP delivers `instructions` once, in the `initialize` response; the host composes it into the system prompt at conversation start, and a mid-conversation `/mcp` reconnect re-runs `initialize` against the new binary for tool schemas and behavior only — the system prompt already built for this conversation is not rebuilt from it. Measured 2026-08-17 across three reconnects and two rebuilds: tool schemas refreshed each time (`librarian` gained `archetype`, `edit_markdown`'s `new_string` guard went live), while the `instructions` text stayed byte-identical to what the conversation's *first* connection served — in one case, a whole section the source had deleted the previous day. See `docs/issues/archive/2026-08-17-mcp-reconnect-does-not-refresh-server-instructions.md`.
+**`/mcp` reconnect does NOT refresh `server_instructions` in the same conversation.** MCP delivers `instructions` once, in the `initialize` response; the host composes it into the system prompt at conversation start, and a mid-conversation `/mcp` reconnect re-runs `initialize` against the new binary for tool schemas and behavior only — the system prompt already built for this conversation is not rebuilt from it. Tool schemas refresh on each reconnect; the `instructions` text stays byte-identical to what the conversation's *first* connection served.
 
 Practical consequence: **never claim a `server_instructions`/`onboarding_prompt` edit is live from inside the session that authored it — that session is structurally the one observer that cannot see it.** Two ways to verify instead:
 
@@ -181,7 +163,7 @@ Practical consequence: **never claim a `server_instructions`/`onboarding_prompt`
 The `server_instructions` slice is under a hard **1900-character cap** (rule 8, enforced by `prompts::redesign_invariants::source_md_under_cap`), sitting below the measured 2048-char client limit. Two ways it bites:
 
 - **Run `cargo test --lib prompt` before any prompt-surface edit is ready to commit.** If `source_md_under_cap` fails, do NOT raise the cap to pass it (a raise needs a harness reason, § *Caps follow the harness*) or bless the snapshot to match — move content to a `get_guide(topic)` and leave a pointer in the slice — then finish the move by wiring the topic's trigger or declaring it pull-only, per rule 8. Moving content into an untriggered guide deletes it from the agent's view while looking like filing.
-- **On a shared branch, re-measure the slice on *current* HEAD.** A concurrent commit can grow the slice under you. `git log --oneline -1` first, then re-check the byte count before trusting any earlier measurement or running `UPDATE_PROMPT_SNAPSHOTS=1` — otherwise you bless the over-cap state into the fixture and ship a truncated slice. Datapoints: F-4 (2026-05-28) and F-8/W-5 (2026-05-31) in `docs/trackers/archive/prompt-guide-refactor-session-log.md`.
+- **On a shared branch, re-measure the slice on *current* HEAD.** A concurrent commit can grow the slice under you. `git log --oneline -1` first, then re-check the byte count before trusting any earlier measurement or running `UPDATE_PROMPT_SNAPSHOTS=1` — otherwise you bless the over-cap state into the fixture and ship a truncated slice.
 
 ## Measure before shipping — the subtract-and-measure protocol
 
