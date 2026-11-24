@@ -1,12 +1,16 @@
 ---
 kind: entry
-status: open
+status: fixed
 title: 'cli_box a_ctrl_c_to_the_whole_group_lets_the_verb_end_and_its_cleanup_line_reaches_the_caller failed once in the DEFAULT lane: the box exited 130, not 3'
+closed: 2026-11-24
 created: 2026-11-23
 entry_kind: bug
 log:
 - '2026-11-23 open created codescout:0bed4486-6e89-40e4-a3bd-d29d9c5c4294'
-status_since: 2026-11-23
+- '2026-11-24 edited:unverified codescout:0bed4486-6e89-40e4-a3bd-d29d9c5c4294'
+- '2026-11-24 open -> fixed codescout:0bed4486-6e89-40e4-a3bd-d29d9c5c4294'
+status_since: 2026-11-24
+unverified: 'The gate failure of 2026-11-23 was never reproduced (300 of 300 passes under 128 busy loops). The mechanism was: tests/cli_py.rs a_sigint_after_the_script_ended_does_not_change_its_exit_code failed before the fix (the runner ended by SIGINT, no exit code) and passes after it. That this mechanism is what the gate met is the best fit (cleanup line reached, 130, load matters) and not proven.'
 ---
 
 **Summary:** `cli_box::a_ctrl_c_to_the_whole_group_lets_the_verb_end_and_its_cleanup_line_reaches_the_caller` (`tests/cli_box.rs:1553`) failed once in the DEFAULT lane of `./scripts/gate.sh` on 2026-11-23. It guards the rule that a Ctrl-C to the whole process group lets the verb end and the box pass its exit code (3) through. Anyone who runs the gate can meet the red. A sibling entry covers the same class in the other binary: `a_terminal_ctrl_c_reaches_the_script_once` (`tests/cli_py.rs`).
@@ -24,3 +28,12 @@ status_since: 2026-11-23
 **Tests added:** none; the failing test is the guard.
 
 **Resume:** run the test in a loop under load (`scripts/with-slot.sh cargo test --test cli_box -- --exact <name>` a few hundred times, with a parallel build running) and record how often the code is 130. Then read where the box installs `signals::Watch` relative to the spawn of the verb.
+
+## Fix provenance
+
+- **SHA:** `50c5b52aebc3cc82da05b0cedfd498cf7d8a1e32` (`experiments`)
+- **patch-id:** `b6cc64380faa9eeba3cf1fb4d79a5e2d535bd85d`
+
+## Closed
+
+Cause: a killpg from a process (the test sends `kill -s INT -- -<pid>`; a supervisor does the same) is not SI_KERNEL, so the box and the py runner each send it on, and the py runner gets two copies. `Watch::wait` put the default dispositions back before the tail of the script's streams was read, so a copy that landed in that window killed the runner: the box saw a runner ended by SIGINT and exited 130 in place of the verb's 3. Fix `50c5b52ae` (patch-id `b6cc64380faa`): after a run that a signal reached, the handlers stay and only record. Regression: `a_sigint_after_the_script_ended_does_not_change_its_exit_code` (failed before, passes after) and the unit test `the_handler_stays_after_a_run_that_a_signal_reached_and_goes_after_one_that_none_reached` (fails when the condition is flipped). A second Ctrl-C during the box's own last steps after a first one is now recorded and does not end it.

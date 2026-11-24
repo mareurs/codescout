@@ -137,7 +137,7 @@ pub fn never_runs_a_script(name: &str) -> bool {
 pub const CARD: &str = concat!(
     "box core: the verbs every box has\n",
     "codescout box <key> <verb>:\n",
-    "  (no verb)     open: verbs, hot view, rules\n",
+    "  (no verb)     open: verbs, hot view, memories, rules\n",
     "  list          live entries [--status S] [--all]\n",
     "  show <entry>  status, Now [--full]\n",
     "  find <text>   title/body [--all|--meaning Q]\n",

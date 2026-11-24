@@ -6,16 +6,18 @@ Read-only: the verb creates, updates and closes nothing. It reads the box throug
     codescout box <key> sweep
 
 Output:
-  - `nothing open in <box>; run: codescout box <box> end, then git rm -rq .codescout/box/scripts/<box> && rm -rf
-    .codescout/box/state/<box>` when no entry is open (`end` archives the entries and leaves the copy of this
-    verb and the state folder behind);
+  - `nothing open in <box>; run: codescout box <box> end, then the git lines it prints` when no entry is open (`end`
+    archives the entries and removes the copy of this verb and the state folder);
   - otherwise `<n> open in <box>:`, then for each kind present (decision, invariant, lesson, residual,
     bug, note, then any other kind) a header `<kind> (<count>)`, with a hint where the destination asks
     something of the entry, and one line per open entry,
     `  codescout box <box> <command>  # <title>`. A kind with no destination prints
     `  # <title> (kind <kind>: sweep.py has no destination for it)`.
-A refusal (`NOT DONE — <reason>`, exit 2): the core could not list the box, or its answer holds no
-`entries` list.
+  - what `end` will refuse, after the open entries: `stuck (<n>)`, an entry whose status the readme does not
+    declare (it is neither open nor terminal), and `unjudged (<n>)`, a file the core cannot read as an entry.
+    With no open entry the first line is `nothing open in <box>, but end will refuse:`.
+A refusal (`NOT DONE — <reason>`, exit 2): the core could not list the box, its answer holds no `entries`
+list, or the verb was given an argument.
 """
 import os
 import re
@@ -25,6 +27,8 @@ import sys
 import codescout
 
 REFUSAL = "NOT DONE — "
+# The statuses the readme declares terminal; `open` is the one status that is not.
+TERMINAL = ("done", "promoted", "dropped")
 # The print order: what must be decided first comes first, the notes that need no place come last.
 GROUPS = ("decision", "invariant", "lesson", "residual", "bug", "note")
 # kind -> the command after `codescout box <box> `, with `{key}` for the quoted entry key. A promote
@@ -53,19 +57,20 @@ def _one_line(text):
     return re.sub(r"\s+", " ", str(text)).strip()
 
 
-def sweep_lines(box, entries):
-    """The lines to print for the open `entries` of the box `box`."""
+def sweep_lines(box, entries, unjudged=()):
+    """The lines to print for the entries of the box `box`, and for the `unjudged` files, as (path, why)."""
     open_entries = [e for e in entries if e.get("status") == "open"]
-    if not open_entries:
-        return [
-            f"nothing open in {box}; run: codescout box {box} end, "
-            f"then git rm -rq .codescout/box/scripts/{box} && rm -rf .codescout/box/state/{box}"
-        ]
+    stuck = [e for e in entries if e.get("status") not in ("open", *TERMINAL)]
+    if not (open_entries or stuck or unjudged):
+        return [f"nothing open in {box}; run: codescout box {box} end, then the git lines it prints"]
     by_kind = {}
     for e in open_entries:
         by_kind.setdefault(e.get("kind"), []).append(e)
     order = [k for k in GROUPS if k in by_kind] + [k for k in by_kind if k not in GROUPS]
-    lines = [f"{len(open_entries)} open in {box}:"]
+    if open_entries:
+        lines = [f"{len(open_entries)} open in {box}:"]
+    else:
+        lines = [f"nothing open in {box}, but end will refuse:"]
     for kind in order:
         group = by_kind[kind]
         lines.append(f"{kind} ({len(group)}){HINTS.get(kind, '')}")
@@ -76,10 +81,35 @@ def sweep_lines(box, entries):
                 lines.append(f"  codescout box {box} {command}  # {title}")
             else:
                 lines.append(f"  # {title} (kind {kind}: sweep.py has no destination for it)")
+    if stuck:
+        lines.append(f"stuck ({len(stuck)}) — end refuses a status the readme does not declare")
+        for e in stuck:
+            key = shlex.quote(str(e.get("key", "")))
+            lines.append(
+                f"  # {_one_line(e.get('title', ''))} (status {_one_line(e.get('status'))}; "
+                f"close it: codescout box {box} close {key} done|dropped)"
+            )
+    if unjudged:
+        lines.append(f"unjudged ({len(unjudged)}) — end refuses a file it cannot read as an entry")
+        for path, why in unjudged:
+            lines.append(f"  # {_one_line(path)} ({_one_line(why)})")
     return lines
 
 
+def _unjudged(answer):
+    """The files the core could not read as entries, as (path, why): its `unparsed` and `unread` lists."""
+    files = [(str(p), "does not parse as an entry") for p in answer.get("unparsed") or []]
+    for item in answer.get("unread") or []:
+        if isinstance(item, dict):
+            files.append((str(item.get("path", "")), str(item.get("reason", "cannot be read"))))
+    return files
+
+
 def main(argv=None):
+    args = sys.argv[1:] if argv is None else argv
+    if args:
+        print(f"{REFUSAL}sweep takes no arguments, and `{args[0]}` was given; usage: codescout box <key> sweep")
+        return 2
     box = codescout.box.key()
     # The core finds a box from the working directory unless told the project, and the verb starts
     # wherever the caller did: `codescout box --project <main> <key> sweep` must read <main>.
@@ -94,7 +124,7 @@ def main(argv=None):
     if not isinstance(entries, list):
         print(f"{REFUSAL}`codescout box {box} list --json` returned no `entries` list")
         return 2
-    print("\n".join(sweep_lines(box, entries)))
+    print("\n".join(sweep_lines(box, entries, _unjudged(answer))))
     return 0
 
 

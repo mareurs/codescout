@@ -1,11 +1,13 @@
 ---
 kind: entry
-status: open
+status: fixed
 title: box end leaves the verb copy and the state folder of a stream made from a bundle template, so the root view reports them as boxes missing
+closed: 2026-11-24
 created: 2026-11-24
 entry_kind: bug
 log:
 - '2026-11-24 open created codescout:ff325b62-5287-4318-9995-60cd55853f6a'
+- '2026-11-24 open -> fixed codescout:ff325b62-5287-4318-9995-60cd55853f6a'
 severity: low
 status_since: 2026-11-24
 ---
@@ -21,3 +23,7 @@ status_since: 2026-11-24
 **Fix:** not done. Options: `end` removes or archives `scripts/<key>` and `state/<key>` and names them in the git lines it prints; or `box new` does not copy a verb for a stream. Until then `sweep` of the sprint template prints the removal line, and `docs/conventions/sprint-box.md` carries the step.
 
 **Found by:** the whole-branch review of the sprint box (plan `docs/superpowers/plans/2026-11-24-sprint-box.md`).
+
+## Closed
+
+Fixed in f495b3dee (patch-id d4c60c600e01). end now removes `.codescout/box/scripts/<key>` and `.codescout/box/state/<key>` after the move. The verb copy goes only when git holds it with no change below it; a copy git does not hold, or with changes, stays and is named on a `left:` line. The state folder goes always (its own .gitignore keeps it out of the repository). The answer names the removed folders on a `released:` line and the printed git lines stage each tracked one. The sprint template's sweep and docs/conventions/sprint-box.md no longer carry the manual cleanup. Not run: an end-to-end call of the built binary; the unit tests call end_in on real git repos.

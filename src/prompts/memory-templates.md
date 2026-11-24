@@ -266,6 +266,10 @@ Required subsections:
 - `## Navigation Strategy`
 - `## Project Rules`
 
+Put this line, word for word, in `## Project Rules`:
+
+A tracker job of about ten entries or twenty box writes, with work left for you, goes to a background fork. See get_guide("scribe").
+
 
 ```
 ---

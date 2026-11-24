@@ -458,6 +458,7 @@ pub const GUIDE_TOPICS: &[&str] = &[
     "untrusted-content",
     "project-activation-bootstrap",
     "scripting",
+    "scribe",
 ];
 
 /// Guide topics reachable **only** by an explicit `get_guide(topic)` call, each with the
@@ -503,6 +504,11 @@ pub const PULL_ONLY_GUIDE_TOPICS: &[(&str, &str)] = &[
         "scripting",
         "no tool call is a reliable sign that a script would be better; the server \
          instructions point to it",
+    ),
+    (
+        "scribe",
+        "no tool call marks the moment a finding appears; the companion hook and the fork's \
+         brief name the topic",
     ),
 ];
 
@@ -695,6 +701,7 @@ pub fn topic_body(topic: &str) -> Option<&'static str> {
             Some(include_str!("guides/project-activation-bootstrap.md"))
         }
         "scripting" => Some(include_str!("guides/scripting.md")),
+        "scribe" => Some(include_str!("guides/scribe.md")),
         _ => None,
     }
 }
@@ -2093,6 +2100,65 @@ mod tests {
         }
     }
 
+    /// The `scribe` guide is the launch recipe the parent follows and the contract a background
+    /// fork reads. It is pull-only, so its text is all an agent gets: pin each commitment, the
+    /// 2,200-byte size the guide is held to, and the words a guide may not carry (README rules 9
+    /// and 10).
+    #[test]
+    fn scribe_guide_carries_its_required_content_within_its_size_cap() {
+        let body = crate::prompts::topic_body("scribe").expect("scribe has a body");
+        assert!(
+            body.len() <= 2200,
+            "the scribe guide is {} bytes; the cap is 2200 — shorten wording, never a required item",
+            body.len()
+        );
+        assert!(body.is_ascii(), "the scribe guide is plain ASCII");
+        for required in [
+            "subagent_type=\"fork\"",
+            "get_guide('scribe')",
+            // The anti-goal and the two limits of the scribe: a note stays inline, and the fork
+            // never carries on the parent's work.
+            "Make a smaller job yourself, a one-line note included.",
+            "Do not continue the parent's task.",
+            "File only what the brief names.",
+            // The threshold is a count: a fork re-reads the parent prefix, so it pays only for
+            // a job of about ten entries.
+            "about ten entries or twenty box writes",
+            "you write to no box and commit no box path",
+            "make the edit yourself at your next pause",
+            "git add -- <path>",
+            "Never `git add -A`",
+            "A verb that prints a git line commits nothing: run that line.",
+            "Touch no code.",
+            "At most three lines: the keys filed, the paths committed, anything you refused.",
+        ] {
+            assert!(
+                body.contains(required),
+                "the scribe guide must contain `{required}`"
+            );
+        }
+        // A guide states the current situation (rule 9) and names nothing only this checkout has
+        // (rule 10).
+        for banned in [
+            // A fork always runs in the background; the parameter is not in every `Agent` schema.
+            "run_in_background",
+            "more than about two calls",
+            "was removed",
+            "formerly",
+            "no longer",
+            "used to",
+            "since ",
+            "docs/",
+            "src/",
+            ".codescout/",
+        ] {
+            assert!(
+                !body.contains(banned),
+                "the scribe guide must not contain `{banned}`"
+            );
+        }
+    }
+
     #[test]
     fn subagent_opening_body_is_a_pointer_and_keeps_always_verify() {
         // The `SubagentStart` hook hands every stamped subagent the Phase 0/1/2
@@ -2354,6 +2420,23 @@ mod tests {
                 !prompt.contains("topic: \"system-prompt\", content"),
                 "{name} must NOT instruct memory(write, topic=\"system-prompt\", content=...) \
                  for the system prompt"
+            );
+        }
+    }
+
+    #[test]
+    fn onboarding_prompts_have_the_system_prompt_carry_the_scribe_pointer() {
+        // A pointer must sit in text the agent has before its first step: the system prompt
+        // (src/prompts/README.md rule 11). Onboarding writes that file, so both onboarding
+        // prompts must tell the writer to include the line verbatim.
+        for name in ["onboarding_prompt.md", "workspace_onboarding_prompt.md"] {
+            let prompt = load_prompt(name);
+            assert!(
+                prompt.contains(
+                    "A tracker job of about ten entries or twenty box writes, with work left \
+                     for you, goes to a background fork. See get_guide(\"scribe\")."
+                ),
+                "{name} must have the system prompt carry the scribe pointer verbatim"
             );
         }
     }

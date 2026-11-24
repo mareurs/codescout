@@ -12,6 +12,9 @@ entry_kinds:
 hot_cap: 12
 initial_status: new
 key_style: name
+memory_kinds:
+- law
+- gotcha
 owner: every session
 statuses:
   new: open
@@ -35,7 +38,7 @@ Repo-wide rules and traps that hold whatever the work stream. Each one cost a se
 
 - A new entry is `new`, and the hot view shows it until someone confirms it.
 - Confirm it with `codescout box laws reaffirm <entry>` after you checked that it still holds. Set `in-force` with a `revisit_by` date about 90 days out.
-- Anchor each entry at the files it is about (`--anchor <path>` or `--anchor <path>#<symbol>`). A moved or changed anchor marks the entry suspect.
+- Anchor each entry at the files it is about (`--anchor <path>` or `--anchor <path>#<symbol>`). A call that names one of those files shows the entry's title once per agent. Name the file the rule is about, not a tool it ran through.
 - A law that a newer one replaces is `superseded`. One that no longer applies is `dropped`, with the reason.
 
 ## Size

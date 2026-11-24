@@ -25,3 +25,7 @@ status_since: 2026-11-24
 **What would show it wrong:** if most helpers turn out to need the door and a test anyway, then a verb already fits and the gap is only a lighter template for a temporary verb. Check this against the existing verbs `measure` and `repoint` before building anything.
 
 **Related (plain names, no relation line):** `a-skill-for-box-design-and-onboarding` asks whether a box needs a verb or an entry with a fenced script; `box-to-box-edges-are-relation-lines-in-the-readme` defines the readme line grammar; `a-box-template-is-a-readme-schema-and-a-list-of-verb-names` defines what a template ships.
+
+## Now
+
+2026-11-24: designed and approved in `docs/superpowers/specs/2026-11-24-box-memories-and-attachments-design.md` (approach A). A helper script is a file of an entry (`files/<entry-key>/`), and the entry that owns it is its index card; no separate index file. The plan follows.

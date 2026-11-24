@@ -5201,8 +5201,11 @@ mod taxonomy_recipes {
             "examined {} ledger(s) under `{LEDGER_DIR}`: {} prose call(s), {} params call(s), {} mention(s) of the form",
             scan.ledgers, scan.prose, scan.params, scan.mentions
         );
+        // The shapes this corpus must still hold are the ones a live ledger writes. A bare mention of
+        // the form is not one of them: no live ledger need contain it, and the synthetic scans below
+        // (`mentions` == 1) pin that the scanner counts it.
         assert!(
-            scan.ledgers > 0 && scan.prose > 0 && scan.mentions > 0,
+            scan.ledgers > 0 && scan.prose > 0,
             "the scanner found no ledger, or lost a whole call shape — this is not a clean corpus. \
          {population}"
         );

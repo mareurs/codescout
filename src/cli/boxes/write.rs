@@ -719,6 +719,161 @@ pub async fn add(
     Ok(super::read::with_notes(out, &parse_notes, json))
 }
 
+/// Days a memory without `--status` waits in its deferred status before its `revisit_by` falls due.
+const MEMORY_REVISIT_DAYS: i64 = 90;
+
+/// What `add --kind memory` changed in the readme of a box that did not declare the kind.
+struct ReadmeSetup {
+    /// The readme, repo-relative.
+    rel: String,
+    /// One line per change, as the answer says them.
+    changes: Vec<String>,
+    /// The readme `extra` that puts the changed keys back.
+    undo: Value,
+}
+
+/// The readme `extra` that lets the box take `memory` ([`class_word`] names the classes), the one
+/// line of the answer for each change, and the schema as the readme will then read. `None` when the
+/// box declares the kind. `anchored_kinds` keeps every kind that held anchors: an empty list means
+/// `decision` only.
+fn memory_setup(
+    schema: &CollectionSchema,
+    statuses_in_order: Option<Map<String, Value>>,
+) -> Option<MemorySetup> {
+    use crate::librarian::lifecycle::schema::StatusClass;
+    let mut next = schema.clone();
+    let mut extra = Map::new();
+    let mut undo = Map::new();
+    let mut changes = Vec::new();
+    if !schema.entry_kinds.iter().any(|k| k == "memory") {
+        undo.insert("entry_kinds".into(), json!(schema.entry_kinds));
+        next.entry_kinds.push("memory".to_string());
+        extra.insert("entry_kinds".into(), json!(next.entry_kinds));
+        changes.push("added `memory` to entry_kinds".to_string());
+        if next.anchored_kinds.is_empty() && next.entry_kinds.iter().any(|k| k == "decision") {
+            next.anchored_kinds.push("decision".to_string());
+        }
+        if !next.anchored_kinds.iter().any(|k| k == "memory") {
+            // An absent or empty list is restored by deleting the key (`null`).
+            undo.insert(
+                "anchored_kinds".into(),
+                if schema.anchored_kinds.is_empty() {
+                    Value::Null
+                } else {
+                    json!(schema.anchored_kinds)
+                },
+            );
+            next.anchored_kinds.push("memory".to_string());
+            extra.insert("anchored_kinds".into(), json!(next.anchored_kinds));
+            changes.push("added `memory` to anchored_kinds".to_string());
+        }
+        if !next.statuses.values().any(|c| *c == StatusClass::Deferred) {
+            // The door replaces a nested value whole: the map is sent in the order the readme has it.
+            let old = statuses_in_order.unwrap_or_else(|| {
+                next.statuses
+                    .iter()
+                    .map(|(name, class)| (name.clone(), json!(super::open::class_word(*class))))
+                    .collect()
+            });
+            undo.insert("statuses".into(), Value::Object(old.clone()));
+            let mut all = old;
+            all.insert("kept".to_string(), json!("deferred"));
+            next.statuses
+                .insert("kept".to_string(), StatusClass::Deferred);
+            extra.insert("statuses".into(), Value::Object(all));
+            changes.push("added the status `kept: deferred`".to_string());
+        }
+    }
+    // A box that lists its own memory kinds shows a memory only when `memory` is one of them.
+    if !next.memory_kinds.is_empty() && !next.memory_kinds.iter().any(|k| k == "memory") {
+        undo.insert("memory_kinds".into(), json!(schema.memory_kinds));
+        next.memory_kinds.push("memory".to_string());
+        extra.insert("memory_kinds".into(), json!(next.memory_kinds));
+        changes.push("added `memory` to memory_kinds".to_string());
+    }
+    (!changes.is_empty()).then(|| MemorySetup {
+        extra: Value::Object(extra),
+        undo: Value::Object(undo),
+        changes,
+        next,
+    })
+}
+
+/// What [`memory_setup`] decided: the readme `extra` to write, the `extra` that puts the readme back,
+/// the answer line of each change and the schema as the readme will then read.
+struct MemorySetup {
+    extra: Value,
+    undo: Value,
+    changes: Vec<String>,
+    next: CollectionSchema,
+}
+
+/// The `statuses` of the readme at `root`/`dir` in the order the file has them.
+fn statuses_in_file_order(root: &Path, dir: &str) -> Option<Map<String, Value>> {
+    let text = std::fs::read_to_string(root.join(dir).join("readme.md")).ok()?;
+    let (fm, _) = crate::librarian::frontmatter::parse(&text).ok()?;
+    match fm?.extra.get("statuses")? {
+        Value::Object(map) => Some(map.clone()),
+        _ => None,
+    }
+}
+
+/// `doc(update)` of the readme of the box `key`: each key of `extra` replaces its frontmatter value,
+/// a `null` deletes it.
+async fn update_readme(door: &dyn DocDoor, key: &str, extra: &Value) -> Result<Value> {
+    door.call(json!({
+        "action": "update",
+        "id": format!("[[{key}]]"),
+        "patch": {"extra": extra},
+    }))
+    .await
+}
+
+/// Make the box take `memory` when `entry` is one and the readme lacks the kind (written through
+/// `door`, never committed by `add`), and start a memory given no `--status` in the first deferred
+/// status of the readme with `revisit_by` [`MEMORY_REVISIT_DAYS`] days out. Returns the readme change.
+async fn set_up_memory(
+    door: &dyn DocDoor,
+    key: &str,
+    dir: &str,
+    schema: &mut CollectionSchema,
+    entry: &mut AddEntry,
+) -> Result<Option<ReadmeSetup>, Refusal> {
+    let mut setup = None;
+    if let Some(m) = memory_setup(schema, statuses_in_file_order(door.root(), dir)) {
+        update_readme(door, key, &m.extra)
+            .await
+            .map_err(refusal_of)?;
+        *schema = m.next;
+        setup = Some(ReadmeSetup {
+            rel: format!("{dir}/readme.md"),
+            changes: m.changes,
+            undo: m.undo,
+        });
+    }
+    if entry.status.is_none() {
+        let deferred = schema
+            .statuses
+            .iter()
+            .find(|(_, c)| **c == crate::librarian::lifecycle::schema::StatusClass::Deferred)
+            .map(|(name, _)| name.clone());
+        if let Some(name) = deferred {
+            let due =
+                chrono::Local::now().date_naive() + chrono::Duration::days(MEMORY_REVISIT_DAYS);
+            let mut fields = match entry.fields.take() {
+                Some(Value::Object(m)) => m,
+                _ => Map::new(),
+            };
+            fields
+                .entry("revisit_by")
+                .or_insert_with(|| json!(due.to_string()));
+            entry.fields = Some(Value::Object(fields));
+            entry.status = Some(name);
+        }
+    }
+    Ok(setup)
+}
+
 /// File `entry` in the box `key` through `door` ([`file_entry`]), then commit it when the readme
 /// says `commit: new-entries`, saying what the commit step did on `notes`. The exit code is 0, or 1
 /// when a commit was attempted and failed (`reason` gets its words), or 2 for a refusal.
@@ -751,6 +906,20 @@ async fn file(
         }
         Err(_) => None,
     };
+    // A memory takes its kind and its first status from the readme: a box without the kind is
+    // set up here, and the answer names the change.
+    let mut entry = entry.clone();
+    let mut plan = plan;
+    let mut readme_setup = None;
+    if entry.kind.as_deref() == Some("memory") {
+        if let Some((dir, schema, _)) = plan.as_mut() {
+            match set_up_memory(door, key, dir, schema, &mut entry).await {
+                Ok(setup) => readme_setup = setup,
+                Err(r) => return refused(json, &r),
+            }
+        }
+    }
+    let entry = &entry;
     let new = NewBoxEntry {
         kind: entry.kind.as_deref(),
         title: &entry.title,
@@ -769,7 +938,30 @@ async fn file(
     };
     let created = match filed {
         Ok(created) => created,
-        Err(e) => return refused(json, &refusal_of(e)),
+        Err(e) => {
+            let refusal = refusal_of(e);
+            // A refusal writes nothing: the readme goes back to what it was before the set-up.
+            if let Some(setup) = &readme_setup {
+                if let Err(why) = update_readme(door, key, &setup.undo).await {
+                    let mut out = refused(
+                        json,
+                        &Refusal {
+                            reason: format!(
+                                "{}; the readme {} keeps its changes ({}) because putting it back failed: {}",
+                                refusal.reason,
+                                setup.rel,
+                                setup.changes.join("; "),
+                                one_line(&why)
+                            ),
+                            hint: refusal.hint,
+                        },
+                    );
+                    out.code = 1;
+                    return out;
+                }
+            }
+            return refused(json, &refusal);
+        }
     };
     // The old catalog names the file by `abs_path`, the derived path of an opted-in checkout by its
     // git-root-relative `rel_path` only (E4c-2): `created_path` reads either.
@@ -861,10 +1053,29 @@ async fn file(
     if !created["related"].is_null() {
         done["related"] = created["related"].clone();
     }
+    let readme_line = readme_setup
+        .as_ref()
+        .map(|s| commit_line(key, "readme", "memory", &[s.rel.as_str()]));
+    if let (Some(s), Some(line)) = (&readme_setup, &readme_line) {
+        done["readme"] = json!({
+            "path": s.rel,
+            "changes": s.changes,
+            "commit": line.as_ref().ok(),
+        });
+    }
     let stdout = if json {
         format!("{done}\n")
     } else {
         let mut text = format!("{entry_key}\n");
+        if let (Some(s), Some(line)) = (&readme_setup, &readme_line) {
+            for change in &s.changes {
+                text.push_str(&format!("readme {}: {change}\n", s.rel));
+            }
+            match line {
+                Ok(line) => text.push_str(&format!("{line}\n")),
+                Err(why) => text.push_str(&format!("{why}\n")),
+            }
+        }
         if let Some(split) = created["split"].as_str() {
             let keys: Vec<&str> = children.iter().map(|(k, _)| k.as_str()).collect();
             text.push_str(&format!("split: {split}: {}\n", keys.join(", ")));
@@ -1700,6 +1911,10 @@ mod tests {
         fail_update_of: Option<String>,
         /// Whether that refusal comes after the write, as a catalog failure of the real door does.
         fails_after_write: bool,
+        /// How many readme updates (`[[key]]`) are made, and how many are allowed before the rest is
+        /// refused (all, when `None`).
+        readme_updates: Mutex<usize>,
+        readme_budget: Option<usize>,
     }
     impl FakeDoor {
         pub(super) fn new(r: &Repo) -> FakeDoor {
@@ -1710,8 +1925,18 @@ mod tests {
                 archives: false,
                 fail_update_of: None,
                 fails_after_write: false,
+                readme_updates: Mutex::new(0),
+                readme_budget: None,
             }
         }
+        /// A door that makes `n` readme updates and refuses the ones after them.
+        pub(super) fn readme_budget(r: &Repo, n: usize) -> FakeDoor {
+            FakeDoor {
+                readme_budget: Some(n),
+                ..FakeDoor::new(r)
+            }
+        }
+
         /// A door that refuses every `update` of the file `rel` (a path under the root) and does what
         /// [`FakeDoor::new`] does for the rest.
         pub(super) fn failing_update_of(r: &Repo, rel: &str) -> FakeDoor {
@@ -1785,10 +2010,48 @@ mod tests {
             Ok(json!({"id": id, "body": FakeDoor::split(&text).1}))
         }
 
+        /// `doc(update)` of the readme of the box `key` by `[[key]]`: each key of `extra` replaces its
+        /// one-line frontmatter line (a flow value, as JSON is), the body is kept.
+        fn update_readme(&self, key: &str, extra: &Value) -> Result<Value> {
+            let path = self
+                .root
+                .join(format!("docs/trackers/ledgers/{key}/readme.md"));
+            let text = std::fs::read_to_string(&path).unwrap();
+            let (head, body) = FakeDoor::split(&text);
+            let head = head.strip_suffix("---\n").unwrap();
+            let mut lines: Vec<String> = head.lines().map(str::to_string).collect();
+            let done = {
+                let mut n = self.readme_updates.lock().unwrap();
+                *n += 1;
+                *n
+            };
+            if self.readme_budget.is_some_and(|budget| done > budget) {
+                return Err(RecoverableError::new("the readme is read-only today").into());
+            }
+            for (name, value) in extra.as_object().expect("an extra object") {
+                let at = lines
+                    .iter()
+                    .position(|l| l.starts_with(&format!("{name}:")));
+                match (at, value.is_null()) {
+                    (Some(i), true) => {
+                        lines.remove(i);
+                    }
+                    (Some(i), false) => lines[i] = format!("{name}: {value}"),
+                    (None, true) => {}
+                    (None, false) => lines.push(format!("{name}: {value}")),
+                }
+            }
+            std::fs::write(&path, format!("{}\n---\n{body}", lines.join("\n"))).unwrap();
+            Ok(json!({"id": key}))
+        }
+
         /// `doc(update)` with a `body` patch, and a `status` patch when it has one: the file with its
         /// frontmatter kept, the status line changed.
         fn update(&self, input: &Value) -> Result<Value> {
             let id = input["id"].as_str().unwrap();
+            if let Some(key) = id.strip_prefix("[[").and_then(|k| k.strip_suffix("]]")) {
+                return self.update_readme(key, &input["patch"]["extra"]);
+            }
             let path = self.file_of(id).expect("an update of a known entry");
             let refused = self
                 .fail_update_of
@@ -2541,6 +2804,293 @@ mod tests {
         git(root, &["config", "core.hooksPath", hooks.to_str().unwrap()]);
         git(root, &["add", "-A"]);
         git(root, &["commit", "-q", "-m", "first"]);
+    }
+
+    /// The `create` call the door got, as `file_entry_in` made it.
+    fn create_call(door: &FakeDoor) -> Value {
+        door.calls()
+            .into_iter()
+            .find(|c| c["action"] == "create")
+            .expect("a create call")
+    }
+
+    fn in_90_days() -> String {
+        (chrono::Local::now().date_naive() + chrono::Duration::days(90)).to_string()
+    }
+
+    const K_README: &str = "docs/trackers/ledgers/k/readme.md";
+
+    #[tokio::test]
+    async fn add_of_kind_memory_to_a_box_without_the_kind_adds_it_to_the_readme_and_says_so() {
+        let r = box_k(&["note", "decision"], true);
+        committed(&r);
+        let head = git(r.path(), &["rev-parse", "HEAD"]);
+        let door = FakeDoor::new(&r);
+        let (out, notes) = add_through(
+            &door,
+            &[
+                "--kind",
+                "memory",
+                "--title",
+                "Cache policy",
+                "--text",
+                "body",
+                "-",
+            ],
+            "b\n",
+            false,
+        )
+        .await;
+        assert_eq!(out.code, 0, "{out:?} {notes}");
+        let readme = std::fs::read_to_string(r.path().join(K_README)).unwrap();
+        assert!(
+            readme.contains("entry_kinds: [\"note\",\"decision\",\"memory\"]"),
+            "{readme}"
+        );
+        assert!(
+            readme.contains("anchored_kinds: [\"decision\",\"memory\"]"),
+            "{readme}"
+        );
+        assert!(readme.contains("\"kept\":\"deferred\""), "{readme}");
+        assert!(readme.contains("The readme body."), "{readme}");
+        for change in [
+            "added `memory` to entry_kinds",
+            "added `memory` to anchored_kinds",
+            "added the status `kept: deferred`",
+        ] {
+            assert_eq!(
+                out.stdout.matches(change).count(),
+                1,
+                "one line names {change}: {}",
+                out.stdout
+            );
+        }
+        let create = create_call(&door);
+        assert_eq!(create["status"], "kept", "{create}");
+        assert_eq!(create["extra"]["revisit_by"], in_90_days(), "{create}");
+        // The add commit holds the entry alone; the readme is the line the answer prints.
+        assert_eq!(git(r.path(), &["rev-parse", "HEAD~1"]), head, "{notes}");
+        let entry_key = out.stdout.lines().next().unwrap();
+        assert_eq!(
+            git(r.path(), &["show", "--name-only", "--format=", "HEAD"]),
+            format!("docs/trackers/ledgers/k/{entry_key}.md")
+        );
+        assert!(
+            out.stdout.contains(&format!(
+                "git add -- {K_README} && git commit -m 'docs(trackers): k: readme memory' -- {K_README}\n"
+            )),
+            "{}",
+            out.stdout
+        );
+        assert!(
+            !git(r.path(), &["status", "--porcelain", "--", K_README]).is_empty(),
+            "the readme change is left uncommitted"
+        );
+    }
+
+    /// The box `k` as the door writes a readme: JSON flow values, statuses in a non-alphabetical order.
+    const JSON_README: &str = "---\ntitle: K\nentry_kinds: [\"finding\",\"decision\"]\nstatuses: {\"open\":\"open\",\"zeta\":\"blocked\",\"done\":\"terminal\"}\ninitial_status: open\ncommit: new-entries\n---\nThe readme body.\n";
+
+    #[tokio::test]
+    async fn a_refused_add_of_a_memory_leaves_the_readme_as_it_was() {
+        let r = box_k(&["finding"], true);
+        r.write(K_README, JSON_README);
+        entry(&r, "2026-11-01-same", "Same", "open", false);
+        committed(&r);
+        let before = std::fs::read(r.path().join(K_README)).unwrap();
+        let door = FakeDoor::new(&r);
+        let (out, notes) = add_through(
+            &door,
+            &["--kind", "memory", "--title", "Same", "--text", "body", "-"],
+            "b\n",
+            false,
+        )
+        .await;
+        assert_eq!(out.code, 2, "{out:?} {notes}");
+        assert!(
+            out.stdout.contains("already has this title"),
+            "{}",
+            out.stdout
+        );
+        assert_eq!(
+            std::fs::read(r.path().join(K_README)).unwrap(),
+            before,
+            "nothing is written"
+        );
+        assert_eq!(
+            *door.readme_updates.lock().unwrap(),
+            2,
+            "the set-up and its undo"
+        );
+    }
+
+    #[tokio::test]
+    async fn a_refused_add_whose_readme_cannot_be_put_back_exits_1_and_names_the_change() {
+        let r = box_k(&["finding"], true);
+        r.write(K_README, JSON_README);
+        entry(&r, "2026-11-01-same", "Same", "open", false);
+        committed(&r);
+        let door = FakeDoor::readme_budget(&r, 1);
+        let (out, notes) = add_through(
+            &door,
+            &["--kind", "memory", "--title", "Same", "--text", "body", "-"],
+            "b\n",
+            false,
+        )
+        .await;
+        assert_eq!(out.code, 1, "{out:?} {notes}");
+        assert!(out.stdout.contains(K_README), "{}", out.stdout);
+        assert!(
+            out.stdout.contains("added `memory` to entry_kinds"),
+            "{}",
+            out.stdout
+        );
+        assert!(
+            out.stdout.contains("already has this title"),
+            "{}",
+            out.stdout
+        );
+    }
+
+    #[tokio::test]
+    async fn the_added_status_keeps_the_order_of_the_statuses_the_readme_has() {
+        let r = box_k(&["finding"], true);
+        r.write(K_README, JSON_README);
+        committed(&r);
+        let door = FakeDoor::new(&r);
+        let (out, notes) = add_through(
+            &door,
+            &[
+                "--kind",
+                "memory",
+                "--title",
+                "Cache policy",
+                "--text",
+                "body",
+                "-",
+            ],
+            "b\n",
+            false,
+        )
+        .await;
+        assert_eq!(out.code, 0, "{out:?} {notes}");
+        let readme = std::fs::read_to_string(r.path().join(K_README)).unwrap();
+        assert!(
+            readme.contains(
+                "statuses: {\"open\":\"open\",\"zeta\":\"blocked\",\"done\":\"terminal\",\"kept\":\"deferred\"}\n"
+            ),
+            "{readme}"
+        );
+    }
+
+    #[tokio::test]
+    async fn add_of_kind_memory_to_a_box_with_memory_kinds_lists_memory_among_them() {
+        let r = box_k(&["law", "gotcha"], false);
+        r.write(
+            K_README,
+            "---\ntitle: K\nentry_kinds: [law, gotcha]\nmemory_kinds: [law, gotcha]\nstatuses: {new: open, in-force: deferred, done: terminal}\ninitial_status: new\n---\nBody.\n",
+        );
+        committed(&r);
+        let door = FakeDoor::new(&r);
+        let (out, notes) = add_through(
+            &door,
+            &[
+                "--kind",
+                "memory",
+                "--title",
+                "Cache policy",
+                "--text",
+                "body",
+                "-",
+            ],
+            "b\n",
+            false,
+        )
+        .await;
+        assert_eq!(out.code, 0, "{out:?} {notes}");
+        let readme = std::fs::read_to_string(r.path().join(K_README)).unwrap();
+        assert!(
+            readme.contains("memory_kinds: [\"law\",\"gotcha\",\"memory\"]"),
+            "{readme}"
+        );
+        assert_eq!(
+            out.stdout.matches("added `memory` to memory_kinds").count(),
+            1,
+            "{}",
+            out.stdout
+        );
+        let today = chrono::NaiveDate::from_ymd_opt(2026, 11, 24).unwrap();
+        let view = super::super::open::open_box(r.path(), "k", today, false)
+            .unwrap()
+            .stdout;
+        assert!(view.contains("memories (1):\n  - Cache policy\n"), "{view}");
+    }
+
+    #[tokio::test]
+    async fn add_of_kind_memory_without_status_starts_in_the_first_deferred_status() {
+        let r = box_k(&["memory"], false);
+        r.write(
+            K_README,
+            "---\ntitle: K\nentry_kinds: [law, memory]\nstatuses: {new: open, in-force: deferred, done: terminal}\ninitial_status: new\n---\nBody.\n",
+        );
+        committed(&r);
+        let door = FakeDoor::new(&r);
+        let (out, notes) = add_through(
+            &door,
+            &[
+                "--kind",
+                "memory",
+                "--title",
+                "Cache policy",
+                "--text",
+                "body",
+                "-",
+            ],
+            "b\n",
+            false,
+        )
+        .await;
+        assert_eq!(out.code, 0, "{out:?} {notes}");
+        let create = create_call(&door);
+        assert_eq!(create["status"], "in-force", "{create}");
+        assert_eq!(create["extra"]["revisit_by"], in_90_days(), "{create}");
+        assert!(
+            !out.stdout.contains("readme"),
+            "the box had the kind: {}",
+            out.stdout
+        );
+        assert!(
+            door.calls().iter().all(|c| c["action"] == "create"),
+            "no readme write"
+        );
+    }
+
+    #[tokio::test]
+    async fn add_of_kind_memory_with_a_status_keeps_it() {
+        let r = box_k(&["memory"], false);
+        committed(&r);
+        let door = FakeDoor::new(&r);
+        let (out, notes) = add_through(
+            &door,
+            &[
+                "--kind",
+                "memory",
+                "--status",
+                "blocked",
+                "--title",
+                "Cache policy",
+                "--text",
+                "body",
+                "-",
+            ],
+            "b\n",
+            false,
+        )
+        .await;
+        assert_eq!(out.code, 0, "{out:?} {notes}");
+        let create = create_call(&door);
+        assert_eq!(create["status"], "blocked", "{create}");
+        assert!(create["extra"]["revisit_by"].is_null(), "{create}");
     }
 
     #[tokio::test]
@@ -4244,6 +4794,106 @@ mod tests {
         // Nothing went wrong, so stderr is silent: a box that is not batched is no failure to say.
         assert_eq!(notes, "");
     }
+
+    // mutation: `land_decision` records every group under one box's key (or plan), so a decision
+    // closed in a second batched box is filed under the box that took the new decision.
+    #[tokio::test]
+    async fn a_supersede_across_two_batched_boxes_records_each_file_under_its_own_box() {
+        let r = batched_decision_box();
+        r.write(
+            "docs/trackers/ledgers/j/readme.md",
+            "---\ntitle: J\nentry_kinds: [decision]\nstatuses: {open: open, superseded: terminal}\ninitial_status: open\ncommit: batched\n---\nThe readme body.\n",
+        );
+        let old = "2026-11-01-j-old";
+        let old_rel = format!("docs/trackers/ledgers/j/{old}.md");
+        r.write(
+            &old_rel,
+            "---\nentry_kind: decision\ntitle: J old\nstatus: open\nstatus_since: 2026-11-01\ncreated: 2026-11-01\n---\nWe chose j.\n",
+        );
+        committed(&r);
+        let before = head_blob_of(&r, &old_rel);
+        let door = FakeDoor::new(&r);
+
+        let (out, notes) = supersede_as(
+            &door,
+            &rec("s1"),
+            "k",
+            &[old.to_string()],
+            &[],
+            &new_choice(),
+            false,
+        )
+        .await;
+
+        assert_eq!(out.code, 0, "{out:?} {notes}");
+        let lines: Vec<&str> = out.stdout.lines().collect();
+        assert_eq!(lines.len(), 2, "{out:?}");
+        assert_eq!(lines[1], PENDING, "both files are recorded: no commit line");
+        assert_eq!(notes, "");
+        let new_rel = format!("docs/trackers/ledgers/k/{}.md", lines[0]);
+        let recs = records(&door);
+        assert_eq!(recs.len(), 2, "one record for each file written: {recs:?}");
+        let created = record_of(&recs, &new_rel);
+        assert_eq!(created.box_key, "k", "the new decision is in the box `k`");
+        assert_eq!(created.pre, Blob::Absent);
+        let closed = record_of(&recs, &old_rel);
+        assert_eq!(closed.box_key, "j", "the closed decision is in the box `j`");
+        assert_eq!(closed.pre, before);
+        assert_eq!(closed.post, blob(&r, &old_rel));
+        assert_ne!(closed.pre, closed.post);
+    }
+
+    // mutation: a closed decision that cannot be read before the write is recorded anyway, or goes
+    // unsaid on stderr, or is left off the commit line.
+    #[tokio::test]
+    async fn a_batched_supersede_of_an_old_that_is_a_symbolic_link_says_so_and_keeps_it_on_the_line(
+    ) {
+        let r = batched_decision_box();
+        let old = "2026-11-01-old-choice";
+        let old_rel = decision_entry(&r, old, "Old choice", "", "We chose old.\n");
+        // The old decision is a link to a file that holds it: `blob_of` refuses to read it.
+        let target = "src/old-choice-target.md";
+        r.write(
+            target,
+            &std::fs::read_to_string(r.path().join(&old_rel)).unwrap(),
+        );
+        std::fs::remove_file(r.path().join(&old_rel)).unwrap();
+        std::os::unix::fs::symlink(r.path().join(target), r.path().join(&old_rel)).unwrap();
+        committed(&r);
+        let door = FakeDoor::new(&r);
+
+        let (out, notes) = supersede_as(
+            &door,
+            &rec("s1"),
+            "k",
+            &[old.to_string()],
+            &[],
+            &new_choice(),
+            false,
+        )
+        .await;
+
+        assert_eq!(out.code, 0, "{out:?} {notes}");
+        let lines: Vec<&str> = out.stdout.lines().collect();
+        assert_eq!(lines.len(), 2, "{out:?}");
+        let new_rel = format!("docs/trackers/ledgers/k/{}.md", lines[0]);
+        let recs = records(&door);
+        assert_eq!(recs.len(), 1, "only the new decision is recorded: {recs:?}");
+        assert_eq!(recs[0].path, new_rel);
+        assert_eq!(
+            lines[1],
+            format!(
+                "git add -- {old_rel} && git commit -m 'docs(trackers): k: supersede {}' -- {old_rel}",
+                lines[0]
+            ),
+            "the link stays on the commit line"
+        );
+        assert!(
+            notes.starts_with("not recorded: ") && notes.contains("is a symbolic link"),
+            "{notes}"
+        );
+    }
+
     /// The file name of the one entry of the box `k` whose name ends with `-new-choice.md`.
     fn new_choice_file(r: &Repo) -> String {
         let names: Vec<String> = files_of_box_k(r)

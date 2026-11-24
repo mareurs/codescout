@@ -267,6 +267,84 @@ mod tests {
     }
 
     #[tokio::test]
+    async fn the_door_updates_the_frontmatter_of_a_readme_by_the_key_of_its_box() {
+        let (_tmp, root, ctx) = checkout_with_a_box();
+        let door = LibrarianDoor::new(&ctx).unwrap();
+        door.call(json!({
+            "action": "create",
+            "kind": "collection",
+            "rel_path": "docs/trackers/ledgers/made/readme.md",
+            "title": "Made",
+            "extra": {
+                "entry_kinds": ["finding"],
+                "statuses": {"open": "open", "done": "terminal"},
+                "initial_status": "open",
+            },
+            "body": "A box.\n",
+        }))
+        .await
+        .unwrap_or_else(|e| panic!("the make: {e:#}"));
+
+        door.call(json!({
+            "action": "update",
+            "id": "[[made]]",
+            "patch": {"extra": {
+                "entry_kinds": ["finding", "memory"],
+                "statuses": {"open": "open", "done": "terminal", "kept": "deferred"},
+            }},
+        }))
+        .await
+        .unwrap_or_else(|e| panic!("a readme update through the door: {e:#}"));
+
+        let text =
+            std::fs::read_to_string(root.join("docs/trackers/ledgers/made/readme.md")).unwrap();
+        assert!(text.contains("memory"), "{text}");
+        assert!(text.contains("kept"), "{text}");
+        assert!(text.contains("A box."), "the body is kept: {text}");
+    }
+
+    #[tokio::test]
+    async fn the_door_replaces_a_nested_extra_value_whole_and_keeps_the_order_sent() {
+        let (_tmp, root, ctx) = checkout_with_a_box();
+        let door = LibrarianDoor::new(&ctx).unwrap();
+        door.call(json!({
+            "action": "create",
+            "kind": "collection",
+            "rel_path": "docs/trackers/ledgers/made/readme.md",
+            "title": "Made",
+            "extra": {
+                "entry_kinds": ["finding"],
+                "statuses": {"open": "open", "zeta": "blocked", "done": "terminal"},
+                "initial_status": "open",
+            },
+            "body": "A box.\n",
+        }))
+        .await
+        .unwrap();
+        door.call(json!({
+            "action": "update",
+            "id": "[[made]]",
+            "patch": {"extra": {"statuses": {"open": "open", "zeta": "blocked", "done": "terminal", "kept": "deferred"}}},
+        }))
+        .await
+        .unwrap();
+        let text =
+            std::fs::read_to_string(root.join("docs/trackers/ledgers/made/readme.md")).unwrap();
+        let lines: Vec<&str> = text.lines().collect();
+        let at = lines.iter().position(|l| *l == "statuses:").expect(&text);
+        assert_eq!(
+            lines[at + 1..at + 5],
+            [
+                "  open: open",
+                "  zeta: blocked",
+                "  done: terminal",
+                "  kept: deferred"
+            ],
+            "the map is replaced whole, in the order sent: {text}"
+        );
+    }
+
+    #[tokio::test]
     async fn a_refusal_of_doc_through_the_librarian_door_names_what_the_box_declares() {
         let (_tmp, _root, ctx) = checkout_with_a_box();
         let door = LibrarianDoor::new(&ctx).unwrap();

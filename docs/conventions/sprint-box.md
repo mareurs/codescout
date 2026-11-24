@@ -14,7 +14,7 @@ A heavy plan, run with subagents over many tasks, produces details that are true
    - `residual`: work this plan leaves undone.
    - `bug`: a defect found on the way.
    Write more than you think you need. The sweep decides what lasts.
-3. **End.** The last task of every plan reads: run `codescout box <key> sweep`, run each command it prints, then run `codescout box <key> end` and its git lines, then remove what `end` leaves (`git rm -rq .codescout/box/scripts/<key> && rm -rf .codescout/box/state/<key>`; the sweep prints the line) and commit the `git rm`. `end` refuses while an entry is open, so nothing is dropped by forgetting.
+3. **End.** The last task of every plan reads: run `codescout box <key> sweep`, run each command it prints, then run `codescout box <key> end` and its git lines. `end` also removes the copy of the verb and its state folder, and its git lines stage that removal. `end` refuses while an entry is open, so nothing is dropped by forgetting.
 
 ## What stays as it was
 
@@ -33,6 +33,8 @@ A heavy plan, run with subagents over many tasks, produces details that are true
 
 The table lives in `.codescout/box/templates/sprint/sweep.py` (`COMMANDS`); a new destination is one line there.
 
+`sweep` also prints what `end` will refuse, after the open entries. `stuck` is an entry whose status the readme does not declare (a hand edit such as `blocked`): close it with the `close` line it prints. `unjudged` is a file the core cannot read as an entry: fix or remove the file. With no open entry and one of these, the first line is `nothing open in <box>, but end will refuse:`. `sweep` takes no argument and refuses one.
+
 ## What the destinations accept
 
 Checked on 2026-11-24: each command that `sweep` prints was run against a clone of this repository, one entry of each kind. All six were accepted, and each printed the `git add` and `git commit` lines to run. Notes:
@@ -48,7 +50,9 @@ Give every box command `--project <main>` (the first line of `git worktree list`
 
 ## After `end`
 
-`end` moves the entries and leaves `.codescout/box/scripts/<key>` (the copy of the verb and its test) and `.codescout/box/state/<key>` in place; the root view reports each as `box missing`, and the gate would run its copy of the test for ever. The last task removes it (step 3). The cleanup belongs in `end`; this page carries the step until it does.
+`end` moves the entries and removes `.codescout/box/scripts/<key>` (the copy of the verb and its test) and `.codescout/box/state/<key>`, so the root view has no `box missing` line for the sprint and the gate stops running its copy of the test. The answer names them on a `released:` line, and the git lines it prints stage the removal.
+
+A copy that git does not hold, or that has changes git does not hold, stays: `end` cannot restore it. The answer names it on a `left:` line. Commit or remove it by hand.
 
 ## Revisit when
 

@@ -35,6 +35,7 @@ statuses:
   wontfix: terminal
   superseded: terminal
 template: issues
+anchored_kinds: ["bug"]
 ---
 
 # Bugs
@@ -57,7 +58,7 @@ The bugs of this repository. One entry per bug. An entry ends as `fixed`, `mitig
 
 ## How to add
 
-Search first: `codescout box bugs find "<words>"`. Then `codescout box bugs add --title "..."`, and fill the sections of the template below. Bugs filed before 2026-11-22 are files in `docs/issues/`; `codescout doc find --kind bug` lists them, not the entries of this box.
+Search first: `codescout box bugs find "<words>"`. Then `codescout box bugs add --title "..." --anchor <path>`, and fill the sections of the template below. Anchor the bug at the file it is about (`--anchor <path>` or `--anchor <path>#<symbol>`, repeatable): a call that names that file shows the bug's title once per agent. Name the file the bug lives in, not a tool it ran through. Bugs filed before 2026-11-22 are files in `docs/issues/`; `codescout doc find --kind bug` lists them, not the entries of this box.
 
 ## Before you work a bug
 

@@ -181,10 +181,40 @@ fn project_placement_refusal(flags: &str) -> String {
 /// plain characters keeps its form (or the single-quoted form of `shell_quote`). A line break,
 /// which `shell_quote` refuses, stays inside single quotes as itself: every POSIX shell (`dash`
 /// too, which has no `$'\n'`) reads the bytes back, and the word is the same bytes as the path.
-fn quoted_root(root: &Path) -> String {
+pub(super) fn quoted_root(root: &Path) -> String {
     let shown = root.to_string_lossy();
     crate::util::text::shell_quote(&shown)
         .unwrap_or_else(|| format!("'{}'", shown.replace('\'', r"'\''")))
+}
+
+/// Whether `cwd` is the git root `root`. The commit lines of a make carry `git -C <root>` when it is
+/// not: the paths are relative to the git root, and git reads a pathspec from the directory it runs in.
+pub(super) fn is_at_root(root: &Path, cwd: &Path) -> bool {
+    std::fs::canonicalize(cwd).is_ok_and(|c| c == *root)
+}
+
+/// The two commands that commit `paths` (relative to `root`) with `message`: the add, then the commit.
+/// The make and the skeleton step print them.
+pub(super) fn commit_commands(
+    root: &Path,
+    from_root: bool,
+    paths: &[&str],
+    message: &str,
+) -> (String, String) {
+    let paths = paths
+        .iter()
+        .map(|p| quoted_root(Path::new(p)))
+        .collect::<Vec<_>>()
+        .join(" ");
+    let git = if from_root {
+        "git".to_string()
+    } else {
+        format!("git -C {}", quoted_root(root))
+    };
+    (
+        format!("{git} add {paths}"),
+        format!("{git} commit -m \"{message}\" -- {paths}"),
+    )
 }
 
 /// What `codescout box new <template> …` takes after the template name.
@@ -357,9 +387,9 @@ pub async fn create(args: &BoxArgs, cwd: &Path) -> Outcome {
 
 /// The refusal of a make: its reason, and whether the key-space hint goes under it. Only the
 /// refusal of the door can carry the hint; the other reasons name a template file as a remedy.
-struct Refusal {
-    reason: String,
-    key_space_hint: bool,
+pub(super) struct Refusal {
+    pub(super) reason: String,
+    pub(super) key_space_hint: bool,
 }
 
 impl From<String> for Refusal {
@@ -413,7 +443,7 @@ fn key_space_uncommitted(root: &Path) -> bool {
 }
 
 /// `text` with each line break turned into a space: a refusal is one line.
-fn on_one_line(text: &str) -> String {
+pub(super) fn on_one_line(text: &str) -> String {
     text.split(['\n', '\r'])
         .map(str::trim)
         .filter(|l| !l.is_empty())
@@ -787,11 +817,24 @@ async fn through_the_door(root: &Path, input: &Value) -> Result<(), String> {
     Ok(())
 }
 
+/// What a make leaves behind, for the answer: the box made, the files copied, and what the commit
+/// of it holds besides.
+pub(super) struct Made {
+    pub(super) root: PathBuf,
+    pub(super) rel_path: String,
+    pub(super) key: String,
+    pub(super) name: String,
+    pub(super) written: Vec<String>,
+    pub(super) verbs: Vec<String>,
+    pub(super) notes: Vec<String>,
+    pub(super) also_commit: Vec<String>,
+}
+
 /// The make itself. `Err` is the reason of a refusal, before or after the door. The order keeps a
 /// make from leaving half a box: everything is read and checked first, the verbs and tests are
 /// copied next, and the readme goes through the door last, so a refusal of the door is undone by
 /// removing the copies.
-async fn make(args: &BoxArgs, cwd: &Path, json: bool) -> Result<Outcome, Refusal> {
+pub(super) async fn make_box(args: &BoxArgs, cwd: &Path) -> Result<Made, Refusal> {
     // Before the project and the template are looked up: a `--project` among the template's
     // arguments is refused with where it goes, wherever the make would have failed first.
     if has_project_flag(&args.args) {
@@ -818,7 +861,10 @@ async fn make(args: &BoxArgs, cwd: &Path, json: bool) -> Result<Outcome, Refusal
         });
     }
     let written: Vec<String> = copied.files.iter().map(|f| rel_of(&root, f)).collect();
-    let verbs = templates::verbs(&template);
+    let verbs: Vec<String> = templates::verbs(&template)
+        .into_iter()
+        .map(String::from)
+        .collect();
     if template.version_defaulted {
         notes.push(format!(
             "the template {name} has no version; taken as {}",
@@ -828,15 +874,65 @@ async fn make(args: &BoxArgs, cwd: &Path, json: bool) -> Result<Outcome, Refusal
     notes.extend(left_out_note(&template.left_out));
     // The key gate reads the key-space file from the index, so a change of it that is not
     // committed yet goes into the commit of the box.
-    let also_commit: Vec<&str> = if key_space_uncommitted(&root) {
-        vec![KEY_SPACE_FILE_REL]
+    let mut also_commit: Vec<String> = if key_space_uncommitted(&root) {
+        vec![KEY_SPACE_FILE_REL.to_string()]
     } else {
         Vec::new()
     };
+    // The local files of a box (`.hidden/`) are never committed: the repository ignores the
+    // folder from the first box on. A failure is a note; the box is made.
+    let collection_dir = Path::new(&rel_path)
+        .parent()
+        .map(|p| p.to_string_lossy().into_owned())
+        .unwrap_or_default();
+    match super::files::ensure_hidden_ignored(&root, &collection_dir) {
+        Ok(true) => {
+            also_commit.push(".gitignore".to_string());
+            // A `.gitignore` in a subfolder can override the line of the root one.
+            if super::files::hidden_is_ignored(&root, &collection_dir) {
+                notes.push(
+                    "added the line .hidden/ to .gitignore: the local files of a box are never committed"
+                        .to_string(),
+                );
+            } else {
+                notes.push(format!(
+                    "added the line .hidden/ to .gitignore, but git still does not ignore {collection_dir}/.hidden/: a .gitignore in a subfolder overrides it"
+                ));
+            }
+        }
+        Ok(false) => {}
+        Err(e) => notes.push(format!(
+            "could not add the line .hidden/ to .gitignore ({e}); add it, or the local files of a box can be committed"
+        )),
+    }
+    Ok(Made {
+        root,
+        rel_path,
+        key,
+        name: name.to_string(),
+        written,
+        verbs,
+        notes,
+        also_commit,
+    })
+}
+
+/// The answer of a make, as text or as JSON.
+fn render_made(made: &Made, cwd: &Path, json: bool) -> Outcome {
+    let Made {
+        root,
+        rel_path,
+        key,
+        name,
+        written,
+        verbs,
+        notes,
+        also_commit,
+    } = made;
     // The paths are relative to the git root, and git reads a pathspec from the directory it runs
     // in: from any other directory (a subfolder, or `--project` at another repository) the lines
     // carry `git -C <root>`.
-    let from_root = std::fs::canonicalize(cwd).is_ok_and(|c| c == root);
+    let from_root = is_at_root(root, cwd);
     let stdout = if json {
         let mut v = json!({"done": true, "key": key, "rel_path": rel_path, "template": name});
         if !verbs.is_empty() {
@@ -854,25 +950,24 @@ async fn make(args: &BoxArgs, cwd: &Path, json: bool) -> Result<Outcome, Refusal
         // A path with a control character (a unix file name may hold one) is never printed raw:
         // the commit line names the folder of the copy instead.
         let commit_files: Vec<String> = if written.iter().any(|p| p.chars().any(char::is_control)) {
-            vec![rel_of(&root, &names::scripts_dir(&root, Some(&key)))]
+            vec![rel_of(root, &names::scripts_dir(root, Some(key)))]
         } else {
             written.clone()
         };
-        let paths = std::iter::once(rel_path.as_str())
+        let paths: Vec<&str> = std::iter::once(rel_path.as_str())
             .chain(commit_files.iter().map(String::as_str))
-            .chain(also_commit.iter().copied())
-            .map(|p| quoted_root(Path::new(p)))
-            .collect::<Vec<_>>()
-            .join(" ");
-        let git = if from_root {
-            "git".to_string()
-        } else {
-            format!("git -C {}", quoted_root(&root))
-        };
+            .chain(also_commit.iter().map(String::as_str))
+            .collect();
+        let (add, commit) = commit_commands(
+            root,
+            from_root,
+            &paths,
+            &format!("docs(trackers): the box {key}, made from the template {name}"),
+        );
         let copy_line = if verbs.is_empty() {
             String::new()
         } else {
-            let scripts = names::scripts_dir(&root, Some(&key));
+            let scripts = names::scripts_dir(root, Some(key));
             format!(
                 "copied:     {} {} and their tests to {}/\n",
                 if verbs.len() == 1 { "verb" } else { "verbs" },
@@ -881,7 +976,7 @@ async fn make(args: &BoxArgs, cwd: &Path, json: bool) -> Result<Outcome, Refusal
                     .map(|v| visible(v))
                     .collect::<Vec<_>>()
                     .join(", "),
-                rel_of(&root, &scripts)
+                rel_of(root, &scripts)
             )
         };
         format!(
@@ -889,22 +984,24 @@ async fn make(args: &BoxArgs, cwd: &Path, json: bool) -> Result<Outcome, Refusal
                 "created {rel} from template {name}\n",
                 "{copy}",
                 "open it:    codescout box {key}\n",
-                "commit it:  {git} add {paths}\n",
-                "            {git} commit -m \"docs(trackers): the box {key}, made from the template {name}\" -- {paths}\n",
+                "commit it:  {add}\n",
+                "            {commit}\n",
             ),
             rel = rel_path,
             copy = copy_line,
             name = name,
             key = key,
-            paths = paths,
-            git = git,
+            add = add,
+            commit = commit,
         )
     };
-    Ok(super::read::with_notes(
-        Outcome { code: 0, stdout },
-        &notes,
-        json,
-    ))
+    super::read::with_notes(Outcome { code: 0, stdout }, notes, json)
+}
+
+/// The make and its answer.
+async fn make(args: &BoxArgs, cwd: &Path, json: bool) -> Result<Outcome, Refusal> {
+    let made = make_box(args, cwd).await?;
+    Ok(render_made(&made, cwd, json))
 }
 #[cfg(test)]
 mod tests {

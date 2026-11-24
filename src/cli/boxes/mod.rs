@@ -38,6 +38,9 @@
 //! by name or by path, copies its verbs and their tests into the repository, writes the readme of
 //! a box from it and prints the commit line. The box owns the copies from then on.
 //!
+//! The first bare `codescout box` call of a repository makes the root index and the root ledger
+//! when they are missing ([`skeleton::ensure`]) and prints the commit line; no other call does.
+//!
 //! Exit codes: `0` shown, `2` not shown (a `NOT SHOWN — <reason>` line, as on `codescout
 //! hot-view`) or a refusal (a `NOT DONE — <reason>` line). A verb's own exit code passes through.
 //! `check` adds `1` (findings) and passes through a non-zero `check.py` code. Running a verb adds
@@ -49,6 +52,7 @@ pub mod commit;
 pub mod core;
 pub mod door;
 pub mod end;
+mod files;
 pub mod flush;
 mod names;
 pub mod new;
@@ -59,6 +63,7 @@ pub mod read;
 pub mod record;
 pub mod root;
 pub mod run_verb;
+mod skeleton;
 pub mod templates;
 pub mod timeline;
 mod topics;
@@ -915,7 +920,9 @@ pub async fn run(args: BoxArgs) -> Result<()> {
     let session = Session::from_env();
     let started_at = crate::usage::db::now_timestamp();
     let timer = std::time::Instant::now();
-    // Before the call, so a view shows what is left; the lines go with the answer below.
+    // Before the call, so a view shows what is left; the lines go with the answer below. The
+    // skeleton comes first: the sweep and the view then see what it made.
+    let skeleton_lines = skeleton::ensure(&args, &cwd).await;
     let sweep_lines = pending::sweep(&args, &cwd).await;
     let mut done = if is_make(&args) {
         make_run(&args, &cwd, &session).await
@@ -935,6 +942,7 @@ pub async fn run(args: BoxArgs) -> Result<()> {
         )
     };
     pending::attach(&args, &mut done.outcome, &sweep_lines);
+    pending::attach_lines(&args, &mut done.outcome, "skeleton", &skeleton_lines);
     record_box_run(
         &args,
         &done,

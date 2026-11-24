@@ -123,6 +123,9 @@ pub struct CollectionSchema {
     /// The entry kinds that hold anchors. Empty means the default: `decision` only (see
     /// [`CollectionSchema::holds_anchors`]).
     pub anchored_kinds: Vec<String>,
+    /// The entry kinds the box lists as its memories. Empty means the default: `memory` only (see
+    /// [`CollectionSchema::memories`]).
+    pub memory_kinds: Vec<String>,
 }
 
 impl CollectionSchema {
@@ -133,6 +136,16 @@ impl CollectionSchema {
             vec!["decision"]
         } else {
             self.anchored_kinds.iter().map(String::as_str).collect()
+        }
+    }
+
+    /// The kinds the box lists as its memories: `memory_kinds` when the readme lists any, else
+    /// `memory` alone.
+    pub fn memories(&self) -> Vec<&str> {
+        if self.memory_kinds.is_empty() {
+            vec!["memory"]
+        } else {
+            self.memory_kinds.iter().map(String::as_str).collect()
         }
     }
 
@@ -234,9 +247,11 @@ pub const KEY_CANDIDATE_MIN: &str = "candidate_min";
 pub const KEY_ENTRY_CAP: &str = "entry_cap";
 /// The readme key that lists the entry kinds that hold anchors; absent, only `decision` does.
 pub const KEY_ANCHORED_KINDS: &str = "anchored_kinds";
+/// The readme key that lists the entry kinds the box lists as its memories; absent, only `memory` is.
+pub const KEY_MEMORY_KINDS: &str = "memory_kinds";
 
 /// Every schema key, in the order a readme lists them.
-pub const SCHEMA_KEYS: [&str; 17] = [
+pub const SCHEMA_KEYS: [&str; 18] = [
     KEY_ENTRY_KINDS,
     KEY_STATUSES,
     KEY_INITIAL_STATUS,
@@ -254,6 +269,7 @@ pub const SCHEMA_KEYS: [&str; 17] = [
     KEY_CANDIDATE_MIN,
     KEY_ENTRY_CAP,
     KEY_ANCHORED_KINDS,
+    KEY_MEMORY_KINDS,
 ];
 
 fn malformed(key: &'static str, detail: impl Into<String>) -> SchemaError {
@@ -451,19 +467,21 @@ fn parse_hot_cap(fm: &Frontmatter, errs: &mut Vec<SchemaError>) -> Option<u32> {
     parse_count(fm, KEY_HOT_CAP, errs)
 }
 
-/// The entry kinds a collection lists in `anchored_kinds`: absent is empty (the default, see
-/// [`CollectionSchema::holds_anchors`]); a value that is not a non-empty list of strings is
-/// malformed, and so is a kind that `entry_kinds` does not declare (`declared` is `None` when
-/// `entry_kinds` itself is malformed, which is reported on its own).
-fn parse_anchored_kinds(
+/// The entry kinds a collection lists under the kind-list key `key` (`anchored_kinds`,
+/// `memory_kinds`): absent is empty (each key's default is applied by its reader, see
+/// [`CollectionSchema::holds_anchors`] and [`CollectionSchema::memories`]); a value that is not a
+/// non-empty list of strings is malformed, and so is a kind that `entry_kinds` does not declare
+/// (`declared` is `None` when `entry_kinds` itself is malformed, which is reported on its own).
+fn parse_kind_list(
     fm: &Frontmatter,
+    key: &'static str,
     declared: Option<&[String]>,
     errs: &mut Vec<SchemaError>,
 ) -> Vec<String> {
-    let Some(v) = present(fm, KEY_ANCHORED_KINDS) else {
+    let Some(v) = present(fm, key) else {
         return Vec::new();
     };
-    let Some(kinds) = string_list(v, KEY_ANCHORED_KINDS, "`anchored_kinds`", errs) else {
+    let Some(kinds) = string_list(v, key, &format!("`{key}`"), errs) else {
         return Vec::new();
     };
     if let Some(declared) = declared {
@@ -474,7 +492,7 @@ fn parse_anchored_kinds(
             .collect();
         if !unknown.is_empty() {
             errs.push(malformed(
-                KEY_ANCHORED_KINDS,
+                key,
                 format!(
                     "{} not among the declared entry kinds ({})",
                     unknown.join(", "),
@@ -606,7 +624,8 @@ pub fn parse_schema(
     let template_version = parse_count(fm, KEY_TEMPLATE_VERSION, &mut errs);
     let candidate_min = parse_candidate_min(fm, &mut errs);
     let entry_cap = parse_count(fm, KEY_ENTRY_CAP, &mut errs);
-    let anchored_kinds = parse_anchored_kinds(fm, entry_kinds.as_deref(), &mut errs);
+    let anchored_kinds = parse_kind_list(fm, KEY_ANCHORED_KINDS, entry_kinds.as_deref(), &mut errs);
+    let memory_kinds = parse_kind_list(fm, KEY_MEMORY_KINDS, entry_kinds.as_deref(), &mut errs);
 
     // A malformed `exit_when` still counts as declared; it is reported as malformed above.
     let exit_declared = present(fm, KEY_EXIT_WHEN).is_some();
@@ -639,6 +658,7 @@ pub fn parse_schema(
                 candidate_min,
                 entry_cap,
                 anchored_kinds,
+                memory_kinds,
             })
         }
         _ => Err(errs),
@@ -740,14 +760,15 @@ mod tests {
     }
 
     #[test]
-    fn schema_keys_has_seventeen_keys_and_the_write_keys_come_last() {
-        assert_eq!(SCHEMA_KEYS.len(), 17);
+    fn schema_keys_has_eighteen_keys_and_the_write_keys_come_last() {
+        assert_eq!(SCHEMA_KEYS.len(), 18);
         assert_eq!(SCHEMA_KEYS[11], "commit");
         assert_eq!(SCHEMA_KEYS[12], "template");
         assert_eq!(SCHEMA_KEYS[13], "template_version");
         assert_eq!(SCHEMA_KEYS[14], "candidate_min");
         assert_eq!(SCHEMA_KEYS[15], "entry_cap");
         assert_eq!(SCHEMA_KEYS[16], "anchored_kinds");
+        assert_eq!(SCHEMA_KEYS[17], "memory_kinds");
     }
 
     /// A box of two kinds, the shape of the `laws` box: a new entry is `new` (open), a confirmed one
@@ -844,6 +865,58 @@ mod tests {
                 "{bad}: {errs:?}"
             );
         }
+    }
+
+    #[test]
+    fn memory_kinds_are_read_and_absent_is_empty() {
+        let s = laws("memory_kinds: [law, gotcha]\n").unwrap();
+        assert_eq!(s.memory_kinds, ["law", "gotcha"]);
+        assert!(laws("").unwrap().memory_kinds.is_empty());
+    }
+
+    #[test]
+    fn a_memory_kind_the_box_does_not_declare_is_malformed_naming_it_and_the_declared_kinds() {
+        let errs = laws("memory_kinds: [rule]\n").unwrap_err();
+        let detail = errs
+            .iter()
+            .find_map(|e| match e {
+                SchemaError::Malformed {
+                    key: "memory_kinds",
+                    detail,
+                } => Some(detail.clone()),
+                _ => None,
+            })
+            .unwrap_or_else(|| panic!("a malformed memory_kinds: {errs:?}"));
+        assert!(
+            detail.contains("rule") && detail.contains("law") && detail.contains("gotcha"),
+            "{detail}"
+        );
+    }
+
+    #[test]
+    fn memory_kinds_that_is_not_a_list_of_strings_is_malformed() {
+        for bad in ["law", "[]", "[1]", "[\"\"]"] {
+            let errs = laws(&format!("memory_kinds: {bad}\n")).unwrap_err();
+            assert!(
+                errs.iter().any(|e| matches!(
+                    e,
+                    SchemaError::Malformed {
+                        key: "memory_kinds",
+                        ..
+                    }
+                )),
+                "{bad}: {errs:?}"
+            );
+        }
+    }
+
+    #[test]
+    fn memories_defaults_to_memory() {
+        assert_eq!(laws("").unwrap().memories(), ["memory"]);
+        assert_eq!(
+            laws("memory_kinds: [law, gotcha]\n").unwrap().memories(),
+            ["law", "gotcha"]
+        );
     }
 
     #[test]
