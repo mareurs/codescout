@@ -99,6 +99,16 @@ def test_the_light_lane_collects_a_test_inside_a_box(project):
     ])
 
 
+def test_a_suite_can_import_a_sibling_suite_by_name(project):
+    (project / "tests" / "test_sibling.py").write_text(
+        "import test_alpha\n"
+        "def test_imports_the_sibling():\n"
+        "    assert test_alpha.test_runs\n"
+    )
+    result = run_runner(project, "--lane", "light")
+    assert result.returncode == 0, result.stdout + result.stderr
+
+
 @pytest.mark.parametrize("lane", ["light", "heavy", "all"])
 def test_deleted_heavy_inventory_fails_before_running_any_lane(project, lane):
     (project / "tests" / HEAVY[1]).unlink()

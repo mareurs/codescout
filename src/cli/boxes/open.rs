@@ -447,9 +447,13 @@ fn stalled_streams(root: &Path, today: NaiveDate, cols: &[CollectionLine]) -> Ve
         .collect()
 }
 
+/// The folder of the tests of the root verbs. Its key `tests` is one of `RESERVED_KEYS`.
+const ROOT_VERB_TESTS_DIR: &str = ".codescout/scripts/tests";
+
 /// The folders of `.codescout/scripts/` and `.codescout/state/` whose box is not a collection,
-/// as repo-relative paths, scripts first. The folder of the batched records
-/// ([`batch::BATCH_DIR`]) belongs to no box and is never listed.
+/// as repo-relative paths, scripts first. Two folders belong to no box and are never listed: the
+/// folder of the batched records ([`batch::BATCH_DIR`]) and `.codescout/scripts/tests`, which holds
+/// the tests of the root verbs (the key `tests` is reserved for it).
 fn missing_boxes(root: &Path, live: &BTreeSet<&str>) -> Vec<String> {
     [SCRIPTS_DIR, STATE_DIR]
         .iter()
@@ -459,7 +463,7 @@ fn missing_boxes(root: &Path, live: &BTreeSet<&str>) -> Vec<String> {
                 .filter(|n| !live.contains(n.as_str()))
                 .map(move |n| format!("{base}/{n}"))
         })
-        .filter(|path| path != super::batch::BATCH_DIR)
+        .filter(|path| path != super::batch::BATCH_DIR && path != ROOT_VERB_TESTS_DIR)
         .collect()
 }
 
@@ -1151,6 +1155,22 @@ mod tests {
         assert_eq!(
             missing_boxes(d.path(), &BTreeSet::new()),
             [".codescout/state/lost".to_string()]
+        );
+    }
+
+    // mutation: drop the ROOT_VERB_TESTS_DIR filter from `missing_boxes`; every root view of a
+    // checkout whose root verbs have tests then says `box missing: .codescout/scripts/tests`.
+    #[test]
+    fn the_folder_of_the_root_verb_tests_is_not_a_missing_box() {
+        let d = tempfile::tempdir().unwrap();
+        for p in [".codescout/scripts/tests", ".codescout/scripts/other"] {
+            std::fs::create_dir_all(d.path().join(p)).unwrap();
+        }
+        std::fs::write(d.path().join(".codescout/scripts/tests/test_x.py"), "").unwrap();
+        std::fs::write(d.path().join(".codescout/scripts/other/x.py"), "").unwrap();
+        assert_eq!(
+            missing_boxes(d.path(), &BTreeSet::new()),
+            [".codescout/scripts/other".to_string()]
         );
     }
 
