@@ -1,12 +1,14 @@
 ---
 kind: entry
-status: open
+status: done
 title: Bugs and frictions anchor nothing, so the 64 live bugs that name a file are never delivered at an edit of that file
+closed: 2026-11-24
 created: 2026-11-24
 direction: memory-and-surface
 entry_kind: residual
 log:
 - '2026-11-24 open created codescout:0bed4486-6e89-40e4-a3bd-d29d9c5c4294'
+- '2026-11-24 open -> done codescout:0bed4486-6e89-40e4-a3bd-d29d9c5c4294'
 source: docs/superpowers/plans/2026-11-24-s2-anchored-entries-at-the-call.md; final review of S2, commits e469a3cd1..9ea95191b
 status_since: 2026-11-24
 ---
@@ -30,3 +32,7 @@ status_since: 2026-11-24
 | Gap paths that get an entry | 0 of 8 | 4 of 8 | 0 of 8 |
 
 The 2 KB average holds in both columns. The whole body is the only source that reaches the gap (`src/lsp/client.rs` 4 entries, `src/util/path_security.rs` 3, `.codescout/system-prompt.md` 1, `src/librarian/catalog/audit/mod.rs` 1), but it costs 4 times the bytes, and a file that a body names as a tool (`with-slot.sh`, `gate.sh`) is not the file the bug is about. Not measured: how often a named file is the bug subject. The Summary names a file in only 12 bugs. Decide first whether the title and Summary suffice, or whether the entry needs a `fix anchor` field, then replay again.
+
+## Closed
+
+Decided 2026-11-24: bugs opt in (`anchored_kinds: [bug]`, commit `24059e890`), and a new bug carries `--anchor <path>` for the file it is about; the author names the file, which is an entry anchor and not the fix provenance that "fix anchor" means elsewhere in the repository. The 73 live bugs get no backfill: no verb anchors an entry that exists, and the reach grows as new bugs are filed. Frictions stay unanchored: a friction is about a tool, not a file. An anchor on a bug is inert for the suspect mark, because only `decision` entries are judged; the laws readme said otherwise and was corrected in `a7cd47257`. The measure is in the table above and in `s2_replay_bugs.py` (`ee913c41a`).
