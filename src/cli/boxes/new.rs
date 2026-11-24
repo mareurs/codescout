@@ -874,11 +874,30 @@ pub(super) async fn make_box(args: &BoxArgs, cwd: &Path) -> Result<Made, Refusal
     notes.extend(left_out_note(&template.left_out));
     // The key gate reads the key-space file from the index, so a change of it that is not
     // committed yet goes into the commit of the box.
-    let also_commit: Vec<String> = if key_space_uncommitted(&root) {
+    let mut also_commit: Vec<String> = if key_space_uncommitted(&root) {
         vec![KEY_SPACE_FILE_REL.to_string()]
     } else {
         Vec::new()
     };
+    // The local files of a box (`.hidden/`) are never committed: the repository ignores the
+    // folder from the first box on. A failure is a note; the box is made.
+    let collection_dir = Path::new(&rel_path)
+        .parent()
+        .map(|p| p.to_string_lossy().into_owned())
+        .unwrap_or_default();
+    match super::files::ensure_hidden_ignored(&root, &collection_dir) {
+        Ok(true) => {
+            also_commit.push(".gitignore".to_string());
+            notes.push(
+                "added the line .hidden/ to .gitignore: the local files of a box are never committed"
+                    .to_string(),
+            );
+        }
+        Ok(false) => {}
+        Err(e) => notes.push(format!(
+            "could not add the line .hidden/ to .gitignore ({e}); add it, or the local files of a box can be committed"
+        )),
+    }
     Ok(Made {
         root,
         rel_path,

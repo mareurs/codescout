@@ -1669,13 +1669,52 @@ fn the_row_never_changes_the_output_and_no_usage_db_means_no_row_and_no_file() {
 }
 // ---- `codescout box new` ---------------------------------------------------------------------
 
-/// A fixture whose `.git` is a real repository: the door lists the files of the checkout with git
-/// to check a key, and an empty `.git` folder would let git search the parent folders.
-fn repo_fixture() -> Fixture {
+/// A fixture whose `.git` is a real repository, with no `.gitignore`: the door lists the files of
+/// the checkout with git to check a key, and an empty `.git` folder would let git search the parent
+/// folders.
+fn bare_repo_fixture() -> Fixture {
     let fx = fixture();
     std::fs::remove_dir_all(fx.root.join(".git")).unwrap();
     git(&fx.root, &["init", "-q"]);
     fx
+}
+
+/// `bare_repo_fixture` whose `.gitignore` already has the `.hidden/` line: a `box new` adds no line
+/// and no note, so a test of another part of its answer reads that part alone.
+fn repo_fixture() -> Fixture {
+    let fx = bare_repo_fixture();
+    std::fs::write(fx.root.join(".gitignore"), ".hidden/\n").unwrap();
+    fx
+}
+
+#[test]
+fn box_new_adds_the_hidden_line_and_names_gitignore_in_the_commit_line() {
+    let fx = bare_repo_fixture();
+    let first = boxed(&fx, &["new", "worklog", "one", "--title", "One"]);
+    let shown = text(&first.stdout);
+    assert_eq!(first.status.code(), Some(0), "{shown}");
+    assert!(
+        shown.contains(
+            "note: added the line .hidden/ to .gitignore: the local files of a box are never committed"
+        ),
+        "{shown}"
+    );
+    assert!(
+        shown.contains("git add docs/trackers/streams/one/readme.md .gitignore"),
+        "{shown}"
+    );
+    let ignore = std::fs::read_to_string(fx.root.join(".gitignore")).unwrap();
+    assert_eq!(ignore, ".hidden/\n");
+
+    let second = boxed(&fx, &["new", "worklog", "two", "--title", "Two"]);
+    let shown = text(&second.stdout);
+    assert_eq!(second.status.code(), Some(0), "{shown}");
+    assert!(!shown.contains(".gitignore"), "{shown}");
+    assert_eq!(
+        std::fs::read_to_string(fx.root.join(".gitignore")).unwrap(),
+        ignore,
+        "the line is written once"
+    );
 }
 
 /// How many rows of `usage.db` have the tool `tool`.
@@ -2503,9 +2542,12 @@ fn box_folders_hold_everything_a_make_writes_under_the_box_dir() {
             .any(|p| p.starts_with(".codescout/box/scripts/recon/")),
         "the verbs are under the box folder: {status}"
     );
-    // The fixture's own configuration and the write lock are not the box system's.
-    let not_the_boxes =
-        |p: &str| p == ".codescout/project.toml" || p.starts_with(".codescout/write.lock");
+    // The fixture's own configuration, its `.gitignore` and the write lock are not the box system's.
+    let not_the_boxes = |p: &str| {
+        p == ".codescout/project.toml"
+            || p == ".gitignore"
+            || p.starts_with(".codescout/write.lock")
+    };
     for p in &written {
         assert!(
             p.starts_with(".codescout/box/") || p.starts_with("docs/trackers/") || not_the_boxes(p),
@@ -9271,7 +9313,8 @@ fn a_gitignored_skeleton_index_is_named_with_its_whitelist_line_and_the_gitignor
     );
     assert_eq!(
         std::fs::read_to_string(fx.root.join(".gitignore")).unwrap(),
-        "/.codescout/*\n"
+        // The whitelist line is not added; the `.hidden/` line of the first box is.
+        "/.codescout/*\n.hidden/\n"
     );
 }
 

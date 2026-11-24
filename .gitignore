@@ -244,3 +244,4 @@ __pycache__/
 # Private, opt-in operation observations (never shared evidence).
 /.codescout/observations/
 crates/*/.codescout/observations/
+.hidden/

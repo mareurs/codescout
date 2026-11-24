@@ -52,6 +52,7 @@ pub mod commit;
 pub mod core;
 pub mod door;
 pub mod end;
+mod files;
 pub mod flush;
 mod names;
 pub mod new;
