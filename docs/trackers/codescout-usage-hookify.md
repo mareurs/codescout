@@ -14,8 +14,8 @@ expects_augmentation: docs/augmentations/docs-trackers-codescout-usage-hookify.y
 # Codescout Usage Hookify Candidates — H-N Log
 
 Patterns observed across U-N entries that earn substrate enforcement.
-Format from `~/.claude/buddy/skills/codescout-pika/SKILL.md` § Tracker
-Format. Each H-N is gated by `Promote-when` before graduating to a real
+Format: the buddy plugin's `codescout-pika` skill, `SKILL.md` § Tracker
+Format (`../claude-plugins/buddy/skills/codescout-pika/SKILL.md`). Each H-N is gated by `Promote-when` before graduating to a real
 `/hookify` rule.
 
 ---
@@ -905,10 +905,4 @@ should have been present at filing time.
   counts ids the body claims.
 
   `edit_file` is refused here — the ledger declares `entry_prefix`.
-
-  ADDED 2026-09-10, and the reason is worth one line. `docs/TAXONOMY.md` had
-  prescribed this exact call, naming this exact anchor, since before the heading
-  existed. The documented one-call path therefore degraded silently to reserve-only,
-  and two entries (H-10, H-11) were hand-written under precisely the failure mode
-  the third paragraph above warns about.
 -->
