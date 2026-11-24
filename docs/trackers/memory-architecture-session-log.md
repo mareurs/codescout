@@ -358,6 +358,20 @@ The what-if column adds 13 anchors to 5 entries, each a file that the entry's bo
 
 **Re-run:** `python3 -I docs/research/data/2026-11-24-s2-delivery-replay/s2_replay.py <repo root> [s2_named_files.json]`.
 
+**Every box, not only `laws` (operator, 2026-11-24: "we now have boxes").** The same rule over the live anchored entries of all 12 boxes (`s2_replay_boxes.py`): 33 entries on 65 files, 20 of them in `adr`, 9 in `laws`, 2 in `horizon`, 1 each in `context-migration` and `residuals`. `bugs`, `frictions`, `debug`, `runtime`, `albert-feedback`, `recon` and `work-streams` anchor nothing.
+
+| Measure | `laws` only | Every box |
+|---|---|---|
+| Pairs that receive at least one line | 102 (8.7%) | 392 (33.6%) |
+| Pairs that edit an anchored file, of 515 that edit | 34 | 109 (21.2%) |
+| (pair, entry) at an edit; delivered before the edit | 46; 38 (83%) | 289; 252 (87%) |
+| Bytes per pair: average, p95, p99, max | 27, -, -, 918 | 234, 1220, 2758, 4849 |
+| Most entries to one pair | 4 | 20 |
+
+The anchors match by file: an anchor `src/server.rs#symbol` delivers on any call with path `src/server.rs`. The 2 KB average holds, but about 1% of pairs pass 2.7 KB. The 8 paths of the S1 reach gap still reach nothing: no entry of any box anchors them.
+
+**Re-run (every box):** `python3 -I docs/research/data/2026-11-24-s2-delivery-replay/s2_replay_boxes.py <repo root>`.
+
 **Valid:** dated 2026-11-24
 
 ## Template for new entries
