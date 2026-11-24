@@ -1235,6 +1235,7 @@ async fn build_activation_response(
     let legacy_db_path = project_root_path.join(".codescout/embeddings/project.db");
     let legacy_db_present = legacy_db_path.exists();
 
+    let short = crate::tools::memory::MemoryListShort::of(&memories);
     let mut result = json!({
         "status": "ok",
         "project": project_name,
@@ -1242,10 +1243,13 @@ async fn build_activation_response(
         "read_only": read_only,
         "languages": languages,
         "index": index,
-        "memories": memories,
+        "memories": short.top,
         "project_hints": hints,
         "hint": hint,
     });
+    if !short.namespaces.is_empty() {
+        result["memory_namespaces"] = json!(short.namespaces);
+    }
 
     if legacy_db_present {
         result["legacy_semantic_index"] = json!({
@@ -1373,7 +1377,11 @@ fn format_activate_project(result: &Value) -> String {
     let name = result["project"].as_str().unwrap_or("?");
     let ro = result["read_only"].as_bool().unwrap_or(true);
     let mode = if ro { "ro" } else { "rw" };
-    let mem_count = result["memories"].as_array().map(|a| a.len()).unwrap_or(0);
+    let mem_count = result["memories"].as_array().map(|a| a.len()).unwrap_or(0)
+        + result["memory_namespaces"]
+            .as_object()
+            .map(|m| m.values().filter_map(Value::as_u64).sum::<u64>() as usize)
+            .unwrap_or(0);
     let index_status = result["index"]["status"].as_str().unwrap_or("unknown");
 
     let mut parts = vec![format!(

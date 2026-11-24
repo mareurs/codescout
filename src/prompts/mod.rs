@@ -133,14 +133,13 @@ fn build_project_status_segments(status: &ProjectStatus) -> Vec<StatusSegment> {
     }
 
     let memories = if !status.memories.is_empty() {
-        // Bare list, ALL of it — the action verb is documented on the `memory` tool itself.
-        //
-        // No cap: this segment rides the tool response, which has no character ceiling,
-        // and a capped list hides exactly the pointers an agent needs to decide what to
-        // read. `fit_dynamic_block` still guarantees the persistent channel never
-        // overflows, so re-tiering this segment to a persistent tier would degrade to a
-        // trim rather than a truncation.
-        format!("- **Memories:** {}\n", status.memories.join(", "))
+        // The short form the SessionStart banner uses: top-level topics by name, namespaces by
+        // count. The tool response this segment rides has no character ceiling, but the dated
+        // namespaced notes are most of the list and `memory(action="list")` names them.
+        format!(
+            "- **Memories:** {}\n",
+            crate::tools::memory::MemoryListShort::of(&status.memories).line()
+        )
     } else {
         "- **Memories:** None yet — run `onboarding` to create project memories\n".to_string()
     };
@@ -265,12 +264,14 @@ fn persistent_status_segments(status: &ProjectStatus) -> Vec<StatusSegment> {
 /// that fits stays persistent and is NOT repeated here, because the same text in both channels
 /// would spend the budget twice.
 ///
-/// No length cap and no fitting: the response channel has no 2048-character ceiling, so
-/// the memory list and the workspace table arrive whole.
-pub fn build_status_response_block(status: &ProjectStatus) -> Option<String> {
+/// No length cap and no fitting: the response channel has no 2048-character ceiling.
+///
+/// `carried` names the segments, by label, that the response this block rides already holds,
+/// such as the `memories` of a `workspace(activate)` answer; those are not repeated.
+pub fn build_status_response_block(status: &ProjectStatus, carried: &[&str]) -> Option<String> {
     let mut body: String = build_project_status_segments(status)
         .iter()
-        .filter(|s| s.priority == StatusPriority::Substitutable)
+        .filter(|s| s.priority == StatusPriority::Substitutable && !carried.contains(&s.label))
         .map(|s| s.text.as_str())
         .collect();
     for segment in overflowed_segments(status) {
@@ -1124,7 +1125,7 @@ mod tests {
                 "`{absent}` is Substitutable and must not spend instructions budget, got:\n{result}"
             );
         }
-        let block = build_status_response_block(&status).expect("substitutable block");
+        let block = build_status_response_block(&status, &[]).expect("substitutable block");
         assert!(block.contains("rust, python"), "{block}");
         assert!(block.contains("architecture, conventions"), "{block}");
         assert!(block.contains("Semantic index:** Built"), "{block}");
@@ -1144,7 +1145,7 @@ mod tests {
             workspace: None,
             worktree: None,
         };
-        let block = build_status_response_block(&status).expect("substitutable block");
+        let block = build_status_response_block(&status, &[]).expect("substitutable block");
         let line = block
             .lines()
             .find(|l| l.contains("Semantic index:"))
@@ -1174,7 +1175,7 @@ mod tests {
             workspace: None,
             worktree: None,
         };
-        let block = build_status_response_block(&status).expect("nudges are substitutable");
+        let block = build_status_response_block(&status, &[]).expect("nudges are substitutable");
         assert!(block.contains("run `onboarding`"), "{block}");
         assert!(block.contains("run `index(action='build')`"), "{block}");
 
@@ -1208,7 +1209,7 @@ mod tests {
                 name: Some("x".into()),
             }),
         };
-        let block = build_status_response_block(&status).expect("substitutable block");
+        let block = build_status_response_block(&status, &[]).expect("substitutable block");
         assert!(
             !block.contains("Active project"),
             "the anchor must stay in the persistent channel: {block}"
@@ -1395,7 +1396,7 @@ mod tests {
              `memory(action=\"list\")` reproduces it on demand; got:\n{rendered}"
         );
 
-        let block = build_status_response_block(&status).expect("substitutable block");
+        let block = build_status_response_block(&status, &[]).expect("substitutable block");
         assert!(
             block.contains("architecture, conventions"),
             "the list is not lost, only re-homed — and it arrives WHOLE here: {block}"
@@ -1477,7 +1478,7 @@ mod tests {
              got:\n{rendered}"
         );
 
-        let block = build_status_response_block(&status).expect("a response block");
+        let block = build_status_response_block(&status, &[]).expect("a response block");
         assert!(
             block.contains(prompt.trim_end()),
             "the prompt that left the persistent channel must arrive in the response block, \
@@ -1561,7 +1562,7 @@ mod tests {
 
         // The `Substitutable` segments are delivered in full on the response channel,
         // not dropped.
-        let block = build_status_response_block(&status).expect("substitutable block");
+        let block = build_status_response_block(&status, &[]).expect("substitutable block");
         assert!(
             block.contains("kotlin"),
             "the substitutable segments (here the `kotlin` language) must ARRIVE, not be \
@@ -1865,7 +1866,7 @@ mod tests {
             "and it must not reach the persistent channel"
         );
         assert!(
-            !build_status_response_block(&kotlin)
+            !build_status_response_block(&kotlin, &[])
                 .unwrap_or_default()
                 .contains("kotlin-lsp"),
             "nor the response channel — no language warning is re-homed somewhere less \
@@ -3817,11 +3818,45 @@ mod redesign_invariants {
             !rendered.contains("status trimmed"),
             "no trim note when nothing was trimmed"
         );
-        let block = build_status_response_block(&status).expect("substitutable block");
+        let block = build_status_response_block(&status, &[]).expect("substitutable block");
         assert!(
             block.contains("- **Memories:** architecture, conventions\n"),
             "{block}"
         );
+    }
+
+    /// The response block repeats nothing its response already holds, and names namespaced
+    /// memories by count. The custom instructions still arrive: no other channel carries them.
+    #[test]
+    fn the_response_block_skips_carried_segments_and_counts_namespaces() {
+        let status = ProjectStatus {
+            name: "x".into(),
+            path: "/tmp/x".into(),
+            languages: vec!["rust".into()],
+            memories: vec![
+                "architecture".into(),
+                "research/a".into(),
+                "research/b".into(),
+            ],
+            has_index: true,
+            system_prompt: Some("# Rules\n\n- be brief".repeat(200)),
+            workspace: None,
+            worktree: None,
+        };
+        let whole = build_status_response_block(&status, &[]).expect("a block");
+        assert!(
+            whole.contains(
+                "- **Memories:** architecture (+ research/ 2; memory(action=\"list\") names them)\n"
+            ),
+            "{whole}"
+        );
+        let beside =
+            build_status_response_block(&status, &["languages", "memories", "index status"])
+                .expect("the custom instructions still need a channel");
+        assert!(!beside.contains("**Memories:**"), "{beside}");
+        assert!(!beside.contains("**Languages:**"), "{beside}");
+        assert!(!beside.contains("**Semantic index:**"), "{beside}");
+        assert!(beside.contains("## Custom Instructions"), "{beside}");
     }
 
     /// The headroom the tier split leaves, pinned as a number rather than described.
