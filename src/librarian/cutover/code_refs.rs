@@ -193,6 +193,7 @@ pub(crate) fn read_by_a_program(root: &std::path::Path, rel_path: &str) -> bool 
         }
     }
     let normal = parts.join("/");
+    let door = crate::librarian::read_door::for_project(root);
     let in_book = (0..parts.len()).any(|depth| {
         let folder = parts[..depth].join("/");
         let book_toml = if folder.is_empty() {
@@ -203,17 +204,21 @@ pub(crate) fn read_by_a_program(root: &std::path::Path, rel_path: &str) -> bool 
         let path = root.join(&book_toml);
         let is_file = std::fs::symlink_metadata(&path).is_ok_and(|m| m.is_file());
         is_file
-            && std::fs::read_to_string(&path)
+            && door
+                .text(&path)
                 .is_ok_and(|text| in_book_src(&normal, &book_src_dir(&book_toml, &text)))
     });
-    in_book || is_markdown(&normal) && include_named_paths(root).contains(&normal)
+    in_book || is_markdown(&normal) && include_named_paths(root, &door).contains(&normal)
 }
 
 /// The repository paths that an `include_str!` of a `*.rs` file under `root` names. The walk reads
 /// every Rust source (about 60 ms on this repository), so the answer is kept per checkout and
 /// commit: a checkout whose `HEAD` cannot be read is walked each time. A call added since the last
 /// commit is seen after the next one.
-fn include_named_paths(root: &std::path::Path) -> std::sync::Arc<HashSet<String>> {
+fn include_named_paths(
+    root: &std::path::Path,
+    door: &crate::librarian::read_door::ReadDoor,
+) -> std::sync::Arc<HashSet<String>> {
     type Kept = HashMap<std::path::PathBuf, (git2::Oid, std::sync::Arc<HashSet<String>>)>;
     static KEPT: std::sync::Mutex<Option<Kept>> = std::sync::Mutex::new(None);
     let head = git2::Repository::open(root)
@@ -228,7 +233,7 @@ fn include_named_paths(root: &std::path::Path) -> std::sync::Arc<HashSet<String>
         }
     }
     let mut named = HashSet::new();
-    collect_include_str_paths(root, root, &mut named);
+    collect_include_str_paths(root, root, door, &mut named);
     let named = std::sync::Arc::new(named);
     if let Some(head) = head {
         let mut kept = KEPT.lock().unwrap_or_else(|e| e.into_inner());
@@ -244,6 +249,7 @@ fn include_named_paths(root: &std::path::Path) -> std::sync::Arc<HashSet<String>
 fn collect_include_str_paths(
     root: &std::path::Path,
     dir: &std::path::Path,
+    door: &crate::librarian::read_door::ReadDoor,
     named: &mut HashSet<String>,
 ) {
     let Ok(entries) = std::fs::read_dir(dir) else {
@@ -258,10 +264,10 @@ fn collect_include_str_paths(
         let path = entry.path();
         if kind.is_dir() {
             if !name.starts_with('.') && name != "target" {
-                collect_include_str_paths(root, &path, named);
+                collect_include_str_paths(root, &path, door, named);
             }
         } else if kind.is_file() && name.ends_with(".rs") {
-            let Ok(text) = std::fs::read_to_string(&path) else {
+            let Ok(text) = door.text(&path) else {
                 continue;
             };
             let Ok(rel) = path.strip_prefix(root) else {
@@ -752,25 +758,41 @@ mod tests {
             std::fs::create_dir_all(path.parent().unwrap()).unwrap();
             std::fs::write(path, text).unwrap();
         };
+        // The calls are built at run time: tests/packaged_includes.rs scans this file for the macro
+        // text, and a fixture holding it would be read as a call of this crate.
+        let call = |arg: &str| format!("include_str{}({arg})", '!');
+        let manifest = |path: &str| {
+            call(&format!(
+                "concat!(env!(\"CARGO_MANIFEST_DIR\"), \"{path}\")"
+            ))
+        };
         write("Cargo.toml", "[package]\nname = \"x\"\n");
         write(
             "src/prompts/mod.rs",
-            "const G: &str = include_str!(\"guides/a.md\");\n\
-             const H: &str = include_str!(\n    \"../../docs/h.md\",\n);\n\
-             // include_str!(\"guides/comment.md\") is no call; see docs/prose.md\n\
-             const S: &str = \"docs/string.md\";\n",
+            &format!(
+                "const G: &str = {};\nconst H: &str = {};\n// {} is no call; see docs/prose.md\nconst S: &str = \"docs/string.md\";\n",
+                call("\"guides/a.md\""),
+                call("\n    \"../../docs/h.md\",\n"),
+                call("\"guides/comment.md\""),
+            ),
         );
         write(
             "src/tools/t.rs",
-            "const M: &str = include_str!(concat!(env!(\"CARGO_MANIFEST_DIR\"), \"/docs/m.md\"));\n\
-             const O: &str = include_str!(concat!(env!(\"OUT_DIR\"), \"/out.md\"));\n",
+            &format!(
+                "const M: &str = {};\nconst O: &str = {};\n",
+                manifest("/docs/m.md"),
+                call("concat!(env!(\"OUT_DIR\"), \"/out.md\")"),
+            ),
         );
         write("crates/e/Cargo.toml", "[package]\nname = \"e\"\n");
         write(
             "crates/e/src/lib.rs",
-            "const M: &str = include_str!(concat!(env!(\"CARGO_MANIFEST_DIR\"), \"/README.md\"));\n",
+            &format!("const M: &str = {};\n", manifest("/README.md")),
         );
-        write("target/x.rs", "const T: &str = include_str!(\"t.md\");\n");
+        write(
+            "target/x.rs",
+            &format!("const T: &str = {};\n", call("\"t.md\"")),
+        );
         for (rel, read) in [
             ("src/prompts/guides/a.md", true),
             ("docs/h.md", true), // `..` segments resolve
