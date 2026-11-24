@@ -108,7 +108,7 @@ in the Resume of `measure-packet-cuts-results-and-arguments-without-a-marker`: `
 ## References
 
 - Spec: `docs/superpowers/specs/2026-09-29-system1-labelled-sample-design.md` L143 onwards (blindness).
-- Walkthrough handoff: `docs/trackers/2026-09-29-system1-pilot-walkthrough-handoff.md`.
+- Walkthrough handoff: `docs/trackers/archive/2026-09-29-system1-pilot-walkthrough-handoff-2026-11-24.md`.
 
 ## Fix provenance
 

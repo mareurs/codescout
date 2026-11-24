@@ -1527,7 +1527,7 @@ documents where this is a *byte* budget over sections, and bytes-per-line spans 
 plus all neighbour sections fit the caller's budget, else excerpt each neighbour to
 `NEIGHBOUR_EXCERPT_BYTES`. The sweep behind that constant, the fully-served-anchor rates
 it moves, the neighbourhood-size distribution, and the one optimization point
-deliberately not taken are recorded in `docs/trackers/context-performance.md` (`CTX-1`),
+deliberately not taken are recorded in `docs/trackers/archive/context-performance.md` (`CTX-1`),
 alongside the refuted hypothesis that neighbour classes deserve differential treatment
 (`CTX-2`).
 

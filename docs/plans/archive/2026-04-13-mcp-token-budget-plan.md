@@ -1229,7 +1229,7 @@ Then in a Claude Code session with codescout active, run `/mcp` → reconnect. V
 
 - [ ] **Step 3: Open questions follow-up**
 
-Add to `docs/trackers/mcp-integration-ideas-2026-04.md` under a new section "After bundle (a) ships":
+Add to `docs/trackers/archive/mcp-integration-ideas-2026-04.md` under a new section "After bundle (a) ships":
 - measurement: capture `tools/list` response size before/after (for #7 usage-driven pruning)
 - decision: keep or split `doc://codescout-tool-guide` once it has 20+ tools
 

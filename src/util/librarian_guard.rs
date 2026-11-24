@@ -582,7 +582,7 @@ mod tests {
     /// params, and reading it returns a snapshot with no staleness signal.
     ///
     /// Measured 2026-08-16: 16 augmented artifacts repo-wide, of which
-    /// `docs/trackers/artifact-augmentation-followups.md` carries no id.
+    /// `docs/trackers/archive/artifact-augmentation-followups.md` carries no id.
     #[test]
     fn an_augmented_artifact_is_guarded_even_with_no_frontmatter_id() {
         struct OnlyThisPath(&'static str);
@@ -599,9 +599,10 @@ mod tests {
         );
 
         let oracle = OnlyThisPath("artifact-augmentation-followups.md");
-        let abs = std::path::Path::new("/repo/docs/trackers/artifact-augmentation-followups.md");
+        let abs =
+            std::path::Path::new("/repo/docs/trackers/archive/artifact-augmentation-followups.md");
         let err = guard_with_oracle(
-            "docs/trackers/artifact-augmentation-followups.md",
+            "docs/trackers/archive/artifact-augmentation-followups.md",
             text,
             Some(abs),
             Some(&oracle),
@@ -619,7 +620,7 @@ mod tests {
     /// The other side, and the reason the predicate is **augmentation** rather than
     /// catalog membership: `docs/RELEASE.md`, `CONTRIBUTING.md` and every ADR are
     /// catalog rows, and CLAUDE.md documents `edit_file(...)` as the way to
-    /// append to `docs/trackers/skill-frictions.md` — itself a catalog row with no
+    /// append to `docs/trackers/archive/skill-frictions.md` — itself a catalog row with no
     /// frontmatter id. Guarding by membership would refuse all of them. Guarding by
     /// augmentation refuses none.
     ///
@@ -629,7 +630,7 @@ mod tests {
     /// **The load-bearing detail is that neither fixture carries an `id:`** — that
     /// absence is the whole discriminator, so a tidy-up that "completes" either
     /// frontmatter block by adding one leaves this test passing and testing nothing.
-    /// Verified on disk 2026-09-01: `docs/trackers/skill-frictions.md` still has no
+    /// Verified on disk 2026-09-01: `docs/trackers/archive/skill-frictions.md` still has no
     /// `id:`, so the premise holds. What this test therefore does NOT cover is the
     /// file that carries one because `doc(action="create")` put it there — see
     /// `a_stamped_refusal_names_the_stamp_as_its_reason` below and
@@ -646,7 +647,7 @@ mod tests {
         for (label, display, text) in [
             (
                 "prose tracker",
-                "docs/trackers/skill-frictions.md",
+                "docs/trackers/archive/skill-frictions.md",
                 "---\nkind: tracker\nstatus: active\ntitle: Skill Frictions Tracker\n---\n\n## `/x`\n",
             ),
             (

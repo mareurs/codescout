@@ -1,7 +1,7 @@
 ---
-id: a48d9c355aec013c
+id: fe9930c490e30a84
 kind: tracker
-status: active
+status: archived
 title: Codex — telemetry exploration and research handoff for peer synchronization
 owners:
 - codex

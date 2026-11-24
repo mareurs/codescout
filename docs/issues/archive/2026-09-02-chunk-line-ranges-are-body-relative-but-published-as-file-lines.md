@@ -244,7 +244,7 @@ look discharged.** It predicted that after the fix,
 `python3 scripts/run-artifact-bench.py --suite scripts/tc-suites/artifact-entries.json` would
 show *"a non-zero hits@5 for the first time"*. That prediction is untested here: the benchmark
 was not re-run as part of this archive, and the number in
-`docs/trackers/retrieval-benchmark.md` has since moved for unrelated reasons (chunk grain
+`docs/trackers/archive/retrieval-benchmark.md` has since moved for unrelated reasons (chunk grain
 became the default at `63fae4ea`, and Qdrant went per-project at `6f032dbd`), so a reading
 taken now would not isolate this fix anyway. Whoever next runs that suite should treat the
 non-zero as expected, not as confirmation of this specific change.
@@ -261,6 +261,6 @@ wired to nothing. Same mechanism, same evening, same sweep: the sibling
 ## References
 
 - `docs/superpowers/plans/2026-09-02-artifact-chunk-grain-retrieval.md` § Task 10, Task 12
-- `docs/trackers/retrieval-benchmark.md` — baseline `hits@5 0/12` recorded 2026-09-02
+- `docs/trackers/archive/retrieval-benchmark.md` — baseline `hits@5 0/12` recorded 2026-09-02
 - `scripts/run-artifact-bench.py` — the instrument; its `search_live` positive control
   passes here, which is exactly why the 0/12 needed chasing rather than accepting

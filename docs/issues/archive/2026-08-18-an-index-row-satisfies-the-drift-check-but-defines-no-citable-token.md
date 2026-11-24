@@ -64,7 +64,7 @@ after:   edges_missing 4 → all 4 became real edges;                dangling 61
 The four citers that had been pointing at nothing:
 
 ```
-docs/trackers/2026-08-15-tool-usage-investigation.md   → docs/trackers/prompt-hamsa-audit-log.md
+docs/trackers/archive/2026-08-15-tool-usage-investigation.md   → docs/trackers/prompt-hamsa-audit-log.md
 docs/trackers/open-issue-work-queue.md                 → docs/trackers/prompt-hamsa-audit-log.md
 docs/trackers/tool-usage-patterns.md                   → docs/trackers/prompt-hamsa-audit-log.md
 docs/issues/archive/2026-08-15-il1-always-loaded-…md    → docs/trackers/prompt-hamsa-audit-log.md

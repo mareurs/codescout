@@ -11,7 +11,7 @@ Writes originating inside a single stdio session already serialize correctly via
 
 ## Non-Goals
 
-This spec covers **write atomicity** only. Two related problems are explicitly deferred to `docs/trackers/mcp-integration-ideas-2026-04.md`:
+This spec covers **write atomicity** only. Two related problems are explicitly deferred to `docs/trackers/archive/mcp-integration-ideas-2026-04.md`:
 
 - **LSP read coherence across instances.** Instance A's `didChange` does not reach instance B's LSP client. A subsequent `hover` / `goto_definition` from B sees stale state. Solved cleanly by generalizing the Kotlin mux pattern to all LSPs — a separate, larger initiative.
 - **Write queuing with symbol re-resolution.** On contention, a sophisticated scheduler could enqueue semantically-safe writes (`replace_symbol`, `insert_code`, `remove_symbol`) and re-resolve their targets against the post-write state. Out of scope; fail-fast is the first version.
@@ -109,7 +109,7 @@ Claude Code Instance A                Claude Code Instance B
 | `src/agent.rs` | `ActiveProject` gains `write_lock: Arc<tokio::sync::Mutex<()>>` and `file_lock: Arc<tokio::sync::Mutex<fd_lock::RwLock<File>>>`; `Agent::activate_project` opens the lock file |
 | `src/server.rs` | `call_tool_inner` wraps write-tool dispatch in lock acquire/release; new `WRITE_TOOLS` const and `is_write_call(tool_name, input)` helper |
 | `src/config/project.rs` | `SecuritySection` gains `write_lock_timeout_secs: Option<u64>` with default |
-| `docs/trackers/mcp-integration-ideas-2026-04.md` | new `## Explorations` section noting the mux-for-all-LSPs and queuing algorithms |
+| `docs/trackers/archive/mcp-integration-ideas-2026-04.md` | new `## Explorations` section noting the mux-for-all-LSPs and queuing algorithms |
 
 ## Testing Strategy
 

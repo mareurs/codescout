@@ -786,7 +786,7 @@ pub fn default_embed_model() -> String {
 /// > hand-authored source.**
 ///
 /// Deliberately NOT included, despite being proposed in
-/// `docs/trackers/index-scope-default-ignores.md`:
+/// `docs/trackers/archive/index-scope-default-ignores.md`:
 /// - `models` — a *very* common source directory (Django/Rails/domain models).
 ///   At any depth it would silently prune `src/models/`, which is exactly the
 ///   "default-on risks silently skipping code a user wants indexed" failure the
@@ -2274,7 +2274,7 @@ model = "local:test"
         // ecosystems. With gitignore semantics a bare entry would prune `src/models/`
         // (Django/Rails) or a legitimate `vendor/`/`bin/` — silently dropping code the
         // user wanted indexed. Keep them per-project, never default-on.
-        // See docs/trackers/index-scope-default-ignores.md ("default-on risks silently
+        // See docs/trackers/archive/index-scope-default-ignores.md ("default-on risks silently
         // skipping code a user wants indexed").
         for forbidden in ["models", "vendor", "bin", "obj", "out", "src", "lib"] {
             assert!(

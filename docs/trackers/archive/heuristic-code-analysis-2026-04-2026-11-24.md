@@ -1,6 +1,6 @@
 ---
 kind: tracker
-status: draft
+status: archived
 title: Heuristic Code Analysis During Indexing
 owners: []
 tags:

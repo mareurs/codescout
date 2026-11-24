@@ -2475,7 +2475,7 @@ live surfaces fixed, 13 historical ones left. (Recorded as **R-66** in
 `docs/trackers/reconnaissance-patterns.md`.)
 
 **Workaround → fix:** `e20b3a04` re-points the manual page, `CHANGELOG.md` (2),
-`docs/trackers/retrieval-benchmark.md`, the audit design spec, `.env.example` (2), `.env.gpu`,
+`docs/trackers/archive/retrieval-benchmark.md`, the audit design spec, `.env.example` (2), `.env.gpu`,
 and eight doc comments across four source files. Prevention landed in the same commit:
 `get_guide("tracker-conventions")` § Bug files now carries a re-point-the-citations step in
 the archive flow — with the grep, the instruction to leave archived snapshots alone, and the

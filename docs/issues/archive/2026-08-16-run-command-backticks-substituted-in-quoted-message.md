@@ -20,7 +20,6 @@ related:
 severity: medium
 ---
 
-
 # BUG: `run_command` passes the command to `sh -c` verbatim, so backticks in a quoted commit message are substituted — and the diagnostic names the wrong cause
 
 ## Summary
@@ -299,7 +298,7 @@ Two notes for whoever takes it:
 - `src/util/path_security.rs` — `shell_tokens`, `is_unbounded_lhs`
 - `docs/issues/archive/2026-05-19-run-command-eval-backtick-eof.md` — deferred hypothesis #4
 - `docs/trackers/ledgers/adr/2026-11-23-a-tool-repairs-an-input-with-one-correct-reading-runs-it-and.md` — why not auto-repair
-- `docs/trackers/2026-08-16-iron-law-gate-firing-audit.md` — the sibling audit of `run_command` gate shape
+- `docs/trackers/archive/2026-08-16-iron-law-gate-firing-audit.md` — the sibling audit of `run_command` gate shape
 
 ## Fix provenance
 

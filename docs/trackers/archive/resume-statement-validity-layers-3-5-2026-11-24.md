@@ -1,7 +1,7 @@
 ---
-id: '341871a6eb347bc4'
+id: d48e50eb16e1d7a8
 kind: tracker
-status: active
+status: archived
 title: Resume queue — Statement Validity Layers 3c/5b (SV-N)
 owners:
 - marius

@@ -481,7 +481,7 @@ boundary of what landed in Surface B.
 ## References
 
 - Evidence base: `docs/architecture/mcp-channel-caps.md`
-- Friction trackers: `docs/trackers/skill-frictions.md`,
+- Friction trackers: `docs/trackers/archive/skill-frictions.md`,
   `docs/trackers/tool-usage-patterns.md` (artifact `f2ecdd76a6189efb`)
 - Current prompt source: `src/prompts/source.md`
 - Composition site: `src/server.rs::from_parts`

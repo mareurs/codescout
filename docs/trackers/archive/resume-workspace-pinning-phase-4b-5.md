@@ -1,7 +1,7 @@
 ---
-id: '0578d8e4f59738c8'
+id: 73dcf47b44635964
 kind: tracker
-status: active
+status: archived
 title: Resume queue — Workspace Pinning Phase 4b + Phase 5 (WP-N)
 owners:
 - marius
@@ -12,6 +12,7 @@ tags:
 - locking
 - regime-3
 topic: per-request workspace pinning
+archived_on: 2026-11-24
 entry_high_water_WP: 5
 entry_prefix: WP
 ---

@@ -19,7 +19,7 @@ owner: marius
 related:
 - '2026-06-19-mcp-server-oom-68gb.md'
 - '2026-06-19-kotlin-lsp-uncapped-jvm-heap.md'
-- docs/trackers/index-scope-default-ignores.md
+- docs/trackers/archive/index-scope-default-ignores.md
 severity: medium
 ---
 
@@ -93,7 +93,7 @@ Note the structural reason a cap needs a wrapper at all: codescout inherits the 
 
 **The selection criterion is strict, and it is the whole point.** These compile with **gitignore semantics** for the code index, so a bare name prunes at *any depth* — `target` also prunes `crates/foo/target`. So a default may only name a directory that **cannot plausibly contain hand-authored source**.
 
-**Rejected despite being proposed** in `docs/trackers/index-scope-default-ignores.md`:
+**Rejected despite being proposed** in `docs/trackers/archive/index-scope-default-ignores.md`:
 - **`models`** — the tracker lists it, but it is a very common *source* directory (Django / Rails / domain models). At any depth it would silently prune `src/models/`. That is precisely the *"default-on risks silently skipping code a user wants indexed"* failure the tracker itself warns about. Not shipping it.
 - **`vendor` / `bin` / `obj` / `out`** — conventionally build output or vendored deps, but each is a legitimate source dir in some ecosystem. Left to per-project `[ignored_paths]`.
 - **Binary weights** (`*.pt`, `*.safetensors`, `*.onnx`, `*.gguf`) — already excluded from *embedding* by the `lang_for_ext` allowlist. Listing them here would save walk time but not memory, and this list is directory-oriented.
@@ -124,7 +124,7 @@ Status is `mitigated`, not `fixed`: items 1–3 are addressed, but **item 4 (sof
 
 Next: item 4, if wanted — a periodic RSS self-check that logs and aborts cleanly before the host OOMs, built on the existing `src/heartbeat.rs` sampling seam.
 
-Also still open in `docs/trackers/index-scope-default-ignores.md` and NOT addressed here: the **librarian matcher inconsistency** — the markdown indexer shares the `[ignored_paths]` list but compiles it with plain `globset::Glob`, so bare names do *not* match nested dirs there the way the code index's gitignore matcher does. The defaults expanded here therefore have *narrower* reach in the librarian than in the code index. Worth unifying.
+Also still open in `docs/trackers/archive/index-scope-default-ignores.md` and NOT addressed here: the **librarian matcher inconsistency** — the markdown indexer shares the `[ignored_paths]` list but compiles it with plain `globset::Glob`, so bare names do *not* match nested dirs there the way the code index's gitignore matcher does. The defaults expanded here therefore have *narrower* reach in the librarian than in the code index. Worth unifying.
 ## References
 - Archived root-cause ticket: `docs/issues/archive/2026-06-19-mcp-server-oom-68gb.md`
 - Sibling LSP native-growth watchdog: `docs/issues/2026-06-19-kotlin-lsp-uncapped-jvm-heap.md`

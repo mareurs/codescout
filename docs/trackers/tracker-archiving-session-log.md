@@ -39,7 +39,7 @@ Every entry declares Status and Valid; preserve defining headings during archiva
 
 ## F-1 — Taxonomy still prescribes quarterly companions after the archive policy narrowed the rule
 
-**Observed:** 2026-10-08. Read docs/TAXONOMY.md, Archive cadence, and doc(get) for the ratified archive-cadence-policy sections. The taxonomy prescribes time-partitioned entry archives; the ratified amendment prescribes one stable companion per ledger.
+**Observed:** 2026-10-08. Read docs/TAXONOMY.md, Archive cadence, and doc(get) for the ratified archive-cadence-policy-2026-11-24 sections. The taxonomy prescribes time-partitioned entry archives; the ratified amendment prescribes one stable companion per ledger.
 
 **Expected:** One entry-level destination rule across the live instruction surfaces.
 

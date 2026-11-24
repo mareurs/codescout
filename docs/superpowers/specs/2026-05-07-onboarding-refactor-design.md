@@ -284,7 +284,7 @@ This refactor changes the stored per-project system prompt format (new memory sh
 
 After the refactor lands, append entries to:
 
-- `docs/trackers/skill-frictions.md` — two entries marking the audited bugs as fixed.
+- `docs/trackers/archive/skill-frictions.md` — two entries marking the audited bugs as fixed.
 - `docs/trackers/tool-usage-patterns.md` — verdict-resolved observation noting the workspace-onboarding over-reporting pattern.
 
 ## Out of Scope

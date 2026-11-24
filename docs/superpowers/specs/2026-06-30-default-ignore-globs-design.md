@@ -6,7 +6,7 @@ topic: default-ignore-globs
 related:
   - docs/issues/archive/2026-06-19-mcp-server-oom-68gb.md
   - docs/issues/archive/2026-06-02-preflight-sync-walker-divergence.md
-  - docs/trackers/index-scope-default-ignores.md
+  - docs/trackers/archive/index-scope-default-ignores.md
 ---
 
 # Design: wire `[ignored_paths]` into the code index (default-ignore globs)

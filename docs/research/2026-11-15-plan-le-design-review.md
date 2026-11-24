@@ -124,7 +124,7 @@ Counts: Critical 2, Important 9, Minor 11.
   - `source_kind` has only `file` (records are *definition-heading* sections) and `files` (L114).
   - `target` is always a collection to create, written under its key (L115).
   - Check items 1–2 are driven by tokens, so for a source with zero tokens they hold vacuously.
-- **Failing scenario.** `sdd-ruling-log.md` is converted into `##` entries. No command can split on non-token headings. If done by hand, check items 1–2 pass trivially, and a dropped `##` section is never noticed.
+- **Failing scenario.** `sdd-ruling-log-2026-11-24.md` is converted into `##` entries. No command can split on non-token headings. If done by hand, check items 1–2 pass trivially, and a dropped `##` section is never noticed.
 - **Fix.** Add `source_kind = "sections"` with a heading level. Make the partition check from C2 the M1 proof for every kind. Add a `target.existing = <key>` mode for "one entry of an existing collection", or declare those two outcomes manual, as `frictions/` is.
 
 ### I6. Sidecars, `id:` and the catalog-only facts are not mentioned

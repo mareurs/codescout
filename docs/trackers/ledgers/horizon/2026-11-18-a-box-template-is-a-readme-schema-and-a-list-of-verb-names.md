@@ -20,7 +20,7 @@ when: next
 **What exists (read 2026-11-18):**
 
 - `doc(create)` with `kind: collection` renders a readme from the schema keys in `extra` and the prose in `body`. So a template needs no new write path: it is the input of that one call.
-- The pattern has repeated by hand. `docs/trackers/` holds 43 files named `*-session-log.md` (17 live, 26 in `archive/`), and `docs/TAXONOMY.md` gives them the same two entry families, frictions and wins (the files were counted, not opened). Residuals were kept before as `docs/trackers/2026-08-18-guide-ledger-residuals.md` and as the `S-NN` family that `docs/TAXONOMY.md` names "Session residuals".
+- The pattern has repeated by hand. `docs/trackers/` holds 43 files named `*-session-log.md` (17 live, 26 in `archive/`), and `docs/TAXONOMY.md` gives them the same two entry families, frictions and wins (the files were counted, not opened). Residuals were kept before as `docs/trackers/archive/2026-08-18-guide-ledger-residuals-2026-11-24.md` and as the `S-NN` family that `docs/TAXONOMY.md` names "Session residuals".
 - The ledger `horizon` was made by hand on 2026-11-18: one `doc(create)` call, a copy of the verb `add`, a copy of its test, and one commit.
 
 **What is missing:**

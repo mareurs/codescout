@@ -89,4 +89,4 @@ The smallest next design should address three demonstrated gaps:
 
 These are recommendations from three deliberately selected cases, not a finalized schema or implementation plan. They do not establish which interventions improve task outcomes. No costs, tokens saved, or failure rates were inferred.
 
-Related question: [overflow retrieval handoff](../trackers/2026-09-20-handoff-overflow-retrieval-discriminator.md). Related design: [deep-agent integration](../trackers/local-semantic-evaluator-design.md). This reconstruction narrows that question but does not resolve semantic necessity; the handoff remains open.
+Related question: [overflow retrieval handoff](../trackers/archive/2026-09-20-handoff-overflow-retrieval-discriminator-2026-11-24.md). Related design: [deep-agent integration](../trackers/local-semantic-evaluator-design.md). This reconstruction narrows that question but does not resolve semantic necessity; the handoff remains open.

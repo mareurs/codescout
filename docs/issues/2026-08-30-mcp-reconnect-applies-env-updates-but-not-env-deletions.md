@@ -91,7 +91,7 @@ merge, a key whose *value* changed is overwritten; a key that no longer *exists*
 has nothing to overwrite it, so the stale entry survives.
 
 This is the same shape as the "sourcing cannot unset" hazard already noted in
-`docs/trackers/retrieval-benchmark.md`, one layer up: there it was shell env files,
+`docs/trackers/archive/retrieval-benchmark.md`, one layer up: there it was shell env files,
 here it is the harness's own config merge.
 
 ### The mechanism made a prediction, and it held
@@ -140,7 +140,7 @@ form most correctness fixes to an env block take.
 
 ## Suspected prior instance
 
-`docs/trackers/retrieval-benchmark.md` § *2026-07-28* records removing
+`docs/trackers/archive/retrieval-benchmark.md` § *2026-07-28* records removing
 `CODESCOUT_QUERY_PREFIX` from two profiles and marks it **"real — now fixed"**, with
 "takes effect on MCP restart". Those two profiles do read clean today, so the fix
 did eventually land there. But if it was verified by reconnect rather than by a full
@@ -289,7 +289,7 @@ None — no codescout code is involved.
 
 ## References
 
-- `docs/trackers/retrieval-benchmark.md` § *2026-08-30 — D2 resolved* — the edit that
+- `docs/trackers/archive/retrieval-benchmark.md` § *2026-08-30 — D2 resolved* — the edit that
   exposed this, and the fourth config layer it also uncovered.
 - `docs/issues/archive/2026-08-17-mcp-reconnect-does-not-refresh-server-instructions.md`
   — same family: `/mcp` refreshes one surface and not another.

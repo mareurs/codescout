@@ -3,10 +3,10 @@
 Recovering "early-`claude-fable-5`" quality in codescout via prompts/tools/trackers. Ran 2026-07-07 (2 sessions) + 2026-07-10 continuation. **High-priority backlog complete; single-turn inspection has hit ceiling — every probe returns "fable fine locally."**
 
 Trackers (docs/trackers/fable-tuning-*.md — query via `codescout call doc '{"action":"find","filter":{"tags":{"contains":"fable"}}}'`, never raw read):
-- index    `ca8c26fecbbc4f37` — start here; § Session passover has full state
-- findings `35de33286cd34f87` — FND-1..18
-- tasks    `ad1af8262fdce357` — FT-N with closure notes (renamed from T-N in `d3282868`; the prefix collided with two other ledgers)
-- research `ab2170158c7d264e` — sources + local-trace evidence
+- index    `1b9ce66a1d84c9a1` — start here; § Session passover has full state
+- findings `a54abaec32f18717` — FND-1..18
+- tasks    `e5cf7e07989cf3d8` — FT-N with closure notes (renamed from T-N in `d3282868`; the prefix collided with two other ledgers)
+- research `823096ae1791fbe9` — sources + local-trace evidence
 
 Headline (all point one way — parity, not degradation):
 - Silent Opus fallback REFUTED locally (FND-14, full-corpus JSONL).

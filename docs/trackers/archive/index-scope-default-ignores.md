@@ -1,16 +1,17 @@
 ---
-status: active
+kind: tracker
+status: archived
 tags:
 - indexing
 - config
 - memory
 - ux
+archived_on: 2026-11-24
 opened: 2026-06-30
 owner: marius
 related:
 - docs/issues/archive/2026-06-19-mcp-server-oom-68gb.md
 - docs/issues/archive/2026-04-18-memory-leak-x-session-freeze.md
-kind: tracker
 ---
 
 # Tracker: indexing scope — default-ignore globs (deferred)

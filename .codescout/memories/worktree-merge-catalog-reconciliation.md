@@ -73,7 +73,7 @@ Measured on `research/README` (`5086e3c7c0b9d83c`): stored schema had
 carried `path` — so they failed on **two** counts at once (missing `file`, unexpected
 `path`). Sanity checks confirmed old/old and new/new both accept, so the
 incompatibility is exactly the swapped field. `fable-tuning-findings`
-(`35de33286cd34f87`) showed the same mutual rejection on `claim` vs `title`.
+(`a54abaec32f18717`) showed the same mutual rejection on `claim` vs `title`.
 
 **The escape is one atomic call, and it is a designed affordance rather than a
 bypass.** `validate_merged_against_schema` (`src/librarian/tools/augment.rs:36-52`,

@@ -1,12 +1,13 @@
 ---
-id: ad1af8262fdce357
+id: e5cf7e07989cf3d8
 kind: tracker
-status: active
+status: archived
 title: Fable Tuning — Tasks (FT-N)
 tags:
 - fable
 - prompt-tuning
 - model-behavior
+archived_on: 2026-11-24
 entry_high_water_FT: 12
 entry_prefix: FT
 expects_augmentation: docs/augmentations/docs-trackers-fable-tuning-tasks.yaml

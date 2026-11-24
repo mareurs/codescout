@@ -20,7 +20,7 @@ severity: high
 
 ## Summary
 
-`docs/trackers/tool-usage-patterns.md` (T-N) and `docs/trackers/test-escape-hardening.md`
+`docs/trackers/tool-usage-patterns.md` (T-N) and `docs/trackers/archive/test-escape-hardening.md`
 (I-N) each declare an `entry_collection` in a committed augmentation sidecar but **no
 `entry_prefix` in frontmatter**. `append_entry` therefore refuses, and the librarian guard
 refuses `edit_markdown` because both files are *augmented*. CLAUDE.md § *Session
@@ -52,7 +52,7 @@ allocate_entry_id: `<abs_path>` does not declare an entry_prefix
 At `450d34fd`, main checkout, MCP over stdio:
 
 1. `read_markdown(path="docs/trackers/tool-usage-patterns.md")` → the refusal above.
-   Same for `docs/trackers/test-escape-hardening.md`.
+   Same for `docs/trackers/archive/test-escape-hardening.md`.
 2. `append_entry(id="f2ecdd76a6189efb", id_prefix="T", …)` — **deliberately not run.** A
    successful call allocates a real id on a shared tracker, so the probe is not free the
    way the read is. The refusal is established from the check itself, cited below, and
@@ -130,7 +130,7 @@ branch tip at reproduction, not a fix.
 
 Identified positively, not by proximity: `44a2d0ab` modifies this bug file plus exactly `+2` lines
 each to `docs/trackers/tool-usage-patterns.md` (the `T` prefix) and
-`docs/trackers/test-escape-hardening.md` (the `I` prefix) — the two declarations this bug is about,
+`docs/trackers/archive/test-escape-hardening.md` (the `I` prefix) — the two declarations this bug is about,
 and nothing else.
 
 Applied 2026-09-02. Both artifacts now declare their namespace in committed frontmatter,
@@ -138,7 +138,7 @@ written through the catalog so the change reaches the index as well as the file:
 
 ```
 artifact(action="update", id="f2ecdd76a6189efb", patch={extra: {"entry_prefix": "T", "entry_high_water_T": 32}})
-artifact(action="update", id="1dcfdd70de0fcc73", patch={extra: {"entry_prefix": "I", "entry_high_water_I": 8}})
+artifact(action="update", id="0853992f4b18ea6a", patch={extra: {"entry_prefix": "I", "entry_high_water_I": 8}})
 ```
 
 **The numbering question dissolved on contact with the data.** This record originally posed

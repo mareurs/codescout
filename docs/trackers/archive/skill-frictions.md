@@ -1,13 +1,13 @@
 ---
 kind: tracker
-status: active
+status: archived
 title: Skill Frictions Tracker
-owners: []
 tags:
-  - skills
-  - frictions
-entry_prefix: SKF
+- skills
+- frictions
+archived_on: 2026-11-24
 entry_high_water_SKF: 23
+entry_prefix: SKF
 ---
 
 # Skill Frictions Tracker

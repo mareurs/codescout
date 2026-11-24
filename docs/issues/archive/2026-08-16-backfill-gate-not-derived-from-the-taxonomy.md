@@ -11,7 +11,7 @@ opened: 2026-08-16
 owner: marius
 related:
 - docs/issues/archive/2026-06-14-usage-db-diagnostic-columns-unbackfilled.md
-- docs/trackers/2026-08-15-tool-usage-investigation.md
+- docs/trackers/archive/2026-08-15-tool-usage-investigation.md
 severity: medium
 ---
 
@@ -119,7 +119,7 @@ open those projects again.
 
 ### The 77% distortion this produced
 
-TU-5 (`docs/trackers/2026-08-15-tool-usage-investigation.md`) reported *"855 of 2,751 errors
+TU-5 (`docs/trackers/archive/2026-08-15-tool-usage-investigation.md`) reported *"855 of 2,751 errors
 (31%) have `err_family IS NULL`"* and recommended extending the classifier. Splitting the
 same corpus by `user_version` shows what that number was actually measuring:
 
@@ -266,7 +266,7 @@ in May/June will never re-classify, because nothing will open them. Exclude them
 a comparison against a constant.
 ## References
 
-- `docs/trackers/2026-08-15-tool-usage-investigation.md` — TU-5, and the § History entry
+- `docs/trackers/archive/2026-08-15-tool-usage-investigation.md` — TU-5, and the § History entry
   recording the corrected headline and the re-rank.
 - `docs/issues/archive/2026-06-14-usage-db-diagnostic-columns-unbackfilled.md` — the bug
   whose fix introduced this backfill and its version gate.

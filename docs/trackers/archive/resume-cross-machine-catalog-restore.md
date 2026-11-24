@@ -1,7 +1,7 @@
 ---
-id: f4923e5e894de62f
+id: ab006d43b05f72ca
 kind: tracker
-status: active
+status: archived
 title: Resume queue — Cross-Machine Catalog Restore (CM-N)
 owners:
 - marius
@@ -12,6 +12,7 @@ tags:
 - augmentation
 - cross-machine
 topic: cross-machine catalog restore
+archived_on: 2026-11-24
 entry_high_water_CM: 10
 entry_prefix: CM
 ---

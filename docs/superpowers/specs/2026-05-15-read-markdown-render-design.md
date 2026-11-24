@@ -277,6 +277,6 @@ printf '%s\n' '# Top' '## Has `backtick code` — and em-dash' '## Plain' '### D
 { printf '# Big\n\n'; for i in $(seq 1 250); do printf '## Section %d\n\nbody line\n\n' "$i"; done } > /tmp/md-eval/many-headings.md
 ```
 
-Baseline targets: `docs/TODO-lsp-cancelled-kotlin.md`, `docs/observations.md`, `docs/trackers/skill-frictions.md`, `CLAUDE.md`, `docs/superpowers/plans/2026-04-19-librarian-mcp.md`.
+Baseline targets: `docs/TODO-lsp-cancelled-kotlin.md`, `docs/observations.md`, `docs/trackers/archive/skill-frictions.md`, `CLAUDE.md`, `docs/superpowers/plans/2026-04-19-librarian-mcp.md`.
 
 Trip operations: bogus heading on CLAUDE.md, line range 9000-9999 on observations.md, multi-heading `["## Design Principles", "## Key Patterns"]` on CLAUDE.md, heading-targeted via file_id after Tier 3 read.

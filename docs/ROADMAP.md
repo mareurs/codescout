@@ -648,8 +648,8 @@ quality); here Fable is the *positive exemplar* to learn from.
 4. **Distill** — write the validated pattern as a memory or a skill, phrased model-agnostically
    so Opus/Sonnet can adopt it; feed the excess-suppression findings back into Fable tuning.
 
-**Related:** `fable-tuning` work stream — trackers `ca8c26fecbbc4f37` (index),
-`35de33286cd34f87` (findings), `ab2170158c7d264e` (research / trace evidence). Distilled
+**Related:** `fable-tuning` work stream — trackers `1b9ce66a1d84c9a1` (index),
+`a54abaec32f18717` (findings), `823096ae1791fbe9` (research / trace evidence). Distilled
 patterns feed Tool Usage Patterns (`f2ecdd76a6189efb`).
 
 ---

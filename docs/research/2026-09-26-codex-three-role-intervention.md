@@ -250,10 +250,10 @@ The operator's hoped-for large gain remains a hypothesis: less repeated human re
 - `docs/TAXONOMY.md` § Promotion ladder — routes from F/W/U/H/R/T into durable mechanisms.
 - `CLAUDE.md` §§ Testing Discipline and Observer Blindness — evidence limits and checks that run without somebody remembering.
 - `docs/trackers/reconnaissance-patterns.md` — especially the artifact, instrument and existing-record laws.
-- `docs/trackers/test-escape-hardening.md` — moving review lessons into standing mechanisms.
+- `docs/trackers/archive/test-escape-hardening.md` — moving review lessons into standing mechanisms.
 - `docs/trackers/tool-usage-patterns.md` — observed tool behavior feeding server instructions.
 - `docs/trackers/deep-agent-context-observations.md` § Episode fields — timing, pre-action evidence, delivery, outcome and counterfactual distinctions.
 - Codescout memory `infra/friction-measurement` — historical recovery measurements and instrument limitations; not a current usage census.
 - `docs/evals/reconnaissance-output.md` — paired evaluation and the correction of the pass-count headline.
 - `docs/research/2026-09-26-codex-phase1b-stage1-review.md` — most recent Codex model/harness review preceding this discussion.
-- `docs/trackers/2026-09-21-codex-telemetry-research-handoff.md` — cross-session research context.
+- `docs/trackers/archive/2026-09-21-codex-telemetry-research-handoff-2026-11-24.md` — cross-session research context.

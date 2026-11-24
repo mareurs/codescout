@@ -1,7 +1,7 @@
 ---
-id: '27f6c88314fe6cee'
+id: bdaf4244796e0a9f
 kind: tracker
-status: active
+status: archived
 title: Gate contract consolidation — the five transcriptions of one command list, and what replaces them
 owners:
 - marius

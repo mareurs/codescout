@@ -161,7 +161,7 @@ decisions worth keeping:
 1. **Only an id already present is rewritten.** `frontmatter::update_in_place` *inserts* a
    block when none exists, so applying it unconditionally would stamp an `id:` onto files
    that never had one — and a stamped id is precisely what subjects a file to the librarian
-   guard. Archiving `docs/trackers/skill-frictions.md` would have silently made
+   guard. Archiving `docs/trackers/archive/skill-frictions.md` would have silently made
    `edit_markdown` refuse it, breaking the workflow CLAUDE.md documents. A file with no
    `id:` is not asserting anything false.
 2. **`file_mtime` and `file_sha256` are taken AFTER the rewrite.** They were computed before

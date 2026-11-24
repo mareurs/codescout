@@ -10,7 +10,7 @@ closed: 2026-08-29
 opened: 2026-08-28
 owner: marius
 related:
-- docs/trackers/resume-cross-machine-catalog-restore.md
+- docs/trackers/archive/resume-cross-machine-catalog-restore.md
 - docs/issues/archive/2026-08-28-memory-write-has-no-shrink-guard.md
 severity: high
 ---
@@ -227,5 +227,5 @@ N/A — fixed and verified. Gate green on `45a88531`: `cargo fmt`, `cargo clippy
 - `src/librarian/tools/get.rs:1170-1177` — the test pinning capped-under-`--full`
 - `src/librarian/tools/update.rs:565-580` — the byte-only shrink guard
 - `src/memory/mod.rs` — `shrink_check`, same predicate (CM-6)
-- `docs/trackers/resume-cross-machine-catalog-restore.md` — CM-5, the write that hit this
+- `docs/trackers/archive/resume-cross-machine-catalog-restore.md` — CM-5, the write that hit this
 - `get_guide("progressive-disclosure")` — the ≳9 KB round-trip guidance this sits beside

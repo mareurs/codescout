@@ -1,7 +1,7 @@
 ---
-id: '770d75c364a466d5'
+id: 67200a92e094bb27
 kind: tracker
-status: active
+status: archived
 title: Resume roster — vacation wrap-up, 2026-09-04 (prose, not a ledger)
 owners:
 - marius

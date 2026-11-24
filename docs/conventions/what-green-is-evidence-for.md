@@ -716,6 +716,6 @@ author's own re-reading of the line they had written minutes earlier.
 - Superseded formulations and the route that got here: `reconnaissance-patterns` R-132, R-133,
   R-161.
 - § *SDD Rulings*' "vacuous assertions cluster" and "demand a deliberate break" are instances of
-  these laws, found before the general form was — `docs/trackers/sdd-ruling-log.md`.
+  these laws, found before the general form was — `docs/trackers/archive/sdd-ruling-log-2026-11-24.md`.
 - The epistemics of why care is the wrong instrument for these classes:
   `docs/trackers/observer-blindness.md`.

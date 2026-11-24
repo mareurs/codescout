@@ -95,7 +95,7 @@ stops treating unmatched `TC-NN` tokens as prose noise and starts reporting them
 cited ids have no heading:
 
 - **`TC-21`–`TC-25`** — cited in `docs/research/2026-05-06-retrieval-stack-benchmark.md`,
-  `docs/trackers/retrieval-benchmark.md`, `docs/issues/archive/2026-07-28-reranker-costs-42x-latency-and-lowers-score.md`
+  `docs/trackers/archive/retrieval-benchmark.md`, `docs/issues/archive/2026-07-28-reranker-costs-42x-latency-and-lowers-score.md`
   and two `tests/librarian/goal_eval/fixtures/goal_02_retrieval_p5/*.json` fixtures. They are in
   **neither** the suite (`legacy-natural.json` stops at `TC-20`) nor the research doc. **This is a
   separate, real gap** — later benchmarks reference five test cases that exist nowhere — and it is
@@ -200,7 +200,7 @@ beside them. Read by doctor only (`declared_external_prefixes`, `external_author
 keeps treating these tokens as prose, which is the property the Evidence section showed the naive
 remedy destroys. Documented in `get_guide("tracker-conventions")` beside the third state.
 
-**Applied:** `docs/trackers/retrieval-benchmark.md` declares both `TC` and `AE`. A session-built
+**Applied:** `docs/trackers/archive/retrieval-benchmark.md` declares both `TC` and `AE`. A session-built
 binary's `doctor` reports `cited_prefix_with_no_definer` **11 -> 9** against the real suite files.
 
 **Not in scope, still open:** the `TC-21`-`TC-25` gap below is a content defect, independent of
@@ -241,7 +241,7 @@ remedy is net-negative.
 ## Resume
 
 N/A for the mechanism -- fixed at `7513f2de`. The `TC-21`-`TC-25` content gap stays with whoever
-owns `docs/trackers/retrieval-benchmark.md`: five cited cases exist in neither
+owns `docs/trackers/archive/retrieval-benchmark.md`: five cited cases exist in neither
 `scripts/tc-suites/legacy-natural.json` nor `docs/research/2026-04-03-embedding-model-benchmark.md`.
 
 ## References

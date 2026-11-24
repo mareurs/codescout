@@ -163,7 +163,7 @@ It runs on capture. The three habits that matter, in order:
    (`git show <sha> | git patch-id --stable`) in the bug file, then archive it via
    `doc(action="move")`. The patch-id survives rebases; the SHA alone does not.
 3. **When a tool annoys you, write it down** — skill frictions go to
-   `docs/trackers/skill-frictions.md`, tool-usage observations to the Tool Usage Patterns
+   `docs/trackers/archive/skill-frictions.md`, tool-usage observations to the Tool Usage Patterns
    tracker (see CLAUDE.md for the exact append calls). This feels like bureaucracy the first
    week. It is the raw material for step 3 of the loop, and the gates that save you time were
    somebody else's friction entries three weeks ago.

@@ -221,7 +221,7 @@ file (deletion from the JSON is the only fix), and a key *absent* from
 `.claude.json` silently inherits `.env.amd` — which is how
 `CODESCOUT_DISABLE_SPARSE=1` reached all three profiles unnoticed and made
 every retrieval measurement on this host dense-only. Cross-ref
-`docs/trackers/retrieval-benchmark.md` § 2026-07-28.
+`docs/trackers/archive/retrieval-benchmark.md` § 2026-07-28.
 
 ## Hypotheses tried
 

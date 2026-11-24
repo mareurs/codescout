@@ -71,7 +71,7 @@ def main():
     ap.add_argument("--bin", default="target/debug/codescout")
     # Default 5, NOT the product's 50. Deliberate, and the two are different
     # kinds of number: 5 makes the benchmark strict and keeps every figure in
-    # `docs/trackers/retrieval-benchmark.md` comparable back to the first
+    # `docs/trackers/archive/retrieval-benchmark.md` comparable back to the first
     # baseline, while `find.rs`'s `default_limit() = 50` is what a caller
     # actually gets. Until this flag existed the harness hardcoded 5 and the
     # SHIPPED configuration had never been measured at all -- BL-72 was even

@@ -839,7 +839,7 @@ which reads as confirmation that the thing is known residue.
 **Who can see it:** a citation sweep across the surfaces that *consume* it —
 `grep -rn 'worktrees/bench' scripts/ docs/ --include='*.toml'`. Verified 2026-08-31: **16
 files, 84 references**, including two live scripts (`scripts/run-tc-benchmark.sh:18`,
-`scripts/sweep-bm25-boost.sh:10`), `docs/PROBES.md:116`, and `docs/trackers/retrieval-benchmark.md`,
+`scripts/sweep-bm25-boost.sh:10`), `docs/PROBES.md:116`, and `docs/trackers/archive/retrieval-benchmark.md`,
 which holds the corpus definition. It is the pinned retrieval-benchmark corpus at `ede25e69`.
 
 **Corrected 2026-08-31, and the correction is itself an `OB-1`.** This entry first said

@@ -1,6 +1,6 @@
 ---
 kind: tracker
-status: active
+status: archived
 title: Archive cadence policy for usage / friction trackers
 owners: []
 tags:

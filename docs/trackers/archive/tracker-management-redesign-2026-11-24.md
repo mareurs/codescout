@@ -1,7 +1,7 @@
 ---
-id: '3e01d4fe6de9d69b'
+id: f9c453cf21b1d8f9
 kind: tracker
-status: active
+status: archived
 title: Tracker Management Redesign — survey evidence + design requirements (TMR-N)
 tags:
 - tracker-redesign

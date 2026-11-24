@@ -1,11 +1,11 @@
 ---
 kind: tracker
-status: draft
+status: archived
 title: MCP Integration Ideas — April 2026
-owners: []
 tags:
-  - mcp
-  - research
+- mcp
+- research
+archived_on: 2026-11-24
 ---
 
 # MCP Integration Ideas — April 2026

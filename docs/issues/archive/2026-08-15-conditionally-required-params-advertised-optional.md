@@ -211,7 +211,7 @@ The sweep the filing asked for was run, and it found a **fourth tool**.
 **`artifact_event` — fixed in `6ba720bc`.** Its `payload` is the same defect nested one level
 deeper: required keys depend on `kind`, and the schema said only "create: event payload (a JSON
 object)". Nine required fields across seven kinds. This one was already on record as TU-9 in
-`docs/trackers/2026-08-15-tool-usage-investigation.md`, which asked for exactly this — *"Add it to
+`docs/trackers/archive/2026-08-15-tool-usage-investigation.md`, which asked for exactly this — *"Add it to
 TU-4's fix"* — and noted `artifact_event` ran a **50% error rate** in the 2026-07 window.
 
 Why the original measurement missed it is the reusable part: **those errors carry no

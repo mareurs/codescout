@@ -172,7 +172,7 @@ true and was not measured: the *stored* schema rejects the new rows.
 | artifact | stored schema (stale) | sidecar schema (current) |
 |---|---|---|
 | `docs/research/README.md` | `required: [file, …]` **plus `additionalProperties: false`** | `required: […, path]` |
-| `docs/trackers/fable-tuning-findings.md` | `required: [… claim …]` | `required: [… title …]` |
+| `docs/trackers/archive/fable-tuning-findings.md` | `required: [… claim …]` | `required: [… title …]` |
 
 The laptop's migrated `research/README` rows fail the stored schema on **two** counts —
 missing `file`, and `path` disallowed by `additionalProperties: false`. Old-schema/old-rows
@@ -372,7 +372,7 @@ Each unit gets its own plan and its own review.
 ## References
 
 - `docs/conventions/cross-machine-catalog-resume.md` — the resume procedure this extends
-- `docs/trackers/resume-cross-machine-catalog-restore.md` — `CM-1`, `CM-2`, `CM-3`
+- `docs/trackers/archive/resume-cross-machine-catalog-restore.md` — `CM-1`, `CM-2`, `CM-3`
 - `docs/superpowers/specs/2026-07-17-worktree-overlay-design.md` — the delta-merge
   precedent named in 2.3
 - `src/librarian/augmentation_sidecar.rs` — the shape sidecar this extends

@@ -2,6 +2,7 @@
 status: done
 done_evidence: '2026-11-04 audit (context-injection-session-log:F-19): per_user_state_dir (d2d5686f1), timestamped ledger + atomic persist + re_arm/expire_idle + GC tests in src/tools/guide_ledger.rs'
 ---
+
 # Guide Ledger Phase A — Session-Scoped Storage Implementation Plan
 
 > **For agentic workers:** REQUIRED SUB-SKILL: Use superpowers:subagent-driven-development (recommended) or superpowers:executing-plans to implement this plan task-by-task. Steps use checkbox (`- [ ]`) syntax for tracking.
@@ -843,7 +844,7 @@ Expected: FAIL — the directory exists, because construction still points at th
 > (`src/server.rs:4443`). **The filter above now matches zero tests and exits 0** — a false
 > green if you replay it. Use the current name. The step text is left as written because the
 > plan is a record of what was planned, not of what shipped; see
-> `docs/trackers/2026-08-18-guide-ledger-residuals.md` § S-08.
+> `docs/trackers/archive/2026-08-18-guide-ledger-residuals-2026-11-24.md` § S-08.
 
 - [ ] **Step 3: Write the implementation**
 

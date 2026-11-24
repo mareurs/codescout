@@ -45,7 +45,7 @@ The cached copy still carries the two-step form:
 <    then `artifact(move, new_rel_path="docs/trackers/archive/<name>.md")`.
 ---
 > 5. **Archive through the catalog, in three steps — not two.** Per
->    `archive-cadence-policy` § 3 (amended, ratified 2026-08-17):
+>    `archive-cadence-policy-2026-11-24` § 3 (amended, ratified 2026-08-17):
 ```
 
 So any session invoking `/codescout-companion:tracker-hygiene` today reads the archive

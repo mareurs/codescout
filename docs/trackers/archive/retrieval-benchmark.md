@@ -1,7 +1,7 @@
 ---
-id: cc4843e5c1a020bd
+id: c60bf446e26838be
 kind: tracker
-status: active
+status: archived
 title: Retrieval Benchmark — pinned 25-TC log
 owners:
 - '@mareurs'
@@ -10,6 +10,7 @@ tags:
 - benchmark
 - qdrant
 - embedding
+archived_on: 2026-11-24
 expects_augmentation: docs/augmentations/docs-trackers-retrieval-benchmark.yaml
 external_prefix:
   TC: scripts/tc-suites/legacy-natural.json

@@ -1,7 +1,7 @@
 ---
-id: '572d7f2a76026bc2'
+id: 58efc17a21d5a651
 kind: tracker
-status: active
+status: archived
 title: Tool-Usage Investigation — 2026-08-15 (TU-N)
 owners:
 - marius
@@ -12,6 +12,7 @@ tags:
 - agent-guidance
 - baselines
 topic: tool-usage-investigation
+archived_on: 2026-11-24
 expects_augmentation: docs/augmentations/docs-trackers-2026-08-15-tool-usage-investigation.yaml
 ---
 

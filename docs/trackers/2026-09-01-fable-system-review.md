@@ -256,7 +256,7 @@ failing CI on a release tip), the `--include` filter that silently missed shell 
 rule not to cite 16-hex ids for anything likely to move. A minted immutable id in frontmatter
 deletes the class.
 
-**Convergence:** TMR-4 in `docs/trackers/tracker-management-redesign.md` accepted exactly this on
+**Convergence:** TMR-4 in `docs/trackers/archive/tracker-management-redesign-2026-11-24.md` accepted exactly this on
 2026-07-17 ("identity decoupled from path", binding on new design) from independent survey
 evidence. This review adds one thing TMR does not say: **the compensating machinery is good
 enough that it masks the pressure to do the migration** — every seam bug gets caught, filed,
@@ -322,7 +322,7 @@ that records it is not the pass that establishes it.
 
 **1 — Guide injection grain: REDISCOVERY.** Filed as
 `docs/trackers/ledgers/bugs/2026-11-22-guide-topics-are-atomic-nodes-in-a-graph-nobody-modelled-63.md`
-(`7579b32b1cd2362f`, open), with Phase 1 — section-grain `get_guide` — **shipped 2026-08-27**
+([[2026-11-22-guide-topics-are-atomic-nodes-in-a-graph-nobody-modelled-63]], open), with Phase 1 — section-grain `get_guide` — **shipped 2026-08-27**
 and a distribution probe run 2026-08-31 (n=166 sessions). Per the activation bootstrap, a
 rediscovery is marked KNOWN and cites the ledger rather than opening a second file.
 
@@ -398,7 +398,7 @@ one `head -4` answered it.
 
 **5 — Freshness machinery live but unpopulated: CONFIRMED, and NOT new.** `freshness:
 "unknown"` and `refreshed_at_commit: null` on every artifact this session touched. Already
-owned by TMR-3 in `docs/trackers/tracker-management-redesign.md` (accepted 2026-07-17:
+owned by TMR-3 in `docs/trackers/archive/tracker-management-redesign-2026-11-24.md` (accepted 2026-07-17:
 push-based maintenance, evidenced by `refresh_count=0` on 21 of 23 augmented trackers
 ecosystem-wide). No new bug file; the observation is a datapoint on an accepted requirement.
 
@@ -446,7 +446,7 @@ installment of the write-up.
 
 - IC ledger: `docs/trackers/issue-clusters.md` (IC-6, IC-16, the blind second read)
 - Observer blindness: `docs/trackers/observer-blindness.md` (OB-6, OB-7, OB-8)
-- Redesign requirements: `docs/trackers/tracker-management-redesign.md` (TMR-3, TMR-4)
+- Redesign requirements: `docs/trackers/archive/tracker-management-redesign-2026-11-24.md` (TMR-3, TMR-4)
 - Eval evidence: memory `research/loadbearing-mcp-guidance`;
   `docs/trackers/prompt-surface-measurement-session-log.md`;
   `docs/research/2026-07-03-mcp-guidance-findings.md`

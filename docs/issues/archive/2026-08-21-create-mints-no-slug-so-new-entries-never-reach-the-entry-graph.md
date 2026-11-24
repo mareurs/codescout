@@ -18,7 +18,7 @@ and **not one edge materializes**. No error, no warning; the citations are silen
 as `outside_any_entry`.
 
 Observed 2026-08-21 on the first tracker created after Layer 3a shipped
-(`docs/trackers/context-performance.md`, entries `CTX-1` / `CTX-2`, twelve citations between
+(`docs/trackers/archive/context-performance.md`, entries `CTX-1` / `CTX-2`, twelve citations between
 them):
 
 ```

@@ -93,13 +93,13 @@ is a claim about the index, not about the world.
 | `docs/PROGRESSIVE_DISCOVERABILITY.md` | `### Pattern 6: Never Exceed MCP Output Limits` | fixed |
 | `docs/TAXONOMY.md` | `## Status vocabularies (per prefix)` | fixed |
 | `docs/manual/src/tools/library-navigation.md` | `## Indexing a Library for Semantic Search` | fixed |
-| `docs/trackers/archive-cadence-policy.md` | `## Design surfaces (open)` | fixed |
+| `docs/trackers/archive/archive-cadence-policy-2026-11-24.md` | `## Design surfaces (open)` | fixed |
 | `docs/superpowers/specs/2026-03-26-onboarding-versioning-design.md` | `### Response for Successful Fast Path (Version OK)` | fixed |
 | `docs/archive/bug-reports/2026-03-to-2026-04-tool-misbehaviors.md` | `### BUG-021 — …` | **left alone** — archived |
 | `docs/trackers/archive/findings-goal-audit.md` | `### 2026-05-17 — First fix shipped` | **left alone** — archived |
 
 The two archived ones are deliberate: archived surfaces are historical snapshots, the same
-rule that governs citation repointing in `archive-cadence-policy` § 3. Seven total, five
+rule that governs citation repointing in `archive-cadence-policy-2026-11-24` § 3. Seven total, five
 repaired.
 
 That `docs/TAXONOMY.md` is on the list matters more than the count. It is the one-page index

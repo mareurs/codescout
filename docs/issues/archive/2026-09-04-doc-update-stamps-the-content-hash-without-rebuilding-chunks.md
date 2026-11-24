@@ -37,7 +37,7 @@ Affected: any artifact edited through `doc(update)` — which is the prescribed 
 every guarded tracker, and therefore for most of `docs/trackers/`.
 ## Symptom (Effect)
 
-No error, no warning, no counter. The observable is a silent disagreement between two catalog states. Measured 2026-09-04 03:47 on `docs/trackers/retrieval-benchmark.md` (id `cc4843e5c1a020bd`), 4 minutes after a `doc(action="update")` that inserted ~64 lines:
+No error, no warning, no counter. The observable is a silent disagreement between two catalog states. Measured 2026-09-04 03:47 on `docs/trackers/archive/retrieval-benchmark.md` (id `c60bf446e26838be`), 4 minutes after a `doc(action="update")` that inserted ~64 lines:
 
 ```
 file on disk     : 1559 lines,  sha256 e05f1d6e936a574b4f7e0cd3bcced7cd26475f617327e88a19d996ba550df0ee
@@ -263,5 +263,5 @@ it in three SQL queries.
 - `docs/issues/archive/2026-09-02-chunk-line-ranges-are-body-relative-but-published-as-file-lines.md` (`c77fb370f61fc309`) — the symptom this explains; its hypothesis-3 refutation is invalidated here.
 - `docs/issues/2026-09-02-indexer-stamps-content-seen-before-it-embeds.md` (`a766aad35b0b7610`) — the sibling absorbing state, same `reembed=true` escape, different write.
 - `docs/issues/archive/2026-09-03-a-long-reindex-cannot-be-distinguished-from-a-wedged-one.md` (`6ae552cfc223cd6d`) — why the prescribed workaround is expensive.
-- `docs/trackers/retrieval-benchmark.md` § *2026-09-04 (dawn)* — the natural experiment and its numbers.
+- `docs/trackers/archive/retrieval-benchmark.md` § *2026-09-04 (dawn)* — the natural experiment and its numbers.
 - `src/librarian/indexer.rs:184`, `:395`, `:409`; `src/librarian/tools/update.rs:633`, `:661`, `:664`; `src/librarian/frontmatter.rs:118`.

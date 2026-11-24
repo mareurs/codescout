@@ -22,7 +22,7 @@ Format. Backing rows live in `.codescout/usage.db::pika_observations`.
 `docs/trackers/archive/codescout-usage-frictions-<YYYY>-q<n>.md` on the
 quarterly archive pass. The active list keeps only currently-open items
 plus closures still awaiting master cherry-pick. See
-[`docs/trackers/archive-cadence-policy.md`](archive-cadence-policy.md).
+[`docs/trackers/archive/archive-cadence-policy-2026-11-24.md`](archive-cadence-policy-2026-11-24.md).
 
 **Archived to 2026 Q2** (pilot pass, 2026-05-24): U-4, U-9, U-16. See
 [`archive/codescout-usage-frictions-2026-q2.md`](archive/codescout-usage-frictions-2026-q2.md).

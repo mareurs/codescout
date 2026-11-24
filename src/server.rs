@@ -2283,7 +2283,7 @@ impl CodeScoutServer {
                 // time and re-offend later in 47% of sessions: the message
                 // teaches the CALL, never the PREDICATE. See
                 // `prompts::refusal_predicate`. GF-4 / GF-5 in
-                // docs/trackers/2026-08-16-iron-law-gate-firing-audit.md.
+                // docs/trackers/archive/2026-08-16-iron-law-gate-firing-audit.md.
                 let family = crate::usage::db::normalize_err_family(&req.name, &e.to_string());
                 let mut result = route_tool_error(e);
                 // The worktree write guard refuses inside the tool, which never sees the input,

@@ -6,7 +6,7 @@ prompt-surface review.
 
 ## Background
 
-From `docs/trackers/mcp-integration-ideas-2026-04.md` idea #7: every loaded tool
+From `docs/trackers/archive/mcp-integration-ideas-2026-04.md` idea #7: every loaded tool
 description costs context-window tokens (Claude Code 2.1.328 defers MCP tools
 until `ToolSearch` loads them; see
 `docs/trackers/claude-code-tool-schema-wire-measurements.md`). Tools that almost

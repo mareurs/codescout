@@ -54,7 +54,7 @@ q4 examines only seq[i + 1]. classify_next looks for any REF_PREFIXES string in 
 
 - `scripts/probe-predicate-candidates.py`: q4, classify_next, q2, opened through symbols and exercised directly.
 - `docs/research/2026-09-20-predicate-candidates-for-the-observer-phase.md`: Q2, Q4 and implications.
-- `docs/trackers/2026-09-20-handoff-overflow-retrieval-discriminator.md`: measured versus unmeasured section.
+- `docs/trackers/archive/2026-09-20-handoff-overflow-retrieval-discriminator-2026-11-24.md`: measured versus unmeasured section.
 
 ## Hypotheses tried
 
@@ -80,7 +80,7 @@ Reconcile the research/handoff wording with the instrument before selecting a pr
 
 **2026-09-21 — prose narrowed to the literal observables; the instrument is UNCHANGED and this defect is live.** Four surfaces reconciled, in the same commit as this note:
 
-- `docs/trackers/2026-09-20-handoff-overflow-retrieval-discriminator.md` (`ff49e054ef02e6c3`) — retitled off "unretrieved"; the question and the measured/not-measured sections now state the next-call classification and both linkage defects; the linkage repair is named as part of the handed-off work rather than as a precondition someone already met.
+- `docs/trackers/archive/2026-09-20-handoff-overflow-retrieval-discriminator-2026-11-24.md` (`d3d27907e6e48db2`) — retitled off "unretrieved"; the question and the measured/not-measured sections now state the next-call classification and both linkage defects; the linkage repair is named as part of the handed-off work rather than as a precondition someone already met.
 - `docs/research/2026-09-20-predicate-candidates-for-the-observer-phase.md` (`555135b94c321741`) — Q2's "the same bytes fetched twice", Q4's "moved on without retrieving it", and both implication bullets. **The Q4 table's labels were already correct and were left untouched.** That is the lesson worth keeping: the instrument and its immediate labelling were honest, and the promotion into an eventual-retrieval rate happened in prose one section downstream.
 - `scripts/probe-predicate-candidates.py` — `(redundant)` removed from `q2`'s docstring; `classify_next` given a docstring naming its horizon and linkage limits. Comment-only, no logic touched, `py_compile` clean, so the committed figures stay reproducible.
 - `docs/PROBES.md` (`fe0cdbd8eecdebd9`) — the Q4 blind spot was absent from the column whose entire purpose is blind spots.
@@ -150,4 +150,4 @@ separate and unmeasured.
 ## References
 
 - `docs/research/2026-09-20-predicate-candidates-for-the-observer-phase.md`
-- `docs/trackers/2026-09-20-handoff-overflow-retrieval-discriminator.md`
+- `docs/trackers/archive/2026-09-20-handoff-overflow-retrieval-discriminator-2026-11-24.md`

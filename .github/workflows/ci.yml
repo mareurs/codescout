@@ -262,7 +262,7 @@ jobs:
   # thing on a shared checkout that must not be readable as lane noise.
   #
   # Why it is wired at all: scripts/count-with-members.sh is intervention I-10
-  # (docs/trackers/test-escape-hardening.md), routed from bug-fix-session-log:F-133,
+  # (docs/trackers/archive/test-escape-hardening.md), routed from bug-fix-session-log:F-133,
   # where a CORRECT count sat beside a wrong membership list and corroborated it. A
   # tool built so the reassuring number cannot be produced alone is worth nothing if
   # nothing runs its discriminators -- the suite's sharpest case is that a commit

@@ -23,7 +23,7 @@ entry-shaped heading (`## TOKEN — title`) resets that scope. An ordinary secti
 heading — `## History`, `## Corpus`, `## Monthly trend` — does not, so every section
 after the last entry in a file inherits that entry's token, however far away it is.
 
-Measured 2026-09-04 on `docs/trackers/2026-08-16-iron-law-gate-firing-audit.md`:
+Measured 2026-09-04 on `docs/trackers/archive/2026-08-16-iron-law-gate-firing-audit.md`:
 `GF-8`'s heading is at **L131**, `## History` is at **L425**, and the chunk starting
 at 425 is stored with `entry_token: "GF-8"` — 294 lines and **15 non-entry `##`
 sections** later.
@@ -38,7 +38,7 @@ A live `doc(action="find", semantic=…)` hit:
   "end_line": 426,
   "entry_token": "GF-8",
   "snippet": "## History\n",
-  "retrieve": "doc(action=\"get\", id=\"ac8fbe339e66ade3\", heading=\"GF-8\")"
+  "retrieve": "doc(action=\"get\", id=\"9869d2de2e0f77ff\", heading=\"GF-8\")"
 }
 ```
 
@@ -66,7 +66,7 @@ Or directly against the catalog:
 
 ```sql
 SELECT start_line, entry_token, substr(content,1,20) FROM artifact_chunk
- WHERE artifact_id = 'ac8fbe339e66ade3' AND start_line = 425;
+ WHERE artifact_id = '9869d2de2e0f77ff' AND start_line = 425;
 ```
 
 ## Environment

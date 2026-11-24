@@ -387,7 +387,7 @@ them is a number, not an error — 25 scores, all of them about code.
 - `docs/issues/archive/2026-08-11-chunk-size-for-model-dead-on-production-path.md` — the budget decision, and the precedent for this spec's retraction
 - `docs/issues/archive/2026-07-25-reindex-reembed-noop-without-force.md` — the mechanism P1 most likely instantiates
 - `docs/issues/archive/2026-05-17-reindex-embedding-dim-mismatch.md` — why empty inputs abort a batch
-- `docs/trackers/retrieval-benchmark.md` — the harness, its scope, and the corpus rule
+- `docs/trackers/archive/retrieval-benchmark.md` — the harness, its scope, and the corpus rule
 - `docs/conventions/cross-machine-catalog-resume.md` — why migration is per-machine
 - `src/librarian/indexer.rs:67`, `:284`, `:652`
 - `src/librarian/catalog/find.rs:299`, `src/librarian/tools/context.rs:679`

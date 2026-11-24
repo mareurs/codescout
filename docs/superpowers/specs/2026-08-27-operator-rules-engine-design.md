@@ -62,7 +62,7 @@ Two consequences, both live:
   > Cross-machine is therefore in scope and undesigned. The asymmetry to design against: the
   > ledger is git-tracked and travels between hosts, the compiled block lives in untracked
   > `~/.claude*/CLAUDE.md` and does not, and nothing runs `--check` on either host. Recorded
-  > as `CM-10` in `docs/trackers/resume-cross-machine-catalog-restore.md`.
+  > as `CM-10` in `docs/trackers/archive/resume-cross-machine-catalog-restore.md`.
 - **The other five engines** (§ *Where this sits*). Each is a key type plus a corpus.
 
   > ⚠ **Superseded 2026-09-02.** This bullet used to end *"and ships separately."* That was

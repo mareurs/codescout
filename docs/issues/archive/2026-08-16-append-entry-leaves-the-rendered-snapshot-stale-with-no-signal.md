@@ -158,8 +158,8 @@ state. A stale snapshot is a stale backup.
 
 ### Third instance, same day — `update_entry`, and a worse sub-shape
 
-2026-08-16, ~5h after this file was opened, on `docs/trackers/2026-08-16-iron-law-gate-firing-audit.md`
-(`ac8fbe339e66ade3`). Two `update_entry` calls flipped GF-5 and GF-8:
+2026-08-16, ~5h after this file was opened, on `docs/trackers/archive/2026-08-16-iron-law-gate-firing-audit.md`
+(`9869d2de2e0f77ff`). Two `update_entry` calls flipped GF-5 and GF-8:
 
 ```
 artifact(update_entry, entry_id="GF-8", fields={...})

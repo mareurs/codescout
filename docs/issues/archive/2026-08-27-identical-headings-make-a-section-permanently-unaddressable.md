@@ -127,7 +127,7 @@ or `entry_prefix` ledger):
 |---|---|---|
 | `docs/trackers/release-promotion-session-log.md` | 6 | `id:` stamped |
 | `docs/trackers/capability-proposals.md` | 5 | `id:` + `entry_prefix: CAP` |
-| `docs/trackers/artifact-augmentation-followups.md` | 4 | `entry_prefix: AA` |
+| `docs/trackers/archive/artifact-augmentation-followups.md` | 4 | `entry_prefix: AA` |
 | `docs/trackers/open-issue-work-queue.md` | 1 | `id:` stamped |
 
 ### A ledger entry defined twice — consequence NOT established

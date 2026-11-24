@@ -15,7 +15,7 @@ topic: tracker lifecycle stage 1
 
 > **For agentic workers:** REQUIRED SUB-SKILL: Use superpowers:subagent-driven-development (recommended) or superpowers:executing-plans to implement this plan task-by-task. Steps use checkbox (`- [ ]`) syntax for tracking.
 
-**Goal:** Implement TMR-3 (push-based maintenance) and TMR-6 (session-log decay policy) from `docs/trackers/tracker-management-redesign.md` on the current catalog model — by activating the *existing, dormant* SessionStart hygiene trigger in codescout and adding a session-log decay detector (D10) to the tracker-hygiene skill.
+**Goal:** Implement TMR-3 (push-based maintenance) and TMR-6 (session-log decay policy) from `docs/trackers/archive/tracker-management-redesign-2026-11-24.md` on the current catalog model — by activating the *existing, dormant* SessionStart hygiene trigger in codescout and adding a session-log decay detector (D10) to the tracker-hygiene skill.
 
 **Architecture:** No new machinery. Recon (F-1, `docs/trackers/archive/tracker-redesign-session-log.md`) found the push trigger already shipped in `codescout-companion/hooks/session-start.mjs:115-128`: it nudges when `docs/trackers/tracker-hygiene-log.md` has an overdue `next-sweep-due:` date — codescout just never created that file. Stage 1 = (1) extend the hygiene skill with detector **D10 session-log-decay** carrying the TMR-6 distill-then-archive procedure, (2) bootstrap codescout's hygiene ledger (which activates the nudge), (3) wire the plan into the TMR tracker. Decay *detection* is automatic (sweep-driven); every mutation stays human-gated per the skill's Phase 4.
 
@@ -80,7 +80,7 @@ sequence — each mutation is its own Phase-4 gate:
 5. **Archive through the catalog:** `artifact(update, patch={status:"archived"})`
    then `artifact(move, new_rel_path="docs/trackers/archive/<name>.md")`.
 
-Evidence base: TMR-6 in codescout's `docs/trackers/tracker-management-redesign.md`
+Evidence base: TMR-6 in codescout's `docs/trackers/archive/tracker-management-redesign-2026-11-24.md`
 (2026-07-17 survey: session logs were the dominant zombie-active class in all three
 surveyed repos; 6/13 codescout session logs untouched 4–5 weeks yet `active`).
 ```
@@ -116,7 +116,7 @@ Expected: all `pass` lines, exit 0 (hook untouched — this is the no-regression
 git add codescout-companion/skills/tracker-hygiene/SKILL.md codescout-companion/skills/tracker-hygiene/references/tracker-hygiene-log-template.md
 git commit -m "feat(tracker-hygiene): add D10 session-log-decay detector with distill-then-archive procedure
 
-Implements TMR-6 (codescout docs/trackers/tracker-management-redesign.md).
+Implements TMR-6 (codescout docs/trackers/archive/tracker-management-redesign-2026-11-24.md).
 Also adds link_scan drift counts to the Phase 2 inventory (TMR-3).
 
 Co-Authored-By: Claude Fable 5 <noreply@anthropic.com>"
@@ -215,27 +215,27 @@ Co-Authored-By: Claude Fable 5 <noreply@anthropic.com>"
 **Repo:** `/home/marius/work/claude/codescout` (branch `experiments`)
 
 **Files:**
-- Modify: `docs/trackers/tracker-management-redesign.md` (via `artifact(update)` — it is a managed augmented artifact, id `3e01d4fe6de9d69b`; `edit_markdown` will be refused)
+- Modify: `docs/trackers/archive/tracker-management-redesign-2026-11-24.md` (via `artifact(update)` — it is a managed augmented artifact, id `f9c453cf21b1d8f9`; `edit_markdown` will be refused)
 
 **Interfaces:**
-- Consumes: plan artifact id (from this file's own frontmatter `id:` — read it with `artifact(action="find", filter={"rel_path":{"contains":"tracker-lifecycle-stage1"}})`); TMR tracker id `3e01d4fe6de9d69b`.
+- Consumes: plan artifact id (from this file's own frontmatter `id:` — read it with `artifact(action="find", filter={"rel_path":{"contains":"tracker-lifecycle-stage1"}})`); TMR tracker id `f9c453cf21b1d8f9`.
 
 - [ ] **Step 1: Link plan → tracker**
 
-Call `artifact(action="link", src_id=<plan id>, dst_id="3e01d4fe6de9d69b", rel="implements")`.
+Call `artifact(action="link", src_id=<plan id>, dst_id="f9c453cf21b1d8f9", rel="implements")`.
 
 - [ ] **Step 2: Append a History entry to the TMR tracker**
 
-Call `artifact(action="update", id="3e01d4fe6de9d69b", patch={body_edits:[{heading:"## History", action:"insert_after", at:"after-heading-line", content:"\n### <today YYYY-MM-DD> — Stage-1 implemented\nD10 session-log-decay landed in the tracker-hygiene skill (claude-plugins <short SHA of Task 1 commit>); codescout hygiene ledger bootstrapped (<short SHA of Task 2 commit>) — the SessionStart nudge is live, verified against the real repo. First sweep will exercise D10 against the 6 stale session logs the survey found.\n"}]})` — substitute the two real commit SHAs and today's date.
+Call `artifact(action="update", id="f9c453cf21b1d8f9", patch={body_edits:[{heading:"## History", action:"insert_after", at:"after-heading-line", content:"\n### <today YYYY-MM-DD> — Stage-1 implemented\nD10 session-log-decay landed in the tracker-hygiene skill (claude-plugins <short SHA of Task 1 commit>); codescout hygiene ledger bootstrapped (<short SHA of Task 2 commit>) — the SessionStart nudge is live, verified against the real repo. First sweep will exercise D10 against the 6 stale session logs the survey found.\n"}]})` — substitute the two real commit SHAs and today's date.
 
 - [ ] **Step 3: Verify the link and status**
 
-Call `artifact(action="get", id="3e01d4fe6de9d69b", include_links=true)` — expect one incoming `implements` edge from the plan. Then `artifact(action="update", id=<plan id>, patch={status:"active"})` (plan moves draft → active once execution starts; flip to `done` only after the first sweep runs).
+Call `artifact(action="get", id="f9c453cf21b1d8f9", include_links=true)` — expect one incoming `implements` edge from the plan. Then `artifact(action="update", id=<plan id>, patch={status:"active"})` (plan moves draft → active once execution starts; flip to `done` only after the first sweep runs).
 
 - [ ] **Step 4: Commit**
 
 ```bash
-git add docs/trackers/tracker-management-redesign.md docs/plans/2026-07-17-tracker-lifecycle-stage1-plan.md
+git add docs/trackers/archive/tracker-management-redesign-2026-11-24.md docs/plans/2026-07-17-tracker-lifecycle-stage1-plan.md
 git commit -m "docs(tmr): record Stage-1 landing; link plan to tracker (TMR-3, TMR-6)
 
 Co-Authored-By: Claude Fable 5 <noreply@anthropic.com>"

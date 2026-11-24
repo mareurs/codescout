@@ -33,7 +33,7 @@ should not re-run the matrix below.
           RFC 7396 merge document."}
 ```
 
-Emitted twice, for `doc(action="update", id="cc4843e5c1a020bd", …)`, 2026-09-04 ~02:2x EEST.
+Emitted twice, for `doc(action="update", id="c60bf446e26838be", …)`, 2026-09-04 ~02:2x EEST.
 Both payloads carried `patch = {"body_edits": [ … ]}` — an object, one key.
 
 ## Reproduction
@@ -69,8 +69,8 @@ this matrix does not actually vary, and it is also the lead.
 ## Environment
 
 codescout `experiments` @ `72311ef5`, main checkout, MCP over the release binary rebuilt earlier
-the same session (`cargo rb` + `/mcp`). Target artifacts: `cc4843e5c1a020bd`
-(`docs/trackers/retrieval-benchmark.md`, augmented) for the failures,
+the same session (`cargo rb` + `/mcp`). Target artifacts: `c60bf446e26838be`
+(`docs/trackers/archive/retrieval-benchmark.md`, augmented) for the failures,
 `154848bbd55e7768` (an archived bug) for the probes.
 
 ## Root cause
@@ -147,5 +147,5 @@ it eliminated its four hypotheses.
 
 ## References
 
-- Succeeding split: `doc(action="update", id="cc4843e5c1a020bd")` ×2, landing the superseded banner
+- Succeeding split: `doc(action="update", id="c60bf446e26838be")` ×2, landing the superseded banner
   and the citation re-point committed at `72311ef5`.

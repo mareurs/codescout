@@ -189,7 +189,7 @@ workaround section carries the two-format command. The classification pass that
 found this (three subagents over R-1..R-91, 2026-08-16) produced a per-entry
 theme + canonical-law + supersession table that should be attached to whichever
 option is chosen, since it is the input to the archive pass the ratified
-`archive-cadence-policy.md` now authorises.
+`archive-cadence-policy-2026-11-24.md` now authorises.
 
 ---
 
@@ -275,5 +275,5 @@ neither attempted here.
 
 - `docs/trackers/reconnaissance-patterns.md`
 - `docs/issues/archive/2026-08-16-adding-one-tracker-entry-makes-the-agent-resolve-identity-and-rendering-by-hand.md` — BL-30, predicted this
-- `docs/trackers/archive-cadence-policy.md` § Ratified — 2026-08-16
+- `docs/trackers/archive/archive-cadence-policy-2026-11-24.md` § Ratified — 2026-08-16
 - `docs/TAXONOMY.md` — the seven hand-allocated id prefixes

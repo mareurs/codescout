@@ -206,7 +206,7 @@ channel with `>2 KB` capacity, and it is already in production use.
 
 ## Tracker audit (does this change behaviour?)
 
-`docs/trackers/skill-frictions.md` (F-001 → F-010, 10 entries): all
+`docs/trackers/archive/skill-frictions.md` (F-001 → F-010, 10 entries): all
 entries scope project skills (`/claude-traces`, `/analyze-usage`,
 `/onboarding`, recon). None reference codescout MCP server
 instructions. Truncation is not the cause and not the cure.
@@ -309,7 +309,7 @@ restart the service when the investigation closes.
   proxy/probe instrumentation → cap measurement.
 - `CLAUDE.md` — "Prompt Surface Consistency" section (defends an
   assumption this finding invalidates).
-- `docs/trackers/skill-frictions.md` — audited, no truncation-caused
+- `docs/trackers/archive/skill-frictions.md` — audited, no truncation-caused
   entries.
 - `docs/trackers/tool-usage-patterns.md` — audited, no
   truncation-caused entries (artifact id `f2ecdd76a6189efb`).

@@ -1,7 +1,7 @@
 ---
-id: '5d7f5c0a41d0b6f3'
+id: 72b17e331e0c4198
 kind: tracker
-status: active
+status: archived
 title: Context Performance — packing measurements and optimization points
 tags:
 - context
@@ -9,8 +9,9 @@ tags:
 - token-budget
 - progressive-disclosure
 - entry-graph
-entry_prefix: CTX
+archived_on: 2026-11-24
 entry_high_water_CTX: 2
+entry_prefix: CTX
 ---
 
 > **Scope:** how `librarian(action="context")` spends its token budget — what it packs, what

@@ -1,7 +1,7 @@
 ---
-id: ab2170158c7d264e
+id: 823096ae1791fbe9
 kind: tracker
-status: active
+status: archived
 title: Fable Tuning — Research (sources & evidence)
 owners: []
 tags:

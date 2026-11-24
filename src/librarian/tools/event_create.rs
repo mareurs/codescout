@@ -145,7 +145,7 @@ fn write_locks() -> &'static WriteLockRegistry {
 /// Measured: `artifact_event` ran a 50% error rate over the 2026-07 window, and every
 /// failure was a missing per-kind payload field. Those errors carry no `err_family`, so
 /// the family-based sweep that found the sibling instances could not see them — TU-9 in
-/// `docs/trackers/2026-08-15-tool-usage-investigation.md` found them by a different route
+/// `docs/trackers/archive/2026-08-15-tool-usage-investigation.md` found them by a different route
 /// and asked for exactly this.
 ///
 /// `validate_payload` is deliberately NOT rewritten to read this table: `field_patch.to`

@@ -1,7 +1,7 @@
 ---
-id: ac8fbe339e66ade3
+id: 9869d2de2e0f77ff
 kind: tracker
-status: active
+status: archived
 title: Iron-Law Gate Firing Audit — 2026-08-16 (GF-N)
 owners:
 - marius
@@ -13,6 +13,7 @@ tags:
 - gate-correctness
 - agent-guidance
 topic: iron-law-gate-firing
+archived_on: 2026-11-24
 entry_high_water_GF: 8
 entry_prefix: GF
 expects_augmentation: docs/augmentations/docs-trackers-2026-08-16-iron-law-gate-firing-audit.yaml

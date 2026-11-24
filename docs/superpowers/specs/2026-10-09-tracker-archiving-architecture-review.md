@@ -54,7 +54,7 @@ The resolver imports extraction types and collections; [scanner orchestration](.
 
 In-place retirement preserves the physical path and avoids relocation repairs. It also keeps that path occupied when a distinct new stream wants the same name.
 
-The [ratified policy](../../trackers/archive-cadence-policy.md), amendment beginning at line 145, uses dated moves partly to permit repeated archival of one name. The serving hygiene recipe still expects dated relocation. The draft already acknowledges that in-place retirement amends this policy; the review does not treat that acknowledgment as approval.
+The [ratified policy](../../trackers/archive/archive-cadence-policy-2026-11-24.md), amendment beginning at line 145, uses dated moves partly to permit repeated archival of one name. The serving hygiene recipe still expects dated relocation. The draft already acknowledges that in-place retirement amends this policy; the review does not treat that acknowledgment as approval.
 
 Define reopening the same ledger versus starting a new stream. Reconcile the taxonomy, ratified policy and serving recipe before releasing the changed retirement behavior. Existing documentation conflicts are already filed; no duplicate issue was created.
 

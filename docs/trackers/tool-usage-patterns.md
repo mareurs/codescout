@@ -13,8 +13,6 @@ entry_prefix: T
 expects_augmentation: docs/augmentations/docs-trackers-tool-usage-patterns.yaml
 ---
 
-
-
 # Tool Usage Patterns
 
 Our internal instrumentation for codescout tool decisions — analogous to Langfuse but for
@@ -1078,7 +1076,7 @@ refusals, are code with their own tests, and were never subject to the prompt-ev
 Evidence: `docs/issues/archive/2026-08-15-il1-always-loaded-text-omits-the-overlap-condition.md`
 (archived 2026-08-18; catalog id `b4d48dbfecc205c9` — the move re-keyed it, so any earlier id cited
 for this bug no longer resolves),
-`docs/trackers/2026-08-15-tool-usage-investigation.md` TU-2 / TU-11b, and
+`docs/trackers/archive/2026-08-15-tool-usage-investigation.md` TU-2 / TU-11b, and
 `docs/trackers/prompt-hamsa-audit-log.md` A-25 for the full pre-registration and outcome.
 ### Progressive-disclosure guide — document the handle addressing grammar (2026-08-15)
 

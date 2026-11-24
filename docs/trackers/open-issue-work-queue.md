@@ -1465,7 +1465,7 @@ before partitioning is the whole point of this row.
 - **`entry_without_definition`** — `docs/trackers/provenance-subsystem.md`, 38 of 68 `PV-N`
   rows lack a heading *in this file*. **Read before fixing:** the finding itself says all 31
   cited ones are defined in a sibling artifact, which may be the intended split.
-- **`params_behind_body`** — `docs/trackers/test-escape-hardening.md`, `I-8` is anchored in
+- **`params_behind_body`** — `docs/trackers/archive/test-escape-hardening.md`, `I-8` is anchored in
   the body with no `params` row, so it is absent from every `entry_filter` query.
 - **`params_status_drift`** — `docs/trackers/claim-decay.md`, `DC-2` params says
   `check-shipped` while its body `Status:` says `fixed-once`.
@@ -1507,7 +1507,7 @@ The 13 `entry_cited_from_outside_but_undeclared` went to **0** at `40c53197`: 4 
 **Status:** open. **Valid:** dated 2026-09-04
 
 Found while debugging why the artifact-entry benchmark scored 3/12
-(`docs/trackers/retrieval-benchmark.md`, 2026-09-04 entry). The page policy, not
+(`docs/trackers/archive/retrieval-benchmark.md`, 2026-09-04 entry). The page policy, not
 the embedder or the grain, is the single largest recoverable loss.
 
 **Measured by simulation over raw kNN**, with the shipped policy reproduced
@@ -2456,7 +2456,7 @@ the queue among the unguarded. The quoting fix alone closes 86 files repo-wide.
 **The user's course-correction is the entry worth keeping.** My first pass concluded the
 id-less trackers were *not* a defect: the stamped id looked like an intentional opt-in
 marker, and a catalog-backed guard would refuse `edit_markdown` on
-`docs/trackers/skill-frictions.md`, which CLAUDE.md documents. That reasoning deferred to a
+`docs/trackers/archive/skill-frictions.md`, which CLAUDE.md documents. That reasoning deferred to a
 convention instead of testing it — *"lets correct it properly not follow a rule written 10
 years ago"*. Two queries then settled the design:
 

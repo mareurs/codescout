@@ -59,7 +59,7 @@ up. Statuses: `open | in-progress | done | declined | deferred`.
 **Status:** open
 **Valid:** dated 2026-11-04
 
-**Owner:** operator. **Source:** `docs/superpowers/plans/2026-09-29-system1-labelled-sample.md` Task 6–7 (≈L428); handoff `docs/trackers/2026-09-29-system1-pilot-walkthrough-handoff.md` (last entry 2026-09-30).
+**Owner:** operator. **Source:** `docs/superpowers/plans/2026-09-29-system1-labelled-sample.md` Task 6–7 (≈L428); handoff `docs/trackers/archive/2026-09-29-system1-pilot-walkthrough-handoff-2026-11-24.md` (last entry 2026-09-30).
 
 **Observed.** The labelled-sample tooling is built (sampler, packet, label, estimate, run.py). Three pilot sets were drawn under `~/work/claude/measurement-corpora/` (`2026-09-29-labelled-pilot`, `2026-09-30-labelled-pilot-1r`, `2026-09-30-labelled-pilot-2`); none has a `labels.jsonl`. The spec's "11 or more → go" is false under the current code, so Amendment 1 needs a ruling first.
 
@@ -125,7 +125,7 @@ up. Statuses: `open | in-progress | done | declined | deferred`.
 **Status:** open
 **Valid:** dated 2026-11-04
 
-**Owner:** operator. **Source:** `docs/superpowers/specs/2026-08-27-operator-rules-engine-design.md` § Not in scope (UNDECIDED bullet); `docs/trackers/resume-cross-machine-catalog-restore.md` CM-10.
+**Owner:** operator. **Source:** `docs/superpowers/specs/2026-08-27-operator-rules-engine-design.md` § Not in scope (UNDECIDED bullet); `docs/trackers/archive/resume-cross-machine-catalog-restore.md` CM-10.
 
 **Observed.** The ledger is compiled per build, while the rules are "the human's". Three options are on record (per machine; per user, synced; a per-user base with a per-machine layer); none chosen since 2026-08-29. CM-10's cheaper half — run `operator-rules check` on every host from a hook or CI — was never built.
 
@@ -299,7 +299,7 @@ The operator chose on 2026-11-07 to push later (said before that push). Until `3
 **Status:** done (S-02's before/after premise cannot be met; the current level is recorded, and the classification question moved to CIW-20)
 **Valid:** dated 2026-11-04
 
-**Owner:** any. **Source:** `docs/trackers/2026-08-18-guide-ledger-residuals.md`.
+**Owner:** any. **Source:** `docs/trackers/archive/2026-08-18-guide-ledger-residuals-2026-11-24.md`.
 
 **Observed.** S-01 and S-02 (measurements) are recorded nowhere; 2,328 ledger files are on disk against an estimate of about 1,050. S-04: GC still filters on `.json` only (`src/tools/guide_ledger.rs`), with 0 `.tmp` files live.
 

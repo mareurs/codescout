@@ -92,7 +92,7 @@ Constraints are in the Resume of `measure-packet-cuts-results-and-arguments-with
 ## References
 
 - Sibling: `measure-packet-blinding-patterns-miss-a-value-glued-to-a-word-character` (same function).
-- Walkthrough handoff: `docs/trackers/2026-09-29-system1-pilot-walkthrough-handoff.md`.
+- Walkthrough handoff: `docs/trackers/archive/2026-09-29-system1-pilot-walkthrough-handoff-2026-11-24.md`.
 
 ## Fix provenance
 

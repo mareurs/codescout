@@ -17,7 +17,7 @@ closed: 2026-08-21
 
 ## Summary
 
-`docs/trackers/artifact-augmentation-followups.md` keeps 21 tasks as `| T-N |` **table rows**,
+`docs/trackers/archive/artifact-augmentation-followups.md` keeps 21 tasks as `| T-N |` **table rows**,
 with **no defining heading** and **no `entry_prefix`** declaration. A row defines nothing — but
 it is still body text, so `link_scan` extracts each `T-N` as a **citation**. Those citations then
 bind to whichever artifact *does* define `T-N`.
@@ -30,12 +30,12 @@ have nothing to do with each other.
 
 ## Symptom (Effect)
 
-**Confirmed live, not latent.** `artifact(action="get", id="aabef87ec988dc1d",
+**Confirmed live, not latent.** `artifact(action="get", id="7aea6d02ea483584",
 include_links=true)` returned outgoing `cites` edges to **both** `T`-owning ledgers:
 
 | edge target | why it is wrong |
 |---|---|
-| `ad1af8262fdce357` (`fable-tuning-tasks.md`) | rows `T-1`…`T-12` matched that ledger's entries. This file contains **no textual reference to fable-tuning anywhere**, and was last written ~2026-07-08 — six weeks before `fable-tuning-tasks` gained any defining heading. The edge cannot have been authored; it can only be derived from the row tokens. |
+| `e5cf7e07989cf3d8` (`fable-tuning-tasks.md`) | rows `T-1`…`T-12` matched that ledger's entries. This file contains **no textual reference to fable-tuning anywhere**, and was last written ~2026-07-08 — six weeks before `fable-tuning-tasks` gained any defining heading. The edge cannot have been authored; it can only be derived from the row tokens. |
 | `f2ecdd76a6189efb` (`tool-usage-patterns.md`) | rows `T-14`…`T-21` match that ledger's unpadded entries `T-14`…`T-24`. **Eight citations, still mis-bound today.** |
 
 Downstream cost: `librarian(action="context", anchor_id=…)` and `artifact(action="graph")` both
@@ -45,14 +45,14 @@ neighbour on the strength of a coincidence of numbering.
 ## Reproduction
 
 ```
-grep -oE '^\|[[:space:]]*T-[0-9]+' docs/trackers/artifact-augmentation-followups.md
+grep -oE '^\|[[:space:]]*T-[0-9]+' docs/trackers/archive/artifact-augmentation-followups.md
 #   -> T-1 .. T-21, all rows
-grep -cE '^#{1,6}[[:space:]]+`?T-[0-9]+[[:space:]]+[—–-]' docs/trackers/artifact-augmentation-followups.md
+grep -cE '^#{1,6}[[:space:]]+`?T-[0-9]+[[:space:]]+[—–-]' docs/trackers/archive/artifact-augmentation-followups.md
 #   -> 0   (no heading defines any of them)
-grep -c '^entry_prefix' docs/trackers/artifact-augmentation-followups.md
+grep -c '^entry_prefix' docs/trackers/archive/artifact-augmentation-followups.md
 #   -> 0   (undeclared, so no ledger check looks at it)
-artifact(action="get", id="aabef87ec988dc1d", include_links=true)
-#   -> outgoing cites: ad1af8262fdce357, f2ecdd76a6189efb
+artifact(action="get", id="7aea6d02ea483584", include_links=true)
+#   -> outgoing cites: e5cf7e07989cf3d8, f2ecdd76a6189efb
 ```
 
 ## Environment
@@ -84,7 +84,7 @@ and are **prose** references, not ledgers — correctly dangling, and not this b
 
 | file | defining headings | `T-N` rows | verdict |
 |---|---|---|---|
-| `docs/trackers/artifact-augmentation-followups.md` | 0 | **21** | this bug |
+| `docs/trackers/archive/artifact-augmentation-followups.md` | 0 | **21** | this bug |
 | `docs/trackers/archive/i1-session-friction.md` | 0 | 0 | prose (57 mentions) |
 | `docs/trackers/archive/i1-refactor-tasks.md` | 0 | 0 | prose |
 | `docs/superpowers/plans/2026-05-17-i1-refactor.md` | 0 | 0 | prose |
@@ -130,7 +130,7 @@ literally in backticks as evidence — exactly the self-citing-documentation sha
 `docs/issues/archive/2026-08-19-doc-examples-of-citation-syntax-counted-as-real-citations.md`
 describes. Those two quoted tokens kept resolving as a live `cites` edge into
 `tool-usage-patterns.md` even after the other 19 were fixed — confirmed via
-`artifact(get, id="aabef87ec988dc1d", include_links=true)` still showing one outgoing edge.
+`artifact(get, id="7aea6d02ea483584", include_links=true)` still showing one outgoing edge.
 Rewrote the note to the non-matching placeholder form `T-N` (`9868a4b7`), verified via
 `librarian(action="link_scan")` that the edge is now stale, then pruned it with `write=true`.
 Also fixed the augmentation's own refresh prompt, which still referenced the pre-rename

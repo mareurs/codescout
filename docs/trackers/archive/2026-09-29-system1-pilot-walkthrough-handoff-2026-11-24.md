@@ -1,7 +1,7 @@
 ---
-id: '11a8d23ba5ff1ca7'
+id: 23f3d449878b46b9
 kind: tracker
-status: draft
+status: archived
 title: System 1 labelled sample — pilot walkthrough handoff (sandboxed session)
 tags:
 - system1

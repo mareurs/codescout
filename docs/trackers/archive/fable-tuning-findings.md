@@ -1,12 +1,13 @@
 ---
-id: '35de33286cd34f87'
+id: a54abaec32f18717
 kind: tracker
-status: active
+status: archived
 title: Fable Tuning — Findings (FND-N)
 tags:
 - fable
 - prompt-tuning
 - model-behavior
+archived_on: 2026-11-24
 entry_high_water_FND: 18
 entry_prefix: FND
 expects_augmentation: docs/augmentations/docs-trackers-fable-tuning-findings.yaml

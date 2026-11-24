@@ -3505,7 +3505,7 @@ mod tests {
     /// Iterates `GUIDE_TOPICS` rather than a hand-written list, so a new
     /// guide is covered the moment it is registered.
     ///
-    /// (I-7 in `docs/trackers/test-escape-hardening.md`.)
+    /// (I-7 in `docs/trackers/archive/test-escape-hardening.md`.)
     #[test]
     fn guide_bodies_contain_no_deprecated_tool_names() {
         for &topic in crate::prompts::GUIDE_TOPICS {

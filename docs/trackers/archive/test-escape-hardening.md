@@ -1,9 +1,10 @@
 ---
-id: '1dcfdd70de0fcc73'
+id: 0853992f4b18ea6a
 kind: tracker
-status: active
+status: archived
 title: Test-Escape Hardening — interventions from the entry-graph Stage 2 review lessons
 topic: test escape hardening
+archived_on: 2026-11-24
 entry_high_water_I: 8
 entry_prefix: I
 expects_augmentation: docs/augmentations/docs-trackers-test-escape-hardening.yaml

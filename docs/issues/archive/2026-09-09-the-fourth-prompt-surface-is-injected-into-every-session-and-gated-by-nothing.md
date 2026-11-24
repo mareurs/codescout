@@ -225,7 +225,7 @@ and write the two-sided test. Demand an observed red by mutating the production 
 - `src/prompts/mod.rs:1959` — `DEPRECATED_TOOL_NAMES`
 - `src/prompts/mod.rs:2498` — the repo's own statement of the three-entry population
 - `CLAUDE.md` § *Docs* — names the fourth surface and prescribes the sweep-by-hand policy
-- `docs/trackers/skill-frictions.md` SKF-22 — a trigger the model must notice is a policy
+- `docs/trackers/archive/skill-frictions.md` SKF-22 — a trigger the model must notice is a policy
 - `docs/trackers/issue-clusters.md` IC-14 — `guard-narrower-than-its-name`
 
 ## Fix provenance

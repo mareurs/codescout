@@ -1,7 +1,7 @@
 ---
-id: b6ffe823c76a5b80
+id: 0505967d213933be
 kind: tracker
-status: active
+status: archived
 title: Id namespaces whose entries live outside the ledger heading grammar
 tags:
 - id-namespaces

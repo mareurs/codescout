@@ -1,7 +1,7 @@
 ---
-id: '38a17e4acf1f1fa1'
+id: a150497695fd3cbf
 kind: tracker
-status: draft
+status: archived
 title: Structural Debt — post-690-commit refactor stream (SD-N)
 owners:
 - marius
@@ -12,6 +12,7 @@ tags:
 - librarian
 - audit-doc-refs
 topic: refactoring
+archived_on: 2026-11-24
 entry_high_water_SD: 11
 entry_prefix: SD
 expects_augmentation: docs/augmentations/docs-trackers-structural-debt-refactor.yaml

@@ -1,7 +1,7 @@
 ---
-id: ea6e212a549f9972
+id: 8ec735bed5ac3fbc
 kind: tracker
-status: active
+status: archived
 title: Resume queue INDEX — every tracker holding remaining work (RQ-N)
 owners:
 - marius
@@ -11,6 +11,7 @@ tags:
 - cross-machine-handoff
 - vacation-stop-2026-09-04
 topic: cross-machine handoff and session wrap-up
+archived_on: 2026-11-24
 entry_high_water_RQ: 4
 entry_prefix: RQ
 ---

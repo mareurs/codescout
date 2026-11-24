@@ -1,6 +1,6 @@
 ---
 kind: tracker
-status: active
+status: archived
 title: SDD ruling log — decisions agents made autonomously, and how they turned out
 tags:
   - sdd

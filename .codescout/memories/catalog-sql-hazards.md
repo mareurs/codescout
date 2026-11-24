@@ -54,7 +54,7 @@ triple-`REPLACE` inlined verbatim at four sites — `src/librarian/tools/merge_w
 only by "mirrors" comments and unreachable by the Rust-idiom gate (SQL string literals don't
 match what it greps for). **Extracted as `descendant_path_like(root_expr)`**
 (`src/librarian/util.rs`, beside `escape_like_pattern`) — closed as SD-2 in
-`docs/trackers/structural-debt-refactor.md` at `experiments:31609aa5`. The duplicated unit
+`docs/trackers/archive/structural-debt-refactor.md` at `experiments:31609aa5`. The duplicated unit
 turned out larger than first described — the `|| '%' ESCAPE` tail is shared too, so the whole
 strict-descendant predicate moved, not just the triple-replace. Guarded by its own DRY gate,
 `sql_descendant_like_is_not_inlined_outside_helper` (sibling of the Rust-side gate — one law,

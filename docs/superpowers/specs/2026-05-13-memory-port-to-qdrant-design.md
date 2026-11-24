@@ -206,9 +206,9 @@ Step 8 is the binary diet that motivated this work.
 - Code chunks pattern to copy: `src/retrieval/{client,qdrant,sync,search}.rs`
 - Compose deliverable that already landed: `docker-compose.yml` (commit `a81ab31b`)
 - Prompt surface contract: `CLAUDE.md § Prompt Surface Consistency`
-- Retrieval benchmark history: `docs/trackers/retrieval-benchmark.md`
+- Retrieval benchmark history: `docs/trackers/archive/retrieval-benchmark.md`
 ## Cross-references
 
 - Parent tracker: `docs/trackers/2026-05-07-legacy-retrieval-removal.md` (L-01 row)
 - Compose deliverable that lands first: `docker-compose.yml` (this PR)
-- Retrieval benchmark history: `docs/trackers/retrieval-benchmark.md`
+- Retrieval benchmark history: `docs/trackers/archive/retrieval-benchmark.md`

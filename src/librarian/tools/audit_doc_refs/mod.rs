@@ -446,7 +446,7 @@ pub const FAIL_ON_VALUES: [&str; 5] = ["high", "med", "low", "any", "never"];
 /// the project's whole life because the include set was markdown. Measured
 /// 2026-08-15: 111 unique bug files cited from 94 `.rs` files, 95 of them
 /// pointing at a path archived out from under the comment. See SD-1 in
-/// docs/trackers/structural-debt-refactor.md.
+/// docs/trackers/archive/structural-debt-refactor.md.
 ///
 /// One extension per grammar codescout vendors, and no more: a language with
 /// no grammar cannot have its comments found, so listing it would add walk

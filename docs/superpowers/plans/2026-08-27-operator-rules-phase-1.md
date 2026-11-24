@@ -1723,7 +1723,7 @@ Not tasks — the handoff.
   `s5-real-profile-deprosed` — 3845 B / md5 `9b554ef6`, the exact figures `A-33` records
   from the other host. Two hosts, one ledger, one compiler, identical bytes: the compile
   is reproducible across machines. Cross-machine consequences: `CM-10` in
-  `docs/trackers/resume-cross-machine-catalog-restore.md`.
+  `docs/trackers/archive/resume-cross-machine-catalog-restore.md`.
 
   **Prediction 2 is ALREADY ANSWERED — do not re-run it.** `A-31` ran it 2026-08-28 at
   n=35/arm, 0 errored: the compiler's wrapper is **inert**. `b2-imperative-only` and

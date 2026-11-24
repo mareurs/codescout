@@ -4115,7 +4115,7 @@ fn check_row_behind_file(
 /// Only a **present and differing** id is a violation. The four abstentions are
 /// deliberate:
 /// - **No `id:` at all** is not a false assertion, and stamping one would newly
-///   subject the file to the librarian guard — `docs/trackers/skill-frictions.md`
+///   subject the file to the librarian guard — `docs/trackers/archive/skill-frictions.md`
 ///   would stop accepting the `edit_file` workflow CLAUDE.md documents.
 /// - **A missing file** is [`check_missing_file`]'s finding. Reporting it here too
 ///   would inflate the count on precisely the rows a repair cannot help.

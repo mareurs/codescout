@@ -33,7 +33,7 @@
 /// 2026-09-04 nothing ever cleared `current`, so an entry owned every line to
 /// the next entry or to EOF, and a file with prose sections after its last entry
 /// attributed all of them to it. Measured: `## History` at L425 of
-/// `docs/trackers/2026-08-16-iron-law-gate-firing-audit.md` carried
+/// `docs/trackers/archive/2026-08-16-iron-law-gate-firing-audit.md` carried
 /// `entry_token: GF-8`, whose heading is at L131 — 294 lines and 15 non-entry
 /// `##` sections later. Corpus-wide, **6,983 lines across 90 of 1,446 files**
 /// changed owner when this landed, every one of them from a wrong entry to
@@ -171,7 +171,7 @@ mod tests {
     /// An entry's scope ENDS at the next heading at or above its own level.
     ///
     /// Reproduces the shape found live 2026-09-04 in
-    /// `docs/trackers/2026-08-16-iron-law-gate-firing-audit.md`, where
+    /// `docs/trackers/archive/2026-08-16-iron-law-gate-firing-audit.md`, where
     /// `## History` at L425 was stored with `entry_token: GF-8` whose heading is
     /// at L131 — 294 lines and 15 non-entry `##` sections later.
     ///

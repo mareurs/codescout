@@ -136,7 +136,7 @@ The commands are CLI subcommands (like `cutover` and `hot-view`), not MCP tools:
 | `source_kind` | A record is | Used for |
 |---|---|---|
 | `file` | a record per § What a record is | the 55 trackers with `PREFIX-N` records |
-| `sections` | every heading of the given `level` (e.g. 2), with the same extent rule; the key comes from the heading (`key_style: name`) | a non-record tracker the user wants split (`sdd-ruling-log.md`) |
+| `sections` | every heading of the given `level` (e.g. 2), with the same extent rule; the key comes from the heading (`key_style: name`) | a non-record tracker the user wants split (`sdd-ruling-log-2026-11-24.md`) |
 | `whole` | the whole file, one record | a handoff that becomes one entry of an existing stream |
 | `files` | each markdown file of a folder | `issue-clusters/` (one file per cluster) |
 

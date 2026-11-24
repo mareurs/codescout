@@ -112,7 +112,7 @@ Projects scanned (active): 10 | Total calls: ~7,330 | Errors: ~376 | **Combined 
 
 ## Recommendations (prompt-surface candidates)
 
-These map directly to `docs/trackers/tool-usage-patterns.md` (T-N) and `docs/trackers/skill-frictions.md`:
+These map directly to `docs/trackers/tool-usage-patterns.md` (T-N) and `docs/trackers/archive/skill-frictions.md`:
 
 1. **edit_file→edit_code recurrence (#1) and shell-on-source (#2)** are guardrails *working*, but their per-session recurrence means the routing reflex hasn't stuck. The redirects already name the right tool — the open question is whether the `server_instructions` surface front-loads "source edits = edit_code, source reads = symbols/grep" strongly enough. Worth a T-N entry weighing whether more instruction text helps or whether this is irreducible (new sessions start cold).
 2. **edit_code "dropped the symbol definition" (#4)** is a genuine usability sharp edge — the contract (pass the *complete* declaration) isn't obvious from the tool description. Candidate for a description tweak.

@@ -1,7 +1,7 @@
 ---
-id: ff49e054ef02e6c3
+id: d3d27907e6e48db2
 kind: tracker
-status: draft
+status: archived
 title: Handoff — how do we tell whether an elided result was needed?
 tags:
 - handoff

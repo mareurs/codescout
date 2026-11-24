@@ -29,7 +29,7 @@ Measured 2026-08-17 across `docs/trackers/*.md` + `docs/issues/*.md`:
 - **66 files checked, 26 have no `id:` line (39%)** — 13 trackers, 13 bug files.
 - Unguarded trackers include `skill-frictions.md` and `codescout-usage-hookify.md`,
   both of which CLAUDE.md explicitly instructs agents to append to, and
-  `archive-cadence-policy.md`, a live convention surface.
+  `archive-cadence-policy-2026-11-24.md`, a live convention surface.
 
 Demonstrated live in the same session:
 
@@ -86,7 +86,7 @@ adds maintenance.
 
 ```
 grep -L '^id:' docs/trackers/*.md          # the unguarded set
-edit_markdown("docs/trackers/skill-frictions.md", heading="...", action="edit", ...)
+edit_markdown("docs/trackers/archive/skill-frictions.md", heading="...", action="edit", ...)
 # succeeds; no librarian_guard error
 ```
 
@@ -102,7 +102,7 @@ matter, so neither is deleted.
 `a_catalogued_but_unaugmented_file_stays_directly_editable` states the rationale:
 guarding by catalog **membership** would refuse `docs/RELEASE.md`,
 `CONTRIBUTING.md` and every ADR, because all of them are catalog rows. It then
-names `docs/trackers/skill-frictions.md` — a catalog row with no frontmatter id —
+names `docs/trackers/archive/skill-frictions.md` — a catalog row with no frontmatter id —
 as a file CLAUDE.md documents `edit_markdown` for.
 
 `skill-frictions.md` is cited **in this bug's own Evidence section** as proof of
@@ -168,7 +168,7 @@ Cut: the heading-scoped guard this section proposed. **Its premise was measured 
 The argument for heading-scoping was that a whole-file guard makes "a typo fix in a
 2,800-line tracker a ceremony". But `artifact(action="update", patch={body_edits:
 [{heading, action: "edit", old_string, new_string}]})` is already a section-scoped text
-swap, and it works on any catalog row — verified on `docs/trackers/skill-frictions.md`, a
+swap, and it works on any catalog row — verified on `docs/trackers/archive/skill-frictions.md`, a
 row with **no `id:` and no augmentation**, which returned `old_string not found`, i.e.
 reached the swap logic. Augmentation is not required. So the ergonomic gap the
 heading-scoping existed to close does not exist, and building it would have cost a fourth

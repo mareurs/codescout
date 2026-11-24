@@ -16,7 +16,7 @@
 |---|---|---|---|---|
 | E1 | docs/TODO-lsp-cancelled-kotlin.md (14L, 0 sec) | CONTENT | ✓ | `{content, lines}`. Clean. No nav hint (0 sections, correct). |
 | E2 | docs/observations.md (94L, 4 sec) | CONTENT | ✓ | F3 lands: `hint: "94 lines, 4 sections — read_markdown(path, heading=\"## Section\") to focus"` |
-| E3 | docs/trackers/skill-frictions.md (118L, 20 sec) | MAP | ✓ | 20 `{h,l}` entries. R1 ≈ 0.80. Round 1: 0.45. |
+| E3 | docs/trackers/archive/skill-frictions.md (118L, 20 sec) | MAP | ✓ | 20 `{h,l}` entries. R1 ≈ 0.80. Round 1: 0.45. |
 | E4 | CLAUDE.md (329L, 22 sec) | MAP | ✓ | 22 `{h,l}` entries. R1 ≈ 0.79. Round 1: 0.40. |
 | E5 | librarian-mcp.md (3008L, 56 sec) | MAP | ✓ | 56 `{h,l}` entries. R1 ≈ 0.91. Round 1: 0.35. |
 | T1 | empty.md | CONTENT (slim) | ✓ | `{content:"", lines:0}` = **23 bytes JSON**. Hard gate ≤30. |

@@ -1,6 +1,6 @@
 ---
 kind: tracker
-status: active
+status: archived
 title: Guide Ledger — Session Residuals 2026-08-18
 tags:
 - guide-ledger
