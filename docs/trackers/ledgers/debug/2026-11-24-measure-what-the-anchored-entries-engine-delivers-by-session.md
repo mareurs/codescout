@@ -1,0 +1,33 @@
+---
+kind: entry
+status: current
+title: Measure what the anchored-entries engine delivers, by (session, agent) pair, from usage.db
+blind_spot: 'The replay sees codescout calls only: an edit or a read by a native tool is not a row, and a native read of an entry file is not a use, so (d) is a floor. The window must hold at least 7 days, or the script says no ruling. The anchors of an entry are those of its file today, so an entry that was edited or closed during the window shifts (a). A pair that began before day 0 is counted from its first call in the window. The number says an entry was shown before the edit, not that it changed the edit.'
+created: 2026-11-24
+entry_kind: recipe
+log:
+- '2026-11-24 current created codescout:0bed4486-6e89-40e4-a3bd-d29d9c5c4294'
+needs: usage.db of the checkout (read only), the entry files under docs/trackers/{ledgers,streams,temp}/<box>/; python3 stdlib only; under a second. The engine is live after ./scripts/rb.sh and /mcp, and day 0 of the window is that day. Prints 'no anchored-entries deliveries since <date>' with exit 0 until then.
+question: Over a live window, does the anchored-entries engine deliver an entry before the edit it is about (at least 80% of the (pair, entry) combinations at an edit), at 2 KB or less per pair on average, and how many pairs does it reach and how many read what it showed?
+run: python3 -I s2_live_measure.py <repo root> [--since YYYY-MM-DD], from docs/research/data/2026-11-24-s2-delivery-replay/; --since defaults to the first day with an anchored-entries delivery
+source: docs/research/data/2026-11-24-s2-delivery-replay/s2_replay_boxes.py (the replay of memory-architecture-session-log F-13, whose parsing and pair rules it keeps)
+status_since: 2026-11-24
+verified_at: '2026-11-24, on a synthetic usage.db (3 pairs, 6 combinations: 2 before, 33.3%) and on this checkout (no anchored-entries rows yet: prints the none line, exit 0); not run on live deliveries'
+---
+
+Reads `tool_calls.deliveries_json` for the engine `anchored-entries`. A record has `engine`, `ledger_keys` (one `anchored:<box>/<key>` per entry shown), `blocks` (`[{"sha256": ..., "bytes": N}]`), `hint` and, when set, `rearm`. The block bytes are read from the record.
+
+It prints four numbers per window, by (cc_session_id, agent_id) pair:
+- (a) of the (pair, entry) combinations at a successful `edit_code`, `edit_file` or `create_file` on a path the entry anchors, the share whose entry was delivered on an earlier call of the pair (rule: at least 80%).
+- (b) bytes per pair of the delivered blocks: average over all pairs of the window, average over the reached pairs, p99 (rule: average at most 2 KB).
+- (c) reach: pairs with at least one delivery, of all pairs of the window.
+- (d) use: pairs that run `codescout box <box> show <key>` or read the `memory` topic `<key>` after the delivery of that key.
+
+```bash
+cd docs/research/data/2026-11-24-s2-delivery-replay
+python3 -I s2_live_measure.py ../../../.. --since 2026-12-01
+```
+
+Replay to compare with (F-13, before the engine ran): reach 33.6% of pairs against 8.7% for `laws` only; 87% of (pair, entry) combinations at an edit delivered before the first edit; 234 B per pair on average, p99 2,758 B.
+
+The ruling on S2 of `2026-11-23-repo-memories-live-in-boxes-only-with-an-entry-cap-a` waits for 7 days live.
