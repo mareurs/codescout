@@ -125,6 +125,9 @@ fn run_cmd(tmp: &TempDir) -> Command {
     }
     cmd.env_remove("LIBRARIAN_EMBED_URL");
     cmd.env_remove("LIBRARIAN_EMBED_API_KEY");
+    // The rollback switch, exported in a shell, would send the derived-write tests down the old
+    // arm, so they would stop testing what they name (as `tests/cli_box.rs` removes it).
+    cmd.env_remove("CODESCOUT_DERIVED_WRITES");
     // Hermeticity: block the startup dotenv (main.rs `load_startup_env`) from
     // re-supplying LIBRARIAN_EMBED_MODEL out of the machine's global
     // ~/.config/codescout/.env. dotenvy does not override already-set vars but
