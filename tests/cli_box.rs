@@ -10381,3 +10381,21 @@ fn help_runs_on_an_old_layout() {
     assert_eq!(out.status.code(), Some(0), "{stdout}");
     assert!(!stdout.contains("the boxes use the old layout"), "{stdout}");
 }
+
+// mutation: decide the skip from the key after `moved` instead of the word as typed. A root script
+// `migrate.py` is moved to a root verb with no key, which the skip must still know as `migrate`.
+#[test]
+fn a_typed_migrate_runs_on_the_old_layout_even_when_a_root_script_takes_the_word() {
+    let fx = fixture();
+    identity_repo(&fx);
+    let dir = fx.root.join(".codescout/box/scripts");
+    std::fs::create_dir_all(&dir).unwrap();
+    std::fs::write(dir.join("migrate.py"), "print('hi')\n").unwrap();
+    old_collection(&fx, "ledgers", "bugs");
+    git(&fx.root, &["add", "-A"]);
+    git(&fx.root, &["commit", "-q", "-m", "first"]);
+    let out = boxed(&fx, &["migrate"]);
+    let stdout = text(&out.stdout);
+    assert_eq!(out.status.code(), Some(0), "{stdout}{}", text(&out.stderr));
+    assert_eq!(stdout, "hi\n");
+}

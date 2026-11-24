@@ -24,7 +24,7 @@ use super::{
 };
 use crate::librarian::catalog::artifact::{self, ArtifactRow};
 use crate::librarian::lifecycle::anchor::Anchor;
-use crate::librarian::lifecycle::collection::load_collection_dir_lenient;
+use crate::librarian::lifecycle::collection::{load_collection_dir_lenient, CollectionLoadError};
 use crate::librarian::lifecycle::layout::place;
 use crate::librarian::lifecycle::write::{read_entry_ignoring_anchors, set_anchors};
 use crate::librarian::read_door::{ReadDoor, ReadError};
@@ -43,7 +43,12 @@ fn refuse(text: impl Into<String>) -> anyhow::Error {
 fn ensure_box_anchors(root: Option<&Path>, rel_path: &str, kind: &str) -> Result<()> {
     let loaded = match (root, place(rel_path)) {
         (Some(root), Some(Ok(placed))) => {
-            load_collection_dir_lenient(root, &placed.collection_dir).ok()
+            match load_collection_dir_lenient(root, &placed.collection_dir) {
+                Ok(loaded) => Some(loaded),
+                // Nothing is written on a checkout that still has the old layout.
+                Err(e @ CollectionLoadError::OldLayout) => return Err(refuse(e.to_string())),
+                Err(_) => None,
+            }
         }
         _ => None,
     };
@@ -327,6 +332,25 @@ mod tests {
 
     fn refusal(e: anyhow::Error) -> String {
         format!("{e:#}")
+    }
+
+    // mutation: swallow the load error of `ensure_box_anchors` with `.ok()`.
+    #[tokio::test]
+    async fn write_anchors_on_the_old_layout_is_refused_with_the_old_layout_line_and_writes_nothing(
+    ) {
+        let (tmp, ctx) = project();
+        let id = seed(&ctx, tmp.path(), DECISION, &entry("decision", ""));
+        write(tmp.path(), "docs/trackers/ledgers/bugs/readme.md", "x\n");
+        let before = read(tmp.path(), DECISION);
+
+        let why = refusal(write_anchors(&ctx, &id, &anchors()).await.unwrap_err());
+
+        assert!(
+            why.contains(crate::librarian::lifecycle::layout::OLD_LAYOUT),
+            "{why}"
+        );
+        assert_eq!(read(tmp.path(), DECISION), before, "nothing written");
+        assert_eq!(row(&ctx, &id).updated_at, 1, "the row is untouched");
     }
 
     #[tokio::test]

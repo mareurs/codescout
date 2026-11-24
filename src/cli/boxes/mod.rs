@@ -1240,7 +1240,9 @@ mod tests {
         dir
     }
 
-    // mutation: skip the refusal by the moved key instead of the typed one, or never skip.
+    // Proves the word test and the refusal; the order against `moved` is pinned through the
+    // binary by `a_typed_migrate_runs_on_the_old_layout_even_when_a_root_script_takes_the_word`.
+    // mutation: refuse `migrate` too, or never refuse another word.
     #[test]
     fn a_typed_migrate_is_not_refused_on_the_old_layout_and_any_other_word_is() {
         let dir = old_layout_checkout();

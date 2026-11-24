@@ -17,8 +17,9 @@ pub const FILES_DIR: &str = "files";
 /// The reserved folder of a collection that holds files git never commits.
 pub const HIDDEN_DIR: &str = ".hidden";
 
-/// The refusal of every box command (but `migrate` and `help`) on the old layout, printed as
-/// `NOT DONE — {OLD_LAYOUT}`.
+/// The refusal on the old layout. The box CLI prints `NOT DONE — {OLD_LAYOUT}` (every command but
+/// `migrate` and `help`), `codescout hot-view` prints `NOT SHOWN — {OLD_LAYOUT}`, and the loaders
+/// of the library return it bare as `CollectionLoadError::OldLayout`.
 pub const OLD_LAYOUT: &str = "the boxes use the old layout (docs/trackers/<lifecycle>/); run codescout box migrate (a dry run) first";
 
 /// The folders `docs/trackers/<lifecycle>/` that held collections in the old layout.
@@ -27,7 +28,8 @@ const OLD_LIFECYCLES: [&str; 3] = ["ledgers", "streams", "temp"];
 /// The old collection folders: `docs/trackers/{ledgers,streams,temp}/<key>/` that hold a
 /// `readme.md`, as sorted repository-relative paths with `/`. A flat file, or a folder without a
 /// readme, is no collection. A missing `docs/trackers` gives an empty list. A lifecycle folder that
-/// cannot be read (other than missing) is listed as itself, and a folder name that is not UTF-8 is
+/// cannot be read (other than missing, or a plain file) is listed as itself, and a folder name that
+/// is not UTF-8 is
 /// listed lossy: neither may read as "no old layout".
 pub fn old_layout(root: &std::path::Path) -> Vec<String> {
     let mut found = Vec::new();
@@ -36,6 +38,8 @@ pub fn old_layout(root: &std::path::Path) -> Vec<String> {
         let entries = match std::fs::read_dir(root.join(&rel)) {
             Ok(entries) => entries,
             Err(e) if e.kind() == std::io::ErrorKind::NotFound => continue,
+            // `docs/trackers` or the lifecycle folder is a plain file: no collection folder in it.
+            Err(e) if e.kind() == std::io::ErrorKind::NotADirectory => continue,
             Err(_) => {
                 found.push(rel);
                 continue;
@@ -223,11 +227,15 @@ mod tests {
     }
 
     // mutation: treat a read error as an empty folder.
+    // mutation: list a lifecycle folder that is a plain file as an old collection folder.
     #[test]
-    fn a_lifecycle_folder_that_is_a_file_is_listed_not_ignored() {
+    fn a_lifecycle_path_that_is_a_file_is_no_old_collection_folder() {
         let dir = tempfile::tempdir().unwrap();
         touch(dir.path(), "docs/trackers/streams");
-        assert_eq!(old_layout(dir.path()), ["docs/trackers/streams"]);
+        assert!(old_layout(dir.path()).is_empty());
+        let other = tempfile::tempdir().unwrap();
+        touch(other.path(), "docs/trackers");
+        assert!(old_layout(other.path()).is_empty());
     }
 
     #[cfg(unix)]

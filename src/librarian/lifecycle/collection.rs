@@ -173,7 +173,7 @@ fn load_collection_in(
     // old layout holds.
     refuse_old_layout(root)?;
     let address = resolve(root, target)?;
-    load_collection_dir_in(root, &address.dir(), mode)
+    read_collection_dir(root, &address.dir(), mode)
 }
 
 /// `OldLayout` while the checkout has `docs/trackers/<lifecycle>/<key>/` collections: nothing is
@@ -315,13 +315,24 @@ pub fn load_collection_dir_lenient(
     load_collection_dir_in(root, dir, Mode::Lenient)
 }
 
+/// [`read_collection_dir`] behind the old-layout gate: the entry of the loaders that name a folder.
+/// The loaders that resolve a name check the gate before `resolve` and call [`read_collection_dir`]
+/// themselves, so one load scans for the old layout once.
 fn load_collection_dir_in(
     root: &Path,
     dir: &str,
     mode: Mode,
 ) -> Result<LoadedCollection, CollectionLoadError> {
-    let not_a_collection = || CollectionLoadError::NotACollectionDir(dir.to_string());
     refuse_old_layout(root)?;
+    read_collection_dir(root, dir, mode)
+}
+
+fn read_collection_dir(
+    root: &Path,
+    dir: &str,
+    mode: Mode,
+) -> Result<LoadedCollection, CollectionLoadError> {
+    let not_a_collection = || CollectionLoadError::NotACollectionDir(dir.to_string());
     let probe = format!("{}/readme.md", components(dir).join("/"));
     let placement = match place(&probe) {
         Some(Ok(p)) if p.role == Role::CollectionReadme => p,
