@@ -124,9 +124,17 @@ fn stat_markdown(root: &Path, dir: &str, out: &mut Vec<(String, u128, u64)>) {
 fn build(root: &Path, boxes: &[String]) -> Index {
     let mut index = Index::new();
     for dir in boxes {
-        let Ok(loaded) = load_collection_dir_lenient(root, dir) else {
-            continue;
+        let loaded = match load_collection_dir_lenient(root, dir) {
+            Ok(loaded) => loaded,
+            Err(e) => {
+                tracing::debug!(dir, error = %e, "anchored_at: box skipped");
+                continue;
+            }
         };
+        if !loaded.unread.is_empty() {
+            let files: Vec<&str> = loaded.unread.iter().map(|u| u.rel_path.as_str()).collect();
+            tracing::debug!(dir, ?files, "anchored_at: entry files unread");
+        }
         for row in rows(&loaded).into_iter().filter(|r| r.live) {
             let entry = AnchoredEntry {
                 box_key: loaded.key.as_str().to_string(),
