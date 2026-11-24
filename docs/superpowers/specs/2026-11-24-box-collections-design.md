@@ -1,7 +1,7 @@
 # Box collections: a box is a folder of collections, and lifetime is a property
 
-Status: approved in conversation by the operator on 2026-11-24 (approaches, composed address, and
-the five answers to the builder check); this document awaits the operator's final read.
+Status: approved by the operator on 2026-11-24. Corrected the same day after the plan's
+reconnaissance: readme keys (section "Names and keys"), release order, and the constraints.
 Origin: [[2026-11-24-one-box-holds-several-ledgers-and-streams-runtime-takes]] (horizon), and a
 brainstorm with the operator on 2026-11-24.
 Rests on: `docs/superpowers/specs/2026-11-24-box-template-bundles-design.md` (template bundles), and
@@ -150,6 +150,20 @@ The operator's three reasons for the chosen layout (approach B below):
   same gap for `harness.md`).
 - **There are 50 worktrees and 66 branches** (builder-check count); a branch may add an entry under
   an old path after the migration commit.
+- **`SCHEMA_KEYS` is a fixed-size array** (`[&str; 17]`); a new key changes its type and the pinned
+  test. **`templates::parse`** (`templates.rs:120`) removes `lifetime` with `take_lifetime` before it
+  checks the schema keys.
+- **`record.rs:239` `changed_files`** looks for an entry moved to `archive/` through
+  `archive_rel_path`; with archive as a property that branch goes.
+- **Nothing in `src/` runs `git mv`**; the closest helper is `move_dir` (`src/cli/boxes/end.rs:350`),
+  which takes the rename as a closure. **No Rust code rewrites path citations**; the Rust rewriters
+  (`tracker_migration/rewrite.rs:72`, `mv.rs:194`) rewrite `[[key]]` citations only.
+- **The derived index refreshes when it is read** (`open_fresh`, `src/librarian/derived/reader.rs:81`);
+  no command rebuilds it.
+- **`tracker_migration::mapping::Target`** (`mapping.rs:76`) is `deny_unknown_fields`, with
+  `lifecycle`, `key`, `archived`, `existing`.
+- **`codescout box --json`** lists `collections` as `{key, lifecycle, hot, problem, unread,
+  summary}`, with no `dir`; `codescout box <key> --json` has `hot_view.dir`.
 
 ## Approaches
 
@@ -218,14 +232,23 @@ docs/boxes/
   two do, every command refuses and lists the addresses. A write never guesses its target.
 - **A box name and a collection name may be equal** (`bugs/bugs`): the address tells them apart.
   `codescout box bugs` opens the box when a box has that key.
-- **Readmes under `docs/boxes/` take no document key.** `.codescout/key-space.toml` excludes
-  `docs/boxes/**/readme.md`, as it excludes template folders. A box or a collection is addressed by
-  command, never by `[[...]]`.
+- **A box readme takes the key `<box>`; a collection readme takes the key `<box>-<collection>`.**
+  This is one rule in `key_of` for folder indexes below `docs/boxes/`. Every readme keeps a key, so
+  the key-space gate and the nearest-index ownership of entries are unchanged. (An exclusion of
+  `docs/boxes/**/readme.md` in `key-space.toml` does not work: `partial_exclusions`,
+  `src/librarian/identity/gate.rs:197-211`, refuses a folder whose readme is excluded while documents
+  below it are inside the key space.) Two `inbox` collections get the keys `quality-inbox` and
+  `runtime-inbox`. A join that collides (box `a-b` with collection `c`, box `a` with collection
+  `b-c`) is a duplicate key that the gate refuses at commit, so it is never silent.
+- **Two spellings, one collection:** the CLI address `runtime/residuals` and the document key
+  `runtime-residuals`. The open view prints both. The address never enters the citation grammar.
 - **Entries keep flat, dated keys, unique in the repository.** Every `[[entry-key]]` citation stays
   valid.
-- **The 23 collection citations** (`[[runtime]]`, `[[horizon]]`) become a command
-  (`` `codescout box runtime` ``) or a path; `migrate` rewrites them. `root.rs:229` stops telling
-  agents to write `**Grown from:** [[<key>]]` and names the address instead.
+- **The 23 collection citations** (`[[runtime]]`, `[[horizon]]`): `migrate` rewrites each old
+  collection key to the new readme key (`[[horizon]]` becomes `[[knowledge-horizon]]`); a citation
+  of a key that is now a box key (`[[runtime]]`) is left, because it resolves to the box readme.
+  `root.rs` stops telling agents to write `**Grown from:** [[<key>]]` with a collection key and
+  names the readme key instead.
 
 ### The box readme
 
@@ -256,8 +279,10 @@ Today's readme, with two keys added to `SCHEMA_KEYS`:
 An entry's archive state becomes the frontmatter key `archived: <date>`; the `archived` column of
 the table reads it instead of a folder. 0 entries are archived today, so no entry moves.
 
-The two enums become one: `Lifetime`, with `Ledger` and `Stream` in git and `Scratch` outside it.
-`Lifecycle::Temp` goes; its one non-path reader (`templates.rs:155`) takes `Lifetime` directly.
+The two enums become one: `Lifetime { Ledger, Stream }`. `Lifecycle::Temp` goes, and so does
+`Lifetime::Scratch`: no built-in or repository template declares `lifetime: scratch`, and
+`door_input` refuses it. A template's `lifetime` stops being a template-only key: `templates::parse`
+leaves it in the readme keys it validates, because it is now a schema key.
 
 ### Verbs
 
@@ -269,6 +294,9 @@ The two enums become one: `Lifetime`, with `Ledger` and `Stream` in git and `Scr
   `CODESCOUT_BOX_STATE` are unchanged in meaning. The helper `codescout.box` gains `box()` and
   `collection()`. The `collection` argument of the door (`codescout.doc.create(collection=...)`)
   takes the address or a unique bare name.
+- A bundle verb's test finds its collection as `Path(__file__).resolve().parent.parent.name` and its
+  box one `.parent` further up; `copy_bundle` and `check_destinations` (`new.rs`) walk one level
+  more.
 - The two verbs that bind their key in code (`frictions/note.py:40`, `albert-feedback/file.py:32`)
   take it from `codescout.box.key()`, and a test runs one verb under two addresses. Help and refusal
   text is built from the address.
@@ -376,14 +404,19 @@ codescout never builds a tracker path.
 
 ### Release order
 
-1. `feat/box-dir-20261124` lands in `experiments` (another session owns it).
-2. **claude-plugins, before the codescout release:** `subagent-guidance.mjs` and `hot-view.mjs` stop
-   building paths and ask `codescout box --json` (the open view's `hot_view.dir` today, which the
-   current binary already answers), so they work with the old and the new binary.
-3. codescout ships the new layout, `migrate` and the old-layout refusal.
-4. `codescout box migrate`, then `--apply`, in each of the three repositories: codescout,
+1. `feat/box-dir-20261124` lands in `experiments` (done: `12a6b5e52`). Its owner asks that the
+   binary is not rebuilt until the claude-plugins Stop hook branch `feat/hook-box-dir-20261124` is
+   installed.
+2. **codescout release A:** each item of `collections` in `codescout box --json` gains `dir` and
+   `hot_cap` (additive; today an item is `{key, lifecycle, hot, problem, unread, summary}`).
+3. **claude-plugins, before release B:** `subagent-guidance.mjs` asks `codescout box bugs --json`
+   (`shown`; about 70 ms, it works with the current binary), and `hot-view.mjs` takes the
+   collections with `hot_cap` and their `dir` from `codescout box --json` (about 190 ms, release A
+   and later). Neither builds a tracker path any more.
+4. **codescout release B:** the new layout, `migrate` and the old-layout refusal.
+5. `codescout box migrate`, then `--apply`, in each of the three repositories: codescout,
    claude-plugins and `mirela/backend-kotlin`, right after the update.
-5. Part 2 does the rest of claude-plugins.
+6. Part 2 does the rest of claude-plugins.
 
 ### The grouping of this repository's collections
 
@@ -413,8 +446,8 @@ a shared box and collection key (the key-space gate refuses it).
   gains a collection with one folder; an agent finds a subject under one path; one collection
   template serves many boxes under one name.
 - now harder: a migration of 497 files and about 2250 citation lines over three repositories; one
-  more folder level for a box of one collection and for its verbs; readmes leave the document key
-  space, so a box is cited by command, not by `[[...]]`; ended streams stay in place, so a `grep`
+  more folder level for a box of one collection and for its verbs; a collection has two spellings
+  (the address `box/collection` and the key `box-collection`); ended streams stay in place, so a `grep`
   over `docs/boxes/` sees them.
 **Change scenarios absorbed:** a stream becomes a ledger; a stream ends; a subject gains a
 collection; the same template goes into a second box; a collection moves to another box (one
