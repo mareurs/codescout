@@ -445,7 +445,8 @@ from a linked worktree there, in its own folder, whatever the box's `commit` mod
 unbatched `commit: new-entries` add made in a worktree commits on the worktree's branch. A
 `commit: batched` box records in that worktree's own state folder
 (`.codescout/state/batched/`), and a flush from the worktree commits on the worktree's
-branch.
+branch. A pending entry is not in that branch until the flush: run `codescout box flush`
+before you merge that branch.
 
 ## Archiving / Moving Trackers
 <!-- serves: doc.move, doc.delete -->

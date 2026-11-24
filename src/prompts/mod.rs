@@ -4218,6 +4218,10 @@ mod redesign_invariants {
             !librarian.contains("for an unbatched box only"),
             "the librarian guide no longer restricts worktree box writes to unbatched boxes"
         );
+        assert!(
+            librarian.contains("run `codescout box flush` before you merge that branch"),
+            "the librarian guide says a pending entry of a worktree is not in its branch until the flush"
+            );
         let runtime = flat("librarian-runtime");
         assert!(
             runtime.contains("box writes there too, and a batched box records in that worktree's own state folder"),
