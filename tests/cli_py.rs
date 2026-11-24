@@ -802,6 +802,67 @@ fn a_terminal_ctrl_c_reaches_the_script_once() {
         "{stderr}"
     );
 }
+
+// A SIGINT that reaches the runner after its script handled an earlier one and ended must not kill
+// the runner. A `killpg` from a process reaches the runner twice: once with the group, once sent on by
+// the box that ran it. The second copy can land while the runner still reads the tail of the script's
+// streams, and a runner whose dispositions are back to default dies of it: 130 in place of the
+// script's own exit code.
+// mutation: put the dispositions back as soon as the script ended (`Watch::wait` dropping its handlers
+// before the tail of the streams is read).
+#[cfg(target_os = "linux")]
+#[test]
+fn a_sigint_after_the_script_ended_does_not_change_its_exit_code() {
+    use std::io::{BufRead, BufReader};
+    let fx = fixture();
+    let sync = py(&fx, &["sync"]).output().unwrap();
+    assert_eq!(sync.status.code(), Some(0), "{}", stderr_of(&sync));
+    // The script leaves a child that holds its stderr open, so the runner reads that stream for two
+    // grace periods (600 ms) after the script has ended.
+    write_script(
+        &fx,
+        "late.py",
+        "import os, signal, subprocess, time\n\
+         subprocess.Popen(['sleep', '3'], stdout=subprocess.DEVNULL)\n\
+         def stop(*_):\n    print('cleanup-line', flush=True)\n    os._exit(3)\n\
+         signal.signal(signal.SIGINT, stop)\nprint('started', flush=True)\ntime.sleep(20)\n",
+    );
+    let mut runner = py(&fx, &["late.py"])
+        .stdout(Stdio::piped())
+        .stderr(Stdio::null())
+        .spawn()
+        .unwrap();
+    let pid = runner.id();
+    let mut out = BufReader::new(runner.stdout.take().unwrap());
+    let mut line = String::new();
+    out.read_line(&mut line).unwrap();
+    assert_eq!(line, "started\n", "the script did not start");
+    let interrupt = || {
+        let sent = Command::new("sh")
+            .arg("-c")
+            .arg(format!("kill -s INT {pid}"))
+            .status()
+            .unwrap();
+        assert!(sent.success(), "the signal was not sent");
+    };
+    interrupt();
+    line.clear();
+    out.read_line(&mut line).unwrap();
+    assert_eq!(
+        line, "cleanup-line\n",
+        "the script did not handle the signal"
+    );
+    // The script has ended and the runner reads what is left of its stderr.
+    std::thread::sleep(std::time::Duration::from_millis(100));
+    interrupt();
+    let status = wait_bounded(&mut runner);
+    assert_eq!(
+        status.and_then(|s| s.code()),
+        Some(3),
+        "the script's own exit code passes through: {status:?}"
+    );
+}
+
 // W2-1 (re-review 2 I-1): when the runner leads its session (`sh -c` and `bash -c` exec one
 // command, so `ssh -t host codescout py x.py` gives this shape), a hangup's SIGHUP goes from the
 // kernel to the session leader alone. The runner must send it on, or the script runs on after the

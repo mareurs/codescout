@@ -14,6 +14,9 @@
 //! A `killpg` from another process is a `kill`, so the child gets that one twice. Elsewhere than
 //! Linux every caught signal is sent on, and a terminal's Ctrl-C reaches the child twice.
 //!
+//! A runner that a signal reached keeps catching the three signals until it exits, because the
+//! second copy of a group signal that a process sent (see above) may come after the child ended.
+//!
 //! The runner never escalates: a child that ignores or handles the signal and goes on running is
 //! waited for, and is not killed with SIGKILL. A signal that the runner was started ignoring
 //! (`nohup` ignores SIGHUP) stays ignored, and the child inherits it ignored, as a shell leaves it.
@@ -337,8 +340,17 @@ mod unix {
     }
 
     impl Drop for Forwarding {
+        /// Puts the dispositions back, unless a signal reached the runner during the run: the
+        /// handlers then stay. A `killpg` from a process reaches the runner twice, once with the
+        /// group and once sent on by the box that ran it, and the second copy can land after the
+        /// child ended. With the default disposition back it would kill the runner with
+        /// `128 + signal` in place of the child's own exit code. With [`CHILD`] cleared the handler
+        /// only records.
         fn drop(&mut self) {
             CHILD.store(0, SeqCst);
+            if MASK.load(SeqCst) != 0 {
+                return;
+            }
             for (signal, action) in &self.previous {
                 // SAFETY: `action` is the disposition `sigaction` returned for `signal`.
                 unsafe {
@@ -362,6 +374,41 @@ mod unix {
             let mut info: libc::siginfo_t = unsafe { std::mem::zeroed() };
             info.si_code = libc::SI_KERNEL;
             info
+        }
+
+        // A run that no signal reached puts the previous disposition back; one that a signal reached keeps
+        // the handler, so a late copy of that signal is recorded and does not kill the runner.
+        // mutation: always put the dispositions back; never put them back.
+        #[test]
+        fn the_handler_stays_after_a_run_that_a_signal_reached_and_goes_after_one_that_none_reached(
+        ) {
+            fn disposition() -> usize {
+                // SAFETY: a null new action only reads the current one.
+                unsafe {
+                    let mut current: libc::sigaction = std::mem::zeroed();
+                    libc::sigaction(libc::SIGINT, std::ptr::null(), &mut current);
+                    current.sa_sigaction
+                }
+            }
+            let before = disposition();
+            let handler = forward
+                as extern "C" fn(libc::c_int, *mut libc::siginfo_t, *mut libc::c_void)
+                as usize;
+
+            drop(Forwarding::install());
+            assert_eq!(disposition(), before, "no signal came: put back");
+
+            let mut info = from_kernel();
+            let reached = Forwarding::install();
+            assert_eq!(disposition(), handler, "installed");
+            forward(libc::SIGINT, &mut info, std::ptr::null_mut());
+            drop(reached);
+            assert_eq!(disposition(), handler, "a signal came: the handler stays");
+
+            // SAFETY: puts back what this test found, for the tests that run after it.
+            unsafe {
+                libc::signal(libc::SIGINT, before);
+            }
         }
 
         #[test]
