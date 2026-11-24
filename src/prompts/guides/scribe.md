@@ -4,11 +4,11 @@ Hand a tracker edit to a background fork when you are mid-task and the edit need
 
 ## Launch
 
-    Agent(subagent_type="fork", run_in_background=true,
+    Agent(subagent_type="fork",
           prompt="Scribe: <what to file, in which box>. Read get_guide('scribe').")
 
 - The fork has this conversation. Name the job, not the facts.
-- Keep working. The fork's end notice carries its reply.
+- The fork runs in the background: keep working. Its end notice carries its reply.
 - While a scribe runs, you write to no box and commit no box path. A second finding waits for the end notice.
 - Where the harness has no fork, make the edit yourself at your next pause.
 

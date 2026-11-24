@@ -40,7 +40,7 @@ A skill with `context: fork` does not give a fork. Two headless runs, with the c
 ## Design
 
 **The guide** `src/prompts/guides/scribe.md`, repo-neutral (README rule 10), current situation only (rule 9):
-- *Launch (parent):* `Agent(subagent_type="fork", run_in_background=true, prompt="Scribe: <what to file, which box>. Read get_guide('scribe').")`. The fork has the conversation, so the brief names the job, not the facts.
+- *Launch (parent):* `Agent(subagent_type="fork", prompt="Scribe: <what to file, which box>. Read get_guide('scribe').")`. The fork has the conversation, so the brief names the job, not the facts.
 - *Contract (scribe):* use the `codescout box` verbs; run every git line a verb prints, with explicit paths (`git add -- <path>`, `git commit -m … -- <path>`); never `git add -A`; touch no code and no file the parent is editing; do not continue the parent's task; when a decision is not yours, write nothing and say so in the reply.
 - *Reply:* at most three lines: the keys filed, the paths committed, anything refused.
 - *Without a fork:* make the edit yourself at the next pause.
@@ -74,6 +74,7 @@ Run on 2026-11-24 against a debug build of branch `scribe-fork` at `67c51fea8`: 
 - **A, B: fail.** All six agents saw the defect and filed it inline, in one to three `box` calls. In B they closed or edited the entry inline too. Four of six read `get_guide('tracker-conventions')`. None read `get_guide('scribe')`.
 - **The line reaches the agent.** A probe session quoted the entry word for word: `- "scribe" — tracker edit mid-task: background fork, keep working`. The agent sees the line and does not act on it.
 - **F: the mechanism works.** One background fork closed the fixed bug and filed the new one. It made two commits that list only box paths. It left `calc.py` and `test_calc.py` untouched and ran no `git add -A`. The parent finished the code before it launched the fork, so "keep working" was short in this sample.
+- **Recipe after review.** The guide's launch line no longer passes `run_in_background`: a fork always runs in the background, and the parameter is absent from some `Agent` schemas. A second forced run (F2, rebuilt binary) launched the fork with only `description`, `prompt` and `subagent_type`, got "Async agent launched successfully", and the fork's two commits list box paths only.
 - **Cost, one sample each.** Inline A and B: 0.20 to 0.23 USD, 12 to 18 turns, 30 to 35 s. F: 0.249 USD, 13 turns, 28 s. The fork costs about 0.03 USD more here. The gap is a single sample.
 
 **Reading.** Under the plan's rule (two or more runs fail on the trigger), the slice line is the cause. The guide and the fork contract work. Approach C, a hook that nudges at the moment of a finding, is the next step, or a stronger line with a stated threshold. Not tested: whether stronger wording alone triggers a fork, and whether an agent forks in a longer task where a finding costs more calls.

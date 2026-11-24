@@ -2115,8 +2115,12 @@ mod tests {
         assert!(body.is_ascii(), "the scribe guide is plain ASCII");
         for required in [
             "subagent_type=\"fork\"",
-            "run_in_background=true",
             "get_guide('scribe')",
+            // The anti-goal and the two limits of the scribe: a note stays inline, and the fork
+            // never carries on the parent's work.
+            "Make a one-line note yourself.",
+            "Do not continue the parent's task.",
+            "File only what the brief names.",
             "more than about two calls",
             "you write to no box and commit no box path",
             "make the edit yourself at your next pause",
@@ -2134,6 +2138,8 @@ mod tests {
         // A guide states the current situation (rule 9) and names nothing only this checkout has
         // (rule 10).
         for banned in [
+            // A fork always runs in the background; the parameter is not in every `Agent` schema.
+            "run_in_background",
             "was removed",
             "formerly",
             "no longer",
@@ -3808,10 +3814,15 @@ mod redesign_invariants {
     #[test]
     fn server_instructions_carry_the_scribe_trigger() {
         let rendered = build_server_instructions(None);
-        for needed in ["\"scribe\"", "fork", "background"] {
+        // Pin the scribe entry itself: another slice line may one day say "background" or "fork".
+        let entry = rendered
+            .lines()
+            .find(|l| l.contains("\"scribe\""))
+            .unwrap_or_else(|| panic!("the server instructions must name \"scribe\":\n{rendered}"));
+        for needed in ["mid-task", "fork", "background"] {
             assert!(
-                rendered.contains(needed),
-                "the server instructions must carry `{needed}` in the scribe entry:\n{rendered}"
+                entry.contains(needed),
+                "the scribe entry must carry `{needed}`: {entry}"
             );
         }
     }
