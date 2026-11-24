@@ -198,6 +198,11 @@ Two datapoints, both escapes past a fully green gate:
 - Round 6's `src/librarian/tools/create.rs` fix was proved inert in a live MCP session despite a green suite —
   the same lesson one layer lower.
 
+The check is the bug's **original reproduction**, run against the live server. A smoke call that
+only shows the tool responds does not count. Neither does a fixture built from a bug report's
+quoted error string: the reporter's stack may word the failure differently, so the fixture passes
+while the live path never matches it.
+
 Unlike the mutation run below this is **required, not advisory**: it costs one tool call, and
 no cheaper check covers the class. The test-side corollary lives in memory
 `test-design-discipline` — when a change adds a cap, truncation, aggregation, or ordering,
@@ -392,6 +397,7 @@ When working on a shared branch alongside another active agent or session:
 
 - **Never `git reset` to a relative ref** (`HEAD~N`, `HEAD^`, `@{N}`). Relative refs evaluate at execution time, not observation time — the gap between `git log` (read) and `git reset` (write) is enough for another agent to move HEAD, and your reset will silently traverse their commit.
 - **Always quote an explicit SHA** for destructive ops. Read `git reflog -N` in the *same command* as the reset; copy the target SHA from the reflog output.
+- **To put a branch on a recovered commit, never `git branch -f`.** It moves the ref wherever the branch stands now, so a commit a peer added meanwhile drops silently. Use `git fetch . <sha>:<branch>` for a branch that is not checked out, or `git merge --ff-only <sha>` on the checked-out one. Both refuse a non-fast-forward move, and neither needs a `git checkout`.
 - **Treat your last-observed HEAD as immediately stale.** If any time has elapsed since your last `git log` / `git status`, re-read in the same command as the destructive op.
 - **Before any `git rebase`, `git reset`, `git push --force`, or `git commit --amend`** during concurrent work: scout `git reflog -10` first. If unexpected entries appear (commits you didn't author at the tip), pause and reconcile *before* the destructive op.
 - **Never bare-`git push` on a shared checkout — name the refspec.** A concurrent session can change *which branch is checked out* between your commit and your push. A bare `git push` resolves its target at execution time from the current branch, so it then reports `Everything up-to-date` and **exits 0** while your commit sits unpushed on a branch you are no longer on. Push by refspec — `git push origin experiments:experiments` — which needs no checkout and cannot target the wrong branch. Measured 2026-08-07: `git commit` printed `[experiments 8a631282]`, and the very next command ran on `feat/pi-secret-guard`; `git reflog -1` showed `checkout: moving from experiments to feat/pi-secret-guard`, run by neither that session nor any command it issued (F-15).
