@@ -2129,28 +2129,158 @@ fn new_of_a_collection_name_another_box_holds_says_so() {
     );
 }
 
-/// The box readme is written first; when the door then refuses the collection, the answer says that
-/// the box readme was written and stays, and the copies are undone.
+/// Every refusal of the collection that reads only (a readme key another document holds, a readme
+/// key another collection's readme holds, a schema problem) comes before the first write: exit 2,
+/// and no box readme, no bundle file and no door call (so no catalog row).
+// mutation: write the box readme or copy the bundle before the door's checks of the collection.
 #[test]
-fn a_collection_the_door_refuses_after_the_box_readme_says_what_was_written() {
+fn a_collection_the_door_would_refuse_is_refused_before_anything_is_written() {
     let fx = repo_fixture();
+    with_usage_db(&fx);
+    // `a-b/c` takes the readme key `a-b-c`, the key `a/b-c` would take too.
+    let first = boxed(&fx, &["new", "worklog", "a-b/c", "--title", "C"]);
+    assert_eq!(first.status.code(), Some(0), "{}", text(&first.stdout));
+    let doors = rows_of(&fx, "call:doc");
+    assert_eq!(
+        doors, 2,
+        "the first make called the door twice (box, collection)"
+    );
     // A document that holds the collection readme's key `work-notes`.
     std::fs::create_dir_all(fx.root.join("docs/notes")).unwrap();
     std::fs::write(fx.root.join("docs/notes/work-notes.md"), "# Held\n").unwrap();
+    for (args, needle, box_dir) in [
+        (
+            &["new", "worklog", "work/notes", "--title", "N"][..],
+            "docs/notes/work-notes.md",
+            "docs/boxes/work",
+        ),
+        (
+            &["new", "worklog", "a/b-c", "--title", "N"][..],
+            "docs/boxes/a-b/c/readme.md",
+            "docs/boxes/a",
+        ),
+        (
+            &[
+                "new",
+                "worklog",
+                "other/log",
+                "--title",
+                "N",
+                "--owner",
+                " ",
+            ][..],
+            "owner",
+            "docs/boxes/other",
+        ),
+    ] {
+        let out = boxed(&fx, args);
+        let shown = text(&out.stdout);
+        assert_eq!(out.status.code(), Some(2), "{args:?}: {shown}");
+        assert!(
+            shown.starts_with("NOT DONE — ")
+                && shown.lines().count() == 1
+                && shown.contains(needle)
+                && !shown.contains("was written"),
+            "{args:?}: {shown}"
+        );
+        assert!(!fx.root.join(box_dir).exists(), "{args:?}: {shown}");
+    }
+    assert_eq!(
+        rows_of(&fx, "call:doc"),
+        doors,
+        "no door call, no catalog row"
+    );
+    // A bundle with verbs: the clash is found before the copy.
+    let (_tmp, bundle) = recon_bundle();
+    std::fs::write(fx.root.join("docs/notes/recon-recon.md"), "# Held\n").unwrap();
+    let out = new_recon(&fx, &bundle);
+    assert_eq!(out.status.code(), Some(2), "{}", text(&out.stdout));
+    assert!(!fx.root.join(".codescout/box/scripts/recon").exists());
+    assert!(!fx.root.join("docs/boxes/recon").exists());
+    assert_eq!(rows_of(&fx, "call:doc"), doors);
+}
+
+/// The second-holder note in the other order: the box of one first, then an address in another box.
+#[test]
+fn new_of_an_address_whose_collection_name_a_box_of_one_holds_says_so() {
+    let fx = repo_fixture();
+    let first = boxed(&fx, &["new", "worklog", "notes", "--title", "N"]);
+    assert_eq!(first.status.code(), Some(0), "{}", text(&first.stdout));
     let out = boxed(&fx, &["new", "worklog", "work/notes", "--title", "N"]);
+    let shown = text(&out.stdout);
+    assert_eq!(out.status.code(), Some(0), "{shown}");
+    let notes: Vec<&str> = shown.lines().filter(|l| l.starts_with("note: ")).collect();
+    assert_eq!(
+        notes,
+        ["note: notes/notes holds the collection name notes too; where a bare name is read, write the address work/notes"],
+        "{shown}"
+    );
+}
+
+/// A box key equal to the readme key of an existing collection (`a-b` while `a/b` exists, whose
+/// readme key is `a-b`) is refused by the door's key check of the box readme: exit 2, nothing written.
+#[test]
+fn new_of_a_box_whose_key_a_collection_readme_holds_is_refused() {
+    let fx = repo_fixture();
+    let first = boxed(&fx, &["new", "worklog", "a/b", "--title", "B"]);
+    assert_eq!(first.status.code(), Some(0), "{}", text(&first.stdout));
+    let out = boxed(&fx, &["new", "worklog", "a-b/c", "--title", "C"]);
     let shown = text(&out.stdout);
     assert_eq!(out.status.code(), Some(2), "{shown}");
     assert!(
-        shown.starts_with("NOT DONE — ")
-            && shown.lines().count() == 1
-            && shown.contains("docs/notes/work-notes.md")
-            && shown.contains(
-                "the box readme docs/boxes/work/readme.md was written and stays: commit it with a collection, or remove it"
-            ),
+        shown.starts_with("NOT DONE — ") && shown.contains("docs/boxes/a/b/readme.md"),
         "{shown}"
     );
-    assert!(fx.root.join("docs/boxes/work/readme.md").is_file());
-    assert!(!fx.root.join("docs/boxes/work/notes").exists());
+    assert!(!fx.root.join("docs/boxes/a-b").exists());
+}
+
+/// A reserved word is no collection name either: `box check` would report it unreachable.
+#[test]
+fn new_refuses_a_reserved_collection_name() {
+    let fx = repo_fixture();
+    for (name, needle) in [
+        ("new", "the collection name \"new\" is reserved (batched,"),
+        (
+            "list",
+            "the collection name \"list\" is reserved (a core verb name:",
+        ),
+    ] {
+        let target = format!("work/{name}");
+        let out = boxed(&fx, &["new", "worklog", &target, "--title", "T"]);
+        let shown = text(&out.stdout);
+        assert_eq!(out.status.code(), Some(2), "{target}: {shown}");
+        assert!(
+            shown.starts_with(&format!("NOT DONE — {needle}"))
+                && shown.trim_end().ends_with("; give another name"),
+            "{target}: {shown}"
+        );
+    }
+    assert!(!fx.root.join("docs/boxes").exists());
+}
+
+/// After a make of an ordinary address, the root `box check` finds no root problem: what `box new`
+/// makes, `box check` accepts.
+#[test]
+fn the_root_check_finds_no_problem_after_a_make() {
+    let fx = repo_fixture();
+    for args in [
+        &["new", "runtime", "--title", "Runtime"][..],
+        &["new", "worklog", "work/notes", "--title", "N"],
+        &["new", "issues", "work/bugs", "--title", "B"],
+    ] {
+        let out = boxed(&fx, args);
+        assert_eq!(
+            out.status.code(),
+            Some(0),
+            "{args:?}: {}",
+            text(&out.stdout)
+        );
+    }
+    let out = boxed(&fx, &["check", "--json"]);
+    let stdout = text(&out.stdout);
+    assert_eq!(out.status.code(), Some(0), "{stdout}");
+    let v: serde_json::Value = serde_json::from_str(&stdout).expect(&stdout);
+    assert_eq!(v["root_problems"], serde_json::json!([]), "{v}");
 }
 
 /// A new box may not take the name of a root verb, which it would hide; an existing box keeps it.
@@ -2169,6 +2299,14 @@ fn new_refuses_a_box_named_like_a_root_verb() {
             "{target}: {shown}"
         );
     }
+    // A collection named like a root verb hides it too (`codescout box tally` would name it).
+    let out = boxed(&fx, &["new", "worklog", "work/tally", "--title", "T"]);
+    let shown = text(&out.stdout);
+    assert_eq!(out.status.code(), Some(2), "{shown}");
+    assert!(
+        shown.starts_with("NOT DONE — the collection name \"tally\" is the root verb .codescout/box/scripts/tally.py; give another name"),
+        "{shown}"
+    );
     assert!(!fx.root.join("docs/boxes").exists());
 }
 
@@ -2207,15 +2345,15 @@ fn new_refuses_on_one_line_and_writes_nothing() {
         ),
         (
             &["new", "worklog", "new", "--title", "T"][..],
-            "the key \"new\" is reserved (batched, decisions, flush, help, new, scratch, tests, timeline)",
+            "the box name \"new\" is reserved (batched, decisions, flush, help, new, scratch, tests, timeline)",
         ),
         (
             &["new", "worklog", "help", "--title", "T"][..],
-            "the key \"help\" is reserved (batched, decisions, flush, help, new, scratch, tests, timeline)",
+            "the box name \"help\" is reserved (batched, decisions, flush, help, new, scratch, tests, timeline)",
         ),
         (
             &["new", "worklog", "scratch", "--title", "T"][..],
-            "the key \"scratch\" is reserved (batched, decisions, flush, help, new, scratch, tests, timeline)",
+            "the box name \"scratch\" is reserved (batched, decisions, flush, help, new, scratch, tests, timeline)",
         ),
         (
             &["new", "worklog", "Bad_Key", "--title", "T"][..],
@@ -3496,16 +3634,16 @@ fn a_copy_that_fails_after_the_checks_leaves_no_box_and_no_verb() {
     );
 }
 
-/// A document elsewhere holds the key `recon-recon`, the key of the readme the make writes at
-/// `docs/boxes/recon/recon/readme.md`. The collection folder is free, so `check_box_is_free` lets it
-/// pass, and only the door, which reads the key space of the repository, refuses it. This refusal
-/// comes after the copy and after the box readme, and the copy is undone; the files that were in
-/// the scripts folder before stay, and the box readme the door wrote stays and is named.
+/// A document elsewhere holds the key `recon`, the key of the box readme the make writes at
+/// `docs/boxes/recon/readme.md`. The checks before the copy pass (the collection readme's key is
+/// `recon-recon`), and only the door, which checks the box readme's key, refuses it, after the
+/// copy. The copy is undone; the files that were in the scripts folder before stay, and nothing
+/// else is written.
 #[test]
-fn a_door_refusal_after_the_copy_leaves_only_the_box_readme_and_names_it() {
+fn a_door_refusal_after_the_copy_leaves_nothing_behind() {
     let fx = repo_fixture();
     let (_tmp, bundle) = recon_bundle();
-    let holder = fx.root.join("docs/notes/recon-recon.md");
+    let holder = fx.root.join("docs/notes/recon.md");
     std::fs::create_dir_all(holder.parent().unwrap()).unwrap();
     std::fs::write(&holder, "# Recon notes\n").unwrap();
     let keep = fx.root.join(".codescout/box/scripts/recon/recon/keep.py");
@@ -3522,8 +3660,10 @@ fn a_door_refusal_after_the_copy_leaves_only_the_box_readme_and_names_it() {
     let shown = text(&out.stdout);
     assert_eq!(out.status.code(), Some(2), "{shown}");
     assert!(
-        shown.starts_with("NOT DONE — ") && shown.contains("repository-wide"),
-        "the door refused, after the copy: {shown}"
+        shown.starts_with("NOT DONE — ")
+            && shown.contains("repository-wide")
+            && shown.contains("docs/notes/recon.md"),
+        "the door refused the box readme, after the copy: {shown}"
     );
     assert!(!fx.root.join(RECON_NOTE).exists(), "{shown}");
     assert!(!fx.root.join(RECON_TEST).exists(), "{shown}");
@@ -3538,25 +3678,19 @@ fn a_door_refusal_after_the_copy_leaves_only_the_box_readme_and_names_it() {
     );
     assert_eq!(
         porcelain_without_the_lock(&fx),
-        "?? docs/boxes/recon/readme.md",
-        "the refused make left the box readme alone"
+        "",
+        "the refused make changed nothing"
     );
-    assert!(
-        shown.contains(
-            "the box readme docs/boxes/recon/readme.md was written and stays: commit it with a collection, or remove it"
-        ),
-        "{shown}"
-    );
-    assert!(!fx.root.join("docs/boxes/recon/recon").exists());
+    assert!(!fx.root.join("docs/boxes/recon").exists());
 }
 
-/// A refusal after the copy also removes the folders the make created, and only those; the box
-/// readme the door wrote first stays.
+/// A refusal after the copy (the door refuses the box readme) also removes the folders the make
+/// created, and only those.
 #[test]
 fn a_door_refusal_after_the_copy_removes_the_folders_it_made() {
     let fx = repo_fixture();
     let (_tmp, bundle) = recon_bundle();
-    let holder = fx.root.join("docs/notes/recon-recon.md");
+    let holder = fx.root.join("docs/notes/recon.md");
     std::fs::create_dir_all(holder.parent().unwrap()).unwrap();
     std::fs::write(&holder, "# Recon notes\n").unwrap();
     git(&fx.root, &["add", "-A"]);
@@ -3574,10 +3708,7 @@ fn a_door_refusal_after_the_copy_removes_the_folders_it_made() {
         "the folders the make created are gone: {shown}"
     );
     assert!(fx.root.join(".codescout").is_dir());
-    assert_eq!(
-        porcelain_without_the_lock(&fx),
-        "?? docs/boxes/recon/readme.md"
-    );
+    assert_eq!(porcelain_without_the_lock(&fx), "");
 }
 
 /// [`porcelain`] without the write lock the door takes (`.codescout/write.lock*`), which is no
@@ -3880,7 +4011,12 @@ fn new_from_a_subdirectory_lands_in_the_repository_root_and_json_is_one_object()
     assert_eq!(out.status.code(), Some(0), "{shown}");
     let v: serde_json::Value = serde_json::from_str(shown.trim()).unwrap();
     assert_eq!(v["done"], true);
-    assert_eq!(v["key"], "from-sub");
+    assert_eq!(v["address"], "from-sub/from-sub");
+    assert!(v.get("key").is_none(), "{v}");
+    assert_eq!(
+        v["made_box"]["rel_path"], "docs/boxes/from-sub/readme.md",
+        "{v}"
+    );
     assert_eq!(v["rel_path"], "docs/boxes/from-sub/from-sub/readme.md");
     assert_eq!(v["template"], "worklog");
     assert_eq!(
@@ -3904,7 +4040,7 @@ fn a_refusal_under_json_is_one_not_done_object() {
     assert_eq!(v["done"], false);
     assert_eq!(
         v["not_done"].as_str().unwrap(),
-        "the key \"new\" is reserved (batched, decisions, flush, help, new, scratch, tests, timeline); give another key",
+        "the box name \"new\" is reserved (batched, decisions, flush, help, new, scratch, tests, timeline); give another name",
         "{v}"
     );
 }
@@ -4691,7 +4827,7 @@ fn a_box_named_decisions_or_timeline_is_refused_by_box_new() {
         assert_eq!(out.status.code(), Some(2), "{key}: {shown}");
         assert!(
             shown.starts_with(&format!(
-                "NOT DONE — the key \"{key}\" is reserved (batched, decisions, flush, help, new, scratch, tests, timeline)"
+                "NOT DONE — the box name \"{key}\" is reserved (batched, decisions, flush, help, new, scratch, tests, timeline)"
             )),
             "{shown}"
         );
@@ -7178,7 +7314,7 @@ fn flush_is_a_reserved_key() {
     assert_eq!(out.status.code(), Some(2), "{shown}");
     assert!(
         shown.starts_with(
-            "NOT DONE — the key \"flush\" is reserved (batched, decisions, flush, help, new, scratch, tests, timeline)"
+            "NOT DONE — the box name \"flush\" is reserved (batched, decisions, flush, help, new, scratch, tests, timeline)"
         ),
         "{shown}"
     );
@@ -8260,7 +8396,7 @@ fn new_refuses_a_reserved_word_as_key() {
     let shown = text(&out.stdout);
     assert_eq!(out.status.code(), Some(2), "{shown}");
     assert!(
-        shown.starts_with("NOT DONE — the key \"list\" is reserved"),
+        shown.starts_with("NOT DONE — the box name \"list\" is reserved"),
         "{shown}"
     );
     assert_eq!(shown.lines().count(), 1, "{shown}");

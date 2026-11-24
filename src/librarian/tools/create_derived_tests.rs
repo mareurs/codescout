@@ -856,7 +856,7 @@ async fn a_derived_create_on_a_stopped_checkout_writes_no_row() {
         ),
         (
             create(&ctx, collection_args()).await,
-            json!({"key": "frictions", "rel_path": FRICTIONS, "collection": "frictions"}),
+            json!({"key": "d-frictions", "rel_path": FRICTIONS, "collection": "d/frictions"}),
         ),
         (
             create(&ctx, plain_args("docs/b/dup.md", "Dup")).await,
@@ -1073,8 +1073,8 @@ async fn a_checkout_that_has_not_opted_in_writes_exactly_as_before() {
             (
                 create(ctx, collection_args()).await,
                 FRICTIONS,
-                "frictions",
-                Some("frictions"),
+                "d-frictions",
+                Some("d/frictions"),
             ),
         ];
         for (out, rel, key, collection) in answers {

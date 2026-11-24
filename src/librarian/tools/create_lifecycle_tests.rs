@@ -654,12 +654,17 @@ async fn creates_a_ledger_collection_that_load_collection_reads() {
         ["abs_path", "collection", "id", "key", "rel_path"],
         "{v}"
     );
-    assert_eq!(v["key"], json!("frictions"));
-    // A collection readme names its own collection, as an entry does: the key keeps the flat-tracker
-    // guide sections, which describe augmentations and prefix ledgers, from matching a collection
-    // readme (measured on 2026-11-20: without it a create of a readme injected four sections of
-    // `tracker-conventions` that tell the reader to declare a ledger and attach an augmentation).
-    assert_eq!(v["collection"], json!("frictions"));
+    assert_eq!(
+        v["key"],
+        json!("work-frictions"),
+        "the readme's key `<box>-<collection>`"
+    );
+    // A collection readme names its own collection by its address, as an entry does: the key keeps
+    // the flat-tracker guide sections, which describe augmentations and prefix ledgers, from
+    // matching a collection readme (measured on 2026-11-20: without it a create of a readme injected
+    // four sections of `tracker-conventions` that tell the reader to declare a ledger and attach an
+    // augmentation).
+    assert_eq!(v["collection"], json!("work/frictions"));
     assert!(!crate::util::librarian_response::names_path_containing(
         &v,
         "docs/trackers/"
@@ -702,10 +707,10 @@ async fn creates_a_ledger_collection_that_load_collection_reads_on_the_derived_p
     let mut keys: Vec<&str> = v.as_object().unwrap().keys().map(String::as_str).collect();
     keys.sort_unstable();
     assert_eq!(keys, ["collection", "key", "rel_path"], "{v}");
-    assert_eq!(v["key"], json!("frictions"));
+    assert_eq!(v["key"], json!("work-frictions"));
     assert_eq!(v["rel_path"], json!(NEW_README));
-    // As on the legacy path: the readme names its own collection.
-    assert_eq!(v["collection"], json!("frictions"));
+    // As on the legacy path: the readme names its own collection by its address.
+    assert_eq!(v["collection"], json!("work/frictions"));
     assert!(!crate::util::librarian_response::names_path_containing(
         &v,
         "docs/trackers/"

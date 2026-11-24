@@ -313,7 +313,7 @@ fn resolve_status(kind: &str, requested: Option<&str>) -> anyhow::Result<String>
 /// `collection`, the entry-mode checks of `create_lifecycle::check_args` apply instead; with
 /// `kind` `"collection"`, the collection-mode checks of `check_collection_args`, and with `kind`
 /// `"box"` the box-mode checks of `check_box_args` (no `body` needed in either).
-fn parse_args(args: Value) -> Result<Args> {
+pub(super) fn parse_args(args: Value) -> Result<Args> {
     let hint = create_hint(&args);
     let a: Args = serde_json::from_value(args)
         .map_err(|e| super::deser_error(e, "create", CREATE_REQUIRES, hint))?;

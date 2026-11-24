@@ -53,13 +53,13 @@ pub const ROOT_LEDGER_NAME: &str = "runtime";
 /// The usage of `codescout box new`, the answer of every spelling of its help.
 pub const NEW_USAGE: &str = concat!(
     "codescout box new                                                    the templates\n",
-    "codescout box new <template> <box>/<collection> --title \"<title>\"    make a collection from a template (a name, or the path of a template folder), and its box when it is missing\n",
+    "codescout box new <template> <box>/<collection> --title \"<title>\"    make a collection from a template, and its box when it is missing\n",
     "codescout box new <template> <name> --title \"<title>\"               the same with the box and the collection both <name>\n",
     "  [--owner \"<who>\"]        the owner line of the readme\n",
     "  [--exit-when \"<text>\"]   a stream's end condition, in place of the template's\n",
     "  [--json]                 one JSON object\n",
     "A --project <dir> goes before the template name: codescout box new --project <dir> <template> ...\n",
-    "A template is built in, or a folder .codescout/box/templates/<name>/ of the repository, or any folder given by path (readme.md, <verb>.py, tests/test_<verb>.py); a name no template has is read as the folder ./<name> when it holds readme.md. box new copies the verbs and their tests into .codescout/box/scripts/<box>/<collection>/.\n",
+    "A template is a name or the path of a template folder: built in, or a folder .codescout/box/templates/<name>/ of the repository, or any folder given by path (readme.md, <verb>.py, tests/test_<verb>.py); a name no template has is read as the folder ./<name> when it holds readme.md. box new copies the verbs and their tests into .codescout/box/scripts/<box>/<collection>/.\n",
     "A -h or --help after new asks for this help, also when it stands where a value would.\n",
     "A singleton template of a repository needs .codescout/box/templates under exclude in .codescout/key-space.toml.\n",
 );
@@ -329,22 +329,15 @@ pub fn door_input(t: &Template, a: &NewArgs) -> Result<(Address, Value), String>
         }
     };
     let address = address_of(&given)?;
-    let key = address.box_key.as_str();
-    if RESERVED_KEYS.contains(&key) {
-        return Err(format!(
-            "the key {key:?} is reserved ({}); give another key",
-            RESERVED_KEYS.join(", ")
-        ));
-    }
-    if is_reserved_key(key) {
-        return Err(format!(
-            "the key {key:?} is reserved (a core verb name: {}); give another key",
-            super::core::CORE
-                .iter()
-                .map(|v| v.name)
-                .collect::<Vec<_>>()
-                .join(", ")
-        ));
+    // One rule for both names: `box check` reports a box or a collection named by a reserved word
+    // as unreachable, so `box new` makes neither.
+    for (what, name) in [
+        ("box", address.box_key.as_str()),
+        ("collection", address.collection.as_str()),
+    ] {
+        if let Some(refusal) = reserved_name_refusal(what, name) {
+            return Err(refusal);
+        }
     }
     if a.exit_when.is_some() && t.lifetime == Lifetime::Ledger {
         return Err("a ledger has no end condition: --exit-when belongs to a stream; drop --exit-when, or give a stream template".into());
@@ -388,6 +381,27 @@ fn address_of(given: &str) -> Result<Address, String> {
             "{given:?} is not a key or an address <box>/<collection>; give lowercase letters, digits and single hyphens, as in notes or work/notes"
         )),
     }
+}
+
+/// The refusal of a box or collection name (`what`) that is a reserved word or a core verb name
+/// ([`is_reserved_key`]); `None` for any other name.
+fn reserved_name_refusal(what: &str, name: &str) -> Option<String> {
+    if RESERVED_KEYS.contains(&name) {
+        return Some(format!(
+            "the {what} name {name:?} is reserved ({}); give another name",
+            RESERVED_KEYS.join(", ")
+        ));
+    }
+    is_reserved_key(name).then(|| {
+        format!(
+            "the {what} name {name:?} is reserved (a core verb name: {}); give another name",
+            super::core::CORE
+                .iter()
+                .map(|v| v.name)
+                .collect::<Vec<_>>()
+                .join(", ")
+        )
+    })
 }
 
 /// How the answer names the collection `address`: its bare name for a box of the same name, else
@@ -434,6 +448,9 @@ pub async fn create(args: &BoxArgs, cwd: &Path) -> Outcome {
     let json = wants_json(args);
     match make(args, cwd, json).await {
         Ok(done) => done,
+        Err(refusal) if !refusal.wrote.is_empty() => {
+            failed_after_writing(json, &on_one_line(&refusal.reason), &refusal.wrote)
+        }
         Err(refusal) => {
             let reason = on_one_line(&refusal.reason);
             let mut out = not_done(json, &reason);
@@ -452,11 +469,31 @@ pub async fn create(args: &BoxArgs, cwd: &Path) -> Outcome {
     }
 }
 
-/// The refusal of a make: its reason, and whether the key-space hint goes under it. Only the
-/// refusal of the door can carry the hint; the other reasons name a template file as a remedy.
+/// The answer of a make that failed after it wrote `wrote` (exit 1, as the core card says): the
+/// reason, then the files, with the one remedy.
+fn failed_after_writing(json: bool, reason: &str, wrote: &[String]) -> Outcome {
+    let stdout = if json {
+        format!(
+            "{}\n",
+            json!({"done": false, "failed": reason, "wrote": wrote})
+        )
+    } else {
+        format!(
+            "failed: {reason}\nwrote: {} (remove it, or run the make again)\n",
+            named(wrote)
+        )
+    };
+    Outcome { code: 1, stdout }
+}
+
+/// The refusal of a make: its reason, whether the key-space hint goes under it, and the files the
+/// make wrote before it failed (empty for a refusal, which writes nothing: exit 2; else exit 1).
+/// Only the refusal of the door can carry the hint; the other reasons name a template file as a
+/// remedy.
 pub(super) struct Refusal {
     pub(super) reason: String,
     pub(super) key_space_hint: bool,
+    pub(super) wrote: Vec<String>,
 }
 
 impl From<String> for Refusal {
@@ -464,6 +501,7 @@ impl From<String> for Refusal {
         Refusal {
             reason,
             key_space_hint: false,
+            wrote: Vec::new(),
         }
     }
 }
@@ -749,7 +787,7 @@ fn check_destinations(root: &Path, address: &Address, t: &Template) -> Result<()
         .find(|dest| dest.symlink_metadata().is_ok())
     {
         Some(dest) => Err(format!(
-            "{} already exists; give another key",
+            "{} already exists; give another name",
             rel_of(root, &dest)
         )),
         None => Ok(()),
@@ -933,10 +971,10 @@ pub(super) struct Made {
 }
 
 /// The make itself. `Err` is the reason of a refusal, before or after the door. The order keeps a
-/// make from leaving half a collection: everything is read and checked first, the verbs and tests
-/// are copied next, and the readmes go through the door last (the box readme first, when the box
-/// has none), so a refusal of the door is undone by removing the copies. A box readme the door
-/// wrote before it refused the collection stays, and the refusal says so.
+/// make from leaving half a collection: everything is read and checked first (the door's own checks
+/// of the collection too), the verbs and tests are copied next, and the readmes go through the
+/// door last (the box readme first, when the box has none), so a refusal of the door is undone by
+/// removing the copies. What fails after the box readme was written names it (exit 1).
 pub(super) async fn make_box(args: &BoxArgs, cwd: &Path) -> Result<Made, Refusal> {
     // Before the project and the template are looked up: a `--project` among the template's
     // arguments is refused with where it goes, wherever the make would have failed first.
@@ -955,9 +993,16 @@ pub(super) async fn make_box(args: &BoxArgs, cwd: &Path) -> Result<Made, Refusal
     check_root_verbs(&root, &address)?;
     check_box_is_free(&root, &address)?;
     check_destinations(&root, &address, &template)?;
-    // The door's own checks of the collection call that read no file (a title with a line break,
-    // a key the readme has no place for), before the box readme is written.
-    crate::librarian::tools::create::preflight(&input).map_err(|e| format!("{e:#}"))?;
+    // Every check of the collection that writes nothing (its arguments, its folder, its schema,
+    // the key of its readme), before the box readme is written: a refusal leaves nothing written.
+    if let Err(e) = crate::librarian::tools::create_lifecycle::check_collection(&root, &input) {
+        let reason = format!("{e:#}");
+        return Err(Refusal {
+            key_space_hint: names_a_template_file(&reason),
+            reason,
+            wrote: Vec::new(),
+        });
+    }
     let box_key = address.box_key.as_str();
     let new_box =
         (!has_readme(&root.join(BOXES_DIR).join(box_key))).then(|| box_door_input(box_key));
@@ -970,20 +1015,19 @@ pub(super) async fn make_box(args: &BoxArgs, cwd: &Path) -> Result<Made, Refusal
             return Err(Refusal {
                 key_space_hint: names_a_template_file(&reason),
                 reason,
+                wrote: Vec::new(),
             });
         }
     }
     if let Err(reason) = through_the_door(&root, &input).await {
+        // Only what the checks above cannot see fails here (a parallel make of the same key, a
+        // file system error). The box readme, when this make wrote it, is named: exit 1.
         let left = copied.undo();
-        let mut reason = with_leftovers(reason, &root, &left);
-        if let Some((box_rel, _, _)) = &new_box {
-            reason.push_str(&format!(
-                "; the box readme {box_rel} was written and stays: commit it with a collection, or remove it"
-            ));
-        }
+        let reason = with_leftovers(reason, &root, &left);
         return Err(Refusal {
             key_space_hint: names_a_template_file(&reason),
             reason,
+            wrote: new_box.map(|(box_rel, _, _)| box_rel).into_iter().collect(),
         });
     }
     let written: Vec<String> = copied.files.iter().map(|f| rel_of(&root, f)).collect();
@@ -1050,7 +1094,7 @@ fn render_made(made: &Made, cwd: &Path, json: bool) -> Outcome {
     let from_root = is_at_root(root, cwd);
     let scripts = bundle_dir(root, address);
     let stdout = if json {
-        let mut v = json!({"done": true, "key": target, "rel_path": rel_path, "template": name});
+        let mut v = json!({"done": true, "address": address.to_string(), "rel_path": rel_path, "template": name});
         if let Some((box_rel, title)) = made_box {
             v["made_box"] = json!({"rel_path": box_rel, "title": title});
         }
@@ -1849,11 +1893,20 @@ mod tests {
         assert_eq!(v["extra"]["lifetime"], "stream");
         assert_eq!(target_of(&address), "work/notes");
         assert_eq!(target_of(&recon()), "recon");
-        // A reserved word is refused as a box name; a collection may take it, the address tells
-        // it apart.
+        // A reserved word is refused as a box name and as a collection name: `box check` reports
+        // either as unreachable.
         let err = door_input(&worklog(), &args_of(Some("new/notes"), "T")).unwrap_err();
-        assert!(err.contains("\"new\" is reserved"), "{err}");
-        assert!(door_input(&worklog(), &args_of(Some("work/new"), "T")).is_ok());
+        assert!(err.starts_with("the box name \"new\" is reserved"), "{err}");
+        let err = door_input(&worklog(), &args_of(Some("work/new"), "T")).unwrap_err();
+        assert!(
+            err.starts_with("the collection name \"new\" is reserved"),
+            "{err}"
+        );
+        let err = door_input(&worklog(), &args_of(Some("work/add"), "T")).unwrap_err();
+        assert!(
+            err.starts_with("the collection name \"add\" is reserved (a core verb name:"),
+            "{err}"
+        );
         // A target that is neither a name nor an address is refused before a path is built from it.
         for bad in ["../out", "a/b/c", "Bad_Key", "a/", "/a", "a//b"] {
             let err = door_input(&worklog(), &args_of(Some(bad), "T")).unwrap_err();
@@ -1877,6 +1930,25 @@ mod tests {
         assert_eq!(
             v,
             json!({"action": "create", "kind": "box", "rel_path": rel, "title": "Work", "body": "# Work\n"})
+        );
+    }
+
+    /// What fails after the box readme was written is exit 1 and names the file, with one remedy.
+    #[test]
+    fn a_make_that_fails_after_writing_is_exit_1_and_names_what_it_wrote() {
+        let wrote = ["docs/boxes/work/readme.md".to_string()];
+        let out = failed_after_writing(false, "the door said no; fix it", &wrote);
+        assert_eq!(out.code, 1);
+        assert_eq!(
+            out.stdout,
+            "failed: the door said no; fix it\nwrote: docs/boxes/work/readme.md (remove it, or run the make again)\n"
+        );
+        let out = failed_after_writing(true, "no", &wrote);
+        assert_eq!(out.code, 1);
+        let v: Value = serde_json::from_str(&out.stdout).unwrap();
+        assert_eq!(
+            v,
+            json!({"done": false, "failed": "no", "wrote": ["docs/boxes/work/readme.md"]})
         );
     }
 }

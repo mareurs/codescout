@@ -557,31 +557,64 @@ fn check_folder_is_free(root: &Path, dir: &str) -> Result<()> {
     Ok(())
 }
 
-/// Create a collection: validate `rel_path` as `docs/boxes/<box>/<collection>/readme.md` in a free
-/// folder, render the readme from `title`, the schema keys in `extra` and the prose in `body`,
-/// check the readme's key `<box>-<collection>` against every key of the checkout, then write it
-/// with [`write_new`] in exclusive mode. The catalog row has kind `collection` and status
-/// `active`; the file carries no `id:`. Returns `{"id", "abs_path", "rel_path", "key",
-/// "collection"}`, on the derived path `{"key", "rel_path", "collection"}` plus `id` where the key
-/// cannot address the readme; `key` and `collection` are the collection's name. The readme names
-/// its own collection, as an entry does, so the flat-tracker guide sections (which describe
-/// augmentations and prefix ledgers) do not match it.
-pub(super) async fn collection_mode(ctx: &ToolContext, a: &Args) -> Result<Value> {
+/// A collection create that passed every check that writes nothing: its place, the canonical path
+/// of its readme and the readme's text.
+struct CheckedCollection {
+    placement: Placement,
+    rel_path: String,
+    text: String,
+}
+
+/// Every check of a collection create, none of which writes: the arguments, `rel_path` as
+/// `docs/boxes/<box>/<collection>/readme.md` in a free folder, the readme rendered from `title`,
+/// the schema keys in `extra` and the prose in `body`, and the readme's key `<box>-<collection>`
+/// against every key of the checkout under `root`.
+fn checked_collection(root: &Path, a: &Args) -> Result<CheckedCollection> {
     let input = collection_args(a)?;
     let (placement, rel_path) = place_readme(input.rel_path)?;
-    let root = resolve_base_dir(ctx, a.repo.as_deref())?;
-    check_folder_is_free(&root, &placement.collection_dir)?;
-    let body = a.body.as_deref().unwrap_or("");
-    let text = collection_readme(input.title, &a.extra, body)
+    check_folder_is_free(root, &placement.collection_dir)?;
+    let text = collection_readme(input.title, &a.extra, a.body.as_deref().unwrap_or(""))
         .map_err(|problems| schema_refusal(&problems))?;
     // The readme's key is `<box>-<collection>` (`key_of` of its path), the key every other
     // document of the checkout is compared with.
     check_key(
-        &root,
+        root,
         &rel_path,
         &placement.address.readme_key(),
         KeyOwner::Collection,
     )?;
+    Ok(CheckedCollection {
+        placement,
+        rel_path,
+        text,
+    })
+}
+
+/// The checks of the collection create `args` (the argument object of `doc(action="create",
+/// kind="collection")`) run against the checkout at `root`, without writing: the argument checks
+/// of `create` and every check of [`checked_collection`]. A caller that writes something else first
+/// (`box new` writes the box readme) runs them before it, so a refusal of the collection leaves
+/// nothing written.
+pub(crate) fn check_collection(root: &Path, args: &Value) -> Result<()> {
+    let a = super::create::parse_args(args.clone())?;
+    checked_collection(root, &a).map(|_| ())
+}
+
+/// Create a collection: run [`checked_collection`], then write the readme with [`write_new`] in
+/// exclusive mode. The catalog row has kind `collection` and status `active`; the file carries no
+/// `id:`. Returns `{"id", "abs_path", "rel_path", "key", "collection"}`, on the derived path
+/// `{"key", "rel_path", "collection"}` plus `id` where the key cannot address the readme. `key` is
+/// the readme's key `<box>-<collection>` and `collection` the address `<box>/<collection>`. The
+/// readme names its own collection, as an entry does, so the flat-tracker guide sections (which
+/// describe augmentations and prefix ledgers) do not match it.
+pub(super) async fn collection_mode(ctx: &ToolContext, a: &Args) -> Result<Value> {
+    let input = collection_args(a)?;
+    let root = resolve_base_dir(ctx, a.repo.as_deref())?;
+    let CheckedCollection {
+        placement,
+        rel_path,
+        text,
+    } = checked_collection(&root, a)?;
     let art = NewArtifact {
         rel_path,
         content: Content::Rendered(text),
@@ -593,15 +626,15 @@ pub(super) async fn collection_mode(ctx: &ToolContext, a: &Args) -> Result<Value
         topic: None,
         time_scope: None,
         extra: &a.extra,
-        body_for_checks: body,
+        body_for_checks: a.body.as_deref().unwrap_or(""),
         augment: None,
         // `check_key` above refused every other holder of the document's key. Not across a
         // parallel create, which can pass the same check: docs/issues/2026-11-14-lifecycle-create-checks-key-uniqueness-then-writes-so-parallel-creates-can-share-a-key.md
         key_is_unique: true,
     };
     let mut result = write_new(ctx, a.repo.as_deref(), art, WriteMode::Exclusive).await?;
-    result["key"] = json!(placement.address.collection.as_str());
-    result["collection"] = json!(placement.address.collection.as_str());
+    result["key"] = json!(placement.address.readme_key().as_str());
+    result["collection"] = json!(placement.address.to_string());
     Ok(result)
 }
 
