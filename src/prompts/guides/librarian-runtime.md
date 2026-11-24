@@ -72,10 +72,15 @@ On an opted-in checkout (root `.gitignore` commits `/.codescout/derived.db*`) `u
 and box writes resolve their key over the derived index and edit files in the session's own
 checkout (a linked worktree edits its own file and forks nothing; box writes there only for an
 unbatched box). The catalog write of `update` and `delete` keeps an existing old row at that
-path in step, and a body write records no `field_patch` event. `create` (a box `add`,
-`supersede` or `promote` calls it for the new entry, and it inserts that entry's old row), typed
-events, params, link rows and the typed actions still use the old catalog. `CODESCOUT_DERIVED_WRITES=0`, read once at server
-start (once per CLI process), sends `update`, `delete` and box writes back to the old arm.
+path in step, and a body write records no `field_patch` event. Every `doc` write there holds
+`.codescout/checkout.lock` for the whole call. Typed events, links, params and citations keep old
+rows, made on demand (`append_entry` allocates from the file; in a linked worktree such a write
+forks the main checkout's row and `merge_worktree` folds it). `create` (a box `add`, `supersede`
+or `promote` calls it for the new entry) inserts that entry's old row until every checkout of its
+umbrellas has opted in; from then `reindex` and `create` make no rows (`create` with `augment`
+does) and doctor lists the row checks under `not_run`. `CODESCOUT_DERIVED_WRITES=0`, read once at
+server start (once per CLI process), sends `update`, `delete` and box writes back to the old arm,
+and rows are kept.
 
 ## Augmentation runtime details
 

@@ -65,6 +65,10 @@ doc(action="append_entry", id="<ledger-id>", id_prefix="R")
     "next_step": "… Add the section as `## R-42 — <title>` …" }
 ```
 
+`reserved_max` is the old arm's. On an opted-in checkout the answer carries `body_max` and
+`frontmatter_max` only: the reservation is the file's committed mark, written under the
+checkout write lock.
+
 The reservation is recorded inside the same transaction that reads the maximum, so a
 concurrent session observes it and gets `R-43`. That is what makes it safe to write the
 body in a **separate** call — and it is the property a bare "next free index" lookup does

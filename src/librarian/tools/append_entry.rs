@@ -3436,8 +3436,9 @@ mod taxonomy_recipes {
             .map_err(|e| format!("has frontmatter that does not parse ({e})"))
     }
 
-    /// Mirrors `allocate_entry_id`, the only reader of the declaration: the prose path refuses
-    /// an empty declared set, and one lacking the recipe's prefix.
+    /// Mirrors the declaration check of both allocators, `allocate_entry_id` and the derived arm's
+    /// `entry_alloc::allocate`, whose shared refusal is `refuse_undeclared_prefix`: the prose path
+    /// refuses an empty declared set, and one lacking the recipe's prefix.
     fn check_prose(root: &Path, r: &Recipe) -> Option<String> {
         let fm = match read_fm(&root.join(&r.target)) {
             Ok(fm) => fm,

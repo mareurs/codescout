@@ -432,13 +432,16 @@ On an opted-in checkout `update` and `delete` take `id` as a key and resolve it 
 index. They edit the file in the session's own checkout: from a linked worktree that is the
 worktree's file, and nothing forks (no shadow row, `worktree_fork` event or `worktree_of`
 link). Their only catalog write keeps an existing old row at that path in step (`delete` drops
-it with its cascade), and they record no `field_patch`. `create` (so a box `add`, `supersede` and `promote`), typed
-events, `params`, link rows and the typed actions still use the old catalog: `params`,
-`commit_refresh` and an entry-prefix claim apply in the main checkout to the document's existing
-row and are refused when it has none, and a worktree refuses them (run them in the main
-checkout). `delete` refuses an id whose file is gone.
+it with its cascade), and they record no `field_patch`. `delete` refuses an id whose file is gone.
+Every `doc` write there holds `.codescout/checkout.lock` for the whole call. Typed events, links,
+params and citations keep old rows, made on demand (`append_entry` allocates from the file; in a
+worktree such a write forks the main checkout's row and `merge_worktree` folds it). `update`'s
+`params`, `commit_refresh` and an entry-prefix claim apply in the main checkout to the document's
+existing row and are refused when it has none; a worktree refuses them. Once every checkout of
+its umbrellas has opted in, `reindex` and `create` make no rows (`create` with `augment` does)
+and doctor lists the row checks under `not_run`.
 `CODESCOUT_DERIVED_WRITES=0`, read once at server start (once per CLI process), sends all of
-this back to the old arm.
+this back to the old arm, and rows are kept.
 
 Box writes (`add`, `now`, `edit`, `close`, `supersede`, `reaffirm`, `promote`, `end`) also run
 from a linked worktree there, in its own folder, for an unbatched box only. A batched

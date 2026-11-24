@@ -651,17 +651,26 @@ catalog holds still goes to the old arm. `delete` refuses an id whose file is go
 The only write to the old catalog is the existing row whose path is the file's: `update`
 refreshes its status, title, owners, tags, hash and times, and `delete` removes it with its
 events, links and vectors. Neither creates a row, and in a worktree neither touches the main
-checkout's row. A body write records no `field_patch` event. `create` (so a box `add`, `supersede` and `promote`), typed
-events, `params`, link rows and the typed actions still write the old catalog. From a worktree,
-`params`, `commit_refresh` and an entry-prefix claim of `update` are refused; the main checkout
-applies them to the document's existing row and refuses when it has none.
+checkout's row. A body write records no `field_patch` event. Every `doc` write holds the
+checkout write lock, `.codescout/checkout.lock`, for the whole call.
+
+Typed events, links, `params` and citations keep old-catalog rows, made on demand; `append_entry`
+allocates its id from the file. A typed write in a linked worktree forks the main checkout's row
+and `merge_worktree` folds it. From a worktree, `params`, `commit_refresh` and an entry-prefix
+claim of `update` are refused; the main checkout applies them to the document's existing row and
+refuses when it has none.
+
+Once every checkout of a repository's umbrellas has opted in, its rows are not kept: `reindex`
+skips its old phase (`old_phase_skipped`), `create` writes no row unless `augment` is set, and
+`doctor` lists the row checks it did not run under `summary.not_run`.
 
 A box write from a linked worktree runs there, in the worktree's own folder, for a box that is
 not batched. A batched box is written only from the main checkout. An unbatched
 `commit: new-entries` add made in a worktree commits on the worktree's branch.
 
 `CODESCOUT_DERIVED_WRITES=0` in the environment of the server, read once when it starts (once
-per CLI process), sends `update`, `delete` and the box writes back to the old arm.
+per CLI process), sends `update`, `delete` and the box writes back to the old arm, and rows are
+kept.
 
 ## The CLI and `rel_path`
 
