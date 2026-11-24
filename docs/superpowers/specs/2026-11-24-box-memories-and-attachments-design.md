@@ -89,7 +89,7 @@ The operator chose A on 2026-11-24.
 
 - **Size.** No file is refused for its size, because the operator wants to commit a PDF when they choose. `check` notes (a note, not a finding) each file below `files/` over 5 MB, and names `--hidden` as the way to keep such a file out of git.
 - **Linked worktree (the operator, 2026-11-24).** A local file does not exist in a linked worktree, and git deletes it with the worktree. So an `--attach --hidden` in a linked worktree is refused, and the refusal prints the command to run in the main checkout. An attach without `--hidden` writes in the worktree and is committed on its branch, as every other box write there. Every verb then reads one root.
-- **A box without the kind.** `add --kind memory` on a box whose readme does not list `memory` adds `memory` to `entry_kinds` and `anchored_kinds`, and the status `kept: deferred` when the box has no status of class `deferred`. The answer names each line it added (Iron Law 6: the readme edit can be undone).
+- **A box without the kind.** `add --kind memory` on a box whose readme does not list `memory` adds `memory` to `entry_kinds` and `anchored_kinds`, and to `memory_kinds` when the box lists its own, and the status `kept: deferred` when the box has no status of class `deferred`. The answer names each line it added (Iron Law 6: the readme edit can be undone).
 - **First status.** A memory starts in the deferred status of its box, with `revisit_by` 90 days out, so it does not fill the hot view on the day it is written.
 
 ## Constraints

@@ -728,48 +728,105 @@ struct ReadmeSetup {
     rel: String,
     /// One line per change, as the answer says them.
     changes: Vec<String>,
+    /// The readme `extra` that puts the changed keys back.
+    undo: Value,
 }
 
 /// The readme `extra` that lets the box take `memory` ([`class_word`] names the classes), the one
 /// line of the answer for each change, and the schema as the readme will then read. `None` when the
 /// box declares the kind. `anchored_kinds` keeps every kind that held anchors: an empty list means
 /// `decision` only.
-fn memory_setup(schema: &CollectionSchema) -> Option<(Value, Vec<String>, CollectionSchema)> {
-    if schema.entry_kinds.iter().any(|k| k == "memory") {
-        return None;
-    }
+fn memory_setup(
+    schema: &CollectionSchema,
+    statuses_in_order: Option<Map<String, Value>>,
+) -> Option<MemorySetup> {
+    use crate::librarian::lifecycle::schema::StatusClass;
     let mut next = schema.clone();
     let mut extra = Map::new();
+    let mut undo = Map::new();
     let mut changes = Vec::new();
-    next.entry_kinds.push("memory".to_string());
-    extra.insert("entry_kinds".into(), json!(next.entry_kinds));
-    changes.push("added `memory` to entry_kinds".to_string());
-    if next.anchored_kinds.is_empty() && next.entry_kinds.iter().any(|k| k == "decision") {
-        next.anchored_kinds.push("decision".to_string());
+    if !schema.entry_kinds.iter().any(|k| k == "memory") {
+        undo.insert("entry_kinds".into(), json!(schema.entry_kinds));
+        next.entry_kinds.push("memory".to_string());
+        extra.insert("entry_kinds".into(), json!(next.entry_kinds));
+        changes.push("added `memory` to entry_kinds".to_string());
+        if next.anchored_kinds.is_empty() && next.entry_kinds.iter().any(|k| k == "decision") {
+            next.anchored_kinds.push("decision".to_string());
+        }
+        if !next.anchored_kinds.iter().any(|k| k == "memory") {
+            // An absent or empty list is restored by deleting the key (`null`).
+            undo.insert(
+                "anchored_kinds".into(),
+                if schema.anchored_kinds.is_empty() {
+                    Value::Null
+                } else {
+                    json!(schema.anchored_kinds)
+                },
+            );
+            next.anchored_kinds.push("memory".to_string());
+            extra.insert("anchored_kinds".into(), json!(next.anchored_kinds));
+            changes.push("added `memory` to anchored_kinds".to_string());
+        }
+        if !next.statuses.values().any(|c| *c == StatusClass::Deferred) {
+            // The door replaces a nested value whole: the map is sent in the order the readme has it.
+            let old = statuses_in_order.unwrap_or_else(|| {
+                next.statuses
+                    .iter()
+                    .map(|(name, class)| (name.clone(), json!(super::open::class_word(*class))))
+                    .collect()
+            });
+            undo.insert("statuses".into(), Value::Object(old.clone()));
+            let mut all = old;
+            all.insert("kept".to_string(), json!("deferred"));
+            next.statuses
+                .insert("kept".to_string(), StatusClass::Deferred);
+            extra.insert("statuses".into(), Value::Object(all));
+            changes.push("added the status `kept: deferred`".to_string());
+        }
     }
-    if !next.anchored_kinds.iter().any(|k| k == "memory") {
-        next.anchored_kinds.push("memory".to_string());
-        extra.insert("anchored_kinds".into(), json!(next.anchored_kinds));
-        changes.push("added `memory` to anchored_kinds".to_string());
+    // A box that lists its own memory kinds shows a memory only when `memory` is one of them.
+    if !next.memory_kinds.is_empty() && !next.memory_kinds.iter().any(|k| k == "memory") {
+        undo.insert("memory_kinds".into(), json!(schema.memory_kinds));
+        next.memory_kinds.push("memory".to_string());
+        extra.insert("memory_kinds".into(), json!(next.memory_kinds));
+        changes.push("added `memory` to memory_kinds".to_string());
     }
-    if !next
-        .statuses
-        .values()
-        .any(|c| *c == crate::librarian::lifecycle::schema::StatusClass::Deferred)
-    {
-        next.statuses.insert(
-            "kept".to_string(),
-            crate::librarian::lifecycle::schema::StatusClass::Deferred,
-        );
-        let all: Map<String, Value> = next
-            .statuses
-            .iter()
-            .map(|(name, class)| (name.clone(), json!(super::open::class_word(*class))))
-            .collect();
-        extra.insert("statuses".into(), Value::Object(all));
-        changes.push("added the status `kept: deferred`".to_string());
+    (!changes.is_empty()).then(|| MemorySetup {
+        extra: Value::Object(extra),
+        undo: Value::Object(undo),
+        changes,
+        next,
+    })
+}
+
+/// What [`memory_setup`] decided: the readme `extra` to write, the `extra` that puts the readme back,
+/// the answer line of each change and the schema as the readme will then read.
+struct MemorySetup {
+    extra: Value,
+    undo: Value,
+    changes: Vec<String>,
+    next: CollectionSchema,
+}
+
+/// The `statuses` of the readme at `root`/`dir` in the order the file has them.
+fn statuses_in_file_order(root: &Path, dir: &str) -> Option<Map<String, Value>> {
+    let text = std::fs::read_to_string(root.join(dir).join("readme.md")).ok()?;
+    let (fm, _) = crate::librarian::frontmatter::parse(&text).ok()?;
+    match fm?.extra.get("statuses")? {
+        Value::Object(map) => Some(map.clone()),
+        _ => None,
     }
-    Some((Value::Object(extra), changes, next))
+}
+
+/// `doc(update)` of the readme of the box `key`: each key of `extra` replaces its frontmatter value,
+/// a `null` deletes it.
+async fn update_readme(door: &dyn DocDoor, key: &str, extra: &Value) -> Result<Value> {
+    door.call(json!({
+        "action": "update",
+        "id": format!("[[{key}]]"),
+        "patch": {"extra": extra},
+    }))
+    .await
 }
 
 /// Make the box take `memory` when `entry` is one and the readme lacks the kind (written through
@@ -783,18 +840,15 @@ async fn set_up_memory(
     entry: &mut AddEntry,
 ) -> Result<Option<ReadmeSetup>, Refusal> {
     let mut setup = None;
-    if let Some((extra, changes, next)) = memory_setup(schema) {
-        door.call(json!({
-            "action": "update",
-            "id": format!("[[{key}]]"),
-            "patch": {"extra": extra},
-        }))
-        .await
-        .map_err(refusal_of)?;
-        *schema = next;
+    if let Some(m) = memory_setup(schema, statuses_in_file_order(door.root(), dir)) {
+        update_readme(door, key, &m.extra)
+            .await
+            .map_err(refusal_of)?;
+        *schema = m.next;
         setup = Some(ReadmeSetup {
             rel: format!("{dir}/readme.md"),
-            changes,
+            changes: m.changes,
+            undo: m.undo,
         });
     }
     if entry.status.is_none() {
@@ -884,7 +938,30 @@ async fn file(
     };
     let created = match filed {
         Ok(created) => created,
-        Err(e) => return refused(json, &refusal_of(e)),
+        Err(e) => {
+            let refusal = refusal_of(e);
+            // A refusal writes nothing: the readme goes back to what it was before the set-up.
+            if let Some(setup) = &readme_setup {
+                if let Err(why) = update_readme(door, key, &setup.undo).await {
+                    let mut out = refused(
+                        json,
+                        &Refusal {
+                            reason: format!(
+                                "{}; the readme {} keeps its changes ({}) because putting it back failed: {}",
+                                refusal.reason,
+                                setup.rel,
+                                setup.changes.join("; "),
+                                one_line(&why)
+                            ),
+                            hint: refusal.hint,
+                        },
+                    );
+                    out.code = 1;
+                    return out;
+                }
+            }
+            return refused(json, &refusal);
+        }
     };
     // The old catalog names the file by `abs_path`, the derived path of an opted-in checkout by its
     // git-root-relative `rel_path` only (E4c-2): `created_path` reads either.
@@ -1834,6 +1911,10 @@ mod tests {
         fail_update_of: Option<String>,
         /// Whether that refusal comes after the write, as a catalog failure of the real door does.
         fails_after_write: bool,
+        /// How many readme updates (`[[key]]`) are made, and how many are allowed before the rest is
+        /// refused (all, when `None`).
+        readme_updates: Mutex<usize>,
+        readme_budget: Option<usize>,
     }
     impl FakeDoor {
         pub(super) fn new(r: &Repo) -> FakeDoor {
@@ -1844,8 +1925,18 @@ mod tests {
                 archives: false,
                 fail_update_of: None,
                 fails_after_write: false,
+                readme_updates: Mutex::new(0),
+                readme_budget: None,
             }
         }
+        /// A door that makes `n` readme updates and refuses the ones after them.
+        pub(super) fn readme_budget(r: &Repo, n: usize) -> FakeDoor {
+            FakeDoor {
+                readme_budget: Some(n),
+                ..FakeDoor::new(r)
+            }
+        }
+
         /// A door that refuses every `update` of the file `rel` (a path under the root) and does what
         /// [`FakeDoor::new`] does for the rest.
         pub(super) fn failing_update_of(r: &Repo, rel: &str) -> FakeDoor {
@@ -1929,9 +2020,26 @@ mod tests {
             let (head, body) = FakeDoor::split(&text);
             let head = head.strip_suffix("---\n").unwrap();
             let mut lines: Vec<String> = head.lines().map(str::to_string).collect();
+            let done = {
+                let mut n = self.readme_updates.lock().unwrap();
+                *n += 1;
+                *n
+            };
+            if self.readme_budget.is_some_and(|budget| done > budget) {
+                return Err(RecoverableError::new("the readme is read-only today").into());
+            }
             for (name, value) in extra.as_object().expect("an extra object") {
-                lines.retain(|l| !l.starts_with(&format!("{name}:")));
-                lines.push(format!("{name}: {value}"));
+                let at = lines
+                    .iter()
+                    .position(|l| l.starts_with(&format!("{name}:")));
+                match (at, value.is_null()) {
+                    (Some(i), true) => {
+                        lines.remove(i);
+                    }
+                    (Some(i), false) => lines[i] = format!("{name}: {value}"),
+                    (None, true) => {}
+                    (None, false) => lines.push(format!("{name}: {value}")),
+                }
             }
             std::fs::write(&path, format!("{}\n---\n{body}", lines.join("\n"))).unwrap();
             Ok(json!({"id": key}))
@@ -2778,6 +2886,144 @@ mod tests {
             !git(r.path(), &["status", "--porcelain", "--", K_README]).is_empty(),
             "the readme change is left uncommitted"
         );
+    }
+
+    /// The box `k` as the door writes a readme: JSON flow values, statuses in a non-alphabetical order.
+    const JSON_README: &str = "---\ntitle: K\nentry_kinds: [\"finding\",\"decision\"]\nstatuses: {\"open\":\"open\",\"zeta\":\"blocked\",\"done\":\"terminal\"}\ninitial_status: open\ncommit: new-entries\n---\nThe readme body.\n";
+
+    #[tokio::test]
+    async fn a_refused_add_of_a_memory_leaves_the_readme_as_it_was() {
+        let r = box_k(&["finding"], true);
+        r.write(K_README, JSON_README);
+        entry(&r, "2026-11-01-same", "Same", "open", false);
+        committed(&r);
+        let before = std::fs::read(r.path().join(K_README)).unwrap();
+        let door = FakeDoor::new(&r);
+        let (out, notes) = add_through(
+            &door,
+            &["--kind", "memory", "--title", "Same", "--text", "body", "-"],
+            "b\n",
+            false,
+        )
+        .await;
+        assert_eq!(out.code, 2, "{out:?} {notes}");
+        assert!(
+            out.stdout.contains("already has this title"),
+            "{}",
+            out.stdout
+        );
+        assert_eq!(
+            std::fs::read(r.path().join(K_README)).unwrap(),
+            before,
+            "nothing is written"
+        );
+        assert_eq!(
+            *door.readme_updates.lock().unwrap(),
+            2,
+            "the set-up and its undo"
+        );
+    }
+
+    #[tokio::test]
+    async fn a_refused_add_whose_readme_cannot_be_put_back_exits_1_and_names_the_change() {
+        let r = box_k(&["finding"], true);
+        r.write(K_README, JSON_README);
+        entry(&r, "2026-11-01-same", "Same", "open", false);
+        committed(&r);
+        let door = FakeDoor::readme_budget(&r, 1);
+        let (out, notes) = add_through(
+            &door,
+            &["--kind", "memory", "--title", "Same", "--text", "body", "-"],
+            "b\n",
+            false,
+        )
+        .await;
+        assert_eq!(out.code, 1, "{out:?} {notes}");
+        assert!(out.stdout.contains(K_README), "{}", out.stdout);
+        assert!(
+            out.stdout.contains("added `memory` to entry_kinds"),
+            "{}",
+            out.stdout
+        );
+        assert!(
+            out.stdout.contains("already has this title"),
+            "{}",
+            out.stdout
+        );
+    }
+
+    #[tokio::test]
+    async fn the_added_status_keeps_the_order_of_the_statuses_the_readme_has() {
+        let r = box_k(&["finding"], true);
+        r.write(K_README, JSON_README);
+        committed(&r);
+        let door = FakeDoor::new(&r);
+        let (out, notes) = add_through(
+            &door,
+            &[
+                "--kind",
+                "memory",
+                "--title",
+                "Cache policy",
+                "--text",
+                "body",
+                "-",
+            ],
+            "b\n",
+            false,
+        )
+        .await;
+        assert_eq!(out.code, 0, "{out:?} {notes}");
+        let readme = std::fs::read_to_string(r.path().join(K_README)).unwrap();
+        assert!(
+            readme.contains(
+                "statuses: {\"open\":\"open\",\"zeta\":\"blocked\",\"done\":\"terminal\",\"kept\":\"deferred\"}\n"
+            ),
+            "{readme}"
+        );
+    }
+
+    #[tokio::test]
+    async fn add_of_kind_memory_to_a_box_with_memory_kinds_lists_memory_among_them() {
+        let r = box_k(&["law", "gotcha"], false);
+        r.write(
+            K_README,
+            "---\ntitle: K\nentry_kinds: [law, gotcha]\nmemory_kinds: [law, gotcha]\nstatuses: {new: open, in-force: deferred, done: terminal}\ninitial_status: new\n---\nBody.\n",
+        );
+        committed(&r);
+        let door = FakeDoor::new(&r);
+        let (out, notes) = add_through(
+            &door,
+            &[
+                "--kind",
+                "memory",
+                "--title",
+                "Cache policy",
+                "--text",
+                "body",
+                "-",
+            ],
+            "b\n",
+            false,
+        )
+        .await;
+        assert_eq!(out.code, 0, "{out:?} {notes}");
+        let readme = std::fs::read_to_string(r.path().join(K_README)).unwrap();
+        assert!(
+            readme.contains("memory_kinds: [\"law\",\"gotcha\",\"memory\"]"),
+            "{readme}"
+        );
+        assert_eq!(
+            out.stdout.matches("added `memory` to memory_kinds").count(),
+            1,
+            "{}",
+            out.stdout
+        );
+        let today = chrono::NaiveDate::from_ymd_opt(2026, 11, 24).unwrap();
+        let view = super::super::open::open_box(r.path(), "k", today, false)
+            .unwrap()
+            .stdout;
+        assert!(view.contains("memories (1):\n  - Cache policy\n"), "{view}");
     }
 
     #[tokio::test]
