@@ -3,7 +3,7 @@
   "derived": "2026-09-02, entries verified present by `grep -nP \"^#{2,4}\\\\s+<TOKEN>\\\\s+[\\u2014\\u2013-]\" <file>`; each target line sits after the file's first heading.",
   "cases": [
     {"id": "AE-1", "query": "choosing where a gate lives by how fast it reports",
-     "expect_entry": "W-81", "expect_path": "docs/trackers/bug-fix-session-log.md"},
+     "expect_entry": "W-81", "expect_path": "docs/trackers/archive/bug-fix-session-log.md"},
     {"id": "AE-2", "query": "the parameter your own context supplies for free",
      "expect_entry": "OB-1", "expect_path": "docs/trackers/observer-blindness.md"},
     {"id": "AE-3", "query": "no Git for Windows means no commands at all",

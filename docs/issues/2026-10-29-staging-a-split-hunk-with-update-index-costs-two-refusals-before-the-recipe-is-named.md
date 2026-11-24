@@ -18,7 +18,7 @@ A session that must commit only its own hunks of a file a peer is also editing c
 The staged hunk is mine, but the stage log stamps it `-`, which reads as foreign to everyone. Authorship of staged content cannot be recovered after the fact, so the guard infers it from the recorder's list of staging commands. That is the trait of `cluster/authorship-unrecoverable-after-the-fact`. It differs from `43a50b8d8af976be` in what is broken: the attribution rule works as designed, and the fault is the route a session takes through the refusals.
 
 ## Symptom (Effect)
-Measured 2026-10-29, session `cee8fc8d`, committing my F-201 entry from `docs/trackers/bug-fix-session-log.md`. A peer had uncommitted F-198, F-199 and F-200 entries in the same file. In order:
+Measured 2026-10-29, session `cee8fc8d`, committing my F-201 entry from `docs/trackers/archive/bug-fix-session-log.md`. A peer had uncommitted F-198, F-199 and F-200 entries in the same file. In order:
 
 1. Staged a version holding only my hunks: `git update-index --cacheinfo 100644,<blob>,<path>`. `git diff --cached --name-only` showed only my path.
 2. `git commit -m ...` was refused: `Refusing a bare commit: the index holds paths staged by another session.` The staged-by row read `(unrecorded)`, and the hint read `git commit -- <your paths>   # <- none of the staged paths look like yours`. The same refusal names `scripts/commit-mine.sh` as the fallback.

@@ -59,7 +59,7 @@ pub struct EntrySection {
 /// may be followed only by whitespace; a backtick fence's info string may not
 /// contain a backtick) but a bare toggle does not know to reject. That shape is not
 /// hypothetical: it appears in this repo's own
-/// `docs/trackers/bug-fix-session-log.md:2909` (a four-backtick run wrapping a
+/// `docs/trackers/archive/bug-fix-session-log.md:2909` (a four-backtick run wrapping a
 /// three-backtick block, the fixture behind
 /// `docs/issues/archive/2026-08-11-artifact-nested-fence-closes-outer-fence.md`), and
 /// a bare toggle desyncs there, silently dropping every definition for the rest of
@@ -1502,7 +1502,7 @@ body
 
     #[test]
     fn entry_sections_handle_unbalanced_nested_fence_like_extract_does() {
-        // The exact shape from docs/trackers/bug-fix-session-log.md:2909 (a
+        // The exact shape from docs/trackers/archive/bug-fix-session-log.md:2909 (a
         // four-backtick run wrapping a three-backtick block) — the regression
         // fixture for docs/issues/archive/2026-08-11-artifact-nested-fence-closes-outer-fence.md.
         // A bare `starts_with("```")` parity toggle desyncs on the embedded

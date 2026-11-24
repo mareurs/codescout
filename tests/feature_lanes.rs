@@ -633,7 +633,7 @@ fn the_verb_split_still_separates_the_live_lanes() {
 /// **entirely**: `ToolContext` grew a field, `tests/e2e/harness.rs` never got it, and
 /// `cargo test` stayed green throughout, because nothing builds a feature-gated target
 /// that no lane names. Found by accident on 2026-08-26, not by any gate.
-/// `docs/trackers/bug-fix-session-log.md` F-62.
+/// `docs/trackers/archive/bug-fix-session-log.md` F-62.
 #[test]
 fn every_exempt_feature_is_still_compiled_somewhere() {
     let features = declared_features();

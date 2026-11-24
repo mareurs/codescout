@@ -755,7 +755,7 @@ jobs:
       # Re-skipping them would hand back coverage someone argued for; giving the lane a
       # shell keeps it. It also matters for signal, not just count: locally this gap was
       # hiding a real Windows defect behind 8 environmental failures until the shell was
-      # supplied (W-59, docs/trackers/bug-fix-session-log.md).
+      # supplied (W-59, docs/trackers/archive/bug-fix-session-log.md).
       #
       # OUTCOME (run 32961510592): 7 of the 8 pass. The 8th is skipped below for a
       # different, measured reason — see the heredoc entry in the skip list.
@@ -945,7 +945,7 @@ jobs:
       # second LOOKED like a missing progressive-disclosure hint until its assertion was taught
       # to print the envelope. In both cases the real answer was the same timeout, and in both
       # cases the bare assertion had been hiding it. (W-60,
-      # docs/trackers/bug-fix-session-log.md)
+      # docs/trackers/archive/bug-fix-session-log.md)
       #
       # Un-skip protocol — BOTH PASSES DONE, and keeping the two-pass shape is the record
       # worth preserving rather than the outcome.
@@ -1164,7 +1164,7 @@ jobs:
   # so it downloads nothing and starts no wine. It checks the checksum refusal, the
   # idempotence of a second `setup`, and that an edited manifest or another wine version
   # builds a NEW profile. A suite that no job runs is decoration
-  # (docs/trackers/bug-fix-session-log.md W-156).
+  # (docs/trackers/archive/bug-fix-session-log.md W-156).
   #
   # Needs bash, flock (util-linux) and sha256sum (coreutils), all on ubuntu-latest. The
   # script's `need 7z` check is met by the suite's fake `7z`. The first CI run (41438665030)

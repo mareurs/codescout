@@ -215,7 +215,7 @@ as its own call per step 5, is what converts the trap into the tool. The two for
 swapped places — what changed is that the index is now a snapshot you constructed rather than
 one that accumulated.
 
-Measured 2026-09-15 on `docs/trackers/bug-fix-session-log.md`, the second known hot file after
+Measured 2026-09-15 on `docs/trackers/archive/bug-fix-session-log.md`, the second known hot file after
 `issue-clusters.md`. Two sessions held one file: an 11-row index backfill plus four rewritten
 prescriptive blocks, and a `## W-140` `REFUSED` block plus its reconciled index row. Split this
 way they landed as `84efa618` (68 insertions / 13 deletions) and `9b251426` (38 / 3). Neither

@@ -111,7 +111,7 @@ WHAT EACH PREDICATE LITERALLY COUNTS
 THE FENCE RULE, AND ITS SELF-CHECK
 ==================================
 `def_re`'s heading scan must skip fenced code. A naive ``` toggle desyncs on this repo's
-own `docs/trackers/bug-fix-session-log.md`, where a four-backtick run wraps a three-
+own `docs/trackers/archive/bug-fix-session-log.md`, where a four-backtick run wraps a three-
 backtick block: the toggle closes the outer fence early and every heading after it turns
 into a phantom definition or vanishes. The correct rule is CommonMark's, ported from
 `src/util/markdown_fence.rs` -- a closer must match the opening CHARACTER, be at least as
@@ -639,7 +639,7 @@ def fence_self_check(tree: Tree, pairs: list[Pair]) -> dict:
     """Run BOTH fence rules over the ledger corpus and report where they disagree.
 
     Reported as a FAILURE when they agree everywhere. The disagreeing fixture is
-    in-tree (`docs/trackers/bug-fix-session-log.md` carries a four-backtick run wrapping
+    in-tree (`docs/trackers/archive/bug-fix-session-log.md` carries a four-backtick run wrapping
     a three-backtick block), so agreement means either the fixture went away or the
     CommonMark port regressed into a toggle — and a silent regression is precisely what
     this exists to make visible. The fixture's line is located rather than hardcoded: it

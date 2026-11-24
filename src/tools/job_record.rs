@@ -20,7 +20,7 @@
 //! `sweep_stale` removes an owner sidecar whose record is already gone once it is
 //! `RECORD_MAX_AGE` old.
 //!
-//! docs/trackers/bug-fix-session-log.md F-201;
+//! docs/trackers/archive/bug-fix-session-log.md F-201;
 //! docs/superpowers/specs/2026-10-29-background-job-wake-design.md
 
 use std::collections::HashSet;

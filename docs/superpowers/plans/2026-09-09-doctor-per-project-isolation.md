@@ -32,7 +32,7 @@ topic: doctor per-project isolation
 - **All work on `experiments`.** `master` is protected. Never commit in-progress work to `master`.
 - **Ruling 17 is invariant:** the reported worklist narrows, the `*_scoped_by_project` and `outside_roots_by_project` metrics stay global at every scope. A metric that shrinks when the worklist does is the false negative this plan must not introduce.
 - **Every commit message ends with:** `Co-Authored-By: Claude Opus 5 (1M context) <noreply@anthropic.com>`
-- **Cite `F-125` / `W-117`** (`docs/trackers/bug-fix-session-log.md`) in commit messages that close part of this, and the bug id `33e740960f758b6d`.
+- **Cite `F-125` / `W-117`** (`docs/trackers/archive/bug-fix-session-log.md`) in commit messages that close part of this, and the bug id `33e740960f758b6d`.
 - **Wire strings are public vocabulary.** Check names (`"terminal_status_with_caveat"`, …) are pinned beside their enum variants on purpose and named in prose across `docs/`. Never derive one from an identifier; never rename one in this plan.
 
 ---

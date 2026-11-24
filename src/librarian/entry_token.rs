@@ -17,7 +17,7 @@
 //! missed that a closer must be followed by nothing but whitespace, and that
 //! a backtick fence's info string may not contain a backtick. Both gaps are
 //! real in this corpus, not hypothetical — see the regression test below,
-//! reproducing `docs/trackers/bug-fix-session-log.md:3002-3004`, where a
+//! reproducing `docs/trackers/archive/bug-fix-session-log.md:3002-3004`, where a
 //! nested-fence example with trailing content on its "closer" line wrongly
 //! closed the outer fence and then desynced state for 120 real entry
 //! headings after it (measured via a grep-vs-parser agreement check on the
@@ -279,7 +279,7 @@ mod tests {
 
     #[test]
     fn a_nested_fence_with_trailing_content_does_not_close_the_outer_fence() {
-        // Reproduces docs/trackers/bug-fix-session-log.md:3002-3004 verbatim in
+        // Reproduces docs/trackers/archive/bug-fix-session-log.md:3002-3004 verbatim in
         // shape: a real corpus line, sitting inside an already-open fence,
         // undercounted 120 real entries by prematurely closing it. LOAD-BEARING:
         // line 4's leading run (4 backticks) is >= the opener's run (3), which is

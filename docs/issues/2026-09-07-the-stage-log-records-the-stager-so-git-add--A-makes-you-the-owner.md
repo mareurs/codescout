@@ -86,7 +86,7 @@ when a sweep is tempting.
 
 The title names `git add -A`, so a reader takes the **narrow** form as the safe one. It is not.
 
-`e5691fad-9f78-4cd1-ad14-edfdd1fee41f` ran `git add docs/trackers/bug-fix-session-log.md` — one
+`e5691fad-9f78-4cd1-ad14-edfdd1fee41f` ran `git add docs/trackers/archive/bug-fix-session-log.md` — one
 explicit path, no `-A`, no directory pathspec, the narrowest form
 `docs/conventions/shared-checkout-commit-sequence.md` prescribes — and staged `F-168` and
 `F-170`, neither theirs, alongside their own `F-169` / `F-171`. Both guards passed, verified at
@@ -142,7 +142,7 @@ has; a stricter predicate over a wrong relation produces false refusals without 
 
 **Direction 2 and 3's obvious source is too slow for the recorder.** `bundled/file-provenance.py --help` alone exceeded 30 s and timed out when I ran it (measured once, cause not investigated), and the companion hook's own advisory quotes about 7 s per file. Either is far over what a post-index hook can pay, because that hook fires on every index change.
 
-**A cheaper write-side record already exists.** `usage.db`'s `tool_calls` carries `cc_session_id`, `tool_name`, `input_json`, `called_at` and `effect_class` for every MCP call. An id-bounded lookup of the last writers of `docs/trackers/bug-fix-session-log.md` (`WHERE id > max(id)-30000 AND tool_name IN ('edit_file','edit_code','create_file','doc') AND input_json LIKE '%<path>%' ORDER BY id DESC LIMIT 6`) took 6 ms and returned three sessions in order. So a hook could ask "did a session other than the stager write this path through a codescout tool?" at a cost it can afford.
+**A cheaper write-side record already exists.** `usage.db`'s `tool_calls` carries `cc_session_id`, `tool_name`, `input_json`, `called_at` and `effect_class` for every MCP call. An id-bounded lookup of the last writers of `docs/trackers/archive/bug-fix-session-log.md` (`WHERE id > max(id)-30000 AND tool_name IN ('edit_file','edit_code','create_file','doc') AND input_json LIKE '%<path>%' ORDER BY id DESC LIMIT 6`) took 6 ms and returned three sessions in order. So a hook could ask "did a session other than the stager write this path through a codescout tool?" at a cost it can afford.
 
 **What that lookup cannot see, each a limit on any fix built on it:**
 
@@ -161,7 +161,7 @@ has; a stricter predicate over a wrong relation produces false refusals without 
 
 `scripts/post-index-change-stage-log.sh` gained `foreign_writer` (`3dea3b88`). On the `named` route only, it asks `usage.db` whether a session other than the stager has a live write to the path through a codescout tool and the stager has none. If so, the row's owner is **that session** and its route is `named-foreign`. `scripts/pre-commit-foreign-index.sh` needed no new decision, since an owner that is not you is already refused with the live/not-live lookup; it gained one paragraph saying the attribution is by write, not by staging. It fails open: any failure to read the record returns the old `named` claim.
 
-**Correction, 2026-10-01, after checking the first version against live data.** The first live check reported that `docs/trackers/bug-fix-session-log.md` stayed `named` and blamed writes "the record does not see" (shell or CLI). **That explanation was wrong.** The call log held the peer's `doc(append_entry)` rows for that file throughout (session `2e3f6b65`, 11:53 UTC, the entries `F-189` and `W-150`). The lookup missed them because of its **time bound**: it counted writes since the path's last commit, but a commit takes whatever blob it was handed, and another session's commit of that file at 12:19 UTC did not contain the peer's entries, which were still uncommitted. Three defects were found and fixed in `dd7b1590`:
+**Correction, 2026-10-01, after checking the first version against live data.** The first live check reported that `docs/trackers/archive/bug-fix-session-log.md` stayed `named` and blamed writes "the record does not see" (shell or CLI). **That explanation was wrong.** The call log held the peer's `doc(append_entry)` rows for that file throughout (session `2e3f6b65`, 11:53 UTC, the entries `F-189` and `W-150`). The lookup missed them because of its **time bound**: it counted writes since the path's last commit, but a commit takes whatever blob it was handed, and another session's commit of that file at 12:19 UTC did not contain the peer's entries, which were still uncommitted. Three defects were found and fixed in `dd7b1590`:
 
 1. **Liveness.** A write is live until its **own writer** commits the path after it (the `Session-Id` trailer of each commit, newest per session), and nobody else's commit clears it. The lookback is three days: a write that nobody commits under its writer's own id stays live until the window ends, and a long window would name a stale session. Replayed read-only against the real log, the rule names `2e3f6b65` and not `a520c25a`, whose own commit cleared its writes.
 2. **Substring matching.** The first version matched the `"path":"x"` text anywhere in a call, so an edit whose body merely quoted a path (a bug file about this lookup does) was named as that path's writer. Keys are now read as JSON (`json_extract` of the top-level `path`, `id`, `action`), guarded by `json_valid` inside a `CASE` because SQLite raises on the first malformed row it evaluates.

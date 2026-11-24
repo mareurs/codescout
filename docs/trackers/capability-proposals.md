@@ -425,7 +425,7 @@ build/test/clippy. Those are genuine long work, not hand-rolled waiting — but 
 > (`src/librarian/catalog/augmentation.rs`).
 >
 > Confirmed by use, not only by reading: F-63, W-52 and W-53 in
-> `docs/trackers/bug-fix-session-log.md` were each written by one `append_entry` call
+> `docs/trackers/archive/bug-fix-session-log.md` were each written by one `append_entry` call
 > that allocated the id and wrote a conformant heading in the same write.
 >
 > Found by `librarian(action="doctor")`'s `entry_conditional_past_due`, which is CAP-7's

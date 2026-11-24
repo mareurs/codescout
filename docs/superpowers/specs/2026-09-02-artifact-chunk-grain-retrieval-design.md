@@ -56,7 +56,7 @@ codescout runs **two** vector indexes over the same markdown:
 | served to | `artifact(find, semantic=)`, `librarian(context, topic=)` | `semantic_search` |
 
 `semantic_search` is **not affected**. Probed 2026-09-02 by running both paths
-against a phrase at line 7814 of `docs/trackers/bug-fix-session-log.md`:
+against a phrase at line 7814 of `docs/trackers/archive/bug-fix-session-log.md`:
 `semantic_search(mode="full")` returned it ranked 2nd and 3rd;
 `artifact(find, semantic=)` did not return the file at all.
 

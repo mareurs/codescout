@@ -778,7 +778,7 @@ closing the bug class."
 
 **Source:** `src/tools/symbol/edit_code.rs` (`do_insert`/`do_remove`/`do_replace`);
 `docs/issues/archive/2026-06-05-edit-code-insert-after-last-python-method.md`; W-9 in
-`docs/trackers/bug-fix-session-log.md`.
+`docs/trackers/archive/bug-fix-session-log.md`.
 
 ---
 ## R-18 — Scout a classifier's actual return type AND domain coverage before keying a feature off it
@@ -1012,7 +1012,7 @@ failing internal call on the real file and print its actual inputs. Extends R-5
 line to a tool's *self-diagnosis*: the error string is the least-trustworthy witness
 when a cheaper read already disagrees with it.
 
-**Verdict:** hit. Cited as W-17 / F-23 in `docs/trackers/bug-fix-session-log.md`; root
+**Verdict:** hit. Cited as W-17 / F-23 in `docs/trackers/archive/bug-fix-session-log.md`; root
 cause + fix in `docs/issues/archive/2026-06-16-kotlin-edit-code-annotation-line-gap.md`.
 Promote-when: a 3rd instance where a tool diagnostic misdirects and an empirical dump
 of the internal call corrects it → distill into codescout memory `reconnaissance`.
@@ -2044,7 +2044,7 @@ literally did.
   the thing *differently in kind*, not just differently in name.
 
 **Evidence:** `experiments:450880c7`. W-42 in
-`docs/trackers/bug-fix-session-log.md`.
+`docs/trackers/archive/bug-fix-session-log.md`.
 
 **Verdict:** hit — promoted-when a second "abstract across variants" request is
 answered by finding the existing dispatch. At two datapoints this belongs in
@@ -2095,7 +2095,7 @@ across the group — the decisive third copy is the one the instrument did not
 nominate. Both steps are cheap; step 2 is what turned this from a falsified
 hypothesis into a filed defect.
 
-**Evidence:** `docs/trackers/bug-fix-session-log.md` W-43 (full narrative and
+**Evidence:** `docs/trackers/archive/bug-fix-session-log.md` W-43 (full narrative and
 counterfactual); `docs/issues/archive/2026-08-15-context-scope-all-crosses-umbrella-boundary.md`
 (the defect); `docs/trackers/archive/structural-debt-refactor.md` SD-3 → SD-10.
 
@@ -2220,7 +2220,7 @@ have edited this session: (1) run a probe that can only succeed on the new build
 unknown noise, never as a count; (3) if the claim depends on configuration,
 resolve it from what the *server* loads, not from your shell.
 
-**Evidence:** `docs/trackers/bug-fix-session-log.md` W-41 (live-verify after every
+**Evidence:** `docs/trackers/archive/bug-fix-session-log.md` W-41 (live-verify after every
 rebuild) is the parent rule; this is the sharper form — *verify the build, not
 just the behaviour*. W-44 is the sibling failure at population grain rather than
 build grain.

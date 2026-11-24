@@ -43,7 +43,7 @@ message, which is current and correct.
    codescout's `docs/issues/2026-08-31-...`".
 4. `doc(action="get", id="e421be689a23ae2a")` — the headings run to `## Instance 14`.
 
-Observed 2026-09-14 in this session, on `docs/trackers/bug-fix-session-log.md`.
+Observed 2026-09-14 in this session, on `docs/trackers/archive/bug-fix-session-log.md`.
 
 ## Environment
 

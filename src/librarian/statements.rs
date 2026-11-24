@@ -628,7 +628,7 @@ mod tests {
     }
 
     /// The bytes the bug was filed on, verbatim from
-    /// `docs/trackers/bug-fix-session-log.md:5114-5116` (`W-57`).
+    /// `docs/trackers/archive/bug-fix-session-log.md:5114-5116` (`W-57`).
     ///
     /// **Load-bearing, and it corrects the synthetic fixture above:** this
     /// declaration wraps across three lines at **column 0**, not with a hanging

@@ -175,7 +175,7 @@ fn emit_prompt_surfaces() {
 /// this function is intentionally copy-pasted. Any change to surface-marker
 /// parsing (e.g. CRLF tolerance — see commits af64c737, c83b5544 of the
 /// CI rehab session) must be applied to both copies. F-12 in
-/// `docs/trackers/bug-fix-session-log.md` captures the cost of missing this.
+/// `docs/trackers/archive/bug-fix-session-log.md` captures the cost of missing this.
 fn extract_surface<'a>(source: &'a str, surface: &str) -> Option<&'a str> {
     let open = format!("<!-- @surface {surface} -->");
     let marker_end = source.find(&open)? + open.len();

@@ -558,7 +558,7 @@ pub async fn fetch_validated_symbol(
             // diagnoses as staleness and the retry loop can recover from. Running
             // any range logic before it would surface a misleading range error
             // ahead of the staleness path. Ordering position first keeps BUG-041's
-            // diagnosis intact. See docs/trackers/bug-fix-session-log.md F-26.
+            // diagnosis intact. See docs/trackers/archive/bug-fix-session-log.md F-26.
             validate_symbol_position(&sym, &lines)?;
             // Position is confirmed, so a too-small `end_line` is a TRUNCATED LSP
             // range, not staleness — retrying cannot fix it (fb330855: rust-analyzer

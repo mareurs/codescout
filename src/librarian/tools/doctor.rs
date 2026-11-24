@@ -10068,7 +10068,7 @@ mod tests {
     /// **The control runs FIRST and is the half that makes the positive reading mean
     /// anything.** A check that always fires produces the same second assertion as one that
     /// works; only the freshly-migrated catalog returning empty separates them. That ordering
-    /// is deliberate — `docs/trackers/bug-fix-session-log.md:W-139`.
+    /// is deliberate — `docs/trackers/archive/bug-fix-session-log.md:W-139`.
     #[test]
     fn a_resurrected_retired_object_is_reported_and_a_clean_catalog_is_not() {
         let cat = Catalog::open_in_memory().unwrap();

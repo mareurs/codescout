@@ -131,12 +131,12 @@ tags:
 
 **Files:**
 - Modify: `docs/issues/archive/2026-10-14-new-project-setup-does-not-configure-the-librarian.md` (through `doc`, not by hand)
-- Modify: `docs/trackers/bug-fix-session-log.md` (through `doc`): F-195 status
+- Modify: `docs/trackers/archive/bug-fix-session-log.md` (through `doc`): F-195 status
 
 **Interfaces:** consumes the three commits above.
 
 - [ ] **Step 1: Run `./scripts/gate.sh`.** Expected: green. Report any red with its output; do not claim green otherwise.
 - [ ] **Step 2: Run the mutation probe on the new decisions** (`./scripts/mutation-probe.sh`, `docs/PROBES.md`): flipping `should_init_default_workspace` to always true, and making a non-`AlreadyExists` creation error return `Err` instead of the in-memory default, must each fail a test from Task 2. Record what the probe reports.
 - [ ] **Step 3: Update the issue** with `doc(action="update", id="ae511945b43ba0c8", ...)`: `Fix` (what changed, with `path:line`), `Tests added` (the test names above), the Step 9 measurements, status `fixed`, `closed: <date>`. Record the fix SHA labelled `experiments` and its patch-id (`git show <sha> | git patch-id --stable`) for each of the three commits.
-- [ ] **Step 4: Set F-195 to `fixed-verified`** in the tracker's Index row through `doc(action="update", id="2dd9d90bc83f9f49", patch={body_edits: [...]})`.
+- [ ] **Step 4: Set F-195 to `fixed-verified`** in the tracker's Index row through `doc(action="update", id="5390b8f9d812d613", patch={body_edits: [...]})`.
 - [ ] **Step 5: Archive the issue** with `doc(action="move", id=..., new_rel_path="docs/issues/archive/2026-10-14-new-project-setup-does-not-configure-the-librarian.md")`. Stage both halves, old and new path. Then commit the record.
