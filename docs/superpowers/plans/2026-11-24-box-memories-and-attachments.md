@@ -40,6 +40,7 @@
 **Files:**
 - Modify: `src/librarian/lifecycle/layout.rs` (`place`, L108-143; new constants beside `ARCHIVE_DIR`, L14)
 - Modify: `src/librarian/lifecycle/scan.rs` (`list_paths`, L129-157)
+- Modify: `src/cli/key_gate.rs` (`list_md_in_index`, L163: the pre-commit key gate lists the whole index, so a committed `files/<k>/readme.md` would take a key there; drop the paths for which `entry_files_of` is `Some`, and add a test beside the gate's others)
 - Modify: each of these listings that feeds a key or the index: `src/librarian/identity/census.rs`, `src/librarian/derived/reader.rs`, `src/librarian/lifecycle/table.rs`, `src/librarian/lifecycle/anchor.rs`, `src/librarian/lifecycle/timeline/load.rs`, `src/librarian/frontmatter.rs`, `src/librarian/tools/delete.rs` (each has one `"ls-files"` call; read each and apply the filter where its result reaches `key_of`, the catalog or the derived index; say in the commit message which ones did not need it and why)
 - Test: in-module tests of `layout.rs`, `tree.rs`, `scan.rs`, `census.rs`
 
