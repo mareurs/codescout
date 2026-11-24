@@ -5,9 +5,10 @@
 //! loads the rows under the repository, plans `HEAD`, checks that the catalog did not change while
 //! it was read, and prints the report. It writes nothing: not to the old catalog, not to the
 //! repository, not to a report file. `export` does the same, then (in D-R8 and D-R30's order)
-//! refuses when the new catalog (`.codescout/derived.db` in the checkout) exists or the project
-//! write lock is held, re-checks the old catalog, applies the plan to the working tree
-//! (`librarian::cutover::apply`), and keeps the report beside the old catalog. `build` writes the
+//! refuses when the new catalog (`.codescout/derived.db` in the checkout) is a link, a directory
+//! or a tracked file, or the project write lock is held, re-checks the old catalog, deletes a stale
+//! new catalog and its side files (a cache that `build` makes again), applies the plan to the
+//! working tree (`librarian::cutover::apply`), and keeps the report beside the old catalog. `build` writes the
 //! new catalog from `HEAD`, in the git root of the checkout it runs in; it refuses a link, a
 //! tracked file, a hard link (on Unix), or a repository that does not ignore the file (E1-R1 to
 //! E1-R4, E1-R12). See `librarian::cutover` for the three subcommands and the rules every one of
@@ -37,7 +38,7 @@ use crate::librarian::derived::diff::{
     file_stamp, open_old_immutable, side_files_present, NoOldRowsUnderRoot, RootMap,
 };
 use crate::librarian::derived::guard::{
-    open_refusal, refuse_unless_ignored, refuse_unsafe_catalog_path,
+    open_refusal, refuse_unless_ignored, refuse_unsafe_catalog_path, CATALOG_NAMES,
 };
 use crate::librarian::derived::old_catalog::resolve_old_catalog;
 use crate::librarian::derived::scan::open_commit;
@@ -55,7 +56,8 @@ pub enum CutoverAction {
     /// Dry run: print what the cutover would move and what it could not, and write nothing.
     Plan(CommonArgs),
     /// Write the plan into the working tree, one atomic write per file, and keep the report
-    /// beside the old catalog. Never commits.
+    /// beside the old catalog. Never commits. Deletes a stale `.codescout/derived.db` and its side
+    /// files (`build` makes it again); a link, a directory or a tracked file there is refused.
     Export(CommonArgs),
     /// Build the new catalog (`.codescout/derived.db` in this checkout, git-ignored) from `HEAD`.
     /// Refuses while a plan of `HEAD` would still change a file: run `export` and commit first.
@@ -248,6 +250,10 @@ fn one_line(e: &anyhow::Error) -> String {
         .join(" ")
 }
 
+/// The first line of an `export` report that deleted a stale new catalog.
+const DERIVED_DELETED: &str = "deleted .codescout/derived.db: a cache that the build rebuilds \
+                               after the export is committed";
+
 /// The last line of an `export` report: what the operator does next.
 const NEXT_STEP: &str = "Commit the changed files, then run: codescout cutover build";
 
@@ -318,12 +324,10 @@ async fn export_run(
     at_end: &dyn Fn(&Path),
 ) -> Result<Outcome> {
     let loaded = load_and_plan(args, cwd, librarian_db, data_dir)?;
-    if std::fs::symlink_metadata(derived_catalog_in(&loaded.git_root)).is_ok() {
-        bail!(
-            "the new catalog ({DERIVED_CATALOG_REL}) already exists in this checkout, and export \
-             runs before it is built. Delete it (git can rebuild it), then run export again"
-        );
-    }
+    // A stale new catalog is a cache: `export` deletes it, once every other check has passed. A
+    // link, a directory or a tracked file at one of its names is refused here, as `build` refuses
+    // it, and nothing is deleted.
+    let stale_index = refuse_unsafe_stale_index(&loaded.git_root)?;
     let lock_root = lock_root_for(&loaded.start, &loaded.git_root);
     let _lock = take_at(&lock_root, LOCK_ATTEMPT, "cutover export")
         .await
@@ -335,6 +339,12 @@ async fn export_run(
              this again"
         );
     }
+    let deleted: Vec<&str> = if stale_index {
+        delete_stale_index(&loaded.git_root)?;
+        vec![DERIVED_DELETED]
+    } else {
+        Vec::new()
+    };
 
     let applied = apply(&loaded.plan, &loaded.git_root);
     let header = ReportHeader {
@@ -353,13 +363,17 @@ async fn export_run(
     };
     let (md_name, json_name) = (name_of(&md_path), name_of(&json_path));
 
-    let mut markdown = render_markdown(&loaded.plan, &header);
+    let mut markdown: String = deleted.iter().map(|l| format!("{l}\n")).collect();
+    markdown.push_str(&render_markdown(&loaded.plan, &header));
     markdown.push('\n');
     markdown.push_str(&render_apply_markdown(&applied));
     markdown.push_str(&format!(
         "\nReport files, kept beside the old catalog: {md_name} and {json_name}\n{NEXT_STEP}\n"
     ));
     let mut json = render_json(&loaded.plan, &header);
+    if !deleted.is_empty() {
+        json["deleted"] = serde_json::json!(deleted);
+    }
     json["apply"] = serde_json::to_value(&applied)?;
     json["report"] = serde_json::json!({ "markdown": md_name, "json": json_name });
     json["next"] = serde_json::Value::from(NEXT_STEP);
@@ -397,6 +411,38 @@ async fn export_run(
     };
     at_end(&lock_root);
     Ok(Outcome { code, stdout })
+}
+
+/// Whether the new catalog or a side file of it exists in the checkout, after the refusals of
+/// `build` for these names: a link, a directory, a hard link, an uninspectable file, or a file
+/// that git tracks. The inspection is `build`'s own ([`refuse_unsafe_catalog_path`]); it runs only
+/// when a name exists, so a checkout with no stale catalog needs no more of git than before.
+fn refuse_unsafe_stale_index(git_root: &Path) -> Result<bool> {
+    let present =
+        CATALOG_NAMES.iter().any(
+            |name| match std::fs::symlink_metadata(git_root.join(name)) {
+                Ok(_) => true,
+                Err(e) => e.kind() != std::io::ErrorKind::NotFound,
+            },
+        );
+    if present {
+        let repo = git2::Repository::open(git_root)
+            .map_err(|_| anyhow!("the git repository cannot be opened"))?;
+        refuse_unsafe_catalog_path(&repo, git_root)?;
+    }
+    Ok(present)
+}
+
+/// Delete the new catalog and its side files; a missing name is fine.
+fn delete_stale_index(git_root: &Path) -> Result<()> {
+    for name in CATALOG_NAMES {
+        match std::fs::remove_file(git_root.join(name)) {
+            Ok(()) => {}
+            Err(e) if e.kind() == std::io::ErrorKind::NotFound => {}
+            Err(e) => bail!("{name} cannot be deleted: {}", e.kind()),
+        }
+    }
+    Ok(())
 }
 
 /// Run `cutover build`: plan `HEAD`, refuse while the plan still writes a file, then build
@@ -915,32 +961,180 @@ mod tests {
 
     // mutation: remove the refusal; check the old catalog's directory instead of the checkout.
     #[tokio::test]
-    async fn export_refuses_when_the_new_catalog_exists() {
+    async fn export_deletes_a_stale_derived_index_and_says_so() {
         let f = fixture();
         std::fs::create_dir_all(f.root.join(".codescout")).unwrap();
-        std::fs::write(f.root.join(DERIVED_CATALOG_REL), b"x").unwrap();
-        // A `derived.db` beside the old catalog is not the new catalog: it stops nothing.
+        let names = [
+            "derived.db",
+            "derived.db-wal",
+            "derived.db-shm",
+            "derived.db-journal",
+        ];
+        for name in names {
+            std::fs::write(f.root.join(".codescout").join(name), b"x").unwrap();
+        }
+        // A `derived.db` beside the old catalog is not the new catalog: it is not touched.
         std::fs::write(f.catalog_dir.join("derived.db"), b"y").unwrap();
-        let repo_before = snapshot(&f.root);
+        let c_before = read(&f, "c.md");
+
         let out = evaluate_export(&args(&f), &f.root, None, None).await;
-        assert_eq!(out.code, 2, "{}", out.stdout);
+        assert_eq!(out.code, 0, "{}", out.stdout);
         assert!(
-            out.stdout.contains(
-                "the new catalog (.codescout/derived.db) already exists in this checkout, and \
-                 export runs before it is built. Delete it (git can rebuild it), then run export \
-                 again"
-            ),
-            "the refusal says why and what to do: {}",
+            out.stdout.lines().take(3).any(|l| l == DERIVED_DELETED),
+            "the report's first lines say what was deleted: {}",
             out.stdout
         );
         no_absolute_path(&f, &out.stdout);
-        assert_eq!(snapshot(&f.root), repo_before, "no file is written");
-        assert_eq!(report_files(&f), (vec![], vec![]), "no report is kept");
+        for name in names {
+            assert!(
+                std::fs::symlink_metadata(f.root.join(".codescout").join(name)).is_err(),
+                "{name} is deleted"
+            );
+        }
+        assert_eq!(
+            std::fs::read(f.catalog_dir.join("derived.db")).unwrap(),
+            b"y",
+            "the file beside the old catalog stays"
+        );
+        assert_ne!(read(&f, "c.md"), c_before, "the export ran");
 
-        // The old directory alone does not stop export.
-        std::fs::remove_file(f.root.join(DERIVED_CATALOG_REL)).unwrap();
+        // The JSON report names it too.
+        std::fs::write(f.root.join(DERIVED_CATALOG_REL), b"x").unwrap();
+        let mut json = args(&f);
+        json.json = true;
+        let out = evaluate_export(&json, &f.root, None, None).await;
+        let v: serde_json::Value = serde_json::from_str(out.stdout.trim()).unwrap();
+        assert_eq!(
+            v["deleted"],
+            serde_json::json!([DERIVED_DELETED]),
+            "{}",
+            out.stdout
+        );
+        assert!(!f.root.join(DERIVED_CATALOG_REL).exists());
+    }
+
+    // mutation: say the line when nothing was deleted.
+    #[tokio::test]
+    async fn export_says_nothing_of_a_derived_index_that_is_not_there() {
+        let f = fixture();
         let out = evaluate_export(&args(&f), &f.root, None, None).await;
         assert_eq!(out.code, 0, "{}", out.stdout);
+        assert!(!out.stdout.contains("deleted .codescout"), "{}", out.stdout);
+    }
+
+    // mutation: refuse when `derived.db` exists in the old catalog's directory.
+    #[tokio::test]
+    async fn a_derived_db_beside_the_old_catalog_stops_nothing() {
+        let f = fixture();
+        std::fs::write(f.catalog_dir.join("derived.db"), b"y").unwrap();
+        let out = evaluate_export(&args(&f), &f.root, None, None).await;
+        assert_eq!(out.code, 0, "{}", out.stdout);
+        assert_eq!(
+            std::fs::read(f.catalog_dir.join("derived.db")).unwrap(),
+            b"y"
+        );
+    }
+
+    // mutation: delete before the path is inspected; skip the link, directory or index check.
+    #[cfg(unix)]
+    #[tokio::test]
+    async fn export_refuses_a_link_at_the_derived_index_and_deletes_nothing() {
+        // The name is a symbolic link, a directory, or a tracked file; its side file is a regular
+        // file that must stay in every case.
+        for kind in ["link", "directory", "tracked file"] {
+            let f = fixture();
+            let (_outside, outside) = outside_dir();
+            let dir = f.root.join(".codescout");
+            std::fs::create_dir_all(&dir).unwrap();
+            let side = dir.join("derived.db-wal");
+            std::fs::write(&side, b"wal").unwrap();
+            let path = f.root.join(DERIVED_CATALOG_REL);
+            let want = match kind {
+                "link" => {
+                    std::os::unix::fs::symlink(outside.join("target.db"), &path).unwrap();
+                    ".codescout/derived.db is a link, and build does not write through a link"
+                }
+                "directory" => {
+                    std::fs::create_dir(&path).unwrap();
+                    ".codescout/derived.db is a directory, and build writes a file at that name"
+                }
+                _ => {
+                    std::fs::write(&path, b"tracked").unwrap();
+                    let repo = git2::Repository::open(&f.root).unwrap();
+                    let mut index = repo.index().unwrap();
+                    index.add_path(Path::new(DERIVED_CATALOG_REL)).unwrap();
+                    index.write().unwrap();
+                    ".codescout/derived.db is tracked by git, and build would overwrite"
+                }
+            };
+            let c_before = read(&f, "c.md");
+
+            let out = evaluate_export(&args(&f), &f.root, None, None).await;
+            assert_eq!(out.code, 2, "{kind}: {}", out.stdout);
+            assert!(out.stdout.contains(want), "{kind}: {}", out.stdout);
+            assert!(!out.stdout.contains("deleted .codescout"), "{kind}");
+            no_absolute_path(&f, &out.stdout);
+            assert!(
+                std::fs::symlink_metadata(&path).is_ok(),
+                "{kind}: the name stays"
+            );
+            assert_eq!(std::fs::read(&side).unwrap(), b"wal", "{kind}: side file");
+            assert_eq!(read(&f, "c.md"), c_before, "{kind}: no file is written");
+            assert_eq!(report_files(&f), (vec![], vec![]), "{kind}");
+            assert_eq!(std::fs::read_dir(&outside).unwrap().count(), 0, "{kind}");
+        }
+    }
+
+    // mutation: delete before the lock is taken; delete before the old catalog is re-checked.
+    #[tokio::test]
+    async fn export_deletes_nothing_when_another_precondition_fails() {
+        let f = fixture();
+        std::fs::create_dir_all(f.root.join(".codescout")).unwrap();
+        let derived_db = f.root.join(DERIVED_CATALOG_REL);
+        let wal = f.root.join(".codescout/derived.db-wal");
+        std::fs::write(&derived_db, b"x").unwrap();
+        std::fs::write(&wal, b"w").unwrap();
+
+        // A held project write lock.
+        let held = take_at(
+            &lock_root_for(&f.root, &f.root),
+            std::time::Duration::from_secs(1),
+            "test holder",
+        )
+        .await
+        .unwrap();
+        let out = evaluate_export(&args(&f), &f.root, None, None).await;
+        assert_eq!(out.code, 2, "{}", out.stdout);
+        assert!(
+            out.stdout.contains("the project write lock is not free"),
+            "{}",
+            out.stdout
+        );
+        assert_eq!(std::fs::read(&derived_db).unwrap(), b"x");
+        assert_eq!(std::fs::read(&wal).unwrap(), b"w");
+        drop(held);
+
+        // No old catalog.
+        let mut missing = args(&f);
+        missing.old_db = Some(f.catalog_dir.join("none.db"));
+        let out = evaluate_export(&missing, &f.root, None, None).await;
+        assert_eq!(out.code, 2, "{}", out.stdout);
+        assert_eq!(std::fs::read(&derived_db).unwrap(), b"x");
+        assert_eq!(std::fs::read(&wal).unwrap(), b"w");
+
+        // The old catalog gains a side file between the plan and the writes.
+        let out = export_with(
+            &args(&f),
+            &f.root,
+            None,
+            None,
+            &|db| std::fs::write(db.with_extension("db-wal"), b"w").unwrap(),
+            &|_| {},
+        )
+        .await;
+        assert_eq!(out.code, 2, "{}", out.stdout);
+        assert_eq!(std::fs::read(&derived_db).unwrap(), b"x");
+        assert_eq!(std::fs::read(&wal).unwrap(), b"w");
     }
 
     // mutation: skip `take_at`, or give it a budget of seconds (the run would then wait).
@@ -2362,12 +2556,16 @@ mod tests {
         assert_eq!(out.code, 2, "{}", out.stdout);
         assert!(
             out.stdout.contains(
-                "the new catalog (.codescout/derived.db) already exists in this checkout"
+                ".codescout/derived.db is a link, and build does not write through a link"
             ),
             "{}",
             out.stdout
         );
         no_absolute_path(&f, &out.stdout);
+        assert!(
+            std::fs::symlink_metadata(f.root.join(DERIVED_CATALOG_REL)).is_ok(),
+            "the link stays"
+        );
         assert_eq!(read(&f, "c.md"), c_before, "no file is written");
         assert_eq!(report_files(&f), (vec![], vec![]), "no report is kept");
         assert_eq!(std::fs::read_dir(&outside).unwrap().count(), 0);

@@ -104,8 +104,8 @@ it was read`. Stop the process that wrote and run the command again.
 
 `export` also refuses in these cases:
 
-- `.codescout/derived.db` already exists in this checkout. `export` runs before the
-  build. Delete the file (git can rebuild it), then run `export` again.
+- A link, a directory, or (on Unix) a hard link at `.codescout/derived.db` or a side
+  file, or a file that git tracks there. `export` deletes nothing in that case.
 - The project write lock is not free. Another codescout process writes to the
   project. The lock file is `.codescout/write.lock`, in the nearest directory (from
   the project up to the git root) that holds `.codescout/project.toml`. `export`
@@ -116,6 +116,12 @@ it was read`. Stop the process that wrote and run the command again.
 
 `export` tries the lock for 250 milliseconds. When the lock is not free in that time,
 `export` refuses. It exits with code 2 and writes nothing.
+
+When every check passes and the lock is taken, `export` deletes an existing
+`.codescout/derived.db` and its `-wal`, `-shm` and `-journal` files: the file is a cache
+that `build` makes again. The first line of the report says so. Stop every codescout
+process on the checkout first: a server that holds the file open writes into the deleted
+file until it restarts.
 
 ## What the tool never does
 
@@ -895,7 +901,7 @@ renamed: `codescout key-gate` lists those names, and step 2 of the cutover renam
 - a `repo.toml` or a `key-space.toml` in `HEAD` that does not parse;
 - no git repository;
 - a held project write lock (`export`);
-- an existing `.codescout/derived.db` (`export`);
+- a link, a directory or a tracked file at `.codescout/derived.db` (`export`);
 - an export that is not committed (`build`);
 - a `HEAD` that moved after the plan (`build`);
 - a repository that does not ignore `.codescout/derived.db` and its side files
