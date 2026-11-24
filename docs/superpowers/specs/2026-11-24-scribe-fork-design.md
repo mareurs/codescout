@@ -50,7 +50,7 @@ A skill with `context: fork` does not give a fork. Two headless runs, with the c
 
 **The trigger: a hook in codescout-companion.** Plan: `docs/superpowers/plans/2026-11-24-scribe-hook.md` in claude-plugins.
 - *Event:* PreToolUse on `Bash` and `mcp__codescout__run_command`; the hook reads `tool_input.command`.
-- *Fires when:* the payload has no `agent_id` and the command runs `codescout box` with a write verb (`add`, `now`, `edit`, `close`, `promote`, `end`, `supersede`, `reaffirm`; box flags may come before the verb). A fork or subagent carries `agent_id` (measured 2026-11-02, `pre-tool-guard.mjs`), so the scribe is never refused.
+- *Fires when:* the payload has no `agent_id` and the command runs `codescout box` with a write verb (`add`, `now`, `edit`, `close`, `promote`, `end`, `supersede`, `reaffirm`, `note`; box flags may come before the verb). A fork or subagent carries `agent_id` (measured 2026-11-02, `pre-tool-guard.mjs`), so the scribe is never refused.
 - *Action:* refuse once, then allow. The first such call from the main agent in a window (default 30 minutes) is denied with the recipe. A repeat of the call passes. The agent judges the threshold: a one-line note repeats the call, a larger edit forks.
 - *Text:* about 300 bytes, current situation only: the launch recipe and "for a one-line note, repeat this call".
 - *Fails silent:* exit 0 and no output on any error, as every companion hook does.
@@ -106,3 +106,28 @@ Run on 2026-11-24: the hook of branch `scribe-hook` in claude-plugins (commits `
 - **The hook costs about 0.06 to 0.13 USD per run here** (the refusal, then the repeated call with its body). One sample each, and the baseline runs used another harness setup, so read this as an order of magnitude.
 
 **Reading.** Under the plan's rule (scenario B needs at least 2 of 3 forks), the hook as built does not pass. The detection and the fork exemption work. The "repeat this call" exit defeats the purpose for the verbs that are complex by definition. The next move is a design change, not a retry. Candidates, untested: (1) refuse `close`, `edit`, `promote`, `supersede`, `end`, `now` and `reaffirm` on every main-agent call and keep the single repeat exit for `add` alone, with a stand-down after three refusals as `pre-tool-guard.mjs` does; (2) keep the exit and measure whether a message that quotes the guide's threshold changes the choice. Option 1 follows the earlier finding of this repository that a refusal teaches and advice does not, but it removes the agent's judgment for those verbs.
+
+## Result — replay of real history
+
+Run on 2026-11-24 with `tests/acceptance/scribe-fork/replay.mjs` (claude-plugins, branch `scribe-hook`): the detector over every tool call of the 1,316 transcripts, across the four profiles, that mention `codescout box`. Offline, no model calls. The history is two weeks old at most, because the box CLI is new, and it includes the sessions that built the box tooling, so it is not a neutral sample of work.
+
+**The detector had two defects the unit tests did not show. Both are fixed, test-first.**
+- *False positives.* 93 of 570 hits (16%) were help calls: `codescout box help close` read `close` as the verb, and `--help` after a verb counted as a write. After the fix 6 of 533 hits contain a help form, and all six chain a real write.
+- *A missed write.* `codescout box frictions note` (the frictions inbox verb, 52 main-agent calls) was ignored. `note` is now a write verb. Other template verbs seen in the history (`provenance`, `recent`, `measure-usage`) look like reads and the installed binary does not list them, so they stay out. Not independently verified.
+
+**Real use.** 447 main-agent write calls in 53 sessions. The first write of a session is a lone `add` or `note` in 42 of 53 sessions (79%). Of all 447 calls, 220 use `edit`, `close`, `now`, `reaffirm`, `promote` or `supersede`.
+
+**Nuisance, by the share of a session's tool calls that are box writes.**
+
+| Box-write share | Sessions | Tool calls | Box writes | Refusals, 30-minute window | Refusals, once per session |
+|---|---|---|---|---|---|
+| under 5% | 36 | 25,710 | 337 | 147 | 36 |
+| 5% to 20% | 13 | 1,055 | 91 | 30 | 13 |
+| 20% to 50% | 4 | 64 | 19 | 4 | 4 |
+| 50% or more | 0 | 0 | 0 | 0 | 0 |
+
+- Most sessions are the case this feature is for: work with occasional tracker edits (36 of 53 are under 5%). No session is mostly tracker work.
+- A 30-minute window refuses 181 times; once per session refuses 53 times. The extra 128 refusals follow a decision the agent already made, so they buy nothing.
+- Cost of one refusal in the acceptance runs: 0.06 to 0.13 USD. Whether `total_cost_usd` includes the fork: yes. The session's `modelUsage` equals the sum of the main agent's and the fork's tokens.
+
+**Not measured.** Precision beyond the help class: no independent label exists for the other hits. Recall for verbs that only a newer box build has. How many of the 447 calls were findings in the middle of other work, which is what the feature is for. A fork's own cost against the inline edit at realistic context sizes.
