@@ -34,3 +34,4 @@ Call get_guide(topic) FIRST for deeper work:
 - "iron-laws-detail" — gate text + exceptions
 - "symbol-navigation" — per-language nav tips
 - "scripting" — bulk doc calls: codescout py
+- "scribe" — tracker edit mid-task: background fork, keep working

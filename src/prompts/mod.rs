@@ -3802,6 +3802,20 @@ mod redesign_invariants {
         );
     }
 
+    /// The `Deeper guidance` list is the only thing a parent reads before it decides to hand a
+    /// tracker edit to a fork, so one entry must carry both halves of the trigger: when (a
+    /// tracker edit mid-task) and how (a background fork).
+    #[test]
+    fn server_instructions_carry_the_scribe_trigger() {
+        let rendered = build_server_instructions(None);
+        for needed in ["\"scribe\"", "fork", "background"] {
+            assert!(
+                rendered.contains(needed),
+                "the server instructions must carry `{needed}` in the scribe entry:\n{rendered}"
+            );
+        }
+    }
+
     /// The gate on the render that ships.
     ///
     /// `source_md_under_cap` measures `build_server_instructions(None)` — but **every**
