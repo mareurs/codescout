@@ -152,7 +152,7 @@ pub const CARD: &str = concat!(
     "  decisions timeline supersede reaffirm (codescout box help decisions)\n",
     "<entry>: key or fragment of key/title.\n",
     "Input: JSON (arg, @file or stdin); --text FIELD SOURCE (raw, - = stdin), --encoded (program JSON).\n",
-    "now, edit, close, promote, end print the git line to run and commit nothing. A linked worktree writes where opted in (derived index), batched boxes too.\n",
+    "now, edit, close, promote, end print the git line to run and commit nothing. A linked worktree writes where opted in (derived index).\n",
     "Exit 2: refused, nothing written (NOT DONE/NOT SHOWN). Exit 1: failed after writing; names the files. --json: one object.\n",
 );
 
@@ -333,11 +333,9 @@ mod tests {
     }
 
     #[test]
-    fn the_card_says_a_linked_worktree_writes_where_opted_in_batched_boxes_too() {
+    fn the_card_says_a_linked_worktree_writes_where_opted_in() {
         assert!(
-            CARD.contains(
-                "A linked worktree writes where opted in (derived index), batched boxes too."
-            ),
+            CARD.contains("A linked worktree writes where opted in (derived index)."),
             "{CARD}"
         );
         assert!(!CARD.contains("refuses writes"), "{CARD}");
