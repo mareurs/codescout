@@ -1,6 +1,6 @@
 # A box holds its memories and the files of its entries
 
-Date: 2026-11-24. Status: approved by the operator on 2026-11-24; revised the same day for the `.hidden` folder, and the revision waits for the operator's approval.
+Date: 2026-11-24. Status: approved by the operator on 2026-11-24; revised the same day for the `.hidden` folder (commit by default, `--hidden` the exception), at the operator's direction.
 Sources: the horizon entry `2026-11-24-a-box-carries-helper-scripts-that-are-not-verbs-a-readme` and the friction `2026-11-24-a-collection-readme-needs-a-property-for-raw-files-of-any`.
 Rests on: the proposed ADR `2026-11-23-repo-memories-live-in-boxes-only-with-an-entry-cap-a` (memory is an entry of a box).
 
@@ -21,7 +21,7 @@ Goals:
 - A box can hold memory entries. An agent that opens `codescout box <key>` sees their titles.
 - A memory links to other memories with `[[key]]`, in its own box or in another box.
 - Any entry can own files of any type: scripts, PDFs, exports. They sit in the box folder, beside the entry.
-- Raw files are not committed by default. One flag commits a file.
+- A file is committed by default. One flag, `--hidden`, keeps a file local (the operator, 2026-11-24).
 - `check` finds a file folder with no entry, and a link in a body to a file that is missing.
 - `promote` and `end` keep the files with their entry.
 
@@ -33,9 +33,9 @@ Non-goals:
 - New rules for verbs. A file in a box folder is never a verb, and the verb rules (test, door) do not apply to it.
 
 Anti-goals:
-- A file that the agent did not mark as tracked is never committed, and never staged by a commit line that codescout prints.
+- A file below `.hidden/` is never committed, and never staged by a commit line that codescout prints.
 - No new core verb, and no second way to attach a file.
-- No secret reaches git by default.
+- No file is committed without the agent being told: every answer of an attach says `committed` or `hidden` for each file.
 
 ## Approaches
 
@@ -62,18 +62,18 @@ The operator chose A on 2026-11-24.
   - `.hidden/<entry-key>/` holds the local files. They are never committed (the operator, 2026-11-24).
 - The folders themselves are the list of the files: the entry has no frontmatter field for them, and no file lists which ones are tracked.
 - The body of an entry may link a file by its relative path, for example `files/<entry-key>/migrate.py` or `.hidden/<entry-key>/scan.pdf`.
-- `codescout box <key> add --attach <file>` and `codescout box <key> edit <entry> --attach <file>` copy the file into `.hidden/<entry-key>/`. With `--track`, they copy it into `files/<entry-key>/`. The answer says in one line where each file went. `--attach` may repeat, and `--track` applies to every `--attach` of the call. `edit <entry> --attach <file>` with no other change is a valid edit.
-- There is no readme key that turns the default around (builder's call, 2026-11-24: one default for every box, so no file is ever committed without its own flag).
+- `codescout box <key> add --attach <file>` and `codescout box <key> edit <entry> --attach <file>` copy the file into `files/<entry-key>/`, where it is committed. With `--hidden`, they copy it into `.hidden/<entry-key>/`, where it is never committed (the operator, 2026-11-24: commit is the default, `--hidden` the exception). The answer says in one line where each file went, `committed` or `hidden`. `--attach` may repeat, and `--hidden` applies to every `--attach` of the call. `edit <entry> --attach <file>` with no other change is a valid edit.
+- There is no readme key that turns the default around: one default for every box.
 - `.hidden/` is also the operator's private space. A file placed there by hand, outside any `<entry-key>/` folder, is allowed and is never a finding.
-- To remove a file, delete it. To make a local file tracked, move it from `.hidden/<entry-key>/` to `files/<entry-key>/`.
-- `show <entry>` lists the files of the entry with their size and `tracked` or `local`. The hot view does not list them.
+- To remove a file, delete it. To change the state of a file, move it between `files/<entry-key>/` and `.hidden/<entry-key>/`.
+- `show <entry>` lists the files of the entry with their size and `committed` or `hidden`, the words of the attach answer. The hot view does not list them.
 - Run a script with `codescout py <path>`, as any other script of the repository.
 
 ### The `.hidden` convention
 
 - One line in the root `.gitignore`, `.hidden/`, ignores every `.hidden` folder of the repository, in every box.
 - The harness adds the line when it is missing: the skeleton step of the first bare `codescout box` call, and `box new`. The answer names the line, and the commit line that it prints names `.gitignore`. This overrides the anti-goal "never edits `.gitignore`" of `docs/superpowers/specs/2026-11-24-box-skeleton-first-call-design.md` for this one line, at the operator's request of 2026-11-24.
-- `codescout box <key> check` reports a box whose `.hidden/` git does not ignore (`git check-ignore`), and names the line to add. An `--attach` without `--track` is refused in such a repository, because the file would be committed.
+- `codescout box <key> check` reports a box whose `.hidden/` git does not ignore (`git check-ignore`), and names the line to add. An `--attach --hidden` is refused in such a repository, because the file would be committed.
 
 ### What the commands do with the folder
 
@@ -82,19 +82,19 @@ The operator chose A on 2026-11-24.
 - `check` reports a folder `files/<name>/` whose `<name>` is no entry of the box, and a link in the body of a live entry to a file below `files/` that does not exist. A link to a missing file below `.hidden/` is a note, `not on this machine`, not a finding, because a local file exists on one machine only. Links in entries of a terminal status are not checked, so a promoted or closed entry keeps its old links without a finding.
 - `end` moves the stream folder, so `files/` and `.hidden/` move with it. Nothing to add.
 - `promote` moves `files/<old-key>/` and `.hidden/<old-key>/` to the same folders under `<new-key>` in the target box, rewrites `files/<old-key>/` and `.hidden/<old-key>/` in the target body, and names the move in its answer. Each file keeps its state, because the folder carries it. The old entry keeps its `**Promoted to:**` line. `promote --to-file` leaves the files where they are and says so in one line (builder's call, 2026-11-24).
-- Commits: in a box with `commit: new-entries`, the commit of `add` holds the tracked files it attached. `edit` commits nothing today and prints a git line; that line names the tracked files it attached, and so does the commit line of `promote`. In a box with `commit: batched` (`frictions`, `residuals`), the first slice attaches local files only and refuses `--track` with the reason, because the flush chain records entries only (`src/cli/boxes/batch.rs`). Builder's call, 2026-11-24; a follow-up can add tracked files to the chain.
+- Commits: in a box with `commit: new-entries`, the commit of `add` holds the tracked files it attached. `edit` commits nothing today and prints a git line; that line names the tracked files it attached, and so does the commit line of `promote`. In a box with `commit: batched` (`frictions`, `residuals`), the flush chain records entries only (`src/cli/boxes/batch.rs`), so an attach writes the file, leaves it out of the flush, and prints the git line that commits it, as `edit` does. Builder's call, 2026-11-24: refusing the default attach in two boxes would surprise an agent; a follow-up can add the files to the chain.
 - `close` leaves the files where they are.
 
 ### Calls of the builder (each open to the operator)
 
-- **Size.** A tracked file over 1 MB is refused, and the refusal says to attach it without `--track`. A local file has no cap. The cap is fixed in the first slice, with no readme key.
-- **Linked worktree (the operator, 2026-11-24).** A local file does not exist in a linked worktree, and git deletes it with the worktree. So an attach to `.hidden/` in a linked worktree is refused, and the refusal prints the command to run in the main checkout. A tracked attach writes in the worktree and is committed on its branch, as every other box write there. Every verb then reads one root.
+- **Size.** No file is refused for its size, because the operator wants to commit a PDF when they choose. `check` notes (a note, not a finding) each file below `files/` over 5 MB, and names `--hidden` as the way to keep such a file out of git.
+- **Linked worktree (the operator, 2026-11-24).** A local file does not exist in a linked worktree, and git deletes it with the worktree. So an `--attach --hidden` in a linked worktree is refused, and the refusal prints the command to run in the main checkout. An attach without `--hidden` writes in the worktree and is committed on its branch, as every other box write there. Every verb then reads one root.
 - **A box without the kind.** `add --kind memory` on a box whose readme does not list `memory` adds `memory` to `entry_kinds` and `anchored_kinds`, and the status `kept: deferred` when the box has no status of class `deferred`. The answer names each line it added (Iron Law 6: the readme edit can be undone).
 - **First status.** A memory starts in the deferred status of its box, with `revisit_by` 90 days out, so it does not fill the hot view on the day it is written.
 
 ## Constraints
 
-- Iron Law 1: one model for memory (entries) and one for files (the entry folder). This design adds no surface, mode or verb. It adds two flags (`--attach`, `--track`), one entry kind (`memory`), one readme key (`memory_kinds`) and one convention: the folder `.hidden/`, which one root `.gitignore` line ignores. The convention costs a line that the harness writes in a file the operator owns; it is worth it because the path then says whether a file is committed, and no list of tracked files can go stale.
+- Iron Law 1: one model for memory (entries) and one for files (the entry folder). This design adds no surface, mode or verb. It adds two flags (`--attach`, `--hidden`), one entry kind (`memory`), one readme key (`memory_kinds`) and one convention: the folder `.hidden/`, which one root `.gitignore` line ignores. The convention costs a line that the harness writes in a file the operator owns; it is worth it because the path then says whether a file is committed, and no list of tracked files can go stale.
 - Token economy: the open view lists memory titles only, and `show` lists files only for the entry asked.
 - Shared checkout: a commit line that codescout prints names tracked files only.
 
