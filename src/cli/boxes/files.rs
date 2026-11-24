@@ -11,7 +11,10 @@ use serde_json::{json, Map, Value};
 use super::batch::git;
 use super::record::commit_line;
 use super::write::Refusal;
+use crate::librarian::lifecycle::collection::LoadedCollection;
+use crate::librarian::lifecycle::entry::class_of;
 use crate::librarian::lifecycle::layout::{FILES_DIR, HIDDEN_DIR};
+use crate::librarian::lifecycle::schema::StatusClass;
 use crate::memory::intent::boxes::LinkedWorktree;
 
 /// The line that keeps the `.hidden/` folders of every box out of a commit.
@@ -658,6 +661,130 @@ impl AttachStep {
         }
         (lines, fields)
     }
+}
+
+/// A committed file above this many bytes is noted by `check`.
+const BIG_FILE_BYTES: u64 = 5 * 1024 * 1024;
+
+/// What `check` says of the files of a box: findings (the exit code is 1) and notes (it is not).
+#[derive(Debug, Default, Clone, PartialEq, Eq)]
+pub(super) struct FileReport {
+    pub findings: Vec<String>,
+    pub notes: Vec<String>,
+}
+
+/// The links of an entry body to files of the box folder `dir`, as `files/<key>/…` or
+/// `.hidden/<key>/…` (relative to the box folder), in order, each once. A link is a run of text
+/// that ends at whitespace, `(`, `)`, `[`, `]`, `<`, `>`, a quote or a backtick, with trailing `.`,
+/// `,` and `;` stripped; it begins with `files/` or `.hidden/`, or with `<dir>/files/` or
+/// `<dir>/.hidden/`, and names a path of at least a key and a file name below it, with no `..`.
+/// Anything else (`profiles/…`, `other/files/…`, `files/<key>` alone) is not a link.
+fn links_of(text: &str, dir: &str) -> Vec<String> {
+    let prefix = format!("{}/", dir.trim_matches('/'));
+    let mut out: Vec<String> = Vec::new();
+    let tokens = text.split(|c: char| {
+        c.is_whitespace() || matches!(c, '(' | ')' | '[' | ']' | '<' | '>' | '"' | '\'' | '`')
+    });
+    for token in tokens {
+        let token = token.trim_end_matches(['.', ',', ';']);
+        let rel = token.strip_prefix(&prefix).unwrap_or(token);
+        let segs: Vec<&str> = rel.split('/').collect();
+        let named = segs.len() >= 3
+            && [FILES_DIR, HIDDEN_DIR].contains(&segs[0])
+            && segs.iter().all(|s| !s.is_empty() && *s != "..");
+        if named && !out.iter().any(|l| l == rel) {
+            out.push(rel.to_string());
+        }
+    }
+    out
+}
+
+/// The files of the box `loaded`, judged for `check`:
+/// - a folder `files/<name>/` that no entry of the box (archived ones included) is keyed `<name>`;
+/// - for each live entry (status class not terminal), each link to `files/…` that is not on disk
+///   (a finding) and each link to `.hidden/…` that is not on disk (a note: another machine's file);
+/// - a `.hidden/` folder that git does not ignore (a finding; no `.hidden/` folder, no git call);
+/// - a file below `files/` above 5 MB (a note).
+///
+/// A file directly in `.hidden/` and a folder `.hidden/<name>/` with no entry are not reported.
+pub(super) fn file_report(root: &Path, loaded: &LoadedCollection) -> FileReport {
+    let dir = loaded.dir.trim_matches('/');
+    let base = root.join(dir);
+    let mut report = FileReport::default();
+    let node = loaded.node();
+
+    if let Ok(read) = std::fs::read_dir(base.join(FILES_DIR)) {
+        let mut orphans: Vec<String> = read
+            .flatten()
+            .filter(|e| std::fs::metadata(e.path()).is_ok_and(|m| m.is_dir()))
+            .filter_map(|e| e.file_name().into_string().ok())
+            .filter(|name| !node.entries.iter().any(|e| e.key.to_string() == *name))
+            .collect();
+        orphans.sort();
+        report.findings.extend(orphans.into_iter().map(|name| {
+            format!("{dir}/{FILES_DIR}/{name}/: no entry of this box has the key {name}")
+        }));
+
+        let mut stack = vec![base.join(FILES_DIR)];
+        let mut big: Vec<(String, u64)> = Vec::new();
+        while let Some(folder) = stack.pop() {
+            let Ok(read) = std::fs::read_dir(&folder) else {
+                continue;
+            };
+            for e in read.flatten() {
+                let p = e.path();
+                if e.file_type().is_ok_and(|k| k.is_dir()) {
+                    stack.push(p);
+                } else if let Ok(m) = std::fs::metadata(&p) {
+                    if m.is_file() && m.len() > BIG_FILE_BYTES {
+                        if let Ok(below) = p.strip_prefix(&base) {
+                            big.push((below.to_string_lossy().replace('\\', "/"), m.len()));
+                        }
+                    }
+                }
+            }
+        }
+        big.sort();
+        report.notes.extend(big.into_iter().map(|(rel, bytes)| {
+            format!(
+                "{dir}/{rel}: {}, committed; attach it with --hidden to keep it out of git",
+                size_text(bytes)
+            )
+        }));
+    }
+
+    let schema = loaded.schema();
+    for entry in node.entries.iter().filter(|e| !e.archived) {
+        if class_of(schema, &entry.meta) == Some(StatusClass::Terminal) {
+            continue;
+        }
+        let Ok(text) = std::fs::read_to_string(root.join(&entry.rel_path)) else {
+            continue;
+        };
+        for link in links_of(&text, dir) {
+            if base.join(&link).exists() {
+                continue;
+            }
+            if link.starts_with(HIDDEN_DIR) {
+                report.notes.push(format!(
+                    "{}: links {link}, which is not on this machine",
+                    entry.rel_path
+                ));
+            } else {
+                report.findings.push(format!(
+                    "{}: links {link}, which does not exist",
+                    entry.rel_path
+                ));
+            }
+        }
+    }
+
+    if base.join(HIDDEN_DIR).is_dir() && !hidden_is_ignored(root, dir) {
+        report.findings.push(format!(
+            "{HIDDEN_DIR}/ of this box is not ignored by git; add the line {HIDDEN_LINE} to .gitignore"
+        ));
+    }
+    report
 }
 
 #[cfg(test)]

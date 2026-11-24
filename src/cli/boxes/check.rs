@@ -23,6 +23,7 @@ use std::io::Write;
 use std::path::Path;
 
 use super::batch::BATCH_DIR;
+use super::files::file_report;
 use super::names::{plain_name, script, shadowed};
 use super::new::RESERVED_KEYS;
 use super::read::{clipped, clipped_to, unread_json, UNREAD_PATH_CLIP};
@@ -100,6 +101,11 @@ pub struct Findings {
     /// trailing `s`): `tags 'a' and 'b' differ only in spelling; keep one`. The tags of every entry
     /// of the folder count, archived ones included.
     pub tag_drift: Vec<String>,
+    /// The file problems of the box (see [`file_report`]): a `files/<name>/` folder with no entry, a
+    /// `files/…` link of a live entry that is not on disk, and a `.hidden/` folder git does not
+    /// ignore. The notes of the files (a `.hidden/…` link not on this machine, a committed file over
+    /// 5 MB) are in `notes`.
+    pub files: Vec<String>,
 }
 
 impl Findings {
@@ -115,6 +121,7 @@ impl Findings {
             && self.reserved_key.is_none()
             && self.tag_drift.is_empty()
             && self.promoted_without_target.is_empty()
+            && self.files.is_empty()
     }
 }
 
@@ -252,13 +259,15 @@ pub fn findings(root: &Path, key: &str) -> Result<Findings> {
     // folder (a finding); `scratch` is only noted.
     let reserved = RESERVED_KEYS.contains(&key);
     let reserved_key = (reserved && key != SCRATCH_KEY).then(|| key.to_string());
-    let notes = if reserved && key == SCRATCH_KEY {
+    let mut notes = if reserved && key == SCRATCH_KEY {
         vec![format!(
             "the key `{key}` is reserved: this box opens today, but the key is kept for scratch boxes; give the box another key"
         )]
     } else {
         Vec::new()
     };
+    let file_report = file_report(root, &loaded);
+    notes.extend(file_report.notes);
     let promoted_without_target = promoted_without_target(root, &loaded);
     Ok(Findings {
         scope: format!(
@@ -277,7 +286,8 @@ pub fn findings(root: &Path, key: &str) -> Result<Findings> {
         promoted_without_target,
         notes,
         tag_drift,
-    })
+        files: file_report.findings,
+        })
 }
 
 /// What the root check adds to the findings of the ledger `runtime`: more lists of findings, notes
@@ -372,6 +382,7 @@ fn render_text(f: &Findings, extra: Option<&Addendum>) -> String {
         ("reserved key", &reserved),
         ("tag drift", &f.tag_drift),
         ("promoted without a target", &promoted),
+        ("files", &f.files),
     ];
     let more = extra.map_or(&[][..], |e| &e.lists[..]);
     let lists = own
@@ -485,23 +496,25 @@ pub(super) fn check_with(
                 "reserved_key": f.reserved_key,
                 "tag_drift": f.tag_drift,
                 "promoted_without_target": f.promoted_without_target,
+                "files": f.files,
                 "notes": f.notes,
                 "box_check": box_check,
             }),
             Some(e) => {
                 let own = json!({
-                    "scope": f.scope,
-                    "problems": f.problems,
-                    "log_disagreements": f.log_disagreements,
-                    "shadowed": f.shadowed,
-                    "unread": unread_json(&f.unread),
-                    "supersedes_target_live": f.supersedes_target_live,
-                    "suspect": f.suspect,
-                    "readme_over_budget": readme_over_budget,
-                    "reserved_key": f.reserved_key,
-                    "tag_drift": f.tag_drift,
-                    "promoted_without_target": f.promoted_without_target,
-                    "notes": f.notes,
+                "scope": f.scope,
+                "problems": f.problems,
+                "log_disagreements": f.log_disagreements,
+                "shadowed": f.shadowed,
+                "unread": unread_json(&f.unread),
+                "supersedes_target_live": f.supersedes_target_live,
+                "suspect": f.suspect,
+                "readme_over_budget": readme_over_budget,
+                "reserved_key": f.reserved_key,
+                "tag_drift": f.tag_drift,
+                "promoted_without_target": f.promoted_without_target,
+                "files": f.files,
+                "notes": f.notes,
                 });
                 let mut object = serde_json::Map::new();
                 object.insert("shown".to_string(), json!(true));
@@ -1127,6 +1140,293 @@ mod tests {
         std::fs::write(p.join("readme.md"), README).unwrap();
         let f = findings(dir.path(), "l").unwrap();
         assert!(f.is_empty(), "{f:?}");
+    }
+
+    // ---- entry files: `files/`, `.hidden/` ----
+
+    const FILES_DIR_L: &str = "docs/trackers/ledgers/l";
+
+    /// A repository whose git ignores nothing but the repository's own `.gitignore` (a global
+    /// excludes file of the developer must not decide these tests).
+    fn file_repo() -> Repo {
+        let r = Repo::new();
+        let empty = r.0.path().join(".git").join("empty-excludes");
+        std::fs::write(&empty, "").unwrap();
+        let mut c = std::process::Command::new("git");
+        c.args(["config", "core.excludesFile"])
+            .arg(&empty)
+            .current_dir(r.0.path());
+        for var in crate::util::git_env::GIT_REDIRECTING_ENV {
+            c.env_remove(var);
+        }
+        assert!(c.status().unwrap().success());
+        r
+    }
+
+    /// An entry of the box `l` with `status` (`closed` is written for `fixed`) and `body`.
+    fn body_entry(r: &Repo, name: &str, status: &str, body: &str) {
+        let closed = if status == "fixed" {
+            "closed: 2026-11-10\n"
+        } else {
+            ""
+        };
+        r.write(
+            &format!("{FILES_DIR_L}/{name}.md"),
+            &format!(
+                "---\nentry_kind: f\ntitle: t\nstatus: {status}\nstatus_since: 2026-11-10\ncreated: 2026-11-10\n{closed}---\n{body}"
+            ),
+        );
+    }
+
+    fn ignore_hidden_line(r: &Repo) {
+        r.write(".gitignore", ".hidden/\n");
+    }
+
+    #[test]
+    fn check_reports_a_files_folder_with_no_entry() {
+        let r = file_repo();
+        body_entry(&r, "a", "open", "text\n");
+        r.write(&format!("{FILES_DIR_L}/files/a/x.txt"), "x");
+        r.write(&format!("{FILES_DIR_L}/files/zzz/x.txt"), "x");
+        let (text, o) = r.check(false);
+        assert_eq!(o.code, 1, "{text}");
+        assert!(
+            text.contains(&format!(
+                "- {FILES_DIR_L}/files/zzz/: no entry of this box has the key zzz\n"
+            )),
+            "{text}"
+        );
+        assert!(!text.contains("files/a/: no entry"), "{text}");
+    }
+
+    #[test]
+    fn check_does_not_report_the_files_folder_of_an_archived_entry() {
+        let r = file_repo();
+        r.write(
+            &format!("{FILES_DIR_L}/archive/2026-10-01-b.md"),
+            "---\nentry_kind: f\ntitle: t\nstatus: fixed\nstatus_since: 2026-10-02\ncreated: 2026-10-01\nclosed: 2026-10-02\nlog:\n- 2026-10-01 fixed created codescout:a\n---\n",
+        );
+        let key = findings(r.0.path(), "l").unwrap();
+        assert!(key.log_disagreements.is_empty(), "{key:?}");
+        let loaded = load_collection_lenient(r.0.path(), "l").unwrap();
+        let archived_key = loaded.node().entries[0].key.to_string();
+        r.write(&format!("{FILES_DIR_L}/files/{archived_key}/x.txt"), "x");
+        let (text, o) = r.check(false);
+        assert!(!text.contains("no entry of this box"), "{text}");
+        assert_eq!(o.code, 0, "{text}");
+    }
+
+    #[test]
+    fn check_reports_a_broken_files_link_of_a_live_entry() {
+        let r = file_repo();
+        body_entry(
+            &r,
+            "a",
+            "open",
+            "See files/a/there.txt and files/a/gone.txt.\n",
+        );
+        r.write(&format!("{FILES_DIR_L}/files/a/there.txt"), "x");
+        let (text, o) = r.check(false);
+        assert_eq!(o.code, 1, "{text}");
+        assert!(
+            text.contains(&format!(
+                "- {FILES_DIR_L}/a.md: links files/a/gone.txt, which does not exist\n"
+            )),
+            "{text}"
+        );
+        assert!(!text.contains("there.txt"), "{text}");
+    }
+
+    #[test]
+    fn check_reads_a_link_to_its_end_and_strips_trailing_punctuation() {
+        let r = file_repo();
+        body_entry(
+            &r,
+            "a",
+            "open",
+            "(see [the shot](files/a/s.png)), `files/a/t.txt`, <files/a/u.txt>; files/a/v.txt, \"files/a/missing.txt\".\n",
+        );
+        for f in ["s.png", "t.txt", "u.txt", "v.txt"] {
+            r.write(&format!("{FILES_DIR_L}/files/a/{f}"), "x");
+        }
+        let (text, o) = r.check(false);
+        assert_eq!(o.code, 1, "{text}");
+        assert!(
+            text.contains("a.md: links files/a/missing.txt, which does not exist\n"),
+            "{text}"
+        );
+        assert_eq!(text.matches("which does not exist").count(), 1, "{text}");
+    }
+
+    #[test]
+    fn check_accepts_a_link_written_with_the_collection_prefix() {
+        let r = file_repo();
+        body_entry(
+            &r,
+            "a",
+            "open",
+            &format!("{FILES_DIR_L}/files/a/x.txt and {FILES_DIR_L}/files/a/no.txt\n"),
+        );
+        r.write(&format!("{FILES_DIR_L}/files/a/x.txt"), "x");
+        let (text, _) = r.check(false);
+        assert!(
+            text.contains("a.md: links files/a/no.txt, which does not exist\n"),
+            "{text}"
+        );
+        assert_eq!(text.matches("which does not exist").count(), 1, "{text}");
+    }
+
+    #[test]
+    fn check_ignores_text_that_is_not_a_link_below_the_box() {
+        let r = file_repo();
+        body_entry(
+            &r,
+            "a",
+            "open",
+            "profiles/a/x and files/a and files/a/ and ../files/a/x.txt and other/files/a/x.txt\n",
+        );
+        let (text, o) = r.check(false);
+        assert_eq!(o.code, 0, "{text}");
+    }
+
+    #[test]
+    fn check_notes_a_missing_hidden_link_as_not_on_this_machine() {
+        let r = file_repo();
+        ignore_hidden_line(&r);
+        body_entry(&r, "a", "open", "Log in .hidden/a/session.log please.\n");
+        let (text, o) = r.check(false);
+        assert_eq!(o.code, 0, "{text}");
+        assert!(
+            text.contains(&format!(
+                "notes (1):\n- {FILES_DIR_L}/a.md: links .hidden/a/session.log, which is not on this machine\n"
+            )),
+            "{text}"
+        );
+        assert!(text.contains("no findings."), "{text}");
+    }
+
+    #[test]
+    fn check_skips_the_links_of_a_closed_entry() {
+        let r = file_repo();
+        body_entry(
+            &r,
+            "a",
+            "fixed",
+            "Was files/a/gone.txt and .hidden/a/gone.log\n",
+        );
+        let (text, o) = r.check(false);
+        assert_eq!(o.code, 0, "{text}");
+        assert!(!text.contains("gone"), "{text}");
+    }
+
+    #[test]
+    fn check_reports_an_unignored_hidden_folder_only_when_it_exists() {
+        let r = file_repo();
+        body_entry(&r, "a", "open", "text\n");
+        let (text, o) = r.check(false);
+        assert_eq!(o.code, 0, "{text}");
+        r.write(&format!("{FILES_DIR_L}/.hidden/a/s.log"), "x");
+        let (text, o) = r.check(false);
+        assert_eq!(o.code, 1, "{text}");
+        assert!(
+            text.contains(
+                "- .hidden/ of this box is not ignored by git; add the line .hidden/ to .gitignore\n"
+            ),
+            "{text}"
+        );
+        ignore_hidden_line(&r);
+        let (text, o) = r.check(false);
+        assert_eq!(o.code, 0, "{text}");
+    }
+
+    #[test]
+    fn check_counts_a_machine_local_ignore_as_ignored() {
+        let r = file_repo();
+        body_entry(&r, "a", "open", "text\n");
+        r.write(&format!("{FILES_DIR_L}/.hidden/a/s.log"), "x");
+        r.write(".git/info/exclude", ".hidden/\n");
+        let (text, o) = r.check(false);
+        assert_eq!(o.code, 0, "{text}");
+    }
+
+    #[test]
+    fn check_says_nothing_about_loose_hidden_files() {
+        let r = file_repo();
+        ignore_hidden_line(&r);
+        body_entry(&r, "a", "open", "text\n");
+        r.write(&format!("{FILES_DIR_L}/.hidden/loose.txt"), "x");
+        r.write(&format!("{FILES_DIR_L}/.hidden/nobody/x.txt"), "x");
+        let (text, o) = r.check(false);
+        assert_eq!(o.code, 0, "{text}");
+        assert!(text.contains("no findings."), "{text}");
+        assert!(!text.contains("notes"), "{text}");
+        assert!(
+            !text.contains("nobody") && !text.contains("loose"),
+            "{text}"
+        );
+    }
+
+    #[test]
+    fn check_notes_a_committed_file_over_5_mb() {
+        let r = file_repo();
+        body_entry(&r, "a", "open", "text\n");
+        let big = r.0.path().join(FILES_DIR_L).join("files/a/big.bin");
+        std::fs::create_dir_all(big.parent().unwrap()).unwrap();
+        std::fs::File::create(&big)
+            .unwrap()
+            .set_len(6 * 1024 * 1024)
+            .unwrap();
+        let small = r.0.path().join(FILES_DIR_L).join("files/a/exact.bin");
+        std::fs::File::create(&small)
+            .unwrap()
+            .set_len(5 * 1024 * 1024)
+            .unwrap();
+        let (text, o) = r.check(false);
+        assert_eq!(o.code, 0, "{text}");
+        assert!(
+            text.contains(&format!(
+                "- {FILES_DIR_L}/files/a/big.bin: 6.0 MB, committed; attach it with --hidden to keep it out of git\n"
+            )),
+            "{text}"
+        );
+        assert!(!text.contains("exact.bin"), "{text}");
+    }
+
+    #[test]
+    fn check_of_a_box_with_entry_files_is_clean() {
+        let r = file_repo();
+        ignore_hidden_line(&r);
+        body_entry(
+            &r,
+            "a",
+            "open",
+            "Shot files/a/s.png and log .hidden/a/s.log\n",
+        );
+        r.write(&format!("{FILES_DIR_L}/files/a/s.png"), "x");
+        r.write(&format!("{FILES_DIR_L}/.hidden/a/s.log"), "x");
+        let (text, o) = r.check(false);
+        assert_eq!(o.code, 0, "{text}");
+        assert!(text.contains("no findings."), "{text}");
+    }
+
+    #[test]
+    fn check_json_has_a_files_array() {
+        let r = file_repo();
+        body_entry(&r, "a", "open", "files/a/gone.txt\n");
+        r.write(&format!("{FILES_DIR_L}/files/zzz/x.txt"), "x");
+        let (text, o) = r.check(true);
+        assert_eq!(o.code, 1, "{text}");
+        let v: serde_json::Value = serde_json::from_str(o.stdout.trim()).unwrap();
+        let files = v["files"].as_array().unwrap();
+        assert_eq!(files.len(), 2, "{v}");
+        assert!(files.iter().any(|l| l
+            .as_str()
+            .unwrap()
+            .contains("no entry of this box has the key zzz")));
+        let clean = file_repo();
+        let (_, o) = clean.check(true);
+        let v: serde_json::Value = serde_json::from_str(o.stdout.trim()).unwrap();
+        assert_eq!(v["files"], serde_json::json!([]));
     }
 
     #[test]
