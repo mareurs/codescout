@@ -885,26 +885,11 @@ pub(super) async fn make_box(args: &BoxArgs, cwd: &Path) -> Result<Made, Refusal
         .parent()
         .map(|p| p.to_string_lossy().into_owned())
         .unwrap_or_default();
-    match super::files::ensure_hidden_ignored(&root, &collection_dir) {
-        Ok(true) => {
-            also_commit.push(".gitignore".to_string());
-            // A `.gitignore` in a subfolder can override the line of the root one.
-            if super::files::hidden_is_ignored(&root, &collection_dir) {
-                notes.push(
-                    "added the line .hidden/ to .gitignore: the local files of a box are never committed"
-                        .to_string(),
-                );
-            } else {
-                notes.push(format!(
-                    "added the line .hidden/ to .gitignore, but git still does not ignore {collection_dir}/.hidden/: a .gitignore in a subfolder overrides it"
-                ));
-            }
-        }
-        Ok(false) => {}
-        Err(e) => notes.push(format!(
-            "could not add the line .hidden/ to .gitignore ({e}); add it, or the local files of a box can be committed"
-        )),
+    let (appended, note) = super::files::ignore_hidden(&root, &collection_dir);
+    if appended {
+        also_commit.push(".gitignore".to_string());
     }
+    notes.extend(note);
     Ok(Made {
         root,
         rel_path,

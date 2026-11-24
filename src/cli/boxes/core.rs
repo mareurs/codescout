@@ -29,8 +29,8 @@ pub struct CoreVerb {
 pub const CORE: &[CoreVerb] = &[
     CoreVerb {
         name: "add",
-        usage: "codescout box <key> add [--title T] [--kind K] [--status S] [--text FIELD SOURCE] [--anchor TARGET]... [JSON]",
-        summary: "file one entry and print its key; a live entry with the same title refuses it, and a readme with commit: new-entries commits it; --text FIELD SOURCE sets a field from raw text (not JSON; - reads stdin); --anchor TARGET (path, path#symbol or doc.md#heading, a committed file) hashes what a decision rests on, for a kind the box anchors only (`anchored_kinds` in its readme, else decision); a live entry that holds an overlapping anchor refuses the add, naming it: pass {\"distinct_from\": [\"<key>\"]} in the JSON when yours is a different entry; the add prints `related:` for live entries that share words with its title",
+        usage: "codescout box <key> add [--title T] [--kind K] [--status S] [--text FIELD SOURCE] [--anchor TARGET]... [--attach F]... [--hidden] [JSON]",
+        summary: "file one entry and print its key; a live entry with the same title refuses it, and a readme with commit: new-entries commits it; --text FIELD SOURCE sets a field from raw text (not JSON; - reads stdin); --anchor TARGET (path, path#symbol or doc.md#heading, a committed file) hashes what a decision rests on, for a kind the box anchors only (`anchored_kinds` in its readme, else decision); a live entry that holds an overlapping anchor refuses the add, naming it: pass {\"distinct_from\": [\"<key>\"]} in the JSON when yours is a different entry; the add prints `related:` for live entries that share words with its title; --attach F (repeats) copies a file into files/<entry-key>/ of the box, committed with the entry, and with --hidden into .hidden/<entry-key>/, never committed (not in a linked worktree); the answer names each file `committed` or `hidden`",
     },
     CoreVerb {
         name: "check",
@@ -141,7 +141,7 @@ pub const CARD: &str = concat!(
     "  list          live entries [--status S] [--all]\n",
     "  show <entry>  status, Now [--full]\n",
     "  find <text>   title/body [--all|--meaning Q]\n",
-    "  add           file an entry [--title T] [--kind K]\n",
+    "  add           file an entry [--title T] [--kind K] [--attach F [--hidden]]\n",
     "  now <entry>   replace its Now [--text body -]\n",
     "  edit <entry>  replace old by new, or set title/fields [--old T --new T] [JSON]\n",
     "  close <entry> <status>  to a terminal status [--text reason -]\n",
@@ -151,8 +151,8 @@ pub const CARD: &str = concat!(
     "  help [verb]   this card or one verb\n",
     "  decisions timeline supersede reaffirm (codescout box help decisions)\n",
     "<entry>: key or fragment of key/title.\n",
-    "Input: JSON (arg, @file or stdin); --text FIELD SOURCE (raw, - = stdin), --encoded (program JSON).\n",
-    "now, edit, close, promote, end print the git line to run and commit nothing. A linked worktree writes where opted in (derived index).\n",
+    "Input: JSON (arg, @file, stdin); --text FIELD SOURCE (raw, -=stdin), --encoded (program JSON).\n",
+    "now, edit, close, promote, end print the git line and commit nothing. A linked worktree writes where opted in (derived index).\n",
     "Exit 2: refused, nothing written (NOT DONE/NOT SHOWN). Exit 1: failed after writing; names the files. --json: one object.\n",
 );
 
