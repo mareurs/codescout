@@ -192,8 +192,8 @@ const OLD_FOLDERS: [(&str, &str, bool); 3] = [
 
 /// One sentence per old folder of the box system that exists, with the command that moves it. A
 /// folder whose new place exists too is to be merged by hand: `git mv` onto it would nest the old
-/// folder in the new one. A state folder with a batched record adds the order to flush it first (the
-/// binary that wrote the records flushes them, and this one reads only the new folder).
+/// folder in the new one. A state folder with a batched record adds the order to flush after the move
+/// (or the merge): this binary flushes only the records of the new folder.
 fn legacy_folder_problems(root: &Path) -> Vec<String> {
     let is_dir = |rel: &str| std::fs::metadata(root.join(rel)).is_ok_and(|m| m.is_dir());
     let pending =
@@ -204,16 +204,24 @@ fn legacy_folder_problems(root: &Path) -> Vec<String> {
         .iter()
         .filter(|(old, _, _)| is_dir(old))
         .map(|&(old, new, tracked)| {
-            let mut sentence = if is_dir(new) {
-                format!("{old} and {new} both exist; merge them by hand")
+            let (mut sentence, then) = if is_dir(new) {
+                (
+                    format!("{old} and {new} both exist; merge them by hand"),
+                    "after merging them",
+                )
             } else {
                 let mv = if tracked { "git mv" } else { "mv" };
-                format!(
-                    "{old} is the old place of {new}; move it: mkdir -p {BOX_DIR} && {mv} {old} {new}"
+                (
+                    format!(
+                        "{old} is the old place of {new}; move it: mkdir -p {BOX_DIR} && {mv} {old} {new}"
+                    ),
+                    "after the move",
                 )
             };
             if old == OLD_STATE_DIR && pending {
-                sentence.push_str("; it holds pending records: run codescout box flush first");
+                sentence.push_str(&format!(
+                    "; it holds pending records: run codescout box flush {then}"
+                ));
             }
             sentence
         })
@@ -408,12 +416,12 @@ mod tests {
     }
 
     #[test]
-    fn an_old_state_folder_with_a_pending_record_says_to_flush_first() {
+    fn an_old_state_folder_with_a_pending_record_says_to_flush() {
         let repo = repo_with(&[".codescout/state/batched/s1.jsonl"]);
         assert_eq!(
             root_problems(repo.path()),
             [
-                ".codescout/state is the old place of .codescout/box/state; move it: mkdir -p .codescout/box && mv .codescout/state .codescout/box/state; it holds pending records: run codescout box flush first"
+                ".codescout/state is the old place of .codescout/box/state; move it: mkdir -p .codescout/box && mv .codescout/state .codescout/box/state; it holds pending records: run codescout box flush after the move"
             ]
         );
         // A `batched` folder with only the `.last` marker of a session holds no record.
@@ -426,6 +434,29 @@ mod tests {
         // Only the state folder is read for records.
         let repo = repo_with(&[".codescout/scripts/batched/s1.jsonl"]);
         assert!(!root_problems(repo.path())[0].contains("pending"));
+    }
+
+    /// This binary flushes only the records of the new folder, so the order is: move, then flush.
+    #[test]
+    fn the_flush_comes_after_the_move_of_the_state_folder() {
+        let repo = repo_with(&[".codescout/state/batched/s1.jsonl"]);
+        let problems = root_problems(repo.path());
+        assert_eq!(problems.len(), 1, "{problems:?}");
+        assert!(
+            problems[0].ends_with("run codescout box flush after the move"),
+            "{problems:?}"
+        );
+        assert!(!problems[0].contains("first"), "{problems:?}");
+        let repo = repo_with(&[
+            ".codescout/state/batched/s1.jsonl",
+            ".codescout/box/state/x",
+        ]);
+        let problems = root_problems(repo.path());
+        assert!(
+            problems[0].ends_with("run codescout box flush after merging them"),
+            "{problems:?}"
+        );
+        assert!(!problems[0].contains("first"), "{problems:?}");
     }
 
     #[test]
@@ -441,7 +472,7 @@ mod tests {
             problems,
             [
                 ".codescout/scripts and .codescout/box/scripts both exist; merge them by hand",
-                ".codescout/state and .codescout/box/state both exist; merge them by hand; it holds pending records: run codescout box flush first",
+                ".codescout/state and .codescout/box/state both exist; merge them by hand; it holds pending records: run codescout box flush after merging them",
             ]
         );
         assert!(

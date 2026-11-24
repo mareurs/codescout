@@ -8042,7 +8042,7 @@ fn root_check_reports_findings_and_candidates() {
 
 // A repository that still has an old folder of the box system gets one finding per folder, each with
 // its move command, and `check` exits 1. A pending record in the old state folder adds the order to
-// flush first.
+// flush after the move.
 #[test]
 fn root_check_names_the_move_of_an_old_folder() {
     let fx = fixture();
@@ -8069,7 +8069,7 @@ fn root_check_names_the_move_of_an_old_folder() {
         [
             ".codescout/scripts is the old place of .codescout/box/scripts; move it: mkdir -p .codescout/box && git mv .codescout/scripts .codescout/box/scripts",
             ".codescout/templates is the old place of .codescout/box/templates; move it: mkdir -p .codescout/box && git mv .codescout/templates .codescout/box/templates",
-            ".codescout/state is the old place of .codescout/box/state; move it: mkdir -p .codescout/box && mv .codescout/state .codescout/box/state; it holds pending records: run codescout box flush first",
+            ".codescout/state is the old place of .codescout/box/state; move it: mkdir -p .codescout/box && mv .codescout/state .codescout/box/state; it holds pending records: run codescout box flush after the move",
         ]
     );
 
