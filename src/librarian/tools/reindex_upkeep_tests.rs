@@ -110,6 +110,7 @@ fn solo(off: bool) -> (tempfile::TempDir, PathBuf, ToolContext) {
             render_template: None,
             append_mode: false,
             history_cap: None,
+            owner: Some(TRACKER.into()),
         },
     )
     .unwrap();
