@@ -9176,8 +9176,8 @@ fn a_skeleton_in_a_linked_worktree_makes_nothing_and_names_the_main_checkout() {
     );
 }
 
-// mutation: force `index_missing` to true in `ensure_with`, or drop the main-checkout check of the
-// linked-worktree branch; the worktree call then says a line that tells the agent to do nothing.
+// mutation: drop the main-checkout check of the linked-worktree branch (`index_and_ledger_exist`);
+// the worktree call then says a line that tells the agent to do nothing.
 #[test]
 fn a_skeleton_in_a_linked_worktree_is_silent_when_the_main_checkout_has_it() {
     let fx = flush_fixture();
@@ -9194,6 +9194,23 @@ fn a_skeleton_in_a_linked_worktree_is_silent_when_the_main_checkout_has_it() {
         !wt.join("docs/trackers/ledgers/runtime").exists(),
         "{shown}"
     );
+}
+
+// mutation: force `index_missing` to true in `ensure_with`; a worktree that has the skeleton from
+// its commit then enters the linked-worktree branch and names a main checkout that lacks it.
+#[test]
+fn a_linked_worktree_that_has_the_skeleton_is_silent_when_the_main_checkout_lacks_it_on_disk() {
+    let fx = flush_fixture();
+    with_skeleton(&fx);
+    let wt = fx.state.path().join("wt");
+    git(&fx.root, &["worktree", "add", "-q", wt.to_str().unwrap()]);
+    // The main checkout loses both parts on disk; the worktree keeps its committed copy.
+    std::fs::remove_file(fx.root.join(".codescout/harness.md")).unwrap();
+    std::fs::remove_dir_all(fx.root.join("docs/trackers/ledgers/runtime")).unwrap();
+    let out = boxed_at(&fx, &wt, None, &[]);
+    let shown = text(&out.stdout);
+    assert_eq!(out.status.code(), Some(0), "{shown}{}", text(&out.stderr));
+    assert!(skeleton_lines(&shown).is_empty(), "{shown}");
 }
 
 // mutation: drop the `Err(refusal)` line of the ledger; the refusal is then silent.

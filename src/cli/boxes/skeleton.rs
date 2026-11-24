@@ -54,15 +54,13 @@ fn make_index(root: &Path) -> std::io::Result<bool> {
 /// gives `git add -f`; any other gives the line to add to `.gitignore`. The step does not edit
 /// `.gitignore`; it is the user's file.
 fn ignored_lines(root: &Path, paths: &[String]) -> Vec<String> {
-    let ignored = |p: &str| git(root, &["check-ignore", "-q", "--", p]).is_some();
     paths
         .iter()
-        .filter(|p| ignored(p))
+        .filter(|p| is_ignored(root, p))
         .map(|p| {
             let shown = quoted_root(Path::new(p));
             // Git cannot re-include a file under an ignored folder: `!/<path>` has no effect there.
-            let parent = Path::new(p).parent().and_then(Path::to_str);
-            if parent.is_some_and(|d| !d.is_empty() && ignored(d)) {
+            if under_ignored_folder(root, p) {
                 format!(
                     "skeleton: {shown} is ignored; git cannot re-include it under an ignored folder; commit it with git add -f -- {shown}"
                 )
@@ -71,6 +69,32 @@ fn ignored_lines(root: &Path, paths: &[String]) -> Vec<String> {
             }
         })
         .collect()
+}
+
+/// Whether git ignores `path` (relative to `root`).
+fn is_ignored(root: &Path, path: &str) -> bool {
+    git(root, &["check-ignore", "-q", "--", path]).is_some()
+}
+
+/// Whether the folder that holds `path` (relative to `root`) is ignored itself.
+fn under_ignored_folder(root: &Path, path: &str) -> bool {
+    let parent = Path::new(path).parent().and_then(Path::to_str);
+    parent.is_some_and(|d| !d.is_empty() && is_ignored(root, d))
+}
+
+/// `add` is the line of [`commit_commands`] (`git add <paths>` or `git -C <root> add <paths>`): the
+/// same line with `-f`, which a path under an ignored folder needs. A plain `git add` of such a
+/// path exits 1 ("paths are ignored") and stages nothing.
+fn forced_add(add: &str, from_root: bool, root: &Path) -> String {
+    let git = if from_root {
+        "git".to_string()
+    } else {
+        format!("git -C {}", quoted_root(root))
+    };
+    match add.strip_prefix(&format!("{git} add ")) {
+        Some(paths) => format!("{git} add -f {paths}"),
+        None => add.to_string(),
+    }
 }
 
 /// Whether the root index and the root ledger both exist at `root`.
@@ -105,16 +129,16 @@ where
         return Vec::new();
     }
     if is_linked_worktree(&root) {
-        // A box write is refused in a worktree, and the main checkout holds the skeleton of the
-        // repository: say something only when the main checkout lacks a part.
+        // The main checkout holds the skeleton of the repository: say something only when it
+        // lacks a part.
         return match worktree_main_root(&root) {
             Some(main) if index_and_ledger_exist(&main) => Vec::new(),
             Some(main) => vec![format!(
-                "skeleton: this is a linked worktree and a box write is refused here; make the missing parts with: codescout box --project {}",
+                "skeleton: this is a linked worktree, where the skeleton step makes nothing; make the missing parts with: codescout box --project {}",
                 quoted_root(&main)
             )],
             None => vec![
-                "skeleton: this is a linked worktree and a box write is refused here; run codescout box in the main checkout to make the missing parts"
+                "skeleton: this is a linked worktree, where the skeleton step makes nothing; run codescout box in the main checkout to make the missing parts"
                     .to_string(),
             ],
         };
@@ -163,7 +187,11 @@ where
             .chain(&also_commit)
             .map(String::as_str)
             .collect();
-        let (add, commit) = commit_commands(&root, is_at_root(&root, cwd), &paths, COMMIT_MESSAGE);
+        let from_root = is_at_root(&root, cwd);
+        let (mut add, commit) = commit_commands(&root, from_root, &paths, COMMIT_MESSAGE);
+        if paths.iter().any(|p| under_ignored_folder(&root, p)) {
+            add = forced_add(&add, from_root, &root);
+        }
         // The ignored-path lines come before the add and the commit: those fail until the way out
         // of the ignore is taken.
         let mut head = vec![format!("skeleton: made {}", made.join(", "))];
@@ -473,7 +501,7 @@ mod tests {
             "{lines:?}"
         );
         assert!(
-            lines[0].contains("a box write is refused here"),
+            lines[0].contains("the skeleton step makes nothing"),
             "{lines:?}"
         );
         assert!(!cwd.join(ROOT_INDEX).exists());
@@ -492,6 +520,64 @@ mod tests {
         assert!(ensure(&args(None, None, false), &cwd).await.is_empty());
         assert!(!cwd.join(ROOT_INDEX).exists());
         assert!(root_ledger_is_missing(&cwd));
+    }
+
+    /// A made path under an ignored folder needs `git add -f`: the plain add exits 1 and stages
+    /// nothing, so the add line itself carries the `-f`.
+    #[tokio::test]
+    async fn ensure_forces_the_add_line_of_a_path_under_an_ignored_folder() {
+        let t = repo_with_a_ledger();
+        t.write(".gitignore", ".codescout/\n");
+        let cwd = std::fs::canonicalize(t.repo.path()).unwrap();
+        let lines = ensure(&args(None, None, false), &cwd).await;
+        assert_eq!(
+            lines,
+            [
+                "skeleton: made .codescout/harness.md",
+                "skeleton: .codescout/harness.md is ignored; git cannot re-include it under an ignored folder; commit it with git add -f -- .codescout/harness.md",
+                "skeleton: git add -f .codescout/harness.md",
+                "skeleton: git commit -m \"docs: the box skeleton\" -- .codescout/harness.md",
+            ]
+        );
+    }
+
+    #[test]
+    fn forced_add_keeps_the_git_c_prefix_and_the_paths() {
+        let root = Path::new("/r");
+        assert_eq!(
+            forced_add("git add a b", true, root),
+            "git add -f a b".to_string()
+        );
+        let (add, _) = commit_commands(root, false, &["a", "b"], "m");
+        assert_eq!(
+            forced_add(&add, false, root),
+            add.replacen(" add ", " add -f ", 1)
+        );
+        assert_eq!(forced_add("something else", true, root), "something else");
+    }
+
+    /// The main checkout has one of the two parts only: the worktree call still names the call that
+    /// makes the other one (`&&` to `||` in `index_and_ledger_exist` would stay silent here).
+    #[tokio::test]
+    async fn ensure_in_a_linked_worktree_speaks_when_the_main_checkout_has_one_part_only() {
+        for index_only in [true, false] {
+            let t = if index_only {
+                let t = repo_with_readme("---\ntitle: L\n---\n");
+                t.write(ROOT_INDEX, "mine\n");
+                t
+            } else {
+                repo_with_a_ledger()
+            };
+            let wt = t.repo.path().join("wt");
+            t.g(&["worktree", "add", "-q", wt.to_str().unwrap(), "-b", "side"]);
+            let cwd = std::fs::canonicalize(&wt).unwrap();
+            let lines = ensure(&args(None, None, false), &cwd).await;
+            assert_eq!(lines.len(), 1, "index_only={index_only}: {lines:?}");
+            assert!(
+                lines[0].contains("codescout box --project"),
+                "index_only={index_only}: {lines:?}"
+            );
+        }
     }
 
     #[tokio::test]
