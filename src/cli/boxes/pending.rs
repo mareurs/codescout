@@ -310,22 +310,28 @@ pub(super) async fn sweep_at(root: &Path, home: Option<PathBuf>, now: SystemTime
     }
 }
 
-/// Put the sweep's `lines` where the call's reader sees them. A view (the root or a box, shown)
-/// carries them as its last lines, or as `"sweep"` under `--json`; any other call prints them on
-/// stderr, so its stdout and its exit code stay the script's or the command's own.
+/// Put the sweep's `lines` where the call's reader sees them: [`attach_lines`] under the key
+/// `"sweep"`.
 pub(super) fn attach(args: &BoxArgs, out: &mut Outcome, lines: &[String]) {
+    attach_lines(args, out, "sweep", lines);
+}
+
+/// Put `lines` where the call's reader sees them. A view (the root or a box, shown) carries them as
+/// its last lines, or as the array `key` under `--json`; any other call prints them on stderr, so
+/// its stdout and its exit code stay the script's or the command's own.
+pub(super) fn attach_lines(args: &BoxArgs, out: &mut Outcome, key: &str, lines: &[String]) {
     if lines.is_empty() {
         return;
     }
     if super::answer_of(args) == Answer::View && out.code == 0 {
         if super::wants_json(args) {
             if let Ok(Value::Object(mut map)) = serde_json::from_str::<Value>(&out.stdout) {
-                let mut all: Vec<Value> = match map.remove("sweep") {
+                let mut all: Vec<Value> = match map.remove(key) {
                     Some(Value::Array(a)) => a,
                     _ => Vec::new(),
                 };
                 all.extend(lines.iter().map(|l| json!(l)));
-                map.insert("sweep".into(), Value::Array(all));
+                map.insert(key.into(), Value::Array(all));
                 out.stdout = format!("{}\n", Value::Object(map));
                 return;
             }

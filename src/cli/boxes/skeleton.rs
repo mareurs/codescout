@@ -76,7 +76,6 @@ fn ignored_lines(root: &Path, paths: &[String]) -> Vec<String> {
 /// Make what the root box lacks and return the lines for the answer. Empty when the call is not the
 /// root view, when nothing is missing, or when the repository cannot be resolved (the view says why).
 /// In a linked worktree it makes nothing: one line names the main checkout.
-#[allow(dead_code)] // The root view calls it.
 pub(super) async fn ensure(args: &BoxArgs, cwd: &Path) -> Vec<String> {
     ensure_with(args, cwd, |a, c| async move { make_box(&a, &c).await }).await
 }
