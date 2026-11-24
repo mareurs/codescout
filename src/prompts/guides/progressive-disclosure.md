@@ -188,34 +188,17 @@ not hash, diff, or positionally parse it without allowing for that.
 
 ## Anti-patterns
 
-- **Re-running a tool because the result was "too long".** Query the
-  buffer instead. The full result is sitting on the server; pulling
-  one slice costs no extra tool latency and no extra LLM tokens.
-- **Asking the user to paste content from a buffered result.** The
-  buffer is server-side — you can read it directly with the `@ref`.
-- **Treating `output_id` as a filename.** It's an opaque handle;
-  `read_file("@tool_xyz")` works, filesystem paths derived from it
-  do not.
-- **Passing the handle to a non-codescout reader** (the harness's own
-  file-read tool, `cat`, `bash Read`). `@cmd_*`/`@tool_*`/`@file_*`/`@ack_*`
-  buffers live only in codescout's server process — they resolve exclusively
-  through codescout's own `read_file`, `run_command`, or `grep`. Any other
-  tool reports the handle as a missing file, because it is not one.
-- **Piping an unbounded `run_command` into a trimmer when the pipe cannot keep a capture.** A
-  foreground pipe whose last stage is a terminal filter (`cargo test 2>&1 | grep FAILED`) is run
-  through a capture: you get the filtered result and an `unfiltered_output` handle to the first
-  command's stdout. Query it with `grep FAILED @cmd_id`. Under `CODESCOUT_GUARDS=strict`, a pipe the
-  capture cannot serve is refused (`IL3 violation`), and so is every pipe under `run_in_background`.
-  Run the command bare, then
-  `grep FAILED @cmd_id` against the buffer. The terminal filters, the capture's limits, the refused
-  forms and the response keys are in `get_guide("iron-laws-detail")`.
-- **Treating the summary as authoritative.** It's a preview, not the
-  whole result. Pull from the buffer before drawing conclusions.
-- **Trying to round-trip oversized data back into a tool argument.** A
-  result ≳9 KB (e.g. a big `doc(action="augment")` params array) can't be read
-  back inline to re-emit as an argument — every read buffers. Write it to
-  a file server-side and use a file-reading param instead: `doc(action="augment")`'s
-  `params_path`, or the `codescout` CLI's `--params @<file>` / `--params -`.
+- **A handle given to a non-codescout reader** (the harness's file-read tool, `cat`). Handles
+  live only in codescout's server, so only codescout's `read_file`, `run_command` and `grep`
+  resolve them.
+- **A pipe into a trimmer.** A foreground pipe that ends in a terminal filter
+  (`cargo test 2>&1 | grep FAILED`) returns the filtered result plus an `unfiltered_output`
+  handle to the first command's stdout. Under `CODESCOUT_GUARDS=strict` a pipe the capture
+  cannot serve is refused, and so is every pipe under `run_in_background`: run the command
+  bare and grep its buffer. Details: `get_guide("iron-laws-detail")`.
+- **A big result round-tripped into an argument.** Every read of a result over ~9 KB buffers,
+  so write it to a file and pass a file parameter: `doc(action="augment")`'s `params_path`, or
+  the CLI's `--params @<file>`.
 
 ## Related
 

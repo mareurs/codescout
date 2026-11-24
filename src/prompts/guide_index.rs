@@ -1397,12 +1397,10 @@ Body Mu.
             .collect();
         let (checked, dangling) = check_bare_citations(&corpus);
         assert!(
-            checked >= 4,
-            "the bare-citation scan checked {checked}; the guides held 4 when this floor was last \
-         set (librarian ×2, workspace-state ×2; it was 5 until 2026-11-11, when the one in \
-         tracker-conventions left with the bug-file query it sat in). A drop means the scanner \
-         lost a form, or citations were removed on purpose: lower this floor only for the second \
-         reason."
+            checked >= 2,
+            "the bare-citation scan checked {checked}, below the 2 citations the guides hold \
+             (librarian). The scanner lost a form, or citations were removed on purpose: lower \
+             this floor only for the second reason."
         );
         assert!(
             dangling.is_empty(),

@@ -1,10 +1,7 @@
 # Symbol Navigation
 
 Per-language tips for codescout's symbol tools — `symbols`, `symbol_at`,
-`references`, `call_graph`. When you know a name, navigate structurally
-instead of grepping: `symbols` reads the AST/LSP index, so it finds
-definitions and bodies precisely, where `grep` also matches comments,
-strings, and unrelated identifiers.
+`references`, `call_graph`.
 
 ## Generic patterns (any language)
 
@@ -20,23 +17,15 @@ strings, and unrelated identifiers.
   `function`, `class`, `struct`, `interface`, `type`, `enum`, `module`, `constant`; which one your
   language's symbols carry varies (see table below).
   Run `symbols(path)` once on a representative file to see which kinds your LSP emits.
-- **Who calls X?** `references(symbol, path)` — structured call sites, not
-  `grep`.
 - **Impact analysis before any structural change:**
   `call_graph(symbol, path, direction="callers")` traces blast radius;
   `direction="callees"` traces outbound flow (`max_depth` defaults to 3,
   capped at 10).
-- **Name unknown?** Start with `semantic_search("what it does")`, then drill
-  down with `symbols(name=...)`.
 
 ## Per-language quick reference
 
-The generic patterns above already cover finding a method
-(`symbols(name="Container/member", include_body=true)`), callers, and
-impact analysis (`call_graph(symbol, path, direction="callers")` before any
-structural change) — those are identical across languages. Only three things
-vary per language: the name-path form `name` takes, the `kind` to pass to
-`symbols(path=..., kind=...)`, and a per-language gotcha.
+Three things vary per language: the name-path form `name` takes, the `kind` to pass, and a
+gotcha.
 
 | Language | `name` name-path form | `kind` for a name search | Gotcha |
 |---|---|---|---|
