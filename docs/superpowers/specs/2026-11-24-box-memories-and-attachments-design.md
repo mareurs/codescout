@@ -1,6 +1,6 @@
 # A box holds its memories and the files of its entries
 
-Date: 2026-11-24. Status: proposed, waits for the operator's approval.
+Date: 2026-11-24. Status: approved by the operator on 2026-11-24.
 Sources: the horizon entry `2026-11-24-a-box-carries-helper-scripts-that-are-not-verbs-a-readme` and the friction `2026-11-24-a-collection-readme-needs-a-property-for-raw-files-of-any`.
 Rests on: the proposed ADR `2026-11-23-repo-memories-live-in-boxes-only-with-an-entry-cap-a` (memory is an entry of a box).
 
