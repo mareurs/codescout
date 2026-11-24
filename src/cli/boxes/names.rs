@@ -442,6 +442,11 @@ mod tests {
         assert_eq!(TEMPLATES_DIR, format!("{BOX_DIR}/templates"));
         assert_eq!(BATCH_DIR, format!("{STATE_DIR}/batched"));
         assert_eq!(ROOT_VERB_TESTS_DIR, format!("{SCRIPTS_DIR}/tests"));
+        // The relayout planner of the library keeps its own copy of the two verb folders.
+        assert_eq!(
+            crate::librarian::lifecycle::relayout::VERB_ROOTS,
+            [SCRIPTS_DIR, STATE_DIR]
+        );
     }
 
     #[test]

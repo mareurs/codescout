@@ -3,8 +3,14 @@ use crate::librarian::lifecycle::testkit::d;
 
 const TODAY: &str = "2026-11-24";
 
-/// A collection readme with a title and a summary (single-quoted), in LF.
-fn readme(title: &str, summary: &str) -> String {
+/// A collection readme with a title, in LF. A collection readme has no `summary:` key in this
+/// repository.
+fn readme(title: &str) -> String {
+    format!("---\nkind: collection\ntitle: {title}\nentry_kinds:\n- bug\n---\n# {title}\n")
+}
+
+/// A collection readme with a title and a `summary:` (single-quoted), in LF.
+fn readme_with_summary(title: &str, summary: &str) -> String {
     format!("---\nkind: collection\ntitle: {title}\nsummary: '{summary}'\nentry_kinds:\n- bug\n---\n# {title}\n")
 }
 
@@ -60,6 +66,7 @@ fn input<'a>(
         text_files,
         existing_boxes: BTreeSet::new(),
         reserved: reserved(),
+        root_ledger: None,
         today: d(TODAY),
     }
 }
@@ -106,7 +113,7 @@ fn parse_mapping_refuses_every_problem_at_once() {
 
 #[test]
 fn an_unmapped_collection_becomes_a_box_of_one() {
-    let r = readme("Bugs", "What breaks.");
+    let r = readme_with_summary("Bugs", "What breaks.");
     let m = Mapping::default();
     let plan = plan_of(
         &m,
@@ -167,8 +174,8 @@ fn an_unmapped_collection_becomes_a_box_of_one() {
 
 #[test]
 fn a_mapped_collection_moves_into_its_box() {
-    let horizon = readme("Horizon", "Where it goes: next.");
-    let adr = readme("Decisions", "What was decided.");
+    let horizon = readme_with_summary("Horizon", "Where it goes: next.");
+    let adr = readme_with_summary("Decisions", "What was decided.");
     let m = mapping(r#"{"boxes": {"knowledge": ["horizon", "adr"]}}"#);
     let plan = plan_of(
         &m,
@@ -242,7 +249,7 @@ fn a_mapped_collection_moves_into_its_box() {
 #[test]
 fn a_box_that_exists_gets_no_box_readme() {
     let m = mapping(r#"{"boxes": {"quality": ["bugs"]}}"#);
-    let r = readme("Bugs", "x");
+    let r = readme("Bugs");
     let tf = files(&[]);
     let mut inp = input(
         &m,
@@ -269,13 +276,13 @@ fn a_collection_key_that_names_a_box_keeps_its_citations() {
                 "ledgers",
                 "runtime",
                 &["readme.md"],
-                Some(&readme("Runtime", "r")),
+                Some(&readme("Runtime")),
             ),
             old(
                 "streams",
                 "residuals",
                 &["readme.md"],
-                Some(&readme("Residuals", "s")),
+                Some(&readme("Residuals")),
             ),
         ],
         &tf,
@@ -545,17 +552,12 @@ fn a_frontmatter_hit_is_left_for_a_hand() {
     let plan = plan_of(
         &m,
         vec![
-            old(
-                "ledgers",
-                "bugs",
-                &["readme.md"],
-                Some(&readme("Bugs", "b")),
-            ),
+            old("ledgers", "bugs", &["readme.md"], Some(&readme("Bugs"))),
             old(
                 "ledgers",
                 "horizon",
                 &["readme.md"],
-                Some(&readme("Horizon", "h")),
+                Some(&readme("Horizon")),
             ),
         ],
         &tf,
@@ -611,13 +613,13 @@ fn a_relative_link_whose_target_moves_is_left_for_a_hand() {
                 "ledgers",
                 "bugs",
                 &["readme.md", "2026-x.md", "2026-y.md"],
-                Some(&readme("Bugs", "b")),
+                Some(&readme("Bugs")),
             ),
             old(
                 "ledgers",
                 "frictions",
                 &["readme.md", "2026-f.md"],
-                Some(&readme("Frictions", "f")),
+                Some(&readme("Frictions")),
             ),
         ],
         &tf,
@@ -659,7 +661,7 @@ fn skipped_prefixes_are_listed_and_not_read() {
             "ledgers",
             "bugs",
             &["readme.md"],
-            Some(&readme("Bugs", "b")),
+            Some(&readme("Bugs")),
         )],
         &tf,
     );
@@ -729,15 +731,15 @@ fn a_key_in_two_lifecycle_folders_is_a_problem_not_a_merge() {
                 "ledgers",
                 "bugs",
                 &["readme.md", "a.md"],
-                Some(&readme("B", "b")),
+                Some(&readme("B")),
             ),
             old(
                 "streams",
                 "bugs",
                 &["readme.md", "b.md"],
-                Some(&readme("B", "b")),
+                Some(&readme("B")),
             ),
-            old("ledgers", "ok", &["readme.md"], Some(&readme("Ok", "o"))),
+            old("ledgers", "ok", &["readme.md"], Some(&readme("Ok"))),
         ],
         &files(&[]),
     );
@@ -754,12 +756,7 @@ fn a_mapping_naming_a_missing_collection_is_reported_not_invented() {
     let m = mapping(r#"{"boxes": {"quality": ["bugs", "typo"]}}"#);
     let plan = plan_of(
         &m,
-        vec![old(
-            "ledgers",
-            "bugs",
-            &["readme.md"],
-            Some(&readme("B", "b")),
-        )],
+        vec![old("ledgers", "bugs", &["readme.md"], Some(&readme("B")))],
         &files(&[]),
     );
     assert_eq!(plan.problems.len(), 1, "{:?}", plan.problems);
@@ -774,8 +771,8 @@ fn a_reserved_box_or_collection_name_is_a_problem() {
     let plan = plan_of(
         &m,
         vec![
-            old("ledgers", "bugs", &["readme.md"], Some(&readme("B", "b"))),
-            old("ledgers", "new", &["readme.md"], Some(&readme("N", "n"))),
+            old("ledgers", "bugs", &["readme.md"], Some(&readme("B"))),
+            old("ledgers", "new", &["readme.md"], Some(&readme("N"))),
         ],
         &files(&[]),
     );
@@ -795,7 +792,7 @@ fn a_destination_that_exists_is_a_problem() {
             "ledgers",
             "bugs",
             &["readme.md", "a.md"],
-            Some(&readme("B", "b")),
+            Some(&readme("B")),
         )],
         &tf,
     );
@@ -809,8 +806,8 @@ fn two_readmes_that_would_share_a_key_are_a_problem() {
     let plan = plan_of(
         &m,
         vec![
-            old("ledgers", "c", &["readme.md"], Some(&readme("C", "c"))),
-            old("ledgers", "b-c", &["readme.md"], Some(&readme("BC", "bc"))),
+            old("ledgers", "c", &["readme.md"], Some(&readme("C"))),
+            old("ledgers", "b-c", &["readme.md"], Some(&readme("BC"))),
         ],
         &files(&[]),
     );
@@ -831,7 +828,7 @@ fn an_archived_entry_moves_flat_and_gains_archived() {
             "ledgers",
             "bugs",
             &["readme.md", "archive/2026-x.md", "notes/n.md"],
-            Some(&readme("B", "b")),
+            Some(&readme("B")),
         )],
         &tf,
     );
@@ -855,7 +852,9 @@ fn an_archived_entry_moves_flat_and_gains_archived() {
 // ---- idempotence --------------------------------------------------------------------------
 
 /// Apply `plan` to the in-memory tree `tree` the way `codescout box migrate --apply` does: moves,
-/// readmes, box readmes, verb folders, rewrites.
+/// readmes, box readmes, verb folders in two phases (every source is taken out before any is put
+/// back, so a pair whose `to` lies inside another pair's `from` cannot carry a sibling along),
+/// rewrites.
 fn apply(tree: &mut BTreeMap<String, String>, plan: &RelayoutPlan) {
     for (from, to) in &plan.moves {
         let text = tree.remove(from).unwrap_or_default();
@@ -864,6 +863,8 @@ fn apply(tree: &mut BTreeMap<String, String>, plan: &RelayoutPlan) {
     for (path, text) in plan.readmes.iter().chain(&plan.box_readmes) {
         tree.insert(path.clone(), text.clone());
     }
+    // Phase 1: take every source folder out.
+    let mut taken: Vec<(String, String)> = Vec::new();
     for (from, to) in &plan.verb_dirs {
         let below: Vec<String> = tree
             .keys()
@@ -872,8 +873,12 @@ fn apply(tree: &mut BTreeMap<String, String>, plan: &RelayoutPlan) {
             .collect();
         for p in below {
             let text = tree.remove(&p).unwrap();
-            tree.insert(format!("{to}{}", &p[from.len()..]), text);
+            taken.push((format!("{to}{}", &p[from.len()..]), text));
         }
+    }
+    // Phase 2: put each one at its destination.
+    for (path, text) in taken {
+        assert!(tree.insert(path.clone(), text).is_none(), "{path} existed");
     }
     for r in &plan.rewrites {
         tree.insert(r.path.clone(), r.text.clone());
@@ -933,14 +938,14 @@ fn is_sorted<T: Ord>(v: &[T]) -> bool {
 fn a_second_plan_after_the_moves_is_empty() {
     let m = mapping(r#"{"boxes": {"quality": ["bugs"], "knowledge": ["horizon"]}}"#);
     let mut tree = files(&[
-        ("docs/trackers/ledgers/bugs/readme.md", &readme("Bugs", "b")),
+        ("docs/trackers/ledgers/bugs/readme.md", &readme("Bugs")),
         (
             "docs/trackers/ledgers/bugs/2026-a.md",
             "---\ntitle: A\nsource: docs/trackers/ledgers/bugs/2026-b.md\n---\nSee [[horizon]], docs/trackers/ledgers/bugs/2026-b.md and [b](2026-b.md).\n",
         ),
         ("docs/trackers/ledgers/bugs/2026-b.md", "Body of b, [[runtime]].\n"),
-        ("docs/trackers/ledgers/horizon/readme.md", &readme("Horizon", "h")),
-        ("docs/trackers/ledgers/runtime/readme.md", &readme("Runtime", "r")),
+        ("docs/trackers/ledgers/horizon/readme.md", &readme("Horizon")),
+        ("docs/trackers/ledgers/runtime/readme.md", &readme("Runtime")),
         (
             "docs/trackers/streams/recon/readme.md",
             "---\r\ntitle: Recon\r\nexit_when: done\r\n---\r\nSee docs/trackers/streams/recon/x.md\r\n",
@@ -963,6 +968,7 @@ fn a_second_plan_after_the_moves_is_empty() {
         text_files: &tree.clone(),
         existing_boxes: boxes_of(&tree),
         reserved: reserved(),
+        root_ledger: None,
         today: d(TODAY),
     };
     let first = plan_relayout(&first_input);
@@ -1014,9 +1020,184 @@ fn a_second_plan_after_the_moves_is_empty() {
         text_files: &tree,
         existing_boxes: boxes_of(&tree),
         reserved: reserved(),
+        root_ledger: None,
         today: d(TODAY),
     });
     assert!(second.is_empty(), "{second:#?}");
     // `skipped` says what was not read; it is no work left.
     assert_eq!(second.skipped, [".codescout/audit/"]);
+}
+
+// ---- fix round 1 ------------------------------------------------------------------------
+
+/// The tree of a box `runtime` that holds the collections `runtime` and `residuals`, each with
+/// verbs and state, and a note that cites a verb in both its old and its new form.
+fn runtime_tree(with_runtime_scripts: bool) -> BTreeMap<String, String> {
+    let mut tree = files(&[
+        ("docs/trackers/ledgers/runtime/readme.md", &readme("Runtime")),
+        ("docs/trackers/streams/residuals/readme.md", &readme("Residuals")),
+        (
+            ".codescout/box/scripts/residuals/x.py",
+            "# .codescout/box/scripts/residuals/x.py\n",
+        ),
+        (".codescout/box/state/residuals/t.json", "{}\n"),
+        (".codescout/box/state/runtime/s.json", "{}\n"),
+        (
+            "docs/notes.md",
+            "old .codescout/box/scripts/residuals/x.py new .codescout/box/scripts/runtime/residuals/x.py\n",
+        ),
+    ]);
+    if with_runtime_scripts {
+        tree.insert(".codescout/box/scripts/runtime/a.py".into(), "a\n".into());
+    }
+    tree
+}
+
+fn runtime_plan(
+    m: &Mapping,
+    tree: &BTreeMap<String, String>,
+    root_ledger: Option<&str>,
+) -> RelayoutPlan {
+    plan_relayout(&RelayoutInput {
+        mapping: m,
+        old: scan_old(tree),
+        text_files: tree,
+        existing_boxes: boxes_of(tree),
+        reserved: reserved(),
+        root_ledger: root_ledger.map(str::to_string),
+        today: d(TODAY),
+    })
+}
+
+#[test]
+fn a_box_named_like_its_collection_takes_every_verb_folder_once() {
+    let m = mapping(r#"{"boxes": {"runtime": ["runtime", "residuals"]}}"#);
+    let mut tree = runtime_tree(true);
+    let plan = runtime_plan(&m, &tree, None);
+    assert_eq!(plan.problems, Vec::<String>::new());
+    apply(&mut tree, &plan);
+    for path in [
+        ".codescout/box/scripts/runtime/residuals/x.py",
+        ".codescout/box/scripts/runtime/runtime/a.py",
+        ".codescout/box/state/runtime/residuals/t.json",
+        ".codescout/box/state/runtime/runtime/s.json",
+    ] {
+        assert!(
+            tree.contains_key(path),
+            "{path} missing: {:#?}",
+            tree.keys()
+        );
+    }
+    // A citation already in its new form is left; the old one is rewritten once.
+    assert_eq!(
+        tree["docs/notes.md"],
+        "old .codescout/box/scripts/runtime/residuals/x.py new .codescout/box/scripts/runtime/residuals/x.py\n"
+    );
+    assert_eq!(
+        tree[".codescout/box/scripts/runtime/residuals/x.py"],
+        "# .codescout/box/scripts/runtime/residuals/x.py\n"
+    );
+    let second = runtime_plan(&m, &tree, None);
+    assert!(second.is_empty(), "{second:#?}");
+}
+
+#[test]
+fn the_root_ledger_keeps_its_scripts_at_the_root_and_moves_its_state() {
+    let m = mapping(r#"{"boxes": {"runtime": ["runtime", "residuals"]}}"#);
+    let mut tree = runtime_tree(false);
+    let plan = runtime_plan(&m, &tree, Some("runtime/runtime"));
+    assert_eq!(
+        plan.verb_dirs,
+        pairs(&[
+            (
+                ".codescout/box/scripts/residuals",
+                ".codescout/box/scripts/runtime/residuals"
+            ),
+            (
+                ".codescout/box/state/residuals",
+                ".codescout/box/state/runtime/residuals"
+            ),
+            (
+                ".codescout/box/state/runtime",
+                ".codescout/box/state/runtime/runtime"
+            ),
+        ])
+    );
+    apply(&mut tree, &plan);
+    assert!(tree.contains_key(".codescout/box/scripts/runtime/residuals/x.py"));
+    assert!(tree.contains_key(".codescout/box/state/runtime/runtime/s.json"));
+    assert!(runtime_plan(&m, &tree, Some("runtime/runtime")).is_empty());
+}
+
+#[test]
+fn a_path_already_in_the_new_form_of_any_pair_is_left() {
+    let paths = pairs(&[
+        (
+            ".codescout/box/scripts/residuals",
+            ".codescout/box/scripts/runtime/residuals",
+        ),
+        (
+            ".codescout/box/scripts/runtime",
+            ".codescout/box/scripts/runtime/runtime",
+        ),
+    ]);
+    let text = ".codescout/box/scripts/runtime/residuals/x.py .codescout/box/scripts/residuals/x.py .codescout/box/scripts/runtime/a.py";
+    assert_eq!(
+        rewrite_citations(text, &paths, &[]),
+        (
+            ".codescout/box/scripts/runtime/residuals/x.py .codescout/box/scripts/runtime/residuals/x.py .codescout/box/scripts/runtime/runtime/a.py".to_string(),
+            2
+        )
+    );
+}
+
+#[test]
+fn a_title_block_with_a_blank_line_keeps_lifetime_out_of_the_scalar() {
+    let block = "---\ntitle: |\n  First\n\n  Second\nentry_kinds: [f]\n---\n";
+    let m = Mapping::default();
+    let plan = plan_of(
+        &m,
+        vec![old("ledgers", "b", &["readme.md"], Some(block))],
+        &files(&[]),
+    );
+    assert_eq!(
+        plan.readmes,
+        pairs(&[(
+            "docs/boxes/b/b/readme.md",
+            "---\ntitle: |\n  First\n\n  Second\nlifetime: ledger\nentry_kinds: [f]\n---\n"
+        )])
+    );
+    // A blank line that no indented line follows ends the value.
+    let blank_end = "---\ntitle: A\n\nentry_kinds: [f]\n---\n";
+    let plan = plan_of(
+        &m,
+        vec![old("ledgers", "b", &["readme.md"], Some(blank_end))],
+        &files(&[]),
+    );
+    assert_eq!(
+        plan.readmes[0].1,
+        "---\ntitle: A\nlifetime: ledger\n\nentry_kinds: [f]\n---\n"
+    );
+}
+
+#[test]
+fn a_box_readme_has_no_summary_when_its_first_collection_has_none() {
+    let m = Mapping::default();
+    let plan = plan_of(
+        &m,
+        vec![old(
+            "ledgers",
+            "bugs",
+            &["readme.md"],
+            Some(&readme("Bugs")),
+        )],
+        &files(&[]),
+    );
+    assert_eq!(
+        plan.box_readmes,
+        pairs(&[(
+            "docs/boxes/bugs/readme.md",
+            "---\nkind: box\ntitle: Bugs\n---\n\n# Bugs\n"
+        )])
+    );
 }

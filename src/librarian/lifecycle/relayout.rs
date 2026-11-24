@@ -7,6 +7,15 @@
 //! `readmes` and `rewrites` is the path after the moves. Nothing is applied while `problems` holds
 //! a line.
 //!
+//! `verb_dirs` is applied in two phases: every existing `from` folder is first moved to a
+//! temporary name, then each temporary name to its `to`. The pairs nest when a box has the key of
+//! one of its collections (`scripts/runtime` → `scripts/runtime/runtime` beside `scripts/residuals`
+//! → `scripts/runtime/residuals`), so a move in list order would carry a sibling along.
+//!
+//! A path rewrite fires after any character that does not continue a name, so
+//! `abc123:docs/trackers/...` and `../other-repo/docs/trackers/...` are rewritten too; the dry run
+//! of `codescout box migrate` says so.
+//!
 //! Frontmatter is never rewritten (BL-34: a frontmatter edit is a byte-preserving splice, never a
 //! parse and re-emit): a citation found there is listed in `by_hand`, and so is a relative link
 //! whose target moves. The `lifetime:` and `archived:` lines are spliced in, every other byte kept.
@@ -33,7 +42,7 @@ pub const DEFAULT_SKIP: [&str; 2] = [".codescout/audit/", "docs/research/data/"]
 /// The folders that hold the verbs and the state of a collection: `<root>/<key>` in the old
 /// layout, `<root>/<box>/<key>` in the new one. The same folders as the box CLI's `SCRIPTS_DIR` and
 /// `STATE_DIR` (`cli::boxes::names`, which the library layer does not import).
-const VERB_ROOTS: [&str; 2] = [".codescout/box/scripts", ".codescout/box/state"];
+pub(crate) const VERB_ROOTS: [&str; 2] = [".codescout/box/scripts", ".codescout/box/state"];
 
 /// Which box each old collection goes to, and the path prefixes whose files are never read.
 /// A collection the mapping does not name becomes a box of one with its own key.
@@ -142,6 +151,9 @@ pub struct RelayoutInput<'a> {
     /// The words no box or collection may be named: the box CLI's reserved words, its core verbs
     /// and its root verbs.
     pub reserved: BTreeSet<String>,
+    /// The address `<box>/<collection>` of the root ledger, whose verbs are the root verbs at the
+    /// top of the scripts folder: its scripts folder never moves (its state folder does).
+    pub root_ledger: Option<String>,
     /// The date an archived entry's `archived:` line takes.
     pub today: NaiveDate,
 }
@@ -164,8 +176,9 @@ pub struct RelayoutPlan {
     pub readmes: Vec<(String, String)>,
     /// `(path, text)` of every box readme to write.
     pub box_readmes: Vec<(String, String)>,
-    /// `(from, to)` of the verb and state folders of every collection that moves with its readme.
-    /// A folder that does not exist has nothing to move.
+    /// `(from, to)` of the verb and state folders of every collection that moves with its readme
+    /// (the root ledger's scripts folder excepted). A folder that does not exist has nothing to
+    /// move. Applied in two phases (module docs): a `to` may lie inside another pair's `from`.
     pub verb_dirs: Vec<(String, String)>,
     /// Every other text file whose citations change.
     pub rewrites: Vec<Rewrite>,
@@ -357,7 +370,13 @@ pub fn plan_relayout(input: &RelayoutInput) -> RelayoutPlan {
         if !box_keys.contains(key.as_str()) {
             plan.keys.push((key.clone(), new_key));
         }
+        // The root ledger's verbs are the root verbs at the top of the scripts folder: its scripts
+        // folder does not move. Its state folder nests like any other.
+        let is_root_ledger = input.root_ledger.as_deref() == Some(address.as_str());
         for root in VERB_ROOTS {
+            if is_root_ledger && root == VERB_ROOTS[0] {
+                continue;
+            }
             plan.verb_dirs.push((
                 format!("{root}/{key}"),
                 format!("{root}/{}/{key}", m.box_key),
@@ -710,7 +729,8 @@ fn resolve(dir: &str, target: &str) -> Option<String> {
 ///   and the character after is none (the end), `/`, whitespace, a quote, `)`, `` ` ``, `]`, `:`,
 ///   `#` or other punctuation that is not `-` or `_`. A `.` counts only when no letter or digit
 ///   follows it: `bugs.` ends a sentence, `bugs.md` is another name. A path that already reads as
-///   its `new` form is left, so a second pass changes nothing even where `new` starts with `old`.
+///   the `new` form of any pair is left whole, so a second pass changes nothing even where a `new`
+///   starts with an `old` (`scripts/runtime/residuals` is not read as `scripts/runtime` + more).
 ///   Paths match everywhere, fenced blocks included.
 /// - A key `old` becomes `new` only right after `[[`, as the whole token: followed by `]]`, `#`,
 ///   `:` or `|`.
@@ -732,6 +752,18 @@ struct Rewriter {
     /// Finds the next place a path or a `[[` starts; the neighbours are checked by hand, since the
     /// `regex` crate has no look-around.
     starts: Option<Regex>,
+}
+
+/// What [`Rewriter::hit`] finds at a place.
+enum Hit<'r> {
+    /// Replace `len` bytes after the first `lead` bytes with `new`.
+    Replace {
+        lead: usize,
+        len: usize,
+        new: &'r str,
+    },
+    /// A path already in its new form, `len` bytes long: leave it.
+    Leave(usize),
 }
 
 impl Rewriter {
@@ -772,7 +804,7 @@ impl Rewriter {
         while let Some(m) = starts.find_at(text, pos) {
             let at = m.start();
             match self.hit(text, at) {
-                Some((lead, len, new)) => {
+                Some(Hit::Replace { lead, len, new }) => {
                     // `lead` bytes (the `[[` of a key) stay as they are.
                     out.push_str(&text[copied..at + lead]);
                     out.push_str(new);
@@ -780,6 +812,8 @@ impl Rewriter {
                     pos = at + lead + len;
                     copied = pos;
                 }
+                // A path in its new form: step over all of it.
+                Some(Hit::Leave(len)) => pos = at + len,
                 // Try the next character: another, shorter path may start inside this match.
                 None => pos = at + text[at..].chars().next().map_or(1, char::len_utf8),
             }
@@ -788,27 +822,43 @@ impl Rewriter {
         (out, count)
     }
 
-    /// The citation that starts at `at`: the bytes before the part it replaces, the byte length of
-    /// that part and its replacement.
-    fn hit(&self, text: &str, at: usize) -> Option<(usize, usize, &str)> {
+    /// What starts at `at`: a citation to replace, a path already in the new form of any pair (left
+    /// whole, so a pair whose `old` is a prefix of it cannot nest it again), or nothing.
+    fn hit(&self, text: &str, at: usize) -> Option<Hit<'_>> {
         let rest = &text[at..];
         if let Some(inner) = rest.strip_prefix("[[") {
             return self.keys.iter().find_map(|(old, new)| {
                 let after = inner.strip_prefix(old.as_str())?;
-                (after.starts_with("]]") || after.starts_with(['#', ':', '|'])).then_some((
-                    2,
-                    old.len(),
-                    new.as_str(),
-                ))
+                (after.starts_with("]]") || after.starts_with(['#', ':', '|'])).then_some(
+                    Hit::Replace {
+                        lead: 2,
+                        len: old.len(),
+                        new: new.as_str(),
+                    },
+                )
             });
         }
         if text[..at].chars().next_back().is_some_and(is_name_char) {
             return None;
         }
+        let already_new = self
+            .paths
+            .iter()
+            .map(|(_, new)| new)
+            .filter(|new| rest.starts_with(new.as_str()) && ends_a_folder(&rest[new.len()..]))
+            .map(|new| new.len())
+            .max();
+        if let Some(len) = already_new {
+            return Some(Hit::Leave(len));
+        }
         self.paths.iter().find_map(|(old, new)| {
-            let whole = rest.starts_with(old.as_str()) && ends_a_folder(&rest[old.len()..]);
-            let already_new = rest.starts_with(new.as_str()) && ends_a_folder(&rest[new.len()..]);
-            (whole && !already_new).then_some((0, old.len(), new.as_str()))
+            (rest.starts_with(old.as_str()) && ends_a_folder(&rest[old.len()..])).then_some(
+                Hit::Replace {
+                    lead: 0,
+                    len: old.len(),
+                    new: new.as_str(),
+                },
+            )
         })
     }
 }
@@ -876,18 +926,39 @@ fn top_value<'t>(text: &'t str, f: &Front, key: &str) -> Option<(usize, &'t str)
 }
 
 /// `text` with `line` spliced into its frontmatter `f`, every other byte kept: after the top-level
-/// `after:` line and the indented lines that continue its value, or before the closing delimiter
+/// `after:` line and the lines that continue its value (indented ones, and blank ones an indented
+/// line follows), or before the closing delimiter
 /// when there is no such line. The new line ends the way the frontmatter's lines end.
 fn insert_line(text: &str, f: &Front, after: Option<&str>, line: &str) -> String {
     let at = match after.and_then(|key| top_value(text, f, key)) {
         Some((i, _)) => {
+            let indented = |j: usize| {
+                f.lines
+                    .get(j)
+                    .is_some_and(|&(start, _)| text[start..].starts_with([' ', '\t']))
+            };
+            let blank = |j: usize| {
+                f.lines.get(j).is_some_and(|&(start, end)| {
+                    text[start..end].trim_end_matches(['\r', '\n']).is_empty()
+                })
+            };
+            // The lines that continue the value: indented ones, and blank ones an indented line
+            // follows (a blank line inside a block scalar).
             let mut last = i;
-            while f
-                .lines
-                .get(last + 1)
-                .is_some_and(|&(start, _)| text[start..].starts_with([' ', '\t']))
-            {
-                last += 1;
+            loop {
+                if indented(last + 1) {
+                    last += 1;
+                    continue;
+                }
+                let mut k = last + 1;
+                while blank(k) {
+                    k += 1;
+                }
+                if k > last + 1 && indented(k) {
+                    last = k;
+                    continue;
+                }
+                break;
             }
             f.lines[last].1
         }

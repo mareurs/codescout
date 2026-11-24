@@ -360,9 +360,11 @@ reading of both layouts.
 
 A command of the binary, so it works in every repository (the repoint verb does not ship).
 
-- **Input:** an optional mapping of box to collections, as a JSON file
-  (`{"runtime": ["runtime", "residuals", "recon"], "quality": ["bugs", "frictions"]}`). Without it,
-  each collection becomes a box of one with its own name. The mapping is kept in
+- **Input:** an optional mapping, as a JSON file with two keys: `boxes`, box to collections, and
+  `skip`, the path prefixes whose files are never read
+  (`{"boxes": {"runtime": ["runtime", "residuals", "recon"], "quality": ["bugs", "frictions"]}, "skip": [".codescout/audit/", "docs/research/data/", "src/", "tests/"]}`).
+  `skip` defaults to `[".codescout/audit/", "docs/research/data/"]`. A collection that `boxes` does
+  not name becomes a box of one with its own name. The mapping is kept in
   `.codescout/box/migrate.json` after the first apply, so a later run uses it.
 - **Dry run by default.** It prints every folder move, every readme change and every citation it
   would rewrite, per file, and the citations it cannot rewrite (a relative link, a path in
@@ -370,7 +372,7 @@ A command of the binary, so it works in every repository (the repoint verb does 
 - **What `--apply` does:** moves each collection folder with `git mv` to
   `docs/boxes/<box>/<collection>/`; writes `lifetime:` from the old lifecycle folder into each
   readme; writes each box readme (the title from the key, the summary from the first collection's
-  readme summary); moves each collection's verbs and state to the nested folders; rewrites the
+  readme when it has one); moves each collection's verbs and state to the nested folders; rewrites the
   citations in scope (below); rebuilds the derived index. It never commits; it prints the commit
   line, like the other box writes.
 - **Idempotent, so a late branch is not a problem.** A run after the first one finds entries that a
