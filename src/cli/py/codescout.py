@@ -600,8 +600,16 @@ class _Box:
     """
 
     def key(self):
-        """The box key, such as `frictions`."""
+        """The address of the collection, `<box>/<collection>`, such as `quality/bugs`."""
         return _environment("CODESCOUT_BOX_KEY")
+
+    def box(self):
+        """The box the collection is in: the part of `key()` before the `/`, such as `quality`."""
+        return self.key().partition("/")[0]
+
+    def collection(self):
+        """The collection's own name: the part of `key()` after the `/`, such as `bugs`."""
+        return self.key().partition("/")[2]
 
     def dir(self):
         """The collection folder, relative to the repository root."""

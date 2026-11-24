@@ -494,10 +494,12 @@ pub(super) async fn collection_mode(ctx: &ToolContext, a: &Args) -> Result<Value
     let body = a.body.as_deref().unwrap_or("");
     let text = collection_readme(input.title, &a.extra, body)
         .map_err(|problems| schema_refusal(&problems))?;
+    // The readme's key is `<box>-<collection>` (`key_of` of its path), the key every other
+    // document of the checkout is compared with.
     check_key(
         &root,
         &rel_path,
-        &placement.address.collection,
+        &placement.address.readme_key(),
         KeyOwner::Collection,
     )?;
     let art = NewArtifact {

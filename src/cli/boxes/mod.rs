@@ -1,9 +1,10 @@
-//! `codescout box [<key> [<verb> [args…]]]` — open a box.
+//! `codescout box [<target> [<verb> [args…]]]` — open a box.
 //!
-//! A box is a collection of `docs/trackers/` together with the verbs in
-//! `.codescout/box/scripts/<key>/` and the state in `.codescout/box/state/<key>/`. The root box is the
-//! repository itself: its index is `.codescout/harness.md` and its verbs sit directly in
-//! `.codescout/box/scripts/`.
+//! A target is a collection's address `<box>/<collection>` or its bare name when one box holds it.
+//! A collection lives in `docs/boxes/<box>/<collection>/`, its verbs in
+//! `.codescout/box/scripts/<box>/<collection>/` and its state in
+//! `.codescout/box/state/<box>/<collection>/`. The root box is the repository itself: its index is
+//! `.codescout/harness.md` and its verbs sit directly in `.codescout/box/scripts/`.
 //!
 //! Opening a collection's box prints what the box declares and lists its own verbs from the file
 //! names and the first docstring line, and starts no Python. The root view runs `py status`, which
@@ -77,7 +78,6 @@ use serde_json::json;
 
 use crate::cli::hot_view::{not_shown, one_line, Outcome};
 use crate::librarian::current_project::lookup_git_root;
-use crate::librarian::lifecycle::collection::is_live_collection;
 use crate::util::self_exe::self_exe;
 
 pub use self::core::Session;
@@ -87,7 +87,8 @@ pub use open::ROOT_INDEX;
 #[derive(Debug, Clone, PartialEq, Eq, Args)]
 #[command(disable_help_flag = true)]
 pub struct BoxArgs {
-    /// The box key (a collection key such as `frictions`). Without one, the root box opens. A core
+    /// The target: a collection's address `<box>/<collection>`, such as `quality/bugs`, or its bare
+    /// name, such as `bugs`, when one box holds it. Without one, the root box opens. A core
     /// verb other than `help`, `decisions` and `timeline` in its place acts on the root ledger
     /// `runtime`; a root script `.codescout/box/scripts/<word>.py` runs as a root verb (no ledger
     /// needed).
@@ -335,16 +336,16 @@ fn run_a_root_verb(
 }
 
 /// The call `args` rewritten as a call of a root verb, or `None` when it is not one. `codescout box
-/// <name> [args…]` is a root verb when no box has the key `<name>` and `.codescout/box/scripts/<name>.py`
-/// can run: the key moves to `verb`, the key is left empty, and what followed the key is the verb's
-/// arguments. A box of the same name wins (a live collection folder with a readme, as
-/// [`is_live_collection`] tests it, the rule of `check` and the root view, so a box that fails to
-/// load still wins), `flush`, `help` and `new` are the binary's own commands, and a core name never
-/// runs a script, so none of them is rewritten.
+/// <name> [args…]` is a root verb when no box has the name `<name>` and
+/// `.codescout/box/scripts/<name>.py` can run: the key moves to `verb`, the key is left empty, and
+/// what followed the key is the verb's arguments. A box wins: a box key, or the name of a collection
+/// of any box ([`names::names_a_box`], the rule of `check` and the root view, so a box that fails to
+/// load still wins); `flush`, `help` and `new` are the binary's own commands, and a core name never
+/// runs a script, so none of them is rewritten. An address `<box>/<collection>` is no script name.
 fn as_root_verb(args: &BoxArgs, root: &Path) -> Option<BoxArgs> {
     let key = args.key.as_deref()?;
     if is_root_command(args)
-        || is_live_collection(root, key)
+        || names::names_a_box(root, key)
         || names::script(root, None, key).is_none()
     {
         return None;
@@ -1291,7 +1292,7 @@ mod tests {
     fn a_verb_that_cannot_start_is_not_done_and_not_not_shown() {
         let r = Repo::new();
         r.ledger("l");
-        r.write(".codescout/box/scripts/l/file.py", "\"\"\"F.\"\"\"\n");
+        r.write(".codescout/box/scripts/l/l/file.py", "\"\"\"F.\"\"\"\n");
         let args = BoxArgs {
             key: Some("l".into()),
             verb: Some("file".into()),
@@ -1319,7 +1320,7 @@ mod tests {
         let readme_before =
             std::fs::read_to_string(r.path().join("docs/boxes/l/l/readme.md")).unwrap();
         r.write(
-            ".codescout/box/scripts/l/file.py",
+            ".codescout/box/scripts/l/l/file.py",
             "\"\"\"File one finding.\n\nMore.\"\"\"\nimport os\n",
         );
         let out = r.run(Some("l"), false);
@@ -1336,7 +1337,7 @@ mod tests {
             "{out:?}"
         );
 
-        std::fs::remove_file(r.path().join(".codescout/box/scripts/l/file.py")).unwrap();
+        std::fs::remove_file(r.path().join(".codescout/box/scripts/l/l/file.py")).unwrap();
         let out = r.run(Some("l"), false);
         assert_eq!(out.code, 0, "{out:?}");
         assert!(out.stdout.contains("own verbs: none\n"), "{out:?}");
@@ -1350,7 +1351,7 @@ mod tests {
     fn a_verb_without_a_docstring_has_an_empty_description() {
         let r = Repo::new();
         r.ledger("l");
-        r.write(".codescout/box/scripts/l/bare.py", "print('x')\n");
+        r.write(".codescout/box/scripts/l/l/bare.py", "print('x')\n");
         let out = r.run(Some("l"), false);
         assert!(out.stdout.contains("own verbs:\n- bare:\n"), "{out:?}");
     }
@@ -1413,15 +1414,19 @@ mod tests {
         );
     }
 
+    // mutation: let the open view take any key with a `/`, or refuse an address.
     #[test]
-    fn a_key_with_a_slash_exits_2_not_shown() {
+    fn a_key_that_is_no_target_exits_2_not_shown_and_an_address_opens() {
         let r = Repo::new();
         r.ledger("l");
         let out = r.run(Some("l/../x"), false);
         assert_eq!(out.code, 2, "{out:?}");
         assert!(out.stdout.starts_with("NOT SHOWN — "), "{out:?}");
-        assert!(out.stdout.contains("not a plain name"), "{out:?}");
+        assert!(out.stdout.contains("plain name"), "{out:?}");
         assert_eq!(out.stdout.lines().count(), 1, "one line: {out:?}");
+        let out = r.run(Some("l/l"), false);
+        assert_eq!(out.code, 0, "{out:?}");
+        assert!(!out.stdout.contains("NOT "), "{out:?}");
     }
 
     #[test]
@@ -1429,8 +1434,8 @@ mod tests {
         let r = Repo::new();
         r.ledger("l");
         r.entry("l", "one");
-        r.write(".codescout/box/scripts/l/file.py", "\"\"\"File.\"\"\"\n");
-        r.write(".codescout/box/state/l/seen.json", "{}\n");
+        r.write(".codescout/box/scripts/l/l/file.py", "\"\"\"File.\"\"\"\n");
+        r.write(".codescout/box/state/l/l/seen.json", "{}\n");
         let hot = crate::cli::hot_view::evaluate(
             &crate::cli::hot_view::HotViewArgs {
                 collection: "l".into(),
@@ -1453,7 +1458,7 @@ mod tests {
         r.ledger("l");
         r.write(".codescout/box/scripts/gone/x.py", "\"\"\"X.\"\"\"\n");
         r.write(".codescout/box/state/lost/s.json", "{}\n");
-        r.write(".codescout/box/scripts/l/file.py", "\"\"\"File.\"\"\"\n");
+        r.write(".codescout/box/scripts/l/l/file.py", "\"\"\"File.\"\"\"\n");
         let out = r.run(None, false);
         assert_eq!(out.code, 0, "{out:?}");
         assert!(out.stdout.contains("gone"), "{out:?}");
@@ -1463,7 +1468,8 @@ mod tests {
         );
         assert!(out.stdout.contains(".codescout/box/state/lost"), "{out:?}");
         assert!(
-            !out.stdout.contains("box missing: .codescout/box/scripts/l"),
+            !out.stdout
+                .contains("box missing: .codescout/box/scripts/l/l"),
             "a live box is not named: {out:?}"
         );
     }
@@ -1553,7 +1559,7 @@ mod tests {
     fn json_shapes() {
         let r = Repo::new();
         r.ledger("l");
-        r.write(".codescout/box/scripts/l/file.py", "\"\"\"File.\"\"\"\n");
+        r.write(".codescout/box/scripts/l/l/file.py", "\"\"\"File.\"\"\"\n");
         let root = parse(&r.run(None, true));
         assert_eq!(root["shown"], true, "{root}");
         assert_eq!(root["collections"][0]["key"], "l", "{root}");
@@ -1833,7 +1839,7 @@ mod tests {
     fn a_script_verb_under_json_gets_no_card_key() {
         let r = Repo::new();
         r.ledger("l");
-        r.write(".codescout/box/scripts/l/file.py", "\"\"\"F.\"\"\"\n");
+        r.write(".codescout/box/scripts/l/l/file.py", "\"\"\"F.\"\"\"\n");
         let hints = tempfile::tempdir().unwrap();
         let s = session("sess-a", hints.path());
         let out = call_in(&r, &s, Some("l"), Some("file"), &[], true);
@@ -1846,7 +1852,7 @@ mod tests {
     fn the_open_view_puts_the_schema_and_the_verbs_before_the_hot_view_and_the_readme_last() {
         let r = Repo::new();
         r.ledger("l");
-        r.write(".codescout/box/scripts/l/file.py", "\"\"\"File.\"\"\"\n");
+        r.write(".codescout/box/scripts/l/l/file.py", "\"\"\"File.\"\"\"\n");
         let out = r.run(Some("l"), false);
         assert_eq!(out.code, 0, "{out:?}");
         let t = &out.stdout;
@@ -1933,22 +1939,25 @@ mod tests {
     fn a_script_with_a_core_name_is_listed_as_shadowed_and_check_reports_it() {
         let r = Repo::new();
         r.ledger("k");
-        r.write(".codescout/box/scripts/k/list.py", "\"\"\"Shadow.\"\"\"\n");
-        r.write(".codescout/box/scripts/k/note.py", "\"\"\"N.\"\"\"\n");
+        r.write(
+            ".codescout/box/scripts/k/k/list.py",
+            "\"\"\"Shadow.\"\"\"\n",
+        );
+        r.write(".codescout/box/scripts/k/k/note.py", "\"\"\"N.\"\"\"\n");
         let out = r.run(Some("k"), false);
         assert_eq!(out.code, 0, "{out:?}");
         assert!(out.stdout.contains("own verbs:\n- note: N.\n"), "{out:?}");
         assert!(!out.stdout.contains("- list:"), "{out:?}");
         assert!(
             out.stdout
-                .contains("shadowed scripts, never run: .codescout/box/scripts/k/list.py\n"),
+                .contains("shadowed scripts, never run: .codescout/box/scripts/k/k/list.py\n"),
             "{out:?}"
         );
         let check = call(&r, Some("k"), Some("check"), &[], false, true);
         assert_eq!(check.code, 1, "a shadowed script is a finding: {check:?}");
         assert_eq!(
             parse(&check)["shadowed"],
-            json!([".codescout/box/scripts/k/list.py"]),
+            json!([".codescout/box/scripts/k/k/list.py"]),
             "{check:?}"
         );
     }
@@ -1970,8 +1979,11 @@ mod tests {
     fn json_of_the_open_view_carries_core_schema_and_shadowed() {
         let r = Repo::new();
         r.ledger("k");
-        r.write(".codescout/box/scripts/k/show.py", "\"\"\"Shadow.\"\"\"\n");
-        r.write(".codescout/box/scripts/k/note.py", "\"\"\"N.\"\"\"\n");
+        r.write(
+            ".codescout/box/scripts/k/k/show.py",
+            "\"\"\"Shadow.\"\"\"\n",
+        );
+        r.write(".codescout/box/scripts/k/k/note.py", "\"\"\"N.\"\"\"\n");
         let v = parse(&r.run(Some("k"), true));
         assert_eq!(v["shown"], true, "{v}");
         assert_eq!(
@@ -2006,7 +2018,7 @@ mod tests {
             }),
             "{v}"
         );
-        assert_eq!(v["shadowed"], json!([".codescout/box/scripts/k/show.py"]));
+        assert_eq!(v["shadowed"], json!([".codescout/box/scripts/k/k/show.py"]));
         assert_eq!(v["verbs"], json!([{"name": "note", "description": "N."}]));
         assert_eq!(v["readme"], "The readme body.");
         assert_eq!(v["hot_view"]["shown"], true, "{v}");
@@ -2023,9 +2035,9 @@ mod tests {
     fn a_box_with_check_py_lists_it_among_its_own_verbs_in_text_and_json() {
         let r = Repo::new();
         r.ledger("k");
-        r.write(".codescout/box/scripts/k/note.py", "\"\"\"N.\"\"\"\n");
+        r.write(".codescout/box/scripts/k/k/note.py", "\"\"\"N.\"\"\"\n");
         r.write(
-            ".codescout/box/scripts/k/check.py",
+            ".codescout/box/scripts/k/k/check.py",
             "\"\"\"Checks more.\n\nDetails.\"\"\"\n",
         );
         let out = r.run(Some("k"), false);
@@ -2054,7 +2066,7 @@ mod tests {
         assert_eq!(v["shadowed"], json!([]), "{v}");
 
         // Without a docstring the line holds the note alone.
-        r.write(".codescout/box/scripts/k/check.py", "print(1)\n");
+        r.write(".codescout/box/scripts/k/k/check.py", "print(1)\n");
         let out = r.run(Some("k"), false);
         assert!(
             out.stdout
@@ -2073,7 +2085,7 @@ mod tests {
     fn a_box_without_check_py_has_no_check_line_and_its_own_verbs_are_unchanged() {
         let r = Repo::new();
         r.ledger("k");
-        r.write(".codescout/box/scripts/k/note.py", "\"\"\"N.\"\"\"\n");
+        r.write(".codescout/box/scripts/k/k/note.py", "\"\"\"N.\"\"\"\n");
         let out = r.run(Some("k"), false);
         assert!(out.stdout.contains("own verbs:\n- note: N.\n\n"), "{out:?}");
         assert!(!out.stdout.contains("- check:"), "{out:?}");
@@ -2094,7 +2106,7 @@ mod tests {
         // has a script. Every other core name is answered by the binary and its script never runs.
         for verb in core::CORE.iter().map(|v| v.name).filter(|n| *n != "check") {
             r.write(
-                &format!(".codescout/box/scripts/k/{verb}.py"),
+                &format!(".codescout/box/scripts/k/k/{verb}.py"),
                 "\"\"\"Shadow.\"\"\"\n",
             );
             let out = call(&r, Some("k"), Some(verb), &[], false, false);
@@ -2428,7 +2440,7 @@ mod tests {
         assert_eq!(none.code, 0, "{none:?}");
         assert!(none.stdout.starts_with("no verb \"new\""), "{none:?}");
         r.write(
-            ".codescout/box/scripts/k/new.py",
+            ".codescout/box/scripts/k/k/new.py",
             "\"\"\"Makes a new thing.\"\"\"\n",
         );
         let some = call(&r, Some("k"), Some("help"), &["new"], false, false);
@@ -2585,7 +2597,7 @@ mod tests {
         let r = Repo::new();
         r.ledger("k");
         r.write(
-            ".codescout/box/scripts/k/note.py",
+            ".codescout/box/scripts/k/k/note.py",
             "\"\"\"Files a note.\"\"\"\n",
         );
         let core_verb = call(&r, Some("k"), Some("help"), &["list"], false, false);
@@ -2605,7 +2617,7 @@ mod tests {
     fn help_of_an_unknown_verb_names_the_verbs_and_is_not_a_refusal() {
         let r = Repo::new();
         r.ledger("k");
-        r.write(".codescout/box/scripts/k/note.py", "\"\"\"N.\"\"\"\n");
+        r.write(".codescout/box/scripts/k/k/note.py", "\"\"\"N.\"\"\"\n");
         // An answer that lists what the box has, not a refusal.
         let out = call(&r, Some("k"), Some("help"), &["nope"], false, false);
         assert_eq!(out.code, 0, "{out:?}");
@@ -2621,7 +2633,7 @@ mod tests {
         let r = Repo::new();
         r.ledger("k");
         r.write(
-            ".codescout/box/scripts/k/note.py",
+            ".codescout/box/scripts/k/k/note.py",
             "\"\"\"Files a note.\"\"\"\n",
         );
         // The flag the parser took before the arguments started.

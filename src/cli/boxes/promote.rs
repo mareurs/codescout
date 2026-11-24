@@ -48,7 +48,7 @@ use super::write::{
 };
 use crate::cli::hot_view::Outcome;
 use crate::cli::text_fields::read_source;
-use crate::librarian::lifecycle::collection::load_collection_lenient;
+use crate::librarian::lifecycle::collection::{load_collection_lenient, resolve as address_of};
 use crate::librarian::lifecycle::layout::{FILES_DIR, HIDDEN_DIR};
 use crate::librarian::lifecycle::schema::StatusClass;
 use crate::memory::intent::boxes::{
@@ -63,7 +63,8 @@ const PROMOTED: &str = "promoted";
 /// Where the lesson goes.
 #[derive(Debug, PartialEq, Eq)]
 enum Target {
-    /// A new entry in this box.
+    /// A new entry in this collection: its address `<box>/<collection>`, or its bare name when one
+    /// box holds it.
     Box(String),
     /// A file that exists, which is not written.
     File(String),
@@ -525,7 +526,12 @@ async fn steps(door: &dyn DocDoor, key: &str, args: &PromoteArgs) -> Result<Done
     let root = door.root();
     let source = source_of(root, key, &args.entry)?;
     if let Target::Box(to) = &args.target {
-        if to == key {
+        // The same collection, whichever way each side names it (an address or a bare name).
+        let same = match (address_of(root, to), address_of(root, key)) {
+            (Ok(target), Ok(source)) => target == source,
+            _ => to == key,
+        };
+        if same {
             return Err(Stop::Refused(Refusal::new(format!(
                 "the target `--to {to}` is the same box as the source: a promotion moves a lesson to \
                  another box"

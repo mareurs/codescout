@@ -1,6 +1,6 @@
 //! The two views of `codescout box`: the root box and the box of one collection.
 
-use std::collections::{BTreeMap, BTreeSet};
+use std::collections::BTreeMap;
 use std::fmt::Write as _;
 use std::path::Path;
 use std::process::{Command, Stdio};
@@ -12,7 +12,8 @@ use serde_json::{json, Value};
 use super::core::CORE;
 use super::end;
 use super::names::{
-    folders, live_keys, plain_name, script, shadowed, verbs, Verb, SCRIPTS_DIR, STATE_DIR,
+    collection_names, folders, root_ledger_address, script, shadowed, target_name, verbs, Verb,
+    SCRIPTS_DIR, STATE_DIR,
 };
 use super::read::{clipped_to, rows, UNREAD_PATH_CLIP};
 use super::root::{candidates, Candidate, ROOT_LEDGER};
@@ -21,6 +22,8 @@ use crate::cli::hot_view::{self, HotViewArgs, Outcome};
 use crate::librarian::frontmatter;
 use crate::librarian::identity::key::is_folder_index;
 use crate::librarian::identity::repo_name;
+use crate::librarian::lifecycle::address::Address;
+use crate::librarian::lifecycle::box_folder::collection_addresses;
 use crate::librarian::lifecycle::collection::{
     load_collection_lenient, resolve, CollectionLoadError, LoadedCollection,
 };
@@ -114,13 +117,13 @@ fn readme_body(root: &Path, dir: &str) -> Result<String> {
 /// What the open view adds to the description of a box's `check.py`.
 const AFTER_CHECK: &str = "(runs after the core check)";
 
-/// The own verbs of the box `key` as the open view lists them, sorted by name: its verbs, and its
-/// `check.py`, which the core `check` runs after its findings (`true` marks it).
-fn own_verbs(root: &Path, key: &str) -> Vec<(Verb, bool)> {
-    let mut list: Vec<(Verb, bool)> = verbs(root, Some(key))
+/// The own verbs of the collection `address` as the open view lists them, sorted by name: its
+/// verbs, and its `check.py`, which the core `check` runs after its findings (`true` marks it).
+fn own_verbs(root: &Path, address: &Address) -> Vec<(Verb, bool)> {
+    let mut list: Vec<(Verb, bool)> = verbs(root, Some(address))
         .into_iter()
         .map(|v| (v, false))
-        .chain(script(root, Some(key), "check").map(|v| (v, true)))
+        .chain(script(root, Some(address), "check").map(|v| (v, true)))
         .collect();
     list.sort_by(|a, b| a.0.name.cmp(&b.0.name));
     list
@@ -169,7 +172,7 @@ fn memory_lines(key: &str, memories: &[(String, String)]) -> String {
 /// hot-view` prints it, then the readme body. An error is a `NOT SHOWN` reason. The line or card of
 /// the core that comes first is the caller's.
 pub fn open_box(root: &Path, key: &str, today: NaiveDate, json: bool) -> Result<Outcome> {
-    plain_name(key).map_err(|e| anyhow!(e))?;
+    target_name(key).map_err(|e| anyhow!(e))?;
     let loaded = load_collection_lenient(root, key)?;
     let readme = readme_body(root, &loaded.dir)?;
     let hot = hot_view::evaluate_without_unread_note(
@@ -185,8 +188,8 @@ pub fn open_box(root: &Path, key: &str, today: NaiveDate, json: bool) -> Result<
         return Ok(hot);
     }
     let schema = loaded.schema();
-    let list = own_verbs(root, key);
-    let shadowed = shadowed(root, key);
+    let list = own_verbs(root, &loaded.address);
+    let shadowed = shadowed(root, &loaded.address);
     let fields: Vec<&str> = schema.fields.keys().map(String::as_str).collect();
     // Only a box whose readme declares the kind reads the repository's files for the line.
     let decisions = schema
@@ -458,7 +461,7 @@ fn count_files(n: usize) -> String {
 /// Every live collection, by key. A folder with no readme is no collection and is left out.
 fn collections(root: &Path, today: NaiveDate) -> Vec<CollectionLine> {
     let mut out = Vec::new();
-    for key in live_keys(root) {
+    for key in collection_names(root) {
         match load_collection_lenient(root, &key) {
             Ok(loaded) => out.push(CollectionLine {
                 stream: end::stream_view(root, &loaded),
@@ -526,21 +529,36 @@ fn stalled_streams(root: &Path, today: NaiveDate, cols: &[CollectionLine]) -> Ve
 /// The folder of the tests of the root verbs. Its key `tests` is one of `RESERVED_KEYS`.
 pub(super) const ROOT_VERB_TESTS_DIR: &str = ".codescout/box/scripts/tests";
 
-/// The folders of `.codescout/box/scripts/` and `.codescout/box/state/` whose box is not a collection,
-/// as repo-relative paths, scripts first. Two folders belong to no box and are never listed: the
-/// folder of the batched records ([`batch::BATCH_DIR`]) and `.codescout/box/scripts/tests`, which holds
-/// the tests of the root verbs (the key `tests` is reserved for it).
-fn missing_boxes(root: &Path, live: &BTreeSet<&str>) -> Vec<String> {
-    [SCRIPTS_DIR, STATE_DIR]
-        .iter()
-        .flat_map(|base| {
-            folders(root, base)
-                .into_iter()
-                .filter(|n| !live.contains(n.as_str()))
-                .map(move |n| format!("{base}/{n}"))
-        })
-        .filter(|path| path != super::batch::BATCH_DIR && path != ROOT_VERB_TESTS_DIR)
-        .collect()
+/// The folders of `.codescout/box/scripts/` and `.codescout/box/state/` that belong to no live
+/// collection, as repo-relative paths, scripts first: a folder `<box>` of a box that holds none of
+/// `live`, and a folder `<box>/<collection>` of a collection that `live` does not hold. Two folders
+/// belong to no box and are never listed: the folder of the batched records
+/// ([`batch::BATCH_DIR`]) and `.codescout/box/scripts/tests`, which holds the tests of the root verbs
+/// (the key `tests` is reserved for it).
+fn missing_boxes(root: &Path, live: &[Address]) -> Vec<String> {
+    let mut out = Vec::new();
+    for base in [SCRIPTS_DIR, STATE_DIR] {
+        for box_key in folders(root, base) {
+            let path = format!("{base}/{box_key}");
+            if path == super::batch::BATCH_DIR || path == ROOT_VERB_TESTS_DIR {
+                continue;
+            }
+            let held: Vec<&Address> = live
+                .iter()
+                .filter(|a| a.box_key.as_str() == box_key)
+                .collect();
+            if held.is_empty() {
+                out.push(path);
+                continue;
+            }
+            for collection in folders(root, &path) {
+                if !held.iter().any(|a| a.collection.as_str() == collection) {
+                    out.push(format!("{path}/{collection}"));
+                }
+            }
+        }
+    }
+    out
 }
 
 /// `text` cut to at most `max` bytes, on a character boundary, with `…` where it was cut.
@@ -913,8 +931,7 @@ fn gather_root(root: &Path, exe: std::result::Result<&Path, &str>, today: NaiveD
     let os = format!("{} {}", std::env::consts::OS, std::env::consts::ARCH);
     let cols = collections(root, today);
     let stalled = stalled_streams(root, today, &cols);
-    let live: BTreeSet<&str> = cols.iter().map(|c| c.key.as_str()).collect();
-    let missing = missing_boxes(root, &live);
+    let missing = missing_boxes(root, &collection_addresses(root));
     RootFacts {
         index,
         repository,
@@ -926,7 +943,7 @@ fn gather_root(root: &Path, exe: std::result::Result<&Path, &str>, today: NaiveD
         version: env!("CARGO_PKG_VERSION"),
         cols,
         stalled,
-        root_verbs: verbs(root, Some(ROOT_LEDGER)),
+        root_verbs: verbs(root, Some(&root_ledger_address())),
         topics: memory_topics(root),
         missing,
         pend: super::pending::read(root),
@@ -1204,6 +1221,8 @@ mod tests {
     use super::*;
     use crate::librarian::lifecycle::layout::BOXES_DIR;
 
+    // mutation: compare a box folder with the collection names, or skip the second level, so
+    // `scripts/live/stray` (a box that is live, a collection that is not) is not reported.
     #[test]
     fn a_bytecode_folder_is_not_a_missing_box_and_a_real_one_is() {
         let d = tempfile::tempdir().unwrap();
@@ -1211,14 +1230,22 @@ mod tests {
             ".codescout/box/scripts/__pycache__",
             ".codescout/box/state/__pycache__",
             ".codescout/box/scripts/nobox",
-            ".codescout/box/state/live",
+            ".codescout/box/scripts/live/__pycache__",
+            ".codescout/box/scripts/live/stray",
+            ".codescout/box/state/live/live",
         ] {
             std::fs::create_dir_all(d.path().join(p)).unwrap();
         }
-        let live: BTreeSet<&str> = ["live"].into_iter().collect();
+        let live = [Address {
+            box_key: crate::librarian::identity::key::Key::parse("live").unwrap(),
+            collection: crate::librarian::identity::key::Key::parse("live").unwrap(),
+        }];
         assert_eq!(
             missing_boxes(d.path(), &live),
-            [".codescout/box/scripts/nobox".to_string()]
+            [
+                ".codescout/box/scripts/live/stray".to_string(),
+                ".codescout/box/scripts/nobox".to_string()
+            ]
         );
     }
     // mutation: drop the BATCH_DIR filter from `missing_boxes`; every root view of a checkout with
@@ -1230,7 +1257,7 @@ mod tests {
             std::fs::create_dir_all(d.path().join(p)).unwrap();
         }
         assert_eq!(
-            missing_boxes(d.path(), &BTreeSet::new()),
+            missing_boxes(d.path(), &[]),
             [".codescout/box/state/lost".to_string()]
         );
     }
@@ -1249,7 +1276,7 @@ mod tests {
         std::fs::write(d.path().join(".codescout/box/scripts/tests/test_x.py"), "").unwrap();
         std::fs::write(d.path().join(".codescout/box/scripts/other/x.py"), "").unwrap();
         assert_eq!(
-            missing_boxes(d.path(), &BTreeSet::new()),
+            missing_boxes(d.path(), &[]),
             [".codescout/box/scripts/other".to_string()]
         );
     }

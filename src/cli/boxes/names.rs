@@ -1,17 +1,19 @@
-//! Plain names and verb discovery for `codescout box`.
+//! Plain names, targets and verb discovery for `codescout box`.
 //!
-//! A box key and a verb name are plain names: they are checked before a path is built from them.
-//! A verb is a file `.codescout/box/scripts/<box-key>/<verb>.py` (the root box and its ledger
-//! `runtime`: directly in `.codescout/box/scripts/`). Its name is the file stem and its description is
-//! the first line of its module docstring, read as text: the binary never starts Python to list
-//! verbs.
+//! A verb name is a plain name, and a target is a plain name or an address `<box>/<collection>`:
+//! each is checked before a path is built from it. A verb is a file
+//! `.codescout/box/scripts/<box>/<collection>/<verb>.py` (the root box and its ledger `runtime`:
+//! directly in `.codescout/box/scripts/`), and its state is in
+//! `.codescout/box/state/<box>/<collection>/`. Its name is the file stem and its description is the
+//! first line of its module docstring, read as text: the binary never starts Python to list verbs.
 
 use std::collections::BTreeSet;
 use std::path::{Path, PathBuf};
 
 use super::core;
 use super::new::ROOT_LEDGER;
-use crate::librarian::lifecycle::collection::is_live_collection;
+use crate::librarian::lifecycle::address::Address;
+use crate::librarian::lifecycle::box_folder::{box_keys, collection_addresses};
 use crate::librarian::lifecycle::layout::BOXES_DIR;
 
 /// The one folder the box system keeps in a repository, repo-relative: templates, verbs and the
@@ -58,29 +60,68 @@ pub fn plain_name(s: &str) -> Result<&str, String> {
     ))
 }
 
-/// The folder that holds the verbs of `box_key`, repo-relative; `None` is the root box. The root
-/// ledger's verbs are the root verbs, so its key names the root folder too.
-fn scripts_rel(box_key: Option<&str>) -> String {
-    match box_key {
-        Some(key) if key != ROOT_LEDGER => format!("{SCRIPTS_DIR}/{key}"),
+/// `s` when it is a target that came from the command line: a plain name ([`plain_name`]), or an
+/// address `<box>/<collection>`, two plain names with one `/` between them. The error is the
+/// reason, ready for a `NOT SHOWN` or `NOT DONE` line.
+pub fn target_name(s: &str) -> Result<&str, String> {
+    let Some((box_key, collection)) = s.split_once('/') else {
+        return plain_name(s);
+    };
+    match plain_name(box_key).and(plain_name(collection)) {
+        Ok(_) => Ok(s),
+        Err(_) => Err(format!(
+            "{s:?} is neither a plain name nor an address <box>/<collection> of two plain names; \
+             give a name such as `bugs` or an address such as `quality/bugs`"
+        )),
+    }
+}
+
+/// The folder that holds the verbs of the collection `address`, repo-relative:
+/// `.codescout/box/scripts/<box>/<collection>`; `None` is the root box. The root ledger's verbs are
+/// the root verbs ([`is_root_ledger`]), so it names the root folder too.
+fn scripts_rel(address: Option<&Address>) -> String {
+    match address {
+        Some(a) if !is_root_ledger(a) => format!("{SCRIPTS_DIR}/{}/{}", a.box_key, a.collection),
         _ => SCRIPTS_DIR.to_string(),
     }
 }
 
 /// [`scripts_rel`] under `root`.
-pub(super) fn scripts_dir(root: &Path, box_key: Option<&str>) -> PathBuf {
-    root.join(scripts_rel(box_key))
+pub(super) fn scripts_dir(root: &Path, address: Option<&Address>) -> PathBuf {
+    root.join(scripts_rel(address))
 }
 
-/// Every `.py` file of `box_key` (`None`: the root box), sorted by name, the files that never run
-/// included (`list.py`): [`shadowed`] reports those, [`verbs`] and [`script`] leave them out. A key
-/// that is not a plain name has none. Only regular `*.py` files directly in the folder count, and a
-/// file whose stem is not a plain name is left out.
-fn scripts(root: &Path, box_key: Option<&str>) -> Vec<Verb> {
-    if box_key.is_some_and(|k| plain_name(k).is_err()) {
-        return Vec::new();
+/// Whether `address` is the root ledger: the collection that the bare name [`ROOT_LEDGER`]
+/// names, in whatever box it is. Its verbs are the root scripts.
+pub(super) fn is_root_ledger(address: &Address) -> bool {
+    address.collection.as_str() == ROOT_LEDGER
+}
+
+/// The address the verbs of the root ledger are listed under when no collection is at hand: the
+/// root view lists them whether the ledger exists or not.
+pub(super) fn root_ledger_address() -> Address {
+    let key = crate::librarian::identity::key::Key::parse(ROOT_LEDGER)
+        .expect("ROOT_LEDGER is a plain key");
+    Address {
+        box_key: key.clone(),
+        collection: key,
     }
-    let Ok(read) = std::fs::read_dir(scripts_dir(root, box_key)) else {
+}
+
+/// The folder the collection `address` keeps its state in, absolute:
+/// `<root>/.codescout/box/state/<box>/<collection>`.
+pub(super) fn state_dir(root: &Path, address: &Address) -> PathBuf {
+    root.join(STATE_DIR)
+        .join(address.box_key.as_str())
+        .join(address.collection.as_str())
+}
+
+/// Every `.py` file of the collection `address` (`None`: the root box), sorted by name, the files
+/// that never run included (`list.py`): [`shadowed`] reports those, [`verbs`] and [`script`] leave
+/// them out. Only regular `*.py` files directly in the folder count, and a file whose stem is not a
+/// plain name is left out.
+fn scripts(root: &Path, address: Option<&Address>) -> Vec<Verb> {
+    let Ok(read) = std::fs::read_dir(scripts_dir(root, address)) else {
         return Vec::new();
     };
     let mut out: Vec<Verb> = read
@@ -109,44 +150,54 @@ fn scripts(root: &Path, box_key: Option<&str>) -> Vec<Verb> {
     out
 }
 
-/// The own verbs of `box_key` (`None`: the root box), sorted by name: its scripts without the ones
-/// named like a core verb, which the binary answers, and, for the root ledger, without the ones a
-/// live box has as its key ([`a_box_has_the_name`]).
-pub fn verbs(root: &Path, box_key: Option<&str>) -> Vec<Verb> {
-    scripts(root, box_key)
+/// The own verbs of the collection `address` (`None`: the root box), sorted by name: its scripts
+/// without the ones named like a core verb, which the binary answers, and, for the root ledger,
+/// without the ones a box has as its name ([`a_box_has_the_name`]).
+pub fn verbs(root: &Path, address: Option<&Address>) -> Vec<Verb> {
+    scripts(root, address)
         .into_iter()
-        .filter(|v| !core::is_core(&v.name) && !a_box_has_the_name(root, box_key, &v.name))
+        .filter(|v| !core::is_core(&v.name) && !a_box_has_the_name(root, address, &v.name))
         .collect()
 }
 
-/// Whether the script `name` of `box_key` never runs because a live box has `name` as its key: true
-/// only for the root ledger, whose scripts are the root scripts. `codescout box <name>` opens that
-/// box, so `codescout box runtime <name>` does not run the script either.
-fn a_box_has_the_name(root: &Path, box_key: Option<&str>, name: &str) -> bool {
-    box_key == Some(ROOT_LEDGER) && is_live_collection(root, name)
+/// Whether the script `name` of `address` never runs because a box has `name` ([`names_a_box`]):
+/// true only for the root ledger, whose scripts are the root scripts. `codescout box <name>` opens
+/// that box, so `codescout box runtime <name>` does not run the script either.
+fn a_box_has_the_name(root: &Path, address: Option<&Address>, name: &str) -> bool {
+    address.is_some_and(is_root_ledger) && names_a_box(root, name)
 }
 
-/// The scripts of the box `key` that never run because a core verb has their name, as
+/// Whether the plain name `name` is a box key or the name of a collection of any box: then
+/// `codescout box <name>` opens a box (or names the collections that share the name) and never
+/// runs the root script `<name>.py`. A folder counts when it holds a readme.
+pub fn names_a_box(root: &Path, name: &str) -> bool {
+    box_keys(root).iter().any(|k| k.as_str() == name)
+        || collection_addresses(root)
+            .iter()
+            .any(|a| a.box_key.as_str() == name || a.collection.as_str() == name)
+}
+
+/// The scripts of the collection `address` that never run because a core verb has their name, as
 /// repo-relative paths, sorted. `check.py` is not one of them: it runs after the core findings.
-pub fn shadowed(root: &Path, key: &str) -> Vec<String> {
-    scripts(root, Some(key))
+pub fn shadowed(root: &Path, address: &Address) -> Vec<String> {
+    scripts(root, Some(address))
         .into_iter()
         .filter(|v| core::never_runs_a_script(&v.name))
-        .map(|v| format!("{}/{}.py", scripts_rel(Some(key)), v.name))
+        .map(|v| format!("{}/{}.py", scripts_rel(Some(address)), v.name))
         .collect()
 }
 
-/// The script `name` of `box_key` (`None`: the root box) that can run: `None` for a name that
-/// never runs a script ([`core::never_runs_a_script`]: every core verb but `check`: `add`, `close`,
-/// `decisions`, `edit`, `find`, `help`, `list`, `now`, `reaffirm`, `show`, `supersede`,
-/// `timeline`), even when the file exists. `check` finds `check.py` through it, because `check.py`
-/// runs after the core `check`. [`shadowed`] reads the files that never run. A root script that a
-/// live box has as its key is no script of the root ledger ([`a_box_has_the_name`]).
-pub fn script(root: &Path, box_key: Option<&str>, name: &str) -> Option<Verb> {
-    if core::never_runs_a_script(name) || a_box_has_the_name(root, box_key, name) {
+/// The script `name` of the collection `address` (`None`: the root box) that can run: `None` for a
+/// name that never runs a script ([`core::never_runs_a_script`]: every core verb but `check`:
+/// `add`, `close`, `decisions`, `edit`, `find`, `help`, `list`, `now`, `reaffirm`, `show`,
+/// `supersede`, `timeline`), even when the file exists. `check` finds `check.py` through it,
+/// because `check.py` runs after the core `check`. [`shadowed`] reads the files that never run. A
+/// root script that a box has as its name is no script of the root ledger ([`a_box_has_the_name`]).
+pub fn script(root: &Path, address: Option<&Address>, name: &str) -> Option<Verb> {
+    if core::never_runs_a_script(name) || a_box_has_the_name(root, address, name) {
         return None;
     }
-    scripts(root, box_key).into_iter().find(|v| v.name == name)
+    scripts(root, address).into_iter().find(|v| v.name == name)
 }
 
 /// The names of the folders directly under `<root>/<base>` (repo-relative `base`), sorted. Only
@@ -168,16 +219,44 @@ pub fn folders(root: &Path, base: &str) -> Vec<String> {
     out
 }
 
-/// The names of the folders of every collection, `docs/boxes/<box>/<collection>`, sorted. A
-/// folder with no readme is among them: loading it says it is no collection.
+/// The box keys and the addresses of `root`: each folder `docs/boxes/<box>` and each folder
+/// `docs/boxes/<box>/<collection>` as `<box>/<collection>`, sorted. A folder with no readme is among
+/// them: loading it says it is no collection.
 pub fn live_keys(root: &Path) -> BTreeSet<String> {
     let mut keys = BTreeSet::new();
     for box_key in folders(root, BOXES_DIR) {
         for name in folders(root, &format!("{BOXES_DIR}/{box_key}")) {
-            keys.insert(name);
+            keys.insert(format!("{box_key}/{name}"));
         }
+        keys.insert(box_key);
     }
     keys
+}
+
+/// The bare names of the collections of `root`, sorted, each once: a name that two boxes hold is
+/// one item, and loading it says which addresses share it.
+pub fn collection_names(root: &Path) -> BTreeSet<String> {
+    collection_addresses(root)
+        .into_iter()
+        .map(|a| a.collection.to_string())
+        .collect()
+}
+
+/// Every collection of `root` with the shortest target that names it: its bare name when no other
+/// box holds that name, else its address. Sorted by address.
+pub fn collection_targets(root: &Path) -> Vec<(String, Address)> {
+    let all = collection_addresses(root);
+    all.iter()
+        .map(|a| {
+            let shared = all.iter().filter(|b| b.collection == a.collection).count() > 1;
+            let target = if shared {
+                a.to_string()
+            } else {
+                a.collection.to_string()
+            };
+            (target, a.clone())
+        })
+        .collect()
 }
 
 /// The first line of the module docstring of `text`: the first non-empty line after an opening
@@ -342,42 +421,151 @@ mod tests {
             assert_eq!(plain_name(good), Ok(good));
         }
     }
+
+    // mutation: let `target_name` split on every `/`, or take a part that `plain_name` refuses.
+    #[test]
+    fn target_name_takes_one_slash_between_plain_names() {
+        for good in ["quality/bugs", "bugs", "a-b/c-d"] {
+            assert_eq!(target_name(good), Ok(good));
+        }
+        for bad in [
+            "a/b/c", "../x", "a/", "/a", "/", "a/..", "a/.x", "a\\b/c", "a/b:c", "", "..",
+        ] {
+            let why = target_name(bad).expect_err(bad);
+            assert!(why.starts_with(&format!("{bad:?}")), "{bad:?}: {why}");
+        }
+    }
+
+    /// The address `s` (`<box>/<collection>`).
+    fn addr(s: &str) -> Address {
+        match crate::librarian::lifecycle::address::parse_target(s).unwrap() {
+            crate::librarian::lifecycle::address::Target::Address(a) => a,
+            other => panic!("{s:?} is no address: {other:?}"),
+        }
+    }
+
+    // mutation: drop the root ledger from `scripts_rel`, or keep the one-level folder of a box key.
     #[test]
     fn the_scripts_of_the_root_ledger_are_the_root_scripts() {
         let root = Path::new("/r");
-        assert_eq!(scripts_dir(root, Some(ROOT_LEDGER)), root.join(SCRIPTS_DIR));
+        assert_eq!(
+            scripts_dir(root, Some(&addr("runtime/runtime"))),
+            root.join(SCRIPTS_DIR)
+        );
+        assert_eq!(
+            scripts_dir(root, Some(&root_ledger_address())),
+            root.join(SCRIPTS_DIR)
+        );
         assert_eq!(scripts_dir(root, None), root.join(SCRIPTS_DIR));
         assert_eq!(
-            scripts_dir(root, Some("frictions")),
-            root.join(SCRIPTS_DIR).join("frictions")
+            scripts_dir(root, Some(&addr("quality/frictions"))),
+            root.join(SCRIPTS_DIR).join("quality").join("frictions")
+        );
+        // A collection of the box `runtime` that is not the root ledger has its own folder.
+        assert_eq!(
+            scripts_dir(root, Some(&addr("runtime/residuals"))),
+            root.join(SCRIPTS_DIR).join("runtime").join("residuals")
+        );
+        assert_eq!(
+            state_dir(root, &addr("quality/frictions")),
+            root.join(STATE_DIR).join("quality").join("frictions")
         );
         let dir = tempfile::tempdir().unwrap();
         let scripts = dir.path().join(SCRIPTS_DIR);
         std::fs::create_dir_all(&scripts).unwrap();
         std::fs::write(scripts.join("list.py"), "print(1)\n").unwrap();
         assert_eq!(
-            shadowed(dir.path(), ROOT_LEDGER),
+            shadowed(dir.path(), &root_ledger_address()),
             [format!("{SCRIPTS_DIR}/list.py")]
         );
     }
+
+    // mutation: test only the collection names in `names_a_box`, so a root script named like a box
+    // key runs as a verb of the root ledger.
     #[test]
-    #[ignore = "needs Task 5 (the CLI takes an address)"]
     fn the_root_ledger_has_no_script_named_like_a_live_box() {
         let dir = tempfile::tempdir().unwrap();
         let root = dir.path();
         let scripts = root.join(SCRIPTS_DIR);
         std::fs::create_dir_all(&scripts).unwrap();
-        std::fs::write(scripts.join("frictions.py"), "print(1)\n").unwrap();
-        std::fs::write(scripts.join("hello.py"), "print(1)\n").unwrap();
-        let ledger = root.join("docs/trackers/ledgers/frictions");
+        for name in ["frictions", "quality", "solo", "hello"] {
+            std::fs::write(scripts.join(format!("{name}.py")), "print(1)\n").unwrap();
+        }
+        let ledger = root.join("docs/boxes/quality/frictions");
         std::fs::create_dir_all(&ledger).unwrap();
         std::fs::write(ledger.join("readme.md"), "---\ntitle: F\n---\n").unwrap();
+        // A box with a readme and no collection yet still has its name.
+        let solo = root.join("docs/boxes/solo");
+        std::fs::create_dir_all(&solo).unwrap();
+        std::fs::write(solo.join("readme.md"), "---\nkind: box\ntitle: S\n---\n").unwrap();
         let names = |list: Vec<Verb>| list.into_iter().map(|v| v.name).collect::<Vec<_>>();
-        assert_eq!(names(verbs(root, Some(ROOT_LEDGER))), ["hello"]);
-        assert!(script(root, Some(ROOT_LEDGER), "frictions").is_none());
-        assert!(script(root, Some(ROOT_LEDGER), "hello").is_some());
+        let runtime = root_ledger_address();
+        assert_eq!(names(verbs(root, Some(&runtime))), ["hello"]);
+        for name in ["frictions", "quality", "solo"] {
+            assert!(script(root, Some(&runtime), name).is_none(), "{name}");
+        }
+        assert!(script(root, Some(&runtime), "hello").is_some());
         // The root box itself lists every root script, as before.
-        assert_eq!(names(verbs(root, None)), ["frictions", "hello"]);
+        assert_eq!(
+            names(verbs(root, None)),
+            ["frictions", "hello", "quality", "solo"]
+        );
+    }
+
+    // mutation: return the box keys alone, the addresses alone, or the bare collection names.
+    #[test]
+    fn live_keys_are_the_box_keys_and_the_addresses() {
+        let dir = tempfile::tempdir().unwrap();
+        let root = dir.path();
+        for rel in [
+            "docs/boxes/quality/bugs",
+            "docs/boxes/quality/frictions",
+            "docs/boxes/runtime/runtime",
+        ] {
+            std::fs::create_dir_all(root.join(rel)).unwrap();
+        }
+        let keys: Vec<String> = live_keys(root).into_iter().collect();
+        assert_eq!(
+            keys,
+            [
+                "quality",
+                "quality/bugs",
+                "quality/frictions",
+                "runtime",
+                "runtime/runtime"
+            ]
+        );
+    }
+
+    // mutation: name every collection by its bare name, or every one by its address.
+    #[test]
+    fn a_collection_target_is_its_bare_name_unless_two_boxes_hold_it() {
+        let dir = tempfile::tempdir().unwrap();
+        let root = dir.path();
+        for rel in [
+            "docs/boxes/quality/bugs",
+            "docs/boxes/quality/inbox",
+            "docs/boxes/runtime/inbox",
+        ] {
+            std::fs::create_dir_all(root.join(rel)).unwrap();
+            std::fs::write(root.join(rel).join("readme.md"), "---\ntitle: X\n---\n").unwrap();
+        }
+        let targets: Vec<String> = collection_targets(root)
+            .into_iter()
+            .map(|(t, a)| format!("{t}={a}"))
+            .collect();
+        assert_eq!(
+            targets,
+            [
+                "bugs=quality/bugs",
+                "quality/inbox=quality/inbox",
+                "runtime/inbox=runtime/inbox"
+            ]
+        );
+        assert_eq!(
+            collection_names(root).into_iter().collect::<Vec<_>>(),
+            ["bugs", "inbox"]
+        );
     }
 
     #[test]
@@ -452,55 +640,53 @@ mod tests {
     #[test]
     fn verbs_are_py_files_sorted_by_stem() {
         let d = tempfile::tempdir().unwrap();
-        let dir = d.path().join(".codescout/box/scripts/l");
+        let dir = d.path().join(".codescout/box/scripts/b/l");
         std::fs::create_dir_all(&dir).unwrap();
         std::fs::write(dir.join("b.py"), "\"\"\"B.\"\"\"\n").unwrap();
         std::fs::write(dir.join("a.py"), "").unwrap();
         std::fs::write(dir.join("notes.txt"), "x").unwrap();
         std::fs::create_dir(dir.join("sub.py")).unwrap();
-        let v = verbs(d.path(), Some("l"));
+        let v = verbs(d.path(), Some(&addr("b/l")));
         let names: Vec<_> = v.iter().map(|v| v.name.as_str()).collect();
         assert_eq!(names, ["a", "b"]);
         assert_eq!(v[1].description, "B.");
-        // A folder that a traversal would reach: without the guard it would list `x`.
-        let sibling = d.path().join(".codescout/l");
-        std::fs::create_dir_all(&sibling).unwrap();
-        std::fs::write(sibling.join("x.py"), "").unwrap();
-        assert!(verbs(d.path(), Some("../l")).is_empty());
+        // The folder of the box holds no verb of its own: only a collection has verbs.
+        std::fs::write(d.path().join(".codescout/box/scripts/b/x.py"), "").unwrap();
+        assert!(verbs(d.path(), Some(&addr("b/m"))).is_empty());
         assert!(verbs(d.path(), None).is_empty());
     }
 
     #[test]
     fn verbs_leave_out_core_names_and_shadowed_names_the_scripts_that_never_run() {
         let d = tempfile::tempdir().unwrap();
-        let dir = d.path().join(".codescout/box/scripts/l");
+        let dir = d.path().join(".codescout/box/scripts/b/l");
         std::fs::create_dir_all(&dir).unwrap();
         for name in ["check", "list", "note", "show"] {
             std::fs::write(dir.join(format!("{name}.py")), "").unwrap();
         }
-        let names: Vec<String> = verbs(d.path(), Some("l"))
+        let l = addr("b/l");
+        let names: Vec<String> = verbs(d.path(), Some(&l))
             .into_iter()
             .map(|v| v.name)
             .collect();
         assert_eq!(names, ["note"]);
         // `check.py` runs after the core `check`, so it is not shadowed.
         assert_eq!(
-            shadowed(d.path(), "l"),
+            shadowed(d.path(), &l),
             [
-                ".codescout/box/scripts/l/list.py",
-                ".codescout/box/scripts/l/show.py"
+                ".codescout/box/scripts/b/l/list.py",
+                ".codescout/box/scripts/b/l/show.py"
             ]
         );
         assert_eq!(
-            script(d.path(), Some("l"), "check").map(|v| v.name),
+            script(d.path(), Some(&l), "check").map(|v| v.name),
             Some("check".to_string())
         );
-        assert!(shadowed(d.path(), "../l").is_empty());
     }
     #[test]
     fn script_returns_none_for_a_name_that_never_runs_a_script() {
         let d = tempfile::tempdir().unwrap();
-        let dir = d.path().join(".codescout/box/scripts/l");
+        let dir = d.path().join(".codescout/box/scripts/b/l");
         std::fs::create_dir_all(&dir).unwrap();
         for name in [
             "add", "check", "close", "edit", "end", "find", "help", "list", "now", "promote",
@@ -508,18 +694,19 @@ mod tests {
         ] {
             std::fs::write(dir.join(format!("{name}.py")), "").unwrap();
         }
+        let l = addr("b/l");
         for name in [
             "add", "close", "edit", "end", "find", "help", "list", "now", "promote", "show",
         ] {
             assert!(
-                script(d.path(), Some("l"), name).is_none(),
+                script(d.path(), Some(&l), name).is_none(),
                 "{name}.py never runs, so `script` must not return it"
             );
         }
         // `check.py` runs after the core `check`, and an own verb is found as before.
-        assert!(script(d.path(), Some("l"), "check").is_some());
-        assert!(script(d.path(), Some("l"), "note").is_some());
+        assert!(script(d.path(), Some(&l), "check").is_some());
+        assert!(script(d.path(), Some(&l), "note").is_some());
         // `shadowed` still sees every file that never runs.
-        assert_eq!(shadowed(d.path(), "l").len(), 10);
+        assert_eq!(shadowed(d.path(), &l).len(), 10);
     }
 }

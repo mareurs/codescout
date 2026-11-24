@@ -33,7 +33,8 @@ use crate::librarian::lifecycle::hot_view::{hot_view, render_markdown, SCOPE};
 
 #[derive(Debug, Args)]
 pub struct HotViewArgs {
-    /// The collection key, such as `frictions`.
+    /// The collection: its address `<box>/<collection>`, such as `quality/bugs`, or its bare name,
+    /// such as `bugs`, when one box holds it.
     pub collection: String,
     /// Project root override (defaults to cwd). The git root at or above it is read. A relative
     /// path is taken from the current directory.
@@ -245,6 +246,29 @@ mod tests {
             "{out:?}"
         );
         assert!(!out.stdout.contains("problems found"), "{out:?}");
+    }
+
+    // mutation: read `collection` as a plain key only, so an address is refused, or let a bare name
+    // that two boxes hold show one of them.
+    #[test]
+    fn an_address_shows_its_collection_and_a_shared_bare_name_names_both() {
+        let r = Repo::new();
+        let readme = "---\ntitle: L\nlifetime: ledger\nentry_kinds: [f]\nstatuses: {open: open, fixed: terminal}\ninitial_status: open\n---\n";
+        r.write("docs/boxes/quality/inbox/readme.md", readme);
+        r.write("docs/boxes/runtime/inbox/readme.md", readme);
+        let out = r.run("quality/inbox", false);
+        assert_eq!(out.code, 0, "{out:?}");
+        assert!(
+            out.stdout
+                .starts_with("hot view: inbox (docs/boxes/quality/inbox): "),
+            "{out:?}"
+        );
+        let out = r.run("inbox", false);
+        assert_eq!(out.code, 2, "{out:?}");
+        assert!(
+            out.stdout.contains("quality/inbox") && out.stdout.contains("runtime/inbox"),
+            "{out:?}"
+        );
     }
 
     #[test]

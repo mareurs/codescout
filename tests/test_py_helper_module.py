@@ -356,19 +356,29 @@ def test_every_doc_method_is_named_after_its_action(module, stub):
 
 
 BOX_VARIABLES = {
-    "CODESCOUT_BOX_KEY": "frictions",
-    "CODESCOUT_BOX_DIR": "docs/trackers/ledgers/frictions",
-    "CODESCOUT_BOX_STATE": "/repo/.codescout/box/state/frictions",
+    "CODESCOUT_BOX_KEY": "quality/frictions",
+    "CODESCOUT_BOX_DIR": "docs/boxes/quality/frictions",
+    "CODESCOUT_BOX_STATE": "/repo/.codescout/box/state/quality/frictions",
 }
 
 
 def test_box_reads_its_three_variables(module, monkeypatch):
     for name, value in BOX_VARIABLES.items():
         monkeypatch.setenv(name, value)
-    assert module.box.key() == "frictions"
-    assert module.box.dir() == "docs/trackers/ledgers/frictions"
-    assert module.box.state_dir() == "/repo/.codescout/box/state/frictions"
+    assert module.box.key() == "quality/frictions"
+    assert module.box.dir() == "docs/boxes/quality/frictions"
+    assert module.box.state_dir() == "/repo/.codescout/box/state/quality/frictions"
     assert "box" in module.__all__
+
+
+# mutation: split the address at the last `/`, or return the whole key from `box()`.
+def test_box_and_collection_are_the_two_parts_of_the_address(module, monkeypatch):
+    monkeypatch.setenv("CODESCOUT_BOX_KEY", "quality/frictions")
+    assert (module.box.box(), module.box.collection()) == ("quality", "frictions")
+    monkeypatch.delenv("CODESCOUT_BOX_KEY")
+    with pytest.raises(module.CodescoutError) as caught:
+        module.box.collection()
+    assert "CODESCOUT_BOX_KEY" in str(caught.value)
 
 
 @pytest.mark.parametrize("name", sorted(BOX_VARIABLES))

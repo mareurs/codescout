@@ -452,7 +452,7 @@ impl Tool for Artifact {
                 "end_line": { "type": "integer", "description": "get: 1-indexed inclusive FILE end line" },
                 "new_rel_path": { "type": "string", "description": "move: repo-relative destination; must not exist; parents are created. A move mints a new id: read `id` and `previous_id` from the response and re-point the listed citations." },
                 "rel_path": { "type": "string", "description": "create: relative path for new file, e.g. 'docs/plans/my-plan.md' — relative to repo root, and NOT including the repo name (use the `repo` field for that). Also accepted on find as a shorthand, where it is lifted to filter={\"rel_path\": {\"contains\": <value>}} and the lift is reported under `corrections`." },
-                "collection": { "type": "string", "description": "create: a lifecycle collection's key; makes an entry in it (kind = entry kind, no rel_path)" },
+                "collection": { "type": "string", "description": "create: a lifecycle collection's address <box>/<collection>, or its bare name; makes an entry in it (kind = entry kind, no rel_path)" },
                 "repo": { "type": "string", "description": "create: workspace root name (git repo basename). Omit to infer from active project — rel_path is then treated as project-relative and the subdir prefix is prepended automatically." },
                 "title": { "type": "string", "description": "create: artifact title. append_entry: the new entry's title — with `body` + `anchor_heading`, the server writes the section itself." },
                 "body": { "type": "string", "description": "create: markdown body. append_entry: the new entry's section body — see `anchor_heading`." },

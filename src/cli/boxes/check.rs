@@ -24,7 +24,7 @@ use std::path::Path;
 
 use super::batch::BATCH_DIR;
 use super::files::file_report;
-use super::names::{plain_name, script, shadowed};
+use super::names::{script, shadowed, target_name};
 use super::new::RESERVED_KEYS;
 use super::read::{clipped, clipped_to, unread_json, UNREAD_PATH_CLIP};
 use super::run_verb::{run_verb_with, NotDone};
@@ -34,7 +34,9 @@ use crate::cli::hot_view::one_line;
 use crate::cli::tee::Sink;
 use crate::librarian::frontmatter;
 use crate::librarian::identity::key::is_folder_index;
-use crate::librarian::lifecycle::collection::{load_collection_lenient, LoadedCollection, Unread};
+use crate::librarian::lifecycle::collection::{
+    load_collection_lenient, resolve, LoadedCollection, Unread,
+};
 use crate::librarian::lifecycle::log::log_disagreement;
 use crate::librarian::lifecycle::relations::relation_labels;
 
@@ -204,7 +206,7 @@ fn promoted_without_target(root: &Path, loaded: &LoadedCollection) -> Vec<String
 
 /// The findings for the live collection `key`.
 pub fn findings(root: &Path, key: &str) -> Result<Findings> {
-    plain_name(key).map_err(|e| anyhow!(e))?;
+    target_name(key).map_err(|e| anyhow!(e))?;
     let loaded = load_collection_lenient(root, key)?;
     let mut problems: Vec<String> = loaded
         .tree
@@ -255,13 +257,14 @@ pub fn findings(root: &Path, key: &str) -> Result<Findings> {
             .flat_map(|e| e.meta.tags.iter().map(String::as_str)),
     );
     let (readme_path, readme_bytes) = readme_body_bytes(root, &loaded.dir).unzip();
-    // `help`, `new`, `decisions`, `timeline` and `batched` make a box unreachable or share its
-    // folder (a finding); `scratch` is only noted.
-    let reserved = RESERVED_KEYS.contains(&key);
-    let reserved_key = (reserved && key != SCRATCH_KEY).then(|| key.to_string());
-    let mut notes = if reserved && key == SCRATCH_KEY {
+    // `help`, `new`, `decisions`, `timeline` and `batched` make the bare name of a collection
+    // unreachable or share its folder (a finding); `scratch` is only noted.
+    let name = loaded.address.collection.as_str();
+    let reserved = RESERVED_KEYS.contains(&name);
+    let reserved_key = (reserved && name != SCRATCH_KEY).then(|| name.to_string());
+    let mut notes = if reserved && name == SCRATCH_KEY {
         vec![format!(
-            "the key `{key}` is reserved: this box opens today, but the key is kept for scratch boxes; give the box another key"
+            "the key `{name}` is reserved: this box opens today, but the key is kept for scratch boxes; give the box another key"
         )]
     } else {
         Vec::new()
@@ -276,7 +279,7 @@ pub fn findings(root: &Path, key: &str) -> Result<Findings> {
         ),
         problems,
         log_disagreements,
-        shadowed: shadowed(root, key),
+        shadowed: shadowed(root, &loaded.address),
         unread: loaded.unread,
         supersedes_target_live,
         suspect,
@@ -439,7 +442,8 @@ pub(super) fn check_with(
     extra: Option<&Addendum>,
 ) -> Result<Outcome> {
     let f = findings(root, key)?;
-    let has_script = script(root, Some(key), "check").is_some();
+    let address = resolve(root, key)?;
+    let has_script = script(root, Some(&address), "check").is_some();
     let exe = match (has_script, exe) {
         (true, Err(why)) => {
             return Ok(not_done(json, &format!("no codescout binary: {why}")));
@@ -852,18 +856,18 @@ mod tests {
         assert!(text.contains("bad.md"), "{text}");
     }
 
+    // mutation: leave the entries with `archived:` out of the log check.
     #[test]
-    #[ignore = "needs Task 6 (the box view, the root view and the core verbs on the box layout)"]
     fn an_archived_entry_whose_log_disagrees_is_reported() {
         let r = Repo::new();
         r.write(
-            "docs/boxes/l/l/archive/2026-10-01-b.md",
-            "---\nentry_kind: f\ntitle: t\nstatus: fixed\nstatus_since: 2026-10-02\ncreated: 2026-10-01\nclosed: 2026-10-02\nlog:\n- 2026-10-01 open created codescout:a\n---\n",
+            "docs/boxes/l/l/2026-10-01-b.md",
+            "---\nentry_kind: f\ntitle: t\nstatus: fixed\nstatus_since: 2026-10-02\ncreated: 2026-10-01\nclosed: 2026-10-02\narchived: 2026-10-03\nlog:\n- 2026-10-01 open created codescout:a\n---\n",
         );
         let (text, o) = r.check(false);
         assert_eq!(o.code, 1, "{text}");
         assert!(
-            text.contains("l/archive/2026-10-01-b.md: the log ends at \"open\""),
+            text.contains("l/2026-10-01-b.md: the log ends at \"open\""),
             "{text}"
         );
     }
@@ -1569,7 +1573,7 @@ mod tests {
     #[test]
     fn a_check_py_that_cannot_run_without_a_binary_is_not_done() {
         let r = Repo::new();
-        r.write(".codescout/box/scripts/l/check.py", "print(1)\n");
+        r.write(".codescout/box/scripts/l/l/check.py", "print(1)\n");
         let (text, o) = r.check(false);
         assert_eq!(o.code, 2);
         assert_eq!(text, "", "nothing printed before the refusal");
@@ -1579,20 +1583,26 @@ mod tests {
     #[test]
     fn a_script_with_a_core_name_is_a_finding_and_check_py_is_not() {
         let r = Repo::new();
-        r.write(".codescout/box/scripts/l/find.py", "\"\"\"Shadow.\"\"\"\n");
+        r.write(
+            ".codescout/box/scripts/l/l/find.py",
+            "\"\"\"Shadow.\"\"\"\n",
+        );
         let f = findings(r.0.path(), "l").unwrap();
-        assert_eq!(f.shadowed, [".codescout/box/scripts/l/find.py".to_string()]);
+        assert_eq!(
+            f.shadowed,
+            [".codescout/box/scripts/l/l/find.py".to_string()]
+        );
         assert!(!f.is_empty(), "a shadowed script alone is a finding");
         let text = render_text(&f, None);
         assert!(
             text.contains(
-                "- .codescout/box/scripts/l/find.py: a script with the name of a core verb is never run; give it another name\n"
+                "- .codescout/box/scripts/l/l/find.py: a script with the name of a core verb is never run; give it another name\n"
             ),
             "{text}"
         );
         // `check.py` runs after the findings: it is no shadowed script.
-        std::fs::remove_file(r.0.path().join(".codescout/box/scripts/l/find.py")).unwrap();
-        r.write(".codescout/box/scripts/l/check.py", "print(1)\n");
+        std::fs::remove_file(r.0.path().join(".codescout/box/scripts/l/l/find.py")).unwrap();
+        r.write(".codescout/box/scripts/l/l/check.py", "print(1)\n");
         let f = findings(r.0.path(), "l").unwrap();
         assert!(f.shadowed.is_empty(), "{f:?}");
         assert!(f.is_empty(), "{f:?}");

@@ -156,6 +156,26 @@ async fn creates_an_entry_from_the_schema_and_template() {
         .unwrap();
     assert!(slug.is_some(), "an entry row has a slug");
 }
+
+// mutation: read `collection` as a bare key only, or let a bare name two boxes hold take one box.
+#[tokio::test]
+async fn collection_takes_an_address_and_refuses_a_bare_name_two_boxes_hold() {
+    let tmp = checkout(&[(README, &ledger()), ("docs/boxes/e/d/readme.md", &ledger())]);
+    let ctx = mk_ctx(tmp.path());
+    let mut args = pick_x(json!({}));
+    let why = refusal(&ctx, args.clone()).await;
+    assert!(why.contains("d/d") && why.contains("e/d"), "{why}");
+    assert_nothing_written(tmp.path(), &ctx);
+    args["collection"] = json!("d/d");
+    let v = call(&ctx, args).await.unwrap();
+    assert_eq!(v["rel_path"], pick_x_rel(), "{v}");
+    assert!(tmp.path().join(pick_x_rel()).is_file());
+    assert!(!tmp
+        .path()
+        .join(format!("docs/boxes/e/d/{}.md", pick_x_key()))
+        .exists());
+}
+
 /// The derived-path twin of [`creates_an_entry_from_the_schema_and_template`] (E4c2-R6): in an
 /// opted-in checkout the entry's result is `{collection, key, rel_path}`, with no `abs_path` and,
 /// the key being unique by construction (`check_key` refused any holder), no `id`, and the call

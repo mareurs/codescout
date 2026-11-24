@@ -1,4 +1,5 @@
-//! Run one verb of a box: `<exe> py --project <root> .codescout/box/scripts/<key>/<verb>.py <args…>`.
+//! Run one verb of a collection: `<exe> py --project <root>
+//! .codescout/box/scripts/<box>/<collection>/<verb>.py <args…>`.
 //!
 //! The verb runs through `codescout py`, never through a Python found here, so it gets the
 //! project's environment and the `codescout` helper module. This function adds the variables of
@@ -8,9 +9,9 @@
 //!
 //! | variable | value |
 //! |---|---|
-//! | `CODESCOUT_BOX_KEY` | the box key |
+//! | `CODESCOUT_BOX_KEY` | the address `<box>/<collection>` |
 //! | `CODESCOUT_BOX_DIR` | the collection folder, repo-relative |
-//! | `CODESCOUT_BOX_STATE` | the absolute state folder, created with a self-ignoring `.gitignore` |
+//! | `CODESCOUT_BOX_STATE` | the absolute state folder `.codescout/box/state/<box>/<collection>`, created with a self-ignoring `.gitignore` |
 //! | `CODESCOUT_BOX_CREATED` | a temporary file outside the repository; `doc.create` in the helper appends the repo-relative path of each file it creates, one per line |
 //!
 //! Stdin is the caller's. Stdout and stderr go to the caller's streams through a [`Tee`], byte for
@@ -30,7 +31,7 @@ use std::process::{Command, Stdio};
 use anyhow::{Context, Result};
 
 use super::commit::CommitOutcome;
-use super::names::{plain_name, script, verbs, SCRIPTS_DIR, STATE_DIR};
+use super::names::{plain_name, script, state_dir, target_name, verbs, SCRIPTS_DIR};
 use super::record::{
     record_or_commit, say_not_recorded, Landing, Lock, Recorder, Step, Writes, PENDING,
 };
@@ -96,7 +97,8 @@ pub(super) fn make_state_dir(dir: &Path) -> Result<()> {
 }
 
 /// The regular files at any depth below `dir` (repo-relative, under `root`), as `dir/<path>` with
-/// `/` separators: entries live in subfolders such as `archive/` too. Symbolic links are not
+/// `/` separators: a file in a subfolder is no entry (`check` names it), but it is there before the
+/// run, so a verb that names it did not create it. Symbolic links are not
 /// followed. The collection was just loaded, so a folder that cannot be read is an error and not an
 /// empty set: an empty set would silently turn off the check that a created file is new.
 pub(super) fn files_in(root: &Path, dir: &str) -> Result<BTreeSet<String>> {
@@ -126,8 +128,9 @@ pub(super) fn files_in(root: &Path, dir: &str) -> Result<BTreeSet<String>> {
 /// (production passes `self_exe()`; inside a `--lib` test that is the test binary, so a test
 /// passes its own).
 ///
-/// `key` and `verb` must be plain names, `key` must be a live collection and `verb` one of its
-/// verbs; otherwise the error is a [`NotDone`] that names what exists. Any verb stem is accepted,
+/// `key` must be an address `<box>/<collection>` or a bare collection name that names one live
+/// collection, `verb` a plain name and one of its verbs; otherwise the error is a [`NotDone`] that
+/// names what exists. Any verb stem is accepted,
 /// `check` included: reserving it is the dispatcher's business.
 pub fn run_verb(
     exe: &Path,
@@ -155,13 +158,14 @@ pub fn run_verb_with(
     stdout: Sink,
 ) -> Result<VerbRun> {
     let refuse = |reason: String| anyhow::Error::new(NotDone(reason));
-    plain_name(key).map_err(refuse)?;
+    target_name(key).map_err(refuse)?;
     plain_name(verb).map_err(refuse)?;
     let loaded = load_collection(root, key).map_err(|e| refuse(format!("{e}")))?;
+    let address = &loaded.address;
     // `check.py` runs here too, so the script is looked up among the scripts that can run: `script`
     // leaves out `find`, `help`, `list` and `show`, and finds `check.py`. A refusal names the own verbs.
-    let Some(found) = script(root, Some(key), verb) else {
-        let list = verbs(root, Some(key));
+    let Some(found) = script(root, Some(address), verb) else {
+        let list = verbs(root, Some(address));
         let have = if list.is_empty() {
             "none".to_string()
         } else {
@@ -172,11 +176,11 @@ pub fn run_verb_with(
         };
         let old = super::root::old_place_pointer(root, SCRIPTS_DIR);
         return Err(refuse(format!(
-            "box {key} has no verb {verb:?}; its verbs: {have}{old}"
+            "box {address} has no verb {verb:?}; its verbs: {have}{old}"
         )));
     };
 
-    let state = root.join(STATE_DIR).join(key);
+    let state = state_dir(root, address);
     make_state_dir(&state)?;
     let before = files_in(root, &loaded.dir)?;
     let created = tempfile::Builder::new()
@@ -184,13 +188,14 @@ pub fn run_verb_with(
         .tempfile()
         .context("cannot create the file the verb reports its created files in")?;
 
+    let address_text = address.to_string();
     let (code, stdout_tail, stderr_tail) = launch(
         exe,
         root,
         &found.path,
         args,
         &[
-            ("CODESCOUT_BOX_KEY", OsStr::new(key)),
+            ("CODESCOUT_BOX_KEY", OsStr::new(&address_text)),
             ("CODESCOUT_BOX_DIR", OsStr::new(&loaded.dir)),
             ("CODESCOUT_BOX_STATE", state.as_os_str()),
             ("CODESCOUT_BOX_CREATED", created.path().as_os_str()),
@@ -522,8 +527,8 @@ mod tests {
                 "docs/boxes/l/l/2026-11-10-one.md",
                 "---\nentry_kind: f\ntitle: t\nstatus: open\nstatus_since: 2026-11-10\ncreated: 2026-11-10\n---\n",
             ),
-            (".codescout/box/scripts/l/file.py", "\"\"\"File.\"\"\"\n"),
-            (".codescout/box/scripts/l/check.py", "\"\"\"Check.\"\"\"\n"),
+            (".codescout/box/scripts/l/l/file.py", "\"\"\"File.\"\"\"\n"),
+            (".codescout/box/scripts/l/l/check.py", "\"\"\"Check.\"\"\"\n"),
         ] {
             let p = dir.path().join(rel);
             std::fs::create_dir_all(p.parent().unwrap()).unwrap();
@@ -579,15 +584,14 @@ mod tests {
         let exe = stub(r.path(), 0);
         for (key, verb) in [
             ("../l", "file"),
+            ("l/../l", "file"),
+            ("l/l/l", "file"),
             ("l", "../file"),
             ("l", "a:b"),
             ("a:b", "file"),
         ] {
             let reason = not_done(run_verb(&exe, r.path(), key, verb, &[]));
-            assert!(
-                reason.contains("is not a plain name"),
-                "{key} {verb}: {reason}"
-            );
+            assert!(reason.contains("plain name"), "{key} {verb}: {reason}");
         }
         assert!(!r.path().join("stub.sh.record").exists());
     }
@@ -622,19 +626,19 @@ mod tests {
         let record = std::fs::read_to_string(r.path().join("stub.sh.record")).unwrap();
         let lines: Vec<&str> = record.lines().collect();
         let root = r.path().display().to_string();
-        let verb_path = r.path().join(".codescout/box/scripts/l/file.py");
+        let verb_path = r.path().join(".codescout/box/scripts/l/l/file.py");
         assert_eq!(lines[0], "py");
         assert_eq!(lines[1], "--project");
         assert_eq!(lines[2], root);
         assert_eq!(lines[3], verb_path.display().to_string());
         assert_eq!(&lines[4..6], ["--flag", "two words"]);
-        assert_eq!(lines[6], "KEY=l");
+        assert_eq!(lines[6], "KEY=l/l");
         assert_eq!(lines[7], "DIR=docs/boxes/l/l");
         assert_eq!(
             lines[8],
             format!(
                 "STATE={}",
-                r.path().join(".codescout/box/state/l").display()
+                r.path().join(".codescout/box/state/l/l").display()
             )
         );
         for (line, name) in [(lines[9], "PYTHONPATH"), (lines[10], "PYTHONSAFEPATH")] {
@@ -652,7 +656,7 @@ mod tests {
         let r = repo();
         let exe = stub(r.path(), 0);
         run_verb(&exe, r.path(), "l", "file", &[]).unwrap();
-        let state = r.path().join(".codescout/box/state/l");
+        let state = r.path().join(".codescout/box/state/l/l");
         assert_eq!(
             std::fs::read_to_string(state.join(".gitignore"))
                 .unwrap()
@@ -689,15 +693,15 @@ mod tests {
     #[test]
     fn before_holds_the_files_in_subfolders_too() {
         let r = repo();
-        let old = "docs/boxes/l/l/archive/old.md";
-        std::fs::create_dir_all(r.path().join("docs/boxes/l/l/archive")).unwrap();
+        let old = "docs/boxes/l/l/notes/old.md";
+        std::fs::create_dir_all(r.path().join("docs/boxes/l/l/notes")).unwrap();
         std::fs::write(r.path().join(old), "x").unwrap();
         let exe = stub(r.path(), 0);
         let run = run_verb(&exe, r.path(), "l", "file", &[]).unwrap();
         assert!(run.before.contains(old), "{:?}", run.before);
         // A verb can write any line into the channel; a line naming a file that already existed
         // is in `before`, which is how the commit step tells it from a new file.
-        let forged = "docs/boxes/l/l/archive/old.md";
+        let forged = "docs/boxes/l/l/notes/old.md";
         let exe = r.path().join("forge.sh");
         std::fs::write(
             &exe,
@@ -1061,7 +1065,7 @@ mod tests {
     /// A git repository with the box `l` (`commit: batched`) and its verb `file`.
     fn batched_repo() -> T {
         let t = repo_with_readme(&readme_line("commit: batched\n"));
-        t.write(".codescout/box/scripts/l/file.py", "\"\"\"File.\"\"\"\n");
+        t.write(".codescout/box/scripts/l/l/file.py", "\"\"\"File.\"\"\"\n");
         t
     }
 
@@ -1185,13 +1189,13 @@ mod tests {
         assert!(!wt.join(NEW_A).exists(), "the verb did not run");
         // A box that is not batched keeps running in a worktree (as it did before).
         let plain = repo_with_readme(&readme_line(""));
-        plain.write(".codescout/box/scripts/l/file.py", "\"\"\"File.\"\"\"\n");
+        plain.write(".codescout/box/scripts/l/l/file.py", "\"\"\"File.\"\"\"\n");
         let pwt = plain.repo.path().join("wt");
         plain.g(&["worktree", "add", "-q", pwt.to_str().unwrap()]);
         let pwt = std::fs::canonicalize(&pwt).unwrap();
-        std::fs::create_dir_all(pwt.join(".codescout/box/scripts/l")).unwrap();
+        std::fs::create_dir_all(pwt.join(".codescout/box/scripts/l/l")).unwrap();
         std::fs::write(
-            pwt.join(".codescout/box/scripts/l/file.py"),
+            pwt.join(".codescout/box/scripts/l/l/file.py"),
             "\"\"\"File.\"\"\"\n",
         )
         .unwrap();
@@ -1213,9 +1217,9 @@ mod tests {
         t.g(&["worktree", "add", "-q", wt.to_str().unwrap()]);
         let wt = std::fs::canonicalize(&wt).unwrap();
         // The worktree holds the committed readme but not the untracked verb: copy it.
-        std::fs::create_dir_all(wt.join(".codescout/box/scripts/l")).unwrap();
+        std::fs::create_dir_all(wt.join(".codescout/box/scripts/l/l")).unwrap();
         std::fs::write(
-            wt.join(".codescout/box/scripts/l/file.py"),
+            wt.join(".codescout/box/scripts/l/l/file.py"),
             "\"\"\"File.\"\"\"\n",
         )
         .unwrap();

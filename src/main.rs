@@ -215,8 +215,8 @@ enum Commands {
 
     /// Open a box: the repository's root box, or the box of one collection. A view starts with the
     /// core line of the verbs every box has (the card, at the first call of a Claude Code session),
-    /// then what the box declares, its own verbs (`.codescout/box/scripts/<key>/<verb>.py`, listed from
-    /// the file names and the first docstring line), the hot view and the readme. The root view is
+    /// then what the box declares, its own verbs (`.codescout/box/scripts/<box>/<collection>/<verb>.py`,
+    /// listed from the file names and the first docstring line), the hot view and the readme. The root view is
     /// short and routes: the head of the index, the hot view of the root ledger `runtime`, one line
     /// per box, the box candidates, the root verbs, the templates and one line of state. It is
     /// capped at 4,000 bytes besides the core card, and `codescout box --json` is the full view.
@@ -231,7 +231,8 @@ enum Commands {
     /// ledger, which commits the entries it creates. Flags of `box` itself (`--project`, `--json`,
     /// `--help`) go before the verb.
     ///
-    /// `codescout box <key> <verb> [args]`: the binary answers the fifteen core verbs itself, in
+    /// `codescout box <key> <verb> [args]`, where `<key>` is a collection's address
+    /// `<box>/<collection>` or its bare name when one box holds it: the binary answers the fifteen core verbs itself, in
     /// every box, with no Python: `add`, `check`, `close`, `decisions`, `edit`, `end`, `find`,
     /// `help`, `list`, `now`, `promote`, `reaffirm`, `show`, `supersede` and `timeline`, except that
     /// `check` then runs the box's `check.py` when it has one. A script named after one of the
@@ -245,7 +246,7 @@ enum Commands {
     /// A box write is refused in a linked git worktree unless the checkout opted in to the derived index.
     /// `codescout box help` prints the card; `codescout box <key> help check` adds the first
     /// docstring line of `check.py`. A verb that is not a core verb runs the script
-    /// `.codescout/box/scripts/<key>/<verb>.py` through `codescout py`; its exit code passes through,
+    /// `.codescout/box/scripts/<box>/<collection>/<verb>.py` through `codescout py`; its exit code passes through,
     /// 70 is the runner's failure. `codescout box <key> check` prints the findings, then runs
     /// `check.py` (exit 1 findings). A script verb's new files are committed when the readme says
     /// `commit: new-entries`; `git config codescout.boxCommit false` forbids it in a checkout. Exit
@@ -256,7 +257,7 @@ enum Commands {
     /// prints the commit line; `<template>` is a name, or the path of a template folder
     /// (`./recon`), and a name that no template has is read as the folder `./<name>` when it holds
     /// `readme.md`. `box new` copies the verbs of the template and their tests into
-    /// `.codescout/box/scripts/<key>/`. `codescout box new -h` prints its usage.
+    /// `.codescout/box/scripts/<key>/<key>/`. `codescout box new -h` prints its usage.
     ///
     /// `codescout box flush [--session <id>] [--json]` commits the entries this session wrote in
     /// batched boxes (`commit: batched`), in one commit, and the entries of sessions that are gone.

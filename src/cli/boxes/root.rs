@@ -21,8 +21,9 @@ use super::new::RESERVED_KEYS;
 use super::templates::TEMPLATES_DIR;
 use super::topics::{normal, topics_in};
 use super::{BoxArgs, Outcome};
+use crate::librarian::lifecycle::box_folder::collection_addresses;
 use crate::librarian::lifecycle::collection::{
-    is_live_collection, load_collection_lenient, LoadedCollection,
+    is_live_collection, load_collection_lenient, resolve, LoadedCollection,
 };
 use crate::librarian::lifecycle::schema::StatusClass;
 use crate::librarian::lifecycle::table;
@@ -95,7 +96,7 @@ pub fn refusal(args: &BoxArgs, root: &Path, asks_for_help: bool) -> Option<Strin
     if let Some(word) = args
         .verb
         .as_deref()
-        .filter(|w| core::is_core(w) && is_live_collection(root, w))
+        .filter(|w| core::is_core(w) && names::names_a_box(root, w))
     {
         return Some(format!(
             "{word:?} is a core verb and also the key of a box; rename the box (a core verb name is \
@@ -333,32 +334,40 @@ pub(super) fn old_place_pointer(root: &Path, new: &str) -> String {
 }
 
 /// What is wrong with the root box beyond its ledger, one sentence each: an old folder of the box
-/// system, a folder of scripts under the name of the root ledger, a root script that a live box
-/// shadows, and a live box that a reserved word names.
+/// system, a folder of scripts of the root ledger's own (its scripts are the root scripts), a root
+/// script that a box shadows, and a box that a reserved word names.
 fn root_problems(root: &Path) -> Vec<String> {
     let mut out = legacy_folder_problems(root);
-    let folder = root.join(SCRIPTS_DIR).join(ROOT_LEDGER);
-    if std::fs::metadata(&folder).is_ok_and(|m| m.is_dir()) {
-        out.push(format!(
-            "{SCRIPTS_DIR}/{ROOT_LEDGER}/ is a folder of scripts that never run: the scripts of the root box are the files in {SCRIPTS_DIR}/; move them there and remove the folder"
-        ));
+    // The root ledger's verbs are the root scripts, so a folder of scripts at its address never runs.
+    if let Ok(ledger) = resolve(root, ROOT_LEDGER) {
+        let rel = format!("{SCRIPTS_DIR}/{}/{}", ledger.box_key, ledger.collection);
+        if std::fs::metadata(root.join(&rel)).is_ok_and(|m| m.is_dir()) {
+            out.push(format!(
+                "{rel}/ is a folder of scripts that never run: the scripts of the root box are the files in {SCRIPTS_DIR}/; move them there and remove the folder"
+            ));
+        }
     }
-    // `verbs(root, None)` keeps a root script that a live box names; `verbs(root, Some(ROOT_LEDGER))`
-    // leaves it out (`names::a_box_has_the_name`). The report needs those scripts, so it asks for the
-    // root box's verbs (`None`), not the ledger's.
+    // `verbs(root, None)` keeps a root script that a box names; the root ledger's verbs leave it out
+    // (`names::a_box_has_the_name`). The report needs those scripts, so it asks for the root box's
+    // verbs (`None`), not the ledger's.
     for verb in names::verbs(root, None) {
-        if is_live_collection(root, &verb.name) {
+        if names::names_a_box(root, &verb.name) {
             out.push(format!(
                 "{SCRIPTS_DIR}/{name}.py never runs: the box {name} has its name; rename the script or the box",
                 name = verb.name
             ));
         }
     }
-    let live: BTreeSet<String> = names::live_keys(root)
-        .into_iter()
-        .filter(|key| is_live_collection(root, key))
-        .collect();
-    for key in live.iter().filter(|k| is_reserved_key(k)) {
+    // A reserved word in the key position never opens a box: a box key, or the bare name of a
+    // collection (its address still reaches it), that is reserved is unreachable that way.
+    let mut reserved: BTreeSet<String> = BTreeSet::new();
+    for key in names::live_keys(root) {
+        let name = key.rsplit('/').next().unwrap_or(&key);
+        if is_reserved_key(name) && names::names_a_box(root, name) {
+            reserved.insert(name.to_string());
+        }
+    }
+    for key in reserved {
         out.push(format!(
             "the box {key} is unreachable: {key} is a reserved word or a core verb; rename the box"
         ));
@@ -390,7 +399,7 @@ fn render_candidates(found: &[Candidate]) -> String {
 
 /// `codescout box check`: the findings of the ledger `runtime`, then the root findings (open entries
 /// with no topic, then four root problems: an old folder of the box system, a folder
-/// `.codescout/box/scripts/runtime/`, a root script a live box shadows, a live box a reserved word
+/// `.codescout/box/scripts/<box>/runtime/`, a root script a box shadows, a box a reserved word
 /// names), then the box candidates, then a root `check.py` if
 /// there is one. Exit `1` when any finding exists; candidates alone keep the exit `0`. The scope line
 /// names what the check read: the ledger folder, the root scripts and the keys of the live
@@ -409,10 +418,7 @@ pub fn check_root(
     let no_topic = without_topic(&loaded);
     let problems = root_problems(root);
     let found = candidates(&loaded);
-    let live = names::live_keys(root)
-        .into_iter()
-        .filter(|key| is_live_collection(root, key))
-        .count();
+    let live = collection_addresses(root).len();
     let extra = Addendum {
         scope: format!(
             "check: {ROOT_LEDGER} ({dir}) and the root box. Scope: the ledger folder {dir}, the scripts in {SCRIPTS_DIR}/, the old folders of the box system and the keys of {live} live {collections}; a cited target in another folder is not checked.",

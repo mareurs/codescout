@@ -14,6 +14,7 @@ use super::{names, not_done, wants_json, BoxArgs};
 use crate::cli::hot_view::Outcome;
 use crate::librarian::identity::key::Key;
 use crate::librarian::identity::key_space::KEY_SPACE_FILE_REL;
+use crate::librarian::lifecycle::address::Address;
 use crate::librarian::lifecycle::layout::BOXES_DIR;
 use crate::librarian::lifecycle::schema::{Lifetime, KEY_TEMPLATE, KEY_TEMPLATE_VERSION};
 
@@ -48,7 +49,7 @@ pub const NEW_USAGE: &str = concat!(
     "  [--exit-when \"<text>\"]   a stream's end condition, in place of the template's\n",
     "  [--json]                 one JSON object\n",
     "A --project <dir> goes before the template name: codescout box new --project <dir> <template> ...\n",
-    "A template is built in, or a folder .codescout/box/templates/<name>/ of the repository, or any folder given by path (readme.md, <verb>.py, tests/test_<verb>.py); a name no template has is read as the folder ./<name> when it holds readme.md. box new copies the verbs and their tests into .codescout/box/scripts/<key>/.\n",
+    "A template is built in, or a folder .codescout/box/templates/<name>/ of the repository, or any folder given by path (readme.md, <verb>.py, tests/test_<verb>.py); a name no template has is read as the folder ./<name> when it holds readme.md. box new copies the verbs and their tests into .codescout/box/scripts/<key>/<key>/.\n",
     "A -h or --help after new asks for this help, also when it stands where a value would.\n",
     "A singleton template of a repository needs .codescout/box/templates under exclude in .codescout/key-space.toml.\n",
 );
@@ -653,6 +654,20 @@ fn check_key(key: &str, t: &Template) -> Result<(), String> {
     Ok(())
 }
 
+/// The folder the verbs of the box `key` are copied to: the folder of the collection `<key>/<key>`
+/// that `box new` makes, `.codescout/box/scripts/<key>/<key>` (the root ledger's verbs are the root
+/// scripts). `None` for a key that is no key.
+fn bundle_dir(root: &Path, key: &str) -> Option<PathBuf> {
+    let key = Key::parse(key).ok()?;
+    Some(names::scripts_dir(
+        root,
+        Some(&Address {
+            box_key: key.clone(),
+            collection: key,
+        }),
+    ))
+}
+
 /// Refuse, before anything is written: a key that is no key (it would build a path out of the
 /// scripts folder); a link among the folders the copy goes through, `.codescout` down to the folder
 /// of the tests, whatever it points at (outside the repository the copy would write there, inside it
@@ -663,7 +678,11 @@ fn check_destinations(root: &Path, key: &str, t: &Template) -> Result<(), String
         return Ok(());
     }
     check_key(key, t)?;
-    let scripts = names::scripts_dir(root, Some(key));
+    let Some(scripts) = bundle_dir(root, key) else {
+        return Err(format!(
+            "{key:?} is not a key; give lowercase letters, digits and hyphens"
+        ));
+    };
     for file in &t.files {
         let dest = scripts.join(&file.rel);
         let below = dest.strip_prefix(root).unwrap_or(&dest);
@@ -743,8 +762,15 @@ fn make_dirs(dir: &Path, made: &mut Vec<PathBuf>) -> std::io::Result<()> {
 /// A copy that fails removes what it wrote, and returns the reason (with the paths the undo could
 /// not remove, when there are any).
 fn copy_bundle(root: &Path, key: &str, t: &Template) -> Result<Copied, String> {
-    let scripts = names::scripts_dir(root, Some(key));
     let mut copied = Copied::default();
+    if t.files.is_empty() {
+        return Ok(copied);
+    }
+    let Some(scripts) = bundle_dir(root, key) else {
+        return Err(format!(
+            "{key:?} is not a key; give lowercase letters, digits and hyphens"
+        ));
+    };
     for file in &t.files {
         let dest = scripts.join(&file.rel);
         let wrote = dest
@@ -932,10 +958,11 @@ fn render_made(made: &Made, cwd: &Path, json: bool) -> Outcome {
     } else {
         // A path with a control character (a unix file name may hold one) is never printed raw:
         // the commit line names the folder of the copy instead.
-        let commit_files: Vec<String> = if written.iter().any(|p| p.chars().any(char::is_control)) {
-            vec![rel_of(root, &names::scripts_dir(root, Some(key)))]
-        } else {
-            written.clone()
+        let commit_files: Vec<String> = match bundle_dir(root, key) {
+            Some(dir) if written.iter().any(|p| p.chars().any(char::is_control)) => {
+                vec![rel_of(root, &dir)]
+            }
+            _ => written.clone(),
         };
         let paths: Vec<&str> = std::iter::once(rel_path.as_str())
             .chain(commit_files.iter().map(String::as_str))
@@ -947,11 +974,8 @@ fn render_made(made: &Made, cwd: &Path, json: bool) -> Outcome {
             &paths,
             &format!("docs(trackers): the box {key}, made from the template {name}"),
         );
-        let copy_line = if verbs.is_empty() {
-            String::new()
-        } else {
-            let scripts = names::scripts_dir(root, Some(key));
-            format!(
+        let copy_line = match bundle_dir(root, key) {
+            Some(scripts) if !verbs.is_empty() => format!(
                 "copied:     {} {} and their tests to {}/\n",
                 if verbs.len() == 1 { "verb" } else { "verbs" },
                 verbs
@@ -960,7 +984,8 @@ fn render_made(made: &Made, cwd: &Path, json: bool) -> Outcome {
                     .collect::<Vec<_>>()
                     .join(", "),
                 rel_of(root, &scripts)
-            )
+            ),
+            _ => String::new(),
         };
         format!(
             concat!(
@@ -1461,7 +1486,7 @@ mod tests {
         let dir = tempfile::tempdir().unwrap();
         let t = with_files(&["note.py", "tests/test_note.py"]);
         let copied = copy_bundle(dir.path(), "recon", &t).unwrap();
-        let scripts = dir.path().join(".codescout/box/scripts/recon");
+        let scripts = dir.path().join(".codescout/box/scripts/recon/recon");
         assert_eq!(
             std::fs::read(scripts.join("note.py")).unwrap(),
             b"bytes of note.py\n"
@@ -1482,7 +1507,7 @@ mod tests {
     #[test]
     fn undo_leaves_the_folders_and_the_files_that_were_there_before() {
         let dir = tempfile::tempdir().unwrap();
-        let scripts = dir.path().join(".codescout/box/scripts/recon");
+        let scripts = dir.path().join(".codescout/box/scripts/recon/recon");
         std::fs::create_dir_all(&scripts).unwrap();
         std::fs::write(scripts.join("keep.py"), "keep").unwrap();
         let t = with_files(&["note.py", "tests/test_note.py"]);
@@ -1503,7 +1528,7 @@ mod tests {
     #[test]
     fn a_copy_that_fails_removes_what_it_copied() {
         let dir = tempfile::tempdir().unwrap();
-        let scripts = dir.path().join(".codescout/box/scripts/recon");
+        let scripts = dir.path().join(".codescout/box/scripts/recon/recon");
         std::fs::create_dir_all(&scripts).unwrap();
         // A file stands where the folder `tests` must go: the second file cannot be written.
         std::fs::write(scripts.join("tests"), "a file").unwrap();
@@ -1520,7 +1545,7 @@ mod tests {
     #[test]
     fn a_copy_never_overwrites_a_file() {
         let dir = tempfile::tempdir().unwrap();
-        let scripts = dir.path().join(".codescout/box/scripts/recon");
+        let scripts = dir.path().join(".codescout/box/scripts/recon/recon");
         std::fs::create_dir_all(&scripts).unwrap();
         std::fs::write(scripts.join("note.py"), "mine").unwrap();
         let err = copy_bundle(dir.path(), "recon", &with_files(&["note.py"])).unwrap_err();
@@ -1533,12 +1558,13 @@ mod tests {
         let dir = tempfile::tempdir().unwrap();
         let t = with_files(&["note.py", "tests/test_note.py"]);
         assert!(check_destinations(dir.path(), "recon", &t).is_ok());
-        let scripts = dir.path().join(".codescout/box/scripts/recon");
+        let scripts = dir.path().join(".codescout/box/scripts/recon/recon");
         std::fs::create_dir_all(scripts.join("tests")).unwrap();
         std::fs::write(scripts.join("tests/test_note.py"), "mine").unwrap();
         let err = check_destinations(dir.path(), "recon", &t).unwrap_err();
         assert!(
-            err.contains(".codescout/box/scripts/recon/tests/test_note.py") && err.contains("; "),
+            err.contains(".codescout/box/scripts/recon/recon/tests/test_note.py")
+                && err.contains("; "),
             "{err}"
         );
         // A key that is no key is refused before a path is built from it.
@@ -1612,8 +1638,9 @@ mod tests {
         for (level, link_rel) in [
             ("codescout", ".codescout"),
             ("scripts", ".codescout/box/scripts"),
-            ("key", ".codescout/box/scripts/recon"),
-            ("tests", ".codescout/box/scripts/recon/tests"),
+            ("box", ".codescout/box/scripts/recon"),
+            ("collection", ".codescout/box/scripts/recon/recon"),
+            ("tests", ".codescout/box/scripts/recon/recon/tests"),
         ] {
             for outside in [true, false] {
                 let repo = tempfile::tempdir().unwrap();
@@ -1639,7 +1666,8 @@ mod tests {
         }
         // A real folder at each level is no link.
         let repo = tempfile::tempdir().unwrap();
-        std::fs::create_dir_all(repo.path().join(".codescout/box/scripts/recon/tests")).unwrap();
+        std::fs::create_dir_all(repo.path().join(".codescout/box/scripts/recon/recon/tests"))
+            .unwrap();
         assert!(check_destinations(repo.path(), "recon", &t).is_ok());
     }
 

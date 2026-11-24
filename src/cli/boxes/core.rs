@@ -2,7 +2,7 @@
 //!
 //! `add`, `check`, `close`, `decisions`, `edit`, `end`, `find`, `help`, `list`, `now`, `promote`, `reaffirm`, `show`,
 //! `supersede` and `timeline` are reserved names in every box: a script
-//! `.codescout/box/scripts/<key>/<name>.py` with one of them is never run as a verb. The one exception
+//! `.codescout/box/scripts/<box>/<collection>/<name>.py` with one of them is never run as a verb. The one exception
 //! is `check.py`, which runs after the findings of the core `check`. This module holds the table
 //! of the fifteen, which of them write ([`WRITES`]), the card that teaches them and the text of
 //! `help`. `run_a_verb` (`src/cli/boxes/mod.rs`) asks it first.
@@ -13,6 +13,7 @@ use anyhow::{Context, Result};
 
 use super::names;
 use super::new::NEW_USAGE;
+use crate::librarian::lifecycle::collection::resolve;
 use crate::tools::guide_ledger::GuideLedger;
 
 /// The topic the session's box ledger records once the card is printed.
@@ -240,14 +241,19 @@ pub fn help_text(root: &Path, key: Option<&str>, verb: Option<&str>) -> Result<S
     if key.is_none() && verb == "new" {
         return Ok(NEW_USAGE.to_string());
     }
+    // The collection `key` names; a key that names none has no script verbs.
+    let address = key.and_then(|k| resolve(root, k).ok());
     if let Some(core) = CORE.iter().find(|v| v.name == verb) {
         let mut text = format!("{}\n  {}\n", core.usage, core.summary);
         // `check` runs the box's `check.py` after its findings, so its first docstring line is
         // part of what `check` does in a box. With no key the line is left out, although the
         // key-less `check` and `codescout box runtime check` both run `.codescout/box/scripts/check.py`
         // after their findings.
-        if verb == "check" && key.is_some() {
-            if let Some(check) = names::script(root, key, "check") {
+        if verb == "check" {
+            if let Some(check) = address
+                .as_ref()
+                .and_then(|a| names::script(root, Some(a), "check"))
+            {
                 let said = if check.description.is_empty() {
                     "no description (the script has no module docstring)"
                 } else {
@@ -262,7 +268,11 @@ pub fn help_text(root: &Path, key: Option<&str>, verb: Option<&str>) -> Result<S
     // `help.py` never run, and `check.py` runs only after the core `check`, so `help check` (above)
     // is where it shows. The open view does list `check.py` among the own verbs, marked "(runs
     // after the core check)".
-    let scripts = names::verbs(root, key);
+    let scripts = match (key, &address) {
+        (None, _) => names::verbs(root, None),
+        (Some(_), Some(a)) => names::verbs(root, Some(a)),
+        (Some(_), None) => Vec::new(),
+    };
     if let Some(script) = scripts.iter().find(|v| v.name == verb) {
         let bytes = std::fs::read(&script.path)
             .with_context(|| format!("cannot read {}", script.path.display()))?;
@@ -295,9 +305,21 @@ pub fn help_text(root: &Path, key: Option<&str>, verb: Option<&str>) -> Result<S
 mod tests {
     use super::*;
 
+    /// A checkout with the collection `<key>/<key>` and its verb `verb` holding `text`.
     fn repo_with_script(key: &str, verb: &str, text: &str) -> tempfile::TempDir {
         let dir = tempfile::tempdir().unwrap();
-        let scripts = dir.path().join(".codescout/box/scripts").join(key);
+        let collection = dir.path().join(format!("docs/boxes/{key}/{key}"));
+        std::fs::create_dir_all(&collection).unwrap();
+        std::fs::write(
+            collection.join("readme.md"),
+            "---\ntitle: K\nlifetime: ledger\nentry_kinds: [f]\nstatuses: {open: open}\ninitial_status: open\n---\n",
+        )
+        .unwrap();
+        let scripts = dir
+            .path()
+            .join(".codescout/box/scripts")
+            .join(key)
+            .join(key);
         std::fs::create_dir_all(&scripts).unwrap();
         std::fs::write(scripts.join(format!("{verb}.py")), text).unwrap();
         dir

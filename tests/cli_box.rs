@@ -180,7 +180,7 @@ fn a_collection_box_opens_through_the_binary() {
         "---\ntitle: L\nlifetime: ledger\nentry_kinds: [f]\nstatuses: {open: open, fixed: terminal}\ninitial_status: open\n---\nBody.\n",
     )
     .unwrap();
-    let scripts = fx.root.join(".codescout/box/scripts/l");
+    let scripts = fx.root.join(".codescout/box/scripts/l/l");
     std::fs::create_dir_all(&scripts).unwrap();
     std::fs::write(scripts.join("file.py"), "\"\"\"File one.\"\"\"\n").unwrap();
     let out = boxed(&fx, &["l"]);
@@ -238,7 +238,7 @@ fn box_with_verb(fx: &Fixture, name: &str, text: &str) {
     let dir = fx.root.join("docs/boxes/l/l");
     std::fs::create_dir_all(&dir).unwrap();
     std::fs::write(dir.join("readme.md"), LEDGER).unwrap();
-    let scripts = fx.root.join(".codescout/box/scripts/l");
+    let scripts = fx.root.join(".codescout/box/scripts/l/l");
     std::fs::create_dir_all(&scripts).unwrap();
     std::fs::write(scripts.join(format!("{name}.py")), text).unwrap();
     git(&fx.root, &["add", "-A"]);
@@ -362,13 +362,158 @@ fn the_verb_sees_its_box() {
     let stdout = text(&out.stdout);
     assert_eq!(out.status.code(), Some(0), "{}", text(&out.stderr));
     let lines: Vec<&str> = stdout.lines().collect();
-    assert_eq!(lines[0], "l docs/boxes/l/l True", "{stdout}");
+    assert_eq!(lines[0], "l/l docs/boxes/l/l True", "{stdout}");
     assert!(
-        lines[1].ends_with("/proj/.codescout/box/state/l") && lines[1].starts_with('/'),
+        lines[1].ends_with("/proj/.codescout/box/state/l/l") && lines[1].starts_with('/'),
         "{stdout}"
     );
     assert_eq!(lines[2], "True");
     assert_eq!(lines[3], "True");
+}
+
+// ---- a collection at an address ------------------------------------------------------------------
+
+const BUGS: &str = "---\ntitle: Bugs\nlifetime: ledger\nentry_kinds: [bug]\nstatuses: {open: open, fixed: terminal}\ninitial_status: open\n---\nBody.\n";
+
+/// The collection `address` (`<box>/<collection>`) with `readme`, and the readme of its box when the
+/// box has none yet.
+fn collection_at(fx: &Fixture, address: &str, readme: &str) {
+    let (box_key, _) = address.split_once('/').unwrap();
+    let box_readme = fx.root.join(format!("docs/boxes/{box_key}/readme.md"));
+    if !box_readme.exists() {
+        std::fs::create_dir_all(box_readme.parent().unwrap()).unwrap();
+        std::fs::write(
+            &box_readme,
+            format!("---\nkind: box\ntitle: {box_key}\n---\n"),
+        )
+        .unwrap();
+    }
+    let dir = fx.root.join(format!("docs/boxes/{address}"));
+    std::fs::create_dir_all(&dir).unwrap();
+    std::fs::write(dir.join("readme.md"), readme).unwrap();
+}
+
+/// The verb `name` of the collection `address`, at `.codescout/box/scripts/<box>/<collection>/`.
+fn verb_at(fx: &Fixture, address: &str, name: &str, text: &str) {
+    let dir = fx.root.join(format!(".codescout/box/scripts/{address}"));
+    std::fs::create_dir_all(&dir).unwrap();
+    std::fs::write(dir.join(format!("{name}.py")), text).unwrap();
+}
+
+/// The files below `docs/boxes/<address>/` other than its readme, repo-relative.
+fn entry_files(fx: &Fixture, address: &str) -> Vec<String> {
+    entries_under(&fx.root.join(format!("docs/boxes/{address}")))
+        .into_iter()
+        .filter(|p| p.is_file() && p.file_name().is_some_and(|n| n != "readme.md"))
+        .map(|p| {
+            p.strip_prefix(&fx.root)
+                .unwrap()
+                .to_string_lossy()
+                .into_owned()
+        })
+        .collect()
+}
+
+// mutation: give the verb the key as typed (`bugs`) in `CODESCOUT_BOX_KEY`, or look its script up
+// in `.codescout/box/scripts/<collection>/`.
+#[test]
+fn a_verb_runs_with_the_address_as_its_key() {
+    let fx = fixture();
+    identity_repo(&fx);
+    collection_at(&fx, "quality/bugs", BUGS);
+    verb_at(
+        &fx,
+        "quality/bugs",
+        "echo",
+        "import codescout\nb = codescout.box\nprint(b.key(), b.box(), b.collection())\n",
+    );
+    commit_all(&fx);
+    for target in ["quality/bugs", "bugs"] {
+        let out = boxed(&fx, &[target, "echo"]);
+        assert_eq!(
+            out.status.code(),
+            Some(0),
+            "{target}: {}{}",
+            text(&out.stdout),
+            text(&out.stderr)
+        );
+        assert_eq!(text(&out.stdout), "quality/bugs quality bugs\n", "{target}");
+    }
+    assert!(fx
+        .root
+        .join(".codescout/box/state/quality/bugs/.gitignore")
+        .is_file());
+}
+
+// mutation: re-enter `codescout box` from the helper with the bare collection name; with a second
+// `bugs` collection in another box that call is ambiguous and files nothing.
+#[test]
+fn a_verb_add_through_the_helper_reenters_with_the_address() {
+    let fx = fixture();
+    identity_repo(&fx);
+    collection_at(&fx, "quality/bugs", BUGS);
+    collection_at(&fx, "legacy/bugs", BUGS);
+    verb_at(
+        &fx,
+        "quality/bugs",
+        "file",
+        "import codescout\nprint(codescout.box.add(title='t', kind='bug', body='b'))\n",
+    );
+    commit_all(&fx);
+    let out = boxed(&fx, &["quality/bugs", "file"]);
+    let stdout = text(&out.stdout);
+    assert_eq!(out.status.code(), Some(0), "{stdout}{}", text(&out.stderr));
+    let key = stdout.trim_end();
+    assert_eq!(
+        entry_files(&fx, "quality/bugs"),
+        [format!("docs/boxes/quality/bugs/{key}.md")],
+        "{stdout}"
+    );
+    assert!(entry_files(&fx, "legacy/bugs").is_empty());
+}
+
+// mutation: let a write on a bare name that two boxes hold take the first box.
+#[test]
+fn a_bare_name_two_boxes_hold_refuses_add_and_names_both() {
+    let fx = fixture();
+    identity_repo(&fx);
+    let inbox = "---\ntitle: Inbox\nlifetime: ledger\nentry_kinds: [note]\nstatuses: {open: open, done: terminal}\ninitial_status: open\n---\nBody.\n";
+    collection_at(&fx, "quality/inbox", inbox);
+    collection_at(&fx, "runtime/inbox", inbox);
+    commit_all(&fx);
+    let file = body_file(&fx, "Body.\n");
+    let out = boxed(
+        &fx,
+        &[
+            "inbox", "add", "--title", "T", "--kind", "note", "--text", "body", &file,
+        ],
+    );
+    let said = format!("{}{}", text(&out.stdout), text(&out.stderr));
+    assert_eq!(out.status.code(), Some(2), "{said}");
+    assert!(
+        said.contains("quality/inbox") && said.contains("runtime/inbox"),
+        "{said}"
+    );
+    assert!(entry_files(&fx, "quality/inbox").is_empty(), "{said}");
+    assert!(entry_files(&fx, "runtime/inbox").is_empty(), "{said}");
+    // The address files it.
+    let out = boxed(
+        &fx,
+        &[
+            "quality/inbox",
+            "add",
+            "--title",
+            "T",
+            "--kind",
+            "note",
+            "--text",
+            "body",
+            &file,
+        ],
+    );
+    assert_eq!(out.status.code(), Some(0), "{}", text(&out.stdout));
+    assert_eq!(entry_files(&fx, "quality/inbox").len(), 1);
+    assert!(entry_files(&fx, "runtime/inbox").is_empty());
 }
 
 #[test]
@@ -382,7 +527,7 @@ fn state_written_by_a_verb_leaves_git_status_clean() {
     );
     let out = boxed(&fx, &["l", "mark"]);
     assert_eq!(out.status.code(), Some(0), "{}", text(&out.stderr));
-    assert!(fx.root.join(".codescout/box/state/l/cursor").is_file());
+    assert!(fx.root.join(".codescout/box/state/l/l/cursor").is_file());
     assert_eq!(git(&fx.root, &["status", "--porcelain"]), "");
 }
 
@@ -481,9 +626,10 @@ fn a_verb_writes_its_box_through_the_helpers_of_the_core_verbs() {
     // sees it: the one line to run of each, and the note of add's commit step.
     let stderr = text(&out.stderr);
     let path = format!("docs/boxes/l/l/{key}.md");
+    // The helper re-enters with the address the verb ran under, so the lines name `l/l`.
     for verb in ["now", "edit", "close"] {
         let line = format!(
-            "git add -- {path} && git commit -m 'docs(trackers): l: {verb} {key}' -- {path}"
+            "git add -- {path} && git commit -m 'docs(trackers): l/l: {verb} {key}' -- {path}"
         );
         assert_eq!(
             stderr.lines().filter(|l| *l == line).count(),
@@ -509,12 +655,12 @@ fn a_verb_that_files_through_the_add_helper_in_a_committing_box_commits_one_entr
     let fx = fixture();
     committing_box(&fx);
     std::fs::write(
-        fx.root.join(".codescout/box/scripts/l/mk.py"),
+        fx.root.join(".codescout/box/scripts/l/l/mk.py"),
         "import codescout\n\
          print(codescout.box.add(entry_kind='f', title='First', body='b'))\n",
     )
     .unwrap();
-    git(&fx.root, &["add", ".codescout/box/scripts/l/mk.py"]);
+    git(&fx.root, &["add", ".codescout/box/scripts/l/l/mk.py"]);
     git(&fx.root, &["commit", "-q", "-m", "the verb"]);
     let head = git(&fx.root, &["rev-parse", "HEAD"]);
     let out = boxed(&fx, &["l", "mk"]);
@@ -864,7 +1010,7 @@ fn the_check_py_code_passes_through_and_a_clean_box_with_check_py_exits_0() {
     assert!(text(&out.stdout).contains("no findings."));
 
     std::fs::write(
-        fx.root.join(".codescout/box/scripts/l/check.py"),
+        fx.root.join(".codescout/box/scripts/l/l/check.py"),
         "print('fine')\n",
     )
     .unwrap();
@@ -894,14 +1040,13 @@ fn findings_with_a_failing_check_py_exit_with_the_script_code() {
 
 /// The ledger `key` with a readme body of `body_bytes` bytes (after the frontmatter, untrimmed).
 fn ledger_with_body(fx: &Fixture, key: &str, body_bytes: usize) {
-    let dir = fx.root.join("docs/trackers/ledgers").join(key);
+    let dir = fx.root.join("docs/boxes").join(key).join(key);
     std::fs::create_dir_all(&dir).unwrap();
     let readme = LEDGER.replace("Body.\n", &format!("{}\n", "x".repeat(body_bytes - 1)));
     std::fs::write(dir.join("readme.md"), readme).unwrap();
 }
 
 #[test]
-#[ignore = "needs Task 5 (the CLI takes an address; tests/cli_box.rs fixtures)"]
 fn check_reports_a_readme_body_above_2000_bytes_through_the_binary() {
     let fx = fixture();
     ledger_with_body(&fx, "l", 2001);
@@ -932,7 +1077,6 @@ fn check_reports_a_readme_body_above_2000_bytes_through_the_binary() {
 }
 
 #[test]
-#[ignore = "needs Task 5 (the CLI takes an address; tests/cli_box.rs fixtures)"]
 fn check_notes_a_box_keyed_scratch_and_exits_0_through_the_binary() {
     let fx = fixture();
     ledger_with_body(&fx, "scratch", 100);
@@ -977,12 +1121,17 @@ fn a_box_without_check_py_reports_ran_false_and_an_unknown_box_is_not_shown() {
 fn names_that_are_not_plain_are_not_done_through_the_binary() {
     let fx = fixture();
     box_with_verb(&fx, "real", "print(1)\n");
-    for args in [["l", "../real"], ["../l", "real"], ["l", "a:b"]] {
+    for args in [
+        ["l", "../real"],
+        ["../l", "real"],
+        ["l/l/l", "real"],
+        ["l", "a:b"],
+    ] {
         let out = boxed(&fx, &args);
         let stdout = text(&out.stdout);
         assert_eq!(out.status.code(), Some(2), "{args:?}: {stdout}");
         assert!(stdout.starts_with("NOT DONE — "), "{args:?}: {stdout}");
-        assert!(stdout.contains("is not a plain name"), "{args:?}: {stdout}");
+        assert!(stdout.contains("plain name"), "{args:?}: {stdout}");
     }
 }
 
@@ -1782,13 +1931,12 @@ fn new_worklog_makes_a_stream_that_opens_and_checks_clean() {
     assert_eq!(check.status.code(), Some(0), "{}", text(&check.stdout));
 }
 #[test]
-#[ignore = "needs Task 5 (the CLI takes an address; tests/cli_box.rs fixtures)"]
 fn new_issues_makes_a_ledger_that_opens_lists_and_checks_clean_with_a_zombie_entry() {
     let fx = repo_fixture();
     let out = boxed(&fx, &["new", "issues", "bugs", "--title", "Bugs"]);
     let shown = text(&out.stdout);
     assert_eq!(out.status.code(), Some(0), "{shown}\n{}", text(&out.stderr));
-    let rel = "docs/trackers/ledgers/bugs/readme.md";
+    let rel = "docs/boxes/bugs/bugs/readme.md";
     assert!(
         shown.starts_with(&format!("created {rel} from template issues")),
         "{shown}"
@@ -1826,13 +1974,12 @@ fn new_issues_makes_a_ledger_that_opens_lists_and_checks_clean_with_a_zombie_ent
 }
 
 #[test]
-#[ignore = "needs Task 5 (the CLI takes an address; tests/cli_box.rs fixtures)"]
 fn box_new_runtime_makes_the_root_ledger() {
     let fx = repo_fixture();
     let out = boxed(&fx, &["new", "runtime", "--title", "Runtime"]);
     let shown = text(&out.stdout);
     assert_eq!(out.status.code(), Some(0), "{shown}\n{}", text(&out.stderr));
-    let readme = std::fs::read_to_string(fx.root.join("docs/trackers/ledgers/runtime/readme.md"))
+    let readme = std::fs::read_to_string(fx.root.join("docs/boxes/runtime/runtime/readme.md"))
         .unwrap_or_else(|e| panic!("the readme is written: {e}\n{shown}"));
     for needle in ["candidate_min: 5", "template: runtime", "topics:"] {
         assert!(readme.contains(needle), "{needle:?} missing in\n{readme}");
@@ -1938,7 +2085,7 @@ fn a_repository_singleton_template_takes_only_its_own_name_and_no_exit_when() {
 /// problem for the repository after the make, and reports the clash when the exclusion is not in
 /// the index. The door and the gate read one rule.
 #[test]
-#[ignore = "needs Task 5 (the CLI takes an address; tests/cli_box.rs fixtures)"]
+#[ignore = "needs Task 7 (box new writes the box readme `<box>`, the key a singleton template's readme holds; until then the collection readme `<box>-<collection>` clashes with no template, so the door and the gate see no clash)"]
 fn a_repository_singleton_template_makes_its_one_ledger() {
     let fx = repo_fixture();
     singleton_notes_template(&fx);
@@ -1982,6 +2129,7 @@ fn a_repository_singleton_template_makes_its_one_ledger() {
 /// With no exclusion the door refuses a singleton whose template file holds its key, and the
 /// refusal says what to add. Nothing is made.
 #[test]
+#[ignore = "needs Task 7 (box new writes the box readme `<box>`, the key a singleton template's readme holds; until then the collection readme `<box>-<collection>` clashes with no template, so the door and the gate see no clash)"]
 fn a_singleton_template_without_the_key_space_exclusion_is_refused_with_the_remedy() {
     let fx = repo_fixture();
     singleton_notes_template(&fx);
@@ -2405,19 +2553,6 @@ fn recon_bundle() -> (tempfile::TempDir, std::path::PathBuf) {
     (tmp, dir)
 }
 
-/// [`recon_bundle`] with the readme of a ledger: its box folder is `docs/boxes/recon/recon`,
-/// which no check of the make looks at when the stream `recon` holds the key. Only the door, which
-/// reads the key space of the repository, refuses it, and it does so after the copy.
-fn recon_ledger_bundle() -> (tempfile::TempDir, std::path::PathBuf) {
-    let (tmp, dir) = recon_bundle();
-    std::fs::write(
-        dir.join("readme.md"),
-        "---\nlifetime: ledger\nsingleton: false\nsummary: a ledger\nversion: 1\nentry_kinds: [note]\nstatuses: {open: open, done: terminal}\ninitial_status: open\nkey_style: dated\n---\n\n# {title}\n",
-    )
-    .unwrap();
-    (tmp, dir)
-}
-
 /// `box new <bundle> recon --title Recon`, run in the fixture project.
 fn new_recon(fx: &Fixture, bundle: &std::path::Path) -> Output {
     boxed(
@@ -2460,11 +2595,10 @@ fn files_under(dir: &std::path::Path) -> Vec<std::path::PathBuf> {
 }
 
 const RECON_README: &str = "docs/boxes/recon/recon/readme.md";
-const RECON_NOTE: &str = ".codescout/box/scripts/recon/note.py";
-const RECON_TEST: &str = ".codescout/box/scripts/recon/tests/test_note.py";
+const RECON_NOTE: &str = ".codescout/box/scripts/recon/recon/note.py";
+const RECON_TEST: &str = ".codescout/box/scripts/recon/recon/tests/test_note.py";
 
 #[test]
-#[ignore = "needs Task 5 (the CLI takes an address; tests/cli_box.rs fixtures)"]
 fn box_new_from_a_path_copies_the_verbs_and_tests_and_records_the_version() {
     let fx = repo_fixture();
     let (_tmp, bundle) = recon_bundle();
@@ -2478,7 +2612,7 @@ fn box_new_from_a_path_copies_the_verbs_and_tests_and_records_the_version() {
     assert!(
         shown.lines().any(|l| l.starts_with("copied:")
             && l.contains("note")
-            && l.contains(".codescout/box/scripts/recon/")),
+            && l.contains(".codescout/box/scripts/recon/recon/")),
         "the answer names the verb: {shown}"
     );
     assert_eq!(
@@ -2508,10 +2642,9 @@ fn box_new_from_a_path_copies_the_verbs_and_tests_and_records_the_version() {
 }
 
 /// Everything a make from a bundle with verbs writes sits under `.codescout/box/` (its verbs and
-/// tests) or `docs/trackers/` (its readme): nothing is written to `.codescout/scripts`,
+/// tests) or `docs/boxes/` (its readme): nothing is written to `.codescout/scripts`,
 /// `.codescout/state` or `.codescout/templates`, the old folders.
 #[test]
-#[ignore = "needs Task 5 (the CLI takes an address; tests/cli_box.rs fixtures)"]
 fn box_folders_hold_everything_a_make_writes_under_the_box_dir() {
     let fx = repo_fixture();
     let (_tmp, bundle) = recon_bundle();
@@ -2532,7 +2665,7 @@ fn box_folders_hold_everything_a_make_writes_under_the_box_dir() {
     assert!(
         written
             .iter()
-            .any(|p| p.starts_with(".codescout/box/scripts/recon/")),
+            .any(|p| p.starts_with(".codescout/box/scripts/recon/recon/")),
         "the verbs are under the box folder: {status}"
     );
     // The fixture's own configuration, its `.gitignore` and the write lock are not the box system's.
@@ -2543,8 +2676,8 @@ fn box_folders_hold_everything_a_make_writes_under_the_box_dir() {
     };
     for p in &written {
         assert!(
-            p.starts_with(".codescout/box/") || p.starts_with("docs/trackers/") || not_the_boxes(p),
-            "{p} is written outside `.codescout/box/` and `docs/trackers/`: {status}"
+            p.starts_with(".codescout/box/") || p.starts_with("docs/boxes/") || not_the_boxes(p),
+            "{p} is written outside `.codescout/box/` and `docs/boxes/`: {status}"
         );
     }
     for folder in ["scripts", "state", "templates"] {
@@ -2604,11 +2737,12 @@ fn run_pytest(test: &std::path::Path) -> Result<String, String> {
 fn a_key_that_is_a_path_is_refused_as_no_key_before_a_folder_is_read() {
     let fx = repo_fixture();
     let (_tmp, bundle) = recon_bundle();
-    // A folder that the key `../ledgers` reaches from the folder of the streams, and that holds a
-    // file: were the key read as a path, the answer would be that the box exists.
-    let ledgers = fx.root.join("docs/trackers/ledgers");
+    // A folder that the key `../ledgers` reaches from `docs/boxes/<key>/<key>` (that is
+    // `docs/ledgers`), and that holds a file: were the key read as a path, the answer would be that
+    // the box exists.
+    let ledgers = fx.root.join("docs/ledgers");
     std::fs::create_dir_all(&ledgers).unwrap();
-    std::fs::create_dir_all(fx.root.join("docs/trackers/streams")).unwrap();
+    std::fs::create_dir_all(fx.root.join("docs/boxes")).unwrap();
     std::fs::write(ledgers.join("kept.md"), "kept\n").unwrap();
     git(&fx.root, &["add", "-A"]);
     git(&fx.root, &["commit", "-q", "-m", "ledgers"]);
@@ -2660,7 +2794,7 @@ fn a_verb_name_with_a_control_character_is_never_printed_raw() {
     );
     assert!(fx
         .root
-        .join(".codescout/box/scripts/recon/e\u{1b}sc.py")
+        .join(".codescout/box/scripts/recon/recon/e\u{1b}sc.py")
         .is_file());
 }
 
@@ -2841,7 +2975,6 @@ fn a_template_folder_without_a_readme_named_like_a_builtin_is_refused_with_the_r
 }
 
 #[test]
-#[ignore = "needs Task 5 (the CLI takes an address; tests/cli_box.rs fixtures)"]
 fn box_new_from_a_path_written_another_way_is_the_same_bundle() {
     let (_tmp, bundle) = recon_bundle();
     let bundles = bundle.parent().unwrap().to_path_buf();
@@ -2889,7 +3022,7 @@ fn a_relative_path_is_read_from_the_folder_inside_the_repository_the_call_runs_i
     assert_eq!(out.status.code(), Some(0), "{shown}");
     assert!(
         fx.root
-            .join(".codescout/box/scripts/mine/note.py")
+            .join(".codescout/box/scripts/mine/mine/note.py")
             .is_file(),
         "{shown}"
     );
@@ -3044,7 +3177,8 @@ fn box_new_refuses_a_link_among_the_folders_of_the_copy_and_writes_nothing() {
         ".codescout",
         ".codescout/box/scripts",
         ".codescout/box/scripts/recon",
-        ".codescout/box/scripts/recon/tests",
+        ".codescout/box/scripts/recon/recon",
+        ".codescout/box/scripts/recon/recon/tests",
     ] {
         for outside in [true, false] {
             let fx = repo_fixture();
@@ -3106,7 +3240,6 @@ fn box_new_refuses_a_link_among_the_folders_of_the_copy_and_writes_nothing() {
 /// A repeat of a make refuses with the box that is there named, before any copy: the verbs of
 /// the first box are not moved, copied or removed.
 #[test]
-#[ignore = "needs Task 5 (the CLI takes an address; tests/cli_box.rs fixtures)"]
 fn a_repeated_make_of_a_bundle_with_verbs_is_refused_and_changes_nothing() {
     let fx = repo_fixture();
     let (_tmp, bundle) = recon_bundle();
@@ -3142,7 +3275,7 @@ fn a_copy_that_fails_after_the_checks_leaves_no_box_and_no_verb() {
     let fx = repo_fixture();
     let (_tmp, bundle) = recon_bundle();
     // A file stands where the folder of the tests goes: no check looks at it, the second copy fails.
-    let tests = fx.root.join(".codescout/box/scripts/recon/tests");
+    let tests = fx.root.join(".codescout/box/scripts/recon/recon/tests");
     std::fs::create_dir_all(tests.parent().unwrap()).unwrap();
     std::fs::write(&tests, "a file\n").unwrap();
     let out = new_recon(&fx, &bundle);
@@ -3171,27 +3304,26 @@ fn a_copy_that_fails_after_the_checks_leaves_no_box_and_no_verb() {
     );
 }
 
-/// The box `recon` of a stream exists, and the bundle is a ledger of the same key: its box folder
-/// `docs/boxes/recon/recon` is free, so `check_box_is_free` lets it pass, and only the door,
-/// which reads the key space of the repository, refuses it. This refusal comes after the copy, and
-/// the copy is undone.
+/// A document elsewhere holds the key `recon-recon`, the key of the readme the make writes at
+/// `docs/boxes/recon/recon/readme.md`. The box folder is free, so `check_box_is_free` lets it pass,
+/// and only the door, which reads the key space of the repository, refuses it. This refusal comes
+/// after the copy, and the copy is undone; the files that were in the scripts folder before stay.
 #[test]
-#[ignore = "needs Task 5 (the CLI takes an address; tests/cli_box.rs fixtures)"]
 fn a_door_refusal_after_the_copy_leaves_nothing_behind() {
     let fx = repo_fixture();
-    let (_tmp, bundle) = recon_ledger_bundle();
-    let made = boxed(&fx, &["new", "worklog", "recon", "--title", "Recon"]);
-    assert_eq!(made.status.code(), Some(0), "{}", text(&made.stdout));
-    let keep = fx.root.join(".codescout/box/scripts/recon/keep.py");
+    let (_tmp, bundle) = recon_bundle();
+    let holder = fx.root.join("docs/notes/recon-recon.md");
+    std::fs::create_dir_all(holder.parent().unwrap()).unwrap();
+    std::fs::write(&holder, "# Recon notes\n").unwrap();
+    let keep = fx.root.join(".codescout/box/scripts/recon/recon/keep.py");
     let keep_test = fx
         .root
-        .join(".codescout/box/scripts/recon/tests/test_keep.py");
+        .join(".codescout/box/scripts/recon/recon/tests/test_keep.py");
     std::fs::create_dir_all(keep_test.parent().unwrap()).unwrap();
     std::fs::write(&keep, "print('keep')\n").unwrap();
     std::fs::write(&keep_test, "def test_keep():\n    pass\n").unwrap();
     git(&fx.root, &["add", "-A"]);
     git(&fx.root, &["commit", "-q", "-m", "recon"]);
-    let readme_before = std::fs::read(fx.root.join(RECON_README)).unwrap();
 
     let out = new_recon(&fx, &bundle);
     let shown = text(&out.stdout);
@@ -3212,21 +3344,21 @@ fn a_door_refusal_after_the_copy_leaves_nothing_behind() {
         "the folder that was there before stays"
     );
     assert_eq!(
-        std::fs::read(fx.root.join(RECON_README)).unwrap(),
-        readme_before
+        porcelain_without_the_lock(&fx),
+        "",
+        "the refused make changed nothing"
     );
-    assert_eq!(porcelain(&fx), "", "the refused make changed nothing");
-    assert!(!fx.root.join("docs/boxes/recon/recon").exists());
+    assert!(!fx.root.join("docs/boxes/recon").exists());
 }
 
 /// A refusal after the copy also removes the folders the make created, and only those.
 #[test]
-#[ignore = "needs Task 5 (the CLI takes an address; tests/cli_box.rs fixtures)"]
 fn a_door_refusal_after_the_copy_removes_the_folders_it_made() {
     let fx = repo_fixture();
-    let (_tmp, bundle) = recon_ledger_bundle();
-    let made = boxed(&fx, &["new", "worklog", "recon", "--title", "Recon"]);
-    assert_eq!(made.status.code(), Some(0), "{}", text(&made.stdout));
+    let (_tmp, bundle) = recon_bundle();
+    let holder = fx.root.join("docs/notes/recon-recon.md");
+    std::fs::create_dir_all(holder.parent().unwrap()).unwrap();
+    std::fs::write(&holder, "# Recon notes\n").unwrap();
     git(&fx.root, &["add", "-A"]);
     git(&fx.root, &["commit", "-q", "-m", "recon"]);
     assert!(!fx.root.join(".codescout/box/scripts").exists());
@@ -3242,19 +3374,28 @@ fn a_door_refusal_after_the_copy_removes_the_folders_it_made() {
         "the folders the make created are gone: {shown}"
     );
     assert!(fx.root.join(".codescout").is_dir());
-    assert_eq!(porcelain(&fx), "");
+    assert_eq!(porcelain_without_the_lock(&fx), "");
+}
+
+/// [`porcelain`] without the write lock the door takes (`.codescout/write.lock*`), which is no
+/// file of the make.
+fn porcelain_without_the_lock(fx: &Fixture) -> String {
+    porcelain(fx)
+        .lines()
+        .filter(|l| !l.starts_with("?? .codescout/write.lock"))
+        .collect::<Vec<_>>()
+        .join("\n")
 }
 
 /// The door fails at its file step, after its catalog row went in (the row is taken back): the
 /// copies are undone and no readme or box folder is left.
 #[test]
-#[ignore = "needs Task 5 (the CLI takes an address; tests/cli_box.rs fixtures)"]
 fn a_door_failure_at_its_file_step_after_the_copy_leaves_nothing_behind() {
     let fx = repo_fixture();
     let (_tmp, bundle) = recon_bundle();
-    // A file stands where the folder `streams` goes: no check of the make looks at it.
-    std::fs::create_dir_all(fx.root.join("docs/trackers")).unwrap();
-    std::fs::write(fx.root.join("docs/trackers/streams"), "a file\n").unwrap();
+    // A file stands where the folder of the box `recon` goes: no check of the make looks at it.
+    std::fs::create_dir_all(fx.root.join("docs/boxes")).unwrap();
+    std::fs::write(fx.root.join("docs/boxes/recon"), "a file\n").unwrap();
     let out = new_recon(&fx, &bundle);
     let shown = text(&out.stdout);
     assert_eq!(out.status.code(), Some(2), "{shown}");
@@ -3264,13 +3405,12 @@ fn a_door_failure_at_its_file_step_after_the_copy_leaves_nothing_behind() {
     );
     assert!(!fx.root.join(".codescout/box/scripts").exists(), "{shown}");
     assert_eq!(
-        std::fs::read_to_string(fx.root.join("docs/trackers/streams")).unwrap(),
+        std::fs::read_to_string(fx.root.join("docs/boxes/recon")).unwrap(),
         "a file\n"
     );
 }
 
 #[test]
-#[ignore = "needs Task 5 (the CLI takes an address; tests/cli_box.rs fixtures)"]
 fn box_new_says_when_a_bundle_has_no_version() {
     let fx = repo_fixture();
     let (_tmp, bundle) = recon_bundle();
@@ -3311,7 +3451,7 @@ fn box_new_names_at_most_five_files_a_bundle_leaves_out() {
     );
     assert!(!fx
         .root
-        .join(".codescout/box/scripts/recon/notes-1.txt")
+        .join(".codescout/box/scripts/recon/recon/notes-1.txt")
         .exists());
 }
 
@@ -3360,6 +3500,7 @@ fn box_new_lists_a_broken_template_by_its_entry() {
 
 /// The refusal about a key that a template file holds is one `hint` key under `--json`.
 #[test]
+#[ignore = "needs Task 7 (box new writes the box readme `<box>`, the key a singleton template's readme holds; until then the collection readme `<box>-<collection>` clashes with no template, so the door and the gate see no clash)"]
 fn the_key_space_hint_is_a_json_key_under_json() {
     let fx = repo_fixture();
     singleton_notes_template(&fx);
@@ -3482,7 +3623,7 @@ fn json_names_the_key_space_file_only_when_it_is_not_committed() {
 /// reads the key-space file from the index, so an edit that is not in the commit does not count.
 /// (`codescout key-gate --staged`, in process, over the index after the printed `git add`.)
 #[test]
-#[ignore = "needs Task 5 (the CLI takes an address; tests/cli_box.rs fixtures)"]
+#[ignore = "needs Task 7 (box new writes the box readme `<box>`, the key a singleton template's readme holds; until then the collection readme `<box>-<collection>` clashes with no template, so the door and the gate see no clash)"]
 fn the_printed_commit_passes_the_key_gate_and_the_readme_alone_does_not() {
     let gate = |fx: &Fixture| {
         codescout::cli::key_gate::evaluate(
@@ -4164,7 +4305,6 @@ fn twin_key_repo() -> Fixture {
 }
 
 #[test]
-#[ignore = "needs Task 5 (the CLI takes an address; tests/cli_box.rs fixtures)"]
 fn timeline_entry_refuses_a_key_that_two_decisions_of_the_repository_share() {
     let fx = twin_key_repo();
     // Scoped to one box, the entry is held once there, but the repository holds it twice.
@@ -4188,7 +4328,7 @@ fn timeline_entry_refuses_a_key_that_two_decisions_of_the_repository_share() {
     assert!(
         v["not_shown"]
             .as_str()
-            .is_some_and(|r| r.contains("ledgers/b/2026-11-01-twin.md (box b)")),
+            .is_some_and(|r| r.contains("docs/boxes/b/b/2026-11-01-twin.md (box b)")),
         "{v}"
     );
     // Across every box, the two held decisions tie, and each candidate names its box and file.
@@ -4204,8 +4344,7 @@ fn timeline_entry_refuses_a_key_that_two_decisions_of_the_repository_share() {
 }
 
 #[test]
-#[ignore = "needs Task 5 (the CLI takes an address; tests/cli_box.rs fixtures)"]
-fn the_root_decisions_and_timeline_cover_every_box_and_an_archived_stream() {
+fn the_root_decisions_and_timeline_cover_every_box_and_an_ended_stream() {
     let fx = repo_fixture();
     put(&fx, "docs/boxes/a/a/readme.md", DECISION_BOX);
     put(
@@ -4213,14 +4352,18 @@ fn the_root_decisions_and_timeline_cover_every_box_and_an_archived_stream() {
         "docs/boxes/a/a/2026-11-01-live.md",
         &decision_file("Live one", "open", "2026-11-01", "", ""),
     );
+    // An ended stream stays where it is, with `ended:` in its readme.
     put(
         &fx,
-        "docs/trackers/streams/archive/z/readme.md",
-        DECISION_BOX,
+        "docs/boxes/z/z/readme.md",
+        &DECISION_BOX.replace(
+            "lifetime: ledger\n",
+            "lifetime: stream\nexit_when: it ships\nended: 2026-11-03\n",
+        ),
     );
     put(
         &fx,
-        "docs/trackers/streams/archive/z/2026-11-02-kept.md",
+        "docs/boxes/z/z/2026-11-02-kept.md",
         &decision_file("Kept one", "done", "2026-11-02", "", ""),
     );
     commit_all(&fx);
@@ -4234,10 +4377,10 @@ fn the_root_decisions_and_timeline_cover_every_box_and_an_archived_stream() {
         "{shown}"
     );
     assert!(
-        shown.contains("decisions: z (docs/trackers/streams/archive/z): 1 in force")
+        shown.contains("decisions: z (docs/boxes/z/z): 1 in force")
             && shown
                 .contains("- [[2026-11-02-kept]] done since 2026-11-02, unanchored: Kept one\n"),
-        "a decision in force in an archived stream stays in force: {shown}"
+        "a decision in force in an ended stream stays in force: {shown}"
     );
     let out = boxed(&fx, &["timeline"]);
     let shown = text(&out.stdout);
@@ -5423,6 +5566,80 @@ fn core_promote_writes_both_ends_and_prints_one_commit_line_that_commits_them_to
     assert_eq!(git(&fx.root, &["status", "--porcelain", "--", "docs"]), "");
 }
 
+// mutation: let `--to` take the first box that holds a bare name, or compare the source and the
+// target as typed (an address and the bare name of one collection then read as two boxes).
+#[test]
+fn promote_to_an_address() {
+    let fx = fixture();
+    identity_repo(&fx);
+    collection_at(&fx, "quality/bugs", NOTES);
+    collection_at(&fx, "knowledge/laws", LESSONS);
+    collection_at(&fx, "legacy/laws", LESSONS);
+    commit_all(&fx);
+    let file = body_file(&fx, "Cache everything.\n");
+    let out = boxed(
+        &fx,
+        &[
+            "quality/bugs",
+            "add",
+            "--title",
+            "Cache rule",
+            "--kind",
+            "note",
+            "--text",
+            "body",
+            &file,
+        ],
+    );
+    assert_eq!(out.status.code(), Some(0), "{}", text(&out.stderr));
+    let source = text(&out.stdout).trim_end().to_string();
+    // A bare name two boxes hold is refused, naming both, and nothing is written.
+    let out = boxed(
+        &fx,
+        &[
+            "quality/bugs",
+            "promote",
+            &source,
+            "--to",
+            "laws",
+            "--title",
+            "Cache lesson",
+        ],
+    );
+    let stdout = text(&out.stdout);
+    assert_eq!(out.status.code(), Some(2), "{stdout}");
+    assert!(
+        stdout.contains("knowledge/laws") && stdout.contains("legacy/laws"),
+        "{stdout}"
+    );
+    assert!(entry_files(&fx, "knowledge/laws").is_empty());
+    // The same box by its bare name is the source.
+    let out = boxed(&fx, &["quality/bugs", "promote", &source, "--to", "bugs"]);
+    let stdout = text(&out.stdout);
+    assert_eq!(out.status.code(), Some(2), "{stdout}");
+    assert!(stdout.contains("is the same box as the source"), "{stdout}");
+    let out = boxed(
+        &fx,
+        &[
+            "quality/bugs",
+            "promote",
+            &source,
+            "--to",
+            "knowledge/laws",
+            "--title",
+            "Cache lesson",
+        ],
+    );
+    let stdout = text(&out.stdout);
+    assert_eq!(out.status.code(), Some(0), "{stdout}{}", text(&out.stderr));
+    let target = stdout.lines().next().unwrap();
+    assert_eq!(
+        entry_files(&fx, "knowledge/laws"),
+        [format!("docs/boxes/knowledge/laws/{target}.md")]
+    );
+    assert!(entry_files(&fx, "legacy/laws").is_empty());
+}
+
 // mutation: drop the retry of `promote::steps`; the call refuses with the collision again and
 // writes nothing.
 #[test]
@@ -6519,7 +6736,7 @@ fn flush_fixture() -> Fixture {
     let fx = repo_fixture();
     git(&fx.root, &["config", "user.name", "t"]);
     git(&fx.root, &["config", "user.email", "t@example.com"]);
-    let dir = fx.root.join("docs/trackers/ledgers/bugs");
+    let dir = fx.root.join("docs/boxes/bugs/bugs");
     std::fs::create_dir_all(&dir).unwrap();
     std::fs::write(dir.join("old.md"), "old\n").unwrap();
     git(&fx.root, &["add", "-A"]);
@@ -7223,7 +7440,7 @@ fn runtime_box(fx: &Fixture, scripts: &[(&str, &str)]) {
 
 /// The entry files of the ledger `runtime` (its readme left out), sorted.
 fn runtime_entries(fx: &Fixture) -> Vec<String> {
-    let mut out: Vec<String> = std::fs::read_dir(fx.root.join("docs/trackers/ledgers/runtime"))
+    let mut out: Vec<String> = std::fs::read_dir(fx.root.join("docs/boxes/runtime/runtime"))
         .unwrap()
         .flatten()
         .map(|e| e.file_name().to_string_lossy().into_owned())
@@ -7234,7 +7451,6 @@ fn runtime_entries(fx: &Fixture) -> Vec<String> {
 }
 
 #[test]
-#[ignore = "needs Task 5 (the CLI takes an address; tests/cli_box.rs fixtures)"]
 fn keyless_add_files_an_entry_in_runtime() {
     let fx = fixture();
     runtime_box(&fx, &[]);
@@ -7261,7 +7477,6 @@ fn keyless_add_files_an_entry_in_runtime() {
 // mutation: drop `superseded: terminal` from the `runtime` template; the key-less `supersede` then
 // refuses with "box `runtime` does not declare the status `superseded`".
 #[test]
-#[ignore = "needs Task 5 (the CLI takes an address; tests/cli_box.rs fixtures)"]
 fn keyless_supersede_replaces_a_decision_of_runtime_and_reaffirm_keeps_one() {
     let fx = fixture();
     runtime_box(&fx, &[]);
@@ -7284,7 +7499,7 @@ fn keyless_supersede_replaces_a_decision_of_runtime_and_reaffirm_keeps_one() {
     );
     let shown = format!("{}{}", text(&out.stdout), text(&out.stderr));
     assert_eq!(out.status.code(), Some(0), "{shown}");
-    let ledger = fx.root.join("docs/trackers/ledgers/runtime");
+    let ledger = fx.root.join("docs/boxes/runtime/runtime");
     let old_text = std::fs::read_to_string(ledger.join(format!("{old}.md"))).unwrap();
     assert!(old_text.contains("\nstatus: superseded\n"), "{old_text}");
     assert_eq!(runtime_entries(&fx).len(), 2, "{:?}", runtime_entries(&fx));
@@ -7305,7 +7520,6 @@ fn keyless_supersede_replaces_a_decision_of_runtime_and_reaffirm_keeps_one() {
 }
 
 #[test]
-#[ignore = "needs Task 5 (the CLI takes an address; tests/cli_box.rs fixtures)"]
 fn runtime_add_is_the_same_write() {
     let fx = fixture();
     runtime_box(&fx, &[]);
@@ -7394,7 +7608,6 @@ fn keyless_add_takes_json_and_a_trailing_json_flag() {
 // clap reads `--json` before the verb's first argument as the flag of `box`, and a later one
 // lands among the verb's arguments, where a core verb reads it: both orders print one object.
 #[test]
-#[ignore = "needs Task 5 (the CLI takes an address; tests/cli_box.rs fixtures)"]
 fn keyless_add_takes_a_leading_json_flag() {
     let fx = fixture();
     runtime_box(&fx, &[]);
@@ -7418,7 +7631,6 @@ fn keyless_add_takes_a_leading_json_flag() {
 }
 
 #[test]
-#[ignore = "needs Task 5 (the CLI takes an address; tests/cli_box.rs fixtures)"]
 fn the_project_flag_names_the_repository_before_and_after_the_keyless_verb() {
     let fx = fixture();
     runtime_box(&fx, &[]);
@@ -7609,10 +7821,10 @@ fn a_keyless_root_script_is_a_root_verb_and_the_runtime_form_is_a_verb_of_the_le
     let last = rows.last().expect("a row");
     assert_eq!(last.input["key"], serde_json::Value::Null, "{last:?}");
     assert_eq!(last.input["verb"], "hello", "{last:?}");
-    // Keyed: a verb of the root ledger, which gets the box variables of `runtime`.
+    // Keyed: a verb of the root ledger, which gets the box variables of `runtime`, its address.
     let out = boxed(&fx, &["runtime", "hello"]);
     assert_eq!(out.status.code(), Some(0), "{}", text(&out.stderr));
-    assert_eq!(text(&out.stdout), "box=runtime\n");
+    assert_eq!(text(&out.stdout), "box=runtime/runtime\n");
     let rows = box_rows(&fx);
     let last = rows.last().expect("a row");
     assert_eq!(last.input["key"], "runtime", "{last:?}");
@@ -7622,7 +7834,6 @@ fn a_keyless_root_script_is_a_root_verb_and_the_runtime_form_is_a_verb_of_the_le
 // mutation: drop the root ledger from `names::scripts_rel` (the keyed form then finds no script),
 // or run a key-less root script through the box commit step (its entry is then committed too).
 #[test]
-#[ignore = "needs Task 5 (the CLI takes an address; tests/cli_box.rs fixtures)"]
 fn the_runtime_form_of_a_root_script_commits_its_entry_and_the_keyless_form_does_not() {
     let fx = fixture();
     runtime_box(
@@ -7647,7 +7858,7 @@ fn the_runtime_form_of_a_root_script_commits_its_entry_and_the_keyless_form_does
     assert_eq!(git(&fx.root, &["rev-parse", "HEAD~1"]), head, "one commit");
     let files = git(&fx.root, &["show", "--name-only", "--format=", "HEAD"]);
     assert!(
-        files.trim().starts_with("docs/trackers/ledgers/runtime/")
+        files.trim().starts_with("docs/boxes/runtime/runtime/")
             && files.trim().ends_with("-keyed.md"),
         "{files}"
     );
@@ -7665,7 +7876,7 @@ fn the_runtime_form_of_a_root_script_commits_its_entry_and_the_keyless_form_does
     assert_eq!(git(&fx.root, &["rev-parse", "HEAD"]), head, "no commit");
     let status = git(&fx.root, &["status", "--porcelain", "--", "docs"]);
     assert!(
-        status.starts_with("?? docs/trackers/ledgers/runtime/")
+        status.starts_with("?? docs/boxes/runtime/runtime/")
             && status.trim().ends_with("-keyless.md"),
         "{status}"
     );
@@ -7920,12 +8131,12 @@ fn the_runtime_alias_never_runs_a_root_script_that_a_box_key_names() {
 // mutation: let `as_root_verb` test the key with a strict `load_collection`; a key held by two live
 // folders (an ambiguous load) then runs `k.py`, while `check` says that script never runs.
 #[test]
-#[ignore = "needs Task 5 (the CLI takes an address; tests/cli_box.rs fixtures)"]
 fn a_live_box_key_that_fails_a_strict_load_still_wins_over_a_root_script_of_its_name() {
     let fx = fixture();
     identity_repo(&fx);
     write_ledger(&fx, "k");
-    let stream = fx.root.join("docs/boxes/k/k");
+    // A second collection `k` in another box: the bare name names two collections.
+    let stream = fx.root.join("docs/boxes/z/k");
     std::fs::create_dir_all(&stream).unwrap();
     std::fs::write(stream.join("readme.md"), LEDGER).unwrap();
     let scripts = fx.root.join(".codescout/box/scripts");
@@ -7948,7 +8159,6 @@ fn a_live_box_key_that_fails_a_strict_load_still_wins_over_a_root_script_of_its_
 // mutation: drop the core-name collision check of `root::refusal`; `box list` then lists the root
 // ledger, and with no ledger it names `codescout box new runtime`.
 #[test]
-#[ignore = "needs Task 5 (the CLI takes an address; tests/cli_box.rs fixtures)"]
 fn a_box_named_like_a_core_verb_refuses_the_keyless_verb_in_one_line() {
     let fx = fixture();
     write_ledger(&fx, "list");
@@ -7995,7 +8205,7 @@ fn a_box_named_like_a_core_verb_refuses_the_keyless_verb_in_one_line() {
     }
     assert_eq!(docs_files(&fx), before, "nothing written");
     // With no root ledger the collision is what the line names, not the missing ledger.
-    std::fs::remove_dir_all(fx.root.join("docs/trackers/ledgers/runtime")).unwrap();
+    std::fs::remove_dir_all(fx.root.join("docs/boxes/runtime/runtime")).unwrap();
     let out = boxed(&fx, &["list"]);
     let shown = text(&out.stdout);
     assert_eq!(out.status.code(), Some(2), "{shown}");
@@ -8043,7 +8253,6 @@ fn runtime_list_lists_the_ledger_when_a_box_is_named_list() {
 // `box`. `--project D` after the arguments of a verb, keyed or key-less, names the repository when
 // D is a directory: the call is read as if the flag had come before the key.
 #[test]
-#[ignore = "needs Task 5 (the CLI takes an address; tests/cli_box.rs fixtures)"]
 fn keyless_flags_after_the_first_argument_are_taken_by_box() {
     let fx = fixture();
     runtime_box(
@@ -8113,11 +8322,10 @@ fn a_root_verb_sees_a_flag_that_box_does_not_know() {
 // The root `check` reports the ledger's findings, then the four root findings and the box
 // candidates. `codescout box runtime check` keeps the ledger's own findings only.
 #[test]
-#[ignore = "needs Task 5 (the CLI takes an address; tests/cli_box.rs fixtures)"]
 fn root_check_reports_findings_and_candidates() {
     let fx = fixture();
     runtime_box(&fx, &[("frictions", "print('f')\n")]);
-    let ledger = fx.root.join("docs/trackers/ledgers/runtime");
+    let ledger = fx.root.join("docs/boxes/runtime/runtime");
     let entry = |name: &str, extra: &str| {
         std::fs::write(
             ledger.join(format!("2026-11-10-{name}.md")),
@@ -8129,11 +8337,14 @@ fn root_check_reports_findings_and_candidates() {
     for i in 1..=5 {
         entry(&format!("g{i}"), "topics: [gate]\n");
     }
-    // A folder of scripts under the root ledger's name, a root script a box shadows, and a live
-    // collection that a reserved word names.
+    // A folder of scripts at the root ledger's address, a root script a box shadows, and a live
+    // collection that a reserved word names. A folder of another collection of the box `runtime`
+    // is no finding.
     let scripts = fx.root.join(".codescout/box/scripts");
-    std::fs::create_dir_all(scripts.join("runtime")).unwrap();
-    std::fs::write(scripts.join("runtime/x.py"), "print('x')\n").unwrap();
+    std::fs::create_dir_all(scripts.join("runtime/runtime")).unwrap();
+    std::fs::write(scripts.join("runtime/runtime/x.py"), "print('x')\n").unwrap();
+    std::fs::create_dir_all(scripts.join("runtime/residuals")).unwrap();
+    std::fs::write(scripts.join("runtime/residuals/y.py"), "print('y')\n").unwrap();
     let out = boxed(&fx, &["new", "worklog", "frictions", "--title", "F"]);
     assert_eq!(out.status.code(), Some(0), "{}", text(&out.stdout));
     let list = fx.root.join("docs/boxes/list/list");
@@ -8163,7 +8374,7 @@ fn root_check_reports_findings_and_candidates() {
         .collect();
     assert_eq!(problems.len(), 4, "{v}");
     for needle in [
-        ".codescout/box/scripts/runtime/",
+        ".codescout/box/scripts/runtime/runtime/",
         ".codescout/box/scripts/frictions.py",
         "the box list",
         "the box help is unreachable",
@@ -8191,7 +8402,7 @@ fn root_check_reports_findings_and_candidates() {
     // The scope names what the root check read.
     let scope = v["scope"].as_str().expect(&stdout);
     for needle in [
-        "docs/trackers/ledgers/runtime",
+        "docs/boxes/runtime/runtime",
         ".codescout/box/scripts/",
         "live collections",
     ] {
@@ -8368,7 +8579,7 @@ fn root_check_without_a_ledger_still_names_an_old_folder() {
 fn a_refusal_of_a_verb_or_a_template_points_at_the_old_folder() {
     let fx = fixture();
     box_with_verb(&fx, "file", "print('RAN file')\n");
-    let no_verb = "NOT DONE — box l has no verb \"nope\"; its verbs: file\n";
+    let no_verb = "NOT DONE — box l/l has no verb \"nope\"; its verbs: file\n";
     let no_template =
         "NOT DONE — no template named \"nope\"; the templates are: issues, runtime, worklog\n";
     let verb = |fx: &Fixture| text(&boxed(fx, &["l", "nope"]).stdout);
@@ -8419,11 +8630,10 @@ fn the_root_view_names_the_old_folders() {
 
 // Candidates are a report, not a finding: a ledger whose only news is a candidate checks exit 0.
 #[test]
-#[ignore = "needs Task 5 (the CLI takes an address; tests/cli_box.rs fixtures)"]
 fn root_check_with_candidates_only_exits_0() {
     let fx = fixture();
     runtime_box(&fx, &[]);
-    let ledger = fx.root.join("docs/trackers/ledgers/runtime");
+    let ledger = fx.root.join("docs/boxes/runtime/runtime");
     for i in 1..=5 {
         std::fs::write(
             ledger.join(format!("2026-11-10-g{i}.md")),

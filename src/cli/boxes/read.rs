@@ -13,7 +13,7 @@ use serde_json::json;
 
 use super::core::CORE;
 use super::door::LibrarianDoor;
-use super::names::live_keys;
+use super::names::collection_targets;
 use super::not_done;
 use super::topics::{declares_topics, topic_counts};
 use crate::cli::hot_view::{one_line, Outcome};
@@ -990,8 +990,8 @@ pub fn find_all(root: &Path, args: &[String], json: bool) -> Result<Outcome> {
     // `(box, unparsed files)` of each box with an entry file that does not parse.
     let mut unparsed: Vec<(String, Vec<String>)> = Vec::new();
     let (mut boxes, mut searched, mut terminal, mut archived, mut not_read) = (0, 0, 0, 0, 0);
-    for key in live_keys(root) {
-        let loaded = match load_collection_lenient(root, &key) {
+    for (key, address) in collection_targets(root) {
+        let loaded = match load_collection_lenient(root, &address.to_string()) {
             Ok(loaded) => loaded,
             Err(CollectionLoadError::NotFound(_) | CollectionLoadError::BadKey(_)) => continue,
             Err(e) => {
