@@ -1,6 +1,6 @@
 # Scribe
 
-Hand a tracker edit to a background fork when you are mid-task and the edit needs judgment from the conversation or more than about two calls. Make a one-line note yourself.
+Hand a large tracker job to a background fork when you are mid-task and work is left for you: about ten entries or twenty box writes. Make a smaller job yourself, a one-line note included. A fork re-reads this conversation, so it costs more than it saves on a small job.
 
 ## Launch
 

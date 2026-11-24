@@ -22,7 +22,7 @@ The user also wants the pattern to grow: later jobs (close a batch, promote entr
 
 ## Anti-goals
 
-- A fork for a one-line note. A fork re-reads the parent prefix, so a single `box add` is cheaper inline. The guide sets the threshold: hand off when the job takes more than about two calls or needs judgment from the conversation.
+- A fork for a one-line note. A fork re-reads the parent prefix, so a single `box add` is cheaper inline. The guide sets the threshold: hand off when the job is about ten entries or twenty box writes, with work left for the parent.
 - A scribe that files noise. It files only what the brief names.
 
 ## Evidence

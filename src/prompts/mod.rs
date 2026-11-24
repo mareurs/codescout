@@ -2118,10 +2118,12 @@ mod tests {
             "get_guide('scribe')",
             // The anti-goal and the two limits of the scribe: a note stays inline, and the fork
             // never carries on the parent's work.
-            "Make a one-line note yourself.",
+            "Make a smaller job yourself, a one-line note included.",
             "Do not continue the parent's task.",
             "File only what the brief names.",
-            "more than about two calls",
+            // The threshold is a count: a fork re-reads the parent prefix, so it pays only for
+            // a job of about ten entries.
+            "about ten entries or twenty box writes",
             "you write to no box and commit no box path",
             "make the edit yourself at your next pause",
             "git add -- <path>",
@@ -2140,6 +2142,7 @@ mod tests {
         for banned in [
             // A fork always runs in the background; the parameter is not in every `Agent` schema.
             "run_in_background",
+            "more than about two calls",
             "was removed",
             "formerly",
             "no longer",
