@@ -230,3 +230,5 @@ premise that every addition falsifies.
   unit test of the callee; and an enumeration of the machine, not of one profile, for "who else
   is writing". The worst member has its own record:
   `docs/issues/archive/2026-08-30-listagents-omits-cross-profile-sessions-in-the-same-checkout.md`.
+
+- **Converting fixtures to a shared builder: diff every converted file against its pre-edit body before you run a test.** A builder default silently replaces a literal's non-default field (`TestArtifactRowBuilder` starts `file_sha256` empty), and no test fails until one asserts it.
