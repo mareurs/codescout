@@ -326,8 +326,8 @@ async fn export_run(
     let loaded = load_and_plan(args, cwd, librarian_db, data_dir)?;
     // A stale new catalog is a cache: `export` deletes it, once every other check has passed. A
     // link, a directory or a tracked file at one of its names is refused here, as `build` refuses
-    // it, and nothing is deleted.
-    let stale_index = refuse_unsafe_stale_index(&loaded.git_root)?;
+    // it, and nothing is deleted. The names are inspected once more before the deletion.
+    refuse_unsafe_stale_index(&loaded.git_root)?;
     let lock_root = lock_root_for(&loaded.start, &loaded.git_root);
     let _lock = take_at(&lock_root, LOCK_ATTEMPT, "cutover export")
         .await
@@ -339,12 +339,14 @@ async fn export_run(
              this again"
         );
     }
-    let deleted: Vec<&str> = if stale_index {
-        delete_stale_index(&loaded.git_root)?;
-        vec![DERIVED_DELETED]
+    // The names are inspected again now that the lock is held: a link or a directory put there
+    // since the first inspection is refused, as it was then, and nothing is deleted.
+    let removed = if refuse_unsafe_stale_index(&loaded.git_root)? {
+        delete_stale_index(&loaded.git_root)?
     } else {
         Vec::new()
     };
+    let deleted = deleted_lines(&removed);
 
     let applied = apply(&loaded.plan, &loaded.git_root);
     let header = ReportHeader {
@@ -371,9 +373,7 @@ async fn export_run(
         "\nReport files, kept beside the old catalog: {md_name} and {json_name}\n{NEXT_STEP}\n"
     ));
     let mut json = render_json(&loaded.plan, &header);
-    if !deleted.is_empty() {
-        json["deleted"] = serde_json::json!(deleted);
-    }
+    json["deleted"] = serde_json::json!(removed);
     json["apply"] = serde_json::to_value(&applied)?;
     json["report"] = serde_json::json!({ "markdown": md_name, "json": json_name });
     json["next"] = serde_json::Value::from(NEXT_STEP);
@@ -433,16 +433,49 @@ fn refuse_unsafe_stale_index(git_root: &Path) -> Result<bool> {
     Ok(present)
 }
 
-/// Delete the new catalog and its side files; a missing name is fine.
-fn delete_stale_index(git_root: &Path) -> Result<()> {
+/// Delete the new catalog and its side files; a missing name is fine. The result is the relative
+/// paths removed, in [`CATALOG_NAMES`] order.
+fn delete_stale_index(git_root: &Path) -> Result<Vec<String>> {
+    delete_names(git_root, &|path| std::fs::remove_file(path))
+}
+
+/// [`delete_stale_index`] with the removal as a parameter. A failure after some names were deleted
+/// says which, since the run stops there and the operator finds a partial state.
+fn delete_names(
+    git_root: &Path,
+    remove: &dyn Fn(&Path) -> std::io::Result<()>,
+) -> Result<Vec<String>> {
+    let mut removed: Vec<String> = Vec::new();
     for name in CATALOG_NAMES {
-        match std::fs::remove_file(git_root.join(name)) {
-            Ok(()) => {}
+        match remove(&git_root.join(name)) {
+            Ok(()) => removed.push(name.to_owned()),
             Err(e) if e.kind() == std::io::ErrorKind::NotFound => {}
-            Err(e) => bail!("{name} cannot be deleted: {}", e.kind()),
+            Err(e) if removed.is_empty() => bail!("{name} cannot be deleted: {}", e.kind()),
+            Err(e) => bail!(
+                "{name} cannot be deleted: {}; already deleted: {}",
+                e.kind(),
+                removed.join(", ")
+            ),
         }
     }
-    Ok(())
+    Ok(removed)
+}
+
+/// The lines of an `export` report that say what was deleted: one line when the new catalog went
+/// (its side files go with it), else one line per side file that was alone.
+fn deleted_lines(removed: &[String]) -> Vec<String> {
+    if removed.iter().any(|name| name == DERIVED_CATALOG_REL) {
+        return vec![DERIVED_DELETED.to_owned()];
+    }
+    removed
+        .iter()
+        .map(|name| {
+            format!(
+                "deleted {name}: a side file of a cache that the build rebuilds after the export \
+                 is committed"
+            )
+        })
+        .collect()
 }
 
 /// Run `cutover build`: plan `HEAD`, refuse while the plan still writes a file, then build
@@ -959,7 +992,8 @@ mod tests {
         );
     }
 
-    // mutation: remove the refusal; check the old catalog's directory instead of the checkout.
+    // mutation: delete nothing; delete the file beside the old catalog; list a name that was not
+    // there.
     #[tokio::test]
     async fn export_deletes_a_stale_derived_index_and_says_so() {
         let f = fixture();
@@ -998,7 +1032,7 @@ mod tests {
         );
         assert_ne!(read(&f, "c.md"), c_before, "the export ran");
 
-        // The JSON report names it too.
+        // The JSON report lists the relative paths removed.
         std::fs::write(f.root.join(DERIVED_CATALOG_REL), b"x").unwrap();
         let mut json = args(&f);
         json.json = true;
@@ -1006,20 +1040,134 @@ mod tests {
         let v: serde_json::Value = serde_json::from_str(out.stdout.trim()).unwrap();
         assert_eq!(
             v["deleted"],
-            serde_json::json!([DERIVED_DELETED]),
+            serde_json::json!([".codescout/derived.db"]),
             "{}",
             out.stdout
         );
         assert!(!f.root.join(DERIVED_CATALOG_REL).exists());
     }
 
-    // mutation: say the line when nothing was deleted.
+    /// Only a side file is stale: the line names that file, not `derived.db`, which was not there.
+    #[tokio::test]
+    async fn a_lone_stale_side_file_is_named_as_itself() {
+        let f = fixture();
+        std::fs::create_dir_all(f.root.join(".codescout")).unwrap();
+        std::fs::write(f.root.join(".codescout/derived.db-wal"), b"w").unwrap();
+        let out = evaluate_export(&args(&f), &f.root, None, None).await;
+        assert_eq!(out.code, 0, "{}", out.stdout);
+        assert!(
+            out.stdout
+                .lines()
+                .take(3)
+                .any(|l| l.starts_with("deleted .codescout/derived.db-wal: ")),
+            "{}",
+            out.stdout
+        );
+        assert!(!out.stdout.contains(DERIVED_DELETED), "{}", out.stdout);
+        assert!(!f.root.join(".codescout/derived.db-wal").exists());
+
+        std::fs::write(f.root.join(".codescout/derived.db-shm"), b"s").unwrap();
+        let mut json = args(&f);
+        json.json = true;
+        let out = evaluate_export(&json, &f.root, None, None).await;
+        let v: serde_json::Value = serde_json::from_str(out.stdout.trim()).unwrap();
+        assert_eq!(
+            v["deleted"],
+            serde_json::json!([".codescout/derived.db-shm"]),
+            "{}",
+            out.stdout
+        );
+    }
+
+    /// A deletion that fails after others succeeded says which names are already gone.
+    #[test]
+    fn a_deletion_that_fails_halfway_names_what_was_deleted() {
+        let f = fixture();
+        std::fs::create_dir_all(f.root.join(".codescout")).unwrap();
+        for name in CATALOG_NAMES {
+            std::fs::write(f.root.join(name), b"x").unwrap();
+        }
+        let fail_at = f.root.join(".codescout/derived.db-shm");
+        let err = delete_names(&f.root, &|path| {
+            if path == fail_at {
+                Err(std::io::Error::from(std::io::ErrorKind::PermissionDenied))
+            } else {
+                std::fs::remove_file(path)
+            }
+        })
+        .unwrap_err();
+        let text = err.to_string();
+        assert_eq!(
+            text,
+            ".codescout/derived.db-shm cannot be deleted: permission denied; already deleted: \
+             .codescout/derived.db, .codescout/derived.db-wal"
+        );
+        no_absolute_path(&f, &text);
+        // A failure at the first name is plain: nothing was deleted before it.
+        let err = delete_names(&f.root, &|_| {
+            Err(std::io::Error::from(std::io::ErrorKind::PermissionDenied))
+        })
+        .unwrap_err();
+        assert_eq!(
+            err.to_string(),
+            ".codescout/derived.db cannot be deleted: permission denied"
+        );
+    }
+
+    /// The names are inspected again once the lock is held and the old catalog re-checked: a link put
+    /// in place of the stale index since the first inspection is refused, and nothing is deleted.
+    #[cfg(unix)]
+    #[tokio::test]
+    async fn a_link_put_at_the_stale_index_after_the_first_inspection_is_refused() {
+        let f = fixture();
+        let (_outside, outside) = outside_dir();
+        std::fs::create_dir_all(f.root.join(".codescout")).unwrap();
+        let path = f.root.join(DERIVED_CATALOG_REL);
+        std::fs::write(&path, b"x").unwrap();
+        let target = outside.join("target.db");
+        std::fs::write(&target, b"keep").unwrap();
+        let c_before = read(&f, "c.md");
+
+        let out = export_with(
+            &args(&f),
+            &f.root,
+            None,
+            None,
+            &|_| {
+                std::fs::remove_file(&path).unwrap();
+                std::os::unix::fs::symlink(&target, &path).unwrap();
+            },
+            &|_| {},
+        )
+        .await;
+        assert_eq!(out.code, 2, "{}", out.stdout);
+        assert!(
+            out.stdout.contains(
+                ".codescout/derived.db is a link, and a write does not go through a link"
+            ),
+            "{}",
+            out.stdout
+        );
+        assert!(std::fs::symlink_metadata(&path).unwrap().is_symlink());
+        assert_eq!(std::fs::read(&target).unwrap(), b"keep");
+        assert_eq!(read(&f, "c.md"), c_before, "no file is written");
+    }
+
+    // mutation: say the line when nothing was deleted; drop the `deleted` key when it is empty.
     #[tokio::test]
     async fn export_says_nothing_of_a_derived_index_that_is_not_there() {
         let f = fixture();
         let out = evaluate_export(&args(&f), &f.root, None, None).await;
         assert_eq!(out.code, 0, "{}", out.stdout);
         assert!(!out.stdout.contains("deleted .codescout"), "{}", out.stdout);
+
+        // The JSON report always carries the key, like its other keys.
+        let f = fixture();
+        let mut json = args(&f);
+        json.json = true;
+        let out = evaluate_export(&json, &f.root, None, None).await;
+        let v: serde_json::Value = serde_json::from_str(out.stdout.trim()).unwrap();
+        assert_eq!(v["deleted"], serde_json::json!([]), "{}", out.stdout);
     }
 
     // mutation: refuse when `derived.db` exists in the old catalog's directory.
@@ -1052,11 +1200,11 @@ mod tests {
             let want = match kind {
                 "link" => {
                     std::os::unix::fs::symlink(outside.join("target.db"), &path).unwrap();
-                    ".codescout/derived.db is a link, and build does not write through a link"
+                    ".codescout/derived.db is a link, and a write does not go through a link"
                 }
                 "directory" => {
                     std::fs::create_dir(&path).unwrap();
-                    ".codescout/derived.db is a directory, and build writes a file at that name"
+                    ".codescout/derived.db is a directory, and the derived index is a file at that name"
                 }
                 _ => {
                     std::fs::write(&path, b"tracked").unwrap();
@@ -1064,7 +1212,7 @@ mod tests {
                     let mut index = repo.index().unwrap();
                     index.add_path(Path::new(DERIVED_CATALOG_REL)).unwrap();
                     index.write().unwrap();
-                    ".codescout/derived.db is tracked by git, and build would overwrite"
+                    ".codescout/derived.db is tracked by git, and a write would overwrite"
                 }
             };
             let c_before = read(&f, "c.md");
@@ -2107,8 +2255,8 @@ mod tests {
         assert_eq!(out.code, 2, "{}", out.stdout);
         assert!(
             out.stdout.contains(
-                ".codescout in this checkout is a link, and build writes only inside the \
-                 checkout. Replace the link with a directory, then run this again"
+                ".codescout in this checkout is a link, and the derived index is written only inside \
+                 the checkout. Replace the link with a directory, then run this again"
             ),
             "{}",
             out.stdout
@@ -2145,7 +2293,7 @@ mod tests {
             assert_eq!(out.code, 2, "{name}: {}", out.stdout);
             assert!(
                 out.stdout.contains(&format!(
-                    ".codescout/{name} is a link, and build does not write through a link. \
+                    ".codescout/{name} is a link, and a write does not go through a link. \
                      Remove it, then run this again"
                 )),
                 "{name}: {}",
@@ -2187,7 +2335,7 @@ mod tests {
             assert_eq!(out.code, 2, "{name}: {}", out.stdout);
             assert!(
                 out.stdout.contains(&format!(
-                    "{name} is tracked by git, and build would overwrite a committed file. Run \
+                    "{name} is tracked by git, and a write would overwrite a committed file. Run \
                      git rm --cached {name}, commit, then run this again"
                 )),
                 "{name}: {}",
@@ -2230,7 +2378,7 @@ mod tests {
 
     #[cfg(unix)]
     const HARD_LINK_REFUSAL: &str =
-        "has more than one hard link, and build would write into the same file under its other \
+        "has more than one hard link, and a write would reach the same file under its other \
           name. Remove it, then run this again";
 
     // mutation: drop the hard-link check.
@@ -2385,7 +2533,7 @@ mod tests {
         assert_eq!(out.code, 2, "{}", out.stdout);
         assert!(
             out.stdout
-                .contains(".codescout/derived.db is tracked by git, and build would overwrite"),
+                .contains(".codescout/derived.db is tracked by git, and a write would overwrite"),
             "{}",
             out.stdout
         );
@@ -2523,7 +2671,7 @@ mod tests {
             assert_eq!(out.code, 2, "{name}: {}", out.stdout);
             assert!(
                 out.stdout.contains(&format!(
-                    ".codescout/{name} is a directory, and build writes a file at that name. \
+                    ".codescout/{name} is a directory, and the derived index is a file at that name. \
                      Remove the directory, then run this again"
                 )),
                 "{name}: {}",
@@ -2556,7 +2704,7 @@ mod tests {
         assert_eq!(out.code, 2, "{}", out.stdout);
         assert!(
             out.stdout.contains(
-                ".codescout/derived.db is a link, and build does not write through a link"
+                ".codescout/derived.db is a link, and a write does not go through a link"
             ),
             "{}",
             out.stdout

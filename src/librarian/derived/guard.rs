@@ -127,8 +127,8 @@ fn refuse_unsafe_paths(repo: &git2::Repository, git_root: &Path, names: &[&str])
     let dir = git_root.join(".codescout");
     match std::fs::symlink_metadata(&dir) {
         Ok(meta) if meta.file_type().is_symlink() => bail!(
-            ".codescout in this checkout is a link, and build writes only inside the checkout. \
-             Replace the link with a directory, then run this again"
+            ".codescout in this checkout is a link, and the derived index is written only inside the \
+             checkout. Replace the link with a directory, then run this again"
         ),
         Ok(meta) if !meta.is_dir() => bail!(
             ".codescout in this checkout is not a directory. Replace it with a directory, then \
@@ -139,8 +139,8 @@ fn refuse_unsafe_paths(repo: &git2::Repository, git_root: &Path, names: &[&str])
                 .map_err(|_| anyhow!(".codescout in this checkout cannot be resolved"))?;
             if !catalog_dir_is_the_checkouts(git_root, &canonical) {
                 bail!(
-                    ".codescout in this checkout resolves to another directory; build writes \
-                     only inside the checkout"
+                    ".codescout in this checkout resolves to another directory; the derived index is \
+                     written only inside the checkout"
                 );
             }
         }
@@ -153,16 +153,16 @@ fn refuse_unsafe_paths(repo: &git2::Repository, git_root: &Path, names: &[&str])
     for name in names.iter().copied() {
         match std::fs::symlink_metadata(git_root.join(name)) {
             Ok(meta) if meta.file_type().is_symlink() => bail!(
-                "{name} is a link, and build does not write through a link. Remove it, then run \
+                "{name} is a link, and a write does not go through a link. Remove it, then run \
                  this again"
             ),
             Ok(meta) if meta.is_dir() => bail!(
-                "{name} is a directory, and build writes a file at that name. Remove the \
+                "{name} is a directory, and the derived index is a file at that name. Remove the \
                  directory, then run this again"
             ),
             Ok(meta) if has_other_hard_links(&meta) => bail!(
-                "{name} has more than one hard link, and build would write into the same file \
-                 under its other name. Remove it, then run this again"
+                "{name} has more than one hard link, and a write would reach the same file under \
+                 its other name. Remove it, then run this again"
             ),
             Ok(_) => {}
             Err(e) if e.kind() == std::io::ErrorKind::NotFound => {}
@@ -176,7 +176,7 @@ fn refuse_unsafe_paths(repo: &git2::Repository, git_root: &Path, names: &[&str])
         // Stage 0 is a tracked file; stages 1 to 3 are a conflicted merge entry.
         if (0..=3).any(|stage| index.get_path(Path::new(name), stage).is_some()) {
             bail!(
-                "{name} is tracked by git, and build would overwrite a committed file. Run git \
+                "{name} is tracked by git, and a write would overwrite a committed file. Run git \
                  rm --cached {name}, commit, then run this again"
             );
         }
