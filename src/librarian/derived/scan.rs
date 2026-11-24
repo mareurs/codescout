@@ -9,6 +9,7 @@ use anyhow::Context;
 use sha2::{Digest, Sha256};
 
 use crate::librarian::identity::key_space::KeySpace;
+use crate::librarian::lifecycle::layout::entry_files_of;
 
 /// Why a markdown blob has no text.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -221,7 +222,8 @@ fn collect(
 
 /// What the scan lists for the tree entry `entry` that is no tree, found at `rel_path`: a `.md`
 /// blob (the extension compared case-sensitively) as a [`ScannedFile`], and anything else (a
-/// submodule, which is a commit entry with no blob here, or another name) as `None`.
+/// submodule, which is a commit entry with no blob here, another name, or an entry file of a box
+/// below `files/` or `.hidden/`, which is no document) as `None`.
 ///
 /// `path_ok` is false when `rel_path` was spelled lossily because a name on it is not UTF-8. The
 /// one classification of [`scan_commit`] and [`scan_paths`].
@@ -234,7 +236,10 @@ fn scanned(
 ) -> anyhow::Result<Option<ScannedFile>> {
     // `rel_path` ends with the entry's own name after a `/` (or is that name), so it ends with
     // `.md` exactly when the name does.
-    if entry.kind() != Some(git2::ObjectType::Blob) || !rel_path.ends_with(".md") {
+    if entry.kind() != Some(git2::ObjectType::Blob)
+        || !rel_path.ends_with(".md")
+        || entry_files_of(&rel_path).is_some()
+    {
         return Ok(None);
     }
     let blob = repo
@@ -691,6 +696,42 @@ mod tests {
                 format!("{not_a_file} in {id} is not a file"),
             );
         }
+    }
+
+    #[test]
+    fn a_markdown_blob_below_files_or_hidden_of_a_box_is_not_scanned() {
+        let dir = tempfile::tempdir().unwrap();
+        let repo = repo_with(
+            dir.path(),
+            &[
+                ("docs/trackers/ledgers/b/.hidden/k/notes.md", FILE, b"h"),
+                ("docs/trackers/ledgers/b/files/k/readme.md", FILE, b"f"),
+                ("docs/trackers/ledgers/b/readme.md", FILE, b"b"),
+                ("docs/x/k.md", FILE, b"k"),
+            ],
+        );
+        let space = KeySpace::empty();
+        let commit = open_commit(&repo, "HEAD").unwrap();
+        let paths = |files: &[ScannedFile]| -> Vec<String> {
+            files.iter().map(|f| f.rel_path.clone()).collect()
+        };
+        let expected = ["docs/trackers/ledgers/b/readme.md", "docs/x/k.md"];
+        assert_eq!(
+            paths(&scan_commit(&repo, &commit, &space).unwrap()),
+            expected
+        );
+        let asked: BTreeSet<String> = [
+            "docs/trackers/ledgers/b/.hidden/k/notes.md",
+            "docs/trackers/ledgers/b/files/k/readme.md",
+            "docs/trackers/ledgers/b/readme.md",
+            "docs/x/k.md",
+        ]
+        .map(String::from)
+        .into();
+        assert_eq!(
+            paths(&scan_paths(&repo, &commit, &space, &asked).unwrap()),
+            expected
+        );
     }
 
     // mutation: classify a path in `scan_paths` other than `scan_commit` does (drop the key-space

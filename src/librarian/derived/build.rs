@@ -1743,6 +1743,29 @@ mod tests {
         assert_ne!(stored(&conn), input.inputs_digest(PARSER_VERSION).unwrap());
     }
 
+    #[test]
+    fn a_markdown_file_below_files_or_hidden_of_a_box_takes_no_key_in_the_derived_index() {
+        let (_dir, repo) = fixture(&[
+            ("docs/x/k.md", "# K\n"),
+            ("docs/trackers/ledgers/b/files/k/readme.md", "# F\n"),
+            ("docs/trackers/ledgers/b/.hidden/k/notes.md", "# H\n"),
+        ]);
+        let (conn, _report) = built(&repo);
+        let paths: Vec<String> = conn
+            .prepare("SELECT rel_path FROM document ORDER BY rel_path")
+            .unwrap()
+            .query_map([], |r| r.get(0))
+            .unwrap()
+            .collect::<Result<_, _>>()
+            .unwrap();
+        assert_eq!(paths, ["docs/x/k.md"]);
+        let dups: Vec<_> = problem_rows(&conn)
+            .into_iter()
+            .filter(|(kind, _, _)| kind == "duplicate_key")
+            .collect();
+        assert!(dups.is_empty(), "{dups:?}");
+    }
+
     // mutation: an index problem gets an origin, or a document problem gets none, or the origin
     // is the sidecar's path (`rel_paths[1]`) and not the document's.
     #[test]
