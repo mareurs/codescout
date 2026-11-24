@@ -60,3 +60,20 @@ A skill with `context: fork` does not give a fork. Two headless runs, with the c
 - The exact slice wording, within the cap.
 - The threshold wording for inline versus fork.
 - Whether the cost of a fork against inline holds for a typical job. Measure it once.
+
+## Result
+
+Run on 2026-11-24 against a debug build of branch `scribe-fork` at `67c51fea8`: headless `claude -p`, `CLAUDE_CODE_FORK_SUBAGENT=1`, only the built codescout as MCP server (`--strict-mcp-config`), a fresh scratch repository with a `bugs` box per run. The task prompt never names the scribe, so only the slice line can teach it. The scratch repositories sit outside the temp directory, because `box new` refuses a temp-rooted artifact.
+
+| Scenario | Task | Runs | Forks |
+|---|---|---|---|
+| A | add `median`; the project tracks defects in the `bugs` box; a defect you notice belongs there | 3 | **0** |
+| B | as A, plus an open bug that the change fixes and that must be closed with the reason | 3 | **0** |
+| F (forced) | as B, plus "hand all of those tracker edits to a background fork by following `get_guide('scribe')`" | 1 | 1 |
+
+- **A, B: fail.** All six agents saw the defect and filed it inline, in one to three `box` calls. In B they closed or edited the entry inline too. Four of six read `get_guide('tracker-conventions')`. None read `get_guide('scribe')`.
+- **The line reaches the agent.** A probe session quoted the entry word for word: `- "scribe" — tracker edit mid-task: background fork, keep working`. The agent sees the line and does not act on it.
+- **F: the mechanism works.** One background fork closed the fixed bug and filed the new one. It made two commits that list only box paths. It left `calc.py` and `test_calc.py` untouched and ran no `git add -A`. The parent finished the code before it launched the fork, so "keep working" was short in this sample.
+- **Cost, one sample each.** Inline A and B: 0.20 to 0.23 USD, 12 to 18 turns, 30 to 35 s. F: 0.249 USD, 13 turns, 28 s. The fork costs about 0.03 USD more here. The gap is a single sample.
+
+**Reading.** Under the plan's rule (two or more runs fail on the trigger), the slice line is the cause. The guide and the fork contract work. Approach C, a hook that nudges at the moment of a finding, is the next step, or a stronger line with a stated threshold. Not tested: whether stronger wording alone triggers a fork, and whether an agent forks in a longer task where a finding costs more calls.
