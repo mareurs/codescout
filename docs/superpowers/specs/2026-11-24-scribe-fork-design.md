@@ -220,3 +220,17 @@ Scenario L, six runs, arm u: the prompt is the arm n prompt (no mention of a for
 | u, pointer in `CLAUDE.md` only | 6 of 6 | 6 of 6 | 78 s (68–99) | $0.75 | 21.8 |
 
 **Reading.** An agent that reads the pointer chooses the scribe for a big job on its own: all six runs called `get_guide('scribe')`, launched `Agent(subagent_type="fork")` and kept working, with the time and cost of the ordered arm. The pointer must sit in text the agent reads before it starts box work. In arm n no run called `get_guide` for any topic (seven runs), so a pointer inside a guide such as `tracker-conventions` would not be reached in this scenario. Open: which codescout-owned channel carries the pointer. Candidates: a line in `server_instructions` (1900-character cap, about 120 free) or the text that `codescout box <key>` prints. Untested: a count-based nudge; a pointer wording that does not name the threshold.
+
+## Result — the pointer in the box card
+
+The card that `codescout box` prints once per session, on the first box call, got one line: "A job of about ten entries or twenty writes, with work left for you: hand it to a background fork, get_guide('scribe')." (cap 1150 to 1280 bytes). Scenario L, six runs, arm c: the arm n prompt, no `CLAUDE.md`, the binary with the line.
+
+| Arm | Forked | Wall time (min–max) | Cost |
+|---|---|---|---|
+| n, no pointer | 0 of 6 | 117 s (101–137) | $0.73 |
+| c, line in the box card | **0 of 6** | 127 s (114–141) | $0.72 |
+| u, line in `CLAUDE.md` | 6 of 6 | 78 s (68–99) | $0.75 |
+
+**Reading.** The card line reached every run (all six box outputs held it, checked at the bytes) and no agent acted on it; no run called `get_guide`. The same sentence in `CLAUDE.md` made all six fork. Two differences explain it, and this test does not separate them: `CLAUDE.md` is read before the first step of the task, the card arrives with the first box call, when the agent is already doing the job; and a project instruction carries more authority than a line in tool output. The card line was reverted: it costs bytes in every box session and no run used it.
+
+Open: a project-level channel with the weight of `CLAUDE.md`: the project's `.codescout/system-prompt.md`, which the server injects into the main agent's instructions, or a line in `server_instructions`.

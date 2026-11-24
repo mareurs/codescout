@@ -2403,7 +2403,7 @@ mod tests {
         assert_eq!(root.stdout, format!("{}{}", core::CARD, core::ROOT_HELP));
         let boxed = call(&r, Some("k"), Some("help"), &[], false, false);
         assert_eq!(boxed.stdout, core::CARD);
-        assert!(core::CARD.len() <= 1280);
+        assert!(core::CARD.len() <= 1150);
     }
 
     #[test]

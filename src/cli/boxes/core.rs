@@ -133,7 +133,7 @@ pub fn never_runs_a_script(name: &str) -> bool {
     is_core(name) && name != "check"
 }
 
-/// The card that teaches the core. At most 1280 bytes (a test holds the number); a line costs every box session once, so add one only for a measured gain.
+/// The card that teaches the core. At most 1150 bytes (a test holds the number); the text stays near 1000, so a small line can still be added.
 pub const CARD: &str = concat!(
     "box core: the verbs every box has\n",
     "codescout box <key> <verb>:\n",
@@ -151,7 +151,6 @@ pub const CARD: &str = concat!(
     "  help [verb]   this card or one verb\n",
     "  decisions timeline supersede reaffirm (codescout box help decisions)\n",
     "<entry>: key or fragment of key/title.\n",
-    "A job of about ten entries or twenty writes, with work left for you: hand it to a background fork, get_guide('scribe').\n",
     "Input: JSON (arg, @file or stdin); --text FIELD SOURCE (raw, - = stdin), --encoded (program JSON).\n",
     "now, edit, close, promote, end print the git line to run and commit nothing. A linked worktree writes where opted in (derived index), batched boxes too.\n",
     "Exit 2: refused, nothing written (NOT DONE/NOT SHOWN). Exit 1: failed after writing; names the files. --json: one object.\n",
@@ -345,8 +344,8 @@ mod tests {
     }
 
     #[test]
-    fn the_card_is_at_most_1280_bytes_and_names_every_core_verb() {
-        assert!(CARD.len() <= 1280, "the card is {} bytes", CARD.len());
+    fn the_card_is_at_most_1150_bytes_and_names_every_core_verb() {
+        assert!(CARD.len() <= 1150, "the card is {} bytes", CARD.len());
         // A verb is named in the head of an indented card line: the words before the first double
         // space or before ` (`. The read verbs that take an optional key (`decisions`,
         // `timeline`) share one line, and a name that only occurs in the help text of a line
@@ -359,21 +358,6 @@ mod tests {
             });
             assert!(on_a_line, "the card has no line for {}", v.name);
         }
-    }
-
-    /// The card is the one text every agent that does box work reads, once per session, so it is
-    /// where a big tracker job learns of the scribe. The count is the measured break-even of a
-    /// fork: below it a fork costs more than it saves.
-    #[test]
-    fn the_card_hands_a_big_job_to_the_scribe() {
-        assert!(
-            CARD.contains("about ten entries or twenty writes"),
-            "the card names no threshold: {CARD}"
-        );
-        assert!(
-            CARD.contains("get_guide('scribe')"),
-            "the card names no guide: {CARD}"
-        );
     }
 
     #[test]
