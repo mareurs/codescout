@@ -104,8 +104,12 @@ it was read`. Stop the process that wrote and run the command again.
 
 `export` also refuses in these cases:
 
-- A link, a directory, or (on Unix) a hard link at `.codescout/derived.db` or a side
-  file, or a file that git tracks there. `export` deletes nothing in that case.
+- `.codescout` in this checkout is a link, is not a directory, or resolves to another
+  directory. `export` deletes nothing in that case.
+- A link, a directory, or (on Unix) a file with more than one hard link at
+  `.codescout/derived.db` or a side file, or a file that git tracks there. `export`
+  deletes nothing in that case. `build` refuses the same names with the same texts, such
+  as `<name> is a link, and a write does not go through a link`.
 - The project write lock is not free. Another codescout process writes to the
   project. The lock file is `.codescout/write.lock`, in the nearest directory (from
   the project up to the git root) that holds `.codescout/project.toml`. `export`
@@ -117,11 +121,14 @@ it was read`. Stop the process that wrote and run the command again.
 `export` tries the lock for 250 milliseconds. When the lock is not free in that time,
 `export` refuses. It exits with code 2 and writes nothing.
 
-When every check passes and the lock is taken, `export` deletes an existing
-`.codescout/derived.db` and its `-wal`, `-shm` and `-journal` files: the file is a cache
-that `build` makes again. The first line of the report says so. Stop every codescout
-process on the checkout first: a server that holds the file open writes into the deleted
-file until it restarts.
+When every check passes and the lock is taken, `export` inspects those names once more
+and deletes an existing `.codescout/derived.db` and its `-wal`, `-shm` and `-journal`
+files: the file is a cache that `build` makes again. The first line of the report says
+so. When only a side file was there, the line names that file. The JSON report always
+has a `deleted` key: the list of the relative paths removed, `[]` when none. A deletion
+that fails after others succeeded refuses with a reason that names the paths already
+deleted. Stop every codescout process on the checkout first: a server that holds the
+file open writes into the deleted file until it restarts.
 
 ## What the tool never does
 
@@ -197,8 +204,6 @@ A `params_entry` item has one of these reasons:
 - `frontmatter does not parse; the high-water mark cannot be kept`
   (`unrecoverable`): the document has a frontmatter block that does not parse.
   The tool reports each entry and writes nothing.
-- `frozen: <why>` (`unrecoverable`): a citation form in a page of an mdBook or under
-  a directory whose name starts with `.` stays as written. See § Frozen files.
 - `document not in HEAD` (`unrecoverable`): `HEAD` does not hold the document. The
   tool reports each entry of it.
 - `document is outside the key space or has no text` (`unrecoverable`): the key
@@ -229,8 +234,10 @@ rewrite old citation forms inside a block.
 one.
 
 The fields of an entry go into a file that code reads by path, and into a file under
-a dot directory or in an mdBook, like any other document. Only a document that `HEAD`
-does not hold, or that lies outside the key space, keeps them `unrecoverable`.
+a dot directory or in an mdBook, like any other document. A params entry stays
+`unrecoverable` for the reasons above: a document that `HEAD` does not hold or that lies
+outside the key space, a document whose frontmatter does not parse, an `id` that is not
+a token, an element that is not an object, and a collection that is not an array.
 
 A `skipped` event has one of these reasons:
 
@@ -261,6 +268,23 @@ that section for its own observation.
 
 A skipped or unrecoverable row stays in the old catalog. The section `## Rows with no committed home`
 lists these rows by file.
+
+A `write_cite` item has one of these reasons:
+
+- `cites line written` (`moved`): the tool wrote `**Cites:** [[key]]` as the last line
+  of the citing entry's own text. The line goes before the first nested entry or event
+  section of that entry.
+- `the entry already holds the line` (`already exported`): the entry's own text holds the
+  identical line. A line in a nested entry does not count.
+- `the destination has no name in the key space` (`unrecoverable`): the cited document
+  has no grammar form.
+- `the entry's section is not found in the text` (`unrecoverable`): no heading defines the
+  token of the citing entry.
+- `the entry token is defined by more than one section` (`unrecoverable`).
+- `the line would not read back as a citation of the entry (an unclosed code fence before
+  it?)` (`unrecoverable`): the tool writes nothing.
+- `document not in HEAD` and `document is outside the key space or has no text`
+  (`unrecoverable`): the citing document cannot be edited.
 
 Read these sections before you run `export`:
 
@@ -308,7 +332,9 @@ Another tool may read a markdown file by path. Two rules follow.
   rewrites old citation forms, and it adds entries, events, links and sidecar
   declarations. `## Edited files that code reads` in the report lists each such file
   with the reason (`--json`: `edited_code_read`). An edited `include_str!` file
-  changes the binary, so commit it as such.
+  changes the binary, so commit it as such. The section also lists each edited file
+  that a program reads by name or content, whether or not code names it: a file under
+  a dot directory, a page of an mdBook, and a root `CLAUDE.md` or `AGENTS.md`.
 - A file under a directory whose name starts with `.`, and a page of an mdBook, keep
   their old citation forms. Each rewrite that the tool would make there becomes an
   `unrecoverable` item with the reason `frozen: <why>`. Entries, events, links and
@@ -318,7 +344,7 @@ A rename is blocked in these cases:
 
 - Code names its path. The reason reads `code names its path at <path>:<line>`.
 - Code in the same folder names the file. The reason reads `code in its folder names
-  the file at <path>:<line>`. A Rust `include_str!(\"./prompt.md\")` does this.
+  the file at <path>:<line>`. A Rust `include_str!("./prompt.md")` does this.
 - It lies under a directory whose name starts with `.`. The reason reads `it lies
   under the directory <name>, whose files other tools read by name`.
 - It is a page of an mdBook. The reason reads `mdBook reads it: <book.toml> names
@@ -904,15 +930,13 @@ renamed: `codescout key-gate` lists those names, and step 2 of the cutover renam
 - a `repo.toml` or a `key-space.toml` in `HEAD` that does not parse;
 - no git repository;
 - a held project write lock (`export`);
-- a link, a directory or a tracked file at `.codescout/derived.db` (`export`);
+- a link, a directory, a hard link (on Unix) or a tracked file at `.codescout/derived.db`
+  or a side file, or a `.codescout` that is a link, is not a directory, or is not the
+  directory of this checkout (`export` and `build`);
 - an export that is not committed (`build`);
 - a `HEAD` that moved after the plan (`build`);
 - a repository that does not ignore `.codescout/derived.db` and its side files
   (`build`);
-- a link at `.codescout`, a `.codescout` that is not a directory of this checkout,
-  or a link at `.codescout/derived.db` or a side file, or, on Unix, a hard link there
-  (`build`);
-- a `.codescout/derived.db` or a side file that git tracks (`build`);
 - a `.codescout/derived.db` that is not a new catalog, that a newer codescout made,
   or that cannot be created or opened (`build`);
 - a file or git state that the tool cannot inspect (`build`).
