@@ -63,7 +63,7 @@ fn scripts_rel(box_key: Option<&str>) -> String {
 }
 
 /// [`scripts_rel`] under `root`.
-fn scripts_dir(root: &Path, box_key: Option<&str>) -> PathBuf {
+pub(super) fn scripts_dir(root: &Path, box_key: Option<&str>) -> PathBuf {
     root.join(scripts_rel(box_key))
 }
 

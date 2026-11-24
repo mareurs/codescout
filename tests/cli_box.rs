@@ -2256,11 +2256,520 @@ fn a_stray_template_file_is_listed_as_broken_with_the_move_remedy_and_claims_its
     let shown = text(&refused.stdout);
     assert_eq!(refused.status.code(), Some(2), "{shown}");
     assert!(
-        shown.starts_with("NOT DONE — the template worklog is broken (worklog.md): a template is a folder; move it to worklog/readme.md; "),
+        shown.starts_with("NOT DONE — the template worklog is broken (worklog.md): a template is a folder; move it to worklog/readme.md"),
         "{shown}"
+    );
+    assert!(
+        shown.ends_with("move it to worklog/readme.md\n") && !shown.contains("fix or delete"),
+        "one remedy, not two: {shown}"
     );
     assert_eq!(shown.lines().count(), 1, "{shown}");
     assert!(!fx.root.join("docs/trackers").exists());
+}
+
+// ---- `codescout box new <path>`: a template folder given by path ------------------------------
+
+/// The verb of the fixture bundle: it imports the helper module, which its test replaces.
+const BUNDLE_NOTE_PY: &str =
+    "\"\"\"File one note.\"\"\"\nimport codescout\n\n\ndef main():\n    return codescout\n";
+
+/// The test of the fixture bundle, written as a test that travels in a bundle must be: it finds its
+/// verb at `parent.parent / "note.py"` and its box key at `parent.parent.name`, loads the verb by
+/// path, starts no binary, and puts a fake `codescout` module in `sys.modules`.
+const BUNDLE_NOTE_TEST_PY: &str = r#""""Tests for the `note` verb of a bundle, in the bundle and in the box it makes."""
+import importlib.util
+import sys
+import types
+from pathlib import Path
+
+BOX_DIR = Path(__file__).resolve().parent.parent
+VERB_PATH = BOX_DIR / "note.py"
+KEY = BOX_DIR.name
+
+
+class FakeCodescout(types.ModuleType):
+    """A stand-in for the helper module: no test starts a binary."""
+
+    def __init__(self):
+        super().__init__("codescout")
+        self.creates = []
+
+
+def load_verb(monkeypatch):
+    fake = FakeCodescout()
+    monkeypatch.setitem(sys.modules, "codescout", fake)
+    spec = importlib.util.spec_from_file_location(f"{KEY}_note", VERB_PATH)
+    module = importlib.util.module_from_spec(spec)
+    spec.loader.exec_module(module)
+    return module, fake
+
+
+def test_the_verb_loads_by_path_and_the_box_has_its_key(monkeypatch):
+    module, fake = load_verb(monkeypatch)
+    assert module.main() is fake
+    assert KEY
+"#;
+
+/// The readme of the fixture bundle: the one of the built-in `worklog` (a stream, version 1).
+const BUNDLE_README: &str = include_str!("../src/cli/boxes/templates/worklog/readme.md");
+
+/// The readme of the `adr` template of this repository.
+const ADR_README: &str = include_str!("../.codescout/templates/adr/readme.md");
+
+/// A bundle folder `name` in `parent`: the readme, the verb `note` and its test.
+fn bundle_in(parent: &std::path::Path, name: &str) -> std::path::PathBuf {
+    let dir = parent.join(name);
+    std::fs::create_dir_all(dir.join("tests")).unwrap();
+    std::fs::write(dir.join("readme.md"), BUNDLE_README).unwrap();
+    std::fs::write(dir.join("note.py"), BUNDLE_NOTE_PY).unwrap();
+    std::fs::write(dir.join("tests/test_note.py"), BUNDLE_NOTE_TEST_PY).unwrap();
+    dir
+}
+
+/// A fresh temp dir with the fixture bundle `recon` in `bundles/`.
+fn recon_bundle() -> (tempfile::TempDir, std::path::PathBuf) {
+    let tmp = tempfile::tempdir().unwrap();
+    let dir = bundle_in(&tmp.path().join("bundles"), "recon");
+    (tmp, dir)
+}
+
+/// `box new <bundle> recon --title Recon`, run in the fixture project.
+fn new_recon(fx: &Fixture, bundle: &std::path::Path) -> Output {
+    boxed(
+        fx,
+        &["new", bundle.to_str().unwrap(), "recon", "--title", "Recon"],
+    )
+}
+
+/// The paths that follow `git add` on the one line of `shown` that holds it.
+fn git_add_paths(shown: &str) -> Vec<String> {
+    let lines: Vec<&str> = shown.lines().filter(|l| l.contains("git add ")).collect();
+    assert_eq!(lines.len(), 1, "one git add line: {shown}");
+    let (_, paths) = lines[0].split_once("git add ").unwrap();
+    paths.split_whitespace().map(str::to_string).collect()
+}
+
+/// What `git status --porcelain` says of `fx`, to tell that a refused make changed nothing.
+fn porcelain(fx: &Fixture) -> String {
+    git(&fx.root, &["status", "--porcelain", "-uall"])
+}
+
+/// Every file under `dir`, sorted; none when `dir` is not there.
+fn files_under(dir: &std::path::Path) -> Vec<std::path::PathBuf> {
+    let mut found = Vec::new();
+    let mut stack = vec![dir.to_path_buf()];
+    while let Some(dir) = stack.pop() {
+        let Ok(entries) = std::fs::read_dir(&dir) else {
+            continue;
+        };
+        for entry in entries.flatten() {
+            if entry.file_type().unwrap().is_dir() {
+                stack.push(entry.path());
+            } else {
+                found.push(entry.path());
+            }
+        }
+    }
+    found.sort();
+    found
+}
+
+const RECON_README: &str = "docs/trackers/streams/recon/readme.md";
+const RECON_NOTE: &str = ".codescout/scripts/recon/note.py";
+const RECON_TEST: &str = ".codescout/scripts/recon/tests/test_note.py";
+
+#[test]
+fn box_new_from_a_path_copies_the_verbs_and_tests_and_records_the_version() {
+    let fx = repo_fixture();
+    let (_tmp, bundle) = recon_bundle();
+    let out = new_recon(&fx, &bundle);
+    let shown = text(&out.stdout);
+    assert_eq!(out.status.code(), Some(0), "{shown}\n{}", text(&out.stderr));
+    assert!(
+        shown.starts_with(&format!("created {RECON_README} from template recon\n")),
+        "{shown}"
+    );
+    assert!(
+        shown.lines().any(|l| l.starts_with("copied:")
+            && l.contains("note")
+            && l.contains(".codescout/scripts/recon/")),
+        "the answer names the verb: {shown}"
+    );
+    assert_eq!(
+        git_add_paths(&shown),
+        [RECON_README, RECON_NOTE, RECON_TEST],
+        "{shown}"
+    );
+    assert_eq!(
+        std::fs::read(fx.root.join(RECON_NOTE)).unwrap(),
+        BUNDLE_NOTE_PY.as_bytes()
+    );
+    assert_eq!(
+        std::fs::read(fx.root.join(RECON_TEST)).unwrap(),
+        BUNDLE_NOTE_TEST_PY.as_bytes()
+    );
+    let readme = std::fs::read_to_string(fx.root.join(RECON_README)).unwrap();
+    assert!(
+        readme.contains("template: recon\n") && readme.contains("template_version: 1\n"),
+        "{readme}"
+    );
+    assert!(
+        !shown.lines().any(|l| l.starts_with("note: ")),
+        "a bundle with a version and no stray file has no note: {shown}"
+    );
+    let open = boxed(&fx, &["recon"]);
+    assert_eq!(open.status.code(), Some(0), "{}", text(&open.stdout));
+}
+
+/// The bytes of the fixture test follow the convention, so they pass where the make put them.
+#[test]
+fn the_test_that_travels_in_a_bundle_passes_where_the_make_put_it() {
+    let fx = repo_fixture();
+    let (_tmp, bundle) = recon_bundle();
+    let out = new_recon(&fx, &bundle);
+    assert_eq!(out.status.code(), Some(0), "{}", text(&out.stdout));
+    // A machine without python3 or pytest leaves the test unrun; the bytes are pinned above.
+    let Ok(ran) = Command::new("python3")
+        .args(["-m", "pytest", "-q", "-p", "no:cacheprovider"])
+        .arg(fx.root.join(RECON_TEST))
+        .env("PYTHONDONTWRITEBYTECODE", "1")
+        .output()
+    else {
+        return;
+    };
+    let shown = format!("{}{}", text(&ran.stdout), text(&ran.stderr));
+    if shown.contains("No module named pytest") {
+        return;
+    }
+    assert!(ran.status.success(), "{shown}");
+}
+
+/// `codescout box new --project <fixture> <args…>` run in `dir`, a folder a path argument is read
+/// from (it need not be inside the fixture project).
+fn new_in_dir(fx: &Fixture, dir: &std::path::Path, args: &[&str]) -> Output {
+    let mut all = vec!["new", "--project", fx.root.to_str().unwrap()];
+    all.extend_from_slice(args);
+    boxed_at(fx, dir, None, &all)
+}
+
+#[test]
+fn box_new_from_a_path_written_another_way_is_the_same_bundle() {
+    let (_tmp, bundle) = recon_bundle();
+    let bundles = bundle.parent().unwrap().to_path_buf();
+    std::os::unix::fs::symlink(&bundle, bundles.join("to-recon")).unwrap();
+    let with_slash = format!("{}/", bundle.display());
+    let linked = bundles.join("to-recon").display().to_string();
+    for (what, arg) in [
+        ("the absolute path", bundle.display().to_string()),
+        ("a trailing slash", with_slash),
+        ("a link to the folder", linked),
+        ("a dot and a trailing slash", "./recon/".to_string()),
+        (
+            "a path with dots",
+            "../bundles/./recon/../recon".to_string(),
+        ),
+    ] {
+        let fx = repo_fixture();
+        let out = new_in_dir(&fx, &bundles, &[&arg, "recon", "--title", "Recon"]);
+        let shown = text(&out.stdout);
+        assert_eq!(out.status.code(), Some(0), "{what}: {shown}");
+        assert!(
+            shown.starts_with(&format!("created {RECON_README} from template recon\n")),
+            "{what}: {shown}"
+        );
+        let readme = std::fs::read_to_string(fx.root.join(RECON_README)).unwrap();
+        assert!(readme.contains("template: recon\n"), "{what}: {readme}");
+        assert!(fx.root.join(RECON_NOTE).is_file(), "{what}");
+    }
+}
+
+#[test]
+fn a_relative_path_is_read_from_the_folder_inside_the_repository_the_call_runs_in() {
+    let fx = repo_fixture();
+    let sub = fx.root.join("sub/deeper");
+    std::fs::create_dir_all(&sub).unwrap();
+    // The folder of the bundle is not the key of the box: a readme in the repository has its key.
+    bundle_in(&fx.root.join("sub"), "local-recon");
+    let out = boxed_at(
+        &fx,
+        &sub,
+        None,
+        &["new", "../local-recon", "mine", "--title", "Mine"],
+    );
+    let shown = text(&out.stdout);
+    assert_eq!(out.status.code(), Some(0), "{shown}");
+    assert!(
+        fx.root.join(".codescout/scripts/mine/note.py").is_file(),
+        "{shown}"
+    );
+    let readme =
+        std::fs::read_to_string(fx.root.join("docs/trackers/streams/mine/readme.md")).unwrap();
+    assert!(readme.contains("template: local-recon\n"), "{readme}");
+    // The call ran in a subfolder: the commit line names the repository.
+    assert!(shown.contains("git -C "), "{shown}");
+}
+
+#[test]
+fn box_new_from_a_path_refuses_a_name_clash_and_writes_nothing() {
+    let fx = repo_fixture();
+    let tmp = tempfile::tempdir().unwrap();
+    // A built-in name always clashes.
+    let worklog = bundle_in(tmp.path(), "worklog");
+    // A repository template clashes when the bundle is another folder.
+    let adr_repo = fx.root.join(".codescout/templates/adr");
+    std::fs::create_dir_all(&adr_repo).unwrap();
+    std::fs::write(adr_repo.join("readme.md"), ADR_README).unwrap();
+    let adr_other = bundle_in(&tmp.path().join("other"), "adr");
+    for dir in [worklog, adr_other] {
+        let out = new_recon(&fx, &dir);
+        let shown = text(&out.stdout);
+        assert_eq!(out.status.code(), Some(2), "{shown}");
+        assert!(
+            shown.starts_with("NOT DONE — ")
+                && shown.contains("; rename the bundle folder")
+                && shown.lines().count() == 1,
+            "{shown}"
+        );
+        assert!(!fx.root.join("docs/trackers").exists(), "{shown}");
+        assert!(!fx.root.join(".codescout/scripts").exists(), "{shown}");
+    }
+}
+
+#[test]
+fn box_new_by_path_to_the_repositorys_own_template_is_not_a_clash() {
+    for arg in [".codescout/templates/adr", "./.codescout/templates/adr/"] {
+        let fx = repo_fixture();
+        let adr = fx.root.join(".codescout/templates/adr");
+        std::fs::create_dir_all(&adr).unwrap();
+        std::fs::write(adr.join("readme.md"), ADR_README).unwrap();
+        let out = boxed(&fx, &["new", arg, "k", "--title", "K"]);
+        let shown = text(&out.stdout);
+        assert_eq!(out.status.code(), Some(0), "{arg}: {shown}");
+        let readme = std::fs::read_to_string(fx.root.join("docs/trackers/ledgers/k/readme.md"))
+            .unwrap_or_else(|e| panic!("{arg}: {e}: {shown}"));
+        assert!(readme.contains("template: adr\n"), "{arg}: {readme}");
+    }
+}
+
+#[test]
+fn box_new_from_a_path_refuses_a_path_that_is_no_template_folder_and_writes_nothing() {
+    let fx = repo_fixture();
+    let tmp = tempfile::tempdir().unwrap();
+    let file = tmp.path().join("a-file");
+    std::fs::write(&file, "x").unwrap();
+    let missing = tmp.path().join("nowhere");
+    let empty = tmp.path().join("empty");
+    std::fs::create_dir_all(&empty).unwrap();
+    for arg in [file, missing, empty] {
+        let out = new_recon(&fx, &arg);
+        let shown = text(&out.stdout);
+        assert_eq!(out.status.code(), Some(2), "{arg:?}: {shown}");
+        assert!(
+            shown.starts_with("NOT DONE — ") && shown.lines().count() == 1 && shown.contains("; "),
+            "{arg:?}: {shown}"
+        );
+        assert!(!fx.root.join("docs/trackers").exists(), "{shown}");
+        assert!(!fx.root.join(".codescout/scripts").exists(), "{shown}");
+    }
+}
+
+#[test]
+fn box_new_from_a_path_refuses_a_verb_without_a_test_and_writes_nothing() {
+    let fx = repo_fixture();
+    let (_tmp, bundle) = recon_bundle();
+    std::fs::remove_file(bundle.join("tests/test_note.py")).unwrap();
+    let out = new_recon(&fx, &bundle);
+    let shown = text(&out.stdout);
+    assert_eq!(out.status.code(), Some(2), "{shown}");
+    assert!(
+        shown.starts_with("NOT DONE — ") && shown.contains("note") && shown.contains("; "),
+        "{shown}"
+    );
+    assert!(!fx.root.join("docs/trackers").exists(), "{shown}");
+    assert!(!fx.root.join(".codescout/scripts").exists(), "{shown}");
+}
+
+#[test]
+fn box_new_refuses_before_writing_when_a_file_of_the_copy_exists() {
+    for planted in [RECON_NOTE, RECON_TEST] {
+        let fx = repo_fixture();
+        let (_tmp, bundle) = recon_bundle();
+        let path = fx.root.join(planted);
+        std::fs::create_dir_all(path.parent().unwrap()).unwrap();
+        std::fs::write(&path, "mine\n").unwrap();
+        let before = porcelain(&fx);
+        let out = new_recon(&fx, &bundle);
+        let shown = text(&out.stdout);
+        assert_eq!(out.status.code(), Some(2), "{planted}: {shown}");
+        assert!(
+            shown.starts_with("NOT DONE — ")
+                && shown.contains(planted)
+                && shown.contains("; ")
+                && shown.lines().count() == 1,
+            "{planted}: {shown}"
+        );
+        assert!(!fx.root.join(RECON_README).exists(), "{shown}");
+        assert_eq!(std::fs::read_to_string(&path).unwrap(), "mine\n");
+        assert_eq!(
+            porcelain(&fx),
+            before,
+            "{planted}: the refusal wrote nothing"
+        );
+        assert_eq!(
+            files_under(&fx.root.join(".codescout/scripts")),
+            [path],
+            "{planted}: nothing else was copied"
+        );
+    }
+}
+
+/// The door refuses a collection folder that already holds files, and the pre-checks do not look
+/// at it: this refusal comes after the copy, and the copy is undone.
+#[test]
+fn a_door_refusal_after_the_copy_leaves_nothing_behind() {
+    let fx = repo_fixture();
+    let (_tmp, bundle) = recon_bundle();
+    let made = boxed(&fx, &["new", "worklog", "recon", "--title", "Recon"]);
+    assert_eq!(made.status.code(), Some(0), "{}", text(&made.stdout));
+    let keep = fx.root.join(".codescout/scripts/recon/keep.py");
+    let keep_test = fx.root.join(".codescout/scripts/recon/tests/test_keep.py");
+    std::fs::create_dir_all(keep_test.parent().unwrap()).unwrap();
+    std::fs::write(&keep, "print('keep')\n").unwrap();
+    std::fs::write(&keep_test, "def test_keep():\n    pass\n").unwrap();
+    git(&fx.root, &["add", "-A"]);
+    git(&fx.root, &["commit", "-q", "-m", "recon"]);
+    let readme_before = std::fs::read(fx.root.join(RECON_README)).unwrap();
+
+    let out = new_recon(&fx, &bundle);
+    let shown = text(&out.stdout);
+    assert_eq!(out.status.code(), Some(2), "{shown}");
+    assert!(shown.starts_with("NOT DONE — "), "{shown}");
+    assert!(!fx.root.join(RECON_NOTE).exists(), "{shown}");
+    assert!(!fx.root.join(RECON_TEST).exists(), "{shown}");
+    assert_eq!(std::fs::read(&keep).unwrap(), b"print('keep')\n");
+    assert_eq!(
+        std::fs::read(&keep_test).unwrap(),
+        b"def test_keep():\n    pass\n"
+    );
+    assert!(
+        keep_test.parent().unwrap().is_dir(),
+        "the folder that was there before stays"
+    );
+    assert_eq!(
+        std::fs::read(fx.root.join(RECON_README)).unwrap(),
+        readme_before
+    );
+    assert_eq!(porcelain(&fx), "", "the refused make changed nothing");
+    assert!(!fx.root.join("docs/trackers/ledgers/recon").exists());
+}
+
+/// A refusal after the copy also removes the folders the make created, and only those.
+#[test]
+fn a_door_refusal_after_the_copy_removes_the_folders_it_made() {
+    let fx = repo_fixture();
+    let (_tmp, bundle) = recon_bundle();
+    let made = boxed(&fx, &["new", "worklog", "recon", "--title", "Recon"]);
+    assert_eq!(made.status.code(), Some(0), "{}", text(&made.stdout));
+    git(&fx.root, &["add", "-A"]);
+    git(&fx.root, &["commit", "-q", "-m", "recon"]);
+    assert!(!fx.root.join(".codescout/scripts").exists());
+    let out = new_recon(&fx, &bundle);
+    let shown = text(&out.stdout);
+    assert_eq!(out.status.code(), Some(2), "{shown}");
+    assert!(
+        !fx.root.join(".codescout/scripts").exists(),
+        "the folders the make created are gone: {shown}"
+    );
+    assert!(fx.root.join(".codescout").is_dir());
+    assert_eq!(porcelain(&fx), "");
+}
+
+#[test]
+fn box_new_says_when_a_bundle_has_no_version() {
+    let fx = repo_fixture();
+    let (_tmp, bundle) = recon_bundle();
+    let readme = std::fs::read_to_string(bundle.join("readme.md")).unwrap();
+    assert!(readme.contains("version: 1\n"));
+    std::fs::write(bundle.join("readme.md"), readme.replace("version: 1\n", "")).unwrap();
+    let out = new_recon(&fx, &bundle);
+    let shown = text(&out.stdout);
+    assert_eq!(out.status.code(), Some(0), "{shown}");
+    let notes: Vec<&str> = shown.lines().filter(|l| l.starts_with("note: ")).collect();
+    assert_eq!(notes.len(), 1, "{shown}");
+    assert!(
+        notes[0].contains("no version") && notes[0].contains("taken as 1"),
+        "{shown}"
+    );
+    let readme = std::fs::read_to_string(fx.root.join(RECON_README)).unwrap();
+    assert!(readme.contains("template_version: 1\n"), "{readme}");
+}
+
+#[test]
+fn box_new_names_at_most_five_files_a_bundle_leaves_out() {
+    let fx = repo_fixture();
+    let (_tmp, bundle) = recon_bundle();
+    for n in 1..=7 {
+        std::fs::write(bundle.join(format!("notes-{n}.txt")), "x").unwrap();
+    }
+    let out = new_recon(&fx, &bundle);
+    let shown = text(&out.stdout);
+    assert_eq!(out.status.code(), Some(0), "{shown}");
+    let notes: Vec<&str> = shown.lines().filter(|l| l.starts_with("note: ")).collect();
+    assert_eq!(notes.len(), 1, "{shown}");
+    assert!(
+        notes[0].contains("notes-1.txt")
+            && notes[0].contains("notes-5.txt")
+            && !notes[0].contains("notes-6.txt")
+            && notes[0].ends_with("and 2 more"),
+        "{shown}"
+    );
+    assert!(!fx
+        .root
+        .join(".codescout/scripts/recon/notes-1.txt")
+        .exists());
+}
+
+#[test]
+fn box_new_json_names_the_verbs_and_the_files_it_copied() {
+    let fx = repo_fixture();
+    let (_tmp, bundle) = recon_bundle();
+    let out = boxed(
+        &fx,
+        &[
+            "new",
+            bundle.to_str().unwrap(),
+            "recon",
+            "--title",
+            "Recon",
+            "--json",
+        ],
+    );
+    let v: serde_json::Value = serde_json::from_slice(&out.stdout).unwrap();
+    assert_eq!(out.status.code(), Some(0), "{v}");
+    assert_eq!(v["verbs"], serde_json::json!(["note"]), "{v}");
+    assert_eq!(
+        v["files"],
+        serde_json::json!([RECON_NOTE, RECON_TEST]),
+        "{v}"
+    );
+    assert_eq!(v["template"], "recon", "{v}");
+    // A template with no verbs has neither key.
+    let fx = repo_fixture();
+    let out = boxed(&fx, &["new", "worklog", "w", "--title", "W", "--json"]);
+    let v: serde_json::Value = serde_json::from_slice(&out.stdout).unwrap();
+    assert!(v.get("verbs").is_none() && v.get("files").is_none(), "{v}");
+}
+
+#[test]
+fn box_new_lists_a_broken_template_by_its_entry() {
+    let fx = repo_fixture();
+    let dir = fx.root.join(".codescout/templates/broken");
+    std::fs::create_dir_all(&dir).unwrap();
+    std::fs::write(dir.join("readme.md"), "no frontmatter\n").unwrap();
+    let out = boxed(&fx, &["new", "--json"]);
+    let v: serde_json::Value = serde_json::from_slice(&out.stdout).unwrap();
+    assert_eq!(v["broken"][0]["entry"], "broken/", "{v}");
+    assert!(v["broken"][0].get("file").is_none(), "{v}");
 }
 
 /// The refusal about a key that a template file holds is one `hint` key under `--json`.
@@ -2343,13 +2852,15 @@ fn the_commit_line_names_the_key_space_file_when_it_is_not_committed() {
         "created {NOTES_README} from template notes\n\
          open it:    codescout box notes\n\
          commit it:  git add {NOTES_README}\n\
-         \x20           git commit -m \"docs(trackers): the box notes, made from the template notes\" -- {NOTES_README}\n"
+         \x20           git commit -m \"docs(trackers): the box notes, made from the template notes\" -- {NOTES_README}\n\
+         note: the template notes has no version; taken as 1\n"
     );
     let with_key_space = format!(
         "created {NOTES_README} from template notes\n\
          open it:    codescout box notes\n\
          commit it:  git add {NOTES_README} {KEY_SPACE_TOML}\n\
-         \x20           git commit -m \"docs(trackers): the box notes, made from the template notes\" -- {NOTES_README} {KEY_SPACE_TOML}\n"
+         \x20           git commit -m \"docs(trackers): the box notes, made from the template notes\" -- {NOTES_README} {KEY_SPACE_TOML}\n\
+         note: the template notes has no version; taken as 1\n"
     );
     for (state, want) in [
         ("clean", &only_box),

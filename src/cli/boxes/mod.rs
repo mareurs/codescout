@@ -2367,7 +2367,7 @@ mod tests {
         assert_eq!(notes["singleton"], true);
         assert_eq!(notes["summary"], "repo notes");
         assert_eq!(notes["origin"], "repo");
-        assert_eq!(v["broken"][0]["file"], "broken/");
+        assert_eq!(v["broken"][0]["entry"], "broken/");
         assert!(v["broken"][0]["reason"].as_str().unwrap().len() > 3, "{v}");
     }
 

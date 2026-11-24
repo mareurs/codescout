@@ -73,6 +73,8 @@ impl Lifetime {
 pub enum Origin {
     Builtin,
     Repo,
+    /// A folder given to `box new` by path.
+    Path,
 }
 
 /// A file of a bundle other than the readme: a verb or the test of a verb.
