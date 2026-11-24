@@ -55,7 +55,8 @@ pub fn plan_shape(
             }),
     };
     let stamp = || declaration_stamped(doc_text, &rel);
-    let shape = AugmentationSidecar::from_row(row);
+    let mut shape = AugmentationSidecar::from_row(row);
+    shape.owner = Some(doc_rel.to_owned());
     let Some(committed) = head_sidecar else {
         return match (render(&shape), stamp()) {
             (Ok(sidecar_text), Ok(stamped_doc)) => ShapeExport::Export {
@@ -170,7 +171,9 @@ mod tests {
             panic!("no sidecar in HEAD: the shape is exported");
         };
         assert_eq!(sidecar_rel, SIDECAR_REL);
-        assert_eq!(text, sidecar_text(&row));
+        let mut owned = AugmentationSidecar::from_row(&row);
+        owned.owner = Some(DOC_REL.to_owned());
+        assert_eq!(text, render(&owned).unwrap(), "the export names its owner");
         assert_eq!(declared(&stamped_doc).as_deref(), Some(SIDECAR_REL));
         assert!(stamped_doc.ends_with("\n# T\n\nbody\n"), "{stamped_doc}");
         // The sidecar rel is the one the planner asks HEAD for.

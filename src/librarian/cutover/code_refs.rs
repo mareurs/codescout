@@ -143,14 +143,18 @@ pub(crate) const AUDIT_DIR: &str = ".codescout/audit/";
 /// Whether the blob at `path` counts as code for D-R26: a source or configuration file (`.rs`,
 /// `.py`, `.sh`, `.toml`, `.yaml` and every other extension), which a program reads or runs, so a
 /// path it names may be opened at run time. A data or log file ([`DATA_EXTENSIONS`]), a record of
-/// the audit trail ([`AUDIT_DIR`]) and a blob under a subtree the key space excludes are not code:
+/// the audit trail ([`AUDIT_DIR`]), a sidecar under `SIDECAR_DIR` (its `owner` names the document it
+/// describes) and a blob under a subtree the key space excludes are not code:
 /// each names documents as data, and on this repository they named most of `docs/` (I1).
 fn is_code_evidence(path: &str, space: &KeySpace) -> bool {
     let name = path.rsplit('/').next().unwrap_or(path);
     let data = name
         .rsplit_once('.')
         .is_some_and(|(_, ext)| DATA_EXTENSIONS.iter().any(|d| ext.eq_ignore_ascii_case(d)));
-    !data && !path.starts_with(AUDIT_DIR) && !space.is_outside(path)
+    let sidecar = path
+        .strip_prefix(crate::librarian::augmentation_sidecar::SIDECAR_DIR)
+        .is_some_and(|rest| rest.starts_with('/'));
+    !data && !sidecar && !path.starts_with(AUDIT_DIR) && !space.is_outside(path)
 }
 
 /// The normalised source directory of the book that `book_toml` (a path) configures: `[book]
@@ -378,6 +382,7 @@ mod tests {
             "evals/table.csv",
             "logs/run.log",
             ".codescout/audit/ripper-202611.yaml",
+            "docs/augmentations/docs-a.yaml",
             "contrib/tool.rs",
         ] {
             let refs = refs_of(&[
