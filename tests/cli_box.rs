@@ -9071,6 +9071,27 @@ fn the_first_bare_call_makes_the_skeleton_and_the_second_call_says_nothing() {
         !shown.contains("is missing") && !shown.contains("runtime: none"),
         "the view shows the made skeleton: {shown}"
     );
+    // The step commits nothing and stages nothing: the made files are untracked, the printed lines
+    // are the way to commit them.
+    let status = git(&fx.root, &["status", "--porcelain", "-uall"]);
+    assert!(
+        status.lines().any(|l| l == "?? .codescout/harness.md")
+            && status
+                .lines()
+                .any(|l| l == "?? docs/trackers/ledgers/runtime/readme.md"),
+        "{status}"
+    );
+    assert!(
+        status.lines().all(|l| l.starts_with("?? ")),
+        "nothing is staged: {status}"
+    );
+    let head = Command::new("git")
+        .arg("-C")
+        .arg(&fx.root)
+        .args(["rev-parse", "--verify", "-q", "HEAD"])
+        .output()
+        .unwrap();
+    assert!(!head.status.success(), "the step made no commit");
     let again = boxed(&fx, &[]);
     let shown = text(&again.stdout);
     assert_eq!(again.status.code(), Some(0), "{shown}");
@@ -9078,8 +9099,9 @@ fn the_first_bare_call_makes_the_skeleton_and_the_second_call_says_nothing() {
     assert!(!shown.contains("is missing") && !shown.contains("runtime: none"));
 }
 
-// mutation: write the index without `create_new` (or drop the `index_missing` guard); an existing
-// index, of any bytes, is overwritten.
+// mutation: drop both the `index_missing` check and `create_new` of `make_index`; an existing
+// index, of any bytes, is then overwritten. Each guard masks the other, so a single one is covered
+// by the unit test `make_index_leaves_an_existing_file_of_any_bytes_alone`.
 #[test]
 fn an_existing_skeleton_index_is_never_touched() {
     for bytes in ["mine\n", ""] {
@@ -9139,9 +9161,34 @@ fn a_skeleton_in_a_linked_worktree_makes_nothing_and_names_the_main_checkout() {
     assert_eq!(lines.len(), 1, "{shown}");
     let main = fx.root.canonicalize().unwrap();
     assert!(
-        lines[0].contains(&main.display().to_string()),
-        "the line names the main checkout: {shown}"
+        lines[0].ends_with(&format!("codescout box --project {}", main.display())),
+        "the line names the call to make in the main checkout: {shown}"
     );
+    assert!(!wt.join(".codescout/harness.md").exists(), "{shown}");
+    assert!(
+        !wt.join("docs/trackers/ledgers/runtime").exists(),
+        "{shown}"
+    );
+    assert!(
+        !fx.root.join(".codescout/harness.md").exists()
+            && !fx.root.join("docs/trackers/ledgers/runtime").exists(),
+        "the main checkout stays empty: {shown}"
+    );
+}
+
+// mutation: force `index_missing` to true in `ensure_with`, or drop the main-checkout check of the
+// linked-worktree branch; the worktree call then says a line that tells the agent to do nothing.
+#[test]
+fn a_skeleton_in_a_linked_worktree_is_silent_when_the_main_checkout_has_it() {
+    let fx = flush_fixture();
+    // The worktree is made first, so its checkout lacks the skeleton that main commits after.
+    let wt = fx.state.path().join("wt");
+    git(&fx.root, &["worktree", "add", "-q", wt.to_str().unwrap()]);
+    with_skeleton(&fx);
+    let out = boxed_at(&fx, &wt, None, &[]);
+    let shown = text(&out.stdout);
+    assert_eq!(out.status.code(), Some(0), "{shown}{}", text(&out.stderr));
+    assert!(skeleton_lines(&shown).is_empty(), "{shown}");
     assert!(!wt.join(".codescout/harness.md").exists(), "{shown}");
     assert!(
         !wt.join("docs/trackers/ledgers/runtime").exists(),
@@ -9159,6 +9206,11 @@ fn a_refused_skeleton_ledger_leaves_the_view_and_the_old_line() {
     let shown = text(&out.stdout);
     assert_eq!(out.status.code(), Some(0), "{shown}{}", text(&out.stderr));
     let lines = skeleton_lines(&shown);
+    assert_eq!(lines[0], "skeleton: made .codescout/harness.md", "{shown}");
+    assert!(
+        fx.root.join(".codescout/harness.md").is_file(),
+        "the index is made: {shown}"
+    );
     assert!(
         lines
             .iter()
@@ -9184,6 +9236,20 @@ fn a_gitignored_skeleton_index_is_named_with_its_whitelist_line_and_the_gitignor
         shown.contains(
             "skeleton: .gitignore ignores .codescout/harness.md; add the line !/.codescout/harness.md\n"
         ),
+        "{shown}"
+    );
+    // The way out comes before the add and the commit that need it.
+    let at = |needle: &str| {
+        shown
+            .find(needle)
+            .unwrap_or_else(|| panic!("{needle}: {shown}"))
+    };
+    assert!(
+        at("skeleton: .gitignore ignores") < at("skeleton: git add"),
+        "{shown}"
+    );
+    assert!(
+        at("skeleton: git add") < at("skeleton: git commit"),
         "{shown}"
     );
     assert_eq!(

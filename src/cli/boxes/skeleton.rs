@@ -73,9 +73,15 @@ fn ignored_lines(root: &Path, paths: &[String]) -> Vec<String> {
         .collect()
 }
 
+/// Whether the root index and the root ledger both exist at `root`.
+fn index_and_ledger_exist(root: &Path) -> bool {
+    root.join(ROOT_INDEX).exists() && !root_ledger_is_missing(root)
+}
+
 /// Make what the root box lacks and return the lines for the answer. Empty when the call is not the
 /// root view, when nothing is missing, or when the repository cannot be resolved (the view says why).
-/// In a linked worktree it makes nothing: one line names the main checkout.
+/// In a linked worktree it makes nothing: one line names the call to make in the main checkout, and
+/// no line when the main checkout has both parts.
 pub(super) async fn ensure(args: &BoxArgs, cwd: &Path) -> Vec<String> {
     ensure_with(args, cwd, |a, c| async move { make_box(&a, &c).await }).await
 }
@@ -99,16 +105,23 @@ where
         return Vec::new();
     }
     if is_linked_worktree(&root) {
-        let main = worktree_main_root(&root).map_or_else(
-            || "the main checkout".to_string(),
-            |m| m.display().to_string(),
-        );
-        return vec![format!(
-            "skeleton: this is a linked worktree of {main}; run codescout box there to make the missing parts"
-        )];
+        // A box write is refused in a worktree, and the main checkout holds the skeleton of the
+        // repository: say something only when the main checkout lacks a part.
+        return match worktree_main_root(&root) {
+            Some(main) if index_and_ledger_exist(&main) => Vec::new(),
+            Some(main) => vec![format!(
+                "skeleton: this is a linked worktree and a box write is refused here; make the missing parts with: codescout box --project {}",
+                quoted_root(&main)
+            )],
+            None => vec![
+                "skeleton: this is a linked worktree and a box write is refused here; run codescout box in the main checkout to make the missing parts"
+                    .to_string(),
+            ],
+        };
     }
     let mut lines = Vec::new();
     let mut made: Vec<String> = Vec::new();
+    let mut also_commit: Vec<String> = Vec::new();
     if index_missing {
         match make_index(&root) {
             Ok(true) => made.push(ROOT_INDEX.to_string()),
@@ -133,7 +146,8 @@ where
             Ok(m) => {
                 made.push(m.rel_path);
                 made.extend(m.written);
-                made.extend(m.also_commit);
+                // Committed with the rest, but not written by this step: not said as made.
+                also_commit = m.also_commit;
             }
             // Two calls at once: the other one made it, and the view shows it.
             Err(_) if !root_ledger_is_missing(&root) => {}
@@ -144,12 +158,19 @@ where
         }
     }
     if !made.is_empty() {
-        let paths: Vec<&str> = made.iter().map(String::as_str).collect();
+        let paths: Vec<&str> = made
+            .iter()
+            .chain(&also_commit)
+            .map(String::as_str)
+            .collect();
         let (add, commit) = commit_commands(&root, is_at_root(&root, cwd), &paths, COMMIT_MESSAGE);
-        lines.insert(0, format!("skeleton: made {}", made.join(", ")));
-        lines.insert(1, format!("skeleton: {add}"));
-        lines.insert(2, format!("skeleton: {commit}"));
-        lines.extend(ignored_lines(&root, &made));
+        // The ignored-path lines come before the add and the commit: those fail until the way out
+        // of the ignore is taken.
+        let mut head = vec![format!("skeleton: made {}", made.join(", "))];
+        head.extend(ignored_lines(&root, &made));
+        head.push(format!("skeleton: {add}"));
+        head.push(format!("skeleton: {commit}"));
+        lines.splice(0..0, head);
     }
     lines
 }
@@ -405,11 +426,18 @@ mod tests {
             Ok(m)
         })
         .await;
-        let paths = ".codescout/harness.md, docs/trackers/ledgers/runtime/readme.md, .codescout/key-space.toml";
-        assert_eq!(lines[0], format!("skeleton: made {paths}"));
+        // `key-space.toml` is committed with the rest, but the step did not write it.
+        assert_eq!(
+            lines[0],
+            "skeleton: made .codescout/harness.md, docs/trackers/ledgers/runtime/readme.md"
+        );
         assert_eq!(
             lines[1],
             "skeleton: git add .codescout/harness.md docs/trackers/ledgers/runtime/readme.md .codescout/key-space.toml"
+        );
+        assert!(
+            lines[2].ends_with("-- .codescout/harness.md docs/trackers/ledgers/runtime/readme.md .codescout/key-space.toml"),
+            "{lines:?}"
         );
         assert_eq!(lines.len(), 3, "{lines:?}");
     }
@@ -439,11 +467,29 @@ mod tests {
         let cwd = std::fs::canonicalize(&wt).unwrap();
         let lines = ensure(&args(None, None, false), &cwd).await;
         assert_eq!(lines.len(), 1, "{lines:?}");
+        let main = std::fs::canonicalize(t.repo.path()).unwrap();
         assert!(
-            lines[0].starts_with("skeleton: this is a linked worktree of "),
+            lines[0].ends_with(&format!("codescout box --project {}", main.display())),
             "{lines:?}"
         );
-        assert!(lines[0].contains("run codescout box there"), "{lines:?}");
+        assert!(
+            lines[0].contains("a box write is refused here"),
+            "{lines:?}"
+        );
+        assert!(!cwd.join(ROOT_INDEX).exists());
+        assert!(root_ledger_is_missing(&cwd));
+        assert!(!main.join(ROOT_INDEX).exists());
+    }
+
+    /// The main checkout has both parts: a worktree call has nothing to say and makes nothing.
+    #[tokio::test]
+    async fn ensure_in_a_linked_worktree_is_silent_when_the_main_checkout_has_the_skeleton() {
+        let t = repo_with_a_ledger();
+        t.write(ROOT_INDEX, "mine\n");
+        let wt = t.repo.path().join("wt");
+        t.g(&["worktree", "add", "-q", wt.to_str().unwrap(), "-b", "side"]);
+        let cwd = std::fs::canonicalize(&wt).unwrap();
+        assert!(ensure(&args(None, None, false), &cwd).await.is_empty());
         assert!(!cwd.join(ROOT_INDEX).exists());
         assert!(root_ledger_is_missing(&cwd));
     }
@@ -454,9 +500,15 @@ mod tests {
         t.write(".gitignore", "/.codescout/*\n");
         let cwd = std::fs::canonicalize(t.repo.path()).unwrap();
         let lines = ensure(&args(None, None, false), &cwd).await;
-        assert!(
-            lines.contains(&"skeleton: .gitignore ignores .codescout/harness.md; add the line !/.codescout/harness.md".to_string()),
-            "{lines:?}"
+        // The way out of the ignore comes before the add and the commit that need it.
+        assert_eq!(
+            lines,
+            [
+                "skeleton: made .codescout/harness.md",
+                "skeleton: .gitignore ignores .codescout/harness.md; add the line !/.codescout/harness.md",
+                "skeleton: git add .codescout/harness.md",
+                "skeleton: git commit -m \"docs: the box skeleton\" -- .codescout/harness.md",
+            ]
         );
         assert_eq!(
             std::fs::read_to_string(cwd.join(".gitignore")).unwrap(),
