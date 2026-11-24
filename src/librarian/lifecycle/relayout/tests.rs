@@ -1,0 +1,1022 @@
+use super::*;
+use crate::librarian::lifecycle::testkit::d;
+
+const TODAY: &str = "2026-11-24";
+
+/// A collection readme with a title and a summary (single-quoted), in LF.
+fn readme(title: &str, summary: &str) -> String {
+    format!("---\nkind: collection\ntitle: {title}\nsummary: '{summary}'\nentry_kinds:\n- bug\n---\n# {title}\n")
+}
+
+/// The old collection `docs/trackers/<lifecycle>/<key>/` with `names` as its files (relative to the
+/// folder) and `readme` as its readme text.
+fn old(lifecycle: &str, key: &str, names: &[&str], readme: Option<&str>) -> OldCollection {
+    let dir = format!("docs/trackers/{lifecycle}/{key}");
+    OldCollection {
+        key: key.to_string(),
+        lifetime: if lifecycle == "ledgers" {
+            Lifetime::Ledger
+        } else {
+            Lifetime::Stream
+        },
+        files: names.iter().map(|n| format!("{dir}/{n}")).collect(),
+        dir,
+        readme: readme.map(str::to_string),
+    }
+}
+
+fn files(pairs: &[(&str, &str)]) -> BTreeMap<String, String> {
+    pairs
+        .iter()
+        .map(|(p, t)| (p.to_string(), t.to_string()))
+        .collect()
+}
+
+fn pairs(list: &[(&str, &str)]) -> Vec<(String, String)> {
+    list.iter()
+        .map(|(a, b)| (a.to_string(), b.to_string()))
+        .collect()
+}
+
+fn mapping(json: &str) -> Mapping {
+    parse_mapping(json).unwrap()
+}
+
+fn reserved() -> BTreeSet<String> {
+    ["help", "new", "list", "tests"]
+        .iter()
+        .map(|s| s.to_string())
+        .collect()
+}
+
+fn input<'a>(
+    mapping: &'a Mapping,
+    old: Vec<OldCollection>,
+    text_files: &'a BTreeMap<String, String>,
+) -> RelayoutInput<'a> {
+    RelayoutInput {
+        mapping,
+        old,
+        text_files,
+        existing_boxes: BTreeSet::new(),
+        reserved: reserved(),
+        today: d(TODAY),
+    }
+}
+
+fn plan_of(m: &Mapping, old: Vec<OldCollection>, tf: &BTreeMap<String, String>) -> RelayoutPlan {
+    plan_relayout(&input(m, old, tf))
+}
+
+// ---- the mapping --------------------------------------------------------------------------
+
+#[test]
+fn an_empty_mapping_skips_the_recorded_evidence() {
+    let m = parse_mapping("{}").unwrap();
+    assert!(m.boxes.is_empty());
+    assert_eq!(m.skip, [".codescout/audit/", "docs/research/data/"]);
+    assert_eq!(Mapping::default(), m);
+    let m = parse_mapping(r#"{"boxes": {"quality": ["bugs"]}, "skip": ["x/"]}"#).unwrap();
+    assert_eq!(m.boxes["quality"], ["bugs"]);
+    assert_eq!(m.skip, ["x/"]);
+}
+
+#[test]
+fn parse_mapping_refuses_every_problem_at_once() {
+    let err = parse_mapping(
+        r#"{"boxes": {"Bad": ["x"], "q": ["x", "Y_y"], "e": [], "r": ["z", "z"]}, "skip": [""]}"#,
+    )
+    .unwrap_err();
+    assert_eq!(err.len(), 6, "{err:#?}");
+    for needle in ["\"Bad\"", "\"Y_y\"", "\"x\"", "\"e\"", "\"z\"", "skip"] {
+        assert!(
+            err.iter().any(|e| e.contains(needle)),
+            "{needle} missing from {err:#?}"
+        );
+    }
+    // A map of box to collections without the `boxes` key is an unknown field, and the
+    // refusal shows the form it takes.
+    let err = parse_mapping(r#"{"runtime": ["runtime"]}"#).unwrap_err();
+    assert_eq!(err.len(), 1, "{err:#?}");
+    assert!(err[0].contains("\"boxes\""), "{}", err[0]);
+    assert!(parse_mapping("not json").is_err());
+}
+
+// ---- moves, readmes, boxes ----------------------------------------------------------------
+
+#[test]
+fn an_unmapped_collection_becomes_a_box_of_one() {
+    let r = readme("Bugs", "What breaks.");
+    let m = Mapping::default();
+    let plan = plan_of(
+        &m,
+        vec![old(
+            "ledgers",
+            "bugs",
+            &["readme.md", "2026-11-01-x.md"],
+            Some(&r),
+        )],
+        &files(&[]),
+    );
+    assert_eq!(plan.problems, Vec::<String>::new());
+    assert_eq!(
+        plan.moves,
+        pairs(&[
+            (
+                "docs/trackers/ledgers/bugs/2026-11-01-x.md",
+                "docs/boxes/bugs/bugs/2026-11-01-x.md"
+            ),
+            (
+                "docs/trackers/ledgers/bugs/readme.md",
+                "docs/boxes/bugs/bugs/readme.md"
+            ),
+        ])
+    );
+    assert_eq!(
+        plan.box_readmes,
+        pairs(&[(
+            "docs/boxes/bugs/readme.md",
+            "---\nkind: box\ntitle: Bugs\nsummary: What breaks.\n---\n\n# Bugs\n"
+        )])
+    );
+    assert_eq!(
+        plan.verb_dirs,
+        pairs(&[
+            (
+                ".codescout/box/scripts/bugs",
+                ".codescout/box/scripts/bugs/bugs"
+            ),
+            (
+                ".codescout/box/state/bugs",
+                ".codescout/box/state/bugs/bugs"
+            ),
+        ])
+    );
+    assert_eq!(plan.readmes.len(), 1);
+    assert_eq!(plan.readmes[0].0, "docs/boxes/bugs/bugs/readme.md");
+    // `bugs` is now the key of the box readme, so `[[bugs]]` stays and resolves to it.
+    assert_eq!(plan.keys, Vec::<(String, String)>::new());
+    // The box readme the plan writes is one the box loader reads.
+    let parsed = crate::librarian::lifecycle::box_folder::parse_box_readme(
+        crate::librarian::lifecycle::testkit::k("bugs"),
+        &plan.box_readmes[0].1,
+    )
+    .unwrap();
+    assert_eq!(parsed.summary.as_deref(), Some("What breaks."));
+}
+
+#[test]
+fn a_mapped_collection_moves_into_its_box() {
+    let horizon = readme("Horizon", "Where it goes: next.");
+    let adr = readme("Decisions", "What was decided.");
+    let m = mapping(r#"{"boxes": {"knowledge": ["horizon", "adr"]}}"#);
+    let plan = plan_of(
+        &m,
+        vec![
+            old("ledgers", "adr", &["readme.md"], Some(&adr)),
+            old(
+                "ledgers",
+                "horizon",
+                &["readme.md", "2026-01-01-h.md"],
+                Some(&horizon),
+            ),
+        ],
+        &files(&[]),
+    );
+    assert_eq!(plan.problems, Vec::<String>::new());
+    assert_eq!(
+        plan.moves,
+        pairs(&[
+            (
+                "docs/trackers/ledgers/adr/readme.md",
+                "docs/boxes/knowledge/adr/readme.md"
+            ),
+            (
+                "docs/trackers/ledgers/horizon/2026-01-01-h.md",
+                "docs/boxes/knowledge/horizon/2026-01-01-h.md"
+            ),
+            (
+                "docs/trackers/ledgers/horizon/readme.md",
+                "docs/boxes/knowledge/horizon/readme.md"
+            ),
+        ])
+    );
+    // One box readme; its summary is the first collection's of the mapping (horizon, not adr),
+    // quoted because it holds a ':'.
+    assert_eq!(plan.box_readmes.len(), 1);
+    assert_eq!(plan.box_readmes[0].0, "docs/boxes/knowledge/readme.md");
+    let parsed = crate::librarian::lifecycle::box_folder::parse_box_readme(
+        crate::librarian::lifecycle::testkit::k("knowledge"),
+        &plan.box_readmes[0].1,
+    )
+    .unwrap();
+    assert_eq!(parsed.title, "Knowledge");
+    assert_eq!(parsed.summary.as_deref(), Some("Where it goes: next."));
+    assert_eq!(
+        plan.keys,
+        pairs(&[("adr", "knowledge-adr"), ("horizon", "knowledge-horizon")])
+    );
+    assert_eq!(
+        plan.verb_dirs,
+        pairs(&[
+            (
+                ".codescout/box/scripts/adr",
+                ".codescout/box/scripts/knowledge/adr"
+            ),
+            (
+                ".codescout/box/scripts/horizon",
+                ".codescout/box/scripts/knowledge/horizon"
+            ),
+            (
+                ".codescout/box/state/adr",
+                ".codescout/box/state/knowledge/adr"
+            ),
+            (
+                ".codescout/box/state/horizon",
+                ".codescout/box/state/knowledge/horizon"
+            ),
+        ])
+    );
+}
+
+#[test]
+fn a_box_that_exists_gets_no_box_readme() {
+    let m = mapping(r#"{"boxes": {"quality": ["bugs"]}}"#);
+    let r = readme("Bugs", "x");
+    let tf = files(&[]);
+    let mut inp = input(
+        &m,
+        vec![old("ledgers", "bugs", &["readme.md"], Some(&r))],
+        &tf,
+    );
+    inp.existing_boxes.insert("quality".into());
+    let plan = plan_relayout(&inp);
+    assert_eq!(plan.box_readmes, Vec::<(String, String)>::new());
+    assert_eq!(plan.moves.len(), 1);
+}
+
+#[test]
+fn a_collection_key_that_names_a_box_keeps_its_citations() {
+    let m = mapping(r#"{"boxes": {"runtime": ["runtime", "residuals"]}}"#);
+    let tf = files(&[(
+        "docs/a.md",
+        "[[runtime]] and [[residuals]] and [[runtime#R-1]]\n",
+    )]);
+    let plan = plan_of(
+        &m,
+        vec![
+            old(
+                "ledgers",
+                "runtime",
+                &["readme.md"],
+                Some(&readme("Runtime", "r")),
+            ),
+            old(
+                "streams",
+                "residuals",
+                &["readme.md"],
+                Some(&readme("Residuals", "s")),
+            ),
+        ],
+        &tf,
+    );
+    assert_eq!(plan.keys, pairs(&[("residuals", "runtime-residuals")]));
+    assert_eq!(
+        plan.rewrites,
+        [Rewrite {
+            path: "docs/a.md".into(),
+            text: "[[runtime]] and [[runtime-residuals]] and [[runtime#R-1]]\n".into(),
+            count: 1,
+        }]
+    );
+}
+
+#[test]
+fn a_readme_gains_lifetime_after_title_byte_for_byte() {
+    let crlf = "---\r\nkind: collection\r\ntitle: Bugs\r\nentry_kinds: [bug]\r\n---\r\nBody\r\n";
+    let lf_stream = "---\nkind: collection\ntitle: Recon\nexit_when: done\n---\n";
+    // A folded title: the line goes after its continuation lines, not inside the scalar.
+    let folded = "---\ntitle: >-\n  A long\n  title\n# a comment\nentry_kinds: [f]\n---\n";
+    let m = Mapping::default();
+    let plan = plan_of(
+        &m,
+        vec![
+            old("ledgers", "bugs", &["readme.md"], Some(crlf)),
+            old("streams", "recon", &["readme.md"], Some(lf_stream)),
+            old("ledgers", "long", &["readme.md"], Some(folded)),
+        ],
+        &files(&[]),
+    );
+    assert_eq!(plan.problems, Vec::<String>::new());
+    assert_eq!(plan.by_hand, Vec::<(String, String)>::new());
+    assert_eq!(
+        plan.readmes,
+        pairs(&[
+            (
+                "docs/boxes/bugs/bugs/readme.md",
+                "---\r\nkind: collection\r\ntitle: Bugs\r\nlifetime: ledger\r\nentry_kinds: [bug]\r\n---\r\nBody\r\n"
+            ),
+            (
+                "docs/boxes/long/long/readme.md",
+                "---\ntitle: >-\n  A long\n  title\nlifetime: ledger\n# a comment\nentry_kinds: [f]\n---\n"
+            ),
+            (
+                "docs/boxes/recon/recon/readme.md",
+                "---\nkind: collection\ntitle: Recon\nlifetime: stream\nexit_when: done\n---\n"
+            ),
+        ])
+    );
+}
+
+#[test]
+fn a_readme_with_lifetime_no_title_or_no_frontmatter_is_said() {
+    let has = "---\ntitle: A\nlifetime: ledger\n---\n";
+    let disagrees = "---\ntitle: B\nlifetime: 'stream'\n---\n";
+    let untitled = "---\nkind: collection\n---\n";
+    let bare = "# no frontmatter\n";
+    let m = Mapping::default();
+    let plan = plan_of(
+        &m,
+        vec![
+            old("ledgers", "a", &["readme.md"], Some(has)),
+            old("ledgers", "b", &["readme.md"], Some(disagrees)),
+            old("ledgers", "c", &["readme.md"], Some(untitled)),
+            old("ledgers", "e", &["readme.md"], Some(bare)),
+        ],
+        &files(&[]),
+    );
+    // Only the untitled readme changes: its line goes last in the frontmatter.
+    assert_eq!(
+        plan.readmes,
+        pairs(&[(
+            "docs/boxes/c/c/readme.md",
+            "---\nkind: collection\nlifetime: ledger\n---\n"
+        )])
+    );
+    let hands: Vec<&str> = plan.by_hand.iter().map(|(p, _)| p.as_str()).collect();
+    assert_eq!(
+        hands,
+        [
+            "docs/boxes/b/b/readme.md",
+            "docs/boxes/c/c/readme.md",
+            "docs/boxes/e/e/readme.md"
+        ]
+    );
+    assert!(plan.by_hand[0].1.contains("stream"), "{:?}", plan.by_hand);
+    assert!(plan.by_hand[1].1.contains("title"), "{:?}", plan.by_hand);
+    assert!(
+        plan.by_hand[2].1.contains("lifetime: ledger"),
+        "{:?}",
+        plan.by_hand
+    );
+    // Every readme still moves.
+    assert_eq!(plan.moves.len(), 4);
+}
+
+// ---- the citation rewriter ---------------------------------------------------------------
+
+fn bugs_paths() -> Vec<(String, String)> {
+    pairs(&[("docs/trackers/ledgers/bugs", "docs/boxes/quality/bugs")])
+}
+
+fn horizon_keys() -> Vec<(String, String)> {
+    pairs(&[("horizon", "knowledge-horizon")])
+}
+
+fn rw(text: &str) -> (String, usize) {
+    rewrite_citations(text, &bugs_paths(), &horizon_keys())
+}
+
+#[test]
+fn rewrite_citations_respects_folder_boundaries() {
+    assert_eq!(
+        rw("see docs/trackers/ledgers/bugs/x.md now"),
+        ("see docs/boxes/quality/bugs/x.md now".to_string(), 1)
+    );
+    for same in [
+        "docs/trackers/ledgers/bugs-old/x.md",
+        "docs/trackers/ledgers/bugsy",
+        "horizon is a word",
+        "[[horizons]] [[horizon-old]] [horizon] [[ horizon]]",
+    ] {
+        assert_eq!(rw(same), (same.to_string(), 0), "{same}");
+    }
+    assert_eq!(
+        rw("```\ncat docs/trackers/ledgers/bugs/x.md\n```\n"),
+        (
+            "```\ncat docs/boxes/quality/bugs/x.md\n```\n".to_string(),
+            1
+        )
+    );
+    assert_eq!(
+        rw("[[horizon]] and [[horizon#R-2]]"),
+        (
+            "[[knowledge-horizon]] and [[knowledge-horizon#R-2]]".to_string(),
+            2
+        )
+    );
+    assert_eq!(
+        rw("[[horizon:R-2]] [[horizon|the horizon]]"),
+        (
+            "[[knowledge-horizon:R-2]] [[knowledge-horizon|the horizon]]".to_string(),
+            2
+        )
+    );
+}
+
+#[test]
+fn rewrite_citations_reads_the_neighbours_of_a_path() {
+    let rewritten = [
+        // End of text, a link target, backticks, a line number, an anchor, a quote, a bracket.
+        ("docs/trackers/ledgers/bugs", "docs/boxes/quality/bugs"),
+        (
+            "[x](docs/trackers/ledgers/bugs/a.md)",
+            "[x](docs/boxes/quality/bugs/a.md)",
+        ),
+        ("`docs/trackers/ledgers/bugs`", "`docs/boxes/quality/bugs`"),
+        (
+            "docs/trackers/ledgers/bugs/a.md:12",
+            "docs/boxes/quality/bugs/a.md:12",
+        ),
+        (
+            "docs/trackers/ledgers/bugs#top",
+            "docs/boxes/quality/bugs#top",
+        ),
+        (
+            "\"docs/trackers/ledgers/bugs\"",
+            "\"docs/boxes/quality/bugs\"",
+        ),
+        ("[docs/trackers/ledgers/bugs]", "[docs/boxes/quality/bugs]"),
+        (
+            "docs/trackers/ledgers/bugs: the ledger",
+            "docs/boxes/quality/bugs: the ledger",
+        ),
+        // The end of a sentence and a comma.
+        (
+            "in docs/trackers/ledgers/bugs.",
+            "in docs/boxes/quality/bugs.",
+        ),
+        (
+            "docs/trackers/ledgers/bugs, then",
+            "docs/boxes/quality/bugs, then",
+        ),
+        // A '/' before is a boundary: an absolute path into the checkout moves too.
+        (
+            "/r/docs/trackers/ledgers/bugs/a.md",
+            "/r/docs/boxes/quality/bugs/a.md",
+        ),
+        (
+            "../../docs/trackers/ledgers/bugs/a.md",
+            "../../docs/boxes/quality/bugs/a.md",
+        ),
+        // CRLF: the '\r' is whitespace, and it stays.
+        (
+            "a docs/trackers/ledgers/bugs\r\nb",
+            "a docs/boxes/quality/bugs\r\nb",
+        ),
+    ];
+    for (text, want) in rewritten {
+        assert_eq!(rw(text), (want.to_string(), 1), "{text:?}");
+    }
+    let untouched = [
+        // A name character before: another path.
+        "xdocs/trackers/ledgers/bugs/a.md",
+        "my-docs/trackers/ledgers/bugs/a.md",
+        "my_docs/trackers/ledgers/bugs/a.md",
+        // A '.' followed by a name character is part of the name: a flat file, not the folder.
+        "docs/trackers/ledgers/bugs.md",
+        "docs/trackers/ledgers/bugs_old",
+    ];
+    for text in untouched {
+        assert_eq!(rw(text), (text.to_string(), 0), "{text:?}");
+    }
+}
+
+#[test]
+fn of_two_keys_where_one_is_the_prefix_of_the_other_each_takes_its_own() {
+    let paths = pairs(&[
+        ("docs/trackers/ledgers/bugs", "docs/boxes/quality/bugs"),
+        (
+            "docs/trackers/ledgers/bugs-old",
+            "docs/boxes/archive/bugs-old",
+        ),
+    ]);
+    let keys = pairs(&[("bugs", "quality-bugs"), ("bugs-old", "archive-bugs-old")]);
+    let (out, n) = rewrite_citations(
+        "docs/trackers/ledgers/bugs-old/a.md docs/trackers/ledgers/bugs/b.md [[bugs-old]] [[bugs]]",
+        &paths,
+        &keys,
+    );
+    assert_eq!(
+        out,
+        "docs/boxes/archive/bugs-old/a.md docs/boxes/quality/bugs/b.md [[archive-bugs-old]] [[quality-bugs]]"
+    );
+    assert_eq!(n, 4);
+}
+
+#[test]
+fn a_verb_path_already_in_the_new_form_is_left() {
+    // A box of one: the new path starts with the old one.
+    let paths = pairs(&[(
+        ".codescout/box/scripts/bugs",
+        ".codescout/box/scripts/bugs/bugs",
+    )]);
+    let (out, n) = rewrite_citations(
+        "old .codescout/box/scripts/bugs/find.py new .codescout/box/scripts/bugs/bugs/find.py",
+        &paths,
+        &[],
+    );
+    assert_eq!(
+        out,
+        "old .codescout/box/scripts/bugs/bugs/find.py new .codescout/box/scripts/bugs/bugs/find.py"
+    );
+    assert_eq!(n, 1);
+    // Run again over its own output: nothing changes.
+    assert_eq!(rewrite_citations(&out, &paths, &[]), (out.clone(), 0));
+}
+
+// ---- what is left for a hand, and what is not read -----------------------------------------
+
+#[test]
+fn a_frontmatter_hit_is_left_for_a_hand() {
+    let m = mapping(r#"{"boxes": {"quality": ["bugs"], "knowledge": ["horizon"]}}"#);
+    let text = "---\ntitle: X\nsource: docs/trackers/ledgers/bugs/a.md\nrelated: '[[horizon]]'\n---\nBody docs/trackers/ledgers/bugs/a.md and [[horizon]]\n";
+    let tf = files(&[("docs/issues/x.md", text)]);
+    let plan = plan_of(
+        &m,
+        vec![
+            old(
+                "ledgers",
+                "bugs",
+                &["readme.md"],
+                Some(&readme("Bugs", "b")),
+            ),
+            old(
+                "ledgers",
+                "horizon",
+                &["readme.md"],
+                Some(&readme("Horizon", "h")),
+            ),
+        ],
+        &tf,
+    );
+    assert_eq!(
+        plan.rewrites,
+        [Rewrite {
+            path: "docs/issues/x.md".into(),
+            text: "---\ntitle: X\nsource: docs/trackers/ledgers/bugs/a.md\nrelated: '[[horizon]]'\n---\nBody docs/boxes/quality/bugs/a.md and [[knowledge-horizon]]\n".into(),
+            count: 2,
+        }]
+    );
+    assert_eq!(
+        plan.by_hand,
+        pairs(&[
+            ("docs/issues/x.md:3", "in frontmatter"),
+            ("docs/issues/x.md:4", "in frontmatter"),
+        ])
+    );
+}
+
+#[test]
+fn a_relative_link_whose_target_moves_is_left_for_a_hand() {
+    let m = mapping(r#"{"boxes": {"quality": ["bugs", "frictions"]}}"#);
+    let tf = files(&[
+        // Outside the trackers: the link points into a folder that moves.
+        (
+            "docs/conventions/c.md",
+            "Intro\nSee [the bug](../trackers/ledgers/bugs/2026-x.md#why).\n",
+        ),
+        // A flat tracker beside the lifecycle folders.
+        (
+            "docs/trackers/frictions/f.md",
+            "[ledger](../ledgers/frictions/readme.md)\n",
+        ),
+        // Inside a moved collection: a sibling collection of the same box, the same collection,
+        // a file outside docs/trackers at the same depth, a URL, an anchor and a repository path.
+        (
+            "docs/trackers/ledgers/bugs/2026-x.md",
+            "[a](../frictions/2026-f.md) [b](2026-y.md) [c](../../../issues/i.md) [d](https://x.y/a) [e](#top) [f](docs/trackers/ledgers/bugs/2026-y.md)\n",
+        ),
+        // Reference definitions: a repository path behind `..` is rewritten, a path relative to
+        // docs/ is left for a hand.
+        (
+            "docs/notes.md",
+            "text\n\n[rewritten]: ../docs/trackers/ledgers/bugs/2026-x.md\n[by-hand]: trackers/ledgers/bugs/2026-x.md\n",
+        ),
+    ]);
+    let plan = plan_of(
+        &m,
+        vec![
+            old(
+                "ledgers",
+                "bugs",
+                &["readme.md", "2026-x.md", "2026-y.md"],
+                Some(&readme("Bugs", "b")),
+            ),
+            old(
+                "ledgers",
+                "frictions",
+                &["readme.md", "2026-f.md"],
+                Some(&readme("Frictions", "f")),
+            ),
+        ],
+        &tf,
+    );
+    assert_eq!(
+        plan.by_hand,
+        pairs(&[
+            ("docs/conventions/c.md:2", "relative link"),
+            ("docs/notes.md:4", "relative link"),
+            ("docs/trackers/frictions/f.md:1", "relative link"),
+        ])
+    );
+    // The repository paths are rewritten; the relative links of the moved entry still hold.
+    assert_eq!(plan.rewrites.len(), 2, "{:#?}", plan.rewrites);
+    assert_eq!(plan.rewrites[1].path, "docs/notes.md");
+    assert!(plan.rewrites[1]
+        .text
+        .contains("[rewritten]: ../docs/boxes/quality/bugs/2026-x.md"));
+    let entry = &plan.rewrites[0];
+    assert_eq!(entry.path, "docs/boxes/quality/bugs/2026-x.md");
+    assert!(entry
+        .text
+        .contains("[f](docs/boxes/quality/bugs/2026-y.md)"));
+    assert!(entry.text.contains("[a](../frictions/2026-f.md)"));
+}
+
+#[test]
+fn skipped_prefixes_are_listed_and_not_read() {
+    let m = Mapping::default();
+    let tempting = "---\nsource: docs/trackers/ledgers/bugs/a.md\n---\ndocs/trackers/ledgers/bugs/a.md [x](../trackers/ledgers/bugs/a.md)\n";
+    let tf = files(&[
+        (".codescout/audit/a.jsonl", tempting),
+        (".codescout/audit/b.jsonl", tempting),
+        ("docs/plain.md", "nothing here\n"),
+    ]);
+    let plan = plan_of(
+        &m,
+        vec![old(
+            "ledgers",
+            "bugs",
+            &["readme.md"],
+            Some(&readme("Bugs", "b")),
+        )],
+        &tf,
+    );
+    assert_eq!(plan.skipped, [".codescout/audit/"]);
+    assert_eq!(plan.rewrites, Vec::<Rewrite>::new());
+    assert_eq!(plan.by_hand, Vec::<(String, String)>::new());
+}
+
+// ---- late branches, clashes and refusals ---------------------------------------------------
+
+#[test]
+fn a_late_entry_in_an_old_folder_without_readme_moves_to_the_kept_mapping() {
+    let m = mapping(r#"{"boxes": {"quality": ["bugs"]}}"#);
+    let tf = files(&[
+        (
+            "docs/boxes/quality/bugs/readme.md",
+            "---\ntitle: Bugs\nlifetime: ledger\n---\n",
+        ),
+        (
+            "docs/boxes/quality/readme.md",
+            "---\nkind: box\ntitle: Quality\n---\n",
+        ),
+        ("docs/trackers/ledgers/bugs/2026-11-25-late.md", "late\n"),
+    ]);
+    let mut inp = input(
+        &m,
+        vec![old("ledgers", "bugs", &["2026-11-25-late.md"], None)],
+        &tf,
+    );
+    inp.existing_boxes.insert("quality".into());
+    let plan = plan_relayout(&inp);
+    assert_eq!(plan.problems, Vec::<String>::new());
+    assert_eq!(
+        plan.moves,
+        pairs(&[(
+            "docs/trackers/ledgers/bugs/2026-11-25-late.md",
+            "docs/boxes/quality/bugs/2026-11-25-late.md"
+        )])
+    );
+    assert_eq!(plan.readmes, Vec::<(String, String)>::new());
+    assert_eq!(plan.box_readmes, Vec::<(String, String)>::new());
+    assert_eq!(plan.verb_dirs, Vec::<(String, String)>::new());
+    assert_eq!(plan.keys, Vec::<(String, String)>::new());
+}
+
+#[test]
+fn a_late_entry_with_no_collection_to_go_to_is_a_problem() {
+    let m = Mapping::default();
+    let tf = files(&[]);
+    let plan = plan_of(
+        &m,
+        vec![old("ledgers", "bugs", &["2026-11-25-late.md"], None)],
+        &tf,
+    );
+    assert_eq!(plan.problems.len(), 1, "{:?}", plan.problems);
+    assert!(plan.problems[0].contains("docs/trackers/ledgers/bugs"));
+    assert_eq!(plan.moves, Vec::<(String, String)>::new());
+}
+
+#[test]
+fn a_key_in_two_lifecycle_folders_is_a_problem_not_a_merge() {
+    let m = Mapping::default();
+    let plan = plan_of(
+        &m,
+        vec![
+            old(
+                "ledgers",
+                "bugs",
+                &["readme.md", "a.md"],
+                Some(&readme("B", "b")),
+            ),
+            old(
+                "streams",
+                "bugs",
+                &["readme.md", "b.md"],
+                Some(&readme("B", "b")),
+            ),
+            old("ledgers", "ok", &["readme.md"], Some(&readme("Ok", "o"))),
+        ],
+        &files(&[]),
+    );
+    assert_eq!(plan.problems.len(), 1, "{:?}", plan.problems);
+    assert!(plan.problems[0].contains("docs/trackers/ledgers/bugs"));
+    assert!(plan.problems[0].contains("docs/trackers/streams/bugs"));
+    // Neither folder moves; the rest of the plan stands.
+    assert!(plan.moves.iter().all(|(from, _)| !from.contains("/bugs/")));
+    assert_eq!(plan.moves.len(), 1);
+}
+
+#[test]
+fn a_mapping_naming_a_missing_collection_is_reported_not_invented() {
+    let m = mapping(r#"{"boxes": {"quality": ["bugs", "typo"]}}"#);
+    let plan = plan_of(
+        &m,
+        vec![old(
+            "ledgers",
+            "bugs",
+            &["readme.md"],
+            Some(&readme("B", "b")),
+        )],
+        &files(&[]),
+    );
+    assert_eq!(plan.problems.len(), 1, "{:?}", plan.problems);
+    assert!(plan.problems[0].contains("typo"));
+    assert!(plan.moves.iter().all(|(_, to)| !to.contains("typo")));
+    assert!(plan.keys.iter().all(|(old, _)| old != "typo"));
+}
+
+#[test]
+fn a_reserved_box_or_collection_name_is_a_problem() {
+    let m = mapping(r#"{"boxes": {"help": ["bugs"]}}"#);
+    let plan = plan_of(
+        &m,
+        vec![
+            old("ledgers", "bugs", &["readme.md"], Some(&readme("B", "b"))),
+            old("ledgers", "new", &["readme.md"], Some(&readme("N", "n"))),
+        ],
+        &files(&[]),
+    );
+    assert_eq!(plan.problems.len(), 2, "{:?}", plan.problems);
+    assert!(plan.problems.iter().any(|p| p.contains("\"help\"")));
+    assert!(plan.problems.iter().any(|p| p.contains("\"new\"")));
+    assert_eq!(plan.moves, Vec::<(String, String)>::new());
+}
+
+#[test]
+fn a_destination_that_exists_is_a_problem() {
+    let m = Mapping::default();
+    let tf = files(&[("docs/boxes/bugs/bugs/a.md", "already\n")]);
+    let plan = plan_of(
+        &m,
+        vec![old(
+            "ledgers",
+            "bugs",
+            &["readme.md", "a.md"],
+            Some(&readme("B", "b")),
+        )],
+        &tf,
+    );
+    assert_eq!(plan.problems.len(), 1, "{:?}", plan.problems);
+    assert!(plan.problems[0].contains("docs/boxes/bugs/bugs/a.md"));
+}
+
+#[test]
+fn two_readmes_that_would_share_a_key_are_a_problem() {
+    let m = mapping(r#"{"boxes": {"a-b": ["c"], "a": ["b-c"]}}"#);
+    let plan = plan_of(
+        &m,
+        vec![
+            old("ledgers", "c", &["readme.md"], Some(&readme("C", "c"))),
+            old("ledgers", "b-c", &["readme.md"], Some(&readme("BC", "bc"))),
+        ],
+        &files(&[]),
+    );
+    assert_eq!(plan.problems.len(), 1, "{:?}", plan.problems);
+    assert!(plan.problems[0].contains("a-b-c"), "{}", plan.problems[0]);
+}
+
+#[test]
+fn an_archived_entry_moves_flat_and_gains_archived() {
+    let m = Mapping::default();
+    let tf = files(&[(
+        "docs/trackers/ledgers/bugs/archive/2026-x.md",
+        "---\ntitle: X\nstatus: fixed\n---\nbody\n",
+    )]);
+    let plan = plan_of(
+        &m,
+        vec![old(
+            "ledgers",
+            "bugs",
+            &["readme.md", "archive/2026-x.md", "notes/n.md"],
+            Some(&readme("B", "b")),
+        )],
+        &tf,
+    );
+    assert!(plan.moves.contains(&(
+        "docs/trackers/ledgers/bugs/archive/2026-x.md".to_string(),
+        "docs/boxes/bugs/bugs/2026-x.md".to_string()
+    )));
+    assert_eq!(
+        plan.rewrites,
+        [Rewrite {
+            path: "docs/boxes/bugs/bugs/2026-x.md".into(),
+            text: format!("---\ntitle: X\nstatus: fixed\narchived: {TODAY}\n---\nbody\n"),
+            count: 0,
+        }]
+    );
+    // A file in any other folder below the collection has no place in a box.
+    assert_eq!(plan.problems.len(), 1, "{:?}", plan.problems);
+    assert!(plan.problems[0].contains("notes/n.md"));
+}
+
+// ---- idempotence --------------------------------------------------------------------------
+
+/// Apply `plan` to the in-memory tree `tree` the way `codescout box migrate --apply` does: moves,
+/// readmes, box readmes, verb folders, rewrites.
+fn apply(tree: &mut BTreeMap<String, String>, plan: &RelayoutPlan) {
+    for (from, to) in &plan.moves {
+        let text = tree.remove(from).unwrap_or_default();
+        tree.insert(to.clone(), text);
+    }
+    for (path, text) in plan.readmes.iter().chain(&plan.box_readmes) {
+        tree.insert(path.clone(), text.clone());
+    }
+    for (from, to) in &plan.verb_dirs {
+        let below: Vec<String> = tree
+            .keys()
+            .filter(|p| p.starts_with(&format!("{from}/")))
+            .cloned()
+            .collect();
+        for p in below {
+            let text = tree.remove(&p).unwrap();
+            tree.insert(format!("{to}{}", &p[from.len()..]), text);
+        }
+    }
+    for r in &plan.rewrites {
+        tree.insert(r.path.clone(), r.text.clone());
+    }
+}
+
+/// The old collections of `tree`, as `codescout box migrate` lists them.
+fn scan_old(tree: &BTreeMap<String, String>) -> Vec<OldCollection> {
+    let mut by_dir: BTreeMap<(String, String), Vec<String>> = BTreeMap::new();
+    for path in tree.keys() {
+        let parts: Vec<&str> = path.split('/').collect();
+        if parts.len() >= 5
+            && parts[0] == "docs"
+            && parts[1] == "trackers"
+            && ["ledgers", "streams", "temp"].contains(&parts[2])
+        {
+            by_dir
+                .entry((parts[2].to_string(), parts[3].to_string()))
+                .or_default()
+                .push(path.clone());
+        }
+    }
+    by_dir
+        .into_iter()
+        .map(|((lifecycle, key), files)| {
+            let dir = format!("docs/trackers/{lifecycle}/{key}");
+            OldCollection {
+                readme: tree.get(&format!("{dir}/readme.md")).cloned(),
+                lifetime: if lifecycle == "ledgers" {
+                    Lifetime::Ledger
+                } else {
+                    Lifetime::Stream
+                },
+                key,
+                dir,
+                files,
+            }
+        })
+        .collect()
+}
+
+fn boxes_of(tree: &BTreeMap<String, String>) -> BTreeSet<String> {
+    tree.keys()
+        .filter_map(|p| {
+            let rest = p.strip_prefix("docs/boxes/")?;
+            let (b, file) = rest.split_once('/')?;
+            (file == "readme.md").then(|| b.to_string())
+        })
+        .collect()
+}
+
+fn is_sorted<T: Ord>(v: &[T]) -> bool {
+    v.windows(2).all(|w| w[0] <= w[1])
+}
+
+#[test]
+fn a_second_plan_after_the_moves_is_empty() {
+    let m = mapping(r#"{"boxes": {"quality": ["bugs"], "knowledge": ["horizon"]}}"#);
+    let mut tree = files(&[
+        ("docs/trackers/ledgers/bugs/readme.md", &readme("Bugs", "b")),
+        (
+            "docs/trackers/ledgers/bugs/2026-a.md",
+            "---\ntitle: A\nsource: docs/trackers/ledgers/bugs/2026-b.md\n---\nSee [[horizon]], docs/trackers/ledgers/bugs/2026-b.md and [b](2026-b.md).\n",
+        ),
+        ("docs/trackers/ledgers/bugs/2026-b.md", "Body of b, [[runtime]].\n"),
+        ("docs/trackers/ledgers/horizon/readme.md", &readme("Horizon", "h")),
+        ("docs/trackers/ledgers/runtime/readme.md", &readme("Runtime", "r")),
+        (
+            "docs/trackers/streams/recon/readme.md",
+            "---\r\ntitle: Recon\r\nexit_when: done\r\n---\r\nSee docs/trackers/streams/recon/x.md\r\n",
+        ),
+        ("docs/trackers/streams/recon/x.md", "x\n"),
+        ("docs/trackers/temp/flat.md", "a flat file, docs/trackers/ledgers/bugs/2026-a.md\n"),
+        (
+            ".codescout/box/scripts/bugs/find.py",
+            "\"\"\"Find. Lives in .codescout/box/scripts/bugs/find.py.\"\"\"\n",
+        ),
+        (
+            "docs/conventions/c.md",
+            "[the bug](../trackers/ledgers/bugs/2026-a.md) and .codescout/box/state/bugs/x\n",
+        ),
+        (".codescout/audit/a.jsonl", "docs/trackers/ledgers/bugs/2026-a.md\n"),
+    ]);
+    let first_input = RelayoutInput {
+        mapping: &m,
+        old: scan_old(&tree),
+        text_files: &tree.clone(),
+        existing_boxes: boxes_of(&tree),
+        reserved: reserved(),
+        today: d(TODAY),
+    };
+    let first = plan_relayout(&first_input);
+    assert_eq!(first.problems, Vec::<String>::new());
+    assert!(!first.is_empty());
+    assert_eq!(first.moves.len(), 7);
+    assert_eq!(
+        first
+            .box_readmes
+            .iter()
+            .map(|(p, _)| p.as_str())
+            .collect::<Vec<_>>(),
+        [
+            "docs/boxes/knowledge/readme.md",
+            "docs/boxes/quality/readme.md",
+            "docs/boxes/recon/readme.md",
+            "docs/boxes/runtime/readme.md",
+        ]
+    );
+    // Deterministic: every list is sorted, and a second call gives the same plan.
+    assert!(is_sorted(&first.moves));
+    assert!(is_sorted(&first.readmes));
+    assert!(is_sorted(&first.box_readmes));
+    assert!(is_sorted(&first.verb_dirs));
+    assert!(is_sorted(&first.by_hand));
+    assert!(first.rewrites.windows(2).all(|w| w[0].path <= w[1].path));
+    assert_eq!(plan_relayout(&first_input), first);
+
+    apply(&mut tree, &first);
+    assert!(tree
+        .keys()
+        .all(|p| !p.starts_with("docs/trackers/ledgers/")));
+    assert_eq!(
+        tree["docs/boxes/quality/bugs/2026-a.md"],
+        "---\ntitle: A\nsource: docs/trackers/ledgers/bugs/2026-b.md\n---\nSee [[knowledge-horizon]], docs/boxes/quality/bugs/2026-b.md and [b](2026-b.md).\n"
+    );
+    assert_eq!(
+        tree[".codescout/box/scripts/quality/bugs/find.py"],
+        "\"\"\"Find. Lives in .codescout/box/scripts/quality/bugs/find.py.\"\"\"\n"
+    );
+    assert_eq!(
+        tree["docs/boxes/recon/recon/readme.md"],
+        "---\r\ntitle: Recon\r\nlifetime: stream\r\nexit_when: done\r\n---\r\nSee docs/boxes/recon/recon/x.md\r\n"
+    );
+
+    let second = plan_relayout(&RelayoutInput {
+        mapping: &m,
+        old: scan_old(&tree),
+        text_files: &tree,
+        existing_boxes: boxes_of(&tree),
+        reserved: reserved(),
+        today: d(TODAY),
+    });
+    assert!(second.is_empty(), "{second:#?}");
+    // `skipped` says what was not read; it is no work left.
+    assert_eq!(second.skipped, [".codescout/audit/"]);
+}
