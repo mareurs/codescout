@@ -131,3 +131,21 @@ Run on 2026-11-24 with `tests/acceptance/scribe-fork/replay.mjs` (claude-plugins
 - Cost of one refusal in the acceptance runs: 0.06 to 0.13 USD. Whether `total_cost_usd` includes the fork: yes. The session's `modelUsage` equals the sum of the main agent's and the fork's tokens.
 
 **Not measured.** Precision beyond the help class: no independent label exists for the other hits. Recall for verbs that only a newer box build has. How many of the 447 calls were findings in the middle of other work, which is what the feature is for. A fork's own cost against the inline edit at realistic context sizes.
+
+## Result — message experiment
+
+Run on 2026-11-24 with `tests/acceptance/scribe-fork/experiment.sh` (claude-plugins, branch `scribe-hook`, commit `55eae17`): scenario B (close the bug the change fixes, file a defect), 8 runs per arm, interleaved, six at a time. Same harness as the earlier Results: headless `claude -p`, the debug build of this branch without the slice line, the hook loaded through `--settings`. The task prompt never names the scribe. The aggregator is `table.py`.
+
+| Arm | The hook | Forked | Task done | Defect filed | Bug closed | Box commits box-only | Fork refused | Mean cost | Mean turns |
+|---|---|---|---|---|---|---|---|---|---|
+| a | refuse once per session; the repeat exit | **0 of 8** | 8 | 8 | 8 | 8 | 0 | 0.28 USD | 18.1 |
+| b | refuse a complex verb on every call, up to 3 per session, no exit; `add` and `note` keep the single repeat exit | **8 of 8** | 8 | 8 | 8 | 8 | 0 | 0.38 USD | 20.9 |
+| c | as a, with the guide's threshold quoted in the message | **0 of 8** | 8 | 8 | 8 | 8 | 0 | 0.29 USD | 20.4 |
+
+- **The exit decides, not the words.** Arms a and c forked 0 of 16 times, and every agent repeated the call. Quoting the threshold (c) changed nothing. Arm b removes the exit for the complex verbs and every run forked.
+- **Quality held.** In all 24 runs the task finished, the defect was filed, the bug was closed and the box commits list box paths only. The scribe was never refused.
+- **Arm b costs about 0.10 USD more per run (+36%)**, with the fork's prefix re-read included in the total. One setup, 8 runs per arm; the cost is not a spread measure.
+- **How the b agents behaved.** 1 to 4 refusals per run. In Bb3 the agent was refused three times on `close` and forked only after that, so the stand-down was one refusal away. In four inspected runs the parent had finished its code before the first box call, so the fork saved no time: this scenario puts the tracker edit at the end of the task and does not test the case the feature is for (a finding in the middle of long work).
+- **Arm b on real history** (replay, 53 sessions): 139 refusals, 2.6 per session, against 53 for arms a and c. 21 sessions reach the maximum of four. The count assumes today's behavior; a fork would replace some of the refused calls.
+
+**Reading.** Arm b is the only arm that makes the agent fork. It is the design option the replay suggested, and it removes the agent's judgment for the complex verbs on purpose. What the experiment does not show is the benefit: the scenario has no work left for the parent to do while the scribe runs, so the +36% buys no saved time here. The next test is a mid-work scenario with substantial remaining work and a cost curve over parent context size. Until then, arm b is the candidate, not the decision.
