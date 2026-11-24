@@ -169,3 +169,25 @@ Run on 2026-11-24 with `tests/acceptance/scribe-fork/experiment-m.sh` (claude-pl
 - **The parent's context is not cleaner.** Main-thread box calls per run: 9.0 against 9.5 (no padding) and 11.8 against 10.2 (60k). The box output the parent read: 10.3 KB against 10.6 KB, and 13.0 KB against 11.1 KB. The reason is the moment of the trigger. Before the first write the agent has already run `box help`, read box entries and files, and loaded `get_guide('tracker-conventions')` (arm b, no padding: help 1.2, box reads 1.2, tracker files 1.5, the guide 1.0 per run), and the refused writes add attempts (3.0 to 4.8 write calls per run). The hook acts after the preparation, so the preparation stays in the parent.
 
 **Reading.** Arm b forces the delegation and the work overlaps, and the result stays correct. The two goals behind the feature are not met: a cleaner parent context, and time saved. The cost rises by 29% to 58%. The trigger at the write call is too late for the first goal. A trigger earlier in the preparation could address it: the first `box help` of a write verb, for example, which is a write intent signal. It could not use the same exit-less refusal for a read, so it would need its own test. Until a trigger measures a cleaner context or less time, arm b is not worth its cost.
+
+## Result — early trigger (arm e)
+
+Run on 2026-11-24, same scenario M, same two context sizes, 4 runs per cell (claude-plugins commit `851a353`). Arm e is arm b plus a refusal, with no exit, of the first `codescout box help <write verb>` call (and `box <key> <verb> --help`), the step that comes before the agent reads anything. `context-m.py` measures the parent's box context; the numbers for arms n and b are the ones above, and `context-m.py` reproduces them.
+
+| Cell | Forked | Correct | Code calls after the fork | Wall | Cost | Forks per run |
+|---|---|---|---|---|---|---|
+| e, no padding | 4 of 4 | 4 of 4 | 16.2 | 141 s | 1.52 USD | 2.8 |
+| b, no padding | 4 of 4 | 4 of 4 | 5.8 | 79 s | 0.49 USD | 2.0 |
+| n, no padding | 0 of 4 | 4 of 4 | none | 72 s | 0.31 USD | none |
+| e, 60k padding | 4 of 4 | 4 of 4 | 12.2 | 120 s | 2.74 USD | 2.2 |
+| b, 60k padding | 4 of 4 | 4 of 4 | 9.0 | 91 s | 1.15 USD | 1.8 |
+| n, 60k padding | 0 of 4 | 4 of 4 | none | 85 s | 0.89 USD | none |
+
+The scribe was never refused, and every run was correct.
+
+- **The earlier trigger works as a trigger.** The parent loads no `get_guide('tracker-conventions')` (0.0 per run, against 0.5 to 1.0), and its write attempts fall to 1.2 and 1.8 per run (against 4.0 and 4.2 in arm n). It makes more code calls after the fork.
+- **It does not clean the parent's context.** Box-related main-thread calls: 11.2 and 8.0 per run (arm n: 9.5 and 10.2). Box output read back: 14.1 KB and 12.6 KB (arm n: 10.6 KB and 11.1 KB). The agent that cannot read the help reads entries instead: `box read` calls rise to 5.2 and 3.0 per run (arm n: 1.8 and 1.5).
+- **It costs 3 to 5 times as much and takes about 1.4 to 2 times as long** as no hook, in this scenario.
+- **Where the cost comes from.** A fork re-reads the whole parent prefix on every one of its turns, at the same price as a parent turn. Each fork ran about 10 turns for one or two tracker operations, and arm e launched 2.2 to 2.8 forks per run. Cache-read tokens per run, forks only: 1.31M (arm e) and 0.77M (arm b) with no padding, 2.78M and 1.57M with 60k; the parent alone in arm n: 0.94M and 2.90M. Forks do not make a tracker turn cheaper than the same turn in the parent; they add a second set of turns.
+
+**Reading.** Moving the trigger earlier gives a fork every time, and it works by every measure of correctness. It is the most expensive design measured, and it does not deliver a cleaner parent context or saved time. The three designs a, b and e answer the same question differently, and none pays for itself where the tracker job is one to three operations. What no test covers: a large tracker job (a migration of many entries) in the middle of a long task, where the fork's turns would otherwise block the parent for a long time. That is the only case in which overlap could win on time. Until a measurement shows it, the scribe stays an on-request tool: the pull-only guide, invoked by the person or by an agent told to use it, with no hook.
