@@ -111,14 +111,14 @@ pub(crate) const ALLOWED_KINDS: &[&str] = &[
 /// catalog grows past tens of thousands of artifacts in long-lived
 /// servers.
 #[derive(Default)]
-struct WriteLockRegistry {
+pub(super) struct WriteLockRegistry {
     inner: parking_lot::Mutex<
         std::collections::HashMap<String, std::sync::Arc<tokio::sync::Mutex<()>>>,
     >,
 }
 
 impl WriteLockRegistry {
-    fn lock_for(&self, artifact_id: &str) -> std::sync::Arc<tokio::sync::Mutex<()>> {
+    pub(super) fn lock_for(&self, artifact_id: &str) -> std::sync::Arc<tokio::sync::Mutex<()>> {
         let mut g = self.inner.lock();
         g.entry(artifact_id.to_string())
             .or_insert_with(|| std::sync::Arc::new(tokio::sync::Mutex::new(())))
@@ -128,7 +128,7 @@ impl WriteLockRegistry {
 
 static WRITE_LOCKS: std::sync::OnceLock<WriteLockRegistry> = std::sync::OnceLock::new();
 
-fn write_locks() -> &'static WriteLockRegistry {
+pub(super) fn write_locks() -> &'static WriteLockRegistry {
     WRITE_LOCKS.get_or_init(WriteLockRegistry::default)
 }
 
@@ -317,7 +317,7 @@ fn apply_payload_to_frontmatter(
 /// timestamp millisecond would have an unpredictable relative sort order.
 /// The `Generator` increments the random portion when a same-ms collision
 /// would occur, so `id_n > id_{n-1}` always holds.
-fn next_monotonic_id() -> String {
+pub(super) fn next_monotonic_id() -> String {
     use std::cell::RefCell;
     thread_local! {
         static GENERATOR: RefCell<ulid::Generator> = const { RefCell::new(ulid::Generator::new()) };
@@ -391,7 +391,7 @@ struct TwinDocument {
     text: String,
 }
 /// How `event_create` names itself and its text in the error that follows a failed catalog write.
-const TWIN_WHAT: TwinWhat = TwinWhat {
+pub(super) const TWIN_WHAT: TwinWhat = TwinWhat {
     caller: "event_create",
     recorded: "event",
     added: "section",
@@ -455,8 +455,251 @@ fn twin_mutates_forms(
         .collect()
 }
 
+/// The refusal of `resolves_intent_event_id` on an event that is not a `verdict`: it needs no row.
+pub(super) fn refuse_resolves_on_another_kind(a: &Args) -> Result<()> {
+    if a.resolves_intent_event_id.is_some() && a.kind != "verdict" {
+        return Err(LibrarianRecoverableError::new(
+            "resolves_intent_event_id only valid on verdict events",
+        ));
+    }
+    Ok(())
+}
+
+/// The intent check of a verdict's `resolves_intent_event_id` `target`: an `intent` event that no
+/// verdict resolves yet. Reads the events of the catalog the caller holds.
+pub(super) fn refuse_unresolvable_intent(
+    cat: &crate::librarian::catalog::Catalog,
+    target: &str,
+) -> Result<()> {
+    let target_kind: Option<String> = cat
+        .conn
+        .query_row(
+            "SELECT kind FROM events WHERE id=?1",
+            rusqlite::params![target],
+            |r| r.get(0),
+        )
+        .ok();
+    match target_kind.as_deref() {
+        Some("intent") => {}
+        Some(k) => {
+            return Err(LibrarianRecoverableError::new(format!(
+                "target event {target} is kind={k}, not intent"
+            )))
+        }
+        None => {
+            return Err(LibrarianRecoverableError::new(format!(
+                "target event {target} not found"
+            )))
+        }
+    }
+    if !event_edges::incoming_by_rel(cat, target, "resolves")?.is_empty() {
+        return Err(LibrarianRecoverableError::new(format!(
+            "intent {target} already resolved"
+        )));
+    }
+    Ok(())
+}
+
+/// The rows one event writes in `event_create`'s one transaction: the event, a `supersedes` link,
+/// the source it was triggered by, and its edges (`parent`, `triggered_by`, `mutates`, `resolves`).
+pub(super) struct EventRecord {
+    event: events::EventRow,
+    link: Option<crate::librarian::catalog::links::LinkRow>,
+    source: Option<sources::SourceRow>,
+    edges: Vec<event_edges::EdgeRow>,
+}
+
+impl EventRecord {
+    /// The rows of the event `id` of `a` on the row `artifact_id`, made at `now`: `parent` its
+    /// parent event, `superseded` the row a `superseded_by` event links to, `mutates` the rows of
+    /// its `also_mutates`.
+    pub(super) fn new(
+        a: &Args,
+        artifact_id: &str,
+        id: &str,
+        now: i64,
+        parent: Option<String>,
+        superseded: Option<String>,
+        mutates: &[String],
+    ) -> Result<Self> {
+        let event = events::EventRow {
+            id: id.to_string(),
+            artifact_id: artifact_id.to_string(),
+            kind: a.kind.clone(),
+            payload: serde_json::to_string(&a.payload)?,
+            anchor_commit: a.anchor_commit.clone(),
+            head_commit: a.head_commit.clone(),
+            author: a.author.clone(),
+            created_at: now,
+        };
+        let link = superseded.map(|dst_id| crate::librarian::catalog::links::LinkRow {
+            src_id: artifact_id.to_string(),
+            dst_id,
+            rel: "supersedes".into(),
+            created_at: now,
+        });
+        let edge = |dst_event_id: Option<String>,
+                    dst_artifact_id: Option<String>,
+                    dst_source_id: Option<String>,
+                    rel: &str| event_edges::EdgeRow {
+            src_event_id: id.to_string(),
+            dst_event_id,
+            dst_artifact_id,
+            dst_source_id,
+            rel: rel.into(),
+        };
+        let mut edges = Vec::new();
+        if let Some(p) = parent {
+            edges.push(edge(Some(p), None, None, "parent"));
+        }
+        let source = a.source.as_ref().map(|s| {
+            let src_id = format!("{}:{}", s.kind, s.uri);
+            edges.push(edge(None, None, Some(src_id.clone()), "triggered_by"));
+            sources::SourceRow {
+                id: src_id,
+                uri: s.uri.clone(),
+                kind: s.kind.clone(),
+                payload: s.payload.as_ref().map(|p| p.to_string()),
+                ingested_at: now,
+            }
+        });
+        for art in mutates {
+            edges.push(edge(None, Some(art.clone()), None, "mutates"));
+        }
+        if let Some(target) = a.resolves_intent_event_id.clone() {
+            edges.push(edge(Some(target), None, None, "resolves"));
+        }
+        Ok(Self {
+            event,
+            link,
+            source,
+            edges,
+        })
+    }
+
+    /// Insert the rows inside the transaction `tx` the caller holds: the source, the link, the
+    /// event, its edges.
+    pub(super) fn insert(&self, tx: &rusqlite::Connection) -> Result<()> {
+        if let Some(s) = &self.source {
+            sources::upsert_with(tx, s)?;
+        }
+        if let Some(l) = &self.link {
+            crate::librarian::catalog::links::insert_with(tx, l)?;
+        }
+        events::insert_with(tx, &self.event)?;
+        #[cfg(test)]
+        if tests::INJECT_FAIL_AFTER_EVENT_INSERT.with(|c| {
+            let v = c.get();
+            c.set(false);
+            v
+        }) {
+            anyhow::bail!("test injection: forced failure after event insert");
+        }
+        event_edges::insert_many_in_tx(tx, &self.edges)?;
+        Ok(())
+    }
+}
+
+/// The text twin of the event `id` of `a`, made at `now`, with `parent` and the grammar forms
+/// `mutates` of its `also_mutates`.
+pub(super) fn event_text(
+    a: &Args,
+    id: &str,
+    now: i64,
+    parent: Option<String>,
+    mutates: Vec<String>,
+) -> EventText {
+    EventText {
+        id: id.to_string(),
+        kind: a.kind.clone(),
+        created_at_ms: now,
+        author: a.author.clone(),
+        anchor_commit: a.anchor_commit.clone(),
+        head_commit: a.head_commit.clone(),
+        parent,
+        resolves: a.resolves_intent_event_id.clone(),
+        source: a.source.as_ref().map(|s| EventSource {
+            kind: s.kind.clone(),
+            uri: s.uri.clone(),
+            payload: s.payload.clone(),
+        }),
+        mutates,
+        payload: a.payload.clone(),
+    }
+}
+
+/// The refusal of a text twin `splice_event` cannot add to the document.
+pub(super) fn splice_refusal(e: anyhow::Error) -> anyhow::Error {
+    LibrarianRecoverableError::new(format!(
+        "event_create: the event could not be added to the document, so nothing was recorded: \
+         {e:#}"
+    ))
+}
+
+/// A `note`'s text as an observation of the row `artifact_id`, best effort, on the catalog the
+/// caller holds.
+pub(super) fn observe(
+    cat: &crate::librarian::catalog::Catalog,
+    a: &Args,
+    artifact_id: &str,
+    now: i64,
+) {
+    if a.kind == "note" {
+        if let Some(text) = a.payload.get("text").and_then(|v| v.as_str()) {
+            let obs = crate::librarian::catalog::observations::ObservationRow {
+                id: None,
+                artifact_id: artifact_id.to_string(),
+                text: text.to_string(),
+                source: a.author.clone(),
+                created_at: now,
+            };
+            let _ = crate::librarian::catalog::observations::insert(cat, &obs);
+        }
+    }
+}
+
+/// The answer of `event_create`, on either arm.
+pub(super) fn answer(a: &Args, id: &str, parent: Option<String>, text_twin: String) -> Value {
+    json!({
+        "event_id": id,
+        "parent_event_id": parent,
+        "anchor_commit": a.anchor_commit,
+        "head_commit": a.head_commit,
+        "text_twin": text_twin,
+    })
+}
+
 pub async fn call(ctx: &ToolContext, args: Value) -> Result<Value> {
-    let a = parse_args(args)?;
+    let a = parse_args(args.clone())?;
+
+    // E6b (R10, R17, R26): with the write gate open, `artifact_id` and the nested refs are the text
+    // the caller typed (the door left them) and the checkout's derived index names each document; a
+    // refusal there is the answer. Only a document the index does not hold (a hex id only the old
+    // catalog holds) comes back here for the old arm.
+    if let Some(project) = super::derived_writes_open(ctx)? {
+        if let Some(out) = super::event_create_derived::call(ctx, project, &a).await? {
+            return Ok(out);
+        }
+    }
+    // The old arm resolves its own refs (R26) in a context that reads the derived index, the only
+    // one whose door can leave them as typed: a hex id is only trimmed, so an id the door resolved is
+    // unchanged, and a key that reached here unresolved (the gate closed since the door) gets the old
+    // resolver's answer. Any other context's door resolved them, and a direct caller's text is used
+    // as given, as before.
+    let a = if matches!(super::derived_checkout(ctx), Ok(Some(_))) {
+        let mut args = args;
+        super::doc_ref::resolve_event_fields(ctx, &mut args)?;
+        let mut a = parse_args(args)?;
+        a.artifact_id = super::doc_ref::resolve_one(
+            ctx,
+            "id",
+            &a.artifact_id,
+            crate::librarian::catalog::cite_text::KeyUse::Write,
+        )?;
+        a
+    } else {
+        a
+    };
 
     let a = {
         let mut cat = ctx.catalog.lock();
@@ -467,38 +710,8 @@ pub async fn call(ctx: &ToolContext, args: Value) -> Result<Value> {
     let _write_guard = write_locks().lock_for(&a.artifact_id).lock_owned().await;
 
     if let Some(ref target) = a.resolves_intent_event_id {
-        if a.kind != "verdict" {
-            return Err(LibrarianRecoverableError::new(
-                "resolves_intent_event_id only valid on verdict events",
-            ));
-        }
-        let cat = ctx.catalog.lock();
-        let target_kind: Option<String> = cat
-            .conn
-            .query_row(
-                "SELECT kind FROM events WHERE id=?1",
-                rusqlite::params![target],
-                |r| r.get(0),
-            )
-            .ok();
-        match target_kind.as_deref() {
-            Some("intent") => {}
-            Some(k) => {
-                return Err(LibrarianRecoverableError::new(format!(
-                    "target event {target} is kind={k}, not intent"
-                )))
-            }
-            None => {
-                return Err(LibrarianRecoverableError::new(format!(
-                    "target event {target} not found"
-                )))
-            }
-        }
-        if !event_edges::incoming_by_rel(&cat, target, "resolves")?.is_empty() {
-            return Err(LibrarianRecoverableError::new(format!(
-                "intent {target} already resolved"
-            )));
-        }
+        refuse_resolves_on_another_kind(&a)?;
+        refuse_unresolvable_intent(&ctx.catalog.lock(), target)?;
     }
 
     let now = chrono::Utc::now().timestamp_millis();
@@ -516,19 +729,7 @@ pub async fn call(ctx: &ToolContext, args: Value) -> Result<Value> {
         apply_payload_to_frontmatter(ctx, &a.artifact_id, &a.kind, &a.payload)?;
     }
 
-    let payload_str = serde_json::to_string(&a.payload)?;
-    let event_row = events::EventRow {
-        id: id.clone(),
-        artifact_id: a.artifact_id.clone(),
-        kind: a.kind.clone(),
-        payload: payload_str,
-        anchor_commit: a.anchor_commit.clone(),
-        head_commit: a.head_commit.clone(),
-        author: a.author.clone(),
-        created_at: now,
-    };
-
-    let supersedes_link = if a.kind == "superseded_by" {
+    let superseded = if a.kind == "superseded_by" {
         let target_id = a
             .payload
             .get("target_artifact_id")
@@ -536,87 +737,26 @@ pub async fn call(ctx: &ToolContext, args: Value) -> Result<Value> {
             .ok_or_else(|| {
                 LibrarianRecoverableError::new("superseded_by.target_artifact_id required")
             })?;
-        Some(crate::librarian::catalog::links::LinkRow {
-            src_id: a.artifact_id.clone(),
-            dst_id: target_id.into(),
-            rel: "supersedes".into(),
-            created_at: now,
-        })
+        Some(target_id.to_string())
     } else {
         None
     };
-
-    let mut edges: Vec<event_edges::EdgeRow> = Vec::new();
-
-    if let Some(p) = parent_id.clone() {
-        edges.push(event_edges::EdgeRow {
-            src_event_id: id.clone(),
-            dst_event_id: Some(p),
-            dst_artifact_id: None,
-            dst_source_id: None,
-            rel: "parent".into(),
-        });
-    }
-
-    let source_row = a.source.as_ref().map(|s| {
-        let src_id = format!("{}:{}", s.kind, s.uri);
-        edges.push(event_edges::EdgeRow {
-            src_event_id: id.clone(),
-            dst_event_id: None,
-            dst_artifact_id: None,
-            dst_source_id: Some(src_id.clone()),
-            rel: "triggered_by".into(),
-        });
-        sources::SourceRow {
-            id: src_id,
-            uri: s.uri.clone(),
-            kind: s.kind.clone(),
-            payload: s.payload.as_ref().map(|p| p.to_string()),
-            ingested_at: now,
-        }
-    });
-
     let mutates_ids: Vec<String> = a.also_mutates.clone().unwrap_or_default();
-    for art in mutates_ids.iter().cloned() {
-        edges.push(event_edges::EdgeRow {
-            src_event_id: id.clone(),
-            dst_event_id: None,
-            dst_artifact_id: Some(art),
-            dst_source_id: None,
-            rel: "mutates".into(),
-        });
-    }
-
-    if let Some(target) = a.resolves_intent_event_id.clone() {
-        edges.push(event_edges::EdgeRow {
-            src_event_id: id.clone(),
-            dst_event_id: Some(target),
-            dst_artifact_id: None,
-            dst_source_id: None,
-            rel: "resolves".into(),
-        });
-    }
+    let record = EventRecord::new(
+        &a,
+        &a.artifact_id,
+        &id,
+        now,
+        parent_id.clone(),
+        superseded,
+        &mutates_ids,
+    )?;
 
     let text_twin: String;
     {
         let cat = ctx.catalog.lock();
         let tx = cat.conn.unchecked_transaction()?;
-        if let Some(s) = &source_row {
-            sources::upsert_with(&tx, s)?;
-        }
-        if let Some(l) = &supersedes_link {
-            crate::librarian::catalog::links::insert_with(&tx, l)?;
-        }
-        events::insert_with(&tx, &event_row)?;
-        #[cfg(test)]
-        if tests::INJECT_FAIL_AFTER_EVENT_INSERT.with(|c| {
-            let v = c.get();
-            c.set(false);
-            v
-        }) {
-            anyhow::bail!("test injection: forced failure after event insert");
-        }
-        event_edges::insert_many_in_tx(&tx, &edges)?;
+        record.insert(&tx)?;
 
         // The text twin: the file is written before the commit, inside the same lock, and put
         // back when the commit fails. A rule that does not apply skips the twin and keeps the
@@ -628,29 +768,8 @@ pub async fn call(ctx: &ToolContext, args: Value) -> Result<Value> {
             Ok(doc) => match twin_mutates_forms(&cat, &doc.path, &mutates_ids) {
                 Err(reason) => text_twin = format!("skipped: {reason}"),
                 Ok(mutates) => {
-                    let event_text = EventText {
-                        id: id.clone(),
-                        kind: a.kind.clone(),
-                        created_at_ms: now,
-                        author: a.author.clone(),
-                        anchor_commit: a.anchor_commit.clone(),
-                        head_commit: a.head_commit.clone(),
-                        parent: parent_id.clone(),
-                        resolves: a.resolves_intent_event_id.clone(),
-                        source: a.source.as_ref().map(|s| EventSource {
-                            kind: s.kind.clone(),
-                            uri: s.uri.clone(),
-                            payload: s.payload.clone(),
-                        }),
-                        mutates,
-                        payload: a.payload.clone(),
-                    };
-                    let written = splice_event(&doc.text, &event_text).map_err(|e| {
-                        LibrarianRecoverableError::new(format!(
-                            "event_create: the event could not be added to the document, so \
-                             nothing was recorded: {e:#}"
-                        ))
-                    })?;
+                    let event_text = event_text(&a, &id, now, parent_id.clone(), mutates);
+                    let written = splice_event(&doc.text, &event_text).map_err(splice_refusal)?;
                     let label = crate::librarian::catalog::dual_write::document_label(&doc.path);
                     crate::librarian::util::write_catalogued_file(
                         &super::managed_roots(ctx),
@@ -695,27 +814,10 @@ pub async fn call(ctx: &ToolContext, args: Value) -> Result<Value> {
             });
         }
 
-        if a.kind == "note" {
-            if let Some(text) = a.payload.get("text").and_then(|v| v.as_str()) {
-                let obs = crate::librarian::catalog::observations::ObservationRow {
-                    id: None,
-                    artifact_id: a.artifact_id.clone(),
-                    text: text.to_string(),
-                    source: a.author.clone(),
-                    created_at: now,
-                };
-                let _ = crate::librarian::catalog::observations::insert(&cat, &obs);
-            }
-        }
+        observe(&cat, &a, &a.artifact_id, now);
     }
 
-    Ok(json!({
-        "event_id": id,
-        "parent_event_id": parent_id,
-        "anchor_commit": a.anchor_commit,
-        "head_commit": a.head_commit,
-        "text_twin": text_twin,
-    }))
+    Ok(answer(&a, &id, parent_id, text_twin))
 }
 
 #[cfg(test)]

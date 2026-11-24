@@ -1502,6 +1502,24 @@ fn prepare_file_edit(
     })
 }
 
+/// The frontmatter fields [`write_field_to_frontmatter`] and [`write_field_to_file`] write.
+const WRITABLE_FIELDS: &[&str] = &["status", "title", "topic", "time_scope"];
+
+/// Set the [`WRITABLE_FIELDS`] member `field` of `fm` to `value` when it is a string; any other
+/// value leaves the field as it was.
+fn set_field(fm: &mut crate::librarian::frontmatter::Frontmatter, field: &str, value: &Value) {
+    let Some(s) = value.as_str() else {
+        return;
+    };
+    match field {
+        "status" => fm.status = Some(s.into()),
+        "title" => fm.title = Some(s.into()),
+        "topic" => fm.topic = Some(s.into()),
+        "time_scope" => fm.time_scope = Some(s.into()),
+        _ => unreachable!("guarded by the WRITABLE_FIELDS check"),
+    }
+}
+
 /// Write a single named frontmatter field to the artifact's file on disk.
 ///
 /// Supported field names: `"status"`, `"title"`, `"topic"`, `"time_scope"`.
@@ -1515,12 +1533,11 @@ pub(crate) fn write_field_to_frontmatter(
     field: &str,
     value: &Value,
 ) -> Result<()> {
-    const WRITABLE: &[&str] = &["status", "title", "topic", "time_scope"];
-    if !WRITABLE.contains(&field) {
+    if !WRITABLE_FIELDS.contains(&field) {
         return Err(
             crate::librarian::tools::LibrarianRecoverableError::with_hint(
                 format!("frontmatter field `{field}` is not writable"),
-                format!("writable scalar fields: {}", WRITABLE.join(", ")),
+                format!("writable scalar fields: {}", WRITABLE_FIELDS.join(", ")),
             ),
         );
     }
@@ -1548,38 +1565,133 @@ pub(crate) fn write_field_to_frontmatter(
                 )
             }
         })?;
-    let new_content = crate::librarian::frontmatter::rewrite_frontmatter_normalizing(
-        &original,
-        |fm| match field {
-            "status" => {
-                if let Some(s) = value.as_str() {
-                    fm.status = Some(s.into());
-                }
-            }
-            "title" => {
-                if let Some(s) = value.as_str() {
-                    fm.title = Some(s.into());
-                }
-            }
-            "topic" => {
-                if let Some(s) = value.as_str() {
-                    fm.topic = Some(s.into());
-                }
-            }
-            "time_scope" => {
-                if let Some(s) = value.as_str() {
-                    fm.time_scope = Some(s.into());
-                }
-            }
-            _ => unreachable!("guarded by WRITABLE check above"),
-        },
-    )?;
+    let new_content =
+        crate::librarian::frontmatter::rewrite_frontmatter_normalizing(&original, |fm| {
+            set_field(fm, field, value)
+        })?;
     // Same refusal as `call`'s, through the same door: this is the writer behind `status_change`
     // and `field_patch` events (`event_create`) and `doc(link)`, which record their event only
     // after this returns.
     crate::librarian::util::write_catalogued_file(&super::managed_roots(ctx), &full, &new_content)?;
     Ok(())
 }
+
+/// The refusals of a write of the frontmatter `field` to the document at `abs_path` (`rel_path`
+/// below its git root) that need neither a row nor the file's text: a lifecycle entry's `status`,
+/// `title`, `tags` or a reserved name, which `doc(action="update")` alone writes (judged by the
+/// path, so an entry with no row is refused too), then a field the writer cannot write. Takes no
+/// lock. [`write_field_to_file`] runs it first; the derived `event_create` runs it before any row
+/// or file is written.
+pub(crate) fn refuse_field_write(
+    ctx: &ToolContext,
+    abs_path: &std::path::Path,
+    rel_path: &str,
+    field: &str,
+) -> Result<()> {
+    let names_entry_field = matches!(field, "status" | "title" | "tags")
+        || crate::librarian::lifecycle::write::is_reserved_name(field);
+    if names_entry_field && super::places_as_entry(ctx, abs_path)? {
+        return Err(super::entry_status_refusal(
+            "use doc(action=\"update\", patch={\"status\": \"<word>\"}) to change an entry's status",
+        ));
+    }
+    if !WRITABLE_FIELDS.contains(&field) {
+        return Err(
+            crate::librarian::tools::LibrarianRecoverableError::with_hint(
+                format!("frontmatter field `{field}` of `{rel_path}` is not writable"),
+                format!("writable scalar fields: {}", WRITABLE_FIELDS.join(", ")),
+            ),
+        );
+    }
+    Ok(())
+}
+
+/// Write the frontmatter `field` of the document at `abs_path` (`rel_path` below its git root)
+/// with no catalog lock held: the writer of the derived arm, beside
+/// [`write_field_to_frontmatter`], which finds the file through the old catalog's row.
+///
+/// [`refuse_field_write`] first. `None` when the field holds `value` already (nothing is
+/// written); otherwise the bytes written and the bytes they replaced, so a failed catalog write
+/// can put the file back ([`TwinWrite::undo`]). Every refusal names the document by `rel_path`,
+/// never by its absolute path.
+///
+/// [`TwinWrite::undo`]: crate::librarian::catalog::dual_write::TwinWrite::undo
+pub(crate) fn write_field_to_file(
+    ctx: &ToolContext,
+    abs_path: &std::path::Path,
+    rel_path: &str,
+    field: &str,
+    value: &Value,
+) -> Result<Option<crate::librarian::catalog::dual_write::TwinWrite>> {
+    use crate::librarian::catalog::dual_write::{without_path, TwinWrite};
+    use crate::librarian::read_door::{ReadDoor, ReadError};
+    use crate::librarian::tools::LibrarianRecoverableError;
+
+    refuse_field_write(ctx, abs_path, rel_path, field)?;
+    let shown = format!("`{rel_path}`");
+    let original = ReadDoor::new(super::managed_roots(ctx))
+        .text_for_write(abs_path)
+        .map_err(|err| match err {
+            ReadError::Refused(r) => match r.downcast::<LibrarianRecoverableError>() {
+                Ok(r) => anyhow::Error::new(LibrarianRecoverableError {
+                    message: without_path(&r.message, abs_path, &shown),
+                    hint: r.hint.map(|h| without_path(&h, abs_path, &shown)),
+                }),
+                Err(r) => anyhow::anyhow!(without_path(&format!("{r:#}"), abs_path, &shown)),
+            },
+            ReadError::Io(e) if e.kind() == std::io::ErrorKind::NotFound => {
+                LibrarianRecoverableError::with_hint(
+                    format!("the file of {shown} is not on disk"),
+                    "the file may have been deleted or moved outside of librarian",
+                )
+            }
+            ReadError::Io(e) => LibrarianRecoverableError::with_hint(
+                format!(
+                    "failed to read {shown}: {}",
+                    without_path(&e.to_string(), abs_path, &shown)
+                ),
+                "check file permissions",
+            ),
+        })?;
+    let current = crate::librarian::frontmatter::parse(&original)
+        .ok()
+        .and_then(|(fm, _)| fm)
+        .and_then(|fm| match field {
+            "status" => fm.status,
+            "title" => fm.title,
+            "topic" => fm.topic,
+            "time_scope" => fm.time_scope,
+            _ => None,
+        });
+    if value.as_str().is_some() && current.as_deref() == value.as_str() {
+        return Ok(None);
+    }
+    let written = crate::librarian::frontmatter::rewrite_frontmatter_normalizing(&original, |fm| {
+        set_field(fm, field, value)
+    })
+    .map_err(|e| {
+        LibrarianRecoverableError::new(format!(
+            "cannot rewrite the frontmatter of {shown}: {}",
+            without_path(&format!("{e:#}"), abs_path, &shown)
+        ))
+    })?;
+    if written == original {
+        return Ok(None);
+    }
+    crate::librarian::util::write_catalogued_file(&super::managed_roots(ctx), abs_path, &written)
+        .map_err(|e| {
+        LibrarianRecoverableError::new(format!(
+            "cannot write {shown}: {}",
+            without_path(&format!("{e:#}"), abs_path, &shown)
+        ))
+    })?;
+    Ok(Some(TwinWrite {
+        path: abs_path.to_path_buf(),
+        original,
+        written,
+    }))
+}
+
 fn trim_history(body: &str, cap: usize) -> String {
     use std::sync::LazyLock;
     static RE: LazyLock<regex::Regex> =
@@ -1637,6 +1749,111 @@ mod tests {
         assert!(content.contains("title: New"), "file should have new title");
         let row = artifact::get(&ctx.catalog.lock(), &id).unwrap().unwrap();
         assert_eq!(row.title.as_deref(), Some("New"));
+    }
+
+    /// E6b Task 10: `write_field_to_file` refuses naming the document by `rel_path` and never by
+    /// its absolute path (a field it cannot write, a missing file, a write that fails), refuses an
+    /// entry's status with today's words though no row exists, writes nothing when the field holds
+    /// the value already, and otherwise writes the file and hands back what it replaced.
+    #[test]
+    fn write_field_to_file_refusals_name_rel_path() {
+        const REL: &str = "docs/plan.md";
+        const ENTRY: &str = "docs/trackers/ledgers/bugs/2026-01-01-broken.md";
+        let text = "---\nkind: spec\ntitle: Plan\nstatus: draft\n---\n\n# Plan\n";
+        let tmp = TempDir::new().unwrap();
+        let root = std::fs::canonicalize(tmp.path()).unwrap();
+        for rel in [REL, ENTRY] {
+            std::fs::create_dir_all(root.join(rel).parent().unwrap()).unwrap();
+            std::fs::write(root.join(rel), text).unwrap();
+        }
+        let ctx = mk_ctx(root.clone());
+        let path = root.join(REL);
+        let status = |to: &str| Value::String(to.to_string());
+        let msg = |r: Result<Option<crate::librarian::catalog::dual_write::TwinWrite>>| {
+            format!("{:#}", r.err().expect("refused"))
+        };
+
+        let mut texts = vec![
+            msg(write_field_to_file(
+                &ctx,
+                &path,
+                REL,
+                "owners",
+                &status("me"),
+            )),
+            msg(write_field_to_file(
+                &ctx,
+                &root.join("docs/gone.md"),
+                "docs/gone.md",
+                "status",
+                &status("active"),
+            )),
+        ];
+        assert!(
+            texts[0].contains("`owners`") && texts[0].contains(REL),
+            "{}",
+            texts[0]
+        );
+        assert!(texts[1].contains("`docs/gone.md`"), "{}", texts[1]);
+        for field in ["status", "title", "tags"] {
+            let entry = msg(write_field_to_file(
+                &ctx,
+                &root.join(ENTRY),
+                ENTRY,
+                field,
+                &status("x"),
+            ));
+            assert!(
+                entry.contains("an entry's status is written by doc(action=\"update\")"),
+                "{field}: {entry}"
+            );
+            texts.push(entry);
+        }
+        assert_eq!(std::fs::read_to_string(root.join(ENTRY)).unwrap(), text);
+
+        assert!(
+            write_field_to_file(&ctx, &path, REL, "status", &status("draft"))
+                .unwrap()
+                .is_none(),
+            "the field holds the value: nothing written"
+        );
+        assert_eq!(std::fs::read_to_string(&path).unwrap(), text);
+
+        let mut perms = std::fs::metadata(&path).unwrap().permissions();
+        perms.set_readonly(true);
+        std::fs::set_permissions(&path, perms.clone()).unwrap();
+        if std::fs::OpenOptions::new().write(true).open(&path).is_err() {
+            let failed = msg(write_field_to_file(
+                &ctx,
+                &path,
+                REL,
+                "status",
+                &status("active"),
+            ));
+            assert!(failed.contains(&format!("`{REL}`")), "{failed}");
+            texts.push(failed);
+        } else {
+            eprintln!("the failed-write case skipped: a read-only file does not bind this user");
+        }
+        #[allow(clippy::permissions_set_readonly_false)]
+        perms.set_readonly(false);
+        std::fs::set_permissions(&path, perms).unwrap();
+
+        let written = write_field_to_file(&ctx, &path, REL, "status", &status("active"))
+            .unwrap()
+            .expect("written");
+        assert_eq!(written.original, text);
+        assert!(written.written.contains("status: active"));
+        assert_eq!(std::fs::read_to_string(&path).unwrap(), written.written);
+
+        for t in &texts {
+            for spelled in [
+                root.display().to_string(),
+                crate::util::fs::to_forward_slash(&root),
+            ] {
+                assert!(!t.contains(&spelled), "names a path: {t}");
+            }
+        }
     }
 
     /// `tests/issue_frontmatter.rs` refuses a bug whose `opened` is not `YYYY-MM-DD`. `create` now
