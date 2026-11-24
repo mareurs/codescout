@@ -1,9 +1,7 @@
 //! Section-grain index over the compiled-in guide corpus.
 //!
-//! Delivery used to be all-or-nothing: `relevant_guide_topic` returned a topic
-//! NAME and `topic_body` a whole file. Measured 2026-08-27 over 81 injections,
-//! 66.7% went unused and 94% of `librarian`'s bytes were never touched. This
-//! module makes the section the unit.
+//! The section, not the whole guide file, is the unit of delivery: a call
+//! receives the sections that declare its shape, not every byte of the topic.
 
 use serde_json::Value;
 
@@ -20,16 +18,14 @@ pub struct RawSection {
 /// Split a guide into `(preamble, sections)`.
 ///
 /// Fence-aware: a `##` line inside a fenced block is content, not a heading.
-/// This is not defensive coding — the guides teach this very syntax by example,
-/// and three separate measurements taken while designing this feature were wrong
-/// because a naive `^## ` split matched a fence line in `tracker-conventions`,
-/// inflating its section count and mis-splitting a 17,378 B section.
+/// The guides teach this very syntax by example, so a naive `^## ` split
+/// matches fence lines and mis-splits their sections.
 ///
 /// The fence tracker remembers which delimiter opened it: per CommonMark, a
 /// closing fence must reuse the opener's character (``` ` ``` or `~`) and be at
 /// least as long. A plain toggle-on-any-fence-line bool desyncs on a nested
 /// 4-backtick block wrapping a ``` example, or a `~~~` line appearing as content
-/// inside a ``` block — do not simplify this back to a `bool`.
+/// inside a ``` block — do not simplify this to a `bool`.
 pub fn split_sections(src: &'static str) -> (&'static str, Vec<RawSection>) {
     /// Leading run of a single fence character (`` ` `` or `~`) at the start of
     /// a trimmed line, if it is at least 3 long — i.e. a valid CommonMark fence
@@ -85,10 +81,9 @@ pub fn split_sections(src: &'static str) -> (&'static str, Vec<RawSection>) {
     for (i, (start, level, heading)) in starts.iter().enumerate() {
         // End at the VERY NEXT heading of any level, so a parent EXCLUDES its
         // `###` children and `preamble + every section` partitions the file
-        // exactly. "Parent swallows its children" was considered and is wrong:
-        // declaring a child would then re-send bytes the parent already carries,
-        // and `###` decomposition — the entire remedy for an over-cap section —
-        // would buy nothing.
+        // exactly. A parent that swallowed its children would re-send bytes
+        // when a child is declared, and `###` decomposition — the remedy for
+        // an over-cap section — would buy nothing.
         let end = starts.get(i + 1).map(|(s, _, _)| *s).unwrap_or(src.len());
         sections.push(RawSection {
             heading: heading.clone(),
@@ -238,7 +233,7 @@ pub fn parse_declarations(body: &str) -> Result<(Vec<Shape>, Vec<String>), Strin
             // commas (e.g. "docs/trackers/ — Backing Store, Not a Docs Folder"),
             // so one `requires:` line names exactly one heading. Multiple
             // requirements are multiple `<!-- requires: ... -->` lines, each
-            // appended by this same loop — `GuideSection::requires` is already a
+            // appended by this same loop — `GuideSection::requires` is a
             // `Vec` for that reason.
             let h = rest.trim();
             if h.is_empty() {
@@ -250,10 +245,7 @@ pub fn parse_declarations(body: &str) -> Result<(Vec<Shape>, Vec<String>), Strin
             // `require:` instead of `requires:`, etc.) must not silently parse
             // to nothing — that would make the section stop being delivered
             // with no signal anywhere, exactly the failure Gate 1's "malformed
-            // declarations are loud" contract exists to rule out. Gate 5 was
-            // meant to be the backstop for an orphaned section, but it did not
-            // actually discriminate before the `child_declares` fix, so a
-            // typo here had no gate catching it at all.
+            // declarations are loud" contract exists to rule out.
             return Err(format!(
                 "unrecognised declaration comment `{inner}` — did you mean `serves:` \
                  or `requires:`?"
@@ -267,8 +259,7 @@ pub fn parse_declarations(body: &str) -> Result<(Vec<Shape>, Vec<String>), Strin
 ///
 /// Bytes, not characters — these guides are dense with multi-byte em-dashes and
 /// arrows, so `chars().count()` would silently under-report. 2,500 B sits just
-/// above `librarian`'s natural p90 section, so most of the corpus already
-/// complies: only 6 of 67 sections corpus-wide exceed it.
+/// above `librarian`'s natural p90 section, so most of the corpus complies.
 // cap-class: NOT_A_CAP — authoring ceiling asserted by a test; no runtime path truncates a section that exceeds it
 pub const MAX_DECLARED_SECTION_BYTES: usize = 2500;
 
@@ -362,22 +353,19 @@ impl GuideIndex {
     /// The topic owning a section that DECLARES this call's shape, if any.
     ///
     /// Corpus-wide, unlike `match_sections`, which is *told* its topic. That
-    /// difference is the point: it lets a `serves:` declaration compete with a
-    /// tool's own result-based topic heuristic instead of sitting unreachable
-    /// behind it. `librarian.md` § *doctor repairs* declares `librarian.doctor`,
-    /// but every `doctor` scan of a real catalog names tracker paths, so
-    /// `LibrarianAdapter::relevant_guide_topic` sent `tracker-conventions` —
-    /// whole, 26x the size of the displaced section — and the section could not
-    /// be delivered at all. See
-    /// `docs/issues/archive/2026-08-31-a-served-section-can-be-unreachable-via-topic-routing.md`.
+    /// lets a `serves:` declaration compete with a tool's own result-based
+    /// topic heuristic instead of sitting unreachable behind it: `librarian.md`
+    /// § *doctor repairs* declares `librarian.doctor`, while every `doctor` scan
+    /// of a real catalog names tracker paths and so routes
+    /// `LibrarianAdapter::relevant_guide_topic` to `tracker-conventions`.
     ///
     /// Returning a topic here does NOT mean it wins. The caller tries the
     /// tool's own result-based topic FIRST and only falls through to this one
     /// when that ships nothing — because the result heuristic encodes what the
     /// call touched, which an unqualified `serves:` shape cannot express. See
-    /// `Tool::call_content` for the two fixes an outright victory would revert.
+    /// `Tool::call_content`.
     ///
-    /// **Only tools implementing `selector_key` are reachable here at all.** The
+    /// **Only tools implementing `selector_key` are reachable here.** The
     /// trait default is `None` and `Shape::matches` refuses to match on `None`
     /// — deliberately, per its own doc comment — so this cannot hijack the
     /// topic of a tool that never opted into selectors.
@@ -390,12 +378,11 @@ impl GuideIndex {
     /// Guarantee relied on by the caller: if this returns `Some(t)`, then
     /// `match_sections(t, sel, result)` is non-empty — it selects `t` *by* a
     /// section matching, and `match_sections` only ever adds the `requires:`
-    /// closure on top. So a declaring candidate can never take the preamble
-    /// path — which spares it that path's `insert`-then-return-empty, but does
-    /// NOT make trying it side-effect free. See `Tool::call_content`, which
-    /// carries the correction: `GuideLedger::insert` refreshes and persists on
-    /// repeats, so a fallthrough onto a topic whose sections are all spent still
-    /// pays stamp refreshes and disk writes for zero delivered bytes.
+    /// closure on top. So a declaring candidate never takes the preamble path.
+    /// Trying it is still not side-effect free: `GuideLedger::insert` refreshes
+    /// and persists on repeats, so a fallthrough onto a topic whose sections are
+    /// all spent pays stamp refreshes and disk writes for zero delivered bytes
+    /// (see `Tool::call_content`).
     pub fn topic_declaring(&self, sel: Option<&str>, result: &Value) -> Option<&'static str> {
         self.topics.iter().find_map(|(topic, entry)| {
             entry
@@ -477,8 +464,7 @@ impl GuideIndex {
 }
 
 /// Build a one-topic index from a literal guide body, for tests that need
-/// declarations the real corpus does not carry yet (nothing declares before
-/// Task 6).
+/// declarations the real corpus does not carry.
 #[cfg(test)]
 impl GuideIndex {
     pub fn from_str_for_test(topic: &'static str, src: &'static str) -> Self {
@@ -503,36 +489,19 @@ pub static GUIDE_INDEX: std::sync::LazyLock<GuideIndex> = std::sync::LazyLock::n
 /// A `serves: librarian.doctor` declaration in `librarian.md` matches the
 /// selector a doctor call carries.
 ///
-/// **Read the name literally: this pins the DECLARATION, not delivery.** It was
-/// first written as `..._is_reachable_from_a_doctor_call`, to verify that moving
-/// the `fix=` repair modes out of the tool schema left them reachable. It passed
-/// — while the modes were, in fact, unreachable in production.
-///
-/// The gap is one layer up: `LibrarianAdapter::relevant_guide_topic` picks the
-/// topic from the RESULT's content, and `names_tracker_path` scans `path` inside
-/// the `violations` array, so a real doctor scan routes to `tracker-conventions`
-/// and never consulted `librarian`'s sections at all. Measured 2026-08-31: 128 of
-/// 138 violations named `docs/trackers/` or `docs/issues/`.
-///
-/// **Partly closed the same day** by the fallthrough in `Tool::call_content`:
-/// once `tracker-conventions` has been spent for the session, a later librarian
-/// call falls through to the topic whose section declares its shape, so
-/// § *doctor repairs* is reachable — pinned end-to-end by
+/// **Read the name literally: this pins the DECLARATION, not delivery.**
+/// `LibrarianAdapter::relevant_guide_topic` picks the topic from the RESULT's
+/// content, and `names_tracker_path` scans `path` inside the `violations` array,
+/// so the first tracker-path-naming doctor call of a session routes to
+/// `tracker-conventions`, deliberately. Later calls fall through to the topic
+/// whose section declares their shape, so § *doctor repairs* is reachable —
+/// pinned end-to-end by
 /// `guide_hint_tests::a_declared_section_still_arrives_once_the_content_topic_is_spent`.
-/// Only partly: the FIRST tracker-path-naming call of a session still routes
-/// away, deliberately (that route closed `32736ca0`). So this test still does not
-/// measure delivery, and the `fix=` modes still belong in the schema.
+/// Because the first call still routes away, the `fix=` modes stay in the schema.
 ///
-/// So it answered "does the shape match?" when the question that mattered was
-/// "does the router send a doctor result to this topic?" — an adjacent
-/// proposition, faithfully measured (`reconnaissance-patterns:R-136`). The
-/// schema text was restored rather than left resting on this; see
-/// `docs/issues/archive/2026-08-31-a-served-section-can-be-unreachable-via-topic-routing.md`.
-///
-/// Kept, renamed to what it actually proves, because the declaration is still
-/// worth pinning: a blank line between the heading and its `<!-- serves: -->`
-/// yields a section that parses fine, declares nothing, and is never delivered,
-/// with every other test green.
+/// The declaration is worth pinning: a blank line between the heading and its
+/// `<!-- serves: -->` yields a section that parses fine, declares nothing, and
+/// is never delivered, with every other test green.
 ///
 /// Mutation that must kill this: change the declaration to `librarian.reindex`,
 /// or move the comment below the first blank line.
@@ -655,9 +624,8 @@ n body
     fn no_topic_has_duplicate_section_headings() {
         // `guide_blocks_for`'s `if emitted.insert(key)` (types.rs) means a second
         // section sharing an earlier one's `ledger_key` (heading-derived) is
-        // dropped permanently for the session — silent under-delivery, not the
-        // "fail-safe over-delivery" an earlier ruling assumed. Zero duplicates
-        // in the corpus today; this pins that down.
+        // dropped permanently for the session — silent under-delivery, not a
+        // fail-safe over-delivery.
         let idx = GuideIndex::try_build().unwrap();
         for topic in crate::prompts::GUIDE_TOPICS {
             let Some(entry) = idx.topic(topic) else {
@@ -688,7 +656,7 @@ n body
     ///
     /// Two shapes that BOTH carry a predicate stay ambiguous: their needles may
     /// nest, and nothing here compares needles. Two that BOTH omit one stay
-    /// ambiguous too — that is the case this test was written for.
+    /// ambiguous too.
     fn ambiguous_across_topics(a: &Shape, b: &Shape) -> bool {
         let overlaps =
             a.tool == b.tool && (a.action.is_none() || b.action.is_none() || a.action == b.action);
@@ -705,8 +673,7 @@ n body
         //
         // Live, not vacuous: `librarian.md` and `progressive-disclosure.md` both declare
         // `serves:`, and the test checks their shapes against each other. The only pairs it
-        // tolerates are the path-qualified narrowings `ambiguous_across_topics` documents. See
-        // `docs/issues/archive/2026-08-31-a-served-section-can-be-unreachable-via-topic-routing.md`.
+        // tolerates are the path-qualified narrowings `ambiguous_across_topics` documents.
         let idx = GuideIndex::try_build().unwrap();
         let mut seen: Vec<(&str, &Shape)> = Vec::new();
         for topic in crate::prompts::GUIDE_TOPICS {
@@ -805,12 +772,9 @@ n body
     #[test]
     fn a_near_miss_declaration_keyword_is_an_error_not_a_silent_skip() {
         // Gate 1 extended to the keyword itself, not just a well-formed shape's
-        // internals: `serve:` (missing the `s`) or `require:` (singular) used to
-        // parse to nothing with no error — the section just silently stopped
-        // being delivered, with no gate catching it (fix 1's removal of the
-        // bogus `child_declares` clause is what made Gate 5 able to catch a
-        // resulting orphan at all, but a typo that still leaves the section
-        // reachable some other way would sail through even then).
+        // internals: `serve:` (missing the `s`) or `require:` (singular) must
+        // fail loudly, not parse to nothing and leave the section silently
+        // undelivered.
         assert!(parse_declarations("\n<!-- serve: artifact.get -->\n").is_err());
         assert!(parse_declarations("\n<!-- require: Some Heading -->\n").is_err());
         // A genuinely unrelated comment is not a near miss and must not error.
@@ -819,20 +783,17 @@ n body
 
     #[test]
     fn stray_characters_around_the_separator_are_an_error_not_an_inert_shape() {
-        // Fix round 1: `head.split_once('.')` used to accept anything on
-        // either side as long as it was non-empty, so a stray space or a
-        // doubled `.` parsed into a `Shape` that could never match a real
-        // call — a permanently inert declaration, not a loud error. That is
-        // the exact failure mode this feature exists to prevent, reintroduced
-        // inside the machinery.
+        // A stray space or a doubled `.` around the separator must be an error:
+        // accepted, it would parse into a `Shape` that can never match a real
+        // call — a permanently inert declaration, the exact failure mode this
+        // feature exists to prevent.
         assert!(parse_shape("artifact. append_entry").is_err()); // space after separator
         assert!(parse_shape("artifact .append_entry").is_err()); // space before separator
         assert!(parse_shape("artifact..append_entry").is_err()); // doubled separator
         assert!(parse_shape("artifact.append entry").is_err()); // space inside action
         assert!(parse_shape("tool.a.b").is_err()); // dot inside action
 
-        // Underscores and digits remain legal — Task 6's real declarations
-        // depend on this.
+        // Underscores and digits are legal — real declarations depend on this.
         assert_eq!(
             parse_shape("edit_markdown").unwrap(),
             Shape {
@@ -938,11 +899,10 @@ n body
     }
 
     /// A hand-built guide with a real `requires:` chain: Zeta serves the call and
-    /// requires Alpha; Alpha requires Mu; Mu is declared by nothing. No guide in the
-    /// live corpus carries any declaration until Task 6 lands, so a closure test
-    /// must build its own fixture rather than assert on `GuideIndex::try_build()` —
-    /// asserting on the live corpus today would pass on an empty vec and keep
-    /// passing even if the closure were completely broken.
+    /// requires Alpha; Alpha requires Mu; Mu is declared by nothing. A closure test
+    /// builds its own fixture rather than asserting on `GuideIndex::try_build()`:
+    /// the live corpus need not carry a `requires:` chain, and an assertion that
+    /// passes on an empty vec would keep passing with the closure broken.
     ///
     /// Headings are deliberately NOT in alphabetical order (Zeta, Alpha, Mu):
     /// `match_sections`'s working set is a `BTreeSet<&str>`, which iterates
@@ -1180,10 +1140,8 @@ Body Mu.
         let (checked, dangling) = check_citations(&corpus);
         assert!(
             checked >= 1,
-            "the citation scan checked {checked} citations; the guides held 1 when this floor was \
-             last set (2026-11-23: `workspace-state` citing `progressive-disclosure` § Path-relative \
-             annotation, measured by running this scan; it was 5 before the tracker-conventions cut \
-             removed the other 4, which cited sections of the old tracker-conventions guide). The \
+            "the citation scan checked {checked} citations; the guides hold 1 \
+             (`workspace-state` citing `progressive-disclosure` § Path-relative annotation). The \
              backtick-wrapped form is pinned by its own unit test below, so a lost form shows there \
              even while the corpus holds one citation. A drop to 0 means the scanner lost a citation \
              form, or the last citation was removed on purpose: lower this floor only for the second \
@@ -1284,7 +1242,7 @@ Body Mu.
     /// Every bare `§ heading` citation in `body` — one naming a section of the SAME guide, with no
     /// `get_guide(...)` in front of it — as the cited heading text.
     ///
-    /// The grammar, fitted to the corpus on 2026-11-04:
+    /// The grammar, fitted to the corpus:
     /// - A `§` preceded (ignoring spaces) by `)` or a backtick is not bare: `get_guide("t")` § H is
     ///   [`citations`]' form, and `` `CLAUDE.md` `` § H names a file. So does a preceding word ending
     ///   in `.md` or written in capitals (`CLAUDE.md § H`, `README § H`).
@@ -1388,9 +1346,7 @@ Body Mu.
     #[test]
     fn every_bare_section_citation_in_a_guide_resolves_to_a_heading_of_that_guide() {
         // The intra-guide twin of the `get_guide("t") § H` lint above. A bare `§ H` is followed by
-        // reading the guide already in hand, so a renamed heading leaves it pointing at nothing —
-        // `tracker-conventions.md`'s "see § Status vocabulary" did exactly that until it was fixed
-        // by hand on 2026-11-04.
+        // reading the guide already in hand, so a renamed heading leaves it pointing at nothing.
         let corpus: Vec<(&'static str, &'static str)> = crate::prompts::GUIDE_TOPICS
             .iter()
             .map(|t| (*t, crate::prompts::topic_body(t).unwrap()))
@@ -1465,7 +1421,7 @@ Body Mu.
 
     #[test]
     fn librarian_declares_the_six_highest_volume_artifact_shapes() {
-        // These six are 9,695 of 10,920 observed artifact/librarian calls (89%).
+        // These six shapes carry the bulk of observed librarian calls.
         let idx = GuideIndex::try_build().unwrap();
         let entry = idx.topic("librarian").expect("librarian in index");
         for shape in [
