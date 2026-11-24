@@ -195,7 +195,7 @@ one instant, all repos — prose, not a ledger, which is why it has no row above
 
 Append to any of them with
 `doc(action="append_entry", id=…, id_prefix="<PREFIX>", anchor_heading="## Template for new entries", title=…, body=…)`
-— one call, from the main checkout. No `entry_collection`.
+— one call. No `entry_collection`. On an opted-in checkout the call may run in a linked worktree, whose ledger file carries its own mark.
 
 **Other declared ledgers scoped to one work stream** (registered 2026-08-28 — all eight
 were declared and defining entries while this document listed none of them, which is what
