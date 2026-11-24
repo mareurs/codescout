@@ -2425,6 +2425,23 @@ mod tests {
     }
 
     #[test]
+    fn onboarding_prompts_have_the_system_prompt_carry_the_scribe_pointer() {
+        // A pointer must sit in text the agent has before its first step: the system prompt
+        // (src/prompts/README.md rule 11). Onboarding writes that file, so both onboarding
+        // prompts must tell the writer to include the line verbatim.
+        for name in ["onboarding_prompt.md", "workspace_onboarding_prompt.md"] {
+            let prompt = load_prompt(name);
+            assert!(
+                prompt.contains(
+                    "A tracker job of about ten entries or twenty box writes, with work left \
+                     for you, goes to a background fork. See get_guide(\"scribe\")."
+                ),
+                "{name} must have the system prompt carry the scribe pointer verbatim"
+            );
+        }
+    }
+
+    #[test]
     fn synthesis_prompt_writes_system_prompt_to_root_not_memory() {
         // Same rule as the onboarding-prompt guard —
         // workspace synthesis writes the system prompt to the root file directly,
