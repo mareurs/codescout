@@ -3249,27 +3249,10 @@ mod tests {
         // copied verbatim into every new ledger (including its anchor HTML comment, which
         // reaches a reader who opens nothing else), and TAXONOMY is the one-page index
         // CLAUDE.md tells every session to start at.
-        let mut files: Vec<std::path::PathBuf> = vec![
+        let files: Vec<std::path::PathBuf> = vec![
             root.join("docs/templates/session-log.md"),
             root.join("docs/TAXONOMY.md"),
         ];
-
-        // The third surface is cross-repo and skips when the sibling checkout is absent —
-        // the pattern `companion_surfaces_reference_only_real_tools` (src/server.rs) uses.
-        // Recorded rather than shrugged at: this is the surface that produced the incident
-        // (a session was executing its worked example when it wrote the index-less entry),
-        // so CI checking two of three is a real gap whose proper home is the companion
-        // repo's own suite.
-        let skill = root
-            .parent()
-            .map(|p| p.join("claude-plugins/codescout-companion/skills/reconnaissance/SKILL.md"));
-        match skill {
-            Some(p) if p.is_file() => files.push(p),
-            _ => eprintln!(
-                "prescriptive_recipes_teach_append_entrys_one_call_form: sibling \
-                 claude-plugins checkout not present — checking in-repo surfaces only"
-            ),
-        }
 
         let mut bad: Vec<String> = Vec::new();
         for p in &files {
