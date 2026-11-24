@@ -2333,6 +2333,19 @@ fn recon_bundle() -> (tempfile::TempDir, std::path::PathBuf) {
     (tmp, dir)
 }
 
+/// [`recon_bundle`] with the readme of a ledger: its box folder is `docs/trackers/ledgers/recon`,
+/// which no check of the make looks at when the stream `recon` holds the key. Only the door, which
+/// reads the key space of the repository, refuses it, and it does so after the copy.
+fn recon_ledger_bundle() -> (tempfile::TempDir, std::path::PathBuf) {
+    let (tmp, dir) = recon_bundle();
+    std::fs::write(
+        dir.join("readme.md"),
+        "---\nlifetime: ledger\nsingleton: false\nsummary: a ledger\nversion: 1\nentry_kinds: [note]\nstatuses: {open: open, done: terminal}\ninitial_status: open\nkey_style: dated\n---\n\n# {title}\n",
+    )
+    .unwrap();
+    (tmp, dir)
+}
+
 /// `box new <bundle> recon --title Recon`, run in the fixture project.
 fn new_recon(fx: &Fixture, bundle: &std::path::Path) -> Output {
     boxed(
@@ -2623,12 +2636,166 @@ fn box_new_refuses_before_writing_when_a_file_of_the_copy_exists() {
     }
 }
 
+/// Every path under `dir` (folders too), sorted; none when `dir` is not there.
+fn entries_under(dir: &std::path::Path) -> Vec<std::path::PathBuf> {
+    let mut found = Vec::new();
+    let mut stack = vec![dir.to_path_buf()];
+    while let Some(dir) = stack.pop() {
+        let Ok(entries) = std::fs::read_dir(&dir) else {
+            continue;
+        };
+        for entry in entries.flatten() {
+            if entry.file_type().unwrap().is_dir() {
+                stack.push(entry.path());
+            }
+            found.push(entry.path());
+        }
+    }
+    found.sort();
+    found
+}
+
+/// A link among the folders the copy goes through is refused, whether it points outside the
+/// repository (the copy would write there) or into another folder of it, and nothing is written.
+#[test]
+fn box_new_refuses_a_link_among_the_folders_of_the_copy_and_writes_nothing() {
+    use std::os::unix::fs::symlink;
+    for link_rel in [
+        ".codescout",
+        ".codescout/scripts",
+        ".codescout/scripts/recon",
+        ".codescout/scripts/recon/tests",
+    ] {
+        for outside in [true, false] {
+            let fx = repo_fixture();
+            let (_tmp, bundle) = recon_bundle();
+            let away = tempfile::tempdir().unwrap();
+            let target = if outside {
+                away.path().join("target")
+            } else {
+                fx.root.join("elsewhere")
+            };
+            let link = fx.root.join(link_rel);
+            if link_rel == ".codescout" {
+                // The project's own configuration moves with the folder the link points at.
+                std::fs::rename(&link, &target).unwrap();
+            } else {
+                std::fs::create_dir_all(&target).unwrap();
+                std::fs::write(target.join("sentinel.py"), "mine\n").unwrap();
+                std::fs::create_dir_all(link.parent().unwrap()).unwrap();
+            }
+            symlink(&target, &link).unwrap();
+            let before = entries_under(&target);
+            let out = new_recon(&fx, &bundle);
+            let shown = text(&out.stdout);
+            let case = format!("{link_rel} outside={outside}: {shown}");
+            assert_eq!(out.status.code(), Some(2), "{case}");
+            assert!(
+                shown.starts_with("NOT DONE — ")
+                    && shown.contains(&format!("{link_rel} is a link"))
+                    && shown.contains("; replace the link with the folder itself")
+                    && shown.lines().count() == 1,
+                "{case}"
+            );
+            assert!(!fx.root.join("docs/trackers").exists(), "{case}");
+            let after = entries_under(&target);
+            let wrote = |names: &[std::path::PathBuf]| {
+                names
+                    .iter()
+                    .filter(|p| {
+                        let name = p.file_name().and_then(|n| n.to_str()).unwrap_or("");
+                        matches!(name, "note.py" | "test_note.py" | "recon" | "tests")
+                    })
+                    .count()
+            };
+            assert_eq!(
+                wrote(&after),
+                wrote(&before),
+                "{case}: the copy wrote through the link"
+            );
+            if link_rel != ".codescout" {
+                assert_eq!(
+                    after, before,
+                    "{case}: the folder the link points at is untouched"
+                );
+            }
+        }
+    }
+}
+
+/// A repeat of a make refuses with the box that is there named, before any copy: the verbs of
+/// the first box are not moved, copied or removed.
+#[test]
+fn a_repeated_make_of_a_bundle_with_verbs_is_refused_and_changes_nothing() {
+    let fx = repo_fixture();
+    let (_tmp, bundle) = recon_bundle();
+    let first = new_recon(&fx, &bundle);
+    assert_eq!(first.status.code(), Some(0), "{}", text(&first.stdout));
+    let snapshot = |fx: &Fixture| {
+        let mut all = entries_under(&fx.root.join("docs"));
+        all.extend(entries_under(&fx.root.join(".codescout/scripts")));
+        let bytes: Vec<Vec<u8>> = [RECON_README, RECON_NOTE, RECON_TEST]
+            .iter()
+            .map(|p| std::fs::read(fx.root.join(p)).unwrap())
+            .collect();
+        (all, bytes)
+    };
+    let before = snapshot(&fx);
+    let out = new_recon(&fx, &bundle);
+    let shown = text(&out.stdout);
+    assert_eq!(out.status.code(), Some(2), "{shown}");
+    assert!(
+        shown.starts_with("NOT DONE — the box recon exists")
+            && shown.contains("; give another key")
+            && !shown.contains("move")
+            && shown.lines().count() == 1,
+        "{shown}"
+    );
+    assert_eq!(snapshot(&fx), before, "the refused repeat changed nothing");
+}
+
+/// The brief's core rule: the readme goes last. A copy that fails after the checks passed leaves
+/// no readme, no box folder and no verb: a call of the door before the copy would leave a readme.
+#[test]
+fn a_copy_that_fails_after_the_checks_leaves_no_box_and_no_verb() {
+    let fx = repo_fixture();
+    let (_tmp, bundle) = recon_bundle();
+    // A file stands where the folder of the tests goes: no check looks at it, the second copy fails.
+    let tests = fx.root.join(".codescout/scripts/recon/tests");
+    std::fs::create_dir_all(tests.parent().unwrap()).unwrap();
+    std::fs::write(&tests, "a file\n").unwrap();
+    let out = new_recon(&fx, &bundle);
+    let shown = text(&out.stdout);
+    assert_eq!(out.status.code(), Some(2), "{shown}");
+    assert!(
+        shown.starts_with("NOT DONE — cannot copy tests/test_note.py")
+            && shown.contains("; ")
+            && shown.lines().count() == 1,
+        "{shown}"
+    );
+    assert!(!fx.root.join(RECON_README).exists(), "no readme: {shown}");
+    assert!(
+        !fx.root.join("docs/trackers/streams/recon").exists(),
+        "no box folder: {shown}"
+    );
+    assert!(
+        !fx.root.join(RECON_NOTE).exists(),
+        "the first copy is undone"
+    );
+    assert_eq!(std::fs::read_to_string(&tests).unwrap(), "a file\n");
+    assert_eq!(
+        files_under(&fx.root.join(".codescout/scripts")),
+        [tests],
+        "the scripts folder is as it was"
+    );
+}
+
 /// The door refuses a collection folder that already holds files, and the pre-checks do not look
 /// at it: this refusal comes after the copy, and the copy is undone.
 #[test]
 fn a_door_refusal_after_the_copy_leaves_nothing_behind() {
     let fx = repo_fixture();
-    let (_tmp, bundle) = recon_bundle();
+    let (_tmp, bundle) = recon_ledger_bundle();
     let made = boxed(&fx, &["new", "worklog", "recon", "--title", "Recon"]);
     assert_eq!(made.status.code(), Some(0), "{}", text(&made.stdout));
     let keep = fx.root.join(".codescout/scripts/recon/keep.py");
@@ -2643,7 +2810,10 @@ fn a_door_refusal_after_the_copy_leaves_nothing_behind() {
     let out = new_recon(&fx, &bundle);
     let shown = text(&out.stdout);
     assert_eq!(out.status.code(), Some(2), "{shown}");
-    assert!(shown.starts_with("NOT DONE — "), "{shown}");
+    assert!(
+        shown.starts_with("NOT DONE — ") && shown.contains("repository-wide"),
+        "the door refused, after the copy: {shown}"
+    );
     assert!(!fx.root.join(RECON_NOTE).exists(), "{shown}");
     assert!(!fx.root.join(RECON_TEST).exists(), "{shown}");
     assert_eq!(std::fs::read(&keep).unwrap(), b"print('keep')\n");
@@ -2667,7 +2837,7 @@ fn a_door_refusal_after_the_copy_leaves_nothing_behind() {
 #[test]
 fn a_door_refusal_after_the_copy_removes_the_folders_it_made() {
     let fx = repo_fixture();
-    let (_tmp, bundle) = recon_bundle();
+    let (_tmp, bundle) = recon_ledger_bundle();
     let made = boxed(&fx, &["new", "worklog", "recon", "--title", "Recon"]);
     assert_eq!(made.status.code(), Some(0), "{}", text(&made.stdout));
     git(&fx.root, &["add", "-A"]);
@@ -2677,11 +2847,38 @@ fn a_door_refusal_after_the_copy_removes_the_folders_it_made() {
     let shown = text(&out.stdout);
     assert_eq!(out.status.code(), Some(2), "{shown}");
     assert!(
+        shown.contains("repository-wide"),
+        "the door refused: {shown}"
+    );
+    assert!(
         !fx.root.join(".codescout/scripts").exists(),
         "the folders the make created are gone: {shown}"
     );
     assert!(fx.root.join(".codescout").is_dir());
     assert_eq!(porcelain(&fx), "");
+}
+
+/// The door fails at its file step, after its catalog row went in (the row is taken back): the
+/// copies are undone and no readme or box folder is left.
+#[test]
+fn a_door_failure_at_its_file_step_after_the_copy_leaves_nothing_behind() {
+    let fx = repo_fixture();
+    let (_tmp, bundle) = recon_bundle();
+    // A file stands where the folder `streams` goes: no check of the make looks at it.
+    std::fs::create_dir_all(fx.root.join("docs/trackers")).unwrap();
+    std::fs::write(fx.root.join("docs/trackers/streams"), "a file\n").unwrap();
+    let out = new_recon(&fx, &bundle);
+    let shown = text(&out.stdout);
+    assert_eq!(out.status.code(), Some(2), "{shown}");
+    assert!(
+        shown.starts_with("NOT DONE — could not create ") && shown.contains("was taken back"),
+        "the door failed at its file step: {shown}"
+    );
+    assert!(!fx.root.join(".codescout/scripts").exists(), "{shown}");
+    assert_eq!(
+        std::fs::read_to_string(fx.root.join("docs/trackers/streams")).unwrap(),
+        "a file\n"
+    );
 }
 
 #[test]

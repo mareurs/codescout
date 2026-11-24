@@ -520,15 +520,52 @@ struct Copied {
 
 impl Copied {
     /// Remove the files, then the folders this copy made, deepest first and only when empty: a
-    /// folder that held a file before the copy, or holds one now, stays.
-    fn undo(self) {
+    /// folder that held a file before the copy, or holds one now, stays (that is no failure). The
+    /// paths that could not be removed, for any other reason, are returned: they stay on disk.
+    fn undo(self) -> Vec<PathBuf> {
+        let mut left = Vec::new();
         for file in &self.files {
-            let _ = std::fs::remove_file(file);
+            if let Err(e) = std::fs::remove_file(file) {
+                if e.kind() != std::io::ErrorKind::NotFound {
+                    left.push(file.clone());
+                }
+            }
         }
         for dir in self.dirs.iter().rev() {
-            let _ = std::fs::remove_dir(dir);
+            if let Err(e) = std::fs::remove_dir(dir) {
+                if !matches!(
+                    e.kind(),
+                    std::io::ErrorKind::NotFound | std::io::ErrorKind::DirectoryNotEmpty
+                ) {
+                    left.push(dir.clone());
+                }
+            }
         }
+        left
     }
+}
+
+/// `reason`, and when the undo left `left` on disk, the clause that says which paths to remove.
+fn with_leftovers(reason: String, root: &Path, left: &[PathBuf]) -> String {
+    if left.is_empty() {
+        return reason;
+    }
+    let paths: Vec<String> = left.iter().map(|p| rel_of(root, p)).collect();
+    format!("{reason}; also remove {} by hand", named(&paths))
+}
+
+/// At most [`LEFT_OUT_SHOWN`] of `items` on one line, then `and <n> more`.
+fn named(items: &[String]) -> String {
+    let mut text = items
+        .iter()
+        .take(LEFT_OUT_SHOWN)
+        .map(|f| visible(f))
+        .collect::<Vec<_>>()
+        .join(", ");
+    if let Some(more) = items.len().checked_sub(LEFT_OUT_SHOWN).filter(|n| *n > 0) {
+        text.push_str(&format!(" and {more} more"));
+    }
+    text
 }
 
 /// `path` relative to `root`, as text.
@@ -539,9 +576,11 @@ fn rel_of(root: &Path, path: &Path) -> String {
         .into_owned()
 }
 
-/// Refuse, before anything is written, a copy that would write a file where one exists, and a key
-/// that is no key (it would build a path out of the scripts folder). A template with no files
-/// writes none: the door judges its key.
+/// Refuse, before anything is written: a key that is no key (it would build a path out of the
+/// scripts folder); a link among the folders the copy goes through, `.codescout` down to the folder
+/// of the tests, whatever it points at (outside the repository the copy would write there, inside it
+/// into the scripts of another box); and a file that exists where a copy would write one. A
+/// template with no files writes none: the door judges its key.
 fn check_destinations(root: &Path, key: &str, t: &Template) -> Result<(), String> {
     if t.files.is_empty() {
         return Ok(());
@@ -552,6 +591,23 @@ fn check_destinations(root: &Path, key: &str, t: &Template) -> Result<(), String
         ));
     }
     let scripts = names::scripts_dir(root, Some(key));
+    for file in &t.files {
+        let dest = scripts.join(&file.rel);
+        let below = dest.strip_prefix(root).unwrap_or(&dest);
+        let mut at = root.to_path_buf();
+        for part in below.parent().into_iter().flat_map(Path::components) {
+            at.push(part);
+            if at
+                .symlink_metadata()
+                .is_ok_and(|m| m.file_type().is_symlink())
+            {
+                return Err(format!(
+                    "{} is a link, and the copy would write through it; replace the link with the folder itself",
+                    rel_of(root, &at)
+                ));
+            }
+        }
+    }
     match t
         .files
         .iter()
@@ -559,11 +615,37 @@ fn check_destinations(root: &Path, key: &str, t: &Template) -> Result<(), String
         .find(|dest| dest.symlink_metadata().is_ok())
     {
         Some(dest) => Err(format!(
-            "{} already exists; give another key, or move that file away",
+            "{} already exists; give another key",
             rel_of(root, &dest)
         )),
         None => Ok(()),
     }
+}
+
+/// Refuse a make of a box whose folder holds anything, as the door does (its rule: a collection
+/// folder that already holds files is refused). A repeat of a make would otherwise copy, be
+/// refused by the door and undo, and its remedy would lead an agent to move the verbs of the box
+/// that is there. Only a template with files asks: the door answers for the others.
+fn check_box_is_free(root: &Path, key: &str, rel_path: &str, t: &Template) -> Result<(), String> {
+    if t.files.is_empty() {
+        return Ok(());
+    }
+    let Some(dir) = Path::new(rel_path).parent() else {
+        return Ok(());
+    };
+    let path = root.join(dir);
+    let taken = match path.symlink_metadata() {
+        Err(_) => false,
+        Ok(m) if m.is_dir() => std::fs::read_dir(&path).map_or(true, |mut e| e.next().is_some()),
+        Ok(_) => true,
+    };
+    if taken {
+        return Err(format!(
+            "the box {key} exists ({} holds files); give another key",
+            dir.display()
+        ));
+    }
+    Ok(())
 }
 
 /// Make `dir` and the folders above it that are missing, noting each one made in `made`.
@@ -585,7 +667,8 @@ fn make_dirs(dir: &Path, made: &mut Vec<PathBuf>) -> std::io::Result<()> {
 }
 
 /// Copy the verbs and the tests of `t` into the scripts folder of the box `key`, as new files.
-/// A copy that fails removes what it wrote, and returns the reason.
+/// A copy that fails removes what it wrote, and returns the reason (with the paths the undo could
+/// not remove, when there are any).
 fn copy_bundle(root: &Path, key: &str, t: &Template) -> Result<Copied, String> {
     let scripts = names::scripts_dir(root, Some(key));
     let mut copied = Copied::default();
@@ -603,12 +686,13 @@ fn copy_bundle(root: &Path, key: &str, t: &Template) -> Result<Copied, String> {
                 out.write_all(&file.bytes)
             });
         if let Err(e) = wrote {
-            copied.undo();
-            return Err(format!(
+            let left = copied.undo();
+            let reason = format!(
                 "cannot copy {} to {}: {e}; fix that path and run it again",
                 file.rel,
                 rel_of(root, &dest)
-            ));
+            );
+            return Err(with_leftovers(reason, root, &left));
         }
     }
     Ok(copied)
@@ -623,20 +707,10 @@ fn left_out_note(left_out: &[String]) -> Option<String> {
     if left_out.is_empty() {
         return None;
     }
-    let mut text = left_out
-        .iter()
-        .take(LEFT_OUT_SHOWN)
-        .map(|f| visible(f))
-        .collect::<Vec<_>>()
-        .join(", ");
-    if let Some(more) = left_out
-        .len()
-        .checked_sub(LEFT_OUT_SHOWN)
-        .filter(|n| *n > 0)
-    {
-        text.push_str(&format!(" and {more} more"));
-    }
-    Some(format!("not copied, neither a verb nor a test: {text}"))
+    Some(format!(
+        "not copied, neither a verb nor a test: {}",
+        named(left_out)
+    ))
 }
 
 /// The `doc` door call of the make: write the readme of the box (and its catalog row).
@@ -685,11 +759,12 @@ async fn make(args: &BoxArgs, cwd: &Path, json: bool) -> Result<Outcome, String>
     let (new_args, mut notes) = parse_args(&args.args)?;
     let (key, input) = door_input(&template, &new_args)?;
     let rel_path = input["rel_path"].as_str().unwrap_or_default().to_string();
+    check_box_is_free(&root, &key, &rel_path, &template)?;
     check_destinations(&root, &key, &template)?;
     let copied = copy_bundle(&root, &key, &template)?;
     if let Err(reason) = through_the_door(&root, &input).await {
-        copied.undo();
-        return Err(reason);
+        let left = copied.undo();
+        return Err(with_leftovers(reason, &root, &left));
     }
     let written: Vec<String> = copied.files.iter().map(|f| rel_of(&root, f)).collect();
     let verbs = templates::verbs(&template);
@@ -1339,5 +1414,115 @@ mod tests {
     #[test]
     fn the_origin_of_a_bundle_given_by_path_has_a_name() {
         assert_eq!(origin_name(Origin::Path), "path");
+    }
+
+    #[test]
+    fn undo_returns_the_paths_it_could_not_remove_and_not_the_ones_already_gone() {
+        let dir = tempfile::tempdir().unwrap();
+        let gone = dir.path().join("gone.py");
+        let kept_dir = dir.path().join("kept");
+        std::fs::create_dir_all(kept_dir.join("inner")).unwrap();
+        // A folder where a file was copied (`remove_file` fails on it), and a file where a folder
+        // was made (`remove_dir` fails on it): neither can be removed, whatever the user.
+        let not_a_file = dir.path().join("really-a-folder");
+        std::fs::create_dir_all(&not_a_file).unwrap();
+        let not_a_dir = dir.path().join("really-a-file");
+        std::fs::write(&not_a_dir, "x").unwrap();
+        let copied = Copied {
+            files: vec![gone, not_a_file.clone()],
+            // A folder that another file entered is no failure; a folder already gone is none.
+            dirs: vec![
+                kept_dir.clone(),
+                not_a_dir.clone(),
+                dir.path().join("no-folder"),
+            ],
+        };
+        let mut left = copied.undo();
+        left.sort();
+        let mut want = vec![not_a_file, not_a_dir];
+        want.sort();
+        assert_eq!(left, want);
+        assert!(kept_dir.join("inner").is_dir());
+    }
+
+    #[test]
+    fn a_refusal_names_the_paths_the_undo_left_in_one_clause() {
+        let root = Path::new("/r");
+        let reason = "the door said no; fix it".to_string();
+        assert_eq!(
+            with_leftovers(reason.clone(), root, &[]),
+            "the door said no; fix it"
+        );
+        let left: Vec<PathBuf> = (1..=7)
+            .map(|n| root.join(format!(".codescout/f{n}")))
+            .collect();
+        assert_eq!(
+            with_leftovers(reason.clone(), root, &left[..2]),
+            "the door said no; fix it; also remove .codescout/f1, .codescout/f2 by hand"
+        );
+        let text = with_leftovers(reason, root, &left);
+        assert!(
+            text.ends_with(".codescout/f5 and 2 more by hand") && !text.contains("f6"),
+            "{text}"
+        );
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn a_link_among_the_folders_of_the_copy_is_refused_wherever_it_points() {
+        use std::os::unix::fs::symlink;
+        let t = with_files(&["note.py", "tests/test_note.py"]);
+        // Each level, and a link to another folder of the repository as well as to one outside.
+        for (level, link_rel) in [
+            ("codescout", ".codescout"),
+            ("scripts", ".codescout/scripts"),
+            ("key", ".codescout/scripts/recon"),
+            ("tests", ".codescout/scripts/recon/tests"),
+        ] {
+            for outside in [true, false] {
+                let repo = tempfile::tempdir().unwrap();
+                let away = tempfile::tempdir().unwrap();
+                let target = if outside {
+                    away.path().to_path_buf()
+                } else {
+                    repo.path().join("elsewhere")
+                };
+                std::fs::create_dir_all(&target).unwrap();
+                let link = repo.path().join(link_rel);
+                std::fs::create_dir_all(link.parent().unwrap()).unwrap();
+                symlink(&target, &link).unwrap();
+                let err = check_destinations(repo.path(), "recon", &t).unwrap_err();
+                assert!(
+                    err.contains(&format!("{link_rel} is a link"))
+                        && err.contains("; replace the link with the folder itself")
+                        && !err.contains('\n'),
+                    "{level} outside={outside}: {err}"
+                );
+                assert_eq!(std::fs::read_dir(&target).unwrap().count(), 0, "{level}");
+            }
+        }
+        // A real folder at each level is no link.
+        let repo = tempfile::tempdir().unwrap();
+        std::fs::create_dir_all(repo.path().join(".codescout/scripts/recon/tests")).unwrap();
+        assert!(check_destinations(repo.path(), "recon", &t).is_ok());
+    }
+
+    #[test]
+    fn a_box_folder_that_holds_anything_is_refused_and_an_empty_or_absent_one_is_not() {
+        let dir = tempfile::tempdir().unwrap();
+        let rel = "docs/trackers/streams/recon/readme.md";
+        let t = with_files(&["note.py", "tests/test_note.py"]);
+        assert!(check_box_is_free(dir.path(), "recon", rel, &t).is_ok());
+        let folder = dir.path().join("docs/trackers/streams/recon");
+        std::fs::create_dir_all(&folder).unwrap();
+        assert!(check_box_is_free(dir.path(), "recon", rel, &t).is_ok());
+        std::fs::write(folder.join("readme.md"), "x").unwrap();
+        let err = check_box_is_free(dir.path(), "recon", rel, &t).unwrap_err();
+        assert!(
+            err.starts_with("the box recon exists") && err.ends_with("; give another key"),
+            "{err}"
+        );
+        // A template with no files leaves the answer to the door.
+        assert!(check_box_is_free(dir.path(), "recon", rel, &worklog()).is_ok());
     }
 }
