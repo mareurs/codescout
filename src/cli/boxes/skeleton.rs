@@ -3,9 +3,11 @@
 //! lines that follow the view.
 
 use std::io::Write as _;
-use std::path::Path;
+use std::path::{Path, PathBuf};
 
-use super::new::{commit_commands, is_at_root, make_box, on_one_line, quoted_root, ROOT_LEDGER};
+use super::new::{
+    commit_commands, is_at_root, make_box, on_one_line, quoted_root, Made, Refusal, ROOT_LEDGER,
+};
 use super::open::{git, root_ledger_is_missing, ROOT_INDEX};
 use super::BoxArgs;
 use crate::util::path_security::{is_linked_worktree, worktree_main_root};
@@ -47,17 +49,26 @@ fn make_index(root: &Path) -> std::io::Result<bool> {
     Ok(true)
 }
 
-/// One line for each of `paths` (relative to `root`) that git ignores: the path and the line that
-/// un-ignores it. The step does not edit `.gitignore`; it is the user's file.
+/// One line for each of `paths` (relative to `root`) that git ignores: the path and the way out.
+/// A path in a folder that is ignored itself cannot be un-ignored by a `!/<path>` line, so its line
+/// gives `git add -f`; any other gives the line to add to `.gitignore`. The step does not edit
+/// `.gitignore`; it is the user's file.
 fn ignored_lines(root: &Path, paths: &[String]) -> Vec<String> {
+    let ignored = |p: &str| git(root, &["check-ignore", "-q", "--", p]).is_some();
     paths
         .iter()
-        .filter(|p| git(root, &["check-ignore", "-q", "--", p]).is_some())
+        .filter(|p| ignored(p))
         .map(|p| {
-            format!(
-                "skeleton: .gitignore ignores {}; add the line !/{p}",
-                quoted_root(Path::new(p))
-            )
+            let shown = quoted_root(Path::new(p));
+            // Git cannot re-include a file under an ignored folder: `!/<path>` has no effect there.
+            let parent = Path::new(p).parent().and_then(Path::to_str);
+            if parent.is_some_and(|d| !d.is_empty() && ignored(d)) {
+                format!(
+                    "skeleton: {shown} is ignored; git cannot re-include it under an ignored folder; commit it with git add -f -- {shown}"
+                )
+            } else {
+                format!("skeleton: .gitignore ignores {shown}; add the line !/{p}")
+            }
         })
         .collect()
 }
@@ -67,6 +78,16 @@ fn ignored_lines(root: &Path, paths: &[String]) -> Vec<String> {
 /// In a linked worktree it makes nothing: one line names the main checkout.
 #[allow(dead_code)] // The root view calls it.
 pub(super) async fn ensure(args: &BoxArgs, cwd: &Path) -> Vec<String> {
+    ensure_with(args, cwd, |a, c| async move { make_box(&a, &c).await }).await
+}
+
+/// [`ensure`] with the make of the ledger given: a test passes a fake, because the real make goes
+/// through the `doc` door into the shared catalog.
+async fn ensure_with<F, Fut>(args: &BoxArgs, cwd: &Path, make: F) -> Vec<String>
+where
+    F: FnOnce(BoxArgs, PathBuf) -> Fut,
+    Fut: std::future::Future<Output = Result<Made, Refusal>>,
+{
     if !is_bare_view(args) {
         return Vec::new();
     }
@@ -109,7 +130,7 @@ pub(super) async fn ensure(args: &BoxArgs, cwd: &Path) -> Vec<String> {
             help: false,
             root_form: false,
         };
-        match make_box(&ledger, cwd).await {
+        match make(ledger, cwd.to_path_buf()).await {
             Ok(m) => {
                 made.push(m.rel_path);
                 made.extend(m.written);
@@ -235,6 +256,21 @@ mod tests {
         assert!(ignored_lines(root, &["docs/a.md".to_string()]).is_empty());
     }
 
+    /// Git cannot re-include a file under an ignored folder: the line gives `git add -f`.
+    #[test]
+    fn ignored_lines_under_an_ignored_folder_say_add_dash_f() {
+        let t = repo_with_readme("---\ntitle: L\n---\n");
+        t.write(".gitignore", ".codescout/\n");
+        t.write(ROOT_INDEX, "x\n");
+        let lines = ignored_lines(t.repo.path(), &[ROOT_INDEX.to_string()]);
+        assert_eq!(
+            lines,
+            [
+                "skeleton: .codescout/harness.md is ignored; git cannot re-include it under an ignored folder; commit it with git add -f -- .codescout/harness.md"
+            ]
+        );
+    }
+
     /// A repository whose root ledger exists, so that the step makes the index only: the make of a
     /// ledger goes through the `doc` door and the shared catalog, which a unit test must not reach.
     fn repo_with_a_ledger() -> T {
@@ -296,26 +332,87 @@ mod tests {
         );
     }
 
-    /// A refusal of the make says so on one line. The folder of the ledger holds a file, which the
-    /// make refuses before the door.
+    /// A made ledger for the fakes: the readme of the root ledger is written, as the make writes it.
+    fn write_ledger(root: &Path) {
+        let dir = root.join("docs/trackers/ledgers/runtime");
+        std::fs::create_dir_all(&dir).unwrap();
+        std::fs::write(
+            dir.join("readme.md"),
+            "---\ntitle: Runtime\nentry_kinds: [note]\nstatuses: {open: open, done: terminal}\ninitial_status: open\n---\nThe root ledger.\n",
+        )
+        .unwrap();
+    }
+
+    fn made(root: &Path) -> Made {
+        Made {
+            root: root.to_path_buf(),
+            rel_path: "docs/trackers/ledgers/runtime/readme.md".to_string(),
+            key: "runtime".to_string(),
+            name: "runtime".to_string(),
+            written: Vec::new(),
+            verbs: Vec::new(),
+            notes: Vec::new(),
+            also_commit: Vec::new(),
+        }
+    }
+
+    /// A refusal of the make says so on one line, and the index that was made is still said.
     #[tokio::test]
     async fn ensure_says_in_one_line_why_the_ledger_was_not_made() {
         let t = repo_with_readme("---\ntitle: L\n---\n");
-        t.write(ROOT_INDEX, "mine\n");
-        t.write("docs/trackers/ledgers/runtime/stray.txt", "x\n");
         let cwd = std::fs::canonicalize(t.repo.path()).unwrap();
-        let lines = ensure(&args(None, None, false), &cwd).await;
-        assert_eq!(lines.len(), 1, "{lines:?}");
-        assert!(
-            lines[0].starts_with("skeleton: the root ledger was not made: "),
-            "{lines:?}"
-        );
-        assert!(!lines[0].contains('\n'));
-        assert!(
-            lines[0].contains("docs/trackers/ledgers/runtime"),
-            "{lines:?}"
+        let lines = ensure_with(&args(None, None, false), &cwd, |_, _| async {
+            Err(Refusal::from("the folder holds\na file"))
+        })
+        .await;
+        assert_eq!(lines.len(), 4, "{lines:?}");
+        assert_eq!(lines[0], "skeleton: made .codescout/harness.md");
+        assert_eq!(
+            lines[3],
+            "skeleton: the root ledger was not made: the folder holds a file"
         );
         assert!(root_ledger_is_missing(&cwd));
+    }
+
+    /// Two calls at once: the other call made the ledger while this make was refused. No line.
+    #[tokio::test]
+    async fn ensure_is_silent_when_the_ledger_appeared_while_its_make_was_refused() {
+        let t = repo_with_readme("---\ntitle: L\n---\n");
+        t.write(ROOT_INDEX, "mine\n");
+        let cwd = std::fs::canonicalize(t.repo.path()).unwrap();
+        let root = cwd.clone();
+        let lines = ensure_with(&args(None, None, false), &cwd, move |_, _| async move {
+            write_ledger(&root);
+            Err(Refusal::from("the box runtime exists"))
+        })
+        .await;
+        assert!(lines.is_empty(), "{lines:?}");
+    }
+
+    /// The step hands the make the key `new`, the template `runtime` and the title, and says what the
+    /// make made, the ledger paths after the index.
+    #[tokio::test]
+    async fn ensure_says_what_the_make_of_the_ledger_made() {
+        let t = repo_with_readme("---\ntitle: L\n---\n");
+        let cwd = std::fs::canonicalize(t.repo.path()).unwrap();
+        let root = cwd.clone();
+        let lines = ensure_with(&args(None, None, false), &cwd, move |a, _| async move {
+            assert_eq!(a.key.as_deref(), Some("new"));
+            assert_eq!(a.verb.as_deref(), Some("runtime"));
+            assert_eq!(a.args, ["--title", "Runtime"]);
+            write_ledger(&root);
+            let mut m = made(&root);
+            m.also_commit.push(".codescout/key-space.toml".to_string());
+            Ok(m)
+        })
+        .await;
+        let paths = ".codescout/harness.md, docs/trackers/ledgers/runtime/readme.md, .codescout/key-space.toml";
+        assert_eq!(lines[0], format!("skeleton: made {paths}"));
+        assert_eq!(
+            lines[1],
+            "skeleton: git add .codescout/harness.md docs/trackers/ledgers/runtime/readme.md .codescout/key-space.toml"
+        );
+        assert_eq!(lines.len(), 3, "{lines:?}");
     }
 
     #[tokio::test]

@@ -45,7 +45,7 @@ In a linked worktree the step makes nothing, and one line names the main checkou
 
 When a part cannot be made for another reason (a read-only checkout, a refusal of the door), the view still prints. A line names the part and the reason, and the old line (`... is missing`, `runtime: none; make it with: ...`) stays.
 
-Ignored paths: when `git check-ignore` says a made path is ignored, a line names it and the line to add to `.gitignore`, `!/<path>`. The step does not edit `.gitignore`: it is the user's file.
+Ignored paths: when `git check-ignore` says a made path is ignored, a line names it and the line to add to `.gitignore`, `!/<path>`. When the folder of the path is ignored itself, git cannot re-include the path, so the line says so and gives `git add -f -- <path>` instead. The step does not edit `.gitignore`: it is the user's file.
 
 The built-in index is short, about 2 KB: what the harness is, what is committed and what is regenerable, how to make a box (`codescout box new`), where a verb and its test go, and a pointer to `codescout box help` for the verbs. The long reference stays in the card.
 
