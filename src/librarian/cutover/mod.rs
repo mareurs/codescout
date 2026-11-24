@@ -36,6 +36,8 @@
 //! - [`entries`] recovers the params entries a body does not define, and reports the other params.
 //! - [`events`] writes events and observations into the `## Events` section of a single-writer
 //!   document (D-R6, D-R12), and [`links`] writes manual links as relation lines (D-R19).
+//! - [`write_cites`] writes the entry citations a tool call wrote as `**Cites:**` lines in the
+//!   citing entry.
 //! - [`sidecars`] plans the sidecar and the declaration of an augmentation's shape (D-R24).
 //! - [`report`] renders a plan as markdown or JSON. Neither form names an absolute path.
 
@@ -51,6 +53,7 @@ pub mod rename;
 pub mod report;
 pub mod rewrite;
 pub mod sidecars;
+pub mod write_cites;
 
 #[cfg(test)]
 pub(crate) mod testkit;

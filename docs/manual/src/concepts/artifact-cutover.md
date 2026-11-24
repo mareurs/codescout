@@ -154,7 +154,7 @@ The classes are:
 | `event` | An event. It goes into the `## Events` section of any document but a ledger or a collection index. |
 | `observation` | An observation. It goes the same way as an event. |
 | `manual_link` | A link made by hand. It becomes a relation line under `## Relations`. |
-| `write_cite` | A citation that a tool call wrote. It stays a catalog row. |
+| `write_cite` | A citation that a tool call wrote. It becomes a `**Cites:** [[key]]` line as the last line of the citing entry's own text. |
 | `rename` | A file whose name gives no valid key. |
 | `citation` | An old citation form in prose. `moved` rewrites it into the grammar. |
 

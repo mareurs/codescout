@@ -77,6 +77,17 @@ pub struct OldLink {
     pub rel: String,
 }
 
+/// An entry citation that a tool call wrote (`entry_cite.origin = 'write'`): the entry
+/// `src_local` of the document `src_artifact_id` cites the document `dst_id`.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct WriteCite {
+    pub src_artifact_id: String,
+    /// The token of the citing entry, such as `BL-21`.
+    pub src_local: String,
+    /// The cited document: the 16-hex artifact id the row holds in `dst_ref`.
+    pub dst_id: String,
+}
+
 /// How many artifact rows the load left out, by why.
 #[derive(Debug, Default, Clone, PartialEq, Eq, Serialize)]
 pub struct OutOfScope {
@@ -98,8 +109,9 @@ pub struct OldRows {
     pub events: Vec<OldEvent>,
     pub observations: Vec<OldObservation>,
     pub links: Vec<OldLink>,
-    /// `entry_cite` rows with `origin = 'write'` whose source document is in scope.
-    pub write_cites: usize,
+    /// `entry_cite` rows with `origin = 'write'` whose source document is in scope, in
+    /// (source id, entry token, destination) order.
+    pub write_cites: Vec<WriteCite>,
     pub out_of_scope: OutOfScope,
     /// The spellings of the repository root the rows were judged against: the git root, then
     /// each `--old-root`. An old artifact id hashes `<one of these>/<path>`.
@@ -132,7 +144,7 @@ pub fn load(old: &OldCatalog, roots: &RootMap) -> anyhow::Result<OldRows> {
     rows.events = attach_edges(&mut queries.edges, events, &sources)?;
     rows.observations = load_observations(&mut queries.observations, &rows.documents)?;
     rows.links = load_links(&mut queries.links, &rows.documents)?;
-    rows.write_cites = count_write_cites(&mut queries.write_cites, &rows.documents)?;
+    rows.write_cites = load_write_cites(&mut queries.write_cites, &rows.documents)?;
     rows.augmentations = load_augmentations(&mut queries.augmentations, &rows.documents)?;
     Ok(rows)
 }
@@ -148,8 +160,9 @@ const OBSERVATIONS_SQL: &str =
     "SELECT id, artifact_id, text, source, created_at FROM artifact_observation ORDER BY id";
 const LINKS_SQL: &str = "SELECT src_id, dst_id, rel FROM artifact_link \
      WHERE rel NOT IN ('cites', 'worktree_of') ORDER BY src_id, dst_id, rel";
-const WRITE_CITES_SQL: &str = "SELECT a.id, count(*) FROM entry_cite c \
-     JOIN artifact a ON a.slug = c.src_slug WHERE c.origin = 'write' GROUP BY a.id";
+const WRITE_CITES_SQL: &str = "SELECT a.id, c.src_local, c.dst_ref FROM entry_cite c \
+     JOIN artifact a ON a.slug = c.src_slug WHERE c.origin = 'write' \
+     ORDER BY a.id, c.src_local, c.dst_ref";
 
 /// Every statement the load runs, prepared before the first row is read.
 struct Queries<'c> {
@@ -349,20 +362,24 @@ fn load_links(
     Ok(links)
 }
 
-fn count_write_cites(
+fn load_write_cites(
     stmt: &mut Statement<'_>,
     documents: &BTreeMap<String, OldDocument>,
-) -> anyhow::Result<usize> {
-    let mut total = 0usize;
+) -> anyhow::Result<Vec<WriteCite>> {
+    let mut cites = Vec::new();
     let mut found = stmt.query([])?;
     while let Some(row) = found.next()? {
-        let artifact_id: String = row.get(0)?;
-        if documents.contains_key(&artifact_id) {
-            let n: i64 = row.get(1)?;
-            total += usize::try_from(n).unwrap_or(0);
+        let src_artifact_id: String = row.get(0)?;
+        if !documents.contains_key(&src_artifact_id) {
+            continue;
         }
+        cites.push(WriteCite {
+            src_artifact_id,
+            src_local: row.get(1)?,
+            dst_id: row.get(2)?,
+        });
     }
-    Ok(total)
+    Ok(cites)
 }
 
 fn load_augmentations(
@@ -560,7 +577,7 @@ mod tests {
     }
 
     #[test]
-    fn only_write_cites_are_counted() {
+    fn only_write_cites_are_loaded() {
         let old = old_catalog_with(|cat| {
             let a = doc(cat, "a", "a.md");
             add_doc_at(cat, "c", "/other/c.md");
@@ -587,9 +604,21 @@ mod tests {
             }
         });
         let rows = load(&old, &roots()).unwrap();
+        let got: Vec<(&str, &str, &str)> = rows
+            .write_cites
+            .iter()
+            .map(|c| {
+                (
+                    c.src_artifact_id.as_str(),
+                    c.src_local.as_str(),
+                    c.dst_id.as_str(),
+                )
+            })
+            .collect();
         assert_eq!(
-            rows.write_cites, 2,
-            "two write cites of an in-scope document; the scan cite and the out-of-scope one do not count"
+            got,
+            [("a", "R-1", "x:R-9"), ("a", "R-2", "x:R-9")],
+            "the two write cites of an in-scope document; the scan cite and the out-of-scope one are not loaded"
         );
     }
 

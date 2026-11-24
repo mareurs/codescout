@@ -28,6 +28,7 @@ use crate::librarian::cutover::rewrite::{
 use crate::librarian::cutover::sidecars::{
     compare_declared, declared_sidecar, plan_shape, sidecar_rel, ShapeExport,
 };
+use crate::librarian::cutover::write_cites::{export_write_cites, refuse_write_cites};
 use crate::librarian::derived::build::{key_space_from_commit, repo_name_of};
 use crate::librarian::derived::scan::{scan_commit, Skip};
 use crate::librarian::identity::grammar::Reference;
@@ -235,7 +236,8 @@ impl Head {
 ///
 /// The params, the sidecars, the events, the observations and the manual links of a document go into
 /// its text in that order ([`plan_augmentations`], then [`plan_events_and_links`]), each step from
-/// the text the one before left. One set of [`CitationTables`] serves every step: the citation
+/// the text the one before left. A write-origin entry citation goes in last ([`plan_write_cites`]),
+/// as a line inside its entry. One set of [`CitationTables`] serves every step: the citation
 /// rewrite of the committed text, and of each section a later step adds (D-R9). Its index reads
 /// the texts with the sections of the recovered params entries ([`texts_with_entries`]), as the
 /// plan of the commit that holds the export reads them, so that plan writes nothing.
@@ -258,11 +260,11 @@ pub fn plan_export(
     };
     let renames = plan_file_renames(&head, old, &code, &mut plan);
     plan_skipped_events(old, &renames.paths(), &mut plan);
-    plan_write_cites(old, &mut plan);
     let tables = CitationTables::build(repo, commit, old, &head, &renames, plan.shallow)?;
     plan_citations(&head, &code, &tables, &mut plan);
     plan_augmentations(repo, commit, old, &head, &tables, &mut plan)?;
     plan_events_and_links(old, &head, &tables, &mut plan);
+    plan_write_cites(old, &head, &tables, &mut plan);
     plan_outside_links(repo, commit, &head, &renames, &mut plan)?;
     plan.edited_code_read = edited_code_read(&code, &plan);
     Ok(plan)
@@ -866,16 +868,11 @@ fn plan_events_and_links(
     let resolver = tables.resolver(&head.repo_name);
     let form_of = |artifact_id: &str| -> Option<String> {
         let document = old.documents.get(artifact_id)?;
-        let key = index.key_at(final_path(moved, &document.rel_path))?;
-        let reference = Reference::File {
-            repo: None,
-            key: key.clone(),
-        };
-        matches!(
-            index.resolve(&document.rel_path, &reference),
-            Resolution::File { .. }
+        file_form(
+            index,
+            &document.rel_path,
+            final_path(moved, &document.rel_path),
         )
-        .then(|| format!("[[{key}]]"))
     };
 
     let mut by_path: BTreeMap<String, DocumentRows> = BTreeMap::new();
@@ -1266,20 +1263,61 @@ fn plan_skipped_events(old: &OldRows, moved: &BTreeMap<String, String>, plan: &m
     }
 }
 
-/// One `skipped` item per write-origin entry citation: they are report-only, and the tally counts
-/// rows, so a class with `n` rows has `n` items.
-fn plan_write_cites(old: &OldRows, plan: &mut ExportPlan) {
-    for _ in 0..old.write_cites {
-        plan.items.push(Item {
-            class: Class::WriteCite,
-            status: Status::Skipped,
-            reason: "an entry citation written by a tool call stays a catalog row".to_owned(),
-            path: None,
-            line: None,
-            detail: None,
-            suggestion: None,
-        });
+/// The write-origin entry citations (D12 (3), E7a R4), per document path after the renames, into the
+/// text the steps before left: one `**Cites:**` line per (entry, destination) as the last line of
+/// the entry's own text ([`export_write_cites`]). The tally counts rows, so a class with `n` rows
+/// has `n` items. A path `HEAD` does not hold and one outside the key space are never edited: each
+/// of their cites is an `unrecoverable` item with that reason.
+///
+/// A destination's form is the one its document has after the renames in the index of the final
+/// paths, found through the ids table the citation rewrite uses ([`CitationTables`]), and only when
+/// that index resolves it to a file.
+fn plan_write_cites(old: &OldRows, head: &Head, tables: &CitationTables, plan: &mut ExportPlan) {
+    let mut by_path: BTreeMap<String, Vec<(String, Option<String>)>> = BTreeMap::new();
+    for cite in &old.write_cites {
+        let Some(document) = old.documents.get(&cite.src_artifact_id) else {
+            plan.items.push(Item {
+                class: Class::WriteCite,
+                status: Status::Unrecoverable,
+                reason: REASON_NOT_IN_HEAD.to_owned(),
+                path: None,
+                line: None,
+                detail: Some(cite.src_local.clone()),
+                suggestion: None,
+            });
+            continue;
+        };
+        let now = final_path(&tables.moved, &document.rel_path).to_owned();
+        let form = tables
+            .ids
+            .get(&cite.dst_id)
+            .and_then(|target| file_form(&tables.index, &target.rel_path, &target.rel_path));
+        by_path
+            .entry(now)
+            .or_default()
+            .push((cite.src_local.clone(), form));
     }
+    for (now, cites) in by_path {
+        match open_document(head, plan, &now) {
+            Ok(document) => {
+                let (text, items) = export_write_cites(&now, &document.base, &cites);
+                plan.items.extend(items);
+                document.close(head, plan, text);
+            }
+            Err(reason) => plan.items.extend(refuse_write_cites(&now, &cites, &reason)),
+        }
+    }
+}
+
+/// The grammar form (`[[key]]`) of the document at `path` (after the renames) in `index`, or `None`
+/// when the index resolves its key to no file. `from` is the path the reference is read from.
+fn file_form(index: &KeyIndex, from: &str, path: &str) -> Option<String> {
+    let key = index.key_at(path)?;
+    let reference = Reference::File {
+        repo: None,
+        key: key.clone(),
+    };
+    matches!(index.resolve(from, &reference), Resolution::File { .. }).then(|| format!("[[{key}]]"))
 }
 
 /// The old rows in scope by class. A class with no row is absent.
@@ -1301,7 +1339,7 @@ fn population_of(old: &OldRows) -> BTreeMap<String, usize> {
     }
     add("observation".to_owned(), old.observations.len());
     add("manual_link".to_owned(), old.links.len());
-    add("write_cite".to_owned(), old.write_cites);
+    add("write_cite".to_owned(), old.write_cites.len());
     population
 }
 
@@ -1513,50 +1551,123 @@ mod tests {
         assert_eq!(plan.writes(), 1, "only the note writes a file");
     }
 
-    #[test]
-    fn write_cites_are_reported_not_exported() {
-        let plan = plan_for(|cat, root| {
-            let a_slug = with_docs_slug(cat, root);
-            for local in ["R-1", "R-2", "R-3"] {
-                entry_cite::insert_with(
-                    &cat.conn,
-                    &EntryCiteRow {
-                        src_slug: a_slug.clone(),
-                        src_local: local.into(),
-                        dst_ref: "x:R-9".into(),
-                        rel: "cites".into(),
-                        origin: "write".into(),
-                        created_at: 1,
-                    },
-                )
-                .unwrap();
-            }
-        });
-        let cites: Vec<&Item> = plan
-            .items
-            .iter()
-            .filter(|i| i.class == Class::WriteCite)
-            .collect();
-        assert_eq!(cites.len(), 3, "one item per row, so the tally counts rows");
-        assert!(cites.iter().all(|c| c.status == Status::Skipped));
-        assert!(cites.iter().all(|c| c.detail.is_none()));
-        assert_eq!(plan.tally()[&Class::WriteCite].skipped, 3);
-        assert_eq!(
-            plan.tally()[&Class::WriteCite]
-                .reasons
-                .values()
-                .sum::<usize>(),
-            3
-        );
-        assert!(plan.files.is_empty());
-        assert_eq!(plan.writes(), 0);
-        assert_eq!(plan.population["write_cite"], 3);
-    }
-
     fn with_docs_slug(cat: &crate::librarian::catalog::Catalog, root: &Path) -> String {
         let slug = add_doc(cat, root, "a", "a.md");
         add_doc(cat, root, "b", "sub/b.md");
         slug
+    }
+
+    /// An `entry_cite` row with `origin = 'write'` from the entry `local` of the document `slug`.
+    fn write_cite(cat: &crate::librarian::catalog::Catalog, slug: &str, local: &str, dst: &str) {
+        entry_cite::insert_with(
+            &cat.conn,
+            &EntryCiteRow {
+                src_slug: slug.to_owned(),
+                src_local: local.into(),
+                dst_ref: dst.into(),
+                rel: "cites".into(),
+                origin: "write".into(),
+                created_at: 1,
+            },
+        )
+        .unwrap();
+    }
+
+    #[test]
+    fn write_cites_are_exported_into_their_entries() {
+        let ledger = "# L\n\n## R-1 \u{2014} one\n\nbody\n\n## R-2 \u{2014} two\n\nbody\n\n## R-3 \u{2014} three\n\nbody\n";
+        let plan = plan_of_files(
+            &[
+                ("docs/ledger.md", ledger.as_bytes()),
+                ("docs/other.md", OTHER_MD.as_bytes()),
+            ],
+            |cat, root| {
+                let slug = add_doc(cat, root, "ledger", "docs/ledger.md");
+                add_doc(cat, root, OTHER_ID, "docs/other.md");
+                for (local, dst) in [
+                    ("R-1", OTHER_ID),
+                    ("R-2", OTHER_ID),
+                    ("R-3", "x:R-9"),
+                    ("R-3", "ffffffffffffffff"),
+                ] {
+                    write_cite(cat, &slug, local, dst);
+                }
+            },
+        );
+        let cites = items_of(&plan, Class::WriteCite);
+        assert_eq!(cites.len(), 4, "one item per row, so the tally counts rows");
+        let no_form = "the destination has no name in the key space";
+        let outcome: Vec<(&str, Status, &str)> = cites
+            .iter()
+            .map(|c| (c.detail.as_deref().unwrap(), c.status, c.reason.as_str()))
+            .collect();
+        assert_eq!(
+            outcome,
+            [
+                ("R-1", Status::Moved, "cites line written"),
+                ("R-2", Status::Moved, "cites line written"),
+                ("R-3", Status::Unrecoverable, no_form),
+                ("R-3", Status::Unrecoverable, no_form),
+            ]
+        );
+        assert!(cites
+            .iter()
+            .all(|c| c.path.as_deref() == Some("docs/ledger.md")));
+        assert_eq!(
+            plan.files["docs/ledger.md"].new_text,
+            "# L\n\n## R-1 \u{2014} one\n\nbody\n\n**Cites:** [[other]]\n\n## R-2 \u{2014} two\n\nbody\n\n**Cites:** [[other]]\n\n## R-3 \u{2014} three\n\nbody\n"
+        );
+        let tally = &plan.tally()[&Class::WriteCite];
+        assert_eq!((tally.moved, tally.unrecoverable, tally.skipped), (2, 2, 0));
+        assert_eq!(plan.population["write_cite"], 4);
+        assert_eq!(plan.writes(), 1);
+    }
+
+    /// One entry citing two destinations and two entries citing one: one line per destination in a
+    /// fixed order, and the plan of the commit that holds them writes nothing (Review Focus 3).
+    #[test]
+    fn the_plan_of_the_committed_write_cites_writes_nothing() {
+        let ledger = "# L\n\n## R-1 \u{2014} one\n\nbody\n\n## R-2 \u{2014} two\n\nbody\n";
+        let files: [(&str, &[u8]); 3] = [
+            ("docs/ledger.md", ledger.as_bytes()),
+            ("docs/other.md", OTHER_MD.as_bytes()),
+            ("docs/third.md", b"# Third\n"),
+        ];
+        let (first, second) = plan_commit_and_replan(&files, |cat, root| {
+            let slug = add_doc(cat, root, "ledger", "docs/ledger.md");
+            add_doc(cat, root, OTHER_ID, "docs/other.md");
+            add_doc(cat, root, "fedcba9876543210", "docs/third.md");
+            for (local, dst) in [
+                ("R-1", "fedcba9876543210"),
+                ("R-1", OTHER_ID),
+                ("R-2", OTHER_ID),
+            ] {
+                write_cite(cat, &slug, local, dst);
+            }
+        });
+        assert_eq!(
+            first.files["docs/ledger.md"].new_text,
+            "# L\n\n## R-1 \u{2014} one\n\nbody\n\n**Cites:** [[other]]\n\n**Cites:** [[third]]\n\n## R-2 \u{2014} two\n\nbody\n\n**Cites:** [[other]]\n"
+        );
+        assert_fixed_point(&second);
+        assert_eq!(
+            statuses_of(&second, Class::WriteCite),
+            [Status::AlreadyExported; 3]
+        );
+    }
+
+    #[test]
+    fn a_write_cite_of_a_document_head_lacks_is_unrecoverable_with_that_reason() {
+        let plan = plan_of_files(&[("docs/other.md", OTHER_MD.as_bytes())], |cat, root| {
+            let slug = add_doc(cat, root, "gone", "docs/gone.md");
+            add_doc(cat, root, OTHER_ID, "docs/other.md");
+            write_cite(cat, &slug, "R-1", OTHER_ID);
+        });
+        let cites = items_of(&plan, Class::WriteCite);
+        assert_eq!(cites.len(), 1);
+        assert_eq!(cites[0].status, Status::Unrecoverable);
+        assert_eq!(cites[0].reason, "document not in HEAD");
+        assert!(plan.files.is_empty());
     }
 
     /// The plan of the single commit holding `files`, for the old catalog `fill` builds.

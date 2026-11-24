@@ -2517,6 +2517,33 @@ mod tests {
         );
     }
 
+    // A `**Cites:**` line that the cutover writes as the last line of an entry is a `cites` edge
+    // whose line lies inside that entry's section (E7a R4).
+    #[test]
+    fn a_cites_line_at_the_end_of_an_entry_is_a_cites_edge_inside_its_span() {
+        let a = "# A\n\n## R-1 \u{2014} one\n\nbody\n\n**Cites:** [[b]]\n\n## R-2 \u{2014} two\n\nbody\n";
+        let (_dir, repo) = fixture(&[("docs/a.md", a), ("docs/b.md", "# B\n")]);
+
+        let (conn, _) = built(&repo);
+
+        assert_eq!(
+            rel_rows(&conn, "docs/a.md"),
+            [rel_row("file", Some("b"), Some("cites"))]
+        );
+        let edge_line: u32 = conn
+            .query_row(
+                "SELECT line FROM edge WHERE src_rel_path = 'docs/a.md' AND rel = 'cites'",
+                [],
+                |r| r.get(0),
+            )
+            .unwrap();
+        let sections = crate::librarian::tools::link_scan::extract::entry_sections(a);
+        let owner =
+            crate::librarian::tools::link_scan::extract::entry_section_at(&sections, edge_line)
+                .expect("the line lies in an entry");
+        assert_eq!(owner.id, "R-1");
+    }
+
     // mutation: skip the span filter (keep every line `relation_labels` names).
     #[test]
     fn an_events_mutates_line_has_no_rel_and_a_relations_mutates_line_does() {
