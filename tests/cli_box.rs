@@ -2169,7 +2169,7 @@ fn project_after_the_template_name_is_read_as_before_it_in_each_spelling_and_fro
     // The same flag from outside the repository makes the box in the repository it names.
     let out = boxed_at(
         &fx,
-        &outside.path().to_path_buf(),
+        outside.path(),
         None,
         &["new", "worklog", "k", "--title", "T", equals.as_str()],
     );
@@ -4294,7 +4294,8 @@ fn core_promote_of_an_entry_filed_today_retitles_the_target_and_says_so() {
     let stdout = text(&out.stdout);
     assert_eq!(out.status.code(), Some(0), "{stdout}{}", text(&out.stderr));
     let lines: Vec<&str> = stdout.lines().collect();
-    assert_eq!(lines[0], "2026-11-23-cache-rule-from-notes", "{stdout}");
+    // The source key starts with the day it was filed, so the expected key needs no clock.
+    assert_eq!(lines[0], format!("{source}-from-notes"), "{stdout}");
     assert!(lines[1].starts_with("git add -- "), "{stdout}");
     assert!(
         lines[2].starts_with("note: ")
