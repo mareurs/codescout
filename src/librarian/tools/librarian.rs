@@ -83,7 +83,7 @@ impl Tool for Librarian {
                     "type": "string",
                     "enum": ["project", "repo", "umbrella", "all"],
                     "default": "project",
-                    "description": "context/reindex/workspace_state_at/link_scan/doctor: scope. audit_doc_refs: project-scoped only in v1 — any other value is rejected. link_scan on a derived-index checkout: project only. Defaults to the active project on every action; `reindex` alone widens to `all` when no project is active, since there is then no project to re-scan."
+                    "description": "context/reindex/workspace_state_at/link_scan/doctor: scope. audit_doc_refs: project-scoped only — any other value is rejected. link_scan on a derived-index checkout: project only. Defaults to the active project on every action; `reindex` alone widens to `all` when no project is active, since there is then no project to re-scan."
                 },
                 "repo": { "type": "string", "description": "reindex: restrict to a specific workspace root" },
                 "force": { "type": "boolean", "description": "reindex: ignore cached file hashes and re-walk every file (re-classification; does NOT by itself force re-embedding — see reembed)" },
@@ -96,7 +96,7 @@ impl Tool for Librarian {
                     // omits it (or lists stale names) makes the tool's own instructions
                     // unfollowable by any client that validates against the schema.
                     "enum": super::tracker_design::archetype_names(),
-                    "description": "tracker_design: fetch ONE archetype in full — params_shape_example, params_schema_example, render_template_example, body_skeleton, prompt_template. Omit for the menu (name + when_to_use only); the full examples are ~95% of the payload, so they are fetched one at a time once a choice is made. An unknown name is refused with the list of valid ones."
+                    "description": "tracker_design: fetch ONE archetype in full — params_shape_example, params_schema_example, render_template_example, body_skeleton, prompt_template. Omit for the menu (name + when_to_use only). An unknown name is refused with the list of valid ones."
                 },
                 "commit": { "type": "string", "description": "workspace_state_at: git commit hash as time-travel cutoff. Exactly one of commit or timestamp required." },
                 "timestamp": { "type": "integer", "format": "int64", "description": "workspace_state_at: unix epoch ms as cutoff. Exactly one of commit or timestamp required." },

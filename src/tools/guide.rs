@@ -71,7 +71,7 @@ impl Tool for GetGuide {
                     "librarian": "artifact model, filter syntax, trackers, augmentations",
                     "librarian-runtime": "caps, scope hints, SQL filter semantics, gather sources, catalog DB location, classifier overrides, event-authorship",
                     "tracker-conventions": "boxes; citation grammar; Valid and Rests on",
-                    "progressive-disclosure": "MAX_INLINE_TOKENS, @ref buffer, overflow patterns",
+                    "progressive-disclosure": "output budgets, @ref buffers, .err",
                     "error-handling": "RecoverableError vs anyhow::bail, is_error routing",
                     "workspace-state": "workspace(action=activate) semantics, home/foreign, per-session reset, subagent inheritance",
                     "iron-laws-detail": "per-law gate text, exceptions, edge cases for Iron Laws 1-6",

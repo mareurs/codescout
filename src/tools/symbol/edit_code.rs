@@ -159,7 +159,7 @@ impl Tool for EditCode {
                 "body": {
                     "type": "string",
                     "description": format!(
-                        "{} 'replace': the new symbol body. 'insert': the code to insert. Spelled `body`. \
+                        "{} 'replace': the new symbol body. 'insert': the code to insert. \
              Not read by 'rename' or 'remove'.",
                         required_for(BODY_REQUIRED_ACTIONS)
                     )

@@ -109,7 +109,7 @@ appear until reindex. On a busy workspace, call
 
 The catalog is a single SQLite DB. Its path is resolved at server start:
 
-- **Default:** `dirs::data_local_dir()/librarian/catalog.db` — on Linux
+- **Default:** `librarian/catalog.db` under the platform data directory — on Linux
   `~/.local/share/librarian/catalog.db` (falls back to
   `/tmp/librarian/catalog.db` if no data dir).
 - **Override:** set the `LIBRARIAN_DB` env var to point elsewhere.

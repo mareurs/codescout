@@ -481,7 +481,7 @@ impl Tool for EditFile {
                     "enum": ["replace", "insert_before", "insert_after", "remove", "edit"],
                     "description": "Markdown only, with `heading` (not with edits[]); omit for old_string/new_string text edits. 'replace' OVERWRITES the body (heading kept); 'edit' = old_string/new_string inside it; 'insert_before'/'insert_after' add a sibling section; 'remove' deletes it."
                 },
-                "body": { "type": "string", "description": "Markdown only: the section's new body text for replace/insert actions (heading preserved on replace; insert_before's body must start with its own heading line). `body` not `content`: a text parameter is `body` when the tool also takes a contrasting sibling — here `frontmatter`. `content` is accepted as an alias." },
+                "body": { "type": "string", "description": "Markdown only: the section's new body text for replace/insert actions (heading preserved on replace; insert_before's body must start with its own heading line)." },
                 "at": {
                     "type": "string",
                     "enum": ["end-of-section", "after-heading-line"],
@@ -516,7 +516,7 @@ impl Tool for EditFile {
                             "heading": { "type": "string", "description": "Markdown grammar: target section heading, or \"^\" for the PREAMBLE (action=\"edit\" only)." },
                             "occurrence": { "type": "integer", "minimum": 1 },
                             "action": { "type": "string", "enum": ["replace", "insert_before", "insert_after", "remove", "edit"] },
-                            "content": { "type": "string", "description": "Markdown grammar: this entry's new section body. Stays `content`, not `body` — an item has no `frontmatter` sibling, so the tool-level rule does not reach it." },
+                            "content": { "type": "string", "description": "Markdown grammar: this entry's new section body." },
                             "at": { "type": "string", "enum": ["end-of-section", "after-heading-line"] },
                             "include_subsections": { "type": "boolean" }
                         },

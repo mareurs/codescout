@@ -172,7 +172,7 @@ buffer caps inline reads, so it can't round-trip. Two server-side paths read it 
   file server-side; mutually exclusive with `params`.
 - CLI: `codescout doc augment <id> --params @<file> [--merge]` (also `--params -` for
   stdin) — same catalog, same validation.
-`apply_merge_patch` replaces arrays wholesale, so the file must hold the full array under
+The merge is a JSON Merge Patch (RFC 7396): arrays are replaced whole, so the file must hold the full array under
 its key — a bare-array patch under `merge` is a silent no-op.
 
 ### Changing ONE entry — don't hand-build the array
@@ -201,7 +201,7 @@ rows in one transaction, dry-run by default. It does **not** touch citing files 
 ledger: those are reported, and `librarian(action="link_scan", write=true)` re-derives their edges once their
 prose is repointed.
 
-The wholesale replace is still available for a genuine bulk rewrite. It now reports
+The wholesale replace stays available for a genuine bulk rewrite. It reports
 `entries_before` / `entries_after` on every params write, and adds `entries_removed` plus a
 `warning` when the collection shrank — so a mistaken replace is visible in the response
 that performed it.
@@ -238,7 +238,7 @@ index. **Editing the body has three surfaces, with different blast radius:**
 ### Choosing a mode — anti-patterns
 <!-- serves: doc.update -->
 
-**Avoid this anti-pattern** (caused a real ~600-line tracker body loss):
+**Avoid this anti-pattern** (it wipes the rest of the body):
 
 ```text
 1. doc(get, id=X, heading="Currently Shipped")  → returns one section
@@ -419,9 +419,8 @@ main checkout's catalog instead of a wholesale fork:
   tip) defines the id, `abandon` is the only exit. When main's file stood in
   because the source could not be read, make the worktree's file readable or
   restore its branch at its tip and merge again, or `abandon`.
-- **`doctor`'s `worktree_scoped_row` / `fix=reseat_worktree` is now the
-  LEGACY fallback** — it only applies to worktree-scoped rows with no
-  ACTIVE registration (pre-overlay drift, or a lost registration). A
+- **`doctor`'s `worktree_scoped_row` / `fix=reseat_worktree`** applies only
+  to worktree-scoped rows with no active registration. A
   registered row's violation carries `"registered": true` and a hint
   pointing at `merge_worktree`; `reseat_worktree` skips those rows rather
   than reseating them.

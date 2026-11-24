@@ -1,7 +1,6 @@
 # Progressive Disclosure
 
-How codescout handles results too big to inline, and how the model
-should respond to them.
+Progressive disclosure, as in Anthropic's Agent Skills: a result too big to inline becomes a handle you query.
 
 A result over the inline budget is stored server-side. The response is an envelope with an
 `output_id` handle (`@tool_*`, `@cmd_*`, `@file_*`, `@bg_*`). Read it with
@@ -11,23 +10,9 @@ re-run the tool.
 ## Output budgets
 <!-- serves: run_command, grep, read_file, tree, semantic_search, symbols, references, call_graph -->
 
-Tool output is capped to keep the model's context window healthy.
-Results exceeding the inline budget are stored in a server-side
-`@tool_*` buffer and a compact summary is returned in their place.
-
-| Constant | Value | Notes |
-|---|---|---|
-| `MAX_INLINE_TOKENS` | 2,500 tokens (~10 KB) | base budget (~4 bytes/token) |
-| `TOOL_OUTPUT_BUFFER_THRESHOLD` | 10,000 bytes | derived: `MAX_INLINE_TOKENS * 4` |
-| `INLINE_BYTE_BUDGET` | 9,000 bytes | derived: 90% of threshold |
-| `COMPACT_SUMMARY_MAX_BYTES` | 2,000 bytes | summary soft cap |
-| `COMPACT_SUMMARY_HARD_MAX_BYTES` | 3,000 bytes | summary hard cap |
-| `LINE_SOFT_CAP` | 150 lines | markdown read nudge |
-| `HEADINGS_HARD_CAP` | 40 headings | markdown map-shape escalation |
-
-Token estimate is `bytes / 4`. Above `MAX_INLINE_TOKENS`, the full
-result is buffered and the response shrinks to `{output_id, summary,
-hint, …}`.
+Results over the inline budget (about 9 KB; tokens are estimated as bytes / 4) are stored in a
+server-side `@tool_*` buffer, and the response shrinks to `{output_id, summary, hint, …}`
+with a summary of about 2 KB.
 
 ## Reading a buffer
 <!-- serves: run_command, grep, read_file, tree, semantic_search, symbols, references, call_graph -->
@@ -79,9 +64,8 @@ file is paged on the file's path the same way, with no handle. `next` repeats th
 value's line numbers, and the key too unless it is very long. A real file keeps one `@file_*`
 handle for every read of it (whole, range or markdown section) for as long as the pool holds it.
 When the file changes, the handle follows it. The first `run_command` that reads the handle then
-reports `↻ … refreshed from disk`. The pool holds at most 128 MiB, and one handle at most half of
-it. Past that a `@file_*` handle drops its copy and re-reads the file on each use, before any
-other handle is evicted; an evicted handle is refused as not found, so re-run the command. A
+reports `↻ … refreshed from disk`. An evicted handle is refused as not found, so re-run the
+command. A
 larger output is kept as a prefix whose last line counts the kept and omitted lines: every
 `read_file`, `grep` or `run_command` of its handle carries `buffer_truncated`, and `json_path`
 cannot read a `@tool_*` kept that way.
@@ -128,7 +112,7 @@ path and a `hint`. The job's outcome is not in that response. Do not poll with s
 status calls.
 
 1. **Start the job.** Note the `output_id`.
-2. **Do other work, or end the turn.** With the codescout-companion plugin (1.20.22 or later) a hook
+2. **Do other work, or end the turn.** With the codescout-companion plugin a hook
    watches the job's `record` and wakes the idle session when the job ends. The wake text reads
    `codescout background job @bg_N ended: exited 0 after 20s. Read it with run_command("tail -50 @bg_N").`
    `exited` carries the exit code; `terminated by signal` means the job was killed; `failed` means
@@ -180,12 +164,11 @@ first eligible response after **server start**, not only after an explicit
 activates a project before any tool call, so that
 first response carries the banner too.
 
-Relativization is **field-aware and allowlist-driven**: only keys in a
-fixed list of path-valued JSON fields (`PATH_KEYS`) are relativized — a
+Relativization applies only to a fixed allowlist of path-valued JSON fields — a
 key outside that allowlist keeps its absolute path by design (verbose,
 never corrupt; do not assume every path-looking field in a response is
 relative). It never touches file content, shell output, prose, or error
-text — all byte-faithful. Root-valued fields (`ROOT_KEYS`: `cwd`,
+text — all byte-faithful. Root-valued fields (`cwd`,
 `git_root`, `new_root`, `old_root`, `project_root`, `repo_root`, `root`)
 stay absolute — they are the anchor the rest resolve against. The catalog
 itself always stores absolute paths; this is a display-time transform,
@@ -197,8 +180,8 @@ and content is verbatim. **Relativization never rewrites `run_command`
 output**, so a path literal in shell output survives byte for byte.
 
 That is a claim about relativization, not a property of the channel. One
-other mechanism does write there: when a workspace notice is live,
-`inject_notice` prepends it into `stdout`, so the warning sits in the
+other mechanism does write there: a live workspace notice is prepended
+into `stdout`, so the warning sits in the
 field that is actually read. `stdout` is therefore the command's own
 bytes, optionally preceded by a `⚠ …` advisory and a blank line — so do
 not hash, diff, or positionally parse it without allowing for that.
