@@ -1,0 +1,423 @@
+# E7a cutover dry run on codescout, after D12 (2026-11-24)
+
+Binary: branch feat/e7a-cutover-d12-20261124 at 128bbd727 (release build, gate slot 1).
+Command: codescout cutover plan --project <main checkout> --old-db <.backup snapshot of ~/.local/share/librarian/catalog.db taken 2026-11-24>, exit 0 (markdown and --json).
+Plan input: HEAD of the main checkout, a022719cd726. Baseline before E7a (D12, HEAD 01b4ddf3bb53, same catalog): params_entry 104 moved / 18 exported / 423 unrecoverable; params_other 23; event 0 moved, 27 unrecoverable; observation 24 unrecoverable; manual_link 5 moved / 5 frozen; write_cite 13 skipped; citation 2,162 moved / 4,229 unrecoverable; rename 4 / 66.
+Now: params_entry 406 / 18 / 121 (all 121: "entry id is not a token", a reason the freeze used to hide); event 30 moved, 20 unrecoverable; observation 28 carried by their note events, 17 unrecoverable (ledgers); manual_link 10 / 10; write_cite 3 moved, 10 unrecoverable ("destination has no name in the key space"); citation 4,011 moved / 2,325 unrecoverable; rename unchanged 4 / 66. No `frozen:` reason is left on a params_entry, augmentation_shape, event, observation or manual_link item.
+Open after this run: the 10 write cites whose destination id has no key; the 121 params entries whose id is not a token; 23 params_other; 24 events and observations on ledgers; 53 key collisions; 2,325 citations. `## Edited files that code reads` lists files whose citation forms are rewritten (CLAUDE.md, README.md and others): review before `export`.
+
+# Cutover report — codescout at a022719cd726
+
+Phase: plan
+History: complete
+Old roots given: 0
+
+## Old catalog rows in scope
+
+| class | rows |
+| --- | --- |
+| augmentation_shape | 40 |
+| event:external_signal | 1 |
+| event:field_patch | 7582 |
+| event:note | 45 |
+| event:reviewed | 2 |
+| event:status_change | 3 |
+| event:superseded_by | 6 |
+| event:verdict | 2 |
+| event:worktree_fork | 64 |
+| event:worktree_merge | 39 |
+| manual_link | 10 |
+| observation | 45 |
+| params_entry | 545 |
+| params_other | 83 |
+| write_cite | 13 |
+
+- other roots: 6090
+- worktrees: 4
+
+## Outcomes
+
+| class | moved | already exported | skipped | unrecoverable |
+| --- | --- | --- | --- | --- |
+| params_entry | 406 | 18 | 0 | 121 |
+| params_other | 0 | 0 | 0 | 23 |
+| augmentation_shape | 22 | 14 | 7 | 4 |
+| event | 30 | 0 | 7694 | 20 |
+| observation | 0 | 0 | 28 | 17 |
+| manual_link | 10 | 0 | 0 | 0 |
+| write_cite | 3 | 0 | 0 | 10 |
+| rename | 4 | 0 | 0 | 66 |
+| citation | 4011 | 0 | 6660 | 2325 |
+
+## Reasons
+
+### params_entry
+
+- entry id is not a token: 121
+- entry is defined in the text: 18
+- missing fields written to the entry's params-entry block: 368
+- section recovered from params: 38
+
+### params_other
+
+- params outside the entry collection have no committed home: 23
+
+### augmentation_shape
+
+- shape drift: prompt: 4
+- sidecar docs/augmentations/docs-trackers-2026-08-15-tool-usage-investigation.yaml is no longer declared; remove it by hand: 1
+- sidecar docs/augmentations/docs-trackers-artifact-augmentation-followups.yaml is no longer declared; remove it by hand: 1
+- sidecar docs/augmentations/docs-trackers-code-dupes-backlog.yaml is no longer declared; remove it by hand: 1
+- sidecar docs/augmentations/docs-trackers-retrieval-benchmark.yaml is no longer declared; remove it by hand: 1
+- sidecar docs/augmentations/docs-trackers-structural-debt-refactor.yaml is no longer declared; remove it by hand: 1
+- sidecar docs/augmentations/docs-trackers-test-escape-hardening.yaml is no longer declared; remove it by hand: 1
+- sidecar docs/augmentations/docs-trackers-tracker-management-redesign.yaml is no longer declared; remove it by hand: 1
+- sidecar written and declaration stamped: 22
+- the sidecar equals the catalog's shape: 14
+
+### event
+
+- document is outside the key space or has no text: 1
+- document not in HEAD: 6
+- git history of the file holds it: 7582
+- no committed home yet: not a single-writer document: a ledger: 13
+- section written: 30
+- the frontmatter holds it: 9
+- the worktree overlay is removed: 103
+
+### observation
+
+- carried by its note event: 28
+- document not in HEAD: 6
+- no committed home yet: not a single-writer document: a ledger: 11
+
+### manual_link
+
+- relation line written: 10
+
+### write_cite
+
+- cites line written: 3
+- the destination has no name in the key space: 10
+
+### rename
+
+- frozen: code in its folder names the file at scripts/measure/intervention_judge.py:117 and 1 more: 1
+- frozen: code in its folder names the file at scripts/measure/judge.py:55 and 1 more: 1
+- frozen: code in its folder names the file at src/librarian/tools/audit_doc_refs/mod.rs:1103 and 1 more: 1
+- frozen: code names its path at .codescout/librarian.toml:33 and 26 more: 1
+- frozen: code names its path at Cargo.toml:34 and 30 more: 1
+- frozen: code names its path at scripts/post-index-change-stage-log.sh:498 and 1 more: 1
+- frozen: code names its path at src/librarian/classify.rs:286 and 2 more: 1
+- frozen: code names its path at src/librarian/tools/audit_doc_refs/mod.rs:528 and 9 more: 1
+- frozen: code names its path at src/retrieval/index_state.rs:146 and 1 more: 1
+- frozen: code names its path at tests/librarian/companion_hint.rs:24: 1
+- frozen: it lies under the directory .github, whose files other tools read by name: 3
+- key collision: 53
+- renamed to a name that gives a valid key: 4
+
+
+## Edited files that code reads
+
+- CHANGELOG.md — code names its path at .codescout/box/scripts/adr/check.py:28 and 21 more
+- CLAUDE.md — code names its path at .codescout/key-space.toml:28 and 482 more
+- CONTRIBUTING.md — code names its path at src/cli/audit_doc_refs.rs:15 and 10 more
+- README.md — code names its path at .codescout/key-space.toml:22 and 198 more
+- docs/PROBES.md — code names its path at .github/workflows/ci.yml:1077 and 24 more
+- docs/RELEASE-TODO.md — code names its path at .codescout/librarian.toml:37 and 1 more
+- docs/RELEASE.md — code names its path at scripts/gate.sh:291 and 25 more
+- docs/ROADMAP.md — code names its path at scripts/probe-cli-derived-timing.py:246 and 4 more
+- docs/TAXONOMY.md — code names its path at src/cli/audit_doc_refs.rs:60 and 35 more
+- docs/agents/claude-code.md — code names its path at src/librarian/tools/audit_doc_refs/resolver.rs:3138 and 2 more
+- docs/architecture/companion-plugin.md — code names its path at src/librarian/tools/audit_doc_refs/resolver.rs:1576
+- docs/architecture/mcp-channel-caps.md — code names its path at src/server.rs:426 and 1 more
+- docs/conventions/cross-machine-catalog-resume.md — code names its path at scripts/install-hooks.sh:42 and 1 more
+- docs/conventions/gate-ordering.md — code names its path at .github/workflows/ci.yml:416 and 6 more
+- docs/conventions/memory-write-client-overlap.md — code names its path at tests/memory_write_history.rs:371
+- docs/conventions/observer-blindness-long-form.md — code names its path at src/librarian/session_registry.rs:204 and 1 more
+- docs/conventions/shared-checkout-commit-sequence.md — code names its path at scripts/pre-commit-foreign-index.sh:736 and 4 more
+- docs/conventions/test-env-isolation.md — code names its path at crates/codescout-embed/Cargo.toml:60 and 55 more
+- docs/conventions/what-green-is-evidence-for.md — code names its path at src/librarian/tools/doctor.rs:4110 and 1 more
+- docs/evals/2026-08-27-guide-injection-use.md — code names its path at scripts/probe_guide_injection.py:7
+- docs/evals/cs-verified-product-path-preregistration.md — code names its path at tools/hint-channel-eval/stage5.py:2
+- docs/evals/data/2026-09-24-review-model-vs-context/primed-s1.md — code in its folder names the file at docs/evals/data/2026-09-24-review-model-vs-context/run_reviews.py:36
+- docs/evals/phase1-local-classifier-preregistration.md — code names its path at docs/evals/data/2026-09-24-review-model-vs-context/check_reviews.py:65 and 5 more
+- docs/evals/phase1b-local-classifier-preregistration.md — code names its path at docs/evals/data/2026-09-24-rule-tell/phase1b/clean_texts.py:3 and 9 more
+- docs/evals/reconnaissance-output.md — code names its path at src/librarian/tools/audit_doc_refs/resolver.rs:1578
+- docs/evals/rule-injection-timing-preregistration.md — code names its path at docs/evals/data/2026-09-24-review-model-vs-context/run_reviews.py:32
+- docs/evals/rule-tell-scoring-2026-09-23.md — code names its path at docs/evals/data/2026-09-24-review-model-vs-context/run_reviews.py:30 and 1 more
+- docs/issues/2026-08-31-peer-commit-captures-another-sessions-working-tree.md — code names its path at scripts/install-hooks.sh:30 and 4 more
+- docs/issues/2026-09-01-tool-call-recorder-cannot-see-the-arm-under-evaluation.md — code names its path at src/mcp_resources/tool_usage.rs:509 and 1 more
+- docs/issues/2026-09-14-the-gate-ordering-guarantee-is-false-under-concurrency.md — code names its path at scripts/gate.sh:7 and 1 more
+- docs/issues/2026-09-24-grep-outside-git-repo-tests-flaked-once-in-the-default-lane.md — code names its path at src/tools/grep.rs:1807
+- docs/issues/2026-09-24-residual-append-entry-keeps-rendered-snapshot-in-sync.md — code names its path at src/librarian/catalog/augmentation.rs:4632 and 1 more
+- docs/issues/2026-10-17-doc-update-writes-through-a-catalogued-symlink-and-rewrites-a-file-outside-the-root.md — code names its path at src/librarian/read_door.rs:1073 and 2 more
+- docs/issues/2026-10-17-install-lsp-and-manual-name-kotlin-language-server-but-codescout-starts-kotlin-lsp.md — code names its path at tests/kotlin_server_name_in_installer_and_manual_matches_code.rs:4
+- docs/issues/2026-10-24-err-family-overflow-branch-keys-on-retired-read-markdown-so-read-file-errors-are-null.md — code names its path at src/usage/db.rs:5261 and 1 more
+- docs/issues/2026-10-28-a-nested-git-repo-cannot-join-a-workspace-as-a-project-and-pinned-onboarding-mixes-in-the-home-workspace.md — code names its path at src/agent/declared_member_tests.rs:7 and 4 more
+- docs/issues/2026-10-29-semantic-search-project-id-takes-the-directory-name-not-the-declared-member-id.md — code names its path at src/agent/declared_member_tests.rs:91 and 2 more
+- docs/issues/2026-11-10-user-version-restamp-loop-between-binaries-of-different-fingerprints.md — code names its path at src/usage/db.rs:5584
+- docs/issues/2026-11-14-doc-create-plain-fs-write-after-exists-check-overwrites-a-document-that-appears-between.md — code names its path at src/librarian/tools/create.rs:761
+- docs/issues/2026-11-14-onboarding-rewrites-project-toml-with-a-truncating-fs-write-so-a-failed-write-empties-it.md — code names its path at src/tools/onboarding.rs:164 and 1 more
+- docs/issues/archive/2026-05-18-il3-overtriggers-bounded-lhs.md — code names its path at src/util/path_security.rs:2434 and 2 more
+- docs/issues/archive/2026-05-28-path-annotation-spam.md — code names its path at src/server.rs:314
+- docs/issues/archive/2026-05-30-cross-worktree-kotlin-jvm-shared-system-path.md — code names its path at src/lsp/servers/mod.rs:370 and 1 more
+- docs/issues/archive/2026-05-30-shared-server-global-active-project-race.md — code names its path at src/agent/mod.rs:1655 and 1 more
+- docs/issues/archive/2026-06-04-kotlin-ast-drops-nested-classes.md — code names its path at src/ast/parser.rs:1048 and 4 more
+- docs/issues/archive/2026-06-14-progress-notifications-unsolicited-token.md — code names its path at src/librarian/adapter.rs:3245 and 2 more
+- docs/issues/archive/2026-07-02-artifact-augment-params-path-bare-array-silent-noop.md — code names its path at src/librarian/catalog/augmentation.rs:3085 and 2 more
+- docs/issues/archive/2026-07-02-windows-gnu-wine-20-test-failures.md — code names its path at src/server.rs:13139
+- docs/issues/archive/2026-07-05-context-anchor-starves-neighbors.md — code names its path at src/librarian/tools/context.rs:1002 and 2 more
+- docs/issues/archive/2026-07-10-edit-code-impl-method-selection-range-refusal.md — code names its path at src/symbol/query.rs:259
+- docs/issues/archive/2026-07-10-lsp-shutdown-all-holds-clients-lock-across-await.md — code names its path at src/lsp/manager.rs:1725
+- docs/issues/archive/2026-07-17-like-escape-idiom-duplicated-no-shared-helper.md — code names its path at src/librarian/util.rs:697
+- docs/issues/archive/2026-07-18-symbols-overview-include-body-ignored-and-search-flake.md — code names its path at src/tools/symbol/kotlin_lsp_tests.rs:313 and 5 more
+- docs/issues/archive/2026-07-25-coderankembed-gguf-source-404.md — code names its path at scripts/fetch-models.sh:41
+- docs/issues/archive/2026-07-25-reindex-reembed-noop-without-force.md — code names its path at src/librarian/indexer.rs:5803 and 3 more
+- docs/issues/archive/2026-07-28-edit-code-reindent-shifts-string-literal-contents.md — code names its path at src/memory/filter.rs:330
+- docs/issues/archive/2026-07-28-index-lock-tests-pollute-runtime-dir.md — code names its path at src/lsp/mux/mod.rs:25 and 4 more
+- docs/issues/archive/2026-07-28-mcp-servers-outlive-their-clients.md — code names its path at .env.example:118 and 1 more
+- docs/issues/archive/2026-08-06-body-edits-section-replace-silent-data-loss.md — code names its path at src/librarian/tools/update.rs:290 and 1 more
+- docs/issues/archive/2026-08-07-edit-code-remove-ast-repair-over-deletes.md — code names its path at src/symbol/edit.rs:505 and 2 more
+- docs/issues/archive/2026-08-07-grep-zero-match-silent-about-hidden-skip.md — code names its path at src/tools/read_file.rs:1625
+- docs/issues/archive/2026-08-08-buffer-only-gate-misses-tilde-and-home.md — code names its path at src/tools/output_buffer.rs:2404
+- docs/issues/archive/2026-08-08-run-command-unusable-without-git-bash.md — code names its path at src/tools/run_command/inner.rs:836
+- docs/issues/archive/2026-08-08-security-layer-tokenizes-unlike-the-shell.md — code names its path at src/platform/mod.rs:226
+- docs/issues/archive/2026-08-08-workspace-toml-mis-rooted-declared-sibling-repos-as-projects.md — code names its path at src/librarian/tools/doctor.rs:3329 and 2 more
+- docs/issues/archive/2026-08-11-edit-code-cannot-remove-nonempty-module.md — code names its path at src/symbol/edit.rs:1460 and 4 more
+- docs/issues/archive/2026-08-11-edit-code-no-disambiguator-for-duplicate-name-path.md — code names its path at src/tools/symbol/tests.rs:4055
+- docs/issues/archive/2026-08-15-conditionally-required-params-advertised-optional.md — code names its path at src/librarian/tools/artifact.rs:2287 and 4 more
+- docs/issues/archive/2026-08-15-context-and-state-at-never-dedup-the-worktree-overlay.md — code names its path at src/librarian/tools/context.rs:2556 and 3 more
+- docs/issues/archive/2026-08-15-context-scope-all-crosses-umbrella-boundary.md — code names its path at src/librarian/tools/context.rs:2802 and 2 more
+- docs/issues/archive/2026-08-15-grep-showing-n-of-n-when-collection-hit-cap.md — code names its path at src/tools/grep.rs:1434 and 2 more
+- docs/issues/archive/2026-08-15-il1-always-loaded-text-omits-the-overlap-condition.md — code names its path at src/tools/read_file.rs:1410
+- docs/issues/archive/2026-08-15-jsonpath-subset-defeats-the-overflow-recovery-hint.md — code names its path at src/tools/core/types.rs:1273 and 1 more
+- docs/issues/archive/2026-08-15-truncate-compact-tail-cut-destroys-overflow-signal.md — code names its path at src/tools/edit_file/tests.rs:7250 and 2 more
+- docs/issues/archive/2026-08-16-a-moved-artifacts-frontmatter-asserts-its-pre-move-id.md — code names its path at src/librarian/tools/doctor.rs:10621 and 2 more
+- docs/issues/archive/2026-08-16-adding-one-tracker-entry-makes-the-agent-resolve-identity-and-rendering-by-hand.md — code names its path at src/librarian/tools/find.rs:1341
+- docs/issues/archive/2026-08-16-append-entry-leaves-the-rendered-snapshot-stale-with-no-signal.md — code names its path at src/librarian/catalog/augmentation.rs:1032 and 5 more
+- docs/issues/archive/2026-08-16-artifact-update-reserializes-frontmatter-on-a-field-patch.md — code names its path at src/librarian/tools/update.rs:2780
+- docs/issues/archive/2026-08-16-audit-doc-refs-calls-a-warming-lsp-offline.md — code names its path at src/librarian/tools/audit_doc_refs/mod.rs:2102 and 4 more
+- docs/issues/archive/2026-08-16-cap-evicted-guidance-lands-in-guides-nothing-triggers.md — code names its path at src/librarian/adapter.rs:2743 and 5 more
+- docs/issues/archive/2026-08-16-content-free-overflow-envelope-costs-a-round-trip.md — code names its path at src/tools/format.rs:143 and 1 more
+- docs/issues/archive/2026-08-16-edit-file-replace-all-bypasses-the-librarian-guard.md — code names its path at src/tools/edit_file/mod.rs:858 and 3 more
+- docs/issues/archive/2026-08-16-frontmatter-id-repair-reserializes-the-whole-block.md — code names its path at src/librarian/frontmatter.rs:947
+- docs/issues/archive/2026-08-16-grep-file-diversity-round-robin-never-runs.md — code names its path at src/tools/grep.rs:2507
+- docs/issues/archive/2026-08-16-grep-limit-bounds-lines-not-bytes.md — code names its path at src/tools/grep.rs:1169
+- docs/issues/archive/2026-08-16-librarian-guard-misses-quoted-frontmatter-ids.md — code names its path at src/util/librarian_guard.rs:417 and 1 more
+- docs/issues/archive/2026-08-16-params-merge-patch-wipes-entry-arrays-with-no-guard.md — code names its path at src/librarian/catalog/augmentation.rs:232 and 5 more
+- docs/issues/archive/2026-08-16-reindex-rekeys-moved-artifacts-and-cascades-away-their-events.md — code names its path at src/librarian/tools/mv.rs:2989 and 2 more
+- docs/issues/archive/2026-08-16-run-command-backticks-substituted-in-quoted-message.md — code names its path at src/tools/run_command/output.rs:172 and 2 more
+- docs/issues/archive/2026-08-16-tracker-design-guidance-always-overflows.md — code names its path at src/librarian/tools/tracker_design.rs:28
+- docs/issues/archive/2026-08-16-update-entry-ignores-an-unknown-patch-param-and-reports-success.md — code names its path at src/librarian/catalog/augmentation.rs:382 and 3 more
+- docs/issues/archive/2026-08-16-usage-db-attributes-calls-to-a-shared-session-id-file.md — code names its path at src/server.rs:255 and 2 more
+- docs/issues/archive/2026-08-17-allocate-outcome-frontmatter-max-dropped-at-the-mcp-boundary.md — code names its path at src/librarian/tools/append_entry.rs:1144 and 5 more
+- docs/issues/archive/2026-08-17-audit-doc-refs-claims-file-missing-for-an-ambiguous-basename.md — code names its path at src/librarian/tools/audit_doc_refs/resolver.rs:2269
+- docs/issues/archive/2026-08-17-find-silently-drops-top-level-rel-path.md — code names its path at src/librarian/tools/artifact.rs:1988 and 3 more
+- docs/issues/archive/2026-08-17-grep-narrowing-hint-ranks-by-capped-display-count.md — code names its path at src/tools/grep.rs:2351 and 1 more
+- docs/issues/archive/2026-08-17-heredoc-carve-out-defeated-by-a-pipe-in-the-body.md — code names its path at src/util/path_security.rs:3177 and 1 more
+- docs/issues/archive/2026-08-17-ledger-id-reissue-silently-repoints-citations.md — code names its path at src/librarian/catalog/augmentation.rs:1283 and 4 more
+- docs/issues/archive/2026-08-17-librarian-guard-blind-to-artifacts-with-no-frontmatter-id.md — code names its path at src/util/librarian_guard.rs:1114
+- docs/issues/archive/2026-08-17-link-scan-names-the-same-field-raw-in-dangling-and-token-in-ambiguous.md — code names its path at src/librarian/tools/link_scan/extract.rs:181 and 2 more
+- docs/issues/archive/2026-08-17-source-gate-does-not-split-on-newlines.md — code names its path at src/util/path_security.rs:2247 and 4 more
+- docs/issues/archive/2026-08-17-source-gate-treats-relative-paths-after-cd-as-in-project.md — code names its path at src/util/path_security.rs:3195 and 1 more
+- docs/issues/archive/2026-08-17-worktree-reads-resolve-against-the-old-project.md — code names its path at src/tools/core/types.rs:1948
+- docs/issues/archive/2026-08-18-an-index-row-satisfies-the-drift-check-but-defines-no-citable-token.md — code names its path at src/librarian/catalog/augmentation.rs:2899 and 7 more
+- docs/issues/archive/2026-08-18-append-entry-body-writer-undeclared-in-artifact-schema.md — code names its path at src/server.rs:6249
+- docs/issues/archive/2026-08-18-clear-leaves-mcp-session-id-stale.md — code names its path at src/server.rs:1475 and 1 more
+- docs/issues/archive/2026-08-18-grep-absolute-glob-outside-project-returns-silent-zero.md — code names its path at src/tools/grep.rs:1253 and 1 more
+- docs/issues/archive/2026-08-18-link-scan-dangling-count-is-prefix-gated-so-a-whole-namespace-reads-as-healthy.md — code names its path at src/librarian/tools/link_scan/extract.rs:246 and 2 more
+- docs/issues/archive/2026-08-18-no-check-detects-a-body-that-has-run-ahead-of-params.md — code names its path at src/librarian/tools/doctor.rs:17088 and 1 more
+- docs/issues/archive/2026-08-18-no-check-detects-a-params-row-stale-relative-to-its-body.md — code names its path at src/librarian/tools/doctor.rs:6956
+- docs/issues/archive/2026-08-18-qualified-citation-silently-truncated-when-file-stem-exceeds-31-chars.md — code names its path at src/librarian/tools/link_scan/extract.rs:281
+- docs/issues/archive/2026-08-18-three-ledgers-own-prefix-t-kept-apart-only-by-zero-padding.md — code names its path at src/librarian/catalog/augmentation.rs:1515 and 3 more
+- docs/issues/archive/2026-08-19-entry-without-definition-asserts-omission-without-checking-citations.md — code names its path at src/librarian/tools/doctor.rs:6031
+- docs/issues/archive/2026-08-19-repair-frontmatter-id-rewrites-files-in-registered-worktrees.md — code names its path at src/librarian/tools/doctor.rs:4235
+- docs/issues/archive/2026-08-19-run-command-rewrites-pipes-inside-heredoc-content.md — code names its path at src/tools/run_command/inner.rs:393 and 2 more
+- docs/issues/archive/2026-08-20-extract-loses-heading-after-html-comment-block.md — code names its path at src/librarian/tools/link_scan/extract.rs:1643 and 2 more
+- docs/issues/archive/2026-08-21-entry-attribution-follows-the-first-mention-only.md — code names its path at src/librarian/tools/link_scan/extract.rs:228 and 2 more
+- docs/issues/archive/2026-08-21-path-relative-banner-not-rearmed-after-compaction.md — code names its path at src/server.rs:11669 and 2 more
+- docs/issues/archive/2026-08-23-research-index-tracker-has-no-augmentation.md — code names its path at src/librarian/tools/doctor.rs:7434 and 4 more
+- docs/issues/archive/2026-08-25-run-command-nested-buffer-recursion.md — code names its path at src/util/text.rs:1920 and 1 more
+- docs/issues/archive/2026-08-26-dense-embedder-slot-context-drops-large-embeds.md — code names its path at crates/codescout-embed/src/ceiling.rs:10 and 7 more
+- docs/issues/archive/2026-08-26-index-status-model-fields-dropped-but-still-documented.md — code names its path at src/tools/semantic/index.rs:1408 and 2 more
+- docs/issues/archive/2026-08-26-unfiltered-output-ref-carries-no-size-signal.md — code names its path at src/tools/run_command/output.rs:2000 and 1 more
+- docs/issues/archive/2026-08-26-windows-lanes-still-red-on-four-remaining-causes.md — code names its path at scripts/build-windows.sh:48
+- docs/issues/archive/2026-08-26-zombie-servers-on-deleted-binaries-stamp-stale-config-into-shared-state.md — code names its path at src/retrieval/index_state.rs:106 and 5 more
+- docs/issues/archive/2026-08-27-append-entry-anchor-is-undiscoverable-through-the-surface-its-error-names.md — code names its path at src/librarian/catalog/augmentation.rs:7623 and 4 more
+- docs/issues/archive/2026-08-27-artifact-get-reports-a-doubly-defined-heading-as-missing.md — code names its path at src/librarian/tools/get.rs:1551 and 2 more
+- docs/issues/archive/2026-08-27-cross-process-write-lock-test-passes-when-it-does-not-run.md — code names its path at src/lsp/manager.rs:4888 and 1 more
+- docs/issues/archive/2026-08-27-edit-code-writes-to-session-default-not-pinned-workspace.md — code names its path at src/tools/core/tests.rs:2304 and 1 more
+- docs/issues/archive/2026-08-27-identical-headings-make-a-section-permanently-unaddressable.md — code names its path at src/librarian/tools/update.rs:4116 and 2 more
+- docs/issues/archive/2026-08-27-il3-blocks-already-collapsed-pipelines-and-its-remedy-yields-a-wrong-hash.md — code names its path at scripts/probe_il3_refusals.py:33 and 2 more
+- docs/issues/archive/2026-08-27-required-param-failures-neither-correct-nor-suggest.md — code names its path at src/librarian/tools/mod.rs:1301 and 1 more
+- docs/issues/archive/2026-08-27-scope-default-is-repo-not-project-across-four-doc-surfaces.md — code names its path at src/librarian/tools/scope.rs:34
+- docs/issues/archive/2026-08-28-body-keeps-snapshot-counts-headings-as-a-table.md — code names its path at src/librarian/catalog/augmentation.rs:3038 and 2 more
+- docs/issues/archive/2026-08-28-capped-get-body-round-trips-into-truncating-write.md — code names its path at src/librarian/tools/update.rs:4505 and 2 more
+- docs/issues/archive/2026-08-28-op-4-path-predicate-can-never-fire.md — code names its path at src/server.rs:8670 and 3 more
+- docs/issues/archive/2026-08-28-tool-buffer-grep-returns-envelope-not-stdout.md — code names its path at src/tools/read_file.rs:5144 and 1 more
+- docs/issues/archive/2026-08-28-triggered-operator-rules-route-nothing-in-production.md — code names its path at src/server.rs:8657 and 3 more
+- docs/issues/archive/2026-08-29-edit-markdown-frontmatter-desyncs-catalog-status.md — code names its path at src/librarian/adapter.rs:4027 and 3 more
+- docs/issues/archive/2026-08-29-wedged-embed-server-hangs-cargo-test-forever.md — code names its path at src/retrieval/embedder.rs:1125 and 2 more
+- docs/issues/archive/2026-08-30-cli-doctor-exposes-no-fix-flag.md — code names its path at src/cli/doctor.rs:12 and 1 more
+- docs/issues/archive/2026-08-30-concurrency-timing-test-flakes-as-its-own-regression-signature.md — code names its path at src/retrieval/embedder.rs:2018
+- docs/issues/archive/2026-08-30-listagents-omits-cross-profile-sessions-in-the-same-checkout.md — code names its path at scripts/peer-sessions.sh:43
+- docs/issues/archive/2026-08-30-ollama-large-batch-test-never-exceeded-the-batch-size.md — code names its path at crates/codescout-embed/src/remote.rs:953
+- docs/issues/archive/2026-08-30-shared-target-dir-feature-clobber-reds-the-cli-tests.md — code names its path at src/librarian/tools/doctor.rs:9135
+- docs/issues/archive/2026-08-31-artifact-get-line-numbers-are-body-relative-not-file-relative.md — code names its path at src/librarian/tools/get.rs:128 and 2 more
+- docs/issues/archive/2026-09-01-a-scoped-read-is-billed-the-full-heading-map.md — code names its path at src/librarian/adapter.rs:2266 and 3 more
+- docs/issues/archive/2026-09-01-artifact-create-stamps-an-id-that-guard-locks-the-file.md — code names its path at src/tools/edit_file/mod.rs:893 and 6 more
+- docs/issues/archive/2026-09-01-audit-trigger-can-abort-writer-on-null-key-or-blob.md — code names its path at src/librarian/catalog/audit/mod.rs:1185 and 1 more
+- docs/issues/archive/2026-09-01-foreign-index-guard-passed-a-peers-staged-deletion.md — code names its path at scripts/post-index-change-stage-log.sh:45 and 1 more
+- docs/issues/archive/2026-09-01-git-apply-cached-stages-but-records-no-owner.md — code names its path at scripts/post-index-change-stage-log.sh:224 and 1 more
+- docs/issues/archive/2026-09-01-heading-scoped-get-overflow-hint-points-at-metadata.md — code names its path at src/librarian/adapter.rs:1408 and 2 more
+- docs/issues/archive/2026-09-01-peer-idle-timeout-test-is-the-third-load-sensitive-step.md — code names its path at src/librarian/tools/mv.rs:925 and 3 more
+- docs/issues/archive/2026-09-01-two-correct-pre-commit-guards-have-an-empty-intersection.md — code names its path at .github/workflows/ci.yml:146 and 3 more
+- docs/issues/archive/2026-09-01-un-wired-function-reds-the-shared-build-with-no-author.md — code names its path at bundled/file-provenance.py:12 and 1 more
+- docs/issues/archive/2026-09-01-workspace-activation-is-process-wide-and-a-subagent-can-flip-it.md — code names its path at src/util/path_security.rs:4276
+- docs/issues/archive/2026-09-02-a-gate-reports-it-could-not-run-and-discards-why.md — code names its path at tests/packaged_includes.rs:281 and 1 more
+- docs/issues/archive/2026-09-02-indexer-stamps-content-seen-before-it-embeds.md — code names its path at src/librarian/catalog/artifact.rs:294 and 11 more
+- docs/issues/archive/2026-09-02-one-ledger-file-serializes-every-class-edit.md — code names its path at scripts/probe-cluster-census.py:8
+- docs/issues/archive/2026-09-02-overflow-summary-promotes-the-count-and-elides-its-caveat.md — code names its path at src/tools/format.rs:153 and 1 more
+- docs/issues/archive/2026-09-02-param-probe-reads-only-the-first-slash-token-so-later-actions-are-unswept.md — code names its path at src/tools/param_probe.rs:120
+- docs/issues/archive/2026-09-02-symbols-renders-a-wrapped-signature-truncated-at-the-paren.md — code names its path at src/tools/symbol/symbols.rs:1551 and 1 more
+- docs/issues/archive/2026-09-02-tracked-only-staging-commits-half-an-archive-move.md — code names its path at src/librarian/tools/mv.rs:1199 and 1 more
+- docs/issues/archive/2026-09-03-deferred-conflates-untested-with-no-marker-exists.md — code names its path at src/tools/core/cap_probe_tests.rs:272
+- docs/issues/archive/2026-09-03-doc-id-param-routing-omits-the-augment-action.md — code names its path at src/librarian/tools/artifact.rs:1472
+- docs/issues/archive/2026-09-03-probe-enumerates-wire-fields-so-a-new-one-counts-as-zero.md — code names its path at .github/workflows/ci.yml:1084
+- docs/issues/archive/2026-09-03-probe-mechanism-filter-omits-the-renamed-doc-tool.md — code names its path at scripts/probe_guide_section_use.py:120 and 2 more
+- docs/issues/archive/2026-09-03-reindex-walks-zero-files-in-a-worktree-and-reports-success.md — code names its path at src/librarian/indexer.rs:20
+- docs/issues/archive/2026-09-03-section-use-probe-zeroes-every-untargeted-topic.md — code names its path at scripts/probe_guide_section_use.py:651 and 1 more
+- docs/issues/archive/2026-09-03-workspace-activate-writes-libraries-json-outside-the-write-lock.md — code names its path at src/tools/config/mod.rs:32 and 1 more
+- docs/issues/archive/2026-09-04-an-entrys-scope-never-ends-so-trailing-sections-inherit-its-token.md — code names its path at src/librarian/entry_token.rs:41
+- docs/issues/archive/2026-09-04-librarian-embeds-stored-artifacts-through-the-query-seam.md — code names its path at src/librarian/embedding.rs:275
+- docs/issues/archive/2026-09-05-librarian-tools-cannot-emit-progress-so-a-long-reindex-times-the-caller-out.md — code names its path at src/librarian/adapter.rs:3206 and 1 more
+- docs/issues/archive/2026-09-06-a-hand-written-trailer-above-the-final-block-defeats-if-exists-donothing.md — code names its path at scripts/prepare-commit-msg-session-id.sh:161 and 1 more
+- docs/issues/archive/2026-09-06-the-unpushed-ledger-guard-goes-silent-on-a-symlinked-path.md — code names its path at src/librarian/indexer.rs:526
+- docs/issues/archive/2026-09-07-grep-context-mode-total-is-the-shown-count-and-the-floor-flag-misses-this-site.md — code names its path at src/tools/grep.rs:1480 and 2 more
+- docs/issues/archive/2026-09-08-drop-kills-child-process-passes-with-both-kill-paths-removed.md — code names its path at src/lsp/client.rs:3471 and 1 more
+- docs/issues/archive/2026-09-08-embedder-tests-read-an-ambient-env-var-ci-does-not-have.md — code names its path at tests/embedder_env_isolation.rs:5 and 1 more
+- docs/issues/archive/2026-09-08-resilient-stdin-is-tested-only-through-a-copy-of-itself.md — code names its path at src/server.rs:3572
+- docs/issues/archive/2026-09-08-the-archive-move-confirmation-signal-is-a-letter-not-staged-ness.md — code names its path at src/librarian/tools/mv.rs:2680 and 1 more
+- docs/issues/archive/2026-09-08-the-taken-clause-in-the-triage-query-cannot-match.md — code names its path at src/librarian/tools/find.rs:154
+- docs/issues/archive/2026-09-09-a-safety-comment-outlived-both-its-unsafe-block-and-its-own-rationale.md — code names its path at src/lsp/client.rs:2110 and 1 more
+- docs/issues/archive/2026-09-09-a-sha-refspec-push-bypasses-the-foreign-session-guard-which-its-own-remedy-recommends.md — code names its path at tests/pre-push-foreign-session-guard.sh:954
+- docs/issues/archive/2026-09-09-doctor-accepts-a-scope-argument-and-never-reads-it.md — code names its path at src/cli/doctor.rs:86
+- docs/issues/archive/2026-09-09-install-hooks-check-reports-all-ok-for-a-skipped-pre-push-guard.md — code names its path at scripts/install-hooks.sh:475 and 2 more
+- docs/issues/archive/2026-09-09-param-probe-checks-one-action-per-shared-key.md — code names its path at src/tools/param_probe.rs:180 and 1 more
+- docs/issues/archive/2026-09-10-crate-level-codescout-ignore-covers-two-sidecars-and-misses-the-database.md — code names its path at tests/hook_config.rs:652
+- docs/issues/archive/2026-09-10-the-inert-ack-note-and-the-missing-mirror-on-what-an-ack-grants.md — code names its path at tests/pre-push-foreign-session-guard.sh:1054
+- docs/issues/archive/2026-09-11-edit-file-reads-a-keyword-in-prose-as-a-symbol-definition.md — code names its path at src/tools/edit_file/tests.rs:4730 and 1 more
+- docs/issues/archive/2026-09-11-the-event-object-declares-additionalproperties-false-and-nothing-enforces-it.md — code names its path at src/librarian/tools/artifact.rs:2361
+- docs/issues/archive/2026-09-11-the-written_by-check-compares-shas-only-so-two-dirty-builds-at-one-commit-are-equal.md — code names its path at src/retrieval/index_state.rs:146 and 1 more
+- docs/issues/archive/2026-09-12-body-snapshot-row-indices-counts-rows-from-unrelated-tables.md — code names its path at src/librarian/catalog/augmentation.rs:1787 and 4 more
+- docs/issues/archive/2026-09-13-a-gate-script-edited-in-the-worktree-has-already-shipped.md — code names its path at .github/workflows/ci.yml:245 and 1 more
+- docs/issues/archive/2026-09-13-snapshot-stale-tests-row-presence-and-reports-a-content-claim.md — code names its path at src/librarian/catalog/augmentation.rs:2308 and 2 more
+- docs/issues/archive/2026-09-14-a-stopped-session-holds-a-catalog-lock-and-reads-as-a-live-peer.md — code names its path at scripts/peer-sessions.sh:140
+- docs/issues/archive/2026-09-14-il3-grep-remedy-assumes-symbol-lookup-for-identifier-shaped-patterns.md — code names its path at src/util/path_security.rs:3126 and 1 more
+- docs/issues/archive/2026-09-14-read-only-blocks-five-tool-names-not-the-writes-it-promises.md — code names its path at src/server.rs:2004 and 1 more
+- docs/issues/archive/2026-09-15-a-half-completed-move-is-refused-with-a-remedy-that-deletes-the-artifact.md — code names its path at src/librarian/tools/mv.rs:3427 and 2 more
+- docs/issues/archive/2026-09-15-eviction-unlinks-the-log-of-a-job-whose-liveness-is-unknown.md — code names its path at src/tools/output_buffer.rs:3946 and 1 more
+- docs/issues/archive/2026-09-16-a-catalog-row-behind-its-file-is-repairable-but-invisible.md — code names its path at src/librarian/tools/doctor.rs:4056 and 2 more
+- docs/issues/archive/2026-09-16-file-provenance-unknown-branch-omits-the-window-it-names.md — code names its path at tests/file-provenance.sh:1252
+- docs/issues/archive/2026-09-16-one-ledger-entry-is-two-headings-so-a-heading-addressed-edit-amends-half.md — code names its path at src/librarian/tools/update.rs:406 and 1 more
+- docs/issues/archive/2026-09-16-three-hooks-discrimination-cases-failed-once-and-did-not-reproduce.md — code names its path at tests/hooks-discrimination.sh:65
+- docs/issues/archive/2026-09-21-a-narrowed-link-scan-prunes-edges-whose-destination-it-never-looked-at.md — code names its path at src/librarian/tools/link_scan/diff.rs:148 and 1 more
+- docs/issues/archive/2026-09-21-usage-db-creates-a-call-edges-table-nothing-ever-reads.md — code names its path at src/usage/db.rs:2181
+- docs/issues/archive/2026-09-24-codex-miner-shingle-pair-undercount.md — code names its path at docs/evals/data/2026-09-24-rule-tell/stage2/mine_pairs.py:276 and 1 more
+- docs/issues/archive/2026-09-24-gate-per-session-target-dirs-are-never-reclaimed.md — code names its path at .github/workflows/ci.yml:1058
+- docs/issues/archive/2026-09-24-python-multiline-constant-range-is-its-first-line.md — code names its path at src/ast/python_ranges.rs:7 and 2 more
+- docs/issues/archive/2026-09-24-residual-catalog-write-through-install-test.md — code names its path at tests/server_installs_librarian_hooks.rs:15
+- docs/issues/archive/2026-09-24-residual-doc-get-line-range-frame-decision.md — code names its path at src/librarian/tools/get.rs:1743 and 3 more
+- docs/issues/archive/2026-09-24-stage2-miner-positive-context-is-the-corrected-text.md — code names its path at tests/test_stage2_mine_pairs.py:8
+- docs/issues/archive/2026-09-25-codex-freeze-positive-count-guard.md — code names its path at docs/evals/data/2026-09-24-rule-tell/stage2/freeze_stage2.py:54 and 1 more
+- docs/issues/archive/2026-09-25-codex-freeze-tests-after-main.md — code names its path at tests/python_test_entry_guard.rs:9 and 1 more
+- docs/issues/archive/2026-09-28-edit-code-insert-rebases-a-mixed-level-body-silently-nesting-top-level-code.md — code names its path at src/tools/symbol/tests.rs:11704
+- docs/issues/archive/2026-09-28-update-entry-snapshot-resync-leaves-the-catalog-row-behind-its-file.md — code names its path at src/librarian/catalog/augmentation.rs:3283 and 1 more
+- docs/issues/archive/2026-09-30-edit-code-rebasing-a-tab-indented-body-onto-a-space-file-mixes-indent-units.md — code names its path at src/util/text.rs:457 and 1 more
+- docs/issues/archive/2026-10-06-the-guide-use-probe-opening-marker-cannot-see-section-grain-injections.md — code names its path at scripts/probe_guide_section_use.py:343 and 1 more
+- docs/issues/archive/2026-10-06-the-worktree-write-guard-keys-on-the-doc-action-name-and-refuses-previews-and-malformed-calls.md — code names its path at src/librarian/adapter.rs:1345 and 3 more
+- docs/issues/archive/2026-10-29-memory-write-with-a-project-id-cross-embeds-under-the-focused-project-not-the-named-one.md — code names its path at src/tools/memory/mod.rs:301 and 1 more
+- docs/issues/archive/2026-10-31-a-grep-result-with-matches-is-silent-about-the-hidden-path-skip.md — code names its path at src/tools/grep_hidden_note.rs:16 and 1 more
+- docs/issues/archive/2026-11-05-append-entry-worktree-override-bypasses-main-only-rule.md — code names its path at src/librarian/tools/append_entry.rs:1848
+- docs/issues/archive/2026-11-05-member-semantic-result-paths-miss-workspace-root.md — code names its path at src/tools/semantic/semantic_search.rs:1077 and 1 more
+- docs/issues/archive/2026-11-08-access-gate-refusals-leave-no-usage-row.md — code names its path at src/server.rs:1691 and 2 more
+- docs/issues/archive/2026-11-08-read-only-refusal-makes-the-agent-resend-the-whole-write.md — code names its path at src/server.rs:1937 and 3 more
+- docs/issues/archive/2026-11-08-unknown-doc-action-is-refused-as-a-read-only-write.md — code names its path at src/librarian/adapter.rs:1503 and 5 more
+- docs/issues/archive/2026-11-18-semantic-search-declares-offset-in-its-schema-and-never-reads-it.md — code names its path at src/tools/semantic/offset.rs:11
+- docs/plans/archive/2026-06-16-two-stack-retrieval-lite.md — code names its path at Cargo.toml:222 and 5 more
+- docs/plans/archive/2026-07-25-embedding-transport-consolidation.md — code names its path at src/retrieval/client.rs:882
+- docs/plans/archive/2026-09-01-read-surface-fix-queue.md — code names its path at tests/hook_config.rs:194
+- docs/research/2026-04-03-embedding-model-benchmark.md — code names its path at scripts/run-tc-benchmark.py:22 and 1 more
+- docs/research/2026-05-06-retrieval-stack-benchmark.md — code names its path at .env.example:44 and 1 more
+- docs/research/2026-09-29-codex-system1-derived-adjudications.md — code names its path at tests/test_measure_intervention_judge.py:170
+- docs/research/2026-11-11-usage-stats-latency.md — code names its path at .codescout/box/scripts/adr/check.py:83
+- docs/research/README.md — code names its path at scripts/probe-ledger-entry-loss.py:88 and 7 more
+- docs/state-protocol.md — code names its path at src/retrieval/index_state.rs:25
+- docs/superpowers/plans/2026-09-02-bug-claim-liveness-design.md — code names its path at src/librarian/tools/doctor.rs:255
+- docs/superpowers/plans/2026-09-26-system1-base-rate-measurement.md — code names its path at scripts/measure/archive.py:10 and 1 more
+- docs/superpowers/specs/2026-05-17-goal-tracker-amendment.md — code names its path at src/librarian/tools/goal_aggregation.rs:4
+- docs/superpowers/specs/2026-05-19-mcp-prompt-channel-redesign-design.md — code names its path at src/tools/guide.rs:4
+- docs/superpowers/specs/2026-06-13-dzo-friction-probes-design.md — code names its path at src/legibility/mod.rs:3 and 1 more
+- docs/superpowers/specs/2026-06-26-c1-output-buffer-dedup-design.md — code names its path at src/librarian/statements.rs:180
+- docs/superpowers/specs/2026-08-18-guide-ledger-session-identity-design.md — code names its path at src/server.rs:505 and 2 more
+- docs/superpowers/specs/2026-08-18-tool-surface-budget-design.md — code names its path at src/server.rs:6171
+- docs/superpowers/specs/2026-08-20-entry-validity-and-attestation-design.md — code names its path at scripts/probe_entry_read_grain.py:6 and 1 more
+- docs/superpowers/specs/2026-09-01-catalog-audit-trail-design.md — code names its path at src/librarian/catalog/schema.sql:175
+- docs/superpowers/specs/2026-09-02-retrieval-engine-coordination-design.md — code names its path at src/engines/coordinator.rs:2 and 2 more
+- docs/superpowers/specs/2026-09-26-system1-base-rate-measurement-design.md — code names its path at scripts/measure/join.py:58 and 1 more
+- docs/superpowers/specs/2026-10-29-background-job-wake-design.md — code names its path at src/tools/job_record.rs:24
+- docs/superpowers/specs/2026-10-31-gate-ram-tier-design.md — code names its path at scripts/gate-ram-evict.sh:4 and 2 more
+- docs/superpowers/specs/2026-11-01-policy-loop-speedup-design.md — code names its path at tests/test_policy_loop_speedup.py:3
+- docs/superpowers/specs/2026-11-09-subagent-bootstrap-short-variant-design.md — code names its path at src/prompts/mod.rs:678 and 1 more
+- docs/superpowers/specs/2026-11-17-python-script-runner-design.md — code names its path at .codescout/box/scripts/residuals/measure-usage.py:43 and 1 more
+- docs/templates/session-log.md — code names its path at src/librarian/catalog/augmentation.rs:1475 and 13 more
+- docs/trackers/2026-05-07-legacy-retrieval-removal.md — code names its path at src/tools/semantic/semantic_search.rs:671
+- docs/trackers/architecture-boundary-measurement.md — code names its path at scripts/architecture-boundary-probe.py:19 and 3 more
+- docs/trackers/archive/2026-08-15-tool-usage-investigation.md — code names its path at scripts/friction-probe.py:92 and 1 more
+- docs/trackers/archive/2026-08-16-iron-law-gate-firing-audit.md — code names its path at src/librarian/entry_token.rs:174 and 8 more
+- docs/trackers/archive/artifact-augmentation-followups.md — code names its path at src/util/librarian_guard.rs:585 and 2 more
+- docs/trackers/archive/artifact-code-linkage-session-log.md — code names its path at src/librarian/indexer.rs:2055 and 1 more
+- docs/trackers/archive/bug-fix-session-log.md — code names its path at .github/workflows/ci.yml:1167 and 20 more
+- docs/trackers/archive/context-performance.md — code names its path at src/librarian/tools/context.rs:415 and 1 more
+- docs/trackers/archive/mcp-integration-ideas-2026-04.md — code names its path at src/mcp_resources/tool_usage.rs:4
+- docs/trackers/archive/release-promotion-session-log.md — code names its path at rust-toolchain.toml:4
+- docs/trackers/archive/retrieval-benchmark.md — code names its path at .env.gpu:57 and 1 more
+- docs/trackers/archive/skill-frictions.md — code names its path at src/librarian/tools/audit_doc_refs/parser.rs:1691 and 7 more
+- docs/trackers/archive/statement-validity-session-log.md — code names its path at src/librarian/adapter.rs:2802
+- docs/trackers/archive/structural-debt-refactor.md — code names its path at src/librarian/tools/audit_doc_refs/mod.rs:449 and 1 more
+- docs/trackers/archive/test-escape-hardening.md — code names its path at .github/workflows/ci.yml:265 and 2 more
+- docs/trackers/capability-proposals.md — code names its path at src/librarian/statements.rs:194 and 1 more
+- docs/trackers/claim-decay.md — code names its path at .pre-commit-config.yaml:60 and 6 more
+- docs/trackers/codescout-usage-frictions.md — code names its path at bundled/file-provenance.py:1235 and 21 more
+- docs/trackers/codescout-usage-hookify.md — code names its path at src/librarian/tools/audit_doc_refs/mod.rs:486
+- docs/trackers/deep-agent-context-observations.md — code names its path at src/librarian/catalog/rekey.rs:1963
+- docs/trackers/ecc-integration/issues.md — code names its path at .codescout/key-space.toml:55
+- docs/trackers/embedder-stack-ops-session-log.md — code names its path at scripts/rb.sh:6
+- docs/trackers/frictions/edit-code-worktree-guard-ignores-the-write-target.md — code names its path at src/tools/symbol/edit_code.rs:250 and 1 more
+- docs/trackers/frictions/entry-template.md — code names its path at .codescout/box/scripts/frictions/admit.py:5 and 5 more
+- docs/trackers/frictions/il3-gate-refuses-scratchpad-writes-with-an-unexpanded-variable-path.md — code names its path at src/util/path_security.rs:3313
+- docs/trackers/frictions/references-zero-warning-blames-a-warming-index.md — code names its path at src/tools/symbol/references_settle_tests.rs:285
+- docs/trackers/frictions/run-command-timeouts-and-nonzero-exits-are-recorded-as-success.md — code names its path at src/usage/db.rs:301
+- docs/trackers/frictions/run-command-wait-loops-are-two-thirds-of-the-slowest-calls.md — code names its path at src/tools/run_command/inner.rs:769
+- docs/trackers/issue-clusters.md — code names its path at .codescout/requirements.toml:20 and 34 more
+- docs/trackers/ledgers/adr/2026-11-23-a-write-response-names-the-path-it-wrote.md — code names its path at src/librarian/tools/artifact.rs:238 and 1 more
+- docs/trackers/ledgers/bugs/2026-11-22-concurrent-calls-that-carry-a-workspace-pin-leave-no-usage.md — code names its path at src/usage/db.rs:2086 and 5 more
+- docs/trackers/ledgers/bugs/2026-11-22-eight-lib-tests-fail-when-the-suite-runs-on-cores.md — code names its path at src/tools/run_command/attribution.rs:734
+- docs/trackers/ledgers/frictions/readme.md — code names its path at .codescout/box/scripts/albert-feedback/tests/test_file.py:540 and 9 more
+- docs/trackers/local-embed-opt-in-session-log.md — code names its path at src/retrieval/sync.rs:3801
+- docs/trackers/observer-blindness.md — code names its path at scripts/install-hooks.sh:385 and 8 more
+- docs/trackers/open-issue-work-queue.md — code names its path at src/librarian/adapter.rs:2748 and 4 more
+- docs/trackers/operator-rules.md — code names its path at Cargo.toml:34 and 55 more
+- docs/trackers/prompt-hamsa-audit-log.md — code names its path at src/librarian/statements.rs:181 and 6 more
+- docs/trackers/provenance-subsystem.md — code names its path at src/librarian/tools/doctor.rs:18647
+- docs/trackers/reconnaissance-patterns.md — code names its path at scripts/measure/judge.py:270 and 22 more
+- docs/trackers/streams/residuals/2026-11-19-door-rows-exist-only-in-builds-that-contain-the-door-and-the.md — code names its path at scripts/rb.sh:57 and 1 more
+- docs/trackers/streams/residuals/2026-11-20-a-non-string-id-on-augment-and-event-create-and-create-s.md — code names its path at src/librarian/tools/artifact.rs:1689 and 1 more
+- docs/trackers/tool-usage-patterns.md — code names its path at scripts/measure/judge.py:271 and 14 more
+- docs/trackers/tracker-hygiene-log.md — code names its path at src/librarian/identity/key.rs:167
+- docs/trackers/tracker-organization-session-log.md — code names its path at src/librarian/lifecycle/checks.rs:45
+- docs/trackers/windows-platform-support.md — code names its path at src/librarian/tools/append_entry.rs:5771
+- docs/usage-reports/2026-05-27-usage-analysis.md — code names its path at src/lsp/manager.rs:31 and 1 more
+- src/prompts/README.md — code names its path at src/librarian/tools/audit_doc_refs/mod.rs:2920 and 17 more
+
