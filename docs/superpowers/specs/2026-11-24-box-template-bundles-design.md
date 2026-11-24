@@ -1,7 +1,15 @@
 # Box template bundles: a skill or a user brings the shape of a box
 
 **Date:** 2026-11-24
-**Status:** design, approved approach A; awaiting design approval
+**Status:** design approved 2026-11-24 (approach A; the inbox placed by approach B of "The inbox shape")
+**Supersedes:** the "verbs by name, not by copy" direction of
+[[2026-11-18-a-box-template-is-a-readme-schema-and-a-list-of-verb-names]]: a bundle copies its verbs,
+so the box works without the skill (the user's decision). The rule of
+[[2026-11-18-an-auto-created-box-is-a-stream-with-a-mechanical-end]] still holds: it is about
+*automatic* creation; `box new <path>` is a call an agent makes, and the copied verbs are reviewed
+through the commit.
+**Adopts:** [[2026-11-23-an-inbox-template-a-standing-queue-of-raw-observations-each]], as the recon
+bundle (part 2).
 
 ## Intent
 
@@ -212,17 +220,45 @@ codescout serves several harnesses.
 **Change scenarios absorbed:** a skill changes its box design (migration keyed on
 `template_version`); a repository customises a skill's box (it owns the copy); a new harness uses the
 same skill (no harness path in codescout).
-**Revisit-when:** a second skill ships a bundle and its needs differ from recon's; or a migration
-needs codescout's help to rewrite verbs safely.
+**Revisit-when:** a second skill ships a bundle and its needs differ from recon's; a second user of
+the inbox shape appears (move it to the built-ins or a shared repository); someone asks for a
+user-level templates folder; or a migration needs codescout's help to rewrite verbs or move a box.
 **Confidence:** medium. The format and the copy model are high; how a copied test finds its key is
 the least proven part.
 
-## First consumer
+## Sharing
 
-`codescout-companion:reconnaissance` (in `claude-plugins`) ships `templates/recon/` and replaces its
-`box new worklog recon ...` prose with `box new <skill-dir>/templates/recon recon --title ...`. A
-repository whose `recon` box was made from `worklog` needs a migration from that shape; the skill
-ships it. This is a separate plan, after the codescout side lands.
+Sharing needs no codescout feature. A team keeps its templates in a git repository and makes a box
+with `codescout box new ~/team-templates/<name> <key>`; a repository commits a template as
+`.codescout/templates/<name>/`, and every clone gets it by name. No user-level templates folder
+(`~/.config/codescout/templates/`) for now: it would add a source and a resolution order only to type
+a name in place of a path. Revisit when someone asks for it.
+
+## The inbox shape (part 2, in `claude-plugins`)
+
+**Approaches considered:** (A) `inbox` as a fourth built-in, with recon's bundle on top of it;
+(B) the inbox shape ships first as the recon skill's bundle, and the core stays at three built-ins;
+(C) add the kinds `friction` and `win` to `runtime` and let recon file there. **Chosen: B.** A grows
+the core and makes two inbox shapes; C gives the skill no design of its own, which is the reason for
+this change. B follows the inbox entry's own build trigger ("build the template when a second skill
+needs a domain inbox"): when a second user appears, the shape moves into the built-ins or a shared
+template repository, with evidence.
+
+`codescout-companion:reconnaissance` ships `templates/recon/`, version 1, from the inbox entry's
+sketch: `lifetime: ledger`, `singleton: false`, `commit: new-entries`, `stale_after: 30d`, kinds
+`friction`, `win`, `lesson`, `idea`, `question`, `residual`, a `topics` field, statuses `open`, then
+`done | promoted | dropped`. The skill replaces its `box new worklog recon ...` prose with
+`codescout box new <skill-dir>/templates/recon recon --title "Reconnaissance log"`.
+
+**Migration and its risk.** A repository's existing `recon` box was made from `worklog`: a stream at
+`docs/trackers/streams/recon/` (this repository holds one, with one entry). Its kinds and statuses
+are a subset of the recon bundle's, so the entries stay valid; but a ledger lives under
+`docs/trackers/ledgers/`, so the migration **moves a folder**, and every citation of it must be
+repointed and the catalog rows grafted. The part 2 plan must find the existing move route
+(`codescout box repoint`, `doc` graft) before it writes the script; if none fits, the migration
+keeps the box a stream and changes only the readme.
+
+Part 2 is a separate plan, after part 1 (this repository) lands.
 
 ## Left to the builder
 

@@ -1,13 +1,15 @@
 ---
 kind: entry
-status: open
+status: adopted
 title: 'An inbox template: a standing queue of raw observations, each ending in one verdict'
+closed: 2026-11-24
 created: 2026-11-23
 entry_kind: idea
 log:
 - '2026-11-23 open created codescout:005a8613-5cd2-4c5b-8841-ce5e30f918bb'
+- '2026-11-24 open -> adopted codescout:b93b94fc-25c1-47de-aa74-0d437673c264'
 source: operator and session 2026-11-24, after the recon box change
-status_since: 2026-11-23
+status_since: 2026-11-24
 when: now
 ---
 
@@ -31,3 +33,7 @@ The destinations of a promoted entry are the keep boxes: `laws` (`in-force`), `a
 **What would show it wrong:** a second domain (tracker hygiene is the likely one) that fits `runtime` with two added kinds and needs no template of its own.
 
 **Build trigger:** build the template when a second skill needs a domain inbox.
+
+## Closed
+
+Adopted on 2026-11-24 in docs/superpowers/specs/2026-11-24-box-template-bundles-design.md, section "The inbox shape": the shape ships first as the recon skill's own template bundle (part 2, in claude-plugins), and the core keeps its three built-ins. The build trigger stays: when a second user of the inbox shape appears, it moves into the built-ins or a shared template repository.
