@@ -1475,6 +1475,49 @@ pub(crate) mod tests {
         }
     }
 
+    /// O2: a file that an `include_str!` of a sibling Rust file names takes no section; a markdown
+    /// file no macro names takes one.
+    #[tokio::test]
+    async fn a_file_an_include_str_names_gets_the_row_and_no_section() {
+        let text = "# Guide\n\nbody\n";
+        for (rel, embedded) in [
+            ("src/prompts/guides/embedded.md", true),
+            ("src/prompts/guides/free.md", false),
+        ] {
+            let tmp = TempDir::new().unwrap();
+            let ctx = mk_ctx(tmp.path().to_path_buf());
+            let rs = tmp.path().join("src/prompts/mod.rs");
+            std::fs::create_dir_all(rs.parent().unwrap()).unwrap();
+            std::fs::write(
+                &rs,
+                "const G: &str = include_str!(\"guides/embedded.md\");\n",
+            )
+            .unwrap();
+            let path = tmp.path().join(rel);
+            std::fs::create_dir_all(path.parent().unwrap()).unwrap();
+            std::fs::write(&path, text).unwrap();
+            art_insert(
+                &ctx.catalog.lock(),
+                &TestArtifactRowBuilder::new("d0c1000000000000")
+                    .with_abs_path(path.clone())
+                    .build(),
+            )
+            .unwrap();
+            let r = note(&ctx, "d0c1000000000000", "a thought").await.unwrap();
+            assert_eq!(event_rows(&ctx, "d0c1000000000000"), 1, "{rel}");
+            if embedded {
+                assert_eq!(
+                    r["text_twin"],
+                    "skipped: the document is read by code or a harness, so no event section is written into it",
+                    "{rel}"
+                );
+                assert_eq!(std::fs::read_to_string(&path).unwrap(), text, "{rel}");
+            } else {
+                assert_eq!(r["text_twin"], "written", "{rel}");
+            }
+        }
+    }
+
     /// A target that has no row is not a document the twin could judge, and the reason says so: it
     /// is not "not a single-writer document", which names a document that was read.
     #[test]

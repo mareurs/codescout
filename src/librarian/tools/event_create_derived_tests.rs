@@ -525,6 +525,43 @@ async fn a_note_on_a_document_a_harness_reads_records_the_row_and_skips_the_twin
     }
 }
 
+/// O2: a file that an `include_str!` names is embedded in the binary, so a live note records its
+/// row and writes no section; a markdown file next to it that no macro names gets the section.
+#[tokio::test]
+async fn a_note_on_a_file_an_include_str_names_records_the_row_and_skips_the_twin() {
+    let text = "# Guide\n\nbody\n";
+    let rs = "const G: &str = include_str!(\"guides/embedded.md\");\nconst U: &str = include_str!(\"../../docs/up.md\");\n";
+    let files = [
+        ("src/prompts/mod.rs", rs),
+        ("src/prompts/guides/embedded.md", text),
+        ("src/prompts/guides/free.md", text),
+        ("docs/up.md", text),
+    ];
+    for (key, embedded) in [("embedded", true), ("free", false), ("up", true)] {
+        let (_tmp, root, ctx) = derived(&files);
+        let out = event(&ctx, key, note("a thought")).await.unwrap();
+        let rel = if key == "up" {
+            "docs/up.md".to_owned()
+        } else {
+            format!("src/prompts/guides/{key}.md")
+        };
+        if embedded {
+            assert_eq!(
+                out["text_twin"],
+                json!("skipped: the document is read by code or a harness, so no event section is written into it"),
+                "{key}: {out}"
+            );
+            assert_eq!(read(&root.join(&rel)), text, "{key}");
+            assert!(
+                event_row(&ctx, out["event_id"].as_str().unwrap()).is_some(),
+                "{key}: the row is kept"
+            );
+        } else {
+            assert_eq!(out["text_twin"], json!("written"), "{key}: {out}");
+        }
+    }
+}
+
 /// E7a R3: a verdict on a spec with no flag is a home: the section is written and the derived
 /// `event_list`, which reads the file's sections, lists it.
 #[tokio::test]

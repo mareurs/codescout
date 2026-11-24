@@ -176,11 +176,12 @@ fn in_book_src(normal: &str, src: &str) -> bool {
 }
 
 /// E7a O2: whether a program other than codescout reads the markdown file at `rel_path` of the
-/// checkout at `root` by its content, judged from the path alone: a file under a dot directory
-/// (`.codescout/`, `.github/`), a root `CLAUDE.md` or `AGENTS.md`, or a page of an mdBook whose
-/// `book.toml` stands in a folder of the path (read from `root`, not from `HEAD`). A file that code
-/// names (an `include_str!`) is not seen here: that needs a walk of every blob of the commit
-/// ([`CodeRefs::load`]), which a per-call writer does not make.
+/// checkout at `root` by its content, judged from the path and the checkout's own files: a file
+/// under a dot directory (`.codescout/`, `.github/`), a root `CLAUDE.md` or `AGENTS.md`, a page of
+/// an mdBook whose `book.toml` stands in a folder of the path (read from `root`, not from `HEAD`),
+/// and a file that an `include_str!` of a `*.rs` file of the checkout names ([`include_str_paths`]).
+/// The last check reads the Rust sources once per call (no `CodeRefs::load`, which walks every blob
+/// of the commit), and only for a markdown path no earlier rule took.
 pub(crate) fn read_by_a_program(root: &std::path::Path, rel_path: &str) -> bool {
     let parts = components(rel_path);
     if dot_directory(&parts).is_some() {
@@ -192,7 +193,7 @@ pub(crate) fn read_by_a_program(root: &std::path::Path, rel_path: &str) -> bool 
         }
     }
     let normal = parts.join("/");
-    (0..parts.len()).any(|depth| {
+    let in_book = (0..parts.len()).any(|depth| {
         let folder = parts[..depth].join("/");
         let book_toml = if folder.is_empty() {
             "book.toml".to_owned()
@@ -204,7 +205,174 @@ pub(crate) fn read_by_a_program(root: &std::path::Path, rel_path: &str) -> bool 
         is_file
             && std::fs::read_to_string(&path)
                 .is_ok_and(|text| in_book_src(&normal, &book_src_dir(&book_toml, &text)))
-    })
+    });
+    in_book || is_markdown(&normal) && include_named_paths(root).contains(&normal)
+}
+
+/// The repository paths that an `include_str!` of a `*.rs` file under `root` names. The walk reads
+/// every Rust source (about 60 ms on this repository), so the answer is kept per checkout and
+/// commit: a checkout whose `HEAD` cannot be read is walked each time. A call added since the last
+/// commit is seen after the next one.
+fn include_named_paths(root: &std::path::Path) -> std::sync::Arc<HashSet<String>> {
+    type Kept = HashMap<std::path::PathBuf, (git2::Oid, std::sync::Arc<HashSet<String>>)>;
+    static KEPT: std::sync::Mutex<Option<Kept>> = std::sync::Mutex::new(None);
+    let head = git2::Repository::open(root)
+        .ok()
+        .and_then(|repo| repo.head().ok()?.target());
+    if let Some(head) = head {
+        let kept = KEPT.lock().unwrap_or_else(|e| e.into_inner());
+        if let Some((oid, named)) = kept.as_ref().and_then(|k| k.get(root)) {
+            if *oid == head {
+                return named.clone();
+            }
+        }
+    }
+    let mut named = HashSet::new();
+    collect_include_str_paths(root, root, &mut named);
+    let named = std::sync::Arc::new(named);
+    if let Some(head) = head {
+        let mut kept = KEPT.lock().unwrap_or_else(|e| e.into_inner());
+        kept.get_or_insert_with(HashMap::new)
+            .insert(root.to_path_buf(), (head, named.clone()));
+    }
+    named
+}
+
+/// Add to `named` the paths that the `include_str!` calls of the `*.rs` files under `dir` (a
+/// folder of the checkout at `root`) name. Dot directories and `target` hold no source of the
+/// checkout and are not entered; a link is not followed.
+fn collect_include_str_paths(
+    root: &std::path::Path,
+    dir: &std::path::Path,
+    named: &mut HashSet<String>,
+) {
+    let Ok(entries) = std::fs::read_dir(dir) else {
+        return;
+    };
+    for entry in entries.flatten() {
+        let name = entry.file_name();
+        let name = name.to_string_lossy();
+        let Ok(kind) = entry.file_type() else {
+            continue;
+        };
+        let path = entry.path();
+        if kind.is_dir() {
+            if !name.starts_with('.') && name != "target" {
+                collect_include_str_paths(root, &path, named);
+            }
+        } else if kind.is_file() && name.ends_with(".rs") {
+            let Ok(text) = std::fs::read_to_string(&path) else {
+                continue;
+            };
+            let Ok(rel) = path.strip_prefix(root) else {
+                continue;
+            };
+            if text.contains(INCLUDE_STR) {
+                let rel = components(&rel.to_string_lossy()).join("/");
+                named.extend(include_str_paths(&rel, &text, &manifest_folder(root, &rel)));
+            }
+        }
+    }
+}
+
+/// The folder of the package that holds the Rust file `rel`: the nearest folder above it, up to the
+/// root, that holds a `Cargo.toml` (`CARGO_MANIFEST_DIR` of a macro in that file).
+fn manifest_folder(root: &std::path::Path, rel: &str) -> String {
+    let mut folder = folder_of(rel);
+    loop {
+        if root.join(&folder).join("Cargo.toml").is_file() || folder.is_empty() {
+            return folder;
+        }
+        folder = folder_of(&folder);
+    }
+}
+
+const INCLUDE_STR: &str = "include_str!";
+
+/// The repository paths that the `include_str!` calls of the Rust source `text` of the file `blob`
+/// name. A call is read in two forms: a string literal, relative to the folder of `blob`, and
+/// `concat!(env!("CARGO_MANIFEST_DIR"), "/path")`, relative to `manifest_folder`. A macro named in
+/// a `//` comment, in a string, or with any other argument (such as `OUT_DIR`) names nothing.
+pub(crate) fn include_str_paths(blob: &str, text: &str, manifest_folder: &str) -> Vec<String> {
+    let mut named = Vec::new();
+    let mut from = 0;
+    while let Some(hit) = text[from..].find(INCLUDE_STR) {
+        let at = from + hit;
+        from = at + INCLUDE_STR.len();
+        let line_start = text[..at].rfind('\n').map_or(0, |n| n + 1);
+        if text[line_start..at].contains("//") {
+            continue;
+        }
+        let Some(open) = text[from..].trim_start().strip_prefix('(') else {
+            continue;
+        };
+        if open.trim_start().starts_with('\\') {
+            continue;
+        }
+        let Some(close) = matching_paren(open) else {
+            break;
+        };
+        let arg = open[..close].trim();
+        let path = if let Some(lit) = string_literal(arg) {
+            resolve_in(&folder_of(blob), lit)
+        } else if let Some(rel) = manifest_dir_concat(arg) {
+            resolve_in(manifest_folder, rel)
+        } else {
+            None
+        };
+        named.extend(path);
+        from = text.len() - open.len() + close + 1;
+    }
+    named
+}
+
+/// Byte offset of the `)` that closes an already opened paren in `s`, skipping string literals.
+fn matching_paren(s: &str) -> Option<usize> {
+    let (mut depth, mut in_str, mut escaped) = (1usize, false, false);
+    for (i, c) in s.char_indices() {
+        if in_str {
+            match (escaped, c) {
+                (true, _) => escaped = false,
+                (false, '\\') => escaped = true,
+                (false, '"') => in_str = false,
+                _ => {}
+            }
+            continue;
+        }
+        match c {
+            '"' => in_str = true,
+            '(' => depth += 1,
+            ')' => {
+                depth -= 1;
+                if depth == 0 {
+                    return Some(i);
+                }
+            }
+            _ => {}
+        }
+    }
+    None
+}
+
+/// The contents of `s` when it is exactly one string literal (a trailing comma is allowed).
+fn string_literal(s: &str) -> Option<&str> {
+    let inner = s.strip_prefix('"')?;
+    let end = inner.find('"')?;
+    let rest = inner[end + 1..].trim();
+    (rest.is_empty() || rest == ",").then_some(&inner[..end])
+}
+
+/// The path of `concat!(env!("CARGO_MANIFEST_DIR"), "/path")`, and only that shape.
+fn manifest_dir_concat(arg: &str) -> Option<&str> {
+    let body = arg.strip_prefix("concat!")?.trim_start();
+    let body = body.strip_prefix('(')?.strip_suffix(')')?.trim();
+    let body = body.strip_prefix("env!")?.trim_start();
+    let body = body.strip_prefix('(')?.trim_start();
+    let body = body.strip_prefix("\"CARGO_MANIFEST_DIR\"")?.trim_start();
+    let body = body.strip_prefix(')')?.trim_start();
+    let body = body.strip_prefix(',')?.trim_start();
+    let path = string_literal(body)?;
+    path.starts_with('/').then_some(path)
 }
 
 fn is_markdown(path: &str) -> bool {
@@ -310,19 +478,22 @@ fn names_of(blob_folder: &str, run: &str) -> HashSet<String> {
         .filter(|&k| parts[k] != "..")
         .map(|k| parts[k..].join("/"))
         .collect();
-    let mut stack: Vec<&str> = blob_folder.split('/').filter(|p| !p.is_empty()).collect();
-    let mut inside = true;
-    for part in &parts {
-        if *part == ".." {
-            inside &= stack.pop().is_some();
+    names.extend(resolve_in(blob_folder, run));
+    names
+}
+
+/// The repository path that the written `run` names when it is read from the folder `from`
+/// (`..` climbs, `.` stays), or `None` when it climbs out of the repository.
+fn resolve_in(from: &str, run: &str) -> Option<String> {
+    let mut stack: Vec<&str> = from.split('/').filter(|p| !p.is_empty()).collect();
+    for part in run.split('/').filter(|p| !p.is_empty() && *p != ".") {
+        if part == ".." {
+            stack.pop()?;
         } else {
             stack.push(part);
         }
     }
-    if inside {
-        names.insert(stack.join("/"));
-    }
-    names
+    Some(stack.join("/"))
 }
 
 #[cfg(test)]
@@ -564,6 +735,53 @@ mod tests {
             ("docs/CLAUDE.md", false),
             ("docs/github/x.md", false),
             ("docs/x.md", false),
+        ] {
+            assert_eq!(read_by_a_program(root, rel), read, "{rel}");
+        }
+    }
+
+    /// E7a O2: a file that an `include_str!` of a Rust source file names is read by a program, by
+    /// the literal as written (relative to the source file) or by `CARGO_MANIFEST_DIR`; a path
+    /// that a comment or a string names is not.
+    #[test]
+    fn the_live_path_rule_reads_the_files_an_include_str_names() {
+        let dir = tempfile::tempdir().unwrap();
+        let root = dir.path();
+        let write = |rel: &str, text: &str| {
+            let path = root.join(rel);
+            std::fs::create_dir_all(path.parent().unwrap()).unwrap();
+            std::fs::write(path, text).unwrap();
+        };
+        write("Cargo.toml", "[package]\nname = \"x\"\n");
+        write(
+            "src/prompts/mod.rs",
+            "const G: &str = include_str!(\"guides/a.md\");\n\
+             const H: &str = include_str!(\n    \"../../docs/h.md\",\n);\n\
+             // include_str!(\"guides/comment.md\") is no call; see docs/prose.md\n\
+             const S: &str = \"docs/string.md\";\n",
+        );
+        write(
+            "src/tools/t.rs",
+            "const M: &str = include_str!(concat!(env!(\"CARGO_MANIFEST_DIR\"), \"/docs/m.md\"));\n\
+             const O: &str = include_str!(concat!(env!(\"OUT_DIR\"), \"/out.md\"));\n",
+        );
+        write("crates/e/Cargo.toml", "[package]\nname = \"e\"\n");
+        write(
+            "crates/e/src/lib.rs",
+            "const M: &str = include_str!(concat!(env!(\"CARGO_MANIFEST_DIR\"), \"/README.md\"));\n",
+        );
+        write("target/x.rs", "const T: &str = include_str!(\"t.md\");\n");
+        for (rel, read) in [
+            ("src/prompts/guides/a.md", true),
+            ("docs/h.md", true), // `..` segments resolve
+            ("docs/m.md", true), // from the package root
+            ("crates/e/README.md", true),
+            ("src/prompts/guides/comment.md", false),
+            ("docs/prose.md", false),
+            ("docs/string.md", false),
+            ("out.md", false),
+            ("target/t.md", false), // a build directory holds no source
+            ("src/prompts/guides/b.md", false),
         ] {
             assert_eq!(read_by_a_program(root, rel), read, "{rel}");
         }
