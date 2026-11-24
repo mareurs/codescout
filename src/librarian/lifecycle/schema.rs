@@ -111,6 +111,9 @@ pub struct CollectionSchema {
     pub commit: CommitMode,
     /// The name of the template the box was made from; `None` when the readme has no `template` key.
     pub template_name: Option<String>,
+    /// The version of that template the box was made from; `None` when the readme has no
+    /// `template_version` key.
+    pub template_version: Option<u32>,
     /// The fewest open entries that share a topic before the root `check` reports the topic as a
     /// box candidate; `None` when the readme sets none.
     pub candidate_min: Option<u32>,
@@ -222,6 +225,8 @@ pub const KEY_STALE_AFTER: &str = "stale_after";
 pub const KEY_COMMIT: &str = "commit";
 /// The readme key that names the template a box was made from.
 pub const KEY_TEMPLATE: &str = "template";
+/// The readme key that records the version of the template the box was made from.
+pub const KEY_TEMPLATE_VERSION: &str = "template_version";
 /// The readme key that sets how many open entries a topic needs to be reported as a box candidate.
 pub const KEY_CANDIDATE_MIN: &str = "candidate_min";
 /// The readme key that sets the most bytes the body of one entry may hold.
@@ -231,7 +236,7 @@ pub const KEY_ENTRY_CAP: &str = "entry_cap";
 pub const KEY_ANCHORED_KINDS: &str = "anchored_kinds";
 
 /// Every schema key, in the order a readme lists them.
-pub const SCHEMA_KEYS: [&str; 16] = [
+pub const SCHEMA_KEYS: [&str; 17] = [
     KEY_ENTRY_KINDS,
     KEY_STATUSES,
     KEY_INITIAL_STATUS,
@@ -245,6 +250,7 @@ pub const SCHEMA_KEYS: [&str; 16] = [
     KEY_STALE_AFTER,
     KEY_COMMIT,
     KEY_TEMPLATE,
+    KEY_TEMPLATE_VERSION,
     KEY_CANDIDATE_MIN,
     KEY_ENTRY_CAP,
     KEY_ANCHORED_KINDS,
@@ -597,6 +603,7 @@ pub fn parse_schema(
     let stale_after_days = parse_days(fm, KEY_STALE_AFTER, &mut errs);
     let commit = parse_commit(fm, &mut errs);
     let template_name = parse_template_key(fm, &mut errs);
+    let template_version = parse_count(fm, KEY_TEMPLATE_VERSION, &mut errs);
     let candidate_min = parse_candidate_min(fm, &mut errs);
     let entry_cap = parse_count(fm, KEY_ENTRY_CAP, &mut errs);
     let anchored_kinds = parse_anchored_kinds(fm, entry_kinds.as_deref(), &mut errs);
@@ -628,6 +635,7 @@ pub fn parse_schema(
                 stale_after_days,
                 commit,
                 template_name,
+                template_version,
                 candidate_min,
                 entry_cap,
                 anchored_kinds,
@@ -732,13 +740,14 @@ mod tests {
     }
 
     #[test]
-    fn schema_keys_has_sixteen_keys_and_the_write_keys_come_last() {
-        assert_eq!(SCHEMA_KEYS.len(), 16);
+    fn schema_keys_has_seventeen_keys_and_the_write_keys_come_last() {
+        assert_eq!(SCHEMA_KEYS.len(), 17);
         assert_eq!(SCHEMA_KEYS[11], "commit");
         assert_eq!(SCHEMA_KEYS[12], "template");
-        assert_eq!(SCHEMA_KEYS[13], "candidate_min");
-        assert_eq!(SCHEMA_KEYS[14], "entry_cap");
-        assert_eq!(SCHEMA_KEYS[15], "anchored_kinds");
+        assert_eq!(SCHEMA_KEYS[13], "template_version");
+        assert_eq!(SCHEMA_KEYS[14], "candidate_min");
+        assert_eq!(SCHEMA_KEYS[15], "entry_cap");
+        assert_eq!(SCHEMA_KEYS[16], "anchored_kinds");
     }
 
     /// A box of two kinds, the shape of the `laws` box: a new entry is `new` (open), a confirmed one
@@ -747,6 +756,28 @@ mod tests {
 
     fn laws(extra: &str) -> Result<CollectionSchema, Vec<SchemaError>> {
         parse_schema(Lifecycle::Ledger, &fm(&format!("{LAWS}{extra}")))
+    }
+
+    #[test]
+    fn template_version_is_a_positive_integer() {
+        assert_eq!(
+            laws("template_version: 2\n").unwrap().template_version,
+            Some(2)
+        );
+        assert_eq!(laws("").unwrap().template_version, None);
+        for bad in ["0", "-1", "\"two\""] {
+            let errs = laws(&format!("template_version: {bad}\n")).unwrap_err();
+            assert!(
+                errs.iter().any(|e| matches!(
+                    e,
+                    SchemaError::Malformed {
+                        key: "template_version",
+                        ..
+                    }
+                )),
+                "{bad}: {errs:?}"
+            );
+        }
     }
 
     #[test]

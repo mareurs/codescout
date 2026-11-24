@@ -194,6 +194,12 @@ pub fn open_box(root: &Path, key: &str, today: NaiveDate, json: bool) -> Result<
         if let Some(write) = schema.write_contract() {
             value["schema"]["write"] = json!(write);
         }
+        if let Some(name) = &schema.template_name {
+            value["schema"]["template"] = json!(name);
+        }
+        if let Some(version) = schema.template_version {
+            value["schema"]["template_version"] = json!(version);
+        }
         pend.box_json(&loaded.dir, &mut value);
         format!("{value}\n")
     } else {
@@ -202,6 +208,16 @@ pub fn open_box(root: &Path, key: &str, today: NaiveDate, json: bool) -> Result<
             lifecycle_word(loaded.lifecycle),
             schema.title
         );
+        if let Some(name) = &schema.template_name {
+            match schema.template_version {
+                Some(version) => {
+                    let _ = writeln!(text, "template: {name}, version {version}");
+                }
+                None => {
+                    let _ = writeln!(text, "template: {name}");
+                }
+            }
+        }
         if !schema.entry_kinds.is_empty() {
             let _ = writeln!(text, "kinds: {}", schema.entry_kinds.join(", "));
         }
@@ -1389,6 +1405,44 @@ mod tests {
         assert_eq!(v["unread"], json!([]), "{v}");
         let text = open_s(&clean, false).stdout;
         assert!(!text.contains("not read"), "{text}");
+    }
+
+    #[test]
+    fn the_open_view_names_the_template_and_its_version() {
+        let readme = |extra: &str| {
+            let text = STREAM_README.replacen(
+                "exit_when: it ships\n",
+                &format!("exit_when: it ships\n{extra}"),
+                1,
+            );
+            checkout(&[("docs/trackers/streams/s/readme.md", text.as_bytes())])
+        };
+        let line_two = |d: &tempfile::TempDir| {
+            let out = open_s(d, false);
+            assert_eq!(out.code, 0, "{out:?}");
+            let lines: Vec<String> = out.stdout.lines().map(String::from).collect();
+            assert!(lines[0].starts_with("s ("), "{out:?}");
+            lines[1].clone()
+        };
+        let both = readme("template: worklog\ntemplate_version: 3\n");
+        assert_eq!(line_two(&both), "template: worklog, version 3");
+        let v: Value = serde_json::from_str(&open_s(&both, true).stdout).unwrap();
+        assert_eq!(v["schema"]["template"], "worklog", "{v}");
+        assert_eq!(v["schema"]["template_version"], 3, "{v}");
+
+        let name_only = readme("template: worklog\n");
+        assert_eq!(line_two(&name_only), "template: worklog");
+        let v: Value = serde_json::from_str(&open_s(&name_only, true).stdout).unwrap();
+        assert_eq!(v["schema"]["template"], "worklog", "{v}");
+        assert!(v["schema"].get("template_version").is_none(), "{v}");
+
+        let none = readme("");
+        assert!(
+            !open_s(&none, false).stdout.contains("template"),
+            "no template, no line"
+        );
+        let v: Value = serde_json::from_str(&open_s(&none, true).stdout).unwrap();
+        assert!(v["schema"].get("template").is_none(), "{v}");
     }
 
     #[test]

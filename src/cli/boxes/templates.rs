@@ -18,7 +18,7 @@ use crate::librarian::frontmatter::{self, Frontmatter};
 use crate::librarian::identity::key::Key;
 use crate::librarian::lifecycle::collection::collection_readme;
 use crate::librarian::lifecycle::layout::Lifecycle;
-use crate::librarian::lifecycle::schema::{KEY_TEMPLATE, SCHEMA_KEYS};
+use crate::librarian::lifecycle::schema::{KEY_TEMPLATE, KEY_TEMPLATE_VERSION, SCHEMA_KEYS};
 
 /// Where a repository keeps its templates, relative to the repository root.
 pub const TEMPLATES_DIR: &str = ".codescout/templates";
@@ -98,6 +98,12 @@ pub fn parse(name: &str, text: &str, origin: Origin) -> Result<Template, String>
     if extra.contains_key(KEY_TEMPLATE) {
         return Err(
             "`template` is not allowed in a template: `box new` sets it on the box it makes".into(),
+        );
+    }
+    if extra.contains_key(KEY_TEMPLATE_VERSION) {
+        return Err(
+            "`template_version` is not allowed in a template: `box new` sets it from `version`"
+                .into(),
         );
     }
     let lifetime = take_lifetime(&mut extra)?;
@@ -586,6 +592,14 @@ mod tests {
                 "{key:?} not named in {err:?}"
             );
         }
+    }
+
+    #[test]
+    fn parse_refuses_template_version_in_a_template() {
+        let text = "---\nlifetime: ledger\nsummary: s\ntemplate_version: 1\nentry_kinds: [note]\nstatuses: {open: open, done: terminal}\ninitial_status: open\nkey_style: dated\n---\n\n# {title}\n";
+        let err = parse("notes", text, Origin::Repo).unwrap_err();
+        assert!(err.contains("template_version"), "{err:?}");
+        assert!(err.contains("`version`"), "the remedy is named: {err:?}");
     }
 
     #[test]
