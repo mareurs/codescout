@@ -46,14 +46,14 @@ Entry kinds and where each ends:
 |---|---|---|
 | `note` | a detail true only during the sprint | `done` |
 | `decision` | a choice with its reason | `promoted` to `adr` |
-| `invariant` | a rule the change must keep | `promoted` to `laws` |
+| `invariant` | a rule the change must keep | `promoted` to `laws` (kind `law`) |
 | `lesson` | something learned about the code or the tools | `promoted` to a memory file (`--to-file`) |
 | `residual` | work this plan leaves undone | `promoted` to `residuals` |
 | `bug` | a defect found on the way | `promoted` to `bugs` |
 
 Statuses: `open`, and the terminal `done`, `promoted`, `dropped`, as in `worklog`.
 
-Verb `sweep` (`codescout box <key> sweep`): prints the open entries grouped by kind, one line each with its title and the command to run (`promote <entry> --to <box>`, or `close <entry> done` for a `note`). When nothing is open it prints the `end` line and the git lines. It writes nothing. The kind-to-destination table sits at the top of the verb, so a new destination is one line.
+Verb `sweep` (`codescout box <key> sweep`): prints the open entries grouped by kind, one line each with its title and the command to run (`promote <entry> --to <box>`, or `close <entry> done` for a `note`). When nothing is open it prints the `end` line; `end` itself prints the git lines. It writes nothing. The kind-to-destination table sits at the top of the verb, so a new destination is one line.
 
 Convention (a short page under `docs/conventions/`, one line pointing to it from the place that tells a controller how to run a plan): the controller makes the sprint at the start; each subagent brief names the key and says when to write (a decision, a deviation, a finding); the last task of the plan is "run `sweep`, run what it prints, then `end`".
 
