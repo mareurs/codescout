@@ -458,6 +458,7 @@ pub const GUIDE_TOPICS: &[&str] = &[
     "untrusted-content",
     "project-activation-bootstrap",
     "scripting",
+    "scribe",
 ];
 
 /// Guide topics reachable **only** by an explicit `get_guide(topic)` call, each with the
@@ -503,6 +504,11 @@ pub const PULL_ONLY_GUIDE_TOPICS: &[(&str, &str)] = &[
         "scripting",
         "no tool call is a reliable sign that a script would be better; the server \
          instructions point to it",
+    ),
+    (
+        "scribe",
+        "no tool call marks the moment a finding appears; the server instructions \
+         carry the trigger and the guide holds the recipe",
     ),
 ];
 
@@ -695,6 +701,7 @@ pub fn topic_body(topic: &str) -> Option<&'static str> {
             Some(include_str!("guides/project-activation-bootstrap.md"))
         }
         "scripting" => Some(include_str!("guides/scripting.md")),
+        "scribe" => Some(include_str!("guides/scribe.md")),
         _ => None,
     }
 }
@@ -2089,6 +2096,56 @@ mod tests {
             assert!(
                 !body.contains(home),
                 "the scripting guide must not name `{home}`"
+            );
+        }
+    }
+
+    /// The `scribe` guide is the launch recipe the parent follows and the contract a background
+    /// fork reads. It is pull-only, so its text is all an agent gets: pin each commitment, the
+    /// 2,200-byte size the guide is held to, and the words a guide may not carry (README rules 9
+    /// and 10).
+    #[test]
+    fn scribe_guide_carries_its_required_content_within_its_size_cap() {
+        let body = crate::prompts::topic_body("scribe").expect("scribe has a body");
+        assert!(
+            body.len() <= 2200,
+            "the scribe guide is {} bytes; the cap is 2200 — shorten wording, never a required item",
+            body.len()
+        );
+        assert!(body.is_ascii(), "the scribe guide is plain ASCII");
+        for required in [
+            "subagent_type=\"fork\"",
+            "run_in_background=true",
+            "get_guide('scribe')",
+            "more than about two calls",
+            "you write to no box and commit no box path",
+            "make the edit yourself at your next pause",
+            "git add -- <path>",
+            "Never `git add -A`",
+            "A verb that prints a git line commits nothing: run that line.",
+            "Touch no code.",
+            "At most three lines: the keys filed, the paths committed, anything you refused.",
+        ] {
+            assert!(
+                body.contains(required),
+                "the scribe guide must contain `{required}`"
+            );
+        }
+        // A guide states the current situation (rule 9) and names nothing only this checkout has
+        // (rule 10).
+        for banned in [
+            "was removed",
+            "formerly",
+            "no longer",
+            "used to",
+            "since ",
+            "docs/",
+            "src/",
+            ".codescout/",
+        ] {
+            assert!(
+                !body.contains(banned),
+                "the scribe guide must not contain `{banned}`"
             );
         }
     }
