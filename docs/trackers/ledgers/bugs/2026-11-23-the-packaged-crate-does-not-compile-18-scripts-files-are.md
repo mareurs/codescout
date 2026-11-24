@@ -1,15 +1,17 @@
 ---
 kind: entry
-status: open
+status: fixed
 title: 'The packaged crate does not compile: 18 scripts/ files are include_str!d through concat!, which the packaged-includes gate cannot read'
+closed: 2026-11-24
 created: 2026-11-23
 entry_kind: bug
 log:
 - '2026-11-23 open created codescout:d4d7bd93-855c-47ad-ae28-78c029869c34'
+- '2026-11-24 open -> fixed codescout:d4d7bd93-855c-47ad-ae28-78c029869c34'
 related:
 - docs/issues/archive/2026-08-28-no-gate-catches-include-str-paths-excluded-from-the-package.md
 severity: high
-status_since: 2026-11-23
+status_since: 2026-11-24
 ---
 
 **Summary:** `cargo package -p codescout` ships no file under `scripts/`, but the library embeds 18 of them with `include_str!`. A build from the packaged crate fails, so `cargo publish` (which verifies) cannot succeed, and a crates.io user cannot get any codescout newer than v0.15.0 (2026-06-16). The gate that exists for this class, `tests/packaged_includes.rs`, passes.
@@ -53,3 +55,7 @@ The same build shows a second, separate cause (`codescout_embed::ceiling` and 5 
 
 - **SHA:** `361ca1c55d01daf320cc33b7e5dbda159820e308` (`experiments`)
 - **patch-id:** `ce9a25c9259f905829b556a63bb7bfa25a763045`
+
+## Closed
+
+Fixed by 361ca1c55: the 18 helper scripts moved to bundled/, which the package includes. Gate tests in tests/packaged_includes.rs: include_str_literals (concat! form, Unreadable marker) and every_bundled_file_is_embedded_and_every_escaping_script_embed_is_bundled. Measured: the unpacked crate has 0 "couldn't read" errors; the 6 codescout_embed errors belong to the separate unbumped-crate bug.
