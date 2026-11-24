@@ -70,7 +70,7 @@ A tracker is an artifact with `kind: tracker`. A tracker that is a box is worked
 A tracker with repeating rows is an augmented artifact: attach `params`,
 `render_template` and `entry_collection` once with `doc(action="augment")`, then add a row
 with `append_entry`, change one with `update_entry` and filter them with
-`get(entry_filter=…)`.
+`doc(action="get", entry_filter=…)`.
 
 It is the rows you do not hand-maintain, not the table. `render_template` projects params
 into `librarian(action="context")` only; nothing writes it into the file, so a table in the
@@ -131,7 +131,7 @@ file on every path (heading grammar, `edits[]`, `insert`, `old_string`/`new_stri
 ### Choosing a mode — anti-patterns
 <!-- serves: doc.update -->
 
-**Avoid this anti-pattern:** reading one section with `get(heading=…)` and writing it back
+**Avoid this anti-pattern:** reading one section with `doc(action="get", heading=…)` and writing it back
 as `patch={body: <that section>}`. The body becomes that one section. Write the section
 instead:
 
