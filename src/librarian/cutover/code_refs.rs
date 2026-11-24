@@ -1,12 +1,14 @@
 //! Which markdown files a tool other than the markdown scanner reads by path (D-R26).
 //!
-//! D12 (1): a path that code names blocks only a rename (`CodeRefs::rename_block`), because code
+//! D12 (1): a path that code names blocks only a rename (`CodeRefs::code_block`), because code
 //! that reads `docs/x.md` by path would break when the file moves. The text of such a file may
 //! change; the report lists it, since an edited `include_str!` file changes the binary. A file
 //! under a dot directory and a page of an mdBook also block a rewrite of their links
-//! (`CodeRefs::rewrite_block`), because another program parses them. Code means a source or configuration blob ([`is_code_evidence`]): data and log
-//! files, the audit trail and the subtrees the key space excludes name documents as data, so they
-//! freeze nothing.
+//! (`CodeRefs::rewrite_block`), because another program parses them.
+//!
+//! Code means a source or configuration blob ([`is_code_evidence`]): data and log files, the
+//! audit trail and the subtrees the key space excludes name documents as data, so they block
+//! nothing.
 
 use std::collections::{HashMap, HashSet};
 
@@ -93,9 +95,14 @@ impl CodeRefs {
     /// under a dot directory, it is a page of an mdBook, or code of `HEAD` names its path. Code
     /// that reads a path breaks when the file moves, so every reason of D-R26 blocks a rename.
     pub fn rename_block(&self, rel_path: &str) -> Option<String> {
-        if let Some(why) = self.rewrite_block(rel_path) {
-            return Some(why);
-        }
+        self.rewrite_block(rel_path)
+            .or_else(|| self.code_block(rel_path))
+    }
+
+    /// D12 (1): `Some(why)` when code of `HEAD` names the path of the markdown file at
+    /// `rel_path`, as `code names its path at <path>:<line>` or `code in its folder names the
+    /// file at <path>:<line>`. A dot directory and an mdBook are not looked at here.
+    pub fn code_block(&self, rel_path: &str) -> Option<String> {
         let normal = components(rel_path).join("/");
         let hits = self.mentions(&normal);
         let first = hits.first()?;

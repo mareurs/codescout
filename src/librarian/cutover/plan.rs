@@ -305,8 +305,8 @@ fn plan_file_renames(
 }
 
 /// R2: each file of `plan` whose text differs from `HEAD` and that code reads by path, with the
-/// reason of [`CodeRefs::rename_block`]. A new file (a sidecar) is no edit, and a dot-directory
-/// or mdBook file is never edited.
+/// reason of [`CodeRefs::code_block`]. A new file (a sidecar) is no edit. A file under a dot
+/// directory or in an mdBook is listed too when code names it: only its citation forms stay.
 fn edited_code_read(code: &CodeRefs, plan: &ExportPlan) -> Vec<(String, String)> {
     plan.files
         .values()
@@ -317,8 +317,8 @@ fn edited_code_read(code: &CodeRefs, plan: &ExportPlan) -> Vec<(String, String)>
         })
         .filter_map(|f| {
             let head_path = f.renamed_from.as_deref().unwrap_or(&f.path);
-            let why = code.rename_block(head_path)?;
-            why.starts_with("code ").then(|| (f.path.clone(), why))
+            let why = code.code_block(head_path)?;
+            Some((f.path.clone(), why))
         })
         .collect()
 }
@@ -3308,6 +3308,14 @@ mod tests {
         assert!(first.files["docs/ledger.md"]
             .new_text
             .contains("\n## F-2 — two\n"));
+        assert_eq!(
+            first.files["docs/src.md"].new_text,
+            "# Src\n\nsee [[ledger:F-2]] here.\n"
+        );
+        assert_eq!(
+            citation_reasons_in(&first, "docs/src.md"),
+            [(Status::Moved, "rewritten: bare token")]
+        );
         assert_fixed_point(&second);
     }
 
@@ -3467,7 +3475,10 @@ mod tests {
     fn the_plan_of_the_committed_export_writes_nothing() {
         let (first, second) = plan_commit_and_replan(
             &[
-                ("docs/t.md", LEDGER_MD.as_bytes()),
+                (
+                    "docs/t.md",
+                    format!("{LEDGER_MD}\nsee F-9.\n").leak().as_bytes(),
+                ),
                 CODE_NAMES_T,
                 ("docs/b.md", b"# B\n\nsee F-9.\n"),
                 ("docs/ledger.md", b"# L\n\n## F-9 \xe2\x80\x94 nine\n"),
@@ -3482,8 +3493,65 @@ mod tests {
                 );
             },
         );
-        assert!(first.files.contains_key("docs/t.md"));
+        assert!(first.files["docs/t.md"]
+            .new_text
+            .contains("see [[ledger:F-9]]."));
         assert_fixed_point(&second);
+    }
+
+    /// D12 (1), R2: a file under a dot directory takes an event section, and the report lists it
+    /// when code reads it by path.
+    #[test]
+    fn a_dot_directory_file_code_reads_is_edited_and_listed() {
+        use crate::librarian::cutover::report::{render_json, render_markdown, ReportHeader};
+        let plan = plan_of_files(
+            &[
+                (".codescout/p.md", SINGLE_WRITER_MD.as_bytes()),
+                ("src/x.rs", b"const P: &str = \"../.codescout/p.md\";\n"),
+            ],
+            |cat, root| {
+                add_doc(cat, root, "pp", ".codescout/p.md");
+                add_event(cat, "e1", "pp", "note", r#"{"text":"hello"}"#);
+            },
+        );
+        let file = plan.files.get(".codescout/p.md").expect("edited");
+        assert!(file.new_text.contains("hello"), "{}", file.new_text);
+        let h = ReportHeader {
+            phase: "plan",
+            old_roots_given: 1,
+        };
+        let md = render_markdown(&plan, &h);
+        assert!(
+            md.contains("- .codescout/p.md — code names its path at src/x.rs:1"),
+            "{md}"
+        );
+        let json = render_json(&plan, &h);
+        assert_eq!(json["edited_code_read"][0]["path"], ".codescout/p.md");
+    }
+
+    /// Review focus 1: a file under `.github/` keeps its old citation form and still takes a note.
+    #[test]
+    fn a_github_file_keeps_its_citation_form_and_takes_a_note() {
+        let plan = plan_of_files(
+            &[
+                ("docs/ledger.md", b"# L\n\n## F-9 \xe2\x80\x94 nine\n"),
+                (
+                    ".github/x.md",
+                    b"---\nsingle_writer: true\n---\n\n# X\n\nsee F-9.\n",
+                ),
+            ],
+            |cat, root| {
+                add_doc(cat, root, "gx", ".github/x.md");
+                add_event(cat, "e1", "gx", "note", r#"{"text":"hello"}"#);
+            },
+        );
+        let text = &plan.files[".github/x.md"].new_text;
+        assert!(text.contains("\nsee F-9.\n"), "{text}");
+        assert!(text.contains("hello"), "{text}");
+        let items = citation_reasons_in(&plan, ".github/x.md");
+        assert_eq!(items.len(), 1, "{items:?}");
+        assert_eq!(items[0].0, Status::Unrecoverable);
+        assert!(items[0].1.starts_with("frozen: "), "{}", items[0].1);
     }
 
     /// The ledger `head` with the params entry `F-2` beside `files`: `(first plan, plan after the

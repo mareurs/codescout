@@ -59,7 +59,7 @@ for agents, `.github` templates, a book source, recorded evidence. The cutover r
 a file when its name gives no valid key, such as `My_Notes.md`. It must not rename a
 file that another tool reads by name.
 
-The report refuses such a rename, or it freezes the file (see below). Other names
+The report refuses such a rename (see below). Other names
 cause trouble without a rename: `AGENTS.md` gives the valid key `agents`, and several
 folders that hold one make the key collide.
 
@@ -121,7 +121,7 @@ it was read`. Stop the process that wrote and run the command again.
 
 - It never commits, stages, or moves anything in git. You commit.
 - It never writes a row into the old catalog. It opens the file read-only.
-- It never renames or edits a frozen file (see below).
+- It never renames a file that code reads by path, and it never rewrites the citation forms of a frozen file (see below).
 - It never changes a file that you changed since `HEAD`. `export` refuses that file
   with `changed since HEAD: commit or revert it, then run again`. It still writes
   the other files.
@@ -191,10 +191,8 @@ A `params_entry` item has one of these reasons:
 - `frontmatter does not parse; the high-water mark cannot be kept`
   (`unrecoverable`): the document has a frontmatter block that does not parse.
   The tool reports each entry and writes nothing.
-- `frozen: <why>` (`unrecoverable`): code or an mdBook reads the
-  document by path, or it lies under a directory whose name starts with `.`, so
-  the tool does not edit it. The tool reports each entry of
-  it. See § Frozen files.
+- `frozen: <why>` (`unrecoverable`): a citation form in a page of an mdBook or under
+  a directory whose name starts with `.` stays as written. See § Frozen files.
 - `document not in HEAD` (`unrecoverable`): `HEAD` does not hold the document. The
   tool reports each entry of it.
 - `document is outside the key space or has no text` (`unrecoverable`): the key
@@ -224,11 +222,9 @@ rewrite old citation forms inside a block.
 `## Rewrites` does not list block inserts. `## Files` shows each file that has
 one.
 
-The fields of an entry in a frozen file stay `unrecoverable`. `trackers apply`
-drops them when it deletes the source file. After that, the cutover cannot
-recover them; only the old catalog file still holds them.
-To keep them, remove the cause of the freeze before `export`. See § Frozen files.
-Then commit, and run `cutover plan` again.
+The fields of an entry go into a file that code reads by path, and into a file under
+a dot directory or in an mdBook, like any other document. Only a document that `HEAD`
+does not hold, or that lies outside the key space, keeps them `unrecoverable`.
 
 A `skipped` event has one of these reasons:
 
@@ -293,15 +289,23 @@ The tool refuses a rename and reports it with one of these reasons:
 
 ## Frozen files
 
-A markdown file is frozen when another tool reads it by path. The tool never
-renames a frozen file and never edits one. Each change that the tool would make to
-it becomes an `unrecoverable` item with the reason `frozen: <why>`.
+Another tool may read a markdown file by path. Two rules follow.
 
-A file is frozen in these cases:
+- A file that code names is not renamed. The `export` step still edits its text: it
+  rewrites old citation forms, and it adds entries, events, links and sidecar
+  declarations. `## Edited files that code reads` in the report lists each such file
+  with the reason (`--json`: `edited_code_read`). An edited `include_str!` file
+  changes the binary, so commit it as such.
+- A file under a directory whose name starts with `.`, and a page of an mdBook, keep
+  their old citation forms. Each rewrite that the tool would make there becomes an
+  `unrecoverable` item with the reason `frozen: <why>`. Entries, events, links and
+  sidecar declarations still go into these files.
+
+A rename is blocked in these cases:
 
 - Code names its path. The reason reads `code names its path at <path>:<line>`.
 - Code in the same folder names the file. The reason reads `code in its folder names
-  the file at <path>:<line>`. A Rust `include_str!("./prompt.md")` does this.
+  the file at <path>:<line>`. A Rust `include_str!(\"./prompt.md\")` does this.
 - It lies under a directory whose name starts with `.`. The reason reads `it lies
   under the directory <name>, whose files other tools read by name`.
 - It is a page of an mdBook. The reason reads `mdBook reads it: <book.toml> names
@@ -319,10 +323,10 @@ markdown. It skips these files, because they name documents as data:
 
 Every other text file counts as code: source files, scripts and configuration, such
 as `.rs`, `.py`, `.sh`, `.toml` and `.yaml`. A comment counts too. A doc comment that
-holds `docs/issues/x.md` freezes that file. A repository whose code cites documents
-in comments can report many `frozen:` reasons.
+holds `docs/issues/x.md` blocks the rename of that file. A repository whose code cites
+documents in comments can report many blocked renames.
 
-For each `frozen:` reason, decide:
+For each blocked rename, decide:
 
 1. Open the line that the reason names.
 2. If code reads the file at that line, leave the file as it is. The tool is right.
@@ -330,7 +334,7 @@ For each `frozen:` reason, decide:
    an example. Change the file by hand, commit, and run `cutover plan` again. The
    plan reads the new `HEAD`.
 
-A data tree with another extension can freeze files too. Exclude that tree in
+A data tree with another extension can block renames too. Exclude that tree in
 `.codescout/key-space.toml`, commit, and run `cutover plan` again. The markdown
 files of an excluded tree have no key.
 

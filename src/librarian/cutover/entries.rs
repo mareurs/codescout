@@ -91,7 +91,7 @@ pub(super) fn item(
 }
 
 /// Every element of the entry collection as one `unrecoverable` item with `reason`: the document
-/// cannot take them (it is frozen, or not in `HEAD`). The detail is the entry's id when it has one.
+/// cannot take them (it is not in `HEAD`, or it lies outside the key space). The detail is the entry's id when it has one.
 pub fn refuse_entries(rel_path: &str, row: &AugmentationRow, reason: &str) -> Vec<Item> {
     let Params::Object(params) = params_of(row) else {
         return Vec::new();
