@@ -167,7 +167,7 @@ pub struct DocSet {
     /// Every path of the listing except the files that were gone from the disk when the loader
     /// went to read them.
     pub index: KeyIndex,
-    /// Files outside `docs/trackers` that were cited but could not be read (not UTF-8, a symlink
+    /// Files outside `docs/boxes` that were cited but could not be read (not UTF-8, a symlink
     /// out of the repository, deny-listed): repo-relative path to the reason, which names no
     /// machine path.
     pub unreadable: BTreeMap<String, String>,
@@ -325,7 +325,7 @@ impl<'r> Loader<'r> {
     }
 
     /// Read and parse each of `paths` not tried before. A file gone from the disk is noted in
-    /// `missing`. Any other failed read is an error when the file is under `docs/trackers` (a box
+    /// `missing`. Any other failed read is an error when the file is under `docs/boxes` (a box
     /// that cannot be read whole must not be judged), and is noted in `unreadable` otherwise: a
     /// cited document outside the trackers only supplies a citation or a `closed:` date.
     fn load<'p>(&mut self, paths: impl IntoIterator<Item = &'p str>) -> anyhow::Result<()> {

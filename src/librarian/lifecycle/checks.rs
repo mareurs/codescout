@@ -40,7 +40,7 @@ use crate::librarian::identity::key::Key;
 /// Thresholds the checks cannot read from a document.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct CheckPolicy {
-    /// Days a terminal ledger entry may stay outside `archive/` after its `closed` date. The
+    /// Days a terminal ledger entry may stay without an `archived:` line after its `closed` date. The
     /// default is 30; the measurement behind it is entry W-3 of
     /// `docs/trackers/tracker-organization-session-log.md`.
     pub terminal_grace_days: u32,
@@ -135,7 +135,7 @@ pub enum Finding {
         target: Key,
         closed: NaiveDate,
     },
-    /// Every entry of a live stream or temp collection is terminal, and none failed to parse.
+    /// Every entry of a stream that has not ended is terminal, and none failed to parse.
     StreamAllTerminal {
         #[serde(serialize_with = "key_as_str")]
         collection: Key,
@@ -154,8 +154,8 @@ pub enum Finding {
         collection: Key,
         last_activity: Option<NaiveDate>,
     },
-    /// A terminal entry of a ledger stayed outside `archive/` past the grace period. Streams
-    /// and temp collections are archived whole, so this check does not look at their entries;
+    /// A terminal entry of a ledger stayed without an `archived:` line past the grace period.
+    /// Streams are ended whole, so this check does not look at their entries;
     /// `StreamAllTerminal` judges them.
     TerminalInLiveDir {
         #[serde(serialize_with = "key_as_str")]
@@ -163,7 +163,8 @@ pub enum Finding {
         closed: NaiveDate,
     },
     /// An entry file with no collection readme above it: an entry in a folder with no readme,
-    /// or a file directly in a lifecycle folder.
+    /// or a file `place` puts in no collection (directly in `docs/boxes/`, in a box folder, or in a
+    /// folder below a collection folder).
     OrphanEntry { rel_path: String },
 }
 

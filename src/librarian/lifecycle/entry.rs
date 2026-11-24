@@ -296,8 +296,8 @@ pub enum EntryProblem {
     ClosedMissing { status: String },
     #[error("status {status:?} is not terminal but the entry has a closed date")]
     ClosedOnNonTerminal { status: String },
-    /// The entry sits under an `archive/` folder but its status is not terminal: archiving is for
-    /// finished work.
+    /// The entry carries `archived:` but its status is not terminal: archiving is for finished
+    /// work.
     #[error("archived entry has status {status:?}, which is not terminal")]
     NonTerminalArchived { status: String },
     #[error("field {0:?} is not declared in the collection readme")]

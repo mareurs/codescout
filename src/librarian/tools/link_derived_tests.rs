@@ -29,7 +29,7 @@ const OTHER_TEXT: &str = "---\nkind: spec\ntitle: Other\nstatus: draft\n---\n\n#
 const KEYLESS: &str = "docs/Spec Notes.md";
 const KEYLESS_TEXT: &str = "---\nkind: spec\ntitle: Notes\nstatus: draft\n---\n\n# Notes\n";
 /// A lifecycle entry: its status is written by `doc(update)` alone.
-const ENTRY: &str = "docs/trackers/ledgers/bugs/2026-01-01-broken.md";
+const ENTRY: &str = "docs/boxes/bugs/bugs/2026-01-01-broken.md";
 const ENTRY_KEY: &str = "2026-01-01-broken";
 const ENTRY_TEXT: &str = "---\nkind: bug\ntitle: Broken\nstatus: open\n---\n\n# Broken\n";
 

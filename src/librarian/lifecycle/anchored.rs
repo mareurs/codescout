@@ -1,8 +1,8 @@
 //! The live entries of every box that anchors a file: the lookup a tool call that names a file
 //! uses to say which decisions rest on it.
 //!
-//! The index is built from every collection folder directly under
-//! `docs/trackers/{ledgers,streams,temp}/` (not `archive/`) and cached per root. Each call stats
+//! The index is built from every collection folder `docs/boxes/<box>/<collection>/` that has a
+//! readme, and cached per root. Each call stats
 //! the `.md` files of those folders and compares a fingerprint of `(path, mtime, len)`; only a
 //! mismatch reads and parses them again.
 

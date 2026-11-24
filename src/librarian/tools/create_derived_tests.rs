@@ -17,6 +17,7 @@ use crate::librarian::catalog::artifact::{self, ArtifactRow, TestArtifactRowBuil
 use crate::librarian::catalog::Catalog;
 use crate::librarian::current_project::CurrentProject;
 use crate::librarian::derived::testkit::{linked_worktree, opted_in};
+use crate::librarian::lifecycle::testkit::BOX;
 use crate::librarian::tools::row_upkeep::old_rows_maintained;
 use crate::librarian::tools::testfixture::{
     break_derived_index, catalog_snapshot, derived_ctx, id_at, in_mixed_umbrella, mixed_umbrella,
@@ -25,12 +26,14 @@ use crate::librarian::tools::testfixture::{
 use crate::librarian::workspace::{Root, Umbrella};
 
 /// A named-key ledger `d`: an entry's key is its title's slug.
-const LEDGER_README: &str = "docs/trackers/ledgers/d/readme.md";
-const LEDGER: &str = "---\ntitle: Decisions\nentry_kinds: [decision]\nstatuses: {open: open, done: terminal}\ninitial_status: open\nkey_style: name\n---\n\n# Decisions\n";
+const LEDGER_README: &str = "docs/boxes/d/d/readme.md";
+const LEDGER: &str = "---\ntitle: Decisions\nlifetime: ledger\nentry_kinds: [decision]\nstatuses: {open: open, done: terminal}\ninitial_status: open\nkey_style: name\n---\n\n# Decisions\n";
 /// Where the entry `Pick X` of `d` lands.
-const PICK_X: &str = "docs/trackers/ledgers/d/pick-x.md";
-/// Where a new collection `frictions` lands.
-const FRICTIONS: &str = "docs/trackers/ledgers/frictions/readme.md";
+const PICK_X: &str = "docs/boxes/d/d/pick-x.md";
+/// The readme of the box `d` that holds `d` and, once created, `frictions`.
+const BOX_README: &str = "docs/boxes/d/readme.md";
+/// Where a new collection `frictions` of the box `d` lands.
+const FRICTIONS: &str = "docs/boxes/d/frictions/readme.md";
 const ALPHA: &str = "docs/alpha.md";
 const ALPHA_TEXT: &str = "---\nkind: spec\ntitle: Alpha\nstatus: draft\n---\n\n# Alpha\n";
 /// A tracker that owns the entry prefix `R`.
@@ -56,6 +59,7 @@ fn collection_args() -> Value {
     json!({
         "kind": "collection", "rel_path": FRICTIONS, "title": "Frictions",
         "extra": {
+            "lifetime": "ledger",
             "entry_kinds": ["friction"],
             "statuses": {"open": "open", "done": "terminal"},
             "initial_status": "open"
@@ -166,7 +170,7 @@ async fn a_derived_create_writes_no_frontmatter_id() {
 /// ([`a_derived_create_on_a_stopped_checkout_writes_no_row`]).
 #[tokio::test]
 async fn a_derived_collection_create_rows_the_status_reindex_writes() {
-    let (_tmp, root, ctx) = mixed_umbrella(&[]);
+    let (_tmp, root, ctx) = mixed_umbrella(&[(BOX_README, BOX)]);
 
     create(&ctx, collection_args()).await.unwrap();
 
@@ -391,7 +395,7 @@ async fn two_derived_creates_on_one_path_leave_one_file_and_one_row() {
         ),
         ("entry", PICK_X, entry_args(), entry_args()),
     ] {
-        let (tmp, root, ctx) = mixed_umbrella(&[(LEDGER_README, LEDGER)]);
+        let (tmp, root, ctx) = mixed_umbrella(&[(BOX_README, BOX), (LEDGER_README, LEDGER)]);
         create(&ctx, winner)
             .await
             .unwrap_or_else(|e| panic!("{label}: the winner: {e:#}"));
@@ -446,7 +450,7 @@ async fn two_derived_creates_on_one_path_on_a_stopped_checkout_leave_one_file() 
         ),
         ("entry", PICK_X, entry_args(), entry_args()),
     ] {
-        let (tmp, root) = opted_in(&[(LEDGER_README, LEDGER)]);
+        let (tmp, root) = opted_in(&[(BOX_README, BOX), (LEDGER_README, LEDGER)]);
         let ctx = derived_ctx(plain(&root), &[]);
         assert!(!old_rows_maintained(&ctx, &root), "precondition");
         create(&ctx, winner)
@@ -734,6 +738,7 @@ async fn a_monorepo_subproject_create_rows_its_path_below_the_git_root() {
 async fn refusals_name_no_absolute_path() {
     let (tmp, root) = opted_in(&[
         (ALPHA, ALPHA_TEXT),
+        (BOX_README, BOX),
         (LEDGER_README, LEDGER),
         (OWNER, OWNER_TEXT),
     ]);
@@ -828,7 +833,11 @@ async fn refusals_through_links_and_modes_name_no_absolute_path() {
 // with an `id` the key can address.
 #[tokio::test]
 async fn a_derived_create_on_a_stopped_checkout_writes_no_row() {
-    let (_tmp, root) = opted_in(&[("docs/a/dup.md", "# A\n"), (LEDGER_README, LEDGER)]);
+    let (_tmp, root) = opted_in(&[
+        ("docs/a/dup.md", "# A\n"),
+        (BOX_README, BOX),
+        (LEDGER_README, LEDGER),
+    ]);
     let ctx = derived_ctx(plain(&root), &[]);
     assert!(
         !old_rows_maintained(&ctx, &root),
@@ -1047,7 +1056,7 @@ async fn a_typed_write_after_a_rowless_create_rows_the_document_on_demand() {
 /// row at the worktree path.
 #[tokio::test]
 async fn a_checkout_that_has_not_opted_in_writes_exactly_as_before() {
-    let [not_opted, switch, worktree] = old_arm_legs(&[(LEDGER_README, LEDGER)]);
+    let [not_opted, switch, worktree] = old_arm_legs(&[(BOX_README, BOX), (LEDGER_README, LEDGER)]);
 
     let mut written = Vec::new();
     for leg in [&not_opted, &switch] {

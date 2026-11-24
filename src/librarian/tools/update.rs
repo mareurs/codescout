@@ -1758,7 +1758,7 @@ mod tests {
     #[test]
     fn write_field_to_file_refusals_name_rel_path() {
         const REL: &str = "docs/plan.md";
-        const ENTRY: &str = "docs/trackers/ledgers/bugs/2026-01-01-broken.md";
+        const ENTRY: &str = "docs/boxes/bugs/bugs/2026-01-01-broken.md";
         let text = "---\nkind: spec\ntitle: Plan\nstatus: draft\n---\n\n# Plan\n";
         let tmp = TempDir::new().unwrap();
         let root = std::fs::canonicalize(tmp.path()).unwrap();

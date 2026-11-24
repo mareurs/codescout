@@ -36,7 +36,7 @@ const NOTES_TEXT: &str =
 const LEDGER: &str = "docs/trackers/log.md";
 const LEDGER_TEXT: &str = "---\nkind: tracker\ntitle: Log\nstatus: active\nsingle_writer: true\nentry_prefix: F\n---\n\n# Log\n";
 /// A lifecycle entry: its status, title and tags are written by `doc(update)` alone.
-const ENTRY: &str = "docs/trackers/ledgers/bugs/2026-01-01-broken.md";
+const ENTRY: &str = "docs/boxes/bugs/bugs/2026-01-01-broken.md";
 const ENTRY_KEY: &str = "2026-01-01-broken";
 const ENTRY_TEXT: &str = "---\nkind: bug\ntitle: Broken\nstatus: open\n---\n\n# Broken\n";
 
