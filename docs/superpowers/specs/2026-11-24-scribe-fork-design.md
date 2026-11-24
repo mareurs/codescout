@@ -234,3 +234,18 @@ The card that `codescout box` prints once per session, on the first box call, go
 **Reading.** The card line reached every run (all six box outputs held it, checked at the bytes) and no agent acted on it; no run called `get_guide`. The same sentence in `CLAUDE.md` made all six fork. Two differences explain it, and this test does not separate them: `CLAUDE.md` is read before the first step of the task, the card arrives with the first box call, when the agent is already doing the job; and a project instruction carries more authority than a line in tool output. The card line was reverted: it costs bytes in every box session and no run used it.
 
 Open: a project-level channel with the weight of `CLAUDE.md`: the project's `.codescout/system-prompt.md`, which the server injects into the main agent's instructions, or a line in `server_instructions`.
+
+## Result — the pointer in the project system prompt
+
+The same sentence as in arm u, in the scratch repository's `.codescout/system-prompt.md`, which the server injects into the main agent's instructions (checked at the bytes: the `initialize` reply of a server started in such a repository carries the text). The prompt has no mention of a fork. Scenario L, six runs, arm s, the binary without the card line.
+
+| Arm | Where the pointer sits | Forked | Wall time (min–max) | Cost | Turns |
+|---|---|---|---|---|---|
+| n | none | 0 of 6 | 117 s (101–137) | $0.73 | 25.2 |
+| c | the box card, shown once the job has begun | 0 of 6 | 127 s (114–141) | $0.72 | 25.3 |
+| u | `CLAUDE.md` | 6 of 6 | 78 s (68–99) | $0.75 | 21.8 |
+| s | `.codescout/system-prompt.md` | 6 of 6 | 94 s (80–117) | $0.84 | 27.7 |
+
+All 24 runs of the four arms are correct (11 of 11 entries with severity and note, box-only commits). Every forked run called `get_guide('scribe')` once and launched `Agent(subagent_type="fork")`.
+
+**Reading.** A pointer in text the agent has before its first step makes it fork a big job on its own (u and s: 12 of 12); the same words in the output of the first box call do not (c: 0 of 6). Arm s forked as reliably as arm u but was slower and dearer than u and f (94 s and $0.84 against 78 s and $0.75), and it saves 20 percent of wall time against n at a cost 15 percent higher. With six runs per arm the spread of s overlaps u in time (80 s against 68 s at the low end) but not in cost (0.75 to 0.92 against 0.71 to 0.90 for u); the sample does not say whether the difference is real. Not tested: a pointer without the count; a job of 4 to 9 entries, where a fork may cost more than it saves and the agent may still fork.
