@@ -4986,6 +4986,45 @@ mod tests {
     }
 
     #[tokio::test]
+    async fn add_into_a_box_that_shares_anchors_files_the_entry_and_names_the_holder_as_related() {
+        let r = decision_box();
+        r.write(
+            "docs/trackers/ledgers/k/readme.md",
+            "---\ntitle: K\nentry_kinds: [decision, finding]\nanchored_kinds: [decision]\nshared_anchor_kinds: [decision]\nstatuses: {open: open, done: terminal, superseded: terminal}\ninitial_status: open\n---\nThe readme body.\n",
+        );
+        let anchors = format!("anchors:\n- src/a.rs sha256:{}\n", "a".repeat(64));
+        decision_entry(&r, "2026-11-01-pick-a", "Pick a", &anchors, "We pick a.\n");
+        committed(&r);
+        let door = FakeDoor::new(&r);
+
+        let (out, _) = add_through(
+            &door,
+            &[
+                "--title",
+                "Another choice",
+                "--kind",
+                "decision",
+                "--text",
+                "body",
+                "-",
+                "--anchor",
+                "src/a.rs",
+            ],
+            "x\n",
+            false,
+        )
+        .await;
+
+        assert_eq!(out.code, 0, "{out:?}");
+        let lines: Vec<&str> = out.stdout.lines().collect();
+        assert!(lines[0].ends_with("another-choice"), "{out:?}");
+        assert!(
+            lines[1].starts_with("related: 2026-11-01-pick-a [anchor];"),
+            "{out:?}"
+        );
+    }
+
+    #[tokio::test]
     async fn add_takes_distinct_from_as_an_array_of_keys_only() {
         let r = box_k(&["finding"], false);
         let door = FakeDoor::new(&r);
