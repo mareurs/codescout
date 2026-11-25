@@ -350,8 +350,9 @@ refusals, the undo.
 
 ### The old layout
 
-A repository that has a **collection readme** under `docs/trackers/{ledgers,streams,temp}/<key>/`
-gets one line from every box command, and nothing else runs:
+A repository that has a **collection readme**, or any other `.md` file (an entry a late branch
+filed), directly in a `docs/trackers/{ledgers,streams,temp}/<key>/` folder gets one line from
+every box command, and nothing else runs:
 `NOT DONE — the boxes use the old layout (docs/trackers/<lifecycle>/); run codescout box migrate (a dry run) first`.
 Flat files in those folders (the two in `docs/trackers/temp/`) do not trigger it. There is no
 reading of both layouts.
@@ -377,7 +378,9 @@ A command of the binary, so it works in every repository (the repoint verb does 
   line, like the other box writes.
 - **Idempotent, so a late branch is not a problem.** A run after the first one finds entries that a
   merged branch left under an old collection folder (with no readme there any more), moves them into
-  the collection the kept mapping names, and rewrites their citations. A second run with nothing
+  the collection the kept mapping names, and rewrites their citations, paths and old collection
+  keys (`[[bugs]]` to `[[quality-bugs]]`, except a key that a box or a document holds). Entry files
+  (`files/<entry>/`, `.hidden/<entry>/`) move with their collection. A second run with nothing
   new prints that nothing is left to do.
 - **Citations in scope:** every tracked text file, including `docs/issues/`, `docs/superpowers/`
   and the trackers, because agents follow those links. Out of scope, and listed by the dry run:
