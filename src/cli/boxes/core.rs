@@ -133,7 +133,8 @@ pub fn never_runs_a_script(name: &str) -> bool {
     is_core(name) && name != "check"
 }
 
-/// The card that teaches the core. At most 1150 bytes (a test holds the number); the text stays near 1000, so a small line can still be added.
+/// The card that teaches the core. At most 1150 bytes (a test holds the number), and the text is
+/// within a few bytes of it: a line added needs another line shortened.
 pub const CARD: &str = concat!(
     "box core: the verbs every box has\n",
     "codescout box <key> <verb>:\n",

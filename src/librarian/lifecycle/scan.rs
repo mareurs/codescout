@@ -159,7 +159,8 @@ fn list_paths(project_root: &Path, git_for: GitFor) -> anyhow::Result<Vec<String
     Ok(paths.into_iter().collect())
 }
 /// The repo-relative paths of the checkout at `root` that git lists, tracked or untracked and not
-/// ignored: every Markdown file and every file under `docs/trackers`. Reads no file. `root` must
+/// ignored: every Markdown file and every file under `docs/trackers`, without the entry files of a
+/// box (below its `files/` and `.hidden/` folders), which are no documents. Reads no file. `root` must
 /// be the top level of its checkout, else an error: from a folder below it git lists only that
 /// subtree.
 pub(crate) fn list_checkout_paths(root: &Path) -> anyhow::Result<Vec<String>> {

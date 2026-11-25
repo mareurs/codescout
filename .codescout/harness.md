@@ -30,8 +30,8 @@ A script with a core name never answers to that name, with one exception: `check
 
 ## The files of an entry
 
-An entry owns files in two folders of its box: `files/<entry-key>/` is committed with the entry, `.hidden/<entry-key>/` never is. `add --attach F` and `edit <entry> --attach F` copy a file in; `--hidden` picks `.hidden/`. `box new` and the skeleton add the root `.gitignore` line `.hidden/`, and print the commit line. A script kept in either folder runs with `codescout py <path>`; it is no verb. `promote` and `end` move the files with the entry, and `check` reports a folder or link that has no entry.
-A memory is an entry of kind `memory`, and `add --kind memory` sets the kind up in a box. The readme key `memory_kinds` names the kinds the open view lists after the hot view (laws: `[law, gotcha]`); another box reaches a memory only through `[[key]]` links.
+An entry owns files in two folders of its box: `files/<entry-key>/` is committed with the entry, `.hidden/<entry-key>/` never is. `add --attach F` and `edit <entry> --attach F` copy a file in; `--hidden` picks `.hidden/`. When git does not ignore `.hidden/`, `box new`, the skeleton, the first `--attach --hidden`, and a `promote` or `end` that moves hidden files add the root `.gitignore` line `.hidden/` and print its commit line. A script kept in either folder runs with `codescout py <path>`; it is no verb. `promote` and `end` move the files with the entry, and `check` reports a `files/` folder with no entry and a broken `files/` link.
+A memory is an entry of kind `memory`, and `add --kind memory` sets the kind up in a box. The readme key `memory_kinds` (default `[memory]`) names the kinds the open view lists after the hot view (laws: `[law, gotcha]`); another box reaches a memory only through `[[key]]` links.
 
 ## Making a box
 

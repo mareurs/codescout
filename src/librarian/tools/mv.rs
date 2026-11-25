@@ -180,7 +180,9 @@ struct KeyRewrite {
 /// ambiguous). The two paths of the move itself are not "another document".
 ///
 /// **Candidates are every markdown file of the checkout that lies in the key space**, whatever its
-/// name: a file whose name is no valid key holds no key but can still cite one. The listing is
+/// name, except the entry files of a box (below its `files/` and `.hidden/` folders): a file whose
+/// name is no valid key holds no key but can still cite one. A citation inside `files/**/*.md` is
+/// therefore not rewritten. The listing is
 /// `list_checkout_paths`, which needs `root` to be the top level of its git checkout (from a
 /// folder below it git lists only that subtree) and reads NUL-separated paths, which git does not
 /// quote. The moved file is a candidate: it cites its own entries by key (`[[oldkey:F-1]]`).
