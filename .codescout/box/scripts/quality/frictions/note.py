@@ -235,7 +235,7 @@ class Parser(argparse.ArgumentParser):
 
 
 def parse(argv):
-    p = Parser(prog="codescout box frictions note", add_help=False)
+    p = Parser(prog=f"codescout box {codescout.box.key()} note", add_help=False)
     p.add_argument("--title")
     p.add_argument("--tool")
     p.add_argument("--body")

@@ -176,6 +176,14 @@ def test_a_pair_written_bare_as_the_readme_prescribes_is_kept_on_a_rerun(world, 
     assert "a-worktree-branch" not in world.body
 
 
+# The verb names the collection it runs in, so one copy serves a `bugs` collection in any box.
+def test_the_refusal_names_the_address_the_verb_runs_under(world, monkeypatch, capsys):
+    monkeypatch.setattr(world.box, "key", lambda: "other/bugs")
+    code, out = run(world, monkeypatch, capsys)
+    assert code == 2
+    assert "codescout box other/bugs provenance <entry-key> <sha>..." in out
+
+
 def test_a_bare_pair_that_the_run_does_not_name_is_refused_and_not_dropped(
     world, monkeypatch, capsys
 ):

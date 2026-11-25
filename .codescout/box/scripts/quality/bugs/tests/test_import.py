@@ -217,3 +217,13 @@ def test_a_run_without_exactly_one_path_is_refused(world, monkeypatch, capsys):
     monkeypatch.setattr(sys, "stdin", io.StringIO(""))
     code = world.verb.main()
     assert code == 2 and capsys.readouterr().out.startswith(REFUSAL)
+
+
+# The verb names the collection it runs in, so one copy serves a `bugs` collection in any box.
+def test_the_refusal_names_the_address_the_verb_runs_under(world, monkeypatch, capsys):
+    monkeypatch.setattr(world.box, "key", lambda: "other/bugs")
+    monkeypatch.setattr(sys, "argv", ["import.py"])
+    monkeypatch.setattr(sys, "stdin", io.StringIO(""))
+    code = world.verb.main()
+    assert code == 2
+    assert "codescout box other/bugs import <path>" in capsys.readouterr().out

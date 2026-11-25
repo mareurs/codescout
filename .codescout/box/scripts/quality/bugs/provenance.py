@@ -200,7 +200,7 @@ def parse(argv):
     if not words:
         raise Refusal(
             "give an entry key and one or more commits: "
-            "codescout box bugs provenance <entry-key> <sha>... [--branch B] [--replace]"
+            f"codescout box {codescout.box.key()} provenance <entry-key> <sha>... [--branch B] [--replace]"
         )
     if len(words) == 1:
         raise Refusal(f"give at least one commit after the entry key {words[0]}")

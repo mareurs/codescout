@@ -105,7 +105,7 @@ def live_titles():
 def import_bug():
     paths = sys.argv[1:]
     if len(paths) != 1:
-        raise Refusal("give exactly one legacy bug file: codescout box bugs import <path>")
+        raise Refusal(f"give exactly one legacy bug file: codescout box {codescout.box.key()} import <path>")
     try:
         with open(paths[0], encoding="utf-8") as handle:
             text = handle.read()

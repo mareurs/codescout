@@ -128,7 +128,9 @@ def numbered_docs(root):
 
 
 def admit(argv):
-    p = Parser(prog="codescout box frictions admit", add_help=False)
+    # The address this copy of the verb runs under: one file serves a `frictions` collection in any box.
+    box = f"codescout box {codescout.box.key()}"
+    p = Parser(prog=f"{box} admit", add_help=False)
     p.add_argument("key")
     args = p.parse_args(argv)
     root = os.environ.get("CODESCOUT_PROJECT", "")
@@ -137,7 +139,7 @@ def admit(argv):
     wanted = args.key.removesuffix(".md")
     target_row = next((r for r in rows if key_of(r) == wanted or note.ref_of(r) == wanted), None)
     if target_row is None:
-        raise Refusal(f"no entry has the key {args.key}; run `codescout box frictions` to list them")
+        raise Refusal(f"no entry has the key {args.key}; run `{box}` to list them")
     target = codescout.doc.get(id=note.ref_of(target_row), full=True)
     key = key_of(target_row)
     if target.get("status") != "inbox":
@@ -165,7 +167,7 @@ def admit(argv):
             rival = key_of(rivals[0])
             raise Refusal(
                 f"{key} and {rival} both hold {fr} after {tries} tries; "
-                "`codescout box frictions check` lists the clash, fix one number by hand"
+                f"`{box} check` lists the clash, fix one number by hand"
             )
         fr = next_fr(docs)
         body = FR_HEADING.sub(f"## {fr} — ", body, count=1)
