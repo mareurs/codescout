@@ -184,8 +184,9 @@ where
                     .filter(|n| n.contains(".hidden/"))
                     .collect();
             }
-            // Two calls at once: the other one made it, and the view shows it.
-            Err(_) if !root_ledger_is_missing(&root) => {}
+            // Two calls at once: the other one made it, and the view shows it. What this make wrote
+            // before its refusal (the box readme, when it won that one) is this call's to commit.
+            Err(refusal) if !root_ledger_is_missing(&root) => made.extend(refusal.wrote),
             Err(refusal) => lines.push(format!(
                 "skeleton: the root ledger was not made: {}",
                 on_one_line(&refusal.reason)
@@ -452,6 +453,44 @@ mod tests {
         })
         .await;
         assert!(lines.is_empty(), "{lines:?}");
+    }
+
+    /// Two calls at once, in the one order that leaves a file to this call: this make wrote the box
+    /// readme first, the other call won the ledger readme, and this make's ledger create was then
+    /// refused (`make_box` answers with `wrote` = the box readme). The box readme is in this call's
+    /// lines, so some printed commit line names it.
+    // mutation: drop `made.extend(refusal.wrote)`; the box readme is then in no printed line.
+    #[tokio::test]
+    async fn ensure_names_the_box_readme_its_refused_make_wrote_when_the_other_call_made_the_ledger(
+    ) {
+        let t = repo_with_readme("---\ntitle: L\n---\n");
+        t.write(ROOT_INDEX, "mine\n");
+        let cwd = std::fs::canonicalize(t.repo.path()).unwrap();
+        let root = cwd.clone();
+        let lines = ensure_with(&args(None, None, false), &cwd, move |_, _| async move {
+            // This make's box readme, then the other call's ledger, then this make's refusal.
+            std::fs::create_dir_all(root.join("docs/boxes/runtime")).unwrap();
+            std::fs::write(
+                root.join("docs/boxes/runtime/readme.md"),
+                "---\nkind: box\ntitle: Runtime\n---\n# Runtime\n",
+            )
+            .unwrap();
+            write_ledger(&root);
+            Err(Refusal {
+                reason: "the collection folder docs/boxes/runtime/runtime holds files".into(),
+                key_space_hint: false,
+                wrote: vec!["docs/boxes/runtime/readme.md".to_string()],
+            })
+        })
+        .await;
+        assert_eq!(
+            lines,
+            [
+                "skeleton: made docs/boxes/runtime/readme.md",
+                "skeleton: git add docs/boxes/runtime/readme.md",
+                "skeleton: git commit -m \"docs: the box skeleton\" -- docs/boxes/runtime/readme.md",
+            ]
+        );
     }
 
     /// The step hands the make the key `new`, the template `runtime` and the title, and says what the
