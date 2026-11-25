@@ -22,7 +22,7 @@ linked worktree of this repository counts, and its edits are judged against the 
 that worktree (its branch's entries), as the engine reads them.
 
 A delivery is a record of `deliveries_json` with engine `anchored-entries`. Its `ledger_keys`
-hold one `anchored:<box>/<key>` per entry shown, and its `blocks` hold the bytes of the one
+hold one `anchored:<box>/<collection>/<key>` per entry shown, and its `blocks` hold the bytes of the one
 block it appended (`{"sha256": ..., "bytes": N}`). The bytes come from that field; no line
 length is guessed. A pair is one (cc_session_id, agent_id); a row without a cc_session_id is not
 counted.

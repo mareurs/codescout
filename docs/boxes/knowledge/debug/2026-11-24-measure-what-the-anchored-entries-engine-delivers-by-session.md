@@ -18,7 +18,7 @@ status_since: 2026-11-24
 verified_at: '2026-11-24, on a synthetic usage.db (clean, null-dirty, dirty, pre-engine, unknown-sha and no-sha rows and a rebased binary found only by patch-id: 3 pairs counted, 3 rows left out, (a) 2 of 3 = 66.7%; an empty table and a missing table each print their line, exit 0) and on this checkout (its one delivery comes from the dirty build bebc5b3ab: prints the none line, exit 0); not run on live deliveries'
 ---
 
-Reads `tool_calls.deliveries_json` for the engine `anchored-entries`. A record has `engine`, `ledger_keys` (one `anchored:<box>/<key>` per entry shown), `blocks` (`[{"sha256": ..., "bytes": N}]`), `hint` and, when set, `rearm`. The block bytes are read from the record.
+Reads `tool_calls.deliveries_json` for the engine `anchored-entries`. A record has `engine`, `ledger_keys` (one `anchored:<box>/<collection>/<key>` per entry shown), `blocks` (`[{"sha256": ..., "bytes": N}]`), `hint` and, when set, `rearm`. The block bytes are read from the record.
 
 It counts only the rows of a clean binary that has the engine (`codescout_dirty` 0 or null; `codescout_sha` descends from 5d471e3cb, or its history holds a commit with patch-id 7cf5d66149d0), and prints how many rows and pairs it left out and why (`dirty build`, `history without the engine`, `sha not in this clone`, `no sha`). Day 0 is the restart of the first such binary.
 
