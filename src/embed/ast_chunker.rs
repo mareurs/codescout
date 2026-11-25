@@ -628,6 +628,36 @@ fn coalesce_small_chunks(
     out
 }
 
+/// Index in `gap` where the trailing run of Rust outer attributes (`#[...]`,
+/// possibly spanning lines) and doc comments begins, when that run ends the gap
+/// and holds at least one attribute. Blank lines may sit inside the run.
+fn trailing_attribute_run(gap: &[&str], doc_prefixes: &[&str]) -> Option<usize> {
+    let mut depth: i32 = 0;
+    let mut run: Option<usize> = None;
+    let mut has_attr = false;
+    for (i, line) in gap.iter().enumerate() {
+        let t = line.trim();
+        if t.is_empty() {
+            continue;
+        }
+        let is_attr = depth > 0 || t.starts_with("#[");
+        if is_attr {
+            depth += t.matches('[').count() as i32 - t.matches(']').count() as i32;
+            has_attr = true;
+        } else if !is_doc_line(line, doc_prefixes) {
+            run = None;
+            has_attr = false;
+            continue;
+        }
+        run.get_or_insert(i);
+    }
+    if depth == 0 && has_attr {
+        run
+    } else {
+        None
+    }
+}
+
 /// Converts AST nodes to RawChunks, handling gaps and doc expansion.
 ///
 /// When a node can be decomposed into inner declarations (methods, constructors,
@@ -668,7 +698,18 @@ fn nodes_to_chunks(
     let mut prev_end: usize = win_start;
 
     for node in nodes {
-        let expanded_start = expand_doc_comment_start(&lines, node.start_line, doc_prefixes);
+        let mut expanded_start = expand_doc_comment_start(&lines, node.start_line, doc_prefixes);
+
+        // A Rust outer attribute is a sibling of the declaration in the syntax tree,
+        // not part of it, so attributes ending a gap belong to the declaration that
+        // follows: that declaration's chunk starts at the first of them. Only the
+        // text before them stays a gap.
+        if lang == "rust" && expanded_start > prev_end {
+            if let Some(i) = trailing_attribute_run(&lines[prev_end..expanded_start], doc_prefixes)
+            {
+                expanded_start = prev_end + i;
+            }
+        }
 
         // Gap chunk: text between previous node and this one's (expanded) start.
         if expanded_start > prev_end {
@@ -1697,6 +1738,74 @@ mod tests {
             .iter()
             .any(|c| c.content.contains("trailing comment"));
         assert!(has_trailing, "trailing gap text should be captured");
+    }
+
+    /// A chunk whose whole content is outer attribute lines and nothing else.
+    fn is_attribute_only(c: &RawChunk) -> bool {
+        let t = c.content.trim();
+        t.starts_with("#[")
+            && t.lines()
+                .all(|l| l.trim().is_empty() || l.trim().starts_with("#["))
+    }
+
+    #[test]
+    fn rust_attribute_stays_with_the_declaration_it_decorates() {
+        // Top level and inside a container (`mod tests`), where the bug was measured.
+        let source = "#[test]\nfn first_test() {}\n\n#[test]\nfn second_test() {}\n\nfn actual_implementation() {}\n\nmod m {\n    #[test]\n    fn inner_test() {}\n\n    #[test]\n    fn inner_two() {}\n}\n";
+        let chunks = split_file(source, "rust", Path::new("test.rs"), 4000);
+        let attr_only: Vec<_> = chunks.iter().filter(|c| is_attribute_only(c)).collect();
+        assert!(
+            attr_only.is_empty(),
+            "attribute-only chunks: {attr_only:#?}"
+        );
+        for (name, start, end) in [
+            ("fn first_test", 1, 2),
+            ("fn second_test", 4, 5),
+            ("fn inner_test", 10, 11),
+            ("fn inner_two", 13, 14),
+        ] {
+            let c = chunks
+                .iter()
+                .find(|c| c.content.contains(name))
+                .unwrap_or_else(|| panic!("no chunk holds {name}: {chunks:#?}"));
+            assert!(
+                c.content.trim_start().starts_with("#[test]"),
+                "{name} chunk must begin with its attribute: {c:#?}"
+            );
+            assert_eq!((c.start_line, c.end_line), (start, end), "{name}: {c:#?}");
+        }
+    }
+
+    #[test]
+    fn rust_multiline_attribute_stays_with_the_declaration() {
+        let source = "use std::io;\n\n#[cfg(any(\n    unix,\n    windows\n))]\nfn f() {}\n";
+        let chunks = split_file(source, "rust", Path::new("test.rs"), 4000);
+        let f = chunks.iter().find(|c| c.content.contains("fn f")).unwrap();
+        assert!(f.content.starts_with("#[cfg(any("), "{f:#?}");
+        assert_eq!((f.start_line, f.end_line), (3, 7));
+        let u = chunks
+            .iter()
+            .find(|c| c.content.contains("use std::io"))
+            .unwrap();
+        assert_eq!(
+            u.content.trim(),
+            "use std::io;",
+            "use line stays its own gap"
+        );
+    }
+
+    #[test]
+    fn rust_stray_comment_and_use_gaps_are_still_kept() {
+        let source = "use std::fmt;\n\n// stray note\n\n#[test]\nfn t() {}\n\n/// doc\nfn d() {}\n";
+        let chunks = split_file(source, "rust", Path::new("test.rs"), 4000);
+        assert!(chunks.iter().any(|c| c.content.contains("use std::fmt")));
+        assert!(chunks.iter().any(|c| c.content.contains("// stray note")));
+        let d = chunks.iter().find(|c| c.content.contains("fn d")).unwrap();
+        assert!(
+            d.content.starts_with("/// doc"),
+            "doc comment behaves as before: {d:#?}"
+        );
+        assert!(chunks.iter().all(|c| !is_attribute_only(c)));
     }
 
     #[test]
