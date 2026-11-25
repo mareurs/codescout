@@ -146,7 +146,8 @@ is out of scope.
   and `codescout box find "<words>"` before filing (it searches every live box, so the text names no
   key and holds in any project; my call). The topic list goes; the short body stops telling a
   subagent to fetch the full bootstrap.
-- `inject_hint`: the trailing `get_guide("<topic>")` pointer appears only when the topic is public.
+- `inject_hint`: unchanged in step 1. Its trailing `get_guide("<topic>")` pointer still resolves under
+  the decision below; step 2 removes it with the rest of automatic delivery.
 - `memory-templates.md`, `.codescout/system-prompt.md`, `CLAUDE.md`: rewrite or drop each pointer to
   a non-public topic. Rust hints that name an internal topic still resolve (decision below) and wait
   for step 2.
