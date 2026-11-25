@@ -113,7 +113,48 @@ fn gitignore_has_other_changes(root: &Path) -> bool {
     }
     expected.extend_from_slice(HIDDEN_LINE.as_bytes());
     expected.push(b'\n');
-    std::fs::read(root.join(".gitignore")).map_or(true, |now| now != expected)
+    // Compared as git would commit them (eol conversion and clean filters applied), so the CRLF of
+    // a checkout under `core.autocrlf` or an eol attribute is no change.
+    match (
+        gitignore_blob_id(root, None),
+        gitignore_blob_id(root, Some(expected)),
+    ) {
+        (Some(now), Some(expected)) => now != expected,
+        _ => true,
+    }
+}
+
+/// The id git gives `<root>/.gitignore` as a blob it would commit, from the working file or from
+/// `bytes`: `git hash-object --path=.gitignore`, which writes nothing. `None` when git fails.
+fn gitignore_blob_id(root: &Path, bytes: Option<Vec<u8>>) -> Option<String> {
+    let mut cmd = git(root);
+    cmd.args([
+        "-c",
+        "core.safecrlf=false",
+        "hash-object",
+        "--path=.gitignore",
+    ])
+    .stdout(std::process::Stdio::piped())
+    .stderr(std::process::Stdio::null());
+    if bytes.is_some() {
+        cmd.arg("--stdin").stdin(std::process::Stdio::piped());
+    } else {
+        cmd.args(["--", ".gitignore"])
+            .stdin(std::process::Stdio::null());
+    }
+    let mut child = cmd.spawn().ok()?;
+    // A thread feeds stdin, so a full stdout pipe cannot stall the write.
+    let feeder = bytes.and_then(|b| {
+        let mut stdin = child.stdin.take()?;
+        Some(std::thread::spawn(move || stdin.write_all(&b)))
+    });
+    let out = child.wait_with_output().ok()?;
+    if let Some(f) = feeder {
+        f.join().ok()?.ok()?;
+    }
+    out.status
+        .success()
+        .then(|| String::from_utf8_lossy(&out.stdout).trim().to_string())
 }
 
 /// The note of a call that appended the line `.hidden/` to `<root>/.gitignore`: [`HIDDEN_ADDED`],
@@ -1378,6 +1419,91 @@ mod tests {
         let (added, note) = ignore_hidden(fresh.path(), DIR);
         assert!(added);
         assert_eq!(note.as_deref(), Some(HIDDEN_ADDED));
+    }
+
+    /// Under `core.autocrlf=true` or a `.gitattributes` eol rule a clean checkout holds CRLF where
+    /// the blob holds LF: git sees no change, so the note warns of none. A real extra line still
+    /// warns.
+    #[test]
+    fn the_note_of_the_append_compares_in_gits_eol_normalization() {
+        let autocrlf = |d: &tempfile::TempDir| {
+            let out = std::process::Command::new("git")
+                .args(["config", "core.autocrlf", "true"])
+                .current_dir(d.path())
+                .env_remove("GIT_DIR")
+                .env_remove("GIT_INDEX_FILE")
+                .env_remove("GIT_WORK_TREE")
+                .output()
+                .unwrap();
+            assert!(out.status.success(), "{out:?}");
+        };
+        let attributes = |d: &tempfile::TempDir| {
+            std::fs::write(d.path().join(".gitattributes"), "* text eol=crlf\n").unwrap();
+        };
+        let eols: [(&str, &dyn Fn(&tempfile::TempDir)); 2] = [
+            ("core.autocrlf", &autocrlf),
+            (".gitattributes", &attributes),
+        ];
+        for (name, eol) in eols {
+            let clean = repo();
+            eol(&clean);
+            commit_gitignore(&clean, "target/\n");
+            // What a checkout writes: CRLF in the working tree, LF in the blob.
+            std::fs::write(clean.path().join(".gitignore"), "target/\r\n").unwrap();
+            let (added, note) = ignore_hidden(clean.path(), DIR);
+            assert!(added, "{name}");
+            assert_eq!(note.as_deref(), Some(HIDDEN_ADDED), "{name}");
+
+            let dirty = repo();
+            eol(&dirty);
+            commit_gitignore(&dirty, "target/\n");
+            std::fs::write(dirty.path().join(".gitignore"), "target/\r\npeer/\r\n").unwrap();
+            let (added, note) = ignore_hidden(dirty.path(), DIR);
+            assert!(added, "{name}");
+            assert!(note.unwrap().contains(GITIGNORE_DIRTY), "{name}");
+        }
+    }
+
+    /// A `.gitignore` that `HEAD` lacks counts as empty, and one deleted from the working tree is
+    /// recreated holding the line alone: both differ from `HEAD` by more than the line when they do.
+    #[test]
+    fn the_note_of_the_append_judges_an_untracked_or_deleted_gitignore_against_head() {
+        let git_in = |d: &tempfile::TempDir, args: &[&str]| {
+            let out = std::process::Command::new("git")
+                .args(["-c", "user.name=t", "-c", "user.email=t@t"])
+                .args(args)
+                .current_dir(d.path())
+                .env_remove("GIT_DIR")
+                .env_remove("GIT_INDEX_FILE")
+                .env_remove("GIT_WORK_TREE")
+                .output()
+                .unwrap();
+            assert!(out.status.success(), "{out:?}");
+        };
+        let with_head = || {
+            let d = repo();
+            std::fs::write(d.path().join("a"), "a\n").unwrap();
+            git_in(&d, &["add", "a"]);
+            git_in(&d, &["commit", "-q", "-m", "a"]);
+            d
+        };
+        let untracked_alone = with_head();
+        let (added, note) = ignore_hidden(untracked_alone.path(), DIR);
+        assert!(added);
+        assert_eq!(note.as_deref(), Some(HIDDEN_ADDED));
+
+        let untracked_more = with_head();
+        std::fs::write(untracked_more.path().join(".gitignore"), "peer/\n").unwrap();
+        let (added, note) = ignore_hidden(untracked_more.path(), DIR);
+        assert!(added);
+        assert!(note.unwrap().contains(GITIGNORE_DIRTY));
+
+        let deleted = repo();
+        commit_gitignore(&deleted, "target/\n");
+        std::fs::remove_file(deleted.path().join(".gitignore")).unwrap();
+        let (added, note) = ignore_hidden(deleted.path(), DIR);
+        assert!(added);
+        assert!(note.unwrap().contains(GITIGNORE_DIRTY));
     }
 
     /// The attach answer that prints the `.gitignore` commit line says the same warning, in the
