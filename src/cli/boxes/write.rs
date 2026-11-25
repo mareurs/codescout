@@ -1081,6 +1081,15 @@ async fn file(
     // `file_entry`'s refusal to word.
     let plan = match load_collection(root, key) {
         Ok(loaded) => {
+            // No body asks for the readme's entry template; a box without one has nothing to give.
+            if entry.body.trim().is_empty() && loaded.template.is_none() {
+                return refused(
+                    json,
+                    &Refusal::new(format!(
+                        "`body` is missing, and box `{key}` has no `## Entry template` to stand in for it; give the body with `--text body -`"
+                    )),
+                );
+            }
             let schema = loaded
                 .tree
                 .collections
@@ -2650,6 +2659,24 @@ mod tests {
         )
         .await;
         assert_eq!(out.code, 2, "{out:?}");
+    }
+
+    /// A box with no `## Entry template`: an add with a title and no body must not file an empty
+    /// entry silently.
+    #[tokio::test]
+    async fn an_add_with_no_body_in_a_box_without_a_template_is_refused_and_writes_nothing() {
+        use super::super::door::worktree_testkit::{readme, session_with_readme};
+        let s = session_with_readme(&readme("k", "finding, decision", None), &[]);
+        let door = LibrarianDoor::new(&s.ctx).unwrap();
+        let (out, notes) = add_through(
+            &door,
+            &["--title", "No body", "--kind", "finding"],
+            "",
+            false,
+        )
+        .await;
+        assert_eq!(out.code, 2, "{out:?} {notes}");
+        assert!(out.stdout.contains("body"), "{out:?}");
     }
 
     /// The real door, not the fake one: the cap counts the text of the body that `add` checks and
