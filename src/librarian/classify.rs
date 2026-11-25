@@ -62,7 +62,7 @@ pub fn load_rules(toml_str: &str) -> Result<Vec<CompiledRule>> {
 /// repo conventions that aren't worth re-declaring per workspace:
 /// CHANGELOG, top-level docs, issue trackers, src-tree prompt files, and the
 /// workflow directories (specs, plans, research, audits, handoffs, runbooks,
-/// ADRs, roadmap, manual, trackers) — without those a fresh project's specs and
+/// ADRs, roadmap, manual, trackers, boxes) — without those a fresh project's specs and
 /// plans land as `kind: unknown` and `find(kind=...)` cannot see them.
 /// Every entry must be commonly recognizable across the projects we expect
 /// to index. Keep the list tight — broad globs cause misclassification.
@@ -177,6 +177,11 @@ kind = "doc"
 
 [[rule]]
 glob = "**/docs/trackers/**/*.md"
+kind = "tracker"
+status = "active"
+
+[[rule]]
+glob = "**/docs/boxes/**/*.md"
 kind = "tracker"
 status = "active"
 "#;
@@ -395,6 +400,8 @@ kind = "spec"
             ("ROADMAP.md", "roadmap", None, None),
             ("docs/manual/sub/h.md", "doc", None, None),
             ("docs/trackers/sub/t.md", "tracker", Some("active"), None),
+            ("docs/boxes/b/c/2026-e.md", "tracker", Some("active"), None),
+            ("docs/boxes/b/c/readme.md", "tracker", Some("active"), None),
         ];
         let rules = default_rules().unwrap();
         for (path, kind, status, time_scope) in table {
