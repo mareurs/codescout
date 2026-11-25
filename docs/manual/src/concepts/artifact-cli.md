@@ -79,8 +79,12 @@ heading at the end of the body:
 
 The label is the rel with `_`, `-` and spaces read as word breaks: lowercase,
 first letter capitalised. `depends_on` gives `Depends on`. The same link run
-twice leaves one line and one row. A rel that cannot make a valid label keeps
-the row and skips the line.
+twice leaves one line and one row. On a checkout that reads the derived index, a link
+that has no text home is refused before any row or file is written: a source that is a
+ledger, a collection index or a document whose frontmatter does not parse (a link to a
+ledger is written), a rel that cannot make a valid label, and a destination with no
+`[[key]]` form. The old catalog refuses the same three shared source documents and, for
+the other two, keeps the row and skips the line.
 
 An event is written as text when the document is a home: any document but a ledger or a
 collection index. A ledger declares `entry_prefix` or an augmentation
@@ -122,8 +126,9 @@ skips with `the document has no row`,
 `not a single-writer document` (the old catalog, no flag),
 `the document is read by code or a harness, so no event section is written into it`
 or `kind has no text twin`. The old catalog also skips with
-`document unreadable: <why>` or `target not nameable: <why>`. `link` skips with
-`rel is not a label: <why>`, `target not nameable: <why>`, `source file is not in this worktree` or `already present`.
+`document unreadable: <why>` or `target not nameable: <why>`. On the old catalog `link` skips
+with `rel is not a label: <why>`, `target not nameable: <why>` or
+`source file is not in this worktree`; on both, with `already present`.
 
 ## Output modes
 

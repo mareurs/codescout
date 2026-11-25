@@ -297,29 +297,187 @@ async fn a_link_in_a_worktree_writes_the_worktree_files_and_leaves_the_main_rows
     assert_eq!(shadow.status, "superseded");
 }
 
-/// A destination the index holds with no key has no `[[key]]` form, so the relation line is
-/// skipped with the reason, as `plan_relation_line` skips a target it cannot name; the row is
-/// still recorded.
+/// E7b-1 R5: a destination the index holds with no key has no `[[key]]` form, so the link has no
+/// text home: it is refused, naming the source and why, before any row or file is written.
 #[tokio::test]
-async fn a_keyless_dst_skips_the_relation_line_and_keeps_the_row() {
+async fn a_link_whose_destination_has_no_key_is_refused() {
     let (_tmp, root, ctx) = derived(&[(NEW, NEW_TEXT), (KEYLESS, KEYLESS_TEXT)]);
     let keyless = id_at(&root, KEYLESS);
 
-    let out = link(&ctx, "new-plan", &keyless, "implements")
+    let msg = refusal(link(&ctx, "new-plan", &keyless, "implements").await);
+
+    assert!(
+        msg.contains("doc(link)")
+            && msg.contains(&format!("`{NEW}` is not written"))
+            && msg.contains(&format!("target not nameable: `{KEYLESS}` has no key")),
+        "{msg}"
+    );
+    assert_eq!(read(&root.join(NEW)), NEW_TEXT);
+    assert!(links(&ctx).is_empty(), "no edge row");
+    assert_eq!(count(&ctx, "artifact"), 0, "no ensured row");
+    assert_names_no_path(&[msg], &[&root]);
+}
+
+/// E7b-1 R5: a rel that gives no label cannot be written as a relation line, so the link is
+/// refused and records nothing.
+#[tokio::test]
+async fn a_link_whose_rel_is_not_a_label_is_refused() {
+    let (_tmp, root, ctx) = derived(&[(NEW, NEW_TEXT), (OLD, OLD_TEXT)]);
+
+    let msg = refusal(link(&ctx, "new-plan", "old-plan", "depends2").await);
+
+    assert!(
+        msg.contains(&format!("`{NEW}` is not written")) && msg.contains("rel is not a label: "),
+        "{msg}"
+    );
+    assert_eq!(read(&root.join(NEW)), NEW_TEXT);
+    assert!(links(&ctx).is_empty(), "no edge row");
+    assert_eq!(count(&ctx, "artifact"), 0, "no ensured row");
+}
+
+const LEDGER: &str = "docs/ledger.md";
+const LEDGER_TEXT: &str = "---\nkind: tracker\nentry_prefix: F\n---\n\n# Ledger\n";
+const INDEX: &str = "docs/index.md";
+const INDEX_TEXT: &str = "---\nkind: collection\n---\n\n# Index\n";
+
+/// E7b-1 R5: a ledger or a collection index holds many records, so a relation line in it names no
+/// one subject: the link from it is refused with the reason, and nothing is written.
+#[tokio::test]
+async fn a_link_from_a_ledger_is_refused_and_writes_nothing() {
+    let (_tmp, root, ctx) = derived(&[(LEDGER, LEDGER_TEXT), (OLD, OLD_TEXT)]);
+
+    let msg = refusal(link(&ctx, "ledger", "old-plan", "implements").await);
+
+    assert!(
+        msg.contains(&format!("`{LEDGER}` is not written")) && msg.contains("a ledger"),
+        "{msg}"
+    );
+    assert_eq!(read(&root.join(LEDGER)), LEDGER_TEXT, "the source bytes");
+    assert_eq!(read(&root.join(OLD)), OLD_TEXT);
+    assert!(links(&ctx).is_empty(), "no edge row");
+    assert_eq!(count(&ctx, "artifact"), 0, "no ensured row");
+    assert_eq!(count(&ctx, "events"), 0);
+    assert_names_no_path(&[msg], &[&root]);
+}
+
+#[tokio::test]
+async fn a_link_from_a_collection_index_is_refused() {
+    let (_tmp, root, ctx) = derived(&[(INDEX, INDEX_TEXT), (OLD, OLD_TEXT)]);
+
+    let msg = refusal(link(&ctx, "index", "old-plan", "implements").await);
+
+    assert!(msg.contains("a collection index"), "{msg}");
+    assert_eq!(read(&root.join(INDEX)), INDEX_TEXT);
+    assert!(links(&ctx).is_empty());
+    assert_eq!(count(&ctx, "artifact"), 0);
+}
+
+/// E7b-1 R5: only the source is judged; a link to a ledger names the ledger by key in the line of
+/// a plain source.
+#[tokio::test]
+async fn a_link_to_a_ledger_is_written() {
+    let (_tmp, root, ctx) = derived(&[(NEW, NEW_TEXT), (LEDGER, LEDGER_TEXT)]);
+
+    let out = link(&ctx, "new-plan", "ledger", "implements")
         .await
         .unwrap();
 
+    assert_eq!(out["status"], json!("ok"), "{out}");
     assert_eq!(
-        out,
-        json!({"ok": true,
-               "text_twin": format!("skipped: target not nameable: `{KEYLESS}` has no key"),
-               "key": "new-plan", "rel_path": NEW}),
-        "{out}"
+        read(&root.join(NEW)),
+        format!("{NEW_TEXT}\n## Relations\n\n**Implements:** [[ledger]]\n")
     );
+    assert_eq!(read(&root.join(LEDGER)), LEDGER_TEXT);
+    assert_eq!(links(&ctx).len(), 1);
+}
+
+/// Review Focus 4: a superseding link from a ledger is refused before the destination's status
+/// write, so the destination file keeps its status.
+#[tokio::test]
+async fn a_superseding_link_from_a_ledger_leaves_the_destination_status() {
+    let (_tmp, root, ctx) = derived(&[(LEDGER, LEDGER_TEXT), (OLD, OLD_TEXT)]);
+
+    let msg = refusal(link(&ctx, "ledger", "old-plan", "supersedes").await);
+
+    assert!(msg.contains("a ledger"), "{msg}");
+    assert_eq!(read(&root.join(OLD)), OLD_TEXT, "the destination's status");
+    assert_eq!(read(&root.join(LEDGER)), LEDGER_TEXT);
+    assert!(links(&ctx).is_empty());
+    assert_eq!(count(&ctx, "artifact"), 0);
+}
+
+/// A superseding link whose destination has no key is refused before the destination's status
+/// write too.
+#[tokio::test]
+async fn a_superseding_link_to_a_keyless_destination_leaves_its_status() {
+    let (_tmp, root, ctx) = derived(&[(NEW, NEW_TEXT), (KEYLESS, KEYLESS_TEXT)]);
+    let keyless = id_at(&root, KEYLESS);
+
+    let msg = refusal(link(&ctx, "new-plan", &keyless, "supersedes").await);
+
+    assert!(msg.contains("target not nameable"), "{msg}");
+    assert_eq!(read(&root.join(KEYLESS)), KEYLESS_TEXT);
     assert_eq!(read(&root.join(NEW)), NEW_TEXT);
-    assert_eq!(
-        links(&ctx),
-        vec![link_row(&id_at(&root, NEW), &keyless, "implements")]
+    assert!(links(&ctx).is_empty());
+}
+
+/// Review Focus 5: the shared check runs first, so a ledger that already holds the identical line
+/// is refused, not skipped as `already present`.
+#[tokio::test]
+async fn a_link_from_a_ledger_with_the_line_present_is_refused() {
+    let with_line = format!("{LEDGER_TEXT}\n## Relations\n\n**Implements:** [[old-plan]]\n");
+    let (_tmp, root, ctx) = derived(&[(LEDGER, &with_line), (OLD, OLD_TEXT)]);
+
+    let msg = refusal(link(&ctx, "ledger", "old-plan", "implements").await);
+
+    assert!(msg.contains("a ledger"), "{msg}");
+    assert!(!msg.contains("already present"), "{msg}");
+    assert_eq!(read(&root.join(LEDGER)), with_line);
+    assert!(links(&ctx).is_empty());
+}
+
+/// Review Focus 3: in a linked worktree the file judged is the worktree's copy (the file the write
+/// lands on), and a refusal forks nothing: the main checkout has rows for both documents, the
+/// worktree's copy of the source is a ledger, and no shadow row, fork event, lineage link or file
+/// byte appears.
+#[tokio::test]
+async fn a_refused_link_in_a_linked_worktree_forks_nothing() {
+    let (_tmp, main, wt, project) = linked_worktree(&[(NEW, NEW_TEXT), (OLD, OLD_TEXT)]);
+    let main_rows = [index_row(&main, NEW), index_row(&main, OLD)];
+    let ctx = derived_ctx(project, &main_rows);
+    let ledger_copy = "---\nkind: tracker\nentry_prefix: F\n---\n\n# New plan\n";
+    std::fs::write(wt.join(NEW), ledger_copy).unwrap();
+
+    let msg = refusal(link(&ctx, "new-plan", "old-plan", "supersedes").await);
+
+    assert!(msg.contains("a ledger"), "{msg}");
+    assert_eq!(count(&ctx, "artifact"), 2, "no shadow row");
+    assert_eq!(count(&ctx, "events"), 0, "no worktree_fork event");
+    assert_eq!(count(&ctx, "artifact_link"), 0, "no edge, no worktree_of");
+    assert_eq!(read(&wt.join(NEW)), ledger_copy);
+    assert_eq!(read(&wt.join(OLD)), OLD_TEXT, "the destination's status");
+    assert_eq!(read(&main.join(NEW)), NEW_TEXT);
+}
+
+/// The control: the main checkout's copy is a ledger but the worktree's copy, which the write
+/// lands on, is plain: the link is written (and forks, as before).
+#[tokio::test]
+async fn a_link_in_a_linked_worktree_whose_main_copy_is_a_ledger_is_written() {
+    let (_tmp, main, wt, project) = linked_worktree(&[(NEW, LEDGER_TEXT), (OLD, OLD_TEXT)]);
+    let main_rows = [index_row(&main, NEW), index_row(&main, OLD)];
+    let ctx = derived_ctx(project, &main_rows);
+    std::fs::write(wt.join(NEW), NEW_TEXT).unwrap();
+
+    let out = link(&ctx, "new-plan", "old-plan", "implements")
+        .await
+        .unwrap();
+
+    assert_eq!(out["status"], json!("ok"), "{out}");
+    assert!(read(&wt.join(NEW)).contains("**Implements:** [[old-plan]]"));
+    assert_eq!(read(&main.join(NEW)), LEDGER_TEXT);
+    assert!(
+        kinds_of(&ctx, &id_at(&wt, NEW)).contains(&"worktree_fork".to_string()),
+        "forked with lineage"
     );
 }
 

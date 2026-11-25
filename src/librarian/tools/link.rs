@@ -50,8 +50,9 @@ pub(super) enum Twin {
 /// identical line already in the document. The source's own key is not checked, so a source
 /// outside the key space still gets the line. A document that cannot be read, or whose text cannot
 /// take the line, is an error: the writer owns the document, so a line it cannot add is a failed
-/// write and records nothing. A source whose file is not in this worktree is `call`'s to skip
-/// before it asks here.
+/// write and records nothing. A source that is a shared document is `call`'s to refuse
+/// ([`refuse_shared_source`], E7b-1 R6), and a source whose file is not in this worktree is
+/// `call`'s to skip, before it asks here.
 fn plan_relation_line(ctx: &ToolContext, cat: &Catalog, src_id: &str, a: &Args) -> Result<Twin> {
     use crate::librarian::catalog::dual_write::document_label;
 
@@ -198,6 +199,44 @@ pub(super) fn superseding_an_entry() -> anyhow::Error {
     )
 }
 
+/// E7b-1 R5 and R6: refuse, before anything is forked or written, a link whose source file at `path`
+/// (the file the line will be written into) is a shared document: a ledger, a collection index, or
+/// text whose frontmatter does not parse. `shown` names the document, never its path. The read goes
+/// through the write door's leaf rule, as [`splice_line`]'s does; a file that cannot be read is not
+/// judged here, and the plan that follows gives its own error or skip.
+pub(super) fn refuse_shared_source(
+    ctx: &ToolContext,
+    path: &std::path::Path,
+    shown: &str,
+) -> Result<()> {
+    let Ok(text) =
+        crate::librarian::read_door::ReadDoor::new(super::managed_roots(ctx)).text_for_write(path)
+    else {
+        return Ok(());
+    };
+    match crate::librarian::catalog::event_text::shared_document_refusal(&text) {
+        Some(reason) => Err(LibrarianRecoverableError::new(
+            crate::librarian::catalog::event_text::refusal_on_shared("doc(link)", shown, reason),
+        )),
+        None => Ok(()),
+    }
+}
+
+/// E7b-1 R5: the refusal of a link whose own text cannot be written, with `why` its reason: a rel
+/// that gives no label, a destination with no `[[key]]` form. `shown` names the source document;
+/// `instead` says what to do.
+pub(super) fn refuse_unwritable_link(shown: &str, why: &str, instead: &str) -> anyhow::Error {
+    LibrarianRecoverableError::new(format!(
+        "doc(link): {shown} is not written: {why}; {instead}"
+    ))
+}
+
+/// What [`refuse_unwritable_link`] tells for a rel with no label.
+pub(super) const REL_INSTEAD: &str =
+    "name the relation with words, such as implements or depends_on";
+/// What [`refuse_unwritable_link`] tells for a destination with no `[[key]]` form.
+pub(super) const TARGET_INSTEAD: &str = "link to a document that has one key";
+
 pub async fn call(ctx: &ToolContext, args: Value) -> Result<Value> {
     let mut a = parse_args(args)?;
 
@@ -234,6 +273,22 @@ pub async fn call(ctx: &ToolContext, args: Value) -> Result<Value> {
     // this reason.
     let (src_id, dst_write_id, dst, src_not_here) = {
         let mut cat = ctx.catalog.lock();
+        // E7b-1 R6: judge the source BEFORE any fork, so a refusal leaves no shadow row,
+        // `worktree_fork` event, `worktree_of` link or registration. The text judged is the file
+        // the line will be written into: the shadow's when it exists, else the worktree's copy at
+        // the shadow's path (a first fork), else the row's own. A source with no readable file
+        // there is skipped below, as before.
+        {
+            let (judged, landing) = super::worktree::write_landing(&cat, ctx, &a.src_id)?;
+            let path = match landing {
+                Some(path) => Some(path),
+                None => artifact::get(&cat, &judged)?.map(|row| row.abs_path),
+            };
+            if let Some(path) = path {
+                let shown = crate::librarian::catalog::dual_write::document_label(&path);
+                refuse_shared_source(ctx, &path, &shown)?;
+            }
+        }
         // Before ANY fork: a destination whose file the worktree lacks cannot take the
         // frontmatter write, and forking the source first would leave rows behind.
         if superseding {
@@ -1495,6 +1550,12 @@ mod tests {
     /// (a `.git` pointer file), with a session in the worktree. `docs/src.md` exists in the main
     /// checkout only; `docs/dst.md` exists in both. The rows are the main checkout's.
     fn worktree() -> Worktree {
+        worktree_with(SRC_TEXT, None)
+    }
+
+    /// [`worktree`] with the source's text in the main checkout and, when `Some`, the worktree's
+    /// own copy of `docs/src.md`.
+    fn worktree_with(main_src_text: &str, wt_src_text: Option<&str>) -> Worktree {
         use crate::librarian::current_project::CurrentProject;
         use std::sync::Arc;
         let tmp = TempDir::new().unwrap();
@@ -1509,7 +1570,10 @@ mod tests {
         )
         .unwrap();
         let main_src = repo.join("docs/src.md");
-        std::fs::write(&main_src, SRC_TEXT).unwrap();
+        std::fs::write(&main_src, main_src_text).unwrap();
+        if let Some(text) = wt_src_text {
+            std::fs::write(wt.join("docs/src.md"), text).unwrap();
+        }
         for root in [&repo, &wt] {
             std::fs::write(root.join("docs/dst.md"), DST_TEXT).unwrap();
         }
@@ -1637,5 +1701,203 @@ mod tests {
             .unwrap()
             .contains("**Implements:** [[dst]]"));
         assert_eq!(std::fs::read_to_string(&w.main_src).unwrap(), SRC_TEXT);
+    }
+
+    // ---- E7b-1 R6: a link from a shared document is refused ----
+
+    const LEDGER_SRC: &str = "---\ntitle: L\nentry_prefix: F\n---\n\n# L\n";
+
+    /// The old arm refuses a link whose source is a ledger or a collection index, naming the
+    /// document and why, and writes nothing: no line, no edge row, no destination status.
+    #[tokio::test]
+    async fn the_old_arm_refuses_a_link_from_a_ledger() {
+        for (label, text, reason) in [
+            ("ledger", LEDGER_SRC, "a ledger"),
+            (
+                "collection index",
+                "---\ntitle: I\nkind: collection\n---\n\n# I\n",
+                "a collection index",
+            ),
+        ] {
+            for rel in ["implements", "supersedes"] {
+                let r = repo();
+                std::fs::write(&r.src, text).unwrap();
+
+                let err = link(&r.ctx, rel).await.expect_err(label);
+
+                let msg = shown(&err);
+                assert!(
+                    msg.contains("doc(link)") && msg.contains(reason) && msg.contains("[[src]]"),
+                    "{label} {rel}: {msg}"
+                );
+                assert!(
+                    !msg.contains(&r.root.display().to_string()),
+                    "{label} {rel}: no path: {msg}"
+                );
+                assert_eq!(std::fs::read_to_string(&r.src).unwrap(), text, "{label}");
+                assert_eq!(
+                    std::fs::read_to_string(r.root.join("docs/dst.md")).unwrap(),
+                    DST_TEXT,
+                    "{label} {rel}: the destination's status"
+                );
+                assert_eq!(link_rows(&r.ctx), 0, "{label} {rel}: no edge row");
+            }
+        }
+    }
+
+    /// The shared check runs before the other plan checks: a ledger that already holds the line is
+    /// refused, not skipped as `already present`.
+    #[tokio::test]
+    async fn the_old_arm_refuses_a_link_from_a_ledger_with_the_line_present() {
+        let r = repo();
+        let text = format!("{LEDGER_SRC}\n## Relations\n\n**Implements:** [[dst]]\n");
+        std::fs::write(&r.src, &text).unwrap();
+
+        let msg = shown(&link(&r.ctx, "implements").await.expect_err("refused"));
+
+        assert!(
+            msg.contains("a ledger") && !msg.contains("already present"),
+            "{msg}"
+        );
+        assert_eq!(std::fs::read_to_string(&r.src).unwrap(), text);
+    }
+
+    /// What stays a skip on the old arm: a plain source whose target the grammar cannot name keeps
+    /// its row and skips the line; the same target from a ledger is refused for the ledger first.
+    #[tokio::test]
+    async fn the_old_arm_still_skips_a_target_it_cannot_name() {
+        let setup = |src_text: &str| {
+            let r = repo();
+            let cfg = r.root.join(".codescout");
+            std::fs::create_dir_all(&cfg).unwrap();
+            std::fs::write(cfg.join("key-space.toml"), "exclude = [\"contrib/**\"]\n").unwrap();
+            std::fs::create_dir_all(r.root.join("contrib")).unwrap();
+            std::fs::write(r.root.join("contrib/x.md"), "x\n").unwrap();
+            artifact::upsert(
+                &r.ctx.catalog.lock(),
+                &TestArtifactRowBuilder::new("0c0000000000000c")
+                    .with_abs_path(r.root.join("contrib/x.md"))
+                    .build(),
+            )
+            .unwrap();
+            std::fs::write(&r.src, src_text).unwrap();
+            r
+        };
+        let args = json!({"src_id": "5c0000000000000a", "dst_id": "0c0000000000000c", "rel": "implements"});
+
+        let r = setup(SRC_TEXT);
+        let v = call(&r.ctx, args.clone()).await.unwrap();
+        assert!(
+            v["text_twin"]
+                .as_str()
+                .unwrap()
+                .starts_with("skipped: target not nameable: "),
+            "{v}"
+        );
+        assert_eq!(link_rows(&r.ctx), 1);
+
+        let r = setup(LEDGER_SRC);
+        let msg = shown(&call(&r.ctx, args).await.expect_err("refused"));
+        assert!(msg.contains("a ledger"), "{msg}");
+        assert_eq!(link_rows(&r.ctx), 0);
+    }
+
+    fn fork_traces(ctx: &ToolContext) -> (i64, i64, i64) {
+        let n = |sql: &str| -> i64 {
+            ctx.catalog
+                .lock()
+                .conn
+                .query_row(sql, [], |r| r.get(0))
+                .unwrap()
+        };
+        (
+            n("SELECT count(*) FROM artifact"),
+            n("SELECT count(*) FROM events"),
+            n("SELECT count(*) FROM artifact_link"),
+        )
+    }
+
+    /// The first fork of the source is judged on the file the line is written into: the worktree's
+    /// copy at the shadow's path. It is a ledger although the main checkout's file is plain, so the
+    /// link is refused BEFORE the fork commits a shadow row, event, lineage link or registration.
+    #[tokio::test]
+    async fn the_old_arm_refuses_a_link_when_the_worktree_copy_is_a_ledger_without_a_fork() {
+        let w = worktree_with(SRC_TEXT, Some(LEDGER_SRC));
+        let before = fork_traces(&w.ctx);
+
+        let msg = shown(
+            &call(
+                &w.ctx,
+                json!({"src_id": w.src, "dst_id": w.dst, "rel": "supersedes"}),
+            )
+            .await
+            .expect_err("refused"),
+        );
+
+        assert!(msg.contains("a ledger") && msg.contains("[[src]]"), "{msg}");
+        assert_eq!(fork_traces(&w.ctx), before, "no shadow row, event or link");
+        assert!(
+            crate::librarian::catalog::worktree::get(
+                &w.ctx.catalog.lock(),
+                &w.wt.to_string_lossy()
+            )
+            .unwrap()
+            .is_none(),
+            "no registration"
+        );
+        assert_eq!(
+            std::fs::read_to_string(w.wt.join("docs/src.md")).unwrap(),
+            LEDGER_SRC
+        );
+        assert_eq!(
+            std::fs::read_to_string(w.wt.join("docs/dst.md")).unwrap(),
+            DST_TEXT,
+            "the destination's shadow file keeps its status"
+        );
+        assert_eq!(std::fs::read_to_string(&w.main_src).unwrap(), SRC_TEXT);
+    }
+
+    /// The main checkout's file is a ledger but the worktree's copy is plain: the line goes into
+    /// the copy, so the link is written.
+    #[tokio::test]
+    async fn the_old_arm_writes_a_link_when_only_the_main_copy_is_a_ledger() {
+        let w = worktree_with(LEDGER_SRC, Some(SRC_TEXT));
+
+        let v = call(
+            &w.ctx,
+            json!({"src_id": w.src, "dst_id": w.dst, "rel": "implements"}),
+        )
+        .await
+        .unwrap();
+
+        assert_eq!(v, json!("ok"));
+        assert!(std::fs::read_to_string(w.wt.join("docs/src.md"))
+            .unwrap()
+            .contains("**Implements:** [[dst]]"));
+        assert_eq!(std::fs::read_to_string(&w.main_src).unwrap(), LEDGER_SRC);
+    }
+
+    /// The control: a plain source in a linked worktree still forks and writes.
+    #[tokio::test]
+    async fn the_old_arm_still_forks_and_writes_a_link_from_a_plain_source_in_a_linked_worktree() {
+        let w = worktree_with(SRC_TEXT, Some(SRC_TEXT));
+        let before = fork_traces(&w.ctx);
+
+        let v = call(
+            &w.ctx,
+            json!({"src_id": w.src, "dst_id": w.dst, "rel": "implements"}),
+        )
+        .await
+        .unwrap();
+
+        assert_eq!(v, json!("ok"));
+        let after = fork_traces(&w.ctx);
+        assert!(
+            after.0 > before.0 && after.1 > before.1,
+            "forked: {after:?}"
+        );
+        assert!(std::fs::read_to_string(w.wt.join("docs/src.md"))
+            .unwrap()
+            .contains("**Implements:** [[dst]]"));
     }
 }

@@ -8,14 +8,15 @@
 //!
 //! The order is R17's:
 //!
-//! 1. every refusal that needs no row: a plain link to an id no row holds, and a superseding link
-//!    to a lifecycle entry (judged by its path, so a rowless entry is refused too, I-8), then the
-//!    source half of the relation line planned read-only, so a source that cannot take the line
-//!    refuses before the destination is written;
+//! 1. every refusal that needs no row: a plain link to an id no row holds; a link with no text
+//!    home (E7b-1 R5: a source that is a shared document (a ledger, a collection index, frontmatter
+//!    that does not parse), a rel that gives no label, a destination with no `[[key]]` form: a
+//!    link to a ledger is allowed); a superseding link to a lifecycle entry (judged by its path, so
+//!    a rowless entry is refused too, I-8); then the source half of the relation line planned
+//!    read-only, so a source that cannot take the line refuses before the destination is written;
 //! 2. the files, with no catalog lock held: a superseding link's destination `status: superseded`
 //!    ([`write_field_to_file`]), then the relation line in the source, `[[key]]` of the destination
-//!    ([`target_form`]; a destination with no such form skips the line with the reason, the edge is
-//!    still recorded);
+//!    ([`target_form`]);
 //! 3. the rows: each end the index holds through [`ensure_old_row`] (in a linked worktree, the fork
 //!    of a document the main checkout has a row for, I-1), which brings the row in step with the
 //!    file just written (the destination's status included: never `artifact::upsert`), then one
@@ -32,8 +33,9 @@ use serde_json::{json, Value};
 
 use super::event_create_derived::{old_hex, target_form, undone};
 use super::link::{
-    link_row, lower_error, note_destination_change, splice_line, superseded_by_event,
-    superseding_an_entry, Args, Twin, TWIN_WHAT,
+    link_row, lower_error, note_destination_change, refuse_shared_source, refuse_unwritable_link,
+    splice_line, superseded_by_event, superseding_an_entry, Args, Twin, REL_INSTEAD,
+    TARGET_INSTEAD, TWIN_WHAT,
 };
 use super::old_row::{ensure_old_row, OldRowFacts};
 use super::update::write_field_to_file;
@@ -99,6 +101,21 @@ pub(super) async fn call(
         }
     }
     let src_shown = format!("`{}`", src.rel_path);
+    // E7b-1 R5: a link with no text home is refused here, before the read-only plan and before a
+    // superseding destination's status write: a source that is a shared document, a rel that gives
+    // no label, a destination with no `[[key]]` form. `src.abs_path` is the file the line is
+    // written into (in a linked worktree, the worktree's own copy), so nothing is forked first.
+    refuse_shared_source(ctx, &src.abs_path, &src_shown)?;
+    if let Err(why) = label_for_rel(&a.rel) {
+        return Err(refuse_unwritable_link(
+            &src_shown,
+            &format!("rel is not a label: {why}"),
+            REL_INSTEAD,
+        ));
+    }
+    if let Err(reason) = &form {
+        return Err(refuse_unwritable_link(&src_shown, reason, TARGET_INSTEAD));
+    }
     let plan = || plan_line(ctx, &src, &src_shown, &a.rel, &form);
     if let Some(dst) = superseded {
         if super::places_as_entry(ctx, &dst.abs_path)? {
@@ -178,8 +195,9 @@ pub(super) async fn call(
 }
 
 /// The relation line of `rel` to the destination named `form` (or the reason it has none) in the
-/// source `src`, named `shown`, without writing anything: a rel that gives no label and a
-/// destination with no form skip the line, as the old arm's `plan_relation_line` does.
+/// source `src`, named `shown`, without writing anything. `call` has refused a rel that gives no
+/// label and a destination with no form before it plans; the skips here are the second line of
+/// defence, and `already present` is the only skip a caller meets.
 fn plan_line(
     ctx: &ToolContext,
     src: &WriteTarget,

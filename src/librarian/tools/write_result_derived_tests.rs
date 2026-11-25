@@ -459,12 +459,17 @@ async fn name_the_target_on_the_derived_path_adds_key_and_rel_path_and_drops_abs
     let out = Artifact
         .call(
             &ctx,
-            json!({"action": "link", "src_id": tracker, "dst_id": id_at(&root, OTHER_REL),
+            json!({"action": "link", "src_id": id_at(&root, OTHER_REL), "dst_id": tracker,
                    "rel": "implements"}),
         )
         .await
         .unwrap();
-    assert_eq!(out, named, "link: {out}");
+    // The link names its source, a plain document: a ledger holds no relation line (E7b-1 R5).
+    assert_eq!(
+        out,
+        json!({"status": "ok", "key": "other", "rel_path": OTHER_REL}),
+        "link: {out}"
+    );
 
     let out = Artifact
         .call(
@@ -576,7 +581,9 @@ async fn append_entry_keeps_its_entry_token_id() {
 }
 
 /// A `supersedes` link moves the destination's status; `superseded` names that document by
-/// `key` and `rel_path`, with its `id` only when another file holds its key.
+/// `key` and `rel_path`. A destination whose key another file holds has no `[[key]]` form that
+/// names it alone, so the link has no text home: it is refused (E7b-1 R5) before the status
+/// moves, and no answer names the destination.
 #[tokio::test]
 async fn link_superseded_follows_the_reference_rule() {
     let (new_plan, old_plan) = (spec_text("New plan"), spec_text("Old plan"));
@@ -598,21 +605,30 @@ async fn link_superseded_follows_the_reference_rule() {
         );
         let dst = id_at(&root, "docs/specs/old-plan.md");
 
-        let out = Artifact
+        let result = Artifact
             .call(
                 &ctx,
                 json!({"action": "link", "src_id": id_at(&root, "docs/specs/new-plan.md"),
                        "dst_id": dst, "rel": "supersedes"}),
             )
-            .await
-            .unwrap();
+            .await;
+        if shared {
+            let msg = format!("{:#}", result.expect_err("a destination with a shared key"));
+            assert!(msg.contains("target not nameable"), "{msg}");
+            assert_eq!(
+                std::fs::read_to_string(root.join("docs/specs/old-plan.md")).unwrap(),
+                old_plan,
+                "the destination's status is not written"
+            );
+            continue;
+        }
+        let out = result.unwrap();
         let superseded = &out["superseded"];
-        let want: &[&str] = if shared {
-            &["id", "key", "previous_status", "rel_path", "status"]
-        } else {
-            &["key", "previous_status", "rel_path", "status"]
-        };
-        assert_eq!(sorted_keys(superseded), want, "shared={shared}: {out}");
+        assert_eq!(
+            sorted_keys(superseded),
+            ["key", "previous_status", "rel_path", "status"],
+            "{out}"
+        );
         assert_eq!(superseded["key"], json!("old-plan"), "{out}");
         assert_eq!(
             superseded["rel_path"],
@@ -620,9 +636,6 @@ async fn link_superseded_follows_the_reference_rule() {
             "{out}"
         );
         assert_eq!(superseded["status"], json!("superseded"), "{out}");
-        if shared {
-            assert_eq!(superseded["id"], json!(dst), "{out}");
-        }
         // The dispatcher names the file the link wrote, the destination, the same way.
         assert!(out.get("abs_path").is_none(), "{out}");
         assert_eq!(out["rel_path"], json!("docs/specs/old-plan.md"), "{out}");
