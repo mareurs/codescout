@@ -338,8 +338,10 @@ pub(super) fn refuse_ignored(
     let text = String::from_utf8_lossy(&out.stdout);
     let fields: Vec<&str> = text.split('\0').collect();
     let named: Vec<String> = fields
-        .chunks_exact(4)
-        .map(|f| format!("{} ({}:{}:{})", f[3], f[0], f[1], f[2]))
+        .as_chunks::<4>()
+        .0
+        .iter()
+        .map(|[source, line, pattern, path]| format!("{path} ({source}:{line}:{pattern})"))
         .collect();
     if named.is_empty() {
         return Ok(());
