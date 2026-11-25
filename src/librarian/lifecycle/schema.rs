@@ -126,6 +126,10 @@ pub struct CollectionSchema {
     /// The entry kinds the box lists as its memories. Empty means the default: `memory` only (see
     /// [`CollectionSchema::memories`]).
     pub memory_kinds: Vec<String>,
+    /// The entry kinds that may be filed beside a live entry that holds an overlapping anchor: the
+    /// add prints the others as `related` and does not refuse. Empty means none (every kind
+    /// refuses an overlapping anchor).
+    pub shared_anchor_kinds: Vec<String>,
 }
 
 impl CollectionSchema {
@@ -154,9 +158,9 @@ impl CollectionSchema {
         self.anchored().contains(&kind)
     }
 
-    /// The one line that tells a writer what the readme limits, or `None` when it sets neither
-    /// `entry_cap` nor `anchored_kinds`: a box that sets neither says nothing new, so its view does
-    /// not grow. The kinds and the first status are printed elsewhere.
+    /// The one line that tells a writer what the readme limits, or `None` when it sets none of
+    /// `entry_cap`, `anchored_kinds` and `shared_anchor_kinds`: a box that sets none says nothing
+    /// new, so its view does not grow. The kinds and the first status are printed elsewhere.
     pub fn write_contract(&self) -> Option<String> {
         let mut parts = Vec::new();
         if let Some(cap) = self.entry_cap {
@@ -164,6 +168,12 @@ impl CollectionSchema {
         }
         if !self.anchored_kinds.is_empty() {
             parts.push(format!("anchors on {}", self.anchored_kinds.join(", ")));
+        }
+        if !self.shared_anchor_kinds.is_empty() {
+            parts.push(format!(
+                "shares anchors: {}",
+                self.shared_anchor_kinds.join(", ")
+            ));
         }
         (!parts.is_empty()).then(|| format!("write: {}", parts.join("; ")))
     }
@@ -249,9 +259,11 @@ pub const KEY_ENTRY_CAP: &str = "entry_cap";
 pub const KEY_ANCHORED_KINDS: &str = "anchored_kinds";
 /// The readme key that lists the entry kinds the box lists as its memories; absent, only `memory` is.
 pub const KEY_MEMORY_KINDS: &str = "memory_kinds";
+/// The readme key that lists the entry kinds that may share an anchor with a live entry; absent, none.
+pub const KEY_SHARED_ANCHOR_KINDS: &str = "shared_anchor_kinds";
 
 /// Every schema key, in the order a readme lists them.
-pub const SCHEMA_KEYS: [&str; 18] = [
+pub const SCHEMA_KEYS: [&str; 19] = [
     KEY_ENTRY_KINDS,
     KEY_STATUSES,
     KEY_INITIAL_STATUS,
@@ -270,6 +282,7 @@ pub const SCHEMA_KEYS: [&str; 18] = [
     KEY_ENTRY_CAP,
     KEY_ANCHORED_KINDS,
     KEY_MEMORY_KINDS,
+    KEY_SHARED_ANCHOR_KINDS,
 ];
 
 fn malformed(key: &'static str, detail: impl Into<String>) -> SchemaError {
@@ -468,7 +481,7 @@ fn parse_hot_cap(fm: &Frontmatter, errs: &mut Vec<SchemaError>) -> Option<u32> {
 }
 
 /// The entry kinds a collection lists under the kind-list key `key` (`anchored_kinds`,
-/// `memory_kinds`): absent is empty (each key's default is applied by its reader, see
+/// `memory_kinds`, `shared_anchor_kinds`): absent is empty (each key's default is applied by its reader, see
 /// [`CollectionSchema::holds_anchors`] and [`CollectionSchema::memories`]); a value that is not a
 /// non-empty list of strings is malformed, and so is a kind that `entry_kinds` does not declare
 /// (`declared` is `None` when `entry_kinds` itself is malformed, which is reported on its own).
@@ -626,6 +639,12 @@ pub fn parse_schema(
     let entry_cap = parse_count(fm, KEY_ENTRY_CAP, &mut errs);
     let anchored_kinds = parse_kind_list(fm, KEY_ANCHORED_KINDS, entry_kinds.as_deref(), &mut errs);
     let memory_kinds = parse_kind_list(fm, KEY_MEMORY_KINDS, entry_kinds.as_deref(), &mut errs);
+    let shared_anchor_kinds = parse_kind_list(
+        fm,
+        KEY_SHARED_ANCHOR_KINDS,
+        entry_kinds.as_deref(),
+        &mut errs,
+    );
 
     // A malformed `exit_when` still counts as declared; it is reported as malformed above.
     let exit_declared = present(fm, KEY_EXIT_WHEN).is_some();
@@ -659,6 +678,7 @@ pub fn parse_schema(
                 entry_cap,
                 anchored_kinds,
                 memory_kinds,
+                shared_anchor_kinds,
             })
         }
         _ => Err(errs),
@@ -760,8 +780,8 @@ mod tests {
     }
 
     #[test]
-    fn schema_keys_has_eighteen_keys_and_the_write_keys_come_last() {
-        assert_eq!(SCHEMA_KEYS.len(), 18);
+    fn schema_keys_has_nineteen_keys_and_the_write_keys_come_last() {
+        assert_eq!(SCHEMA_KEYS.len(), 19);
         assert_eq!(SCHEMA_KEYS[11], "commit");
         assert_eq!(SCHEMA_KEYS[12], "template");
         assert_eq!(SCHEMA_KEYS[13], "template_version");
@@ -769,6 +789,7 @@ mod tests {
         assert_eq!(SCHEMA_KEYS[15], "entry_cap");
         assert_eq!(SCHEMA_KEYS[16], "anchored_kinds");
         assert_eq!(SCHEMA_KEYS[17], "memory_kinds");
+        assert_eq!(SCHEMA_KEYS[18], "shared_anchor_kinds");
     }
 
     /// A box of two kinds, the shape of the `laws` box: a new entry is `new` (open), a confirmed one
@@ -859,6 +880,50 @@ mod tests {
                     e,
                     SchemaError::Malformed {
                         key: "anchored_kinds",
+                        ..
+                    }
+                )),
+                "{bad}: {errs:?}"
+            );
+        }
+    }
+
+    #[test]
+    fn shared_anchor_kinds_are_read_and_absent_is_empty() {
+        let s = laws("shared_anchor_kinds: [law, gotcha]\n").unwrap();
+        assert_eq!(s.shared_anchor_kinds, ["law", "gotcha"]);
+        assert!(laws("").unwrap().shared_anchor_kinds.is_empty());
+    }
+
+    #[test]
+    fn a_shared_anchor_kind_the_box_does_not_declare_is_malformed_naming_it_and_the_declared_kinds()
+    {
+        let errs = laws("shared_anchor_kinds: [rule]\n").unwrap_err();
+        let detail = errs
+            .iter()
+            .find_map(|e| match e {
+                SchemaError::Malformed {
+                    key: "shared_anchor_kinds",
+                    detail,
+                } => Some(detail.clone()),
+                _ => None,
+            })
+            .unwrap_or_else(|| panic!("a malformed shared_anchor_kinds: {errs:?}"));
+        assert!(
+            detail.contains("rule") && detail.contains("law") && detail.contains("gotcha"),
+            "{detail}"
+        );
+    }
+
+    #[test]
+    fn shared_anchor_kinds_that_is_not_a_list_of_strings_is_malformed() {
+        for bad in ["law", "[]", "[1]", "[\"\"]"] {
+            let errs = laws(&format!("shared_anchor_kinds: {bad}\n")).unwrap_err();
+            assert!(
+                errs.iter().any(|e| matches!(
+                    e,
+                    SchemaError::Malformed {
+                        key: "shared_anchor_kinds",
                         ..
                     }
                 )),
@@ -980,6 +1045,13 @@ mod tests {
                 .write_contract()
                 .as_deref(),
             Some("write: anchors on law")
+        );
+        assert_eq!(
+            laws("anchored_kinds: [law, gotcha]\nshared_anchor_kinds: [gotcha]\n")
+                .unwrap()
+                .write_contract()
+                .as_deref(),
+            Some("write: anchors on law, gotcha; shares anchors: gotcha")
         );
     }
 

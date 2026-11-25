@@ -256,9 +256,10 @@ pub(crate) async fn file_entry(
 /// [`file_entry`] for an add that says more than the entry: the files its anchors point at and the
 /// keys of the live entries it declares different from itself ([`AddContext`]). After the exact-title
 /// check it refuses an anchor that a live entry already holds, with a [`NearDuplicate`] that names the
-/// entry and the file; then it files the entry. The answer lists the live entries a person might
-/// want to merge with as `related` (`{key, title, why}`, at most [`RELATED_SHOWN`]): an anchor match
-/// declared distinct, or a title that shares words with the new one.
+/// entry and the file (unless the kind of the new entry is in the box's `shared_anchor_kinds`: then
+/// the holder is listed as `related`); then it files the entry. The answer lists the live entries a
+/// person might want to merge with as `related` (`{key, title, why}`, at most [`RELATED_SHOWN`]): an
+/// anchor match declared distinct or shared, or a title that shares words with the new one.
 pub(crate) async fn file_entry_in(
     door: &dyn DocDoor,
     box_key: &str,
@@ -289,7 +290,7 @@ pub(crate) async fn file_entry_in(
         }
         .into());
     }
-    let (clashes, related) = near_entries(&bx, entry, ctx);
+    let (clashes, related) = near_entries(&bx, &kind, entry, ctx);
     if !clashes.is_empty() {
         return Err(NearDuplicate { matches: clashes }.into());
     }
@@ -400,12 +401,15 @@ fn entry_key_of(path: &str) -> String {
 
 /// The live entries of the box that the new entry is near: those that hold an anchor of it and are
 /// not declared distinct (the refusals), and the `related` list for the answer (an anchor match that
-/// is declared distinct, then entries that share words with the title, best first).
+/// is declared distinct or whose new entry's `kind` the box lists in `shared_anchor_kinds`, then
+/// entries that share words with the title, best first).
 fn near_entries(
     bx: &BoxInfo,
+    kind: &str,
     entry: &NewBoxEntry<'_>,
     ctx: &AddContext<'_>,
 ) -> (Vec<NearMatch>, Vec<Value>) {
+    let shares_anchors = bx.shared_anchor_kinds.iter().any(|k| k == kind);
     let mut clashes = Vec::new();
     let mut declared = Vec::new();
     let mut by_words: Vec<(usize, Value)> = Vec::new();
@@ -419,7 +423,7 @@ fn near_entries(
             .collect();
         shared.dedup();
         if !shared.is_empty() {
-            if ctx.distinct_from.contains(&key) {
+            if shares_anchors || ctx.distinct_from.contains(&key) {
                 declared.push(json!({"key": key, "title": e.title, "why": "anchor"}));
             } else {
                 clashes.push(NearMatch {
@@ -769,6 +773,9 @@ struct BoxInfo {
     entry_kinds: Vec<String>,
     /// The kinds whose entries take anchors: `anchored_kinds` of the readme, else `decision`.
     anchored_kinds: Vec<String>,
+    /// The kinds that may be filed beside a live entry that holds an overlapping anchor:
+    /// `shared_anchor_kinds` of the readme, else none.
+    shared_anchor_kinds: Vec<String>,
     /// The most bytes an entry body may hold: `entry_cap` of the readme, `None` when it sets none.
     entry_cap: Option<u32>,
     /// The line that tells a writer what the readme limits ([`CollectionSchema::write_contract`]).
@@ -931,6 +938,7 @@ async fn open_box(door: &dyn DocDoor, key: &str, opening: Opening) -> Result<Box
         git_root,
         entry_kinds: schema.entry_kinds.clone(),
         anchored_kinds: schema.anchored().into_iter().map(String::from).collect(),
+        shared_anchor_kinds: schema.shared_anchor_kinds.clone(),
         entry_cap: schema.entry_cap,
         contract: schema.write_contract(),
         fields: schema.fields.keys().cloned().collect(),
@@ -1547,6 +1555,7 @@ pub(crate) fn title_lands_on(entries: &[(&str, &str, bool)], subject: &str) -> R
         git_root: std::path::PathBuf::new(),
         entry_kinds: Vec::new(),
         anchored_kinds: Vec::new(),
+        shared_anchor_kinds: Vec::new(),
         entry_cap: None,
         contract: None,
         fields: Vec::new(),
@@ -2886,6 +2895,97 @@ mod tests {
             [two.as_str()],
             "only the holder that was not declared: {near}"
         );
+    }
+
+    /// Rewrites the readme of the box `key` so it declares the kinds `finding` and `note`, and lets
+    /// `finding` share an anchor (`shared_anchor_kinds`).
+    fn let_findings_share_anchors(fx: &Fixture, key: &str) {
+        std::fs::write(
+            format!("{}/readme.md", box_dir(fx, key)),
+            "---\nkind: collection\ntitle: Box notes\nentry_kinds: [finding, note]\n\
+         statuses: {open: open, parked: blocked, done: terminal, dropped: terminal}\n\
+         initial_status: open\nshared_anchor_kinds: [finding]\n---\nA box.\n",
+        )
+        .unwrap();
+    }
+
+    /// `file_entry_in` for an entry of `kind` titled `title` that anchors `anchor`.
+    async fn add_anchored_kind(
+        fx: &Fixture,
+        kind: &str,
+        title: &str,
+        anchor: &str,
+    ) -> Result<Value> {
+        let anchors = vec![anchor.to_string()];
+        let entry = NewBoxEntry {
+            kind: Some(kind),
+            title,
+            body: "body\n",
+            status: None,
+            fields: None,
+        };
+        let ctx = AddContext {
+            anchors: &anchors,
+            distinct_from: &[],
+        };
+        file_entry_in(&door(fx).await, "notes", &entry, &ctx).await
+    }
+
+    #[tokio::test]
+    async fn a_kind_in_shared_anchor_kinds_is_filed_beside_a_live_entry_that_holds_its_anchor() {
+        let fx = fixture().await;
+        make_box(&fx, "notes").await;
+        let_findings_share_anchors(&fx, "notes");
+        let held = write_anchored_entry(
+            &fx,
+            "notes",
+            "2026-11-20-held",
+            "Held finding",
+            &["src/a.rs#f"],
+        );
+        let before = files_in(&fx, "notes");
+
+        let answer = add_anchored_kind(&fx, "finding", "A different title", "src/a.rs#f")
+            .await
+            .unwrap_or_else(|e| panic!("a shared anchor is filed, not refused: {e:#}"));
+
+        assert_eq!(
+            answer["related"],
+            json!([{"key": held, "title": "Held finding", "why": "anchor"}]),
+            "{answer}"
+        );
+        let after = files_in(&fx, "notes");
+        assert_eq!(after.len(), before.len() + 1, "{after:?} after {before:?}");
+        assert!(
+            std::path::Path::new(answer["abs_path"].as_str().expect("an abs_path")).exists(),
+            "the entry file exists: {answer}"
+        );
+    }
+
+    #[tokio::test]
+    async fn a_kind_not_in_shared_anchor_kinds_still_refuses_an_overlapping_anchor() {
+        let fx = fixture().await;
+        make_box(&fx, "notes").await;
+        let_findings_share_anchors(&fx, "notes");
+        let held = write_anchored_entry(
+            &fx,
+            "notes",
+            "2026-11-20-held",
+            "Held finding",
+            &["src/a.rs#f"],
+        );
+        let before = files_in(&fx, "notes");
+
+        let err = add_anchored_kind(&fx, "note", "A different title", "src/a.rs#f")
+            .await
+            .unwrap_err();
+
+        let near = err
+            .downcast_ref::<NearDuplicate>()
+            .unwrap_or_else(|| panic!("a near-duplicate refusal: {err:#}"));
+        assert_eq!(near.matches.len(), 1, "{near}");
+        assert_eq!(near.matches[0].key, held);
+        assert_eq!(files_in(&fx, "notes"), before, "nothing was written");
     }
 
     #[tokio::test]

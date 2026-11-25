@@ -36,6 +36,7 @@ statuses:
   superseded: terminal
 template: issues
 anchored_kinds: ["bug"]
+shared_anchor_kinds: ["bug"]
 ---
 
 # Bugs
@@ -54,7 +55,7 @@ When the user asks, it blocks the current task, you will not fix it this session
 
 ## How to add
 
-Search first: `codescout box bugs find "<words>"`. Then `codescout box bugs add --title "..." --anchor <path>` and fill the template below. Anchor at the file the bug is about, not a tool it ran through (`--anchor <path>` or `<path>#<symbol>`, repeatable): a call that names that file shows the bug's title once per agent.
+Search first: `codescout box bugs find "<words>"`. Then `codescout box bugs add --title "..." --anchor <path>` and fill the template below. Anchor at the file the bug is about, not a tool it ran through (`--anchor <path>` or `<path>#<symbol>`, repeatable): a call that names that file shows the bug's title once per agent. Several bugs may anchor one file: the add prints the others as `related:`.
 
 ## Before you work a bug
 

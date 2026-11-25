@@ -894,10 +894,12 @@ fn a_collection_readme_keeps_entry_cap_and_anchored_kinds() {
     }));
     extra.insert("entry_cap".into(), serde_json::json!(8192));
     extra.insert("anchored_kinds".into(), serde_json::json!(["law"]));
+    extra.insert("shared_anchor_kinds".into(), serde_json::json!(["gotcha"]));
     let text = collection_readme(Lifecycle::Ledger, "Laws", &extra, "").unwrap();
     assert!(text.contains("entry_cap: 8192"), "{text}");
     let (fm, _) = frontmatter::parse(&text).unwrap();
     let schema = parse_schema(Lifecycle::Ledger, &fm.unwrap()).unwrap();
     assert_eq!(schema.entry_cap, Some(8192), "{text}");
     assert_eq!(schema.anchored_kinds, ["law"], "{text}");
+    assert_eq!(schema.shared_anchor_kinds, ["gotcha"], "{text}");
 }
