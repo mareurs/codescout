@@ -195,7 +195,7 @@ pub(crate) const ANCHORED_SHOWN: usize = 3;
 
 /// Engine `anchored-entries`. The live box entries anchored at the file the call names
 /// (`PostCtx::anchored`, looked up by `call_content` before the ledger lock) arrive as one
-/// trailing block, each once per ledger under `anchored:<box_key>/<key>`, at most
+/// trailing block, each once per ledger under `anchored:<box>/<collection>/<key>`, at most
 /// [`ANCHORED_SHOWN`] per answer. Declines when no entry is left to show. Never sets a hint.
 pub(crate) fn emit_anchored_entries(ctx: &PostCtx<'_>, ledger: &mut GuideLedger) -> Emitted {
     let Some(path) = ctx.anchored_path else {

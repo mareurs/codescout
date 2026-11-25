@@ -25,7 +25,7 @@
 //! | `tools::guide` (explicit fetch) | `<topic>` | `guide-sections`, **pull** |
 //! | `engines::emitters::emit_session_opener` | `project-activation-bootstrap` | `session-opener` |
 //! | `engines::emitters::emit_operator_rules` | `op:OP-N` | `operator-rules` |
-//! | `engines::emitters::emit_anchored_entries` | `anchored:<box>/<key>` | `anchored-entries` |
+//! | `engines::emitters::emit_anchored_entries` | `anchored:<box>/<collection>/<key>` | `anchored-entries` |
 //!
 //! `session-opener` writes a **bare topic name**, which `guide-sections` also
 //! owns. That overlap is deliberate: keying the opener finer would desync the

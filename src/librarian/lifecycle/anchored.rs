@@ -20,7 +20,7 @@ use super::listing::rows;
 /// A live entry that anchors a file.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct AnchoredEntry {
-    /// The key of the box that holds the entry.
+    /// The address `<box>/<collection>` of the collection that holds the entry.
     pub box_key: String,
     /// The key of the entry.
     pub key: String,
