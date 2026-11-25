@@ -10,6 +10,7 @@ entry_kind: bug
 last_observed: 2026-11-25
 log:
 - '2026-11-25 open created codescout:anonymous'
+- '2026-11-25 edited:unverified codescout:cfeaf372-e775-42c9-b3a4-8570ae02097f'
 related:
 - e7442516ad9fa057
 - '503fa887ab0ec144'
@@ -17,6 +18,7 @@ related:
 - db0811b084ccb409
 severity: high
 status_since: 2026-11-25
+unverified: The rule has not run on a real disk under concurrent builds; the defaults (128 GiB budget, 32 GiB per cold build) come from a replay of gate-pool.log, with logical sizes.
 ---
 
 ## Summary
@@ -89,7 +91,7 @@ Limits. Slot removals are not logged, so the 22 Nov peak (209 GiB) may be too hi
 
 ## Fix
 
-Open for implementation. Make disk-tier admission and cleanup respect actual filesystem headroom across concurrent gates and with-slot users. Under pressure, reclaim eligible idle slots, including recently used retained slots when necessary. Acquire and recheck each slot's lease before cleanup. Account for concurrent build growth when admitting a new disk lease, and remeasure filesystem availability after reclaim because Btrfs can share blocks. If the safety margin still does not fit, wait or fail with a diagnostic before starting a cold build. Give burst spill slots a reclaim path when the run releases its lease, including the final build of a batch. Preserve normal warm reuse when headroom allows it and maintain the named-slot contract. Pick the default budget and headroom policy from measured cold and warm growth rather than from this host's single incident.
+Partly implemented in `b5a4df53b` (what it covers and what it leaves is under Resume). Plan as filed: make disk-tier admission and cleanup respect actual filesystem headroom across concurrent gates and with-slot users. Under pressure, reclaim eligible idle slots, including recently used retained slots when necessary. Acquire and recheck each slot's lease before cleanup. Account for concurrent build growth when admitting a new disk lease, and remeasure filesystem availability after reclaim because Btrfs can share blocks. If the safety margin still does not fit, wait or fail with a diagnostic before starting a cold build. Give burst spill slots a reclaim path when the run releases its lease, including the final build of a batch. Preserve normal warm reuse when headroom allows it and maintain the named-slot contract. Pick the default budget and headroom policy from measured cold and warm growth rather than from this host's single incident.
 
 ## Tests added
 
@@ -104,4 +106,13 @@ Filing only. Add isolated regression cases to `tests/gate-slot.sh` for low headr
 
 ## Resume
 
-Replay the above windows from the pool log to calibrate a disk-tier policy, then implement and test it at the shared disk lease boundary in `scripts/slot-pool.sh`. Record both real free-space readings and per-slot sizes in follow-up verification.
+Done in `b5a4df53b` (2026-11-26): `disk_budget_admit` in `scripts/slot-pool.sh`, called from the disk branch of `lease_gate_target` for an unnamed lease. Rule, in MiB: committed = every slot size + for each held slot (the new lease included) max(0, COLD - size); admitted when committed <= `CODESCOUT_GATE_DISK_BUDGET_MB` (default 131072); COLD is `CODESCOUT_GATE_DISK_COLD_MB` (default 32768). Over budget, free slots other than the new one are emptied largest first, each under its own lock, whatever their age; a pool that still does not fit exits 2, runs nothing and keeps no lock. A named slot is never budgeted; BUDGET=0 turns the rule off; a setting that is not a whole number exits 2. The defaults come from the replay above (a cold build grows 28 to 33 GiB; 4 cold leases ran together 3 times), not from a live run.
+
+Tests: case AC of `tests/gate-slot.sh`, 12 assertions RED before the code, then 659 passed 0 failed. Mutation probe (`scripts/mutation-probe.sh`, five mutations, all killed): held slots owe nothing (3 fail, AC2), a warm slot charged a full cold build (2, AC5), nothing reclaimed (1, AC3), BUDGET=0 not off (2, AC6), a named slot budgeted (1, AC4). `scripts/gate.sh` was not run, on the operator's instruction.
+
+Not done, each one still open:
+- A burst slot gets no reclaim when its lease ends. Only the next lease frees space.
+- No wait: a refused lease exits 2 and the caller retries.
+- No floor on `df` free space. The replay shows a floor would have acted only on 21 and 22 Nov (disk at 96%), never on 25 Nov.
+- Largest-first reclaim order is not pinned by a test: every AC case has one candidate.
+- Nothing was run on a real disk under pressure. Read `disk_refused` events in `gate-pool.log` and `df` during the next build wave, and tune the two defaults from them.
