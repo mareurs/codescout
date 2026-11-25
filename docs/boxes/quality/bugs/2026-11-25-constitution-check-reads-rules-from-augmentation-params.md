@@ -1,0 +1,20 @@
+---
+kind: entry
+status: open
+title: constitution-check reads rules from augmentation params, while doc create/update refuse a params write, so a constitution cannot be created
+created: 2026-11-25
+entry_kind: bug
+log:
+- '2026-11-25 open created codescout:ce0a6936-5650-4ce2-bd20-10d01f955692'
+status_since: 2026-11-25
+---
+
+**What happened (codescout 0.15.0, branch `experiments`):** `src/librarian/tools/constitution_check.rs` (`find_matching_rules`, `find_global_rules`) finds trackers tagged `constitution` with `augmentation::get`, requires `entry_collection == "rules"` and reads `params.rules`. `codescout constitution-check` and the `codescout-companion` guard and brief hooks use it. At the same time `src/librarian/tools/params_refusal.rs` (`params_write_refusal`) makes `doc create` and `doc update` refuse a params write: "keeps its entries in augmentation params, which codescout does not write; move the ledger into a box".
+
+**Effect:** the reader needs data that the only writer refuses. `/sdd:sdd-init` cannot create the constitution tracker, so strict SDD cannot be set up on a new repository. In claude-plugins `tests/test-skill-call-legality.sh` fails 3 cases (`sdd/commands/sdd-init.md:34`, `review.md:19`, `review.md:20`) and `release.sh` stops at its test gate. claude-plugins bug: `2026-11-25-sdd-sdd-init-and-review-create-the-constitution-tracker-with`.
+
+**Not known:** whether a repository that already holds a constitution (old params in a catalog) still reads right. No test creates a constitution with the refusal in place.
+
+**Fix direction (a decision for the codescout side):** a box template or a collection for constitution rules (path scopes, supersede not delete) and a `constitution-check` that reads it; then `sdd-init`, `review`, the guard and brief hooks and `case_sdd_calls` follow in claude-plugins. Related: the 2026-07-06 constitution tracker design and plan under `docs/superpowers/`.
+
+**Repro:** in a git repo, run the `doc(action="create", ..., augment={"entry_collection": "rules", "params": {...}})` call of `sdd/commands/sdd-init.md`: it is refused.
