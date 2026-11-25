@@ -37,8 +37,8 @@ use serde_json::{json, Value};
 
 use super::door::LibrarianDoor;
 use super::files::{
-    entry_files, file_values, gitignore_dirty, move_entry_files, prepare_hidden_for,
-    refuse_ignored, rewrite_file_links, with_gitignore_note, EntryFile, ANY_KEY, HIDDEN_ADDED,
+    entry_files, file_values, gitignore_dirty, hidden_added, move_entry_files, prepare_hidden_for,
+    refuse_ignored, rewrite_file_links, with_gitignore_note, EntryFile, ANY_KEY,
 };
 use super::read::{resolve, rows};
 use super::record::commit_line;
@@ -293,6 +293,8 @@ struct Done {
     stay: Vec<EntryFile>,
     /// `.gitignore` gained the line `.hidden/` so the target box keeps the local files out of git.
     gitignore: bool,
+    /// Whether the printed commit line of `.gitignore` also takes changes no commit has.
+    gitignore_dirty: bool,
     /// What was read differently from how it was written: the retitling of a key that collided.
     notes: Vec<String>,
 }
@@ -816,6 +818,7 @@ async fn deliver(
         committed,
         stay,
         gitignore,
+        gitignore_dirty: gitignore_dirty(root, gitignore),
         notes,
     })
 }
@@ -1060,6 +1063,7 @@ fn answer(json: bool, key: &str, done: &Done) -> Outcome {
         committed,
         stay,
         gitignore,
+        gitignore_dirty,
         ..
     } = done;
     let mut paths = vec![source.rel.as_str()];
@@ -1105,7 +1109,7 @@ fn answer(json: bool, key: &str, done: &Done) -> Outcome {
     }
     let ignore = gitignore.then(|| commit_line(key, "ignore", ".hidden/", &[".gitignore"]));
     if let Some(line) = &ignore {
-        lines.push(HIDDEN_ADDED.to_string());
+        lines.push(hidden_added(*gitignore_dirty));
         lines.push(line.clone().unwrap_or_else(|why| why));
     }
     let commit = commit_line(key, "promote", &source.key, &paths);
@@ -1136,7 +1140,7 @@ fn answer(json: bool, key: &str, done: &Done) -> Outcome {
             }
             if let Some(line) = &ignore {
                 v["gitignore"] = json!({
-                    "path": ".gitignore", "note": HIDDEN_ADDED, "commit": line.as_ref().ok(),
+                    "path": ".gitignore", "note": hidden_added(*gitignore_dirty), "commit": line.as_ref().ok(),
                 });
             }
             format!("{v}\n")
@@ -2325,6 +2329,35 @@ mod tests {
         want.sort();
         assert_eq!(committed, want);
         assert_eq!(git(r.path(), &["status", "--porcelain"]), "");
+    }
+
+    /// The line that commits `.gitignore` takes the whole file, so a peer's uncommitted edit of it
+    /// rides along: `promote` says so after the note, in the text and in the `gitignore` object.
+    #[tokio::test]
+    async fn promote_warns_when_gitignore_holds_other_uncommitted_changes() {
+        for json in [false, true] {
+            let r = boxes();
+            r.write(".gitignore", "target/\n");
+            git(r.path(), &["add", "-A"]);
+            git(r.path(), &["commit", "-q", "-m", "first"]);
+            r.write(".gitignore", "target/\npeer/\n");
+            with_files(&r, &[], &["b.pdf"]);
+            let door = PromoteDoor::new(&r);
+            let out = run(&door, "s", &["cache", "--to", "t"], "", json).await;
+            assert_eq!(out.code, 0, "{out:?}");
+            let warning = "also holds changes no commit has";
+            if json {
+                let v: Value = serde_json::from_str(&out.stdout).unwrap();
+                let note = v["gitignore"]["note"].as_str().unwrap();
+                assert!(
+                    note.starts_with(super::super::files::HIDDEN_ADDED),
+                    "{note}"
+                );
+                assert!(note.contains(warning), "{note}");
+            } else {
+                assert!(out.stdout.contains(warning), "{out:?}");
+            }
+        }
     }
 
     #[tokio::test]

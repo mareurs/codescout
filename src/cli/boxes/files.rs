@@ -179,7 +179,7 @@ fn hidden_added_note(root: &Path) -> String {
 }
 
 /// [`HIDDEN_ADDED`], with [`GITIGNORE_DIRTY`] after it when `dirty`.
-fn hidden_added(dirty: bool) -> String {
+pub(super) fn hidden_added(dirty: bool) -> String {
     if dirty {
         format!("{HIDDEN_ADDED}; {GITIGNORE_DIRTY}")
     } else {

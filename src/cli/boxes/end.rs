@@ -61,7 +61,7 @@ use anyhow::Result;
 use chrono::NaiveDate;
 use serde_json::json;
 
-use super::files::{gitignore_dirty, prepare_hidden_for, with_gitignore_note, HIDDEN_ADDED};
+use super::files::{gitignore_dirty, hidden_added, prepare_hidden_for, with_gitignore_note};
 use super::names::{SCRIPTS_DIR, STATE_DIR};
 use super::promote::quoted;
 use super::record::commit_line;
@@ -337,6 +337,8 @@ struct Moved {
     left: Vec<String>,
     /// Whether this end added the line `.hidden/` to `.gitignore`.
     gitignore: bool,
+    /// Whether the printed commit line of `.gitignore` also takes changes no commit has.
+    gitignore_dirty: bool,
 }
 
 /// A folder of the box, beside its stream, that `end` removed.
@@ -568,6 +570,7 @@ fn ended(root: &Path, key: &str) -> Result<Moved, Refusal> {
     } else {
         false
     };
+    let dirty = gitignore_dirty(root, gitignore);
     let mut files = Vec::new();
     files_below(root, &old, &mut files);
     files.sort();
@@ -576,14 +579,7 @@ fn ended(root: &Path, key: &str) -> Result<Moved, Refusal> {
     move_dir(&root.join(&old), &root.join(&new), |from, to| {
         std::fs::rename(from, to)
     })
-    .map_err(|e| {
-        with_gitignore_note(
-            move_failed(key, &old, &new, &e),
-            key,
-            gitignore,
-            gitignore_dirty(root, gitignore),
-        )
-    })?;
+    .map_err(|e| with_gitignore_note(move_failed(key, &old, &new, &e), key, gitignore, dirty))?;
     let (released, left) = release_folders(root, key);
     Ok(Moved {
         old,
@@ -593,6 +589,7 @@ fn ended(root: &Path, key: &str) -> Result<Moved, Refusal> {
         released,
         left,
         gitignore,
+        gitignore_dirty: dirty,
     })
 }
 
@@ -840,7 +837,7 @@ fn gitignore_lines(key: &str, moved: &Moved) -> String {
         return String::new();
     }
     let line = commit_line(key, "ignore", ".hidden/", &[".gitignore"]).unwrap_or_else(|why| why);
-    format!("{HIDDEN_ADDED}\n{line}\n")
+    format!("{}\n{line}\n", hidden_added(moved.gitignore_dirty))
 }
 
 /// The same fact in a JSON answer: a `gitignore` object, only when the line was added.
@@ -848,7 +845,7 @@ fn gitignore_field(v: &mut serde_json::Value, key: &str, moved: &Moved) {
     if moved.gitignore {
         let line = commit_line(key, "ignore", ".hidden/", &[".gitignore"]);
         v["gitignore"] = json!({
-            "path": ".gitignore", "note": HIDDEN_ADDED, "commit": line.as_ref().ok(),
+            "path": ".gitignore", "note": hidden_added(moved.gitignore_dirty), "commit": line.as_ref().ok(),
         });
     }
 }
@@ -1619,6 +1616,37 @@ mod tests {
         );
     }
 
+    /// The commit line of `.gitignore` takes the whole file, so a peer's uncommitted edit of it rides
+    /// along: `end` says so in one line after the note, in the text and in the `gitignore` object.
+    #[test]
+    fn end_warns_when_gitignore_holds_other_uncommitted_changes() {
+        for json in [false, true] {
+            let r = Repo::new();
+            r.write(".gitignore", "target/\n");
+            stream(&r, "s", "");
+            let k = "2026-11-17-one";
+            entry(&r, "s", k, "done");
+            git(r.path(), &["add", "-A"]);
+            git(r.path(), &["commit", "-q", "-m", "first"]);
+            r.write(&format!("{}/.hidden/{k}/diary.txt", stream_dir("s")), "D");
+            r.write(".gitignore", "target/\npeer/\n");
+            let out = end_in(r.path(), "s", json, None);
+            assert_eq!(out.code, 0, "{out:?}");
+            let warning = "also holds changes no commit has";
+            if json {
+                let v: serde_json::Value = serde_json::from_str(&out.stdout).unwrap();
+                let note = v["gitignore"]["note"].as_str().unwrap();
+                assert!(
+                    note.starts_with(super::super::files::HIDDEN_ADDED),
+                    "{note}"
+                );
+                assert!(note.contains(warning), "{note}");
+            } else {
+                assert!(out.stdout.contains(warning), "{out:?}");
+            }
+        }
+    }
+
     /// A stream with hand-placed local files and no line `.hidden/` in `.gitignore`: `end` adds the
     /// line, says so with its own commit line, and the printed lines of the move stage no hidden file.
     #[test]
@@ -2081,6 +2109,7 @@ mod tests {
             released: Vec::new(),
             left: Vec::new(),
             gitignore: false,
+            gitignore_dirty: false,
         };
         let counts = catalog_counts(&cat, root, &moved).unwrap();
         assert_eq!((counts.rows, counts.with_events), (2, 1), "{counts:?}");
@@ -2139,6 +2168,7 @@ mod tests {
             released: Vec::new(),
             left: Vec::new(),
             gitignore: false,
+            gitignore_dirty: false,
         };
         assert_eq!(
             catalog_counts(&cat, root, &moved).unwrap().rows,
@@ -2642,6 +2672,7 @@ mod tests {
                     released: Vec::new(),
                     left: Vec::new(),
                     gitignore: false,
+                    gitignore_dirty: false,
                 };
                 let counts = catalog_counts(&ctx.catalog.lock(), &root, &moved);
                 let before = answer(json, "s", &moved, Some(&counts));
