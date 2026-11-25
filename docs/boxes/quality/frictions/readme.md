@@ -73,4 +73,4 @@ Count is not friction: a gate that is obeyed on the next call is healthy teachin
 ## Verbs
 
 - `note` attaches your session's failed calls of the last 30 minutes and lists up to three look-alikes. `--tag <t>` says where (`system`: a script or OS friction; [known tags](../../../trackers/frictions/entry-template.md)).
-- `admit <key>` refuses until the body has `**Query:**`, `**Window:**`, `**Corpus:**` and `**Recovery sample:**`, laid out in [the template](../../../trackers/frictions/entry-template.md).
+- `admit <key>` refuses until the body has `**Query:**`, `**Window:**`, `**Corpus:**` and `**Recovery sample:**`, laid out in the template.
