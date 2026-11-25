@@ -1,0 +1,51 @@
+---
+kind: entry
+status: held
+title: 'A-2: codescout `CLAUDE.md`: dead tool names, a cross-surface memory contradiction, 4× rule redundancy, and ~18 KB'
+closed: 2026-11-25
+created: 2026-11-25
+entry_kind: audit
+log:
+- '2026-11-25 held created codescout:71d13fb6-69a1-4c81-a031-75bc3b531573'
+status_since: 2026-11-25
+---
+
+**Old id:** A-2
+**Date:** 2026-06-21
+**Artifact:** codescout `CLAUDE.md` (42 KB, injected every session)
+**Gap:** Stale dead tool names (`search_pattern`/`replace_symbol`/`insert_code`) + harness↔CLAUDE.md memory contradiction + 4× rule redundancy + ~18 KB reference/forensics resident in a per-session prompt
+**Move:** denylist gate for dead names; de-dup each rule to one canonical home; relocate tracker-protocol + incident forensics to docs/ leaving pointers
+**Prediction:** dead-name tool calls vanish; CLAUDE.md ~42 KB→~15 KB; no rule-following regression
+**Confidence:** gap high / cut-benefit N=0
+**Outcome:** **MEASURED 2026-07-07 (observational, 2.5 wk post-cut) — HELD, CLOSED.** (a) dead-name tool calls: 0 / 4,743 post-cut codescout tool_use calls (0 / 5,918 pre-cut too — names never induced calls, gate removes the hazard); (b) relocated rules still followed: 20 docs/issues captures + 15/15 conventional commits + librarian-maintained trackers since the cut — falsifier never fired; (c) 12,535 B / 184 lines on disk. Cut committed b603d86f, on master. Ran as fable-tuning T-1.
+
+## A-2 — codescout `CLAUDE.md`: dead tool names, a cross-surface memory contradiction, 4× rule redundancy, and ~18 KB of non-instruction resident in a per-session prompt
+
+**Symptom:** Marius asked the Hamsa to review the codescout session-start prompt as "quite a big prompt." `CLAUDE.md` is ~42 KB and rides into every session as a ~45 KB `<system-reminder>` (it is *not* `include_str!`'d — read from disk by the CC harness; W-8). Four distinct defects found by reading; three are verified facts, one is an unverified-benefit cut.
+
+**Prompt under audit:** `/home/marius/work/claude/codescout/CLAUDE.md` (whole file), cross-read against `.codescout/system-prompt.md`, the `server_instructions` slice, and the generic CC harness `system` block.
+
+**Defect 1 — WRONG (verified): dead tool names.** "Companion Plugin" § lists `search_pattern`; "Design Principles → Agent-Agnostic" names `replace_symbol`, `insert_code`. All three are on the codebase's own deprecated list (`src/prompts/mod.rs` test `rendered_server_instructions_contains_no_deprecated_tool_names`: `find_symbol, list_symbols, replace_symbol, insert_code, rename_symbol, search_pattern`) and absent from the live tool registry. Current names: `grep`, `edit_code`. Irony: CLAUDE.md carries an ~80-line "Prompt Surface Consistency" section preaching tool-name currency, but CLAUDE.md is not one of the 3 gated surfaces, so it drifted to the banned names (sibling of refactor-log F-9).
+
+**Defect 2 — CONTRADICTION (verified, first-person): memory.** The CC harness `system` block says *"persistent file-based memory at …/memory/ — write to it directly with the Write tool."* The global `CLAUDE.md` says *"Use Codescout, Not Claude Code Memory … do not write durable facts there."* Both arrive every session; the superpowers priority rule (user > system) resolves it, but the model pays to reconcile it each turn, and a less-careful model writes to the dead store. Harness half is Anthropic's (not editable) — lever is to make the override explicit about the conflict. (Out of the 4-task scope; flagged for a possible task 5 in the global CLAUDE.md across 3 profiles.)
+
+**Defect 3 — REDUNDANT (verified): same rule, multiple homes.** `json!("ok")`/no-echo ×3 (CLAUDE.md Design-Principles ¶ + Key-Patterns line + system-prompt.md); `cargo fmt/clippy/test` ×2; `RecoverableError` vs `anyhow::bail!` ×2; progressive-disclosure/two-modes ×3 (CLAUDE.md + server-instructions + `get_guide`). A rule stated three ways is three things to keep in sync — defect 1 is what desync produces. **Correction (on close reading, 2026-06-21):** 3 of the 4 are *intentional* cross-client redundancy — the `server_instructions` slice + the generated `system-prompt.md` must restate core rules because non-CC clients (Copilot/Gemini) receive no `CLAUDE.md` (per CLAUDE.md's own *Agent-Agnostic Design* principle). Only the within-`CLAUDE.md` `json!("ok")` double (No-Echo ¶ + Key-Patterns line) is true waste — fixed this session by dropping the Key-Patterns line. So defect 3 downgrades from "4× redundancy" to "1 within-file duplicate."
+
+**Defect 4 — BLOAT (inspection, unverified benefit): reference + forensics resident.** ~170-line "Session Intelligence Trackers" § (append protocols, frontmatter shapes, status-vocab, how-to code) re-documents what it opens by pointing at (`docs/TAXONOMY.md`); most sessions never append a tracker. "Git Workflow" § embeds incident forensics ("added after F-13", "Lesson source: 2026-05-23 …", "Datapoints: fired twice …") that justify rules to a human reader, not the model. Three lifetimes interleaved — durable rules (keep), reference protocols (→ docs, pointer), changelog/forensics (→ the tracker each cites). Only durable rules earn residency in a per-session prompt.
+
+**Eval status:** N=0. Defects 1–3 are verified facts, not predictions — read against source + both texts in hand. Defect 4's *benefit* (does trimming change behavior?) is the only measurable claim and is unverified. The measurement plan (Marius): open fresh sessions in codescout + backend-kotlin after the cut, observe (a) no dead-name tool calls, (b) rule-following unchanged, (c) start-prompt byte count.
+
+**Recommended move:** (task 1) denylist gate scanning CLAUDE.md for the 6 dead names — denylist, not the allowlist guard of F-9, because CLAUDE.md prose would false-positive an allowlist; (task 2) fix the 3 dead names → gate green; (task 3) de-dup each rule to one canonical home; (task 4) relocate the tracker-protocol reference + incident forensics to `docs/`, leaving pointers. Target shape: codescout CLAUDE.md closer to backend-kotlin's ~12 KB layered form.
+
+**Prediction:** Defects 1–3 — post-fix the model never reaches for a dead tool name cued by CLAUDE.md, and the new gate blocks re-drift permanently. Defect 4 — post-relocation, fresh sessions follow the same rules with CLAUDE.md ~27 KB lighter; falsified if any relocated rule stops being followed (caught by the measurement sessions).
+
+**Confidence:** high on defects 1–3 (verified); medium on defect 4 (the cut-helps-behavior claim is N=0 until the sessions run).
+
+**Outcome (shipped 2026-06-21, uncommitted; behavior measurement still pending):** Defects 1–3 fixed — 3 dead tool names → `grep`/`edit_code`; new gate `claude_md_contains_no_deprecated_tool_names` added red→green, sharing `DEPRECATED_TOOL_NAMES` with the server-instructions gate (closes the CLAUDE.md half of F-9 via denylist); within-file `json!("ok")` duplicate dropped. Defect 4 was cut **conservatively**: collapsed "Bug Tracking" + "Querying active trackers" to pointers at `get_guide("tracker-conventions")` + `docs/TAXONOMY.md` (content verified already present in the guide), and stripped 3 Git-Workflow forensics paragraphs. **CLAUDE.md 42,175 B → 38,794 B (−8%, −70 lines)** — NOT the hand-waved ~15 KB. The deeper cut (Session-Intelligence append-guidance ~100 ln, verbose Git release/ship procedures, Prompt-Surface-Consistency ~80 ln, Companion-Plugin ~80 ln) is operational or not-yet-relocated and was held back **pending the measurement** — if fresh sessions show no rule-following regression at −8%, that licenses the deeper cut. 88/88 prompt tests green; `cargo fmt` + `clippy --all-targets -D warnings` clean. Measure on fresh codescout + backend-kotlin sessions: (a) zero dead-name tool calls, (b) rule-following unchanged, (c) start-prompt byte count.
+
+**Deeper cut (2026-06-21, same session, uncommitted):** Relocated the verbose middle to discoverable homes and made CLAUDE.md pointers-only. Git release/ship procedures → `docs/RELEASE.md` (new); companion-plugin hook inventory + cross-repo flow → `docs/architecture/companion-plugin.md` (new); prompt-surface operational rules (bump matrix, 2200-byte cap, verify-slice hazard) → `src/prompts/README.md` (extended, and its intro repointed away from CLAUDE.md); Development Commands → memory `development-commands`/`gotchas`; Design + Testing + Key Patterns merged → memory `conventions` + `architecture` (added the missing **Agent-Agnostic Design** principle to `conventions` first, and folded the Testing-Patterns detail in, so nothing was lost); Language-LSP already pointed to `gotchas`. **CLAUDE.md 42,175 B (session start) → 12,535 B (−70%, 677 → 184 lines)** — meets the original ~15 KB target. 88/88 prompt tests green; `claude_md_contains_no_deprecated_tool_names` still green. The behavior measurement is now the load-bearing check: at −70% the model relies on `get_guide` + `memory(read)` + the new docs for detail it previously had resident — falsified if fresh sessions stop following a relocated rule.
+
+**Cross-refs:** refactor-log F-9 (ungated tool-name surfaces — CLAUDE.md is a third), F-10 + W-8 (this session's recon: clippy const trap + include_str! scout); `docs/architecture/mcp-channel-caps.md` (notes CLAUDE.md "defends a phantom contract for ~95% of the file").
+
+
+**Measurement (2026-07-07, run as fable-tuning FT-1) — HELD, A-2 CLOSED.** Observational — 2.5 weeks of real post-cut sessions instead of a synthetic A/B. (a) **0 dead-name tool calls in 4,743 post-cut** codescout `tool_use` calls (52 codescout sessions, 3 profiles); also 0 in 5,918 pre-cut — the dead names never induced calls even while advertised, so the fix+gate value is drift *prevention*, not behavior repair. (b) Relocated-rule proxies all hold: 20 new `docs/issues/` capture-on-notice files since the cut, 15/15 post-cut commits in conventional style, trackers maintained through the librarian — the stated falsifier ("any relocated rule stops being followed") never fired. (c) CLAUDE.md 12,535 B / 184 lines on disk; cut commit `b603d86f` reached `master`. Scanner: session scratchpad `deadname_scan.py`. Footnote: fable-tuning task FT-1 (written 2026-07-07) was born zombie — it re-requested the already-shipped cut; only this measurement remained.
