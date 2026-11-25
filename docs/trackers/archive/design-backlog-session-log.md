@@ -87,7 +87,7 @@ This section is an additional reading surface. It was written when the log was a
 |---|---|---|
 | F-1, F-2, F-4, F-5, F-7, F-10 | fixed-verified | As recorded. The sweep did not re-verify them. F-6 stays wontfix-false-alarm. |
 | F-3 | fixed-verified | The Index already said so. The entry's own status line said `open`, and the sweep corrected it to match the "Resolved 2026-09-01" note in the entry. |
-| F-8 | fixed-verified, rehomed | `#9` (extract `exec_one_stage`) is not a prerequisite under Strategy C. Neither `exec_one_stage` nor `spawn_and_await` exists in `src`, and `src/tools/run_command/mod.rs` has no `pipeline=` code. The refactor survives only as an optional readability change. `docs/trackers/run-command-pipeline.md` carries the correction under Concern 2. On 2026-10-30 the sweep annotated its three older lines that still called `#9` a prerequisite. |
+| F-8 | fixed-verified, rehomed | `#9` (extract `exec_one_stage`) is not a prerequisite under Strategy C. Neither `exec_one_stage` nor `spawn_and_await` exists in `src`, and `src/tools/run_command/mod.rs` has no `pipeline=` code. The refactor survives only as an optional readability change. `docs/research/2026-05-18-run-command-pipeline.md` carries the correction under Concern 2. On 2026-10-30 the sweep annotated its three older lines that still called `#9` a prerequisite. |
 | F-9 | mitigated | A reading discipline: a `;`-chained gate reports the exit status of the last command. No code to verify. |
 | W-1 | validated, unfired | Criterion below. |
 
@@ -560,7 +560,7 @@ excluded.
 
 **Category:** stale-substrate · **Severity:** high · **Status:** fixed-verified (reconciled 2026-10-30 to match the Index row and the "Resolved 2026-09-01" note below)
 
-**Observed.** `docs/trackers/run-command-pipeline.md` (`5d022cd3b41009f4`, `status: draft`,
+**Observed.** `docs/research/2026-05-18-run-command-pipeline.md` (`bd81efdc789c2fcd`, `status: draft`,
 opened 2026-05-18, last touched 2026-08-16) was the design I recommended as "decision-ready
 today — six questions, each with a stated lean." Scouting it before putting those questions
 to the user found four decayed claims and one that actively misroutes.
@@ -616,8 +616,8 @@ line — it is the only actively harmful text in the file; (b) strike open item 
 Concern 3 on `mod.rs:211`; (c) re-anchor the four line references, or replace them with symbol
 names, which do not rot.
 
-**Resolved 2026-09-01 — all four applied to `docs/trackers/run-command-pipeline.md`** through
-the catalog (`artifact(action="update", patch={body_edits})`, id `5d022cd3b41009f4`), following
+**Resolved 2026-09-01 — all four applied to `docs/research/2026-05-18-run-command-pipeline.md`** through
+the catalog (`artifact(action="update", patch={body_edits})`, id `bd81efdc789c2fcd`), following
 the repo's dated-record convention: original analysis kept, correction appended above it.
 (a) § *Resume* now carries a six-step order that rules #7 before #3 and names Strategy **C**;
 (b) #10 struck as `VOID 2026-09-01`, Concern 3 re-founded on
@@ -707,7 +707,7 @@ then cite it.
 
 **Rests on:** `src/tools/run_command/inner.rs:436-439`; `src/platform/unix.rs:67-69`, `:71-86`,
 `:80`; `src/platform/windows.rs:182-193`; the `run_command` tool schema;
-`docs/trackers/run-command-pipeline.md` § *Rulings* R1.
+`docs/research/2026-05-18-run-command-pipeline.md` § *Rulings* R1.
 
 ## F-5 — two systems agreed and both were the wrong sample — a correct ruling was one message from retraction
 
@@ -770,7 +770,7 @@ image, not after two probes disagreed with the hypothesis.
 true; echo pipeline_status=$?'` against `postgres:15`, `postgres:16-alpine`, and
 `rocm/llama.cpp:…ubuntu24.04_server`; `.github/workflows/ci.yml:37,70,88,241,273,306,500,519,542`
 (`runs-on: ubuntu-latest`); `src/platform/unix.rs:71-86`;
-`docs/trackers/run-command-pipeline.md` § *Rulings* R1.
+`docs/research/2026-05-18-run-command-pipeline.md` § *Rulings* R1.
 
 ## W-1 — report that the shared index holds a path outside their list — and refuse to say whose
 
@@ -973,7 +973,7 @@ short user question that proposed no alternative and only asked for grounding
 (`design-backlog-session-log:F-4` was the first).
 
 **Rests on:** measured 2026-09-02 via `bash -c 'echo hi | timeout 1 sleep 30 | cat'`,
-GNU coreutils `timeout` 9.11; `docs/trackers/run-command-pipeline.md` § *Architectural review*
+GNU coreutils `timeout` 9.11; `docs/research/2026-05-18-run-command-pipeline.md` § *Architectural review*
 Concern 1 (*now harder*) and § *Rulings*; `src/platform/windows.rs:182-193`.
 
 ## F-8 — #9 was carried as a prerequisite, and Strategy C dissolves it — third unexamined Strategy-A claim
@@ -1032,7 +1032,7 @@ Completed(Output) | TimedOut`, deliberately **excluding** `handle_successful_out
 timeout-hint text, since both are response formatting and `pipeline=` needs different ones.
 
 **Rests on:** `src/tools/run_command/inner.rs:279-605` read in full 2026-09-02;
-`docs/trackers/run-command-pipeline.md` § *Architectural review* Concern 2 and § *Rulings* R3,
+`docs/research/2026-05-18-run-command-pipeline.md` § *Architectural review* Concern 2 and § *Rulings* R3,
 R4, R7.
 
 ## F-9 — a `;`-chained gate reports the echo's exit status, not the gate's

@@ -25,7 +25,7 @@ The reason for the refusal no longer holds if the server keeps the full output. 
 ## Non-goals
 
 - Streaming output while the command runs.
-- Per-stage handles (`pipeline=[...]`, see `docs/trackers/run-command-pipeline.md`). This design is the one-tap case of that tracker's ruling R3 and must not conflict with it.
+- Per-stage handles (`pipeline=[...]`, see `docs/research/2026-05-18-run-command-pipeline.md`). This design is the one-tap case of that tracker's ruling R3 and must not conflict with it.
 - Estimating output size before the run. It is not possible in general, and the existing static classifier `is_unbounded_lhs` is the only estimate. It may feed a warning, never a refusal.
 
 ## Anti-goals (a technically working build that still fails)

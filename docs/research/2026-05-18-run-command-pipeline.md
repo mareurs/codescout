@@ -1,5 +1,5 @@
 ---
-id: '5d022cd3b41009f4'
+id: bd81efdc789c2fcd
 kind: tracker
 status: draft — R1–R7 recorded; the one-tap case shipped, per-stage stages= unbuilt
 title: run_command(pipeline=[...]) design
