@@ -2342,7 +2342,13 @@ mod tests {
         assert!(door.calls().is_empty(), "no door call: {:?}", door.calls());
         assert_eq!(git(r.path(), &["rev-parse", "HEAD"]), head, "no commit");
         assert_eq!(git(r.path(), &["diff", "--cached", "--name-only"]), "");
-        // The same file again is unchanged: said so, and no line to commit.
+        // The same file again while git does not track it is copied again and its line comes back.
+        let out = rewrite_through(&door, "edit", &["cache", "--attach", &src], "", false).await;
+        assert_eq!(out.code, 0, "{out:?}");
+        assert!(out.stdout.contains("git add -- "), "{out:?}");
+        assert!(!out.stdout.contains("(unchanged)"), "{out:?}");
+        // Tracked, it is unchanged: said so, and no line to commit.
+        git(r.path(), &["add", "--", &file]);
         let out = rewrite_through(&door, "edit", &["cache", "--attach", &src], "", false).await;
         assert_eq!(out.code, 0, "{out:?}");
         assert_eq!(

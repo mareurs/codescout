@@ -194,7 +194,8 @@ pub(super) struct Attached {
     pub rel: String,
     /// Below `.hidden/`: never committed.
     pub hidden: bool,
-    /// The destination held these bytes already, and nothing was written.
+    /// The destination held these bytes already (and, below `files/`, git tracks it): nothing was
+    /// written.
     pub unchanged: bool,
 }
 
@@ -323,6 +324,15 @@ pub(super) fn check_destinations(
     plan_attach(root, collection_dir, entry_key, sources, hidden).map(|_| ())
 }
 
+/// Whether git tracks the repo-relative `rel`. Where git cannot answer (no repository, no git) it is
+/// taken as tracked: the file is then left alone, as it was before git was asked.
+fn git_tracks(root: &Path, rel: &str) -> bool {
+    super::batch::git(root)
+        .args(["ls-files", "-z", "--", rel])
+        .output()
+        .map_or(true, |o| !o.status.success() || !o.stdout.is_empty())
+}
+
 /// Where each of `sources` goes, read-only: the destination of every file (one per name) and
 /// whether it holds the bytes already.
 fn plan_attach<'a>(
@@ -372,7 +382,9 @@ fn plan_attach<'a>(
                 {
                     return Err(other());
                 }
-                true
+                // Left alone only when git holds it: an untracked file of these bytes is copied
+                // again, so that it counts among the files the commit line takes.
+                hidden || git_tracks(root, &rel)
             }
             Ok(_) => return Err(other()),
         };
@@ -1740,6 +1752,29 @@ mod tests {
                 "attached: {DIR}/files/e/a.pdf (committed) (unchanged)"
             )]
         );
+    }
+
+    // bug 2026-11-25-add-attach-labels-an-untracked-unchanged-file-committed: `unchanged` says
+    // git holds the file, so an untracked file of the same bytes is copied again and is committed.
+    #[test]
+    fn attach_of_an_untracked_file_of_the_same_bytes_is_not_unchanged() {
+        let (_s, src) = sources(&[("a.pdf", "A")]);
+        let root = tempfile::tempdir().unwrap();
+        let git = |args: &[&str]| {
+            assert!(super::super::batch::git(root.path())
+                .args(args)
+                .status()
+                .unwrap()
+                .success());
+        };
+        git(&["init", "-q", "."]);
+        let paths = check_sources(root.path(), &src).unwrap();
+        attach(root.path(), DIR, "e", &paths, false).unwrap();
+        let again = attach(root.path(), DIR, "e", &paths, false).unwrap();
+        assert!(!again[0].unchanged, "untracked: {again:?}");
+        git(&["add", "--", &again[0].rel]);
+        let tracked = attach(root.path(), DIR, "e", &paths, false).unwrap();
+        assert!(tracked[0].unchanged, "tracked: {tracked:?}");
     }
 
     // mutation: a copy that fails after another was copied says nothing was written.
