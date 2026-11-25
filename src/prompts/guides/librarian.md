@@ -29,7 +29,7 @@ catalog holds: links, events and augmentation params.
 `docs/trackers/` is the librarian's backing store. **Do not `read_file` a tracker there:**
 the raw file lacks what only the catalog holds (links, augmentation, events). Find it with
 `doc(action="find", semantic="…")`, then read it with `doc(action="get", id=…, full=true)` or
-one section with `heading="## Foo"`. A box (`docs/boxes/<box>/<collection>/`) is read with
+one section with `heading="## Foo"`. A box collection (`docs/boxes/<box>/<collection>/`) is read with
 `codescout box <box>/<collection>` (its rules) and `codescout box <box>/<collection> show <entry>`.
 
 ---
@@ -61,7 +61,7 @@ but a `filter_warnings.unknown_fields` list, so an empty result can be a misspel
 
 ## Tracker Workflow
 
-A tracker is an artifact with `kind: tracker`. A tracker that is a box is worked with
+A tracker is an artifact with `kind: tracker`. A tracker that is a box collection is worked with
 `codescout box <box>/<collection>`; what follows applies to every tracker.
 
 ### Reach for augmentation — don't hand-maintain the table

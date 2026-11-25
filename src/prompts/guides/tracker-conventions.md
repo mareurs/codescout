@@ -2,7 +2,7 @@
 
 A box is `docs/boxes/<box>/`; each collection, `<box>/<collection>/`, has a `readme.md` and one file per entry. `codescout box` lists them, `codescout box <box>/<collection>` shows one, `codescout box help` the verbs. An old layout is refused: `codescout box help migrate`.
 
-A file directly under `docs/trackers/` is not a box: use the `doc` tool.
+A file outside `docs/boxes/` is not a box: use the `doc` tool.
 
 ## Citing
 

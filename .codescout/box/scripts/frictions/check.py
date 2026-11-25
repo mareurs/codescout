@@ -74,7 +74,7 @@ def tag_findings(docs, known):
 
     `docs` are the entries read in full; `known` is `note.known_tags(root)`: None when the
     vocabulary is missing, which skips both findings. Entry tags that drift among themselves, with
-    no listed tag among them, are a finding of `codescout box <key> check` itself, which runs before
+    no listed tag among them, are a finding of `codescout box <box>/<collection> check` itself, which runs before
     this script, so they are not reported twice.
     """
     if known is None:

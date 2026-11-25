@@ -13,8 +13,9 @@ from pathlib import Path
 
 import pytest
 
-ROOT = Path(__file__).resolve().parents[5]
-assert (ROOT / "Cargo.toml").is_file(), f"{ROOT} is not the repository root (no Cargo.toml)"
+# The repository root: the nearest folder above this test that holds `Cargo.toml`, at any depth.
+ROOT = next((p for p in Path(__file__).resolve().parents if (p / "Cargo.toml").is_file()), None)
+assert ROOT is not None, f"no folder above {__file__} holds Cargo.toml"
 VERB_PATH = Path(__file__).resolve().parent.parent / "provenance.py"
 DOCTOR_PATH = ROOT / "src" / "librarian" / "tools" / "doctor.rs"
 BOX_DIR = "docs/trackers/ledgers/bugs"

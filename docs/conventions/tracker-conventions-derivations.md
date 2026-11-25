@@ -2,7 +2,7 @@
 
 `src/prompts/guides/tracker-conventions.md` is one small topic with no `serves:` section: it
 ships whole, once, on the first tracker call. It says what a box is
-(`codescout box`, `codescout box <key>`), the citation grammar (`[[key]]`, `[[key:TOKEN]]`,
+(`codescout box`, `codescout box <box>/<collection>`), the citation grammar (`[[key]]`, `[[key:TOKEN]]`,
 cross-repo `[[repo/key]]`), and the two entry lines the server reads (`**Valid:**`,
 `**Rests on:**`). Design and the numbers behind the cut:
 [`docs/superpowers/specs/2026-11-23-one-tracker-model-design.md`](../superpowers/specs/2026-11-23-one-tracker-model-design.md).
@@ -28,7 +28,7 @@ cross-repo `[[repo/key]]`), and the two entry lines the server reads (`**Valid:*
 The pre-cut guide (55,261 B; 16,545 B after the 2026-11-11 passes) held sections this guide no
 longer has: entry ids, entry headings, declaring an augmentation or a ledger, archive and
 compaction, querying, cross-linking and bug-file closing. Their rules now live in the box
-readmes (`codescout box <key>`), in `docs/manual/src/concepts/entry-citations.md` and
+readmes (`codescout box <box>/<collection>`), in `docs/manual/src/concepts/entry-citations.md` and
 `docs/manual/src/concepts/statement-validity.md`, and in the code that enforces them. The old
 text is in git history, found by path (a commit hash changes when a branch is rebased):
 

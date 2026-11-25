@@ -990,7 +990,7 @@ Body Mu.
             "[[key:TOKEN]]",
             "**Valid:**",
             "**Rests on:**",
-            "directly under `docs/trackers/` is not a box",
+            "outside `docs/boxes/` is not a box",
             "`doc` tool",
         ] {
             assert!(body.contains(must), "missing {must}");

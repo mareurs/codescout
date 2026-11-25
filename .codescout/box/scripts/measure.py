@@ -1,20 +1,21 @@
 """File the numbers of the runtime experiment: grown boxes, closure per week, root-first sessions.
 
-Counts three things about the root ledger `runtime` and files them as one `measurement` entry that names
-the method, the window and the blind spot of each number:
+Counts three things about the root ledger `runtime/runtime` and files them as one `measurement` entry
+that names the method, the window and the blind spot of each number:
 
-- Emergence: readmes under `docs/trackers/` with the line `**Grown from:** [[runtime-runtime]]` (or
-  `[[runtime]]`), entries that left
-  `runtime` as `promoted` in the window, and live `decision` entries with `not_a_box`.
+- Emergence: collection readmes under `docs/boxes/` with the line `**Grown from:** [[runtime-runtime]]`
+  (or `[[runtime]]`), entries that left `runtime/runtime` as `promoted` in the window, and
+  `decision` entries with `not_a_box` and no `archived:` line.
 - Closure: per ISO week, the entries opened and closed (from the `log:` of each entry), the net open
   count at the end of the week, and the age of the oldest open entry.
 - Navigation: from `usage.db`, the root sessions whose first `call:box` row is the root view (key `null`,
   verb `open`), the `call:box` rows whose refusal says `no collection`, and the `memory` rows with
   `box: "runtime"`.
 
-Usage: codescout box runtime measure [--days N] [--dry-run] [--db PATH]
+Usage: codescout box runtime/runtime measure [--days N] [--dry-run] [--db PATH]
 
-Run it as a verb of the root ledger (`codescout box runtime measure`), which commits the entry it files.
+Run it as a verb of the root ledger (`codescout box runtime/runtime measure`), which commits the entry it
+files.
 The key-less `codescout box measure` runs it as a root verb, which commits nothing, so it refuses to
 file there; its `--dry-run` works in both forms.
 
@@ -41,11 +42,9 @@ import codescout
 REFUSAL = "NOT DONE — "
 DEFAULT_DB = ".codescout/usage.db"
 DEFAULT_DAYS = 30
-LEDGER = "docs/trackers/ledgers/runtime"
-# The address of the root ledger, which `codescout box runtime measure` runs under.
+BOXES = "docs/boxes"
+# The address of the root ledger, which `codescout box runtime/runtime measure` runs under.
 LEDGER_KEY = "runtime/runtime"
-ARCHIVE = "archive"
-TRACKERS = "docs/trackers"
 TOPIC = "runtime-experiment"
 # The terminal statuses of the `runtime` ledger; any other status is open.
 TERMINAL = {"done", "promoted", "dropped"}
@@ -127,19 +126,28 @@ def parse_log_item(text):
     return None
 
 
-def read_entries(root):
-    """The entries of the `runtime` ledger, from its folder and its `archive/` folder: `(entries, unreadable)`.
+def ledger_dir():
+    """The root ledger's folder, repository-relative: the collection folder `codescout box` gives a
+    verb of the root ledger, else (the key-less `codescout box measure`, which has no box variables)
+    its place in the layout, `docs/boxes/runtime/runtime`."""
+    try:
+        return codescout.box.dir()
+    except codescout.CodescoutError:
+        return f"{BOXES}/{LEDGER_KEY}"
 
-    An entry is a dict with `name`, `status`, `entry_kind`, `not_a_box`, `archived` and `events` (the
-    readable log items, oldest first). `unreadable` counts the files with no frontmatter block (not
-    entries) and the entries with no readable log item. An archived entry is counted from its log like
-    any other.
+
+
+def read_entries(root):
+    """The entries of the `runtime` ledger, from its folder: `(entries, unreadable)`.
+
+    An entry is a dict with `name`, `status`, `entry_kind`, `not_a_box`, `archived` (the entry has an
+    `archived:` line in its frontmatter) and `events` (the readable log items, oldest first).
+    `unreadable` counts the files with no frontmatter block (not entries) and the entries with no
+    readable log item. An archived entry is counted from its log like any other.
     """
-    folder = pathlib.Path(root) / LEDGER
+    folder = pathlib.Path(root) / ledger_dir()
     entries, unreadable = [], 0
-    files = [(path, False) for path in sorted(folder.glob("*.md"))]
-    files += [(path, True) for path in sorted((folder / ARCHIVE).glob("*.md"))]
-    for path, archived in files:
+    for path in sorted(folder.glob("*.md")):
         if path.name in NOT_ENTRIES:
             continue
         try:
@@ -159,7 +167,7 @@ def read_entries(root):
                 "status": fields.get("status", ""),
                 "entry_kind": fields.get("entry_kind", ""),
                 "not_a_box": fields.get("not_a_box", ""),
-                "archived": archived,
+                "archived": "archived" in fields,
                 "events": events,
             }
         )
@@ -167,22 +175,24 @@ def read_entries(root):
 
 
 def grown_boxes(root):
-    """The folders of the collection readmes under `docs/trackers/` that hold a `Grown from` line for `runtime`.
+    """The addresses of the collections under `docs/boxes/` whose readme holds a `Grown from` line for
+    the root ledger, sorted.
 
-    Only files named `readme.md` are read: a quoted line in an entry or a session log is no grown box.
+    Only collection readmes (`docs/boxes/<box>/<collection>/readme.md`) are read: a quoted line in an
+    entry or a session log is no grown box.
     """
-    base = pathlib.Path(root) / TRACKERS
-    ledger = (pathlib.Path(root) / LEDGER).resolve()
+    base = pathlib.Path(root) / BOXES
+    ledger = (pathlib.Path(root) / ledger_dir()).resolve()
     found = []
-    for path in sorted(base.rglob("readme.md")):
-        if ledger in path.resolve().parents:
+    for path in sorted(base.glob("*/*/readme.md")):
+        if path.parent.resolve() == ledger:
             continue
         try:
             text = path.read_text(encoding="utf-8")
         except (OSError, UnicodeDecodeError):
             continue
         if GROWN_FROM.search(text):
-            found.append(path.parent.name)
+            found.append(f"{path.parent.parent.name}/{path.parent.name}")
     return found
 
 
@@ -410,9 +420,9 @@ def render(numbers, since, today, days, source, command_line):
         "",
         "## Emergence",
         "",
-        "Method: read the collection readmes (`readme.md`) under `docs/trackers/` for the line "
-        "`**Grown from:** [[runtime-runtime]]` or `[[runtime]]`; read the `log:` of each `runtime` entry, archived ones included, "
-        "for a change to `promoted`; read the `decision` entries of `runtime` that are not archived for "
+        "Method: read the collection readmes `docs/boxes/<box>/<collection>/readme.md` for the line "
+        "`**Grown from:** [[runtime-runtime]]` or `[[runtime]]`; read the `log:` of each `runtime/runtime` entry, archived ones included, "
+        "for a change to `promoted`; read the `decision` entries of `runtime/runtime` with no `archived:` line for "
         "`not_a_box`.",
         f"Window: {window}. Grown boxes are counted as they stand now, not by date; promotions are "
         "counted by the date of their log line; rejections are counted as they stand now.",
@@ -428,7 +438,7 @@ def render(numbers, since, today, days, source, command_line):
         "",
         "## Closure",
         "",
-        "Method: read the `log:` of each `runtime` entry, archived ones included. An entry is opened by a "
+        "Method: read the `log:` of each `runtime/runtime` entry, archived ones included. An entry is opened by a "
         "`created` item with a "
         "non-terminal status (or a change from a terminal status to a non-terminal one) and closed by a "
         f"change to {', '.join(f'`{s}`' for s in sorted(TERMINAL))}. An entry created with a terminal status "
@@ -488,12 +498,12 @@ class _Parser(argparse.ArgumentParser):
     """An argument parser whose error is one refusal line, not a usage block on stderr."""
 
     def error(self, message):
-        raise Refusal(f"{message}; the flags are --days N, --db PATH and --dry-run (codescout box runtime measure --help)")
+        raise Refusal(f"{message}; the flags are --days N, --db PATH and --dry-run (codescout box runtime/runtime measure --help)")
 
 
 
 def parse_args(argv):
-    parser = _Parser(prog="codescout box runtime measure", add_help=True)
+    parser = _Parser(prog="codescout box runtime/runtime measure", add_help=True)
     parser.add_argument("--days", type=int, default=DEFAULT_DAYS)
     parser.add_argument("--db", default=None)
     parser.add_argument("--dry-run", action="store_true")
@@ -528,15 +538,15 @@ def _run(argv, now):
     if not args.dry_run and _box_key() != LEDGER_KEY:
         raise Refusal(
             "not run as a verb of the root ledger, so the entry would not be committed; "
-            "run `codescout box runtime measure` (or add --dry-run to print it)"
+            "run `codescout box runtime/runtime measure` (or add --dry-run to print it)"
         )
     now = now or datetime.datetime.now(datetime.timezone.utc)
     today = now.date()
     # The window is `days` dates ending today, both counted.
     since_day = today - datetime.timedelta(days=args.days - 1)
     root = os.environ.get("CODESCOUT_PROJECT", "")
-    if not (pathlib.Path(root) / LEDGER).is_dir():
-        raise Refusal(f"no ledger at {LEDGER}; create it with `codescout box new runtime --title Runtime`")
+    if not (pathlib.Path(root) / ledger_dir()).is_dir():
+        raise Refusal(f"no ledger at {ledger_dir()}; create it with `codescout box new runtime --title Runtime`")
     entries, unreadable = read_entries(root)
     numbers = {
         "emergence": emergence(root, entries, since_day, today),
@@ -555,7 +565,7 @@ def _run(argv, now):
             numbers["navigation_why"] = f"the usage database could not be read: {e}"
         finally:
             conn.close()
-    command_line = ("codescout box runtime measure " + " ".join(argv)).strip()
+    command_line = ("codescout box runtime/runtime measure " + " ".join(argv)).strip()
     title, body = render(numbers, since_day, today, args.days, source, command_line)
     if args.dry_run:
         print(title)

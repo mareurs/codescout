@@ -17,7 +17,8 @@ VERB_PATH = Path(__file__).resolve().parent.parent / "measure.py"
 # A Sunday: the last day of ISO week 2026-W46.
 NOW = datetime.datetime(2026, 11, 15, 12, 0, tzinfo=datetime.timezone.utc)
 REFUSAL = "NOT DONE — "
-LEDGER = Path("docs") / "trackers" / "ledgers" / "runtime"
+LEDGER = Path("docs") / "boxes" / "runtime" / "runtime"
+BOXES = Path("docs") / "boxes"
 
 
 class FakeCodescout(types.ModuleType):
@@ -36,7 +37,7 @@ class FakeCodescout(types.ModuleType):
                 return fake.create_result
 
         class Box:
-            # The address of the root ledger, as `codescout box runtime measure` sets it.
+            # The address of the root ledger, as `codescout box runtime/runtime measure` sets it.
             def key(self):
                 return "runtime/runtime"
 
@@ -113,10 +114,10 @@ def file_it(world, db=None, argv=()):
 
 
 def test_emergence_counts_grown_boxes_and_rejections(world):
-    box = world.root / "docs" / "trackers" / "ledgers" / "notes"
+    box = world.root / BOXES / "work" / "notes"
     box.mkdir(parents=True)
     (box / "readme.md").write_text("---\nkind: collection\n---\n\n**Grown from:** [[runtime]]\n", encoding="utf-8")
-    other = world.root / "docs" / "trackers" / "ledgers" / "other"
+    other = world.root / BOXES / "work" / "other"
     other.mkdir(parents=True)
     (other / "readme.md").write_text("---\nkind: collection\n---\n\n**Grown from:** [[horizon]]\n", encoding="utf-8")
     entry(
@@ -129,7 +130,7 @@ def test_emergence_counts_grown_boxes_and_rejections(world):
     )
     entry(world, "2026-11-10-plain-decision", status="done", kind="decision", log=["2026-11-10 done created codescout:s1"])
     body = file_it(world)
-    assert "grown boxes: 1" in body
+    assert "grown boxes: 1 (work/notes)" in body
     assert "rejected candidates: 1" in body
 
 
@@ -290,25 +291,23 @@ def test_a_blocked_entry_counts_as_open(world):
 
 
 def test_an_archived_entry_is_counted_from_its_log(world):
-    archive = world.root / LEDGER / "archive"
-    archive.mkdir()
+    # An entry is archived by its `archived:` line, where it lies; it is counted from its log.
     entry(
         world,
         "2026-11-10-gone",
         status="done",
+        extra="archived: 2026-11-13",
         log=["2026-11-10 open created codescout:s1", "2026-11-12 open -> done codescout:s1"],
     )
-    (world.root / LEDGER / "2026-11-10-gone.md").rename(archive / "2026-11-10-gone.md")
     # An archived decision is no live rejection.
     entry(
         world,
         "2026-11-10-old-decision",
         status="done",
         kind="decision",
-        extra="not_a_box: gate",
+        extra="not_a_box: gate\narchived: 2026-11-13",
         log=["2026-11-10 done created codescout:s1"],
     )
-    (world.root / LEDGER / "2026-11-10-old-decision.md").rename(archive / "2026-11-10-old-decision.md")
     body = file_it(world)
     assert "2026-W46: opened 1, closed 1, net open 0" in body
     assert "rejected candidates: 0" in body
@@ -316,7 +315,7 @@ def test_an_archived_entry_is_counted_from_its_log(world):
 
 
 def test_a_grown_from_line_counts_only_in_a_readme(world):
-    stream = world.root / "docs" / "trackers" / "streams" / "worklog"
+    stream = world.root / BOXES / "work" / "worklog"
     stream.mkdir(parents=True)
     (stream / "2026-11-10-session.md").write_text(
         "---\nkind: entry\n---\n\nThe readme says:\n**Grown from:** [[runtime]]\n", encoding="utf-8"
@@ -324,19 +323,19 @@ def test_a_grown_from_line_counts_only_in_a_readme(world):
     assert "grown boxes: 0" in file_it(world)
     (stream / "readme.md").write_text("---\nkind: collection\n---\n\n**Grown from:** [[runtime]]\n", encoding="utf-8")
     world.creates.clear()
-    assert "grown boxes: 1 (worklog)" in file_it(world)
+    assert "grown boxes: 1 (work/worklog)" in file_it(world)
 
 
 def test_a_grown_from_line_names_the_root_ledger_by_its_readme_key_or_its_box(world):
     # `codescout box check` tells an agent to write the root ledger's readme key,
     # `[[runtime-runtime]]`; a line written before names `[[runtime]]`, the box readme.
     for name, cited in (("notes", "runtime-runtime"), ("logs", "runtime"), ("other", "runtime-other")):
-        folder = world.root / "docs" / "trackers" / "ledgers" / name
+        folder = world.root / BOXES / "work" / name
         folder.mkdir(parents=True)
         (folder / "readme.md").write_text(
             f"---\nkind: collection\n---\n\n**Grown from:** [[{cited}]]\n", encoding="utf-8"
         )
-    assert "grown boxes: 2 (logs, notes)" in file_it(world)
+    assert "grown boxes: 2 (work/logs, work/notes)" in file_it(world)
 
 
 @pytest.mark.parametrize("argv", [["--days", "x"], ["--bogus"], ["--days"]])
@@ -494,21 +493,33 @@ def test_a_db_found_by_fallback_is_named_as_read_and_chosen_by_fallback(world, m
 
 def test_a_run_outside_the_root_ledger_refuses_to_file_and_a_dry_run_still_prints(world, capsys):
     # The key-less `codescout box measure` is a root verb: no box variables, and nothing it files
-    # would be committed. Only `codescout box runtime measure` files the entry.
+    # would be committed. Only `codescout box runtime/runtime measure` files the entry.
     def no_box():
         raise world.CodescoutError("CODESCOUT_BOX_KEY is not set")
 
     world.box.key = no_box
+    world.box.dir = no_box
+    entry(world, "2026-11-10-a", log=["2026-11-10 open created codescout:s1"])
     db = empty_db(world)
     code = world.verb.run(["--db", str(db)], now=NOW)
     out = capsys.readouterr().out
     assert code == 2
     assert out.startswith(REFUSAL + "not run as a verb of the root ledger"), out
-    assert "codescout box runtime measure" in out, out
+    assert "codescout box runtime/runtime measure" in out, out
     assert world.creates == []
+    # The dry run reads the root ledger at its place in the layout, docs/boxes/runtime/runtime.
     code = world.verb.run(["--dry-run", "--db", str(db)], now=NOW)
+    out = capsys.readouterr().out
     assert code == 0
+    assert "2026-W46: opened 1, closed 0, net open 1" in out, out
     assert world.creates == []
+
+
+def test_the_entry_names_the_box_layout_and_the_address_it_runs_under(world):
+    body = file_it(world)
+    assert body.startswith("Filed by `codescout box runtime/runtime measure --db "), body
+    assert "`docs/boxes/<box>/<collection>/readme.md`" in body, body
+    assert "docs/trackers" not in body, body
 
 
 def test_a_collection_named_runtime_in_another_box_is_not_the_root_ledger(world, capsys):

@@ -15,8 +15,9 @@ from pathlib import Path
 import pytest
 
 VERB_PATH = Path(__file__).resolve().parent.parent / "file.py"
-REPO = Path(__file__).resolve().parents[5]
-assert (REPO / "Cargo.toml").is_file(), f"{REPO} is not the repository root (no Cargo.toml)"
+# The repository root: the nearest folder above this test that holds `Cargo.toml`, at any depth.
+REPO = next((p for p in Path(__file__).resolve().parents if (p / "Cargo.toml").is_file()), None)
+assert REPO is not None, f"no folder above {__file__} holds Cargo.toml"
 HELPER_PATH = REPO / "src" / "cli" / "py" / "codescout.py"
 ROOT = "/home/dev/checkout"
 BOX_DIR = "docs/trackers/ledgers/albert-feedback"
