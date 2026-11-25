@@ -5,15 +5,16 @@ title: The legibility scan measures only language-agnostic defects; name_collisi
 anchors:
 - src/legibility/mod.rs#Defect sha256:1eeca5af8f2d6c2c6f85e24d24951dc6476cc19e8b04acd861e2247c04f921ed
 - src/legibility/mod.rs#index_lane sha256:b4083afa3894b2dde65c549cb4c12692039516d2d827bf9aee89b976142e6cfc
-- src/legibility/mod.rs#tests/index_lane_does_not_flag_name_collisions sha256:09c9cd7118d39a3f14be2054c7643c29bf83dd82666cd4aaa4eceb7fd9c9e7bf
+- src/legibility/mod.rs#tests/index_lane_does_not_flag_name_collisions sha256:8f0d229fdc58fde67a6ebd0cf8c0ef11fe85914f86fe5d5912f381b15bcd7f24
 confidence: high
 created: 2026-11-23
 entry_kind: decision
 log:
 - '2026-11-23 accepted created codescout:85b4e250-2773-4d70-a678-6ed309250f04'
 - '2026-11-23 accepted confirmed codescout:85b4e250-2773-4d70-a678-6ed309250f04'
+- '2026-11-25 accepted confirmed codescout:e92f6828-30de-424b-8042-683a37e13e68'
 source: migrated from docs/adrs/2026-06-13-drop-name-collision-defect.md on 2026-11-23
-status_since: 2026-11-23
+status_since: 2026-11-25
 ---
 
 **Decision:** The index lane of the legibility engine emits only defects that the tree-sitter AST measures the same way in every language, `over_budget_body` and `un_mappable_file`; the `name_collision` defect (one `name_path` that resolves to more than one symbol in a file) is removed.
@@ -44,3 +45,5 @@ status_since: 2026-11-23
 ## Reaffirmed
 
 2026-11-23: The anchored code changed only in a comment or a message that cited a moved `docs/adrs/` path; commit 595199368 repointed that citation to the adr box. The decision, and the code it rests on, are unchanged; the anchors are re-hashed.
+
+2026-11-25: The anchored code changed only in a comment or message that cites this decision: the citation moved from docs/trackers/ledgers/adr/ to docs/boxes/knowledge/adr/ in the box migration (a15dcd567). The decision holds.

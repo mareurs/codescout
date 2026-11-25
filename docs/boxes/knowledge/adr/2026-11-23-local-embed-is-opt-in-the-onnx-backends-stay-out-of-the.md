@@ -3,7 +3,7 @@ kind: entry
 status: accepted
 title: 'local-embed is opt-in: the ONNX backends stay out of the default feature set'
 anchors:
-- tests/feature_lanes.rs#the_onnx_backends_are_opt_in_not_default sha256:569a62a79547b32287629d89701abaa126ec3c912d5053f69887dcfefac57c6f
+- tests/feature_lanes.rs#the_onnx_backends_are_opt_in_not_default sha256:251150b95f95d2e2227703527f61846294f378ad08064528d9d0ac2b392d9afd
 - src/config/project.rs#default_embed_model sha256:0f2fe7045a988e2d53a400275a2904b763f51c895b0242246db36417f8469e6e
 - src/retrieval/client.rs#RetrievalClient/build_embedder sha256:9a4f37ee11bbc17cfdcd801804dba55b863a9e5b4f3ec16235f71ef9b232e363
 confidence: high
@@ -12,8 +12,9 @@ entry_kind: decision
 log:
 - '2026-11-23 accepted created codescout:85b4e250-2773-4d70-a678-6ed309250f04'
 - '2026-11-23 accepted confirmed codescout:85b4e250-2773-4d70-a678-6ed309250f04'
+- '2026-11-25 accepted confirmed codescout:e92f6828-30de-424b-8042-683a37e13e68'
 source: migrated from docs/adrs/2026-11-08-local-embed-is-opt-in.md on 2026-11-23
-status_since: 2026-11-23
+status_since: 2026-11-25
 ---
 
 **Decision:** The ONNX backends are opt-in: `local-embed` (and its runtime-loaded twin `local-embed-dynamic`, mutually exclusive with it) is not in the default feature set; `default_embed_model()` stays `local:AllMiniLML6V2Q`, so a default build with no embedding endpoint configured fails at index time with a recoverable error whose hint names both ways out.
@@ -47,3 +48,5 @@ status_since: 2026-11-23
 ## Reaffirmed
 
 2026-11-23: The anchored code changed only in a comment or a message that cited a moved `docs/adrs/` path; commit 595199368 repointed that citation to the adr box. The decision, and the code it rests on, are unchanged; the anchors are re-hashed.
+
+2026-11-25: The anchored code changed only in a comment or message that cites this decision: the citation moved from docs/trackers/ledgers/adr/ to docs/boxes/knowledge/adr/ in the box migration (a15dcd567). The decision holds.

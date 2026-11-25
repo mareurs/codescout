@@ -3,7 +3,7 @@ kind: entry
 status: accepted
 title: 'One measure of the delivered response: outside core, an inline gate measures the response as it is delivered'
 anchors:
-- src/tools/core/response_fit.rs sha256:e96c6aaf2644a7a28f5c4f0a429a4672e2e9185b3b17313f7d6694c45b944ca7
+- src/tools/core/response_fit.rs sha256:0c8992c458ed75b3fb06796913bb63db842a504b0eb80cd3fdc3553d720b9166
 - src/tools/core/types.rs#delivered_len sha256:d495210b71c444312e853bdb50fc845fe927988b710dcffe7e8b6d3b9877c714
 - tests/inline_gates.rs#every_length_gate_outside_core_names_its_unit sha256:b39b2ddab52b670b680ba1df10d4439cff208352bf1fbac563ced2fc0633d661
 confidence: high
@@ -12,8 +12,9 @@ entry_kind: decision
 log:
 - '2026-11-23 accepted created codescout:85b4e250-2773-4d70-a678-6ed309250f04'
 - '2026-11-23 accepted confirmed codescout:85b4e250-2773-4d70-a678-6ed309250f04'
+- '2026-11-25 accepted confirmed codescout:e92f6828-30de-424b-8042-683a37e13e68'
 source: migrated from docs/adrs/2026-10-07-one-measure-of-the-delivered-response.md on 2026-11-23
-status_since: 2026-11-23
+status_since: 2026-11-25
 ---
 
 **Decision:** One module, `src/tools/core/response_fit.rs`, owns "the response as delivered": code outside `core` decides inline or buffered only with `response_fits` (the serialized, as-delivered response is within the limit), `response_room` (the limit less the delivered length of the widest skeleton) or `body_alone_overflows` (a one-direction shortcut: a raw body alone over the limit proves the response is over); the text predicate `exceeds_inline_limit` is private to `core` in production, so a raw-body gate outside `core` does not compile, and each production use of the length form `exceeds_inline_limit_len` outside `core` carries a `// inline-gate:` annotation naming its unit.
@@ -51,3 +52,5 @@ status_since: 2026-11-23
 ## Reaffirmed
 
 2026-11-23: The anchored code changed only in a comment or a message that cited a moved `docs/adrs/` path; commit 595199368 repointed that citation to the adr box. The decision, and the code it rests on, are unchanged; the anchors are re-hashed.
+
+2026-11-25: The anchored code changed only in a comment or message that cites this decision: the citation moved from docs/trackers/ledgers/adr/ to docs/boxes/knowledge/adr/ in the box migration (a15dcd567). The decision holds.

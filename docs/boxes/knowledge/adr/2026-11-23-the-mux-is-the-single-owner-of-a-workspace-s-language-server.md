@@ -6,15 +6,16 @@ anchors:
 - src/lsp/manager.rs#reap_orphan_index_holder sha256:d2f0f62a336851f43b00c3dfa93e70244878e0ea78c2d862670c804136176a0c
 - src/lsp/mux/process.rs#run sha256:cd555ad9d24649ef36784b6cebcf9db697f40c514f1c7daa3f0657e701bd62d7
 - src/lsp/mux/process.rs#kill_process_group sha256:0cf660f7a3faa4468e7bb32c0bde19b7e2e7c830259934c47e647f8d748ebdb9
-- src/lsp/manager.rs#LspManager/get_or_start sha256:55cf3e55c29a49165cf92be31ce96171a89bc04b7469251d1af3e1d156169ed4
+- src/lsp/manager.rs#LspManager/get_or_start sha256:59e7053bae55a80ce3b526331e29cbe25caaba70533b85a08f0e2d2fb0802628
 confidence: high
 created: 2026-11-23
 entry_kind: decision
 log:
 - '2026-11-23 accepted created codescout:85b4e250-2773-4d70-a678-6ed309250f04'
 - '2026-11-23 accepted confirmed codescout:85b4e250-2773-4d70-a678-6ed309250f04'
+- '2026-11-25 accepted confirmed codescout:e92f6828-30de-424b-8042-683a37e13e68'
 source: migrated from docs/adrs/2026-06-11-mux-single-owner-invariant.md on 2026-11-23
-status_since: 2026-11-23
+status_since: 2026-11-25
 ---
 
 **Decision:** For a multiplexed language server, the per-workspace mux stays the one boundary that owns the server, and the invariant "at most one process holds a workspace's kotlin-lsp RocksDB index, and that process is the live mux" is enforced by three mechanisms, one per failure seam: the mux runs the server in its own process group and kills that group on every exit it can catch; before a new mux is spawned, an orphaned holder of the index lock is reaped; and a failed mux start does not fall back to a direct server, except in a test runner.
@@ -46,3 +47,5 @@ status_since: 2026-11-23
 ## Reaffirmed
 
 2026-11-23: The anchored code changed only in a comment or a message that cited a moved `docs/adrs/` path; commit 595199368 repointed that citation to the adr box. The decision, and the code it rests on, are unchanged; the anchors are re-hashed.
+
+2026-11-25: The anchored code changed only in a comment or message that cites this decision: the citation moved from docs/trackers/ledgers/adr/ to docs/boxes/knowledge/adr/ in the box migration (a15dcd567). The decision holds.
