@@ -41,6 +41,12 @@
 //! move (`git add -A -- <old> <new>`, `git commit -m … -- <old> <new>`; a stream git never tracked
 //! has only `<new>` in both), then the catalog step.
 //!
+//! `git add -A` stages every file git does not ignore, so a stream with a `.hidden/` folder moves
+//! only when git ignores that folder at the archive path ([`prepare_hidden_for`]): `end` adds the
+//! line `.hidden/` to `.gitignore` when it is missing, and says so with the line that commits it;
+//! when git would still see the folder (a `!` line overrides it) the end is refused before anything
+//! moves.
+//!
 //! The box keeps two more folders beside its stream: the copy of its verbs
 //! (`.codescout/box/scripts/<key>`) and the state of their runs (`.codescout/box/state/<key>`). The
 //! end removes both ([`release_folders`]): the verb copy when git holds it with no change below it,
@@ -55,8 +61,10 @@ use anyhow::Result;
 use chrono::NaiveDate;
 use serde_json::json;
 
+use super::files::{prepare_hidden_for, HIDDEN_ADDED};
 use super::names::{SCRIPTS_DIR, STATE_DIR};
 use super::promote::quoted;
+use super::record::commit_line;
 use super::write::{context_of, project_flag, refused, worktree_write_refusal, Refusal};
 use crate::cli::hot_view::Outcome;
 use crate::librarian::catalog::{artifact, events, Catalog};
@@ -65,7 +73,7 @@ use crate::librarian::lifecycle::collection::{
     load_collection_lenient, CollectionLoadError, LoadedCollection,
 };
 use crate::librarian::lifecycle::entry::class_of;
-use crate::librarian::lifecycle::layout::{Lifecycle, ARCHIVE_DIR, TRACKERS_DIR};
+use crate::librarian::lifecycle::layout::{Lifecycle, ARCHIVE_DIR, HIDDEN_DIR, TRACKERS_DIR};
 use crate::librarian::lifecycle::schema::StatusClass;
 use crate::librarian::lifecycle::tree::TreeProblem;
 use crate::librarian::tools::doc_ref::{old_ids, OldIds};
@@ -327,6 +335,8 @@ struct Moved {
     released: Vec<Released>,
     /// The folders of the box that `end` left: path and why.
     left: Vec<String>,
+    /// Whether this end added the line `.hidden/` to `.gitignore`.
+    gitignore: bool,
 }
 
 /// A folder of the box, beside its stream, that `end` removed.
@@ -544,6 +554,20 @@ fn ended(root: &Path, key: &str) -> Result<Moved, Refusal> {
             ),
         });
     }
+    let gitignore = if root.join(&old).join(HIDDEN_DIR).is_dir() {
+        prepare_hidden_for(
+            root,
+            &new,
+            &format!(
+                "the stream `{key}` has local files below .hidden/, which `git add -A` stages \
+                 unless git ignores them"
+            ),
+            "move them to files/<entry-key>/ to commit them, or delete them",
+            "nothing was moved",
+        )?
+    } else {
+        false
+    };
     let mut files = Vec::new();
     files_below(root, &old, &mut files);
     files.sort();
@@ -561,6 +585,7 @@ fn ended(root: &Path, key: &str) -> Result<Moved, Refusal> {
         old_tracked,
         released,
         left,
+        gitignore,
     })
 }
 
@@ -671,14 +696,14 @@ fn derived_answer(
     kept: &Result<Vec<KeptFile>, String>,
 ) -> Outcome {
     let (add, commit) = commit_lines_of(key, moved);
-    let files = count(moved.files.len(), "file", "files");
+    let files = moved_count(moved);
     let (moved_line, note) = match kept {
-        Ok(k) if k.is_empty() => (format!("{files} moved"), None),
+        Ok(k) if k.is_empty() => (files, None),
         Ok(k) => (
-            format!("{files} moved; {} with typed events", k.len()),
+            format!("{files}; {} with typed events", k.len()),
             Some(TYPED_EVENTS_STEP),
         ),
-        Err(_) => (format!("{files} moved"), Some(TYPED_EVENTS_UNREADABLE)),
+        Err(_) => (files, Some(TYPED_EVENTS_UNREADABLE)),
     };
     let stdout = if json {
         let mut v = json!({
@@ -686,6 +711,7 @@ fn derived_answer(
             "add": add, "commit": commit, "files": moved.files.len(),
         });
         folder_fields(&mut v, moved);
+        gitignore_field(&mut v, key, moved);
         match kept {
             Ok(k) if k.is_empty() => {}
             Ok(k) => {
@@ -703,9 +729,10 @@ fn derived_answer(
         format!("{v}\n")
     } else {
         let mut text = format!(
-            "{}\n{add}\n{commit}\n{moved_line}\n{}",
+            "{}\n{add}\n{commit}\n{moved_line}\n{}{}",
             moved.new,
-            folder_lines(moved)
+            folder_lines(moved),
+            gitignore_lines(key, moved)
         );
         if let Some(note) = note {
             text.push_str(note);
@@ -783,6 +810,42 @@ fn folder_fields(v: &mut serde_json::Value, moved: &Moved) {
     }
 }
 
+/// `N files moved`, with `(M hidden)` when M of them are below `.hidden/`, which the git lines leave.
+fn moved_count(moved: &Moved) -> String {
+    let hidden_dir = format!("{}/{HIDDEN_DIR}/", moved.old);
+    let hidden = moved
+        .files
+        .iter()
+        .filter(|f| f.starts_with(&hidden_dir))
+        .count();
+    let files = count(moved.files.len(), "file", "files");
+    if hidden == 0 {
+        format!("{files} moved")
+    } else {
+        format!("{files} moved ({hidden} hidden)")
+    }
+}
+
+/// The lines of a text answer when this end added the line `.hidden/` to `.gitignore`: what it did
+/// and the line that commits it. Empty when it added nothing.
+fn gitignore_lines(key: &str, moved: &Moved) -> String {
+    if !moved.gitignore {
+        return String::new();
+    }
+    let line = commit_line(key, "ignore", ".hidden/", &[".gitignore"]).unwrap_or_else(|why| why);
+    format!("{HIDDEN_ADDED}\n{line}\n")
+}
+
+/// The same fact in a JSON answer: a `gitignore` object, only when the line was added.
+fn gitignore_field(v: &mut serde_json::Value, key: &str, moved: &Moved) {
+    if moved.gitignore {
+        let line = commit_line(key, "ignore", ".hidden/", &[".gitignore"]);
+        v["gitignore"] = json!({
+            "path": ".gitignore", "note": HIDDEN_ADDED, "commit": line.as_ref().ok(),
+        });
+    }
+}
+
 /// What the catalog needs after the folder moved, as a command and a sentence.
 const CATALOG_STEP: &str = "the catalog rows of the old paths keep their events, links and vectors, and \
      librarian(action=\"reindex\") makes new, empty rows at the new paths: reindex first, then graft each \
@@ -804,17 +867,17 @@ fn answer(
     counts: Option<&Result<CatalogCounts, String>>,
 ) -> Outcome {
     let (add, commit) = commit_lines_of(key, moved);
-    let files = count(moved.files.len(), "file", "files");
+    let files = moved_count(moved);
     let (moved_line, step) = match counts {
         Some(Ok(c)) => (
             format!(
-                "{files} moved; {} have a catalog row, {} of those with events",
+                "{files}; {} have a catalog row, {} of those with events",
                 c.rows, c.with_events
             ),
             CATALOG_STEP,
         ),
-        Some(Err(_)) => (format!("{files} moved"), CATALOG_UNREADABLE),
-        None => (format!("{files} moved"), CATALOG_STEP),
+        Some(Err(_)) => (files, CATALOG_UNREADABLE),
+        None => (files, CATALOG_STEP),
     };
     let stdout = if json {
         let mut v = json!({
@@ -822,6 +885,7 @@ fn answer(
             "add": add, "commit": commit, "files": moved.files.len(), "next": step,
         });
         folder_fields(&mut v, moved);
+        gitignore_field(&mut v, key, moved);
         match counts {
             Some(Ok(c)) => {
                 v["catalog_rows"] = json!(c.rows);
@@ -840,9 +904,10 @@ fn answer(
         format!("{v}\n")
     } else {
         format!(
-            "{}\n{add}\n{commit}\n{moved_line}\n{}{step}\n",
+            "{}\n{add}\n{commit}\n{moved_line}\n{}{}{step}\n",
             moved.new,
-            folder_lines(moved)
+            folder_lines(moved),
+            gitignore_lines(key, moved)
         )
     };
     Outcome { code: 0, stdout }
@@ -1523,6 +1588,99 @@ mod tests {
         assert_eq!(git(r.path(), &["status", "--porcelain"]), "");
     }
 
+    /// A stream whose `.hidden/` git would see after the move (a `!` line overrides the line `.hidden/`)
+    /// is refused before anything moves: the printed `git add -A` would stage the local files.
+    #[test]
+    fn end_refuses_when_git_would_see_the_hidden_folder_and_moves_nothing() {
+        let r = Repo::new();
+        r.write(".gitignore", ".hidden/\n");
+        r.write("docs/.gitignore", "!.hidden/\n");
+        stream(&r, "s", "");
+        let k = "2026-11-17-one";
+        entry(&r, "s", k, "done");
+        r.write(&format!("{}/.hidden/{k}/diary.txt", stream_dir("s")), "D");
+        let out = end_in(r.path(), "s", false, None);
+        assert_eq!(out.code, 2, "{out:?}");
+        assert!(out.stdout.starts_with("NOT DONE — "), "{out:?}");
+        assert!(
+            out.stdout.contains("docs/.gitignore") && out.stdout.contains("nothing was moved"),
+            "names the override: {out:?}"
+        );
+        assert!(
+            old_exists(&r, "s") && !archived_exists(&r, "s"),
+            "nothing moved"
+        );
+    }
+
+    /// A stream with hand-placed local files and no line `.hidden/` in `.gitignore`: `end` adds the
+    /// line, says so with its own commit line, and the printed lines of the move stage no hidden file.
+    #[test]
+    fn end_adds_the_hidden_line_and_its_lines_never_stage_a_hidden_file() {
+        let r = Repo::new();
+        stream(&r, "s", "");
+        let k = "2026-11-17-one";
+        entry(&r, "s", k, "done");
+        r.write(&format!("{}/files/{k}/a.py", stream_dir("s")), "A");
+        git(r.path(), &["add", "-A"]);
+        git(r.path(), &["commit", "-q", "-m", "first"]);
+        r.write(&format!("{}/.hidden/{k}/diary.txt", stream_dir("s")), "D");
+        r.write(&format!("{}/.hidden/loose.txt", stream_dir("s")), "L");
+        let out = end_in(r.path(), "s", false, None);
+        assert_eq!(out.code, 0, "{out:?}");
+        assert!(
+            std::fs::read_to_string(r.path().join(".gitignore"))
+                .unwrap()
+                .lines()
+                .any(|l| l == ".hidden/"),
+            "the line is added"
+        );
+        assert!(
+            out.stdout.contains(super::super::files::HIDDEN_ADDED),
+            "{out:?}"
+        );
+        assert!(
+            out.stdout.lines().any(|l| l
+                == "git add -- .gitignore && git commit -m 'docs(trackers): s: ignore .hidden/' -- .gitignore"),
+            "{out:?}"
+        );
+        assert!(out.stdout.contains("5 files moved (2 hidden)"), "{out:?}");
+        let lines: Vec<&str> = out.stdout.lines().collect();
+        let ran = std::process::Command::new("sh")
+            .current_dir(r.path())
+            .args(["-c", lines[1]])
+            .output()
+            .unwrap();
+        assert!(ran.status.success(), "{}: {ran:?}", lines[1]);
+        let staged = git(r.path(), &["diff", "--cached", "--name-only"]);
+        assert!(!staged.contains(".hidden"), "{staged}");
+        assert!(
+            staged.contains(&format!("{}/files/{k}/a.py", archive_dir("s"))),
+            "{staged}"
+        );
+    }
+
+    /// The count of an end names the hidden files among the files moved, which its git lines leave.
+    #[test]
+    fn end_counts_the_hidden_files_it_moved_apart() {
+        let r = Repo::new();
+        r.write(".gitignore", ".hidden/\n");
+        stream(&r, "s", "");
+        let k = "2026-11-17-one";
+        entry(&r, "s", k, "done");
+        r.write(&format!("{}/.hidden/{k}/b.pdf", stream_dir("s")), "B");
+        let out = end_in(r.path(), "s", false, None);
+        assert_eq!(out.code, 0, "{out:?}");
+        assert!(
+            out.stdout.lines().any(|l| l == "3 files moved (1 hidden)"),
+            "{out:?}"
+        );
+        assert!(!out.stdout.contains(".gitignore"), "{out:?}");
+        let plain = Repo::new();
+        stream(&plain, "s", "");
+        let out = end_in(plain.path(), "s", false, None);
+        assert!(out.stdout.lines().any(|l| l == "1 file moved"), "{out:?}");
+    }
+
     #[test]
     fn the_root_view_lists_a_stream_with_all_entries_terminal_as_can_end_and_leaves_out_an_empty_one(
     ) {
@@ -1868,6 +2026,7 @@ mod tests {
             old_tracked: false,
             released: Vec::new(),
             left: Vec::new(),
+            gitignore: false,
         };
         let counts = catalog_counts(&cat, root, &moved).unwrap();
         assert_eq!((counts.rows, counts.with_events), (2, 1), "{counts:?}");
@@ -1925,6 +2084,7 @@ mod tests {
             old_tracked: false,
             released: Vec::new(),
             left: Vec::new(),
+            gitignore: false,
         };
         assert_eq!(
             catalog_counts(&cat, root, &moved).unwrap().rows,
@@ -2427,6 +2587,7 @@ mod tests {
                     old_tracked: true,
                     released: Vec::new(),
                     left: Vec::new(),
+                    gitignore: false,
                 };
                 let counts = catalog_counts(&ctx.catalog.lock(), &root, &moved);
                 let before = answer(json, "s", &moved, Some(&counts));

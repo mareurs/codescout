@@ -539,6 +539,7 @@ fn hidden_ready(
             source.key
         ),
         &format!("move them to files/{}/ to commit them", source.key),
+        "nothing is filed",
     )
 }
 

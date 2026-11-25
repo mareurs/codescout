@@ -367,16 +367,19 @@ pub(super) fn prepare_hidden(root: &Path, collection_dir: &str) -> Result<bool, 
         collection_dir,
         "`--hidden` keeps a file out of git",
         "attach without --hidden to commit the file",
+        "nothing is filed",
     )
 }
 
-/// [`prepare_hidden`] for a verb whose refusal starts with `keeps` (why the folder must be ignored)
-/// and whose remedy offers `instead` (the way that needs no ignored folder).
+/// [`prepare_hidden`] for a verb whose refusal starts with `keeps` (why the folder must be ignored),
+/// whose remedy offers `instead` (the way that needs no ignored folder) and which ends with
+/// `nothing` (what the refusal left undone: `nothing is filed`).
 pub(super) fn prepare_hidden_for(
     root: &Path,
     collection_dir: &str,
     keeps: &str,
     instead: &str,
+    nothing: &str,
 ) -> Result<bool, Refusal> {
     let dir = collection_dir.trim_matches('/');
     let folder = if dir.is_empty() {
@@ -386,7 +389,7 @@ pub(super) fn prepare_hidden_for(
     };
     let appended = ensure_hidden_ignored(root, collection_dir).map_err(|e| Refusal {
         reason: format!(
-            "{keeps}, and the line .hidden/ could not be added to .gitignore: {e}; nothing is filed"
+            "{keeps}, and the line .hidden/ could not be added to .gitignore: {e}; {nothing}"
         ),
         hint: Some(format!("make .gitignore writable, or {instead}")),
     })?;
@@ -404,7 +407,7 @@ pub(super) fn prepare_hidden_for(
         hint.push_str(GITIGNORE_STAYS);
     }
     Err(Refusal {
-        reason: format!("{keeps}, and git would not ignore {folder}: {cause}; nothing is filed"),
+        reason: format!("{keeps}, and git would not ignore {folder}: {cause}; {nothing}"),
         hint: Some(hint),
     })
 }
