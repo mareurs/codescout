@@ -344,7 +344,7 @@ impl Tool for Artifact {
     }
 
     fn description(&self) -> &'static str {
-        "Document catalog: find/get/create/update/move/delete markdown documents (specs, plans, ADRs, trackers, bug files) with YAML frontmatter. Defaults: scope=project; archived/superseded hidden unless the filter names status; kind/status shortcuts AND with filter. A tracker is a kind=tracker document that may carry an augmentation (a persistent prompt); call librarian(tracker_design) before creating one. append_entry assigns the next PREFIX-N id atomically and writes its `## PREFIX-N — title` section into a prose ledger. Codescout writes no augmentation params: append_entry with entry_collection, update_entry and any `params` field are refused; keep records in a box (codescout box <key> add). event_create appends an immutable event (kind inside `event`). An augmentation written with merge=false (the default) is replaced wholesale, so fields you omit silently reset; merge=true patches only what you pass."
+        "Document catalog: find/get/create/update/move/delete markdown documents (specs, plans, ADRs, trackers, bug files) with YAML frontmatter. Defaults: scope=project; archived/superseded hidden unless the filter names status; kind/status shortcuts AND with filter. A tracker is a kind=tracker document that may carry an augmentation (a persistent prompt); call librarian(tracker_design) before creating one. append_entry assigns the next PREFIX-N id atomically and writes its `## PREFIX-N — title` section into a prose ledger. Codescout writes no augmentation params: append_entry with entry_collection, update_entry and any `params` field are refused; keep records in a box (codescout box <key> add). event_create appends an immutable event (kind inside `event`). An augmentation written with merge=false (the default) is replaced, so fields you omit silently reset (the five shape fields; the params and entry_collection the row holds are kept); merge=true patches only what you pass."
     }
     fn description_cap(&self) -> usize {
         1_800
@@ -488,7 +488,7 @@ impl Tool for Artifact {
                         },
                         "params_schema": {
                             "type": "object",
-                            "description": "Optional JSON Schema validating params on every merge. Initial params are also validated."
+                            "description": "Optional JSON Schema the row's params must satisfy, checked on every merge and replace. The params themselves are kept as they are."
                         },
                         "entry_collection": {
                             "type": "string",

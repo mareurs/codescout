@@ -1714,6 +1714,110 @@ mod tests {
         let _ = tmp;
     }
 
+    /// The prose ledger declared where its index block is (`snapshot_anchor`), so a call passing
+    /// `index_row` with no `index_after_line` has its row land at the block's TAIL.
+    ///
+    /// Asserts POSITION (`R-1` before `R-2`, both below the separator), not presence: a row
+    /// spliced under the separator is the wrong end of a newest-last table. Mutation: make
+    /// `RowAnchor::Declared` resolve to the separator line -> `R-2` lands above `R-1`.
+    #[tokio::test]
+    async fn a_declared_snapshot_anchor_places_the_prose_row_at_the_blocks_tail() {
+        let (tmp, work) = repo_with_upstream();
+        let ledger = work.join("ledger.md");
+        std::fs::write(
+            &ledger,
+            "---\nentry_prefix: R\nsnapshot_anchor: '| ID |'\n---\n\n| ID |\n|----|\n| R-1 |\n\n## L\n\n## R-1 — a\n",
+        )
+        .unwrap();
+        let ctx = mk_ctx();
+        seed_prose(&ctx, "1ed0000000000001", &ledger);
+
+        let out = call(
+            &ctx,
+            json!({
+                "id": "1ed0000000000001", "id_prefix": "R",
+                "anchor_heading": "## L", "title": "t", "body": "b",
+                "index_row": "| {id} |"
+            }),
+        )
+        .await
+        .unwrap();
+        assert_eq!(out["id"], "R-2");
+
+        let text = std::fs::read_to_string(&ledger).unwrap();
+        let sep = text.find("|----|").unwrap();
+        let r1 = text.find("| R-1 |").unwrap();
+        let r2 = text.find("| R-2 |").expect("the row must land");
+        assert!(
+            sep < r1 && r1 < r2,
+            "the row lands at the block's tail: {text}"
+        );
+        let _ = tmp;
+    }
+
+    /// An explicit `index_after_line` still wins over the declaration. Mutation: make the
+    /// declaration unconditional -> `R-2` lands below `R-1`.
+    #[tokio::test]
+    async fn an_explicit_after_line_overrides_the_declared_snapshot_anchor() {
+        let (tmp, work) = repo_with_upstream();
+        let ledger = work.join("ledger.md");
+        std::fs::write(
+            &ledger,
+            "---\nentry_prefix: R\nsnapshot_anchor: '| ID |'\n---\n\n| ID |\n|----|\n| R-1 |\n\n## L\n\n## R-1 — a\n",
+        )
+        .unwrap();
+        let ctx = mk_ctx();
+        seed_prose(&ctx, "1ed0000000000002", &ledger);
+
+        call(
+            &ctx,
+            json!({
+                "id": "1ed0000000000002", "id_prefix": "R",
+                "anchor_heading": "## L", "title": "t", "body": "b",
+                "index_row": "| {id} |", "index_after_line": "|----|"
+            }),
+        )
+        .await
+        .unwrap();
+
+        let text = std::fs::read_to_string(&ledger).unwrap();
+        let sep = text.find("|----|").unwrap();
+        let r1 = text.find("| R-1 |").unwrap();
+        let r2 = text.find("| R-2 |").expect("the row must land");
+        assert!(sep < r2 && r2 < r1, "the explicit anchor wins: {text}");
+        let _ = tmp;
+    }
+
+    /// A ledger that declares no `snapshot_anchor` is refused by name when `index_row` comes with
+    /// no `index_after_line`, and the file is left byte-identical. Mutation: guess a placement
+    /// instead of refusing -> the call succeeds and the file changes.
+    #[tokio::test]
+    async fn an_undeclared_snapshot_anchor_refuses_the_prose_row_by_name_and_writes_nothing() {
+        let (tmp, work) = repo_with_upstream();
+        let ledger = work.join("ledger.md");
+        let before = "---\nentry_prefix: R\n---\n\n| ID |\n|----|\n| R-1 |\n\n## L\n\n## R-1 — a\n";
+        std::fs::write(&ledger, before).unwrap();
+        let ctx = mk_ctx();
+        seed_prose(&ctx, "1ed0000000000003", &ledger);
+
+        let err = call(
+            &ctx,
+            json!({
+                "id": "1ed0000000000003", "id_prefix": "R",
+                "anchor_heading": "## L", "title": "t", "body": "b",
+                "index_row": "| {id} |"
+            }),
+        )
+        .await
+        .unwrap_err();
+        assert!(
+            format!("{err}").contains("snapshot_anchor"),
+            "names the missing declaration: {err}"
+        );
+        assert_eq!(std::fs::read_to_string(&ledger).unwrap(), before);
+        let _ = tmp;
+    }
+
     // mutation: never set `out["adopted"]` / `out["next_step"]` on the params path → the first
     // block red.
 
@@ -1811,7 +1915,7 @@ mod tests {
     /// than reporting an incomplete pair. Rationale updated rather than the test
     /// deleted: the contract outlived the rule that motivated it.
     ///
-    /// Pairs with `an_undeclared_anchor_refuses_by_name_and_writes_nothing`, which pins
+    /// Pairs with `an_undeclared_snapshot_anchor_refuses_the_prose_row_by_name_and_writes_nothing`, which pins
     /// the OTHER addressee — that the same refusal also names `snapshot_anchor`. One
     /// test per route, because a message naming only one of the two leaves half the
     /// readers with no next step, and neither assertion reds for the other's deletion.
@@ -2457,15 +2561,13 @@ mod taxonomy_recipes {
         }
         out
     }
-    /// Each recipe shape the scanner must find; a shape it lost is named, one at a time.
+    /// Each recipe shape the scanner must find; a shape it lost is named, one at a time. The params
+    /// shape is not required: no row of the table prescribes a params call.
     fn missing_shapes(recipes: &[Recipe]) -> Vec<&'static str> {
         let has = |want: fn(&Shape) -> bool| recipes.iter().any(|r| want(&r.shape));
         let mut out = Vec::new();
         if !has(|s| matches!(s, Shape::Prose)) {
             out.push("prose");
-        }
-        if !has(|s| matches!(s, Shape::Params { .. })) {
-            out.push("params");
         }
         if !has(|s| matches!(s, Shape::Template)) {
             out.push("template");
@@ -2911,10 +3013,10 @@ mod taxonomy_recipes {
                 collection: "c".into(),
             },
         );
-        assert_eq!(missing_shapes(&[p.clone(), t.clone()]), vec!["params"]);
+        assert!(missing_shapes(&[p.clone(), t.clone()]).is_empty());
         assert_eq!(missing_shapes(&[p, m.clone()]), vec!["template"]);
         assert_eq!(missing_shapes(&[m, t]), vec!["prose"]);
-        assert_eq!(missing_shapes(&[]).len(), 3);
+        assert_eq!(missing_shapes(&[]).len(), 2);
     }
 
     #[test]

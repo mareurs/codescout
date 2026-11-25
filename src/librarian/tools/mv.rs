@@ -2905,9 +2905,8 @@ mod tests {
     ///
     /// `frontmatter::rewrite_frontmatter_normalizing` inserts a frontmatter block when none exists,
     /// so applying it unconditionally would stamp an `id:` onto files that never had
-    /// one — and a stamped id is exactly what subjects a file to the librarian guard
-    /// (BL-33). Archiving `docs/trackers/archive/skill-frictions.md` would silently make it
-    /// unreachable by `edit_file`, the workflow CLAUDE.md documents for it.
+    /// one. A stamp changes what the file asserts about itself, and the catalog row is keyed on
+    /// it, so a file with no `id:` stays without one.
     ///
     /// A file with no `id:` is not asserting anything false. Only a wrong id is repaired.
     #[tokio::test]

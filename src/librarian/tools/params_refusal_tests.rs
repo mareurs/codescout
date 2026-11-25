@@ -357,3 +357,78 @@ async fn a_linked_worktree_params_write_is_refused_and_forks_nothing() {
         }
     }
 }
+
+/// A replace keeps the row's params, so its `params_schema` is checked against THOSE params, on
+/// every arm. Proposition: a schema the kept params satisfy is accepted, one they violate is
+/// refused with the schema text and the row is left as it was. Mutation: validate the derived
+/// arm's replace against `{}` -> the first call is refused on the derived leg (`required: items`).
+#[tokio::test]
+async fn a_replace_checks_its_params_schema_against_the_params_the_row_keeps() {
+    for leg in legs() {
+        if leg.label.contains("linked worktree") {
+            continue;
+        }
+        let ok = call(
+            &leg.ctx,
+            "augment",
+            json!({"id": "tasks", "augment": {"prompt": "p",
+                   "params_schema": {"type": "object", "required": ["items"]}}}),
+        )
+        .await;
+        assert!(ok.is_ok(), "{}: {:#}", leg.label, ok.unwrap_err());
+
+        let err = call(
+            &leg.ctx,
+            "augment",
+            json!({"id": "tasks", "augment": {"prompt": "q",
+                   "params_schema": {"type": "object", "required": ["nope"]}}}),
+        )
+        .await
+        .expect_err(&leg.label);
+        assert!(
+            format!("{err:#}").contains("initial params violate params_schema"),
+            "{}: {err:#}",
+            leg.label
+        );
+        let row = augmentation::get(&leg.ctx.catalog.lock(), &id_at(&leg.root, TASKS))
+            .unwrap()
+            .unwrap();
+        assert_eq!(
+            row.prompt, "p",
+            "{}: the refused replace changed nothing",
+            leg.label
+        );
+        assert_eq!(row.params, PARAMS, "{}", leg.label);
+    }
+}
+
+/// A merge checks a new `params_schema` against the params the row holds. Mutation: skip
+/// `validate_merged_against_schema` in `apply` -> the violating merge succeeds.
+#[tokio::test]
+async fn a_merge_checks_a_new_params_schema_against_the_rows_params() {
+    for leg in legs() {
+        if leg.label.contains("linked worktree") {
+            continue;
+        }
+        let args = |schema: Value| json!({"id": "tasks", "merge": true, "augment": {"params_schema": schema}});
+        let ok = call(
+            &leg.ctx,
+            "augment",
+            args(json!({"type": "object", "required": ["items"]})),
+        )
+        .await;
+        assert!(ok.is_ok(), "{}: {:#}", leg.label, ok.unwrap_err());
+        let err = call(
+            &leg.ctx,
+            "augment",
+            args(json!({"type": "object", "required": ["nope"]})),
+        )
+        .await
+        .expect_err(&leg.label);
+        assert!(
+            format!("{err:#}").contains("merged params violate params_schema"),
+            "{}: {err:#}",
+            leg.label
+        );
+    }
+}

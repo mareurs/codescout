@@ -125,7 +125,8 @@ fn prompt_required() -> anyhow::Error {
 }
 
 /// The refusal of a replace whose `params_schema` the params the row carries (`{}` for a new row)
-/// violate; nothing to check without a schema. Needs no row.
+/// violate; nothing to check without a schema. Takes the kept params as text: a caller with no row
+/// yet passes `None`.
 fn validate_initial_params(schema: Option<&Value>, params: Option<&str>) -> Result<()> {
     let Some(schema) = schema else {
         return Ok(());
@@ -215,7 +216,7 @@ fn parse_args(args: Value) -> Result<Args> {
             e,
             "augment",
             "doc(action=\"augment\") requires 'id'",
-            "e.g. doc(action=\"augment\", id=\"<key>\", augment={prompt: \"...\"}). Get the key from doc(action=\"find\", ...), which shows the id only where a key cannot name the document. Pass merge=true to patch an existing augmentation — merge=false (the default) REPLACES all seven shape fields, silently resetting any you omit.",
+            "e.g. doc(action=\"augment\", id=\"<key>\", augment={prompt: \"...\"}). Get the key from doc(action=\"find\", ...), which shows the id only where a key cannot name the document. Pass merge=true to patch an existing augmentation — merge=false (the default) REPLACES the five shape fields (prompt, params_schema, render_template, append_mode, history_cap), silently resetting any you omit; the params and entry_collection the row holds are kept.",
         )
     })
 }
@@ -293,7 +294,16 @@ async fn call_derived(
         if a.prompt.is_none() {
             return Err(prompt_required());
         }
-        validate_initial_params(a.params_schema.as_ref(), None)?;
+        // The params a replace keeps: those of the row already at the document's path, else `{}`.
+        let kept = {
+            let cat = ctx.catalog.lock();
+            super::old_row::row_id_at(&cat, &target.abs_path)?
+                .map(|row| augmentation::get(&cat, &row))
+                .transpose()?
+                .flatten()
+                .map(|existing| existing.params)
+        };
+        validate_initial_params(a.params_schema.as_ref(), kept.as_deref())?;
     }
     let facts = OldRowFacts::read(ctx, &target.abs_path, &target.rel_path, "repo")?;
     let id = {
@@ -771,7 +781,7 @@ mod tests {
     /// that row. Refused from a linked worktree; no refusal names an absolute path or `reindex`.
     mod derived {
         use super::super::call;
-        use crate::librarian::catalog::augmentation;
+        use crate::librarian::catalog::{artifact, augmentation};
         use crate::librarian::derived::testkit::{linked_worktree, opted_in};
         use crate::librarian::tools::artifact::Artifact;
         use crate::librarian::tools::testfixture::{
@@ -807,14 +817,86 @@ mod tests {
                 .await
         }
 
-        async fn merge(ctx: &ToolContext, id: &str, params: Value) -> anyhow::Result<Value> {
+        async fn merge(ctx: &ToolContext, id: &str, patch: Value) -> anyhow::Result<Value> {
             Artifact
                 .call(
                     ctx,
-                    json!({"action": "augment", "id": id, "merge": true,
-                           "augment": {"params": params}}),
+                    json!({"action": "augment", "id": id, "merge": true, "augment": patch}),
                 )
                 .await
+        }
+
+        /// The row of the tracker `id` as the old catalog holds it: `prompt`, `params` (seeded
+        /// through the library, as no tool writes them) and the collection `items`.
+        fn aug_row(id: &str, prompt: &str, params: &str) -> augmentation::AugmentationRow {
+            augmentation::AugmentationRow {
+                artifact_id: id.into(),
+                prompt: prompt.into(),
+                params: params.into(),
+                last_refreshed_at: None,
+                refresh_count: 0,
+                created_at: "2026-01-01T00:00:00.000Z".into(),
+                updated_at: "2026-01-01T00:00:00.000Z".into(),
+                render_template: None,
+                params_schema: None,
+                append_mode: false,
+                history_cap: None,
+                entry_collection: Some("items".into()),
+                refreshed_at_commit: None,
+            }
+        }
+
+        /// A merge needs an augmentation: the derived arm refuses a document with none naming its
+        /// `rel_path` (and makes none), the old arm refuses by id. Mutation: drop the
+        /// `augmentation::get(..).is_none()` check in `call_derived` or the `found` check in
+        /// `apply` -> the call succeeds or errs with another text.
+        #[tokio::test]
+        async fn a_merge_without_an_augmentation_refuses_on_both_arms() {
+            let (_tmp, root, ctx) = derived(&[(TASKS, &tasks_text(false))]);
+            let err = refusal(merge(&ctx, "tasks", json!({"render_template": "x"})).await);
+            assert!(
+                err.contains(&format!(
+                    "doc(action=\"augment\") on `{TASKS}` needs an augmentation to merge into, and the document has none"
+                )),
+                "{err}"
+            );
+            assert_eq!(read(&root.join(TASKS)), tasks_text(false));
+
+            let text = tasks_text(false);
+            let [not_opted, switch, _worktree] = old_arm_legs(&[(TASKS, &text)]);
+            for leg in [&not_opted, &switch] {
+                let err = refusal(merge(&leg.ctx, "tasks", json!({"render_template": "x"})).await);
+                assert!(
+                    err.contains("no augmentation for artifact"),
+                    "{}: {err}",
+                    leg.label
+                );
+            }
+        }
+
+        /// A merge writes through only the fields it set: when the committed sidecar disagrees with
+        /// the row on one it did not set, the write is refused and says which. Mutation: make
+        /// `Authored::Only` publish every field -> the call succeeds and overwrites the sidecar.
+        #[tokio::test]
+        async fn a_merge_refuses_to_republish_a_shape_field_it_did_not_set() {
+            let (_tmp, root) = opted_in(&[
+                (TASKS, &tasks_text(true)),
+                (SIDECAR, "prompt: Committed.\nentry_collection: items\n"),
+            ]);
+            let ctx = derived_ctx(plain(&root), &[indexed_row(&root, TASKS)]);
+            let id = id_at(&root, TASKS);
+            // The row's prompt differs from the sidecar's, and this call sets only the template.
+            augmentation::upsert(&ctx.catalog.lock(), &aug_row(&id, "Row prompt.", "{}")).unwrap();
+
+            let err = refusal(merge(&ctx, "tasks", json!({"render_template": "x"})).await);
+
+            assert!(err.contains("was NOT republished"), "{err}");
+            assert!(err.contains("prompt"), "names the field: {err}");
+            assert_eq!(
+                read(&root.join(SIDECAR)),
+                "prompt: Committed.\nentry_collection: items\n",
+                "the sidecar is as it was"
+            );
         }
 
         fn refusal(result: anyhow::Result<Value>) -> String {
@@ -872,16 +954,23 @@ mod tests {
                 ("docs/x/dup.md", "# X\n"),
                 ("docs/y/dup.md", "# Y\n"),
             ]);
+            // The tracker holds params that violate the schema the last case replaces it with.
+            artifact::upsert(&ctx.catalog.lock(), &indexed_row(&root, TASKS)).unwrap();
+            augmentation::upsert(
+                &ctx.catalog.lock(),
+                &aug_row(&id_at(&root, TASKS), "Old.", r#"{"n":"x"}"#),
+            )
+            .unwrap();
             let mut texts = vec![
                 refusal(augment(&ctx, "nothing-has-this-key", json!({"prompt": "p"})).await),
                 refusal(augment(&ctx, "dup", json!({"prompt": "p"})).await),
-                refusal(merge(&ctx, "plain", json!({"x": 1})).await),
+                refusal(merge(&ctx, "plain", json!({"render_template": "x"})).await),
                 refusal(augment(&ctx, "tasks", json!({})).await),
                 refusal(
                     augment(
                         &ctx,
                         "tasks",
-                        json!({"prompt": "p", "params": {"n": "x"},
+                        json!({"prompt": "p",
                                "params_schema": {"type": "object",
                                                  "properties": {"n": {"type": "integer"}}}}),
                     )

@@ -10,9 +10,8 @@
 //! The divergence is silent by construction, and the population is the one the guard lets
 //! through on purpose. `librarian_guard` refuses a declared ledger (an `entry_prefix`) and
 //! nothing else; a plain bug file declares none, so it passes — pinned by the guard's
-//! `a_document_with_a_hex_id_and_no_entry_prefix_is_writable`. Measured
-//! 2026-08-30: **4 of 19** live files under `docs/issues/` carry a stamped `id:`, so 15 are
-//! editable and every one of them can desync. See
+//! `a_document_with_a_hex_id_and_no_entry_prefix_is_writable`. A file that
+//! carries a stamped `id:` is editable too, and every editable file can desync. See
 //! `docs/issues/archive/2026-08-29-edit-markdown-frontmatter-desyncs-catalog-status.md` and
 //! `open-issue-work-queue:BL-48`.
 //!

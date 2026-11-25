@@ -64,7 +64,7 @@ but a `filter_warnings.unknown_fields` list, so an empty result can be a misspel
 A tracker is an artifact with `kind: tracker`. A tracker that is a box collection is worked with
 `codescout box <box>/<collection>`; what follows applies to every tracker.
 
-### Reach for augmentation — don't hand-maintain the table
+### Repeating rows live in a box
 <!-- serves: doc.append_entry -->
 
 A tracker with repeating rows keeps its records in a box, not in augmentation params:
@@ -89,7 +89,7 @@ fields you pass (prompt, `params_schema`, `render_template`). `params`, `params_
 Which parts persist where, and which travel to another machine:
 get_guide("librarian-runtime") § *Where catalog state lives*.
 
-### Changing ONE entry — don't hand-build the array
+### Changing ONE entry: in the box
 <!-- serves: doc.update_entry -->
 
 Codescout does not change one entry of a params ledger: `update_entry` is refused. Records
@@ -113,11 +113,11 @@ the refresh in one call. `doc(action="list_stale", threshold_hours=24)` lists wh
 
 ## Body Editing Surfaces
 
-An augmented artifact keeps its body (the narrative) apart from its params (the index).
-Write the body with `patch={body_edits: […]}`, the default for tracker maintenance, or with
-`patch={body: "…"}` for a first body or a deliberate rewrite. `edit_file` refuses a managed
-file on every path (heading grammar, `edits[]`, `insert`, `old_string`/`new_string`,
-`replace_all`) and points back at `doc(action="update")`.
+Write a tracker's body with `patch={body_edits: […]}`, the default for tracker maintenance, or
+with `patch={body: "…"}` for a first body or a deliberate rewrite. `edit_file` refuses a ledger
+(a document that declares an `entry_prefix`) on every path (heading grammar, `edits[]`,
+`insert`, `old_string`/`new_string`, `replace_all`) and points back at `doc(action="update")`;
+any other document is edited directly.
 
 ### Choosing a mode — anti-patterns
 <!-- serves: doc.update -->
@@ -268,11 +268,11 @@ A checkout opts in by committing `/.codescout/derived.db*` in its root `.gitigno
 `update` and `delete` resolve `id` as a key over the derived index and edit the file in the
 session's own checkout; from a linked worktree that is the worktree's file, and nothing
 forks. Their only catalog write keeps an existing row at that path in step. Every `doc` write
-there holds `.codescout/checkout.lock` for the whole call. Typed events, links, `params` and
+there holds `.codescout/checkout.lock` for the whole call. Typed events, links and
 citations keep old rows, made on demand (`append_entry` allocates from the file). A worktree
 write of events, links or citations forks the main checkout's row and `merge_worktree` folds it;
-a worktree refuses `params` (any action), `commit_refresh` and an entry-prefix claim, and in the
-main checkout `update` applies them only to an existing row. Once every checkout of its
+a worktree refuses `commit_refresh` and an entry-prefix claim, and in the main checkout
+`update` applies them only to an existing row. Once every checkout of its
 umbrellas has opted in, `reindex` and `create` make no rows (`create` with `augment` does) and
 doctor lists the row checks under `not_run`. `delete` of a document whose file is gone drops its
 row at that path, and is refused when there is no row there.

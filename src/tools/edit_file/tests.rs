@@ -2922,7 +2922,7 @@ async fn librarian_guard_fires_on_every_edit_file_write_path() {
 /// ledgers, and a stamped `id:` is a control that must pass on both accesses.
 ///
 /// **The `stamped` rows are the discriminators**: delete them and what remains is satisfied
-/// by a guard that refuses everything. They are the only rows that tell a guard keyed on
+/// by a guard that also refuses a stamped `id:` (the `plain` rows pass it, the `ledger` rows refuse). They are the only rows that tell a guard keyed on
 /// `entry_prefix` from one that also reads the stamp.
 ///
 /// The `assert_ne!` on the allowed rows is not decoration: without it an allowed row is

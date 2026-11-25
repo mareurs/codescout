@@ -449,7 +449,7 @@ impl CodeScoutServer {
             if let Some(lib_ctx) =
                 crate::librarian::try_build_runtime_with(lsp.clone(), &env.librarian).await
             {
-                // The write-side twin: a direct frontmatter edit moves catalog-indexed
+                // The catalog frontmatter sync: a direct frontmatter edit moves catalog-indexed
                 // columns, and nothing else brings the row back into step. BL-48.
                 crate::librarian::install_catalog_frontmatter_sync(&lib_ctx);
                 let adapters = crate::librarian::adapters_for(lib_ctx);
@@ -17382,7 +17382,7 @@ mod guide_hint_tests {
         .await;
         let guide = guide_blocks(&out).join("");
         assert!(
-            guide.contains("don't hand-maintain the table"),
+            guide.contains("keeps its records in a box"),
             "expected the append_entry section, got: {}",
             guide.chars().take(400).collect::<String>()
         );
@@ -17555,7 +17555,7 @@ mod guide_hint_tests {
         assert!(
             guide_blocks(&out)
                 .join("")
-                .contains("don't hand-maintain the table")
+                .contains("keeps its records in a box")
                 && !content_carries_guide_body(&out, "tracker-conventions"),
             "the first append_entry after the create falls through to the librarian, got: {}",
             render_content(&out)
