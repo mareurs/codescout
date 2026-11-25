@@ -564,7 +564,8 @@ fn hidden_in_a_worktree(key: &str, source_key: &str, to: &str, wt: &LinkedWorktr
 }
 
 /// The writes of [`steps`], once everything that can refuse first was checked: file the target, move
-/// the files of the entry beside it and point the links of its body at them, then close the source.
+/// the files of the entry beside it and point the links of every filed entry at them, then close the
+/// source.
 async fn deliver(
     door: &dyn DocDoor,
     key: &str,
@@ -575,8 +576,8 @@ async fn deliver(
 ) -> Result<Done, Refusal> {
     let root = door.root();
     let mut notes = Vec::new();
-    // The title and the body the target was filed with, to point its links at the moved files.
-    let mut filed: Option<(String, String)> = None;
+    // The entries filed in the target box: the new entry, then the children of a split body.
+    let mut filed: Vec<Filed> = Vec::new();
     let placed = match &args.target {
         Target::File(path) => Placed::File(file_target(root, path)?),
         Target::Box(to) => {
@@ -612,20 +613,30 @@ async fn deliver(
                     (created, retitled)
                 }
             };
-            filed = Some((used, body.clone()));
-            // `abs_path` (the old catalog) or the git-root-relative `rel_path` (the derived path
-            // of an opted-in checkout, E4c-2): `created_path` reads either.
-            let abs = crate::memory::intent::boxes::created_path(root, &created);
-            let abs = abs.as_str();
-            let rel = Path::new(abs)
-                .strip_prefix(root)
-                .map(crate::util::fs::to_forward_slash)
-                .unwrap_or_else(|_| abs.to_string());
+            let rel = rel_of(root, &created);
             let name = rel.rsplit('/').next().unwrap_or(&rel);
             let target_key = created["key"].as_str().map_or_else(
                 || name.strip_suffix(".md").unwrap_or(name).to_string(),
                 str::to_string,
             );
+            filed.push(Filed {
+                title: used,
+                key: target_key.clone(),
+                rel: rel.clone(),
+            });
+            for child in created["children"].as_array().into_iter().flatten() {
+                let path = child["path"].as_str().unwrap_or_default();
+                let at = if Path::new(path).is_absolute() {
+                    json!({ "abs_path": path })
+                } else {
+                    json!({ "rel_path": path })
+                };
+                filed.push(Filed {
+                    title: child["title"].as_str().unwrap_or_default().to_string(),
+                    key: child["key"].as_str().unwrap_or_default().to_string(),
+                    rel: rel_of(root, &at),
+                });
+            }
             Placed::Entry {
                 box_key: to.clone(),
                 key: target_key,
@@ -637,17 +648,14 @@ async fn deliver(
         Placed::Entry { key, .. } => format!("**Promoted to:** [[{key}]]"),
         Placed::File(path) => format!("**Promoted to:** {path}"),
     };
-    let (mut moved, mut stale) = (Vec::new(), None);
+    let (mut moved, mut stale) = (Vec::new(), Vec::new());
     let mut stay = Vec::new();
-    match (&placed, filed) {
-        (
-            Placed::Entry {
-                box_key,
-                key: target_key,
-                rel,
-            },
-            Some((title, body)),
-        ) if !files.is_empty() => {
+    match &placed {
+        Placed::Entry {
+            box_key,
+            key: target_key,
+            rel,
+        } if !files.is_empty() => {
             moved = move_entry_files(
                 root,
                 parent_of(&source.rel),
@@ -655,23 +663,26 @@ async fn deliver(
                 parent_of(rel),
                 target_key,
             )
-            .map_err(|e| files_failed(key, &source, &line, &placed, &e.to_string()))?;
-            let pointed = rewrite_file_links(&body, &source.key, target_key);
-            if !moved.is_empty() && pointed != body {
-                let change = |b: &str| Ok(rewrite_file_links(b, &source.key, target_key));
-                if let Err(e) = box_rewrite(door, box_key, &title, change).await {
-                    let why = format!(
-                        "the links of {target_key} still name files/{old}/ and .hidden/{old}/ ({}); \
-                         edit them to name files/{target_key}/ and .hidden/{target_key}/",
-                        refusal_of(e).reason,
-                        old = source.key
-                    );
-                    notes.push(why.clone());
-                    stale = Some(why);
+            .map_err(|e| {
+                let failed = FailedMove {
+                    placed: &placed,
+                    filed: &filed,
+                    files: &files,
+                };
+                files_failed(root, key, &source, &line, &failed, &e.to_string())
+            })?;
+            if !moved.is_empty() {
+                for entry in &filed {
+                    if let Some(why) =
+                        point_links(door, root, box_key, entry, &source.key, target_key).await
+                    {
+                        notes.push(why.clone());
+                        stale.push(why);
+                    }
                 }
             }
         }
-        (Placed::File(_), _) => stay = files,
+        Placed::File(_) => stay = files,
         _ => {}
     }
     box_close_with(door, key, &source.title, PROMOTED, Some(&line))
@@ -688,8 +699,8 @@ async fn deliver(
                     ));
                 }
             }
-            if let Some(stale) = &stale {
-                r.reason.push_str(&format!("; {stale}"));
+            for why in &stale {
+                r.reason.push_str(&format!("; {why}"));
             }
             r
         })?;
@@ -706,6 +717,54 @@ async fn deliver(
         gitignore,
         notes,
     })
+}
+
+/// An entry a promotion filed in the target box: the new entry, or a child of a body split under
+/// the box's `entry_cap`.
+struct Filed {
+    title: String,
+    key: String,
+    /// Repo-relative.
+    rel: String,
+}
+
+/// The file a `doc(create)` answer (or a child of one) names, relative to `root`: its `abs_path`
+/// (the old catalog) or its git-root-relative `rel_path` (the derived path of an opted-in checkout,
+/// E4c-2), which `created_path` reads either way.
+fn rel_of(root: &Path, created: &Value) -> String {
+    let abs = crate::memory::intent::boxes::created_path(root, created);
+    Path::new(&abs)
+        .strip_prefix(root)
+        .map(crate::util::fs::to_forward_slash)
+        .unwrap_or(abs)
+}
+
+/// Point the links of the filed `entry` of the box `box_key` at the files of `new_key`
+/// ([`rewrite_file_links`], through the door). An entry whose file holds no link of `old_key` is
+/// not written. A failed write is said in the note it returns.
+async fn point_links(
+    door: &dyn DocDoor,
+    root: &Path,
+    box_key: &str,
+    entry: &Filed,
+    old_key: &str,
+    new_key: &str,
+) -> Option<String> {
+    if std::fs::read_to_string(root.join(&entry.rel))
+        .is_ok_and(|text| rewrite_file_links(&text, old_key, new_key) == text)
+    {
+        return None;
+    }
+    let change = |b: &str| Ok(rewrite_file_links(b, old_key, new_key));
+    let e = box_rewrite(door, box_key, &entry.title, change)
+        .await
+        .err()?;
+    Some(format!(
+        "the links of {} still name files/{old_key}/ and .hidden/{old_key}/ ({}); edit them to \
+         name files/{new_key}/ and .hidden/{new_key}/",
+        entry.key,
+        refusal_of(e).reason
+    ))
 }
 
 /// Whether the repo-relative `rel` lies below the `.hidden/` folder of the box folder `dir`.
@@ -763,32 +822,126 @@ fn committed_paths(root: &Path, moved: &[(String, String)], dir: &str) -> Vec<St
     paths
 }
 
-/// The refusal for files that could not move after the target was written: the target entry exists,
-/// the source is not closed, and the hint names the way on, ending with the command that closes the
-/// source ([`close_failed`] for the close itself).
-fn files_failed(key: &str, source: &Source, line: &str, target: &Placed, why: &str) -> Refusal {
+/// What [`files_failed`] reads of a move that failed after the target was filed.
+struct FailedMove<'a> {
+    placed: &'a Placed,
+    /// The entries filed in the target box, whose links still name the old key.
+    filed: &'a [Filed],
+    /// The files of the source before the move.
+    files: &'a [EntryFile],
+}
+
+/// The refusal for files that could not move after the target was written: the target entry
+/// exists and the source is not closed. The reason says which folders moved already (a move that
+/// failed partway) or that the source box is unchanged; the hint is the whole way on: the folders
+/// still to move, one `edit` per line of a filed entry that links the old folders, the command that
+/// closes the source, and the line that commits the promotion, which names the committed files at
+/// their new paths and never a local one ([`close_failed`] for the close itself).
+fn files_failed(
+    root: &Path,
+    key: &str,
+    source: &Source,
+    line: &str,
+    failed: &FailedMove<'_>,
+    why: &str,
+) -> Refusal {
     let Placed::Entry {
         box_key,
-        key: target_key,
+        key: new,
         rel,
-    } = target
+    } = failed.placed
     else {
         return Refusal::new(why);
     };
-    let (from, to) = (parent_of(&source.rel), parent_of(rel));
+    let (from, to, old) = (parent_of(&source.rel), parent_of(rel), source.key.as_str());
+    let left = entry_files(root, from, old);
+    let folder = |dir: &str, hidden: bool, k: &str| {
+        format!("{dir}/{}/{k}/", if hidden { HIDDEN_DIR } else { FILES_DIR })
+    };
+    let had = |hidden: bool| failed.files.iter().any(|f| f.hidden == hidden);
+    let is_left = |hidden: bool| left.iter().any(|f| f.hidden == hidden);
+    let moved: Vec<String> = [false, true]
+        .into_iter()
+        .filter(|h| had(*h) && !is_left(*h))
+        .map(|h| folder(to, h, new))
+        .collect();
+    let to_move: Vec<String> = [false, true]
+        .into_iter()
+        .filter(|h| is_left(*h))
+        .map(|h| format!("{} to {}", folder(from, h, old), folder(to, h, new)))
+        .collect();
+    let state = if moved.is_empty() {
+        format!("box `{key}` is unchanged")
+    } else {
+        format!(
+            "{} moved already, and box `{key}` is not closed",
+            moved.join(" and ")
+        )
+    };
+    let mut hint = Vec::new();
+    if !to_move.is_empty() {
+        hint.push(format!(
+            "clear the cause above, then move {}",
+            to_move.join(" and ")
+        ));
+    }
+    let edits: Vec<String> = failed
+        .filed
+        .iter()
+        .flat_map(|entry| {
+            let text = std::fs::read_to_string(root.join(&entry.rel)).unwrap_or_default();
+            text.lines()
+                .filter_map(|l| {
+                    let pointed = rewrite_file_links(l, old, new);
+                    (pointed != l).then(|| {
+                        format!(
+                            "codescout box {} edit {} --old {} --new {}",
+                            quoted(box_key),
+                            quoted(&entry.key),
+                            quoted(l),
+                            quoted(&pointed)
+                        )
+                    })
+                })
+                .collect::<Vec<_>>()
+        })
+        .collect();
+    if !edits.is_empty() {
+        hint.push("point the links of the new entry at them:".to_string());
+        hint.extend(edits);
+    }
+    hint.push("close the source:".to_string());
+    hint.push(close_command(key, &source.key, line));
+    let pairs: Vec<(String, String)> = failed
+        .files
+        .iter()
+        .filter(|f| !f.hidden)
+        .map(|f| {
+            (
+                format!("{from}/{}", f.rel),
+                format!("{to}/{}", rewrite_file_links(&f.rel, old, new)),
+            )
+        })
+        .collect();
+    let committed = committed_paths(root, &pairs, to);
+    let mut paths = vec![source.rel.as_str()];
+    paths.extend(failed.filed.iter().map(|e| e.rel.as_str()));
+    paths.extend(committed.iter().map(String::as_str));
+    match commit_line(key, "promote", old, &paths) {
+        Ok(git) => {
+            hint.push(
+                "commit the promotion with this line, in place of the one close prints:".into(),
+            );
+            hint.push(git);
+        }
+        Err(why) => hint.push(format!("no commit line: {why}")),
+    }
     Refusal {
         reason: format!(
-            "the entry {target_key} was filed in box `{box_key}` ({rel}), but the files of {} could \
-             not move: {why}; box `{key}` is unchanged",
-            source.key
+            "the entry {new} was filed in box `{box_key}` ({rel}), but the files of {old} could not \
+             move: {why}; {state}"
         ),
-        hint: Some(format!(
-            "move the file the reason names out of the way, move {from}/files/{old}/ to \
-             {to}/files/{target_key}/ and {from}/.hidden/{old}/ to {to}/.hidden/{target_key}/, \
-             then finish by hand:\n{}",
-            close_command(key, &source.key, line),
-            old = source.key
-        )),
+        hint: Some(hint.join("\n")),
     }
 }
 
@@ -927,6 +1080,8 @@ mod tests {
         /// Refuse a `create` whose title has no `(from` in it, with the refusal `doc` gives for a
         /// key that exists.
         collide_plain: bool,
+        /// Fail an `update` whose new body holds this text.
+        fail_body: Option<String>,
     }
 
     impl PromoteDoor {
@@ -936,6 +1091,7 @@ mod tests {
                 calls: Mutex::new(Vec::new()),
                 fail_update: false,
                 collide_plain: false,
+                fail_body: None,
             }
         }
 
@@ -985,6 +1141,14 @@ mod tests {
                     return Ok(json!({"id": id, "body": PromoteDoor::split(&text).1}));
                 }
                 Some("update") => {
+                    let failing = self.fail_body.as_deref().is_some_and(|text| {
+                        input["patch"]["body"]
+                            .as_str()
+                            .is_some_and(|body| body.contains(text))
+                    });
+                    if failing {
+                        anyhow::bail!("the entry file is locked");
+                    }
                     if self.fail_update {
                         anyhow::bail!("the librarian database is locked");
                     }
@@ -1042,7 +1206,7 @@ mod tests {
             )
             .unwrap();
             Ok(json!({
-                "id": "x",
+                "id": crate::librarian::ids::artifact_id_from_abs(&abs),
                 "abs_path": crate::util::fs::to_forward_slash(&abs),
                 "key": key,
                 "collection": collection,
@@ -2186,28 +2350,80 @@ mod tests {
     async fn promote_onto_a_folder_with_other_bytes_moves_no_file_and_names_the_way_on() {
         let r = boxes();
         with_files(&r, &["a.py"], &[]);
-        r.write(&format!("{T_DIR}/files/{NEW_KEY}/a.py"), "other");
+        git(r.path(), &["add", "-A"]);
+        git(r.path(), &["commit", "-q", "-m", "first"]);
+        let orphan = format!("{T_DIR}/files/{NEW_KEY}/a.py");
+        r.write(&orphan, "other");
         let before = text_of(&r, SRC);
         let door = PromoteDoor::new(&r);
         let out = run(&door, "s", &["cache", "--to", "t"], "", false).await;
         assert_eq!(out.code, 2, "{out:?}");
         assert!(
-            out.stdout.contains(&format!(
-                "{T_DIR}/files/{NEW_KEY}/a.py exists and holds other bytes"
-            )),
+            out.stdout
+                .contains(&format!("{orphan} exists and holds other bytes")),
             "{out:?}"
         );
+        assert!(out.stdout.contains("box `s` is unchanged"), "{out:?}");
         assert_eq!(text_of(&r, SRC), before, "the source is not closed");
         assert_eq!(
             text_of(&r, &format!("{S_DIR}/files/{SRC_KEY}/a.py")),
             "a.py"
         );
-        assert_eq!(
-            text_of(&r, &format!("{T_DIR}/files/{NEW_KEY}/a.py")),
-            "other"
+        assert_eq!(text_of(&r, &orphan), "other");
+        // The hint is the whole way on: the folder to move, the edit that points the links of the
+        // new entry at it, the close, and the line that commits the promotion.
+        assert!(
+            out.stdout.contains(&format!(
+                "move {S_DIR}/files/{SRC_KEY}/ to {T_DIR}/files/{NEW_KEY}/"
+            )),
+            "{out:?}"
         );
-        let args = printed_args(&out.stdout, "codescout box s close");
-        assert_eq!(args[..3], ["s", "close", SRC_KEY]);
+        let edit = printed_args(&out.stdout, "codescout box t edit");
+        assert_eq!(edit[..4], ["t", "edit", NEW_KEY, "--old"], "{edit:?}");
+        assert_eq!(edit[5], "--new", "{edit:?}");
+        assert_eq!(
+            edit[6],
+            rewrite_file_links(&edit[4], SRC_KEY, NEW_KEY),
+            "{edit:?}"
+        );
+        assert!(
+            edit[6].contains(&format!("files/{NEW_KEY}/a.py")),
+            "{edit:?}"
+        );
+        let close = printed_args(&out.stdout, "codescout box s close");
+        assert_eq!(close[..3], ["s", "close", SRC_KEY]);
+        let git_lines: Vec<&str> = out
+            .stdout
+            .lines()
+            .filter(|l| l.starts_with("git "))
+            .collect();
+        let (old_a, new_a) = (format!("{S_DIR}/files/{SRC_KEY}/a.py"), orphan.clone());
+        assert_eq!(git_lines.len(), 1, "{out:?}");
+        assert!(
+            git_lines[0].starts_with(&format!("git add -- {SRC} {TGT} {old_a} {new_a} && ")),
+            "{out:?}"
+        );
+        // Followed as printed, the hint leaves nothing undone.
+        std::fs::remove_dir_all(r.path().join(format!("{T_DIR}/files/{NEW_KEY}"))).unwrap();
+        std::fs::rename(
+            r.path().join(format!("{S_DIR}/files/{SRC_KEY}")),
+            r.path().join(format!("{T_DIR}/files/{NEW_KEY}")),
+        )
+        .unwrap();
+        let good = PromoteDoor::new(&r);
+        crate::memory::intent::boxes::box_edit(&good, "t", "Cache policy", &edit[4], &edit[6])
+            .await
+            .unwrap();
+        let closed = close_through(&good, "s", &close[2..], "", false).await;
+        assert_eq!(closed.code, 0, "{closed:?}");
+        run_git_lines(r.path(), git_lines[0]);
+        let target = text_of(&r, TGT);
+        assert!(
+            target.contains(&format!("files/{NEW_KEY}/a.py")),
+            "{target}"
+        );
+        assert!(!target.contains(&format!("files/{SRC_KEY}/")), "{target}");
+        assert_eq!(git(r.path(), &["status", "--porcelain"]), "");
         // The same bytes are no conflict.
         let r = boxes();
         with_files(&r, &["a.py"], &[]);
@@ -2217,6 +2433,122 @@ mod tests {
         assert_eq!(out.code, 0, "{out:?}");
         assert!(!r.path().join(format!("{S_DIR}/files/{SRC_KEY}")).exists());
         assert!(out.stdout.contains("(1 committed file)"), "{out:?}");
+    }
+
+    /// A move that fails after one folder moved says which moved and which is left, and the hint
+    /// names only the folder that is left.
+    #[cfg(unix)]
+    #[tokio::test]
+    async fn a_move_that_fails_partway_names_what_moved_and_what_is_left() {
+        use std::os::unix::fs::PermissionsExt;
+        let r = boxes();
+        r.write(".gitignore", ".hidden/\n");
+        with_files(&r, &["a.py"], &["b.pdf"]);
+        let locked = r.path().join(format!("{T_DIR}/.hidden"));
+        std::fs::create_dir_all(&locked).unwrap();
+        std::fs::set_permissions(&locked, std::fs::Permissions::from_mode(0o555)).unwrap();
+        if std::fs::create_dir(locked.join("probe")).is_ok() {
+            std::fs::remove_dir(locked.join("probe")).unwrap();
+            std::fs::set_permissions(&locked, std::fs::Permissions::from_mode(0o755)).unwrap();
+            return; // running as root: the permission does not stop the move
+        }
+        let door = PromoteDoor::new(&r);
+        let out = run(&door, "s", &["cache", "--to", "t"], "", false).await;
+        std::fs::set_permissions(&locked, std::fs::Permissions::from_mode(0o755)).unwrap();
+        assert_eq!(out.code, 2, "{out:?}");
+        assert!(
+            out.stdout.contains(&format!(
+                "{T_DIR}/files/{NEW_KEY}/ moved already, and box `s` is not closed"
+            )),
+            "{out:?}"
+        );
+        assert!(!out.stdout.contains("is unchanged"), "{out:?}");
+        assert!(
+            out.stdout.contains(&format!(
+                "move {S_DIR}/.hidden/{SRC_KEY}/ to {T_DIR}/.hidden/{NEW_KEY}/"
+            )),
+            "{out:?}"
+        );
+        assert!(
+            !out.stdout.contains(&format!("move {S_DIR}/files/")),
+            "the moved folder is not named again: {out:?}"
+        );
+        assert_eq!(
+            text_of(&r, &format!("{T_DIR}/files/{NEW_KEY}/a.py")),
+            "a.py"
+        );
+        assert_eq!(
+            text_of(&r, &format!("{S_DIR}/.hidden/{SRC_KEY}/b.pdf")),
+            "b.pdf"
+        );
+        for line in out.stdout.lines().filter(|l| l.starts_with("git ")) {
+            assert!(!line.contains(".hidden"), "{line}");
+        }
+    }
+
+    /// A target box that splits the body under its `entry_cap` files the parts as child entries:
+    /// the links of every part follow the files, which go to the folder of the index key.
+    #[tokio::test]
+    async fn promote_into_a_box_that_splits_the_body_points_the_links_of_every_part() {
+        let split_box = |r: &Repo| {
+            r.write(
+                "docs/trackers/ledgers/c/readme.md",
+                "---\ntitle: c\nentry_kinds: [lesson]\nstatuses: {open: open, done: terminal}\ninitial_status: open\nentry_cap: 200\n---\nThe readme body.\n",
+            );
+            r.write(".gitignore", ".hidden/\n");
+            r.write(
+                SRC,
+                &format!(
+                    "---\nentry_kind: finding\ntitle: Cache policy\nstatus: open\nstatus_since: 2026-11-05\ncreated: 2026-11-05\n---\nCache everything.\n\n## Part one\n\nThe first part links files/{SRC_KEY}/a.py and says a little more to have a length.\n\n## Part two\n\nThe second part links [scan](.hidden/{SRC_KEY}/b.pdf) and a little more text.\n"
+                ),
+            );
+            r.write(&format!("{S_DIR}/files/{SRC_KEY}/a.py"), "a.py");
+            r.write(&format!("{S_DIR}/.hidden/{SRC_KEY}/b.pdf"), "b.pdf");
+        };
+        let c_dir = "docs/trackers/ledgers/c";
+        let parts = ["2026-11-22-part-one", "2026-11-22-part-two"];
+        let r = boxes();
+        split_box(&r);
+        let door = PromoteDoor::new(&r);
+        let out = run(&door, "s", &["cache", "--to", "c"], "", false).await;
+        assert_eq!(out.code, 0, "{out:?}");
+        assert_eq!(
+            text_of(&r, &format!("{c_dir}/files/{NEW_KEY}/a.py")),
+            "a.py"
+        );
+        assert_eq!(
+            text_of(&r, &format!("{c_dir}/.hidden/{NEW_KEY}/b.pdf")),
+            "b.pdf"
+        );
+        let one = text_of(&r, &format!("{c_dir}/{}.md", parts[0]));
+        let two = text_of(&r, &format!("{c_dir}/{}.md", parts[1]));
+        assert!(one.contains(&format!("files/{NEW_KEY}/a.py")), "{one}");
+        assert!(two.contains(&format!(".hidden/{NEW_KEY}/b.pdf")), "{two}");
+        for name in [NEW_KEY, parts[0], parts[1]] {
+            let text = text_of(&r, &format!("{c_dir}/{name}.md"));
+            assert!(
+                !text.contains(&format!("files/{SRC_KEY}/"))
+                    && !text.contains(&format!(".hidden/{SRC_KEY}/")),
+                "{name}: {text}"
+            );
+        }
+        // A rewrite that fails on one part is named in a note, and the others are rewritten.
+        let r = boxes();
+        split_box(&r);
+        let mut door = PromoteDoor::new(&r);
+        door.fail_body = Some(format!(".hidden/{NEW_KEY}/b.pdf"));
+        let out = run(&door, "s", &["cache", "--to", "c"], "", false).await;
+        assert_eq!(out.code, 0, "{out:?}");
+        let note = out
+            .stdout
+            .lines()
+            .find(|l| l.starts_with("note: ") && l.contains(parts[1]))
+            .unwrap_or_else(|| panic!("no note names {}: {}", parts[1], out.stdout));
+        assert!(note.contains("still name"), "{note}");
+        assert!(text_of(&r, &format!("{c_dir}/{}.md", parts[0]))
+            .contains(&format!("files/{NEW_KEY}/a.py")));
+        assert!(text_of(&r, &format!("{c_dir}/{}.md", parts[1]))
+            .contains(&format!(".hidden/{SRC_KEY}/b.pdf")));
     }
 
     #[tokio::test]
