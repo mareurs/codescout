@@ -1,5 +1,5 @@
 ---
-id: '49dcc2fa7fec2e8a'
+id: fadbd8361e2eccea
 kind: tracker
 status: draft
 title: Friction deep dive 2026-10 — every error group, where the pain is

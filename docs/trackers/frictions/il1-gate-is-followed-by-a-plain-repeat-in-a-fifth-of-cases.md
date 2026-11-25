@@ -38,7 +38,7 @@ The gate is healthy by the project's own test: the median calls-to-recovery is 1
 
 ## Related
 
-`docs/trackers/friction-deep-dive-2026-10.md` (the `il1` diagnosis).
+`docs/research/2026-10-26-friction-deep-dive.md` (the `il1` diagnosis).
 
 ## Idea — checked 2026-11-12, already in the code
 

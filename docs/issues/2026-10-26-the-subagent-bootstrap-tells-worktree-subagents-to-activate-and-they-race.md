@@ -81,7 +81,7 @@ Brief each subagent explicitly to pin `workspace="<abs worktree>"` on every call
 
 ## Resume
 
-Found by the 2026-10 friction deep dive (`docs/trackers/friction-deep-dive-2026-10.md`, groups G3 and G4). Cite the fix as `claude-plugins:codescout-companion/hooks/subagent-guidance.mjs`.
+Found by the 2026-10 friction deep dive (`docs/research/2026-10-26-friction-deep-dive.md`, groups G3 and G4). Cite the fix as `claude-plugins:codescout-companion/hooks/subagent-guidance.mjs`.
 
 The code, the release and the installs are done. Parts 1 and 2 are in `claude-plugins:968f7b9`. On 2026-11-01 all four profiles' `installed_plugins.json` record `1.20.26` with an `installPath` under their own cache, and `plugin.json` in the source says `1.20.26`. The installed `1.20.26` copy in `~/.claude-stef` carries both changes: `subagent-guidance.mjs` has 3 `workspace=` lines and `worktree-write-guard.mjs` has 1 `tool_input.workspace` read.
 
