@@ -988,7 +988,7 @@ tool), **not** tool-selection mistakes, so they are deliberately NOT T-N observa
 resolved by **repair-and-continue** (auto-correct the deterministic mistake + attach an advisory
 note) rather than a `server_instructions` edit, because the correction note is self-describing at
 the moment of the mistake. See ADR
-`docs/trackers/ledgers/adr/2026-11-23-a-tool-repairs-an-input-with-one-correct-reading-runs-it-and.md`. Rule of thumb: a
+`docs/boxes/knowledge/adr/2026-11-23-a-tool-repairs-an-input-with-one-correct-reading-runs-it-and.md`. Rule of thumb: a
 *deterministic* input mistake is a repair candidate; only a genuine
 tool-*selection* gap is a prompt candidate.
 

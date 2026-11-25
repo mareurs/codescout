@@ -15,7 +15,7 @@ owner: marius
 related:
 - docs/issues/archive/2026-10-05-run-command-json-stdout-overflow-has-no-working-json-path-recovery.md
 - docs/issues/archive/2026-10-05-run-command-test-envelope-failures-field-has-no-byte-bound.md
-- docs/trackers/ledgers/adr/2026-11-23-a-result-keeps-the-one-handle-its-tool-gave-it-an-oversized.md
+- docs/boxes/knowledge/adr/2026-11-23-a-result-keeps-the-one-handle-its-tool-gave-it-an-oversized.md
 severity: medium
 unverified: 'Not fixed, and not all reached by a probe through a real tool (section Still open): the interactive run_command arm is ungated; a huge custom dangerous pattern echoed in the pending-ack reason can still reach @tool_*; buffer_truncated is shed, not bounded; JobState::Failed text is unclipped; the Text render of a memory read is never measured; the memory path-clip step is reached only by a direct test; the reserved _cut_fields key would strip a tool''s own field of that name; a real file path in next longer than about 4 KB; a jobs race in run_command::call. The per-fix mutation counts in Evidence were reported by the fixing agents; the first memory ones were also run by the owner session. The libtest compaction boundary is a standing design limit. Gate green on 5a7a54ec, lean re-run on the landed tip 2ee8514c; nothing is pushed by this session.'
 ---
@@ -77,7 +77,7 @@ Third round, the residue this record listed as not fixed (all measured through t
 - The `path`, `json_path` and `breadcrumb` echoes are bounded in escaped bytes by a new cap, `INPUT_ECHO_CLIP` (300; probe row `read_file.input_echo_bytes`): a 6 KB YAML key had produced 12,287 bytes with two handles: `bcb02dd8`, `60e26d68`.
 - A heading echo quoted inside another string now costs at most its 200-byte clip as delivered (it cost 396 bytes for `"`). The multi-heading oversized error, found on the way, echoed every heading whole: 72,413 bytes for three 12 KB headings, now 1,568 to 1,589: `352587c0`, `25561143`, `e659e4c1`.
 
-Fourth round, from a survey of every site that adds a key after a gate decided (22 sites: 9 counted, 13 harmless overshoot, 3 dangerous; `docs/trackers/ledgers/adr/2026-11-23-one-measure-of-the-delivered-response-outside-core-an-inline.md`):
+Fourth round, from a survey of every site that adds a key after a gate decided (22 sites: 9 counted, 13 harmless overshoot, 3 dangerous; `docs/boxes/knowledge/adr/2026-11-23-one-measure-of-the-delivered-response-outside-core-an-inline.md`):
 
 - `memory` section reads: the `file_id` fallback arm was never measured and was about 87 bytes wider than the inline candidate it replaced, so a missing-section name of 9,950 bytes gave a 10,092-byte arm with two handles (653 breaches across seven classes and both layouts). The arm is now built with every key and measured, the `missing` echo is clipped (300 escaped bytes a name, at most 40 kept, the rest counted in `missing_names_omitted`), `missing` is dropped and counted if the arm still does not fit, and `extra` is applied once before the measure. The Text render also hid `missing` from the caller entirely; it now shows `sections not found: [...]`: `bc696175`, `cea82b1c`, `8706dabb`.
 - `run_command`: `jobs` carried every background job's full command with no bound, and the pending-ack, timeout and background shapes had no gate, so three 4 KB jobs gave 12,592 to 12,896 bytes under `@tool_*` and the `@ack_*` handle (or the `timed_out` status) was visible only inside that buffer (493,027 bytes with 20 `\x01` jobs). `jobs` lists at most 8 jobs, each command clipped to 300 escaped bytes, with a count and a route that shows an omitted job; every shape is measured in `RunCommand::call` and sheds envelope keys in a fixed order (`buffer_truncated`, `jobs`, `timeout_hint`) when still over, never its own status key. The largest delivered response in the sweeps is 3,771 bytes: `d3e293cc`, `4d8d7680`.
@@ -156,11 +156,11 @@ For a wide single line in a `@cmd_*` buffer, `grep -o 'TEXT.\{0,200\}' @cmd_X` o
 
 ## Resume
 
-The recurrence came from per-tool size measures, not from one bad line. Every review of this work found new siblings, so the sweep is not a proof that none remain. The structural follow-up is Phase A of `docs/trackers/ledgers/adr/2026-11-23-one-measure-of-the-delivered-response-outside-core-an-inline.md`, which landed on 2026-10-07: one module measures the delivered response, the text predicate is private to `core`, and `tests/inline_gates.rs` fails an unannotated length-form gate. It closes the unit root (a raw body measured, an escaped response returned). It does NOT close the late-key root: a key added after a gate decided is still each tool's job, and only Phases B (a backstop for `file_id` envelopes) and C (one carrier for late keys) address it. Both are undecided and recorded in the ADR. Promote the class to its own cluster: three bug records now carry it.
+The recurrence came from per-tool size measures, not from one bad line. Every review of this work found new siblings, so the sweep is not a proof that none remain. The structural follow-up is Phase A of `docs/boxes/knowledge/adr/2026-11-23-one-measure-of-the-delivered-response-outside-core-an-inline.md`, which landed on 2026-10-07: one module measures the delivered response, the text predicate is private to `core`, and `tests/inline_gates.rs` fails an unannotated length-form gate. It closes the unit root (a raw body measured, an escaped response returned). It does NOT close the late-key root: a key added after a gate decided is still each tool's job, and only Phases B (a backstop for `file_id` envelopes) and C (one carrier for late keys) address it. Both are undecided and recorded in the ADR. Promote the class to its own cluster: three bug records now carry it.
 
 ## References
 
-- `docs/trackers/ledgers/adr/2026-11-23-a-result-keeps-the-one-handle-its-tool-gave-it-an-oversized.md`
+- `docs/boxes/knowledge/adr/2026-11-23-a-result-keeps-the-one-handle-its-tool-gave-it-an-oversized.md`
 - `docs/issues/archive/2026-10-05-run-command-json-stdout-overflow-has-no-working-json-path-recovery.md`
 - `docs/issues/archive/2026-10-05-run-command-test-envelope-failures-field-has-no-byte-bound.md`
-- `docs/trackers/ledgers/adr/2026-11-23-a-read-keeps-the-handle-it-reads-and-one-real-file-has-one.md` (the follow-on: a read of a buffer keeps its handle; one real file has one handle)
+- `docs/boxes/knowledge/adr/2026-11-23-a-read-keeps-the-handle-it-reads-and-one-real-file-has-one.md` (the follow-on: a read of a buffer keeps its handle; one real file has one handle)

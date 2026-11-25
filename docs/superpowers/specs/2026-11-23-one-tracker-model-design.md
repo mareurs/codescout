@@ -22,7 +22,7 @@ Operator rulings, 2026-11-23: "drop flat-trackers entirely and have folders for 
 - **Simplicity.** Today an agent must learn two models: flat trackers through `doc` (`append_entry`, `entry_prefix`, high-water marks, prefix ownership) and boxes through `codescout box`. After this change it learns one.
 - **Natural for an agent.** A folder with a readme and one file per record is the shape of `docs/issues/` and of most repositories.
 - **Known patterns.** Files, folders and git merges replace server-allocated counters.
-- **Token economy.** The first `append_entry` on a flat tracker ships 12,928 B of guide text (measured in `docs/trackers/ledgers/bugs/2026-11-22-tracker-conventions-sections-that-a-write-needs-are-declared.md`). A box readme is read anyway, and `codescout box help` is one card.
+- **Token economy.** The first `append_entry` on a flat tracker ships 12,928 B of guide text (measured in `docs/boxes/quality/bugs/2026-11-22-tracker-conventions-sections-that-a-write-needs-are-declared.md`). A box readme is read anyway, and `codescout box help` is one card.
 - **Few turns.** No id allocation step and no guide that must be read before a write.
 
 What it costs: the migration of every flat tracker, once. Old `PREFIX-N` tokens stay as headings inside migrated entries (parent § Legacy tokens), so old text keeps a second citation form that nobody writes new.

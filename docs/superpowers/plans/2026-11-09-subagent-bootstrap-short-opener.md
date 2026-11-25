@@ -142,7 +142,7 @@ git commit -m "feat(census): count the subagent short opener as its own form (bu
 ### Task 3: Gate and record
 
 **Files:**
-- Modify: `docs/trackers/ledgers/bugs/2026-11-22-guide-topics-are-atomic-nodes-in-a-graph-nobody-modelled-63.md` (new section via `doc(update, body_edits)`)
+- Modify: `docs/boxes/quality/bugs/2026-11-22-guide-topics-are-atomic-nodes-in-a-graph-nobody-modelled-63.md` (new section via `doc(update, body_edits)`)
 - Modify: `docs/trackers/context-injection-session-log.md` F-20 status (via `doc(update)`)
 
 - [ ] **Step 1: Run the gate**

@@ -340,7 +340,7 @@ deletion and survives rewording.
 
 - `scripts/file-provenance.py:599-608` (floor), `:617-620` (the sibling harmonisation and its
   stated reason), `:623-640` (UNKNOWN), `:642-647` (the branch that prints the window).
-- `docs/trackers/ledgers/adr/2026-11-23-a-negative-result-names-the-scope-it-examined-and-stays.md` — a zero owes its scope. This one
+- `docs/boxes/knowledge/adr/2026-11-23-a-negative-result-names-the-scope-it-examined-and-stays.md` — a zero owes its scope. This one
   names the scope *word* and withholds the scope *value*, on the branch where the value is the
   answer.
 - `docs/trackers/issue-clusters/IC-24-value-correct-in-a-frame-its-name-does-not-state.md`

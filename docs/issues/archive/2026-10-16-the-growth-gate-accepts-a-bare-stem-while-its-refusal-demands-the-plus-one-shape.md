@@ -136,7 +136,7 @@ the code does.
 Fixed by replacement, not by tightening. `CHECK 3` no longer reads the class's `**Members:**` line at all. It
 reads the staged bug file's own `## Class fit` section and requires at least 40 letters or digits
 under it, outside a code fence. The ADR
-`docs/trackers/ledgers/adr/2026-11-23-the-reasoning-for-a-class-member-lives-in-the-member-s-own.md` records the
+`docs/boxes/knowledge/adr/2026-11-23-the-reasoning-for-a-class-member-lives-in-the-member-s-own.md` records the
 decision. The substring test is gone, so the gap between the refusal text and the check is gone with it:
 the text now asks for a section, and the check tests for a section.
 

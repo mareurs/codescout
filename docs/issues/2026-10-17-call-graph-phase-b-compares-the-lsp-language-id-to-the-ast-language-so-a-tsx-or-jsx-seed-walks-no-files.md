@@ -84,4 +84,4 @@ N/A once fixed. Two choices for the human to confirm: the family grouping above 
 - `src/ast/mod.rs:65-75`
 - `src/lsp/servers/mod.rs:191-198`
 - `src/fs/mod.rs` (`get_lsp_client`)
-- `docs/trackers/ledgers/adr/2026-11-23-a-negative-result-names-the-scope-it-examined-and-stays.md`
+- `docs/boxes/knowledge/adr/2026-11-23-a-negative-result-names-the-scope-it-examined-and-stays.md`

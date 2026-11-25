@@ -19,7 +19,7 @@ title: 'Bugs box, phase 1: the built-in issues template, the D2 fix-anchor check
 
 ## Global Constraints
 
-- Template name `issues`; the box key in this repository is `bugs`; the box path is `docs/trackers/ledgers/bugs/` (`box new` fixes the path).
+- Template name `issues`; the box key in this repository is `bugs`; the box path is `docs/boxes/quality/bugs/` (`box new` fixes the path).
 - Statuses: `open`, `taken`, `investigating`, `zombie` are class `open`; `fixed`, `mitigated`, `wontfix`, `superseded` are class `terminal`. `initial_status: open`. No `deferred` status, because it needs `revisit_by`.
 - Fields: `severity` (enum `low`, `medium`, `high`), `claimed_by`, `unverified`, `no_fix_commit`, `last_observed` (scalars), `related` (list). `commit: new-entries`, `key_style: dated`, `hot_cap: 12`, `stale_after: 30d` (as `frictions`).
 - No `Class fit` section and no `cluster/` tag anywhere in the template.
@@ -81,7 +81,7 @@ fn the_issues_fields_are_the_six_of_the_spec()
 //   fields["severity"]["values"] == ["low","medium","high"]
 fn door_input_of_issues_makes_the_bugs_box_path()
 //   door_input(&issues, &NewArgs{key:Some("bugs"), title:"Bugs", owner:None, exit_when:None})
-//   -> key "bugs", rel_path "docs/trackers/ledgers/bugs/readme.md", extra["template"] == "issues"
+//   -> key "bugs", rel_path "docs/boxes/quality/bugs/readme.md", extra["template"] == "issues"
 ```
 
 - [ ] **Step 2: Run them and see them fail.**
@@ -153,7 +153,7 @@ The body is `# {title}` and then these parts, each short, with `## Entry templat
 - [ ] **Step 1: Write the failing tests** in `doctor.rs`. First update the six existing `closing_advisory(...)` calls to the new signature with `Path::new("docs/issues/2026-11-22-x.md")` as the second argument; they must still pass in Step 4. Then add:
 
 ```rust
-const BOX_ENTRY_PATH: &str = "/r/docs/trackers/ledgers/bugs/2026-11-22-x.md";
+const BOX_ENTRY_PATH: &str = "/r/docs/boxes/quality/bugs/2026-11-22-x.md";
 fn box_entry(entry_kind: &str, status: &str, extra: &str) -> String {
     format!("---\nkind: entry\nentry_kind: {entry_kind}\nstatus: {status}\n{extra}---\n\nBody.\n")
 }
@@ -174,7 +174,7 @@ fn a_box_entry_archive_is_refused_without_the_pair_and_passes_with_it()
 //   refuse_unanchored_archive("entry","fixed", no_pair,"move") is Err and its text contains "no fix anchor";
 //   with a SHA only -> Err containing "patch-id"; with the pair -> Ok; with no_fix_commit: "x" in frontmatter -> Ok
 fn the_archive_folder_of_a_box_is_an_archive_dir()
-//   in_archive_dir(Path::new("/r/docs/trackers/ledgers/bugs/archive/x.md")) is true
+//   in_archive_dir(Path::new("/r/docs/boxes/quality/bugs/x.md")) is true
 ```
 
 In `src/prompts/mod.rs` add `box_template_issues_states_the_fix_anchor_grammar_doctor_enforces`: it reads `include_str!("../cli/boxes/templates/issues.md")` and asserts the four tokens, with the same failure text as the existing test but naming the template file.
@@ -205,11 +205,11 @@ In `src/prompts/mod.rs` add `box_template_issues_states_the_fix_anchor_grammar_d
 
 **Interfaces:**
 - Consumes: `codescout.doc.find_iter(**filters)`; the module constants `OPEN_BUG_STATUSES = ["open", "taken", "investigating"]` and `NOT_ENTRIES = {"readme.md"}`; the fake `Doc.find_iter` in each test file.
-- Produces: in each script, a constant `BUGS_BOX_DIR = "docs/trackers/ledgers/bugs/"` and a function `open_box_bugs()` returning the rows of that folder whose `status` is in `OPEN_BUG_STATUSES` and whose file name is not in `NOT_ENTRIES`. `candidates()` offers legacy bugs, box bugs and frictions together, capped as before.
+- Produces: in each script, a constant `BUGS_BOX_DIR = "docs/boxes/quality/bugs/"` and a function `open_box_bugs()` returning the rows of that folder whose `status` is in `OPEN_BUG_STATUSES` and whose file name is not in `NOT_ENTRIES`. `candidates()` offers legacy bugs, box bugs and frictions together, capped as before.
 
 The lookup is by `rel_path` and the status is filtered in Python, because the catalog has no `entry_kind` column and a combined `rel_path` plus `status` filter is not checked.
 
-- [ ] **Step 1: Write the failing tests.** In each test file extend the fake `Doc.find_iter` with a `bugs_box_rows` list returned when `"docs/trackers/ledgers/bugs/"` is in `json.dumps(filters)`. Add `test_candidates_include_open_box_bugs` (a legacy bug and a box bug share words with the title; both appear in the output; the box one is cited by its path), `test_candidates_leave_out_terminal_box_bugs_and_the_box_readme` (a `fixed` box row and a `readme.md` row do not appear), and a cap test (four matching rows from the three sources give at most `MAX_CANDIDATES`).
+- [ ] **Step 1: Write the failing tests.** In each test file extend the fake `Doc.find_iter` with a `bugs_box_rows` list returned when `"docs/boxes/quality/bugs/"` is in `json.dumps(filters)`. Add `test_candidates_include_open_box_bugs` (a legacy bug and a box bug share words with the title; both appear in the output; the box one is cited by its path), `test_candidates_leave_out_terminal_box_bugs_and_the_box_readme` (a `fixed` box row and a `readme.md` row do not appear), and a cap test (four matching rows from the three sources give at most `MAX_CANDIDATES`).
 
 - [ ] **Step 2: Run them and see them fail.**
   Run: `python3 -m pytest tests/test_box_frictions_note.py tests/test_box_albert_feedback_file.py -q` (use the runner of the gate's Python lane if it differs: `./scripts/gate.sh`, first step).

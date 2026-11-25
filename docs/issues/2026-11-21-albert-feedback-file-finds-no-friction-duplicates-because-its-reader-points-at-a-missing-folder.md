@@ -19,11 +19,11 @@ unverified: 'CLEARED 2026-11-21. Was: the verb was not run end to end; the fix w
 
 ## Summary
 
-`codescout box albert-feedback file` searches the frictions for duplicates under `docs/trackers/ledgers/frictions/` (`FRICTIONS_DIR`, `.codescout/scripts/albert-feedback/file.py:27`). That folder does not exist. The 16 friction records and their evidence files are still in `docs/trackers/frictions/`, because the migration that would move them has not run. So the verb returns no friction candidates and reports no error.
+`codescout box albert-feedback file` searches the frictions for duplicates under `docs/boxes/quality/frictions/` (`FRICTIONS_DIR`, `.codescout/scripts/albert-feedback/file.py:27`). That folder does not exist. The 16 friction records and their evidence files are still in `docs/trackers/frictions/`, because the migration that would move them has not run. So the verb returns no friction candidates and reports no error.
 
 ## Class fit
 
-The selector `rel_path contains docs/trackers/ledgers/frictions/` is narrower than the population it names, which is every friction record. It runs to completion and returns a well-formed empty candidate list. Nothing marks the excluded records, so a zero reads as "no duplicate" rather than "not looked at". It differs from the other members because the selector was correct for a planned future layout and became wrong only because the migration that creates that layout is blocked.
+The selector `rel_path contains docs/boxes/quality/frictions/` is narrower than the population it names, which is every friction record. It runs to completion and returns a well-formed empty candidate list. Nothing marks the excluded records, so a zero reads as "no duplicate" rather than "not looked at". It differs from the other members because the selector was correct for a planned future layout and became wrong only because the migration that creates that layout is blocked.
 
 ## Symptom (Effect)
 
@@ -34,11 +34,11 @@ An agent that files a friction through `codescout box albert-feedback file` gets
 Read-only, through the same selector the verb uses (`codescout.doc.find_iter(filter={"rel_path": {"contains": FRICTIONS_DIR}})`), run on 2026-11-21:
 
 ```
-codescout call doc '{"action":"find","filter":{"rel_path":{"contains":"docs/trackers/ledgers/frictions/"}},"limit":50}'   -> count 0
+codescout call doc '{"action":"find","filter":{"rel_path":{"contains":"docs/boxes/quality/frictions/"}},"limit":50}'   -> count 0
 codescout call doc '{"action":"find","filter":{"rel_path":{"contains":"docs/trackers/frictions/"}},"limit":50}'           -> count 18
 ```
 
-`ls -d docs/trackers/ledgers/frictions` -> `No such file or directory`. The verb itself was not run, because it writes an entry.
+`ls -d docs/boxes/quality/frictions` -> `No such file or directory`. The verb itself was not run, because it writes an entry.
 
 ## Environment
 

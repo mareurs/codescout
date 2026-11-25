@@ -10,7 +10,7 @@ opened: 2026-08-28
 owner: marius
 related:
 - docs/issues/2026-08-28-triggered-operator-rules-route-nothing-in-production.md
-- docs/trackers/ledgers/adr/2026-11-23-a-write-response-names-the-path-it-wrote.md
+- docs/boxes/knowledge/adr/2026-11-23-a-write-response-names-the-path-it-wrote.md
 severity: medium
 unverified: 'STANDING — the second half is guarded, not fixed. `write_path` still reads only `input["path"]`, so a rule served by a write tool that keys its target differently would be dead. Since 2c3dbb53 on `experiments` (patch-id f81ef968c34e86af2f0136c6ad3d1985fdac9f87, archived as 5eedf8cca13b2c98) the gate `every_triggered_rule_names_a_tool_that_can_deliver_it` turns red at authoring time for such a `path~` rule; the guard''s call site is exercised only by the two live rules, and its red case comes from a fixture test. edit_file and create_file both use `path`, so no live rule is affected. First half, closed 2026-09-01: `a_real_edit_file_write_under_dot_claude_delivers_op_4` drives the real EditFile through call_content and asserts the OP-4 block arrives; it is writable because 30b6fc41 inverted `Tool::selector_key`''s default. Previously tracked as 74479042d0911bf3.'
 ---
@@ -153,7 +153,7 @@ one's `workspace_override` gate exists because a pinned call already named its c
 which says nothing about which file it wrote.
 
 Rationale, the rejected alternative and its measurement, and the scope of the no-echo
-exception are in `docs/trackers/ledgers/adr/2026-11-23-a-write-response-names-the-path-it-wrote.md`.
+exception are in `docs/boxes/knowledge/adr/2026-11-23-a-write-response-names-the-path-it-wrote.md`.
 No tool's `call` return changed, so none of the 44 `json!("ok")` assertions moved.
 
 **The pin could not fire, which is the finding this file should carry forward.**

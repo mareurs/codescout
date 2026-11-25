@@ -199,7 +199,7 @@ windows-sys = { version = "0.61", features = [
 # `a_default_build_fails_on_the_default_model_with_both_remedies` there). That is the
 # failure 2026-09-17 fixed by putting `local-embed` into `default`; this reverses that
 # ruling on purpose, with the failure now actionable instead of misleading.
-# docs/trackers/ledgers/adr/2026-11-23-local-embed-is-opt-in-the-onnx-backends-stay-out-of-the.md has the full account.
+# docs/boxes/knowledge/adr/2026-11-23-local-embed-is-opt-in-the-onnx-backends-stay-out-of-the.md has the full account.
 #
 # TO ACTIVATE: `cargo build --release --features local-embed`, or
 # `cargo install --path . --features local-embed`. For a Windows host that blocks the

@@ -93,7 +93,7 @@ LEDGER = "docs/trackers/issue-clusters.md"
 # Since 2026-09-02 the ledger is an Index file PLUS one file per class. The split was a pure
 # relocation (every section byte-identical) and exists because that one file was the repo's
 # contention head -- 16 distinct sessions, 53 commits in a day. See
-# docs/trackers/ledgers/adr/2026-11-23-contention-between-sessions-is-cut-at-the-artifact-one-file.md.
+# docs/boxes/knowledge/adr/2026-11-23-contention-between-sessions-is-cut-at-the-artifact-one-file.md.
 #
 # This mirror stays byte-comparable with tests/issue_clusters.rs::ledger_text(), which
 # the_ledger_parsers_agree_on_a_fixture pins. The PARSERS are unchanged -- only what they are
@@ -1616,7 +1616,7 @@ def main() -> int:
     # Until 2026-10-16 this asked for a `+1: `<stem>`` entry on the class's shared `**Members:**`
     # line. That put per-member prose on a single contended field, and the friction around it
     # (a peer-owned line, `scripts/commit-mine.sh`, 4 entry shapes) came from that one choice.
-    # The decision and its measurements: `docs/trackers/ledgers/adr/2026-11-23-the-reasoning-for-a-class-member-lives-in-the-member-s-own.md`.
+    # The decision and its measurements: `docs/boxes/knowledge/adr/2026-11-23-the-reasoning-for-a-class-member-lives-in-the-member-s-own.md`.
     # The reasoning now lives in the member's own `## Class fit` section. The legacy `**Members:**`
     # lines are FROZEN: nothing reads them for this rule, and nothing asks anyone to edit one.
     #

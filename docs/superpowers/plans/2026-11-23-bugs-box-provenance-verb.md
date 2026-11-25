@@ -86,7 +86,7 @@ title: 'Bugs box provenance verb: implementation plan'
 ### Task 3: The readme line, the gate and the live check
 
 **Files:**
-- Modify: `docs/trackers/ledgers/bugs/readme.md` (section "How an entry ends": the parenthesis `(`git show <sha> | git patch-id --stable`)` becomes a pointer to the verb, at most +29 bytes)
+- Modify: `docs/boxes/quality/bugs/readme.md` (section "How an entry ends": the parenthesis `(`git show <sha> | git patch-id --stable`)` becomes a pointer to the verb, at most +29 bytes)
 
 - [ ] **Step 1: Edit** the parenthesis to `(`codescout box bugs provenance <entry> <sha>` writes both)`. Run `codescout box bugs check`. Expected: no readme-budget finding (the body stays under 2,000 bytes).
 - [ ] **Step 2: Run** `./scripts/gate.sh` with `run_in_background=true` and wait for the wake. Expected: exit 0. Commit the readme at once: `docs(box): the bugs readme names the provenance verb`.

@@ -74,7 +74,7 @@ Quoted under Symptom.
 
 ### Where this was first recorded
 
-The `## Resume` of bug [[2026-11-22-a-key-in-event-also-mutates-or-in-a-superseded-by-target]] (`docs/trackers/ledgers/bugs/2026-11-22-a-key-in-event-also-mutates-or-in-a-superseded-by-target.md`), now fixed, names these side doors as not checked.
+The `## Resume` of bug [[2026-11-22-a-key-in-event-also-mutates-or-in-a-superseded-by-target]] (`docs/boxes/quality/bugs/2026-11-22-a-key-in-event-also-mutates-or-in-a-superseded-by-target.md`), now fixed, names these side doors as not checked.
 
 ## Hypotheses tried
 

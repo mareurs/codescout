@@ -193,7 +193,7 @@ Constraints to respect when working this:
 
 - Adding or changing a tool: read `docs/PROGRESSIVE_DISCOVERABILITY.md` first.
 - A change to onboarding or any prompt surface: read `src/prompts/README.md`, and bump `ONBOARDING_VERSION` if the rendered prompt changes.
-- Any "nothing is missing" result from the new check must name its scope (`docs/trackers/ledgers/adr/2026-11-23-a-negative-result-names-the-scope-it-examined-and-stays.md`).
+- Any "nothing is missing" result from the new check must name its scope (`docs/boxes/knowledge/adr/2026-11-23-a-negative-result-names-the-scope-it-examined-and-stays.md`).
 
 
 ### Implemented

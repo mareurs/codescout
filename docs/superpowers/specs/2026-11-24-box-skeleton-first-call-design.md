@@ -1,7 +1,7 @@
 # The box skeleton is made by the first `codescout box` call
 
 Date: 2026-11-24. Status: proposed, waits for the operator's approval.
-Bug: `docs/trackers/ledgers/bugs/2026-11-24-release-gap-a-repository-that-adopts-boxes-cannot-get.md`.
+Bug: `docs/boxes/quality/bugs/2026-11-24-release-gap-a-repository-that-adopts-boxes-cannot-get.md`.
 
 ## Intent
 

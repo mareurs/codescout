@@ -47,7 +47,7 @@ Why: `docs/issues/_TEMPLATE.md` is 251 lines. 165 of them are one HTML comment o
 ## Goals
 
 - `codescout box new issues <key> --title "<title>"` makes a bug box in any repository.
-- This repository gets the box `bugs` at `docs/trackers/ledgers/bugs/`.
+- This repository gets the box `bugs` at `docs/boxes/quality/bugs/`.
 - `codescout box bugs add` creates a bug entry with the skeleton, without a copy of a template.
 - The open view of the box is short enough to print on every call.
 - Closing a box entry as `fixed` or `mitigated` meets the same fix-anchor rule as a `kind: bug` file.
@@ -107,7 +107,7 @@ The skeleton has these headings: `Summary`, `Symptom`, `Reproduction`, `Root cau
 
 ### 2. The box in this repository (phase 2, after part 2 merges)
 
-`codescout box new issues bugs --title "Bugs"` makes `docs/trackers/ledgers/bugs/readme.md`. Entries are added with the core `add` and closed with the core `close`. There is no `.codescout/scripts/bugs/add.py` and no `tests/test_box_bugs_add.py`: a script named `add` never runs once part 2 lands.
+`codescout box new issues bugs --title "Bugs"` makes `docs/boxes/quality/bugs/readme.md`. Entries are added with the core `add` and closed with the core `close`. There is no `.codescout/scripts/bugs/add.py` and no `tests/test_box_bugs_add.py`: a script named `add` never runs once part 2 lands.
 
 ### 3. The legacy folder
 

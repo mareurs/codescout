@@ -121,4 +121,4 @@ None. The bug is fixed. A related follow-up (box-path line numbers; an entry tit
 - `src/memory/intent/text.rs`, `src/memory/intent/boxes.rs`, `src/memory/filter.rs`
 - `docs/superpowers/specs/2026-11-19-memory-intent-core-design.md` (R8, R9)
 - `docs/issues/2026-11-19-the-memory-tool-cannot-append-to-or-edit-a-topic-every-change-resends-the-whole-file.md` (the branch that found it)
-- `docs/trackers/ledgers/adr/2026-11-23-a-negative-result-names-the-scope-it-examined-and-stays.md`
+- `docs/boxes/knowledge/adr/2026-11-23-a-negative-result-names-the-scope-it-examined-and-stays.md`

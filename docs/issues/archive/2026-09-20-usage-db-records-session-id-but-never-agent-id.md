@@ -223,7 +223,7 @@ evaluated against telemetry that does not.
 
 ## References
 
-- `docs/adrs/2026-09-14-a-subagent-is-a-principal.md (deleted; git log --all -- docs/adrs/2026-09-14-a-subagent-is-a-principal.md finds it)` — the decision this table does not implement (now `docs/trackers/ledgers/adr/2026-11-23-a-subagent-is-a-principal-its-identity-is-the-session-id.md`).
+- `docs/adrs/2026-09-14-a-subagent-is-a-principal.md (deleted; git log --all -- docs/adrs/2026-09-14-a-subagent-is-a-principal.md finds it)` — the decision this table does not implement (now `docs/boxes/knowledge/adr/2026-11-23-a-subagent-is-a-principal-its-identity-is-the-session-id.md`).
   Read its *Decision* and *What the wire actually carries* sections; the measurement is what makes
   this a defect rather than a design preference.
 - `docs/issues/archive/2026-08-16-usage-db-attributes-calls-to-a-shared-session-id-file.md` — the

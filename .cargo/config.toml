@@ -27,7 +27,7 @@ rustflags = ["-C", "link-arg=-fuse-ld=mold"]
 # `default` and this alias, which passes no `--no-default-features`, inherited it: `cargo
 # rb` built WITH local-embed and the ~21MB / ort+fastembed saving described below was not
 # being taken. On 2026-11-08 `local-embed` LEFT `default` again (Cargo.toml has why;
-# docs/trackers/ledgers/adr/2026-11-23-local-embed-is-opt-in-the-onnx-backends-stay-out-of-the.md has the account), so the alias is lean
+# docs/boxes/knowledge/adr/2026-11-23-local-embed-is-opt-in-the-onnx-backends-stay-out-of-the.md has the account), so the alias is lean
 # again and everything above and below holds as written.
 #
 # What the 2026-09-17 reversal turned on is still worth knowing before flipping it a third

@@ -68,4 +68,4 @@ Done. Closed after live verification, 2026-11-18, on a server built from the fix
 
 ## References
 
-- Ledger entry `2026-11-17-workspace-activate-reports-the-index-as-indexed-while` in `docs/trackers/ledgers/albert-feedback/`.
+- Ledger entry `2026-11-17-workspace-activate-reports-the-index-as-indexed-while` in `docs/boxes/quality/albert-feedback/`.

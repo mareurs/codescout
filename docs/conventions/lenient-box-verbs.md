@@ -7,7 +7,7 @@ title: 'Lenient box verbs: read the call as meant, say what was read, refuse onl
 
 # Lenient box verbs
 
-Decision: [`a-box-verb-does-what-the-agent-meant-and-says-what-it`](../trackers/ledgers/adr/2026-11-23-a-box-verb-does-what-the-agent-meant-and-says-what-it.md); rule: `CLAUDE.md`, IRON LAW 6. This page is the pattern for writing or changing the arguments of a `codescout box` verb in Rust.
+Decision: [`a-box-verb-does-what-the-agent-meant-and-says-what-it`](../boxes/knowledge/adr/2026-11-23-a-box-verb-does-what-the-agent-meant-and-says-what-it.md); rule: `CLAUDE.md`, IRON LAW 6. This page is the pattern for writing or changing the arguments of a `codescout box` verb in Rust.
 
 ## The pattern
 

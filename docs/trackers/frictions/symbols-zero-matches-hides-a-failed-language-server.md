@@ -9,7 +9,7 @@ tags:
 
 # Evidence — `symbols` answers "0 matches" as success when the language server failed
 
-Ledger entry: FR-5 in [2026-11-10-symbols-answers-0-matches-as-success-when-the-language.md](../ledgers/frictions/2026-11-10-symbols-answers-0-matches-as-success-when-the-language.md). Window: 2026-10-16 to 2026-11-09 UTC. Corpus: `.codescout/usage.db`. Source: the `search` miner, re-counted by the lead.
+Ledger entry: FR-5 in [2026-11-10-symbols-answers-0-matches-as-success-when-the-language.md](../../boxes/quality/frictions/2026-11-10-symbols-answers-0-matches-as-success-when-the-language.md). Window: 2026-10-16 to 2026-11-09 UTC. Corpus: `.codescout/usage.db`. Source: the `search` miner, re-counted by the lead.
 
 ## Scale
 

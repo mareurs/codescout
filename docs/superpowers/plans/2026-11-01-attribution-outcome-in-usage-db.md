@@ -119,7 +119,7 @@ done_evidence: '2026-11-04 audit (context-injection-session-log:F-19): Tasks 1-4
 ### Task 4: Record it in the bug file
 
 **Files:**
-- Modify: `docs/trackers/ledgers/bugs/2026-11-22-eight-lib-tests-fail-when-the-suite-runs-on-cores.md`
+- Modify: `docs/boxes/quality/bugs/2026-11-22-eight-lib-tests-fail-when-the-suite-runs-on-cores.md`
 
 - [ ] **Step 1:** With `doc(action="update", id="c8c8040d3735ae4c", patch={body_edits:[…]})`, add what was measured this session and what this change adds: the warm phase table (12.8 s; shell `write_targets` 5.81 s), the whole-call timings (2.8 to 5.4 s with a floor, 13.5 to 14.7 s without), the end-to-end sample (18.5 s on `a3c21e540`), the `usage.db` finding (0 hints since 2026-10-20 against 138 red runs with a diagnostic text, and why it cannot be read), and the commit SHA and patch-id of Task 3's commit. State what is not shown: the daily distribution, until the columns have data.
 - [ ] **Step 2:** Commit with the shared-checkout sequence: `docs(issues): c8c8040d3735ae4c records the attribution outcome columns and the measurements behind them`.

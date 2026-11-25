@@ -60,7 +60,7 @@
 
 **Files:**
 - Modify: `docs/trackers/frictions/entry-template.md` (new section `## Known tags`; this file has no entry prefix and no `id:`, so edit it directly with heading and action)
-- Modify: `docs/trackers/ledgers/frictions/readme.md` (the `note` line in "Verbs")
+- Modify: `docs/boxes/quality/frictions/readme.md` (the `note` line in "Verbs")
 - Modify: `.codescout/scripts/frictions/note.py` (new `TEMPLATE_REL`, `known_tags`, `tag_lines`; `file_note` prints them)
 - Test: `tests/test_box_frictions_note.py`
 

@@ -20,7 +20,7 @@ topic: tool parameter surface
 
 **Tech Stack:** Rust, `serde_json`, `async_trait`, tokio test harness.
 
-**Spec:** `docs/superpowers/specs/2026-09-10-parameter-alias-collapse-design.md` — and, above it, the **Amendment 2026-09-10** section of `docs/trackers/ledgers/adr/2026-11-23-a-tool-repairs-an-input-with-one-correct-reading-runs-it-and.md`, which is the binding authority. Read the ADR amendment first.
+**Spec:** `docs/superpowers/specs/2026-09-10-parameter-alias-collapse-design.md` — and, above it, the **Amendment 2026-09-10** section of `docs/boxes/knowledge/adr/2026-11-23-a-tool-repairs-an-input-with-one-correct-reading-runs-it-and.md`, which is the binding authority. Read the ADR amendment first.
 
 ## Global Constraints
 
@@ -1285,7 +1285,7 @@ headings. A whole-branch review of this work therefore starts from the diff, not
 
 **Spec coverage.** Goals: one advertised name → Tasks 4, 5. Always accepted → Task 1 (`normalize_params` never errors) + the retained per-call fallbacks (Task 4 Step 2, Task 5 Step 4). Announced on every shape → Task 3. Structurally impossible to forget → Task 3 (one boundary) + Task 7 gate 3 (per alias) + gate 4 (the override hole). Non-goals: `offset`/`limit`, `symbols` and `librarian` appear in no task, and Task 9 Step 1 asserts their params are still present so scope cannot leak silently; no task makes an alias an error. Design §1 → Task 2; §2 → Task 3 Step 3; §3 → Task 3 Steps 4/6; §4 → Task 4 Step 2, Task 5 Step 4; §5 → Task 5 Step 3. Inventory rows all mapped (`grep` → Task 4; `symbols`/`librarian` explicitly unmapped). Gate replacement → Task 7. Coupled surfaces → Task 6. Budget → Task 8. Testing → Tasks 1/3/7 plus Task 9 for the wire.
 
-**Authority consistency.** The advisory field is `corrections` in every task that writes it (Task 1's `correction_notice`, Task 3's three sites, Task 6's README text, Task 9's two probes). `warning` appears in this plan only where it names the rejected alternative. If a task ever writes `warning`, it contradicts `docs/trackers/ledgers/adr/2026-11-23-a-tool-repairs-an-input-with-one-correct-reading-runs-it-and.md` and is wrong regardless of what this plan says.
+**Authority consistency.** The advisory field is `corrections` in every task that writes it (Task 1's `correction_notice`, Task 3's three sites, Task 6's README text, Task 9's two probes). `warning` appears in this plan only where it names the rejected alternative. If a task ever writes `warning`, it contradicts `docs/boxes/knowledge/adr/2026-11-23-a-tool-repairs-an-input-with-one-correct-reading-runs-it-and.md` and is wrong regardless of what this plan says.
 
 **Placeholder scan.** No TBD/TODO. Every code step carries real code. The two places that say "read the existing helper and reuse it verbatim" (Task 3 Step 1's `make_ctx`, Task 5 Step 4's `grep`) are deliberate: inventing a fixture name that does not exist would be worse than naming the lookup, and both name the exact command to run.
 

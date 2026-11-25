@@ -90,4 +90,4 @@ Four tests in `src/tools/symbol/tests.rs`: `a_python_rename_target_must_be_a_non
 
 ## References
 
-- Ledger entry `2026-11-17-edit-code-rename-writes-any-target-name-and-a-python-file` in `docs/trackers/ledgers/albert-feedback/`.
+- Ledger entry `2026-11-17-edit-code-rename-writes-any-target-name-and-a-python-file` in `docs/boxes/quality/albert-feedback/`.

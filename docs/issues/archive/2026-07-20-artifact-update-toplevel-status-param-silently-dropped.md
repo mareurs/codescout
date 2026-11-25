@@ -90,5 +90,5 @@ Fixed on `experiments`, not yet cherry-picked to `master`. Archive this file onl
 Worth a follow-up sweep, not done here: other actions in the `artifact` dispatcher may have the same schema-vs-Args asymmetry, since the dispatcher tolerates unknown fields by design. `create` and `update` were checked; `move`, `link`, `graft`, and `append_entry` were not audited for top-level params their schema advertises but their `Args` omits.
 ## References
 - Occurrence: closing `docs/issues/2026-07-20-append-entry-id-drift-params-vs-body.md`, 2026-07-20.
-- Convention this fix should follow: `memory("conventions")` § Repair-and-Continue Input Handling; ADR `docs/trackers/ledgers/adr/2026-11-23-a-tool-repairs-an-input-with-one-correct-reading-runs-it-and.md`.
+- Convention this fix should follow: `memory("conventions")` § Repair-and-Continue Input Handling; ADR `docs/boxes/knowledge/adr/2026-11-23-a-tool-repairs-an-input-with-one-correct-reading-runs-it-and.md`.
 - Same silent-partial-success family as `docs/issues/2026-07-02-artifact-augment-params-path-bare-array-silent-noop.md` (a librarian write that reports success while discarding the payload).

@@ -42,7 +42,7 @@ topic: embedding transport boundary
 > the cross-crate connect-error contract), `9c03b32f` (ET-3's empty-`dense_model_name`
 > residual).
 
-Implements `docs/trackers/ledgers/adr/2026-11-23-codescout-embed-owns-the-remote-dense-embedding-transport.md`.
+Implements `docs/boxes/knowledge/adr/2026-11-23-codescout-embed-owns-the-remote-dense-embedding-transport.md`.
 
 **Goal.** `codescout-embed` owns remote embedding transport. `src/retrieval`
 keeps the domain vocabulary and a `server-stack`-only sparse + rerank client.
@@ -375,7 +375,7 @@ degenerate results (`docs/trackers/archive/dependency-review-session-log-2026-08
 
 ## References
 
-- [ADR: embedding transport boundary](../../trackers/ledgers/adr/2026-11-23-codescout-embed-owns-the-remote-dense-embedding-transport.md)
+- [ADR: embedding transport boundary](../../boxes/knowledge/adr/2026-11-23-codescout-embed-owns-the-remote-dense-embedding-transport.md)
   (`7b1e0460fce7cedd`) — the decision
 - [Dependency review session log](../trackers/archive/dependency-review-session-log-2026-08-25.md)
   (`228a7a2f4dc2378d`) — F-1, F-2, W-1, and the pre-dispatch reconnaissance

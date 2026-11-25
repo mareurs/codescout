@@ -16,7 +16,7 @@ topic: frictions box
 
 **Goal:** turn the migrated frictions ledger into a box with an inbox tier: an agent files a friction in one call with evidence the verb attaches itself, reads recent failures while it works, and promotes a measured entry to `FR-N`.
 
-**Architecture:** the collection `docs/trackers/ledgers/frictions/` gains the statuses `inbox` and `duplicate`, the fields `fr` and `session`, and `initial_status: inbox`. Four Python files in `.codescout/scripts/frictions/` (`note`, `recent`, `promote`, `check`) read through `codescout.doc.*` and `usage.db` (read-only) and write only through `codescout.doc.*`. The 14 Watchlist rows become inbox entries.
+**Architecture:** the collection `docs/boxes/quality/frictions/` gains the statuses `inbox` and `duplicate`, the fields `fr` and `session`, and `initial_status: inbox`. Four Python files in `.codescout/scripts/frictions/` (`note`, `recent`, `promote`, `check`) read through `codescout.doc.*` and `usage.db` (read-only) and write only through `codescout.doc.*`. The 14 Watchlist rows become inbox entries.
 
 **Tech Stack:** Python 3 standard library (`sqlite3`, `argparse`, `json`, `re`, `importlib`), the embedded helper module `codescout` (`src/cli/py/codescout.py`), pytest.
 
@@ -46,8 +46,8 @@ topic: frictions box
 ### Task 1: The collection schema, the entry template and the `fr` of the 16 entries
 
 **Files:**
-- Modify (through `codescout call doc`): `docs/trackers/ledgers/frictions/readme.md` (id `ecb69f8d2f1872a9`)
-- Modify (through a `codescout py` script in the scratchpad): the 16 entries `docs/trackers/ledgers/frictions/2026-11-10-*.md`
+- Modify (through `codescout call doc`): `docs/boxes/quality/frictions/readme.md` (id `ecb69f8d2f1872a9`)
+- Modify (through a `codescout py` script in the scratchpad): the 16 entries `docs/boxes/quality/frictions/2026-11-10-*.md`
 - Test: `tests/test_box_frictions_schema.py`
 
 **Interfaces:**
@@ -157,10 +157,10 @@ topic: frictions box
 ### Task 6: The Watchlist becomes inbox entries
 
 **Files:**
-- Create: 14 entries in `docs/trackers/ledgers/frictions/` (through `codescout box frictions note`)
-- Modify: `docs/trackers/ledgers/frictions/readme.md` (through `codescout call doc`)
+- Create: 14 entries in `docs/boxes/quality/frictions/` (through `codescout box frictions note`)
+- Modify: `docs/boxes/quality/frictions/readme.md` (through `codescout call doc`)
 
-- [ ] **Step 1: File one inbox entry per row** of the readme table under `## Watchlist — single observations and unproven cases` (14 rows), each with `codescout box frictions note --no-evidence` and JSON on stdin: `title` = the Item cell, `tool` = the Tool cell (first tool when several), `body` = `**Observed:** ` + the Evidence cell, a blank line, `**Why it waits:** ` + the cell of that name, a blank line, `Source: the Watchlist of the frictions ledger, moved on <date>.` Keep `[[frictions:FR-N]]` citations as they are. Each run commits its entry.
+- [ ] **Step 1: File one inbox entry per row** of the readme table under `## Watchlist — single observations and unproven cases` (14 rows), each with `codescout box frictions note --no-evidence` and JSON on stdin: `title` = the Item cell, `tool` = the Tool cell (first tool when several), `body` = `**Observed:** ` + the Evidence cell, a blank line, `**Why it waits:** ` + the cell of that name, a blank line, `Source: the Watchlist of the frictions ledger, moved on <date>.` Keep `[[quality-frictions:FR-N]]` citations as they are. Each run commits its entry.
 - [ ] **Step 2: Check.** `codescout box frictions` lists them in the hot view as `inbox`; `codescout box frictions check` exits 0.
 - [ ] **Step 3: Replace the Watchlist section** with one `codescout call doc` update: `body_edits` `replace` on that heading, the new body one paragraph: single observations now live as `inbox` entries of this collection; `codescout box frictions recent` and the hot view show them.
 - [ ] **Step 4: Commit** the readme by pathspec.
@@ -168,7 +168,7 @@ topic: frictions box
 ### Task 7: Teaching
 
 **Files:**
-- Modify (through `codescout call doc`): `docs/trackers/ledgers/frictions/readme.md`: a `## Verbs` section and a `## Statuses` section in the style of `codescout box horizon`
+- Modify (through `codescout call doc`): `docs/boxes/quality/frictions/readme.md`: a `## Verbs` section and a `## Statuses` section in the style of `codescout box horizon`
 - Modify: `.codescout/system-prompt.md`: one line
 - Test: the prompt surface tests (`src/prompts/`)
 

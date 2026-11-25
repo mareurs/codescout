@@ -86,5 +86,5 @@ Four tests in `src/tools/tree.rs`: `a_missing_path_is_refused_and_the_nearest_di
 
 ## References
 
-- Ledger entry `2026-11-17-tree-answers-empty-directory-for-a-missing-path-a-file-max` in `docs/trackers/ledgers/albert-feedback/`.
+- Ledger entry `2026-11-17-tree-answers-empty-directory-for-a-missing-path-a-file-max` in `docs/boxes/quality/albert-feedback/`.
 - `src/tools/tree.rs`.

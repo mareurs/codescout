@@ -201,4 +201,4 @@ Add the two probes from *Reproduction* to `src/server.rs`'s `route_tool_error` t
 - `src/lsp/client.rs` — `is_retryable_lsp_error`
 - `docs/issues/archive/2026-09-11-the-alias-advisory-still-does-not-reach-the-plain-anyhow-error-path.md`
   — the fix that created this wrapper, and whose scope paragraph stops at two error types
-- `docs/trackers/ledgers/adr/2026-11-23-a-tool-repairs-an-input-with-one-correct-reading-runs-it-and.md` — the governing ADR
+- `docs/boxes/knowledge/adr/2026-11-23-a-tool-repairs-an-input-with-one-correct-reading-runs-it-and.md` — the governing ADR

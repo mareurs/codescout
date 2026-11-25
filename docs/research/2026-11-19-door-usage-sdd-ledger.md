@@ -2,7 +2,7 @@
 
 Worktree: .worktrees/door-usage-20261118, branch feat/door-usage-20261118, base 30c794055 (experiments).
 Operator choice: subagent-driven ("subagent driven, go"), 2026-11-18.
-Spec: decision entry [[2026-11-18-project-2-goes-in-steps-and-the-door-records-usage-first]] (reachable in the main checkout, docs/trackers/ledgers/horizon/).
+Spec: decision entry [[2026-11-18-project-2-goes-in-steps-and-the-door-records-usage-first]] (reachable in the main checkout, docs/boxes/knowledge/horizon/).
 
 ## Pre-flight scan
 

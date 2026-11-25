@@ -191,9 +191,9 @@
 **Files:**
 - Modify: `.codescout/system-prompt.md` (Project Rules line about the door, line 39 today)
 - Modify: `src/prompts/guides/scripting.md` (one line)
-- Modify: `docs/trackers/ledgers/horizon/readme.md:76` (the `add` verb line)
+- Modify: `docs/boxes/knowledge/horizon/readme.md:76` (the `add` verb line)
 - Modify: memory `research/python-script-runner-state-20261117` via `memory(action="write")` (only the line that teaches JSON to a box verb)
-- Modify: the direction entry `docs/trackers/ledgers/horizon/2026-11-18-the-doc-tool-leaves-the-mcp-surface-and-ledger-work-goes.md` — a point-4 status paragraph like the existing point-6 one (through `codescout call doc` `update` with `--text`, which this plan just built)
+- Modify: the direction entry `docs/boxes/knowledge/horizon/2026-11-18-the-doc-tool-leaves-the-mcp-surface-and-ledger-work-goes.md` — a point-4 status paragraph like the existing point-6 one (through `codescout call doc` `update` with `--text`, which this plan just built)
 
 - [ ] **Step 1: Edit the system-prompt line.** Replace ``inline JSON, `@file`, or `-` with a quoted heredoc for a markdown body`` with: ``inline JSON or `@file`; a markdown body goes raw after the command: `codescout call doc '{"action":"create","kind":"…","title":"…","rel_path":"docs/…"}' --text body - <<'EOF'` … `EOF` (an `update` overwrites a whole body with `--text /patch/body -`; several bodies: `--text <field> <file>`, field a key or a JSON Pointer)``. Keep the rest of the line.
 - [ ] **Step 2: Add the scripting-guide line:** ``A body in a `codescout py` script goes in a raw string (`r"""…"""`) or is read from a file: `"C:\temp"` is a TAB in a Python literal, as in JSON.`` Keep it repo-neutral (the guide test refuses repo text).

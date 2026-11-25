@@ -13,7 +13,7 @@ Agents are the main users of every surface here: MCP tools, `codescout box`, scr
 3. **Known patterns.** Prefer what git, the shell, markdown and common CLIs already teach over a codescout-only invention.
 4. **Token economy.** Every byte an agent reads costs: output, hints, guides.
 5. **Few turns.** One call that answers beats a call and a follow-up.
-6. **Lenient.** Do what the agent meant, and say in one line what you understood. Refuse only what you cannot read or undo ([adr](docs/trackers/ledgers/adr/2026-11-23-a-box-verb-does-what-the-agent-meant-and-says-what-it.md)).
+6. **Lenient.** Do what the agent meant, and say in one line what you understood. Refuse only what you cannot read or undo ([adr](docs/boxes/knowledge/adr/2026-11-23-a-box-verb-does-what-the-agent-meant-and-says-what-it.md)).
 7. **Known by name.** Name the pattern a modern model knows (progressive disclosure, JSON Merge Patch, a MongoDB-style filter), then state only where codescout differs. Give the goal and the done-condition, not the steps.
 
 A design that adds a surface, a mode, a format or a guide names which of these it costs, and why the cost is worth it.
@@ -56,7 +56,7 @@ The rule and its corollary for recorded history → [`docs/conventions/parsers-o
 
 ## Design Principles
 
-Conventions and architecture → memories `conventions` and `architecture`. Before adding or modifying a tool, read [`docs/PROGRESSIVE_DISCOVERABILITY.md`](docs/PROGRESSIVE_DISCOVERABILITY.md), and for one that can return a negative result, [`docs/trackers/ledgers/adr/2026-11-23-a-negative-result-names-the-scope-it-examined-and-stays.md`](docs/trackers/ledgers/adr/2026-11-23-a-negative-result-names-the-scope-it-examined-and-stays.md). Test isolation → [`docs/conventions/test-env-isolation.md`](docs/conventions/test-env-isolation.md).
+Conventions and architecture → memories `conventions` and `architecture`. Before adding or modifying a tool, read [`docs/PROGRESSIVE_DISCOVERABILITY.md`](docs/PROGRESSIVE_DISCOVERABILITY.md), and for one that can return a negative result, [`docs/boxes/knowledge/adr/2026-11-23-a-negative-result-names-the-scope-it-examined-and-stays.md`](docs/boxes/knowledge/adr/2026-11-23-a-negative-result-names-the-scope-it-examined-and-stays.md). Test isolation → [`docs/conventions/test-env-isolation.md`](docs/conventions/test-env-isolation.md).
 
 ## Prompt Surface Consistency
 

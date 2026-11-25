@@ -20,7 +20,7 @@ HELPER_PATH = REPO / "src" / "cli" / "py" / "codescout.py"
 REFUSAL = "NOT DONE — "
 
 OLD = "docs/issues/2026-11-19-a-bug.md"
-NEW = "docs/trackers/ledgers/bugs/2026-11-22-a-bug.md"
+NEW = "docs/boxes/quality/bugs/2026-11-22-a-bug.md"
 MOVES = {OLD: NEW}
 
 

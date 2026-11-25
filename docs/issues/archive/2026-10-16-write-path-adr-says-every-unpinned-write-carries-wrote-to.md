@@ -14,7 +14,7 @@ closed: 2026-10-16
 opened: 2026-10-16
 owner: marius
 related:
-- docs/trackers/ledgers/adr/2026-11-23-a-write-response-names-the-path-it-wrote.md
+- docs/boxes/knowledge/adr/2026-11-23-a-write-response-names-the-path-it-wrote.md
 severity: low
 ---
 
@@ -61,5 +61,5 @@ N/A.
 N/A — fixed. Archive once the fix is on experiments with the gate green.
 
 ## References
-- `docs/trackers/ledgers/adr/2026-11-23-a-write-response-names-the-path-it-wrote.md`
+- `docs/boxes/knowledge/adr/2026-11-23-a-write-response-names-the-path-it-wrote.md`
 - `src/tools/core/types.rs` (`annotate_write_root`, `annotate_write_path`)

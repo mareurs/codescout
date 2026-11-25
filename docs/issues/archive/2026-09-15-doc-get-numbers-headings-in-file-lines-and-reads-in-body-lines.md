@@ -90,7 +90,7 @@ Smallest first:
 2. **Accept both on input.** `start_line` already has `frontmatter_lines` in hand, so a
    `line_base: "file" | "body"` parameter is one field.
 3. **Refuse rather than return empty.** A `start_line` past `source_line_count` should say so
-   and name the total — `docs/trackers/ledgers/adr/2026-11-23-a-negative-result-names-the-scope-it-examined-and-stays.md` exactly:
+   and name the total — `docs/boxes/knowledge/adr/2026-11-23-a-negative-result-names-the-scope-it-examined-and-stays.md` exactly:
    the zero is suspicious, so it owes its scope. **Worth having even if 1 and 2 are
    declined**, because it is what converts a silent wrong answer into a self-explaining one.
 

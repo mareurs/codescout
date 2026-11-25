@@ -113,4 +113,4 @@ None. The bug is fixed.
 - `src/memory/intent/text.rs`, `src/tools/markdown/edit_markdown.rs`, `src/tools/file_summary/file_summary.rs`, `src/memory/filter.rs`, `src/memory/anchors.rs`
 - `docs/issues/archive/2026-05-21-edit-markdown-last-heading-unaddressable.md` (why unbalanced fences are treated as text)
 - `docs/issues/2026-11-19-the-memory-tool-cannot-append-to-or-edit-a-topic-every-change-resends-the-whole-file.md` (the branch that found it)
-- `docs/trackers/ledgers/adr/2026-11-23-a-negative-result-names-the-scope-it-examined-and-stays.md`
+- `docs/boxes/knowledge/adr/2026-11-23-a-negative-result-names-the-scope-it-examined-and-stays.md`

@@ -274,7 +274,7 @@ The operator chose on 2026-11-07 to push later (said before that push). Until `3
 **Status:** open
 **Valid:** dated 2026-11-04
 
-**Owner:** any. **Source:** `docs/adrs/2026-09-14-a-subagent-is-a-principal.md (deleted; git log --all -- docs/adrs/2026-09-14-a-subagent-is-a-principal.md finds it)` § Deliberately out of scope, § Revisit-when (the decision is now `docs/trackers/ledgers/adr/2026-11-23-a-subagent-is-a-principal-its-identity-is-the-session-id.md`).
+**Owner:** any. **Source:** `docs/adrs/2026-09-14-a-subagent-is-a-principal.md (deleted; git log --all -- docs/adrs/2026-09-14-a-subagent-is-a-principal.md finds it)` § Deliberately out of scope, § Revisit-when (the decision is now `docs/boxes/knowledge/adr/2026-11-23-a-subagent-is-a-principal-its-identity-is-the-session-id.md`).
 
 **Observed.** Not measured: whether `agent_id` survives a subagent's own compaction or resume; nested dispatch beyond the fork-seed guard (companion `3b94e5f`); clients other than Claude Code. The cross-repo key-drift guard is local only: codescout now pins the full literal (`4516d674c`), but no CI job sees both repos.
 

@@ -123,4 +123,4 @@ None. The bug is fixed. Open follow-ups from the reviews of this fix are filed a
 - `src/memory/intent/text.rs`, `src/memory/intent/boxes.rs`, `src/memory/anchors.rs`
 - `docs/issues/2026-11-19-the-memory-tool-cannot-append-to-or-edit-a-topic-every-change-resends-the-whole-file.md` (the branch that found it)
 - `docs/trackers/capability-proposals.md` `CAP-14`
-- `docs/trackers/ledgers/adr/2026-11-23-a-negative-result-names-the-scope-it-examined-and-stays.md`
+- `docs/boxes/knowledge/adr/2026-11-23-a-negative-result-names-the-scope-it-examined-and-stays.md`

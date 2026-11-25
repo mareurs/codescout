@@ -10,7 +10,7 @@ tags:
 
 # Evidence — edit acknowledgements do not confirm what is now in the file
 
-Ledger entry: FR-10 in [2026-11-10-edit-acknowledgements-do-not-confirm-what-is-now-in-the-file.md](../ledgers/frictions/2026-11-10-edit-acknowledgements-do-not-confirm-what-is-now-in-the-file.md). Window: 2026-10-12 to 2026-11-10 UTC. Corpus: `.codescout/usage.db`. Sources: the `refactor` miner (class 4) and the `editfile` miner (`edit_stale_match`).
+Ledger entry: FR-10 in [2026-11-10-edit-acknowledgements-do-not-confirm-what-is-now-in-the-file.md](../../boxes/quality/frictions/2026-11-10-edit-acknowledgements-do-not-confirm-what-is-now-in-the-file.md). Window: 2026-10-12 to 2026-11-10 UTC. Corpus: `.codescout/usage.db`. Sources: the `refactor` miner (class 4) and the `editfile` miner (`edit_stale_match`).
 
 ## Verification re-reads
 

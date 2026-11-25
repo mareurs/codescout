@@ -1,7 +1,7 @@
 # One folder for the files the binary embeds (design)
 
 **Status:** approved by the operator 2026-11-23 (folder name `bundled/`).
-**Bugs:** `docs/trackers/ledgers/bugs/2026-11-23-the-packaged-crate-does-not-compile-18-scripts-files-are.md` (this design fixes it). Out of scope: `docs/trackers/ledgers/bugs/2026-11-23-codescout-embed-gained-public-api-in-37-commits-since-v0-15.md`.
+**Bugs:** `docs/boxes/quality/bugs/2026-11-23-the-packaged-crate-does-not-compile-18-scripts-files-are.md` (this design fixes it). Out of scope: `docs/boxes/quality/bugs/2026-11-23-codescout-embed-gained-public-api-in-37-commits-since-v0-15.md`.
 
 ## Intent
 

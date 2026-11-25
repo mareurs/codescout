@@ -8,7 +8,7 @@
 
 **Tech Stack:** Rust (tokio, serde_json), the librarian catalog and `doc` door, Python 3 (`-I`) for the measurement scripts.
 
-**Spec:** the proposal `docs/trackers/ledgers/adr/2026-11-23-repo-memories-live-in-boxes-only-with-an-entry-cap-a.md` (steps S1 and S1.5, and its `## Amendments`). Evidence and code facts: `docs/trackers/memory-architecture-session-log.md` (F-1 to F-5). Read both before Task A1.
+**Spec:** the proposal `docs/boxes/knowledge/adr/2026-11-23-repo-memories-live-in-boxes-only-with-an-entry-cap-a.md` (steps S1 and S1.5, and its `## Amendments`). Evidence and code facts: `docs/trackers/memory-architecture-session-log.md` (F-1 to F-5). Read both before Task A1.
 
 **Out of scope:** S2 (delivery at the edit), S3 to S5 (moving other topics), and box writes from a linked worktree, which E6 ruling R7 decides and E6a Task 5 implements (`memory-architecture-session-log:F-5`). Run every write task in the main checkout.
 
@@ -29,7 +29,7 @@ The line counts are `git diff --numstat $(git merge-base experiments feat/e6a-de
 **Phase B starts when E6a is on `experiments`.** Before Task B1:
 1. Check: `git merge-base --is-ancestor 5c91e69a2 experiments` exits 0 (or the E6a tip that replaced it).
 2. Scout again the symbols each phase-B task names (`symbols(name=…, include_body=true)`): E6a moved them. Known moves on the E6a branch: the three `crate::cli::boxes::read::` calls in `boxes.rs` are at about lines 482, 517 and 958; `write_anchors` gained about 100 lines; the folder filter of `live_entries` is repository-relative (`docs/trackers/ledgers/<key>/`), not absolute.
-3. Send one addressed message to session `codescout-07` (`post_notice(to="ef7129b4-315f-48f6-a643-7d5ac9b2c3e3")`, or that session's successor named in `docs/trackers/ledgers/horizon/2026-11-23-batched-boxes-write-and-flush-in-a-linked-worktree-records.md`): phase B starts, with the task list and the files.
+3. Send one addressed message to session `codescout-07` (`post_notice(to="ef7129b4-315f-48f6-a643-7d5ac9b2c3e3")`, or that session's successor named in `docs/boxes/knowledge/horizon/2026-11-23-batched-boxes-write-and-flush-in-a-linked-worktree-records.md`): phase B starts, with the task list and the files.
 
 **Phase C is not this plan.** The batched slice goes after phase B. When phase B ends, post one notice that names its last commit.
 
@@ -112,7 +112,7 @@ Built: one `write:` line right after the `statuses:` line, in the text form and 
 **On hold:** Step 1 below asks the semantic index, and the index lacks every entry filed since its last refresh (F-6), so the likeliest duplicates are invisible to it. The operator decides first whether layer 3 of Task B6 becomes a check by words over the folder (the change F-6 proposes). If it does, this task changes: collect the pairs by reading the folders and compare the normalised title tokens (no index, no embedder), and the two numbers become a token-overlap threshold and a related threshold, not distances.
 
 **Files:**
-- Create: `docs/trackers/ledgers/debug/<key>.md` (recipe, through `codescout box debug add`)
+- Create: `docs/boxes/knowledge/debug/<key>.md` (recipe, through `codescout box debug add`)
 - Create (scratch, not committed): the pair list for the operator
 
 **Interfaces:**
@@ -217,16 +217,16 @@ The cap on `edit` and `now`: in `rewrite_entry`, when `status` is `None` (so not
 ### Task B5: S1 — the `laws` box and the split of `gotchas` — DONE `62b4853f9`, `46fb958d3`
 
 **Files:**
-- Create: `docs/trackers/ledgers/laws/readme.md` (through `doc(create)`, collection mode)
-- Create: 19 entries under `docs/trackers/ledgers/laws/` (one per `##` section of `.codescout/memories/gotchas.md`)
+- Create: `docs/boxes/knowledge/laws/readme.md` (through `doc(create)`, collection mode)
+- Create: 19 entries under `docs/boxes/knowledge/laws/` (one per `##` section of `.codescout/memories/gotchas.md`)
 - Modify: `.codescout/memories/gotchas.md` (becomes a stub)
-- Create: `docs/trackers/ledgers/debug/<key>.md` (the measurement recipe, through `codescout box debug add`)
+- Create: `docs/boxes/knowledge/debug/<key>.md` (the measurement recipe, through `codescout box debug add`)
 
 **Interfaces:**
 - Consumes: Tasks A1, B2, B3.
 - Produces: the box `laws`; its entry keys are what S2 delivers.
 
-- [ ] **Step 1: Make the box.** `codescout call doc '{"action":"create","kind":"collection","collection":"laws","rel_path":"docs/trackers/ledgers/laws/readme.md","title":"Laws","extra":{"entry_kinds":["law","gotcha"],"statuses":{"new":"open","in-force":"deferred","superseded":"terminal","dropped":"terminal"},"initial_status":"new","key_style":"name","commit":"new-entries","hot_cap":12,"entry_cap":8192,"anchored_kinds":["law","gotcha"],"owner":"every session"}}' --text body -` with a readme body that says: what the box takes (repo-wide rules and traps that apply whatever the work stream); a new entry is `new` (hot) until someone confirms it `in-force` with a `revisit_by` date, about 90 days out; anchor each entry at the files it is about; an entry over 8192 B is split; an entry written in a linked worktree commits on that worktree's branch and is in force elsewhere after the merge (R7). If `doc(create)` refuses a key, fix the JSON from its message; do not hand-write the readme. Check: `codescout box laws` prints the contract line of Task A2.
+- [ ] **Step 1: Make the box.** `codescout call doc '{"action":"create","kind":"collection","collection":"laws","rel_path":"docs/boxes/knowledge/laws/readme.md","title":"Laws","extra":{"entry_kinds":["law","gotcha"],"statuses":{"new":"open","in-force":"deferred","superseded":"terminal","dropped":"terminal"},"initial_status":"new","key_style":"name","commit":"new-entries","hot_cap":12,"entry_cap":8192,"anchored_kinds":["law","gotcha"],"owner":"every session"}}' --text body -` with a readme body that says: what the box takes (repo-wide rules and traps that apply whatever the work stream); a new entry is `new` (hot) until someone confirms it `in-force` with a `revisit_by` date, about 90 days out; anchor each entry at the files it is about; an entry over 8192 B is split; an entry written in a linked worktree commits on that worktree's branch and is in force elsewhere after the merge (R7). If `doc(create)` refuses a key, fix the JSON from its message; do not hand-write the readme. Check: `codescout box laws` prints the contract line of Task A2.
 - [ ] **Step 2: File one entry per section.** For each of the 19 `##` sections of `gotchas.md` (`grep '^## ' .codescout/memories/gotchas.md`): `codescout box laws add --kind gotcha --status in-force --title "<heading>" --anchor <path>… --text body - '{"fields":{"revisit_by":"2027-02-21"}}'`, with each anchor a path the section names that `.codescout/memories/gotchas.anchors.toml` also lists (26 paths). A section with no such path gets no anchor. Keep the section text as it is; fix only a path that no longer exists (`git ls-files <path>`).
 - [ ] **Step 3: Stub the topic.** Replace `.codescout/memories/gotchas.md` with `memory(action="write", topic="gotchas", force=true)`: a title, one paragraph "The gotchas moved to the box `laws` on <date>: `codescout box laws` lists them, `codescout box laws show <key>` reads one, `memory(action="read", box="laws", query=…)` searches them.", and the list of the 19 keys. Repoint nothing yet (S3 does that).
 - [ ] **Step 4: Measure the pass rule of S1.** Write a recipe in the `debug` box (`codescout box debug add --kind recipe`, fields `question`, `run`, `blind_spot`) with a Python script that reuses the anchor join of `memory-architecture-session-log:F-3` and, for each anchor path of the 44 missed `(pair, gotchas)` combinations, counts the `laws` entries whose `anchors` hold that path (parse the frontmatter list; an anchor renders as `path[#symbol] sha256:…`). Pass: no path maps to more than 3 entries.

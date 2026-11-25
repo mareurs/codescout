@@ -30,7 +30,7 @@ topic: taxonomy-recipe-gate
 
 - The test lives in `src/librarian/tools/append_entry.rs` as `#[cfg(test)] mod taxonomy_recipes`, after the existing `mod tests`. It compiles only with the `librarian` feature, so it runs in the DEFAULT lane only; `LEAN exit=0` says nothing about it.
 - Call production readers, never copies: `crate::librarian::catalog::augmentation::declared_prefixes_from_frontmatter`, `crate::util::librarian_guard::is_citable_entry_prefix`, `crate::librarian::tools::doctor::{parse_declaration, Declaration}`, `crate::librarian::augmentation_sidecar::read`, `crate::librarian::frontmatter::parse`, `crate::util::markdown_fence::FenceState`.
-- Never join on a recipe's `id="…"` — it is `sha256` of one machine's absolute path (ADR `docs/trackers/ledgers/adr/2026-11-23-a-dead-artifact-id-citation-is-refused-at-commit-time-on-the.md`).
+- Never join on a recipe's `id="…"` — it is `sha256` of one machine's absolute path (ADR `docs/boxes/knowledge/adr/2026-11-23-a-dead-artifact-id-citation-is-refused-at-commit-time-on-the.md`).
 - Never split a row into cells on `|` beyond the Lives-in cell: the F row holds unescaped pipes inside `index_row="| {id} | … |"`.
 - Params recipes: do NOT assert `entry_prefix` (`bug-fix-session-log:F-176`).
 - Targeted test runs: `scripts/with-slot.sh cargo test --lib taxonomy_recipes`. Never the path a gate printed, never the shared `target/`.

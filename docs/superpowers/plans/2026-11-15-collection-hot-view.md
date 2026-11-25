@@ -44,7 +44,7 @@ Not in this plan (operator): a Codex adapter, a second manifest, an importer for
 - `today` is a parameter of every library function. The CLI passes `chrono::Utc::now().date_naive()` (UTC, as `doc(create)` does).
 - "Due" means strictly before `today` (`revisit_by < today`), as `check_entry` has it. "Stale" is `idle_days > n`, where `idle_days = (today - status_since).num_days()`. There is no date addition, so a huge `stale_after` cannot overflow, and a `status_since` after `today` (negative `idle_days`) is never stale.
 - The library module reads no file: `no_librarian_production_read_bypasses_the_read_door` guards `src/librarian/` only, and Task 5 runs it. The CLI reads only through `load_collection`; no test guards `src/cli/`, so the whole-branch review checks it.
-- Every new output names its scope. A zero is never printed alone (`docs/trackers/ledgers/adr/2026-11-23-a-negative-result-names-the-scope-it-examined-and-stays.md`).
+- Every new output names its scope. A zero is never printed alone (`docs/boxes/knowledge/adr/2026-11-23-a-negative-result-names-the-scope-it-examined-and-stays.md`).
 - Run `./bundled/fmt-mine.sh` before each commit (the hook runs `rustfmt --check`). If it refuses a lifecycle file with an attribution message, run `rustfmt --edition 2021 <file>` instead (memory `tracker-lifecycle-parked-items` § Process lessons). A commit message cites no 16-hex artifact id. No push anywhere.
 - Tests run through `scripts/with-slot.sh cargo test --lib <name>`.
 

@@ -11,7 +11,7 @@
 # this repo at a second path, reindexed, reported 50+ `artifact_missing` findings where
 # the authors' own path reported 9, and all 9 of those were cross-repo. The decision and
 # its alternatives:
-# docs/trackers/ledgers/adr/2026-11-23-a-dead-artifact-id-citation-is-refused-at-commit-time-on-the.md
+# docs/boxes/knowledge/adr/2026-11-23-a-dead-artifact-id-citation-is-refused-at-commit-time-on-the.md
 #
 # A developer machine is the only observer with the whole namespace. That is what makes
 # this placement the design rather than a retreat from CI.

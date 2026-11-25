@@ -1,7 +1,7 @@
 #!/usr/bin/env python3
 """One row per guide delivery in a Claude Code transcript.
 
-Why this exists: docs/trackers/ledgers/bugs/2026-11-22-guide-topics-are-atomic-nodes-in-a-graph-nobody-modelled-63.md.
+Why this exists: docs/boxes/quality/bugs/2026-11-22-guide-topics-are-atomic-nodes-in-a-graph-nobody-modelled-63.md.
 scripts/probe_guide_section_use.py scores a topic as if it were delivered whole, so its
 "never engaged" share is an upper bound. This census counts what was delivered: each injected
 block (a whole topic, one section, a preamble, a subagent's pointer body, or an oversize pointer) with its real byte size,

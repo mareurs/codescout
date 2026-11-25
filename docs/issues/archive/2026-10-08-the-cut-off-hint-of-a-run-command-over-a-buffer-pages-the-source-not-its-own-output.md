@@ -10,7 +10,7 @@ tags:
 opened: 2026-10-08
 owner: marius
 related:
-- docs/trackers/ledgers/adr/2026-11-23-a-read-keeps-the-handle-it-reads-and-one-real-file-has-one.md
+- docs/boxes/knowledge/adr/2026-11-23-a-read-keeps-the-handle-it-reads-and-one-real-file-has-one.md
 severity: low
 ---
 
@@ -56,7 +56,7 @@ wide-line remedy (`cut -c1-4000 <ref>`), in the `@tool_*` arm, and in the own-st
 ## Evidence
 
 Steps 1 to 3 above. The behaviour of making no new buffer for a command over a buffer is consistent with
-`docs/trackers/ledgers/adr/2026-11-23-a-read-keeps-the-handle-it-reads-and-one-real-file-has-one.md`; only the hint
+`docs/boxes/knowledge/adr/2026-11-23-a-read-keeps-the-handle-it-reads-and-one-real-file-has-one.md`; only the hint
 is wrong.
 
 ## Hypotheses tried
@@ -125,5 +125,5 @@ Not covered: macOS and Windows (the hint tests ran under dash, 1,166 targeted te
 
 ## References
 
-- `docs/trackers/ledgers/adr/2026-11-23-a-read-keeps-the-handle-it-reads-and-one-real-file-has-one.md`
+- `docs/boxes/knowledge/adr/2026-11-23-a-read-keeps-the-handle-it-reads-and-one-real-file-has-one.md`
 - `docs/issues/archive/2026-10-08-a-read-of-a-buffer-made-another-buffer-and-one-real-file-had-many-handles.md`

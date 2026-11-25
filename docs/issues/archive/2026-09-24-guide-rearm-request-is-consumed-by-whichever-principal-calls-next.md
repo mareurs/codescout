@@ -125,5 +125,5 @@ N/A — fixed (`a126bf48`), regression-tested, mutation-checked, gate green, and
 
 - `src/server.rs` `poll_guide_rearm`; `src/tools/guide_rearm.rs` `GuideRearmInbox::poll`
 - `claude-plugins:codescout-companion/hooks/agent-guide-snapshot.mjs`; `…/lib.mjs` `guideRearmFile`, `shortHash`
-- `docs/trackers/ledgers/adr/2026-11-23-a-subagent-is-a-principal-its-identity-is-the-session-id.md`
+- `docs/boxes/knowledge/adr/2026-11-23-a-subagent-is-a-principal-its-identity-is-the-session-id.md`
 - Sibling, same root (a shared-ledger-era companion mitigation outliving the ADR): `docs/issues/archive/2026-09-24-subagent-stop-restore-strips-the-parents-own-guide-marks.md`

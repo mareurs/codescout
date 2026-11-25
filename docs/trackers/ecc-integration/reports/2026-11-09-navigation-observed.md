@@ -27,7 +27,7 @@ Inspected: CallGraph::call/format_compact, format_output, CachedResolver::lookup
 - **Behavior:** WHEN a leaf has no outgoing call expressions and fallback analysis succeeds, THEN the outer tool returns empty callees without completeness_warning.
 - **Enforcement:** src/tools/symbol/call_edges/resolver.rs resolve_callees_via_ts; src/tools/symbol/call_graph/mod.rs CallGraph::call.
 - **Evidence state:** executed-pass for real leaf control in both baseline RED test (before later failure) and corrected focused suite; initial real MCP control also returns zero. Test `recoverable_hop_failure_is_disclosed_without_losing_edges_or_warning_on_a_leaf`; selected suite 35 passed.
-- **Contract status:** observed implementation, supported by [negative-result ADR](../../ledgers/adr/2026-11-23-a-negative-result-names-the-scope-it-examined-and-stays.md) clause requiring trustworthy negatives to remain unremarked.
+- **Contract status:** observed implementation, supported by [negative-result ADR](../../../boxes/knowledge/adr/2026-11-23-a-negative-result-names-the-scope-it-examined-and-stays.md) clause requiring trustworthy negatives to remain unremarked.
 - **Unknowns:** does not establish every empty graph was fully analyzed.
 
 ### Requirement: recoverable hop error permits traversal to continue

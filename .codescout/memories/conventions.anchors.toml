@@ -6,7 +6,7 @@ path = "CLAUDE.md"
 hash = "ef867cacb720539fb6491e5cd4fe9475b06c8e151756b94639ff1ba8c187eee0"
 
 [[anchors]]
-path = "docs/trackers/ledgers/adr/2026-11-23-a-tool-repairs-an-input-with-one-correct-reading-runs-it-and.md"
+path = "docs/boxes/knowledge/adr/2026-11-23-a-tool-repairs-an-input-with-one-correct-reading-runs-it-and.md"
 hash = "5d18edaf1790cbfda3527945f608c607f38b54ed643b3af6f77bebb29c367f66"
 
 [[anchors]]

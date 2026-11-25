@@ -305,7 +305,7 @@ tags:
 the `F-7` sweep and declined on this entry's **own** CORRECTION below: `edit_code` resolves
 the qualified `impl Trait for Type/method` form, so the body was editable in place and the
 collision was never a real block; the defect class itself was removed (W-5, ADR
-`docs/trackers/ledgers/adr/2026-11-23-the-legibility-scan-measures-only-language-agnostic-defects.md`). Promoting it would have shipped
+`docs/boxes/knowledge/adr/2026-11-23-the-legibility-scan-measures-only-language-agnostic-defects.md`). Promoting it would have shipped
 "relocate the trait-impl block first" as standing guidance for a block that does not exist.
 Kept as the worked example of why a fired criterion is a *proposal*, not a debt. Original
 criterion follows.
@@ -314,7 +314,7 @@ criterion follows.
 
 **Impact:** high — closed the first full loop AND produced a reusable, tested template for the largest remaining collision cluster.
 
-**Status:** validated — **2 datapoints.** (1) `get_or_start` body-refactor (`b946171d`+`95ea8e0e`); (2) the `LspClientOps` cluster (`2b35f2a1`) — one trait-impl move → **10 collisions cleared** at near-zero cost (template amortized the recon). The *trait-move-clears-same-file-collision* template's promote-when is MET → route to a reconnaissance/refactor rule: *"`count_symbols_by_name_path` > 1 on `<Type>/<method>` means a same-file trait forwarder shares the name_path and `edit_code` is blocked; relocate the trait-impl block to its own file."* (The body-refactor-blocking *variant* specifically still has 1 datapoint — get_or_start — since the `LspClientOps` rows were collision-only.)\n\n**CORRECTION (F-9, 2026-06-13):** the framing above overstates the move. `edit_code` resolves the qualified `impl Trait for Type/method` form, so `get_or_start`'s body was editable **in place** — the relocation was *sufficient but unnecessary*, not required. The LspClientOps cluster had zero observed friction, so its move was metric-driven (violates principle 2). Both moves kept (idiomatic, harmless) but earned nothing. The collision was never a real `edit_code` block; the defect class itself was removed (W-5, ADR `docs/trackers/ledgers/adr/2026-11-23-the-legibility-scan-measures-only-language-agnostic-defects.md`).
+**Status:** validated — **2 datapoints.** (1) `get_or_start` body-refactor (`b946171d`+`95ea8e0e`); (2) the `LspClientOps` cluster (`2b35f2a1`) — one trait-impl move → **10 collisions cleared** at near-zero cost (template amortized the recon). The *trait-move-clears-same-file-collision* template's promote-when is MET → route to a reconnaissance/refactor rule: *"`count_symbols_by_name_path` > 1 on `<Type>/<method>` means a same-file trait forwarder shares the name_path and `edit_code` is blocked; relocate the trait-impl block to its own file."* (The body-refactor-blocking *variant* specifically still has 1 datapoint — get_or_start — since the `LspClientOps` rows were collision-only.)\n\n**CORRECTION (F-9, 2026-06-13):** the framing above overstates the move. `edit_code` resolves the qualified `impl Trait for Type/method` form, so `get_or_start`'s body was editable **in place** — the relocation was *sufficient but unnecessary*, not required. The LspClientOps cluster had zero observed friction, so its move was metric-driven (violates principle 2). Both moves kept (idiomatic, harmless) but earned nothing. The collision was never a real `edit_code` block; the defect class itself was removed (W-5, ADR `docs/boxes/knowledge/adr/2026-11-23-the-legibility-scan-measures-only-language-agnostic-defects.md`).
 
 ---
 
@@ -328,7 +328,7 @@ criterion follows.
 
 **Severity:** med — real wasted work (11 trait impls moved); caught + corrected, no wrong code shipped. The moves were kept (idiomatic, harmless) but earned nothing.
 
-**Status:** fixed-verified — the misleading ambiguity hint fixed (`c21ad73b`), and the AST-level name_collision detector removed (`919dbe5c`, ADR `docs/trackers/ledgers/adr/2026-11-23-the-legibility-scan-measures-only-language-agnostic-defects.md`).
+**Status:** fixed-verified — the misleading ambiguity hint fixed (`c21ad73b`), and the AST-level name_collision detector removed (`919dbe5c`, ADR `docs/boxes/knowledge/adr/2026-11-23-the-legibility-scan-measures-only-language-agnostic-defects.md`).
 
 **Fix idea / pointer:** R-30 in `docs/trackers/reconnaissance-patterns.md` — when a structural feature appears to block a tool, *test the tool's documented alternate addressing form* before refactoring code around it.
 
@@ -346,7 +346,7 @@ criterion follows.
 
 **Impact:** high — removed a false-priority signal at the source (`919dbe5c`), shipped the real remediation (the qualified-form hint `c21ad73b`), added a guard test (`index_lane_does_not_flag_name_collisions`).
 
-**Status:** promoted-to-permanent-docs — ADR `docs/trackers/ledgers/adr/2026-11-23-the-legibility-scan-measures-only-language-agnostic-defects.md` (Decision + Alternatives carry the reusable rule).
+**Status:** promoted-to-permanent-docs — ADR `docs/boxes/knowledge/adr/2026-11-23-the-legibility-scan-measures-only-language-agnostic-defects.md` (Decision + Alternatives carry the reusable rule).
 
 ## W-6 — Second full legibility loop: perform_full_onboarding closed (over_budget_body, ~3839→<2500 tok) via 7-phase extraction
 

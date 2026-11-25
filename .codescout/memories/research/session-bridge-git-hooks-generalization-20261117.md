@@ -3,7 +3,7 @@
 > RESUME HERE. Read "State", then "On resume, do this first", then "Remaining".
 
 ## Origin and decisions
-Albert's batch `albert-feedback-2026-11-part1` (zip `~/Downloads/albert-feedback-2026-11-part1.zip`) was read and filed as the ledger `docs/trackers/ledgers/albert-feedback/` (collection key `albert-feedback`, 5 files, committed `a66ee6aec`). Operator decisions: generalize the Session-Id hooks in the claude-plugins `session-bridge` plugin with settings as env vars with defaults; codescout is the first consumer; hold is READ-only in v1 (no setter); codescout takes the core as a vendored byte-copy with a drift test; order = trailer hook first, then `pre-push` parity in pieces (operator said "ok, go" to: option 2 then option 1).
+Albert's batch `albert-feedback-2026-11-part1` (zip `~/Downloads/albert-feedback-2026-11-part1.zip`) was read and filed as the ledger `docs/boxes/quality/albert-feedback/` (collection key `albert-feedback`, 5 files, committed `a66ee6aec`). Operator decisions: generalize the Session-Id hooks in the claude-plugins `session-bridge` plugin with settings as env vars with defaults; codescout is the first consumer; hold is READ-only in v1 (no setter); codescout takes the core as a vendored byte-copy with a drift test; order = trailer hook first, then `pre-push` parity in pieces (operator said "ok, go" to: option 2 then option 1).
 
 ## State (all commits local, NOTHING pushed)
 ### codescout, shared checkout, branch `experiments`

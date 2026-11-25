@@ -1,7 +1,7 @@
 # A text field of a door input comes raw from stdin or a file — design
 
 **Date:** 2026-11-21
-**Direction:** point 4 of `docs/trackers/ledgers/horizon/2026-11-18-the-doc-tool-leaves-the-mcp-surface-and-ledger-work-goes.md` ("A markdown body passes a shell safely").
+**Direction:** point 4 of `docs/boxes/knowledge/horizon/2026-11-18-the-doc-tool-leaves-the-mcp-surface-and-ledger-work-goes.md` ("A markdown body passes a shell safely").
 **Evidence:** the measurement of 2026-11-21 (scratchpad report `door-markdown-body-measurement.md`, its `repro.sh` and `repro-output.txt`; the numbers that matter are copied below, because the scratchpad is not durable).
 
 ## Intent
@@ -92,7 +92,7 @@ The user chose A with C's guard on 2026-11-21, then asked for stdin as the sourc
 
 ### D4 — the encoder's exemption
 
-An encoder (`json.dumps`, `jq`) escapes a real TAB correctly, so its output declares itself with `--encoded`, which skips D3. It exists on the door and on `read_input` (so on every box verb). `codescout.call` passes it always. It is documented in the door's `--help` as "the input was produced by a JSON encoder, not written by hand", in the `jq` recipe, in the horizon box readme (`codescout box horizon add --encoded < entry.json`, `docs/trackers/ledgers/horizon/readme.md:76`) and in memory `research/python-script-runner-state-20261117`. The system-prompt line does not mention it: an agent writing a body by hand uses `--text`.
+An encoder (`json.dumps`, `jq`) escapes a real TAB correctly, so its output declares itself with `--encoded`, which skips D3. It exists on the door and on `read_input` (so on every box verb). `codescout.call` passes it always. It is documented in the door's `--help` as "the input was produced by a JSON encoder, not written by hand", in the `jq` recipe, in the horizon box readme (`codescout box horizon add --encoded < entry.json`, `docs/boxes/knowledge/horizon/readme.md:76`) and in memory `research/python-script-runner-state-20261117`. The system-prompt line does not mention it: an agent writing a body by hand uses `--text`.
 
 ### D5 — the G4 guard (bash layer)
 

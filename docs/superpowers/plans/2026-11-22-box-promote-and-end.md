@@ -20,7 +20,7 @@
 4. The relation labels exist: `BACKWARD_LABELS = ["Promoted from", "Supersedes"]` in `src/librarian/lifecycle/relations.rs`; `**Promoted to:** [[key]]` is already a forward relation (test `labelled_lines_give_relations_and_other_lines_do_not`).
 5. Stream placement exists: `ARCHIVE_DIR = "archive"` and `docs/trackers/streams/archive/<key>/…` is placed as an archived collection with the same key (`layout.rs`, test `archived_entries_and_archived_collections`). `Finding::StreamAllTerminal` fires only for a stream with at least one entry; `end` needs another condition (D4).
 6. The three stream readmes declare: `residuals` `done`, `wontfix`; `work-streams` `done`, `dropped`; `context-migration` `done`. None declares `promoted`.
-7. `promote.py` of `frictions` is named in `.codescout/scripts/frictions/check.py` (loads `promote.py`, lines 22–45), `docs/trackers/ledgers/frictions/readme.md` (lines 100, 111, 154, 160), `tests/test_box_frictions_promote.py` and `tests/test_box_frictions_check.py:4`. No line in `.codescout/system-prompt.md` or `.codescout/harness.md` names it (the spec says there is one; grep found none).
+7. `promote.py` of `frictions` is named in `.codescout/scripts/frictions/check.py` (loads `promote.py`, lines 22–45), `docs/boxes/quality/frictions/readme.md` (lines 100, 111, 154, 160), `tests/test_box_frictions_promote.py` and `tests/test_box_frictions_check.py:4`. No line in `.codescout/system-prompt.md` or `.codescout/harness.md` names it (the spec says there is one; grep found none).
 
 ## Rulings made while writing this plan
 
@@ -55,7 +55,7 @@
 **Files:**
 - Rename: `.codescout/scripts/frictions/promote.py` → `admit.py` (module docstring and the argparse description name `admit`).
 - Modify: `.codescout/scripts/frictions/check.py` (loads `admit.py`; the module variable `promote` becomes `admit`, lines 22–62).
-- Modify: `docs/trackers/ledgers/frictions/readme.md` (lines 100, 111, 154, 160: `promote` → `admit`; the verb list entry reads `admit`).
+- Modify: `docs/boxes/quality/frictions/readme.md` (lines 100, 111, 154, 160: `promote` → `admit`; the verb list entry reads `admit`).
 - Rename: `tests/test_box_frictions_promote.py` → `tests/test_box_frictions_admit.py` (`VERB_PATH`, line 1 docstring, line 113 module name, every `test_promote_*` → `test_admit_*`).
 - Modify: `tests/test_box_frictions_check.py:4` (comment), the frictions box design (`docs/superpowers/specs/2026-11-21-frictions-box-design.md`) and the box core design (`docs/superpowers/specs/2026-11-21-box-core-verbs-design.md`, lines 91, 115 and 157 name `promote`): correct the verb name in both; run `grep -rl "frictions promote\|promote.py" docs/superpowers/specs` for any other spec, and leave plans and sealed evidence as they are.
 

@@ -195,7 +195,7 @@ second reader of `entry_prefix`, and the plan's first draft held the two in agre
 a doc comment: *"accepts all three YAML forms `allocate_entry_id` honours"*. That is a
 co-change contract enforced by prose — it proves someone knew and supplies no mechanism,
 the shape that cost this project 48 needlessly-compiled crates
-(`docs/trackers/ledgers/adr/2026-11-23-codescout-embed-owns-the-remote-dense-embedding-transport.md`). Commit `9ac00440`
+(`docs/boxes/knowledge/adr/2026-11-23-codescout-embed-owns-the-remote-dense-embedding-transport.md`). Commit `9ac00440`
 (**experiments**) replaces the sentence with
 `both_entry_prefix_readers_agree_on_every_yaml_form`: 11 YAML forms, both readers,
 `assert_eq!`. The hand parser matched `serde_yml` on every form first run.

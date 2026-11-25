@@ -3,8 +3,8 @@
 Controller session `305b2f32-c048-42f9-a16d-0fdd4ef56073` (profile `.claude`, registry name `codescout-99`). Everything below is merged into `experiments` (local); NOTHING is pushed. `experiments` head when this was written: `4a0de3a55` (2026-11-19).
 
 ## Where the open items live: two boxes
-- Backward-looking: the stream `docs/trackers/streams/residuals/` (`codescout box residuals`): what a finished step left open. Kinds: residual, measurement, finding, script, decision. Verbs: `add`, `measure-usage`, `check`.
-- Forward-looking: the ledger `docs/trackers/ledgers/horizon/` (`codescout box horizon`): directions, ideas, experiments, questions, decisions for the box and ledger system. Verb: `add`. Built by the peer session `65d9443f` (registry `codescout-de`, profile `.claude-stef`).
+- Backward-looking: the stream `docs/boxes/runtime/residuals/` (`codescout box residuals`): what a finished step left open. Kinds: residual, measurement, finding, script, decision. Verbs: `add`, `measure-usage`, `check`.
+- Forward-looking: the ledger `docs/boxes/knowledge/horizon/` (`codescout box horizon`): directions, ideas, experiments, questions, decisions for the box and ledger system. Verb: `add`. Built by the peer session `65d9443f` (registry `codescout-de`, profile `.claude-stef`).
 - File an entry: `codescout box <key> add '{"entry_kind":"<kind>","title":"…"}' --text body - <<'EOF'` … `EOF` (`entry_kind`, `title`, `body`, optional `status`, `fields`; the body goes raw, the delimiter quoted, the JSON in single quotes). One commit per run, by a private index. JSON built by a script: `codescout box <key> add --encoded < entry.json` (`--encoded` skips the guard against control characters decoded from escapes such as `\t`).
 - Annotate or close an entry: `codescout call doc '{"action":"update","id":<its key>,"patch":{…}}'` with `patch.body_edits` `{action: "edit", heading: "^", old_string, new_string}` (entries have no headings) and `patch.status` (`done` sets `closed`, `status_since` and the log by itself), then commit with `git add <paths>` and `git commit -m ... -- <paths>`.
 

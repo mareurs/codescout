@@ -5,7 +5,7 @@ every citation of the old name resolves to nothing. This verb rewrites those cit
 bodies of the live documents of the catalog, through the door `codescout.doc.update`.
 
 Input is one JSON object, as the first argument or on stdin:
-    {"moves": {"docs/issues/old-name.md": "docs/trackers/ledgers/bugs/new-name.md"},
+    {"moves": {"docs/issues/old-name.md": "docs/boxes/quality/bugs/new-name.md"},
      "ids": {"<old id>": "<new id>"}, "apply": false, "skip": ["docs/plans/busy.md"]}
 `moves` is required: each old path maps to its new path. The old and the new key come from the file
 names. `ids` is optional. `apply` is optional and false by default: a dry run lists what would

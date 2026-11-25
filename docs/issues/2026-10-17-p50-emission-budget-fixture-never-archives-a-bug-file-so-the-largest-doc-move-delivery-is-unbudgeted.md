@@ -11,7 +11,7 @@ closed: 2026-10-17
 owner: marius
 severity: low
 related:
-- docs/trackers/ledgers/bugs/2026-11-22-tracker-conventions-sections-that-a-write-needs-are-declared.md
+- docs/boxes/quality/bugs/2026-11-22-tracker-conventions-sections-that-a-write-needs-are-declared.md
 ---
 
 # BUG: no session-level byte budget covers a bug-file archive move
@@ -111,4 +111,4 @@ ceiling. The anonymous tier (no hold) ships fewer bytes and is covered by the sa
 
 ## References
 
-- `docs/trackers/ledgers/bugs/2026-11-22-tracker-conventions-sections-that-a-write-needs-are-declared.md`
+- `docs/boxes/quality/bugs/2026-11-22-tracker-conventions-sections-that-a-write-needs-are-declared.md`

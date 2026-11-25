@@ -120,7 +120,7 @@ them. Confirm by forcing a failure (e.g. a nonexistent `-p`).
 ## References
 
 - `tests/packaged_includes.rs:163-215`
-- `docs/trackers/ledgers/adr/2026-11-23-a-negative-result-names-the-scope-it-examined-and-stays.md` — the same
+- `docs/boxes/knowledge/adr/2026-11-23-a-negative-result-names-the-scope-it-examined-and-stays.md` — the same
   principle one layer up: a negative result must name the scope it examined.
 
 **Cluster: `IC-22`, and the evidence is this session's own wrong conclusion.**

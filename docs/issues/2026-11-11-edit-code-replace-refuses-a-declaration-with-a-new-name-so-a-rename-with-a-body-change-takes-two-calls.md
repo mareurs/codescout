@@ -107,7 +107,7 @@ Send `rename` first, then `replace` on the new name. Or change the name on the d
 
 ## Resume
 
-Open as `mitigated`, low severity. NOT added to the frictions ledger as an `FR-N` entry: the ledger deliberately keeps this gate under "Healthy", and my numbers agree with it. Not measured: the time lost per refusal, whether the agents that fell back to `edit_file` did so because `rename` looked unsafe, how many of the 46 were followed by a successful repair of the same edit. Related: `docs/trackers/ledgers/frictions/readme.md` (`ecb69f8d2f1872a9`), `docs/research/2026-11-11-usage-stats-baseline.md`, the archived bug of 2026-09-13, and the FR-13 detail file on a Python variant of the same message.
+Open as `mitigated`, low severity. NOT added to the frictions ledger as an `FR-N` entry: the ledger deliberately keeps this gate under "Healthy", and my numbers agree with it. Not measured: the time lost per refusal, whether the agents that fell back to `edit_file` did so because `rename` looked unsafe, how many of the 46 were followed by a successful repair of the same edit. Related: `docs/boxes/quality/frictions/readme.md` (`ecb69f8d2f1872a9`), `docs/research/2026-11-11-usage-stats-baseline.md`, the archived bug of 2026-09-13, and the FR-13 detail file on a Python variant of the same message.
 
 Next action: after a build that carries `3cd876b1c` and `9c96ac3e1` has run for about two weeks, re-run the query in Evidence on `.codescout/usage.db` for `err_family = 'replace_would_rename'`, counting only rows whose `codescout_sha` is that build or later.
 

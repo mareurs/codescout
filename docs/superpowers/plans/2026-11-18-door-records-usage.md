@@ -163,10 +163,10 @@ Failure modes the spec implies and no task states first. Each has its test in th
 ### Task 4: Measure, gate, close the bookkeeping
 
 **Files:**
-- Modify: `docs/trackers/ledgers/horizon/` (the decision entry, by `doc(update)`), `docs/trackers/streams/residuals/` (the finding about the door)
+- Modify: `docs/boxes/knowledge/horizon/` (the decision entry, by `doc(update)`), `docs/boxes/runtime/residuals/` (the finding about the door)
 - No code.
 
-- [ ] **Step 1: Measure the cost.** Build the branch in release (`scripts/with-slot.sh cargo build --release --bin codescout`; the script prints the leased target path). Run ten `codescout call doc '{"action":"get","id":"[[horizon]]"}'` with the installed binary and ten with the new one, alternating, on the same project. Report the medians. Pass when the limit of R7 holds (the ratio limit, the lock-holder bound and identical answers). The first measurement against the former 15 ms limit failed and led to R10 to R13; the measurements of the lean write are in `docs/research/2026-11-19-door-usage-measurement-2-where-the-cost-goes.md` and `...-measurement-3-the-lean-write-and-the-bounded-log.md` and in the residuals entries named in R7. If a measurement fails, report the number and stop: the fix is a design decision (a different write, a deferred write), not a tuning.
+- [ ] **Step 1: Measure the cost.** Build the branch in release (`scripts/with-slot.sh cargo build --release --bin codescout`; the script prints the leased target path). Run ten `codescout call doc '{"action":"get","id":"[[knowledge-horizon]]"}'` with the installed binary and ten with the new one, alternating, on the same project. Report the medians. Pass when the limit of R7 holds (the ratio limit, the lock-holder bound and identical answers). The first measurement against the former 15 ms limit failed and led to R10 to R13; the measurements of the lean write are in `docs/research/2026-11-19-door-usage-measurement-2-where-the-cost-goes.md` and `...-measurement-3-the-lean-write-and-the-bounded-log.md` and in the residuals entries named in R7. If a measurement fails, report the number and stop: the fix is a design decision (a different write, a deferred write), not a tuning.
 
 - [ ] **Step 2: File the measurement** with `codescout box residuals add` (kind `measurement`): command, window, both medians, and what it cannot see (one host, a warm file cache, a project of this size).
 
@@ -174,7 +174,7 @@ Failure modes the spec implies and no task states first. Each has its test in th
 
 - [ ] **Step 4: Landing, on the operator's word only.** Merge `experiments` into the branch in a scratch worktree, gate that exact commit, check the peers' staged files, `git merge --ff-only`, remove the worktree with `scripts/worktree-remove.sh`, delete the branch. Then `./scripts/rb.sh` and `/mcp`.
 
-- [ ] **Step 5: Live check after the rebuild.** Run `codescout call doc '{"action":"get","id":"[[horizon]]"}'`, then `sqlite3 -readonly .codescout/usage.db "select tool_name, outcome, cc_session_id from tool_calls order by id desc limit 1"`. Expected: `call:doc|success|<the session id>`. Then run `codescout box residuals measure-usage --dry-run` and read the door section.
+- [ ] **Step 5: Live check after the rebuild.** Run `codescout call doc '{"action":"get","id":"[[knowledge-horizon]]"}'`, then `sqlite3 -readonly .codescout/usage.db "select tool_name, outcome, cc_session_id from tool_calls order by id desc limit 1"`. Expected: `call:doc|success|<the session id>`. Then run `codescout box residuals measure-usage --dry-run` and read the door section.
 
 - [ ] **Step 6: Close the bookkeeping.** `doc(update)` the decision entry: step 1 done, with the SHA and the patch-id. Close the finding about the door in `residuals` (`done`, with the same). Post a session-bridge notice: other sessions now see `call:doc` rows in `usage.db`.
 

@@ -371,7 +371,7 @@ Every figure below was read this session, from the named artifact.
 - **`docs/evals/2026-08-27-guide-injection-use.md`** — 44.4% contradicted (excluded, § *Not in
   scope*); `librarian` 5.6% utilisation; *"small and targeted is adopted immediately; large
   and general is not"*, which is why the unit here is a rule and not a document.
-- **`docs/trackers/ledgers/bugs/2026-11-22-guide-topics-are-atomic-nodes-in-a-graph-nobody-modelled-63.md`** —
+- **`docs/boxes/quality/bugs/2026-11-22-guide-topics-are-atomic-nodes-in-a-graph-nobody-modelled-63.md`** —
   *"edges … must be traversed by the substrate, not by the model"*; a prose edge was followed
   **0 times in 91 sessions**. This is why § 4 routes server-side and never asks the model to
   fetch a rule.

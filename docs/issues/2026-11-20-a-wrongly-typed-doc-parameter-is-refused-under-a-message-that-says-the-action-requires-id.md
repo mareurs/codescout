@@ -52,7 +52,7 @@ None needed: the message text and both code sites were read.
 
 `deser_error` (`src/librarian/tools/mod.rs`) now tells four serde refusals apart. `unknown field` is unchanged. `missing field` keeps the `requires …` lead. `duplicate field` has its own hint. Everything else (`invalid type`, `invalid value`, an unknown variant) gets the tool and action as its lead, drops `requires`, and says in the hint that a parameter has the wrong type or value. Ten sites that wrote their own lead now call it: `get`, `graph`, `link`, `refresh` (`gather`), `rekey_prefix`, `state_at`, `timeline` (`event_list`), `update_entry`, `append_entry`, and the serde path of `create`. The lead of `update` lost "well-typed patch fields". serde's text does not name the parameter, so the message cannot either.
 
-Not covered, filed as a residual (`docs/trackers/streams/residuals/2026-11-20-a-non-string-id-on-augment-and-event-create-and-create-s.md`): a non-string `id` on `augment` and `event_create`, which never reaches serde, and `create`'s hint in collection mode.
+Not covered, filed as a residual (`docs/boxes/runtime/residuals/2026-11-20-a-non-string-id-on-augment-and-event-create-and-create-s.md`): a non-string `id` on `augment` and `event_create`, which never reaches serde, and `create`'s hint in collection mode.
 
 ## Tests added
 

@@ -108,5 +108,5 @@ Merge both branches together. Remaining: a live measurement (a fork child's firs
 ## References
 
 - `docs/issues/archive/2026-09-24-residual-in-session-subagent-guide-starvation.md` — the starvation direction, found not to reproduce by the same probe and archived fixed
-- `docs/trackers/ledgers/adr/2026-11-23-a-subagent-is-a-principal-its-identity-is-the-session-id.md`
+- `docs/boxes/knowledge/adr/2026-11-23-a-subagent-is-a-principal-its-identity-is-the-session-id.md`
 - `docs/superpowers/specs/2026-08-18-guide-ledger-session-identity-design.md` — Decision #8, over-delivery as the safe direction

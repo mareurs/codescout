@@ -57,7 +57,7 @@ Same-process repetition: pid 2829334 ran three backfills within 22 ms at 11:04:5
 
 ## Evidence
 - `.codescout/usage-lock-holds.log`, the twelve `backfill` lines above (`grep` for the tab-separated kind `backfill`).
-- `PRAGMA user_version` samples: `docs/trackers/ledgers/bugs/2026-11-22-concurrent-calls-that-carry-a-workspace-pin-leave-no-usage.md`, hypothesis 10.
+- `PRAGMA user_version` samples: `docs/boxes/quality/bugs/2026-11-22-concurrent-calls-that-carry-a-workspace-pin-leave-no-usage.md`, hypothesis 10.
 - `src/usage/db.rs:1169-1172` and `src/usage/db.rs:1193-1235`.
 
 ## Hypotheses tried
@@ -95,7 +95,7 @@ Run every server on the same build, so the stamp is written once. Restart the se
 Cost mitigated 2026-11-11 (see Fix); the stamp still flips between builds. Still open, measure not fix: on the next day of work, read `usage-lock-holds.log` for `backfill` lines, count them per day and per pid, and compare with the number of distinct builds in `usage-dropped-rows.log` and `usage-lock-holds.log`. Then pick a candidate above. Cite `src/usage/db.rs` for the gate.
 
 ## References
-- `docs/trackers/ledgers/bugs/2026-11-22-concurrent-calls-that-carry-a-workspace-pin-leave-no-usage.md` (bug e7d3378f19e93a7a): the dropped rows that coincide with slow statements on this file.
+- `docs/boxes/quality/bugs/2026-11-22-concurrent-calls-that-carry-a-workspace-pin-leave-no-usage.md` (bug e7d3378f19e93a7a): the dropped rows that coincide with slow statements on this file.
 - `docs/issues/archive/2026-08-16-backfill-gate-not-derived-from-the-taxonomy.md`: the fix that introduced the fingerprint gate and the "one pass" claim.
 
 

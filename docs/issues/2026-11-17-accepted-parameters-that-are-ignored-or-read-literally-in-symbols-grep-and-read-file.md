@@ -54,7 +54,7 @@ Not investigated.
 ## Evidence
 
 - The calls above, 2026-11-17.
-- Class file: `docs/trackers/issue-clusters/IC-15-accepted-parameter-silently-dropped.md`. Archived relative: `docs/issues/archive/2026-10-24-grep-silently-drops-native-grep-parameters-so-a-case-insensitive-search-runs-case-sensitive.md`. Zero results also fall under `docs/trackers/ledgers/adr/2026-11-23-a-negative-result-names-the-scope-it-examined-and-stays.md`.
+- Class file: `docs/trackers/issue-clusters/IC-15-accepted-parameter-silently-dropped.md`. Archived relative: `docs/issues/archive/2026-10-24-grep-silently-drops-native-grep-parameters-so-a-case-insensitive-search-runs-case-sensitive.md`. Zero results also fall under `docs/boxes/knowledge/adr/2026-11-23-a-negative-result-names-the-scope-it-examined-and-stays.md`.
 
 ## Hypotheses tried
 
@@ -92,4 +92,4 @@ Four tests: `an_unknown_symbols_kind_is_refused_with_the_valid_list` and `a_zero
 
 ## References
 
-- Ledger entry `2026-11-17-parameters-accepted-and-then-ignored-or-read-literally` in `docs/trackers/ledgers/albert-feedback/`.
+- Ledger entry `2026-11-17-parameters-accepted-and-then-ignored-or-read-literally` in `docs/boxes/quality/albert-feedback/`.

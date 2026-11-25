@@ -132,7 +132,7 @@ A box is a collection folder plus the code and the state that belong to it, join
 
 Two kinds of box exist:
 
-- **A lifecycle collection.** `docs/trackers/ledgers/albert-feedback/` is the first. Its `readme.md` already holds the schema, the rules and the entry template.
+- **A lifecycle collection.** `docs/boxes/quality/albert-feedback/` is the first. Its `readme.md` already holds the schema, the rules and the entry template.
 - **The root box, `.codescout/`.** It has no entries. It has an index (`.codescout/harness.md`, see § 10 for the name), the root verbs (the `.py` files directly in `.codescout/scripts/`, the runner's kept-script folder; a subfolder there belongs to the box of that name), the committed memories (`.codescout/memories/`, unchanged) and the regenerable parts that exist today (the databases; the runner's Python environment is not among them, it lives outside every checkout under `<state dir>/codescout/venvs/<hash>/`).
 
 Verbs and state do not live in the collection folder (operator decision 7). The lifecycle layer reports every non-markdown file there as `collection_invalid` (`place`, `src/librarian/lifecycle/layout.rs:108`), and reads a `.md` file in a subfolder as an entry. Keeping code and state under `.codescout/` leaves that layer unchanged, puts all executable code of the repository in one tree, and lets an archive move of a collection move data only.
@@ -276,7 +276,7 @@ Consequences for work in flight:
 
 **Root, `.codescout/`.** The root index is a new file `.codescout/harness.md`, not `readme.md`. A `readme.md` takes its folder's name as its key (`key_of`, `src/librarian/identity/key.rs:127`), and `.codescout` is not a canonical key (`is_canonical_name`, `src/librarian/identity/repo_name.rs:26`, allows only `a-z`, `0-9` and `-`), so the key-space hook would refuse the commit. `.codescout/system-prompt.md` is the precedent for a named markdown file in that folder. The dispatcher knows the root index by this fixed name. *(My call.)* No root verb is required by this project.
 
-**`docs/trackers/ledgers/albert-feedback/`.** One verb, `file`, at `.codescout/scripts/albert-feedback/file.py`:
+**`docs/boxes/quality/albert-feedback/`.** One verb, `file`, at `.codescout/scripts/albert-feedback/file.py`:
 
 - Input: one JSON object with the entry kind, the title, the declared fields and the body.
 - It replaces the checkout root in the text with `<project>` and refuses when any other absolute path remains, naming the strings.

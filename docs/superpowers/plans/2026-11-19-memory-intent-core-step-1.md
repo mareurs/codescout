@@ -29,7 +29,7 @@ topic: memory intent core
 - `memory` is `ActionContract::Inventory` (`src/server.rs:4135`): its `description()` and `long_docs()` name every action of the schema enum.
 - Every topic write goes through `src/memory/guarded.rs`. No caller writes a topic file and its sidecar by itself.
 - Agent-facing prompt text states the current situation only, with no history (`CLAUDE.md` § Prompt Surface Consistency); bump `ONBOARDING_VERSION` only as `src/prompts/README.md` says.
-- Every `RecoverableError` carries a corrective hint (`docs/PROGRESSIVE_DISCOVERABILITY.md` Pattern 5). A negative result names its scope (`docs/trackers/ledgers/adr/2026-11-23-a-negative-result-names-the-scope-it-examined-and-stays.md`, mechanism 3: on the error itself).
+- Every `RecoverableError` carries a corrective hint (`docs/PROGRESSIVE_DISCOVERABILITY.md` Pattern 5). A negative result names its scope (`docs/boxes/knowledge/adr/2026-11-23-a-negative-result-names-the-scope-it-examined-and-stays.md`, mechanism 3: on the error itself).
 - Work in a worktree (`superpowers:using-git-worktrees`); the main checkout is shared. Before the branch is done: `./scripts/gate.sh`.
 - Targeted test runs: `scripts/with-slot.sh cargo nextest run --workspace --no-default-features -E 'test(<name>)'`.
 

@@ -119,7 +119,7 @@ def test_emergence_counts_grown_boxes_and_rejections(world):
     (box / "readme.md").write_text("---\nkind: collection\n---\n\n**Grown from:** [[runtime]]\n", encoding="utf-8")
     other = world.root / BOXES / "work" / "other"
     other.mkdir(parents=True)
-    (other / "readme.md").write_text("---\nkind: collection\n---\n\n**Grown from:** [[horizon]]\n", encoding="utf-8")
+    (other / "readme.md").write_text("---\nkind: collection\n---\n\n**Grown from:** [[knowledge-horizon]]\n", encoding="utf-8")
     entry(
         world,
         "2026-11-10-not-a-box",

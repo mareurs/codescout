@@ -133,4 +133,4 @@ The status is not changed here. The user decides whether cause A plus open cause
 
 - `docs/issues/archive/2026-09-01-workspace-activation-is-process-wide-and-a-subagent-can-flip-it.md`
 - `docs/issues/archive/2026-09-24-residual-subagent-activate-displacing-home-default.md`
-- `docs/trackers/ledgers/adr/2026-11-23-a-subagent-is-a-principal-its-identity-is-the-session-id.md`
+- `docs/boxes/knowledge/adr/2026-11-23-a-subagent-is-a-principal-its-identity-is-the-session-id.md`

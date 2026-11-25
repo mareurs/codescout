@@ -6,7 +6,7 @@
 
 The librarian catalog (`~/.local/share/librarian/catalog.db`) keeps no record of who mutated
 what, when. The motivating failure is root-cause-undeterminable *by construction*:
-`docs/trackers/ledgers/bugs/2026-11-22-sdd-ledger-directory-and-this-work-stream-s-catalog-rows.md` (zombie, high) — catalog rows
+`docs/boxes/quality/bugs/2026-11-22-sdd-ledger-directory-and-this-work-stream-s-catalog-rows.md` (zombie, high) — catalog rows
 for on-disk files vanished between sessions, and no instrument can name the deleting process
 once the window closes. The existing `events` table is not an audit trail: every row carries
 `REFERENCES artifact(id) ON DELETE CASCADE`, so deleting an artifact deletes its history with

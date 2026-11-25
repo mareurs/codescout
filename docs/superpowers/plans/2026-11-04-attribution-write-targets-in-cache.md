@@ -107,7 +107,7 @@ tags:
 
 **Files:**
 - Create (scratch, not committed): a one-process comparison script in the session scratchpad.
-- Modify: `docs/trackers/ledgers/bugs/2026-11-22-eight-lib-tests-fail-when-the-suite-runs-on-cores.md` (§ Remaining items, item 1) and `docs/trackers/resume-context-injection-remaining-work.md` (CIW-10) — through `doc(action="update", body_edits=…)`.
+- Modify: `docs/boxes/quality/bugs/2026-11-22-eight-lib-tests-fail-when-the-suite-runs-on-cores.md` (§ Remaining items, item 1) and `docs/trackers/resume-context-injection-remaining-work.md` (CIW-10) — through `doc(action="update", body_edits=…)`.
 
 - [ ] **Step 1: One-process identity.** Extract the pre-change scripts with `git archive <Task-1 parent SHA> scripts | tar -x -C <tmp>/old`. In ONE python process, import the old and the new `file-provenance.py` by path (each with its own `sys.path` head and module names), point both at the same `environ` with a fresh `FILE_PROVENANCE_CACHE_DIR` each, and over the real checkout, restricted to history files untouched for 15 minutes, run old, new, old, new. Digest each `ProvenanceScan` (sorted owners, evidence, gaps, streams). Expected: four equal digests.
 

@@ -54,7 +54,7 @@ Not read.
 ## Evidence
 
 - The call and the `grep` above, 2026-11-17.
-- Related: `docs/issues/archive/2026-08-08-edit-code-rename-under-reaches-and-reports-ok.md` (fixed; introduced the sweep) and `docs/issues/2026-11-07-references-and-rename-textual-matches-rewrite-a-backslash-in-a-file-name.md` (open; same sweep, a path bug). The rule for a zero: `docs/trackers/ledgers/adr/2026-11-23-a-negative-result-names-the-scope-it-examined-and-stays.md`.
+- Related: `docs/issues/archive/2026-08-08-edit-code-rename-under-reaches-and-reports-ok.md` (fixed; introduced the sweep) and `docs/issues/2026-11-07-references-and-rename-textual-matches-rewrite-a-backslash-in-a-file-name.md` (open; same sweep, a path bug). The rule for a zero: `docs/boxes/knowledge/adr/2026-11-23-a-negative-result-names-the-scope-it-examined-and-stays.md`.
 
 ## Hypotheses tried
 
@@ -89,4 +89,4 @@ Two tests in `src/tools/symbol/tests.rs`: `the_sweep_of_named_files_finds_what_a
 
 ## References
 
-- Ledger entry `2026-11-17-edit-code-rename-reports-textual-match-count-0-while-a` in `docs/trackers/ledgers/albert-feedback/`.
+- Ledger entry `2026-11-17-edit-code-rename-reports-textual-match-count-0-while-a` in `docs/boxes/quality/albert-feedback/`.

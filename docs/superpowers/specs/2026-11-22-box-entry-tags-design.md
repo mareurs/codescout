@@ -8,7 +8,7 @@ title: 'Entry tags: system frictions get a tag and the box core filters on tags:
 # Entry tags: design
 
 **Status:** approved by the operator's instruction to resume the implementation, 2026-11-22, after box core part 2 merged into `experiments`. Written from a conversation with the operator.
-**Rests on:** the frictions box (`docs/trackers/ledgers/frictions/readme.md`, verbs in `.codescout/scripts/frictions/`), box core part 1 and part 2 (both merged into `experiments`), and the default-box design (`docs/superpowers/specs/2026-11-22-default-box-design.md`), which leaves the built-in `tags` alone.
+**Rests on:** the frictions box (`docs/boxes/quality/frictions/readme.md`, verbs in `.codescout/scripts/frictions/`), box core part 1 and part 2 (both merged into `experiments`), and the default-box design (`docs/superpowers/specs/2026-11-22-default-box-design.md`), which leaves the built-in `tags` alone.
 
 ## Intent
 

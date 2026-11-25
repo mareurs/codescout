@@ -181,7 +181,7 @@ the one outcome to avoid.
   defect, closed for memories
 - `docs/issues/archive/2026-08-26-migration-embedder-lacks-the-segmentation-the-tool-path-has.md`
   — the same *shape*: an embed path lacking what a sibling path has
-- `docs/adrs/2026-07-25-embedding-transport-boundary.md (deleted; git log --all -- docs/adrs/2026-07-25-embedding-transport-boundary.md finds it)` § *The three contracts* (the decision is now `docs/trackers/ledgers/adr/2026-11-23-codescout-embed-owns-the-remote-dense-embedding-transport.md`), and
+- `docs/adrs/2026-07-25-embedding-transport-boundary.md (deleted; git log --all -- docs/adrs/2026-07-25-embedding-transport-boundary.md finds it)` § *The three contracts* (the decision is now `docs/boxes/knowledge/adr/2026-11-23-codescout-embed-owns-the-remote-dense-embedding-transport.md`), and
   `resume-embedding-transport-stages-1-3:ET-9` D1 — the ruling this path does not reach
 - `crates/codescout-embed/src/remote.rs:1276`
   (`derive_is_still_the_constructor_default_and_still_prefixes_coderank`) — a pre-existing

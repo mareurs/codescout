@@ -344,7 +344,7 @@ Usage lines (copy into `CORE`):
 Text shape (one decision per line, then the reasons indented):
 
 ```text
-decisions: residuals (docs/trackers/streams/residuals): 4 in force, 1 suspect, 0 hidden (superseded or dropped)
+decisions: residuals (docs/boxes/runtime/residuals): 4 in force, 1 suspect, 0 hidden (superseded or dropped)
 - [[2026-11-21-a-linked-worktree-gates-once-at-integration-no-baseline-of]] open, unanchored: A linked worktree gates once…
 - [[x]] done, suspect: …
     anchor src/cli/boxes/open.rs#open_box changed
@@ -560,8 +560,8 @@ Run (main checkout, untouched tree; long, so background it and wait for the wake
 - [ ] **Step 5: Commit**
 
 ```bash
-git add docs/trackers/ledgers/horizon/readme.md docs/trackers/streams/residuals/readme.md docs/trackers/streams/context-migration/readme.md src/cli/boxes/templates/ .codescout/templates/ .codescout/harness.md docs/superpowers/specs/2026-11-21-box-lifetimes-templates-promotion-design.md tests/cli_box.rs
-git commit -m "docs(box): decision boxes declare superseded, templates and the harness teach the timeline verbs, lifetimes D2 amended" -- docs/trackers/ledgers/horizon/readme.md docs/trackers/streams/residuals/readme.md docs/trackers/streams/context-migration/readme.md src/cli/boxes/templates/ .codescout/templates/ .codescout/harness.md docs/superpowers/specs/2026-11-21-box-lifetimes-templates-promotion-design.md tests/cli_box.rs
+git add docs/boxes/knowledge/horizon/readme.md docs/boxes/runtime/residuals/readme.md docs/boxes/runtime/context-migration/readme.md src/cli/boxes/templates/ .codescout/templates/ .codescout/harness.md docs/superpowers/specs/2026-11-21-box-lifetimes-templates-promotion-design.md tests/cli_box.rs
+git commit -m "docs(box): decision boxes declare superseded, templates and the harness teach the timeline verbs, lifetimes D2 amended" -- docs/boxes/knowledge/horizon/readme.md docs/boxes/runtime/residuals/readme.md docs/boxes/runtime/context-migration/readme.md src/cli/boxes/templates/ .codescout/templates/ .codescout/harness.md docs/superpowers/specs/2026-11-21-box-lifetimes-templates-promotion-design.md tests/cli_box.rs
 ```
 
 After the gate: anchor the existing decisions where it makes sense (spec build step 10) and note in the session log the date to read the suspect rate, two weeks later.

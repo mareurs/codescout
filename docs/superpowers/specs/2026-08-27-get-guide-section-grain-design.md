@@ -17,7 +17,7 @@ Auto-injected guides are delivered whole. This spec makes the **section** the un
 delivery, selected by a declaration the section itself carries.
 
 Evidence base: [`../../evals/2026-08-27-guide-injection-use.md`](../../evals/2026-08-27-guide-injection-use.md)
-(method) and `docs/trackers/ledgers/bugs/2026-11-22-guide-topics-are-atomic-nodes-in-a-graph-nobody-modelled-63.md`
+(method) and `docs/boxes/quality/bugs/2026-11-22-guide-topics-are-atomic-nodes-in-a-graph-nobody-modelled-63.md`
 § *Measured — USE* (results). Corpus measurements new to this spec are reproduced in
 § *Measurements this spec rests on*.
 

@@ -1,0 +1,23 @@
+---
+kind: entry
+status: open
+title: The migration record is a lifecycle stream, context-migration
+anchors:
+- docs/boxes/runtime/context-migration/readme.md sha256:29aed9be6d00b0128c4ecf865a8a5ee30542eb2a3daad7b55df9d385a8f4642e
+created: 2026-11-15
+entry_kind: decision
+log:
+- '2026-11-22 open confirmed codescout:c49182f2-8453-42a6-ac0e-5ec4bc58f43a'
+- '2026-11-25 open confirmed codescout:f28fefc6-99c0-4659-8dd2-25250cd05f33'
+status_since: 2026-11-25
+---
+
+Decision (2026-11-15, the operator, in the session that built the hot view): the record of the tracker migration is a lifecycle stream named `context-migration`, not a flat tracker. Reason: we dogfood. A flat tracker would add one more file to the 81 that must be migrated, and a stream is the thing we are building; its session-start hot view is the first live test of the hot path.
+
+Cost if wrong: a collection key cannot be renamed until the identity line's Plan E, so a different name later means a move by hand.
+
+How to use it: one entry per fact; kinds `lesson`, `friction`, `script`, `decision`, `win`, `residual`; statuses `open`, `blocked` (needs `revisit_by`), `done`, `promoted`, `dropped`, `superseded`.
+
+## Reaffirmed
+
+2026-11-25: 2026-11-25: the box now also takes the claude-plugins migration entries (kinds win and residual and status dropped added). The name and the stream form still hold.

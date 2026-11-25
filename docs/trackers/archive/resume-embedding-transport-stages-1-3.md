@@ -19,7 +19,7 @@ entry_prefix: ET
 
 # Resume queue — Embedding Transport Consolidation Stages 1–3 (ET-N)
 
-**ADR:** `docs/trackers/ledgers/adr/2026-11-23-codescout-embed-owns-the-remote-dense-embedding-transport.md`
+**ADR:** `docs/boxes/knowledge/adr/2026-11-23-codescout-embed-owns-the-remote-dense-embedding-transport.md`
 **Plan:** `docs/plans/archive/2026-07-25-embedding-transport-consolidation.md` (`0191b17a0cbf8487`) — archived 2026-09-07
 
 **Goal.** `codescout-embed` owns remote embedding transport. `src/retrieval`

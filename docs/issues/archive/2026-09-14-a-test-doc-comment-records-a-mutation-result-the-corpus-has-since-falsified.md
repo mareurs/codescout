@@ -197,7 +197,7 @@ The constraint any fix has to meet, stated so the next session does not re-deriv
 
 **FIXED by `a2f6dda8` — and the architecture pass rejected every mechanism, including the one
 proposed above.** Run by sessionId `6be73414-…` on their own operator's go-ahead. The ADR's two halves now live in
-`docs/conventions/observer-blindness-long-form.md` (the property rule, position 3) and `docs/trackers/ledgers/adr/2026-11-23-codescout-builds-no-claim-checker-no-re-derive-annotation-no.md` (the
+`docs/conventions/observer-blindness-long-form.md` (the property rule, position 3) and `docs/boxes/knowledge/adr/2026-11-23-codescout-builds-no-claim-checker-no-re-derive-annotation-no.md` (the
 ruling against a checker); ledger `docs/trackers/claim-decay.md`
 DC-6.
 

@@ -54,7 +54,7 @@ Frictions (F-N) and wins (W-N) of the work stream that designs where memories li
 
 **Reality:** declare a status word of class `deferred` (for example `reference: deferred`) and give each entry a `revisit_by` date. The entry is not hot until that date, and on that date it comes back as revisit-due. So the review date is also the staleness review of the knowledge, with no new code.
 
-**Evidence:** The `debug` box readme (`docs/trackers/ledgers/debug/readme.md`) declares `current: open`, `stale: open` and `stale_after: 60d`, so its reference recipes are hot by design (15 hot in the `codescout box` view of 2026-11-23).
+**Evidence:** The `debug` box readme (`docs/boxes/knowledge/debug/readme.md`) declares `current: open`, `stale: open` and `stale_after: 60d`, so its reference recipes are hot by design (15 hot in the `codescout box` view of 2026-11-23).
 
 **Cost avoided:** a fifth `StatusClass` variant touches every `match` on `StatusClass` and the schema parser. The deferred form needs only readme changes.
 
@@ -195,7 +195,7 @@ R7 is option B of the tracker, with option D's split reduced to one existing key
 
 ## F-6 — The doc semantic index lacks the entries filed since its last refresh, so a duplicate check by meaning cannot see the likeliest duplicates
 
-**Observed (2026-11-23, main checkout `experiments`, old catalog):** `doc(find, semantic=…)` ranks a box entry dated 2026-11-22 by its own title and does not rank one dated 2026-11-23. The nearest hits for the exact title of the proposal filed that morning (`docs/trackers/ledgers/adr/2026-11-23-repo-memories-live-in-boxes-only-with-an-entry-cap-a.md`) are unrelated documents at distance about 0.44.
+**Observed (2026-11-23, main checkout `experiments`, old catalog):** `doc(find, semantic=…)` ranks a box entry dated 2026-11-22 by its own title and does not rank one dated 2026-11-23. The nearest hits for the exact title of the proposal filed that morning (`docs/boxes/knowledge/adr/2026-11-23-repo-memories-live-in-boxes-only-with-an-entry-cap-a.md`) are unrelated documents at distance about 0.44.
 
 **Plan said:** layer 3 of the duplicate check (S1.5, plan Task B6) asks `live_entries(door, &bx, Some((title, 3)))` and refuses an entry whose `distance` is at or below a calibrated threshold (`DUPLICATE_MAX_DISTANCE`, plan Task A3).
 
@@ -204,7 +204,7 @@ R7 is option B of the tracker, with option D's split reduced to one existing key
 **Probes (run from the repository root; single-quoted JSON, as the door requires):**
 - `codescout box adr find --meaning "a dead artifact id citation is refused at commit time" --json` returns `hits: []` and the scope line "none of the 25 entries of the folder ranked, and an entry the index has not embedded is never ranked". All 25 entries of the `adr` box were filed on 2026-11-22 or 2026-11-23.
 - `codescout call doc '{"action":"find","semantic":"memory","filter":{"rel_path":{"contains":"docs/trackers/ledgers/"}},"limit":3}'` ranks three bug entries dated 2026-11-21 and 2026-11-22. The same call with `gate` and `worktree` ranks entries dated 2026-11-22.
-- Own-title test in `docs/trackers/ledgers/bugs/`: the bug "memory action delete answers ok for a topic only the project holds" (2026-11-22) is in its own page of 5; the bug "a lock kept by a child of a dead owner is named as such" (2026-11-23; 9 bugs of that date exist) is not.
+- Own-title test in `docs/boxes/quality/bugs/`: the bug "memory action delete answers ok for a topic only the project holds" (2026-11-22) is in its own page of 5; the bug "a lock kept by a child of a dead owner is named as such" (2026-11-23; 9 bugs of that date exist) is not.
 - The same title query with no folder filter ranks documents under `docs/issues/` and `docs/superpowers/` and no entry of the day.
 
 **Not established:** why the index is behind (no reindex since 2026-11-22, or `doc(create)` does not embed the new entry; E6 plan R11 says the old indexer runs only on an explicit `reindex`), and whether a reindex fixes it. I did not run a reindex: it writes the catalog and the vector store that other sessions use. The check covers the old catalog on `experiments`; E6a's derived index is another code path (`find.rs` +422 lines on that branch) and was not tested.

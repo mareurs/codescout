@@ -108,4 +108,4 @@ If the three real overruns recur, capture the process state during the call, to 
 
 - `src/tools/grep.rs`: `WalkClock` (lines 25 to 65), `read_unless_binary` (lines 73 to 85), the polls at lines 292 and 352.
 - `docs/issues/archive/2026-08-16-grep-limit-bounds-lines-not-bytes.md` — the sibling.
-- `docs/trackers/ledgers/adr/2026-11-23-a-negative-result-names-the-scope-it-examined-and-stays.md` — why a cut walk must say so.
+- `docs/boxes/knowledge/adr/2026-11-23-a-negative-result-names-the-scope-it-examined-and-stays.md` — why a cut walk must say so.

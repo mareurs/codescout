@@ -9,7 +9,7 @@ closed: 2026-09-24
 opened: 2026-09-24
 owner: marius
 related:
-- docs/trackers/ledgers/adr/2026-11-23-a-subagent-is-a-principal-its-identity-is-the-session-id.md
+- docs/boxes/knowledge/adr/2026-11-23-a-subagent-is-a-principal-its-identity-is-the-session-id.md
 severity: medium
 ---
 
@@ -17,7 +17,7 @@ severity: medium
 
 ## Summary
 
-`codescout-companion`'s `agent-guide-restore.mjs` (`SubagentStop`) removes from the **parent's** ledger file every key that appeared during the subagent's lifetime, on the premise that such a key was the subagent's mark. Since `docs/trackers/ledgers/adr/2026-11-23-a-subagent-is-a-principal-its-identity-is-the-session-id.md`, a stamped subagent persists to its own `<session>_<agentId>.json` and never writes the parent's file — so the premise is now false in the common case, and what the hook removes is the parent's own delivery. The running server does not notice (it never re-reads the file); the **next** server process loads the stripped file and re-delivers the guide. Measured live 2026-09-24.
+`codescout-companion`'s `agent-guide-restore.mjs` (`SubagentStop`) removes from the **parent's** ledger file every key that appeared during the subagent's lifetime, on the premise that such a key was the subagent's mark. Since `docs/boxes/knowledge/adr/2026-11-23-a-subagent-is-a-principal-its-identity-is-the-session-id.md`, a stamped subagent persists to its own `<session>_<agentId>.json` and never writes the parent's file — so the premise is now false in the common case, and what the hook removes is the parent's own delivery. The running server does not notice (it never re-reads the file); the **next** server process loads the stripped file and re-delivers the guide. Measured live 2026-09-24.
 
 ## Symptom (Effect)
 
@@ -126,5 +126,5 @@ None needed for correctness; the cost is one re-delivered guide body per strippe
 ## References
 
 - `claude-plugins:codescout-companion/hooks/agent-guide-restore.mjs`, `…/agent-guide-snapshot.mjs`, `…/lib.mjs:196-201` (`guideLedgerPath`)
-- `docs/adrs/2026-09-14-a-subagent-is-a-principal.md (deleted; git log --all -- docs/adrs/2026-09-14-a-subagent-is-a-principal.md finds it)` — per-principal ledgers; § Context mentions the bracket only as inert (the decision is now `docs/trackers/ledgers/adr/2026-11-23-a-subagent-is-a-principal-its-identity-is-the-session-id.md`)
+- `docs/adrs/2026-09-14-a-subagent-is-a-principal.md (deleted; git log --all -- docs/adrs/2026-09-14-a-subagent-is-a-principal.md finds it)` — per-principal ledgers; § Context mentions the bracket only as inert (the decision is now `docs/boxes/knowledge/adr/2026-11-23-a-subagent-is-a-principal-its-identity-is-the-session-id.md`)
 - `docs/issues/archive/2026-09-24-rekey-never-consults-the-on-disk-ledger-of-the-principal-it-targets.md` — found while verifying that fix live

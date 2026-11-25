@@ -238,6 +238,6 @@ One query, not a benchmark — cited as evidence the vectors changed, not as a
 measured recall improvement.
 ## References
 
-- ADR: `docs/adrs/2026-07-25-embedding-transport-boundary.md (deleted; git log --all -- docs/adrs/2026-07-25-embedding-transport-boundary.md finds it)` (contract 3); the decision is now `docs/trackers/ledgers/adr/2026-11-23-codescout-embed-owns-the-remote-dense-embedding-transport.md`
+- ADR: `docs/adrs/2026-07-25-embedding-transport-boundary.md (deleted; git log --all -- docs/adrs/2026-07-25-embedding-transport-boundary.md finds it)` (contract 3); the decision is now `docs/boxes/knowledge/adr/2026-11-23-codescout-embed-owns-the-remote-dense-embedding-transport.md`
 - Benchmark: `docs/manual/src/concepts/retrieval-stack.md` § Dense embedder
 - Found during: Task 7 review, `docs/superpowers/plans/2026-08-11-local-onnx-embedding-query-path.md`

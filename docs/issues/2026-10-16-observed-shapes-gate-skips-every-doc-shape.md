@@ -98,7 +98,7 @@ plan-doc snippet that needs real transcripts); the rows are read through recorde
   section serves. Measured 2026-10-16/17 by real calls: `append_entry`, `update_entry`, `move`, `delete`,
   `link`, `augment`, `event_create`, `event_list`, `gather` and `graph` name no tracker path, so a real call
   reaches `librarian` (ledger:
-  `docs/trackers/ledgers/bugs/2026-11-22-tracker-conventions-sections-that-a-write-needs-are-declared.md`). `doc.list_stale`
+  `docs/boxes/quality/bugs/2026-11-22-tracker-conventions-sections-that-a-write-needs-are-declared.md`). `doc.list_stale`
   is the exception: its result carries `items[].abs_path`, so a real call on an augmented tracker routes to
   `tracker-conventions` and is served only the preamble. Filed as
   `docs/issues/2026-10-17-doc-list-stale-on-an-augmented-tracker-routes-to-tracker-conventions-and-gets-only-the-preamble.md`
@@ -172,5 +172,5 @@ probes that shape with a real result (`threshold_hours`, `probe_as_the_shape_ret
 
 - `src/prompts/shape_census.txt`
 - `docs/issues/2026-09-24-residual-tracker-conventions-serves-sections.md`
-- `docs/trackers/ledgers/bugs/2026-11-22-tracker-conventions-sections-that-a-write-needs-are-declared.md` (open ledger entry for the write shapes)
+- `docs/boxes/quality/bugs/2026-11-22-tracker-conventions-sections-that-a-write-needs-are-declared.md` (open ledger entry for the write shapes)
 - `docs/issues/2026-10-17-doc-list-stale-on-an-augmented-tracker-routes-to-tracker-conventions-and-gets-only-the-preamble.md` (open)

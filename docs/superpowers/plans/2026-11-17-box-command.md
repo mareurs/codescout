@@ -207,7 +207,7 @@ The first line names the scope: `check: <key> (<dir>). Scope: this collection fo
 - Create: `.codescout/scripts/albert-feedback/file.py`
 - Create: `tests/test_box_albert_feedback_file.py` (light lane; it loads the verb with `importlib` and replaces `codescout` with a fake module in `sys.modules`)
 - Create: `tests/test_box_verbs_write_only_through_the_door.py` (light lane; scans every `.codescout/scripts/**/*.py`)
-- Modify: `docs/trackers/ledgers/albert-feedback/readme.md` (`commit: new-entries`; the duplicate-search and scrub rules shrink to one line each that names the verb). This file is edited through `doc(update)` on the readme, never with `edit_file`.
+- Modify: `docs/boxes/quality/albert-feedback/readme.md` (`commit: new-entries`; the duplicate-search and scrub rules shrink to one line each that names the verb). This file is edited through `doc(update)` on the readme, never with `edit_file`.
 
 **Interfaces:**
 - Consumes: the helper module (`codescout.doc.find_iter`, `codescout.doc.create`, `codescout.box`), the ledger schema (kinds `bug, friction, doc-drift, perf, win, note`; fields `severity` enum `low|med|high`, `surface`, `build`; statuses `open`, `known`, `fixed`, `wontfix`).

@@ -4,7 +4,7 @@
 
 **Goal:** Every model-facing text that says a `run_command` gate "blocks" something says the true thing for the default mode.
 
-**Source:** residual `docs/trackers/streams/residuals/2026-11-21-codescout-guards-follow-ups-of-7ef24477e-the-model-facing.md`, point 1. Points 2 (move IL-3 under the switch) and 3 (`/mcp` restart) are operator decisions and are **not** part of this plan.
+**Source:** residual `docs/boxes/runtime/residuals/2026-11-21-codescout-guards-follow-ups-of-7ef24477e-the-model-facing.md`, point 1. Points 2 (move IL-3 under the switch) and 3 (`/mcp` restart) are operator decisions and are **not** part of this plan.
 
 **Facts verified by the controller on 2026-11-22 (re-read them; do not trust this paragraph):**
 

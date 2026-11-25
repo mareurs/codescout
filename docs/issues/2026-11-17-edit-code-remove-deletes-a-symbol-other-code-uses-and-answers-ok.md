@@ -89,4 +89,4 @@ Two tests in `src/tools/symbol/tests.rs`: `a_removal_that_leaves_a_source_mentio
 
 ## References
 
-- Ledger entry `2026-11-17-edit-code-remove-deletes-a-symbol-other-code-uses-and` in `docs/trackers/ledgers/albert-feedback/`.
+- Ledger entry `2026-11-17-edit-code-remove-deletes-a-symbol-other-code-uses-and` in `docs/boxes/quality/albert-feedback/`.

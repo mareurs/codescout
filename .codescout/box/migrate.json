@@ -1,0 +1,4 @@
+{"boxes": {"runtime": ["runtime", "residuals", "recon", "work-streams", "context-migration"],
+           "quality": ["bugs", "frictions", "albert-feedback"],
+           "knowledge": ["adr", "laws", "debug", "horizon"]},
+ "skip": [".codescout/audit/", "docs/research/data/", "src/", "tests/"]}

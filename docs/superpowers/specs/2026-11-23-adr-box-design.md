@@ -41,7 +41,7 @@ Nothing reported any of this. The box makes each of these visible to `check`.
 
 ## Non-goals
 
-- No change to the behaviour of the Rust core (the box verbs, the door, the lifecycle reader). If a goal needs one, the plan stops and asks (see Constraints). Rust comments, test messages and test path lists that cite `docs/adrs/` are citations, and the migration repoints them: about 45 Rust files, among them `tests/feature_lanes.rs:714`, `tests/inline_gates.rs`, `tests/issue_clusters.rs` and `crates/codescout-embed/src/remote.rs`. `src/prompts/mod.rs::reader_docs_contain_no_retired_call_forms` lists `"docs/adrs"` in `ROOTS` and asserts that each root holds a `.md` file: the migration replaces that root with `docs/trackers/ledgers/adr`, unless a root already covers it, so the scan still reads the decisions (builder's call, the design's intent).
+- No change to the behaviour of the Rust core (the box verbs, the door, the lifecycle reader). If a goal needs one, the plan stops and asks (see Constraints). Rust comments, test messages and test path lists that cite `docs/adrs/` are citations, and the migration repoints them: about 45 Rust files, among them `tests/feature_lanes.rs:714`, `tests/inline_gates.rs`, `tests/issue_clusters.rs` and `crates/codescout-embed/src/remote.rs`. `src/prompts/mod.rs::reader_docs_contain_no_retired_call_forms` lists `"docs/adrs"` in `ROOTS` and asserts that each root holds a `.md` file: the migration replaces that root with `docs/boxes/knowledge/adr`, unless a root already covers it, so the scan still reads the decisions (builder's call, the design's intent).
 - No built-in template now.
 - The librarian `adr` kind stays. Other repositories may use it.
 - Recorded evidence is not changed (see Citations).

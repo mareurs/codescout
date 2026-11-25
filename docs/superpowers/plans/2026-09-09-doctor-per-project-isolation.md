@@ -1220,7 +1220,7 @@ EOF
 - Structurally: `link_scan` builds both `DefinitionIndex` and `Corpus` from `rows`, which come from `cat_find::find(filter: scoped_filter)` (`link_scan/mod.rs:352-400`), and its default scope is `Project` (`:315`). So the automatic derivation path **cannot** write a local→foreign edge.
 - The explicit path can: `append_entry(cites=[…])` resolves refs corpus-wide. So the edge is *representable but unpopulated*.
 
-So this task must not ship a predicate whose failure no observer would see. It ships the predicate **and** the denominator, per `docs/trackers/ledgers/adr/2026-11-23-a-negative-result-names-the-scope-it-examined-and-stays.md`.
+So this task must not ship a predicate whose failure no observer would see. It ships the predicate **and** the denominator, per `docs/boxes/knowledge/adr/2026-11-23-a-negative-result-names-the-scope-it-examined-and-stays.md`.
 
 **Files:**
 - Modify: `src/librarian/tools/doctor/scope.rs` (add `cited_from_scope`), `src/librarian/tools/doctor.rs` (`call`'s hint assembly)

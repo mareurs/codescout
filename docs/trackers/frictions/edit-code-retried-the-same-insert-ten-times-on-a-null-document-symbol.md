@@ -10,7 +10,7 @@ tags:
 
 # Evidence — `edit_code` was retried ten times on a null `documentSymbol`
 
-Ledger entry: FR-12 in [2026-11-10-edit-code-was-retried-ten-times-on-a-null-documentsymbol.md](../ledgers/frictions/2026-11-10-edit-code-was-retried-ten-times-on-a-null-documentsymbol.md). Window: 2026-10-24 to 2026-11-01 UTC. Corpus: `.codescout/usage.db`. Source: the `editcode_other` miner.
+Ledger entry: FR-12 in [2026-11-10-edit-code-was-retried-ten-times-on-a-null-documentsymbol.md](../../boxes/quality/frictions/2026-11-10-edit-code-was-retried-ten-times-on-a-null-documentsymbol.md). Window: 2026-10-24 to 2026-11-01 UTC. Corpus: `.codescout/usage.db`. Source: the `editcode_other` miner.
 
 ## Scale
 

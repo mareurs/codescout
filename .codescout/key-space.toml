@@ -63,6 +63,6 @@ exclude = [
     # Material a reporter sent with his findings, kept as received: a portable skill's `SKILL.md`,
     # `TESTS.md` and `reference.md`, and his own `index.md`. The names are the sender's, so the
     # key migration cannot rename them. The findings themselves are keyed entries in
-    # `docs/trackers/ledgers/albert-feedback/`.
+    # `docs/boxes/quality/albert-feedback/`.
     "docs/trackers/albert-feedback",
 ]

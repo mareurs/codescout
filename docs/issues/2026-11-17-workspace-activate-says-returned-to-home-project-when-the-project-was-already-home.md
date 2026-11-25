@@ -78,4 +78,4 @@ The same commit fixes eight other findings of Albert's batch.
 
 ## References
 
-- Ledger entry `2026-11-17-workspace-activate-says-returned-to-home-project-when-the` in `docs/trackers/ledgers/albert-feedback/`.
+- Ledger entry `2026-11-17-workspace-activate-says-returned-to-home-project-when-the` in `docs/boxes/quality/albert-feedback/`.

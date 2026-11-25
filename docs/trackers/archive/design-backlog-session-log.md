@@ -536,7 +536,7 @@ and then attributed it to a split I had not read.
 concept it stands for. `Arc::new\([A-Z]` encodes an assumption — "constructors are written
 bare" — that holds for 20 of 21 members, so it returns a plausible count rather than an
 error. Nothing downstream fires, because 20 and 21 are near enough that no reader queries
-either. This is `docs/trackers/ledgers/adr/2026-11-23-a-negative-result-names-the-scope-it-examined-and-stays.md` applied to a
+either. This is `docs/boxes/knowledge/adr/2026-11-23-a-negative-result-names-the-scope-it-examined-and-stays.md` applied to a
 *positive* count: the number owed the scope it was measured over, and did not carry it.
 
 **What makes it worse than a miscount.** The number was doing argumentative work — it was
@@ -552,7 +552,7 @@ excluded.
 
 **Rests on:** `src/server.rs:322-352`; `src/librarian/tools/mod.rs:396-404`;
 `src/librarian/adapter.rs:171-182`;
-`docs/trackers/ledgers/adr/2026-11-23-a-negative-result-names-the-scope-it-examined-and-stays.md`.
+`docs/boxes/knowledge/adr/2026-11-23-a-negative-result-names-the-scope-it-examined-and-stays.md`.
 
 ## F-3 — the pipeline tracker's Resume routes an implementer to the strategy its own review rejected
 

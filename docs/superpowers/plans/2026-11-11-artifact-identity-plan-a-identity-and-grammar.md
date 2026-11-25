@@ -269,7 +269,7 @@ fn the_key_is_the_lowercase_stem() {
 
 #[test]
 fn a_readme_takes_its_folder_name() {
-    assert_eq!(key_of("docs/trackers/ledgers/frictions/readme.md").unwrap().as_str(), "frictions");
+    assert_eq!(key_of("docs/boxes/quality/frictions/readme.md").unwrap().as_str(), "frictions");
     assert_eq!(key_of("docs/research/README.md").unwrap().as_str(), "research");
     assert_eq!(key_of("README.md").unwrap().as_str(), "readme");
     assert_eq!(key_of(r"docs\trackers\frictions\README.md").unwrap().as_str(), "frictions");
@@ -399,9 +399,9 @@ fn k(s: &str) -> Key { Key::parse(s).unwrap() }
 fn index() -> KeyIndex {
     KeyIndex::build(RepoName::parse("codescout").unwrap(), [
         doc("docs/trackers/ledgers/readme.md", "# Ledgers\n"),
-        doc("docs/trackers/ledgers/frictions/readme.md", "# Frictions\n\n## FR-1 — in the index\n"),
-        doc("docs/trackers/ledgers/frictions/2026-11-11-fr-two.md", "## FR-2 — own file\n"),
-        doc("docs/trackers/ledgers/frictions/archive/2026-10-01-fr-three.md", "## FR-3 — archived\n"),
+        doc("docs/boxes/quality/frictions/readme.md", "# Frictions\n\n## FR-1 — in the index\n"),
+        doc("docs/boxes/quality/frictions/2026-11-11-fr-two.md", "## FR-2 — own file\n"),
+        doc("docs/boxes/quality/frictions/2026-10-01-fr-three.md", "## FR-3 — archived\n"),
         doc("docs/trackers/ledgers/logs/a-log.md", "## F-1 — a\n"),
         doc("docs/trackers/ledgers/logs/b-log.md", "## F-1 — b\n"),
         doc("docs/one/dup.md", ""),

@@ -321,7 +321,7 @@ that records it is not the pass that establishes it.
 | 5 | freshness unpopulated | **confirmed, not new** — it is TMR-3 | no new file |
 
 **1 — Guide injection grain: REDISCOVERY.** Filed as
-`docs/trackers/ledgers/bugs/2026-11-22-guide-topics-are-atomic-nodes-in-a-graph-nobody-modelled-63.md`
+`docs/boxes/quality/bugs/2026-11-22-guide-topics-are-atomic-nodes-in-a-graph-nobody-modelled-63.md`
 ([[2026-11-22-guide-topics-are-atomic-nodes-in-a-graph-nobody-modelled-63]], open), with Phase 1 — section-grain `get_guide` — **shipped 2026-08-27**
 and a distribution probe run 2026-08-31 (n=166 sessions). Per the activation bootstrap, a
 rediscovery is marked KNOWN and cites the ledger rather than opening a second file.

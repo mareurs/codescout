@@ -86,5 +86,5 @@ Fixed in `300cb29ea`. Not yet seen on the real index (see `unverified`). Left op
 - **patch-id:** `ecc5728d0784f0984b642898f6e80a20661d1366`
 
 ## References
-- `docs/trackers/ledgers/bugs/2026-11-22-eight-lib-tests-fail-when-the-suite-runs-on-cores.md` (the commit that was refused)
+- `docs/boxes/quality/bugs/2026-11-22-eight-lib-tests-fail-when-the-suite-runs-on-cores.md` (the commit that was refused)
 - `docs/issues/2026-09-02-staging-is-not-a-state-you-can-hold.md`

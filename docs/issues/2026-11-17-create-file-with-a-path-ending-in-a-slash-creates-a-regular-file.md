@@ -83,4 +83,4 @@ The same commit fixes eight other findings of Albert's batch.
 
 ## References
 
-- Ledger entry `2026-11-17-create-file-with-a-path-ending-in-a-slash-creates-a-regular` in `docs/trackers/ledgers/albert-feedback/`.
+- Ledger entry `2026-11-17-create-file-with-a-path-ending-in-a-slash-creates-a-regular` in `docs/boxes/quality/albert-feedback/`.

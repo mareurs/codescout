@@ -231,7 +231,7 @@ if is_linked_worktree(abs_root) { tracing::warn!(...); return Ok((report, Vec::n
 
 It is pinned by the test `index_repo_sync_skips_linked_worktree` and was added in `9d84f347` (2026-06-14). The worktree's catalog rows exist because a doc write there forks its row on first write, not because reindex ran.
 
-**What remains is the reporting half, and it is this file's defect exactly.** The skip is disclosed only through `tracing::warn`, which no caller sees. The tool response is an all-zero report carrying `unknown_sample_note: "complete"`, with nothing in the response path naming the skip. Remedy direction: put the skip in the report itself (a field naming the root that was skipped and why), per `docs/trackers/ledgers/adr/2026-11-23-a-negative-result-names-the-scope-it-examined-and-stays.md`. No live reindex was run for this check, since it would write to the catalog.
+**What remains is the reporting half, and it is this file's defect exactly.** The skip is disclosed only through `tracing::warn`, which no caller sees. The tool response is an all-zero report carrying `unknown_sample_note: "complete"`, with nothing in the response path naming the skip. Remedy direction: put the skip in the report itself (a field naming the root that was skipped and why), per `docs/boxes/knowledge/adr/2026-11-23-a-negative-result-names-the-scope-it-examined-and-stays.md`. No live reindex was run for this check, since it would write to the catalog.
 
 *Superseded 2026-10-01: fixed, and the root cause is established. See the text at the top of this
 section; the paragraphs below are the history that led there.*
@@ -239,7 +239,7 @@ section; the paragraphs below are the history that led there.*
 The reporting defect is separately actionable and does not wait on the root cause: when a
 reindex walks zero files under a root that exists and is non-empty, that is not a success. It
 should either name the scope it examined and why it was empty, or refuse. Per
-`docs/trackers/ledgers/adr/2026-11-23-a-negative-result-names-the-scope-it-examined-and-stays.md`, a suspicious zero names its scope;
+`docs/boxes/knowledge/adr/2026-11-23-a-negative-result-names-the-scope-it-examined-and-stays.md`, a suspicious zero names its scope;
 `unchanged: 0` against a 1516-file root is the canonical suspicious zero.
 
 SHA and patch-id: see *Fix provenance*.
@@ -291,7 +291,7 @@ unadjudicated.
   `worktree_registration` design that hypothesis 5 rests on. Branch commits
   `4450f20f..c2104e90`.
 - `docs/superpowers/specs/2026-07-17-worktree-overlay-design.md`
-- `docs/trackers/ledgers/adr/2026-11-23-a-negative-result-names-the-scope-it-examined-and-stays.md` — the rule the all-zero response
+- `docs/boxes/knowledge/adr/2026-11-23-a-negative-result-names-the-scope-it-examined-and-stays.md` — the rule the all-zero response
   breaks.
 - `docs/issues/archive/2026-09-02-indexer-stamps-content-seen-before-it-embeds.md` — a different silent
   indexer failure surfaced in the same session's control run (`vectorless: 1332`); unrelated

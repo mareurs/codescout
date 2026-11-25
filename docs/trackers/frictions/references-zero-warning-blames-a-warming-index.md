@@ -9,7 +9,7 @@ tags:
 
 # Evidence — `references` blames a warming index when the name only matches same-named locals
 
-Ledger entry: FR-1 in [2026-11-10-references-blames-a-warming-index-when-the-name-only-matches.md](../ledgers/frictions/2026-11-10-references-blames-a-warming-index-when-the-name-only-matches.md). Window: 2026-10-12 to 2026-11-10 UTC. Corpus: `.codescout/usage.db`.
+Ledger entry: FR-1 in [2026-11-10-references-blames-a-warming-index-when-the-name-only-matches.md](../../boxes/quality/frictions/2026-11-10-references-blames-a-warming-index-when-the-name-only-matches.md). Window: 2026-10-12 to 2026-11-10 UTC. Corpus: `.codescout/usage.db`.
 
 ## What the agent sees
 
@@ -35,7 +35,7 @@ In all 12 cases the callers were in the definition file, or absent. The "other f
 - The LSP answer was right. The explanation was wrong.
 - The warning tells the agent to re-run or to grep. Both cost calls and teach the agent to distrust `references`.
 - This bears on the visibility question: an agent that gets this warning once has a reason to avoid `references` afterwards. That link is a hypothesis; no data shows it.
-- ADR `docs/trackers/ledgers/adr/2026-11-23-a-negative-result-names-the-scope-it-examined-and-stays.md`, clause 3: claim only what is proven, offer the rest as a thing to check. "May still be warming" names a cause that nothing checked.
+- ADR `docs/boxes/knowledge/adr/2026-11-23-a-negative-result-names-the-scope-it-examined-and-stays.md`, clause 3: claim only what is proven, offer the rest as a thing to check. "May still be warming" names a cause that nothing checked.
 
 ## Live reproduction (2026-11-11, this session)
 

@@ -74,5 +74,5 @@ Fixed. Found by the 2026-10 friction deep dive (`docs/trackers/friction-deep-div
 
 ## References
 
-- `docs/trackers/ledgers/adr/2026-11-23-a-tool-repairs-an-input-with-one-correct-reading-runs-it-and.md`
+- `docs/boxes/knowledge/adr/2026-11-23-a-tool-repairs-an-input-with-one-correct-reading-runs-it-and.md`
 - `src/tools/core/params.rs`, `src/tools/edit_file/mod.rs`

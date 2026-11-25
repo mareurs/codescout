@@ -397,7 +397,7 @@ Add to `mod tests` in `src/librarian/catalog/augmentation.rs`:
     /// worse, not better, by reading one frontmatter block two ways. What is NOT
     /// acceptable is holding the agreement in a doc comment — this project has paid
     /// for prose-enforced co-change contracts before
-    /// (`docs/trackers/ledgers/adr/2026-11-23-codescout-embed-owns-the-remote-dense-embedding-transport.md`). This test is the
+    /// (`docs/boxes/knowledge/adr/2026-11-23-codescout-embed-owns-the-remote-dense-embedding-transport.md`). This test is the
     /// mechanism that comment stood in for.
     #[test]
     fn both_entry_prefix_readers_agree_on_every_yaml_form() {

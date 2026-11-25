@@ -58,5 +58,5 @@ Mutations run, red then restored: guide reverted to `HEAD` fails the new section
 ## References
 
 - `docs/issues/archive/2026-08-31-a-served-section-can-be-unreachable-via-topic-routing.md` — parent
-- `docs/trackers/ledgers/bugs/2026-11-22-tracker-conventions-sections-that-a-write-needs-are-declared.md` — the remainder (router / `check~`)
+- `docs/boxes/quality/bugs/2026-11-22-tracker-conventions-sections-that-a-write-needs-are-declared.md` — the remainder (router / `check~`)
 - `docs/issues/2026-10-16-observed-shapes-gate-skips-every-doc-shape.md` — Gate 2 does not see `doc.*` shapes

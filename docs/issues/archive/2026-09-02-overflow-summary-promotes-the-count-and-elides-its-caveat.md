@@ -173,7 +173,7 @@ codescout-20, characterising 05's instance rather than its own, supplied the cit
 > `hidden_archived` is not a warning at all; it is a scope statement, and a count without
 > its scope is the failure this repo's own ADR on negative results was written against.
 
-That ADR is `docs/trackers/ledgers/adr/2026-11-23-a-negative-result-names-the-scope-it-examined-and-stays.md`, and it is the right
+That ADR is `docs/boxes/knowledge/adr/2026-11-23-a-negative-result-names-the-scope-it-examined-and-stays.md`, and it is the right
 one: it requires a negative or bounded result to name the scope it examined.
 
 > **Attribution corrected 2026-09-02, and the error is worth recording rather than just

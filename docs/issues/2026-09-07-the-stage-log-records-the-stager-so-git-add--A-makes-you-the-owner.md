@@ -277,7 +277,7 @@ sequence in `docs/conventions/shared-checkout-commit-sequence.md` § 4 already s
 
 - `scripts/post-index-change-stage-log.sh`, `scripts/pre-commit-foreign-index.sh` — the two
   halves.
-- `docs/adrs/2026-09-02-isolate-what-is-cheap-own-what-is-shared.md (deleted; git log --all -- docs/adrs/2026-09-02-isolate-what-is-cheap-own-what-is-shared.md finds it)` § *Layer 2* (the decision is now `docs/trackers/ledgers/adr/2026-11-23-contention-between-sessions-is-cut-at-the-artifact-one-file.md`) — names
+- `docs/adrs/2026-09-02-isolate-what-is-cheap-own-what-is-shared.md (deleted; git log --all -- docs/adrs/2026-09-02-isolate-what-is-cheap-own-what-is-shared.md finds it)` § *Layer 2* (the decision is now `docs/boxes/knowledge/adr/2026-11-23-contention-between-sessions-is-cut-at-the-artifact-one-file.md`) — names
   `.git/session-stage-log` as the model to copy. Worth reading beside this: the model is sound
   and its relation is the thing to get right at the next site.
 - `docs/issues/2026-09-06-a-withheld-commit-is-indistinguishable-from-an-unpushed-one.md` — the

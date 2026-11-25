@@ -55,7 +55,7 @@ measurement behind it:
   `git grep -c -E 'measured [0-9]{4}-[0-9]{2}-[0-9]{2}' 9045c56a -- 'src/*.rs' 'tests/*.rs'`
   sums to 77 lines in 43 files (a pathspec `*` also matches `/`). The 0 (none of them tells the
   reader how to re-derive it) is carried from the 2026-09-14 reading recorded in the decision entry
-  `docs/trackers/ledgers/adr/2026-11-23-codescout-builds-no-claim-checker-no-re-derive-annotation-no.md`.
+  `docs/boxes/knowledge/adr/2026-11-23-codescout-builds-no-claim-checker-no-re-derive-annotation-no.md`.
 - **A rule stated only in a refusal drifts.** The `**Members:**` refusal named one shape and the
   check tested a substring: a bare stem and one trailing space were accepted
   (`docs/issues/archive/2026-10-16-the-growth-gate-accepts-a-bare-stem-while-its-refusal-demands-the-plus-one-shape.md`,

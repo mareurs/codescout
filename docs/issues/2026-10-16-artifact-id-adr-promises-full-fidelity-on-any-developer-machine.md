@@ -14,7 +14,7 @@ closed: 2026-10-16
 opened: 2026-10-16
 owner: marius
 related:
-- docs/trackers/ledgers/adr/2026-11-23-a-dead-artifact-id-citation-is-refused-at-commit-time-on-the.md
+- docs/boxes/knowledge/adr/2026-11-23-a-dead-artifact-id-citation-is-refused-at-commit-time-on-the.md
 severity: low
 unverified: The audit still cannot tell a checkout at another absolute path from one at the authors' path; the ADR now says so but no code detects it. The 8-versus-9 count was left unreconciled, not re-measured.
 ---
@@ -63,5 +63,5 @@ N/A.
 N/A — fixed. If the checkout-root case should be detected rather than documented, that is a new design question (ids are `sha256(abs_path)`, so it cannot be done from the id alone). Archive once on experiments with the gate green.
 
 ## References
-- `docs/trackers/ledgers/adr/2026-11-23-a-dead-artifact-id-citation-is-refused-at-commit-time-on-the.md`
+- `docs/boxes/knowledge/adr/2026-11-23-a-dead-artifact-id-citation-is-refused-at-commit-time-on-the.md`
 - `src/librarian/tools/audit_doc_refs/mod.rs` (`live_ids_or_disabled`)

@@ -91,4 +91,4 @@ Not done: a test that activates a project and compares the advertised tool list 
 
 ## References
 
-- Ledger entry `2026-11-17-activating-a-project-with-languages-removes-references-call` in `docs/trackers/ledgers/albert-feedback/`.
+- Ledger entry `2026-11-17-activating-a-project-with-languages-removes-references-call` in `docs/boxes/quality/albert-feedback/`.

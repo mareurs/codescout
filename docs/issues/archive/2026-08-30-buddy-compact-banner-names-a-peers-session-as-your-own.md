@@ -265,7 +265,7 @@ hypothesis under *Root cause* before proposing the labelling change under *Fix*.
 
 - `docs/issues/archive/2026-08-30-cli-artifact-drops-time-scope-and-extra.md` — sibling
   filed the same day, also a silent-default class
-- `docs/trackers/ledgers/adr/2026-11-23-a-negative-result-names-the-scope-it-examined-and-stays.md` — the standing
+- `docs/boxes/knowledge/adr/2026-11-23-a-negative-result-names-the-scope-it-examined-and-stays.md` — the standing
   rule this violates: an instrument's answer must not read as a complete
   population when it is one scope's view
 - `open-issue-work-queue:BL-51` — precedent for recording a `claude-plugins` bug

@@ -28,7 +28,7 @@ topic: artifact-identity
 - A 16-hex input (`identity::repo_name::is_hex16`) passes through unchanged and the resolver reads no catalog row for it (Q7: hex accepted from E3 to E8).
 - Paths are not part of the grammar: `docs/x.md` as an `id` is refused, not resolved.
 - `[[repo/key]]` resolves only when `repo` is this repository's committed name (`repo_name::read`); across repositories the grammar is report-only.
-- A refusal names its scope (`docs/trackers/ledgers/adr/2026-11-23-a-negative-result-names-the-scope-it-examined-and-stays.md`): "no catalogued document of this repository has the key …", never a bare "not found". It never prints an absolute path or a row id (same rule as `grammar_form_of`).
+- A refusal names its scope (`docs/boxes/knowledge/adr/2026-11-23-a-negative-result-names-the-scope-it-examined-and-stays.md`): "no catalogued document of this repository has the key …", never a bare "not found". It never prints an absolute path or a row id (same rule as `grammar_form_of`).
 - Refusals are input-driven, so they are recoverable errors (the `refused` constructor in `cite_text.rs`), never `anyhow::bail!`. See `get_guide("error-handling")`.
 - Output unchanged (operator, 2026-11-17): no lint note for a hex input in E3; that note moves to E4, where output shows keys.
 - CLI unchanged (operator, 2026-11-17): `src/cli/doc.rs` calls the verbs directly and stays hex-only until E4.

@@ -195,7 +195,7 @@ depended on the prose.
 
 ## References
 
-- `docs/trackers/ledgers/adr/2026-11-23-a-tool-repairs-an-input-with-one-correct-reading-runs-it-and.md` § Amendment 2026-09-10
+- `docs/boxes/knowledge/adr/2026-11-23-a-tool-repairs-an-input-with-one-correct-reading-runs-it-and.md` § Amendment 2026-09-10
 - `docs/superpowers/plans/2026-09-10-parameter-alias-collapse.md` § Execution Record
 - `src/server.rs` — `EXPECTED_ALIAS_PAIR_COUNTS_BY_TOOL`, `EXPECTED_ALIAS_PAIRS`
 - `src/librarian/adapter.rs` — `doc`'s alias map, the tenth tool

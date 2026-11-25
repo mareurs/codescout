@@ -12,7 +12,7 @@ tags:
 
 # Frictions — usage statistics
 
-This tracker holds the measured facts behind the friction ledger. The ledger is in [the frictions ledger](../ledgers/frictions/readme.md). This file has no entry prefix, so you can edit it directly. Add a dated section when you re-measure.
+This tracker holds the measured facts behind the friction ledger. The ledger is in [the frictions ledger](../../boxes/quality/frictions/readme.md). This file has no entry prefix, so you can edit it directly. Add a dated section when you re-measure.
 
 First pass: 2026-11-11. Five analysts measured one topic each: baseline, latency, `grep`, a `grep` versus `rg` versus `git grep` benchmark, and the git library. I re-ran thirteen of the headline queries myself (section 13). Every other number is an analyst count, and its source file is named. The full reports are in `docs/research/` (section 14).
 
@@ -193,7 +193,7 @@ Facts from source and logs:
 - A gap histogram has a plateau that ends near 5.0 to 5.1 s. That is the 5 s `busy_timeout`.
 - 34 to 36 server processes write to this one database.
 - Two rows are not lock waits. Row 212104 has a 9.67 h gap and row 253891 has an 8.4 h gap. Only the same session's rows appear in those windows. Machine suspend is a hypothesis (the monotonic clock stops, the wall clock does not). Exclude gaps over 1 h before you average wall time.
-- Commit `e31973932` ("serve the backfill's two scans from partial indexes") fixed only the backfill scans. The retention sweep got its own index afterwards (2026-11-11, `idx_tool_calls_called_at`, not yet committed when this was written). On a copy of the live file the cold `DELETE` took 2,025 ms before and 0.69 ms after. Whether the dropped rows stop is not yet shown. See `docs/trackers/ledgers/bugs/2026-11-22-concurrent-calls-that-carry-a-workspace-pin-leave-no-usage.md`, section Fix.
+- Commit `e31973932` ("serve the backfill's two scans from partial indexes") fixed only the backfill scans. The retention sweep got its own index afterwards (2026-11-11, `idx_tool_calls_called_at`, not yet committed when this was written). On a copy of the live file the cold `DELETE` took 2,025 ms before and 0.69 ms after. Whether the dropped rows stop is not yet shown. See `docs/boxes/quality/bugs/2026-11-22-concurrent-calls-that-carry-a-workspace-pin-leave-no-usage.md`, section Fix.
 
 Not separated by the data: the cost of the scan itself against the cost of lock contention. The timers include the lock wait.
 

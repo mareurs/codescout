@@ -10,7 +10,7 @@ tags:
 
 # Evidence — `run_command` timeouts and failing commands are recorded as `success`
 
-Ledger entry: FR-2 in [2026-11-10-run-command-timeouts-and-failing-commands-are-recorded-as.md](../ledgers/frictions/2026-11-10-run-command-timeouts-and-failing-commands-are-recorded-as.md). Window: 2026-10-12 to 2026-11-10 UTC. Corpus: `.codescout/usage.db`.
+Ledger entry: FR-2 in [2026-11-10-run-command-timeouts-and-failing-commands-are-recorded-as.md](../../boxes/quality/frictions/2026-11-10-run-command-timeouts-and-failing-commands-are-recorded-as.md). Window: 2026-10-12 to 2026-11-10 UTC. Corpus: `.codescout/usage.db`.
 
 ## What the instrument does
 

@@ -85,5 +85,5 @@ Three tests in `src/tools/semantic/tests.rs`: `cancel_without_a_handle_reports_a
 
 ## References
 
-- Ledger entry `2026-11-17-index-action-cancel-answers-no-active-sync-while-index` in `docs/trackers/ledgers/albert-feedback/`.
+- Ledger entry `2026-11-17-index-action-cancel-answers-no-active-sync-while-index` in `docs/boxes/quality/albert-feedback/`.
 - `src/tools/semantic/index.rs`: the `"cancel"` arm.

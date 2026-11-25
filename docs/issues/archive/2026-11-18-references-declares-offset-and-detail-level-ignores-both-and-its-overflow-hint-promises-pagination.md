@@ -112,11 +112,11 @@ Done. Verified live on a server built from `87ac8a9e5` (2026-11-18), `references
 - `detail_level="full"`: refused with "'detail_level' is not a parameter of references".
 - `offset=5000`: refused with "offset 5000 is past the last reference (389 found)".
 
-This closes item 1 of Albert's finding A-017 (`docs/trackers/ledgers/bugs/2026-11-22-four-response-shape-defects-re-checked-from-albert-s-batch.md`). Items 2 to 4 of that bug stay open.
+This closes item 1 of Albert's finding A-017 (`docs/boxes/quality/bugs/2026-11-22-four-response-shape-defects-re-checked-from-albert-s-batch.md`). Items 2 to 4 of that bug stay open.
 
 Not done: `grep` renders its groups through the same `render_grouped` and still labels a group with its shown share only. It tallies the files before the cap for its narrowing hint (`precap_top`) but does not put the tally in its group JSON. Not checked live.
 
 ## References
 
-- Albert's finding A-017: ledger entry `docs/trackers/ledgers/albert-feedback/2026-11-17-response-shape-and-size-eight-small-ergonomics-items-summary.md`; bug `docs/trackers/ledgers/bugs/2026-11-22-four-response-shape-defects-re-checked-from-albert-s-batch.md`.
+- Albert's finding A-017: ledger entry `docs/boxes/quality/albert-feedback/2026-11-17-response-shape-and-size-eight-small-ergonomics-items-summary.md`; bug `docs/boxes/quality/bugs/2026-11-22-four-response-shape-defects-re-checked-from-albert-s-batch.md`.
 - Class: `docs/trackers/issue-clusters/IC-15-accepted-parameter-silently-dropped.md`.

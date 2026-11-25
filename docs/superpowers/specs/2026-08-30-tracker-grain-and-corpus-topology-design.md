@@ -92,7 +92,7 @@ The guide corpus has already reached this design's Layer A conclusion from the o
 and that queue is live work rather than history. Reconcile with it before building:
 
 - **`GG-7` — *Guide topics are atomic nodes in an unmodelled graph*** (open, filed as
-  `docs/trackers/ledgers/bugs/2026-11-22-guide-topics-are-atomic-nodes-in-a-graph-nobody-modelled-63.md`). Its
+  `docs/boxes/quality/bugs/2026-11-22-guide-topics-are-atomic-nodes-in-a-graph-nobody-modelled-63.md`). Its
   finding: `requires:` **exists but is only used within a topic — cross-topic `requires:` is
   not modelled**, and three guides already cite sections the API cannot serve. That is the
   same missing edge type Layer A proposes for trackers, one corpus over.

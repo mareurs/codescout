@@ -85,4 +85,4 @@ Three tests in `src/tools/symbol/tests.rs`: `write_lines_keeps_the_crlf_endings_
 
 ## References
 
-- Ledger entry `2026-11-17-edit-code-replace-turns-every-crlf-line-ending-of-the-file` in `docs/trackers/ledgers/albert-feedback/`.
+- Ledger entry `2026-11-17-edit-code-replace-turns-every-crlf-line-ending-of-the-file` in `docs/boxes/quality/albert-feedback/`.

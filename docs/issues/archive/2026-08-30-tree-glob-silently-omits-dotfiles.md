@@ -141,7 +141,7 @@ query to contradict it.
 ## Why this is worth more than its size
 
 It is a **negative result that does not name its scope**, which this project has an ADR
-about: `docs/trackers/ledgers/adr/2026-11-23-a-negative-result-names-the-scope-it-examined-and-stays.md`. The rule there is to
+about: `docs/boxes/knowledge/adr/2026-11-23-a-negative-result-names-the-scope-it-examined-and-stays.md`. The rule there is to
 name the scope examined when a zero is suspicious and stay silent when it is trustworthy.
 A `0 files` from a tool that silently excluded an entire file class is the exact case the
 ADR exists for — the caller cannot tell exclusion from absence, so the zero is untrustworthy
@@ -257,7 +257,7 @@ pinned, so a regression test can be written before the source is read:
   test went green.
 ## References
 
-- `docs/trackers/ledgers/adr/2026-11-23-a-negative-result-names-the-scope-it-examined-and-stays.md` — the rule this violates
+- `docs/boxes/knowledge/adr/2026-11-23-a-negative-result-names-the-scope-it-examined-and-stays.md` — the rule this violates
 - `CONTRIBUTING.md` § *Local Embedding (ONNX) Tests* — cites the pre-commit hook whose
   config this bug hid
 - `docs/PROBES.md` — instrument index; a tool whose zero cannot be trusted belongs in the

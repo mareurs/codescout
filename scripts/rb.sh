@@ -33,7 +33,7 @@
 # which is F-6's own defect reproduced inside its own guard. So this script fetches
 # first, and when the fetch FAILS it refuses to answer rather than passing the stale
 # reading through. A zero from a ref nobody refreshed is "not looked at", never
-# "not behind" — `docs/trackers/ledgers/adr/2026-11-23-a-negative-result-names-the-scope-it-examined-and-stays.md`.
+# "not behind" — `docs/boxes/knowledge/adr/2026-11-23-a-negative-result-names-the-scope-it-examined-and-stays.md`.
 #
 # WHAT IT DOES NOT CHECK, said plainly so the green is not read as wider than it is:
 # whether the working tree equals origin. It answers "does my HEAD contain what origin has?"
@@ -54,7 +54,7 @@ set -u
 
 # WARN WHEN THE TREE HOLDS UNCOMMITTED RUST. `cargo rb` builds the WORKING TREE, so a peer's
 # uncommitted edit lands in the binary every session loads after /mcp. Level with origin says
-# nothing about it (docs/trackers/streams/residuals/2026-11-19-door-rows-exist-only-in-builds-that-contain-the-door-and-the.md).
+# nothing about it (docs/boxes/runtime/residuals/2026-11-19-door-rows-exist-only-in-builds-that-contain-the-door-and-the.md).
 # A warning and not a refusal: on a shared checkout the tree is rarely clean, and refusing would
 # make a rebuild impossible. Silent outside a git checkout, and when git cannot answer.
 warn_uncommitted_rust() {

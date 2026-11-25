@@ -69,7 +69,7 @@ An independent Opus review (reconnaissance + architecture-snow-lion, reading onl
 - `AuditFilter` and `shard::matches` stay in parity: `matches` destructures `AuditFilter` exhaustively (`shard.rs:762`), so a new field fails the build until it is decided there.
 - Typed arguments: every `audit_log` argument has an `ARG_TYPES` row (`audit_log.rs:62`); a wrong type is refused by name.
 - No new cap constant. Reuse `DEFAULT_LIMIT` and `MAX_LIMIT`. Any new constant named like a cap needs a `// cap-class:` line (`tests/result_caps.rs every_cap_constant_is_classified`).
-- Negative results name their scope (`docs/trackers/ledgers/adr/2026-11-23-a-negative-result-names-the-scope-it-examined-and-stays.md`): an empty page states the filters, the cursor and `head_seq`.
+- Negative results name their scope (`docs/boxes/knowledge/adr/2026-11-23-a-negative-result-names-the-scope-it-examined-and-stays.md`): an empty page states the filters, the cursor and `head_seq`.
 - Tool surface: `tool_surface_under_budget` must pass. Do not raise `TOOL_SURFACE_CHAR_BUDGET`. Record the headroom before and after (Task 2, Step 1).
 - Do not touch identity code. The pinned contracts in memory `tracker-lifecycle-parked-items` are not touched.
 - Repo rules: no push; path-only commits; `workspace=` pinned when in a worktree; run `./scripts/gate.sh` on the final head. Per-task reviews run no suite, so also run `scripts/with-slot.sh cargo test --test result_caps` and the `read_door` scanner test before the whole-branch review (F-4 and F-6 each missed one).

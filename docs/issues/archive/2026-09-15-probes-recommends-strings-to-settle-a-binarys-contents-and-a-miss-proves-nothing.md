@@ -198,5 +198,5 @@ Closed on 2026-10-06 by `8289a448` (committed 2026-09-15, on `experiments`; the 
 - `docs/trackers/embedder-stack-ops-session-log.md` `F-6` (`3cbaf75df04686dd`) — the incident, the
   first measurement, the retraction, and the `scripts/rb.sh` seam. **This file deliberately does not
   re-file that**; it is about the PROBES.md recommendation, which `F-6` does not own
-- `docs/trackers/ledgers/adr/2026-11-23-a-negative-result-names-the-scope-it-examined-and-stays.md` — the principle the row violates
+- `docs/boxes/knowledge/adr/2026-11-23-a-negative-result-names-the-scope-it-examined-and-stays.md` — the principle the row violates
 - `docs/trackers/issue-clusters/IC-20-floor-published-under-the-name-of-a-total.md` — weighed, rejected

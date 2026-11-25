@@ -582,7 +582,7 @@ still be unable to hand that channel to a third by name.
 Worth noting the refusal here is *correct behaviour given the registry* and still
 misleading in effect: *unreachable* is true of the name and false of the session, and a
 reader has no way to tell those apart. Compare
-`docs/trackers/ledgers/adr/2026-11-23-a-negative-result-names-the-scope-it-examined-and-stays.md` clause 3 — the error claims
+`docs/boxes/knowledge/adr/2026-11-23-a-negative-result-names-the-scope-it-examined-and-stays.md` clause 3 — the error claims
 more than it has established.
 ## Root cause
 
@@ -667,7 +667,7 @@ Ranked, and (b) is the one that matters even if (a) never happens.
   a scope note that omits which profile leaves the counts still falsely comparable. A
   bare "this list may be incomplete" would not have prevented any of the six
   misattributions below it. This is
-  exactly `docs/trackers/ledgers/adr/2026-11-23-a-negative-result-names-the-scope-it-examined-and-stays.md` applied to a
+  exactly `docs/boxes/knowledge/adr/2026-11-23-a-negative-result-names-the-scope-it-examined-and-stays.md` applied to a
   **positive** result, and the ADR's argument carries over unchanged: a count that
   does not name what it counted cannot be trusted, and a confident small number
   suppresses the second look that a zero would have invited.
@@ -720,7 +720,7 @@ staging decision rests on.
 
 ## References
 
-- `docs/trackers/ledgers/adr/2026-11-23-a-negative-result-names-the-scope-it-examined-and-stays.md` — the principle, stated for
+- `docs/boxes/knowledge/adr/2026-11-23-a-negative-result-names-the-scope-it-examined-and-stays.md` — the principle, stated for
   zeros; this is the same defect in a positive count
 - `docs/trackers/bug-fix-session-log.md` — W-69 (explicit-path staging, and its
   `--stat` amendment), F-79 (an all-clear is a claim with an expiry only its sender can see)

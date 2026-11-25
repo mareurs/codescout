@@ -74,5 +74,5 @@ Checked and NOT a bug: `build_basename_index` skips walk errors (`flatten`) with
 - `src/librarian/tools/audit_doc_refs/mod.rs` (`build_basename_index`, `call_with_index_cap`, `build_response`)
 - `src/librarian/tools/audit_doc_refs/resolver.rs` (`try_basename_fallback`)
 - `src/tools/core/cap_probe.rs` row `audit_doc_refs.basename_index`
-- `docs/trackers/ledgers/adr/2026-11-23-a-negative-result-names-the-scope-it-examined-and-stays.md`
+- `docs/boxes/knowledge/adr/2026-11-23-a-negative-result-names-the-scope-it-examined-and-stays.md`
 - `docs/trackers/issue-clusters/IC-13-capped-result-presented-as-complete.md`

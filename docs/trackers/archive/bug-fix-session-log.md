@@ -68,7 +68,7 @@ The D10 distill-then-archive pass of the tracker-hygiene skill, run on this log.
 ### Wins promoted today
 
 - `W-41`, `W-57` → `docs/RELEASE.md`, the live-output step (7f1b24be4). `W-3` → `docs/RELEASE.md` § Concurrent-Work Rules (7f1b24be4).
-- `W-4`, `W-39`, `W-32` → `docs/trackers/ledgers/bugs/readme.md` § "Before you work a bug" (7337d6135). `W-32` had claimed `CLAUDE.md` § Bug Tracking, a heading that now only routes to the bugs box.
+- `W-4`, `W-39`, `W-32` → `docs/boxes/quality/bugs/readme.md` § "Before you work a bug" (7337d6135). `W-32` had claimed `CLAUDE.md` § Bug Tracking, a heading that now only routes to the bugs box.
 - `W-22` → `docs/conventions/testing-discipline.md` (a078b1fd5). `W-96` → `docs/conventions/changing-an-enforcement-gate.md` § Anti-patterns (61e942e88). `W-94` → `docs/conventions/observer-blindness-long-form.md`, item 2 (bf47d396d).
 - `W-33` → memory `test-design-discipline` (5a81fc3ef). `W-97` → the tracker-hygiene skill, step 5.c, in claude-plugins (816308e).
 - `W-7` has no new text: its claimed home, `CLAUDE.md` § Ad-Hoc Session Logs, no longer exists, and the rule lives in D10 step 2 of the tracker-hygiene skill.
@@ -1313,7 +1313,7 @@ Promote to CLAUDE.md as a permanent rule:
 
 **Status:** promoted-to-permanent-docs — promotable; awaiting CLAUDE.md edit.
 
-**Promoted-to:** `docs/trackers/ledgers/bugs/readme.md` § "Before you work a bug" (7337d6135, 2026-11-24).
+**Promoted-to:** `docs/boxes/quality/bugs/readme.md` § "Before you work a bug" (7337d6135, 2026-11-24).
 
 ## F-6 — HEAD non-compiling on `experiments`; clippy 1.95 toolchain bump exposed 11 dormant lints
 
@@ -3573,7 +3573,7 @@ reproduction before reading the fix plan — the plan is a hypothesis about the 
 All three counterfactuals carried across with it. ("promote next session" stood unharvested
 for six days; found by the sweep in `prompt-surface-compaction-session-log:F-7`.)
 
-**Promoted-to:** `docs/trackers/ledgers/bugs/readme.md` § "Before you work a bug" (the former CLAUDE.md § Bug Tracking home is gone) (7337d6135, 2026-11-24).
+**Promoted-to:** `docs/boxes/quality/bugs/readme.md` § "Before you work a bug" (the former CLAUDE.md § Bug Tracking home is gone) (7337d6135, 2026-11-24).
 
 ## W-33 — Mutating each new regression test, and finding the pair discriminates
 
@@ -4083,7 +4083,7 @@ CLAUDE.md edit.
 
 **Status:** promoted-to-permanent-docs — nine tabulated instances in a single work stream.
 
-**Promoted-to:** `docs/trackers/ledgers/bugs/readme.md` § "Before you work a bug" (7337d6135, 2026-11-24).
+**Promoted-to:** `docs/boxes/quality/bugs/readme.md` § "Before you work a bug" (7337d6135, 2026-11-24).
 
 ## W-40 — Time the subject against a trivial control on the same connection
 
@@ -7487,7 +7487,7 @@ for the real one." That is why `grep`'s and `symbols`' plain zeros were delibera
 left bare by `76e287f8`.
 
 **Status:** validated — promoted 2026-08-27 to
-`docs/adrs/2026-08-27-negative-results-name-their-scope.md (deleted; git log --all -- docs/adrs/2026-08-27-negative-results-name-their-scope.md finds it)`, now `docs/trackers/ledgers/adr/2026-11-23-a-negative-result-names-the-scope-it-examined-and-stays.md`.
+`docs/adrs/2026-08-27-negative-results-name-their-scope.md (deleted; git log --all -- docs/adrs/2026-08-27-negative-results-name-their-scope.md finds it)`, now `docs/boxes/knowledge/adr/2026-11-23-a-negative-result-names-the-scope-it-examined-and-stays.md`.
 
 **Promote-when:** FIRED. Criterion was 2+ confirmations across work streams. Met at three
 in one session, six prior independent instantiations, and two peer sessions hitting the
@@ -14947,7 +14947,7 @@ beneath visible diff text, and I treated the contradiction as noise rather than 
 predicates disagreeing. (`rustfmt` emits ANSI colour codes before the `-`.) It was two
 diffs. Same failure as above one level down: I held the discriminator and discarded it.
 
-**Rests on:** `docs/trackers/ledgers/adr/2026-11-23-a-dead-artifact-id-citation-is-refused-at-commit-time-on-the.md`,
+**Rests on:** `docs/boxes/knowledge/adr/2026-11-23-a-dead-artifact-id-citation-is-refused-at-commit-time-on-the.md`,
 commits `c2d9974e` and `b5a280ab`.
 
 ## F-142 — A doc comment explaining why a helper exists reads exactly like one describing a live defect
@@ -17306,7 +17306,7 @@ At that point `df` showed 64G free, and no process was still building into a leg
 
 **Cost (counterfactual):** a test written to the residual's literal wording reports WIN-N (`docs/trackers/windows-platform-support.md`) and PV-N (`docs/trackers/provenance-subsystem.md`) as broken — neither declares `entry_prefix`, both work — and its remedy text sends the reader to add declarations the code does not need. I read WIN as live drift for two tool calls before reading the params branch.
 
-**Also found while scouting:** (1) every recipe `id=` in TAXONOMY is `sha256` of this machine's absolute path (verified for 5 of 11 by hashing), so a CI-run join keyed on them resolves nothing — `docs/trackers/ledgers/adr/2026-11-23-a-dead-artifact-id-citation-is-refused-at-commit-time-on-the.md`. (2) 5 of 20 `*-session-log.md` files declare no `entry_prefix` (pr-review, structural-edit-gate, local-onnx-embedding, release-promotion, worktree-semantic-search); TAXONOMY's F-N row routes them to prose `append_entry`, which refuses. The CURRENT `docs/templates/session-log.md` routes there too, but ships without frontmatter and tells writers to declare `entry_prefix` first; the `edit_file` route I first attributed to the template is an older copy of it still embedded in `structural-edit-gate-session-log.md` (corrected 2026-09-27 before commit). TAXONOMY's own blockquote already records F/W as an owed decision.
+**Also found while scouting:** (1) every recipe `id=` in TAXONOMY is `sha256` of this machine's absolute path (verified for 5 of 11 by hashing), so a CI-run join keyed on them resolves nothing — `docs/boxes/knowledge/adr/2026-11-23-a-dead-artifact-id-citation-is-refused-at-commit-time-on-the.md`. (2) 5 of 20 `*-session-log.md` files declare no `entry_prefix` (pr-review, structural-edit-gate, local-onnx-embedding, release-promotion, worktree-semantic-search); TAXONOMY's F-N row routes them to prose `append_entry`, which refuses. The CURRENT `docs/templates/session-log.md` routes there too, but ships without frontmatter and tells writers to declare `entry_prefix` first; the `edit_file` route I first attributed to the template is an older copy of it still embedded in `structural-edit-gate-session-log.md` (corrected 2026-09-27 before commit). TAXONOMY's own blockquote already records F/W as an owed decision.
 
 **Fix idea:** assert the CODE contract per recipe shape — prose ⇒ `id_prefix` in the file's declared set; params ⇒ the committed sidecar declares the named `entry_collection` — joined on the row's `Lives in` path, never the id. Leave F/W to the operator's decision.
 
@@ -18746,7 +18746,7 @@ Also seen, not a gap: background children run in their own process group (`proce
 
 **Lesson:** A decision record that names a cost should carry its measurement. The time to the first answer is cheap to measure and was measurable before recommending.
 
-**Status:** promoted-to-bug-tracker: `docs/trackers/ledgers/bugs/2026-11-22-the-language-server-a-linked-worktree-gets-answers-its-first.md` (`83450f3ddefa7387`).
+**Status:** promoted-to-bug-tracker: `docs/boxes/quality/bugs/2026-11-22-the-language-server-a-linked-worktree-gets-answers-its-first.md` (`83450f3ddefa7387`).
 
 ## W-161 — Drive the old and the new binary through one MCP client against a scratch repo
 

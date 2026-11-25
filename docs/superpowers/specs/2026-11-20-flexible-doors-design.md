@@ -24,7 +24,7 @@ This design is step one of that direction: deterministic repairs. No heuristic m
 
 ## The law this extends
 
-`docs/adrs/2026-07-10-repair-and-continue-input-handling.md (deleted; git log --all -- docs/adrs/2026-07-10-repair-and-continue-input-handling.md finds it)` (accepted; the decision is now `docs/trackers/ledgers/adr/2026-11-23-a-tool-repairs-an-input-with-one-correct-reading-runs-it-and.md`) already says it for the MCP tools: when a tool can deterministically infer the intended input, it repairs, executes and attaches a note under `corrections`; `RecoverableError` is kept for input that is missing or ambiguous; a write has a higher bar than a read ("auto-accepting an explicit write target is safe; auto-guessing a write target must still hard-error"). Its Amendment 2026-09-10 moved alias repair to the one chokepoint `Tool::call_content` (`src/tools/core/types.rs`) and fixed the field name: `corrections`, one vocabulary.
+`docs/adrs/2026-07-10-repair-and-continue-input-handling.md (deleted; git log --all -- docs/adrs/2026-07-10-repair-and-continue-input-handling.md finds it)` (accepted; the decision is now `docs/boxes/knowledge/adr/2026-11-23-a-tool-repairs-an-input-with-one-correct-reading-runs-it-and.md`) already says it for the MCP tools: when a tool can deterministically infer the intended input, it repairs, executes and attaches a note under `corrections`; `RecoverableError` is kept for input that is missing or ambiguous; a write has a higher bar than a read ("auto-accepting an explicit write target is safe; auto-guessing a write target must still hard-error"). Its Amendment 2026-09-10 moved alias repair to the one chokepoint `Tool::call_content` (`src/tools/core/types.rs`) and fixed the field name: `corrections`, one vocabulary.
 
 What this design adds:
 
@@ -127,7 +127,7 @@ The operator chose A on 2026-11-20.
 
 - **A (chosen): a schema-driven function at both entry points, and domain repairs in the tool.** One place for the generic repairs, two real callers, and a report through the existing `corrections` field. It depends on the schema being precise, and nested objects (the filter AST, `patch`) are handled by the domain repairs, not the generic ones.
 - **B (rejected): a lenient serde deserializer on each field of the about 35 librarian `Args` structs.** Precise, but a deserializer cannot report a correction to its caller, which is the defect the ADR amendment found in the path helpers that return `&str`; and a field is easy to miss.
-- **C (rejected): catch the error and retry with a coerced value.** The error text does not name the field (measured: `invalid type: string "3", expected usize`), and recognising a failure by its message text is already a filed bug class (`docs/trackers/ledgers/bugs/2026-11-22-the-memory-write-lock-timeout-is-recognised-by-comparing-the.md`).
+- **C (rejected): catch the error and retry with a coerced value.** The error text does not name the field (measured: `invalid type: string "3", expected usize`), and recognising a failure by its message text is already a filed bug class (`docs/boxes/quality/bugs/2026-11-22-the-memory-write-lock-timeout-is-recognised-by-comparing-the.md`).
 
 ## Constraints
 

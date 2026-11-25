@@ -359,7 +359,7 @@ checklist lived only in an uncommitted file. A closing step that survives only i
 of the session that wrote it is not a step.
 
 **Rests on:** `CLAUDE.md` § *Observer Blindness* (name the party who structurally cannot
-see it — here, the check's own author); `docs/trackers/ledgers/adr/2026-11-23-a-negative-result-names-the-scope-it-examined-and-stays.md`
+see it — here, the check's own author); `docs/boxes/knowledge/adr/2026-11-23-a-negative-result-names-the-scope-it-examined-and-stays.md`
 for why an under-described instrument index is worse than none.
 
 ## F-2 — enumerating by the subject's identifiers cannot find the surfaces that omit them
@@ -429,7 +429,7 @@ is named in `docs/PROBES.md`, which would make the count machine-derived and ret
 sweep entirely.
 
 **Rests on:** `CLAUDE.md` § *Testing Discipline* (recording-filter law) and
-`docs/trackers/ledgers/adr/2026-11-23-a-negative-result-names-the-scope-it-examined-and-stays.md`.
+`docs/boxes/knowledge/adr/2026-11-23-a-negative-result-names-the-scope-it-examined-and-stays.md`.
 
 ## W-1 — the mandatory pre-campaign grep turned a 119-finding "cleanup sweep" into 2 fixes and 3 rejects
 

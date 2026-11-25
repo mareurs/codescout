@@ -92,7 +92,7 @@ Instrument: Python scripts over every Claude Code transcript of this repository 
 
 ## Approaches
 
-**1. The root box owns one ledger folder, `docs/trackers/ledgers/runtime/`** (chosen by the operator). `harness.md` stays the index; the entries are a normal ledger. Gives: the lifecycle layer, the catalog, the `doc` door, `promote`, `end` and batched commits work unchanged. Costs: the root box spans two folders, and the same entries answer to two names (`codescout box` and `codescout box runtime`; D2 says what differs).
+**1. The root box owns one ledger folder, `docs/boxes/runtime/runtime/`** (chosen by the operator). `harness.md` stays the index; the entries are a normal ledger. Gives: the lifecycle layer, the catalog, the `doc` door, `promote`, `end` and batched commits work unchanged. Costs: the root box spans two folders, and the same entries answer to two names (`codescout box` and `codescout box runtime`; D2 says what differs).
 
 **2. The entries live under `.codescout/`.** Rejected: `place()` maps only `docs/trackers/<lifecycle>/<key>/`, `.codescout` is not a valid key, and `.codescout/memories` is excluded from the key space. It changes the lifecycle layer, the key space and every reader of `place()` for a cosmetic gain.
 
@@ -104,7 +104,7 @@ A fourth `Lifecycle::Root` variant was not considered further: the lifecycle spe
 
 ### D1 — The root box owns the singleton ledger `runtime`
 
-**Decision:** the entries of the root box are the ledger `docs/trackers/ledgers/runtime/`. It is made from a built-in singleton template `runtime` (`lifetime: ledger`, `singleton: true`), so the key is the template name. The binary knows the root ledger by this fixed key.
+**Decision:** the entries of the root box are the ledger `docs/boxes/runtime/runtime/`. It is made from a built-in singleton template `runtime` (`lifetime: ledger`, `singleton: true`), so the key is the template name. The binary knows the root ledger by this fixed key.
 
 - The key `runtime` is the writer's call, from the operator's own word of 2026-11-18. The operator may rename it before the plan.
 - The template is built in, not a repository template: every repository has a root box, so the core supporting entries by default is the second instance that rule D6 of the lifetimes spec asks for.

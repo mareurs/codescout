@@ -35,7 +35,7 @@ title: Default box (build steps 1, 2, 3 and 5 of the default box spec) Implement
 
 ## Global Constraints
 
-- The root ledger key is `runtime`, at `docs/trackers/ledgers/runtime/`. No configuration names another key.
+- The root ledger key is `runtime`, at `docs/boxes/runtime/runtime/`. No configuration names another key.
 - Every refusal is one line: `NOT DONE — <reason>; <remedy>` (or `NOT SHOWN — …` for a view).
 - The core card stays within its 800 bytes; key-less teaching goes in `ROOT_HELP` and `.codescout/system-prompt.md`.
 - The root text view is at most 4,000 bytes (`ROOT_VIEW_CAP`), the core card not counted; `--json` is not capped.
@@ -60,7 +60,7 @@ title: Default box (build steps 1, 2, 3 and 5 of the default box spec) Implement
 **Files:**
 - Create: `src/cli/boxes/templates/runtime.md`
 - Modify: `src/cli/boxes/templates.rs` (`builtin`), `src/librarian/lifecycle/schema.rs` (key, `SCHEMA_KEYS`, `CollectionSchema`, parse), `.codescout/key-space.toml` (exclude `src/cli/boxes/templates`, only if the merge did not bring it)
-- Create (by the command, not by hand): `docs/trackers/ledgers/runtime/readme.md`
+- Create (by the command, not by hand): `docs/boxes/runtime/runtime/readme.md`
 - Test: `src/cli/boxes/templates.rs` tests, `src/librarian/lifecycle/schema.rs` tests, `tests/cli_box.rs`
 
 **Interfaces:**
@@ -77,7 +77,7 @@ The template file, header and readme, with exactly the schema of spec D4:
 - [ ] **Step 1: Write the failing tests**
   - `templates::tests::the_runtime_template_is_built_in_and_parses`: `builtin()` holds a template named `runtime` with `singleton == true`, lifetime ledger, and its schema has `fields["topics"] == FieldType::List`, no field named `tags`, `candidate_min == Some(5)`, and the statuses `promoted` and `dropped` terminal.
   - `schema::tests::candidate_min_parses_and_refuses_bad_values`: `candidate_min: 3` gives `Some(3)`; `0`, `-1`, `"five"` each give a `SchemaError::Malformed` with key `candidate_min`; absent gives `None`.
-  - `cli_box::box_new_runtime_makes_the_root_ledger` (in a temporary repository): `codescout box new runtime --title Runtime` exits 0, writes `docs/trackers/ledgers/runtime/readme.md`, and `codescout box runtime check` exits 0.
+  - `cli_box::box_new_runtime_makes_the_root_ledger` (in a temporary repository): `codescout box new runtime --title Runtime` exits 0, writes `docs/boxes/runtime/runtime/readme.md`, and `codescout box runtime check` exits 0.
 
 - [ ] **Step 2: Run them and see them fail**
   Run: `scripts/with-slot.sh cargo test --lib -- templates::tests::the_runtime_template_is_built_in_and_parses schema::tests::candidate_min_parses_and_refuses_bad_values` and `scripts/with-slot.sh cargo test --test cli_box box_new_runtime_makes_the_root_ledger`
@@ -108,7 +108,7 @@ The template file, header and readme, with exactly the schema of spec D4:
   - `names::scripts_dir(root, Some(ROOT_LEDGER))` returns `.codescout/scripts/`.
 
 - [ ] **Step 1: Write the failing tests** (`tests/cli_box.rs`, each in a temporary repository with the `runtime` ledger unless it says otherwise)
-  - `keyless_add_files_an_entry_in_runtime`: `codescout box add --title "Lock wait" --kind question` exits 0; one new file under `docs/trackers/ledgers/runtime/`.
+  - `keyless_add_files_an_entry_in_runtime`: `codescout box add --title "Lock wait" --kind question` exits 0; one new file under `docs/boxes/runtime/runtime/`.
   - `runtime_add_is_the_same_write`: `codescout box runtime add --title "X" --kind note` exits 0 into the same folder.
   - `keyless_add_takes_json_and_a_trailing_json_flag`: `codescout box add '{"title":"T","kind":"note","fields":{"topics":["gate"]}}' --json` prints one JSON object with the new key; the entry's frontmatter holds `topics: [gate]`.
   - `the_project_flag_goes_before_the_keyless_verb`: `codescout box --project <dir> add --title T --kind note` exits 0; `codescout box add --project <dir> --title T` exits 2 and its line names `codescout box --project <dir>`.

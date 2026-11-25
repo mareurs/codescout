@@ -11,7 +11,7 @@ closed: 2026-10-10
 opened: 2026-10-08
 owner: marius
 related:
-- docs/trackers/ledgers/adr/2026-11-23-a-read-keeps-the-handle-it-reads-and-one-real-file-has-one.md
+- docs/boxes/knowledge/adr/2026-11-23-a-read-keeps-the-handle-it-reads-and-one-real-file-has-one.md
 severity: low
 ---
 
@@ -144,4 +144,4 @@ Known limits, not fixed:
 
 ## References
 
-- `docs/trackers/ledgers/adr/2026-11-23-a-read-keeps-the-handle-it-reads-and-one-real-file-has-one.md`
+- `docs/boxes/knowledge/adr/2026-11-23-a-read-keeps-the-handle-it-reads-and-one-real-file-has-one.md`

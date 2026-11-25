@@ -292,7 +292,7 @@ before either had the number, `6be73414-…` measured it and named the class. **
 rejected every proposed mechanism, including the gate this section once floated** — the fix was to
 state the fixture's property instead of a corpus snapshot, one line rather than a subsystem
 (the property rule: `docs/conventions/observer-blindness-long-form.md`, position 3; the ruling against a
-checker: `docs/trackers/ledgers/adr/2026-11-23-codescout-builds-no-claim-checker-no-re-derive-annotation-no.md`).
+checker: `docs/boxes/knowledge/adr/2026-11-23-codescout-builds-no-claim-checker-no-re-derive-annotation-no.md`).
 
 A check requiring every append to pass `index_row` would also be wrong — 28 of 49 guarded
 ledgers keep no row table. The assertion belongs on the *documentation*, in the coupling form

@@ -430,7 +430,7 @@ When adding a tool that returns variable-length data:
       If so, can it name **the scope it examined** when that zero is suspicious, and does
       it stay **silent** when the zero is trustworthy? Both halves are required, and a
       warning it cannot prove is worse than none. See
-      [`docs/trackers/ledgers/adr/2026-11-23-a-negative-result-names-the-scope-it-examined-and-stays.md`](trackers/ledgers/adr/2026-11-23-a-negative-result-names-the-scope-it-examined-and-stays.md)
+      [`docs/boxes/knowledge/adr/2026-11-23-a-negative-result-names-the-scope-it-examined-and-stays.md`](boxes/knowledge/adr/2026-11-23-a-negative-result-names-the-scope-it-examined-and-stays.md)
       for the three established mechanisms (pre-flight predicate / audit counter / scope
       carried on an existing error) — this document owns output *sizing*, that ADR owns
       output *truthfulness*.

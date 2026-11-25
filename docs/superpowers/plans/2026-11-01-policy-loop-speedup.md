@@ -94,7 +94,7 @@
 ### Task 5: gate, commit, record
 
 **Files:**
-- Modify: `docs/trackers/ledgers/bugs/2026-11-22-eight-lib-tests-fail-when-the-suite-runs-on-cores.md` (through `doc(action="update", id="c8c8040d3735ae4c")`)
+- Modify: `docs/boxes/quality/bugs/2026-11-22-eight-lib-tests-fail-when-the-suite-runs-on-cores.md` (through `doc(action="update", id="c8c8040d3735ae4c")`)
 
 - [ ] **Step 1: Gate** in a clean worktree: apply the diff, copy the new test file, run `./scripts/gate.sh`. Expected: every lane exit 0.
 - [ ] **Step 2: Commit** the code and tests by pathspec, with the digests and times in the message, and the patch-id.

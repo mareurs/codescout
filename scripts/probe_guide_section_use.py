@@ -1,7 +1,7 @@
 #!/usr/bin/env python3
 """Which SECTIONS of an auto-injected guide topic does a session go on to engage?
 
-Motivating question (docs/trackers/ledgers/bugs/2026-11-22-guide-topics-are-atomic-nodes-in-a-graph-nobody-modelled-63.md):
+Motivating question (docs/boxes/quality/bugs/2026-11-22-guide-topics-are-atomic-nodes-in-a-graph-nobody-modelled-63.md):
 `tracker-conventions` was ~39 KB delivered whole; splitting it was gated on knowing which of
 its sections real sessions actually engage. This probe measures that, and still does for
 `librarian`. (`tracker-conventions` is now one guide of under 1 KB with no sections to score.)
@@ -1039,7 +1039,7 @@ def main() -> int:
     print(f"TOPIC: {args.topic}   sessions with >=1 injection: {n}")
     print(f"guide on disk NOW: {total_bytes:,} B across {len(sizes)} sections")
     # Name the rule-set's scope on EVERY run, not only when it is empty. Per
-    # docs/trackers/ledgers/adr/2026-11-23-a-negative-result-names-the-scope-it-examined-and-stays.md: a zero that is
+    # docs/boxes/knowledge/adr/2026-11-23-a-negative-result-names-the-scope-it-examined-and-stays.md: a zero that is
     # suspicious must name the scope examined. An unruled section reports zero
     # engagement whatever the sessions did, so the reader needs the denominator of
     # RULES beside the denominator of bytes.

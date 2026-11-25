@@ -222,7 +222,7 @@ to `All`, or whether `blocks_everything()` is consulted where `blocks(raw)` was 
 - `src/librarian/tools/audit_doc_refs/parser.rs` — `parse_ignore_marker`, `Suppression`,
   `is_ignore_marker`, `backtick_re`
 - `docs/PROBES.md`:163 — the marker, and its author's reasoning for the scoped form
-- `docs/trackers/ledgers/adr/2026-11-23-a-negative-result-names-the-scope-it-examined-and-stays.md` — the principle: a zero must name the
+- `docs/boxes/knowledge/adr/2026-11-23-a-negative-result-names-the-scope-it-examined-and-stays.md` — the principle: a zero must name the
   scope it examined
 - `docs/issues/2026-09-15-probes-recommends-strings-to-settle-a-binarys-contents-and-a-miss-proves-nothing.md`
   — the sibling filed today, same shape one layer out: an instrument whose miss is read as absence

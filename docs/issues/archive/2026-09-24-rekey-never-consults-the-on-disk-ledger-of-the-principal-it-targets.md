@@ -162,7 +162,7 @@ N/A — fixed (`971ed73f`), regression-tested, gate green, and verified live. Ar
 
 - `src/server.rs:1175-1204` (`adopt_request_conversation`), `:203-207` (`parked_ledgers` field), `:1105-1123` (`poll_rendezvous`, the other `rekey()` caller)
 - `src/tools/guide_ledger.rs:116-132` (`load`), `:265-281` (`rekey`)
-- `docs/trackers/ledgers/adr/2026-11-23-a-subagent-is-a-principal-its-identity-is-the-session-id.md` — introduces the principal/park-restore model; does not address restart-across-process restoration
+- `docs/boxes/knowledge/adr/2026-11-23-a-subagent-is-a-principal-its-identity-is-the-session-id.md` — introduces the principal/park-restore model; does not address restart-across-process restoration
 - `docs/superpowers/specs/2026-08-18-guide-ledger-session-identity-design.md` § Decision #8 — the related-but-distinct, already-accepted race this bug is NOT
 - `docs/trackers/context-injection-session-log.md` F-13 (this repo) — the session-log record of the investigation that found this
 - Sibling, already-open bug: `f6a748bcbeee1652` (`docs/issues/archive/2026-08-31-post-compact-clears-the-ledger-with-no-compaction-check.md`) — a different mechanism reaching a similar symptom (over-broad ledger clearing)

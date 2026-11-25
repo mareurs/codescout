@@ -97,4 +97,4 @@ The second commit classifies `DEFAULT_LIMIT` and `MAX_LIMIT` for the result-cap 
 
 ## References
 
-- Ledger entry `2026-11-17-semantic-search-limit-1000-leaks-a-knn-error-limit-0-returns` in `docs/trackers/ledgers/albert-feedback/`.
+- Ledger entry `2026-11-17-semantic-search-limit-1000-leaks-a-knn-error-limit-0-returns` in `docs/boxes/quality/albert-feedback/`.
