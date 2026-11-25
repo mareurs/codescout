@@ -889,7 +889,7 @@ mod tests {
     use super::super::tests::{
         batched_box_with_cache, blob, box_k, capped_box_k, committed, entry_with, file_text,
         files_of_box_k, git, head_blob_of, k_file, no_global_excludes, outside_file, rec, records,
-        rewrite_as, rewrite_through, strings, FakeDoor, CACHE, GOAL_AND_NOW,
+        rewrite_as, rewrite_through, strings, FakeDoor, BATCHED_README, CACHE, GOAL_AND_NOW,
     };
     use super::*;
     use serde_json::json;
@@ -1122,7 +1122,7 @@ mod tests {
     async fn now_in_a_batched_box_with_a_cap_names_the_size_before_the_pending_line() {
         let r = box_k(&["finding"], false);
         r.write(
-            "docs/trackers/ledgers/k/readme.md",
+            "docs/boxes/k/k/readme.md",
             &BATCHED_README.replace("commit: batched\n", "commit: batched\nentry_cap: 200\n"),
         );
         entry_with(

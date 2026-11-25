@@ -2551,9 +2551,9 @@ mod tests {
     pub(super) fn capped_box_k(cap: u32) -> Repo {
         let r = box_k(&["finding"], false);
         r.write(
-            "docs/trackers/ledgers/k/readme.md",
+            "docs/boxes/k/k/readme.md",
             &format!(
-                "---\ntitle: K\nentry_kinds: [finding]\nstatuses: {{open: open, blocked: blocked, done: terminal}}\ninitial_status: open\nentry_cap: {cap}\n---\nThe readme body.\n"
+                "---\ntitle: K\nlifetime: ledger\nentry_kinds: [finding]\nstatuses: {{open: open, blocked: blocked, done: terminal}}\ninitial_status: open\nentry_cap: {cap}\n---\nThe readme body.\n"
             ),
         );
         r
@@ -2610,7 +2610,7 @@ mod tests {
         let v: Value = serde_json::from_str(&out.stdout).unwrap();
         assert_eq!(
             v,
-            json!({"done": true, "box": "k", "key": "2026-11-22-other", "path": "docs/trackers/ledgers/k/2026-11-22-other.md"}),
+            json!({"done": true, "box": "k", "key": "2026-11-22-other", "path": "docs/boxes/k/k/2026-11-22-other.md"}),
             "{v}"
         );
     }
@@ -2643,8 +2643,7 @@ mod tests {
         assert!(lines[2].starts_with("split: "), "{out:?}");
         // The size is that of the index entry's body, not of the whole text: the body on disk differs
         // by the one line break the door puts at its end.
-        let text = std::fs::read_to_string(s.wt.join(format!("docs/trackers/ledgers/k/{key}.md")))
-            .unwrap();
+        let text = std::fs::read_to_string(s.wt.join(format!("docs/boxes/k/k/{key}.md"))).unwrap();
         let on_disk = FakeDoor::split(&text).1.len();
         assert!(used.abs_diff(on_disk) <= 1, "{used} {on_disk} {text}");
     }
@@ -5223,8 +5222,8 @@ mod tests {
     async fn add_into_a_box_that_shares_anchors_files_the_entry_and_names_the_holder_as_related() {
         let r = decision_box();
         r.write(
-            "docs/trackers/ledgers/k/readme.md",
-            "---\ntitle: K\nentry_kinds: [decision, finding]\nanchored_kinds: [decision]\nshared_anchor_kinds: [decision]\nstatuses: {open: open, done: terminal, superseded: terminal}\ninitial_status: open\n---\nThe readme body.\n",
+            "docs/boxes/k/k/readme.md",
+            "---\ntitle: K\nlifetime: ledger\nentry_kinds: [decision, finding]\nanchored_kinds: [decision]\nshared_anchor_kinds: [decision]\nstatuses: {open: open, done: terminal, superseded: terminal}\ninitial_status: open\n---\nThe readme body.\n",
         );
         let anchors = format!("anchors:\n- src/a.rs sha256:{}\n", "a".repeat(64));
         decision_entry(&r, "2026-11-01-pick-a", "Pick a", &anchors, "We pick a.\n");
