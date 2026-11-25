@@ -1056,7 +1056,7 @@ impl LspManager {
                     // competing LSP on the shared index (S3) — refuse it in
                     // production. Retain the fallback ONLY when current_exe() is a
                     // test runner (spawning a `codescout mux` child would re-exec
-                    // the test binary). See docs/trackers/ledgers/adr/2026-11-23-the-mux-is-the-single-owner-of-a-workspace-s-language-server.md (S3).
+                    // the test binary). See docs/boxes/knowledge/adr/2026-11-23-the-mux-is-the-single-owner-of-a-workspace-s-language-server.md (S3).
                     let exe_is_test = std::env::current_exe()
                         .map(|p| is_test_runner_exe(&p))
                         .unwrap_or(false); // fail closed: unresolved exe ⇒ treat as prod ⇒ refuse the fallback

@@ -227,7 +227,7 @@ has "the real report printed its FLEET line" "$OUT" "FLEET:"
 
 echo
 echo "== uncommitted Rust or manifests in the tree: BUILDS, and says so =="
-# docs/trackers/streams/residuals/2026-11-19-door-rows-exist-only-in-builds-that-contain-the-door-and-the.md:
+# docs/boxes/runtime/residuals/2026-11-19-door-rows-exist-only-in-builds-that-contain-the-door-and-the.md:
 # `cargo rb` builds the WORKING TREE of the shared checkout, so a peer's uncommitted edit ships in the
 # binary every session loads. Being level with origin says nothing about that. A warning, not a refusal:
 # on a shared checkout the tree is rarely clean, and a refusal would make rebuilding impossible. The

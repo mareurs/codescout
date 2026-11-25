@@ -1471,7 +1471,7 @@ fn prepare_file_edit(
     // response. It informs and never refuses: the write below always happens. Same predicate as
     // the archive guard above (`doctor::fix_anchor_gap`), checked against the file as written. It
     // reads `requested_status`, not `patch.status`: for a box entry the patch no longer holds it.
-    // docs/trackers/ledgers/bugs/2026-11-22-tracker-conventions-sections-that-a-write-needs-are-declared.md
+    // docs/boxes/quality/bugs/2026-11-22-tracker-conventions-sections-that-a-write-needs-are-declared.md
     let fix_anchor_advisory = requested_status.as_deref().and_then(|s| {
         super::doctor::closing_advisory(&facts.kind, &facts.abs_path, s, &new_content)
     });

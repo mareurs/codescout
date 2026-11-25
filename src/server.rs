@@ -10247,7 +10247,7 @@ mod tests {
             "file must not have been created in pinned workspace A"
         );
     }
-    /// docs/trackers/ledgers/bugs/2026-11-22-edit-file-s-heading-grammar-was-reported-writing-to-the-main.md
+    /// docs/boxes/quality/bugs/2026-11-22-edit-file-s-heading-grammar-was-reported-writing-to-the-main.md
     ///
     /// A subagent reported `edit_file(workspace=<worktree>, heading=..., action=...)` on
     /// librarian-managed markdown landing in the MAIN checkout, each response carrying a
@@ -12965,7 +12965,7 @@ pub(crate) mod test_support {
     /// What a test prints when a `usage.db` row it expected is missing: the contents of
     /// `<dir>/.codescout/usage-dropped-rows.log`, which `UsageRecorder::note_dropped_row` appends
     /// to when the write of a row fails. An absent file means no write was reported as failed.
-    /// docs/trackers/ledgers/bugs/2026-11-22-tests-that-read-a-usage-db-row-after-a-refused-call-fail.md
+    /// docs/boxes/quality/bugs/2026-11-22-tests-that-read-a-usage-db-row-after-a-refused-call-fail.md
     pub(crate) fn dropped_rows_log(dir: &std::path::Path) -> String {
         match std::fs::read_to_string(dir.join(".codescout").join("usage-dropped-rows.log")) {
             Ok(text) => text.trim_end().replace('\n', " | "),
@@ -14150,7 +14150,7 @@ mod guide_hint_tests {
     /// Unlike the `_meta` tier, this path is **live**: measured 2026-09-14, a
     /// subagent's `PreToolUse` payload carries `agent_id` and `agent_type` while a
     /// parent's carries neither, so a companion hook can stamp a conversation-unique
-    /// token today. See `docs/trackers/ledgers/adr/2026-11-23-a-subagent-is-a-principal-its-identity-is-the-session-id.md`.
+    /// token today. See `docs/boxes/knowledge/adr/2026-11-23-a-subagent-is-a-principal-its-identity-is-the-session-id.md`.
     #[tokio::test]
     async fn a_principal_stamped_into_the_arguments_rearms_the_ledger_once() {
         async fn call(server: &CodeScoutServer, principal: Option<&str>) -> Vec<String> {
@@ -17803,7 +17803,7 @@ mod guide_hint_tests {
     /// § The shrink guard only after the THIRD call had run (measured). Here the sequence is
     /// driven end to end, and each call is asserted on its own: the warning is in the first
     /// update's delivery, and no update is claimed by tracker-conventions.
-    /// docs/trackers/ledgers/bugs/2026-11-22-tracker-conventions-sections-that-a-write-needs-are-declared.md
+    /// docs/boxes/quality/bugs/2026-11-22-tracker-conventions-sections-that-a-write-needs-are-declared.md
     #[tokio::test]
     async fn a_status_update_keeps_the_librarians_anti_wipe_sections_first() {
         let (_dir, server) = make_server().await;

@@ -1,7 +1,7 @@
 //! The `doc` write actions that go through `name_the_target`, called by a main-checkout id in a
 //! worktree session.
 //!
-//! `docs/trackers/ledgers/bugs/2026-11-22-bug-in-a-worktree-session-doc-find-lists-the-main-checkout-s.md`
+//! `docs/boxes/quality/bugs/2026-11-22-bug-in-a-worktree-session-doc-find-lists-the-main-checkout-s.md`
 //!
 //! The dispatcher already names the file such a write landed on (`abs_path`). It did not say
 //! that the row is another row than the one the caller passed. `update` answers with

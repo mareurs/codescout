@@ -9,7 +9,7 @@ use std::path::Path;
 
 /// A structural legibility defect kind — the entry gate. A candidate must have one.
 /// (`NameCollision` retired 2026-06-13 — only language-agnostic, AST-measurable
-/// defects remain; rationale in `docs/trackers/ledgers/adr/2026-11-23-the-legibility-scan-measures-only-language-agnostic-defects.md`.)
+/// defects remain; rationale in `docs/boxes/knowledge/adr/2026-11-23-the-legibility-scan-measures-only-language-agnostic-defects.md`.)
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize)]
 #[serde(rename_all = "snake_case")]
 pub enum Defect {
@@ -493,7 +493,7 @@ mod tests {
 
     #[test]
     fn index_lane_does_not_flag_name_collisions() {
-        // Guard for docs/trackers/ledgers/adr/2026-11-23-the-legibility-scan-measures-only-language-agnostic-defects.md: a file with two
+        // Guard for docs/boxes/knowledge/adr/2026-11-23-the-legibility-scan-measures-only-language-agnostic-defects.md: a file with two
         // same-name methods (the classic inherent + trait `fmt` collision) must produce
         // ZERO defects. name_collision was retired — its disambiguator is per-language
         // and the qualified symbol form already resolves the ambiguity, so flagging it

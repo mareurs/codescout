@@ -1,6 +1,6 @@
 """Coverage for scripts/score_guide_engagement.py: did a delivery's taught behaviour follow it?
 
-Layer 1 of the subagent guide measurement (docs/trackers/ledgers/bugs/2026-11-22-guide-topics-are-atomic-nodes-in-a-graph-nobody-modelled-63.md).
+Layer 1 of the subagent guide measurement (docs/boxes/quality/bugs/2026-11-22-guide-topics-are-atomic-nodes-in-a-graph-nobody-modelled-63.md).
 Input is the census (scripts/census_guide_deliveries.py), one row per delivered block. For each row
 the scorer reads the next K tool calls of the same transcript and asks a mechanical question per
 topic: did one of them do what the guide teaches?

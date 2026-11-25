@@ -1,6 +1,6 @@
 //! `update` in a worktree session, by the id `find` listed.
 //!
-//! `docs/trackers/ledgers/bugs/2026-11-22-bug-in-a-worktree-session-doc-find-lists-the-main-checkout-s.md`
+//! `docs/boxes/quality/bugs/2026-11-22-bug-in-a-worktree-session-doc-find-lists-the-main-checkout-s.md`
 //!
 //! `resolve_write_target` forks a main-checkout row into a shadow row at the worktree path, so
 //! the write lands in the worktree's copy under the shadow's id. The answer must say so: the id

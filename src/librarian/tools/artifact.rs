@@ -194,7 +194,7 @@ fn refuse_dry_run(action: &str, args: &Value) -> Result<()> {
 /// `resolve_write_target` before writing it, so from a worktree session the file written (and
 /// named) is the destination's shadow.
 ///
-/// docs/trackers/ledgers/bugs/2026-11-22-tracker-conventions-sections-that-a-write-needs-are-declared.md
+/// docs/boxes/quality/bugs/2026-11-22-tracker-conventions-sections-that-a-write-needs-are-declared.md
 struct NamedTarget {
     /// The id the caller passed; `name_the_target` resolves it through the worktree overlay
     /// (`peek_write_target`) before naming it.
@@ -235,7 +235,7 @@ fn write_target_id(ctx: &ToolContext, action: &str, args: &Value) -> Option<Name
 ///
 /// A bare string answer (`augment`, `link` answer `"ok"`) is promoted to `{"status": ...}` to
 /// hold the path, the same promotion `annotate_write_path` makes for every other write
-/// (`docs/trackers/ledgers/adr/2026-11-23-a-write-response-names-the-path-it-wrote.md`, amended 2026-10-17).
+/// (`docs/boxes/knowledge/adr/2026-11-23-a-write-response-names-the-path-it-wrote.md`, amended 2026-10-17).
 /// Only when the id resolves and the result names no path of its own: a failed lookup leaves
 /// the result exactly as the tool returned it. The path is named twice, `abs_path` and the
 /// path relative to the first managed root that holds the file (`root_and_rel_path`), which in
@@ -721,7 +721,7 @@ pub(crate) mod tests {
     /// paths lack, and a worktree session cannot allocate an id at all.
     /// Mutation sites: `write_target_id` keys,
     /// `name_the_target`'s `peek_write_target` call.
-    /// docs/trackers/ledgers/bugs/2026-11-22-tracker-conventions-sections-that-a-write-needs-are-declared.md
+    /// docs/boxes/quality/bugs/2026-11-22-tracker-conventions-sections-that-a-write-needs-are-declared.md
     #[tokio::test]
     async fn a_write_names_the_row_it_landed_on_in_a_worktree_session_and_the_artifact_otherwise() {
         use crate::librarian::catalog::artifact::{upsert, TestArtifactRowBuilder};
@@ -1686,7 +1686,7 @@ pub(crate) mod tests {
     /// `augment` and `event_create` are flattened before they parse their `Args`, so their `id`
     /// never reaches serde. A non-string `id` must still be refused as a wrong type, with serde's
     /// own account of the value, and a missing or `null` one as a missing parameter.
-    /// docs/trackers/streams/residuals/2026-11-20-a-non-string-id-on-augment-and-event-create-and-create-s.md
+    /// docs/boxes/runtime/residuals/2026-11-20-a-non-string-id-on-augment-and-event-create-and-create-s.md
     #[tokio::test]
     async fn a_non_string_id_on_a_flattened_action_is_refused_as_a_wrong_type() {
         let ctx = mk_ctx();

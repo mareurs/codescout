@@ -232,7 +232,7 @@ pub async fn call(ctx: &ToolContext, args: Value) -> Result<Value> {
     // halves fail differently: without `anchor_heading` the server would have to
     // GUESS placement, and this project's input-handling law is that a write
     // accepts an explicit target and never infers one — a wrong guess on a write
-    // needs manual repair (docs/trackers/ledgers/adr/2026-11-23-a-tool-repairs-an-input-with-one-correct-reading-runs-it-and.md).
+    // needs manual repair (docs/boxes/knowledge/adr/2026-11-23-a-tool-repairs-an-input-with-one-correct-reading-runs-it-and.md).
     // Without `title` there is no `— <title>` to format, which is the entire
     // reason this path exists.
     let section = match (&a.title, &a.body, &a.anchor_heading) {
@@ -357,7 +357,7 @@ pub async fn call(ctx: &ToolContext, args: Value) -> Result<Value> {
         // halves fail differently: without `anchor_heading` the server would have to
         // GUESS placement, and this project's input-handling law is that a write
         // accepts an explicit target and never infers one — a wrong guess on a write
-        // needs manual repair (docs/trackers/ledgers/adr/2026-11-23-a-tool-repairs-an-input-with-one-correct-reading-runs-it-and.md).
+        // needs manual repair (docs/boxes/knowledge/adr/2026-11-23-a-tool-repairs-an-input-with-one-correct-reading-runs-it-and.md).
         // Without `title` there is no `— <title>` to format, which is the entire
         // reason this path exists.
         let target = super::worktree::resolve_write_target(&mut cat, ctx, &a.id)?;

@@ -7967,7 +7967,7 @@ fn fix_anchor_remedy(gap: FixAnchorGap) -> &'static str {
 /// It informs and never refuses: the operator chose "learn the rule and decide" over a refusal on
 /// 2026-11-03. Measured that day: 95 of 165 `fixed`/`mitigated` closings since 2026-10-17 carried
 /// no anchor, and every archived bug carried one because the archive guard refuses the rest.
-/// docs/trackers/ledgers/bugs/2026-11-22-tracker-conventions-sections-that-a-write-needs-are-declared.md
+/// docs/boxes/quality/bugs/2026-11-22-tracker-conventions-sections-that-a-write-needs-are-declared.md
 pub(crate) fn closing_advisory(
     kind: &str,
     abs_path: &Path,
@@ -9253,7 +9253,7 @@ fn scan_unterminated_fence(
 /// `claim_unresolvable_here` is a separate check rather than a flavour of dead: it needs a
 /// different fix, and on any second machine EVERY foreign claim lands there, so reporting
 /// those as dead would be a confident wrong answer at scale. Per
-/// `docs/trackers/ledgers/adr/2026-11-23-a-negative-result-names-the-scope-it-examined-and-stays.md` it names the directories it
+/// `docs/boxes/knowledge/adr/2026-11-23-a-negative-result-names-the-scope-it-examined-and-stays.md` it names the directories it
 /// searched.
 ///
 /// **`claim_without_claimant` is a fourth CHECK, not a fourth liveness bucket.** A `taken`
@@ -9403,7 +9403,7 @@ fn scan_claim_liveness(
                 // is empty on any host with no `.claude*` directory (a CI runner, a
                 // container, a second machine), and the old `({searched})` rendered
                 // "… on this machine ()." — an empty parenthetical, in the one check that
-                // cites `docs/trackers/ledgers/adr/2026-11-23-a-negative-result-names-the-scope-it-examined-and-stays.md` by
+                // cites `docs/boxes/knowledge/adr/2026-11-23-a-negative-result-names-the-scope-it-examined-and-stays.md` by
                 // name. An unnamed scope is exactly what that ADR forbids.
                 let scope_desc = if profiles_searched.is_empty() {
                     "no Claude Code session registries (`<home>/.claude*/sessions`) exist on \

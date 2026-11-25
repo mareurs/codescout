@@ -2349,7 +2349,7 @@ async fn run_in_background_returns_bg_handle() {
 }
 /// Two background calls started at the same time each get the handle of THEIR OWN command.
 ///
-/// `docs/trackers/ledgers/bugs/2026-11-22-parallel-background-command-replies-can-name-each-other-s.md` saw a pair of
+/// `docs/boxes/quality/bugs/2026-11-22-parallel-background-command-replies-can-name-each-other-s.md` saw a pair of
 /// concurrent calls whose replies named each other's handles. In this server the reply, the stored
 /// job and the record file are all written by one call from one `ref_id`, so a swap cannot arise
 /// here. This test pins that: the reply of each call, the job behind its handle and the record at

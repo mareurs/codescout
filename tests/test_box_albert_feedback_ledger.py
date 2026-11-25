@@ -8,8 +8,8 @@ import re
 from pathlib import Path
 
 ROOT = Path(__file__).resolve().parent.parent
-LEDGER = ROOT / "docs/trackers/ledgers/albert-feedback"
-TRACKERS = ROOT / "docs/trackers"
+LEDGER = ROOT / "docs/boxes/quality/albert-feedback"
+BOXES = ROOT / "docs/boxes"
 OLD_FOLDER = "docs/trackers/frictions/"
 ENTRY_KEY = re.compile(r"\[\[(\d{4}-\d{2}-\d{2}-[^\]\s]+)\]\]")
 
@@ -40,10 +40,10 @@ def known_entries():
 
 @functools.cache
 def tracker_keys():
-    return {path.stem for path in TRACKERS.rglob("*.md")}
+    return {path.stem for path in BOXES.rglob("*.md")}
 
 def key_exists(key):
-    """An entry key is the file name of a document under docs/trackers/, whatever its collection."""
+    """An entry key is the file name of a document under docs/boxes/, whatever its collection."""
     return key in tracker_keys()
 
 

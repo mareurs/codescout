@@ -7,7 +7,7 @@ import re
 from pathlib import Path
 
 ROOT = Path(__file__).resolve().parents[1]
-COLLECTION = ROOT / "docs" / "trackers" / "ledgers" / "frictions"
+COLLECTION = ROOT / "docs" / "boxes" / "quality" / "frictions"
 README = COLLECTION / "readme.md"
 TEMPLATE = ROOT / "docs" / "trackers" / "frictions" / "entry-template.md"
 LABELS = ["**Query:**", "**Window:**", "**Corpus:**", "**Recovery sample:**"]

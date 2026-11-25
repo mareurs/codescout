@@ -7050,9 +7050,9 @@ fn repository_statuses(readme: &str) -> Vec<String> {
 #[test]
 fn the_decision_boxes_of_this_repository_declare_superseded() {
     for readme in [
-        "docs/trackers/ledgers/horizon/readme.md",
-        "docs/trackers/streams/residuals/readme.md",
-        "docs/trackers/streams/context-migration/readme.md",
+        "docs/boxes/knowledge/horizon/readme.md",
+        "docs/boxes/runtime/residuals/readme.md",
+        "docs/boxes/runtime/context-migration/readme.md",
     ] {
         let statuses = repository_statuses(readme);
         assert!(

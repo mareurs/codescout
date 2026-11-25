@@ -135,7 +135,7 @@ fn assemble(snap: reindex_progress::Snapshot, derived: Option<DerivedRows>, now:
     // Negative results name their scope. An empty `running` is the answer a
     // reader is most likely to over-trust, and there are two ways it is true
     // while a reindex really is running — neither of them visible from here.
-    // docs/trackers/ledgers/adr/2026-11-23-a-negative-result-names-the-scope-it-examined-and-stays.md
+    // docs/boxes/knowledge/adr/2026-11-23-a-negative-result-names-the-scope-it-examined-and-stays.md
     let note = if !running.is_empty() {
         format!(
             "{} reindex run(s) publishing progress. Compare `done` across two calls — \

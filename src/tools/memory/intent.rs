@@ -50,7 +50,7 @@ fn reads_by_query(input: &Value) -> bool {
 }
 
 /// `read` with a query and no topic or box: the `recall` arm, unchanged, then a zero names the
-/// store it searched (the ADR `docs/trackers/ledgers/adr/2026-11-23-a-negative-result-names-the-scope-it-examined-and-stays.md`). A hit
+/// store it searched (the ADR `docs/boxes/knowledge/adr/2026-11-23-a-negative-result-names-the-scope-it-examined-and-stays.md`). A hit
 /// list that is not empty carries no note, and neither does a zero with `has_more` (a `limit` of 0
 /// let no hit through while some match).
 async fn read_by_query(input: &Value, ctx: &ToolContext) -> anyhow::Result<Value> {
@@ -245,7 +245,7 @@ pub(super) fn held_only_by_the_other_layout(
 }
 
 /// [`topic::apply`], with its refusals carrying the store they searched (on the error, as the ADR
-/// `docs/trackers/ledgers/adr/2026-11-23-a-negative-result-names-the-scope-it-examined-and-stays.md` mechanism 3 says), and the lock
+/// `docs/boxes/knowledge/adr/2026-11-23-a-negative-result-names-the-scope-it-examined-and-stays.md` mechanism 3 says), and the lock
 /// timeout turned into a refusal that says to retry. Returns the new topic text and the warnings
 /// of the anchor step.
 fn applied(

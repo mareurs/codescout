@@ -2860,13 +2860,15 @@ mod tests {
     /// an empty folder as "no box".
     ///
     /// The scope is the files an agent reads without being asked to: every file under
-    /// `src/prompts/` (the guides, `source.md`, the builders) and the harness index and system
-    /// prompt of `.codescout/`. This file is skipped, because it names the needles.
+    /// `src/prompts/` (the guides, `source.md`, the builders), the harness index and system
+    /// prompt of `.codescout/`, and `CLAUDE.md`. This file is skipped, because it names the
+    /// needles.
     #[test]
     fn no_agent_text_names_the_lifecycle_folders() {
         const NEEDLES: &[&str] = &[
             "docs/trackers/ledgers",
             "docs/trackers/streams",
+            "docs/trackers/temp",
             "ledgers, streams or temp",
         ];
         fn walk(dir: &std::path::Path, out: &mut Vec<std::path::PathBuf>) {
@@ -2884,6 +2886,7 @@ mod tests {
         let mut files = vec![
             root.join(".codescout/harness.md"),
             root.join(".codescout/system-prompt.md"),
+            root.join("CLAUDE.md"),
         ];
         walk(&root.join("src/prompts"), &mut files);
         assert!(
@@ -2958,7 +2961,7 @@ mod tests {
             "docs/manual/src",
             "docs/architecture",
             "docs/conventions",
-            "docs/trackers/ledgers/adr",
+            "docs/boxes/knowledge/adr",
             "src/prompts/guides",
             // The memory store — see the read-frequency note above.
             // One root covers all three tiers: `.codescout/memories/`,

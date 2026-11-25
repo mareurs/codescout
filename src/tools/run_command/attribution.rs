@@ -731,7 +731,7 @@ pub(crate) async fn wip_author_diagnostic_in(
 /// ceiling, so a test that needs the engine's answer, not its history,
 /// loses to load. Pointing both roots at an empty directory keeps the same
 /// engine and the same output in about 0.1 s.
-/// See `docs/trackers/ledgers/bugs/2026-11-22-eight-lib-tests-fail-when-the-suite-runs-on-cores.md`.
+/// See `docs/boxes/quality/bugs/2026-11-22-eight-lib-tests-fail-when-the-suite-runs-on-cores.md`.
 ///
 /// Shared with the tests of `output.rs` and `tests.rs`, which reach the engine through
 /// `handle_successful_output_with`. Keep the returned `TempDir` alive for as long as the env is

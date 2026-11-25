@@ -2047,7 +2047,7 @@ fn format_read_file_body(val: &Value) -> String {
         // TOTAL, so one phrase would denote two quantities and an empty slice of a 157-line
         // buffer reads as "the content is not there" — the one conclusion that is false.
         // The total was already in the payload and already in the local above.
-        // `docs/trackers/ledgers/adr/2026-11-23-a-negative-result-names-the-scope-it-examined-and-stays.md`: name the scope when
+        // `docs/boxes/knowledge/adr/2026-11-23-a-negative-result-names-the-scope-it-examined-and-stays.md`: name the scope when
         // the zero is suspicious, stay silent when it is trustworthy — hence the branch
         // rather than an unconditional suffix.
         let header = if total_lines > 0 {
@@ -2710,7 +2710,7 @@ mod tests {
     /// the reader's units — the non-empty branch spends the same two words on the buffer's
     /// TOTAL, so one phrase denotes two quantities.
     ///
-    /// `docs/trackers/ledgers/adr/2026-11-23-a-negative-result-names-the-scope-it-examined-and-stays.md`: name the scope when the
+    /// `docs/boxes/knowledge/adr/2026-11-23-a-negative-result-names-the-scope-it-examined-and-stays.md`: name the scope when the
     /// zero is suspicious. The total was already in the payload AND already in a local on the
     /// line above the early return.
     #[test]

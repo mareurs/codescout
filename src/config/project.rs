@@ -623,7 +623,7 @@ pub struct LspSection {
 /// `[librarian]` in `project.toml`: how this project's `doc` tool reaches an agent.
 ///
 /// `doc_over_mcp = false` takes `doc` out of the advertised MCP tool list, which frees about a third
-/// of the tool surface (`docs/trackers/ledgers/horizon/2026-11-18-the-doc-tool-leaves-the-mcp-surface-and-ledger-work-goes.md`).
+/// of the tool surface (`docs/boxes/knowledge/horizon/2026-11-18-the-doc-tool-leaves-the-mcp-surface-and-ledger-work-goes.md`).
 /// It stays callable by name, and `codescout call doc '<json>'` (the door) runs the same code, so
 /// this is a presentation switch and not a permission: a client that sends `doc` anyway is served.
 #[derive(Debug, Clone, Serialize, Deserialize)]

@@ -1,6 +1,6 @@
 """Coverage for scripts/judge_guide_use.py: sharding packets for readers, and scoring their labels.
 
-Layer 2 of the subagent guide measurement (docs/trackers/ledgers/bugs/2026-11-22-guide-topics-are-atomic-nodes-in-a-graph-nobody-modelled-63.md).
+Layer 2 of the subagent guide measurement (docs/boxes/quality/bugs/2026-11-22-guide-topics-are-atomic-nodes-in-a-graph-nobody-modelled-63.md).
 `shard` splits the reader packets into batches a reader can finish. `score` joins the labels of two
 readers with the answer key and reports what the labels are worth before reporting what they say:
 the false-positive rate on shuffled packets, the agreement between readers, and how the layer-1

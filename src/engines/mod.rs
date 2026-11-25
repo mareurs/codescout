@@ -107,7 +107,7 @@ pub enum Corpus {
     OperatorLedger,
     /// `SKILL.md` files and buddy specialists, loaded by the harness.
     SkillFiles,
-    /// The live entries of every box under `docs/trackers/{ledgers,streams,temp}/`, read from
+    /// The live entries of every box under `docs/boxes/<box>/<collection>/`, read from
     /// disk by `lifecycle::anchored::anchored_at`.
     BoxEntries,
 }

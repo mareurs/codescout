@@ -734,7 +734,7 @@ mod selection_tests {
     }
 
     /// The price of keeping `local-embed` out of `default` (Cargo.toml, ADR
-    /// `docs/trackers/ledgers/adr/2026-11-23-local-embed-is-opt-in-the-onnx-backends-stay-out-of-the.md`): `default_embed_model()` still names
+    /// `docs/boxes/knowledge/adr/2026-11-23-local-embed-is-opt-in-the-onnx-backends-stay-out-of-the.md`): `default_embed_model()` still names
     /// a `local:` model, so a build with no local backend, no `[embeddings].url` and no
     /// configured model cannot construct its embedder. That is acceptable only if the failure
     /// tells the operator how to get out of it. On 2026-09-17 it did not: the bail

@@ -1,6 +1,6 @@
 """Coverage for scripts/build_reader_packets.py: what a layer-2 reader is shown.
 
-Layer 2 of the subagent guide measurement (docs/trackers/ledgers/bugs/2026-11-22-guide-topics-are-atomic-nodes-in-a-graph-nobody-modelled-63.md).
+Layer 2 of the subagent guide measurement (docs/boxes/quality/bugs/2026-11-22-guide-topics-are-atomic-nodes-in-a-graph-nobody-modelled-63.md).
 A reader judges one delivery at a time: the block the subagent was delivered, then what the subagent
 did in its next calls. The packet must hold exactly that and nothing that gives the answer away:
 no predicate flag, no later census row. The answer key is a separate file.

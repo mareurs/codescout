@@ -133,7 +133,7 @@ const LEDGER: &str = "docs/trackers/issue-clusters.md";
 /// 53 commits in a day**, 3× the next file. Removing the stored count earlier the same day
 /// fixed the *gate* coupling and not the *file* coupling (19 commits from 9 sessions in the
 /// 2.5h after). Two sessions amending two classes now touch two files.
-/// See `docs/trackers/ledgers/adr/2026-11-23-contention-between-sessions-is-cut-at-the-artifact-one-file.md`.
+/// See `docs/boxes/knowledge/adr/2026-11-23-contention-between-sessions-is-cut-at-the-artifact-one-file.md`.
 const LEDGER_DIR: &str = "docs/trackers/issue-clusters";
 
 /// Index file + every class file, concatenated in a stable order — read from the git

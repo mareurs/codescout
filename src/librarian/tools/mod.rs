@@ -1570,7 +1570,7 @@ mod required_param_routing_tests {
     /// A serde refusal of `create` shows the corrected call of the mode the caller was in: a plain
     /// create, an entry create (`collection`), or a collection create (`kind` `"collection"`). The
     /// hint used to be the plain-create example for all three.
-    /// docs/trackers/streams/residuals/2026-11-20-a-non-string-id-on-augment-and-event-create-and-create-s.md
+    /// docs/boxes/runtime/residuals/2026-11-20-a-non-string-id-on-augment-and-event-create-and-create-s.md
     #[tokio::test]
     async fn a_wrongly_typed_create_shows_the_example_of_its_own_mode() {
         let c = TestToolContextBuilder::new(Catalog::open_in_memory().unwrap()).build();

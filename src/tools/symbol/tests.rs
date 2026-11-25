@@ -6146,7 +6146,7 @@ impl crate::lsp::LspProvider for FailingStartRecorder {
 /// Branch A of `symbols` asked the manager for a client once per FILE. A server that cannot start
 /// then paid a failed start for every file in the directory: one `symbols` call on a Kotlin
 /// directory ran 104.6 s, with about 58 failed starts recorded in `lsp_events`
-/// (docs/trackers/ledgers/bugs/2026-11-22-an-expired-kotlin-lsp-build-is-retried-58-times-in-one.md).
+/// (docs/boxes/quality/bugs/2026-11-22-an-expired-kotlin-lsp-build-is-retried-58-times-in-one.md).
 /// A language whose start failed once must not be started again inside the same call, and the
 /// files it could not read must still be listed, so a zero is not read as an absence.
 #[tokio::test]
@@ -8958,7 +8958,7 @@ async fn edit_code_accepts_the_sibling_tools_names_for_symbol_and_body() {
 /// This test used to also assert that the SCHEMA prose (the `symbol` and `body`
 /// property descriptions) named `name_path` / `content` — "so a caller can
 /// discover them without first triggering a refusal." Amendment 2026-09-10 to
-/// `docs/trackers/ledgers/adr/2026-11-23-a-tool-repairs-an-input-with-one-correct-reading-runs-it-and.md` did not FORBID that
+/// `docs/boxes/knowledge/adr/2026-11-23-a-tool-repairs-an-input-with-one-correct-reading-runs-it-and.md` did not FORBID that
 /// mention — the alias name sat in a trailing sentence inside the canonical
 /// property's OWN description, never as a separate schema property, so
 /// `required: ["symbol", "action"]` stayed true throughout and no top-level

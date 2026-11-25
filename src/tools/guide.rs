@@ -94,7 +94,7 @@ impl Tool for GetGuide {
                     //    fetched it: without the companion's per-subagent principal stamp
                     //    the ledger is shared parent<->subagent, so a SUBAGENT's very first
                     //    fetch takes this branch, with an empty context. (With the stamp,
-                    //    each subagent has its own ledger — docs/trackers/ledgers/adr/2026-11-23-a-subagent-is-a-principal-its-identity-is-the-session-id.md
+                    //    each subagent has its own ledger — docs/boxes/knowledge/adr/2026-11-23-a-subagent-is-a-principal-its-identity-is-the-session-id.md
                     //    — but the note cannot tell which case it is in.)
                     //    Wording like "you already fetched this" is false for
                     //    it and invites it to discard the body it just received.

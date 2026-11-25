@@ -68,7 +68,7 @@ pub struct AuditArgs {
     // capped-red, and there are no true positives on either side of that trade.
     //
     // The guard belongs where the ids were minted. See
-    // `docs/trackers/ledgers/adr/2026-11-23-a-dead-artifact-id-citation-is-refused-at-commit-time-on-the.md`.
+    // `docs/boxes/knowledge/adr/2026-11-23-a-dead-artifact-id-citation-is-refused-at-commit-time-on-the.md`.
     #[command(flatten)]
     pub common: CommonOpts,
 }
