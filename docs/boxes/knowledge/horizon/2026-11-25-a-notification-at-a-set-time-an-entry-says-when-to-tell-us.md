@@ -15,7 +15,7 @@ when: later
 
 **What exists today.**
 - `revisit_by` (YYYY-MM-DD) on an entry in a deferred status returns it to the hot view on that date (this readme; `src/librarian/tools/create_lifecycle.rs`). A memory entry gets one 90 days out (`MEMORY_REVISIT_DAYS` in `src/cli/boxes/write.rs`). The session opener prints the hot view.
-- Claude Code lists `CronCreate`, `PushNotification` and a `/schedule` skill for one-time scheduled runs. They are listed in a session; I did not try them.
+- Claude Code has three schedulers (docs `routines.md` and `desktop-scheduled-tasks.md`, read 2026-11-26; I tried none). `CronCreate` and `/loop` live in one session and end with it. A cloud scheduled task (`/schedule`) runs from a fresh clone, so it cannot read a local git-ignored file such as `.codescout/usage.db`. A Desktop local task reads local files and can run once at a future time when it is asked for in a Desktop session, but it fires only while the app is open and the computer awake; a missed run gets one catch-up run on wake. The docs name a notification only for a catch-up run; a result is read in the task History.
 
 **What is missing.** A delivery that needs no open session. `revisit_by` is read when someone opens a session or runs a box command, so nobody is told that the date arrived. It exists only for deferred entries, and it carries no command to run on that date.
 
