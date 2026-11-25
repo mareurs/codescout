@@ -6,7 +6,10 @@ created: 2026-11-24
 entry_kind: residual
 log:
 - '2026-11-24 open created codescout:b93b94fc-25c1-47de-aa74-0d437673c264'
+- '2026-11-25 edited:topics codescout:b93b94fc-25c1-47de-aa74-0d437673c264'
 status_since: 2026-11-24
+topics:
+- box-templates
 ---
 
 Merged 2e3a33c52 (branch feat/box-skeleton-20261124, tip 9ac380dc3) on the operator's word, with the follow-up not done. The gate on 9ac380dc3 was red on one inherited test (every_ledger_append_entry_recipe_is_one_the_code_accepts, fixed upstream in 1c154ef35); the gate on the merged tree is the next entry of the handoff.
