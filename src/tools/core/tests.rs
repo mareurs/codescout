@@ -4361,6 +4361,29 @@ async fn a_pinned_call_matches_the_boxes_of_the_pinned_root() {
     );
 }
 
+/// A call pinned to a workspace member matches the path against the boxes of the repository
+/// that holds the member: the member has no `docs/boxes`, and an anchor is repository-relative.
+#[tokio::test]
+async fn a_pinned_call_to_a_workspace_member_matches_the_boxes_of_the_repository() {
+    let (_tmp, _root, mut ctx) = anchored_project().await;
+    let repo_tmp = tempfile::tempdir().unwrap();
+    let repo = repo_tmp.path().canonicalize().unwrap();
+    let member = repo.join("crates/member");
+    std::fs::create_dir_all(member.join(".codescout")).unwrap();
+    std::fs::create_dir_all(member.join("src")).unwrap();
+    std::fs::write(member.join("src/a.rs"), "fn a() {}\n").unwrap();
+    std::fs::create_dir_all(repo.join(".git")).unwrap();
+    write_anchored_box(&repo, &[("member-entry", "crates/member/src/a.rs")]);
+    ctx.workspace_override = Some(member.clone());
+    let tool = PathTool::new(0);
+    let text = path_call(&tool, &ctx, "src/a.rs").await.unwrap();
+    assert!(text.contains("- notes/notes member-entry: T"), "{text}");
+    assert!(
+        !text.contains("- notes/notes e1: T"),
+        "the default root's box must not answer a pinned call: {text}"
+    );
+}
+
 #[tokio::test]
 async fn a_failed_call_delivers_nothing_and_the_next_success_does() {
     let (_tmp, _root, ctx) = anchored_project().await;

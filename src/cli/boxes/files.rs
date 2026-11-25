@@ -194,7 +194,8 @@ pub(super) struct Attached {
     pub rel: String,
     /// Below `.hidden/`: never committed.
     pub hidden: bool,
-    /// The destination held these bytes already, and nothing was written.
+    /// The destination held these bytes already and, below `files/`, git tracks it: the commit line
+    /// leaves it out. A destination that exists is never written, tracked or not.
     pub unchanged: bool,
 }
 
@@ -277,14 +278,16 @@ pub(super) fn attach(
     copy_planned(root, plan).map_err(|(r, _)| r)
 }
 
-/// Copy each file of `plan` ([`plan_attach`]) that is not `unchanged`. A failed copy is refused,
+/// Copy each file of `plan` ([`plan_attach`]) whose destination does not exist. A failed copy is refused,
 /// naming the files copied before it, and says whether any was (`true`: something is written).
 fn copy_planned(
     root: &Path,
     plan: Vec<(&PathBuf, Attached)>,
 ) -> Result<Vec<Attached>, (Refusal, bool)> {
     let mut copied: Vec<&str> = Vec::new();
-    for (src, a) in plan.iter().filter(|(_, a)| !a.unchanged) {
+    // A destination that exists holds the bytes already ([`plan_attach`] refused any other): it is
+    // not written, whether or not git tracks it (`unchanged`), or a read-only source would refuse.
+    for (src, a) in plan.iter().filter(|(_, a)| !root.join(&a.rel).exists()) {
         let dest = root.join(&a.rel);
         let done = dest
             .parent()
@@ -321,6 +324,31 @@ pub(super) fn check_destinations(
     hidden: bool,
 ) -> Result<(), Refusal> {
     plan_attach(root, collection_dir, entry_key, sources, hidden).map(|_| ())
+}
+
+/// Whether HEAD holds the repo-relative `rel` with the bytes of the working copy (the index does not
+/// count: a staged file is not committed, and a modified one is not unchanged). Where git cannot
+/// answer (no repository, no git) it is taken as held: the file is then left alone, as it was before
+/// git was asked. A repository with no commit holds nothing.
+fn git_tracks(root: &Path, rel: &str) -> bool {
+    let in_repo = super::batch::git(root)
+        .args(["rev-parse", "--git-dir"])
+        .output()
+        .is_ok_and(|o| o.status.success());
+    if !in_repo {
+        return true;
+    }
+    let in_head = super::batch::git(root)
+        .args(["cat-file", "-e", &format!("HEAD:./{rel}")])
+        .output()
+        .map_or(true, |o| o.status.success());
+    // `diff --quiet` exits 1 when the working copy differs from HEAD (staged or not).
+    in_head
+        && super::batch::git(root)
+            .args(["diff", "--quiet", "HEAD", "--", rel])
+            .env("GIT_LITERAL_PATHSPECS", "1")
+            .output()
+            .map_or(true, |o| o.status.code() != Some(1))
 }
 
 /// Where each of `sources` goes, read-only: the destination of every file (one per name) and
@@ -372,7 +400,10 @@ fn plan_attach<'a>(
                 {
                     return Err(other());
                 }
-                true
+                // `unchanged` only when git holds it: an untracked file of these bytes is not
+                // written again (`copy_planned` skips an existing destination), but it is not
+                // `unchanged` either, so that it counts among the files the commit line takes.
+                hidden || git_tracks(root, &rel)
             }
             Ok(_) => return Err(other()),
         };
@@ -569,13 +600,14 @@ pub(super) fn with_gitignore_note(r: Refusal, key: &str, added: bool, dirty: boo
         hint.push('\n');
     }
     hint.push_str(GITIGNORE_STAYS);
-    let line = commit_line(key, "ignore", ".hidden/", &[".gitignore"]);
-    hint.push('\n');
-    hint.push_str(&line.unwrap_or_else(|why| why));
+    // The warning says to read the diff first, so it stands before the line it warns about.
     if dirty {
         hint.push('\n');
         hint.push_str(GITIGNORE_DIRTY);
     }
+    let line = commit_line(key, "ignore", ".hidden/", &[".gitignore"]);
+    hint.push('\n');
+    hint.push_str(&line.unwrap_or_else(|why| why));
     Refusal {
         reason: r.reason,
         hint: Some(hint),
@@ -719,62 +751,83 @@ pub(super) struct EntryFile {
     pub hidden: bool,
 }
 
+/// A file found by [`walk_files`].
+struct Walked {
+    path: PathBuf,
+    /// The size of the file, or of the target when it is a link.
+    bytes: u64,
+    /// The directory entry is a link (to a file).
+    link: bool,
+}
+
+/// The files below `top`: a link to a file is a file of its own name and the size of its target; a
+/// folder, a link to a folder and a link that does not resolve are skipped, so a link loop is never
+/// followed. A folder that cannot be read is skipped. The order is the walk's.
+fn walk_files(top: PathBuf) -> Vec<Walked> {
+    let (mut out, mut dirs) = (Vec::new(), vec![top]);
+    while let Some(path) = dirs.pop() {
+        let Ok(read) = std::fs::read_dir(&path) else {
+            continue;
+        };
+        for e in read.flatten() {
+            let p = e.path();
+            let Ok(kind) = e.file_type() else { continue };
+            if kind.is_dir() {
+                dirs.push(p);
+                continue;
+            }
+            let Ok(meta) = std::fs::metadata(&p) else {
+                continue;
+            };
+            if meta.is_file() {
+                out.push(Walked {
+                    path: p,
+                    bytes: meta.len(),
+                    link: kind.is_symlink(),
+                });
+            }
+        }
+    }
+    out
+}
+
 /// The files of the entry `entry_key` of the box folder `collection_dir`: everything below
-/// `files/<entry_key>/` and `.hidden/<entry_key>/`, sorted by `rel`. A link to a file is a file of
-/// its own name and the size of its target; a folder, a link to a folder and a link that does not
-/// resolve are skipped, so a link loop is never followed. A folder that cannot be read is skipped.
+/// `files/<entry_key>/` and `.hidden/<entry_key>/`, sorted by `rel` (see [`walk_files`] for what is
+/// a file).
 pub(super) fn entry_files(root: &Path, collection_dir: &str, entry_key: &str) -> Vec<EntryFile> {
     let dir = collection_dir.trim_matches('/');
     let mut out = Vec::new();
     for (top, hidden) in [(FILES_DIR, false), (HIDDEN_DIR, true)] {
-        let base = format!("{top}/{entry_key}");
-        let mut dirs = vec![root.join(dir).join(&base)];
-        while let Some(path) = dirs.pop() {
-            let Ok(read) = std::fs::read_dir(&path) else {
+        for f in walk_files(root.join(dir).join(format!("{top}/{entry_key}"))) {
+            let Ok(below) = f.path.strip_prefix(root.join(dir)) else {
                 continue;
             };
-            for e in read.flatten() {
-                let p = e.path();
-                let Ok(kind) = e.file_type() else { continue };
-                if kind.is_dir() {
-                    dirs.push(p);
-                    continue;
-                }
-                let Ok(meta) = std::fs::metadata(&p) else {
-                    continue;
-                };
-                if !meta.is_file() {
-                    continue;
-                }
-                let Ok(below) = p.strip_prefix(root.join(dir)) else {
-                    continue;
-                };
-                out.push(EntryFile {
-                    rel: below.to_string_lossy().replace('\\', "/"),
-                    bytes: meta.len(),
-                    hidden,
-                });
-            }
+            out.push(EntryFile {
+                rel: below.to_string_lossy().replace('\\', "/"),
+                bytes: f.bytes,
+                hidden,
+            });
         }
     }
     out.sort_by(|a, b| a.rel.cmp(&b.rel));
     out
 }
 
-/// A size as `N B` under 1024 bytes, else one decimal of KB, MB or GB (1024 steps, cut not rounded).
+/// A size as `N B` under 1024 bytes, else one decimal of KB, MB or GB (1024 steps, rounded to the
+/// nearest tenth; a size that rounds to 1024 of a unit reads in the next one).
 pub(super) fn size_text(bytes: u64) -> String {
     if bytes < 1024 {
         return format!("{bytes} B");
     }
-    let (mut unit, mut scaled) = ("KB", bytes * 10 / 1024);
-    for next in ["MB", "GB"] {
-        if scaled < 10 * 1024 {
-            break;
+    let mut unit_bytes = 1024;
+    for unit in ["KB", "MB", "GB"] {
+        let tenths = (bytes * 10 + unit_bytes / 2) / unit_bytes;
+        if tenths < 10 * 1024 || unit == "GB" {
+            return format!("{}.{} {unit}", tenths / 10, tenths % 10);
         }
-        unit = next;
-        scaled /= 1024;
+        unit_bytes *= 1024;
     }
-    format!("{}.{} {unit}", scaled / 10, scaled % 10)
+    unreachable!("the GB step returns")
 }
 
 /// The repo-relative path of `f`, a file of the box folder `dir`: every answer names a file so.
@@ -824,12 +877,20 @@ pub(super) fn file_values(dir: &str, files: &[EntryFile]) -> Value {
     )
 }
 
+/// Whether a link begins after `c`, as `check` reads one ([`unresolved_links`]): after whitespace or
+/// a delimiter, and after the `*` of markdown bold when `c` itself stands where a link begins
+/// (`begins`): `**files/k/a**` is a link, `x**files/k/a` is not.
+fn link_begins_after(c: char, begins: bool) -> bool {
+    c.is_whitespace() || is_delimiter(c) || (c == '*' && begins)
+}
+
 /// The body `body` of an entry of the box folder `from_dir` with each link to a file of the entry
 /// `old_key` turned to the entry `new_key` of the box folder `to_dir`: the prefixes `files/<old_key>/`
 /// and `.hidden/<old_key>/` (to `files/<new_key>/`, `.hidden/<new_key>/`) and the same with the box
 /// folder written out, `<from_dir>/files/<old_key>/` (to `<to_dir>/files/<new_key>/`), the forms
 /// `check` reads as a link ([`unresolved_links`]), where a link begins as `check` reads one (at the
-/// start of the text, or after whitespace, `( ) [ ] < >`, a quote or a backtick). The same text
+/// start of the text, or after whitespace, `( ) [ ] < >`, a quote or a backtick, or the `*` of
+/// markdown bold, [`link_begins_after`]). The same text
 /// inside a longer path or a URL (`docs/files/<old_key>/`, `https://x/files/<old_key>/`) and the
 /// folder of another key (`files/<old_key>-2/`) stay as they are.
 pub(super) fn rewrite_file_links(
@@ -866,7 +927,7 @@ pub(super) fn rewrite_file_links(
         }
         out.push(c);
         rest = &rest[c.len_utf8()..];
-        begins = c.is_whitespace() || is_delimiter(c);
+        begins = link_begins_after(c, begins);
     }
     out
 }
@@ -875,7 +936,8 @@ pub(super) fn rewrite_file_links(
 /// box folder `to_dir` (both relative to `root`): `files/<old_key>/` to `files/<new_key>/` and
 /// `.hidden/<old_key>/` to `.hidden/<new_key>/`, so each file keeps its state. A folder that is
 /// absent is skipped, so a second call moves nothing. A destination file of other bytes, or one
-/// that is no regular file, refuses the call before anything moves; one of the same bytes is kept
+/// that is no regular file, refuses the call before anything moves, and the refusal names every such
+/// file; one of the same bytes is kept
 /// and the source copy goes. A folder whose destination is absent moves whole, with what
 /// [`entry_files`] does not list (a link to a folder); into an existing one each file moves. Returns
 /// `(old, new)`, repo-relative, for each file, sorted as [`entry_files`] sorts them.
@@ -896,6 +958,7 @@ pub(super) fn move_entry_files(
     };
     let files = entry_files(root, from, old_key);
     let mut pairs: Vec<(String, String, bool)> = Vec::new();
+    let mut conflicts: Vec<String> = Vec::new();
     for f in &files {
         let top = if f.hidden { HIDDEN_DIR } else { FILES_DIR };
         let below = &f.rel[top.len() + old_key.len() + 2..];
@@ -906,13 +969,19 @@ pub(super) fn move_entry_files(
             Err(e) => return Err(e),
             Ok(m) if m.is_file() && same_bytes(&root.join(&old), &root.join(&new))? => true,
             Ok(_) => {
-                return Err(std::io::Error::new(
-                    std::io::ErrorKind::AlreadyExists,
-                    format!("{new} exists and holds other bytes than {old}"),
-                ))
+                conflicts.push(format!("{new} exists and holds other bytes than {old}"));
+                continue;
             }
         };
         pairs.push((old, new, same));
+    }
+    // Every conflict is named: the caller's hint is to clear the cause and run the move by
+    // hand, and a cause left unnamed would be overwritten by it.
+    if !conflicts.is_empty() {
+        return Err(std::io::Error::new(
+            std::io::ErrorKind::AlreadyExists,
+            conflicts.join("; "),
+        ));
     }
     let mut done: Vec<&str> = Vec::new();
     let failed = |e: std::io::Error, what: &str, done: &[&str]| {
@@ -1157,7 +1226,7 @@ fn markdown_dests(text: &str) -> (Vec<String>, String) {
 ///
 /// A link is the destination of a markdown link (taken whole, `<…>` may hold spaces, `%20` decoded),
 /// or a run of text that ends at whitespace, `( ) [ ] < >`, a quote or a backtick. Trailing
-/// `. , ; : ? ! *` and a `:<digits>` suffix are stripped. It begins with `files/` or `.hidden/` (or
+/// `. , ; : ? ! *` and a `:<digits>` suffix are stripped, and leading `*` of markdown bold too. It begins with `files/` or `.hidden/` (or
 /// `<dir>/files/`, `<dir>/.hidden/`), its second segment is the key of an entry of this box (`keys`),
 /// a third names a path below it, and no segment is empty or `..`; a token with `* { }` or `…` is a
 /// pattern and not a link. When the token is not on disk, up to [`JOINED_WORDS`] following words are
@@ -1167,9 +1236,9 @@ fn markdown_dests(text: &str) -> (Vec<String>, String) {
 fn unresolved_links(text: &str, dir: &str, keys: &HashSet<String>, base: &Path) -> Vec<String> {
     let prefix = format!("{}/", dir.trim_matches('/'));
     let rel_of = |t: &str| {
-        strip_tail(t)
-            .strip_prefix(&prefix)
-            .map_or_else(|| strip_tail(t).to_string(), str::to_string)
+        let t = strip_tail(t).trim_start_matches('*');
+        t.strip_prefix(&prefix)
+            .map_or_else(|| t.to_string(), str::to_string)
     };
     let is_link = |rel: &str| {
         let segs: Vec<&str> = rel.split('/').collect();
@@ -1244,27 +1313,15 @@ pub(super) fn file_report(root: &Path, loaded: &LoadedCollection) -> FileReport 
             )
         }));
 
-        let mut stack = vec![base.join(FILES_DIR)];
-        let mut big: Vec<(String, u64)> = Vec::new();
-        while let Some(folder) = stack.pop() {
-            let Ok(read) = std::fs::read_dir(&folder) else {
-                continue;
-            };
-            for e in read.flatten() {
-                let p = e.path();
-                if e.file_type().is_ok_and(|k| k.is_dir()) {
-                    stack.push(p);
-                } else if let Ok(m) = e.metadata() {
-                    // `metadata` of a directory entry does not follow a link: git commits a link as a
-                    // small blob, so a link is never a big committed file.
-                    if m.is_file() && m.len() > BIG_FILE_BYTES {
-                        if let Ok(below) = p.strip_prefix(&base) {
-                            big.push((below.to_string_lossy().replace('\\', "/"), m.len()));
-                        }
-                    }
-                }
-            }
-        }
+        // A link is never a big committed file: git commits a link as a small blob.
+        let mut big: Vec<(String, u64)> = walk_files(base.join(FILES_DIR))
+            .into_iter()
+            .filter(|f| !f.link && f.bytes > BIG_FILE_BYTES)
+            .filter_map(|f| {
+                let below = f.path.strip_prefix(&base).ok()?;
+                Some((below.to_string_lossy().replace('\\', "/"), f.bytes))
+            })
+            .collect();
         big.sort();
         report.notes.extend(big.into_iter().map(|(rel, bytes)| {
             format!(
@@ -1351,15 +1408,22 @@ mod tests {
     }
 
     #[test]
-    fn size_text_is_bytes_under_1024_else_one_decimal_cut() {
+    fn size_text_is_bytes_under_1024_else_one_decimal_rounded() {
         for (bytes, text) in [
             (0, "0 B"),
             (1023, "1023 B"),
             (1024, "1.0 KB"),
             (1536, "1.5 KB"),
-            (1048575, "1023.9 KB"),
+            // The nearest tenth, not the cut one (1.4999 KB reads 1.5 KB).
+            (1535, "1.5 KB"),
+            // A size that rounds to 1024 of a unit reads in the next unit.
+            (1048575, "1.0 MB"),
             (1048576, "1.0 MB"),
             (1468007, "1.4 MB"),
+            // A file just over the 5 MiB the `check` note names still reads 5.0 MB: one decimal
+            // cannot tell it from 5 MiB.
+            (5 * 1048576 + 1, "5.0 MB"),
+            (5 * 1048576 + 60000, "5.1 MB"),
             (1073741824, "1.0 GB"),
             (5 * 1073741824, "5.0 GB"),
         ] {
@@ -1575,6 +1639,11 @@ mod tests {
             .unwrap();
         assert!(hint.contains("git add"), "{hint}");
         assert!(hint.contains(GITIGNORE_DIRTY), "{hint}");
+        // The warning says to read the diff first: it comes before the line it warns about.
+        assert!(
+            hint.find(GITIGNORE_DIRTY).unwrap() < hint.find("git add").unwrap(),
+            "{hint}"
+        );
 
         let clean = repo();
         commit_gitignore(&clean, "target/\n");
@@ -1594,6 +1663,44 @@ mod tests {
         assert!(added);
         assert!(note.contains("still does not ignore"), "{note}");
         assert!(note.contains(GITIGNORE_DIRTY), "{note}");
+    }
+
+    /// A blob that holds CRLF is compared byte for byte, and a working file that cannot be read is
+    /// a change: the printed commit line cannot be trusted to hold the line alone.
+    // mutation: `map_or(false, ...)` in the CRLF branch of `gitignore_has_other_changes`.
+    #[test]
+    fn a_crlf_gitignore_that_cannot_be_read_counts_as_other_changes() {
+        let d = repo();
+        // No conversion on the way in (a developer's global setting must not decide): the blob
+        // holds CRLF.
+        let out = std::process::Command::new("git")
+            .args(["config", "core.autocrlf", "false"])
+            .current_dir(d.path())
+            .env_remove("GIT_DIR")
+            .env_remove("GIT_INDEX_FILE")
+            .env_remove("GIT_WORK_TREE")
+            .output()
+            .unwrap();
+        assert!(out.status.success(), "{out:?}");
+        commit_gitignore(&d, "target/\r\n");
+        std::fs::remove_file(d.path().join(".gitignore")).unwrap();
+        assert!(gitignore_has_other_changes(d.path()));
+        // The control: the same blob with the line appended in its own bytes is clean.
+        std::fs::write(d.path().join(".gitignore"), "target/\r\n.hidden/\n").unwrap();
+        assert!(!gitignore_has_other_changes(d.path()));
+    }
+
+    /// A second make in the override case adds no line and says nothing: the file holds the line
+    /// already, so the note is not repeated.
+    #[test]
+    fn a_second_ignore_hidden_in_the_override_case_is_silent() {
+        let overridden = repo();
+        commit_gitignore(&overridden, "target/\n");
+        std::fs::create_dir_all(overridden.path().join("docs")).unwrap();
+        std::fs::write(overridden.path().join("docs/.gitignore"), "!.hidden/\n").unwrap();
+        let (added, note) = ignore_hidden(overridden.path(), DIR);
+        assert!(added && note.is_some());
+        assert_eq!(ignore_hidden(overridden.path(), DIR), (false, None));
     }
 
     /// A `.gitignore` that `HEAD` lacks counts as empty, and one deleted from the working tree is
@@ -1725,8 +1832,11 @@ mod tests {
     fn attach_of_the_same_bytes_is_unchanged() {
         let (_s, src) = sources(&[("a.pdf", "A")]);
         let root = tempfile::tempdir().unwrap();
+        git_in(root.path(), &["init", "-q", "."]);
         let paths = check_sources(root.path(), &src).unwrap();
         attach(root.path(), DIR, "e", &paths, false).unwrap();
+        git_in(root.path(), &["add", "--", &format!("{DIR}/files/e/a.pdf")]);
+        commit_in(root.path());
         let dest = root.path().join(format!("{DIR}/files/e/a.pdf"));
         // A read-only destination: a rewrite would fail, so a pass shows it was left alone.
         let mut perms = std::fs::metadata(&dest).unwrap().permissions();
@@ -1740,6 +1850,130 @@ mod tests {
                 "attached: {DIR}/files/e/a.pdf (committed) (unchanged)"
             )]
         );
+    }
+
+    /// Run `git args` in `dir`; it must succeed.
+    fn git_in(dir: &Path, args: &[&str]) {
+        assert!(super::super::batch::git(dir)
+            .args(args)
+            .status()
+            .unwrap()
+            .success());
+    }
+
+    // A glob character in the name is no pattern: a tracked `a1.pdf` does not track `a[1].pdf`.
+    #[test]
+    fn a_glob_character_in_a_file_name_does_not_make_it_tracked() {
+        let (_s, src) = sources(&[("a[1].pdf", "A")]);
+        let root = tempfile::tempdir().unwrap();
+        git_in(root.path(), &["init", "-q", "."]);
+        let paths = check_sources(root.path(), &src).unwrap();
+        let first = attach(root.path(), DIR, "e", &paths, false).unwrap();
+        let dir = root.path().join(format!("{DIR}/files/e"));
+        std::fs::write(dir.join("a1.pdf"), "A").unwrap();
+        git_in(
+            root.path(),
+            &["add", "--", &format!("{DIR}/files/e/a1.pdf")],
+        );
+        commit_in(root.path());
+        let again = attach(root.path(), DIR, "e", &paths, false).unwrap();
+        assert!(!again[0].unchanged, "{first:?} {again:?}");
+    }
+
+    // An untracked file of the same bytes is not written again: a read-only one (the source's
+    // mode comes along with `fs::copy`) would refuse the copy.
+    #[test]
+    fn attach_of_an_untracked_read_only_file_of_the_same_bytes_writes_nothing() {
+        let (_s, src) = sources(&[("a.pdf", "A")]);
+        let mut perms = std::fs::metadata(&src[0]).unwrap().permissions();
+        perms.set_readonly(true);
+        std::fs::set_permissions(&src[0], perms).unwrap();
+        let root = tempfile::tempdir().unwrap();
+        git_in(root.path(), &["init", "-q", "."]);
+        let paths = check_sources(root.path(), &src).unwrap();
+        attach(root.path(), DIR, "e", &paths, false).unwrap();
+        let again = attach(root.path(), DIR, "e", &paths, false).unwrap();
+        assert!(!again[0].unchanged, "untracked: {again:?}");
+        let step = attach_step(root.path(), DIR, "e", &paths, false, false);
+        assert!(step.failed.is_none(), "{:?}", step.failed);
+        assert_eq!(step.committed(), [again[0].rel.clone()]);
+    }
+
+    /// Commit what is staged in `dir`, with an inline identity.
+    fn commit_in(dir: &Path) {
+        git_in(
+            dir,
+            &[
+                "-c",
+                "user.name=t",
+                "-c",
+                "user.email=t@t",
+                "-c",
+                "commit.gpgsign=false",
+                "-c",
+                "core.hooksPath=/dev/null",
+                "commit",
+                "-q",
+                "-m",
+                "c",
+            ],
+        );
+    }
+
+    // bug 2026-11-25-a-staged-only-attached-file-is-labelled-committed-and: `unchanged` says HEAD
+    // holds the file; a file that is only staged is in the index and not committed.
+    #[test]
+    fn attach_of_a_staged_only_file_of_the_same_bytes_is_not_unchanged() {
+        let (_s, src) = sources(&[("a.pdf", "A")]);
+        let root = tempfile::tempdir().unwrap();
+        git_in(root.path(), &["init", "-q", "."]);
+        let paths = check_sources(root.path(), &src).unwrap();
+        let first = attach(root.path(), DIR, "e", &paths, false).unwrap();
+        git_in(root.path(), &["add", "--", &first[0].rel]);
+        let staged = attach(root.path(), DIR, "e", &paths, false).unwrap();
+        assert!(!staged[0].unchanged, "staged only: {staged:?}");
+        commit_in(root.path());
+        let committed = attach(root.path(), DIR, "e", &paths, false).unwrap();
+        assert!(committed[0].unchanged, "committed: {committed:?}");
+    }
+
+    // A file HEAD holds but whose working copy was changed by hand (here to the bytes of the source)
+    // is modified, not unchanged: its commit line must come back, staged or not.
+    #[test]
+    fn attach_of_a_modified_tracked_file_is_not_unchanged() {
+        let (_s, src_a) = sources(&[("a.pdf", "A")]);
+        let (_s2, src_b) = sources(&[("a.pdf", "B")]);
+        let root = tempfile::tempdir().unwrap();
+        git_in(root.path(), &["init", "-q", "."]);
+        let pa = check_sources(root.path(), &src_a).unwrap();
+        let pb = check_sources(root.path(), &src_b).unwrap();
+        let first = attach(root.path(), DIR, "e", &pa, false).unwrap();
+        git_in(root.path(), &["add", "--", &first[0].rel]);
+        commit_in(root.path());
+        std::fs::write(root.path().join(&first[0].rel), "B").unwrap();
+        let modified = attach(root.path(), DIR, "e", &pb, false).unwrap();
+        assert!(!modified[0].unchanged, "modified: {modified:?}");
+        git_in(root.path(), &["add", "--", &first[0].rel]);
+        let staged = attach(root.path(), DIR, "e", &pb, false).unwrap();
+        assert!(!staged[0].unchanged, "staged modification: {staged:?}");
+    }
+
+    // bug 2026-11-25-add-attach-labels-an-untracked-unchanged-file-committed: `unchanged` says
+    // git holds the file, so an untracked file of the same bytes is not unchanged and is committed.
+    #[test]
+    fn attach_of_an_untracked_file_of_the_same_bytes_is_not_unchanged() {
+        let (_s, src) = sources(&[("a.pdf", "A")]);
+        let root = tempfile::tempdir().unwrap();
+        let git = |args: &[&str]| git_in(root.path(), args);
+        git(&["init", "-q", "."]);
+        let paths = check_sources(root.path(), &src).unwrap();
+        attach(root.path(), DIR, "e", &paths, false).unwrap();
+        let again = attach(root.path(), DIR, "e", &paths, false).unwrap();
+        assert!(!again[0].unchanged, "untracked: {again:?}");
+        git(&["add", "--", &again[0].rel]);
+        commit_in(root.path());
+        let tracked = attach(root.path(), DIR, "e", &paths, false).unwrap();
+        assert!(tracked[0].unchanged, "tracked: {tracked:?}");
     }
 
     // mutation: a copy that fails after another was copied says nothing was written.
@@ -1929,6 +2163,22 @@ mod tests {
         assert!(root_relative_notes(root.path(), &["Cargo.toml".to_string()]).is_empty());
     }
 
+    // `check` reads `**files/<k>/f**` as a link, so a promote that moves the folder rewrites it too.
+    #[test]
+    fn rewrite_file_links_follows_a_link_written_in_markdown_bold() {
+        let out = rewrite_file_links(
+            "**files/k/a.txt** and ***.hidden/k/b*** and x**files/k/c** and **files/k-2/d**",
+            "docs/boxes/a/a",
+            "k",
+            "docs/boxes/b/b",
+            "n",
+        );
+        assert_eq!(
+            out,
+            "**files/n/a.txt** and ***.hidden/n/b*** and x**files/k/c** and **files/k-2/d**"
+        );
+    }
+
     #[test]
     fn ensure_adds_no_second_line_when_a_subfolder_overrides_it() {
         let d = repo();
@@ -2078,6 +2328,30 @@ mod tests {
         assert_eq!(move_entry_files(root, FROM, "k", TO, "n").unwrap().len(), 2);
         assert_eq!(files_below(&root.join(TO)), [".hidden/n/b", "files/n/a.py"]);
         assert_eq!(files_below(&root.join(FROM)), Vec::<String>::new());
+    }
+
+    #[test]
+    fn move_entry_files_names_every_conflicting_destination_and_moves_nothing() {
+        let d = tempfile::tempdir().unwrap();
+        let root = d.path();
+        w(root, &format!("{FROM}/files/k/a.py"), "A");
+        w(root, &format!("{FROM}/files/k/b.py"), "B");
+        w(root, &format!("{FROM}/.hidden/k/c"), "C");
+        w(root, &format!("{TO}/files/n/a.py"), "other a");
+        w(root, &format!("{TO}/files/n/b.py"), "other b");
+        w(root, &format!("{TO}/.hidden/n/c"), "C");
+        let e = move_entry_files(root, FROM, "k", TO, "n").unwrap_err();
+        let text = e.to_string();
+        // Both files of other bytes are named, so clearing the first does not leave a surprise; the
+        // one of the same bytes is no conflict.
+        assert!(text.contains(&format!("{TO}/files/n/a.py")), "{text}");
+        assert!(text.contains(&format!("{TO}/files/n/b.py")), "{text}");
+        assert!(!text.contains(&format!("{TO}/.hidden/n/c")), "{text}");
+        assert_eq!(
+            files_below(&root.join(FROM)),
+            [".hidden/k/c", "files/k/a.py", "files/k/b.py"],
+            "nothing moved"
+        );
     }
 
     // mutation: count a `!` row of `git check-ignore -v` as an ignoring rule.

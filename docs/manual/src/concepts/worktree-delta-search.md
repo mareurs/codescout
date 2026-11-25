@@ -12,12 +12,13 @@ ranking both together as a single result page.
 
 ## Can I use this today?
 
-Yes, on `experiments`, with one manual step: **you must run
-`index(action="build")` inside the worktree yourself.** Nothing triggers it
-for you yet — there is no hook or auto-index path that notices you switched
-into a worktree and builds the delta on your behalf. Until you run it once,
-`semantic_search` from the worktree returns a "not yet indexed" hint instead
-of results.
+Yes, on `experiments`. Without a delta index, `semantic_search` from the
+worktree searches the main checkout's index and leaves out the files the
+worktree changed. The response carries an `approximate_note` that names how
+many files it left out. To search those files as well, run
+`index(action="build")` inside the worktree. Nothing triggers that call for
+you — there is no hook or auto-index path that notices you switched into a
+worktree and builds the delta on your behalf.
 
 ```
 workspace(action="activate", path="/repo/.worktrees/feat")
@@ -133,6 +134,11 @@ list every result carries.
   entering a worktree — see *Can I use this today?* above.
 - **Read-only from `semantic_search`.** Only `index` produces a delta —
   calling `semantic_search` never writes one, even implicitly.
+- **The no-delta answer is approximate.** The changed set comes from git,
+  compared with the commit main's index was built from. If main's index came
+  from a dirty tree, the set can be wrong. If main holds no chunks, if git
+  cannot produce the set, or if more than 500 files changed, `semantic_search`
+  returns zero results and the no-index `hint` instead.
 
 ## Related
 

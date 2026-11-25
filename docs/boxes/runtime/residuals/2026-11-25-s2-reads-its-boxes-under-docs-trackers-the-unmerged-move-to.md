@@ -1,11 +1,13 @@
 ---
 kind: entry
-status: open
+status: done
 title: 'S2 reads its boxes under docs/trackers: the unmerged move to docs/boxes (02295a5e7) would silence it, and no test would fail'
+closed: 2026-11-25
 created: 2026-11-25
 entry_kind: residual
 log:
 - '2026-11-25 open created codescout:0bed4486-6e89-40e4-a3bd-d29d9c5c4294'
+- '2026-11-25 open -> done codescout:e92f6828-30de-424b-8042-683a37e13e68'
 status_since: 2026-11-25
 ---
 
@@ -14,3 +16,7 @@ status_since: 2026-11-25
 **Where it came from.** The peer notice of `codescout-80` of 2026-11-25, 12:26 UTC; notice 257 told the sessions of the repository.
 
 **What would close it.** `anchored.rs` and `s2_live_measure.py` take the box folders from the layout function of the branch (or from `.codescout` config), not from a hard-coded path; one test builds a box under the new layout and expects a delivery. Do it in the merge of that branch.
+
+## Closed
+
+Merged in `b871a93d5` (fix `03cb4e1a2`). `src/librarian/lifecycle/anchored.rs` takes its folders from `collection_addresses` (`docs/boxes/<box>/<collection>/`), and its tests (`a_live_entry_anchored_at_the_file_is_found`, `a_symbol_anchor_matches_its_file`) build entries under the new layout and expect a delivery. `s2_live_measure.py` reads `docs/boxes/*/*/` (Task 13 fix).

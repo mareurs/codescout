@@ -345,6 +345,16 @@ def test_since_starts_the_window_at_a_date_and_excludes_sessions(world, tmp_path
     assert f"--since {since}" in out
 
 
+# The verb names the collection it runs in, so one copy serves a `residuals` collection in any box.
+def test_the_command_line_of_the_entry_names_the_address_the_verb_runs_under(
+    world, monkeypatch, tmp_path, capsys
+):
+    monkeypatch.setattr(world.box, "key", lambda: "other/residuals")
+    db = make_db(tmp_path / "usage.db", [doc_row("get", "a", days_ago=1)])
+    world.verb.run(["--db", str(db), "--dry-run"], now=NOW)
+    assert "codescout box other/residuals measure-usage" in capsys.readouterr().out
+
+
 @pytest.mark.parametrize(
     "argv",
     [

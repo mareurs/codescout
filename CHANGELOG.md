@@ -4,6 +4,19 @@ All notable changes to codescout are documented here.
 
 ## [Unreleased]
 
+### Changed — `semantic_search` answers in a worktree that has no delta index
+
+- **One call, results.** In a linked worktree without a delta index, `semantic_search` searches the main checkout's index and leaves out the files the worktree changed. The response carries `approximate_note` with the number of files left out. Run `index(action="build")` in the worktree to search them too. The call stays read-only. When main holds no chunks, git cannot list the changed files, or more than 500 changed, the call returns zero results and the no-index `hint`, as before.
+
+### Changed — a box is a folder of collections; the old layout needs `codescout box migrate` (breaking)
+
+- **Layout.** A box is `docs/boxes/<box>/`, and each collection of it is `docs/boxes/<box>/<collection>/` with its own readme, schema, statuses and verbs. A collection is addressed `<box>/<collection>`; the bare name (`codescout box recon`) works wherever one box holds it. Verbs and state move to `.codescout/box/{scripts,state}/<box>/<collection>/`. The old `docs/trackers/{ledgers,streams,temp}/<key>/` folders are gone.
+- **Lifetime is a property, not a folder.** A collection readme says `lifetime: ledger` or `lifetime: stream`; `ended:` and an entry's `archived:` are properties too. No folder encodes a state.
+- **Old layout is refused.** Every box command in a repository that still has the old folders stops with `NOT DONE — the boxes use the old layout`, and names `codescout box migrate`.
+- **`codescout box migrate [--mapping <file>] [--apply]`.** The dry run lists every step and writes nothing. `--apply` moves the folders, verbs and state, adds `lifetime:` and `archived:`, writes the box readmes, and rewrites old paths and `[[keys]]` in every tracked text file. It commits nothing and prints the commit line. Without a mapping each collection becomes a box of one; a mapping `{"boxes": {"<box>": ["<collection>", ...]}, "skip": [...]}` groups them. Collection keys are repository-wide, so a grouped collection can get a new key (`recon` in box `runtime` is `runtime-recon`); the rewrite repoints `[[key]]` citations.
+- **Machine-readable.** Each collection in `codescout box --json` carries `box`, `address`, `dir` and `hot_cap`; `codescout box <address> --json` carries `box`, `address` and `dir`. A hook or skill finds a box through them and never builds a tracker path.
+- **What migrate does not do.** It reads only the old layout, so it cannot regroup collections that are already migrated: move them with `git mv` and repoint the citations. A moved document gets a new artifact id; a repository on the derived index cites it by `[[key]]` after a move.
+
 ### Changed — the helper scripts that the binary embeds live in `bundled/`
 
 - **18 files moved from `scripts/` to `bundled/`** (`fmt-mine.sh`, `file-provenance.py`, `native_provenance*.py`, `observation_store.py` and the other helpers that `include_str!` embeds). The packaged crate excluded `scripts/`, so it did not compile. `bundled/` ships in the package.

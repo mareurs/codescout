@@ -1,13 +1,15 @@
 ---
 kind: entry
-status: open
+status: adopted
 title: 'One box holds several ledgers and streams: runtime takes residuals, recon and the rest as parts'
+closed: 2026-11-25
 created: 2026-11-24
 entry_kind: idea
 log:
 - '2026-11-24 open created codescout:9b880af2-23db-4b95-9e16-ebb0c6f8d466'
+- '2026-11-25 open -> adopted codescout:e92f6828-30de-424b-8042-683a37e13e68'
 source: conversation with the operator, 2026-11-24, in the claude-plugins repository
-status_since: 2026-11-24
+status_since: 2026-11-25
 when: later
 ---
 
@@ -31,3 +33,9 @@ when: later
 **Cost against the Iron Law:** it adds a second level to a model that has one (surface, token cost, a second way to group). It is worth it only if the sibling-box route proves clumsy in use. The question for the experiment: after a month with `runtime-residuals` as a sibling, how many entries moved between the two, and how many times did an agent file in the wrong one?
 
 **Rests on:** [[2026-11-18-the-root-box-is-the-runtime-box-with-verbs-from-the-binary]]
+
+## Closed
+
+**Promoted to:** docs/superpowers/specs/2026-11-24-box-collections-design.md
+
+A box is now a folder `docs/boxes/<box>/<collection>/` that holds several collections, and `runtime` holds residuals, recon and the rest as collections of one box. The branch merged into `experiments` on 2026-11-25 (`b871a93d5`, fix `03cb4e1a2`).

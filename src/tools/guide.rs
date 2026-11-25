@@ -24,65 +24,34 @@ impl GetGuide {
         }
         Self { topics }
     }
-}
 
-impl Default for GetGuide {
-    fn default() -> Self {
-        Self::new()
-    }
-}
-
-#[async_trait::async_trait]
-impl Tool for GetGuide {
-    fn name(&self) -> &str {
-        "get_guide"
+    /// The text of `topic`: a registered body, or, for `box`, the card and the citation grammar
+    /// built from the running binary. `None` for a name no guide has.
+    fn topic_text(&self, topic: &str) -> Option<String> {
+        if topic == "box" {
+            return Some(box_topic_body());
+        }
+        self.topics.get(topic).map(|body| (*body).to_string())
     }
 
-    fn annotations(&self) -> Option<rmcp::model::ToolAnnotations> {
-        crate::tools::annot::read_only_closed()
-    }
-
-    fn description(&self) -> &str {
-        "Deep guidance for a topic; call with no args to list every topic + one-line summaries. \
-         Covers librarian(+runtime), trackers, error-handling, progressive-disclosure, workspace-state, \
-         iron-laws, symbol-navigation, untrusted-content, scripting, and project-activation-bootstrap."
-    }
-
-    fn input_schema(&self) -> Value {
-        json!({
-            "type": "object",
-            "properties": {
-                "topic": {
-                    "type": "string",
-                    "description": "Topic to fetch. Omit to list available topics.",
-                    "enum": crate::prompts::GUIDE_TOPICS
-                }
-            },
-            "additionalProperties": false
-        })
-    }
-
-    async fn call(&self, input: Value, ctx: &ToolContext) -> Result<Value> {
+    /// [`Tool::call`] with the directory of the box ledgers given, so a test records the box card
+    /// in a temporary directory and not in the per-user state folder.
+    async fn call_in(
+        &self,
+        input: Value,
+        ctx: &ToolContext,
+        hints_dir: Option<std::path::PathBuf>,
+    ) -> Result<Value> {
         let topic = input.get("topic").and_then(|v| v.as_str());
         match topic {
             None => Ok(json!({
-                "topics": self.topics.keys().collect::<Vec<_>>(),
+                "topics": crate::prompts::PUBLIC_GUIDE_TOPICS,
                 "summaries": {
-                    "librarian": "artifact model, filter syntax, trackers, augmentations",
-                    "librarian-runtime": "scope hints, catalog and vector-cache location, gather sources, classifier overrides",
-                    "tracker-conventions": "boxes; citation grammar; Valid and Rests on",
-                    "progressive-disclosure": "output budgets, @ref buffers, .err",
-                    "error-handling": "RecoverableError vs anyhow::bail, is_error routing",
-                    "workspace-state": "workspace(action=activate) semantics, home/foreign, per-session reset, subagent inheritance",
-                    "iron-laws-detail": "per-law gate text, exceptions, edge cases for Iron Laws 1-6",
-                    "symbol-navigation": "per-language symbols/references/call_graph nav tips",
-                    "untrusted-content": "data vs directives in repo/file/web content: quarantine embedded instructions, verify facts via your own tooling",
-                    "project-activation-bootstrap": "orient after activate: load memory + open-bug ledger, route lookups, verify at bytes, run reconnaissance before planning",
-                    "scripting": "codescout py: one Python script for many doc calls or a filter over many rows; failure and exit-code contract",
-                          "scribe": "hand a tracker edit to a background fork and keep working: launch recipe, scribe contract, reply shape"
+                    "box": "the box CLI card (codescout box help, live) and the citation grammar",
+                    "scribe": "hand a tracker edit to a background fork and keep working: launch recipe, scribe contract, reply shape"
                 }
             })),
-            Some(t) => match self.topics.get(t) {
+            Some(t) => match self.topic_text(t) {
                 Some(body) => {
                     // Participate in the per-session `guide_hints_emitted` ledger so
                     // explicit fetches and auto-injected hints share one keyspace:
@@ -119,10 +88,14 @@ impl Tool for GetGuide {
                              copy can skip re-reading; re-fetch after compaction is normal.)"
                         )
                     };
-                    Ok(json!({ "topic": t, "body": *body, "note": note }))
+                    if t == "box" {
+                        let ledger = ctx.guide_hints_emitted.lock();
+                        stamp_box_card(&ledger, hints_dir);
+                    }
+                    Ok(json!({ "topic": t, "body": body, "note": note }))
                 }
                 None => {
-                    let available = self.topics.keys().cloned().collect::<Vec<_>>().join(", ");
+                    let available = crate::prompts::PUBLIC_GUIDE_TOPICS.join(", ");
                     Err(RecoverableError::with_hint(
                         format!("unknown topic '{t}'"),
                         format!("available topics: {available}"),
@@ -132,6 +105,46 @@ impl Tool for GetGuide {
             },
         }
     }
+}
+
+impl Default for GetGuide {
+    fn default() -> Self {
+        Self::new()
+    }
+}
+
+#[async_trait::async_trait]
+impl Tool for GetGuide {
+    fn name(&self) -> &str {
+        "get_guide"
+    }
+
+    fn annotations(&self) -> Option<rmcp::model::ToolAnnotations> {
+        crate::tools::annot::read_only_closed()
+    }
+
+    fn description(&self) -> &str {
+        "Box workflows and conventions. Omit topic to list the guides: box (the box CLI card and the citation grammar), scribe (hand tracker edits to a background fork)."
+    }
+
+    fn input_schema(&self) -> Value {
+        json!({
+            "type": "object",
+            "properties": {
+                "topic": {
+                    "type": "string",
+                    "description": "Topic to fetch. Omit to list available topics.",
+                    "enum": crate::prompts::PUBLIC_GUIDE_TOPICS
+                }
+            },
+            "additionalProperties": false
+        })
+    }
+
+    async fn call(&self, input: Value, ctx: &ToolContext) -> Result<Value> {
+        self.call_in(input, ctx, crate::cli::call::guide_hints_dir())
+            .await
+    }
 
     fn force_inline(&self) -> bool {
         // A guide is documentation the agent explicitly asked to READ; handing
@@ -139,6 +152,44 @@ impl Tool for GetGuide {
         // body inline, regardless of size.
         true
     }
+}
+
+/// The body of `get_guide("box")`: the box CLI card as the running binary prints it, shown with
+/// the call that prints it, then the citation grammar every box shares.
+///
+/// The card comes from [`crate::cli::boxes::core::help_text`] in this process, so the guide
+/// cannot drift from the binary and no second `codescout` on `PATH` can answer instead. The
+/// grammar is the `## Citing` part of `tracker-conventions`, which stays its one home.
+fn box_topic_body() -> String {
+    let card = crate::cli::boxes::core::help_text(std::path::Path::new("."), None, None)
+        .unwrap_or_else(|e| e.to_string());
+    let grammar = crate::prompts::topic_body("tracker-conventions")
+        .and_then(|body| body.find("\n## Citing").map(|i| &body[i + 1..]))
+        .unwrap_or_default();
+    format!(
+        "# Boxes\n\n\
+         `codescout box` lists the boxes of this project; `codescout box <key>` opens one.\n\n\
+         `codescout box help` prints:\n\n\
+         ```text\n{card}\n```\n\n{grammar}"
+    )
+}
+
+/// Record that the box card reached the agent, so its next `codescout box <key>` prints the one
+/// core line and not the card again. `true` when this call recorded it.
+///
+/// Only the parent principal stamps: a subagent shares the parent's box ledger, and the parent
+/// may not have seen the card. The id is the ledger's current key, never the process
+/// environment: after `/clear` the server keeps the old `CLAUDE_CODE_SESSION_ID` while the
+/// ledger is rekeyed to the new conversation. An unkeyed ledger (Codex, a script) stamps nothing.
+fn stamp_box_card(
+    ledger: &crate::tools::guide_ledger::GuideLedger,
+    hints_dir: Option<std::path::PathBuf>,
+) -> bool {
+    if ledger.caller_is_subagent() {
+        return false;
+    }
+    let session = crate::cli::boxes::core::Session::new(ledger.key().map(String::from), hints_dir);
+    crate::cli::boxes::core::first_box_call(&session)
 }
 
 #[cfg(test)]
@@ -185,41 +236,179 @@ mod tests {
     async fn get_guide_lists_topics_with_no_arg() {
         let g = GetGuide::new();
         let result = g.call(json!({}), &ctx().await).await.unwrap();
-        let topics = result["topics"].as_array().unwrap();
-        let names: Vec<&str> = topics.iter().map(|v| v.as_str().unwrap()).collect();
-        assert!(names.contains(&"librarian"));
-        assert!(names.contains(&"librarian-runtime"));
-        assert!(names.contains(&"tracker-conventions"));
-        assert!(names.contains(&"progressive-disclosure"));
-        assert!(names.contains(&"error-handling"));
-        assert!(names.contains(&"workspace-state"));
-        assert!(names.contains(&"iron-laws-detail"));
-        assert!(names.contains(&"symbol-navigation"));
-        assert!(names.contains(&"untrusted-content"));
-        assert!(names.contains(&"scripting"));
-        assert!(names.contains(&"scribe"));
-        assert_eq!(names.len(), crate::prompts::GUIDE_TOPICS.len());
+        let names: Vec<&str> = result["topics"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .map(|v| v.as_str().unwrap())
+            .collect();
+        assert_eq!(names, crate::prompts::PUBLIC_GUIDE_TOPICS);
+        assert_eq!(names, ["box", "scribe"]);
+    }
+
+    /// Decision B of the design: step 1 lists two topics, and the rest stay reachable by exact
+    /// name until step 2 retires automatic delivery.
+    #[tokio::test]
+    async fn an_internal_topic_named_exactly_still_returns_its_body() {
+        let g = GetGuide::new();
+        for topic in ["librarian", "tracker-conventions"] {
+            let result = g
+                .call(json!({ "topic": topic }), &ctx().await)
+                .await
+                .unwrap();
+            assert_eq!(
+                result["body"].as_str(),
+                crate::prompts::topic_body(topic),
+                "{topic}"
+            );
+        }
+    }
+
+    #[tokio::test]
+    async fn untrusted_content_is_gone() {
+        assert!(crate::prompts::topic_body("untrusted-content").is_none());
+        let err = GetGuide::new()
+            .call(json!({ "topic": "untrusted-content" }), &ctx().await)
+            .await
+            .unwrap_err();
+        let rec = err
+            .downcast_ref::<RecoverableError>()
+            .expect("should be RecoverableError");
+        assert!(rec.message.contains("unknown topic"));
+    }
+
+    fn session_in(dir: &tempfile::TempDir, id: &str) -> crate::cli::boxes::core::Session {
+        crate::cli::boxes::core::Session::new(Some(id.into()), Some(dir.path().to_path_buf()))
+    }
+
+    #[tokio::test]
+    async fn box_body_is_the_live_help_then_the_citation_grammar() {
+        let body = box_topic_body();
+        let card =
+            crate::cli::boxes::core::help_text(std::path::Path::new("."), None, None).unwrap();
+        assert!(body.contains("`codescout box help` prints:"));
+        assert!(
+            body.contains(&format!("```text\n{card}\n```")),
+            "the card must appear verbatim in a text fence"
+        );
+        assert!(body.contains(
+            "`codescout box` lists the boxes of this project; `codescout box <key>` opens one."
+        ));
+        assert!(body.contains("## Citing"));
+        assert!(body.contains("**Rests on:**"));
+        assert!(
+            !body.contains("A file outside"),
+            "the layout paragraph of tracker-conventions is not copied"
+        );
+    }
+
+    #[tokio::test]
+    async fn get_guide_box_returns_the_composed_body() {
+        let result = GetGuide::new()
+            .call(json!({ "topic": "box" }), &ctx().await)
+            .await
+            .unwrap();
+        assert_eq!(result["topic"].as_str(), Some("box"));
+        assert_eq!(result["body"].as_str(), Some(box_topic_body().as_str()));
+    }
+
+    #[tokio::test]
+    async fn a_parent_fetch_stamps_the_card_and_a_subagent_or_anonymous_one_does_not() {
+        use crate::cli::boxes::core::first_box_call;
+        let dir = tempfile::TempDir::new().unwrap();
+        let hints = Some(dir.path().to_path_buf());
+
+        let mut parent = crate::tools::guide_ledger::GuideLedger::anonymous(None);
+        parent.rekey("s1");
+        assert!(stamp_box_card(&parent, hints.clone()));
+        assert!(!first_box_call(&session_in(&dir, "s1")));
+
+        let mut sub = crate::tools::guide_ledger::GuideLedger::anonymous(None);
+        sub.rekey("s2");
+        sub.set_caller_is_subagent(true);
+        assert!(!stamp_box_card(&sub, hints.clone()));
+        assert!(first_box_call(&session_in(&dir, "s2")));
+
+        let anonymous = crate::tools::guide_ledger::GuideLedger::anonymous(None);
+        assert!(!stamp_box_card(&anonymous, hints));
+    }
+
+    #[tokio::test]
+    async fn a_second_box_fetch_keeps_the_body_and_flags_the_repeat() {
+        let g = GetGuide::new();
+        let tc = ctx().await;
+        let first = g.call(json!({ "topic": "box" }), &tc).await.unwrap();
+        let second = g.call(json!({ "topic": "box" }), &tc).await.unwrap();
+        assert_eq!(first["body"], second["body"]);
+        assert!(first["note"].as_str().unwrap().contains("Don't re-call"));
+        assert!(second["note"]
+            .as_str()
+            .unwrap()
+            .contains("already delivered"));
+    }
+
+    /// After `/clear` the server keeps the old `CLAUDE_CODE_SESSION_ID` while the ledger is
+    /// rekeyed to the new conversation, so the stamp follows the ledger's key. No environment
+    /// variable is set here.
+    #[tokio::test]
+    async fn a_rekeyed_ledger_stamps_the_new_conversation() {
+        use crate::cli::boxes::core::first_box_call;
+        let dir = tempfile::TempDir::new().unwrap();
+        let mut ledger = crate::tools::guide_ledger::GuideLedger::anonymous(None);
+        ledger.rekey("old");
+        ledger.rekey("new");
+        assert!(stamp_box_card(&ledger, Some(dir.path().to_path_buf())));
+        assert!(!first_box_call(&session_in(&dir, "new")));
+        assert!(first_box_call(&session_in(&dir, "old")));
+    }
+
+    /// The fetch of a box card goes through `call_in`, so the stamp is the one the real call
+    /// makes. Only `box` records the card, and only under a keyed ledger.
+    #[tokio::test]
+    async fn a_box_fetch_through_call_stamps_the_card_of_a_keyed_ledger() {
+        use crate::cli::boxes::core::first_box_call;
+        let dir = tempfile::TempDir::new().unwrap();
+        let hints = Some(dir.path().to_path_buf());
+        let g = GetGuide::new();
+
+        let tc = ctx().await;
+        tc.guide_hints_emitted.lock().rekey("s1");
+        g.call_in(json!({ "topic": "scribe" }), &tc, hints.clone())
+            .await
+            .unwrap();
+        assert!(
+            first_box_call(&session_in(&dir, "s1")),
+            "scribe must not record the box card"
+        );
+
+        let tc = ctx().await;
+        tc.guide_hints_emitted.lock().rekey("s2");
+        g.call_in(json!({ "topic": "box" }), &tc, hints)
+            .await
+            .unwrap();
+        assert!(
+            !first_box_call(&session_in(&dir, "s2")),
+            "the fetch of box must record the card under the ledger key"
+        );
     }
 
     #[tokio::test]
     async fn no_arg_summaries_cover_every_topic() {
-        // The summaries map in `call` is hand-maintained in parallel with
-        // GUIDE_TOPICS; this pins the two together so a new topic cannot ship
-        // without a listing summary (caught live on 2026-07-03: untrusted-content
-        // listed with no summary).
+        // The summaries map in `call` is hand-maintained in parallel with the public list; this
+        // pins the two together so a public topic cannot ship without a listing summary.
         let g = GetGuide::new();
         let result = g.call(json!({}), &ctx().await).await.unwrap();
         let summaries = result["summaries"].as_object().unwrap();
-        for &topic in crate::prompts::GUIDE_TOPICS {
+        for &topic in crate::prompts::PUBLIC_GUIDE_TOPICS {
             assert!(
                 summaries
                     .get(topic)
                     .and_then(|v| v.as_str())
                     .is_some_and(|s| !s.is_empty()),
-                "topic '{topic}' is registered but has no summary in the no-arg listing"
+                "public topic '{topic}' has no summary in the no-arg listing"
             );
         }
-        assert_eq!(summaries.len(), crate::prompts::GUIDE_TOPICS.len());
+        assert_eq!(summaries.len(), crate::prompts::PUBLIC_GUIDE_TOPICS.len());
     }
 
     #[tokio::test]
@@ -310,7 +499,7 @@ mod tests {
             .downcast_ref::<RecoverableError>()
             .expect("should be RecoverableError");
         assert!(rec.message.contains("unknown topic"));
-        assert!(rec.hint().unwrap().contains("librarian"));
+        assert_eq!(rec.hint().unwrap(), "available topics: box, scribe");
     }
 
     #[tokio::test]
@@ -320,17 +509,13 @@ mod tests {
         // the "add a topic, point it at the wrong/empty file" mistake at test
         // time rather than at session time when an LLM gets back "".
         let g = GetGuide::new();
-        let list = g.call(json!({}), &ctx().await).await.unwrap();
-        let topics = list["topics"]
-            .as_array()
-            .expect("topics array in no-arg response");
+        let topics: Vec<&str> = g.topics.keys().copied().collect();
         assert!(
             !topics.is_empty(),
             "GetGuide must register at least one topic"
         );
 
-        for topic in topics {
-            let name = topic.as_str().unwrap();
+        for name in topics {
             let result = g
                 .call(json!({"topic": name}), &ctx().await)
                 .await
@@ -348,34 +533,17 @@ mod tests {
 
     #[tokio::test]
     async fn schema_enum_matches_registered_topics() {
-        // Drift guard: the input_schema's `topic` enum must list exactly the
-        // topics in GetGuide::topics. Otherwise a new topic works at runtime
-        // but isn't advertised in the schema (silent invisibility to clients
-        // that validate against the schema), or vice versa.
-        use std::collections::BTreeSet;
+        // Drift guard: the input_schema's `topic` enum must list exactly the topics the
+        // no-argument listing shows: the public set. Otherwise a public topic works at runtime
+        // but is not advertised to clients that validate against the schema, or vice versa.
         let g = GetGuide::new();
-
         let schema = g.input_schema();
-        let enum_arr = schema["properties"]["topic"]["enum"]
-            .as_array()
-            .expect("schema must have properties.topic.enum");
-        let schema_topics: BTreeSet<String> = enum_arr
-            .iter()
-            .map(|v| v.as_str().unwrap().to_string())
-            .collect();
-
-        let list = g.call(json!({}), &ctx().await).await.unwrap();
-        let registered_topics: BTreeSet<String> = list["topics"]
-            .as_array()
-            .unwrap()
-            .iter()
-            .map(|v| v.as_str().unwrap().to_string())
-            .collect();
-
         assert_eq!(
-            schema_topics, registered_topics,
-            "input_schema enum drifted from GetGuide::topics map — add the new topic to both or neither"
+            schema["properties"]["topic"]["enum"],
+            json!(["box", "scribe"])
         );
+        let list = g.call(json!({}), &ctx().await).await.unwrap();
+        assert_eq!(list["topics"], schema["properties"]["topic"]["enum"]);
     }
 
     #[tokio::test]

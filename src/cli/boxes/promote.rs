@@ -941,6 +941,79 @@ fn committed_paths(root: &Path, moved: &[(String, String)], dir: &str) -> Vec<St
     paths
 }
 
+/// How many times `pat` occurs in `text`, overlapping occurrences included.
+fn occurrences(text: &str, pat: &str) -> usize {
+    let (mut n, mut at) = (0, 0);
+    while let Some(i) = text[at..].find(pat) {
+        n += 1;
+        at += i + text[at + i..].chars().next().map_or(1, char::len_utf8);
+    }
+    n
+}
+
+/// One `edit` command for each line of the entry file `text` that links the folders of `from`
+/// (directory, key), in the order to run them, each turning the line to the folders of `to`.
+/// `edit` replaces the one occurrence of its `--old`: a line that occurs more than once is named with
+/// the lines around it until it is unique (a JSON `{"old", "new"}` carries the line breaks), against
+/// the text as the commands before it leave it.
+fn link_edits(
+    box_key: &str,
+    entry_key: &str,
+    text: &str,
+    (from_dir, old): (&str, &str),
+    (to_dir, new): (&str, &str),
+) -> Vec<String> {
+    let mut lines: Vec<String> = text.lines().map(str::to_string).collect();
+    // `edit` reads the body: a window never reaches across the frontmatter.
+    let body_start = match lines.first().map(String::as_str) {
+        Some("---") => lines
+            .iter()
+            .skip(1)
+            .position(|l| l == "---")
+            .map_or(0, |i| i + 2),
+        _ => 0,
+    };
+    let mut cmds = Vec::new();
+    for i in 0..lines.len() {
+        let pointed = rewrite_file_links(&lines[i], from_dir, old, to_dir, new);
+        if pointed == lines[i] {
+            continue;
+        }
+        let (lo, hi) = if i >= body_start {
+            (body_start, lines.len() - 1)
+        } else {
+            (0, body_start.saturating_sub(1))
+        };
+        let whole = lines.join("\n");
+        let (mut s, mut e) = (i, i);
+        while occurrences(&whole, &lines[s..=e].join("\n")) > 1 {
+            if (e - s) % 2 == 0 && s > lo {
+                s -= 1;
+            } else if e < hi {
+                e += 1;
+            } else if s > lo {
+                s -= 1;
+            } else {
+                break;
+            }
+        }
+        let before = lines[s..=e].join("\n");
+        lines[i] = pointed;
+        let after = lines[s..=e].join("\n");
+        let change = if s == e {
+            format!("--old {} --new {}", quoted(&before), quoted(&after))
+        } else {
+            quoted(&json!({"old": before, "new": after}).to_string())
+        };
+        cmds.push(format!(
+            "codescout box {} edit {} {change}",
+            quoted(box_key),
+            quoted(entry_key)
+        ));
+    }
+    cmds
+}
+
 /// What [`files_failed`] reads of a move that failed after the target was filed.
 struct FailedMove<'a> {
     placed: &'a Placed,
@@ -984,10 +1057,19 @@ fn files_failed(
         .filter(|h| had(*h) && !is_left(*h))
         .map(|h| folder(to, h, new))
         .collect();
+    // `cp -R A/. B/` fills B whether it exists or not; `mv A/ B/` would nest A in an existing B.
     let to_move: Vec<String> = [false, true]
         .into_iter()
         .filter(|h| is_left(*h))
-        .map(|h| format!("{} to {}", folder(from, h, old), folder(to, h, new)))
+        .map(|h| {
+            let (src, dest) = (folder(from, h, old), folder(to, h, new));
+            format!(
+                "mkdir -p {d} && cp -R {} {d} && rm -r {}",
+                quoted(&format!("{src}.")),
+                quoted(&src),
+                d = quoted(&dest)
+            )
+        })
         .collect();
     let state = if moved.is_empty() {
         format!("box `{key}` is unchanged")
@@ -1000,8 +1082,9 @@ fn files_failed(
     let mut hint = Vec::new();
     if !to_move.is_empty() {
         hint.push(format!(
-            "clear the cause above, then move {}",
-            to_move.join(" and ")
+            "clear the cause first ({}), then run: {}",
+            why.replace('\n', " "),
+            to_move.join(" && ")
         ));
     }
     let edits: Vec<String> = failed
@@ -1009,20 +1092,7 @@ fn files_failed(
         .iter()
         .flat_map(|entry| {
             let text = std::fs::read_to_string(root.join(&entry.rel)).unwrap_or_default();
-            text.lines()
-                .filter_map(|l| {
-                    let pointed = rewrite_file_links(l, from, old, to, new);
-                    (pointed != l).then(|| {
-                        format!(
-                            "codescout box {} edit {} --old {} --new {}",
-                            quoted(box_key),
-                            quoted(&entry.key),
-                            quoted(l),
-                            quoted(&pointed)
-                        )
-                    })
-                })
-                .collect::<Vec<_>>()
+            link_edits(box_key, &entry.key, &text, (from, old), (to, new))
         })
         .collect();
     if !edits.is_empty() {
@@ -2019,6 +2089,133 @@ mod tests {
             .collect()
     }
 
+    /// The words of a printed `codescout box …` line, split by a shell as a person pasting it would.
+    fn shell_words(line: &str) -> Vec<String> {
+        let rest = line.strip_prefix("codescout box ").unwrap();
+        let out = std::process::Command::new("sh")
+            .args(["-c", &format!("printf '%s\\0' {rest}")])
+            .output()
+            .unwrap();
+        assert!(out.status.success(), "{line}");
+        String::from_utf8(out.stdout)
+            .unwrap()
+            .split_terminator('\0')
+            .map(str::to_string)
+            .collect()
+    }
+
+    // bug 2026-11-25-a-recovery-hint-of-promote-or-edit-is-a-dead-end-when-one: a linking line that
+    // occurs twice in the entry is named with the lines around it, so `edit` finds one place.
+    #[tokio::test]
+    async fn the_edits_of_a_failed_move_name_one_place_each_when_a_line_occurs_twice() {
+        let r = boxes();
+        with_files(&r, &["a.py"], &[]);
+        let line = format!("See files/{SRC_KEY}/a.py");
+        r.write(
+            SRC,
+            &format!(
+                "---\nentry_kind: finding\ntitle: Cache policy\nstatus: open\nstatus_since: 2026-11-05\ncreated: 2026-11-05\n---\n{line}\nfirst\n{line}\nsecond\n{line}\nfirst\n{line}\n"
+            ),
+        );
+        git(r.path(), &["add", "-A"]);
+        git(r.path(), &["commit", "-q", "-m", "first"]);
+        r.write(&format!("{T_DIR}/files/{NEW_KEY}/a.py"), "other");
+        let door = PromoteDoor::new(&r);
+        let out = run(&door, "s", &["cache", "--to", "t"], "", false).await;
+        assert_eq!(out.code, 1, "{out:?}");
+        let edits: Vec<Vec<String>> = out
+            .stdout
+            .lines()
+            .filter(|l| l.starts_with("codescout box t edit"))
+            .map(shell_words)
+            .collect();
+        assert!(edits.len() >= 2, "{out:?}");
+        // The move command fills an existing empty destination; `mv A/ B/` would nest A in it.
+        let cmd = out
+            .stdout
+            .lines()
+            .find_map(|l| l.split_once(", then run: ").map(|(_, c)| c))
+            .unwrap_or_else(|| panic!("no move command: {out:?}"));
+        // The hint names the cause before the command: the file of other bytes it would overwrite.
+        let cause = out
+            .stdout
+            .lines()
+            .find_map(|l| l.split_once(", then run: ").map(|(c, _)| c))
+            .unwrap();
+        assert!(
+            cause.contains(&format!(
+                "{T_DIR}/files/{NEW_KEY}/a.py exists and holds other bytes"
+            )),
+            "{cause}"
+        );
+        std::fs::remove_file(r.path().join(format!("{T_DIR}/files/{NEW_KEY}/a.py"))).unwrap();
+        let status = std::process::Command::new("sh")
+            .args(["-c", cmd])
+            .current_dir(r.path())
+            .status()
+            .unwrap();
+        assert!(status.success(), "{cmd}");
+        assert_eq!(
+            text_of(&r, &format!("{T_DIR}/files/{NEW_KEY}/a.py")),
+            "a.py"
+        );
+        assert!(!r.path().join(format!("{S_DIR}/files/{SRC_KEY}")).exists());
+        let good = PromoteDoor::new(&r);
+        for words in &edits {
+            let (old, new) = if words[3] == "--old" {
+                (words[4].clone(), words[6].clone())
+            } else {
+                let v: Value = serde_json::from_str(&words[3]).unwrap();
+                (
+                    v["old"].as_str().unwrap().to_string(),
+                    v["new"].as_str().unwrap().to_string(),
+                )
+            };
+            crate::memory::intent::boxes::box_edit(&good, "t", "Cache policy", &old, &new)
+                .await
+                .unwrap_or_else(|e| panic!("{words:?} is a dead end: {e}\n{out:?}"));
+        }
+        let target = text_of(&r, TGT);
+        assert!(!target.contains(&format!("files/{SRC_KEY}/")), "{target}");
+        assert_eq!(
+            target.matches(&format!("See files/{NEW_KEY}/a.py")).count(),
+            4,
+            "{target}"
+        );
+    }
+
+    // The one failure `mkdir -p` in the printed move changes: the folder `files/` of the target box
+    // is no folder, so the move cannot create the destination. The hint names that cause, and after
+    // it is cleared the command creates the parents and moves the file.
+    #[tokio::test]
+    async fn the_move_command_of_a_failed_move_creates_a_missing_parent() {
+        let r = boxes();
+        with_files(&r, &["a.py"], &[]);
+        r.write(&format!("{T_DIR}/files"), "not a folder");
+        let door = PromoteDoor::new(&r);
+        let out = run(&door, "s", &["cache", "--to", "t"], "", false).await;
+        assert_eq!(out.code, 1, "{out:?}");
+        let (cause, cmd) = out
+            .stdout
+            .lines()
+            .find_map(|l| l.split_once(", then run: "))
+            .unwrap_or_else(|| panic!("no move command: {out:?}"));
+        assert!(cause.contains("clear the cause first ("), "{cause}");
+        assert!(cause.contains("Not a directory"), "{cause}");
+        std::fs::remove_file(r.path().join(format!("{T_DIR}/files"))).unwrap();
+        let status = std::process::Command::new("sh")
+            .args(["-c", cmd])
+            .current_dir(r.path())
+            .status()
+            .unwrap();
+        assert!(status.success(), "{cmd}");
+        assert_eq!(
+            text_of(&r, &format!("{T_DIR}/files/{NEW_KEY}/a.py")),
+            "a.py"
+        );
+        assert!(!r.path().join(format!("{S_DIR}/files/{SRC_KEY}")).exists());
+    }
+
     #[test]
     fn the_arguments_name_one_entry_and_one_target() {
         let p = |a: &[&str]| parse(&strings(a), &mut "".as_bytes(), &mut Vec::new());
@@ -2607,7 +2804,7 @@ mod tests {
         // new entry at it, the close, and the line that commits the promotion.
         assert!(
             out.stdout.contains(&format!(
-                "move {S_DIR}/files/{SRC_KEY}/ to {T_DIR}/files/{NEW_KEY}/"
+                "cp -R {S_DIR}/files/{SRC_KEY}/. {T_DIR}/files/{NEW_KEY}/ && rm -r {S_DIR}/files/{SRC_KEY}/"
             )),
             "{out:?}"
         );
@@ -2702,12 +2899,12 @@ mod tests {
         assert!(!out.stdout.contains("is unchanged"), "{out:?}");
         assert!(
             out.stdout.contains(&format!(
-                "move {S_DIR}/.hidden/{SRC_KEY}/ to {T_DIR}/.hidden/{NEW_KEY}/"
+                "cp -R {S_DIR}/.hidden/{SRC_KEY}/. {T_DIR}/.hidden/{NEW_KEY}/ && rm -r {S_DIR}/.hidden/{SRC_KEY}/"
             )),
             "{out:?}"
         );
         assert!(
-            !out.stdout.contains(&format!("move {S_DIR}/files/")),
+            !out.stdout.contains(&format!("cp -R {S_DIR}/files/")),
             "the moved folder is not named again: {out:?}"
         );
         assert_eq!(

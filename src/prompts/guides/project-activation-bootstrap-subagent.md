@@ -1,5 +1,5 @@
 # Project Activation Bootstrap (subagent)
 
-Your orientation is the codescout EXPLORATION PROTOCOL you were given at start. If you have none, or you need reconnaissance before a plan, read the full guide: `get_guide("project-activation-bootstrap")`.
+Your orientation is the codescout EXPLORATION PROTOCOL you were given at start. For tracking work (bugs, decisions, notes) run `codescout box`.
 
 **Do not hypothesise but ALWAYS VERIFY.**

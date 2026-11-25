@@ -288,6 +288,29 @@ def test_a_number_that_stays_taken_is_refused_after_three_tries(world, monkeypat
     assert len(world.updates) == 3
 
 
+# The verb names the collection it runs in, so one copy serves a `frictions` collection in any box.
+def test_admit_names_the_address_it_runs_under_in_the_unknown_key_refusal(world, monkeypatch, capsys):
+    monkeypatch.setattr(world.box, "key", lambda: "other/frictions")
+    code, out = run(world, monkeypatch, capsys, ["2026-11-21-nothing"])
+    assert code == 2
+    assert "`codescout box other/frictions`" in out
+
+
+def test_admit_names_the_address_it_runs_under_in_the_clash_refusal(world, monkeypatch, capsys):
+    monkeypatch.setattr(world.box, "key", lambda: "other/frictions")
+    world.add("2026-11-21-new", status="inbox", body=GOOD_BODY, title="Mine")
+    count = {"n": 0}
+
+    def always_taken(id):
+        count["n"] += 1
+        world.add(f"2026-11-21-rival-{count['n']}", status="open", fr=world.docs[id]["extra"]["fr"])
+        world.after_update = always_taken
+
+    world.after_update = always_taken
+    code, out = run(world, monkeypatch, capsys, ["2026-11-21-new"])
+    assert code == 2
+    assert "`codescout box other/frictions check`" in out
+
 def test_admit_prints_the_pathspec_commit_and_does_not_commit(world, monkeypatch, capsys):
     world.add("2026-11-21-new", status="inbox", body=GOOD_BODY, title="The tool says nothing")
     code, out = run(world, monkeypatch, capsys, ["2026-11-21-new"])

@@ -48,7 +48,7 @@ const KILL_GRACE: std::time::Duration = std::time::Duration::from_secs(2);
 /// only while a member is alive. A process group id is not reused while a member exists, so that
 /// `SIGKILL` cannot reach another group.
 #[cfg(unix)]
-fn terminate_group(pgid: i32) {
+pub(super) fn terminate_group(pgid: i32) {
     // SAFETY: pgid was created with process_group(0), so it names a group this server started;
     // signalling it is safe, and a group that is already gone makes killpg return ESRCH.
     unsafe { libc::killpg(pgid, libc::SIGTERM) };
@@ -83,7 +83,7 @@ fn terminate_group(pgid: i32) {
 /// foreground child is spawned without `kill_on_drop`, which would SIGKILL the leader ahead of the
 /// group's SIGTERM, and it reaps the pipeline as well as the shell.
 #[cfg(unix)]
-struct PgidKillGuard(Option<i32>);
+pub(super) struct PgidKillGuard(pub(super) Option<i32>);
 
 #[cfg(unix)]
 impl Drop for PgidKillGuard {

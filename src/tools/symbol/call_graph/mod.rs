@@ -782,7 +782,24 @@ impl Tool for CallGraph {
         .await?;
 
         // Find the seed symbol's position in the file
-        let doc_symbols = client.document_symbols(&seed_path, &lang).await?;
+        // The seed's symbol wait ends at the same deadline as the hops: a cold server can keep it
+        // past the tool timeout, which discards the call with no message.
+        let doc_symbols = match tokio::time::timeout_at(
+            deadline,
+            client.document_symbols(&seed_path, &lang),
+        )
+        .await
+        {
+            Ok(symbols) => symbols?,
+            Err(_elapsed) => return Err(RecoverableError::with_hint(
+                format!(
+                    "call_graph could not locate `{symbol}` in {rel_path}: the call ran out of \
+                         time waiting for the language server to list that file's symbols"
+                ),
+                "The language server may still be loading the workspace: ask again in a moment.",
+            )
+            .into()),
+        };
         let sym_info = find_unique_symbol_by_name_path(&doc_symbols, symbol)?;
         let seed_line = sym_info.start_line;
         let seed_col = sym_info.start_col;
@@ -1803,6 +1820,36 @@ mod tests {
             "the result must say which hop ran out of time and why: {result}"
         );
     }
+
+    /// BUG 7bb565987d2f25c7, the seed's own wait. Before the walk starts, `call` asks the language
+    /// server for the seed file's symbols, and that wait had no bound of its own: a cold server
+    /// kept it past the tool timeout, which discards the call with no message. The call must end
+    /// inside its budget with an error that names the seed, its file and the language server.
+    #[tokio::test]
+    async fn call_graph_ends_at_its_budget_when_the_seed_symbols_never_arrive() {
+        let (_dir, ctx) = ghost_project_with(
+            0,
+            0,
+            |mock| mock.with_document_symbols_delay(std::time::Duration::from_secs(3_600)),
+            Some(6),
+        )
+        .await;
+
+        let result = tokio::time::timeout(
+            std::time::Duration::from_secs(10),
+            CallGraph.call(json!({ "symbol": "seed", "path": "src/lib.rs" }), &ctx),
+        )
+        .await
+        .expect("the call outlived its budget: the seed's symbol wait has no bound");
+
+        let err = result.expect_err("no seed position, so no graph: an error, not a result");
+        let msg = format!("{err:#}");
+        assert!(
+            msg.contains("seed") && msg.contains("src/lib.rs") && msg.contains("language server"),
+            "the error must name the scope it examined: {msg}"
+        );
+    }
+
     /// BUG d90f74144f1022c7. A caller whose edge carries no usable position is placed by
     /// `workspace/symbol`, and that position is the START OF THE DECLARATION (`pub fn`, col 0),
     /// not its name (col 7). rust-analyzer answers `prepareCallHierarchy` only at the name, and

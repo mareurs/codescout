@@ -116,8 +116,11 @@ pub enum CollectionLoadError {
 }
 
 /// The address `target` names: an address `<box>/<collection>` whose folder holds a readme, or
-/// the one collection a bare name names. A bare name two boxes hold is `Ambiguous` and lists
-/// both addresses; an address always resolves to itself, whatever its bare name would do.
+/// the one collection a bare name names. A bare name no collection has is read once more as the
+/// readme key `<box>-<collection>` that `codescout box` prints and a citation uses, so the key
+/// opens the collection it names; a collection name always wins over a key. A bare name or key
+/// that two collections answer to is `Ambiguous` and lists both addresses; an address always
+/// resolves to itself, whatever its bare name would do.
 pub fn resolve(root: &Path, target: &str) -> Result<Address, CollectionLoadError> {
     match parse_target(target).map_err(|_| CollectionLoadError::BadKey(target.to_string()))? {
         Target::Address(address) => {
@@ -128,10 +131,15 @@ pub fn resolve(root: &Path, target: &str) -> Result<Address, CollectionLoadError
             }
         }
         Target::Bare(name) => {
-            let mut found: Vec<Address> = collection_addresses(root)
-                .into_iter()
+            let all = collection_addresses(root);
+            let mut found: Vec<Address> = all
+                .iter()
                 .filter(|a| a.collection == name)
+                .cloned()
                 .collect();
+            if found.is_empty() {
+                found = all.into_iter().filter(|a| a.readme_key() == name).collect();
+            }
             match found.len() {
                 0 => Err(CollectionLoadError::NotFound(target.to_string())),
                 1 => Ok(found.remove(0)),

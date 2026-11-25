@@ -616,10 +616,9 @@ pub fn show(root: &Path, key: &str, args: &[String], json: bool) -> Result<Outco
     let status = &node.meta.status;
     let since = node.meta.status_since;
     let kind = &node.meta.entry_kind;
-    // The files follow the entry's collection folder: an entry archived inside a ledger sits in
-    // `<collection>/archive/`, its files stay in `<collection>/files/`.
-    let entry_dir = node.rel_path.rsplit_once('/').map_or("", |(d, _)| d);
-    let collection_dir = entry_dir.strip_suffix("/archive").unwrap_or(entry_dir);
+    // The files follow the entry's collection folder: an archived entry stays in its collection
+    // folder (`archived:` in its frontmatter), and so do its files.
+    let collection_dir = node.rel_path.rsplit_once('/').map_or("", |(d, _)| d);
     let entry_files = super::files::entry_files(root, collection_dir, node.key.as_str());
     let stdout = if json {
         let mut value = json!({
@@ -654,7 +653,14 @@ pub fn show(root: &Path, key: &str, args: &[String], json: bool) -> Result<Outco
         if !out.ends_with('\n') {
             out.push('\n');
         }
-        out.push_str(&super::files::file_lines(collection_dir, &entry_files));
+        // A section was asked for: the count says there are files, the list stays out.
+        if opts.section.is_some() && !opts.full {
+            if !entry_files.is_empty() {
+                out.push_str(&format!("files: {}\n", entry_files.len()));
+            }
+        } else {
+            out.push_str(&super::files::file_lines(collection_dir, &entry_files));
+        }
         out
     };
     Ok(with_notes(Outcome { code: 0, stdout }, &notes, json))
@@ -2405,6 +2411,25 @@ mod tests {
     }
 
     #[test]
+    fn show_with_a_section_counts_the_files_and_does_not_list_them() {
+        let r = Repo::new();
+        r.ledger("k");
+        entry_with_body(
+            &r,
+            "2026-11-05-new",
+            "New one",
+            false,
+            "## Now\n\nn\n\n## Notes\n\nthe notes\n",
+        );
+        r.write(&format!("{K}/files/2026-11-05-new/a.pdf"), "twelve bytes");
+        r.write(&format!("{K}/.hidden/2026-11-05-new/b.pdf"), "abc");
+        let out = show_of(&r, &["new", "--section", "Notes"]);
+        assert_eq!(out.code, 0, "{out:?}");
+        assert!(out.stdout.ends_with("the notes\nfiles: 2\n"), "{out:?}");
+        assert!(!out.stdout.contains("a.pdf"), "{out:?}");
+    }
+
+    #[test]
     fn show_of_an_entry_with_no_file_prints_no_files_line() {
         let r = Repo::new();
         r.ledger("k");
@@ -2447,6 +2472,37 @@ mod tests {
                 "files:\n  - docs/boxes/k/k/files/2026-11-05-new/a.pdf (12 B, committed)\n"
             ),
             "{out:?}"
+        );
+    }
+
+    /// A stream keeps an archived entry beside the live ones (`archived:` in its frontmatter), so
+    /// its files stay in the collection's `files/` and `.hidden/`: the paths are repository-relative.
+    #[test]
+    fn show_of_an_archived_stream_entry_lists_its_files_by_repository_path() {
+        let r = Repo::new();
+        r.write(
+            &format!("{K}/readme.md"),
+            "---\ntitle: S\nlifetime: stream\nentry_kinds: [f]\nstatuses: {open: open, done: terminal}\n\
+             initial_status: open\nexit_when: it ships\n---\nThe readme body.\n",
+        );
+        entry_with_body(&r, "2026-11-05-new", "New one", true, "## Now\n\nn\n");
+        r.write(&format!("{K}/files/2026-11-05-new/a.pdf"), "twelve bytes");
+        r.write(&format!("{K}/.hidden/2026-11-05-new/b.pdf"), "abc");
+        let out = show_of(&r, &["new"]);
+        assert_eq!(out.code, 0, "{out:?}");
+        assert!(out.stdout.contains("  archived\n"), "{out:?}");
+        assert!(
+            out.stdout.ends_with(
+                "files:\n  - docs/boxes/k/k/.hidden/2026-11-05-new/b.pdf (3 B, hidden)\n  \
+                 - docs/boxes/k/k/files/2026-11-05-new/a.pdf (12 B, committed)\n"
+            ),
+            "{out:?}"
+        );
+        let value = parse(&call(&r, Some("k"), Some("show"), &["new"], false, true));
+        assert_eq!(value["archived"], json!(true));
+        assert_eq!(
+            value["files"][1]["path"],
+            json!("docs/boxes/k/k/files/2026-11-05-new/a.pdf")
         );
     }
 

@@ -2615,6 +2615,52 @@ mod tests {
         );
     }
 
+    /// The real door, not the fake one: the cap counts the text of the body that `add` checks and
+    /// prints, so an entry filed at cap minus one bytes grows by one byte to the cap. The stored body
+    /// ends with a line break that `doc(get)` keeps, and `edit` must not count it.
+    // mutation: `rewrite_entry` measures `new_body.len()` of the body `doc(get)` returns.
+    #[tokio::test]
+    async fn an_entry_filed_one_byte_under_the_cap_grows_by_one_byte_through_the_real_door() {
+        use super::super::door::worktree_testkit::{readme, session_with_readme};
+        let capped = readme("k", "finding, decision", None).replace(
+            "initial_status: open\n",
+            "initial_status: open\nentry_cap: 200\n",
+        );
+        let s = session_with_readme(&capped, &[]);
+        let door = LibrarianDoor::new(&s.ctx).unwrap();
+        let body = format!("Q{}", "x".repeat(198));
+        let (out, notes) = add_through(
+            &door,
+            &[
+                "--title", "Grows", "--kind", "finding", "--text", "body", "-",
+            ],
+            &body,
+            false,
+        )
+        .await;
+        assert_eq!(out.code, 0, "{out:?} {notes}");
+        let key = out.stdout.lines().next().unwrap().to_string();
+        assert!(out.stdout.contains("bytes: 199 of 200"), "{out:?}");
+        let rec = Recorder::none();
+        for (old, new, ok) in [("Q", "RR", true), ("RR", "SSS", false)] {
+            let mut notes = Vec::new();
+            let rw = rewrite_args(
+                door.root(),
+                "k",
+                RewriteVerb::Edit,
+                &strings(&[&key, "--old", old, "--new", new]),
+                &mut "".as_bytes(),
+                &mut Vec::new(),
+            )
+            .unwrap();
+            let out = rewrite(&door, "k", &rw, false, &rec, &mut notes).await;
+            assert_eq!(out.code == 0, ok, "{old} -> {new}: {out:?}");
+            if ok {
+                assert!(out.stdout.contains("bytes: 200 of 200"), "{out:?}");
+            }
+        }
+    }
+
     /// A split `add` names the size of the INDEX entry, on the line after the key and before `split:`.
     // mutation: the line follows `split:`, or names the size of the whole body.
     #[tokio::test]

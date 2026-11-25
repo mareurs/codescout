@@ -48,7 +48,7 @@ class Parser(argparse.ArgumentParser):
 
 
 def parse(argv):
-    p = Parser(prog="codescout box frictions recent", add_help=False)
+    p = Parser(prog=f"codescout box {codescout.box.key()} recent", add_help=False)
     p.add_argument("--since")
     p.add_argument("--all-sessions", action="store_true")
     p.add_argument("--db")

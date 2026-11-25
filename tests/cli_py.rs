@@ -2453,7 +2453,10 @@ fn every_uv_call_runs_without_config_in_the_container_with_no_uv_variables() {
 
     assert_eq!(out.status.code(), Some(0), "{}", stderr_of(&out));
     let log = std::fs::read_to_string(&log).unwrap();
-    let calls: Vec<&str> = log.split("CALL").skip(1).collect();
+    // A record starts a line with `CALL`; the word also sits inside a variable name such as
+    // `CODEX_TOOL_CALL_ID` in the `ENV` lines of the same record.
+    let log = format!("\n{log}");
+    let calls: Vec<&str> = log.split("\nCALL").skip(1).collect();
     assert_eq!(calls.len(), 2, "`uv venv` and `uv pip install`: {log}");
     let container = std::fs::canonicalize(container(&fx)).unwrap();
     for call in calls {

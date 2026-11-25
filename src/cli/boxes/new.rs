@@ -968,6 +968,9 @@ pub(super) struct Made {
     pub(super) written: Vec<String>,
     pub(super) verbs: Vec<String>,
     pub(super) notes: Vec<String>,
+    /// The note of the line `.hidden/` in `.gitignore` ([`super::files::ignore_hidden`]), apart
+    /// from `notes` so that a step that forwards only it does not read note texts.
+    pub(super) hidden_note: Option<String>,
     pub(super) also_commit: Vec<String>,
 }
 
@@ -1062,11 +1065,10 @@ pub(super) async fn make_box(args: &BoxArgs, cwd: &Path) -> Result<Made, Refusal
         .parent()
         .map(|p| p.to_string_lossy().into_owned())
         .unwrap_or_default();
-    let (appended, note) = super::files::ignore_hidden(&root, &collection_dir);
+    let (appended, hidden_note) = super::files::ignore_hidden(&root, &collection_dir);
     if appended {
         also_commit.push(".gitignore".to_string());
     }
-    notes.extend(note);
     Ok(Made {
         root,
         rel_path,
@@ -1077,6 +1079,7 @@ pub(super) async fn make_box(args: &BoxArgs, cwd: &Path) -> Result<Made, Refusal
         written,
         verbs,
         notes,
+        hidden_note,
         also_commit,
     })
 }
@@ -1093,6 +1096,7 @@ fn render_made(made: &Made, cwd: &Path, json: bool) -> Outcome {
         written,
         verbs,
         notes,
+        hidden_note,
         also_commit,
     } = made;
     // The paths are relative to the git root, and git reads a pathspec from the directory it runs
@@ -1181,7 +1185,9 @@ fn render_made(made: &Made, cwd: &Path, json: bool) -> Outcome {
             commit = commit,
         )
     };
-    super::read::with_notes(Outcome { code: 0, stdout }, notes, json)
+    // The note of the `.gitignore` line comes last, where it stood among the notes.
+    let all: Vec<String> = notes.iter().chain(hidden_note).cloned().collect();
+    super::read::with_notes(Outcome { code: 0, stdout }, &all, json)
 }
 
 /// The make and its answer.

@@ -178,11 +178,7 @@ where
                 also_commit = m.also_commit;
                 // The `.hidden/` line of `.gitignore` is in the commit: say why. The other notes of
                 // the make are not forwarded.
-                hidden_notes = m
-                    .notes
-                    .into_iter()
-                    .filter(|n| n.contains(".hidden/"))
-                    .collect();
+                hidden_notes = m.hidden_note.into_iter().collect();
             }
             // Two calls at once: the other one made it, and the view shows it. What this make wrote
             // before its refusal (the box readme, when it won that one) is this call's to commit.
@@ -418,6 +414,7 @@ mod tests {
             written: Vec::new(),
             verbs: Vec::new(),
             notes: Vec::new(),
+            hidden_note: None,
             also_commit: Vec::new(),
         }
     }
@@ -529,6 +526,28 @@ mod tests {
             "{lines:?}"
         );
         assert_eq!(lines.len(), 3, "{lines:?}");
+    }
+
+    /// The step forwards the make's typed `hidden_note` and no other note, whatever the other notes
+    /// say: a note that names `.hidden/` for another reason is not the `.gitignore` line.
+    #[tokio::test]
+    async fn ensure_forwards_the_hidden_note_by_its_field_and_no_other_note() {
+        let t = repo_with_readme("---\ntitle: L\n---\n");
+        let cwd = std::fs::canonicalize(t.repo.path()).unwrap();
+        let root = cwd.clone();
+        let lines = ensure_with(&args(None, None, false), &cwd, move |_, _| async move {
+            write_ledger(&root);
+            let mut m = made(&root);
+            m.notes = vec!["not copied, neither a verb nor a test: .hidden/x".to_string()];
+            m.hidden_note = Some("the gitignore line is in the commit".to_string());
+            Ok(m)
+        })
+        .await;
+        assert!(
+            lines.contains(&"skeleton: the gitignore line is in the commit".to_string()),
+            "{lines:?}"
+        );
+        assert!(!lines.iter().any(|l| l.contains("not copied")), "{lines:?}");
     }
 
     #[tokio::test]

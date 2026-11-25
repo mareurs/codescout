@@ -380,7 +380,7 @@ def parse_since(text):
 
 
 def parse_args(argv):
-    parser = argparse.ArgumentParser(prog="codescout box residuals measure-usage", add_help=True)
+    parser = argparse.ArgumentParser(prog=f"codescout box {codescout.box.key()} measure-usage", add_help=True)
     parser.add_argument("--days", type=int, default=None)
     parser.add_argument("--since", default=None)
     parser.add_argument("--exclude-session", action="append", default=[])
@@ -426,7 +426,7 @@ def run(argv, now=None):
         raise Refusal(f"the usage database could not be read: {e}")
     finally:
         conn.close()
-    command_line = "codescout box residuals measure-usage " + " ".join(argv)
+    command_line = f"codescout box {codescout.box.key()} measure-usage " + " ".join(argv)
     title, body = render(result, days, label, command_line.strip(), now)
     if args.dry_run:
         print(title)

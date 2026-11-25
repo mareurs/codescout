@@ -455,11 +455,17 @@ pub const GUIDE_TOPICS: &[&str] = &[
     "workspace-state",
     "iron-laws-detail",
     "symbol-navigation",
-    "untrusted-content",
     "project-activation-bootstrap",
     "scripting",
     "scribe",
 ];
+
+/// The topics `get_guide` lists, advertises in its schema and names in its unknown-topic reply.
+///
+/// A view over [`GUIDE_TOPICS`] (the internal registry the guard, the opener and automatic
+/// delivery read) plus `box`, whose body is built at call time and so has no registry entry.
+/// An internal topic named exactly is still served; only the advertising is narrowed.
+pub const PUBLIC_GUIDE_TOPICS: &[&str] = &["box", "scribe"];
 
 /// Guide topics reachable **only** by an explicit `get_guide(topic)` call, each with the
 /// reason it has no `relevant_guide_topic()` trigger.
@@ -491,19 +497,13 @@ pub const PULL_ONLY_GUIDE_TOPICS: &[(&str, &str)] = &[
     (
         "iron-laws-detail",
         "The gate text and its exceptions, expanding rules the always-loaded \
-         `server_instructions` slice already states. A caller who needs the detail has \
-         already read the pointer.",
-    ),
-    (
-        "untrusted-content",
-        "Named in the `get_guide` description and the activation bootstrap's topic list. A \
-         read-time trigger would add 5.3 KB to a session's first file read, and the p50 \
-         emission-byte ceiling leaves no room for it.",
+         `server_instructions` slice already states. A caller who needs the detail asks \
+         for it by exact name; no pointer to it is advertised.",
     ),
     (
         "scripting",
-        "no tool call is a reliable sign that a script would be better; the server \
-         instructions point to it",
+        "no tool call is a reliable sign that a script would be better; no pointer to \
+         it is advertised, so a caller reaches it only by asking for it by exact name",
     ),
     (
         "scribe",
@@ -696,7 +696,6 @@ pub fn topic_body(topic: &str) -> Option<&'static str> {
         "workspace-state" => Some(include_str!("guides/workspace-state.md")),
         "iron-laws-detail" => Some(include_str!("guides/iron-laws-detail.md")),
         "symbol-navigation" => Some(include_str!("guides/symbol-navigation.md")),
-        "untrusted-content" => Some(include_str!("guides/untrusted-content.md")),
         "project-activation-bootstrap" => {
             Some(include_str!("guides/project-activation-bootstrap.md"))
         }
@@ -2034,6 +2033,118 @@ mod tests {
             assert!(!body.is_empty(), "topic '{topic}' has an empty body");
         }
     }
+
+    /// The public list is a view of the registry plus `box`, whose body is built at call time. The
+    /// guard's topic stays registered: `GuideIndex` reads `GUIDE_TOPICS`, and a topic that leaves
+    /// it takes its `serves:` sections, and the pre-call hold they feed, with it.
+    #[test]
+    fn public_topics_are_registered_and_the_guard_topic_stays() {
+        assert_eq!(crate::prompts::PUBLIC_GUIDE_TOPICS, ["box", "scribe"]);
+        for &topic in crate::prompts::PUBLIC_GUIDE_TOPICS {
+            if topic != "box" {
+                assert!(
+                    crate::prompts::GUIDE_TOPICS.contains(&topic),
+                    "public topic '{topic}' is not in the registry"
+                );
+            }
+        }
+        assert!(crate::prompts::GUIDE_TOPICS.contains(&"librarian"));
+        assert!(!crate::prompts::GUIDE_TOPICS.contains(&"untrusted-content"));
+    }
+
+    /// An agent that reads an advertising text and follows its `get_guide("X")` pointer must reach
+    /// a topic `get_guide` lists. The scope is the texts an agent is handed or told to read: the
+    /// server slice, the two openers, the guide bodies that carry a pointer, the onboarding
+    /// templates, the project's own prompt files and the tool description. Rust hints that name an
+    /// internal topic still resolve (the internal topics stay served by exact name) and leave with
+    /// automatic delivery.
+    #[test]
+    fn no_advertising_text_names_a_non_public_guide() {
+        use crate::tools::Tool as _;
+        let root = std::path::Path::new(env!("CARGO_MANIFEST_DIR"));
+        let mut texts: Vec<(String, String)> = [
+            "src/prompts/source.md",
+            "src/prompts/guides/project-activation-bootstrap.md",
+            "src/prompts/guides/project-activation-bootstrap-subagent.md",
+            "src/prompts/guides/scribe.md",
+            "src/prompts/guides/tracker-conventions.md",
+            "src/prompts/memory-templates.md",
+            "src/prompts/workspace_onboarding_prompt.md",
+            ".codescout/system-prompt.md",
+            ".codescout/harness.md",
+            "CLAUDE.md",
+        ]
+        .iter()
+        .map(|rel| {
+            let text = std::fs::read_to_string(root.join(rel))
+                .unwrap_or_else(|e| panic!("{rel} cannot be read: {e}"));
+            (rel.to_string(), text)
+        })
+        .collect();
+        texts.push((
+            "the get_guide description".into(),
+            crate::tools::guide::GetGuide::new()
+                .description()
+                .to_string(),
+        ));
+        let mut hits = Vec::new();
+        for (name, text) in &texts {
+            for (n, line) in text.lines().enumerate() {
+                let mut rest = line;
+                while let Some(i) = rest.find("get_guide(") {
+                    rest = &rest[i + "get_guide(".len()..];
+                    let arg = rest.trim_start_matches(['\\', ' ']);
+                    let Some(quote) = arg.chars().next().filter(|c| matches!(c, '"' | '\'')) else {
+                        continue;
+                    };
+                    let topic: String = arg[1..]
+                        .chars()
+                        .take_while(|c| c.is_ascii_lowercase() || *c == '-')
+                        .collect();
+                    if !topic.is_empty()
+                        && arg[1 + topic.len()..].starts_with(quote)
+                        && !crate::prompts::PUBLIC_GUIDE_TOPICS.contains(&topic.as_str())
+                    {
+                        hits.push(format!(
+                            "{name}:{}: get_guide({quote}{topic}{quote})",
+                            n + 1
+                        ));
+                    }
+                }
+            }
+        }
+        assert!(
+            hits.is_empty(),
+            "advertising text names a topic get_guide does not list ({:?}):\n{}",
+            crate::prompts::PUBLIC_GUIDE_TOPICS,
+            hits.join("\n")
+        );
+    }
+
+    /// Bug and tracking work goes to the box CLI: the opener names no catalog query for bugs, no
+    /// topic list and no fetch of another guide, and it works in a project whatever its boxes are
+    /// called (`codescout box find` searches every live box).
+    #[test]
+    fn the_openers_send_tracking_work_to_boxes() {
+        let full = crate::prompts::topic_body("project-activation-bootstrap").unwrap();
+        assert!(full.contains(r#"codescout box find "<words>""#), "{full}");
+        for banned in [
+            r#"kind="bug""#,
+            "untrusted-content",
+            "error-handling",
+            "progressive-disclosure",
+        ] {
+            assert!(!full.contains(banned), "the bootstrap still says {banned}");
+        }
+        let short = crate::prompts::SUBAGENT_OPENING_BODY;
+        assert!(
+            !full.lines().any(|line| line.contains(".- ")),
+            "a list item is glued to the end of the one before it: {full}"
+        );
+        assert!(short.contains("codescout box"), "{short}");
+        assert!(!short.contains("project-activation-bootstrap"), "{short}");
+    }
+
     /// The `scripting` guide is the only teaching surface for `codescout py`. It is pull-only,
     /// so its text is all an agent gets: pin each commitment a script author needs, and the
     /// 2,150-byte size the guide is held to.
@@ -2132,7 +2243,9 @@ mod tests {
             "`git add -A -- <paths>` names its paths",
             // A batched box commits at a flush, and a linked worktree needs `--project`.
             "run `codescout box flush` before you reply",
-            "`--project <main>` right after `box`",
+            // A linked worktree writes in place; only a refusal sends the write to main.
+            "Write in the current checkout.",
+            "Only when the box refuses a linked worktree, put `--project <main>` right after `box`",
             "A verb that prints a git line commits nothing: run that line.",
             "Touch no code.",
             "At most three lines: the keys filed, the paths committed, anything you refused.",
@@ -2167,13 +2280,12 @@ mod tests {
     #[test]
     fn subagent_opening_body_is_a_pointer_and_keeps_always_verify() {
         // The `SubagentStart` hook hands every stamped subagent the Phase 0/1/2
-        // protocol. This body adds only the pointer to the full guide and the
-        // verification line that the opener carries
-        // (`session_opens_with_bootstrap_from_a_non_workspace_tool`).
+        // protocol. This body adds only the box pointer and the verification line
+        // that the opener carries (`session_opens_with_bootstrap_from_a_non_workspace_tool`).
         let b = SUBAGENT_OPENING_BODY;
         assert!(b.len() <= 400, "pointer body is {} B", b.len());
         assert!(b.contains("ALWAYS VERIFY"));
-        assert!(b.contains(r#"get_guide("project-activation-bootstrap")"#));
+        assert!(b.contains("codescout box"));
         assert!(
             b.contains("EXPLORATION PROTOCOL"),
             "the pointer names the hook's block by its title"
@@ -3934,7 +4046,7 @@ mod redesign_invariants {
         // The static slice must survive INTACT — its last line is the first thing a
         // client cut takes, and losing it costs the model every `get_guide` pointer.
         assert!(
-            rendered.contains("\"symbol-navigation\""),
+            rendered.contains("get_guide(\"scribe\")"),
             "the final static line must arrive whole; a client cut takes it first"
         );
         assert!(

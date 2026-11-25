@@ -342,10 +342,11 @@ pub(crate) fn classify_worktree_index_state(
 /// to fix it, or the filesystem-backed tools that are already correct here.
 pub(crate) fn worktree_no_index_hint(delta_id: &str) -> String {
     format!(
-        "No index for worktree project `{delta_id}`. A worktree's files differ from the main \
-         checkout, so main's vectors are not served for changed files. Run index(action=\"build\") \
-         here to index them — it only embeds what differs. `symbols`, `grep` and `references` \
-         are computed from the filesystem and are already correct in this worktree."
+        "No semantic results for worktree project `{delta_id}`: it has no delta index, and the \
+         main checkout's index cannot stand in (main holds no chunks, or the changed files \
+         cannot be listed, or too many changed). Run index(action=\"build\") here to index \
+         them — it only embeds what differs. `symbols`, `grep` and `references` are computed \
+         from the filesystem and are already correct in this worktree."
     )
 }
 
@@ -358,6 +359,42 @@ pub(crate) fn worktree_hint_for(delta_present: bool, delta_id: &str) -> Option<S
         None
     } else {
         Some(worktree_no_index_hint(delta_id))
+    }
+}
+
+/// Main-only query for a linked worktree that has no delta index: main's index with the
+/// worktree's changed files excluded (see `retrieval::worktree_changes`).
+pub(crate) struct ApproximateMainPlan {
+    /// Paths main must not serve: the worktree changed them.
+    pub exclude: Vec<String>,
+    /// Caveat for the response; `None` when nothing changed and the answer is exact.
+    pub note: Option<String>,
+}
+
+/// `Some(plan)` when main can answer for this worktree, `None` when the caller must return the
+/// no-index hint instead: the changed set is unknown, or main holds no chunks.
+pub(crate) fn approximate_main_plan(
+    changed: Option<Vec<String>>,
+    main_has_chunks: bool,
+) -> Option<ApproximateMainPlan> {
+    let exclude = changed.filter(|_| main_has_chunks)?;
+    let note = (!exclude.is_empty()).then(|| worktree_approximate_note(exclude.len()));
+    Some(ApproximateMainPlan { exclude, note })
+}
+
+/// Response caveat naming how many changed files the query could not search.
+pub(crate) fn worktree_approximate_note(excluded: usize) -> String {
+    format!(
+        "This worktree has no delta index, so results come from the main checkout's index. \
+         {excluded} file(s) changed here are not searched, and line numbers may differ from \
+         this tree: the result is approximate. Run index(action=\"build\") here to search them."
+    )
+}
+
+/// Copies the plan's note onto the response as `approximate_note`.
+pub(crate) fn apply_approximate_note(out: &mut Value, plan: &ApproximateMainPlan) {
+    if let Some(note) = &plan.note {
+        out["approximate_note"] = serde_json::json!(note);
     }
 }
 
@@ -829,6 +866,69 @@ impl Tool for SemanticSearch {
                     delta_has_chunks,
                 );
 
+                // A worktree with no delta index: main's index answers, minus the files the
+                // worktree changed. Read-only; any gap (no chunks in main, unknown or oversized
+                // changed set) falls through to the no-index hint below.
+                if classification == WorktreeIndexState::NotIndexed {
+                    let main_has_chunks = client
+                        .project_has_chunks(&collection, &main_project_id)
+                        .await
+                        .map_err(|e| {
+                            let hint =
+                                classify_search_error(&e.to_string(), &main_project_id, backend);
+                            crate::tools::RecoverableError::with_hint(
+                                super::search_error::stack_search_failed(&e),
+                                hint,
+                            )
+                        })?;
+                    let changed = if main_has_chunks {
+                        crate::retrieval::worktree_changes::approximate_changed_paths(
+                            &main_repo,
+                            &worktree_root,
+                        )
+                    } else {
+                        None
+                    };
+                    if let Some(plan) = approximate_main_plan(changed, main_has_chunks) {
+                        let main_opts = crate::retrieval::search::SearchOpts {
+                            exclude_paths: plan.exclude.clone(),
+                            ..opts.clone()
+                        };
+                        let mut hits = client
+                            .search_code(&main_project_id, query, main_opts)
+                            .await
+                            .map_err(|e| {
+                                let hint = classify_search_error(
+                                    &e.to_string(),
+                                    &main_project_id,
+                                    backend,
+                                );
+                                crate::tools::RecoverableError::with_hint(
+                                    super::search_error::stack_search_failed(&e),
+                                    hint,
+                                )
+                            })?;
+                        super::offset::skip_offset(&mut hits, offset);
+                        let mut out = search_response(&hits, limit);
+                        super::score::stamp_scores(
+                            &mut out,
+                            &hits,
+                            crate::retrieval::client::RetrievalClient::dense_only(
+                                &client.config,
+                                client.lite,
+                            ),
+                        );
+                        if let Some(note) = &limit_note {
+                            out["limit_note"] = serde_json::json!(note);
+                        }
+                        apply_approximate_note(&mut out, &plan);
+                        if let Some(note) = index_skip_note(root.as_deref()) {
+                            out["index_degraded_note"] = serde_json::json!(note);
+                        }
+                        return Ok(out);
+                    }
+                }
+
                 if let Some(hint) =
                     worktree_hint_for(classification != WorktreeIndexState::NotIndexed, &delta_id)
                 {
@@ -1287,6 +1387,7 @@ pub(crate) fn format_semantic_search(val: &Value) -> String {
         ("index_degraded_note", "Warning"),
         ("main_never_indexed_note", "Note"),
         ("drift_note", "Note"),
+        ("approximate_note", "Note"),
         ("limit_note", "Note"),
         ("score_note", "Note"),
         ("truncated_hint", "Note"),
@@ -2073,6 +2174,72 @@ mod worktree_search_tests {
     fn hint_fires_when_the_delta_is_not_present() {
         let hint = worktree_hint_for(/* delta present */ false, "codescout@wt");
         assert_eq!(hint, Some(worktree_no_index_hint("codescout@wt")));
+    }
+
+    #[test]
+    fn approximate_note_names_the_count_the_word_approximate_and_the_build_call() {
+        let note = worktree_approximate_note(7);
+        assert!(note.contains('7'), "{note}");
+        assert!(note.contains("approximate"), "{note}");
+        assert!(note.contains("index(action=\"build\")"), "{note}");
+    }
+
+    #[test]
+    fn approximate_plan_excludes_the_changed_paths_and_counts_them() {
+        let plan = approximate_main_plan(Some(vec!["a.rs".into(), "b.rs".into()]), true)
+            .expect("main has chunks and the changed set is known");
+        assert_eq!(plan.exclude, vec!["a.rs".to_string(), "b.rs".to_string()]);
+        assert!(plan.note.expect("two files excluded").contains('2'));
+    }
+
+    #[test]
+    fn approximate_plan_is_none_when_main_has_no_chunks() {
+        assert!(approximate_main_plan(Some(vec!["a.rs".into()]), false).is_none());
+    }
+
+    #[test]
+    fn approximate_plan_is_none_when_the_changed_set_is_unknown() {
+        assert!(approximate_main_plan(None, true).is_none());
+    }
+
+    #[test]
+    fn approximate_plan_has_no_note_when_nothing_changed() {
+        let plan = approximate_main_plan(Some(Vec::new()), true).expect("main answers exactly");
+        assert!(plan.exclude.is_empty());
+        assert!(plan.note.is_none());
+    }
+
+    #[test]
+    fn apply_approximate_note_sets_the_key_only_when_there_is_a_note() {
+        let with = ApproximateMainPlan {
+            exclude: vec!["a.rs".into()],
+            note: Some("APPROX-TEXT".into()),
+        };
+        let mut out = serde_json::json!({});
+        apply_approximate_note(&mut out, &with);
+        assert_eq!(out["approximate_note"], "APPROX-TEXT");
+
+        let without = ApproximateMainPlan {
+            exclude: Vec::new(),
+            note: None,
+        };
+        let mut out = serde_json::json!({});
+        apply_approximate_note(&mut out, &without);
+        assert!(out.get("approximate_note").is_none());
+    }
+
+    #[test]
+    fn format_semantic_search_surfaces_the_approximate_note() {
+        let val = serde_json::json!({
+            "results": [],
+            "total": 0,
+            "approximate_note": "APPROX-MARKER",
+        });
+        let out = format_semantic_search(&val);
+        assert!(
+            out.contains("APPROX-MARKER"),
+            "the agent must see the note: {out}"
+        );
     }
 
     /// Exhaustive over the meaningful combinations (sidecar-absent collapses the

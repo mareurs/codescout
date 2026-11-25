@@ -15,4 +15,4 @@ status_since: 2026-11-25
 
 **Seen by:** the Task 3 re-review (real binary, scratch repo). The FakeDoor byte-equality test cannot show it.
 
-**Fix:** a real-door test on a flow-style readme; consider a minimal-diff frontmatter update in the door.
+**Reproduced 2026-11-25 on HEAD (real binary, hand-written flow-style readme: `entry_kinds: [bug]` came back as a block list and `stale_after` moved). Left open: the only writer of a readme is the door (`doc(update)`), which takes the checkout write lock and keeps the derived index; writing the saved bytes back from `add` would bypass both, and a successful set-up reflows the readme as well. The change belongs in the door (a minimal-diff frontmatter update), a design choice for the owner.**\n\n**Fix:** a real-door test on a flow-style readme; consider a minimal-diff frontmatter update in the door.

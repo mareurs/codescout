@@ -1,13 +1,15 @@
 ---
 kind: entry
-status: open
+status: fixed
 title: A capped box measures an entry one byte more on edit and now than on add, so an entry at cap minus one cannot grow by one byte
 anchors:
 - src/memory/intent/boxes.rs sha256:5c2b0028f06204d3483ade4edc037519ddccd1532b22abf70dbf6b2547bfbe86
+closed: 2026-11-25
 created: 2026-11-25
 entry_kind: bug
 log:
 - '2026-11-25 open created codescout:0bed4486-6e89-40e4-a3bd-d29d9c5c4294'
+- '2026-11-25 open -> fixed codescout:e92f6828-30de-424b-8042-683a37e13e68'
 severity: low
 status_since: 2026-11-25
 ---
@@ -25,3 +27,12 @@ status_since: 2026-11-25
 **Fix:** none yet. Make `add` and `rewrite_entry` measure the same normalised body. Take the stored body as the truth, and say in the readme key's doc what the cap counts.
 
 **Tests added:** none.
+
+## Fix provenance
+
+- **SHA:** `41f22137b2b4daff0874e6d16a1506bf6be6d04a` (`experiments`)
+- **patch-id:** `56fb38d7fc240225a79f8f36ceba61f9c5baa9da`
+
+## Closed
+
+Fixed in `41f22137b`. Confirmed with the real door: an entry filed at 199 B refused growth to 200 B ("201 B"), because `doc(get)` keeps the line break the stored body ends with, and `edit` counted it while `add` did not. Now `add`, `edit`, `now` and the refusal texts count `body.trim().len()`, so the number `add` prints is the number `edit` checks. Tests: `an_entry_filed_one_byte_under_the_cap_grows_by_one_byte_through_the_real_door` (red before: 201 B) and the fake-door twin; two older tests that pinned the line break now pin the text (12 B for six accents, 5 B for `short`). 1070 passed in `cli::boxes` and `memory::intent`. Not run: the full gate. A body that a hand edit left with leading blank lines is also measured trimmed.

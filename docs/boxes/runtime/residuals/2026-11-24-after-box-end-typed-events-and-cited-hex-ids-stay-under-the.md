@@ -1,13 +1,15 @@
 ---
 kind: entry
-status: open
+status: dropped
 title: 'After box end, typed events and cited hex ids stay under the id of the old path: events need a file home'
+closed: 2026-11-25
 created: 2026-11-24
 entry_kind: residual
 log:
 - '2026-11-24 open created codescout:0f3e4e37-cd57-4998-b432-92250011c889'
+- '2026-11-25 open -> dropped codescout:e92f6828-30de-424b-8042-683a37e13e68'
 source: operator, session of 2026-11-24, from the check of the entry on re-keying in end
-status_since: 2026-11-24
+status_since: 2026-11-25
 ---
 
 On a checkout that is opted in (the committed `.gitignore` holds `/.codescout/derived.db*`, as it does here), `codescout box <key> end` takes the typed-events arm of E6a-R8 (`src/cli/boxes/end.rs`, `derived_answer`). It prints `old_id` and `new_id` per moved file, names no graft step, and says the typed events stay under the id of the old path. The test `doc_graft_from_the_old_id_to_the_new_path_refuses_on_a_derived_checkout` fails if a graft from the old id becomes possible. So re-keying rows in `end` (the fix of [[2026-11-22-end-leaves-the-catalog-rows-of-a-moved-stream-behind-re-key]]) serves only a checkout that is not opted in, and it would undo R8 here.
@@ -35,3 +37,7 @@ On a checkout that is opted in (the committed `.gitignore` holds `/.codescout/de
 - **Commits that touch `end.rs` on `experiments` since 2026-11-23:** `54703e85b`, `b06c91d15`, `5c91e69a2` and `2b94c42b9`. I did not read the diffs of the last two.
 
 **What would close it:** E6b merged, then one look at whether a batch form of the graft (one call for all files of a stream) is needed, and a decision on the cited hex ids (a `codescout box repoint` line in the answer of `end`).
+
+## Closed
+
+The premise is gone, as for [[2026-11-22-end-leaves-the-catalog-rows-of-a-moved-stream-behind-re-key]]: `end` no longer moves entry files (`src/cli/boxes/end.rs`: `ended` writes `ended:`, `release_folders` removes only the verb copy and the state folder), so the id of a stream entry, `sha256(absolute path)`, does not change, typed events stay with their file and cited hex ids stay valid. The move that did change ids was the one of the migration (`box migrate`), which is a one-time move; citations by hex id of a migrated entry are not covered here. Checked in the code on 2026-11-25.

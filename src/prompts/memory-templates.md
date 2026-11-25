@@ -266,7 +266,9 @@ Required subsections:
 - `## Navigation Strategy`
 - `## Project Rules`
 
-Put this line, word for word, in `## Project Rules`:
+Put these lines, word for word, in `## Project Rules`:
+
+Tracking work goes to a box: run `codescout box`, and get_guide("box") shows the card and the citation grammar.
 
 A tracker job of about ten entries or twenty box writes, with work left for you, goes to a background fork. See get_guide("scribe").
 
