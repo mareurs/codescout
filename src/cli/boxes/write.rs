@@ -316,16 +316,29 @@ pub(super) fn no_value_note(flag: &str) -> String {
     format!("`{flag}` had no value; ignored")
 }
 
-/// The value of the `--attach` at `args[i]` and the number of arguments it takes. A value that starts
-/// with `--` is the next flag, not a path: it is left to be read as a flag, and `--attach` has no value
-/// (ignored, with the note of [`no_value_note`]). `add` and `edit` read `--attach` through it.
-pub(super) fn attach_arg<'a>(
-    args: &'a [String],
+/// Whether `arg` is an `--attach` flag: `--attach F` or the one-argument form `--attach=F`.
+pub(super) fn is_attach(arg: &str) -> bool {
+    arg == "--attach" || arg.starts_with("--attach=")
+}
+
+/// The value of the `--attach` at `args[i]` ([`is_attach`]) and the number of arguments it takes.
+/// `--attach=F` holds its value. For `--attach F`, a value that starts with `--` is the next flag,
+/// not a path: it is left to be read as a flag. An `--attach` with no value is ignored, with the note
+/// of [`no_value_note`]. `add` and `edit` read `--attach` through it.
+pub(super) fn attach_arg(
+    args: &[String],
     i: usize,
     notes: &mut Vec<String>,
-) -> (Option<&'a String>, usize) {
+) -> (Option<String>, usize) {
+    if let Some(path) = args[i].strip_prefix("--attach=") {
+        if path.is_empty() {
+            notes.push(no_value_note("--attach"));
+            return (None, 1);
+        }
+        return (Some(path.to_string()), 1);
+    }
     match args.get(i + 1) {
-        Some(path) if !path.starts_with("--") => (Some(path), 2),
+        Some(path) if !path.starts_with("--") => (Some(path.clone()), 2),
         _ => {
             notes.push(no_value_note("--attach"));
             (None, 1)
@@ -370,9 +383,9 @@ fn add_args(args: &[String], notes: &mut Vec<String>) -> Result<AddArgs, String>
                 a.anchors.push(anchor_arg(args, i)?);
                 i += 2;
             }
-            "--attach" => {
+            _ if is_attach(arg) => {
                 let (path, used) = attach_arg(args, i, notes);
-                a.attach.extend(path.cloned());
+                a.attach.extend(path);
                 i += used;
             }
             "--hidden" => {
@@ -3643,6 +3656,20 @@ mod tests {
         assert!(a.attach.is_empty(), "{:?}", a.attach);
         assert_eq!(a.title.as_deref(), Some("T"));
         assert_eq!(notes, vec![no_value_note("--attach"); 2]);
+    }
+
+    // mutation: `--attach=F` is read as an argument `add` has no use for.
+    #[test]
+    fn add_attach_written_with_an_equals_sign_is_the_path() {
+        let mut notes = Vec::new();
+        let a = add_args(
+            &strings(&["--attach=a.pdf", "--title", "T", "--attach=", "--hidden"]),
+            &mut notes,
+        )
+        .unwrap();
+        assert_eq!(a.attach, ["a.pdf"], "{notes:?}");
+        assert!(a.hidden);
+        assert_eq!(notes, vec![no_value_note("--attach")]);
     }
 
     // mutation: drop the worktree test of `--hidden` from `add`, or run it after the entry is filed.

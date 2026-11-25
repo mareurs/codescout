@@ -19,7 +19,7 @@ use super::super::record::{
     changed_files, record_or_commit, say_not_recorded, Landing, Lock, Recorder, Step, Writes,
 };
 use super::{
-    attach_arg, changed, context_of, ignored_note, input_of, is_json_arg, no_value_note,
+    attach_arg, changed, context_of, ignored_note, input_of, is_attach, is_json_arg, no_value_note,
     pending_answer, project_flag, refusal_of, refused, take_last, text_arg, unknown_box,
     worktree_write_refusal, Flag, Refusal, Source,
 };
@@ -162,11 +162,11 @@ fn rewrite_flags(
                 a.texts.push(text_arg(args, i)?);
                 i += 3;
             }
-            "--attach" => {
+            _ if is_attach(arg) => {
                 let (path, used) = attach_arg(args, i, notes);
                 match path {
-                    Some(path) if verb.takes_attach() => a.attach.push(path.clone()),
-                    Some(_) => notes.push(not_for_verb(arg, name)),
+                    Some(path) if verb.takes_attach() => a.attach.push(path),
+                    Some(_) => notes.push(not_for_verb("--attach", name)),
                     None => {}
                 }
                 i += used;
@@ -2622,6 +2622,21 @@ mod tests {
             "{a:?}"
         );
         assert_eq!(notes, vec![no_value_note("--attach")]);
+    }
+
+    // mutation: `edit --attach=F` is refused as a flag `edit` does not have.
+    #[tokio::test]
+    async fn edit_attach_written_with_an_equals_sign_is_the_path() {
+        let mut notes = Vec::new();
+        let a = rewrite_flags(
+            RewriteVerb::Edit,
+            &strings(&["cache", "--attach=a.pdf", "--hidden"]),
+            &mut notes,
+        )
+        .unwrap();
+        assert_eq!(a.attach, ["a.pdf"], "{notes:?}");
+        assert!(a.hidden);
+        assert!(notes.is_empty(), "{notes:?}");
     }
 
     // mutation: stdin is not read when `--attach` is given, or an empty stdin refuses.
