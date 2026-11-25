@@ -9,8 +9,9 @@ use crate::librarian::identity::key::{components, is_folder_index, Key, KeyError
 
 /// The root of the box layout, repo-relative: `docs/boxes/<box>/<collection>/`.
 pub const BOXES_DIR: &str = "docs/boxes";
-/// The root of the old layout `docs/trackers/<lifecycle>/<key>/`, repo-relative. No loader reads
-/// it; the flat-tracker migration still writes there and the old-layout refusal names it.
+/// The root of the old layout `docs/trackers/<lifecycle>/<key>/`, repo-relative, and the folder of
+/// the flat trackers that `codescout trackers` moves into boxes. No loader reads it; the
+/// old-layout refusal names it.
 pub const TRACKERS_DIR: &str = "docs/trackers";
 /// The reserved folder of a collection that holds committed entry files.
 pub const FILES_DIR: &str = "files";

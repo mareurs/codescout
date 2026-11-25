@@ -25,8 +25,8 @@ use super::index_rows::{
 };
 use super::inventory::{dropped_frontmatter, dropped_frontmatter_line};
 use super::mapping::{
-    missing_section_message, EntryKindRule, Mapping, Override, SectionSpec, SidecarSpec,
-    StatusSource,
+    missing_section_message, source_stem, EntryKindRule, Mapping, Override, SectionSpec,
+    SidecarSpec, StatusSource,
 };
 use super::records::{
     partition_problems, slice, split_source, ExtraRecord, Lines, PartitionProblem, SourceKind,
@@ -37,11 +37,15 @@ use crate::librarian::augmentation_sidecar::rel_path_for;
 use crate::librarian::cutover::sidecars::declared_sidecar;
 use crate::librarian::frontmatter;
 use crate::librarian::identity::grammar::{extract, Reference};
+use crate::librarian::identity::key::Key;
+use crate::librarian::lifecycle::address::Address;
 use crate::librarian::lifecycle::collection::collection_readme;
-use crate::librarian::lifecycle::layout::{place, TRACKERS_DIR};
+use crate::librarian::lifecycle::entry::KEY_ARCHIVED;
+use crate::librarian::lifecycle::layout::BOXES_DIR;
 use crate::librarian::lifecycle::naming::entry_stem;
+use crate::librarian::lifecycle::relayout::{append_frontmatter_line, box_readme};
 use crate::librarian::lifecycle::schema::{
-    parse_schema, CollectionSchema, FieldType, Lifetime, StatusClass, KEY_LIFETIME,
+    parse_schema, CollectionSchema, FieldType, StatusClass, KEY_ENDED, KEY_LIFETIME,
 };
 use crate::librarian::lifecycle::write::{
     entry_template, render_entry, NewEntry, RenderRules, WriteProblem,
@@ -152,25 +156,38 @@ pub(crate) fn retired_sidecar(path: &str, text: &str) -> Option<String> {
     (declared_sidecar(text).as_deref() == Some(own.as_str())).then_some(own)
 }
 
+/// The collection the mapping writes into: `target.box`, and `target.collection` or else
+/// `old_key`, the stem of the first source. The one rule for the target folder
+/// (`Address::dir`): the planner and the CLI both read it here.
+///
+/// `parse_mapping` refuses a box, a collection or a first-source stem that is no plain name, so
+/// a parsed mapping always has an address.
+pub fn target_address(m: &Mapping, old_key: &str) -> Address {
+    let name = |s: &str| {
+        Key::parse(s).unwrap_or_else(|_| {
+            panic!("{s:?} is no plain name, and parse_mapping refuses such a target name")
+        })
+    };
+    Address {
+        box_key: name(&m.target.r#box),
+        collection: name(m.target.collection.as_deref().unwrap_or(old_key)),
+    }
+}
+
 /// Plan a migration. See the module documentation; the steps are those of plan L-E1 Task 8.
 pub fn plan_migration(input: &MigrationInput) -> MigrationPlan {
     let m = input.mapping;
     let sources = &input.sources;
     let mut problems: Vec<String> = Vec::new();
     let mut review = Review::default();
-    let old_key = m
-        .sources
-        .first()
-        .map(|s| path_stem(&s.path))
-        .unwrap_or_default();
-    let new_key = m.target.key.clone().unwrap_or_else(|| old_key.clone());
-    let lifecycle = m.target.lifecycle.as_str();
-    let target_dir = if m.target.archived {
-        format!("{TRACKERS_DIR}/{lifecycle}/archive/{new_key}")
-    } else {
-        format!("{TRACKERS_DIR}/{lifecycle}/{new_key}")
-    };
+    let old_key = m.old_key();
+    let address = target_address(m, &old_key);
+    // The collection readme's key: every rewritten citation takes it, as the old key goes.
+    let new_key = address.readme_key().as_str().to_string();
+    let target_dir = address.dir();
     let readme_path = format!("{target_dir}/readme.md");
+    let box_key = address.box_key.as_str();
+    let box_readme_path = format!("{BOXES_DIR}/{box_key}/readme.md");
     let source_paths: BTreeSet<&str> = sources.iter().map(|s| s.path.as_str()).collect();
 
     // Step 1: split each source with the extras, and read the index tables.
@@ -362,7 +379,7 @@ pub fn plan_migration(input: &MigrationInput) -> MigrationPlan {
                 parts.push(part.trim_matches('\n').to_string());
             }
             let body = parts.join("\n\n");
-            match new_readme(m, &new_key, &body) {
+            match new_readme(m, address.collection.as_str(), &body, input.now) {
                 Ok((text, schema)) => {
                     readme_text = Some(text);
                     (Some(schema), entry_template(&body))
@@ -473,9 +490,25 @@ pub fn plan_migration(input: &MigrationInput) -> MigrationPlan {
     for held in input.key_paths.get(&new_key).into_iter().flatten() {
         if !held.eq_ignore_ascii_case(&readme_path) && !source_paths.contains(held.as_str()) {
             problems.push(format!(
-                "the collection key {new_key} is already used by {held}. Set target.key."
+                "the collection readme key {new_key} is already used by {held}. Set target.collection or target.box."
             ));
         }
+    }
+    // A new collection in a box that has no readme makes the box too, so no half layout is left.
+    let box_held = input.key_paths.get(box_key);
+    let box_missing = !box_held
+        .into_iter()
+        .flatten()
+        .any(|held| held.eq_ignore_ascii_case(&box_readme_path));
+    if readme_text.is_some() && box_missing {
+        for held in box_held.into_iter().flatten() {
+            if !source_paths.contains(held.as_str()) {
+                problems.push(format!(
+                    "the box key {box_key} is already used by {held}. Set target.box."
+                ));
+            }
+        }
+        writes.insert(box_readme_path, box_readme(box_key, None));
     }
     let readme_path = readme_text.map(|text| {
         writes.insert(readme_path.clone(), text);
@@ -604,11 +637,11 @@ fn plan_entry(
     let schema = ctx.schema?;
     // An undeclared status or kind is already a problem that names its mapping key.
     let class = schema.statuses.get(&status).copied()?;
-    // An archived collection holds only terminal entries (lifecycle placement): refuse before a
-    // write, or apply would write an invalid collection and delete the source (review I2).
-    if m.target.archived && class != StatusClass::Terminal {
+    // An ended stream holds only terminal entries (`box end` ends a stream only then): refuse before
+    // a write, or apply would write a collection `end` refuses and delete the source (review I2).
+    if m.target.ended && class != StatusClass::Terminal {
         problems.push(format!(
-            "{n}: target.archived is true, and the status \"{status}\" is not terminal. Map it to a terminal status in status_map, or set overrides.{n}.status."
+            "{n}: target.ended is true, and the status \"{status}\" is not terminal. Map it to a terminal status in status_map, or set overrides.{n}.status."
         ));
         return None;
     }
@@ -694,24 +727,23 @@ fn plan_entry(
             return None;
         }
     };
-    let rel = if terminal {
-        match place(&file.rel_path) {
-            Some(Ok(placement)) => format!(
-                "{}/archive/{}",
-                placement.collection_dir,
-                file.rel_path.rsplit('/').next().unwrap_or_default()
-            ),
-            _ => {
+    // A terminal entry is archived where it stands: its frontmatter gains `archived: <today>`.
+    let text = if terminal {
+        let line = format!("{KEY_ARCHIVED}: {}", ctx.now.format("%Y-%m-%d"));
+        match append_frontmatter_line(&file.text, &line) {
+            Some(text) => text,
+            None => {
                 problems.push(format!(
-                    "{n}: the entry path {} is not in a collection. Check target.",
+                    "{n}: the rendered entry {} has no frontmatter to take {line}",
                     file.rel_path
                 ));
                 return None;
             }
         }
     } else {
-        file.rel_path.clone()
+        file.text
     };
+    let rel = file.rel_path;
     let key = file.key.as_str();
     if let Some(first) = out.planned_keys.insert(key.to_string(), n.to_string()) {
         problems.push(format!(
@@ -728,7 +760,7 @@ fn plan_entry(
     if short {
         out.shortened.insert(rel.clone());
     }
-    out.writes.insert(rel.clone(), file.text);
+    out.writes.insert(rel.clone(), text);
     Some(rel)
 }
 
@@ -988,7 +1020,7 @@ fn folded_key_problems(
         .sources
         .iter()
         .skip(1)
-        .map(|s| path_stem(&s.path))
+        .map(|s| source_stem(&s.path))
         .filter(|k| k != old_key && k != new_key)
         .collect();
     let in_carried_lines = |i: usize, line: u32| {
@@ -1020,7 +1052,7 @@ fn folded_key_problems(
                 ))
             } else if old_key != new_key && key == old_key {
                 Some(format!(
-                    "{path} line {line} has an index row that cites {old_key}. The row is carried verbatim and the key changes to {new_key}, so that citation would stop resolving. Rewrite the citation first, or keep the key."
+                    "{path} line {line} has an index row that cites {old_key}. The row is carried verbatim and the key changes to {new_key}, so that citation would stop resolving. Rewrite the citation first."
                 ))
             } else {
                 None
@@ -1074,41 +1106,33 @@ fn section_spec<'m>(m: &'m Mapping, path: &str, start: u32) -> Option<&'m Sectio
         .find(|s| s.source == path && s.start == start)
 }
 
-/// The readme of a new collection from the mapping's `schema` (its `title`, else the key) and
-/// `body`, and the schema read back from it.
+/// The readme of a new collection from the mapping's `schema` (its `title`, else the collection
+/// name `name`), `target.lifetime`, `ended: <now>` for an ended stream, and `body`; and the schema
+/// read back from it.
 fn new_readme(
     m: &Mapping,
-    key: &str,
+    name: &str,
     body: &str,
+    now: NaiveDate,
 ) -> Result<(String, CollectionSchema), Vec<String>> {
-    let lifecycle = m.target.lifecycle.as_str();
-    if !matches!(lifecycle, "ledgers" | "streams" | "temp") {
-        return Err(vec![format!(
-            "target.lifecycle \"{}\" is not a lifecycle folder. Use ledgers, streams or temp.",
-            m.target.lifecycle
-        )]);
-    }
     let mut extra: BTreeMap<String, Value> = match m.schema.as_ref().map(serde_json::to_value) {
         None => BTreeMap::new(),
         Some(Ok(Value::Object(map))) => map.into_iter().collect(),
         Some(_) => return Err(vec!["schema in the mapping is not a table".to_string()]),
     };
-    // The target folder names the lifetime; a `schema.lifetime` of the mapping wins.
-    let lifetime = match lifecycle {
-        "ledgers" => Lifetime::Ledger,
-        "streams" => Lifetime::Stream,
-        _ => {
-            return Err(vec![format!(
-                "target.lifecycle \"{}\" has no lifetime. Use ledgers or streams.",
-                m.target.lifecycle
-            )])
-        }
-    };
-    extra
-        .entry(KEY_LIFETIME.to_string())
-        .or_insert_with(|| Value::String(lifetime.name().to_string()));
+    // `parse_mapping` refuses `schema.lifetime` and `schema.ended`: the target sets both.
+    extra.insert(
+        KEY_LIFETIME.to_string(),
+        Value::String(m.target.lifetime.clone()),
+    );
+    if m.target.ended {
+        extra.insert(
+            KEY_ENDED.to_string(),
+            Value::String(now.format("%Y-%m-%d").to_string()),
+        );
+    }
     let title = match extra.remove("title") {
-        None => key.to_string(),
+        None => name.to_string(),
         Some(Value::String(title)) => title,
         Some(_) => return Err(vec!["schema.title is not a string".to_string()]),
     };
@@ -1334,22 +1358,6 @@ fn body_lines(text: &str) -> Vec<&str> {
         .rposition(|l| !l.trim().is_empty())
         .map_or(start, |e| e + 1);
     lines[start..end].to_vec()
-}
-
-/// The lowercase stem of the last component of `path` (`docs/trackers/x.md` gives `x`, the folder
-/// `docs/trackers/ic` gives `ic`).
-fn path_stem(path: &str) -> String {
-    let name = path
-        .trim_end_matches(['/', '\\'])
-        .rsplit(['/', '\\'])
-        .next()
-        .unwrap_or("");
-    let stem = if name.to_ascii_lowercase().ends_with(".md") {
-        &name[..name.len() - 3]
-    } else {
-        name
-    };
-    stem.to_ascii_lowercase()
 }
 
 fn lines_text(r: &Lines) -> String {

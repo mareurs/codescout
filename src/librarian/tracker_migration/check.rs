@@ -93,7 +93,7 @@ pub enum CheckFinding {
     RowDiffers(String),
     /// Item 3 for the readme: a readme section is not in the readme, in source order.
     ReadmeMissing { source: String, start: u32 },
-    /// Item 4: a terminal entry outside `archive/`, or a non-terminal entry in it.
+    /// Item 4: a terminal entry with no `archived:` line, or a non-terminal entry with one.
     Placement { entry: String, terminal: bool },
     /// Item 4: a date out of order.
     DateOrder { entry: String, detail: String },
@@ -163,11 +163,11 @@ impl CheckFinding {
             CheckFinding::Placement {
                 entry,
                 terminal: true,
-            } => format!("{entry} has a terminal status, and it is not in archive/."),
+            } => format!("{entry} has a terminal status, and no archived: line."),
             CheckFinding::Placement {
                 entry,
                 terminal: false,
-            } => format!("{entry} is in archive/, and its status is not terminal."),
+            } => format!("{entry} has an archived: line, and its status is not terminal."),
             CheckFinding::DateOrder { entry, detail } => format!("{entry}: {detail}."),
             CheckFinding::Lifecycle(s) => format!("Lifecycle check: {s}"),
             CheckFinding::OldKeyCitation { file, line } => {
@@ -529,8 +529,8 @@ fn readme_item(i: &CheckInput, blocking: &mut Vec<CheckFinding>) {
     }
 }
 
-/// Item 4, from each entry file's own frontmatter and path: a terminal entry is archived (under
-/// `archive/`, or in an archived collection) and any other entry is live; dates are in order and
+/// Item 4, from each entry file's own frontmatter: a terminal entry has an `archived:` line and
+/// any other entry has none; dates are in order and
 /// none is after `today`. An entry that does not parse, or has an undeclared status, is left to
 /// the lifecycle item.
 fn placement_item(i: &CheckInput, loaded: &LoadedCollection, blocking: &mut Vec<CheckFinding>) {
@@ -691,13 +691,13 @@ mod tests {
     const X: &str = "docs/trackers/x.md";
     const H: &str = "docs/trackers/handoff.md";
     const SIDECAR: &str = "docs/augmentations/docs-trackers-x.yaml";
-    const DIR: &str = "docs/trackers/ledgers/x";
-    const README: &str = "docs/trackers/ledgers/x/readme.md";
-    const F1: &str = "docs/trackers/ledgers/x/2026-08-01-first-thing.md";
-    const F2: &str = "docs/trackers/ledgers/x/archive/2026-08-02-second-thing.md";
-    const R56: &str = "docs/trackers/ledgers/x/2026-08-03-hit-late-split.md";
-    const F9: &str = "docs/trackers/ledgers/x/2026-08-04-ninth.md";
-    const IC: &str = "docs/trackers/ledgers/x/2026-08-05-cluster-ten.md";
+    const DIR: &str = "docs/boxes/quality/x";
+    const README: &str = "docs/boxes/quality/x/readme.md";
+    const F1: &str = "docs/boxes/quality/x/2026-08-01-first-thing.md";
+    const F2: &str = "docs/boxes/quality/x/2026-08-02-second-thing.md";
+    const R56: &str = "docs/boxes/quality/x/2026-08-03-hit-late-split.md";
+    const F9: &str = "docs/boxes/quality/x/2026-08-04-ninth.md";
+    const IC: &str = "docs/boxes/quality/x/2026-08-05-cluster-ten.md";
 
     /// Lines 1-3 frontmatter; 4-12 preamble and index (row F-1 at 10, row-only F-9 at 11);
     /// F-1 13-17; F-2 18-22; R-56b (a `records_extra` heading) 23-26.
@@ -735,12 +735,12 @@ Body three.
 
     // The bodies apply writes, written out by hand: a check that agrees with them agrees with
     // the bytes, not with a second call of the planner's own function.
-    const F1_BODY: &str = "## F-1 — First thing\n\n**Status:** open\nSee [[x:F-2]].\n\n**Index row:** | F-1 | open | First |";
+    const F1_BODY: &str = "## F-1 — First thing\n\n**Status:** open\nSee [[quality-x:F-2]].\n\n**Index row:** | F-1 | open | First |";
     const F2_BODY: &str = "## F-2 — Second thing\n\n**Status:** fixed\nBody two.";
     const R56_BODY: &str = "## R-56b — Hit: late split\n\n**Status:** open\nBody three.";
     const F9_BODY: &str = "## F-9 — Ninth\n\n**Index row:** | F-9 | open | Ninth |";
-    const IC_BODY: &str = "## IC-10 — Cluster ten\n\nBody ic, see [[x:F-1]].";
-    const README_BODY: &str = "Findings of x.\n\n# X log\n\nPreamble cites [[x:F-2]].\n\n| ID | Status | Title |\n|---|---|---|\n| [[x:F-1]] | open | First |\n| [[x:F-9]] | open | Ninth |";
+    const IC_BODY: &str = "## IC-10 — Cluster ten\n\nBody ic, see [[quality-x:F-1]].";
+    const README_BODY: &str = "Findings of x.\n\n# X log\n\nPreamble cites [[quality-x:F-2]].\n\n| ID | Status | Title |\n|---|---|---|\n| [[quality-x:F-1]] | open | First |\n| [[quality-x:F-9]] | open | Ninth |";
 
     fn today() -> NaiveDate {
         NaiveDate::from_ymd_opt(2026, 11, 16).unwrap()
@@ -824,7 +824,7 @@ Body three.
                 .map(|s| s.to_string())
                 .collect(),
             old_key: "x".into(),
-            new_key: "x".into(),
+            new_key: "quality-x".into(),
             review: Review::default(),
             problems: Vec::new(),
         }
@@ -856,6 +856,10 @@ Body three.
                     "2026-08-02",
                     Some("2026-09-01"),
                     F2_BODY,
+                )
+                .replace(
+                    "closed: 2026-09-01\n",
+                    "closed: 2026-09-01\narchived: 2026-11-16\n",
                 ),
             ),
             (
@@ -924,7 +928,6 @@ Body three.
     /// misreads a correct collection (a token regex without the `R-56b` suffix, a Whole entry's
     /// `IC-10` heading taken as extra, a CRLF or blank-line difference taken as a body change).
     #[test]
-    #[ignore = "needs Task 11 (codescout trackers writes into docs/boxes/)"]
     fn a_faithful_collection_passes() {
         let r = run(&fx());
         assert_eq!(r.blocking, vec![], "{:#?}", r.blocking);
@@ -937,7 +940,6 @@ Body three.
     /// review (here empty of them), lists a key twice when the plan's review has it too, or
     /// blocks on a dropped key.
     #[test]
-    #[ignore = "needs Task 11 (codescout trackers writes into docs/boxes/)"]
     fn dropped_frontmatter_keys_come_from_the_source_at_head() {
         let mut f = fx();
         let source = f.sources[X].replace("title: X log\n", "owners: [marius]\n");
@@ -955,7 +957,6 @@ Body three.
     /// Follow-up to final review C1: a plan that lacks a source's `status` and `title` keys (the
     /// planner reads none of them) must not hide them. Breaks if the check skips those two keys.
     #[test]
-    #[ignore = "needs Task 11 (codescout trackers writes into docs/boxes/)"]
     fn a_source_status_and_title_missing_from_the_plan_are_added_to_review() {
         let mut f = fx();
         let source = f.sources[X].replace(
@@ -979,10 +980,9 @@ Body three.
     /// faulty text and the disk holds it too: only a body recomputed from the source finds it.
     /// Breaks if the body item compares with `plan.writes`, or is skipped.
     #[test]
-    #[ignore = "needs Task 11 (codescout trackers writes into docs/boxes/)"]
     fn a_plan_whose_write_lacks_a_line_fails_check() {
         let mut f = fx();
-        set_body(&mut f, F1, "See [[x:F-2]].\n", "");
+        set_body(&mut f, F1, "See [[quality-x:F-2]].\n", "");
         f.plan.writes.insert(F1.into(), f.files[F1].clone());
         let r = run(&f);
         assert_eq!(
@@ -999,11 +999,10 @@ Body three.
     /// itself, sees lines 16-17 with no owner. Breaks if the partition item uses the plan's
     /// own idea of the line count, or is skipped.
     #[test]
-    #[ignore = "needs Task 11 (codescout trackers writes into docs/boxes/)"]
     fn a_plan_with_a_gap_in_its_ranges_fails_the_partition() {
         let mut f = fx();
         range_of(&mut f.plan, F1).lines = 13..=15;
-        set_body(&mut f, F1, "See [[x:F-2]].\n", "");
+        set_body(&mut f, F1, "See [[quality-x:F-2]].\n", "");
         let r = run(&f);
         assert_eq!(
             r.blocking,
@@ -1017,7 +1016,6 @@ Body three.
     /// (c) A disk mutant: a line deleted from an entry apply wrote correctly. Breaks if the
     /// body item does not re-read each entry from disk.
     #[test]
-    #[ignore = "needs Task 11 (codescout trackers writes into docs/boxes/)"]
     fn a_line_deleted_from_a_written_entry_fails_check() {
         let mut f = fx();
         set_body(&mut f, F2, "**Status:** fixed\n", "");
@@ -1034,7 +1032,6 @@ Body three.
     /// (d) An entry file the plan does not write, with a token no source defines. Breaks if the
     /// token item reads only the planned entries instead of every collection file.
     #[test]
-    #[ignore = "needs Task 11 (codescout trackers writes into docs/boxes/)"]
     fn an_extra_entry_file_fails_tokens() {
         let mut f = fx();
         let extra = format!("{DIR}/2026-08-06-third.md");
@@ -1062,7 +1059,6 @@ Body three.
     /// plan allows, at a path it does not write): both are extra files. Breaks if a file the
     /// plan does not write passes because its heading is allowed or absent.
     #[test]
-    #[ignore = "needs Task 11 (codescout trackers writes into docs/boxes/)"]
     fn a_file_the_plan_does_not_write_is_blocking_whatever_its_heading() {
         let mut f = fx();
         let plain = format!("{DIR}/2026-08-07-notes.md");
@@ -1105,10 +1101,9 @@ Body three.
     /// (f) The readme lacks the preamble line of the section at line 4. Breaks if the readme
     /// item is skipped or tests a part with `contains` of a fragment.
     #[test]
-    #[ignore = "needs Task 11 (codescout trackers writes into docs/boxes/)"]
     fn a_readme_section_missing_from_the_readme_fails() {
         let mut f = fx();
-        set_body(&mut f, README, "Preamble cites [[x:F-2]].\n\n", "");
+        set_body(&mut f, README, "Preamble cites [[quality-x:F-2]].\n\n", "");
         let r = run(&f);
         assert_eq!(
             r.blocking,
@@ -1119,25 +1114,19 @@ Body three.
         );
     }
 
-    /// (g) The planner placed the terminal F-2 in the live folder, and apply wrote it there.
-    /// The body and token items agree; only placement fails. The lifecycle check's
-    /// `terminal_in_live_dir` is time-based and goes to review. Breaks if placement is
-    /// skipped, or read from the plan instead of the entry's own frontmatter and path.
+    /// (g) The terminal F-2 was written with no `archived:` line. The body and token items agree;
+    /// only placement fails. The lifecycle check's `terminal_in_live_dir` is time-based and goes to
+    /// review. Breaks if placement is skipped, or read from the plan instead of the entry's own
+    /// frontmatter.
     #[test]
-    #[ignore = "needs Task 11 (codescout trackers writes into docs/boxes/)"]
-    fn a_terminal_entry_moved_live_fails_placement() {
+    fn a_terminal_entry_without_archived_fails_placement() {
         let mut f = fx();
-        let live = format!("{DIR}/2026-08-02-second-thing.md");
-        let text = f.files.remove(F2).unwrap();
-        f.files.insert(live.clone(), text);
-        if let Owner::Record { entry, .. } = &mut range_of(&mut f.plan, F2).owner {
-            *entry = live.clone();
-        }
+        set_body(&mut f, F2, "archived: 2026-11-16\n", "");
         let r = run(&f);
         assert_eq!(
             r.blocking,
             vec![CheckFinding::Placement {
-                entry: live,
+                entry: F2.into(),
                 terminal: true
             }]
         );
@@ -1151,21 +1140,20 @@ Body three.
         );
     }
 
-    /// A non-terminal entry in `archive/` is a placement finding too.
+    /// A non-terminal entry with an `archived:` line is a placement finding too.
     #[test]
-    #[ignore = "needs Task 11 (codescout trackers writes into docs/boxes/)"]
-    fn an_open_entry_in_archive_fails_placement() {
+    fn an_open_entry_with_archived_fails_placement() {
         let mut f = fx();
-        let archived = format!("{DIR}/archive/2026-08-01-first-thing.md");
-        let text = f.files.remove(F1).unwrap();
-        f.files.insert(archived.clone(), text);
-        if let Owner::Record { entry, .. } = &mut range_of(&mut f.plan, F1).owner {
-            *entry = archived.clone();
-        }
+        set_body(
+            &mut f,
+            F1,
+            "created: 2026-08-01\n",
+            "created: 2026-08-01\narchived: 2026-11-16\n",
+        );
         let r = run(&f);
         assert!(
             r.blocking.contains(&CheckFinding::Placement {
-                entry: archived,
+                entry: F1.into(),
                 terminal: false
             }),
             "{:#?}",
@@ -1173,18 +1161,17 @@ Body three.
         );
     }
 
-    /// (h) The key changed from `old-x` to `x`, and a note still cites `[[old-x:F-1]]` and
+    /// (h) The key changed from `old-x` to `quality-x`, and a note still cites `[[old-x:F-1]]` and
     /// `[[old-x]]` on line 3. A citation of the new key, one qualified by another repo, and one
     /// in a code span are not old-key citations. Breaks if the old-key item is skipped, reads
     /// only the collection, or counts repo-qualified citations.
     #[test]
-    #[ignore = "needs Task 11 (codescout trackers writes into docs/boxes/)"]
     fn an_old_key_citation_left_in_another_file_fails() {
         let mut f = fx();
         f.plan.old_key = "old-x".into();
         f.repo_md.insert(
             "docs/notes.md".into(),
-            "# Notes\n\nSee [[old-x:F-1]] and [[old-x]].\nAlso [[x:F-1]], [[other/old-x:F-1]] and `[[old-x:F-2]]`.\n".into(),
+            "# Notes\n\nSee [[old-x:F-1]] and [[old-x]].\nAlso [[quality-x:F-1]], [[other/old-x:F-1]] and `[[old-x:F-2]]`.\n".into(),
         );
         let r = run(&f);
         let at = |line| CheckFinding::OldKeyCitation {
@@ -1194,22 +1181,21 @@ Body three.
         assert_eq!(r.blocking, vec![at(3), at(3)]);
     }
 
-    /// When the key does not change, the working tree is not searched for old-key citations
-    /// (the old key is the new key, and every citation of it resolves).
+    /// When the key does not change (a source `quality-x.md` moved to `quality/x`, whose readme key
+    /// is `quality-x`), the working tree is not searched for old-key citations: every citation of
+    /// the old key resolves. Breaks if the item runs when the two keys are equal.
     #[test]
-    #[ignore = "needs Task 11 (codescout trackers writes into docs/boxes/)"]
     fn an_unchanged_key_cites_nothing_old() {
         let mut f = fx();
+        f.plan.old_key = "quality-x".into();
         f.repo_md
-            .insert("docs/notes.md".into(), "See [[x:F-1]].\n".into());
+            .insert("docs/notes.md".into(), "See [[quality-x:F-1]].\n".into());
         assert_eq!(run(&f).blocking, vec![]);
     }
 
-    /// (i, unit half) A hot view that does not render is blocking. The CLI half, with the same
-    /// key under `ledgers/` and `streams/`, is in `cli/trackers/tests.rs`. Breaks if the hot
-    /// item ignores `hot`.
+    /// (i, unit half) A hot view that does not render is blocking. The CLI half is in
+    /// `cli/trackers/tests.rs`. Breaks if the hot item ignores `hot`.
     #[test]
-    #[ignore = "needs Task 11 (codescout trackers writes into docs/boxes/)"]
     fn a_hot_view_that_does_not_render_is_blocking() {
         let mut f = fx();
         f.hot = Some(Err("the key x names 2 collections".into()));
@@ -1226,7 +1212,6 @@ Body three.
     /// (j) A CRLF source at HEAD checks like the LF one against the LF entries apply wrote.
     /// Breaks if a `\r` reaches the line count, a body line or a row compare.
     #[test]
-    #[ignore = "needs Task 11 (codescout trackers writes into docs/boxes/)"]
     fn a_crlf_source_passes() {
         let mut f = fx();
         for text in f.sources.values_mut() {
@@ -1240,7 +1225,6 @@ Body three.
     /// `review_every: 7d` the ledger is quiet: that is review, and the check stays clean.
     /// Breaks if a time-based finding is put in `blocking`.
     #[test]
-    #[ignore = "needs Task 11 (codescout trackers writes into docs/boxes/)"]
     fn time_based_findings_are_review_not_blocking() {
         let mut f = fx();
         f.files.insert(
@@ -1262,7 +1246,6 @@ Body three.
     /// allowed tokens leave out the heading token of a planned Whole entry (the baseline
     /// fails), or allow every heading.
     #[test]
-    #[ignore = "needs Task 11 (codescout trackers writes into docs/boxes/)"]
     fn a_whole_entry_with_a_token_shaped_heading_passes() {
         let r = run(&fx());
         assert!(
@@ -1290,7 +1273,6 @@ Body three.
     /// Date order is read from each entry's frontmatter on disk. Breaks if the date item is
     /// skipped.
     #[test]
-    #[ignore = "needs Task 11 (codescout trackers writes into docs/boxes/)"]
     fn a_status_since_before_created_fails_date_order() {
         let mut f = fx();
         set_body(
@@ -1311,7 +1293,6 @@ Body three.
 
     /// A date after today is a date-order finding.
     #[test]
-    #[ignore = "needs Task 11 (codescout trackers writes into docs/boxes/)"]
     fn a_created_date_after_today_fails_date_order() {
         let mut f = fx();
         set_body(&mut f, R56, "2026-08-03", "2026-12-03");
@@ -1329,7 +1310,6 @@ Body three.
     /// An entry with an undeclared status gives an `entry_invalid` lifecycle finding. Breaks if
     /// the lifecycle item is skipped or puts `entry_invalid` in review.
     #[test]
-    #[ignore = "needs Task 11 (codescout trackers writes into docs/boxes/)"]
     fn an_entry_with_an_undeclared_status_fails_the_lifecycle_item() {
         let mut f = fx();
         set_body(&mut f, R56, "status: open", "status: weird");
@@ -1362,7 +1342,6 @@ Body three.
     /// A retired sidecar and a source still on disk. Breaks if the item is skipped, or tells
     /// a source from a sidecar wrongly.
     #[test]
-    #[ignore = "needs Task 11 (codescout trackers writes into docs/boxes/)"]
     fn a_retired_sidecar_or_a_source_left_on_disk_fails() {
         let mut f = fx();
         f.present = [SIDECAR, X].iter().map(|s| s.to_string()).collect();
@@ -1380,7 +1359,6 @@ Body three.
     /// row. Breaks if the row text and the synthesised heading are not checked against the
     /// source at HEAD.
     #[test]
-    #[ignore = "needs Task 11 (codescout trackers writes into docs/boxes/)"]
     fn a_plan_row_or_heading_that_is_not_the_source_fails() {
         let mut f = fx();
         if let Owner::Record { row, .. } = &mut range_of(&mut f.plan, F1).owner {
@@ -1403,11 +1381,15 @@ Body three.
     /// A shortened entry is not compared and is listed. Breaks if `plan.shortened` is ignored
     /// (a body finding) or not reported.
     #[test]
-    #[ignore = "needs Task 11 (codescout trackers writes into docs/boxes/)"]
     fn a_shortened_entry_is_listed_not_compared() {
         let mut f = fx();
         f.plan.shortened.insert(F1.into());
-        set_body(&mut f, F1, "**Status:** open\nSee [[x:F-2]].\n", "Short.\n");
+        set_body(
+            &mut f,
+            F1,
+            "**Status:** open\nSee [[quality-x:F-2]].\n",
+            "Short.\n",
+        );
         let r = run(&f);
         assert_eq!(r.blocking, vec![]);
         assert_eq!(r.shortened, vec![F1.to_string()]);
@@ -1416,7 +1398,6 @@ Body three.
     /// A planned entry that is not on disk. Breaks if a missing entry is skipped by the body
     /// item.
     #[test]
-    #[ignore = "needs Task 11 (codescout trackers writes into docs/boxes/)"]
     fn a_missing_entry_fails() {
         let mut f = fx();
         f.files.remove(F1);
@@ -1434,7 +1415,6 @@ Body three.
     /// not extra; the same file changed on disk is. Breaks if existing mode flags every older
     /// entry, or lets a changed one pass.
     #[test]
-    #[ignore = "needs Task 11 (codescout trackers writes into docs/boxes/)"]
     fn an_older_entry_of_an_existing_collection_is_not_extra() {
         let mut f = fx();
         f.plan.readme_path = None;
@@ -1471,7 +1451,6 @@ Body three.
 
     /// A plan with a problem is blocking.
     #[test]
-    #[ignore = "needs Task 11 (codescout trackers writes into docs/boxes/)"]
     fn a_plan_problem_is_blocking() {
         let mut f = fx();
         f.plan.problems.push("token F-1 is defined twice".into());

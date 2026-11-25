@@ -11,9 +11,10 @@ use crate::librarian::tracker_migration::mapping::{
 use crate::librarian::tracker_migration::records::partition_problems;
 
 const X: &str = "docs/trackers/x.md";
-const F1_PATH: &str = "docs/trackers/ledgers/x/2026-08-01-first-thing.md";
-const F2_PATH: &str = "docs/trackers/ledgers/x/archive/2026-08-02-second-thing.md";
-const README: &str = "docs/trackers/ledgers/x/readme.md";
+const F1_PATH: &str = "docs/boxes/quality/x/2026-08-01-first-thing.md";
+const F2_PATH: &str = "docs/boxes/quality/x/2026-08-02-second-thing.md";
+const README: &str = "docs/boxes/quality/x/readme.md";
+const BOX_README: &str = "docs/boxes/quality/readme.md";
 const F1_ROW: &str = "| F-1 | open | First, see F-2 | 2026-08-01 |";
 const F2_ROW: &str = "| F-2 | fixed | Second | 2026-08-02 |";
 
@@ -46,10 +47,10 @@ Body two.
 
 /// Lines 13-17 rewritten (`F-2` defined; the link text is left), blank line 17 dropped
 /// before the row line, and the row verbatim.
-const F1_BODY: &str = "## F-1 — First thing\n\n**Status:** open\nSee [[x:F-2]] and [F-2](x.md).\n\n**Index row:** | F-1 | open | First, see F-2 | 2026-08-01 |";
+const F1_BODY: &str = "## F-1 — First thing\n\n**Status:** open\nSee [[quality-x:F-2]] and [F-2](x.md).\n\n**Index row:** | F-1 | open | First, see F-2 | 2026-08-01 |";
 const F2_BODY: &str = "## F-2 — Second thing\n\n**Status:** fixed\n**Closed:** 2026-09-01\nBody two.\n\n**Index row:** | F-2 | fixed | Second | 2026-08-02 |";
 /// `readme_body`, then lines 4-12 rewritten: prose and table cells alike.
-const README_BODY: &str = "Findings of x.\n\n# X log\n\nPreamble cites [[x:F-2]].\n\n| ID | Status | Title | Opened |\n|---|---|---|---|\n| [[x:F-1]] | open | First, see [[x:F-2]] | 2026-08-01 |\n| [[x:F-2]] | fixed | Second | 2026-08-02 |";
+const README_BODY: &str = "Findings of x.\n\n# X log\n\nPreamble cites [[quality-x:F-2]].\n\n| ID | Status | Title | Opened |\n|---|---|---|---|\n| [[quality-x:F-1]] | open | First, see [[quality-x:F-2]] | 2026-08-01 |\n| [[quality-x:F-2]] | fixed | Second | 2026-08-02 |";
 
 const BASE: &str = r#"
 readme_body = "Findings of x."
@@ -62,7 +63,8 @@ path = "docs/trackers/x.md"
 kind = "file"
 
 [target]
-lifecycle = "ledgers"
+box = "quality"
+lifetime = "ledger"
 
 [schema]
 entry_kinds = ["finding"]
@@ -162,8 +164,125 @@ fn keys(p: &MigrationPlan) -> Vec<&str> {
     p.writes.keys().map(String::as_str).collect()
 }
 
+/// A mapping names a box and a lifetime: the collection goes to `docs/boxes/<box>/<stem>`, its
+/// readme says the lifetime, its key (and so the key every rewritten citation takes) is the readme
+/// key `<box>-<collection>`, and the readme of the missing box is planned. Breaks if the folder,
+/// the lifetime line, the key or the box readme is the old layout's or missing.
 #[test]
-#[ignore = "needs Task 11 (codescout trackers writes into docs/boxes/)"]
+fn a_mapping_targets_a_box_and_a_lifetime() {
+    let p = plan(&mapping(), TRACKER);
+    no_problems(&p);
+    assert_eq!(p.target_dir, "docs/boxes/quality/x");
+    assert_eq!(p.readme_path.as_deref(), Some(README));
+    assert_eq!(fm(&p.writes[README]).extra["lifetime"], json!("ledger"));
+    assert!(!fm(&p.writes[README]).extra.contains_key("ended"));
+    assert_eq!((p.old_key.as_str(), p.new_key.as_str()), ("x", "quality-x"));
+    assert_eq!(
+        p.writes[BOX_README],
+        "---\nkind: box\ntitle: Quality\n---\n\n# Quality\n"
+    );
+}
+
+/// `ended = true` on a stream writes `ended: <today>` into the readme. An ended stream holds only
+/// terminal entries (`box end` ends a stream only then), so the open F-1 is refused with the keys
+/// that settle it and its entry is not planned, while the terminal F-2 is (review I2, scenario
+/// F). Breaks if the line is not written or carries another date, or if an open record is planned
+/// into an ended stream (apply would write it and delete the source).
+#[test]
+fn ended_writes_the_ended_line() {
+    let p = plan(&ended_stream(), TRACKER);
+    assert_eq!(
+        p.problems,
+        vec!["F-1: target.ended is true, and the status \"open\" is not terminal. Map it to a terminal status in status_map, or set overrides.F-1.status."]
+    );
+    let readme = fm(&p.writes[README]);
+    assert_eq!(readme.extra["lifetime"], json!("stream"));
+    assert_eq!(readme.extra["ended"], json!("2026-11-16"));
+    assert_eq!(keys(&p), vec![BOX_README, F2_PATH, README]);
+}
+
+/// `target.collection` names the collection; without it the collection takes the stem of the
+/// first source. Breaks if the name is ignored, or the default is not the stem.
+#[test]
+fn the_collection_is_the_stem_unless_the_mapping_names_it() {
+    let text = BASE.replace(
+        "lifetime = \"ledger\"",
+        "lifetime = \"ledger\"\ncollection = \"findings\"",
+    );
+    let p = plan(&parse_mapping(&text).unwrap(), TRACKER);
+    no_problems(&p);
+    assert_eq!(p.target_dir, "docs/boxes/quality/findings");
+    assert_eq!(p.new_key, "quality-findings");
+    assert!(p
+        .writes
+        .contains_key("docs/boxes/quality/findings/2026-08-01-first-thing.md"));
+    assert!(body(&p.writes["docs/boxes/quality/findings/readme.md"])
+        .contains("Preamble cites [[quality-findings:F-2]]."));
+}
+
+/// `target_address` is the one rule for the target folder: the plan's folder and readme key are
+/// its address, for the default collection name and for a named one. Breaks if the planner builds
+/// the folder another way than the CLI (which loads `target_address(..).dir()` in existing mode
+/// and for check).
+#[test]
+fn target_address_is_the_folder_of_the_plan() {
+    let named = parse_mapping(&BASE.replace(
+        "lifetime = \"ledger\"",
+        "lifetime = \"ledger\"\ncollection = \"findings\"",
+    ))
+    .unwrap();
+    for m in [mapping(), named] {
+        let p = plan(&m, TRACKER);
+        let address = target_address(&m, &m.old_key());
+        assert_eq!(p.target_dir, address.dir());
+        assert_eq!(p.new_key, address.readme_key().as_str());
+        assert_eq!(p.old_key, m.old_key());
+    }
+}
+
+/// The box readme is planned only when the box has none: a readme at `docs/boxes/<box>/readme.md`
+/// (its key is the box key) stops it. Breaks if an existing box readme is overwritten.
+#[test]
+fn the_box_readme_is_planned_only_when_the_box_is_missing() {
+    let keys_held = BTreeMap::from([("quality".to_string(), set(&[BOX_README]))]);
+    let p = plan_with(
+        &mapping(),
+        vec![source(X, TRACKER)],
+        &BTreeMap::new(),
+        &keys_held,
+        None,
+    );
+    no_problems(&p);
+    assert!(!p.writes.contains_key(BOX_README), "{:?}", keys(&p));
+    assert!(p.writes.contains_key(README));
+}
+
+/// The readme key `<box>-<collection>` and, for a box the plan makes, the box key must be free:
+/// a document elsewhere that holds one is a problem that names it and the target key to change.
+/// Breaks if a clash is planned over in silence.
+#[test]
+fn a_readme_key_held_elsewhere_is_a_problem() {
+    let keys_held = BTreeMap::from([
+        ("quality-x".to_string(), set(&["docs/notes/quality-x.md"])),
+        ("quality".to_string(), set(&["docs/notes/quality.md"])),
+    ]);
+    let p = plan_with(
+        &mapping(),
+        vec![source(X, TRACKER)],
+        &BTreeMap::new(),
+        &keys_held,
+        None,
+    );
+    assert_eq!(
+        p.problems,
+        vec![
+            "the collection readme key quality-x is already used by docs/notes/quality-x.md. Set target.collection or target.box.",
+            "the box key quality is already used by docs/notes/quality.md. Set target.box.",
+        ]
+    );
+}
+
+#[test]
 fn a_migrated_entry_carries_no_log() {
     let p = plan(&mapping(), TRACKER);
     no_problems(&p);
@@ -208,13 +327,12 @@ fn no_override() -> Override {
 /// Breaks if the readme or an entry is not written, a body loses the rewrite or the row line,
 /// the source or the sidecar is not deleted, or the review lists change.
 #[test]
-#[ignore = "needs Task 11 (codescout trackers writes into docs/boxes/)"]
 fn a_two_record_tracker_plans_two_entries_and_a_readme() {
     let p = plan(&mapping(), TRACKER);
     no_problems(&p);
-    assert_eq!(p.target_dir, "docs/trackers/ledgers/x");
+    assert_eq!(p.target_dir, "docs/boxes/quality/x");
     assert_eq!(p.readme_path.as_deref(), Some(README));
-    assert_eq!(keys(&p), vec![F1_PATH, F2_PATH, README]);
+    assert_eq!(keys(&p), vec![BOX_README, F1_PATH, F2_PATH, README]);
     assert_eq!(body(&p.writes[F1_PATH]), F1_BODY);
     assert_eq!(body(&p.writes[F2_PATH]), F2_BODY);
     assert_eq!(body(&p.writes[README]), README_BODY);
@@ -226,7 +344,7 @@ fn a_two_record_tracker_plans_two_entries_and_a_readme() {
     // TRACKER declares no sidecar, so only the source goes.
     assert_eq!(p.deletes, set(&[X]));
     assert_eq!(p.defined, set(&["F-1", "F-2"]));
-    assert_eq!((p.old_key.as_str(), p.new_key.as_str()), ("x", "x"));
+    assert_eq!((p.old_key.as_str(), p.new_key.as_str()), ("x", "quality-x"));
     assert_eq!(
         p.review.derived_dates,
         vec!["F-1: status_since", "F-2: status_since"]
@@ -238,29 +356,48 @@ fn a_two_record_tracker_plans_two_entries_and_a_readme() {
     assert!(p.review.no_row.is_empty() && p.review.row_only.is_empty());
 }
 
-/// Breaks if a terminal entry stays live, or loses its closed date.
+/// A terminal record is archived where it stands: flat in the collection folder, with
+/// `archived: <today>` in its frontmatter; a live record has no such line. Breaks if a terminal
+/// entry goes to an `archive/` folder (no place below a collection), loses its closed date, or a
+/// live entry is archived.
 #[test]
-#[ignore = "needs Task 11 (codescout trackers writes into docs/boxes/)"]
-fn a_terminal_record_goes_to_archive() {
+fn a_terminal_record_is_archived_where_it_stands() {
     let p = plan(&mapping(), TRACKER);
     no_problems(&p);
     let f2 = fm(&p.writes[F2_PATH]);
     assert_eq!(f2.status.as_deref(), Some("fixed"));
     assert_eq!(f2.extra["closed"], json!("2026-09-01"));
     assert_eq!(f2.extra["created"], json!("2026-08-02"));
-    assert!(!p
-        .writes
-        .contains_key("docs/trackers/ledgers/x/2026-08-02-second-thing.md"));
-    assert!(!fm(&p.writes[F1_PATH]).extra.contains_key("closed"));
+    assert_eq!(f2.extra["archived"], json!("2026-11-16"));
+    assert!(
+        p.writes.keys().all(|k| !k.contains("/archive/")),
+        "{:?}",
+        keys(&p)
+    );
+    let f1 = fm(&p.writes[F1_PATH]);
+    assert!(!f1.extra.contains_key("closed") && !f1.extra.contains_key("archived"));
 }
 
-/// Breaks if `archived` is ignored, or a terminal entry gets a second `archive/` level.
+/// `ended = true` on a stream, BASE made a stream.
+fn ended_stream() -> Mapping {
+    let text = BASE
+        .replace(
+            "lifetime = \"ledger\"",
+            "lifetime = \"stream\"\nended = true",
+        )
+        .replace(
+            "hot_cap = 10",
+            "exit_when = \"every finding is settled\"\nhot_cap = 10",
+        );
+    parse_mapping(&text).expect("an ended stream parses")
+}
+
+/// An ended stream whose records are all terminal: every entry sits flat in the collection folder
+/// with an `archived:` line, and the readme says `ended:`. Breaks if an ended stream goes to
+/// another folder, or a terminal record of it is refused.
 #[test]
-#[ignore = "needs Task 11 (codescout trackers writes into docs/boxes/)"]
-fn an_archived_target_puts_everything_under_lifecycle_archive() {
-    let mut m = mapping();
-    m.target.archived = true;
-    // An archived collection holds only terminal entries (final review I2).
+fn an_ended_stream_keeps_its_entries_in_its_folder() {
+    let mut m = ended_stream();
     m.overrides.insert(
         "F-1".into(),
         Override {
@@ -270,41 +407,12 @@ fn an_archived_target_puts_everything_under_lifecycle_archive() {
     );
     let p = plan(&m, TRACKER);
     no_problems(&p);
-    assert_eq!(p.target_dir, "docs/trackers/ledgers/archive/x");
-    assert_eq!(
-        keys(&p),
-        vec![
-            "docs/trackers/ledgers/archive/x/2026-08-01-first-thing.md",
-            "docs/trackers/ledgers/archive/x/2026-08-02-second-thing.md",
-            "docs/trackers/ledgers/archive/x/readme.md",
-        ]
-    );
-}
-
-/// Final review I2 (scenario F): an archived collection holds only terminal entries, so a
-/// record whose status is not terminal is a problem that names the mapping keys that settle
-/// it, and its entry is not planned. Breaks if the planner places it in the archived folder
-/// (apply would write an invalid collection and delete the source), or if a terminal record of
-/// the same run is refused.
-#[test]
-#[ignore = "needs Task 11 (codescout trackers writes into docs/boxes/)"]
-fn an_archived_target_refuses_a_record_that_is_not_terminal() {
-    let mut m = mapping();
-    m.target.archived = true;
-    let p = plan(&m, TRACKER);
-    assert_eq!(
-        p.problems,
-        vec![
-            "F-1: target.archived is true, and the status \"open\" is not terminal. Map it to a terminal status in status_map, or set overrides.F-1.status."
-        ]
-    );
-    assert_eq!(
-        keys(&p),
-        vec![
-            "docs/trackers/ledgers/archive/x/2026-08-02-second-thing.md",
-            "docs/trackers/ledgers/archive/x/readme.md",
-        ]
-    );
+    assert_eq!(p.target_dir, "docs/boxes/quality/x");
+    assert_eq!(keys(&p), vec![BOX_README, F1_PATH, F2_PATH, README]);
+    for path in [F1_PATH, F2_PATH] {
+        assert_eq!(fm(&p.writes[path]).extra["archived"], json!("2026-11-16"));
+    }
+    assert_eq!(fm(&p.writes[README]).extra["ended"], json!("2026-11-16"));
 }
 
 /// Breaks if a raw status that `status_map` lacks gets a default status.
@@ -323,7 +431,6 @@ fn an_unmapped_status_is_a_problem() {
 /// `### F-1a — Sub` (line 17) is token-shaped and inside F-1. Breaks if the planner plans a
 /// possible record that nothing settled, or refuses one that `possibles_inside` settled.
 #[test]
-#[ignore = "needs Task 11 (codescout trackers writes into docs/boxes/)"]
 fn an_unsettled_possible_record_is_a_problem() {
     let text = TRACKER.replace(
         "See F-2 and [F-2](x.md).\n",
@@ -348,7 +455,6 @@ fn an_unsettled_possible_record_is_a_problem() {
 /// Row F-3 (line 12) has no heading. Breaks if the row-only record is lost, gets a range that
 /// owns source lines, or its body is not the synthesised heading plus the row line.
 #[test]
-#[ignore = "needs Task 11 (codescout trackers writes into docs/boxes/)"]
 fn a_row_only_record_gets_a_synthesised_heading() {
     let row3 = "| F-3 | open | Third | 2026-08-03 |";
     let text = TRACKER.replace(&format!("{F2_ROW}\n"), &format!("{F2_ROW}\n{row3}\n"));
@@ -358,13 +464,13 @@ fn a_row_only_record_gets_a_synthesised_heading() {
     let p = plan(&m, &text);
     no_problems(&p);
     let want = format!("## F-3 — Third\n\n**Index row:** {row3}");
-    let path = "docs/trackers/ledgers/x/2026-08-03-third.md";
+    let path = "docs/boxes/quality/x/2026-08-03-third.md";
     assert_eq!(body(&p.writes[path]), want);
     assert_eq!(fm(&p.writes[path]).title.as_deref(), Some("Third"));
     let r = range_of(&p, "F-3");
     assert_eq!(r.source, X);
     assert!(r.lines.is_empty(), "{:?}", r.lines);
-    assert_eq!(expected_body(&text, r, &p.defined, "x", "x"), want);
+    assert_eq!(expected_body(&text, r, &p.defined, "x", "quality-x"), want);
     assert_eq!(p.review.row_only, vec!["F-3"]);
     assert!(p.defined.contains("F-3"));
     assert_eq!(range_of(&p, "F-1").lines, 14..=18);
@@ -377,9 +483,12 @@ fn the_index_row_line_is_verbatim_and_not_rewritten() {
     let p = plan(&mapping(), TRACKER);
     let b = body(&p.writes[F1_PATH]);
     assert!(b.ends_with(&format!("\n\n**Index row:** {F1_ROW}")), "{b}");
-    assert!(b.contains("See [[x:F-2]] and"), "{b}");
+    assert!(b.contains("See [[quality-x:F-2]] and"), "{b}");
     let r = range_of(&p, "F-1");
-    assert_eq!(expected_body(TRACKER, r, &p.defined, "x", "x"), F1_BODY);
+    assert_eq!(
+        expected_body(TRACKER, r, &p.defined, "x", "quality-x"),
+        F1_BODY
+    );
     let mut no_row = r.clone();
     no_row.owner = Owner::Record {
         entry: F1_PATH.into(),
@@ -388,15 +497,14 @@ fn the_index_row_line_is_verbatim_and_not_rewritten() {
         row: None,
     };
     assert_eq!(
-        expected_body(TRACKER, &no_row, &p.defined, "x", "x"),
-        "## F-1 — First thing\n\n**Status:** open\nSee [[x:F-2]] and [F-2](x.md).\n"
+        expected_body(TRACKER, &no_row, &p.defined, "x", "quality-x"),
+        "## F-1 — First thing\n\n**Status:** open\nSee [[quality-x:F-2]] and [F-2](x.md).\n"
     );
 }
 
 /// Breaks if a mapped column is not written, a value its enum refuses is accepted, or a
 /// column that names an undeclared field passes.
 #[test]
-#[ignore = "needs Task 11 (codescout trackers writes into docs/boxes/)"]
 fn columns_become_declared_fields() {
     let text = BASE.replace(
             "[schema.statuses]",
@@ -431,7 +539,6 @@ fn columns_become_declared_fields() {
 
 /// Breaks if a `shorten` record keeps its source body, or is not listed in `shortened`.
 #[test]
-#[ignore = "needs Task 11 (codescout trackers writes into docs/boxes/)"]
 fn a_shortened_record_is_listed() {
     let mut m = mapping();
     m.shorten.insert("F-1".into(), "Short.".into());
@@ -445,7 +552,6 @@ fn a_shortened_record_is_listed() {
 /// Breaks if a key that another file holds is not refused, if the message does not name both
 /// and the `slug` override, or if the override does not settle it.
 #[test]
-#[ignore = "needs Task 11 (codescout trackers writes into docs/boxes/)"]
 fn a_key_collision_names_the_slug_override() {
     let mut m = mapping();
     let held = BTreeMap::from([(
@@ -462,7 +568,7 @@ fn a_key_collision_names_the_slug_override() {
     no_problems(&p);
     assert!(p
         .writes
-        .contains_key("docs/trackers/ledgers/x/2026-08-01-first-alt.md"));
+        .contains_key("docs/boxes/quality/x/2026-08-01-first-alt.md"));
 }
 
 /// Breaks if a title with no ASCII letter or digit panics, passes, or names no override.
@@ -479,35 +585,39 @@ fn an_unsluggable_title_is_refused_not_a_panic() {
     m.overrides.insert("R-1".into(), slug_override("r-one"));
     let p = plan(&m, text);
     no_problems(&p);
-    let path = "docs/trackers/ledgers/x/2026-08-10-r-one.md";
+    let path = "docs/boxes/quality/x/2026-08-10-r-one.md";
     assert_eq!(fm(&p.writes[path]).title.as_deref(), Some("日本語"));
 }
 
 /// The key space of a re-run holds the entries and the readme of the first run. Breaks if a
 /// path that the plan writes, or a source it deletes, counts as a collision.
 #[test]
-#[ignore = "needs Task 11 (codescout trackers writes into docs/boxes/)"]
 fn a_rerun_does_not_collide_with_its_own_untracked_entries() {
     let m = mapping();
     let mut held = BTreeMap::from([
         ("2026-08-01-first-thing".to_string(), set(&[F1_PATH])),
         ("2026-08-02-second-thing".to_string(), set(&[F2_PATH])),
-        ("x".to_string(), set(&[X, README])),
+        ("x".to_string(), set(&[X])),
+        ("quality-x".to_string(), set(&[README])),
+        ("quality".to_string(), set(&[BOX_README])),
     ]);
     let p = plan_with(&m, vec![source(X, TRACKER)], &BTreeMap::new(), &held, None);
     no_problems(&p);
-    held.insert("x".into(), set(&[X, "docs/trackers/streams/x/readme.md"]));
+    held.insert(
+        "quality-x".into(),
+        set(&[README, "docs/boxes/other/quality-x.md"]),
+    );
     let p = plan_with(&m, vec![source(X, TRACKER)], &BTreeMap::new(), &held, None);
     assert_eq!(
             p.problems,
-            vec!["the collection key x is already used by docs/trackers/streams/x/readme.md. Set target.key."]
+            vec!["the collection readme key quality-x is already used by docs/boxes/other/quality-x.md. Set target.collection or target.box."]
         );
 }
 
-/// Breaks if another file's bare token is rewritten (a non-empty token set), if its old-key
-/// citation is left, if an unchanged file is written, or if a kept key rewrites anything.
+/// The key changes from the source stem to the readme key `<box>-<collection>`. Breaks if another
+/// file's bare token is rewritten (a non-empty token set), if its old-key citation is left, if an
+/// unchanged file is written, or if a named collection does not change the new key.
 #[test]
-#[ignore = "needs Task 11 (codescout trackers writes into docs/boxes/)"]
 fn a_key_change_rewrites_old_key_citations_in_other_files_only() {
     let other = BTreeMap::from([
         (
@@ -519,16 +629,54 @@ fn a_key_change_rewrites_old_key_citations_in_other_files_only() {
     let mut m = mapping();
     let p = plan_with(&m, vec![source(X, TRACKER)], &other, &BTreeMap::new(), None);
     no_problems(&p);
-    assert!(!p.writes.contains_key("docs/notes.md"));
+    assert_eq!(
+        p.writes["docs/notes.md"],
+        "See F-1 and [[quality-x:F-1]].\n"
+    );
+    assert!(!p.writes.contains_key("docs/plain.md"));
 
-    m.target.key = Some("y".into());
+    m.target.collection = Some("y".into());
     let p = plan_with(&m, vec![source(X, TRACKER)], &other, &BTreeMap::new(), None);
     no_problems(&p);
-    assert_eq!((p.old_key.as_str(), p.new_key.as_str()), ("x", "y"));
-    assert_eq!(p.writes["docs/notes.md"], "See F-1 and [[y:F-1]].\n");
+    assert_eq!((p.old_key.as_str(), p.new_key.as_str()), ("x", "quality-y"));
+    assert_eq!(
+        p.writes["docs/notes.md"],
+        "See F-1 and [[quality-y:F-1]].\n"
+    );
     assert!(!p.writes.contains_key("docs/plain.md"));
-    let f1 = &p.writes["docs/trackers/ledgers/y/2026-08-01-first-thing.md"];
-    assert!(body(f1).contains("See [[y:F-2]] and"));
+    let f1 = &p.writes["docs/boxes/quality/y/2026-08-01-first-thing.md"];
+    assert!(body(f1).contains("See [[quality-y:F-2]] and"));
+}
+
+/// A source whose stem is already the readme key (`quality-x.md` into `quality/x`) keeps its key:
+/// nothing outside is rewritten and the bare tokens take that key. Breaks if a key change is
+/// assumed when the two keys are equal.
+#[test]
+fn a_source_named_like_its_readme_key_keeps_its_key() {
+    let path = "docs/trackers/quality-x.md";
+    let text = BASE.replace(X, path).replace(
+        "lifetime = \"ledger\"",
+        "lifetime = \"ledger\"\ncollection = \"x\"",
+    );
+    let m = parse_mapping(&text).unwrap();
+    let other = BTreeMap::from([(
+        "docs/notes.md".to_string(),
+        "[[quality-x:F-1]]\n".to_string(),
+    )]);
+    let p = plan_with(
+        &m,
+        vec![source(path, TRACKER)],
+        &other,
+        &BTreeMap::new(),
+        None,
+    );
+    no_problems(&p);
+    assert_eq!(
+        (p.old_key.as_str(), p.new_key.as_str()),
+        ("quality-x", "quality-x")
+    );
+    assert!(!p.writes.contains_key("docs/notes.md"));
+    assert_eq!(body(&p.writes[F1_PATH]), F1_BODY);
 }
 
 fn existing_schema() -> CollectionSchema {
@@ -554,7 +702,6 @@ fn existing_mapping() -> Mapping {
 /// Breaks if an equal entry is written again, a missing one is not added, a changed one is
 /// overwritten or skipped without a problem, or the readme is written in existing mode.
 #[test]
-#[ignore = "needs Task 11 (codescout trackers writes into docs/boxes/)"]
 fn existing_mode_adds_only_missing_tokens_and_refuses_a_changed_one() {
     let m = existing_mapping();
     let schema = existing_schema();
@@ -596,7 +743,7 @@ fn existing_mode_adds_only_missing_tokens_and_refuses_a_changed_one() {
     );
     assert_eq!(
             p.problems,
-            vec!["F-1: entry docs/trackers/ledgers/x/2026-08-01-first-thing.md exists and its body is not the body of the record at line 13 of docs/trackers/x.md. Make the two equal, or remove the entry."]
+            vec!["F-1: entry docs/boxes/quality/x/2026-08-01-first-thing.md exists and its body is not the body of the record at line 13 of docs/trackers/x.md. Make the two equal, or remove the entry."]
         );
     assert!(!p.writes.contains_key(F1_PATH));
 
@@ -633,8 +780,15 @@ fn a_files_source_keeps_its_lowercase_stem() {
     s.fixed_stem = Some("ic-10".into());
     let p = plan_with(&m, vec![s], &BTreeMap::new(), &BTreeMap::new(), None);
     no_problems(&p);
-    let path = "docs/trackers/ledgers/ic/ic-10.md";
-    assert_eq!(keys(&p), vec![path, "docs/trackers/ledgers/ic/readme.md"]);
+    let path = "docs/boxes/quality/ic/ic-10.md";
+    assert_eq!(
+        keys(&p),
+        vec![
+            path,
+            "docs/boxes/quality/ic/readme.md",
+            "docs/boxes/quality/readme.md"
+        ]
+    );
     assert_eq!(
         body(&p.writes[path]),
         "## IC-10 — Cluster ten\n\n**Status:** open\nBody."
@@ -782,7 +936,6 @@ fn a_slug_override_on_a_files_source_lists_the_key_change() {
 /// Breaks if a range is lost, doubled or given to the wrong owner, or if a section with no
 /// `sections` entry gets a default owner.
 #[test]
-#[ignore = "needs Task 11 (codescout trackers writes into docs/boxes/)"]
 fn the_plan_ranges_tile_every_source() {
     let p = plan(&mapping(), TRACKER);
     let record = |entry: &str, token: &str, row: &str| Owner::Record {
@@ -823,7 +976,6 @@ fn the_plan_ranges_tile_every_source() {
 /// that the inventory (split without extras) never listed. Breaks if that section gets an
 /// owner without a `sections` entry, or if the entry does not settle it.
 #[test]
-#[ignore = "needs Task 11 (codescout trackers writes into docs/boxes/)"]
 fn a_section_the_inventory_never_listed_needs_a_sections_entry() {
     let text = TRACKER.replace(
         "See F-2 and [F-2](x.md).\n",
@@ -866,7 +1018,6 @@ fn a_section_the_inventory_never_listed_needs_a_sections_entry() {
 
 /// Breaks if a `sections` or `possibles_inside` entry that names nothing passes.
 #[test]
-#[ignore = "needs Task 11 (codescout trackers writes into docs/boxes/)"]
 fn stale_sections_and_possibles_inside_entries_are_problems() {
     let mut m = mapping();
     m.sections.push(SectionSpec {
@@ -941,7 +1092,7 @@ fn mapped_values_must_be_declared_by_the_collection() {
     let p = plan(&m, TRACKER);
     no_problems(&p);
     assert_eq!(
-        fm(&p.writes["docs/trackers/ledgers/x/2026-08-02-second-thing.md"])
+        fm(&p.writes["docs/boxes/quality/x/2026-08-02-second-thing.md"])
             .status
             .as_deref(),
         Some("parked")
@@ -1025,7 +1176,7 @@ fn a_token_defined_twice_is_refused() {
 }
 
 /// F-2 gets F-1's title and date and stays live, so both render to
-/// `docs/trackers/ledgers/x/2026-08-01-first-thing.md`. Breaks if the second record silently
+/// `docs/boxes/quality/x/2026-08-01-first-thing.md`. Breaks if the second record silently
 /// overwrites the first in `writes`.
 #[test]
 fn two_records_with_one_key_are_refused() {
@@ -1046,7 +1197,6 @@ fn two_records_with_one_key_are_refused() {
 /// A second index table (section 24, header 26) also lists F-2. Breaks if a row is taken
 /// without `index_table`, or if `index_table` does not pick the row of its own table.
 #[test]
-#[ignore = "needs Task 11 (codescout trackers writes into docs/boxes/)"]
 fn a_token_in_two_index_tables_needs_index_table() {
     let again = "| F-2 | fixed | Second again | 2026-08-02 |";
     let text = format!(
@@ -1096,7 +1246,7 @@ fn index_table_names_the_source_when_two_sources_hold_a_table_at_one_line() {
                 "[[sources]]\npath = \"{path}\"\nkind = \"file\"\n"
             ));
         }
-        text.push_str("[target]\nlifecycle = \"ledgers\"\n[schema]\nentry_kinds = [\"finding\"]\ninitial_status = \"open\"\n[schema.statuses]\nopen = \"open\"\nfixed = \"terminal\"\n[status_map]\nopen = \"open\"\n");
+        text.push_str("[target]\nbox = \"quality\"\nlifetime = \"ledger\"\n[schema]\nentry_kinds = [\"finding\"]\ninitial_status = \"open\"\n[schema.statuses]\nopen = \"open\"\nfixed = \"terminal\"\n[status_map]\nopen = \"open\"\n");
         for path in [REV, ARC] {
             for start in [1, 3] {
                 text.push_str(&format!(
@@ -1156,7 +1306,6 @@ const FOLDED: &str = "which this run deletes; that citation would stop resolving
 /// Breaks if a citation of a non-first source's key (entry or file form) in another file
 /// passes: that source is deleted and only the first key is rewritten.
 #[test]
-#[ignore = "needs Task 11 (codescout trackers writes into docs/boxes/)"]
 fn a_citation_of_a_folded_sources_key_in_another_file_is_refused() {
     let (m, sources) = folded();
     let other = BTreeMap::from([
@@ -1179,7 +1328,6 @@ fn a_citation_of_a_folded_sources_key_in_another_file_is_refused() {
 /// Breaks if the same citation inside a carried record body (line 22) or a readme section
 /// (line 6) passes.
 #[test]
-#[ignore = "needs Task 11 (codescout trackers writes into docs/boxes/)"]
 fn a_citation_of_a_folded_sources_key_in_a_carried_body_is_refused() {
     let (m, mut sources) = folded();
     sources[0] = source(
@@ -1211,14 +1359,13 @@ fn a_citation_of_a_folded_sources_key_in_a_carried_body_is_refused() {
 /// Breaks if a citation of the FIRST source's key is refused instead of rewritten, or if a
 /// single-source run refuses a key that no source of the run has.
 #[test]
-#[ignore = "needs Task 11 (codescout trackers writes into docs/boxes/)"]
 fn the_first_sources_key_is_still_rewritten_and_one_source_is_unchanged() {
     let (mut m, sources) = folded();
-    m.target.key = Some("y".into());
+    m.target.collection = Some("y".into());
     let other = BTreeMap::from([("docs/notes.md".to_string(), "[[x:F-1]]\n".to_string())]);
     let p = plan_with(&m, sources, &other, &BTreeMap::new(), None);
     no_problems(&p);
-    assert_eq!(p.writes["docs/notes.md"], "[[y:F-1]]\n");
+    assert_eq!(p.writes["docs/notes.md"], "[[quality-y:F-1]]\n");
 
     let other = BTreeMap::from([(
         "docs/notes.md".to_string(),
@@ -1237,7 +1384,6 @@ fn the_first_sources_key_is_still_rewritten_and_one_source_is_unchanged() {
 /// body, verbatim. Breaks if a folded-source citation in that row passes: in new mode, in
 /// existing mode (where every section is dropped), and in a row-only record's row (line 12).
 #[test]
-#[ignore = "needs Task 11 (codescout trackers writes into docs/boxes/)"]
 fn a_folded_source_citation_in_a_carried_index_row_is_refused() {
     let row = TRACKER.replace("First, see F-2", "First, see [[x-archive:F-9]]");
     let (mut m, mut sources) = folded();
@@ -1288,32 +1434,29 @@ fn a_folded_source_citation_in_a_carried_index_row_is_refused() {
     );
 }
 
-/// With `target.key = "y"`, the row of F-1 (line 10) keeps `[[x:F-1]]` verbatim and nothing
-/// rewrites it. Breaks if that old-key citation in a row passes.
+/// The key always changes, from the stem `x` to the readme key `quality-x`, and the row of F-1
+/// (line 10) keeps `[[x:F-1]]` verbatim: nothing rewrites it. Breaks if that old-key citation in
+/// a row passes.
 #[test]
-#[ignore = "needs Task 11 (codescout trackers writes into docs/boxes/)"]
 fn an_old_key_citation_in_a_carried_index_row_is_refused() {
     let mut m = mapping();
     m.sections[0].to = "drop".into();
-    m.target.key = Some("y".into());
     let text = TRACKER.replace("First, see F-2", "First, see [[x:F-1]]");
     let p = plan(&m, &text);
     assert_eq!(
         p.problems,
-        vec!["docs/trackers/x.md line 10 has an index row that cites x. The row is carried verbatim and the key changes to y, so that citation would stop resolving. Rewrite the citation first, or keep the key."]
+        vec!["docs/trackers/x.md line 10 has an index row that cites x. The row is carried verbatim and the key changes to quality-x, so that citation would stop resolving. Rewrite the citation first."]
     );
 }
 
-/// Breaks if a row citation that still resolves is refused: the first source's key when the key
-/// is kept, the new key, a foreign repo, or a citation inside a code span. A run with no such
-/// citation stays clean.
+/// Breaks if a row citation that still resolves is refused: the new key, a foreign repo, or a
+/// citation inside a code span. A run with no such citation stays clean.
 #[test]
-#[ignore = "needs Task 11 (codescout trackers writes into docs/boxes/)"]
 fn a_row_citation_that_still_resolves_is_not_refused() {
     let with_row = |cell: &str| TRACKER.replace("First, see F-2", cell);
     let (mut m, mut sources) = folded();
     m.sections[0].to = "drop".into();
-    sources[0] = source(X, &with_row("First, see [[x:F-1]]"));
+    sources[0] = source(X, &with_row("First, see [[quality-x:F-1]]"));
     no_problems(&plan_with(
         &m,
         sources,
@@ -1337,10 +1480,10 @@ fn a_row_citation_that_still_resolves_is_not_refused() {
 
     let mut m = mapping();
     m.sections[0].to = "drop".into();
-    m.target.key = Some("y".into());
+    m.target.collection = Some("y".into());
     no_problems(&plan(
         &m,
-        &with_row("First, see [[y:F-1]], [[other/x:F-1]] and `[[x:F-1]]`"),
+        &with_row("First, see [[quality-y:F-1]], [[other/x:F-1]] and `[[x:F-1]]`"),
     ));
     no_problems(&plan(&m, TRACKER));
 }

@@ -632,7 +632,7 @@ fn summary_of(readme: &str) -> Option<String> {
 
 /// The text of the box readme of `box_key`: `kind: box`, the key with its first letter
 /// upper-cased as the title, and `summary` when there is one.
-fn box_readme(box_key: &str, summary: Option<String>) -> String {
+pub(crate) fn box_readme(box_key: &str, summary: Option<String>) -> String {
     let mut chars = box_key.chars();
     let title: String = chars
         .next()
@@ -988,4 +988,11 @@ fn insert_line(text: &str, f: &Front, after: Option<&str>, line: &str) -> String
         None => f.close,
     };
     format!("{}{line}{}{}", &text[..at], f.eol, &text[at..])
+}
+
+/// `text` with the top-level frontmatter line `line` spliced in before the closing delimiter,
+/// every other byte kept; `None` when the text has no closed frontmatter.
+pub(crate) fn append_frontmatter_line(text: &str, line: &str) -> Option<String> {
+    let f = front(text)?;
+    Some(insert_line(text, &f, None, line))
 }

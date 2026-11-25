@@ -427,9 +427,10 @@ fn kind_sections_without_a_level_exits_2() {
 
 const X: &str = "docs/trackers/x.md";
 const SIDECAR: &str = "docs/augmentations/docs-trackers-x.yaml";
-const F1_PATH: &str = "docs/trackers/ledgers/x/2026-08-01-first-thing.md";
-const F2_PATH: &str = "docs/trackers/ledgers/x/archive/2026-08-02-second-thing.md";
-const README: &str = "docs/trackers/ledgers/x/readme.md";
+const F1_PATH: &str = "docs/boxes/quality/x/2026-08-01-first-thing.md";
+const F2_PATH: &str = "docs/boxes/quality/x/2026-08-02-second-thing.md";
+const README: &str = "docs/boxes/quality/x/readme.md";
+const BOX_README: &str = "docs/boxes/quality/readme.md";
 const MAPPING: &str = ".codescout/m.toml";
 
 /// The fixture of the planner tests (`tracker_migration/plan/tests.rs`). Lines 1-3
@@ -461,11 +462,11 @@ Body two.
 
 /// Lines 13-17 with the bare `F-2` rewritten (the link text is left), the blank line 17
 /// dropped before the row line, and the row verbatim.
-const F1_BODY: &str = "## F-1 — First thing\n\n**Status:** open\nSee [[x:F-2]] and [F-2](x.md).\n\n**Index row:** | F-1 | open | First, see F-2 | 2026-08-01 |";
+const F1_BODY: &str = "## F-1 — First thing\n\n**Status:** open\nSee [[quality-x:F-2]] and [F-2](x.md).\n\n**Index row:** | F-1 | open | First, see F-2 | 2026-08-01 |";
 /// Lines 18-22 (no token to rewrite), then the row.
 const F2_BODY: &str = "## F-2 — Second thing\n\n**Status:** fixed\n**Closed:** 2026-09-01\nBody two.\n\n**Index row:** | F-2 | fixed | Second | 2026-08-02 |";
 /// `readme_body`, then lines 4-12 with every bare F-1 and F-2 rewritten.
-const README_BODY: &str = "Findings of x.\n\n# X log\n\nPreamble cites [[x:F-2]].\n\n| ID | Status | Title | Opened |\n|---|---|---|---|\n| [[x:F-1]] | open | First, see [[x:F-2]] | 2026-08-01 |\n| [[x:F-2]] | fixed | Second | 2026-08-02 |";
+const README_BODY: &str = "Findings of x.\n\n# X log\n\nPreamble cites [[quality-x:F-2]].\n\n| ID | Status | Title | Opened |\n|---|---|---|---|\n| [[quality-x:F-1]] | open | First, see [[quality-x:F-2]] | 2026-08-01 |\n| [[quality-x:F-2]] | fixed | Second | 2026-08-02 |";
 
 /// The planner tests' mapping. F-1 is open (live), F-2 is fixed (terminal, so archive/);
 /// `created` comes from the Opened column; lines 4-12 go to the readme.
@@ -480,7 +481,8 @@ path = "docs/trackers/x.md"
 kind = "file"
 
 [target]
-lifecycle = "ledgers"
+box = "quality"
+lifetime = "ledger"
 
 [schema]
 entry_kinds = ["finding"]
@@ -517,7 +519,8 @@ path = "docs/trackers/x.md"
 kind = "file"
 
 [target]
-lifecycle = "ledgers"
+box = "quality"
+lifetime = "ledger"
 existing = true
 
 [status_map]
@@ -700,11 +703,11 @@ fn no_root_in(w: &Work, out: &Outcome) {
     );
 }
 
-/// The written entries and readme hold the planner's bodies, F-2 is in `archive/`, and the
-/// source and its sidecar are gone; git sees nothing else. Breaks if a write or a delete is
-/// skipped, a body is not the planner's, or apply changes a path the plan does not list.
+/// The written entries and readme hold the planner's bodies, F-2 carries `archived:`, the box
+/// readme is written for the new box, and the source and its sidecar are gone; git sees nothing
+/// else. Breaks if a write or a delete is skipped, a body is not the planner's, or apply changes a
+/// path the plan does not list.
 #[tokio::test]
-#[ignore = "needs Task 11 (codescout trackers writes into docs/boxes/)"]
 async fn apply_writes_the_collection_and_deletes_the_source() {
     let w = x_repo();
     let out = run_apply(&w, BASE, false).await;
@@ -715,14 +718,21 @@ async fn apply_writes_the_collection_and_deletes_the_source() {
     let f1 = frontmatter::parse(&read(&w, F1_PATH)).unwrap().0.unwrap();
     assert_eq!(f1.status.as_deref(), Some("open"));
     assert_eq!(f1.extra["created"], json!("2026-08-01"));
+    let f2 = frontmatter::parse(&read(&w, F2_PATH)).unwrap().0.unwrap();
+    assert!(f2.extra.contains_key("archived"), "{f2:?}");
+    assert_eq!(
+        read(&w, BOX_README),
+        "---\nkind: box\ntitle: Quality\n---\n\n# Quality\n"
+    );
     assert_eq!(
         git_changes(&w),
         vec![
             " D docs/augmentations/docs-trackers-x.yaml",
             " D docs/trackers/x.md",
-            "?? docs/trackers/ledgers/x/2026-08-01-first-thing.md",
-            "?? docs/trackers/ledgers/x/archive/2026-08-02-second-thing.md",
-            "?? docs/trackers/ledgers/x/readme.md",
+            "?? docs/boxes/quality/readme.md",
+            "?? docs/boxes/quality/x/2026-08-01-first-thing.md",
+            "?? docs/boxes/quality/x/2026-08-02-second-thing.md",
+            "?? docs/boxes/quality/x/readme.md",
         ]
     );
 }
@@ -732,7 +742,6 @@ async fn apply_writes_the_collection_and_deletes_the_source() {
 /// again or refused, if the untracked entries of the first run count as key collisions, or
 /// if a delete the first run did is not reported.
 #[tokio::test]
-#[ignore = "needs Task 11 (codescout trackers writes into docs/boxes/)"]
 async fn a_second_apply_reports_already_applied() {
     let w = x_repo();
     let first = run_apply(&w, BASE, true).await;
@@ -754,7 +763,6 @@ async fn a_second_apply_reports_already_applied() {
 /// there) is completed by the next run. Breaks if apply refuses a partial state, rewrites
 /// what is already there, or skips the missing entry or the deletes.
 #[tokio::test]
-#[ignore = "needs Task 11 (codescout trackers writes into docs/boxes/)"]
 async fn apply_after_a_partial_run_completes() {
     let w = x_repo();
     assert_eq!(run_apply(&w, BASE, true).await.code, 0);
@@ -778,7 +786,6 @@ async fn apply_after_a_partial_run_completes() {
 /// is decided inside the write loop (both entries would already be on disk), if the other
 /// text is overwritten, or if it is reported as already applied.
 #[tokio::test]
-#[ignore = "needs Task 11 (codescout trackers writes into docs/boxes/)"]
 async fn apply_refuses_a_target_that_holds_other_text() {
     let w = x_repo();
     write_files(&w.root, &[(README, "# Someone else's readme\n")]);
@@ -803,7 +810,6 @@ async fn apply_refuses_a_target_that_holds_other_text() {
 /// if the clean-tree check is skipped, accepts every change under `docs/trackers/`, or
 /// misses an untracked file.
 #[tokio::test]
-#[ignore = "needs Task 11 (codescout trackers writes into docs/boxes/)"]
 async fn apply_refuses_a_dirty_unrelated_tracker() {
     let w = x_repo();
     write_files(
@@ -826,20 +832,44 @@ async fn apply_refuses_a_dirty_unrelated_tracker() {
     assert_eq!(tree_files(&w), before);
 }
 
+/// The target collection folder is guarded like `docs/trackers/`: an untracked file there that the
+/// plan does not write is a refusal, while an uncommitted file in another collection of the box is
+/// not this plan's business. Breaks if the guard still looks at `docs/trackers/` only, or covers
+/// the whole box.
+#[tokio::test]
+async fn apply_refuses_a_dirty_file_in_the_target_folder() {
+    let w = x_repo();
+    write_files(
+        &w.root,
+        &[
+            ("docs/boxes/quality/x/stray.md", "# Stray\n"),
+            ("docs/boxes/quality/other/notes.md", "# Notes\n"),
+        ],
+    );
+    let before = tree_files(&w);
+    let out = run_apply(&w, BASE, false).await;
+    assert_eq!(out.code, 1, "{}", out.stdout);
+    assert_eq!(
+        out.stdout,
+        "docs/boxes/quality/x/stray.md has an uncommitted change, and this plan does not write \
+         or delete it. Commit or restore it, then run this again.\n"
+    );
+    assert_eq!(tree_files(&w), before);
+}
+
 /// A key change rewrites `[[x:…]]` in `docs/notes.md`, outside `docs/trackers/`. While that
 /// file has an uncommitted change apply refuses, so a restore of apply's list cannot destroy
 /// it; once it is clean, apply rewrites it. Breaks if the clean-tree check skips the writes
 /// outside `docs/trackers/`, or if the other-markdown rewrite is refused as "other text".
 #[tokio::test]
-#[ignore = "needs Task 11 (codescout trackers writes into docs/boxes/)"]
 async fn apply_refuses_a_dirty_file_it_would_rewrite_outside_docs_trackers() {
     let w = work_repo(&[
         (X, X_TRACKER),
         ("docs/notes.md", "See F-1 and [[x:F-1]].\n"),
     ]);
     let m = BASE.replace(
-        "lifecycle = \"ledgers\"\n",
-        "lifecycle = \"ledgers\"\nkey = \"y\"\n",
+        "lifetime = \"ledger\"\n",
+        "lifetime = \"ledger\"\ncollection = \"y\"\n",
     );
     write_files(
         &w.root,
@@ -858,7 +888,10 @@ async fn apply_refuses_a_dirty_file_it_would_rewrite_outside_docs_trackers() {
     write_files(&w.root, &[("docs/notes.md", "See F-1 and [[x:F-1]].\n")]);
     let out = run_apply(&w, &m, true).await;
     assert_eq!(out.code, 0, "{}", out.stdout);
-    assert_eq!(read(&w, "docs/notes.md"), "See F-1 and [[y:F-1]].\n");
+    assert_eq!(
+        read(&w, "docs/notes.md"),
+        "See F-1 and [[quality-y:F-1]].\n"
+    );
     let written = json_of(&out)["written"].clone();
     assert!(
         written
@@ -873,19 +906,21 @@ async fn apply_refuses_a_dirty_file_it_would_rewrite_outside_docs_trackers() {
 /// the plan writes: it is already applied, not a foreign edit. Breaks if the clean-tree check
 /// refuses a dirty path in `writes` before comparing its text with the planned text.
 #[tokio::test]
-#[ignore = "needs Task 11 (codescout trackers writes into docs/boxes/)"]
 async fn a_second_apply_after_a_key_change_reports_the_rewritten_file_already_applied() {
     let w = work_repo(&[
         (X, X_TRACKER),
         ("docs/notes.md", "See F-1 and [[x:F-1]].\n"),
     ]);
     let m = BASE.replace(
-        "lifecycle = \"ledgers\"\n",
-        "lifecycle = \"ledgers\"\nkey = \"y\"\n",
+        "lifetime = \"ledger\"\n",
+        "lifetime = \"ledger\"\ncollection = \"y\"\n",
     );
     let first = run_apply(&w, &m, true).await;
     assert_eq!(first.code, 0, "{}", first.stdout);
-    assert_eq!(read(&w, "docs/notes.md"), "See F-1 and [[y:F-1]].\n");
+    assert_eq!(
+        read(&w, "docs/notes.md"),
+        "See F-1 and [[quality-y:F-1]].\n"
+    );
     let out = run_apply(&w, &m, true).await;
     assert_eq!(out.code, 0, "{}", out.stdout);
     let v = json_of(&out);
@@ -894,10 +929,10 @@ async fn a_second_apply_after_a_key_change_reports_the_rewritten_file_already_ap
     assert_eq!(
         v["already_applied"],
         json!([
+            "docs/boxes/quality/y/2026-08-01-first-thing.md",
+            "docs/boxes/quality/y/2026-08-02-second-thing.md",
+            "docs/boxes/quality/y/readme.md",
             "docs/notes.md",
-            "docs/trackers/ledgers/y/2026-08-01-first-thing.md",
-            "docs/trackers/ledgers/y/archive/2026-08-02-second-thing.md",
-            "docs/trackers/ledgers/y/readme.md",
             X
         ])
     );
@@ -906,7 +941,6 @@ async fn a_second_apply_after_a_key_change_reports_the_rewritten_file_already_ap
 /// A code mention classed `reader` is a refusal that names the file; `comment` is not.
 /// Breaks if the reader check is skipped or blocks every class.
 #[tokio::test]
-#[ignore = "needs Task 11 (codescout trackers writes into docs/boxes/)"]
 async fn apply_refuses_a_reader() {
     let w = work_repo(&[
         (X, X_TRACKER),
@@ -931,7 +965,6 @@ async fn apply_refuses_a_reader() {
 /// `--no-old-catalog` says the repository never had one. Breaks if a missing catalog is
 /// read as "no facts", if the flag is ignored, or if the text names the path looked at.
 #[tokio::test]
-#[ignore = "needs Task 11 (codescout trackers writes into docs/boxes/)"]
 async fn apply_without_an_old_catalog_refuses_unless_the_flag_is_given() {
     let w = x_repo();
     let none = tempfile::tempdir().unwrap();
@@ -955,7 +988,6 @@ async fn apply_without_an_old_catalog_refuses_unless_the_flag_is_given() {
 /// which apply does not take), and with the flag apply runs. Breaks if `NoOldRowsUnderRoot`
 /// stops the run (exit 2), or if the flag is ignored because a catalog file exists.
 #[tokio::test]
-#[ignore = "needs Task 11 (codescout trackers writes into docs/boxes/)"]
 async fn an_old_catalog_with_rows_only_for_another_repository_counts_as_none() {
     let w = x_repo();
     let other = tempfile::tempdir().unwrap();
@@ -988,7 +1020,6 @@ async fn an_old_catalog_with_rows_only_for_another_repository_counts_as_none() {
 /// refuses: the last case. Breaks if the cutover plan is not consulted, or if it is not scoped to
 /// the sources.
 #[tokio::test]
-#[ignore = "needs Task 11 (codescout trackers writes into docs/boxes/)"]
 async fn apply_refuses_a_source_with_catalog_only_facts() {
     let line = "docs/trackers/x.md: the identity cutover still has catalog facts or old \
                 citation forms to move into this file. Run codescout cutover export, commit \
@@ -1040,7 +1071,6 @@ async fn apply_refuses_a_source_with_catalog_only_facts() {
 /// line. Breaks if such items refuse, or are not listed, or are listed for a catalog that has
 /// none. (A note on the same document is a home since E7a R3, so it would refuse: the first test.)
 #[tokio::test]
-#[ignore = "needs Task 11 (codescout trackers writes into docs/boxes/)"]
 async fn a_fact_the_cutover_cannot_home_is_listed_as_dropped() {
     let no_link = X_TRACKER.replace("[F-2](x.md)", "F-2 again");
     let with_catalog = |w: &Work, event: bool| {
@@ -1127,7 +1157,6 @@ async fn migrated() -> Work {
 /// entries are not read from the working tree (F-1 and F-2 would be planned again and
 /// collide), or if apply reads anything but HEAD for the source.
 #[tokio::test]
-#[ignore = "needs Task 11 (codescout trackers writes into docs/boxes/)"]
 async fn a_late_record_after_a_committed_merge_is_added_in_existing_mode() {
     let w = migrated().await;
     let f1_before = read(&w, F1_PATH);
@@ -1135,7 +1164,7 @@ async fn a_late_record_after_a_committed_merge_is_added_in_existing_mode() {
     commit_all(&w.repo, at(2026, 9, 5));
     let out = run_apply(&w, EXISTING, true).await;
     assert_eq!(out.code, 0, "{}", out.stdout);
-    let f3 = "docs/trackers/ledgers/x/2026-09-05-third-thing.md";
+    let f3 = "docs/boxes/quality/x/2026-09-05-third-thing.md";
     let v = json_of(&out);
     assert_eq!(v["written"], json!([f3]));
     assert_eq!(v["deleted"], json!([X]));
@@ -1151,7 +1180,6 @@ async fn a_late_record_after_a_committed_merge_is_added_in_existing_mode() {
 /// In the merged file F-2's body changed: apply refuses with the planner's line and writes
 /// nothing, not even F-3. Breaks if the planner's problems do not stop the writes.
 #[tokio::test]
-#[ignore = "needs Task 11 (codescout trackers writes into docs/boxes/)"]
 async fn a_late_merge_that_changes_a_record_is_refused() {
     let w = migrated().await;
     let merged = format!("{X_TRACKER}{LATE}").replace("Body two.", "Body two, edited.");
@@ -1168,8 +1196,28 @@ async fn a_late_merge_that_changes_a_record_is_refused() {
     );
     assert!(!exists(
         &w,
-        "docs/trackers/ledgers/x/2026-09-05-third-thing.md"
+        "docs/boxes/quality/x/2026-09-05-third-thing.md"
     ));
+    assert!(exists(&w, X));
+}
+
+/// Existing mode loads the collection at the target address. A mapping that names another box is
+/// refused with the address where the collection is, so the fix is one edit. Breaks if the
+/// collection is taken by its bare name from any box (the plan's folder would not be the one it
+/// read), or if the refusal does not name the address.
+#[tokio::test]
+async fn existing_mode_in_another_box_names_the_collections_address() {
+    let w = migrated().await;
+    write_files(&w.root, &[(X, &format!("{X_TRACKER}{LATE}"))]);
+    commit_all(&w.repo, at(2026, 9, 5));
+    let other = EXISTING.replace("box = \"quality\"", "box = \"other\"");
+    let out = run_apply(&w, &other, false).await;
+    assert_eq!(out.code, 1, "{}", out.stdout);
+    assert_eq!(
+        out.stdout,
+        "target.existing is true, but docs/boxes/other/x holds no collection; the collection x \
+         is at quality/x. Set target.box = \"quality\".\n"
+    );
     assert!(exists(&w, X));
 }
 
@@ -1178,7 +1226,6 @@ async fn a_late_merge_that_changes_a_record_is_refused() {
 /// Breaks if a path is absolute, a group is missing or out of order, or the review is not
 /// the plan's.
 #[tokio::test]
-#[ignore = "needs Task 11 (codescout trackers writes into docs/boxes/)"]
 async fn apply_output_lists_exact_paths() {
     let w = x_repo();
     let out = run_apply(&w, BASE, true).await;
@@ -1187,7 +1234,7 @@ async fn apply_output_lists_exact_paths() {
     assert_eq!(
         json_of(&out),
         json!({
-            "written": [F1_PATH, F2_PATH, README],
+            "written": [BOX_README, F1_PATH, F2_PATH, README],
             "deleted": [SIDECAR, X],
             "already_applied": [],
             "review": {
@@ -1216,7 +1263,7 @@ async fn apply_output_lists_exact_paths() {
     assert_eq!(
         out.stdout,
         format!(
-            "Written: 3 files: {F1_PATH}, {F2_PATH}, {README}.\n\
+            "Written: 4 files: {BOX_README}, {F1_PATH}, {F2_PATH}, {README}.\n\
              Deleted: 2 files: {SIDECAR}, {X}.\n\
              Already applied: 0 files.\n\
              Review: 2 derived dates, 2 dropped items, 1 record with skipped rewrites, \
@@ -1329,7 +1376,6 @@ async fn apply_refuses_a_shallow_clone() {
 /// line naming the holder) and writes nothing; once it is free, apply runs. Breaks if apply
 /// does not take the lock.
 #[tokio::test]
-#[ignore = "needs Task 11 (codescout trackers writes into docs/boxes/)"]
 async fn apply_does_not_run_while_the_write_lock_is_held() {
     let w = x_repo();
     let held = take_at(
@@ -1395,7 +1441,8 @@ path = "docs/trackers/x.md"
 kind = "file"
 
 [target]
-lifecycle = "ledgers"
+box = "quality"
+lifetime = "ledger"
 
 [schema]
 entry_kinds = ["finding"]
@@ -1420,7 +1467,11 @@ to = "readme"
     // No date in the record or its row: created is the blame date of its lines.
     assert_eq!(
         json_of(&out)["written"],
-        json!(["docs/trackers/ledgers/x/2026-08-10-first-thing.md", README])
+        json!([
+            BOX_README,
+            "docs/boxes/quality/x/2026-08-10-first-thing.md",
+            README
+        ])
     );
 }
 
@@ -1429,7 +1480,6 @@ to = "readme"
 /// there. Breaks if a path is taken relative to the project, or the lock is taken at the
 /// git root.
 #[tokio::test]
-#[ignore = "needs Task 11 (codescout trackers writes into docs/boxes/)"]
 async fn apply_from_a_project_below_the_git_root_reads_repo_relative_paths() {
     let w = x_repo();
     write_files(
@@ -1449,7 +1499,10 @@ async fn apply_from_a_project_below_the_git_root_reads_repo_relative_paths() {
     };
     let out = apply_outcome(&req, &sub, &test_env()).await;
     assert_eq!(out.code, 0, "{}", out.stdout);
-    assert_eq!(json_of(&out)["written"], json!([F1_PATH, F2_PATH, README]));
+    assert_eq!(
+        json_of(&out)["written"],
+        json!([BOX_README, F1_PATH, F2_PATH, README])
+    );
     assert_eq!(
         frontmatter::parse(&read(&w, F1_PATH))
             .unwrap()
@@ -1465,7 +1518,6 @@ async fn apply_from_a_project_below_the_git_root_reads_repo_relative_paths() {
 /// A source whose working-tree text differs from HEAD would be deleted with work git cannot
 /// restore: apply refuses. Breaks if a delete does not compare the file with HEAD.
 #[tokio::test]
-#[ignore = "needs Task 11 (codescout trackers writes into docs/boxes/)"]
 async fn apply_refuses_a_source_with_uncommitted_changes() {
     let w = x_repo();
     write_files(&w.root, &[(X, &format!("{X_TRACKER}{LATE}"))]);
@@ -1510,7 +1562,6 @@ fn blocking_of(out: &Outcome) -> Vec<String> {
 /// anything but HEAD (the sources are gone from the tree), takes a time-based finding as
 /// blocking, or writes a file.
 #[tokio::test]
-#[ignore = "needs Task 11 (codescout trackers writes into docs/boxes/)"]
 async fn check_passes_after_apply() {
     let w = x_repo();
     let out = run_apply(&w, BASE, true).await;
@@ -1542,11 +1593,10 @@ async fn check_passes_after_apply() {
 /// The disk mutant: a line deleted from an entry apply wrote. Exit 1, one line that names the
 /// entry. Breaks if check compares with the plan's texts instead of the files on disk.
 #[tokio::test]
-#[ignore = "needs Task 11 (codescout trackers writes into docs/boxes/)"]
 async fn a_line_deleted_from_a_written_entry_fails_check() {
     let w = x_repo();
     assert_eq!(run_apply(&w, BASE, true).await.code, 0);
-    let text = read(&w, F1_PATH).replace("See [[x:F-2]] and [F-2](x.md).\n", "");
+    let text = read(&w, F1_PATH).replace("See [[quality-x:F-2]] and [F-2](x.md).\n", "");
     write_files(&w.root, &[(F1_PATH, &text)]);
     let out = run_check(&w, BASE, false);
     assert_eq!(out.code, 1, "{}", out.stdout);
@@ -1561,20 +1611,16 @@ async fn a_line_deleted_from_a_written_entry_fails_check() {
     );
 }
 
-/// The same key under `ledgers/` and `streams/`: the collection loads from its folder, but not
-/// by its key, so the hot view does not render and the item blocks. Breaks if the hot item
-/// cannot fail (filled from the folder load, or skipped).
+/// A file in a folder below the collection is a problem of its tree: the collection loads by its
+/// address, the problem shows, and the hot view item blocks. Breaks if the hot item cannot fail
+/// (filled from the folder load, or skipped).
 #[tokio::test]
-#[ignore = "needs Task 11 (codescout trackers writes into docs/boxes/)"]
-async fn an_ambiguous_collection_key_fails_the_hot_view_item() {
+async fn a_collection_with_a_tree_problem_fails_the_hot_view_item() {
     let w = x_repo();
     assert_eq!(run_apply(&w, BASE, true).await.code, 0);
     write_files(
         &w.root,
-        &[(
-            "docs/trackers/streams/x/readme.md",
-            "---\nkind: collection\ntitle: X stream\nlifetime: ledger\nentry_kinds: [note]\nstatuses: {open: open}\ninitial_status: open\n---\n",
-        )],
+        &[("docs/boxes/quality/x/notes/n.md", "# A note\n")],
     );
     let out = run_check(&w, BASE, true);
     assert_eq!(out.code, 1, "{}", out.stdout);
@@ -1583,7 +1629,8 @@ async fn an_ambiguous_collection_key_fails_the_hot_view_item() {
     assert!(
         blocking
             .iter()
-            .any(|l| l.starts_with("The hot view does not render:") && l.contains("2 collections")),
+            .any(|l| l.starts_with("The hot view does not render:")
+                && l.contains("the collection quality/x has problems")),
         "{blocking:#?}"
     );
 }
@@ -1591,7 +1638,6 @@ async fn an_ambiguous_collection_key_fails_the_hot_view_item() {
 /// A CRLF tracker applies and checks clean. Breaks if a `\r` reaches the partition, a body or
 /// a row compare.
 #[tokio::test]
-#[ignore = "needs Task 11 (codescout trackers writes into docs/boxes/)"]
 async fn check_on_a_crlf_tracker_passes() {
     let w = work_repo(&[
         (X, &X_TRACKER.replace('\n', "\r\n")),
@@ -1625,7 +1671,6 @@ async fn check_before_apply_is_not_clean() {
 /// blocks, with its file and line. Breaks if the old-key item is skipped or reads only the
 /// collection.
 #[tokio::test]
-#[ignore = "needs Task 11 (codescout trackers writes into docs/boxes/)"]
 async fn an_old_key_citation_left_in_another_file_fails() {
     let w = work_repo(&[
         (X, X_TRACKER),
@@ -1633,8 +1678,8 @@ async fn an_old_key_citation_left_in_another_file_fails() {
         ("docs/notes.md", "See F-1 and [[x:F-1]].\n"),
     ]);
     let m = BASE.replace(
-        "lifecycle = \"ledgers\"\n",
-        "lifecycle = \"ledgers\"\nkey = \"y\"\n",
+        "lifetime = \"ledger\"\n",
+        "lifetime = \"ledger\"\ncollection = \"y\"\n",
     );
     assert_eq!(run_apply(&w, &m, true).await.code, 0);
     let out = run_check(&w, &m, true);

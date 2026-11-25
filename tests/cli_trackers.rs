@@ -239,7 +239,7 @@ Symbols answered at once.
 const NOTES: &str = "# Notes\n\nSee [[session-log:F-1]].\n";
 
 /// Frictions and wins by token prefix; the Date column gives `created`; the preamble and the
-/// index go to the readme. `fixed` and `noted` are terminal, so F-2 and W-1 go to `archive/`.
+/// index go to the readme. `fixed` and `noted` are terminal, so F-2 and W-1 are archived.
 const SESSION_MAPPING: &str = r#"
 readme_body = "Frictions and wins of the agent sessions."
 status_source = "body_label"
@@ -253,7 +253,9 @@ path = "docs/trackers/session-log.md"
 kind = "file"
 
 [target]
-lifecycle = "ledgers"
+box = "session"
+collection = "log"
+lifetime = "ledger"
 
 [schema]
 entry_kinds = ["friction", "win"]
@@ -285,10 +287,12 @@ start = 8
 to = "readme"
 "#;
 
-const S_F1: &str = "docs/trackers/ledgers/session-log/2026-07-01-slow-grep.md";
-const S_F2: &str = "docs/trackers/ledgers/session-log/archive/2026-07-03-lost-buffer.md";
-const S_W1: &str = "docs/trackers/ledgers/session-log/archive/2026-07-05-fast-symbols.md";
-const S_README: &str = "docs/trackers/ledgers/session-log/readme.md";
+const S_F1: &str = "docs/boxes/session/log/2026-07-01-slow-grep.md";
+const S_F2: &str = "docs/boxes/session/log/2026-07-03-lost-buffer.md";
+const S_W1: &str = "docs/boxes/session/log/2026-07-05-fast-symbols.md";
+const S_README: &str = "docs/boxes/session/log/readme.md";
+/// The readme of the box the session log goes into.
+const S_BOX: &str = "docs/boxes/session/readme.md";
 
 #[test]
 fn trackers_help_names_no_unbuilt_subcommand() {
@@ -308,7 +312,6 @@ fn trackers_help_names_no_unbuilt_subcommand() {
 /// per section instead of per record, misses a record, files a terminal entry live, changes a
 /// path it does not list, or drops the index row; or if check does not pass what apply wrote.
 #[test]
-#[ignore = "needs Task 11 (codescout trackers writes into docs/boxes/)"]
 fn a_session_log_with_frictions_wins_and_an_index_round_trips() {
     let r = repo(&[(SESSION_LOG_PATH, SESSION_LOG), ("docs/notes.md", NOTES)]);
 
@@ -340,19 +343,19 @@ fn a_session_log_with_frictions_wins_and_an_index_round_trips() {
     let (code, out) = apply(&r, SESSION_MAPPING);
     assert_eq!(code, 0, "apply: {out}");
     let written = strs(&out["written"]);
-    assert_eq!(written, [S_F1, S_F2, S_W1, S_README], "{out}");
+    assert_eq!(written, [S_F1, S_F2, S_W1, S_README, S_BOX], "{out}");
     assert_eq!(strs(&out["deleted"]), [SESSION_LOG_PATH]);
     assert_eq!(out["already_applied"], json!([]));
 
     // One entry per record: not per index row plus heading, not per section.
-    let collection = "docs/trackers/ledgers/session-log/";
+    let collection = "docs/boxes/session/log/";
     assert_eq!(
         entries(&written, collection).len(),
         record_tokens(&inv).len()
     );
 
-    // git sees exactly the listed paths, and nothing else (notes.md keeps its citation: the key
-    // is reused).
+    // git sees exactly the listed paths, and nothing else (notes.md keeps its citation: the stem
+    // session-log is the readme key of session/log).
     let mut expected: Vec<String> = written.iter().map(|p| format!("?? {p}")).collect();
     expected.push(format!(" D {SESSION_LOG_PATH}"));
     expected.sort();
@@ -449,7 +452,9 @@ path = "docs/trackers/review-log-archive.md"
 kind = "file"
 
 [target]
-lifecycle = "ledgers"
+box = "review"
+collection = "log"
+lifetime = "ledger"
 
 [schema]
 entry_kinds = ["finding"]
@@ -490,7 +495,6 @@ token = "R-56b"
 /// gets a collection of its own, if `records_extra` is ignored (R-56b would stay in the dropped
 /// section or block), or if a source is left on disk.
 #[test]
-#[ignore = "needs Task 11 (codescout trackers writes into docs/boxes/)"]
 fn the_archived_split_file_folds_into_its_collection() {
     let r = repo(&[
         (REVIEW_LOG_PATH, REVIEW_LOG),
@@ -528,17 +532,18 @@ fn the_archived_split_file_folds_into_its_collection() {
     let mapping = format!("{REVIEW_MAPPING}{R56B_EXTRA}");
     let (code, out) = apply(&r, &mapping);
     assert_eq!(code, 0, "apply: {out}");
-    let c = "docs/trackers/ledgers/review-log";
+    let c = "docs/boxes/review/log";
     let written = strs(&out["written"]);
     assert_eq!(
         written,
         [
+            format!("{c}/2026-08-10-hit-late-split.md"),
             format!("{c}/2026-08-10-lock-dropped-early.md"),
             format!("{c}/2026-08-10-missing-test.md"),
-            format!("{c}/archive/2026-08-10-hit-late-split.md"),
-            format!("{c}/archive/2026-08-10-old-finding.md"),
-            format!("{c}/archive/2026-08-10-split-finding.md"),
+            format!("{c}/2026-08-10-old-finding.md"),
+            format!("{c}/2026-08-10-split-finding.md"),
             format!("{c}/readme.md"),
+            "docs/boxes/review/readme.md".to_string(),
         ],
         "{out}"
     );
@@ -549,7 +554,7 @@ fn the_archived_split_file_folds_into_its_collection() {
     // Four definitions and the one records_extra heading.
     assert_eq!(entries(&written, c).len(), record_tokens(&inv).len() + 1);
 
-    let late = read(&r, &format!("{c}/archive/2026-08-10-hit-late-split.md"));
+    let late = read(&r, &format!("{c}/2026-08-10-hit-late-split.md"));
     assert!(
         late.contains(
             "## R-56b — Hit: late split\n\n**Status:** fixed\n\
@@ -608,7 +613,9 @@ path = "docs/trackers/prompt-audit-log.md"
 kind = "file"
 
 [target]
-lifecycle = "ledgers"
+box = "prompt-audit"
+collection = "log"
+lifetime = "ledger"
 
 [schema]
 entry_kinds = ["finding"]
@@ -634,7 +641,6 @@ to = "drop"
 /// entries, and the follow-up only in A-38. Breaks if the repeat is refused, split into an entry
 /// of its own, cut from A-38 (check would find the gap), or copied into a second entry.
 #[test]
-#[ignore = "needs Task 11 (codescout trackers writes into docs/boxes/)"]
 fn a_repeated_subsection_token_stays_inside_its_record() {
     let r = repo(&[(AUDIT_LOG_PATH, AUDIT_LOG)]);
 
@@ -648,7 +654,7 @@ fn a_repeated_subsection_token_stays_inside_its_record() {
 
     let (code, out) = apply(&r, AUDIT_MAPPING);
     assert_eq!(code, 0, "apply: {out}");
-    let c = "docs/trackers/ledgers/prompt-audit-log";
+    let c = "docs/boxes/prompt-audit/log";
     let written = strs(&out["written"]);
     let entry_paths = entries(&written, c);
     assert_eq!(entry_paths.len(), 3, "{out}");
@@ -709,7 +715,9 @@ path = "docs/trackers/sri-log.md"
 kind = "file"
 
 [target]
-lifecycle = "ledgers"
+box = "sri"
+collection = "log"
+lifetime = "ledger"
 
 [schema]
 entry_kinds = ["issue"]
@@ -748,10 +756,11 @@ token = "T-15a"
 status = "open"
 "#;
 
-const SRI15: &str = "docs/trackers/ledgers/sri-log/2026-08-10-exact-match-ranked-low.md";
-const SRI16: &str = "docs/trackers/ledgers/sri-log/2026-08-10-stale-index.md";
-const T15A: &str = "docs/trackers/ledgers/sri-log/2026-08-10-reproduce-on-the-fixture.md";
-const SRI_README: &str = "docs/trackers/ledgers/sri-log/readme.md";
+const SRI15: &str = "docs/boxes/sri/log/2026-08-10-exact-match-ranked-low.md";
+const SRI16: &str = "docs/boxes/sri/log/2026-08-10-stale-index.md";
+const T15A: &str = "docs/boxes/sri/log/2026-08-10-reproduce-on-the-fixture.md";
+const SRI_README: &str = "docs/boxes/sri/log/readme.md";
+const SRI_BOX: &str = "docs/boxes/sri/readme.md";
 
 /// Until the mapping settles T-15a, apply refuses with exactly that line and writes nothing, and
 /// check is not clean. Either settlement then applies and checks clean: `possibles_inside` keeps
@@ -759,7 +768,6 @@ const SRI_README: &str = "docs/trackers/ledgers/sri-log/readme.md";
 /// Breaks if the nested possible record is carried silently (either way), or if a settlement is
 /// ignored.
 #[test]
-#[ignore = "needs Task 11 (codescout trackers writes into docs/boxes/)"]
 fn a_nested_possible_record_blocks_until_settled() {
     let r = repo(&[(SRI_LOG_PATH, SRI_LOG)]);
 
@@ -795,7 +803,11 @@ fn a_nested_possible_record_blocks_until_settled() {
     let inside = format!("{SRI_MAPPING}{T15A_INSIDE}");
     let (code, out) = apply(&r, &inside);
     assert_eq!(code, 0, "apply: {out}");
-    assert_eq!(strs(&out["written"]), [SRI15, SRI16, SRI_README], "{out}");
+    assert_eq!(
+        strs(&out["written"]),
+        [SRI15, SRI16, SRI_README, SRI_BOX],
+        "{out}"
+    );
     let sri15 = read(&r, SRI15);
     assert!(
         sri15.contains(
@@ -814,7 +826,7 @@ fn a_nested_possible_record_blocks_until_settled() {
     assert_eq!(code, 0, "apply: {out}");
     assert_eq!(
         strs(&out["written"]),
-        [SRI15, T15A, SRI16, SRI_README],
+        [SRI15, T15A, SRI16, SRI_README, SRI_BOX],
         "{out}"
     );
     let t15a = read(&r, T15A);
@@ -863,7 +875,8 @@ path = "docs/trackers/eval-log.md"
 kind = "file"
 
 [target]
-lifecycle = "ledgers"
+box = "quality"
+lifetime = "ledger"
 
 [schema]
 entry_kinds = ["run"]
@@ -889,7 +902,6 @@ to = "readme"
 /// applies and checks clean, so the class is what blocked. Breaks if the inventory's grep skips
 /// JSON, or if apply goes ahead with an unclassed or a reader mention.
 #[test]
-#[ignore = "needs Task 11 (codescout trackers writes into docs/boxes/)"]
 fn a_json_reader_blocks_apply() {
     let r = repo(&[
         (EVAL_LOG_PATH, EVAL_LOG),
@@ -943,12 +955,9 @@ fn a_json_reader_blocks_apply() {
 // ---- a re-run after an interrupted apply ---------------------------------------------------
 
 /// [`SESSION_MAPPING`] with a new key, so apply also rewrites `docs/notes.md` (outside
-/// `docs/trackers/`), the first path it writes.
+/// `docs/trackers/`), the last path it writes.
 fn renamed_mapping() -> String {
-    SESSION_MAPPING.replace(
-        "lifecycle = \"ledgers\"\n",
-        "lifecycle = \"ledgers\"\nkey = \"sessions\"\n",
-    )
+    SESSION_MAPPING.replace("collection = \"log\"\n", "collection = \"sessions\"\n")
 }
 
 /// Every file under the root but `.git` and `.codescout`, path to bytes.
@@ -976,22 +985,22 @@ fn tree(r: &Repo) -> BTreeMap<String, Vec<u8>> {
     out
 }
 
-/// An apply stopped after its first two writes (it writes in path order and deletes last): the
-/// rewritten `docs/notes.md` and the F-1 entry are on disk, the other writes are not, the source
-/// is still there. Check is not clean. A re-run with the same mapping writes the rest, lists the
-/// two finished writes as already applied (the dirty `docs/notes.md` holds the planned text, the
-/// Task 9 fix 1 rule), deletes the source, and leaves the tree byte-equal to an uninterrupted
-/// run; check is then clean. Breaks if a re-run refuses a previous run's output, writes a
-/// finished file again, or ends with a different tree.
+/// An apply stopped after its first two writes (it writes in path order and deletes last): the box
+/// readme and the F-1 entry are on disk, the other writes (the rest of the collection and the
+/// rewritten `docs/notes.md`) are not, the source is still there. Check is not clean. A re-run with
+/// the same mapping writes the rest, lists the finished entry as already applied (the box readme
+/// is now a box that exists, so the plan leaves it), deletes the source, and leaves the tree
+/// byte-equal to an uninterrupted run; check is then clean. Breaks if a re-run refuses a previous
+/// run's output, writes a finished file again, or ends with a different tree.
 #[test]
-#[ignore = "needs Task 11 (codescout trackers writes into docs/boxes/)"]
 fn a_rerun_after_an_interrupted_apply_completes() {
     let mapping = renamed_mapping();
-    let c = "docs/trackers/ledgers/sessions";
+    let c = "docs/boxes/session/sessions";
+    let box_readme = "docs/boxes/session/readme.md";
     let (f1, f2, w1, readme) = (
         format!("{c}/2026-07-01-slow-grep.md"),
-        format!("{c}/archive/2026-07-03-lost-buffer.md"),
-        format!("{c}/archive/2026-07-05-fast-symbols.md"),
+        format!("{c}/2026-07-03-lost-buffer.md"),
+        format!("{c}/2026-07-05-fast-symbols.md"),
         format!("{c}/readme.md"),
     );
 
@@ -1002,17 +1011,18 @@ fn a_rerun_after_an_interrupted_apply_completes() {
     assert_eq!(
         strs(&out["written"]),
         [
-            "docs/notes.md",
+            box_readme,
             f1.as_str(),
             f2.as_str(),
             w1.as_str(),
-            readme.as_str()
+            readme.as_str(),
+            "docs/notes.md",
         ],
         "{out}"
     );
     assert_eq!(
         read(&whole, "docs/notes.md"),
-        "# Notes\n\nSee [[sessions:F-1]].\n"
+        "# Notes\n\nSee [[session-sessions:F-1]].\n"
     );
     let end_tree = tree(&whole);
     let end_changes = changes(&whole);
@@ -1021,13 +1031,16 @@ fn a_rerun_after_an_interrupted_apply_completes() {
     let r = repo(&[(SESSION_LOG_PATH, SESSION_LOG), ("docs/notes.md", NOTES)]);
     let (code, out) = apply(&r, &mapping);
     assert_eq!(code, 0, "apply: {out}");
-    git(&r.root, &["checkout", "HEAD", "--", SESSION_LOG_PATH]);
+    git(
+        &r.root,
+        &["checkout", "HEAD", "--", SESSION_LOG_PATH, "docs/notes.md"],
+    );
     for p in [&f2, &w1, &readme] {
         std::fs::remove_file(r.root.join(p)).unwrap();
     }
     assert_eq!(
         changes(&r),
-        [" M docs/notes.md".to_string(), format!("?? {f1}")]
+        [format!("?? {box_readme}"), format!("?? {f1}")]
     );
 
     let (code, out) = check(&r, &mapping);
@@ -1044,15 +1057,11 @@ fn a_rerun_after_an_interrupted_apply_completes() {
     assert_eq!(code, 0, "the re-run: {out}");
     assert_eq!(
         strs(&out["written"]),
-        [&f2, &w1, &readme].map(String::as_str),
+        [f2.as_str(), w1.as_str(), readme.as_str(), "docs/notes.md"],
         "{out}"
     );
     assert_eq!(strs(&out["deleted"]), [SESSION_LOG_PATH], "{out}");
-    assert_eq!(
-        strs(&out["already_applied"]),
-        ["docs/notes.md", f1.as_str()],
-        "{out}"
-    );
+    assert_eq!(strs(&out["already_applied"]), [f1.as_str()], "{out}");
     assert_eq!(changes(&r), end_changes);
     assert_eq!(tree(&r), end_tree);
     assert_clean(&r, &mapping);
@@ -1122,7 +1131,8 @@ path = "docs/trackers/clusters"
 kind = "files"
 
 [target]
-lifecycle = "ledgers"
+box = "quality"
+lifetime = "ledger"
 
 [schema]
 entry_kinds = ["cluster"]
@@ -1138,7 +1148,6 @@ closed = "terminal"
 /// and the check stays clean. Breaks if a key is dropped silently on any of the three, `kind`,
 /// `status` and `title` included.
 #[test]
-#[ignore = "needs Task 11 (codescout trackers writes into docs/boxes/)"]
 fn a_files_source_lists_the_frontmatter_keys_it_drops() {
     let r = repo(&[(IC1_PATH, IC1), (IC2_PATH, IC2)]);
     let (code, inv) = trackers(
@@ -1241,7 +1250,8 @@ path = "docs/trackers/rev-archive.md"
 kind = "file"
 
 [target]
-lifecycle = "ledgers"
+box = "quality"
+lifetime = "ledger"
 
 [schema]
 entry_kinds = ["finding"]
@@ -1281,7 +1291,6 @@ to = "readme"
 /// Breaks if no value settles the token, if the bare line picks a silent winner, or if the
 /// refusal names the line of the table header.
 #[test]
-#[ignore = "needs Task 11 (codescout trackers writes into docs/boxes/)"]
 fn index_table_can_name_one_of_two_sources_with_a_table_at_one_line() {
     let r = repo(&[(REV_PATH, REV), (REV_ARCHIVE_PATH, REV_ARCHIVE)]);
     for index_table in ["", "index_table = 3"] {
@@ -1304,7 +1313,7 @@ fn index_table_can_name_one_of_two_sources_with_a_table_at_one_line() {
     );
     let (code, out) = apply(&r, &mapping);
     assert_eq!(code, 0, "apply: {out}");
-    let one = read(&r, "docs/trackers/ledgers/rev/2026-08-10-one.md");
+    let one = read(&r, "docs/boxes/quality/rev/2026-08-10-one.md");
     assert!(
         one.contains("**Status:** open\nOne.\n\n**Index row:** | F-1 | fixed |"),
         "{one}"
@@ -1312,7 +1321,7 @@ fn index_table_can_name_one_of_two_sources_with_a_table_at_one_line() {
     assert_clean(&r, &mapping);
 }
 
-// ---- final review: an archived target with a record that is not terminal ------------------
+// ---- final review: an ended stream with a record that is not terminal ---------------------
 
 const OLD_PATH: &str = "docs/trackers/old.md";
 const OLD: &str = "\
@@ -1340,12 +1349,14 @@ path = "docs/trackers/old.md"
 kind = "file"
 
 [target]
-lifecycle = "ledgers"
-archived = true
+box = "quality"
+lifetime = "stream"
+ended = true
 
 [schema]
 entry_kinds = ["friction"]
 initial_status = "open"
+exit_when = "every friction is settled"
 
 [schema.statuses]
 open = "open"
@@ -1361,20 +1372,19 @@ start = 1
 to = "readme"
 "#;
 
-/// Final review I2 (scenario F). An archived target holds only terminal entries, so apply
-/// refuses the open record before any write, naming the keys that settle it, and the source
-/// stays. With an override to a terminal status, apply writes and check is clean. Breaks if
-/// apply writes an invalid collection and deletes the source.
+/// Final review I2 (scenario F). An ended stream holds only terminal entries, so apply refuses
+/// the open record before any write, naming the keys that settle it, and the source stays. With
+/// an override to a terminal status, apply writes and check is clean. Breaks if apply writes a
+/// stream that `box end` would refuse and deletes the source.
 #[test]
-#[ignore = "needs Task 11 (codescout trackers writes into docs/boxes/)"]
-fn an_archived_target_refuses_a_record_that_is_not_terminal() {
+fn an_ended_stream_refuses_a_record_that_is_not_terminal() {
     let r = repo(&[(OLD_PATH, OLD)]);
     let (code, out) = apply(&r, OLD_MAPPING);
     assert_eq!(code, 1, "apply: {out}");
     assert_eq!(
         strs(&out["refused"]),
         [
-            "F-1: target.archived is true, and the status \"open\" is not terminal. Map it to a \
+            "F-1: target.ended is true, and the status \"open\" is not terminal. Map it to a \
           terminal status in status_map, or set overrides.F-1.status."
         ],
         "{out}"
@@ -1395,7 +1405,6 @@ fn an_archived_target_refuses_a_record_that_is_not_terminal() {
 /// to it can climb with `..`. Apply and check read it; the read door still judges the path.
 /// Breaks if a `..` path is refused as a link out of its folder.
 #[test]
-#[ignore = "needs Task 11 (codescout trackers writes into docs/boxes/)"]
 fn a_mapping_path_with_dot_dot_is_read() {
     let r = repo(&[(OLD_PATH, OLD)]);
     let outside = tempfile::Builder::new()

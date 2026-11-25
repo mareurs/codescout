@@ -444,7 +444,8 @@ enum Commands {
     /// cannot read the git index, or cannot tell whether git ignores the file.
     Cutover(codescout::cli::cutover::CutoverArgs),
 
-    /// Move a flat tracker into a lifecycle collection, one tracker at a time. `trackers
+    /// Move a flat tracker into a box collection, `docs/boxes/<box>/<collection>/`, one tracker
+    /// at a time. `trackers
     /// inventory <path>...` reads the sources at `HEAD` and prints their records, sections,
     /// possible records, status values, index rows, and every file that names a source
     /// (`--json` for the full report). It writes nothing. `trackers apply <mapping>` writes the

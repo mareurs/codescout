@@ -1,5 +1,5 @@
 //! Tracker migration (Plan L-E1): the library behind the `codescout trackers`
-//! commands that move a flat tracker into a lifecycle collection.
+//! commands that move a flat tracker into a box collection, `docs/boxes/<box>/<collection>/`.
 //!
 //! Spec: `docs/superpowers/specs/2026-11-15-tracker-migration-design.md`.
 

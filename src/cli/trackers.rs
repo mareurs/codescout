@@ -1,4 +1,5 @@
-//! `codescout trackers` — move a flat tracker into a lifecycle collection (Plan L-E1).
+//! `codescout trackers` — move a flat tracker into a box collection,
+//! `docs/boxes/<box>/<collection>/` (Plan L-E1).
 //!
 //! Spec: `docs/superpowers/specs/2026-11-15-tracker-migration-design.md`. Three subcommands:
 //! `inventory` (Task 6) prints what one or more tracker sources hold and who names them;
@@ -51,8 +52,8 @@ use crate::librarian::tracker_migration::mapping::{
     mapping_problems, parse_mapping, Mapping, MentionClass, SidecarSpec, StatusSource,
 };
 use crate::librarian::tracker_migration::plan::{
-    plan_migration, retired_sidecar, ExistingEntry, MigrationInput, MigrationPlan, Review,
-    SourceText,
+    plan_migration, retired_sidecar, target_address, ExistingEntry, MigrationInput, MigrationPlan,
+    Review, SourceText,
 };
 use crate::librarian::tracker_migration::records::{heading_token, SourceKind};
 use crate::librarian::util::{
@@ -1108,48 +1109,25 @@ fn plan_from_head(
     Ok(plan_migration(&input))
 }
 
-/// The collection folder the planner writes into: `docs/trackers/<lifecycle>/[archive/]<key>`.
-/// The same rule as `plan_migration`, which does not export it.
-fn collection_dir(m: &Mapping, key: &str) -> String {
-    let lifecycle = &m.target.lifecycle;
-    if m.target.archived {
-        format!("{TRACKERS_DIR}/{lifecycle}/archive/{key}")
-    } else {
-        format!("{TRACKERS_DIR}/{lifecycle}/{key}")
-    }
-}
-
-/// The collection key of `m`: `target.key`, else the lowercase stem of the first source (the
-/// planner's rule).
-fn collection_key(m: &Mapping) -> String {
-    if let Some(key) = &m.target.key {
-        return key.clone();
-    }
-    let first = m.sources.first().map_or("", |s| s.path.as_str());
-    let name = file_name(first.trim_end_matches('/'));
-    let stem = if name.to_ascii_lowercase().ends_with(".md") {
-        &name[..name.len() - 3]
-    } else {
-        name
-    };
-    stem.to_ascii_lowercase()
-}
-
-/// The schema, the entry template and the entries of the collection `existing` mode adds to.
-/// Each entry's text is read from the working tree through the read door.
+/// The schema, the entry template and the entries of the collection `existing` mode adds to:
+/// the one at the target address. Each entry's text is read from the working tree through the
+/// read door.
 #[allow(clippy::type_complexity)]
 fn existing_collection(
     git_root: &Path,
     m: &Mapping,
 ) -> Result<(CollectionSchema, Option<String>, Vec<ExistingEntry>), Stop> {
-    let key = collection_key(m);
-    let dir = collection_dir(m, &key);
-    let loaded = if m.target.archived {
-        load_collection_dir(git_root, &dir)
-    } else {
-        load_collection(git_root, &key)
-    };
-    let loaded = loaded.map_err(|e| {
+    let address = target_address(m, &m.old_key());
+    let dir = address.dir();
+    let loaded = load_collection_dir(git_root, &dir).map_err(|e| {
+        // A collection of that name in another box: name its address, so the fix is one edit.
+        if let Ok(other) = load_collection(git_root, address.collection.as_str()) {
+            return Stop::Refused(vec![format!(
+                "target.existing is true, but {dir} holds no collection; the collection {} is \
+                 at {}. Set target.box = \"{}\".",
+                address.collection, other.address, other.address.box_key
+            )]);
+        }
         let why = match e {
             CollectionLoadError::NotFound(_) | CollectionLoadError::NotACollectionDir(_) => {
                 "the folder has no readme".to_string()
@@ -1161,13 +1139,6 @@ fn existing_collection(
             "target.existing is true, but {dir} holds no collection that loads: {why}"
         )])
     })?;
-    if loaded.dir != dir {
-        return Err(Stop::Refused(vec![format!(
-            "target.existing is true, but the collection {key} is in {}, not in {dir}. Set \
-             target.lifecycle and target.archived to match it.",
-            loaded.dir
-        )]));
-    }
     let node = loaded.node();
     let door = ReadDoor::new(vec![git_root.to_path_buf()]);
     let mut entries = Vec::new();
@@ -1332,18 +1303,19 @@ fn is_shallow(repo: &git2::Repository) -> bool {
     repo.is_shallow() || common
 }
 
-/// Precondition (c): every changed path under `docs/trackers/` is one the plan writes or
-/// deletes (a previous run's output), and no other path the plan writes has a change, so a
-/// restore of apply's list cannot destroy another session's work. A changed path outside
-/// `docs/trackers/` whose working text already equals the planned text is a previous run's
-/// output too (`already applied`, decided in [`decide`]). Each refused path with its reason.
+/// Precondition (c): every changed path under `docs/trackers/` (the sources) or in the target
+/// collection folder is one the plan writes or deletes (a previous run's output), and no other
+/// path the plan writes has a change, so a restore of apply's list cannot destroy another
+/// session's work. A changed path elsewhere whose working text already equals the planned text
+/// is a previous run's output too (`already applied`, decided in [`decide`]). Each refused path
+/// with its reason.
 fn dirty_paths(git_root: &Path, changed: &[String], plan: &MigrationPlan) -> Vec<(String, String)> {
-    let trackers = format!("{TRACKERS_DIR}/");
+    let areas = [format!("{TRACKERS_DIR}/"), format!("{}/", plan.target_dir)];
     let door = ReadDoor::new(vec![git_root.to_path_buf()]);
     let mut out = Vec::new();
     for p in changed {
         let touched = plan.writes.contains_key(p) || plan.deletes.contains(p);
-        if p.starts_with(&trackers) {
+        if areas.iter().any(|area| p.starts_with(area.as_str())) {
             if !touched {
                 out.push((
                     p.clone(),
@@ -1692,7 +1664,7 @@ fn check_run(req: &CheckRequest<'_>, cwd: &Path, today: NaiveDate) -> Result<Che
     let loaded = load_collection_dir(&git_root, &plan.target_dir).map_err(|e| e.to_string());
     let hot = match &loaded {
         Ok(l) if !l.node().ended && l.schema().hot_cap.is_some() => {
-            Some(hot_item(&git_root, l.address.collection.as_str(), today))
+            Some(hot_item(&git_root, &l.address.to_string(), today))
         }
         _ => None,
     };
@@ -1817,11 +1789,11 @@ fn left_on_disk(git_root: &Path, m: &Mapping, head: &HeadView) -> BTreeSet<Strin
     out
 }
 
-/// Item 7: the live collection loads by its key (an ambiguous key fails here), its folder has
-/// no problems, and its hot view renders.
-fn hot_item(git_root: &Path, key: &str, today: NaiveDate) -> Result<(), String> {
-    let loaded = load_collection(git_root, key)
-        .map_err(|e| format!("the collection {key} does not load by its key: {e}"))?;
+/// Item 7: the live collection loads by its address `<box>/<collection>`, its folder has no
+/// problems, and its hot view renders.
+fn hot_item(git_root: &Path, address: &str, today: NaiveDate) -> Result<(), String> {
+    let loaded = load_collection(git_root, address)
+        .map_err(|e| format!("the collection {address} does not load by its address: {e}"))?;
     if !loaded.tree.problems.is_empty() {
         let problems: Vec<String> = loaded
             .tree
@@ -1830,7 +1802,7 @@ fn hot_item(git_root: &Path, key: &str, today: NaiveDate) -> Result<(), String> 
             .map(ToString::to_string)
             .collect();
         return Err(format!(
-            "the collection {key} has problems: {}",
+            "the collection {address} has problems: {}",
             problems.join(" | ")
         ));
     }

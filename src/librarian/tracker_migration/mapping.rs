@@ -1,5 +1,5 @@
 //! The mapping file: the TOML the agent drafts and the user approves, which tells
-//! `apply` how to turn the sources into one lifecycle collection.
+//! `apply` how to turn the sources into one box collection.
 //!
 //! Spec: `docs/superpowers/specs/2026-11-15-tracker-migration-design.md`
 //! § The mapping file.
@@ -73,13 +73,16 @@ pub struct SourceSpec {
 #[derive(Debug, Clone, PartialEq, Deserialize)]
 #[serde(deny_unknown_fields)]
 pub struct Target {
-    /// The lifecycle folder: `ledgers`, `streams` or `temp`.
-    pub lifecycle: String,
-    /// The collection key; `None` is the stem of the first source.
+    /// The box the collection goes into: `docs/boxes/<box>/`.
+    pub r#box: String,
+    /// The collection name in the box; `None` is the stem of the first source.
     #[serde(default)]
-    pub key: Option<String>,
+    pub collection: Option<String>,
+    /// `ledger` or `stream`: the `lifetime:` of the collection readme.
+    pub lifetime: String,
+    /// A stream that has ended: the readme gets `ended: <today>`.
     #[serde(default)]
-    pub archived: bool,
+    pub ended: bool,
     #[serde(default)]
     pub existing: bool,
 }
@@ -225,10 +228,13 @@ fn opt_date<'de, D: Deserializer<'de>>(d: D) -> Result<Option<NaiveDate>, D::Err
         .map_err(|_| D::Error::custom(format!("\"{text}\" is not a date (YYYY-MM-DD)")))
 }
 
-/// Read a mapping from its TOML text. A TOML or shape error is one message; the
-/// value checks (source kinds, levels, lifecycle, section targets) all come back
-/// together.
+/// Read a mapping from its TOML text. A `[target]` key of the old layout is refused with the
+/// keys that take its place; any other TOML or shape error is one message; the value checks
+/// (source kinds, levels, the target, section targets) all come back together.
 pub fn parse_mapping(text: &str) -> Result<Mapping, Vec<String>> {
+    if let Some(old) = old_target_keys(text) {
+        return Err(old);
+    }
     let m: Mapping =
         toml::from_str(text).map_err(|e| vec![format!("the mapping file has an error: {e}")])?;
     let mut problems = Vec::new();
@@ -253,21 +259,7 @@ pub fn parse_mapping(text: &str) -> Result<Mapping, Vec<String>> {
             ));
         }
     }
-    if !matches!(m.target.lifecycle.as_str(), "ledgers" | "streams" | "temp") {
-        problems.push(format!(
-            "target.lifecycle \"{}\" is not a lifecycle folder. Use ledgers, streams or temp.",
-            m.target.lifecycle
-        ));
-    }
-    // The key becomes a folder name: a path or a non-key would write outside the collection.
-    if let Some(key) = &m.target.key {
-        if Key::parse(key).is_err() {
-            problems.push(format!(
-                "target.key \"{key}\" is not a collection key. Use lowercase letters and digits, \
-                 with one hyphen between runs, and not 16 hex digits."
-            ));
-        }
-    }
+    target_problems(&m, &mut problems);
     for s in &m.sections {
         if s.to != "readme" && s.to != "drop" {
             problems.push(format!(
@@ -280,6 +272,127 @@ pub fn parse_mapping(text: &str) -> Result<Mapping, Vec<String>> {
         Ok(m)
     } else {
         Err(problems)
+    }
+}
+
+/// The rule a plain name follows, as the refusals of a box or collection name state it.
+const PLAIN_NAME_RULE: &str =
+    "Use lowercase letters and digits, with one hyphen between runs, and not 16 hex digits.";
+
+/// The value checks of `[target]`, and the schema keys that `[target]` sets.
+fn target_problems(m: &Mapping, problems: &mut Vec<String>) {
+    let t = &m.target;
+    // The box and the collection become folder names: a path or a non-key would write outside
+    // `docs/boxes/<box>/<collection>`.
+    if Key::parse(&t.r#box).is_err() {
+        problems.push(format!(
+            "target.box \"{}\" is not a plain name. {PLAIN_NAME_RULE}",
+            t.r#box
+        ));
+    }
+    match (&t.collection, m.sources.first()) {
+        (Some(name), _) => {
+            if Key::parse(name).is_err() {
+                problems.push(format!(
+                    "target.collection \"{name}\" is not a plain name. {PLAIN_NAME_RULE}"
+                ));
+            }
+        }
+        (None, Some(first)) => {
+            let stem = source_stem(&first.path);
+            if Key::parse(&stem).is_err() {
+                problems.push(format!(
+                    "the collection takes the stem of {}, \"{stem}\", which is not a plain name. \
+                     Set target.collection.",
+                    first.path
+                ));
+            }
+        }
+        (None, None) => {}
+    }
+    match t.lifetime.as_str() {
+        "ledger" if t.ended => problems.push(
+            "target.ended is true, and target.lifetime is ledger: only a stream ends. Set \
+             target.lifetime = \"stream\", or remove target.ended."
+                .to_string(),
+        ),
+        "ledger" | "stream" => {}
+        other => problems.push(format!(
+            "target.lifetime \"{other}\" is not a lifetime. Use ledger or stream."
+        )),
+    }
+    if t.ended && t.existing {
+        problems.push(
+            "target.ended is true, and target.existing is true: apply does not write the readme \
+             of an existing collection. End it with codescout box <box>/<collection> end."
+                .to_string(),
+        );
+    }
+    for (key, set_by) in [("lifetime", "target.lifetime"), ("ended", "target.ended")] {
+        if m.schema.as_ref().is_some_and(|s| s.contains_key(key)) {
+            problems.push(format!(
+                "schema.{key} is set by {set_by}. Remove it from schema."
+            ));
+        }
+    }
+}
+
+/// The refusals of the `[target]` keys of the old layout, each with the keys that take its
+/// place; `None` when the text has none of them (or does not parse, which `toml::from_str`
+/// then reports).
+fn old_target_keys(text: &str) -> Option<Vec<String>> {
+    const OLD: [(&str, &str); 3] = [
+        (
+            "lifecycle",
+            "target.lifecycle is not a key of the mapping: set target.box (the box under \
+             docs/boxes/) and target.lifetime (ledger or stream); target.collection names the \
+             collection when it is not the stem of the first source.",
+        ),
+        (
+            "key",
+            "target.key is not a key of the mapping: set target.collection (the collection name \
+             in the box).",
+        ),
+        (
+            "archived",
+            "target.archived is not a key of the mapping: set target.ended = true (a stream that \
+             has ended).",
+        ),
+    ];
+    let table: toml::Table = toml::from_str(text).ok()?;
+    let target = table.get("target")?.as_table()?;
+    let found: Vec<String> = OLD
+        .iter()
+        .filter(|(key, _)| target.contains_key(*key))
+        .map(|(_, line)| (*line).to_string())
+        .collect();
+    (!found.is_empty()).then_some(found)
+}
+
+/// The lowercase stem of the last component of `path` (`docs/trackers/x.md` gives `x`, the folder
+/// `docs/trackers/ic` gives `ic`): the old key of a source, and the collection name a mapping
+/// with no `target.collection` takes from its first source.
+pub fn source_stem(path: &str) -> String {
+    let name = path
+        .trim_end_matches(['/', '\\'])
+        .rsplit(['/', '\\'])
+        .next()
+        .unwrap_or("");
+    let stem = if name.to_ascii_lowercase().ends_with(".md") {
+        &name[..name.len() - 3]
+    } else {
+        name
+    };
+    stem.to_ascii_lowercase()
+}
+
+impl Mapping {
+    /// The key the sources had: the stem of the first source.
+    pub fn old_key(&self) -> String {
+        self.sources
+            .first()
+            .map(|s| source_stem(&s.path))
+            .unwrap_or_default()
     }
 }
 
@@ -626,7 +739,8 @@ path = "docs/trackers/x.md"
 kind = "file"
 
 [target]
-lifecycle = "ledgers"
+box = "quality"
+lifetime = "ledger"
 
 [schema]
 hot_cap = 10
@@ -793,10 +907,10 @@ path = "docs/trackers/ic"
 kind = "files"
 
 [target]
-lifecycle = "streams"
-key = "x"
-archived = true
-existing = true
+box = "quality"
+collection = "x"
+lifetime = "stream"
+ended = true
 
 [entry_kind]
 F = "friction"
@@ -858,10 +972,11 @@ F-2 = "A short body."
                 },
             ],
             target: Target {
-                lifecycle: "streams".into(),
-                key: Some("x".into()),
-                archived: true,
-                existing: true,
+                r#box: "quality".into(),
+                collection: Some("x".into()),
+                lifetime: "stream".into(),
+                ended: true,
+                existing: false,
             },
             schema: None,
             hot_view_none: Some("a finished stream".into()),
@@ -926,9 +1041,10 @@ F-2 = "A short body."
         assert_eq!(
             m.target,
             Target {
-                lifecycle: "ledgers".into(),
-                key: None,
-                archived: false,
+                r#box: "quality".into(),
+                collection: None,
+                lifetime: "ledger".into(),
+                ended: false,
                 existing: false,
             }
         );
@@ -956,10 +1072,10 @@ F-2 = "A short body."
             ),
             (
                 BASE.replace(
-                    r#"lifecycle = "ledgers""#,
-                    "lifecycle = \"ledgers\"\narchive = true",
+                    r#"lifetime = "ledger""#,
+                    "lifetime = \"ledger\"\nend = true",
                 ),
-                "archive",
+                "end",
             ),
             (BASE.replace("confirm = true", "confrim = true"), "confrim"),
             (
@@ -1001,7 +1117,7 @@ F-2 = "A short body."
     fn bad_values_are_refused_together() {
         let text = BASE
             .replace(r#"kind = "file""#, "kind = \"dir\"\n\n[[sources]]\npath = \"docs/trackers/y.md\"\nkind = \"sections\"\n\n[[sources]]\npath = \"docs/trackers/z.md\"\nkind = \"file\"\nlevel = 2")
-            .replace(r#"lifecycle = "ledgers""#, r#"lifecycle = "ledger""#)
+            .replace(r#"lifetime = "ledger""#, r#"lifetime = "ledgers""#)
             .replace(r#"to = "readme""#, r#"to = "keep""#);
         assert_eq!(
             parse_err(&text),
@@ -1011,7 +1127,7 @@ F-2 = "A short body."
                 r#"source docs/trackers/y.md has kind "sections" but no level"#.to_string(),
                 r#"source docs/trackers/z.md has a level, but only kind "sections" takes one"#
                     .to_string(),
-                r#"target.lifecycle "ledger" is not a lifecycle folder. Use ledgers, streams or temp."#
+                r#"target.lifetime "ledgers" is not a lifetime. Use ledger or stream."#
                     .to_string(),
                 r#"the sections entry at line 3 of docs/trackers/x.md has to = "keep". Use readme or drop."#
                     .to_string(),
@@ -1025,30 +1141,139 @@ F-2 = "A short body."
         assert_eq!(parse_err(&none), vec!["sources is empty".to_string()]);
     }
 
-    /// `target.key` becomes a folder name (`docs/trackers/<lifecycle>/<key>`), so it must be a
-    /// collection key: a path (`../../notes`, `a/b`), an upper-case letter or an empty key is
-    /// refused with one line naming `target.key` and the rule; `good-key` parses. Breaks if
-    /// the key is not checked, or is checked with a looser rule than `Key::parse`.
+    /// A mapping of the old layout (`lifecycle`, `key`, `archived` under `[target]`) is refused
+    /// with one line per old key, and the line names the keys that take its place. Breaks if an old
+    /// key parses, or if a line leaves out `box`, `lifetime`, `collection` or `ended`.
     #[test]
-    fn target_key_must_be_a_collection_key() {
-        let with_key = |key: &str| {
-            BASE.replace(
-                "lifecycle = \"ledgers\"\n",
-                &format!("lifecycle = \"ledgers\"\nkey = \"{key}\"\n"),
-            )
-        };
-        for key in ["../../notes", "a/b", "Upper", ""] {
+    fn the_old_lifecycle_field_is_refused_with_the_new_fields_named() {
+        let old = BASE.replace(
+            "box = \"quality\"\nlifetime = \"ledger\"\n",
+            "lifecycle = \"ledgers\"\n",
+        );
+        assert_ne!(old, BASE);
+        let err = parse_err(&old);
+        assert_eq!(err.len(), 1, "{err:?}");
+        for named in [
+            "target.lifecycle",
+            "target.box",
+            "target.lifetime",
+            "target.collection",
+        ] {
+            assert!(err[0].contains(named), "{named}: {err:?}");
+        }
+        let older = old.replace(
+            "lifecycle = \"ledgers\"\n",
+            "lifecycle = \"ledgers\"\nkey = \"y\"\narchived = true\n",
+        );
+        let err = parse_err(&older);
+        assert_eq!(err.len(), 3, "{err:?}");
+        assert!(
+            err[1].contains("target.key") && err[1].contains("target.collection"),
+            "{err:?}"
+        );
+        assert!(
+            err[2].contains("target.archived") && err[2].contains("target.ended"),
+            "{err:?}"
+        );
+    }
+
+    /// `target.lifetime` is `ledger` or `stream`, and only a new stream ends. Breaks if another value
+    /// parses (the folder name `ledgers`, `temp` or `scratch`), or if `ended` is taken on a ledger or
+    /// on an existing collection.
+    #[test]
+    fn the_lifetime_is_ledger_or_stream_and_only_a_stream_ends() {
+        for bad in ["ledgers", "temp", "scratch"] {
+            let text = BASE.replace("lifetime = \"ledger\"", &format!("lifetime = \"{bad}\""));
             assert_eq!(
-                parse_err(&with_key(key)),
+                parse_err(&text),
                 vec![format!(
-                    "target.key \"{key}\" is not a collection key. Use lowercase letters and \
-                     digits, with one hyphen between runs, and not 16 hex digits."
-                )],
-                "{key}"
+                    "target.lifetime \"{bad}\" is not a lifetime. Use ledger or stream."
+                )]
             );
         }
-        let m = parse_mapping(&with_key("good-key")).expect("good-key parses");
-        assert_eq!(m.target.key.as_deref(), Some("good-key"));
+        let ended_ledger = BASE.replace(
+            "lifetime = \"ledger\"",
+            "lifetime = \"ledger\"\nended = true",
+        );
+        assert_eq!(
+            parse_err(&ended_ledger),
+            vec!["target.ended is true, and target.lifetime is ledger: only a stream ends. Set target.lifetime = \"stream\", or remove target.ended.".to_string()]
+        );
+        let ended_stream = BASE.replace(
+            "lifetime = \"ledger\"",
+            "lifetime = \"stream\"\nended = true",
+        );
+        let m = parse_mapping(&ended_stream).expect("an ended stream parses");
+        assert!(m.target.ended);
+        let existing = ended_stream.replace("ended = true", "ended = true\nexisting = true");
+        assert_eq!(
+            parse_err(&existing),
+            vec!["target.ended is true, and target.existing is true: apply does not write the readme of an existing collection. End it with codescout box <box>/<collection> end.".to_string()]
+        );
+    }
+
+    /// `schema.lifetime` and `schema.ended` would be a second place for what `target` says: each is
+    /// refused with the target key to set. Breaks if either is taken.
+    #[test]
+    fn the_schema_does_not_set_the_lifetime_or_ended() {
+        let text = BASE.replace(
+            "hot_cap = 10",
+            "hot_cap = 10\nlifetime = \"stream\"\nended = 2026-11-01",
+        );
+        assert_eq!(
+            parse_err(&text),
+            vec![
+                "schema.lifetime is set by target.lifetime. Remove it from schema.".to_string(),
+                "schema.ended is set by target.ended. Remove it from schema.".to_string(),
+            ]
+        );
+    }
+
+    /// `target.box` and `target.collection` become folder names (`docs/boxes/<box>/<collection>`),
+    /// and a collection that `target.collection` does not name takes the stem of the first source:
+    /// each must be a plain name. Breaks if one of the three is not checked, or is checked with a
+    /// looser rule than `Key::parse`.
+    #[test]
+    fn the_box_and_the_collection_are_plain_names() {
+        let with_collection = |value: &str| {
+            BASE.replace(
+                "lifetime = \"ledger\"\n",
+                &format!("lifetime = \"ledger\"\ncollection = \"{value}\"\n"),
+            )
+        };
+        let rule = "Use lowercase letters and digits, with one hyphen between runs, and not 16 hex digits.";
+        for value in ["../../notes", "a/b", "Upper", ""] {
+            assert_eq!(
+                parse_err(&with_collection(value)),
+                vec![format!(
+                    "target.collection \"{value}\" is not a plain name. {rule}"
+                )],
+                "{value}"
+            );
+            let text = BASE.replace("box = \"quality\"", &format!("box = \"{value}\""));
+            assert_eq!(
+                parse_err(&text),
+                vec![format!(
+                    "target.box \"{value}\" is not a plain name. {rule}"
+                )],
+                "{value}"
+            );
+        }
+        let m = parse_mapping(&with_collection("good-key")).expect("good-key parses");
+        assert_eq!(m.target.collection.as_deref(), Some("good-key"));
+        let stem = BASE.replace(
+            "path = \"docs/trackers/x.md\"",
+            "path = \"docs/trackers/X_log.md\"",
+        );
+        assert_eq!(
+            parse_err(&stem),
+            vec!["the collection takes the stem of docs/trackers/X_log.md, \"x_log\", which is not a plain name. Set target.collection.".to_string()]
+        );
+        let named = stem.replace(
+            "lifetime = \"ledger\"\n",
+            "lifetime = \"ledger\"\ncollection = \"x-log\"\n",
+        );
+        assert!(parse_mapping(&named).is_ok());
     }
 
     // ── mapping_problems ──────────────────────────────────────────────────
