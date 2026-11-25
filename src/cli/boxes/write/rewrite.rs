@@ -2719,6 +2719,7 @@ mod tests {
         let step = |wrote: bool| AttachStep {
             attached: Vec::new(),
             gitignore: false,
+            gitignore_dirty: false,
             failed: Some(Refusal::new(
                 "cannot copy b.pdf: denied (copied before it: a.pdf)",
             )),

@@ -9312,9 +9312,12 @@ fn a_gitignored_skeleton_index_is_named_with_its_whitelist_line_and_the_gitignor
         ),
         "{shown}"
     );
+    // The fixture's own `.gitignore` line is uncommitted, so the commit takes it too: the note says so.
     assert!(
         shown.contains(
-            "skeleton: added the line .hidden/ to .gitignore: the local files of a box are never committed\n"
+            "skeleton: added the line .hidden/ to .gitignore: the local files of a box are never committed; \
+             warning: .gitignore also holds changes no commit has (a peer's edit?), and its commit line \
+             takes them too: read git diff HEAD -- .gitignore first\n"
         ),
         "the step says why .gitignore is in the commit: {shown}"
     );

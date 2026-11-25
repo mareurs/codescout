@@ -25,6 +25,11 @@ const HIDDEN_LINE: &str = ".hidden/";
 pub(super) const HIDDEN_ADDED: &str =
     "added the line .hidden/ to .gitignore: the local files of a box are never committed";
 
+/// What the note of [`HIDDEN_ADDED`] adds when `.gitignore` held changes that no commit has before
+/// the append: the printed line commits the whole file by pathspec, so they ride along.
+const GITIGNORE_DIRTY: &str = "warning: .gitignore also holds changes no commit has \
+     (a peer's edit?), and its commit line takes them too: read git diff HEAD -- .gitignore first";
+
 /// Whether git ignores the `.hidden/` folder of the collection at `collection_dir` (relative to
 /// `root`). Git decides, so a pattern written another way (`**/.hidden`) counts; a git that cannot
 /// run answers false.
@@ -89,6 +94,41 @@ pub(super) fn ensure_hidden_ignored(root: &Path, collection_dir: &str) -> std::i
         .open(&path)?;
     file.write_all(&add)?;
     Ok(true)
+}
+
+/// Whether `<root>/.gitignore` holds more than its committed bytes and the line `.hidden/` that
+/// [`ensure_hidden_ignored`] appended: a change no commit has, which the printed pathspec commit of
+/// `.gitignore` takes along. A file `HEAD` lacks counts as empty.
+fn gitignore_has_other_changes(root: &Path) -> bool {
+    let committed = git(root)
+        .args(["show", "HEAD:./.gitignore"])
+        .output()
+        .ok()
+        .filter(|o| o.status.success())
+        .map(|o| o.stdout)
+        .unwrap_or_default();
+    let mut expected = committed;
+    if !expected.is_empty() && !expected.ends_with(b"\n") {
+        expected.push(b'\n');
+    }
+    expected.extend_from_slice(HIDDEN_LINE.as_bytes());
+    expected.push(b'\n');
+    std::fs::read(root.join(".gitignore")).map_or(true, |now| now != expected)
+}
+
+/// The note of a call that appended the line `.hidden/` to `<root>/.gitignore`: [`HIDDEN_ADDED`],
+/// and [`GITIGNORE_DIRTY`] after it when the file holds other changes no commit has.
+fn hidden_added_note(root: &Path) -> String {
+    hidden_added(gitignore_has_other_changes(root))
+}
+
+/// [`HIDDEN_ADDED`], with [`GITIGNORE_DIRTY`] after it when `dirty`.
+fn hidden_added(dirty: bool) -> String {
+    if dirty {
+        format!("{HIDDEN_ADDED}; {GITIGNORE_DIRTY}")
+    } else {
+        HIDDEN_ADDED.to_string()
+    }
 }
 
 /// A file [`attach_step`] placed beside an entry.
@@ -418,7 +458,7 @@ pub(super) fn attach_lines(attached: &[Attached]) -> Vec<String> {
 pub(super) fn ignore_hidden(root: &Path, collection_dir: &str) -> (bool, Option<String>) {
     match ensure_hidden_ignored(root, collection_dir) {
         // A `.gitignore` in a subfolder can override the line of the root one.
-        Ok(true) if hidden_is_ignored(root, collection_dir) => (true, Some(HIDDEN_ADDED.to_string())),
+        Ok(true) if hidden_is_ignored(root, collection_dir) => (true, Some(hidden_added_note(root))),
         Ok(true) => (
             true,
             Some(format!(
@@ -854,6 +894,8 @@ pub(super) struct AttachStep {
     pub attached: Vec<Attached>,
     /// `.gitignore` gained the line `.hidden/` ([`prepare_hidden`], before the entry was filed).
     pub gitignore: bool,
+    /// With `gitignore`: `.gitignore` holds other changes no commit has ([`GITIGNORE_DIRTY`]).
+    pub gitignore_dirty: bool,
     /// Why no file is attached: the copy was refused after the entry was filed.
     pub failed: Option<Refusal>,
     /// A copy that failed came after other files were copied: something is written.
@@ -892,6 +934,7 @@ pub(super) fn attach_step(
     AttachStep {
         attached,
         gitignore,
+        gitignore_dirty: gitignore && gitignore_has_other_changes(root),
         failed,
         wrote,
     }
@@ -937,11 +980,12 @@ impl AttachStep {
             lines.push(line.unwrap_or_else(|why| why));
         }
         if self.gitignore {
-            lines.push(HIDDEN_ADDED.to_string());
+            let note = hidden_added(self.gitignore_dirty);
+            lines.push(note.clone());
             let line = commit_line(key, "ignore", ".hidden/", &[".gitignore"]);
             fields.insert(
                 "gitignore".into(),
-                json!({"path": ".gitignore", "note": HIDDEN_ADDED, "commit": line.as_ref().ok()}),
+                json!({"path": ".gitignore", "note": note, "commit": line.as_ref().ok()}),
             );
             lines.push(line.unwrap_or_else(|why| why));
         }
@@ -1280,6 +1324,78 @@ mod tests {
         assert!(hidden_is_ignored(d.path(), DIR));
     }
 
+    /// Commit the `.gitignore` of the repository `d` holding `text`.
+    fn commit_gitignore(d: &tempfile::TempDir, text: &str) {
+        std::fs::write(d.path().join(".gitignore"), text).unwrap();
+        for args in [
+            &["add", "--", ".gitignore"][..],
+            &[
+                "-c",
+                "user.name=t",
+                "-c",
+                "user.email=t@t",
+                "commit",
+                "-q",
+                "-m",
+                "ignore",
+            ][..],
+        ] {
+            let out = std::process::Command::new("git")
+                .args(args)
+                .current_dir(d.path())
+                .env_remove("GIT_DIR")
+                .env_remove("GIT_INDEX_FILE")
+                .env_remove("GIT_WORK_TREE")
+                .output()
+                .unwrap();
+            assert!(out.status.success(), "{out:?}");
+        }
+    }
+
+    /// The printed commit line of `.gitignore` takes the whole file by pathspec, so a change of it
+    /// that no commit has (a peer's edit in a shared checkout) rides along: the note of the append
+    /// says so in one line. A file whose only change is the appended line, committed or new, gets no
+    /// warning.
+    #[test]
+    fn the_note_of_the_append_warns_of_other_uncommitted_gitignore_changes() {
+        let d = repo();
+        commit_gitignore(&d, "target/\n");
+        std::fs::write(d.path().join(".gitignore"), "target/\npeer/\n").unwrap();
+        let (added, note) = ignore_hidden(d.path(), DIR);
+        assert!(added);
+        let note = note.unwrap();
+        assert!(note.starts_with(HIDDEN_ADDED), "{note}");
+        assert!(note.contains(GITIGNORE_DIRTY), "{note}");
+        assert!(!note.contains('\n'), "one line: {note}");
+
+        let clean = repo();
+        commit_gitignore(&clean, "target");
+        let (added, note) = ignore_hidden(clean.path(), DIR);
+        assert!(added);
+        assert_eq!(note.as_deref(), Some(HIDDEN_ADDED));
+
+        let fresh = repo();
+        let (added, note) = ignore_hidden(fresh.path(), DIR);
+        assert!(added);
+        assert_eq!(note.as_deref(), Some(HIDDEN_ADDED));
+    }
+
+    /// The attach answer that prints the `.gitignore` commit line says the same warning, in the
+    /// text and in the `gitignore` object of `--json`.
+    #[test]
+    fn the_attach_answer_warns_of_other_uncommitted_gitignore_changes() {
+        let d = repo();
+        commit_gitignore(&d, "target/\n");
+        std::fs::write(d.path().join(".gitignore"), "target/\npeer/\n").unwrap();
+        let added = prepare_hidden(d.path(), DIR).unwrap();
+        assert!(added);
+        let step = attach_step(d.path(), DIR, "e", &[], true, added);
+        let (lines, fields) = step.answer("k", "e", false);
+        let note = format!("{HIDDEN_ADDED}; {GITIGNORE_DIRTY}");
+        assert!(lines.contains(&note), "{lines:?}");
+        assert_eq!(fields["gitignore"]["note"], json!(note));
+    }
+
     /// A folder with the files `(name, bytes)`, each given back by its absolute path.
     fn sources(files: &[(&str, &str)]) -> (tempfile::TempDir, Vec<String>) {
         let d = tempfile::tempdir().unwrap();
@@ -1406,6 +1522,7 @@ mod tests {
                 },
             ],
             gitignore: false,
+            gitignore_dirty: false,
             failed: None,
             wrote: false,
         };
