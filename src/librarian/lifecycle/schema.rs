@@ -120,6 +120,24 @@ impl std::fmt::Display for FieldType {
     }
 }
 
+/// The readme keys `rank`, `sink` and `hints`: how a listing orders and annotates entries.
+#[derive(Clone, Debug, Default, PartialEq)]
+pub struct Ranking {
+    /// Enum field names, in order of importance.
+    pub rank: Vec<String>,
+    /// Declared statuses a listing sorts last.
+    pub sink: Vec<String>,
+    /// Declared status -> one short phrase.
+    pub hints: BTreeMap<String, String>,
+}
+
+impl Ranking {
+    /// True when the readme sets neither `rank` nor `sink`.
+    pub fn is_empty(&self) -> bool {
+        self.rank.is_empty() && self.sink.is_empty()
+    }
+}
+
 /// A collection's parsed schema.
 #[derive(Clone, Debug, PartialEq)]
 pub struct CollectionSchema {
@@ -166,6 +184,8 @@ pub struct CollectionSchema {
     /// add prints the others as `related` and does not refuse. Empty means none (every kind
     /// refuses an overlapping anchor).
     pub shared_anchor_kinds: Vec<String>,
+    /// What the readme says about the order of a listing: `rank`, `sink` and `hints`.
+    pub ranking: Ranking,
 }
 
 impl CollectionSchema {
@@ -301,9 +321,15 @@ pub const KEY_ANCHORED_KINDS: &str = "anchored_kinds";
 pub const KEY_MEMORY_KINDS: &str = "memory_kinds";
 /// The readme key that lists the entry kinds that may share an anchor with a live entry; absent, none.
 pub const KEY_SHARED_ANCHOR_KINDS: &str = "shared_anchor_kinds";
+/// The readme key that lists the enum fields a listing ranks by, most important first.
+pub const KEY_RANK: &str = "rank";
+/// The readme key that lists the statuses a listing sorts last.
+pub const KEY_SINK: &str = "sink";
+/// The readme key that maps a status to one short phrase a listing prints for it.
+pub const KEY_HINTS: &str = "hints";
 
 /// Every schema key, in the order a readme lists them.
-pub const SCHEMA_KEYS: [&str; 21] = [
+pub const SCHEMA_KEYS: [&str; 24] = [
     KEY_LIFETIME,
     KEY_ENTRY_KINDS,
     KEY_STATUSES,
@@ -325,6 +351,9 @@ pub const SCHEMA_KEYS: [&str; 21] = [
     KEY_ANCHORED_KINDS,
     KEY_MEMORY_KINDS,
     KEY_SHARED_ANCHOR_KINDS,
+    KEY_RANK,
+    KEY_SINK,
+    KEY_HINTS,
 ];
 
 fn malformed(key: &'static str, detail: impl Into<String>) -> SchemaError {
@@ -571,6 +600,75 @@ fn parse_kind_list(
     kinds
 }
 
+/// `rank`, `sink` and `hints`: absent is empty. `rank` names declared enum fields, `sink` and the
+/// keys of `hints` name declared statuses (`declared` is `None` when `statuses` is itself
+/// malformed, which is reported on its own), and a hint is a non-empty one-line string.
+fn parse_ranking(
+    fm: &Frontmatter,
+    fields: &BTreeMap<String, FieldType>,
+    declared: Option<&[String]>,
+    errs: &mut Vec<SchemaError>,
+) -> Ranking {
+    let mut ranking = Ranking::default();
+    if let Some(v) = present(fm, KEY_RANK) {
+        if let Some(names) = string_list(v, KEY_RANK, "`rank`", errs) {
+            for name in &names {
+                match fields.get(name) {
+                    Some(FieldType::Enum(_)) => {}
+                    Some(_) => {
+                        errs.push(malformed(KEY_RANK, format!("{name} is not an enum field")))
+                    }
+                    None => errs.push(malformed(
+                        KEY_RANK,
+                        format!("{name} is not a declared field"),
+                    )),
+                }
+            }
+            ranking.rank = names;
+        }
+    }
+    if let Some(v) = present(fm, KEY_SINK) {
+        if let Some(names) = string_list(v, KEY_SINK, "`sink`", errs) {
+            if let Some(declared) = declared {
+                for name in names.iter().filter(|n| !declared.contains(n)) {
+                    errs.push(malformed(
+                        KEY_SINK,
+                        format!("{name} is not among the declared statuses"),
+                    ));
+                }
+            }
+            ranking.sink = names;
+        }
+    }
+    if let Some(v) = present(fm, KEY_HINTS) {
+        let Some(map) = v.as_object() else {
+            errs.push(malformed(
+                KEY_HINTS,
+                "`hints` must map a status to a phrase",
+            ));
+            return ranking;
+        };
+        for (status, phrase) in map {
+            if declared.is_some_and(|d| !d.contains(status)) {
+                errs.push(malformed(
+                    KEY_HINTS,
+                    format!("{status} is not among the declared statuses"),
+                ));
+            }
+            match phrase.as_str().map(str::trim) {
+                Some(p) if !p.is_empty() && !p.contains('\n') => {
+                    ranking.hints.insert(status.clone(), p.to_string());
+                }
+                _ => errs.push(malformed(
+                    KEY_HINTS,
+                    format!("the hint for {status} must be a non-empty one-line string"),
+                )),
+            }
+        }
+    }
+    ranking
+}
+
 /// A JSON number that is a whole number from 1 to `u32::MAX`.
 fn parse_candidate_min(fm: &Frontmatter, errs: &mut Vec<SchemaError>) -> Option<u32> {
     parse_count(fm, KEY_CANDIDATE_MIN, errs)
@@ -711,6 +809,12 @@ pub fn parse_schema(fm: &Frontmatter) -> Result<CollectionSchema, Vec<SchemaErro
         entry_kinds.as_deref(),
         &mut errs,
     );
+    let ranking = parse_ranking(
+        fm,
+        &fields,
+        statuses.as_ref().map(|(declared, _)| declared.as_slice()),
+        &mut errs,
+    );
 
     // A malformed `exit_when` still counts as declared; it is reported as malformed above.
     let exit_declared = present(fm, KEY_EXIT_WHEN).is_some();
@@ -755,6 +859,7 @@ pub fn parse_schema(fm: &Frontmatter) -> Result<CollectionSchema, Vec<SchemaErro
             anchored_kinds,
             memory_kinds,
             shared_anchor_kinds,
+            ranking,
         }),
         _ => Err(errs),
     }
@@ -854,8 +959,8 @@ mod tests {
     }
 
     #[test]
-    fn schema_keys_has_twenty_one_keys_and_the_write_keys_come_last() {
-        assert_eq!(SCHEMA_KEYS.len(), 21);
+    fn schema_keys_has_twenty_four_keys_and_the_write_keys_come_last() {
+        assert_eq!(SCHEMA_KEYS.len(), 24);
         assert_eq!(SCHEMA_KEYS[0], "lifetime");
         assert_eq!(SCHEMA_KEYS[8], "ended");
         assert_eq!(SCHEMA_KEYS[13], "commit");
@@ -866,6 +971,68 @@ mod tests {
         assert_eq!(SCHEMA_KEYS[18], "anchored_kinds");
         assert_eq!(SCHEMA_KEYS[19], "memory_kinds");
         assert_eq!(SCHEMA_KEYS[20], "shared_anchor_kinds");
+        assert_eq!(SCHEMA_KEYS[21], "rank");
+        assert_eq!(SCHEMA_KEYS[22], "sink");
+        assert_eq!(SCHEMA_KEYS[23], "hints");
+    }
+
+    fn err_text(extra: &str) -> String {
+        let text = format!("{LEDGER}{extra}");
+        let errs = parse_schema(&fm(&text)).expect_err(extra);
+        errs.iter()
+            .map(|e| e.to_string())
+            .collect::<Vec<_>>()
+            .join("; ")
+    }
+
+    #[test]
+    fn rank_sink_and_hints_parse() {
+        let text = format!("{LEDGER}rank: [severity]\nsink: [parked]\nhints: {{open: look}}\n");
+        let s = parse_schema(&fm(&text)).unwrap();
+        assert_eq!(s.ranking.rank, ["severity"]);
+        assert_eq!(s.ranking.sink, ["parked"]);
+        assert_eq!(s.ranking.hints["open"], "look");
+        assert!(!s.ranking.is_empty());
+    }
+
+    #[test]
+    fn no_ranking_keys_give_an_empty_ranking() {
+        let s = parse_schema(&fm(LEDGER)).unwrap();
+        assert_eq!(s.ranking, Ranking::default());
+        assert!(s.ranking.is_empty());
+    }
+
+    #[test]
+    fn rank_on_a_non_enum_field_is_malformed() {
+        let t = err_text("rank: [covers]\n");
+        assert!(t.contains("`rank`") && t.contains("covers"), "{t}");
+    }
+
+    #[test]
+    fn rank_on_an_undeclared_field_is_malformed() {
+        let t = err_text("rank: [nope]\n");
+        assert!(t.contains("nope"), "{t}");
+    }
+
+    #[test]
+    fn sink_or_hint_on_an_undeclared_status_is_malformed() {
+        let t = err_text("sink: [bogus]\n");
+        assert!(t.contains("`sink`") && t.contains("bogus"), "{t}");
+        let t = err_text("hints: {bogus: x}\n");
+        assert!(t.contains("`hints`") && t.contains("bogus"), "{t}");
+    }
+
+    #[test]
+    fn an_empty_hint_is_malformed() {
+        let t = err_text("hints: {open: \"\"}\n");
+        assert!(t.contains("`hints`"), "{t}");
+    }
+
+    #[test]
+    fn schema_keys_contains_the_ranking_keys() {
+        for k in [KEY_RANK, KEY_SINK, KEY_HINTS] {
+            assert!(SCHEMA_KEYS.contains(&k), "{k}");
+        }
     }
 
     /// A box of two kinds, the shape of the `laws` box: a new entry is `new` (open), a confirmed one
