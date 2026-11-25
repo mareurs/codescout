@@ -107,7 +107,7 @@ def body_of(L, i, row, sec):
 def title_of(i, row, sec):
     t = (sec[0] if sec and sec[0] else str((row or {}).get("title") or (row or {}).get("task")
                                            or (row or {}).get("summary") or "")).replace("\n", " ")
-    t = t.strip("` ")
+    t = t.strip()
     t = t[:110].rsplit(" ", 1)[0] if len(t) > 110 else t
     return f"{i}: {t}".rstrip(": ")
 

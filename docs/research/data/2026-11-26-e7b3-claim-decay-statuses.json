@@ -1,0 +1,8 @@
+{
+ "DC-1": "fixed-once",
+ "DC-2": "check-shipped",
+ "DC-3": "fixed-once",
+ "DC-4": "check-proposed",
+ "DC-5": "check-proposed",
+ "DC-6": "open"
+}
