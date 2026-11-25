@@ -507,6 +507,23 @@ fn annotate_write_path(val: &mut Value, path: &str) {
     }
 }
 
+/// The directory whose `docs/boxes` holds the boxes a call at `project_root` is matched against:
+/// the project root itself, or the nearest ancestor that has `docs/boxes`, so a workspace member
+/// (which has none) uses the repository that holds it. The walk stops after the first directory
+/// with a `.git`, so it never leaves the repository. With no `docs/boxes` on the way, the
+/// project root answers, as it did before.
+pub(crate) fn boxes_root_of(project_root: &std::path::Path) -> std::path::PathBuf {
+    for dir in project_root.ancestors() {
+        if dir.join("docs/boxes").is_dir() {
+            return dir.to_path_buf();
+        }
+        if dir.join(".git").exists() {
+            break;
+        }
+    }
+    project_root.to_path_buf()
+}
+
 /// The file a call's `path` names, in the form box anchors use: relative to `root`, forward
 /// slashes. `None` for a buffer ref (`@…`), a directory spelled with a trailing `/`, a path that
 /// stays absolute once `root` is stripped (outside the project), and a path with a `..` segment.
@@ -1869,14 +1886,26 @@ pub trait Tool: Send + Sync {
         // than parking a runtime worker. The lookup never fails the call. An anchor names a file,
         // so a path that is not one (a directory, a glob, a missing file) skips the lookup and its
         // fingerprint stat of every entry file, for the cost of one stat.
-        let anchored_path: Option<String> = match (named_path.as_deref(), project_root.as_deref()) {
-            (Some(path), Some(root)) => {
-                anchored_rel_path(path, root).filter(|rel| root.join(rel).is_file())
+        let anchor_root: Option<std::path::PathBuf> = project_root.as_deref().map(boxes_root_of);
+        let anchored_path: Option<String> = match (
+            named_path.as_deref(),
+            project_root.as_deref(),
+            anchor_root.as_deref(),
+        ) {
+            (Some(path), Some(root), Some(anchor)) => {
+                // The path is relative to the project root or absolute; an anchor is relative to
+                // the root that holds the boxes, which is a workspace member's repository.
+                let abs = if std::path::Path::new(path).is_absolute() || path.starts_with('@') {
+                    path.to_string()
+                } else {
+                    root.join(path).to_string_lossy().into_owned()
+                };
+                anchored_rel_path(&abs, anchor).filter(|rel| anchor.join(rel).is_file())
             }
             _ => None,
         };
         let anchored: Vec<crate::librarian::lifecycle::anchored::AnchoredEntry> =
-            match (anchored_path.as_ref(), project_root.as_ref()) {
+            match (anchored_path.as_ref(), anchor_root.as_ref()) {
                 (Some(rel), Some(root)) => {
                     let (root, rel) = (root.clone(), rel.clone());
                     tokio::task::spawn_blocking(move || {
