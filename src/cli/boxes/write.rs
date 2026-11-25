@@ -974,6 +974,13 @@ async fn file(
             Err(r) => return refused(json, &r),
         }
     }
+    // A committed file that git ignores would be forced into the commit: refused before filing.
+    if let (false, Some((dir, _, _))) = (entry.hidden, &plan) {
+        let any = super::files::ANY_KEY;
+        if let Err(r) = super::files::refuse_ignored_attach(root, dir, any, &entry.attach) {
+            return refused(json, &r);
+        }
+    }
     // A memory takes its kind and its first status from the readme: a box without the kind is
     // set up here, and the answer names the change.
     let mut entry = entry.clone();
@@ -3515,6 +3522,60 @@ mod tests {
         assert!(door.calls().is_empty(), "no door call: {:?}", door.calls());
         assert_eq!(files_of_box_k(&r), before);
         assert_eq!(git(r.path(), &["rev-parse", "HEAD"]), head);
+    }
+
+    // mutation: skip the ignore check of the committed destinations, or run it after filing.
+    #[tokio::test]
+    async fn add_with_an_attach_that_git_ignores_is_refused_and_files_nothing() {
+        let r = box_k(&["finding"], true);
+        no_global_excludes(&r);
+        r.write(".gitignore", "*.log\n");
+        committed(&r);
+        let head = git(r.path(), &["rev-parse", "HEAD"]);
+        let (_d, src) = outside_file("run.log", "log");
+        let door = FakeDoor::new(&r);
+        let before = files_of_box_k(&r);
+        let args = |hidden: bool| {
+            let mut a = vec![
+                "--title".to_string(),
+                "Cache policy".into(),
+                "--text".into(),
+                "body".into(),
+                "-".into(),
+                "--attach".into(),
+                src.clone(),
+            ];
+            if hidden {
+                a.push("--hidden".into());
+            }
+            a
+        };
+        let plain = args(false);
+        let plain: Vec<&str> = plain.iter().map(String::as_str).collect();
+        let (out, notes) = add_through(&door, &plain, "b\n", false).await;
+        assert_eq!(out.code, 2, "{out:?} {notes}");
+        assert!(out.stdout.starts_with("NOT DONE — "), "{}", out.stdout);
+        assert!(
+            out.stdout.contains("run.log") && out.stdout.contains(".gitignore:1:*.log"),
+            "names the rule: {}",
+            out.stdout
+        );
+        assert!(out.stdout.contains("--hidden"), "{}", out.stdout);
+        assert!(door.calls().is_empty(), "no door call: {:?}", door.calls());
+        assert_eq!(files_of_box_k(&r), before);
+        assert_eq!(git(r.path(), &["rev-parse", "HEAD"]), head);
+        // The same file kept local is no commit, so git's ignore does not stand in the way.
+        let hidden = args(true);
+        let hidden: Vec<&str> = hidden.iter().map(String::as_str).collect();
+        let (out, notes) = add_through(&door, &hidden, "b\n", false).await;
+        assert_eq!(out.code, 0, "{out:?} {notes}");
+        assert!(
+            r.path()
+                .join(k_file(".hidden", CACHE_KEY, "run.log"))
+                .is_file(),
+            "{}",
+            out.stdout
+        );
     }
 
     // mutation: the refusal of an add after `prepare_hidden` appended the line says nothing of it.

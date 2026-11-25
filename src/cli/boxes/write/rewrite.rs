@@ -2510,6 +2510,55 @@ mod tests {
         }
     }
 
+    // mutation: skip the ignore check of the committed destination in edit.
+    #[tokio::test]
+    async fn edit_with_an_attach_that_git_ignores_is_refused_and_writes_nothing() {
+        let r = box_with_cache(GOAL_AND_NOW);
+        no_global_excludes(&r);
+        std::fs::write(r.path().join(".gitignore"), "*.log\n").unwrap();
+        let before = files_of_box_k(&r);
+        let (_d, src) = outside_file("run.log", "log");
+        let door = FakeDoor::new(&r);
+        for args in [
+            &["cache", "--attach", src.as_str()][..],
+            &[
+                "cache",
+                "--old",
+                "keep me",
+                "--new",
+                "kept",
+                "--attach",
+                src.as_str(),
+            ][..],
+        ] {
+            let out = rewrite_through(&door, "edit", args, "", false).await;
+            assert_eq!(out.code, 2, "{out:?}");
+            assert!(out.stdout.starts_with("NOT DONE — "), "{}", out.stdout);
+            assert!(
+                out.stdout.contains(".gitignore:1:*.log") && out.stdout.contains("--hidden"),
+                "{}",
+                out.stdout
+            );
+            assert_eq!(file_text(&r, CACHE), GOAL_AND_NOW_FILE, "entry bytes");
+            assert!(door.calls().is_empty(), "no door call: {:?}", door.calls());
+            assert_eq!(files_of_box_k(&r), before, "no copy");
+        }
+        // Kept local, the same file is attached.
+        let out = rewrite_through(
+            &door,
+            "edit",
+            &["cache", "--attach", &src, "--hidden"],
+            "",
+            false,
+        )
+        .await;
+        assert_eq!(out.code, 0, "{out:?}");
+        assert!(r
+            .path()
+            .join(k_file(".hidden", CACHE_KEY, "run.log"))
+            .is_file());
+    }
+
     // mutation: a copy that fails after the change says nothing, or exits 0.
     #[cfg(unix)]
     #[tokio::test]

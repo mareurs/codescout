@@ -273,7 +273,95 @@ fn plan_attach<'a>(
             },
         ));
     }
+    if !hidden {
+        refuse_ignored_attach(root, collection_dir, entry_key, sources)?;
+    }
     Ok(plan)
+}
+
+/// The stand-in key of a destination checked before the entry has its key (`add`, `promote`): an
+/// ignore rule names a file name or a folder, not the key of one entry.
+pub(super) const ANY_KEY: &str = "<entry-key>";
+
+/// Refuse committed files that git ignores at their destination `dests` (repo-relative paths below
+/// `files/`): `git add` would refuse them, and a commit that forces them in overrides the
+/// repository's rule without a word. `git check-ignore -v` names the rule of each; a path git
+/// tracks already is not ignored. A git that cannot run gives no refusal: the printed git line
+/// then says what fails. The refusal offers `instead` and ends with `nothing`.
+pub(super) fn refuse_ignored(
+    root: &Path,
+    dests: &[String],
+    instead: &str,
+    nothing: &str,
+) -> Result<(), Refusal> {
+    if dests.is_empty() {
+        return Ok(());
+    }
+    let run = git(root)
+        .args(["check-ignore", "-v", "-z", "--stdin"])
+        .stdin(std::process::Stdio::piped())
+        .stdout(std::process::Stdio::piped())
+        .stderr(std::process::Stdio::null())
+        .spawn()
+        .and_then(|mut child| {
+            if let Some(mut input) = child.stdin.take() {
+                for d in dests {
+                    input.write_all(d.as_bytes())?;
+                    input.write_all(b"\0")?;
+                }
+            }
+            child.wait_with_output()
+        });
+    let Ok(out) = run else {
+        return Ok(());
+    };
+    if out.status.code() != Some(0) {
+        return Ok(());
+    }
+    // `-v -z`: source, line number, pattern and path, each ended by a NUL.
+    let text = String::from_utf8_lossy(&out.stdout);
+    let fields: Vec<&str> = text.split('\0').collect();
+    let named: Vec<String> = fields
+        .chunks_exact(4)
+        .map(|f| format!("{} ({}:{}:{})", f[3], f[0], f[1], f[2]))
+        .collect();
+    if named.is_empty() {
+        return Ok(());
+    }
+    Err(Refusal {
+        reason: format!(
+            "git ignores {}, so a committed file cannot go there; {nothing}",
+            named.join(", ")
+        ),
+        hint: Some(format!("{instead}, or change that ignore rule")),
+    })
+}
+
+/// [`refuse_ignored`] for `--attach` without `--hidden`: the destination of each of `sources` in
+/// `<collection_dir>/files/<entry_key>/`.
+pub(super) fn refuse_ignored_attach(
+    root: &Path,
+    collection_dir: &str,
+    entry_key: &str,
+    sources: &[PathBuf],
+) -> Result<(), Refusal> {
+    let dir = collection_dir.trim_matches('/');
+    let dests: Vec<String> = sources
+        .iter()
+        .filter_map(|s| s.file_name().and_then(|n| n.to_str()))
+        .map(|name| {
+            format!(
+                "{dir}{}{FILES_DIR}/{entry_key}/{name}",
+                if dir.is_empty() { "" } else { "/" }
+            )
+        })
+        .collect();
+    refuse_ignored(
+        root,
+        &dests,
+        "attach it with --hidden to keep it on this machine only",
+        "nothing is written",
+    )
 }
 
 /// One line per attached file: `attached: <rel> (committed)` or `(hidden)`, and `(unchanged)`

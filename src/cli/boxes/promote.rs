@@ -37,8 +37,8 @@ use serde_json::{json, Value};
 
 use super::door::LibrarianDoor;
 use super::files::{
-    entry_files, file_values, move_entry_files, prepare_hidden_for, rewrite_file_links,
-    with_gitignore_note, EntryFile, HIDDEN_ADDED,
+    entry_files, file_values, move_entry_files, prepare_hidden_for, refuse_ignored,
+    rewrite_file_links, with_gitignore_note, EntryFile, ANY_KEY, HIDDEN_ADDED,
 };
 use super::read::{resolve, rows};
 use super::record::commit_line;
@@ -490,7 +490,10 @@ async fn steps(door: &dyn DocDoor, key: &str, args: &PromoteArgs) -> Result<Done
     }
     let files = entry_files(root, parent_of(&source.rel), &source.key);
     let gitignore = match &args.target {
-        Target::Box(to) => hidden_ready(root, key, to, &source, &files)?,
+        Target::Box(to) => {
+            committed_ready(root, to, &source, &files)?;
+            hidden_ready(root, key, to, &source, &files)?
+        }
         Target::File(_) => false,
     };
     deliver(door, key, args, source, files, gitignore)
@@ -501,6 +504,44 @@ async fn steps(door: &dyn DocDoor, key: &str, args: &PromoteArgs) -> Result<Done
 /// The folder of the repo-relative file `rel`.
 fn parent_of(rel: &str) -> &str {
     rel.rsplit_once('/').map_or("", |(dir, _)| dir)
+}
+
+/// Before anything is filed: refuse committed files of the entry that git ignores in the target box
+/// `to` ([`refuse_ignored`]), where `git add` would refuse their new paths. A target box that cannot
+/// be read is left to the filing, which words its refusal.
+fn committed_ready(
+    root: &Path,
+    to: &str,
+    source: &Source,
+    files: &[EntryFile],
+) -> Result<(), Refusal> {
+    if !files.iter().any(|f| !f.hidden) {
+        return Ok(());
+    }
+    let Ok(target) = load_collection_lenient(root, to) else {
+        return Ok(());
+    };
+    let dir = target.dir.trim_matches('/');
+    let dests: Vec<String> = files
+        .iter()
+        .filter(|f| !f.hidden)
+        .filter_map(|f| {
+            f.rel
+                .split_once('/')
+                .and_then(|(_, rest)| rest.split_once('/'))
+        })
+        .map(|(_, below)| format!("{dir}/{FILES_DIR}/{ANY_KEY}/{below}"))
+        .collect();
+    refuse_ignored(
+        root,
+        &dests,
+        &format!(
+            "move them to {}/{HIDDEN_DIR}/{}/ to keep them on this machine only",
+            parent_of(&source.rel),
+            source.key
+        ),
+        "nothing is filed",
+    )
 }
 
 /// Before anything is filed, for an entry with local files (below `.hidden/`, here or in the main
@@ -2340,6 +2381,35 @@ mod tests {
         assert_eq!(
             text_of(&r, &format!("{S_DIR}/.hidden/{SRC_KEY}/b.pdf")),
             "b.pdf"
+        );
+        assert!(!door
+            .actions()
+            .iter()
+            .any(|a| a == "create" || a == "update"));
+    }
+
+    // mutation: skip the ignore check of the committed files at the target, or run it after filing.
+    #[tokio::test]
+    async fn promote_refuses_committed_files_the_target_box_ignores() {
+        let r = boxes();
+        r.write(&format!("{T_DIR}/.gitignore"), "*.log\n");
+        with_files(&r, &["a.py", "run.log"], &[]);
+        let before = text_of(&r, SRC);
+        let door = PromoteDoor::new(&r);
+        let out = run(&door, "s", &["cache", "--to", "t"], "", false).await;
+        assert_eq!(out.code, 2, "{out:?}");
+        assert!(out.stdout.starts_with("NOT DONE — "), "{out:?}");
+        assert!(
+            out.stdout.contains(&format!("{T_DIR}/.gitignore:1:*.log"))
+                && out.stdout.contains("run.log")
+                && out.stdout.contains("nothing is filed"),
+            "{out:?}"
+        );
+        assert_eq!(files_of(&r, "t"), [".gitignore", "readme.md"]);
+        assert_eq!(text_of(&r, SRC), before);
+        assert_eq!(
+            text_of(&r, &format!("{S_DIR}/files/{SRC_KEY}/run.log")),
+            "run.log"
         );
         assert!(!door
             .actions()
