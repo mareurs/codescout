@@ -194,8 +194,8 @@ pub(super) struct Attached {
     pub rel: String,
     /// Below `.hidden/`: never committed.
     pub hidden: bool,
-    /// The destination held these bytes already (and, below `files/`, git tracks it): nothing was
-    /// written.
+    /// The destination held these bytes already and, below `files/`, git tracks it: the commit line
+    /// leaves it out. A destination that exists is never written, tracked or not.
     pub unchanged: bool,
 }
 
@@ -285,7 +285,9 @@ fn copy_planned(
     plan: Vec<(&PathBuf, Attached)>,
 ) -> Result<Vec<Attached>, (Refusal, bool)> {
     let mut copied: Vec<&str> = Vec::new();
-    for (src, a) in plan.iter().filter(|(_, a)| !a.unchanged) {
+    // A destination that exists holds the bytes already ([`plan_attach`] refused any other): it is
+    // not written, whether or not git tracks it (`unchanged`), or a read-only source would refuse.
+    for (src, a) in plan.iter().filter(|(_, a)| !root.join(&a.rel).exists()) {
         let dest = root.join(&a.rel);
         let done = dest
             .parent()
@@ -329,6 +331,7 @@ pub(super) fn check_destinations(
 fn git_tracks(root: &Path, rel: &str) -> bool {
     super::batch::git(root)
         .args(["ls-files", "-z", "--", rel])
+        .env("GIT_LITERAL_PATHSPECS", "1")
         .output()
         .map_or(true, |o| !o.status.success() || !o.stdout.is_empty())
 }
@@ -1737,8 +1740,10 @@ mod tests {
     fn attach_of_the_same_bytes_is_unchanged() {
         let (_s, src) = sources(&[("a.pdf", "A")]);
         let root = tempfile::tempdir().unwrap();
+        git_in(root.path(), &["init", "-q", "."]);
         let paths = check_sources(root.path(), &src).unwrap();
         attach(root.path(), DIR, "e", &paths, false).unwrap();
+        git_in(root.path(), &["add", "--", &format!("{DIR}/files/e/a.pdf")]);
         let dest = root.path().join(format!("{DIR}/files/e/a.pdf"));
         // A read-only destination: a rewrite would fail, so a pass shows it was left alone.
         let mut perms = std::fs::metadata(&dest).unwrap().permissions();
@@ -1754,19 +1759,59 @@ mod tests {
         );
     }
 
+    /// Run `git args` in `dir`; it must succeed.
+    fn git_in(dir: &Path, args: &[&str]) {
+        assert!(super::super::batch::git(dir)
+            .args(args)
+            .status()
+            .unwrap()
+            .success());
+    }
+
+    // A glob character in the name is no pattern: a tracked `a1.pdf` does not track `a[1].pdf`.
+    #[test]
+    fn a_glob_character_in_a_file_name_does_not_make_it_tracked() {
+        let (_s, src) = sources(&[("a[1].pdf", "A")]);
+        let root = tempfile::tempdir().unwrap();
+        git_in(root.path(), &["init", "-q", "."]);
+        let paths = check_sources(root.path(), &src).unwrap();
+        let first = attach(root.path(), DIR, "e", &paths, false).unwrap();
+        let dir = root.path().join(format!("{DIR}/files/e"));
+        std::fs::write(dir.join("a1.pdf"), "A").unwrap();
+        git_in(
+            root.path(),
+            &["add", "--", &format!("{DIR}/files/e/a1.pdf")],
+        );
+        let again = attach(root.path(), DIR, "e", &paths, false).unwrap();
+        assert!(!again[0].unchanged, "{first:?} {again:?}");
+    }
+
+    // An untracked file of the same bytes is not written again: a read-only one (the source's
+    // mode comes along with `fs::copy`) would refuse the copy.
+    #[test]
+    fn attach_of_an_untracked_read_only_file_of_the_same_bytes_writes_nothing() {
+        let (_s, src) = sources(&[("a.pdf", "A")]);
+        let mut perms = std::fs::metadata(&src[0]).unwrap().permissions();
+        perms.set_readonly(true);
+        std::fs::set_permissions(&src[0], perms).unwrap();
+        let root = tempfile::tempdir().unwrap();
+        git_in(root.path(), &["init", "-q", "."]);
+        let paths = check_sources(root.path(), &src).unwrap();
+        attach(root.path(), DIR, "e", &paths, false).unwrap();
+        let again = attach(root.path(), DIR, "e", &paths, false).unwrap();
+        assert!(!again[0].unchanged, "untracked: {again:?}");
+        let step = attach_step(root.path(), DIR, "e", &paths, false, false);
+        assert!(step.failed.is_none(), "{:?}", step.failed);
+        assert_eq!(step.committed(), [again[0].rel.clone()]);
+    }
+
     // bug 2026-11-25-add-attach-labels-an-untracked-unchanged-file-committed: `unchanged` says
     // git holds the file, so an untracked file of the same bytes is copied again and is committed.
     #[test]
     fn attach_of_an_untracked_file_of_the_same_bytes_is_not_unchanged() {
         let (_s, src) = sources(&[("a.pdf", "A")]);
         let root = tempfile::tempdir().unwrap();
-        let git = |args: &[&str]| {
-            assert!(super::super::batch::git(root.path())
-                .args(args)
-                .status()
-                .unwrap()
-                .success());
-        };
+        let git = |args: &[&str]| git_in(root.path(), args);
         git(&["init", "-q", "."]);
         let paths = check_sources(root.path(), &src).unwrap();
         attach(root.path(), DIR, "e", &paths, false).unwrap();

@@ -1064,10 +1064,10 @@ fn files_failed(
         .map(|h| {
             let (src, dest) = (folder(from, h, old), folder(to, h, new));
             format!(
-                "cp -R {} {} && rm -r {}",
+                "mkdir -p {d} && cp -R {} {d} && rm -r {}",
                 quoted(&format!("{src}.")),
-                quoted(&dest),
-                quoted(&src)
+                quoted(&src),
+                d = quoted(&dest)
             )
         })
         .collect();
@@ -1082,7 +1082,8 @@ fn files_failed(
     let mut hint = Vec::new();
     if !to_move.is_empty() {
         hint.push(format!(
-            "clear the cause above, then run: {}",
+            "clear the cause first ({}), then run: {}",
+            why.replace('\n', " "),
             to_move.join(" && ")
         ));
     }
@@ -2133,7 +2134,7 @@ mod tests {
         let cmd = out
             .stdout
             .lines()
-            .find_map(|l| l.strip_prefix("clear the cause above, then run: "))
+            .find_map(|l| l.split_once(", then run: ").map(|(_, c)| c))
             .unwrap_or_else(|| panic!("no move command: {out:?}"));
         std::fs::remove_file(r.path().join(format!("{T_DIR}/files/{NEW_KEY}/a.py"))).unwrap();
         let status = std::process::Command::new("sh")
