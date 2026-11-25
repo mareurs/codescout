@@ -428,9 +428,8 @@ fn release_folders(root: &Path, address: &Address) -> (Vec<Released>, Vec<String
     if is_root_ledger(address) {
         return (released, left);
     }
-    let rel = |abs: PathBuf| {
-        crate::util::fs::to_forward_slash(abs.strip_prefix(root).unwrap_or(&abs))
-    };
+    let rel =
+        |abs: PathBuf| crate::util::fs::to_forward_slash(abs.strip_prefix(root).unwrap_or(&abs));
     for (dir, is_state) in [
         (rel(scripts_dir(root, Some(address))), false),
         (rel(state_dir(root, address)), true),

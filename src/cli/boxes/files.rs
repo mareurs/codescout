@@ -1295,7 +1295,7 @@ pub(super) fn file_report(root: &Path, loaded: &LoadedCollection) -> FileReport 
 mod tests {
     use super::*;
 
-    const DIR: &str = "docs/trackers/ledgers/bugs";
+    const DIR: &str = "docs/boxes/bugs/bugs";
 
     /// A real repository: `git check-ignore` needs one.
     fn repo() -> tempfile::TempDir {
@@ -1981,8 +1981,8 @@ mod tests {
         std::fs::write(p, text).unwrap();
     }
 
-    const FROM: &str = "docs/trackers/ledgers/s";
-    const TO: &str = "docs/trackers/ledgers/t";
+    const FROM: &str = "docs/boxes/s/s";
+    const TO: &str = "docs/boxes/t/t";
 
     #[test]
     fn move_entry_files_moves_both_folders_and_keeps_each_state() {

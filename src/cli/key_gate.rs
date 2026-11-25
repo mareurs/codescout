@@ -612,14 +612,11 @@ mod tests {
     fn a_markdown_file_below_files_or_hidden_of_a_box_takes_no_key() {
         let r = Repo::new();
         r.stage(&[
-            ("docs/trackers/ledgers/b/readme.md", "# b\n"),
+            ("docs/boxes/b/b/readme.md", "# b\n"),
             ("docs/x/k.md", "# k\n"),
             // The same key as `docs/x/k.md`, were it a document.
-            ("docs/trackers/ledgers/b/files/k/readme.md", "# k files\n"),
-            (
-                "docs/trackers/ledgers/b/.hidden/k/readme.md",
-                "# k hidden\n",
-            ),
+            ("docs/boxes/b/b/files/k/readme.md", "# k files\n"),
+            ("docs/boxes/b/b/.hidden/k/readme.md", "# k hidden\n"),
         ]);
         let full = r.full();
         assert_eq!(full.code, 0, "{full:?}");

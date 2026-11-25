@@ -2384,7 +2384,7 @@ mod tests {
         assert!(out.stdout.ends_with("old news\n"), "{out:?}");
     }
 
-    const K: &str = "docs/trackers/ledgers/k";
+    const K: &str = "docs/boxes/k/k";
 
     #[test]
     fn show_lists_the_files_of_the_entry_with_size_and_state() {
@@ -2397,8 +2397,8 @@ mod tests {
         assert_eq!(out.code, 0, "{out:?}");
         assert!(
             out.stdout.ends_with(
-                "files:\n  - docs/trackers/ledgers/k/.hidden/2026-11-05-new/b.pdf (3 B, hidden)\n  \
-                 - docs/trackers/ledgers/k/files/2026-11-05-new/a.pdf (12 B, committed)\n"
+                "files:\n  - docs/boxes/k/k/.hidden/2026-11-05-new/b.pdf (3 B, hidden)\n  \
+                 - docs/boxes/k/k/files/2026-11-05-new/a.pdf (12 B, committed)\n"
             ),
             "{out:?}"
         );
@@ -2429,8 +2429,8 @@ mod tests {
         assert_eq!(
             value["files"],
             json!([
-                {"path": "docs/trackers/ledgers/k/.hidden/2026-11-05-new/b.pdf", "bytes": 3, "state": "hidden"},
-                {"path": "docs/trackers/ledgers/k/files/2026-11-05-new/a.pdf", "bytes": 12, "state": "committed"},
+                {"path": "docs/boxes/k/k/.hidden/2026-11-05-new/b.pdf", "bytes": 3, "state": "hidden"},
+                {"path": "docs/boxes/k/k/files/2026-11-05-new/a.pdf", "bytes": 12, "state": "committed"},
             ])
         );
     }
@@ -2443,8 +2443,9 @@ mod tests {
         r.write(&format!("{K}/files/2026-11-05-new/a.pdf"), "twelve bytes");
         let out = show_of(&r, &["new"]);
         assert!(
-            out.stdout
-                .ends_with("files:\n  - docs/trackers/ledgers/k/files/2026-11-05-new/a.pdf (12 B, committed)\n"),
+            out.stdout.ends_with(
+                "files:\n  - docs/boxes/k/k/files/2026-11-05-new/a.pdf (12 B, committed)\n"
+            ),
             "{out:?}"
         );
     }
@@ -2459,8 +2460,8 @@ mod tests {
         let out = show_of(&r, &["new"]);
         assert!(
             out.stdout.ends_with(
-                "files:\n  - docs/trackers/ledgers/k/files/2026-11-05-new/readme.md (5 B, committed)\n  \
-                 - docs/trackers/ledgers/k/files/2026-11-05-new/sub/x.py (7 B, committed)\n"
+                "files:\n  - docs/boxes/k/k/files/2026-11-05-new/readme.md (5 B, committed)\n  \
+                 - docs/boxes/k/k/files/2026-11-05-new/sub/x.py (7 B, committed)\n"
             ),
             "{out:?}"
         );
@@ -2480,8 +2481,9 @@ mod tests {
         let out = show_of(&r, &["new"]);
         assert_eq!(out.stdout.matches("\n  - ").count(), 20, "{out:?}");
         assert!(
-            out.stdout
-                .ends_with("  - docs/trackers/ledgers/k/files/2026-11-05-new/f19.txt (1 B, committed)\n  … 3 more\n"),
+            out.stdout.ends_with(
+                "  - docs/boxes/k/k/files/2026-11-05-new/f19.txt (1 B, committed)\n  … 3 more\n"
+            ),
             "{out:?}"
         );
         let json = call(&r, Some("k"), Some("show"), &["new"], false, true);
@@ -2503,8 +2505,8 @@ mod tests {
         let out = show_of(&r, &["new"]);
         assert!(
             out.stdout.ends_with(
-                "files:\n  - docs/trackers/ledgers/k/files/2026-11-05-new/link.txt (5 B, committed)\n  \
-                 - docs/trackers/ledgers/k/files/2026-11-05-new/real.txt (5 B, committed)\n"
+                "files:\n  - docs/boxes/k/k/files/2026-11-05-new/link.txt (5 B, committed)\n  \
+                 - docs/boxes/k/k/files/2026-11-05-new/real.txt (5 B, committed)\n"
             ),
             "{out:?}"
         );

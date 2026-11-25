@@ -272,9 +272,10 @@ mod tests {
         door.call(json!({
             "action": "create",
             "kind": "collection",
-            "rel_path": "docs/trackers/ledgers/made/readme.md",
+            "rel_path": "docs/boxes/made/made/readme.md",
             "title": "Made",
             "extra": {
+                "lifetime": "ledger",
                 "entry_kinds": ["finding"],
                 "statuses": {"open": "open", "done": "terminal"},
                 "initial_status": "open",
@@ -286,7 +287,7 @@ mod tests {
 
         door.call(json!({
             "action": "update",
-            "id": "[[made]]",
+            "id": "[[made-made]]",
             "patch": {"extra": {
                 "entry_kinds": ["finding", "memory"],
                 "statuses": {"open": "open", "done": "terminal", "kept": "deferred"},
@@ -295,8 +296,7 @@ mod tests {
         .await
         .unwrap_or_else(|e| panic!("a readme update through the door: {e:#}"));
 
-        let text =
-            std::fs::read_to_string(root.join("docs/trackers/ledgers/made/readme.md")).unwrap();
+        let text = std::fs::read_to_string(root.join("docs/boxes/made/made/readme.md")).unwrap();
         assert!(text.contains("memory"), "{text}");
         assert!(text.contains("kept"), "{text}");
         assert!(text.contains("A box."), "the body is kept: {text}");
@@ -309,9 +309,10 @@ mod tests {
         door.call(json!({
             "action": "create",
             "kind": "collection",
-            "rel_path": "docs/trackers/ledgers/made/readme.md",
+            "rel_path": "docs/boxes/made/made/readme.md",
             "title": "Made",
             "extra": {
+                "lifetime": "ledger",
                 "entry_kinds": ["finding"],
                 "statuses": {"open": "open", "zeta": "blocked", "done": "terminal"},
                 "initial_status": "open",
@@ -322,13 +323,12 @@ mod tests {
         .unwrap();
         door.call(json!({
             "action": "update",
-            "id": "[[made]]",
+            "id": "[[made-made]]",
             "patch": {"extra": {"statuses": {"open": "open", "zeta": "blocked", "done": "terminal", "kept": "deferred"}}},
         }))
         .await
         .unwrap();
-        let text =
-            std::fs::read_to_string(root.join("docs/trackers/ledgers/made/readme.md")).unwrap();
+        let text = std::fs::read_to_string(root.join("docs/boxes/made/made/readme.md")).unwrap();
         let lines: Vec<&str> = text.lines().collect();
         let at = lines.iter().position(|l| *l == "statuses:").expect(&text);
         assert_eq!(

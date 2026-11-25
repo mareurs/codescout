@@ -1176,13 +1176,10 @@ mod tests {
             let (_dir, loaded) = loaded_box(BOX_README, &[("2026-11-05-mine", text.to_string())]);
             let docs = set(&[
                 (
-                    "docs/trackers/ledgers/s/2026-11-05-mine.md".to_string(),
+                    "docs/boxes/s/s/2026-11-05-mine.md".to_string(),
                     text.to_string(),
                 ),
-                (
-                    "docs/trackers/ledgers/o/2026-11-01-far.md".to_string(),
-                    far.clone(),
-                ),
+                ("docs/boxes/o/o/2026-11-01-far.md".to_string(), far.clone()),
             ]);
             judge_box_with(&loaded, || Ok(docs), &|_| hash_of('1'))
                 .unwrap()

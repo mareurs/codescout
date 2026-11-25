@@ -27,7 +27,9 @@ use crate::librarian::lifecycle::address::Address;
 use crate::librarian::lifecycle::box_folder::{
     box_keys, collection_addresses, parse_box_readme, BoxReadme,
 };
-use crate::librarian::lifecycle::collection::{load_collection_lenient, CollectionLoadError};
+use crate::librarian::lifecycle::collection::{
+    load_collection_lenient, CollectionLoadError, LoadedCollection,
+};
 use crate::librarian::lifecycle::hot_view::hot_view as build_hot_view;
 use crate::librarian::lifecycle::layout::BOXES_DIR;
 use crate::librarian::lifecycle::schema::{Lifetime, StatusClass};
@@ -1648,7 +1650,7 @@ mod tests {
 
     const BAD: &[u8] = &[0xff, 0xfe, b'\n'];
 
-    const MEMORY_README: &str = "---\ntitle: S\nentry_kinds: [note, memory]\nstatuses: {open: open, done: terminal}\ninitial_status: open\nexit_when: it ships\n---\nThe readme body.\n";
+    const MEMORY_README: &str = "---\ntitle: S\nlifetime: stream\nentry_kinds: [note, memory]\nstatuses: {open: open, done: terminal}\ninitial_status: open\nexit_when: it ships\n---\nThe readme body.\n";
 
     /// An entry of `kind` titled `title`, in `status`, filed on `day`.
     fn kinded(kind: &str, title: &str, status: &str) -> String {
@@ -1659,12 +1661,12 @@ mod tests {
 
     fn memory_box(memories: usize) -> tempfile::TempDir {
         let mut files: Vec<(String, Vec<u8>)> = vec![(
-            "docs/trackers/streams/s/readme.md".to_string(),
+            "docs/boxes/s/s/readme.md".to_string(),
             MEMORY_README.as_bytes().to_vec(),
         )];
         for n in 0..memories {
             files.push((
-                format!("docs/trackers/streams/s/2026-11-17-m{n:02}.md"),
+                format!("docs/boxes/s/s/2026-11-17-m{n:02}.md"),
                 kinded("memory", &format!("Memory {n:02}"), "open").into_bytes(),
             ));
         }
@@ -1678,24 +1680,21 @@ mod tests {
     #[test]
     fn the_open_view_lists_the_memories_by_title_after_the_hot_view() {
         let d = checkout(&[
+            ("docs/boxes/s/s/readme.md", MEMORY_README.as_bytes()),
             (
-                "docs/trackers/streams/s/readme.md",
-                MEMORY_README.as_bytes(),
-            ),
-            (
-                "docs/trackers/streams/s/2026-11-17-a.md",
+                "docs/boxes/s/s/2026-11-17-a.md",
                 kinded("memory", "Cache policy", "open").as_bytes(),
             ),
             (
-                "docs/trackers/streams/s/2026-11-17-b.md",
+                "docs/boxes/s/s/2026-11-17-b.md",
                 kinded("memory", "Retry budget", "open").as_bytes(),
             ),
             (
-                "docs/trackers/streams/s/2026-11-17-c.md",
+                "docs/boxes/s/s/2026-11-17-c.md",
                 kinded("memory", "Closed one", "done").as_bytes(),
             ),
             (
-                "docs/trackers/streams/s/2026-11-17-d.md",
+                "docs/boxes/s/s/2026-11-17-d.md",
                 kinded("note", "A plain note", "open").as_bytes(),
             ),
         ]);
@@ -1734,12 +1733,9 @@ mod tests {
     #[test]
     fn a_box_with_no_memory_prints_no_memory_line() {
         let d = checkout(&[
+            ("docs/boxes/s/s/readme.md", MEMORY_README.as_bytes()),
             (
-                "docs/trackers/streams/s/readme.md",
-                MEMORY_README.as_bytes(),
-            ),
-            (
-                "docs/trackers/streams/s/2026-11-17-d.md",
+                "docs/boxes/s/s/2026-11-17-d.md",
                 kinded("note", "A plain note", "open").as_bytes(),
             ),
         ]);
@@ -2379,16 +2375,16 @@ mod tests {
         let empty = checkout(&[]);
         assert!(root_ledger_is_missing(empty.path()));
         let live = checkout(&[(
-            "docs/trackers/ledgers/runtime/readme.md",
+            "docs/boxes/runtime/runtime/readme.md",
             RUNTIME_README.as_bytes(),
         )]);
         assert!(!root_ledger_is_missing(live.path()));
-        // Archived: the view calls it `Broken`, and a make of the key is refused.
-        let archived = checkout(&[(
-            "docs/trackers/ledgers/archive/runtime/readme.md",
-            RUNTIME_README.as_bytes(),
+        // A readme that does not load: the view calls it `Broken`, and a make of the key is refused.
+        let broken = checkout(&[(
+            "docs/boxes/runtime/runtime/readme.md",
+            b"---\ntitle: Runtime\n---\nNo schema.\n".as_slice(),
         )]);
-        assert!(!root_ledger_is_missing(archived.path()));
+        assert!(!root_ledger_is_missing(broken.path()));
     }
 
     /// A root script that a live box names never runs as `codescout box <name>`: the view does not

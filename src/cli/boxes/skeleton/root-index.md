@@ -2,7 +2,7 @@
 
 The harness is everything under `.codescout/` that makes a session in this repository work: the memories, the verbs, the system prompt and the configuration.
 `codescout box` is the entry point: a short view that routes to every box.
-`codescout box add` files in `runtime`, the root ledger, anything that no other box takes.
+`codescout box add` files in `runtime/runtime`, the root ledger, anything that no other box takes.
 Each box in the view says what it takes.
 
 This file is the index of the root box. It says what lives where. It lists no entries and no verbs.
@@ -20,18 +20,18 @@ Do not commit `box/state/`, the databases (`*.db`), the logs and the locks. They
 
 ## Making a box
 
-`codescout box new` lists the templates. `codescout box new <template> <key> --title "<title>"` makes a box and prints the commit line.
+`codescout box new` lists the templates. `codescout box new <template> <box>/<collection> --title "<title>"` makes a collection, and its box when it is missing, and prints the commit line.
 A template is a folder with a `readme.md`. It can also hold verbs and their tests. Put the templates of this repository in `.codescout/box/templates/<name>/`.
 
 ## Adding a verb
 
-Write the verb as `.codescout/box/scripts/<key>/<verb>.py`. A verb of the root box goes in `.codescout/box/scripts/<verb>.py`.
+Write the verb as `.codescout/box/scripts/<box>/<collection>/<verb>.py`. A verb of the root box goes in `.codescout/box/scripts/<verb>.py`.
 Write its test in the `tests` folder beside it, named `test_<verb>.py`.
 Do not give a verb the name of a core verb. `codescout box help` lists them.
 
 ## More
 
-`codescout box help` lists the verbs. `codescout box <key>` opens one box: its rules, its verbs and its hot view.
+`codescout box help` lists the verbs. `codescout box <box>/<collection>` opens one collection: its rules, its verbs and its hot view.
 
 ## Safety
 

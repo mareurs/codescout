@@ -56,7 +56,7 @@ pub const CORE: &[CoreVerb] = &[
     CoreVerb {
         name: "end",
         usage: "codescout box <box>/<collection> end",
-        summary: "write `ended: <today>` into the readme of a stream whose work is done; no file moves, so every path and entry key stays; refuses a ledger, a stream that has ended, an entry that is not closed, a file that cannot be read as an entry, a fixed or mitigated bug entry with no fix pair, a box of several collections (it names each), and a linked worktree unless the checkout opted in to the derived index, and names the file; an empty stream ends; an ended stream leaves the root view, and list --all still lists its entries; commits nothing and prints the git commit line of the readme",
+        summary: "write `ended: <today>` into the readme of a stream whose work is done; no file moves, so every path and entry key stays; refuses a ledger, a stream that has ended, an entry that is not closed, a file that cannot be read as an entry, a fixed or mitigated bug entry with no fix pair, a box of several collections (it names each), and a linked worktree unless the checkout opted in to the derived index, and names the file; an empty stream ends; an ended stream leaves the root view, and list --all still lists its entries; removes the verb copy (.codescout/box/scripts/<box>/<collection>/, when git holds it unchanged) and the state folder, naming them on a released: line and a copy it keeps on a left: line; commits nothing and prints the git commit line of the readme and the removed copy",
     },
     CoreVerb {
         name: "find",
@@ -148,7 +148,7 @@ pub const CARD: &str = concat!(
     "  edit <entry>  old->new, or set title/fields [--old T --new T] [--attach F [--hidden]]\n",
     "  close <entry> <status>  to a terminal status [--text reason -]\n",
     "  promote <entry>  to another collection [--to BOX/COLL|--to-file F]\n",
-    "  end           mark a finished stream ended\n",
+    "  end           end a finished stream\n",
     "  check         its findings\n",
     "  help [verb]   this card or a verb\n",
     "  decisions timeline supersede reaffirm (codescout box help decisions)\n",

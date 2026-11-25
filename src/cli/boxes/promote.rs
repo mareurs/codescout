@@ -2230,9 +2230,9 @@ mod tests {
 
     /// The key and the path of the entry a promotion of [`SRC`] to `t` files (the test door's day).
     const NEW_KEY: &str = "2026-11-22-cache-policy";
-    const TGT: &str = "docs/trackers/ledgers/t/2026-11-22-cache-policy.md";
-    const S_DIR: &str = "docs/trackers/ledgers/s";
-    const T_DIR: &str = "docs/trackers/ledgers/t";
+    const TGT: &str = "docs/boxes/t/t/2026-11-22-cache-policy.md";
+    const S_DIR: &str = "docs/boxes/s/s";
+    const T_DIR: &str = "docs/boxes/t/t";
 
     /// [`SRC`] with a body that links its files, and the files `committed` below `files/<key>/` and
     /// `hidden` below `.hidden/<key>/`, each holding its own name.
@@ -2721,8 +2721,8 @@ mod tests {
     async fn promote_into_a_box_that_splits_the_body_points_the_links_of_every_part() {
         let split_box = |r: &Repo| {
             r.write(
-                "docs/trackers/ledgers/c/readme.md",
-                "---\ntitle: c\nentry_kinds: [lesson]\nstatuses: {open: open, done: terminal}\ninitial_status: open\nentry_cap: 200\n---\nThe readme body.\n",
+                "docs/boxes/c/c/readme.md",
+                "---\ntitle: c\nlifetime: ledger\nentry_kinds: [lesson]\nstatuses: {open: open, done: terminal}\ninitial_status: open\nentry_cap: 200\n---\nThe readme body.\n",
             );
             r.write(".gitignore", ".hidden/\n");
             r.write(
@@ -2734,7 +2734,7 @@ mod tests {
             r.write(&format!("{S_DIR}/files/{SRC_KEY}/a.py"), "a.py");
             r.write(&format!("{S_DIR}/.hidden/{SRC_KEY}/b.pdf"), "b.pdf");
         };
-        let c_dir = "docs/trackers/ledgers/c";
+        let c_dir = "docs/boxes/c/c";
         let parts = ["2026-11-22-part-one", "2026-11-22-part-two"];
         let r = boxes();
         split_box(&r);
@@ -2895,19 +2895,17 @@ mod tests {
             readme, session, snapshot, LOCK_WAIT, LOCK_WAIT_TEXT,
         };
         let key = "2026-11-01-lock-wait";
-        let committed = format!("docs/trackers/ledgers/k/files/{key}/a.py");
+        let committed = format!("docs/boxes/k/k/files/{key}/a.py");
         let lessons = readme("lessons", "lesson", None);
         let s = session(
             None,
             &[
                 (LOCK_WAIT, LOCK_WAIT_TEXT),
-                ("docs/trackers/ledgers/lessons/readme.md", lessons.as_str()),
+                ("docs/boxes/lessons/lessons/readme.md", lessons.as_str()),
                 (committed.as_str(), "A"),
             ],
         );
-        let hidden = s
-            .main
-            .join(format!("docs/trackers/ledgers/k/.hidden/{key}/b.pdf"));
+        let hidden = s.main.join(format!("docs/boxes/k/k/.hidden/{key}/b.pdf"));
         std::fs::create_dir_all(hidden.parent().unwrap()).unwrap();
         std::fs::write(&hidden, "B").unwrap();
         let door = LibrarianDoor::new(&s.ctx).unwrap();
@@ -2936,9 +2934,9 @@ mod tests {
         assert_eq!(out.code, 0, "{out:?}");
         let new_key = out.stdout.lines().next().unwrap();
         assert_eq!(
-            std::fs::read_to_string(s.wt.join(format!(
-                "docs/trackers/ledgers/lessons/files/{new_key}/a.py"
-            )))
+            std::fs::read_to_string(
+                s.wt.join(format!("docs/boxes/lessons/lessons/files/{new_key}/a.py"))
+            )
             .unwrap(),
             "A"
         );

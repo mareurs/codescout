@@ -1005,19 +1005,25 @@ pub(super) async fn make_box(args: &BoxArgs, cwd: &Path) -> Result<Made, Refusal
         });
     }
     let box_key = address.box_key.as_str();
-    let new_box =
+    let mut new_box =
         (!has_readme(&root.join(BOXES_DIR).join(box_key))).then(|| box_door_input(box_key));
     notes.extend(second_holder_note(&root, &address));
     let copied = copy_bundle(&root, &address, &template)?;
     if let Some((_, _, box_input)) = &new_box {
         if let Err(reason) = through_the_door(&root, box_input).await {
-            let left = copied.undo();
-            let reason = with_leftovers(reason, &root, &left);
-            return Err(Refusal {
-                key_space_hint: names_a_template_file(&reason),
-                reason,
-                wrote: Vec::new(),
-            });
+            // A make that ran at the same time wrote the box readme first (the skeleton step of two
+            // bare calls at once): the box is there, as this make meant, and this make did not
+            // write it. Any other refusal undoes the copies.
+            if !has_readme(&root.join(BOXES_DIR).join(box_key)) {
+                let left = copied.undo();
+                let reason = with_leftovers(reason, &root, &left);
+                return Err(Refusal {
+                    key_space_hint: names_a_template_file(&reason),
+                    reason,
+                    wrote: Vec::new(),
+                });
+            }
+            new_box = None;
         }
     }
     if let Err(reason) = through_the_door(&root, &input).await {

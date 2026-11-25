@@ -940,12 +940,16 @@ fn statuses_in_file_order(root: &Path, dir: &str) -> Option<Map<String, Value>> 
     }
 }
 
-/// `doc(update)` of the readme of the box `key`: each key of `extra` replaces its frontmatter value,
-/// a `null` deletes it.
-async fn update_readme(door: &dyn DocDoor, key: &str, extra: &Value) -> Result<Value> {
+/// `doc(update)` of the readme of the collection folder `dir` (repo-relative), by its readme key
+/// `[[<box>-<collection>]]`: each key of `extra` replaces its frontmatter value, a `null` deletes it.
+async fn update_readme(door: &dyn DocDoor, dir: &str, extra: &Value) -> Result<Value> {
+    let Some(Ok(placed)) = crate::librarian::lifecycle::layout::place(&format!("{dir}/readme.md"))
+    else {
+        anyhow::bail!("{dir} is no collection folder below docs/boxes/<box>/<collection>");
+    };
     door.call(json!({
         "action": "update",
-        "id": format!("[[{key}]]"),
+        "id": format!("[[{}]]", placed.address.readme_key()),
         "patch": {"extra": extra},
     }))
     .await
@@ -956,14 +960,13 @@ async fn update_readme(door: &dyn DocDoor, key: &str, extra: &Value) -> Result<V
 /// status of the readme with `revisit_by` [`MEMORY_REVISIT_DAYS`] days out. Returns the readme change.
 async fn set_up_memory(
     door: &dyn DocDoor,
-    key: &str,
     dir: &str,
     schema: &mut CollectionSchema,
     entry: &mut AddEntry,
 ) -> Result<Option<ReadmeSetup>, Refusal> {
     let mut setup = None;
     if let Some(m) = memory_setup(schema, statuses_in_file_order(door.root(), dir)) {
-        update_readme(door, key, &m.extra)
+        update_readme(door, dir, &m.extra)
             .await
             .map_err(refusal_of)?;
         *schema = m.next;
@@ -1114,7 +1117,7 @@ async fn file(
     let mut readme_setup = None;
     if entry.kind.as_deref() == Some("memory") {
         if let Some((dir, schema, _)) = plan.as_mut() {
-            match set_up_memory(door, key, dir, schema, &mut entry).await {
+            match set_up_memory(door, dir, schema, &mut entry).await {
                 Ok(setup) => readme_setup = setup,
                 Err(r) => {
                     return refused(
@@ -1158,7 +1161,8 @@ async fn file(
             );
             // A refusal writes nothing: the readme goes back to what it was before the set-up.
             if let Some(setup) = &readme_setup {
-                if let Err(why) = update_readme(door, key, &setup.undo).await {
+                let dir = setup.rel.strip_suffix("/readme.md").unwrap_or(&setup.rel);
+                if let Err(why) = update_readme(door, dir, &setup.undo).await {
                     let mut out = refused(
                         json,
                         &Refusal {
@@ -2276,12 +2280,22 @@ mod tests {
             Ok(json!({"id": id, "body": FakeDoor::split(&text).1}))
         }
 
-        /// `doc(update)` of the readme of the box `key` by `[[key]]`: each key of `extra` replaces its
-        /// one-line frontmatter line (a flow value, as JSON is), the body is kept.
+        /// `doc(update)` of the readme whose key is `key` (`<box>-<collection>`) by `[[key]]`: each key
+        /// of `extra` replaces its one-line frontmatter line (a flow value, as JSON is), the body is
+        /// kept.
         fn update_readme(&self, key: &str, extra: &Value) -> Result<Value> {
-            let path = self
-                .root
-                .join(format!("docs/trackers/ledgers/{key}/readme.md"));
+            let path = std::fs::read_dir(self.root.join("docs/boxes"))
+                .unwrap()
+                .flatten()
+                .flat_map(|b| std::fs::read_dir(b.path()).into_iter().flatten().flatten())
+                .map(|c| c.path())
+                .find(|c| {
+                    let box_key = c.parent().and_then(|p| p.file_name()).unwrap();
+                    let name = c.file_name().unwrap();
+                    format!("{}-{}", box_key.to_str().unwrap(), name.to_str().unwrap()) == key
+                })
+                .map(|c| c.join("readme.md"))
+                .unwrap_or_else(|| panic!("no collection has the readme key {key}"));
             let text = std::fs::read_to_string(&path).unwrap();
             let (head, body) = FakeDoor::split(&text);
             let head = head.strip_suffix("---\n").unwrap();
@@ -3187,7 +3201,7 @@ mod tests {
         (chrono::Local::now().date_naive() + chrono::Duration::days(90)).to_string()
     }
 
-    const K_README: &str = "docs/trackers/ledgers/k/readme.md";
+    const K_README: &str = "docs/boxes/k/k/readme.md";
 
     #[tokio::test]
     async fn add_of_kind_memory_to_a_box_without_the_kind_adds_it_to_the_readme_and_says_so() {
@@ -3242,7 +3256,7 @@ mod tests {
         let entry_key = out.stdout.lines().next().unwrap();
         assert_eq!(
             git(r.path(), &["show", "--name-only", "--format=", "HEAD"]),
-            format!("docs/trackers/ledgers/k/{entry_key}.md")
+            format!("docs/boxes/k/k/{entry_key}.md")
         );
         assert!(
             out.stdout.contains(&format!(
@@ -3258,7 +3272,7 @@ mod tests {
     }
 
     /// The box `k` as the door writes a readme: JSON flow values, statuses in a non-alphabetical order.
-    const JSON_README: &str = "---\ntitle: K\nentry_kinds: [\"finding\",\"decision\"]\nstatuses: {\"open\":\"open\",\"zeta\":\"blocked\",\"done\":\"terminal\"}\ninitial_status: open\ncommit: new-entries\n---\nThe readme body.\n";
+    const JSON_README: &str = "---\ntitle: K\nlifetime: ledger\nentry_kinds: [\"finding\",\"decision\"]\nstatuses: {\"open\":\"open\",\"zeta\":\"blocked\",\"done\":\"terminal\"}\ninitial_status: open\ncommit: new-entries\n---\nThe readme body.\n";
 
     #[tokio::test]
     async fn a_refused_add_of_a_memory_leaves_the_readme_as_it_was() {
@@ -3357,7 +3371,7 @@ mod tests {
         let r = box_k(&["law", "gotcha"], false);
         r.write(
             K_README,
-            "---\ntitle: K\nentry_kinds: [law, gotcha]\nmemory_kinds: [law, gotcha]\nstatuses: {new: open, in-force: deferred, done: terminal}\ninitial_status: new\n---\nBody.\n",
+            "---\ntitle: K\nlifetime: ledger\nentry_kinds: [law, gotcha]\nmemory_kinds: [law, gotcha]\nstatuses: {new: open, in-force: deferred, done: terminal}\ninitial_status: new\n---\nBody.\n",
         );
         committed(&r);
         let door = FakeDoor::new(&r);
@@ -3400,7 +3414,7 @@ mod tests {
         let r = box_k(&["memory"], false);
         r.write(
             K_README,
-            "---\ntitle: K\nentry_kinds: [law, memory]\nstatuses: {new: open, in-force: deferred, done: terminal}\ninitial_status: new\n---\nBody.\n",
+            "---\ntitle: K\nlifetime: ledger\nentry_kinds: [law, memory]\nstatuses: {new: open, in-force: deferred, done: terminal}\ninitial_status: new\n---\nBody.\n",
         );
         committed(&r);
         let door = FakeDoor::new(&r);
@@ -3596,7 +3610,7 @@ mod tests {
 
     /// The path of the file `name` of the entry `entry` of the box `k`, below `files/` or `.hidden/`.
     pub(super) fn k_file(folder: &str, entry: &str, name: &str) -> String {
-        format!("docs/trackers/ledgers/k/{folder}/{entry}/{name}")
+        format!("docs/boxes/k/k/{folder}/{entry}/{name}")
     }
 
     /// The repository of `r` reads no excludes file of the machine: only its own `.gitignore` decides.
@@ -4123,9 +4137,9 @@ mod tests {
     fn box_under_an_override(mode: Option<&str>) -> Repo {
         let r = box_k(&["finding"], false);
         r.write(
-            "docs/trackers/ledgers/k/readme.md",
+            "docs/boxes/k/k/readme.md",
             &format!(
-                "---\ntitle: K\nentry_kinds: [finding]\nstatuses: {{open: open, blocked: blocked, done: terminal}}\ninitial_status: open\n{}---\nThe readme body.\n",
+                "---\ntitle: K\nlifetime: ledger\nentry_kinds: [finding]\nstatuses: {{open: open, blocked: blocked, done: terminal}}\ninitial_status: open\n{}---\nThe readme body.\n",
                 mode.map(|m| format!("commit: {m}\n")).unwrap_or_default()
             ),
         );
@@ -4174,7 +4188,7 @@ mod tests {
             }
             assert!(door.calls().is_empty(), "{mode:?}: {:?}", door.calls());
             assert!(
-                !r.path().join("docs/trackers/ledgers/k/.hidden").exists(),
+                !r.path().join("docs/boxes/k/k/.hidden").exists(),
                 "{mode:?}: no .hidden folder"
             );
             assert_eq!(files_of_box_k(&r), ["readme.md"], "{mode:?}");
@@ -5958,11 +5972,11 @@ mod tests {
     async fn a_supersede_across_two_batched_boxes_records_each_file_under_its_own_box() {
         let r = batched_decision_box();
         r.write(
-            "docs/trackers/ledgers/j/readme.md",
-            "---\ntitle: J\nentry_kinds: [decision]\nstatuses: {open: open, superseded: terminal}\ninitial_status: open\ncommit: batched\n---\nThe readme body.\n",
+            "docs/boxes/j/j/readme.md",
+            "---\ntitle: J\nlifetime: ledger\nentry_kinds: [decision]\nstatuses: {open: open, superseded: terminal}\ninitial_status: open\ncommit: batched\n---\nThe readme body.\n",
         );
         let old = "2026-11-01-j-old";
-        let old_rel = format!("docs/trackers/ledgers/j/{old}.md");
+        let old_rel = format!("docs/boxes/j/j/{old}.md");
         r.write(
             &old_rel,
             "---\nentry_kind: decision\ntitle: J old\nstatus: open\nstatus_since: 2026-11-01\ncreated: 2026-11-01\n---\nWe chose j.\n",
@@ -5987,7 +6001,7 @@ mod tests {
         assert_eq!(lines.len(), 2, "{out:?}");
         assert_eq!(lines[1], PENDING, "both files are recorded: no commit line");
         assert_eq!(notes, "");
-        let new_rel = format!("docs/trackers/ledgers/k/{}.md", lines[0]);
+        let new_rel = format!("docs/boxes/k/k/{}.md", lines[0]);
         let recs = records(&door);
         assert_eq!(recs.len(), 2, "one record for each file written: {recs:?}");
         let created = record_of(&recs, &new_rel);
@@ -6033,7 +6047,7 @@ mod tests {
         assert_eq!(out.code, 0, "{out:?} {notes}");
         let lines: Vec<&str> = out.stdout.lines().collect();
         assert_eq!(lines.len(), 2, "{out:?}");
-        let new_rel = format!("docs/trackers/ledgers/k/{}.md", lines[0]);
+        let new_rel = format!("docs/boxes/k/k/{}.md", lines[0]);
         let recs = records(&door);
         assert_eq!(recs.len(), 1, "only the new decision is recorded: {recs:?}");
         assert_eq!(recs[0].path, new_rel);

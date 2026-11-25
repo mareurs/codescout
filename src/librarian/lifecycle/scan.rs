@@ -449,9 +449,9 @@ mod tests {
         let dir = checkout();
         let root = dir.path().canonicalize().unwrap();
         write(&root, LEDGER_README, LEDGER);
-        write(&root, "docs/trackers/ledgers/l/files/k/readme.md", "# k\n");
-        write(&root, "docs/trackers/ledgers/l/files/k/a.pdf", "%PDF\n");
-        write(&root, "docs/trackers/ledgers/l/.hidden/k/b.md", "# b\n");
+        write(&root, "docs/boxes/l/l/files/k/readme.md", "# k\n");
+        write(&root, "docs/boxes/l/l/files/k/a.pdf", "%PDF\n");
+        write(&root, "docs/boxes/l/l/.hidden/k/b.md", "# b\n");
         let loaded = load(&root).unwrap();
         assert_eq!(rel_paths(&loaded), [LEDGER_README]);
         let k_holders =

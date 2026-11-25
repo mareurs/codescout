@@ -1841,7 +1841,7 @@ fn a_subfolder_gitignore_that_undoes_the_line_is_named_not_hidden_behind_a_promi
     let shown = text(&out.stdout);
     assert_eq!(out.status.code(), Some(0), "{shown}");
     assert!(
-        shown.contains("but git still does not ignore docs/trackers/streams/one/.hidden/"),
+        shown.contains("but git still does not ignore docs/boxes/one/one/.hidden/"),
         "{shown}"
     );
     assert!(!shown.contains("are never committed"), "{shown}");
@@ -1860,7 +1860,7 @@ fn box_new_adds_the_hidden_line_and_names_gitignore_in_the_commit_line() {
         "{shown}"
     );
     assert!(
-        shown.contains("git add docs/trackers/streams/one/readme.md .gitignore"),
+        shown.contains("git add docs/boxes/one/readme.md docs/boxes/one/one/readme.md .gitignore"),
         "{shown}"
     );
     let ignore = std::fs::read_to_string(fx.root.join(".gitignore")).unwrap();
@@ -9884,7 +9884,7 @@ fn end_writes_ended_and_moves_nothing() {
 // ---- the skeleton step of the bare call --------------------------------------------------------
 
 const SKELETON_MADE: &str =
-    "skeleton: made .codescout/harness.md, docs/trackers/ledgers/runtime/readme.md";
+    "skeleton: made .codescout/harness.md, docs/boxes/runtime/readme.md, docs/boxes/runtime/runtime/readme.md";
 
 /// The lines of `stdout` that the skeleton step printed.
 fn skeleton_lines(stdout: &str) -> Vec<&str> {
@@ -9905,12 +9905,7 @@ fn with_skeleton(fx: &Fixture) {
     assert_eq!(skeleton_lines(&shown)[0], SKELETON_MADE, "{shown}");
     git(
         &fx.root,
-        &[
-            "add",
-            "--",
-            ".codescout/harness.md",
-            "docs/trackers/ledgers/runtime",
-        ],
+        &["add", "--", ".codescout/harness.md", "docs/boxes/runtime"],
     );
     git(&fx.root, &["commit", "-q", "-m", "the box skeleton"]);
 }
@@ -9926,7 +9921,7 @@ fn the_first_bare_call_makes_the_skeleton_and_the_second_call_says_nothing() {
     assert_eq!(lines[0], SKELETON_MADE, "{shown}");
     assert!(
         lines[1].starts_with(
-            "skeleton: git add .codescout/harness.md docs/trackers/ledgers/runtime/readme.md"
+            "skeleton: git add .codescout/harness.md docs/boxes/runtime/readme.md docs/boxes/runtime/runtime/readme.md"
         ),
         "{shown}"
     );
@@ -9939,7 +9934,7 @@ fn the_first_bare_call_makes_the_skeleton_and_the_second_call_says_nothing() {
     assert!(fx.root.join(".codescout/harness.md").is_file());
     assert!(fx
         .root
-        .join("docs/trackers/ledgers/runtime/readme.md")
+        .join("docs/boxes/runtime/runtime/readme.md")
         .is_file());
     assert!(
         !shown.contains("is missing") && !shown.contains("runtime: none"),
@@ -9952,7 +9947,7 @@ fn the_first_bare_call_makes_the_skeleton_and_the_second_call_says_nothing() {
         status.lines().any(|l| l == "?? .codescout/harness.md")
             && status
                 .lines()
-                .any(|l| l == "?? docs/trackers/ledgers/runtime/readme.md"),
+                .any(|l| l == "?? docs/boxes/runtime/runtime/readme.md"),
         "{status}"
     );
     assert!(
@@ -9988,7 +9983,8 @@ fn an_existing_skeleton_index_is_never_touched() {
         assert_eq!(std::fs::read_to_string(&index).unwrap(), bytes, "{shown}");
         let lines = skeleton_lines(&shown);
         assert_eq!(
-            lines[0], "skeleton: made docs/trackers/ledgers/runtime/readme.md",
+            lines[0],
+            "skeleton: made docs/boxes/runtime/readme.md, docs/boxes/runtime/runtime/readme.md",
             "{shown}"
         );
         assert!(
@@ -10004,7 +10000,7 @@ fn an_existing_skeleton_index_is_never_touched() {
 fn a_skeleton_with_a_box_and_no_root_ledger_gets_the_ledger_only() {
     let fx = repo_fixture();
     std::fs::write(fx.root.join(".codescout/harness.md"), "mine\n").unwrap();
-    let dir = fx.root.join("docs/trackers/ledgers/l");
+    let dir = fx.root.join("docs/boxes/l/l");
     std::fs::create_dir_all(&dir).unwrap();
     std::fs::write(dir.join("readme.md"), LEDGER).unwrap();
     let out = boxed(&fx, &[]);
@@ -10012,7 +10008,8 @@ fn a_skeleton_with_a_box_and_no_root_ledger_gets_the_ledger_only() {
     assert_eq!(out.status.code(), Some(0), "{shown}{}", text(&out.stderr));
     let lines = skeleton_lines(&shown);
     assert_eq!(
-        lines[0], "skeleton: made docs/trackers/ledgers/runtime/readme.md",
+        lines[0],
+        "skeleton: made docs/boxes/runtime/readme.md, docs/boxes/runtime/runtime/readme.md",
         "{shown}"
     );
     assert!(lines.iter().all(|l| !l.contains("harness.md")), "{shown}");
@@ -10039,13 +10036,10 @@ fn a_skeleton_in_a_linked_worktree_makes_nothing_and_names_the_main_checkout() {
         "the line names the call to make in the main checkout: {shown}"
     );
     assert!(!wt.join(".codescout/harness.md").exists(), "{shown}");
-    assert!(
-        !wt.join("docs/trackers/ledgers/runtime").exists(),
-        "{shown}"
-    );
+    assert!(!wt.join("docs/boxes/runtime").exists(), "{shown}");
     assert!(
         !fx.root.join(".codescout/harness.md").exists()
-            && !fx.root.join("docs/trackers/ledgers/runtime").exists(),
+            && !fx.root.join("docs/boxes/runtime").exists(),
         "the main checkout stays empty: {shown}"
     );
 }
@@ -10064,10 +10058,7 @@ fn a_skeleton_in_a_linked_worktree_is_silent_when_the_main_checkout_has_it() {
     assert_eq!(out.status.code(), Some(0), "{shown}{}", text(&out.stderr));
     assert!(skeleton_lines(&shown).is_empty(), "{shown}");
     assert!(!wt.join(".codescout/harness.md").exists(), "{shown}");
-    assert!(
-        !wt.join("docs/trackers/ledgers/runtime").exists(),
-        "{shown}"
-    );
+    assert!(!wt.join("docs/boxes/runtime").exists(), "{shown}");
 }
 
 // mutation: force `index_missing` to true in `ensure_with`; a worktree that has the skeleton from
@@ -10080,7 +10071,7 @@ fn a_linked_worktree_that_has_the_skeleton_is_silent_when_the_main_checkout_lack
     git(&fx.root, &["worktree", "add", "-q", wt.to_str().unwrap()]);
     // The main checkout loses both parts on disk; the worktree keeps its committed copy.
     std::fs::remove_file(fx.root.join(".codescout/harness.md")).unwrap();
-    std::fs::remove_dir_all(fx.root.join("docs/trackers/ledgers/runtime")).unwrap();
+    std::fs::remove_dir_all(fx.root.join("docs/boxes/runtime")).unwrap();
     let out = boxed_at(&fx, &wt, None, &[]);
     let shown = text(&out.stdout);
     assert_eq!(out.status.code(), Some(0), "{shown}{}", text(&out.stderr));
@@ -10176,7 +10167,7 @@ fn only_the_bare_call_makes_the_skeleton() {
         let _ = boxed(&fx, args);
         assert!(
             !fx.root.join(".codescout/harness.md").exists()
-                && !fx.root.join("docs/trackers/ledgers/runtime").exists(),
+                && !fx.root.join("docs/boxes/runtime").exists(),
             "`box {}` made the skeleton",
             args.join(" ")
         );
@@ -10213,7 +10204,7 @@ fn a_project_flag_makes_the_skeleton_in_the_named_repository() {
     assert!(fx.root.join(".codescout/harness.md").is_file(), "{shown}");
     assert!(fx
         .root
-        .join("docs/trackers/ledgers/runtime/readme.md")
+        .join("docs/boxes/runtime/runtime/readme.md")
         .is_file());
     assert!(!elsewhere.join(".codescout").exists());
     assert!(!elsewhere.join("docs").exists());
@@ -10249,7 +10240,7 @@ fn two_skeleton_calls_at_once_leave_one_valid_skeleton() {
     assert!(fx.root.join(".codescout/harness.md").is_file());
     assert!(fx
         .root
-        .join("docs/trackers/ledgers/runtime/readme.md")
+        .join("docs/boxes/runtime/runtime/readme.md")
         .is_file());
     let check = boxed(&fx, &["check"]);
     let shown = text(&check.stdout);

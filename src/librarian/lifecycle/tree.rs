@@ -397,17 +397,12 @@ mod tests {
     #[test]
     fn a_box_with_entry_files_has_no_tree_problem() {
         let t = LifecycleTree::build([
-            doc("docs/trackers/ledgers/l/readme.md", LEDGER),
-            doc(
-                "docs/trackers/ledgers/l/2026-10-01-a.md",
-                &entry("open", "", ""),
-            ),
-            doc("docs/trackers/ledgers/l/files/2026-10-01-a/a.pdf", "x"),
-            doc(
-                "docs/trackers/ledgers/l/files/2026-10-01-a/readme.md",
-                "# n\n",
-            ),
-            doc("docs/trackers/ledgers/l/.hidden/2026-10-01-a/b.pdf", "x"),
+            doc("docs/boxes/l/readme.md", "---\nkind: box\ntitle: L\n---\n"),
+            doc("docs/boxes/l/l/readme.md", LEDGER),
+            doc("docs/boxes/l/l/2026-10-01-a.md", &entry("open", "", "")),
+            doc("docs/boxes/l/l/files/2026-10-01-a/a.pdf", "x"),
+            doc("docs/boxes/l/l/files/2026-10-01-a/readme.md", "# n\n"),
+            doc("docs/boxes/l/l/.hidden/2026-10-01-a/b.pdf", "x"),
         ]);
         assert!(t.problems.is_empty(), "{:?}", t.problems);
         assert_eq!(t.collections.len(), 1);

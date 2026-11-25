@@ -1146,7 +1146,7 @@ mod tests {
 
     // ---- entry files: `files/`, `.hidden/` ----
 
-    const FILES_DIR_L: &str = "docs/trackers/ledgers/l";
+    const FILES_DIR_L: &str = "docs/boxes/l/l";
 
     /// A repository whose git ignores nothing but the repository's own `.gitignore` (a global
     /// excludes file of the developer must not decide these tests).
@@ -1205,8 +1205,8 @@ mod tests {
     fn check_does_not_report_the_files_folder_of_an_archived_entry() {
         let r = file_repo();
         r.write(
-            &format!("{FILES_DIR_L}/archive/2026-10-01-b.md"),
-            "---\nentry_kind: f\ntitle: t\nstatus: fixed\nstatus_since: 2026-10-02\ncreated: 2026-10-01\nclosed: 2026-10-02\nlog:\n- 2026-10-01 fixed created codescout:a\n---\n",
+            &format!("{FILES_DIR_L}/2026-10-01-b.md"),
+            "---\nentry_kind: f\ntitle: t\nstatus: fixed\nstatus_since: 2026-10-02\ncreated: 2026-10-01\nclosed: 2026-10-02\narchived: 2026-10-03\nlog:\n- 2026-10-01 fixed created codescout:a\n---\n",
         );
         let key = findings(r.0.path(), "l").unwrap();
         assert!(key.log_disagreements.is_empty(), "{key:?}");

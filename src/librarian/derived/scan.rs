@@ -704,9 +704,9 @@ mod tests {
         let repo = repo_with(
             dir.path(),
             &[
-                ("docs/trackers/ledgers/b/.hidden/k/notes.md", FILE, b"h"),
-                ("docs/trackers/ledgers/b/files/k/readme.md", FILE, b"f"),
-                ("docs/trackers/ledgers/b/readme.md", FILE, b"b"),
+                ("docs/boxes/b/b/.hidden/k/notes.md", FILE, b"h"),
+                ("docs/boxes/b/b/files/k/readme.md", FILE, b"f"),
+                ("docs/boxes/b/b/readme.md", FILE, b"b"),
                 ("docs/x/k.md", FILE, b"k"),
             ],
         );
@@ -715,15 +715,15 @@ mod tests {
         let paths = |files: &[ScannedFile]| -> Vec<String> {
             files.iter().map(|f| f.rel_path.clone()).collect()
         };
-        let expected = ["docs/trackers/ledgers/b/readme.md", "docs/x/k.md"];
+        let expected = ["docs/boxes/b/b/readme.md", "docs/x/k.md"];
         assert_eq!(
             paths(&scan_commit(&repo, &commit, &space).unwrap()),
             expected
         );
         let asked: BTreeSet<String> = [
-            "docs/trackers/ledgers/b/.hidden/k/notes.md",
-            "docs/trackers/ledgers/b/files/k/readme.md",
-            "docs/trackers/ledgers/b/readme.md",
+            "docs/boxes/b/b/.hidden/k/notes.md",
+            "docs/boxes/b/b/files/k/readme.md",
+            "docs/boxes/b/b/readme.md",
             "docs/x/k.md",
         ]
         .map(String::from)

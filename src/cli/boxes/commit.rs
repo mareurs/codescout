@@ -1870,7 +1870,7 @@ pub(super) mod tests {
 
     #[test]
     fn the_message_counts_the_entries_and_the_attached_files_apart() {
-        let dir = "docs/trackers/ledgers/l";
+        let dir = "docs/boxes/l/l";
         let paths = [
             format!("{dir}/2026-11-24-e.md"),
             format!("{dir}/files/2026-11-24-e/a.pdf"),

@@ -60,8 +60,8 @@ fn run(docs: Vec<DocInput>) -> Vec<Finding> {
 fn an_event_section_in_a_box_entry_adds_no_box_check_problem() {
     use crate::librarian::catalog::event_text::{parse_event_sections, splice_event, EventText};
 
-    const README: &str = "---\ntitle: R\nentry_kinds: [finding]\nstatuses: {open: open, fixed: terminal}\ninitial_status: open\nreview_every: 30d\n---\n";
-    const PATH: &str = "docs/trackers/ledgers/r/2026-10-01-a-finding.md";
+    const README: &str = "---\ntitle: R\nlifetime: ledger\nentry_kinds: [finding]\nstatuses: {open: open, fixed: terminal}\ninitial_status: open\nreview_every: 30d\n---\n";
+    const PATH: &str = "docs/boxes/r/r/2026-10-01-a-finding.md";
     let before_text = "---\nkind: entry\nentry_kind: finding\ntitle: A finding\nstatus: open\nstatus_since: 2026-10-01\ncreated: 2026-10-01\nlog:\n- '2026-10-01 open created codescout:a'\n---\n\n**Rests on:** [[2026-10-05-the-bug]]\n\nBody.\n";
     let event = EventText {
         id: "ev-1".to_owned(),
@@ -87,7 +87,8 @@ fn an_event_section_in_a_box_entry_adds_no_box_check_problem() {
 
     let docs = |text: &str| {
         vec![
-            doc("docs/trackers/ledgers/r/readme.md", README),
+            doc("docs/boxes/r/readme.md", "---\nkind: box\ntitle: R\n---\n"),
+            doc("docs/boxes/r/r/readme.md", README),
             doc(PATH, text),
             doc("docs/issues/2026-10-05-the-bug.md", BUG),
         ]
@@ -139,8 +140,8 @@ fn an_event_section_in_a_box_entry_adds_no_box_check_problem() {
 fn an_event_naming_a_closed_target_adds_no_cited_target_closed_to_a_box_entry() {
     use crate::librarian::catalog::event_text::{splice_event, EventText};
 
-    const README: &str = "---\ntitle: R\nentry_kinds: [finding]\nstatuses: {open: open, fixed: terminal}\ninitial_status: open\nreview_every: 30d\n---\n";
-    const PATH: &str = "docs/trackers/ledgers/r/2026-10-01-a-finding.md";
+    const README: &str = "---\ntitle: R\nlifetime: ledger\nentry_kinds: [finding]\nstatuses: {open: open, fixed: terminal}\ninitial_status: open\nreview_every: 30d\n---\n";
+    const PATH: &str = "docs/boxes/r/r/2026-10-01-a-finding.md";
     let before_text = "---\nkind: entry\nentry_kind: finding\ntitle: A finding\nstatus: open\nstatus_since: 2026-10-01\ncreated: 2026-10-01\nlog:\n- '2026-10-01 open created codescout:a'\n---\n\nBody.\n";
     let event = EventText {
         id: "ev-1".to_owned(),
@@ -160,7 +161,8 @@ fn an_event_naming_a_closed_target_adds_no_cited_target_closed_to_a_box_entry() 
 
     let build = |text: &str| {
         LifecycleTree::build(vec![
-            doc("docs/trackers/ledgers/r/readme.md", README),
+            doc("docs/boxes/r/readme.md", "---\nkind: box\ntitle: R\n---\n"),
+            doc("docs/boxes/r/r/readme.md", README),
             doc(PATH, text),
             doc("docs/issues/2026-10-05-the-bug.md", BUG),
         ])

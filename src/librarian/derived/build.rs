@@ -1747,8 +1747,8 @@ mod tests {
     fn a_markdown_file_below_files_or_hidden_of_a_box_takes_no_key_in_the_derived_index() {
         let (_dir, repo) = fixture(&[
             ("docs/x/k.md", "# K\n"),
-            ("docs/trackers/ledgers/b/files/k/readme.md", "# F\n"),
-            ("docs/trackers/ledgers/b/.hidden/k/notes.md", "# H\n"),
+            ("docs/boxes/b/b/files/k/readme.md", "# F\n"),
+            ("docs/boxes/b/b/.hidden/k/notes.md", "# H\n"),
         ]);
         let (conn, _report) = built(&repo);
         let paths: Vec<String> = conn

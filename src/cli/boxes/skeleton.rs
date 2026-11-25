@@ -1,12 +1,13 @@
 //! The skeleton step: the first bare `codescout box` call of a repository makes the root index
-//! (`.codescout/harness.md`) and the root ledger (`runtime`) when they are missing, and says so in
+//! (`.codescout/harness.md`) and the root ledger (`runtime/runtime`) when they are missing, and says so in
 //! lines that follow the view.
 
 use std::io::Write as _;
 use std::path::{Path, PathBuf};
 
 use super::new::{
-    commit_commands, is_at_root, make_box, on_one_line, quoted_root, Made, Refusal, ROOT_LEDGER,
+    commit_commands, is_at_root, make_box, on_one_line, quoted_root, Made, Refusal,
+    ROOT_LEDGER_NAME,
 };
 use super::open::{git, root_ledger_is_missing, ROOT_INDEX};
 use super::BoxArgs;
@@ -160,7 +161,7 @@ where
     if ledger_missing {
         let ledger = BoxArgs {
             key: Some("new".to_string()),
-            verb: Some(ROOT_LEDGER.to_string()),
+            verb: Some(ROOT_LEDGER_NAME.to_string()),
             args: vec!["--title".to_string(), "Runtime".to_string()],
             project: args.project.clone(),
             json: false,
@@ -169,6 +170,8 @@ where
         };
         match make(ledger, cwd.to_path_buf()).await {
             Ok(m) => {
+                // The box readme first, when the make wrote one: the ledger is a collection of it.
+                made.extend(m.made_box.map(|(box_rel, _)| box_rel));
                 made.push(m.rel_path);
                 made.extend(m.written);
                 // Committed with the rest, but not written by this step: not said as made.
@@ -301,7 +304,7 @@ mod tests {
             root,
             &[
                 ".codescout/harness.md".to_string(),
-                "docs/trackers/ledgers/runtime/readme.md".to_string(),
+                "docs/boxes/runtime/runtime/readme.md".to_string(),
             ],
         );
         assert_eq!(
@@ -333,8 +336,8 @@ mod tests {
     fn repo_with_a_ledger() -> T {
         let t = repo_with_readme("---\ntitle: L\n---\n");
         t.write(
-            "docs/trackers/ledgers/runtime/readme.md",
-            "---\ntitle: Runtime\nentry_kinds: [note]\nstatuses: {open: open, done: terminal}\ninitial_status: open\n---\nThe root ledger.\n",
+            "docs/boxes/runtime/runtime/readme.md",
+            "---\ntitle: Runtime\nlifetime: ledger\nentry_kinds: [note]\nstatuses: {open: open, done: terminal}\ninitial_status: open\n---\nThe root ledger.\n",
         );
         t
     }
@@ -391,11 +394,11 @@ mod tests {
 
     /// A made ledger for the fakes: the readme of the root ledger is written, as the make writes it.
     fn write_ledger(root: &Path) {
-        let dir = root.join("docs/trackers/ledgers/runtime");
+        let dir = root.join("docs/boxes/runtime/runtime");
         std::fs::create_dir_all(&dir).unwrap();
         std::fs::write(
             dir.join("readme.md"),
-            "---\ntitle: Runtime\nentry_kinds: [note]\nstatuses: {open: open, done: terminal}\ninitial_status: open\n---\nThe root ledger.\n",
+            "---\ntitle: Runtime\nlifetime: ledger\nentry_kinds: [note]\nstatuses: {open: open, done: terminal}\ninitial_status: open\n---\nThe root ledger.\n",
         )
         .unwrap();
     }
@@ -403,8 +406,13 @@ mod tests {
     fn made(root: &Path) -> Made {
         Made {
             root: root.to_path_buf(),
-            rel_path: "docs/trackers/ledgers/runtime/readme.md".to_string(),
-            key: "runtime".to_string(),
+            rel_path: "docs/boxes/runtime/runtime/readme.md".to_string(),
+            target: "runtime".to_string(),
+            address: crate::librarian::lifecycle::address::Address {
+                box_key: crate::librarian::identity::key::Key::parse("runtime").unwrap(),
+                collection: crate::librarian::identity::key::Key::parse("runtime").unwrap(),
+            },
+            made_box: None,
             name: "runtime".to_string(),
             written: Vec::new(),
             verbs: Vec::new(),
@@ -459,21 +467,26 @@ mod tests {
             assert_eq!(a.args, ["--title", "Runtime"]);
             write_ledger(&root);
             let mut m = made(&root);
+            m.made_box = Some((
+                "docs/boxes/runtime/readme.md".to_string(),
+                "Runtime".to_string(),
+            ));
             m.also_commit.push(".codescout/key-space.toml".to_string());
             Ok(m)
         })
         .await;
-        // `key-space.toml` is committed with the rest, but the step did not write it.
+        // `key-space.toml` is committed with the rest, but the step did not write it. The box
+        // readme the make wrote comes before the ledger.
         assert_eq!(
             lines[0],
-            "skeleton: made .codescout/harness.md, docs/trackers/ledgers/runtime/readme.md"
+            "skeleton: made .codescout/harness.md, docs/boxes/runtime/readme.md, docs/boxes/runtime/runtime/readme.md"
         );
         assert_eq!(
             lines[1],
-            "skeleton: git add .codescout/harness.md docs/trackers/ledgers/runtime/readme.md .codescout/key-space.toml"
+            "skeleton: git add .codescout/harness.md docs/boxes/runtime/readme.md docs/boxes/runtime/runtime/readme.md .codescout/key-space.toml"
         );
         assert!(
-            lines[2].ends_with("-- .codescout/harness.md docs/trackers/ledgers/runtime/readme.md .codescout/key-space.toml"),
+            lines[2].ends_with("-- .codescout/harness.md docs/boxes/runtime/readme.md docs/boxes/runtime/runtime/readme.md .codescout/key-space.toml"),
             "{lines:?}"
         );
         assert_eq!(lines.len(), 3, "{lines:?}");

@@ -2732,7 +2732,7 @@ mod tests {
             return;
         }
         let r = box_with_cache(GOAL_AND_NOW);
-        let files = r.path().join("docs/trackers/ledgers/k/files");
+        let files = r.path().join("docs/boxes/k/k/files");
         std::fs::create_dir_all(&files).unwrap();
         std::fs::set_permissions(&files, std::fs::Permissions::from_mode(0o555)).unwrap();
         let can_write = std::fs::create_dir(files.join("probe")).is_ok();
