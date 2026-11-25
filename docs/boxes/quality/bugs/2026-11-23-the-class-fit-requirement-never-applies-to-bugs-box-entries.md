@@ -12,11 +12,11 @@ status_since: 2026-11-23
 
 **Summary:** The class-fit requirement (exactly one known `cluster/` tag, and a `## Class fit` section of at least 40 letters or digits) applies only to artifacts of `kind: bug`, and its commit-time and CI readers look only under `docs/issues/`. Bugs filed since 2026-11-22 are entries of the `bugs` box (`docs/boxes/quality/bugs/`), with `kind: entry` and `entry_kind: bug`, so none of the three readers of the policy sees them. The requirement therefore reaches no bug filed in the box, while `.codescout/requirements.toml` reads as in force. Affected: the defect-class ledger (`docs/trackers/issue-clusters/`), which gains no members from new bugs, and anyone who reads the policy file as a description of what new bugs carry.
 
-**Symptom:** No refusal. On 2026-11-23, before this entry was filed, `docs/boxes/quality/bugs/` held 77 entries (78 Markdown files, the readme left out; `archive/` is empty), all with `kind: entry`. None has a `## Class fit` section, and none has a `tags:` key, so none carries a `cluster/` tag. Two entries mention `cluster/unclassified` in their body text, as prose imported from `docs/issues/` (`2026-11-22-edit-file-s-heading-grammar-was-reported-writing-to-the-main`, `2026-11-22-read-file-reportedly-returned-file-not-found-on-a-real`); they are not tags.
+**Symptom:** No refusal. On 2026-11-23, before this entry was filed, `docs/trackers/ledgers/bugs/` held 77 entries (78 Markdown files, the readme left out; `archive/` is empty), all with `kind: entry`. None has a `## Class fit` section, and none has a `tags:` key, so none carries a `cluster/` tag. Two entries mention `cluster/unclassified` in their body text, as prose imported from `docs/issues/` (`2026-11-22-edit-file-s-heading-grammar-was-reported-writing-to-the-main`, `2026-11-22-read-file-reportedly-returned-file-not-found-on-a-real`); they are not tags.
 
 **Reproduction:** At `82b5f6a1953b6b5ba61f7a53b91337e10615846a` (`git rev-parse HEAD`), in the main checkout:
 - `ls docs/trackers/ledgers/bugs/*.md | wc -l` prints 78; the readme is one of them, so there are 77 entries.
-- `cd docs/boxes/quality/bugs && grep -h '^kind:' -- *.md | sort | uniq -c` prints `1 kind: collection` (the readme) and `77 kind: entry`.
+- `cd docs/trackers/ledgers/bugs && grep -h '^kind:' -- *.md | sort | uniq -c` prints `1 kind: collection` (the readme) and `77 kind: entry`.
 - `grep -l -E '^#+ *Class fit' -- *.md | wc -l` prints 0; `grep -l '^tags:' -- *.md | wc -l` prints 0; `grep -l 'cluster/' -- *.md` lists the two entries above, each with the string once in its body.
 - `codescout box bugs add` files an entry with no tag and no `## Class fit` section, and nothing refuses it (this entry is one).
 
