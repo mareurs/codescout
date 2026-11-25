@@ -35,7 +35,7 @@ A memory is an entry of kind `memory`, and `add --kind memory` sets the kind up 
 
 ## Making a box
 
-A box lives in `docs/boxes/<box>/`, and each of its collections in `docs/boxes/<box>/<collection>/`. A repository whose collections sit in `docs/trackers/<lifecycle>/` is refused by every box command until `codescout box migrate` moves them; it is a dry run until `--apply` (`codescout box help migrate`). Code outside codescout never builds a box path: it reads `dir` from `codescout box --json`.
+A box lives in `docs/boxes/<box>/`, and each of its collections in `docs/boxes/<box>/<collection>/`. A repository whose collections sit in `docs/trackers/<lifecycle>/` is refused by every box command until `codescout box migrate` moves them; it is a dry run until `--apply` (`codescout box help migrate`). Code outside codescout never builds a box path: it reads `dir` from `codescout box --json`. A root verb (`.codescout/box/scripts/<verb>.py`) may apply the layout rule `docs/boxes/<box>/<collection>/` itself.
 
 `codescout box new` lists the templates. `codescout box new <template> <box>/<collection> --title "<title>"` makes the collection from one, and the box with its readme (titled by its key) when the box has none; a bare `<name>` is the box and the collection both. The answer prints the commit line. `<template>` is a name, or the path of a template folder (it has a `/` or starts with `.`, and is read from the current folder); a name no template has is read as the folder `./<name>` when it holds `readme.md`, and the answer says so.
 The first bare `codescout box` call of a repository makes the index and the root ledger when they are missing, and prints the commit line.

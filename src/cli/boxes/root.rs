@@ -3,7 +3,7 @@
 //!
 //! The root box owns the singleton ledger [`ROOT_LEDGER`]. `codescout box <verb> [args…]`, where
 //! `<verb>` is a core verb, acts on that ledger: [`root_form`] moves such a call one place, so the
-//! rest of the dispatch reads it as `codescout box runtime <verb> [args…]` and only the usage row
+//! rest of the dispatch reads it as `codescout box runtime/runtime <verb> [args…]` and only the usage row
 //! tells the two apart. A root script `.codescout/box/scripts/<verb>.py` in the key position is no core
 //! verb: it runs as a root verb, with no ledger (`as_root_verb` in the parent module).
 

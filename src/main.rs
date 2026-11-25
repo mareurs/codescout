@@ -217,17 +217,17 @@ enum Commands {
     /// core line of the verbs every box has (the card, at the first call of a Claude Code session),
     /// then what the box declares, its own verbs (`.codescout/box/scripts/<box>/<collection>/<verb>.py`,
     /// listed from the file names and the first docstring line), the hot view and the readme. The root view is
-    /// short and routes: the head of the index, the hot view of the root ledger `runtime`, one line
+    /// short and routes: the head of the index, the hot view of the root ledger `runtime/runtime`, one line
     /// per box, the box candidates, the root verbs, the templates and one line of state. It is
     /// capped at 4,000 bytes besides the core card, and `codescout box --json` is the full view.
     /// Exit 0 shown; exit 2 with a `NOT SHOWN — <reason>` line (or `NOT DONE — <reason>`) not.
     ///
-    /// Without a key, `codescout box <verb> [args]` acts on the root ledger `runtime` for a core
-    /// verb (`add`, `list`, `show`, `now`, `close`, `edit`, `find`, `check`); `codescout box runtime
+    /// Without a key, `codescout box <verb> [args]` acts on the root ledger `runtime/runtime` for a core
+    /// verb (`add`, `list`, `show`, `now`, `close`, `edit`, `find`, `check`); `codescout box runtime/runtime
     /// <verb>` is the same ledger as a normal box. The key-less `find` searches every live box, and
     /// the key-less `check` also reports the box candidates. A root script
     /// `.codescout/box/scripts/<verb>.py` runs as `codescout box <verb>` as a root verb (no ledger
-    /// needed, nothing is committed); `codescout box runtime <verb>` runs it as a verb of the root
+    /// needed, nothing is committed); `codescout box runtime/runtime <verb>` runs it as a verb of the root
     /// ledger, which commits the entries it creates. Flags of `box` itself (`--project`, `--json`,
     /// `--help`) go before the verb.
     ///
