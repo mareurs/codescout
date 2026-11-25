@@ -1,0 +1,45 @@
+---
+kind: entry
+status: open
+title: CLI gate fixtures inherit Codex tool-shell variables
+anchors:
+- tests/cli_box.rs#the_json_skeleton_view_carries_the_lines_in_one_object sha256:d30509494014d4186c634e50a281beafa64a3d5831cc8cf111aeca51f932fae5
+- tests/cli_py.rs#every_uv_call_runs_without_config_in_the_container_with_no_uv_variables sha256:87cdc88c610f4d06fbbb69f6768ae710755501d29ec18317669db4f50c0569d6
+created: 2026-11-25
+entry_kind: bug
+log:
+- '2026-11-25 open created codescout:anonymous'
+status_since: 2026-11-25
+---
+
+## Summary
+
+Two CLI integration tests read inherited session environment in ways that make the repository gate fail in a Codex tool shell.
+
+## Symptom
+
+`the_json_skeleton_view_carries_the_lines_in_one_object` fails its empty-stderr assertion when the embedding alias emits a deprecation warning. `every_uv_call_runs_without_config_in_the_container_with_no_uv_variables` reports four calls where the recorder wrote two.
+
+## Reproduction
+
+Run `./scripts/gate.sh --check` from a Codex tool shell at `4592bc43034350b8c4f3983ccb6416728125cfb2`, with `CODEX_TOOL_CALL_ID` present and `CODESCOUT_EMBEDDER_URL` effective. Both tests failed in both Rust configurations on 2026-11-25.
+
+## Root cause
+
+`tests/cli_box.rs:10187` checks all stderr, including configuration warnings inherited by the subprocess. `tests/cli_py.rs:2456` splits the recorder's complete text on `CALL`, which also occurs in the `CODEX_TOOL_CALL_ID` variable name logged once per call.
+
+## Evidence
+
+The lean failure log showed a deprecation warning for `CODESCOUT_EMBEDDER_URL`. The fake uv log contained one `CALL <venv>` line, one `CALL <pip>` line and two `ENV CODEX_TOOL_CALL_ID=` prefixes. The count assertion reported `left: 4`, `right: 2`. Rerunning with `CODEX_TOOL_CALL_ID` unset cleared both uv failures. The boxed test passed in both configurations with the deprecated alias set explicitly to the empty string.
+
+## Fix
+
+Command-local workaround: `env -u CODEX_TOOL_CALL_ID CODESCOUT_EMBEDDER_URL= ./scripts/gate.sh --check`.
+
+## Tests added
+
+The existing assertions provide the reproduction.
+
+## Resume
+
+Isolate embedding settings in the box fixture and have the fake uv recorder identify call records by the `CALL ` line prefix.
