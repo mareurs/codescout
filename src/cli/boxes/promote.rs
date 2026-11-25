@@ -775,8 +775,15 @@ async fn deliver(
             })?;
             if !moved.is_empty() {
                 for entry in &filed {
-                    if let Some(why) =
-                        point_links(door, root, box_key, entry, &source.key, target_key).await
+                    if let Some(why) = point_links(
+                        door,
+                        root,
+                        box_key,
+                        entry,
+                        (parent_of(&source.rel), &source.key),
+                        target_key,
+                    )
+                    .await
                     {
                         notes.push(why.clone());
                         stale.push(why);
@@ -858,15 +865,16 @@ async fn point_links(
     root: &Path,
     box_key: &str,
     entry: &Filed,
-    old_key: &str,
+    (from_dir, old_key): (&str, &str),
     new_key: &str,
 ) -> Option<String> {
+    let to_dir = parent_of(&entry.rel);
     if std::fs::read_to_string(root.join(&entry.rel))
-        .is_ok_and(|text| rewrite_file_links(&text, old_key, new_key) == text)
+        .is_ok_and(|text| rewrite_file_links(&text, from_dir, old_key, to_dir, new_key) == text)
     {
         return None;
     }
-    let change = |b: &str| Ok(rewrite_file_links(b, old_key, new_key));
+    let change = |b: &str| Ok(rewrite_file_links(b, from_dir, old_key, to_dir, new_key));
     let e = box_rewrite(door, box_key, &entry.title, change)
         .await
         .err()?;
@@ -1003,7 +1011,7 @@ fn files_failed(
             let text = std::fs::read_to_string(root.join(&entry.rel)).unwrap_or_default();
             text.lines()
                 .filter_map(|l| {
-                    let pointed = rewrite_file_links(l, old, new);
+                    let pointed = rewrite_file_links(l, from, old, to, new);
                     (pointed != l).then(|| {
                         format!(
                             "codescout box {} edit {} --old {} --new {}",
@@ -1030,7 +1038,7 @@ fn files_failed(
         .map(|f| {
             (
                 format!("{from}/{}", f.rel),
-                format!("{to}/{}", rewrite_file_links(&f.rel, old, new)),
+                format!("{to}/{}", rewrite_file_links(&f.rel, from, old, to, new)),
             )
         })
         .collect();
@@ -2608,7 +2616,7 @@ mod tests {
         assert_eq!(edit[5], "--new", "{edit:?}");
         assert_eq!(
             edit[6],
-            rewrite_file_links(&edit[4], SRC_KEY, NEW_KEY),
+            rewrite_file_links(&edit[4], S_DIR, SRC_KEY, T_DIR, NEW_KEY),
             "{edit:?}"
         );
         assert!(

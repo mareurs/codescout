@@ -824,14 +824,34 @@ pub(super) fn file_values(dir: &str, files: &[EntryFile]) -> Value {
     )
 }
 
-/// The body `body` with each link to a file of the entry `old_key` turned to the entry `new_key`: the
-/// prefixes `files/<old_key>/` and `.hidden/<old_key>/` where a link begins as `check` reads one (at
-/// the start of the text, or after whitespace, `( ) [ ] < >`, a quote or a backtick). The same text
+/// The body `body` of an entry of the box folder `from_dir` with each link to a file of the entry
+/// `old_key` turned to the entry `new_key` of the box folder `to_dir`: the prefixes `files/<old_key>/`
+/// and `.hidden/<old_key>/` (to `files/<new_key>/`, `.hidden/<new_key>/`) and the same with the box
+/// folder written out, `<from_dir>/files/<old_key>/` (to `<to_dir>/files/<new_key>/`), the forms
+/// `check` reads as a link ([`unresolved_links`]), where a link begins as `check` reads one (at the
+/// start of the text, or after whitespace, `( ) [ ] < >`, a quote or a backtick). The same text
 /// inside a longer path or a URL (`docs/files/<old_key>/`, `https://x/files/<old_key>/`) and the
 /// folder of another key (`files/<old_key>-2/`) stay as they are.
-pub(super) fn rewrite_file_links(body: &str, old_key: &str, new_key: &str) -> String {
-    let prefixes = [FILES_DIR, HIDDEN_DIR]
-        .map(|top| (format!("{top}/{old_key}/"), format!("{top}/{new_key}/")));
+pub(super) fn rewrite_file_links(
+    body: &str,
+    from_dir: &str,
+    old_key: &str,
+    to_dir: &str,
+    new_key: &str,
+) -> String {
+    let (from_dir, to_dir) = (from_dir.trim_matches('/'), to_dir.trim_matches('/'));
+    let prefixes: Vec<(String, String)> = [FILES_DIR, HIDDEN_DIR]
+        .into_iter()
+        .flat_map(|top| {
+            [
+                (format!("{top}/{old_key}/"), format!("{top}/{new_key}/")),
+                (
+                    format!("{from_dir}/{top}/{old_key}/"),
+                    format!("{to_dir}/{top}/{new_key}/"),
+                ),
+            ]
+        })
+        .collect();
     let mut out = String::with_capacity(body.len());
     let (mut rest, mut begins) = (body, true);
     'text: while let Some(c) = rest.chars().next() {
@@ -1947,7 +1967,7 @@ mod tests {
 
     #[test]
     fn rewrite_file_links_changes_only_the_exact_prefix() {
-        let r = |s: &str| rewrite_file_links(s, "k", "n");
+        let r = |s: &str| rewrite_file_links(s, "docs/boxes/s/s", "k", "docs/boxes/t/t", "n");
         assert_eq!(r("files/k/a.pdf"), "files/n/a.pdf");
         assert_eq!(r(".hidden/k/b"), ".hidden/n/b");
         for same in [
@@ -1971,6 +1991,27 @@ mod tests {
             ),
             "See files/n/a.py, [scan](.hidden/n/s%20b.pdf) and `files/n/sub/c`.\n\
              (files/n/d) <files/n/e> \"files/n/f\" 'files/n/g'\nfiles/n/h files/k-2/i"
+        );
+    }
+
+    #[test]
+    fn rewrite_file_links_follows_the_box_dir_form_that_check_reads() {
+        // `check` reads `<dir>/files/<key>/…` as a link of the box; a promotion turns it as well.
+        assert_eq!(
+            rewrite_file_links(
+                "see docs/boxes/s/s/files/k/a.py and [x](docs/boxes/s/s/.hidden/k/b)",
+                "docs/boxes/s/s",
+                "k",
+                "docs/boxes/t/t",
+                "n"
+            ),
+            "see docs/boxes/t/t/files/n/a.py and [x](docs/boxes/t/t/.hidden/n/b)"
+        );
+        // Another box folder, or another key, stays.
+        let same = "docs/boxes/o/o/files/k/a docs/boxes/s/s/files/k-2/a";
+        assert_eq!(
+            rewrite_file_links(same, "docs/boxes/s/s", "k", "docs/boxes/t/t", "n"),
+            same
         );
     }
 
