@@ -556,8 +556,8 @@ fn entry_of(obj: &Map<String, Value>) -> Result<AddEntry, Refusal> {
     let title = text("title")?.ok_or_else(|| {
         Refusal::new("`title` is missing or empty; it must be a non-empty string")
     })?;
-    let body = text("body")?
-        .ok_or_else(|| Refusal::new("`body` is missing or empty; it must be a non-empty string"))?;
+    // A missing body is the entry template's skeleton: the lifecycle writer fills a blank body.
+    let body = text("body")?.unwrap_or_default();
     let status = match obj.get("status") {
         None | Some(Value::Null) => None,
         Some(Value::String(s)) => Some(s.clone()),
@@ -2613,6 +2613,43 @@ mod tests {
             json!({"done": true, "box": "k", "key": "2026-11-22-other", "path": "docs/boxes/k/k/2026-11-22-other.md"}),
             "{v}"
         );
+    }
+
+    /// The readme of a box says "add with a title and leave the body empty: the entry takes the
+    /// skeleton". The real door files that call with the `## Entry template` section as the body.
+    // mutation: `entry_of` refuses a missing `body` again.
+    #[tokio::test]
+    async fn an_add_with_a_title_and_no_body_files_the_entry_template() {
+        use super::super::door::worktree_testkit::{readme, session_with_readme};
+        let templated = readme("k", "finding, decision", None).replace(
+            "The readme body.\n",
+            "How to add.\n\n## Entry template\n\n**Summary:** say it here\n\n**Symptom:** what you saw\n",
+        );
+        let s = session_with_readme(&templated, &[]);
+        let door = LibrarianDoor::new(&s.ctx).unwrap();
+        let (out, notes) = add_through(
+            &door,
+            &["--title", "No body", "--kind", "finding"],
+            "",
+            false,
+        )
+        .await;
+        assert_eq!(out.code, 0, "{out:?} {notes}");
+        let key = out.stdout.lines().next().unwrap().to_string();
+        let path = s.wt.join(format!("docs/boxes/k/k/{key}.md"));
+        let text = std::fs::read_to_string(&path).unwrap();
+        assert!(text.contains("**Summary:** say it here"), "{text}");
+        // A body that is given but blank is still refused: only a missing one means the template.
+        let (out, _) = add_through(
+            &door,
+            &[
+                "--title", "Blank", "--kind", "finding", "--text", "body", "-",
+            ],
+            "  \n",
+            false,
+        )
+        .await;
+        assert_eq!(out.code, 2, "{out:?}");
     }
 
     /// The real door, not the fake one: the cap counts the text of the body that `add` checks and
