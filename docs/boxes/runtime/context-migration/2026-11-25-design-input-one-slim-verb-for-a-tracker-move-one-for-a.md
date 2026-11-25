@@ -25,4 +25,4 @@ status_since: 2026-11-25
 - One description of the mapping, generated from its struct. See [[2026-11-25-the-manual-page-of-tracker-migration-documents-a-mapping]].
 - A rule for the tracker with no records. See [[2026-11-25-a-tracker-that-holds-no-records-has-no-documented-way-to]].
 
-**Measured in this run:** 47 flat files; 13 hold no record; 11 have a sidecar; 8 moved with `doc(move)` in about 30 calls, 4 of them only after the helper existed. The record-bearing migrations did not start, because `apply` exits 2 on the old catalog.
+**Measured in this run:** 47 flat files; 13 hold no record; 11 have a sidecar; 7 moved with `doc(move)` in about 30 calls, 4 of them only after the helper existed. The record-bearing migrations did not start, because `apply` exits 2 on the old catalog.
