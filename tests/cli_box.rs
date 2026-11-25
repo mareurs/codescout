@@ -10754,6 +10754,41 @@ fn a_late_branch_entry_is_folded_in_by_a_second_run() {
     );
 }
 
+// A late branch lands an entry in an old folder after the migration: the folder holds no readme,
+// and the box views and `check` refuse with the old-layout line instead of reading past it.
+// mutation: count only an old folder that holds a readme.
+#[test]
+fn a_late_entry_in_an_old_folder_refuses_every_box_view_until_migrate() {
+    let fx = old_layout_repo();
+    let out = boxed(&fx, &["migrate", "--apply"]);
+    let stdout = text(&out.stdout);
+    assert_eq!(out.status.code(), Some(0), "{stdout}");
+    run_commit_line(&fx, &stdout);
+    put(
+        &fx,
+        "docs/trackers/ledgers/bugs/2026-12-01-late.md",
+        &old_entry("bug", "open"),
+    );
+    git(&fx.root, &["add", "-A"]);
+    git(&fx.root, &["commit", "-q", "-m", "late"]);
+    for args in [&[][..], &["bugs", "list"][..], &["bugs", "check"][..]] {
+        let out = boxed(&fx, args);
+        let stdout = text(&out.stdout);
+        assert_eq!(out.status.code(), Some(2), "{args:?}: {stdout}");
+        assert_eq!(
+            stdout.lines().next(),
+            Some(OLD_LAYOUT_LINE),
+            "{args:?}: {stdout}"
+        );
+    }
+    let out = boxed(&fx, &["migrate", "--apply"]);
+    let stdout = text(&out.stdout);
+    assert_eq!(out.status.code(), Some(0), "{stdout}");
+    run_commit_line(&fx, &stdout);
+    let out = boxed(&fx, &["bugs", "list"]);
+    assert_eq!(out.status.code(), Some(0), "{}", text(&out.stdout));
+}
+
 // mutation: skip the uncommitted check, check only the moved files, or write before it.
 #[test]
 fn migrate_refuses_over_uncommitted_changes_it_would_write() {

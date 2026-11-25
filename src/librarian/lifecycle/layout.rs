@@ -27,11 +27,12 @@ pub const OLD_LAYOUT: &str = "the boxes use the old layout (docs/trackers/<lifec
 const OLD_LIFECYCLES: [&str; 3] = ["ledgers", "streams", "temp"];
 
 /// The old collection folders: `docs/trackers/{ledgers,streams,temp}/<key>/` that hold a
-/// `readme.md`, as sorted repository-relative paths with `/`. A flat file, or a folder without a
-/// readme, is no collection. A missing `docs/trackers` gives an empty list. A lifecycle folder that
-/// cannot be read (other than missing, or a plain file) is listed as itself, and a folder name that
-/// is not UTF-8 is
-/// listed lossy: neither may read as "no old layout".
+/// `readme.md` or any other `.md` file directly (an entry a late branch filed after the migration
+/// moved the readme), as sorted repository-relative paths with `/`. A flat file, or a folder that
+/// holds no markdown file directly, is no collection. A missing `docs/trackers` gives an empty list.
+/// A lifecycle folder that cannot be read (other than missing, or a plain file) is listed as
+/// itself, and a folder name that is not UTF-8 is listed lossy: neither may read as "no old
+/// layout".
 pub fn old_layout(root: &std::path::Path) -> Vec<String> {
     let mut found = Vec::new();
     for lifecycle in OLD_LIFECYCLES {
@@ -48,14 +49,25 @@ pub fn old_layout(root: &std::path::Path) -> Vec<String> {
         };
         for entry in entries.flatten() {
             let dir = entry.path();
-            let has_readme = std::fs::metadata(dir.join("readme.md")).is_ok_and(|m| m.is_file());
-            if has_readme && std::fs::metadata(&dir).is_ok_and(|m| m.is_dir()) {
+            if std::fs::metadata(&dir).is_ok_and(|m| m.is_dir()) && holds_markdown(&dir) {
                 found.push(format!("{rel}/{}", entry.file_name().to_string_lossy()));
             }
         }
     }
     found.sort();
     found
+}
+
+/// Whether the folder `dir` holds a `.md` file directly (any case of the extension).
+fn holds_markdown(dir: &std::path::Path) -> bool {
+    std::fs::read_dir(dir).is_ok_and(|entries| {
+        entries.flatten().any(|e| {
+            e.path()
+                .extension()
+                .is_some_and(|x| x.eq_ignore_ascii_case("md"))
+                && std::fs::metadata(e.path()).is_ok_and(|m| m.is_file())
+        })
+    })
 }
 
 /// What a file is within its collection.
@@ -201,12 +213,23 @@ mod tests {
     }
 
     #[test]
-    fn flat_files_and_folders_without_a_readme_do_not_count() {
+    fn flat_files_and_folders_without_a_markdown_file_do_not_count() {
         let dir = tempfile::tempdir().unwrap();
         touch(dir.path(), "docs/trackers/temp/note.md");
-        touch(dir.path(), "docs/trackers/ledgers/loose/entry.md");
+        touch(dir.path(), "docs/trackers/ledgers/loose/data.txt");
+        touch(dir.path(), "docs/trackers/ledgers/deep/sub/entry.md");
         touch(dir.path(), "docs/trackers/other/x/readme.md");
         assert!(old_layout(dir.path()).is_empty());
+    }
+
+    // A late branch files an entry in an old folder after the migration: the folder holds an entry
+    // and no readme, and it is an old collection folder still, so every box command says to migrate.
+    // mutation: count only a folder that holds a readme.
+    #[test]
+    fn a_folder_with_an_entry_and_no_readme_is_an_old_collection_folder() {
+        let dir = tempfile::tempdir().unwrap();
+        touch(dir.path(), "docs/trackers/ledgers/bugs/2026-12-01-late.md");
+        assert_eq!(old_layout(dir.path()), ["docs/trackers/ledgers/bugs"]);
     }
 
     #[test]
