@@ -408,7 +408,7 @@ async fn the_refusals_before_any_write_leave_the_file_unchanged() {
         (
             "entry without a collection",
             json!({"id": "log", "id_prefix": "F", "entry": {"a": 1}}),
-            "cannot be stored without an `entry_collection`",
+            "`entry` fields cannot be stored",
         ),
         (
             "cites without a section",

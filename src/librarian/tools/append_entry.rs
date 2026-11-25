@@ -59,7 +59,7 @@ fn default_entry() -> Value {
 /// first, and [`preflight`] runs it alone so the worktree write guard can sit behind it.
 fn parse_args(args: Value) -> Result<Args> {
     let a: Args = serde_json::from_value(args).map_err(|e| {
-        super::deser_error(e, "append_entry", "doc(action=\"append_entry\") requires 'id' and 'id_prefix'", "Name the ledger and its id namespace, e.g. doc(action=\"append_entry\", id=\"<key>\", id_prefix=\"R\"). For a PROSE ledger pass anchor_heading + title + body TOGETHER and the section is written for you; for a params ledger pass entry_collection + entry + title + body + anchor_heading (the entry is written into the markdown too).")
+        super::deser_error(e, "append_entry", "doc(action=\"append_entry\") requires 'id' and 'id_prefix'", "Name the ledger and its id namespace, e.g. doc(action=\"append_entry\", id=\"<key>\", id_prefix=\"R\"). Pass anchor_heading + title + body TOGETHER and the section is written for you.")
     })?;
     if !a.entry.is_object() {
         return Err(LibrarianRecoverableError::new(
@@ -126,23 +126,6 @@ fn refuse_allocation_off_the_main_ledger(ctx: &ToolContext, cat: &Catalog, id: &
         ));
     }
     Ok(())
-}
-
-/// The refusal of a params call (one that names an `entry_collection`) that lacks the section
-/// fields. An entry on a params ledger is written into the markdown as well as the catalog, and
-/// the markdown needs a title, a body and a placement.
-fn params_section_refusal(missing: &[&str]) -> anyhow::Error {
-    LibrarianRecoverableError::with_hint(
-        format!(
-            "append_entry: an entry on a params ledger is written into the markdown too, so the \
-             call needs `title`, `body` and `anchor_heading` together — missing: {}",
-            missing.join(", ")
-        ),
-        "Pass all three. The server writes the entry as a `<ID> — <title>` section before \
-         `anchor_heading` and records the ledger's high-water mark in the same file write; \
-         `entry` keeps the structured fields. Nothing has been allocated."
-            .to_string(),
-    )
 }
 
 pub async fn call(ctx: &ToolContext, args: Value) -> Result<Value> {
@@ -267,9 +250,6 @@ pub async fn call(ctx: &ToolContext, args: Value) -> Result<Value> {
             .filter(|(_, absent)| *absent)
             .map(|(name, _)| name)
             .collect();
-            if a.entry_collection.is_some() {
-                return Err(params_section_refusal(&missing));
-            }
             return Err(LibrarianRecoverableError::with_hint(
                 format!(
                     "append_entry: writing a prose entry needs `title`, `body` and \
@@ -283,14 +263,6 @@ pub async fn call(ctx: &ToolContext, args: Value) -> Result<Value> {
             ));
         }
     };
-    // A params entry is written into the markdown too (spec requirement 1: no entry exists
-    // only in params), so a params call without its section is refused here, before any
-    // catalog access. The library `augmentation::append_entry` still takes `None` (tests, and
-    // Plan D's export), which is why the requirement lives in the tool (C1-R16).
-    if a.entry_collection.is_some() && section.is_none() {
-        return Err(params_section_refusal(&["title", "body", "anchor_heading"]));
-    }
-
     // E6b (R9, R21, R23, R26): with the write gate open, `id` is the text the caller typed (the
     // door left it) and the checkout's derived index names the ledger: the derived arm allocates
     // from the file, or applies a params entry to the row `ensure_old_row` gives it. A refusal there
@@ -300,7 +272,6 @@ pub async fn call(ctx: &ToolContext, args: Value) -> Result<Value> {
         let request = super::append_entry_derived::Request {
             id: &a.id,
             id_prefix: &a.id_prefix,
-            entry_collection: a.entry_collection.as_deref(),
             entry: a.entry.clone(),
             cites: &a.cites,
             section: section.as_ref(),
@@ -327,144 +298,121 @@ pub async fn call(ctx: &ToolContext, args: Value) -> Result<Value> {
     // under a transaction and hands it back; the caller writes the body. The
     // reservation is what makes the split safe (a lookup alone would only move
     // the race) — see `augmentation::allocate_entry_id`.
-    if a.entry_collection.is_none() {
-        if a.entry.as_object().is_some_and(|o| !o.is_empty()) {
-            return Err(entry_without_collection_refusal());
-        }
-        let mut cat = ctx.catalog.lock();
-        let _armed = super::arm_write_roots(ctx, &cat);
-        // BEFORE `resolve_write_target`, which would fork a shadow for a refused call.
-        refuse_allocation_off_the_main_ledger(ctx, &cat, &a.id)?;
-        // `cites` are written into the section, so a call without one has nowhere to put them.
-        // After the worktree refusal, which wins, and before any allocation.
-        if !a.cites.is_empty() && section.is_none() {
-            return Err(cites_without_section_refusal());
-        }
-        //
-        // ALLOCATE OPTIMISTICALLY — this used to refuse when `ledger_unpushed_commits`
-        // found unpushed commits touching the ledger. Removed 2026-09-11: the refusal's
-        // only remedy ("push this ledger's commits") named an action every session's
-        // standing instruction forbids performing unasked, so the guard was a certain
-        // block traded for a mitigation its own doc comment called "PARTIAL BY
-        // CONSTRUCTION" — it never prevented the underlying collision (a peer at
-        // origin allocates from origin's mark regardless of whether this caller is
-        // refused), only converted an invisible divergence into a pushed one.
-        //
-        // The collision this guarded against is now caught where it is actually
-        // publishable and where the party facing it has real agency: at `pre-push`,
-        // on the merge commit that resolves a rejected push (`scripts/pre-push-
-        // foreign-session-guard.sh`), not at allocate time, where the competing
-        // allocation is by definition still invisible.
-        // docs/issues/archive/2026-08-31-append-entry-high-water-mark-collides-across-hosts.md
-        // docs/issues/archive/2026-09-10-append-entry-refuses-on-unpushed-commits-with-a-remedy-no-session-may-perform.md
-        // All three or none. A partial trio is an incomplete intent, and the two
-        // halves fail differently: without `anchor_heading` the server would have to
-        // GUESS placement, and this project's input-handling law is that a write
-        // accepts an explicit target and never infers one — a wrong guess on a write
-        // needs manual repair (docs/boxes/knowledge/adr/2026-11-23-a-tool-repairs-an-input-with-one-correct-reading-runs-it-and.md).
-        // Without `title` there is no `— <title>` to format, which is the entire
-        // reason this path exists.
-        let target = super::worktree::resolve_write_target(&mut cat, ctx, &a.id)?;
-        let outcome = augmentation::allocate_entry_id_with_cites(
-            &mut cat,
-            &target,
-            &a.id_prefix,
-            section.as_ref(),
-            &a.cites,
-        )?;
-        // Phrase the hint in the LEDGER'S shape (see `prose_next_step`).
-        // Which input governed is the diagnostic the caller could not see. Only one
-        // relation earns words: the committed mark leading BOTH the live body and this
-        // machine's reservation table, so the mark alone accounts for the number.
-        //
-        // `frontmatter_max > body_max` on its own does NOT mean compaction — it is also
-        // true immediately after any ordinary reservation, which is why the strict
-        // comparison is against both other inputs.
-        //
-        // Stated as fact in the guidance prose and deliberately NOT under `warning`:
-        // that register means "off-golden-path, reconsider before proceeding"
-        // (PROGRESSIVE_DISCOVERABILITY Pattern 5a), and a compacted ledger is a CORRECT
-        // state the archive cadence produced on purpose. Tagging it would train agents
-        // to repair it. The cause is left as alternatives rather than asserted, because
-        // the three integers cannot tell compaction from a fresh clone (Anti-Pattern 5).
-        // docs/issues/archive/2026-08-17-allocate-outcome-frontmatter-max-dropped-at-the-mcp-boundary.md
-        let compaction_note = match outcome.frontmatter_max {
-            Some(fm)
-                if fm > outcome.body_max.unwrap_or(0) && fm > outcome.reserved_max.unwrap_or(0) =>
-            {
-                format!(
-                    " The committed frontmatter mark ({fm}) alone accounts for this id — it \
-                     leads both the live body ({body}) and this machine's reservation table. \
-                     Expected where entries were compacted out to an archive companion, or \
-                     where the reservation table postdates them (a fresh clone, or an \
-                     doc(move)); neither is drift.",
-                    body = outcome
-                        .body_max
-                        .map_or_else(|| "none".to_string(), |b| b.to_string()),
-                )
-            }
-            _ => String::new(),
-        };
-        let next_step = prose_next_step(
-            &outcome.id,
-            outcome.heading_level,
-            outcome.adopted,
-            outcome.section_written,
-            &compaction_note,
-        );
-        let mut out = json!({
-            "id": outcome.id,
-            "artifact_id": target,
-            "reserved": !outcome.section_written,
-            "section_written": outcome.section_written,
-            "body_max": outcome.body_max,
-            "reserved_max": outcome.reserved_max,
-            "frontmatter_max": outcome.frontmatter_max,
-            "next_step": next_step,
-        });
-        if outcome.adopted {
-            out["adopted"] = json!(true);
-        }
-        // What was written into the section, so the caller sees the text twin of each edge.
-        if !outcome.cites.is_empty() {
-            out["cites"] = json!(outcome.cites);
-        }
-        if let Some(note) = outcome.key_note {
-            out["key_note"] = json!(note);
-        }
-        return Ok(out);
+    if a.entry.as_object().is_some_and(|o| !o.is_empty()) {
+        return Err(entry_without_collection_refusal());
     }
-
     let mut cat = ctx.catalog.lock();
     let _armed = super::arm_write_roots(ctx, &cat);
-    // BEFORE `resolve_write_target`: a refused call must not fork a shadow row, an
-    // augmentation, a `worktree_fork` event and a lineage link (the 2026-07-17 regression).
+    // BEFORE `resolve_write_target`, which would fork a shadow for a refused call.
     refuse_allocation_off_the_main_ledger(ctx, &cat, &a.id)?;
+    // `cites` are written into the section, so a call without one has nowhere to put them.
+    // After the worktree refusal, which wins, and before any allocation.
+    if !a.cites.is_empty() && section.is_none() {
+        return Err(cites_without_section_refusal());
+    }
+    //
+    // ALLOCATE OPTIMISTICALLY — this used to refuse when `ledger_unpushed_commits`
+    // found unpushed commits touching the ledger. Removed 2026-09-11: the refusal's
+    // only remedy ("push this ledger's commits") named an action every session's
+    // standing instruction forbids performing unasked, so the guard was a certain
+    // block traded for a mitigation its own doc comment called "PARTIAL BY
+    // CONSTRUCTION" — it never prevented the underlying collision (a peer at
+    // origin allocates from origin's mark regardless of whether this caller is
+    // refused), only converted an invisible divergence into a pushed one.
+    //
+    // The collision this guarded against is now caught where it is actually
+    // publishable and where the party facing it has real agency: at `pre-push`,
+    // on the merge commit that resolves a rejected push (`scripts/pre-push-
+    // foreign-session-guard.sh`), not at allocate time, where the competing
+    // allocation is by definition still invisible.
+    // docs/issues/archive/2026-08-31-append-entry-high-water-mark-collides-across-hosts.md
+    // docs/issues/archive/2026-09-10-append-entry-refuses-on-unpushed-commits-with-a-remedy-no-session-may-perform.md
+    // All three or none. A partial trio is an incomplete intent, and the two
+    // halves fail differently: without `anchor_heading` the server would have to
+    // GUESS placement, and this project's input-handling law is that a write
+    // accepts an explicit target and never infers one — a wrong guess on a write
+    // needs manual repair (docs/boxes/knowledge/adr/2026-11-23-a-tool-repairs-an-input-with-one-correct-reading-runs-it-and.md).
+    // Without `title` there is no `— <title>` to format, which is the entire
+    // reason this path exists.
     let target = super::worktree::resolve_write_target(&mut cat, ctx, &a.id)?;
-    let outcome = augmentation::append_entry(
+    let outcome = augmentation::allocate_entry_id_with_cites(
         &mut cat,
         &target,
-        a.entry_collection
-            .as_deref()
-            .expect("the None case returned above"),
         &a.id_prefix,
-        a.entry,
-        &a.cites,
-        // The wiring this hoist existed for. `section` is built once above the branch,
-        // so the params path honours the same five fields the prose path does and a
-        // params caller no longer gets `Ok` with nothing written.
         section.as_ref(),
+        &a.cites,
     )?;
-    Ok(params_answer(outcome, &target))
+    // Phrase the hint in the LEDGER'S shape (see `prose_next_step`).
+    // Which input governed is the diagnostic the caller could not see. Only one
+    // relation earns words: the committed mark leading BOTH the live body and this
+    // machine's reservation table, so the mark alone accounts for the number.
+    //
+    // `frontmatter_max > body_max` on its own does NOT mean compaction — it is also
+    // true immediately after any ordinary reservation, which is why the strict
+    // comparison is against both other inputs.
+    //
+    // Stated as fact in the guidance prose and deliberately NOT under `warning`:
+    // that register means "off-golden-path, reconsider before proceeding"
+    // (PROGRESSIVE_DISCOVERABILITY Pattern 5a), and a compacted ledger is a CORRECT
+    // state the archive cadence produced on purpose. Tagging it would train agents
+    // to repair it. The cause is left as alternatives rather than asserted, because
+    // the three integers cannot tell compaction from a fresh clone (Anti-Pattern 5).
+    // docs/issues/archive/2026-08-17-allocate-outcome-frontmatter-max-dropped-at-the-mcp-boundary.md
+    let compaction_note = match outcome.frontmatter_max {
+        Some(fm)
+            if fm > outcome.body_max.unwrap_or(0) && fm > outcome.reserved_max.unwrap_or(0) =>
+        {
+            format!(
+                " The committed frontmatter mark ({fm}) alone accounts for this id — it \
+                 leads both the live body ({body}) and this machine's reservation table. \
+                 Expected where entries were compacted out to an archive companion, or \
+                 where the reservation table postdates them (a fresh clone, or an \
+                 doc(move)); neither is drift.",
+                body = outcome
+                    .body_max
+                    .map_or_else(|| "none".to_string(), |b| b.to_string()),
+            )
+        }
+        _ => String::new(),
+    };
+    let next_step = prose_next_step(
+        &outcome.id,
+        outcome.heading_level,
+        outcome.adopted,
+        outcome.section_written,
+        &compaction_note,
+    );
+    let mut out = json!({
+        "id": outcome.id,
+        "artifact_id": target,
+        "reserved": !outcome.section_written,
+        "section_written": outcome.section_written,
+        "body_max": outcome.body_max,
+        "reserved_max": outcome.reserved_max,
+        "frontmatter_max": outcome.frontmatter_max,
+        "next_step": next_step,
+    });
+    if outcome.adopted {
+        out["adopted"] = json!(true);
+    }
+    // What was written into the section, so the caller sees the text twin of each edge.
+    if !outcome.cites.is_empty() {
+        out["cites"] = json!(outcome.cites);
+    }
+    if let Some(note) = outcome.key_note {
+        out["key_note"] = json!(note);
+    }
+    Ok(out)
 }
 
-/// The refusal of `entry` fields on a prose ledger (no `entry_collection`): both arms give it.
+/// The refusal of `entry` fields, which have no params to go to: both arms give it.
 pub(super) fn entry_without_collection_refusal() -> anyhow::Error {
     LibrarianRecoverableError::with_hint(
-        "append_entry: `entry` fields cannot be stored without an `entry_collection`".to_string(),
-        "This ledger has no params collection, so those fields would be silently \
-         dropped. Omit `entry` to reserve an id, then write the fields into the \
-         markdown body yourself."
+        "append_entry: `entry` fields cannot be stored: codescout no longer writes augmentation params"
+            .to_string(),
+        "Those fields would be silently dropped. Omit `entry` to reserve an id, then write \
+         the fields into the markdown body yourself; record structured entries in a box \
+         (codescout box <key> add)."
             .to_string(),
     )
 }
@@ -546,59 +494,6 @@ pub(super) fn prose_next_step(
              failure mode entirely.{compaction_note}"
         )
     }
-}
-
-/// The answer of a params append (`augmentation::append_entry`'s `outcome`) on the row
-/// `artifact_id`, on both arms.
-pub(super) fn params_answer(outcome: augmentation::AppendOutcome, artifact_id: &str) -> Value {
-    // `section_written` mirrors the prose path's field, and it is what tells a caller the
-    // server already wrote the heading. Without it the fix is invisible to exactly the
-    // caller it serves: the two hints below tell you to write a section and a row, and a
-    // caller who did ask for them has no way to know the request was honoured rather than
-    // dropped — which is the shape of the bug this wiring closes.
-    let mut out = json!({
-        "id": outcome.id,
-        "artifact_id": artifact_id,
-        "section_written": outcome.section_written,
-    });
-    if let Some(w) = outcome.warning {
-        out["warning"] = json!(w);
-    }
-    if outcome.adopted {
-        // Present only when set. The params path returns no `next_step` otherwise, so this one
-        // is what tells the caller the section needs no second write.
-        out["adopted"] = json!(true);
-        out["next_step"] = json!(format!(
-            "{id} was already in the file under this title, body and cites, so it is now recorded and \
-             no second section was written. Do NOT write the section again.",
-            id = outcome.id
-        ));
-    }
-    if !outcome.snapshot_missing.is_empty() {
-        out["snapshot_missing"] = json!(outcome.snapshot_missing);
-        out["snapshot_hint"] = json!(format!(
-            "This tracker keeps a rendered snapshot in its body, and {} row(s) are not in it. \
-             The entry's section is in the markdown, but its table row and structured fields \
-             live in the catalog, which is machine-local and git-ignored — a row absent from \
-             the body is in no repo. Add the row(s) to the body's table/section \
-             via doc(action=\"update\", patch={{body_edits: [...]}}).",
-            outcome.snapshot_missing.len()
-        ));
-    }
-    // Separate from snapshot_missing on purpose: that one is satisfied by an index row,
-    // and a row defines no citable token. Both can be present at once, and they ask for
-    // different things — a row, and a heading.
-    if let Some(note) = outcome.undefined_in_body {
-        out["undefined_in_body"] = json!(note);
-    }
-    // What was written into the section, so the caller sees the text twin of each edge.
-    if !outcome.cites.is_empty() {
-        out["cites"] = json!(outcome.cites);
-    }
-    if let Some(note) = outcome.key_note {
-        out["key_note"] = json!(note);
-    }
-    out
 }
 
 #[cfg(test)]
@@ -1083,22 +978,6 @@ mod tests {
         );
     }
 
-    /// The hint on a call that cannot even be parsed says what a params call needs NOW: the
-    /// section fields too, or the caller follows it into the section refusal.
-    #[tokio::test]
-    async fn the_parse_hint_says_a_params_call_needs_the_section_fields() {
-        let ctx = mk_ctx();
-        let err = call(&ctx, json!({"entry_collection": "failures"}))
-            .await
-            .unwrap_err();
-        let text = format!("{err:?}");
-        assert!(
-            text.contains(
-                "for a params ledger pass entry_collection + entry + title + body + anchor_heading"
-            ),
-            "{text}"
-        );
-    }
     // mutation: restore "for a params ledger pass entry_collection + entry." in `parse_args` → red.
 
     // mutation: remove the `a.entry_collection.is_some() && section.is_none()` refusal in `call`
@@ -4432,19 +4311,6 @@ mod taxonomy_recipes {
         // The prose path has its own all-or-none rule; the new condition reads params calls only.
         let scan = scan_of("entry_prefix: [R, W]\n", SIDECAR_R_CALL, None);
         assert!(scan.failures.is_empty(), "{:?}", scan.failures);
-    }
-
-    #[test]
-    fn the_gates_section_arguments_are_the_ones_the_refusal_names() {
-        // Ties `SECTION_ARGS` to the refusal text of `params_section_refusal`, the message an
-        // agent meets when a params call lacks its section. What the call does with each field
-        // is covered by `a_params_append_without_a_section_is_refused_and_allocates_nothing`.
-        // Mutation: drop `body` from the refusal's "needs `title`, `body` and
-        // `anchor_heading`" sentence, or add a field to `SECTION_ARGS` -> the lists differ.
-        let text = super::params_section_refusal(&[]).to_string();
-        let message = text.split(" (hint:").next().unwrap_or(&text);
-        let named: Vec<&str> = message.split('`').skip(1).step_by(2).collect();
-        assert_eq!(named, SECTION_ARGS, "{text}");
     }
 
     #[test]

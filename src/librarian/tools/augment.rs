@@ -119,105 +119,20 @@ fn sidecar_write_through(
     Ok(())
 }
 
-/// Goal-tracker merge processing: enforce the scope-growth guard and, when the
-/// status flips to `done`, evaluate the auto-close gate. Returns the `gate_check`
-/// evidence to emit (Some) when the gate auto-closes; None otherwise. Errors on a
-/// scope-growth violation or a blocked gate. Pure value-logic — no catalog/lock/await.
-fn process_goal_tracker_merge(
-    current: &Value,
-    existing_params: &str,
-    pre_status: Option<&str>,
-) -> Result<Option<Value>> {
-    let is_goal_tracker =
-        current.get("acceptance_signals").is_some() && current.get("children").is_some();
-    if !is_goal_tracker {
-        return Ok(None);
-    }
-
-    use crate::librarian::tools::goal_aggregation::{
-        evaluate_gate, validate_scope_growth, GateOutcome,
-    };
-
-    let pre_existing: Value =
-        serde_json::from_str(existing_params).unwrap_or(Value::Object(Default::default()));
-    let empty_vec: Vec<Value> = Vec::new();
-    let prior_children: &[Value] = pre_existing
-        .get("children")
-        .and_then(|c| c.as_array())
-        .map(Vec::as_slice)
-        .unwrap_or(&empty_vec);
-    let submitted_children: &[Value] = current
-        .get("children")
-        .and_then(|c| c.as_array())
-        .map(Vec::as_slice)
-        .unwrap_or(&empty_vec);
-    if let Err(e) = validate_scope_growth(prior_children, submitted_children) {
-        return Err(LibrarianRecoverableError::new(format!("{e}")));
-    }
-
-    let post_status = current.get("status").and_then(|s| s.as_str());
-    if pre_status != Some("done") && post_status == Some("done") {
-        match evaluate_gate(current) {
-            GateOutcome::AutoClose => {
-                let children = current
-                    .get("children")
-                    .and_then(|c| c.as_array())
-                    .cloned()
-                    .unwrap_or_default();
-                let signals = current
-                    .get("acceptance_signals")
-                    .and_then(|s| s.as_array())
-                    .cloned()
-                    .unwrap_or_default();
-                let children_done = children
-                    .iter()
-                    .filter(|c| c.get("status").and_then(|s| s.as_str()) == Some("done"))
-                    .count();
-                let signals_met = signals
-                    .iter()
-                    .filter(|s| s.get("met").and_then(|m| m.as_bool()) == Some(true))
-                    .count();
-                Ok(Some(json!({
-                    "tag": "gate_check",
-                    "gate_passed": true,
-                    "text": format!(
-                        "auto-close gate passed: {}/{} children done, {}/{} signals met",
-                        children_done, children.len(),
-                        signals_met, signals.len()
-                    ),
-                    "evidence": {
-                        "children_count": children.len(),
-                        "children_done": children_done,
-                        "signal_count_total": signals.len(),
-                        "signal_count_met": signals_met,
-                    },
-                    "refresh_at": chrono::Utc::now().to_rfc3339(),
-                })))
-            }
-            GateOutcome::Block(reason) => Err(LibrarianRecoverableError::new(format!(
-                "goal auto-close gate blocked: {reason}"
-            ))),
-        }
-    } else {
-        Ok(None)
-    }
-}
-
 /// The refusal of a replace (`merge=false`) without a prompt.
 fn prompt_required() -> anyhow::Error {
     LibrarianRecoverableError::new("prompt is required (set merge=true to patch params only)")
 }
 
-/// The refusal of a replace whose initial `params` (none is `{}`) violate the `params_schema` it
-/// gives; nothing to check without one. Needs no row.
-fn validate_initial_params(schema: Option<&Value>, params: Option<&Value>) -> Result<()> {
+/// The refusal of a replace whose `params_schema` the empty params (`{}`) violate; nothing to check
+/// without a schema. Needs no row.
+fn validate_initial_params(schema: Option<&Value>) -> Result<()> {
     let Some(schema) = schema else {
         return Ok(());
     };
-    let empty = json!({});
-    crate::librarian::tools::schema_validate::validate(schema, params.unwrap_or(&empty)).map_err(
-        |e| LibrarianRecoverableError::new(format!("initial params violate params_schema: {e}")),
-    )
+    crate::librarian::tools::schema_validate::validate(schema, &json!({})).map_err(|e| {
+        LibrarianRecoverableError::new(format!("initial params violate params_schema: {e}"))
+    })
 }
 
 /// Create/replace path (merge=false): prompt required, artifact must exist,
@@ -236,12 +151,7 @@ fn create_or_replace_augmentation(ctx: &ToolContext, a: Args) -> Result<Value> {
         )));
     }
 
-    validate_initial_params(a.params_schema.as_ref(), a.params.as_ref())?;
-    let params_str = a
-        .params
-        .map(|p| serde_json::to_string(&p))
-        .transpose()?
-        .unwrap_or_else(|| "{}".to_string());
+    validate_initial_params(a.params_schema.as_ref())?;
 
     let params_schema_str = a
         .params_schema
@@ -258,7 +168,7 @@ fn create_or_replace_augmentation(ctx: &ToolContext, a: Args) -> Result<Value> {
         &augmentation::AugmentationRow {
             artifact_id: a.id.clone(),
             prompt,
-            params: params_str,
+            params: "{}".to_string(),
             last_refreshed_at: None,
             refresh_count: 0,
             created_at: now.clone(),
@@ -267,7 +177,7 @@ fn create_or_replace_augmentation(ctx: &ToolContext, a: Args) -> Result<Value> {
             params_schema: params_schema_str,
             append_mode: a.append_mode.unwrap_or(false),
             history_cap: a.history_cap.map(|v| v as i64),
-            entry_collection: a.entry_collection,
+            entry_collection: None,
             refreshed_at_commit: None,
         },
     )?;
@@ -304,30 +214,6 @@ pub(crate) fn preflight(args: &Value) -> Result<()> {
     parse_args(args.clone()).map(|_| ())
 }
 
-/// The result of a `merge: true` call. A merge that shrank the declared entry
-/// collection returns an object that names the loss. RFC 7396 replaced the
-/// array wholesale, and the catalog is not in git, so this result is the only
-/// signal the loss produces. Every other merge returns the bare `"ok"`.
-/// bug b9eec23561e3299b; wording shared with `update.rs`'s params report.
-fn merge_result((before, after): (Option<usize>, Option<usize>)) -> Value {
-    match (before, after) {
-        (Some(before), Some(after)) if after < before => json!({
-            "status": "ok",
-            "entries_before": before,
-            "entries_after": after,
-            "entries_removed": before - after,
-            "warning": format!(
-                "params patch replaced the entry collection wholesale: {before} entries -> \
-                 {after} ({} removed). RFC 7396 replaces arrays, it does not merge them. To \
-                 change one row use doc(action=\"update_entry\", entry_id=…, fields=…); \
-                 to add one use append_entry.",
-                before - after
-            ),
-        }),
-        _ => json!("ok"),
-    }
-}
-
 /// `doc(action="augment", id=…, augment={prompt, params, …})` dispatches here via
 /// `artifact.rs`'s `flatten_augment_args`, which lifts the nested `augment` object
 /// and carries `id`/`merge` into it — so this function still reads a flat `Args`.
@@ -339,60 +225,6 @@ pub(crate) async fn call(ctx: &ToolContext, args: Value) -> Result<Value> {
     // refusal and not an I/O error. The prompt, `params_schema` and `render_template` stay.
     if a.params.is_some() || a.params_path.is_some() || a.entry_collection.is_some() {
         return Err(super::params_refusal::params_write_refusal(&a.id).into());
-    }
-
-    // params_path: read the params JSON from a filesystem path server-side.
-    // A large params array (≳9 KB) can't be round-tripped through the model
-    // to rebuild the inline `params` argument — the MCP result buffer caps
-    // inline reads, so every read-back of the file buffers. Writing the JSON
-    // to a file and pointing here sidesteps that. Filesystem path only (the
-    // librarian ToolContext has no output_buffer, so @ref buffers are not
-    // resolvable here). See get_guide("progressive-disclosure").
-    if let Some(path) = a.params_path.take() {
-        if a.params.is_some() {
-            return Err(LibrarianRecoverableError::new(
-                "pass at most one of `params` or `params_path`",
-            ));
-        }
-        // An AGENT-named path: the read deny-list only, as `read_file` applies it, with the read
-        // door's open-then-verify read (`read_door::read_agent_named_text`). Not a containment
-        // check (decision D5): the documented use is a JSON file in a scratch or temp directory.
-        let raw = crate::librarian::read_door::read_agent_named_text(std::path::Path::new(&path))
-            .map_err(|e| match e {
-            crate::librarian::read_door::ReadError::Refused(r) => r,
-            crate::librarian::read_door::ReadError::Io(io) => {
-                LibrarianRecoverableError::new(format!("params_path: reading {path}: {io}"))
-            }
-        })?;
-        let parsed: Value = serde_json::from_str(&raw).map_err(|e| {
-            LibrarianRecoverableError::new(format!("params_path content is not valid JSON: {e}"))
-        })?;
-        // The schema's `"type": "object"` constrains only the INLINE `params`
-        // argument — `params_path` bypasses that boundary entirely. Without
-        // this check a bare top-level array is valid JSON, reaches
-        // `apply_merge_patch`, misses its `(Object, Object)` arm, and is
-        // discarded while the call reports "ok".
-        // See docs/issues/archive/2026-07-02-artifact-augment-params-path-bare-array-silent-noop.md
-        if !parsed.is_object() {
-            let shape = match &parsed {
-                Value::Array(_) => "array",
-                Value::String(_) => "string",
-                Value::Number(_) => "number",
-                Value::Bool(_) => "boolean",
-                Value::Null => "null",
-                Value::Object(_) => unreachable!(),
-            };
-            return Err(LibrarianRecoverableError::with_hint(
-                format!(
-                    "params_path: top-level JSON must be an object, found {shape}"
-                ),
-                format!(
-                    "Wrap it under the key it belongs to, e.g. {{\"<entry_collection>\": <your {shape}>}}. \
-                     A bare {shape} cannot be merge-patched into params and would be silently discarded."
-                ),
-            ));
-        }
-        a.params = Some(parsed);
     }
 
     // E6b (R12, R21, R26): with the write gate open, `id` is the text the caller typed (the door
@@ -449,7 +281,7 @@ async fn call_derived(
         if a.prompt.is_none() {
             return Err(prompt_required());
         }
-        validate_initial_params(a.params_schema.as_ref(), a.params.as_ref())?;
+        validate_initial_params(a.params_schema.as_ref())?;
     }
     let facts = OldRowFacts::read(ctx, &target.abs_path, &target.rel_path, "repo")?;
     let id = {
@@ -476,7 +308,8 @@ async fn call_derived(
 }
 
 /// Today's augment on the row `a.id`, which both arms have resolved: the sidecar preflight, then a
-/// merge or a replace.
+/// merge of the sibling fields or a replace. No params are written (E7b-2): a call that carries
+/// them was refused before this point.
 async fn apply(ctx: &ToolContext, a: Args) -> Result<Value> {
     {
         let cat = ctx.catalog.lock();
@@ -487,168 +320,85 @@ async fn apply(ctx: &ToolContext, a: Args) -> Result<Value> {
         crate::librarian::augmentation_sidecar::preflight_write_through(&cat, &a.id)?;
     }
 
-    // D11: when the gate ran and passed, capture evidence to emit a
-    // `note` event after the catalog lock is released (event_create is
-    // async and acquires its own lock).
-    let mut gate_check_evidence: Option<Value> = None;
-
     if a.merge {
-        // (before, after) length of the declared entry collection, so a wholesale
-        // replace is reported instead of hidden behind a bare "ok".
-        let mut entry_counts: (Option<usize>, Option<usize>) = (None, None);
-        // Scope the catalog lock so it's dropped before the async
-        // event_create call below (parking_lot MutexGuard is !Send).
+        let cat = ctx.catalog.lock();
+        let Some(existing) = augmentation::get(&cat, &a.id)? else {
+            return Err(LibrarianRecoverableError::new(format!(
+                "no augmentation for artifact '{}' — call doc(action=\"augment\") first",
+                a.id
+            )));
+        };
+        // A new `params_schema` must hold for the params the row already carries.
+        let current: Value =
+            serde_json::from_str(&existing.params).unwrap_or(Value::Object(Default::default()));
+        validate_merged_against_schema(
+            &current,
+            a.params_schema.as_ref(),
+            existing.params_schema.as_deref(),
+        )?;
+        // Patch the sibling fields onto the existing row, keeping every field the caller did not
+        // pass (merge=true patches what you pass and keeps the rest).
+        if a.prompt.is_some()
+            || a.params_schema.is_some()
+            || a.render_template.is_some()
+            || a.append_mode.is_some()
+            || a.history_cap.is_some()
         {
-            let cat = ctx.catalog.lock();
-            let patch = a
-                .params
-                .as_ref()
-                .cloned()
-                .unwrap_or(Value::Object(Default::default()));
-            let mut patched_siblings = false;
-            if let Some(existing) = augmentation::get(&cat, &a.id)? {
-                let mut current: Value = serde_json::from_str(&existing.params)
-                    .unwrap_or(Value::Object(Default::default()));
-                let pre_status = current
-                    .get("status")
-                    .and_then(|s| s.as_str())
-                    .map(String::from);
-                augmentation::apply_merge_patch(&mut current, &patch);
-
-                // F-5: validate merged params against the EFFECTIVE schema —
-                // the new one if this call provides it, otherwise the stored one.
-                validate_merged_against_schema(
-                    &current,
-                    a.params_schema.as_ref(),
-                    existing.params_schema.as_deref(),
-                )?;
-
-                // Goal-tracker merge: scope-growth guard + auto-close gate.
-                // Evidence (if any) is emitted as a note event after the lock drops.
-                gate_check_evidence =
-                    process_goal_tracker_merge(&current, &existing.params, pre_status.as_deref())?;
-
-                // F-5: when this call also provides sibling fields (prompt /
-                // params_schema / render_template / entry_collection / flags),
-                // patch them onto the existing row here via a full upsert that
-                // PRESERVES every field the caller did not provide. Removes the
-                // merge=false foot-gun where an omitted field silently resets to
-                // None — merge=true now patches whatever you pass, keeps the rest.
-                if a.prompt.is_some()
-                    || a.params_schema.is_some()
-                    || a.render_template.is_some()
-                    || a.entry_collection.is_some()
-                    || a.append_mode.is_some()
-                    || a.history_cap.is_some()
-                {
-                    let now = chrono::Utc::now()
-                        .format("%Y-%m-%dT%H:%M:%S%.3fZ")
-                        .to_string();
-                    let params_schema_str = match a.params_schema.as_ref() {
-                        Some(s) => Some(serde_json::to_string(s)?),
-                        None => existing.params_schema.clone(),
-                    };
-                    let entries_before = augmentation::entry_count(&cat, &a.id)?;
-                    augmentation::upsert(
-                        &cat,
-                        &augmentation::AugmentationRow {
-                            artifact_id: a.id.clone(),
-                            prompt: a.prompt.clone().unwrap_or_else(|| existing.prompt.clone()),
-                            params: serde_json::to_string(&current)?,
-                            last_refreshed_at: existing.last_refreshed_at.clone(),
-                            refresh_count: existing.refresh_count,
-                            created_at: existing.created_at.clone(),
-                            updated_at: now,
-                            render_template: a
-                                .render_template
-                                .clone()
-                                .or_else(|| existing.render_template.clone()),
-                            params_schema: params_schema_str,
-                            append_mode: a.append_mode.unwrap_or(existing.append_mode),
-                            history_cap: a.history_cap.map(|v| v as i64).or(existing.history_cap),
-                            entry_collection: a
-                                .entry_collection
-                                .clone()
-                                .or_else(|| existing.entry_collection.clone()),
-                            refreshed_at_commit: existing.refreshed_at_commit.clone(),
-                        },
-                    )?;
-                    entry_counts = (entries_before, augmentation::entry_count(&cat, &a.id)?);
-                    // Merge semantics: the upsert above PRESERVED every field this call
-                    // did not pass, so only the passed ones were authored here. Anything
-                    // else must not be republished over a sidecar that disagrees.
-                    let mut authored: Vec<&'static str> = Vec::new();
-                    if a.prompt.is_some() {
-                        authored.push("prompt");
-                    }
-                    if a.params_schema.is_some() {
-                        authored.push("params_schema");
-                    }
-                    if a.render_template.is_some() {
-                        authored.push("render_template");
-                    }
-                    if a.entry_collection.is_some() {
-                        authored.push("entry_collection");
-                    }
-                    if a.append_mode.is_some() {
-                        authored.push("append_mode");
-                    }
-                    if a.history_cap.is_some() {
-                        authored.push("history_cap");
-                    }
-                    sidecar_write_through(
-                        ctx,
-                        &cat,
-                        &a.id,
-                        crate::librarian::augmentation_sidecar::Authored::Only(&authored),
-                    )?;
-                    patched_siblings = true;
-                }
-            }
-            if !patched_siblings {
-                let outcome = augmentation::merge_params(&cat, &a.id, &patch)?;
-                entry_counts = (outcome.entries_before, outcome.entries_after);
-                if !outcome.found {
-                    return Err(LibrarianRecoverableError::new(format!(
-                        "no augmentation for artifact '{}' — call doc(action=\"augment\") first",
-                        a.id
-                    )));
-                }
-            }
-        } // cat dropped here
-
-        // D11 — emit gate_check note event after the catalog lock is
-        // released. Best-effort: if event emission fails, the augment
-        // itself still succeeded. A refused note (a goal tracker that declares
-        // `expects_augmentation` is a ledger, which takes no event section) is
-        // reported in the answer as `gate_check`, not dropped.
-        let mut not_recorded: Option<String> = None;
-        if let Some(payload) = gate_check_evidence {
-            if let Err(e) = crate::librarian::tools::event_create::call(
-                ctx,
-                json!({
-                    "artifact_id": &a.id,
-                    "kind": "note",
-                    "payload": payload,
-                }),
-            )
-            .await
-            {
-                not_recorded = Some(format!("not recorded: {e}"));
-            }
-        }
-
-        let mut answer = merge_result(entry_counts);
-        if let Some(reason) = not_recorded {
-            answer = match answer {
-                Value::Object(mut o) => {
-                    o.insert("gate_check".into(), json!(reason));
-                    Value::Object(o)
-                }
-                _ => json!({"status": "ok", "gate_check": reason}),
+            let now = chrono::Utc::now()
+                .format("%Y-%m-%dT%H:%M:%S%.3fZ")
+                .to_string();
+            let params_schema_str = match a.params_schema.as_ref() {
+                Some(s) => Some(serde_json::to_string(s)?),
+                None => existing.params_schema.clone(),
             };
+            augmentation::upsert(
+                &cat,
+                &augmentation::AugmentationRow {
+                    artifact_id: a.id.clone(),
+                    prompt: a.prompt.clone().unwrap_or_else(|| existing.prompt.clone()),
+                    params: existing.params.clone(),
+                    last_refreshed_at: existing.last_refreshed_at.clone(),
+                    refresh_count: existing.refresh_count,
+                    created_at: existing.created_at.clone(),
+                    updated_at: now,
+                    render_template: a
+                        .render_template
+                        .clone()
+                        .or_else(|| existing.render_template.clone()),
+                    params_schema: params_schema_str,
+                    append_mode: a.append_mode.unwrap_or(existing.append_mode),
+                    history_cap: a.history_cap.map(|v| v as i64).or(existing.history_cap),
+                    entry_collection: existing.entry_collection.clone(),
+                    refreshed_at_commit: existing.refreshed_at_commit.clone(),
+                },
+            )?;
+            // The upsert PRESERVED every field this call did not pass, so only the passed ones
+            // were authored here. Anything else must not be republished over a sidecar that
+            // disagrees.
+            let mut authored: Vec<&'static str> = Vec::new();
+            if a.prompt.is_some() {
+                authored.push("prompt");
+            }
+            if a.params_schema.is_some() {
+                authored.push("params_schema");
+            }
+            if a.render_template.is_some() {
+                authored.push("render_template");
+            }
+            if a.append_mode.is_some() {
+                authored.push("append_mode");
+            }
+            if a.history_cap.is_some() {
+                authored.push("history_cap");
+            }
+            sidecar_write_through(
+                ctx,
+                &cat,
+                &a.id,
+                crate::librarian::augmentation_sidecar::Authored::Only(&authored),
+            )?;
         }
-        return Ok(answer);
+        return Ok(json!("ok"));
     }
 
     create_or_replace_augmentation(ctx, a)

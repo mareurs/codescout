@@ -220,9 +220,6 @@ pub(crate) fn entry_write_failed(
 /// [`RetryRule::AdoptedOrphan`].
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub(crate) enum RetryRule {
-    /// The retry finds the section ([`find_unrecorded_section`]) and records it: the caller
-    /// retries with the same title, body and cites and deletes nothing.
-    Adopts,
     /// The retry cannot be trusted to find it, so the caller deletes the section first. The
     /// prose path's "recorded" test is one per-prefix maximum, which a peer's later reservation
     /// can raise past the orphan, so there the orphan can look recorded without being so.
@@ -491,22 +488,6 @@ pub(crate) fn twin_rollback_sentence(rollback: &SectionRollback, added: &str) ->
     }
 }
 
-/// The remedy for a section that is still on disk after a failed `append_entry` on the params
-/// path, where a retry normally ADOPTS it. Adoption has limits, and the text names them, because
-/// a caller who trusts a promise the code does not keep writes a duplicate entry: the match is
-/// on the heading the server wrote and on the body text up to the next heading at or above the
-/// entry's level (`find_unrecorded_section` lists what is not adopted).
-fn adopts_remedy(token: &str) -> String {
-    format!(
-        "The section is the one this call was writing, so do NOT delete it: retry with the \
-         same title, body and cites, and the call finds `{token}` in the file, records it, and \
-         writes no second section (an edit to the section's title, body or cites since then makes \
-         the retry a new entry). The retry finds it only if the body holds no heading at or above \
-         the entry's level and `anchor_heading` is not deeper than the entry's level; otherwise \
-         it writes a second section under a new id, so delete the `{token}` section first."
-    )
-}
-
 /// The remedy for a section that is still on disk when a retry cannot be trusted to adopt it:
 /// delete it first. "Can", not "will": a retry usually finds the section, and fails to only when
 /// the recorded test covers it (a peer's later reservation on the prose path).
@@ -638,7 +619,6 @@ fn commit_failed_after_section_write(
     // What the caller does about a section that is still on disk. Only the SECTION branch reads
     // it: the mark-only branch above has no section for either remedy to be about.
     let remedy = match retry {
-        RetryRule::Adopts => adopts_remedy(token),
         RetryRule::DeleteFirst | RetryRule::AdoptedOrphan => delete_first_remedy(token),
     };
     match rollback {
@@ -918,32 +898,6 @@ mod tests {
         assert!(hint_of(err).contains("safe to retry as-is"));
     }
 
-    /// The adoption remedy promises what `find_unrecorded_section` keeps and names what it does
-    /// not adopt, so a caller does not trust a retry that will write a second section. The text
-    /// keeps the promise, the two shapes a server-written orphan can have that are not adopted, and
-    /// the way out. Mutation: return the text without the second sentence.
-    #[test]
-    fn the_adoption_remedy_names_what_a_retry_does_not_adopt() {
-        let text = adopts_remedy("F-3");
-
-        assert!(
-            text.contains("do NOT delete it") && text.contains("writes no second section"),
-            "the promise: {text}"
-        );
-        assert!(
-            text.contains("no heading at or above the entry's level"),
-            "the body shape that is not adopted: {text}"
-        );
-        assert!(
-            text.contains("`anchor_heading` is not deeper than the entry's level"),
-            "the anchor shape that is not adopted: {text}"
-        );
-        assert!(
-            text.contains("delete the `F-3` section first"),
-            "the exit when it is not adopted: {text}"
-        );
-    }
-
     // mutation: put back the bare `tx.commit()?` -> the file keeps `## F-1`.
 
     #[test]
@@ -1060,84 +1014,6 @@ mod tests {
         );
     }
 
-    /// The remedies are DIFFERENT INSTRUCTIONS, not wordings of one. A retry after a
-    /// successful rollback is correct as-is. With the section still on disk, a retry under
-    /// [`RetryRule::Adopts`] finds that section and records it; under
-    /// [`RetryRule::DeleteFirst`] it could write a second one under a new id — the defect
-    /// itself — so the caller deletes first. So this asserts each branch both says its own
-    /// remedy and does NOT say the others': a suite that only checks the predicate leaves the
-    /// remedy text untested by construction, which is the half that sent four sessions the
-    /// wrong way in this repo's own measured history.
-    /// CLAUDE.md § *Testing Discipline*, the remedy-text law.
-    #[test]
-    fn the_two_remedies_name_their_own_retry() {
-        let busy = || {
-            rusqlite::Error::SqliteFailure(
-                rusqlite::ffi::Error::new(rusqlite::ffi::SQLITE_BUSY),
-                Some("database is locked".to_string()),
-            )
-        };
-        let dir = tempfile::tempdir().unwrap();
-        let md = dir.path().join("ledger.md");
-        let write = FileWrite {
-            path: md.clone(),
-            before: "before\n".to_string(),
-            after: "before\n\n## F-1 — x\n\nprose\n".to_string(),
-            section_written: true,
-        };
-
-        // Rolled back: the file still held our bytes, so it was restored.
-        std::fs::write(&md, &write.after).unwrap();
-        let restored = hint_of(commit_failed_after_section_write(
-            busy(),
-            "F-1",
-            Some(&write),
-            "append_entry",
-            RetryRule::Adopts,
-        ));
-
-        // Still on disk: a third party changed the file, so it was left alone. The rule says
-        // what a retry does with the section that is still there.
-        std::fs::write(&md, "a peer's rewrite\n").unwrap();
-        let adopts = hint_of(commit_failed_after_section_write(
-            busy(),
-            "F-1",
-            Some(&write),
-            "append_entry",
-            RetryRule::Adopts,
-        ));
-        let delete_first = hint_of(commit_failed_after_section_write(
-            busy(),
-            "F-1",
-            Some(&write),
-            "allocate_entry_id",
-            RetryRule::DeleteFirst,
-        ));
-
-        assert!(
-            restored.contains("safe to retry as-is") && !restored.contains("Do NOT retry"),
-            "a rolled-back section leaves nothing to clean up, so the hint must invite the \
-             retry and must not forbid it: {restored}"
-        );
-        assert!(
-            adopts.contains("retry with the same title, body and cites")
-                && adopts.contains("F-1")
-                && !adopts.contains("safe to retry as-is")
-                && !adopts.contains("Delete the"),
-            "a section still on disk is adopted by a retry with the same title, body and cites, so the \
-             hint says that, names the section, and neither invites a blind retry nor sends the \
-             caller to delete it: {adopts}"
-        );
-        assert!(
-            delete_first.contains("Delete the")
-                && delete_first.contains("F-1")
-                && delete_first.contains("a retry can write a SECOND section")
-                && !delete_first.contains("same title")
-                && !delete_first.contains("safe to retry"),
-            "where a peer's reservation can cover the orphan a retry does not adopt it, so the \
-             hint sends the caller to delete the section first and names it: {delete_first}"
-        );
-    }
     // mutation: give `Adopts` and `DeleteFirst` one text.
 
     #[test]

@@ -39,8 +39,8 @@ pub(super) struct UpdatePatch {
     /// Mutually exclusive with `body`.
     #[serde(default)]
     pub(super) body_edits: Option<Vec<serde_json::Value>>,
-    /// RFC 7396 merge-patch applied to the augmentation params.
-    /// Requires an existing augmentation; ignored silently if none.
+    /// Refused: codescout no longer writes augmentation params. Kept so the call is read and
+    /// refused rather than rejected as an unknown field.
     #[serde(default)]
     pub(super) params: Option<serde_json::Value>,
 }
@@ -496,7 +496,7 @@ fn parse_args(args: Value) -> Result<Args> {
     {
         return Err(super::LibrarianRecoverableError::with_hint(
             "doc(action=\"update\") cannot change `rel_path` — the file location is owned by the `move` action",
-            "Use doc(action=\"move\", id=..., new_rel_path=...) to rename the backing file and update the catalog atomically. `update` only modifies frontmatter fields (status, title, owners, tags, topic, time_scope, extra, body, body_edits, params).",
+            "Use doc(action=\"move\", id=..., new_rel_path=...) to rename the backing file and update the catalog atomically. `update` only modifies frontmatter fields (status, title, owners, tags, topic, time_scope, extra, body, body_edits).",
         ));
     }
 
@@ -581,7 +581,7 @@ pub async fn call(ctx: &ToolContext, args: Value) -> Result<Value> {
     if a.patch.is_empty() && !a.commit_refresh {
         return Err(super::LibrarianRecoverableError::with_hint(
             "doc(action=\"update\") was given nothing to change",
-            "Pass patch={...} naming at least one of status, title, owners, tags, topic, time_scope, extra, body, body_edits, params — e.g. patch={\"status\": \"fixed\"}. A top-level status/title/owners/tags/topic/time_scope/extra is lifted into `patch` for you and reported under `corrections`. To record a refresh cycle without changing the body, pass commit_refresh=true.",
+            "Pass patch={...} naming at least one of status, title, owners, tags, topic, time_scope, extra, body, body_edits — e.g. patch={\"status\": \"fixed\"}. A top-level status/title/owners/tags/topic/time_scope/extra is lifted into `patch` for you and reported under `corrections`. To record a refresh cycle without changing the body, pass commit_refresh=true.",
         ));
     }
 
@@ -704,19 +704,6 @@ pub async fn call(ctx: &ToolContext, args: Value) -> Result<Value> {
         return Err(file_written_but_catalog_failed(e, &full));
     }
 
-    // Keep the entry-count report: a params patch replaces an array wholesale
-    // (RFC 7396), so a caller re-sending a trimmed collection silently deletes the
-    // rest — and the catalog is not in git, so nothing else can notice.
-    // docs/issues/archive/2026-08-16-params-merge-patch-wipes-entry-arrays-with-no-guard.md
-    let params_merge = match &patch.params {
-        Some(params_patch) => Some(crate::librarian::catalog::augmentation::merge_params(
-            &cat,
-            &a.id,
-            params_patch,
-        )?),
-        None => None,
-    };
-
     if body_changing {
         let _ = crate::librarian::catalog::events::insert(
             &cat,
@@ -796,7 +783,6 @@ pub async fn call(ctx: &ToolContext, args: Value) -> Result<Value> {
         Report {
             fix_anchor_advisory,
             committed,
-            params_merge,
             corrections,
             consumed_subsections,
             untouched_rows,
@@ -804,15 +790,11 @@ pub async fn call(ctx: &ToolContext, args: Value) -> Result<Value> {
     );
     Ok(out)
 }
-/// The patch fields of `a` that live in the old catalog and have no home in the file: `params`,
-/// the refresh record `commit_refresh` makes, and an entry-prefix claim of `extra` (checked
+/// The patch fields of `a` that live in the old catalog and have no home in the file: the refresh record `commit_refresh` makes, and an entry-prefix claim of `extra` (checked
 /// against the other owners the catalog knows). The derived arm applies them to the old row at the
 /// document's path, and refuses them when there is none or in a linked worktree (E6a-R13).
 fn catalog_only_fields(a: &Args) -> Vec<&'static str> {
     let mut fields = Vec::new();
-    if a.patch.params.is_some() {
-        fields.push("params");
-    }
     if a.commit_refresh {
         fields.push("commit_refresh");
     }
@@ -870,24 +852,13 @@ async fn call_derived(
                 "update", rel, &named,
             ));
         }
-        let Some(id) = row_id.as_deref() else {
+        if row_id.is_none() {
             return Err(super::LibrarianRecoverableError::with_hint(
                 format!(
                     "doc(action=\"update\") on `{rel}` cannot apply {named}: it is kept in the old \
                      catalog, which holds no record of this document"
                 ),
                 "The patch's other fields apply without it: send them alone. Nothing has been written.",
-            ));
-        };
-        if a.patch.params.is_some()
-            && crate::librarian::catalog::augmentation::get(&ctx.catalog.lock(), id)?.is_none()
-        {
-            return Err(super::LibrarianRecoverableError::with_hint(
-                format!(
-                    "doc(action=\"update\") on `{rel}` cannot apply params: the document has no \
-                     augmentation to merge them into"
-                ),
-                "Nothing has been written.",
             ));
         }
     }
@@ -929,37 +900,21 @@ async fn call_derived(
     // From here the file has changed: a failure of the catalog half says so (`rel` names the file).
     old_row::refresh_old_row_if_present(ctx, &target)
         .map_err(|e| file_written_but_catalog_failed_naming(e, rel))?;
-    let (params_merge, committed) = match row_id.as_deref() {
-        Some(id) if a.patch.params.is_some() || a.commit_refresh => {
+    let committed = match row_id.as_deref() {
+        Some(id) if a.commit_refresh => {
             let cat = ctx.catalog.lock();
-            let params_merge = match &a.patch.params {
-                Some(params_patch) => Some(
-                    crate::librarian::catalog::augmentation::merge_params(&cat, id, params_patch)
-                        .map_err(|e| file_written_but_catalog_failed_naming(e, rel))?,
-                ),
-                None => None,
+            let head = {
+                let git_root = crate::util::fs::RepoPath::from(&project.git_root).into_string();
+                crate::librarian::catalog::commits::head_commit(&cat, &git_root)
+                    .ok()
+                    .flatten()
             };
-            let committed = if a.commit_refresh {
-                let head = {
-                    let git_root = crate::util::fs::RepoPath::from(&project.git_root).into_string();
-                    crate::librarian::catalog::commits::head_commit(&cat, &git_root)
-                        .ok()
-                        .flatten()
-                };
-                Some(
-                    crate::librarian::catalog::augmentation::commit_refresh(
-                        &cat,
-                        id,
-                        head.as_deref(),
-                    )
+            Some(
+                crate::librarian::catalog::augmentation::commit_refresh(&cat, id, head.as_deref())
                     .map_err(|e| file_written_but_catalog_failed_naming(e, rel))?,
-                )
-            } else {
-                None
-            };
-            (params_merge, committed)
+            )
         }
-        _ => (None, None),
+        _ => None,
     };
 
     // No catalog lock is held past this point: the names may run git.
@@ -987,7 +942,6 @@ async fn call_derived(
         Report {
             fix_anchor_advisory,
             committed,
-            params_merge,
             corrections,
             consumed_subsections,
             untouched_rows,
@@ -1001,7 +955,6 @@ struct Report {
     fix_anchor_advisory: Option<String>,
     /// `Some` when `commit_refresh` was asked: whether the refresh was recorded.
     committed: Option<bool>,
-    params_merge: Option<crate::librarian::catalog::augmentation::ParamsMergeOutcome>,
     corrections: Vec<String>,
     consumed_subsections: Vec<String>,
     untouched_rows: Vec<String>,
@@ -1014,25 +967,6 @@ fn add_report(out: &mut Value, r: Report) {
     }
     if let Some(c) = r.committed {
         out["committed"] = json!(c);
-    }
-    // Report what the params write did to the entry collection, always — not only
-    // when it shrank. A count that appears solely on loss is a count nobody learns
-    // to read.
-    if let Some(m) = &r.params_merge {
-        if let (Some(before), Some(after)) = (m.entries_before, m.entries_after) {
-            out["entries_before"] = json!(before);
-            out["entries_after"] = json!(after);
-            if after < before {
-                out["entries_removed"] = json!(before - after);
-                out["warning"] = json!(format!(
-                    "params patch replaced the entry collection wholesale: {before} entries -> \
-                     {after} ({} removed). RFC 7396 replaces arrays, it does not merge them. To \
-                     change one row use doc(action=\"update_entry\", entry_id=…, fields=…); \
-                     to add one use append_entry.",
-                    before - after
-                ));
-            }
-        }
     }
     if !r.corrections.is_empty() {
         out["corrections"] = json!(r.corrections);
@@ -1051,7 +985,7 @@ fn add_report(out: &mut Value, r: Report) {
                 .collect::<Vec<_>>()
                 .join("; ")
         );
-        // `warning` may already carry the params-replace note; append, never clobber it.
+        // `warning` may already be set; append, never clobber it.
         out["warning"] = match out["warning"].as_str() {
             Some(existing) => json!(format!("{existing} {note}")),
             None => json!(note),
@@ -1379,45 +1313,7 @@ fn prepare_file_edit(
                 )?,
             };
         }
-        let edited = apply_body_edits(&working, edits, &mut consumed_subsections).map_err(|e| {
-            // Extract nudge inputs in a scoped block so the borrow of `e` ends
-            // before we either rebuild or return it.
-            let rebuilt = {
-                let is_augmented = augmentation_of(probe).ok().flatten().is_some();
-                if is_augmented {
-                    e.downcast_ref::<crate::tools::RecoverableError>().and_then(|rec| {
-                        if rec.extra.get("scoped_miss_tier").and_then(|v| v.as_str())
-                            == Some("visible_drift")
-                        {
-                            Some((
-                                rec.message.clone(),
-                                rec.hint().unwrap_or("").to_string(),
-                                (*rec.extra).clone(),
-                            ))
-                        } else {
-                            None
-                        }
-                    })
-                } else {
-                    None
-                }
-            };
-            match rebuilt {
-                Some((msg, base_hint, extra)) => {
-                    let mut r = crate::tools::RecoverableError::with_hint(
-                        msg,
-                        format!(
-                            "{base_hint} This artifact is augmented — a drifted value usually means the body is a render of `params`; update patch={{params:{{…}}}} and re-render rather than hand-editing the rendered text."
-                        ),
-                    );
-                    for (k, v) in extra {
-                        r = r.with_extra(k, v);
-                    }
-                    r.into()
-                }
-                None => e,
-            }
-        })?;
+        let edited = apply_body_edits(&working, edits, &mut consumed_subsections)?;
         untouched_rows = untouched_index_rows(&working, &edited, edits);
         edited
     } else if entry.is_some() {
@@ -1480,21 +1376,6 @@ fn prepare_file_edit(
     let fix_anchor_advisory = requested_status.as_deref().and_then(|s| {
         super::doctor::closing_advisory(&facts.kind, &facts.abs_path, s, &new_content)
     });
-
-    // Validate the params patch against the stored schema BEFORE writing the
-    // file or upserting the row. merge_params (below) re-validates and persists;
-    // pre-checking here keeps the update atomic — a schema violation must abort
-    // before any mutation, never after the body has already been written.
-    // docs/issues/archive/2026-06-13-artifact-update-body-applies-before-params-validation.md
-    if let Some(params_patch) = &patch.params {
-        if let Some(probe) = probe {
-            crate::librarian::catalog::augmentation::validate_params_patch(
-                probe.cat,
-                probe.id,
-                params_patch,
-            )?;
-        }
-    }
 
     Ok(FileEdit {
         original,
@@ -4576,43 +4457,6 @@ text
         assert!(content.contains("## Recent"), "siblings must survive");
     }
 
-    #[tokio::test]
-    async fn body_edits_visible_drift_on_augmented_nudges_params() {
-        let tmp = TempDir::new().unwrap();
-        let ctx = mk_ctx(tmp.path().to_path_buf());
-        let id = seed_with_augment(&ctx, "docs/trackers/vt.md", false, None).await;
-
-        // seed_with_augment writes a bare-literal body with no heading; give it
-        // one to scope the body_edit against.
-        call(
-            &ctx,
-            serde_json::json!({
-                "id": id,
-                "patch": { "body": "## State\n\n_Last refresh: `ddf8215`_\n" }
-            }),
-        )
-        .await
-        .unwrap();
-
-        let args = serde_json::json!({
-            "id": id,
-            "patch": { "body_edits": [{
-                "heading": "## State",
-                "action": "edit",
-                "old_string": "_Last refresh: `8481bea`_",
-                "new_string": "whatever",
-            }]}
-        });
-        let err = call(&ctx, args).await.unwrap_err();
-        let rec = err
-            .downcast_ref::<crate::tools::RecoverableError>()
-            .expect("recoverable");
-        let hint = rec.hint().unwrap_or("").to_lowercase();
-        assert!(
-            hint.contains("params"),
-            "augmented + visible-drift miss must nudge toward params: {hint:?}"
-        );
-    }
     #[tokio::test]
     async fn body_edits_preamble_sentinel_edits_a_guarded_artifacts_preamble() {
         // The bug this pins: text before an artifact's first heading has no section

@@ -56,14 +56,9 @@ pub struct AugmentSpec {
     #[serde(default)]
     pub append_mode: bool,
     pub history_cap: Option<i64>,
-    /// F4 (2026-09-02 fix round): `doc`'s shared `augment` schema object advertises
-    /// `params_path` (it is honored by `doc(action="augment")`), so a caller following
-    /// that schema against `create` got a raw serde "unknown field" error before this
-    /// field existed — a schema promising acceptance while the deserializer refused it.
-    /// Accepted here (so the error is ours to shape) and explicitly rejected in `call`
-    /// with a `RecoverableError` naming why: `create`'s augmentation is written from
-    /// `params` inline, in the same call as the file write, and there is no natural
-    /// point to read a caller-supplied path from disk in that sequence.
+    /// F4: `doc`'s shared `augment` schema object advertises `params_path`, so a caller
+    /// following that schema against `create` got a raw serde "unknown field" error. Accepted
+    /// here (so the error is ours to shape) and rejected in `call` with a `RecoverableError`.
     pub params_path: Option<String>,
 }
 
@@ -414,20 +409,17 @@ pub async fn call(ctx: &ToolContext, args: Value) -> Result<Value> {
         }
     }
 
-    // F4: `params_path` is advertised on the shared `augment` schema object (honored
-    // by `doc(action="augment")`) but not meaningful here — `create` writes the
-    // augmentation from `augment.params` inline, in the same call as the artifact
-    // file write, and there is no natural point in that sequence to read a
-    // caller-supplied path from disk. Reject fast, before any filesystem or catalog
-    // work, with a clean message naming the reason rather than letting serde's
-    // `deny_unknown_fields` produce a raw "unknown field" error for a field the
-    // schema said was fine.
+    // F4: `params_path` is advertised on the shared `augment` schema object but writes params,
+    // which nothing does now. Reject fast, before any filesystem or catalog work, with a clean
+    // message rather than letting serde's `deny_unknown_fields` produce a raw "unknown field"
+    // error for a field the schema said was fine.
     if let Some(aug) = &a.augment {
         if aug.params_path.is_some() {
             return Err(LibrarianRecoverableError::with_hint(
-                "doc(action=\"create\") augment.params_path is not supported",
-                "params_path is only honored by doc(action=\"augment\") — for create, pass \
-                 augment.params inline instead of a file path.",
+                "doc(action=\"create\") augment.params_path is not supported: codescout writes no \
+                 augmentation params",
+                "Params ledgers live in boxes: record entries with codescout box <key> add. \
+                 Nothing has been written.",
             ));
         }
     }
@@ -562,12 +554,6 @@ fn finalize_in_tx(
     current_project: Option<&crate::librarian::current_project::CurrentProject>,
 ) -> Result<()> {
     if let Some(aug_spec) = augment {
-        let params_str = aug_spec
-            .params
-            .as_ref()
-            .map(serde_json::to_string)
-            .transpose()?
-            .unwrap_or_else(|| "{}".to_string());
         let now_ts = chrono::Utc::now()
             .format("%Y-%m-%dT%H:%M:%S%.3fZ")
             .to_string();
@@ -576,7 +562,7 @@ fn finalize_in_tx(
             &crate::librarian::catalog::augmentation::AugmentationRow {
                 artifact_id: id.to_string(),
                 prompt: aug_spec.prompt.clone(),
-                params: params_str,
+                params: "{}".to_string(),
                 last_refreshed_at: None,
                 refresh_count: 0,
                 created_at: now_ts.clone(),
@@ -589,7 +575,7 @@ fn finalize_in_tx(
                     .transpose()?,
                 append_mode: aug_spec.append_mode,
                 history_cap: aug_spec.history_cap,
-                entry_collection: aug_spec.entry_collection.clone(),
+                entry_collection: None,
                 // Server-computed provenance: never caller-supplied.
                 refreshed_at_commit: None,
             },

@@ -46,8 +46,8 @@ pub(crate) const DOC_TEXT_EDITS: &[(&str, &str, &str)] = &[
     ),
     (
         "augment",
-        "augment: attach or replace a persistent prompt + params on any artifact (merge=false, default) or patch only the fields you provide (merge=true — see the top-level `merge` property). create: attach the augmentation atomically,",
-        "create: attach a persistent prompt + params to the new artifact atomically,",
+        "augment: attach or replace a persistent prompt on any artifact (merge=false, default) or patch only the fields you provide (merge=true — see the top-level `merge` property). create: attach the augmentation atomically,",
+        "create: attach a persistent prompt to the new artifact atomically,",
     ),
     (
         "augment",
@@ -56,13 +56,8 @@ pub(crate) const DOC_TEXT_EDITS: &[(&str, &str, &str)] = &[
     ),
     (
         "augment.prompt",
-        "Required when merge=false (create/replace). Not required when merge=true — a merge call may patch only params/render_template/etc. and leave the existing prompt untouched. ",
+        "Required when merge=false (create/replace). Not required when merge=true — a merge call may patch only render_template/params_schema/etc. and leave the existing prompt untouched. ",
         "Required. ",
-    ),
-    (
-        "augment.params",
-        " On merge=false (default — create/replace), fully replaces existing params. On merge=true, RFC 7396 merge-patched into existing params. NOT gather config — gather behavior is controlled by gather_from/format/max_tokens fields written into the params payload itself by callers that need them.",
-        "",
     ),
 ];
 

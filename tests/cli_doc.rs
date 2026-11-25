@@ -845,22 +845,10 @@ fn doc_event_create_and_augment_send_the_mcp_shape() {
         "event fields round-trip: {listed}"
     );
 
-    doc_in(
-        &tmp,
-        &work,
-        &[
-            "augment",
-            &id,
-            "--prompt",
-            "shape-prompt",
-            "--params",
-            r#"{"shape_param":7}"#,
-        ],
-    )
-    .success();
+    doc_in(&tmp, &work, &["augment", &id, "--prompt", "shape-prompt"]).success();
     let got = doc_json(&tmp, &work, &["get", &id]).to_string();
     assert!(
-        got.contains("shape-prompt") && got.contains("shape_param"),
+        got.contains("shape-prompt"),
         "augment fields round-trip: {got}"
     );
 }
@@ -1673,36 +1661,6 @@ fn cli_first_read_of_an_opted_in_repository_builds_the_index_and_logs_only_the_r
     assert!(derived_db(&root).is_file());
 }
 
-#[test]
-fn cli_audit_doc_refs_on_an_opted_in_repository_finds_its_tracker() {
-    let tmp = TempDir::new().unwrap();
-    let root = opted_in_repo(&tmp, &[("docs/spec.md", "See `gone/missing.py`.\n")]);
-    let audit = || -> serde_json::Value {
-        let out = run_cmd(&tmp)
-            .current_dir(&root)
-            .args(["audit-doc-refs", "--paths", "docs/**/*.md", "--json"])
-            .assert()
-            .success();
-        let stdout = String::from_utf8(out.get_output().stdout.clone()).unwrap();
-        serde_json::from_str(&stdout).unwrap_or_else(|e| panic!("audit-doc-refs: {e}: {stdout}"))
-    };
-
-    let first = audit();
-    let id = first["tracker_id"]
-        .as_str()
-        .unwrap_or_else(|| panic!("the first audit created a tracker: {first}"))
-        .to_owned();
-    assert!(root.join("docs/trackers/doc-ref-audit.md").is_file());
-    assert!(
-        derived_db(&root).is_file(),
-        "the audit read the derived index"
-    );
-
-    // The second audit finds the tracker through the derived index (an uncommitted file) and
-    // updates it: the same id, and no refusal.
-    let second = audit();
-    assert_eq!(second["tracker_id"], id.as_str(), "{second}");
-}
 /// `scripts/pre-commit-dead-artifact-ids.sh` on an opted-in repository, with the real binary and a real
 /// old-catalog row (E4d-R8): a staged citation of an id the non-empty catalog does not resolve is
 /// refused, and the remedy teaches the `[[key]]` form; a staged citation of an id it does resolve is a
@@ -2195,82 +2153,4 @@ fn two_processes_with_different_project_locks_never_share_an_entry_id() {
     }
     assert!(wrong.is_empty(), "{wrong:?} in:\n{text}");
     assert!(text.contains("entry_high_water_F: 20\n"), "{text}");
-}
-
-/// E6b I-5, M-6: one process appends to a params ledger while another, through a different
-/// project lock, runs `update_entry` on an entry of the same ledger: both writes are kept, every
-/// appended section, index row and the final mark in the file, the last patch in the params.
-#[test]
-fn an_update_entry_and_an_append_from_two_project_locks_keep_both_writes() {
-    let tmp = TempDir::new().unwrap();
-    let ledger = "---\nkind: tracker\ntitle: Tasks\nstatus: active\nentry_prefix: T\n\
-                  expects_augmentation: docs/augmentations/tasks.yaml\n---\n\n# Tasks\n\n\
-                  | ID | Title |\n|----|-------|\n\n## Archive\n";
-    let (root, sub) = two_project_locks(
-        &tmp,
-        &[
-            ("docs/tasks.md", ledger),
-            (
-                "docs/augmentations/tasks.yaml",
-                "prompt: Track tasks.\nentry_collection: items\n",
-            ),
-        ],
-    );
-    let append = |title: &str| {
-        serde_json::json!({
-            "action": "append_entry", "id": "tasks", "id_prefix": "T",
-            "entry_collection": "items", "entry": {"title": title},
-            "title": title, "body": "b", "anchor_heading": "## Archive",
-            "index_row": "| {id} | x |", "index_after_line": "|----|-------|",
-        })
-    };
-    call_doc_in(&tmp, &root, &append("seed"), "seed");
-
-    std::thread::scope(|s| {
-        s.spawn(|| {
-            for i in 0..10 {
-                call_doc_in(&tmp, &root, &append(&format!("a-{i}")), &format!("a-{i}"));
-            }
-        });
-        s.spawn(|| {
-            for i in 0..10 {
-                let input = serde_json::json!({
-                    "action": "update_entry", "id": "tasks", "entry_collection": "items",
-                    "entry_id": "T-1", "fields": {"note": format!("b-{i}")},
-                });
-                call_doc_in(&tmp, &sub, &input, &format!("b-{i}"));
-            }
-        });
-    });
-
-    let text = std::fs::read_to_string(root.join("docs/tasks.md")).unwrap();
-    let mut missing = Vec::new();
-    if !text.contains("## T-1 — seed\n") {
-        missing.push("T-1 is the seed".to_string());
-    }
-    for title in std::iter::once("seed".to_string()).chain((0..10).map(|i| format!("a-{i}"))) {
-        if text.matches(&format!(" — {title}\n")).count() != 1 {
-            missing.push(format!("section {title}"));
-        }
-    }
-    for n in 1..=11 {
-        if text.matches(&format!("| T-{n} | x |\n")).count() != 1 {
-            missing.push(format!("row T-{n}"));
-        }
-    }
-    assert!(missing.is_empty(), "{missing:?} in:\n{text}");
-    assert!(text.contains("entry_high_water_T: 11\n"), "{text}");
-
-    let db = rusqlite::Connection::open(tmp.path().join("cat.db")).unwrap();
-    let params: String = db
-        .query_row("SELECT params FROM artifact_augmentation", [], |r| r.get(0))
-        .unwrap();
-    let params: serde_json::Value = serde_json::from_str(&params).unwrap();
-    let items = params["items"].as_array().unwrap();
-    assert_eq!(items.len(), 11, "{params}");
-    let first = items
-        .iter()
-        .find(|e| e["id"] == "T-1")
-        .unwrap_or_else(|| panic!("{params}"));
-    assert_eq!(first["note"], "b-9", "the last patch is kept: {params}");
 }

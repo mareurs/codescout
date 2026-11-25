@@ -831,6 +831,16 @@ mod tests {
     use crate::librarian::catalog::{artifact, augmentation, Catalog};
     use crate::librarian::tools::worktree::test_support::{seed_main_tracker, wt_ctx};
 
+    /// Seed a params change through the library (no tool writes params now): `edit` the row's
+    /// params and upsert it back.
+    fn set_params(c: &Catalog, id: &str, edit: impl FnOnce(&mut serde_json::Value)) {
+        let mut row = augmentation::get(c, id).unwrap().unwrap();
+        let mut params: serde_json::Value = serde_json::from_str(&row.params).unwrap();
+        edit(&mut params);
+        row.params = params.to_string();
+        augmentation::upsert(c, &row).unwrap();
+    }
+
     #[tokio::test]
     async fn merge_folds_delta_without_duplicating_base_entries() {
         // F-2 regression — THE invariant test of this feature.
@@ -845,31 +855,23 @@ mod tests {
             let sid =
                 crate::librarian::tools::worktree::resolve_write_target(&mut c, &ctx, &main_id)
                     .unwrap();
-            augmentation::append_entry(
-                &mut c,
-                &sid,
-                "items",
-                "F",
-                serde_json::json!({"t":"wt"}),
-                &[],
-                None,
-            )
-            .unwrap();
+            set_params(&c, &sid, |p| {
+                p["items"]
+                    .as_array_mut()
+                    .unwrap()
+                    .push(serde_json::json!({"id": "F-2", "t": "wt"}));
+            });
             sid
         };
         // main concurrently appends its own F-2
         {
-            let mut c = ctx.catalog.lock();
-            augmentation::append_entry(
-                &mut c,
-                &main_id,
-                "items",
-                "F",
-                serde_json::json!({"t":"main"}),
-                &[],
-                None,
-            )
-            .unwrap();
+            let c = ctx.catalog.lock();
+            set_params(&c, &main_id, |p| {
+                p["items"]
+                    .as_array_mut()
+                    .unwrap()
+                    .push(serde_json::json!({"id": "F-2", "t": "main"}));
+            });
         }
         let out = call(&ctx, serde_json::json!({"root": "/repo/.worktrees/feat"}))
             .await
@@ -956,14 +958,13 @@ mod tests {
                 crate::librarian::tools::worktree::resolve_write_target(&mut c, &ctx, &main_id)
                     .unwrap();
             // worktree edits scalar `note`
-            augmentation::merge_params(&c, &sid, &serde_json::json!({"note": "wt-edit"})).unwrap();
+            set_params(&c, &sid, |p| p["note"] = serde_json::json!("wt-edit"));
             sid
         };
         // main ALSO edits `note` → both-changed → conflict, main value survives
         {
             let c = ctx.catalog.lock();
-            augmentation::merge_params(&c, &main_id, &serde_json::json!({"note": "main-edit"}))
-                .unwrap();
+            set_params(&c, &main_id, |p| p["note"] = serde_json::json!("main-edit"));
         }
         let out = call(&ctx, serde_json::json!({"root": "/repo/.worktrees/feat"}))
             .await

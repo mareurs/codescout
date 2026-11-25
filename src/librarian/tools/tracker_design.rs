@@ -660,7 +660,7 @@ pub async fn call(ctx: &ToolContext, args: Value) -> Result<Value> {
         "existing_trackers": existing,
         "existing_trackers_total": total_trackers,
         "intent": a.intent,
-        "next_step": "Pick an archetype, then call librarian(tracker_design, archetype=\"<name>\") for its examples. Compose the spec and call doc(action=\"create\") with kind=tracker, status=active, body, and augment={prompt, params, render_template, params_schema, entry_collection} — augment takes the full augmentation in one call, and rejects unknown keys.",
+        "next_step": "Pick an archetype, then call librarian(tracker_design, archetype=\"<name>\") for its examples. Compose the spec and call doc(action=\"create\") with kind=tracker, status=active, body, and augment={prompt, render_template, params_schema} — augment takes the augmentation in one call, and rejects unknown keys. Codescout writes no augmentation params (`params` and `entry_collection` are refused): record repeating entries in a box (codescout box <key> add).",
     });
 
     if total_trackers > EXISTING_TRACKERS_CAP {

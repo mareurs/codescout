@@ -410,7 +410,6 @@ async fn ensure_tracker(ctx: &ToolContext) -> Result<(String, String)> {
         .ok_or_else(|| LibrarianRecoverableError::new("legibility_scan: no active project"))?
         .abs_path
         .clone();
-    std::fs::create_dir_all(project_root.join("docs/trackers"))?;
     let empty = serde_json::to_value(BacklogParams::default())?;
     let create_args = json!({
         "action": "create",
@@ -421,7 +420,11 @@ async fn ensure_tracker(ctx: &ToolContext) -> Result<(String, String)> {
         "body": "## Backlog (auto-managed)\n\n_Pending first scan._\n\n---\n\n## Verdicts (Dzo-owned)\n\n_Per-key triage goes here — classify code-class vs tool-class, name the move, note human-cost. One `### <key>` section per target the Dzo picks up._\n",
         "augment": { "prompt": include_str!("./render_prompt.md"), "params": empty }
     });
+    // The backlog keeps its state as augmentation params, which `create` refuses (E7b-2): the
+    // refusal is the answer and nothing, not even the directory, has been written. The
+    // directory is made only after a create that is accepted.
     let created = crate::librarian::tools::create::call(ctx, create_args).await?;
+    std::fs::create_dir_all(project_root.join("docs/trackers"))?;
     // The backlog's augmentation lives in the old catalog, so the scan needs the old id, which the
     // result names (or the path it gives yields, once the derived path leaves `id` out).
     let id =
@@ -1094,102 +1097,31 @@ mod tests {
     }
 
     #[tokio::test]
-    async fn ensure_tracker_creates_backlog_artifact() {
+    async fn ensure_tracker_is_refused_because_the_backlog_is_params_and_writes_nothing() {
         let tmp = TempDir::new().unwrap();
         let ctx = mk_smoke_ctx(tmp.path().to_path_buf());
-        let (id, rel) = ensure_tracker(&ctx).await.unwrap();
-        assert!(!id.is_empty());
-        assert_eq!(rel, "docs/trackers/legibility-backlog.md");
-        let prior = load_backlog(&ctx, &id).await.unwrap().unwrap_or_default();
-        assert!(prior.candidates.is_empty());
-    }
-    /// A project whose `huge` body is over budget, so a scan opens one backlog row for it.
-    fn huge_rs() -> String {
-        let mut src = String::from("fn huge() {\n");
-        for i in 0..200 {
-            src.push_str(&format!("    let v{i} = \"{}\";\n", "x".repeat(80)));
-        }
-        src.push_str("}\n");
-        src
-    }
-
-    /// The backlog's params as the old catalog stores them (raw JSON text).
-    fn stored_params(ctx: &ToolContext, id: &str) -> String {
-        crate::librarian::catalog::augmentation::get(&ctx.catalog.lock(), id)
-            .unwrap()
-            .expect("the backlog has an augmentation")
-            .params
-    }
-
-    /// C1 (E4a fix wave): a `get` or `find` that fails on the derived path is an error of the scan,
-    /// never "no backlog yet". Before the fix `load_backlog` read the error as an empty backlog (and
-    /// the write that followed replaced the candidates' history), `render_managed_body` read it as an
-    /// empty body (and overwrote the hand-written verdicts with the default text), and
-    /// `ensure_tracker` fell through to `create`, which refused with "path exists: <absolute path>".
-    // mutation: `load_backlog` maps the `get` error to `Ok(None)`; `render_managed_body` maps it to an
-    // empty body; `ensure_tracker` reads a failed `find` as no hit.
-    #[tokio::test]
-    async fn a_failed_derived_read_fails_the_scan_and_keeps_the_backlog() {
-        use crate::librarian::derived::testkit::opted_in;
-        use crate::librarian::tools::testfixture::{
-            break_derived_index, derived_ctx, plain, BROKEN_INDEX_REFUSAL,
-        };
-
-        let (_tmp, root) = opted_in(&[("huge.rs", &huge_rs())]);
-        let ctx = derived_ctx(plain(&root), &[]);
-        let first = call(&ctx, json!({ "action": "legibility_scan", "write": true }))
-            .await
+        let err = ensure_tracker(&ctx).await.unwrap_err();
+        let refusal = err
+            .downcast_ref::<LibrarianRecoverableError>()
+            .expect("the params refusal is the answer");
+        assert!(
+            refusal.message.starts_with(
+                "docs/trackers/legibility-backlog.md keeps its entries in augmentation params"
+            ),
+            "{refusal}"
+        );
+        assert!(
+            !tmp.path().join("docs").exists(),
+            "no file and no directory"
+        );
+        let rows: i64 = ctx
+            .catalog
+            .lock()
+            .conn
+            .query_row("SELECT count(*) FROM artifact", [], |r| r.get(0))
             .unwrap();
-        let id = first["tracker_id"]
-            .as_str()
-            .expect("tracker_id")
-            .to_string();
-        let tracker = root.join(TRACKER_REL_PATH);
-        let rendered = std::fs::read_to_string(&tracker).unwrap();
-        let default_verdicts = &rendered[rendered.find(VERDICTS_HEADING).unwrap()..];
-        let hand_written =
-            "## Verdicts (Dzo-owned)\n\n### huge\n\nHand-written verdict: split it.\n";
-        std::fs::write(&tracker, rendered.replace(default_verdicts, hand_written)).unwrap();
-        let bytes = std::fs::read(&tracker).unwrap();
-        let params = stored_params(&ctx, &id);
-        assert!(
-            params.contains("\"first_seen\""),
-            "precondition: the backlog holds a candidate's history: {params}"
-        );
-
-        break_derived_index(&root);
-
-        let params_value: Value = serde_json::from_str(&params).unwrap();
-        let err = render_managed_body(&ctx, &id, &params_value)
-            .await
-            .expect_err("a failed get of the body must fail the render");
-        assert!(err.to_string().contains(BROKEN_INDEX_REFUSAL), "{err:#}");
-        assert_eq!(
-            std::fs::read(&tracker).unwrap(),
-            bytes,
-            "the verdicts were overwritten"
-        );
-
-        let err = load_backlog(&ctx, &id)
-            .await
-            .expect_err("a failed get must not read as an empty backlog");
-        assert!(err.to_string().contains(BROKEN_INDEX_REFUSAL), "{err:#}");
-
-        let err = call(&ctx, json!({ "action": "legibility_scan", "write": true }))
-            .await
-            .expect_err("the scan must fail");
-        assert!(
-            err.to_string().contains(BROKEN_INDEX_REFUSAL),
-            "the scan must fail with the find's refusal, not fall through to create: {err:#}"
-        );
-        assert_eq!(std::fs::read(&tracker).unwrap(), bytes);
-        assert_eq!(
-            stored_params(&ctx, &id),
-            params,
-            "the params were rewritten"
-        );
+        assert_eq!(rows, 0, "no row");
     }
-
     /// C1: a backlog that the derived index holds but the old catalog this scan writes does not (no
     /// reindex has run since it was committed) is refused naming `reindex` (E4a-R10: these flows
     /// write the old catalog) on a checkout whose rows are kept (a mixed umbrella's member). Before
@@ -1323,117 +1255,6 @@ mod tests {
         );
     }
 
-    /// E4c-2: the derived path leaves `id` and `abs_path` out of a `find` item where a key can
-    /// address the document. The backlog is still found: its old id is the one the session gives
-    /// the document at the item's `rel_path`, and the answer is the one an item with an `id` gives.
-    // mutation: `old_id_of_item` reads only the item's `id`.
-    #[tokio::test]
-    async fn legibility_scan_finds_its_tracker_from_an_item_without_id() {
-        use crate::librarian::derived::testkit::opted_in;
-        use crate::librarian::tools::testfixture::{derived_ctx, id_at, plain};
-
-        let (_tmp, root) = opted_in(&[]);
-        let ctx = derived_ctx(plain(&root), &[]);
-        let (created_id, created_rel) = ensure_tracker(&ctx).await.unwrap();
-        assert_eq!(
-            (created_id.as_str(), created_rel.as_str()),
-            (id_at(&root, TRACKER_REL_PATH).as_str(), TRACKER_REL_PATH)
-        );
-        let found = crate::librarian::tools::find::call(
-            &ctx,
-            json!({
-                "action": "find",
-                "filter": { "rel_path": { "contains": TRACKER_REL_PATH } },
-                "include_archived": true
-            }),
-        )
-        .await
-        .unwrap();
-        assert!(
-            found["items"][0].get("id").is_none() && found["items"][0].get("abs_path").is_none(),
-            "precondition: the backlog's key is unique, so the derived item names it by key and \
-             rel_path only (E4c2-R3): {found}"
-        );
-        // The shape of an item that keeps its id (a shared key, or the old catalog's item).
-        let mut with_old_id = found.clone();
-        with_old_id["items"][0]["id"] = json!(created_id);
-
-        let with_id = tracker_of_hit(&ctx, &with_old_id).unwrap();
-        let without_id = tracker_of_hit(&ctx, &found).unwrap();
-
-        assert_eq!(
-            with_id,
-            Some((created_id.clone(), TRACKER_REL_PATH.to_string()))
-        );
-        assert_eq!(
-            without_id, with_id,
-            "the item's key and rel_path find it too"
-        );
-        assert_eq!(
-            ensure_tracker(&ctx).await.unwrap(),
-            (created_id, TRACKER_REL_PATH.to_string()),
-            "the next scan finds the backlog it made"
-        );
-    }
-
-    #[tokio::test]
-    async fn scan_writes_ranked_backlog_for_a_real_over_budget_body() {
-        let tmp = TempDir::new().unwrap();
-        let ctx = mk_smoke_ctx(tmp.path().to_path_buf());
-        // a real over-budget function in the project
-        let mut src = String::from("fn huge() {\n");
-        for i in 0..200 {
-            src.push_str(&format!("    let v{i} = \"{}\";\n", "x".repeat(80)));
-        }
-        src.push_str("}\n");
-        std::fs::write(tmp.path().join("huge.rs"), src).unwrap();
-        // friction on the target
-        std::fs::create_dir_all(tmp.path().join(".codescout")).unwrap();
-        let conn = crate::usage::db::open_db(tmp.path()).unwrap();
-        crate::usage::db::write_record(
-            &conn,
-            "symbols",
-            1,
-            "success",
-            true,
-            None,
-            "cs",
-            None,
-            "s1",
-            None,
-            None,
-            Some("ccs1"),
-            Some("huge"),
-            Some(3500),
-            None,
-            Some(&tmp.path().to_string_lossy()),
-            None,
-            None,
-            Default::default(),
-            None,
-            Default::default(),
-        )
-        .unwrap();
-        drop(conn);
-
-        let out = call(&ctx, json!({ "action": "legibility_scan", "write": true }))
-            .await
-            .unwrap();
-        let id = out
-            .get("tracker_id")
-            .and_then(|x| x.as_str())
-            .expect("tracker_id");
-        let backlog = load_backlog(&ctx, id).await.unwrap().unwrap();
-        assert!(
-            backlog
-                .candidates
-                .iter()
-                .any(|c| c.name_path.contains("huge") && c.status == "open"),
-            "expected an open backlog row for huge: {:?}",
-            backlog.candidates
-        );
-    }
-
     #[tokio::test]
     async fn missing_usage_db_still_runs_index_lane() {
         let tmp = TempDir::new().unwrap();
@@ -1456,301 +1277,5 @@ mod tests {
                 .any(|c| c["tier"] == 2 && c["key"].as_str().unwrap().contains("huge")),
             "expected a latent (tier 2) candidate for huge: {cands:?}"
         );
-    }
-
-    #[tokio::test]
-    async fn end_to_end_scan_creates_then_auto_closes_on_refactor() {
-        let tmp = TempDir::new().unwrap();
-        let ctx = mk_smoke_ctx(tmp.path().to_path_buf());
-        let path = tmp.path().join("huge.rs");
-        // scan 1: over budget
-        let mut src = String::from("fn huge() {\n");
-        for i in 0..200 {
-            src.push_str(&format!("    let v{i} = \"{}\";\n", "x".repeat(80)));
-        }
-        src.push_str("}\n");
-        std::fs::write(&path, &src).unwrap();
-        let out1 = call(&ctx, json!({ "action": "legibility_scan", "write": true }))
-            .await
-            .unwrap();
-        let id = out1["tracker_id"].as_str().unwrap().to_string();
-        let b1 = load_backlog(&ctx, &id).await.unwrap().unwrap();
-        assert!(
-            b1.candidates
-                .iter()
-                .any(|c| c.name_path.contains("huge") && c.status == "open"),
-            "scan 1 should open a candidate for huge: {:?}",
-            b1.candidates
-        );
-
-        // scan 2: refactor under budget (tiny body) → auto-close
-        std::fs::write(&path, "fn huge() {\n    let v = 1;\n}\n").unwrap();
-        let _out2 = call(&ctx, json!({ "action": "legibility_scan", "write": true }))
-            .await
-            .unwrap();
-        let b2 = load_backlog(&ctx, &id).await.unwrap().unwrap();
-        let row = b2
-            .candidates
-            .iter()
-            .find(|c| c.name_path.contains("huge"))
-            .unwrap();
-        assert_eq!(row.status, "closed", "auto-closed after refactor");
-        assert!(
-            row.after.as_ref().map(|m| m.tokens < 2500).unwrap_or(false),
-            "after-delta recorded below budget: {:?}",
-            row.after
-        );
-        assert!(row.before.tokens > 2500, "before preserved");
-    }
-
-    #[tokio::test]
-    async fn limit_does_not_auto_close_below_cut_candidates_on_write() {
-        let tmp = TempDir::new().unwrap();
-        let ctx = mk_smoke_ctx(tmp.path().to_path_buf());
-        // two over-budget functions of different sizes → deterministic ranking
-        let big_fn = |n: usize, lines: usize| {
-            let mut s = format!("fn huge{n}() {{\n");
-            for i in 0..lines {
-                s.push_str(&format!("    let v{i} = \"{}\";\n", "x".repeat(80)));
-            }
-            s.push_str("}\n");
-            s
-        };
-        std::fs::write(tmp.path().join("a.rs"), big_fn(1, 260)).unwrap();
-        std::fs::write(tmp.path().join("b.rs"), big_fn(2, 210)).unwrap();
-
-        // scan 1: no limit → both open
-        let out1 = call(&ctx, json!({ "action": "legibility_scan", "write": true }))
-            .await
-            .unwrap();
-        let id = out1["tracker_id"].as_str().unwrap().to_string();
-        let b1 = load_backlog(&ctx, &id).await.unwrap().unwrap();
-        assert_eq!(
-            b1.candidates.iter().filter(|c| c.status == "open").count(),
-            2,
-            "scan 1 should open both over-budget fns: {:?}",
-            b1.candidates
-        );
-
-        // scan 2: limit=1 on the write path must NOT auto-close the below-cut
-        // (still over-budget) candidate.
-        call(
-            &ctx,
-            json!({ "action": "legibility_scan", "write": true, "limit": 1 }),
-        )
-        .await
-        .unwrap();
-        let b2 = load_backlog(&ctx, &id).await.unwrap().unwrap();
-        assert_eq!(
-            b2.candidates
-                .iter()
-                .filter(|c| c.status == "closed")
-                .count(),
-            0,
-            "limit must not auto-close still-defective candidates: {:?}",
-            b2.candidates
-        );
-        assert_eq!(
-            b2.candidates.iter().filter(|c| c.status == "open").count(),
-            2,
-            "both candidates must remain open: {:?}",
-            b2.candidates
-        );
-    }
-
-    #[tokio::test]
-    async fn scan_write_renders_body_and_preserves_verdicts() {
-        let tmp = TempDir::new().unwrap();
-        let ctx = mk_smoke_ctx(tmp.path().to_path_buf());
-        // one real over-budget body → at least one open row to render
-        let mut src = String::from("fn huge() {\n");
-        for i in 0..200 {
-            src.push_str(&format!("    let v{i} = \"{}\";\n", "x".repeat(80)));
-        }
-        src.push_str("}\n");
-        std::fs::write(tmp.path().join("huge.rs"), &src).unwrap();
-
-        let out = call(&ctx, json!({ "action": "legibility_scan", "write": true }))
-            .await
-            .unwrap();
-        let id = out["tracker_id"].as_str().unwrap().to_string();
-
-        // Inject a hand-written verdict into the prose region, then re-scan.
-        crate::librarian::tools::update::call(
-            &ctx,
-            json!({ "action": "update", "id": id, "force": true, "patch": { "body":
-                "## Backlog (auto-managed)\n\n_stale managed region_\n\n---\n\n## Verdicts (Dzo-owned)\n\n### huge — keep me\nDzo says: do not lose this prose.\n" }}),
-        )
-        .await
-        .unwrap();
-
-        let _ = call(&ctx, json!({ "action": "legibility_scan", "write": true }))
-            .await
-            .unwrap();
-
-        let got = crate::librarian::tools::get::call(
-            &ctx,
-            json!({ "action": "get", "id": id, "full": true }),
-        )
-        .await
-        .unwrap();
-        let body = got.get("body").and_then(|b| b.as_str()).unwrap();
-
-        // managed region re-rendered from params: stale text gone, fresh row in
-        assert!(
-            body.contains("## Backlog (auto-managed)"),
-            "managed header: {body}"
-        );
-        assert!(
-            body.contains("huge") && body.contains("over_budget_body"),
-            "rendered open row for huge: {body}"
-        );
-        assert!(
-            !body.contains("_stale managed region_"),
-            "stale managed region replaced: {body}"
-        );
-        // hand-written verdict prose preserved verbatim
-        assert!(
-            body.contains("### huge — keep me"),
-            "verdict heading preserved: {body}"
-        );
-        assert!(
-            body.contains("do not lose this prose"),
-            "verdict body preserved: {body}"
-        );
-    }
-
-    /// The writer's own output is the fixture, not a hand-typed body: the detector is only
-    /// worth anything if it recognises what `write_backlog` really produces as "in step", and
-    /// a hand-built file would let the two drift apart while this stayed green. Then the
-    /// params are moved on to an older scan — the 2026-09-21 shape — and the check must fire
-    /// and say what each side states.
-    #[tokio::test]
-    async fn rendered_region_drift_is_silent_after_a_real_write_and_fires_when_params_are_older() {
-        let tmp = TempDir::new().unwrap();
-        let ctx = mk_smoke_ctx(tmp.path().to_path_buf());
-        let mut src = String::from("fn huge() {\n");
-        for i in 0..200 {
-            src.push_str(&format!("    let v{i} = \"{}\";\n", "x".repeat(80)));
-        }
-        src.push_str("}\n");
-        std::fs::write(tmp.path().join("huge.rs"), &src).unwrap();
-        let out = call(&ctx, json!({ "action": "legibility_scan", "write": true }))
-            .await
-            .unwrap();
-        let id = out["tracker_id"].as_str().unwrap().to_string();
-
-        let file = std::fs::read_to_string(tmp.path().join(TRACKER_REL_PATH)).unwrap();
-        let params: serde_json::Value = {
-            let cat = ctx.catalog.lock();
-            let row = crate::librarian::catalog::augmentation::get(&cat, &id)
-                .unwrap()
-                .expect("backlog augmentation");
-            serde_json::from_str(&row.params).unwrap()
-        };
-        assert!(
-            rendered_region_drift(&file, &params).unwrap().is_none(),
-            "a body the writer just rendered from these params must read as in step: {file}"
-        );
-
-        // Trailing whitespace is not drift (git and editors disagree about it).
-        let padded = file.replace('\n', "  \n");
-        assert!(rendered_region_drift(&padded, &params).unwrap().is_none());
-
-        let mut older = params.clone();
-        older["scan_meta"]["last_scan_at"] = json!("2026-06-15");
-        older["scan_meta"]["n_candidates"] = json!(17);
-        let drift = rendered_region_drift(&file, &older)
-            .unwrap()
-            .expect("params older than the body must be reported");
-        assert_eq!(drift.params_say, "Scanned 2026-06-15 · 17 open");
-        assert!(
-            drift.file_says.starts_with("Scanned ") && drift.file_says != drift.params_say,
-            "the file side must state its own scan, not the params': {}",
-            drift.file_says
-        );
-
-        // A candidate row that differs while the preamble matches is still drift: the
-        // comparison is of the whole region, not of the two figures it reports.
-        let mut other_rows = params.clone();
-        other_rows["candidates"] = json!([]);
-        assert!(
-            rendered_region_drift(&file, &other_rows).unwrap().is_some(),
-            "same preamble, different rows, must still be reported"
-        );
-
-        // No managed heading = nothing to compare, not a finding.
-        assert!(rendered_region_drift("# hand-written\n", &params)
-            .unwrap()
-            .is_none());
-    }
-
-    /// A change to the template's STATIC text (preamble prose, a section heading) is not a
-    /// change to the catalog's params, and must not read as one. 4be94370 reworded two static
-    /// lines of `render_template.j2`; every committed backlog then differed from the fresh
-    /// render whatever the params were, and the check reported a defect whose advice (find
-    /// another host's catalog) was wrong. The fixture is the writer's own output with those two
-    /// static lines put back to their previous wording — what a file written before the template
-    /// edit looks like.
-    #[tokio::test]
-    async fn rendered_region_drift_ignores_a_static_template_change_but_not_params_drift() {
-        let tmp = TempDir::new().unwrap();
-        let ctx = mk_smoke_ctx(tmp.path().to_path_buf());
-        let mut src = String::from("fn huge() {\n");
-        for i in 0..200 {
-            src.push_str(&format!("    let v{i} = \"{}\";\n", "x".repeat(80)));
-        }
-        src.push_str("}\n");
-        std::fs::write(tmp.path().join("huge.rs"), &src).unwrap();
-        let out = call(&ctx, json!({ "action": "legibility_scan", "write": true }))
-            .await
-            .unwrap();
-        let id = out["tracker_id"].as_str().unwrap().to_string();
-        let file = std::fs::read_to_string(tmp.path().join(TRACKER_REL_PATH)).unwrap();
-        let params: serde_json::Value = {
-            let cat = ctx.catalog.lock();
-            let row = crate::librarian::catalog::augmentation::get(&cat, &id)
-                .unwrap()
-                .unwrap();
-            serde_json::from_str(&row.params).unwrap()
-        };
-
-        let old_preamble = "a row whose detector no longer exists is **retired**, not closed.";
-        let new_preamble =
-            "a row whose detector no longer exists, or whose budget moved so it stopped qualifying, is **retired**, not closed.";
-        let old_heading = "### Retired (detector removed — nothing was repaired)";
-        let new_heading =
-            "### Retired (detector removed or threshold changed — nothing was repaired)";
-        // Validity of the fixture: the current template really renders the new wording, so
-        // putting the old one back is a real edit rather than a no-op replace.
-        assert!(
-            file.contains(new_preamble) && file.contains(new_heading),
-            "{file}"
-        );
-        let older_template = file
-            .replace(new_preamble, old_preamble)
-            .replace(new_heading, old_heading);
-        assert_ne!(older_template, file);
-
-        assert!(
-            rendered_region_drift(&older_template, &params)
-                .unwrap()
-                .is_none(),
-            "static template wording is not params drift"
-        );
-
-        // And params drift is still caught when the file ALSO carries older template text:
-        // the static-text tolerance must not blind the check.
-        let mut older = params.clone();
-        older["scan_meta"]["last_scan_at"] = json!("2026-06-15");
-        older["scan_meta"]["n_candidates"] = json!(17);
-        assert!(rendered_region_drift(&older_template, &older)
-            .unwrap()
-            .is_some());
-        let mut other_rows = params.clone();
-        other_rows["candidates"] = json!([]);
-        assert!(rendered_region_drift(&older_template, &other_rows)
-            .unwrap()
-            .is_some());
     }
 }
