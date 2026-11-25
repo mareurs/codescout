@@ -1240,6 +1240,26 @@ mod tests {
     }
 
     #[test]
+    fn check_reads_a_link_written_in_markdown_bold() {
+        let r = file_repo();
+        body_entry(
+            &r,
+            "a",
+            "open",
+            "**files/a/gone.txt** and **files/a/there.txt** and **files/a/*.pdf**\n",
+        );
+        r.write(&format!("{FILES_DIR_L}/files/a/there.txt"), "x");
+        let (text, o) = r.check(false);
+        assert_eq!(o.code, 1, "{text}");
+        assert!(
+            text.contains("links files/a/gone.txt, which does not exist"),
+            "{text}"
+        );
+        assert!(!text.contains("there.txt"), "{text}");
+        assert!(!text.contains(".pdf"), "{text}");
+    }
+
+    #[test]
     fn check_reads_a_link_to_its_end_and_strips_trailing_punctuation() {
         let r = file_repo();
         body_entry(
@@ -1405,6 +1425,27 @@ mod tests {
             "{text}"
         );
         assert!(!text.contains("exact.bin"), "{text}");
+    }
+
+    // The big-file scan shares the walk of `show`, which counts a link by its target's size; the note
+    // must still skip a link (git commits it as a small blob) and read nested folders.
+    #[cfg(unix)]
+    #[test]
+    fn check_does_not_note_a_link_to_a_big_file_but_notes_one_in_a_nested_folder() {
+        let r = file_repo();
+        body_entry(&r, "a", "open", "text\n");
+        let dir = r.0.path().join(FILES_DIR_L).join("files/a");
+        std::fs::create_dir_all(dir.join("sub")).unwrap();
+        let big = dir.join("sub/big.bin");
+        std::fs::File::create(&big)
+            .unwrap()
+            .set_len(6 * 1024 * 1024)
+            .unwrap();
+        std::os::unix::fs::symlink(&big, dir.join("link.bin")).unwrap();
+        let (text, o) = r.check(false);
+        assert_eq!(o.code, 0, "{text}");
+        assert!(text.contains("files/a/sub/big.bin: 6.0 MB"), "{text}");
+        assert!(!text.contains("link.bin"), "{text}");
     }
 
     #[test]

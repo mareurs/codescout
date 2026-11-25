@@ -734,62 +734,83 @@ pub(super) struct EntryFile {
     pub hidden: bool,
 }
 
+/// A file found by [`walk_files`].
+struct Walked {
+    path: PathBuf,
+    /// The size of the file, or of the target when it is a link.
+    bytes: u64,
+    /// The directory entry is a link (to a file).
+    link: bool,
+}
+
+/// The files below `top`: a link to a file is a file of its own name and the size of its target; a
+/// folder, a link to a folder and a link that does not resolve are skipped, so a link loop is never
+/// followed. A folder that cannot be read is skipped. The order is the walk's.
+fn walk_files(top: PathBuf) -> Vec<Walked> {
+    let (mut out, mut dirs) = (Vec::new(), vec![top]);
+    while let Some(path) = dirs.pop() {
+        let Ok(read) = std::fs::read_dir(&path) else {
+            continue;
+        };
+        for e in read.flatten() {
+            let p = e.path();
+            let Ok(kind) = e.file_type() else { continue };
+            if kind.is_dir() {
+                dirs.push(p);
+                continue;
+            }
+            let Ok(meta) = std::fs::metadata(&p) else {
+                continue;
+            };
+            if meta.is_file() {
+                out.push(Walked {
+                    path: p,
+                    bytes: meta.len(),
+                    link: kind.is_symlink(),
+                });
+            }
+        }
+    }
+    out
+}
+
 /// The files of the entry `entry_key` of the box folder `collection_dir`: everything below
-/// `files/<entry_key>/` and `.hidden/<entry_key>/`, sorted by `rel`. A link to a file is a file of
-/// its own name and the size of its target; a folder, a link to a folder and a link that does not
-/// resolve are skipped, so a link loop is never followed. A folder that cannot be read is skipped.
+/// `files/<entry_key>/` and `.hidden/<entry_key>/`, sorted by `rel` (see [`walk_files`] for what is
+/// a file).
 pub(super) fn entry_files(root: &Path, collection_dir: &str, entry_key: &str) -> Vec<EntryFile> {
     let dir = collection_dir.trim_matches('/');
     let mut out = Vec::new();
     for (top, hidden) in [(FILES_DIR, false), (HIDDEN_DIR, true)] {
-        let base = format!("{top}/{entry_key}");
-        let mut dirs = vec![root.join(dir).join(&base)];
-        while let Some(path) = dirs.pop() {
-            let Ok(read) = std::fs::read_dir(&path) else {
+        for f in walk_files(root.join(dir).join(format!("{top}/{entry_key}"))) {
+            let Ok(below) = f.path.strip_prefix(root.join(dir)) else {
                 continue;
             };
-            for e in read.flatten() {
-                let p = e.path();
-                let Ok(kind) = e.file_type() else { continue };
-                if kind.is_dir() {
-                    dirs.push(p);
-                    continue;
-                }
-                let Ok(meta) = std::fs::metadata(&p) else {
-                    continue;
-                };
-                if !meta.is_file() {
-                    continue;
-                }
-                let Ok(below) = p.strip_prefix(root.join(dir)) else {
-                    continue;
-                };
-                out.push(EntryFile {
-                    rel: below.to_string_lossy().replace('\\', "/"),
-                    bytes: meta.len(),
-                    hidden,
-                });
-            }
+            out.push(EntryFile {
+                rel: below.to_string_lossy().replace('\\', "/"),
+                bytes: f.bytes,
+                hidden,
+            });
         }
     }
     out.sort_by(|a, b| a.rel.cmp(&b.rel));
     out
 }
 
-/// A size as `N B` under 1024 bytes, else one decimal of KB, MB or GB (1024 steps, cut not rounded).
+/// A size as `N B` under 1024 bytes, else one decimal of KB, MB or GB (1024 steps, rounded to the
+/// nearest tenth; a size that rounds to 1024 of a unit reads in the next one).
 pub(super) fn size_text(bytes: u64) -> String {
     if bytes < 1024 {
         return format!("{bytes} B");
     }
-    let (mut unit, mut scaled) = ("KB", bytes * 10 / 1024);
-    for next in ["MB", "GB"] {
-        if scaled < 10 * 1024 {
-            break;
+    let mut unit_bytes = 1024;
+    for unit in ["KB", "MB", "GB"] {
+        let tenths = (bytes * 10 + unit_bytes / 2) / unit_bytes;
+        if tenths < 10 * 1024 || unit == "GB" {
+            return format!("{}.{} {unit}", tenths / 10, tenths % 10);
         }
-        unit = next;
-        scaled /= 1024;
+        unit_bytes *= 1024;
     }
-    format!("{}.{} {unit}", scaled / 10, scaled % 10)
+    unreachable!("the GB step returns")
 }
 
 /// The repo-relative path of `f`, a file of the box folder `dir`: every answer names a file so.
@@ -1182,9 +1203,9 @@ fn markdown_dests(text: &str) -> (Vec<String>, String) {
 fn unresolved_links(text: &str, dir: &str, keys: &HashSet<String>, base: &Path) -> Vec<String> {
     let prefix = format!("{}/", dir.trim_matches('/'));
     let rel_of = |t: &str| {
-        strip_tail(t)
-            .strip_prefix(&prefix)
-            .map_or_else(|| strip_tail(t).to_string(), str::to_string)
+        let t = strip_tail(t).trim_start_matches('*');
+        t.strip_prefix(&prefix)
+            .map_or_else(|| t.to_string(), str::to_string)
     };
     let is_link = |rel: &str| {
         let segs: Vec<&str> = rel.split('/').collect();
@@ -1259,27 +1280,15 @@ pub(super) fn file_report(root: &Path, loaded: &LoadedCollection) -> FileReport 
             )
         }));
 
-        let mut stack = vec![base.join(FILES_DIR)];
-        let mut big: Vec<(String, u64)> = Vec::new();
-        while let Some(folder) = stack.pop() {
-            let Ok(read) = std::fs::read_dir(&folder) else {
-                continue;
-            };
-            for e in read.flatten() {
-                let p = e.path();
-                if e.file_type().is_ok_and(|k| k.is_dir()) {
-                    stack.push(p);
-                } else if let Ok(m) = e.metadata() {
-                    // `metadata` of a directory entry does not follow a link: git commits a link as a
-                    // small blob, so a link is never a big committed file.
-                    if m.is_file() && m.len() > BIG_FILE_BYTES {
-                        if let Ok(below) = p.strip_prefix(&base) {
-                            big.push((below.to_string_lossy().replace('\\', "/"), m.len()));
-                        }
-                    }
-                }
-            }
-        }
+        // A link is never a big committed file: git commits a link as a small blob.
+        let mut big: Vec<(String, u64)> = walk_files(base.join(FILES_DIR))
+            .into_iter()
+            .filter(|f| !f.link && f.bytes > BIG_FILE_BYTES)
+            .filter_map(|f| {
+                let below = f.path.strip_prefix(&base).ok()?;
+                Some((below.to_string_lossy().replace('\\', "/"), f.bytes))
+            })
+            .collect();
         big.sort();
         report.notes.extend(big.into_iter().map(|(rel, bytes)| {
             format!(
@@ -1366,15 +1375,22 @@ mod tests {
     }
 
     #[test]
-    fn size_text_is_bytes_under_1024_else_one_decimal_cut() {
+    fn size_text_is_bytes_under_1024_else_one_decimal_rounded() {
         for (bytes, text) in [
             (0, "0 B"),
             (1023, "1023 B"),
             (1024, "1.0 KB"),
             (1536, "1.5 KB"),
-            (1048575, "1023.9 KB"),
+            // The nearest tenth, not the cut one (1.4999 KB reads 1.5 KB).
+            (1535, "1.5 KB"),
+            // A size that rounds to 1024 of a unit reads in the next unit.
+            (1048575, "1.0 MB"),
             (1048576, "1.0 MB"),
             (1468007, "1.4 MB"),
+            // A file just over the 5 MiB the `check` note names still reads 5.0 MB: one decimal
+            // cannot tell it from 5 MiB.
+            (5 * 1048576 + 1, "5.0 MB"),
+            (5 * 1048576 + 60000, "5.1 MB"),
             (1073741824, "1.0 GB"),
             (5 * 1073741824, "5.0 GB"),
         ] {
