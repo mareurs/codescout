@@ -1,13 +1,15 @@
 ---
 kind: entry
-status: open
+status: fixed
 title: A split add files child entries that are already over the entry cap, so their next growing edit is refused
 anchors:
 - src/memory/intent/boxes.rs sha256:a7466cc0ab74c3788dc288dcac69aaaaad30bf8f9edd6bc397f53c3b23353760
+closed: 2026-11-25
 created: 2026-11-25
 entry_kind: bug
 log:
 - '2026-11-25 open created codescout:0bed4486-6e89-40e4-a3bd-d29d9c5c4294'
+- '2026-11-25 open -> fixed codescout:0bed4486-6e89-40e4-a3bd-d29d9c5c4294'
 severity: low
 status_since: 2026-11-25
 ---
@@ -25,3 +27,12 @@ status_since: 2026-11-25
 **Fix:** none yet. Reserve the room for the line in the section check (the index key is known from the title before the first write, see the entry on orphan children), or pass the cap to `rewrite_entry` and refuse before the first write.
 
 **Tests added:** none.
+
+## Fix provenance
+
+- **SHA:** `08a0b406e3dc1368b11ffccf5cd5b62e924389c6` (`experiments`)
+- **patch-id:** `9c3fb72ee6847bb726fb3de0a78a00ca6809a875`
+
+## Closed
+
+Fixed by `08a0b406e`: the section check adds the room of the `**Part of:**` line (20 B plus the date prefix and the slug of the index title) to the trimmed section text before it compares with the cap, so no child is over the cap after the split. Regression: `a_split_leaves_room_for_the_part_of_line` and the boundary test (200 B is filed, 201 B is refused). The success half of the boundary test is loose (`body.trim().len() <= 200`), so a drift of the fixed 20 B from the appended text would not be caught; deferred minor of the plan. Gate green 2026-11-25.
