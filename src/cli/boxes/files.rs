@@ -278,7 +278,7 @@ pub(super) fn attach(
     copy_planned(root, plan).map_err(|(r, _)| r)
 }
 
-/// Copy each file of `plan` ([`plan_attach`]) that is not `unchanged`. A failed copy is refused,
+/// Copy each file of `plan` ([`plan_attach`]) whose destination does not exist. A failed copy is refused,
 /// naming the files copied before it, and says whether any was (`true`: something is written).
 fn copy_planned(
     root: &Path,
@@ -385,8 +385,9 @@ fn plan_attach<'a>(
                 {
                     return Err(other());
                 }
-                // Left alone only when git holds it: an untracked file of these bytes is copied
-                // again, so that it counts among the files the commit line takes.
+                // `unchanged` only when git holds it: an untracked file of these bytes is not
+                // written again (`copy_planned` skips an existing destination), but it is not
+                // `unchanged` either, so that it counts among the files the commit line takes.
                 hidden || git_tracks(root, &rel)
             }
             Ok(_) => return Err(other()),
@@ -912,7 +913,8 @@ pub(super) fn rewrite_file_links(
 /// box folder `to_dir` (both relative to `root`): `files/<old_key>/` to `files/<new_key>/` and
 /// `.hidden/<old_key>/` to `.hidden/<new_key>/`, so each file keeps its state. A folder that is
 /// absent is skipped, so a second call moves nothing. A destination file of other bytes, or one
-/// that is no regular file, refuses the call before anything moves; one of the same bytes is kept
+/// that is no regular file, refuses the call before anything moves, and the refusal names every such
+/// file; one of the same bytes is kept
 /// and the source copy goes. A folder whose destination is absent moves whole, with what
 /// [`entry_files`] does not list (a link to a folder); into an existing one each file moves. Returns
 /// `(old, new)`, repo-relative, for each file, sorted as [`entry_files`] sorts them.
@@ -933,6 +935,7 @@ pub(super) fn move_entry_files(
     };
     let files = entry_files(root, from, old_key);
     let mut pairs: Vec<(String, String, bool)> = Vec::new();
+    let mut conflicts: Vec<String> = Vec::new();
     for f in &files {
         let top = if f.hidden { HIDDEN_DIR } else { FILES_DIR };
         let below = &f.rel[top.len() + old_key.len() + 2..];
@@ -943,13 +946,19 @@ pub(super) fn move_entry_files(
             Err(e) => return Err(e),
             Ok(m) if m.is_file() && same_bytes(&root.join(&old), &root.join(&new))? => true,
             Ok(_) => {
-                return Err(std::io::Error::new(
-                    std::io::ErrorKind::AlreadyExists,
-                    format!("{new} exists and holds other bytes than {old}"),
-                ))
+                conflicts.push(format!("{new} exists and holds other bytes than {old}"));
+                continue;
             }
         };
         pairs.push((old, new, same));
+    }
+    // Every conflict is named: the caller's hint is to clear the cause and run the move by
+    // hand, and a cause left unnamed would be overwritten by it.
+    if !conflicts.is_empty() {
+        return Err(std::io::Error::new(
+            std::io::ErrorKind::AlreadyExists,
+            conflicts.join("; "),
+        ));
     }
     let mut done: Vec<&str> = Vec::new();
     let failed = |e: std::io::Error, what: &str, done: &[&str]| {
@@ -1866,7 +1875,7 @@ mod tests {
     }
 
     // bug 2026-11-25-add-attach-labels-an-untracked-unchanged-file-committed: `unchanged` says
-    // git holds the file, so an untracked file of the same bytes is copied again and is committed.
+    // git holds the file, so an untracked file of the same bytes is not unchanged and is committed.
     #[test]
     fn attach_of_an_untracked_file_of_the_same_bytes_is_not_unchanged() {
         let (_s, src) = sources(&[("a.pdf", "A")]);
@@ -2218,6 +2227,30 @@ mod tests {
         assert_eq!(move_entry_files(root, FROM, "k", TO, "n").unwrap().len(), 2);
         assert_eq!(files_below(&root.join(TO)), [".hidden/n/b", "files/n/a.py"]);
         assert_eq!(files_below(&root.join(FROM)), Vec::<String>::new());
+    }
+
+    #[test]
+    fn move_entry_files_names_every_conflicting_destination_and_moves_nothing() {
+        let d = tempfile::tempdir().unwrap();
+        let root = d.path();
+        w(root, &format!("{FROM}/files/k/a.py"), "A");
+        w(root, &format!("{FROM}/files/k/b.py"), "B");
+        w(root, &format!("{FROM}/.hidden/k/c"), "C");
+        w(root, &format!("{TO}/files/n/a.py"), "other a");
+        w(root, &format!("{TO}/files/n/b.py"), "other b");
+        w(root, &format!("{TO}/.hidden/n/c"), "C");
+        let e = move_entry_files(root, FROM, "k", TO, "n").unwrap_err();
+        let text = e.to_string();
+        // Both files of other bytes are named, so clearing the first does not leave a surprise; the
+        // one of the same bytes is no conflict.
+        assert!(text.contains(&format!("{TO}/files/n/a.py")), "{text}");
+        assert!(text.contains(&format!("{TO}/files/n/b.py")), "{text}");
+        assert!(!text.contains(&format!("{TO}/.hidden/n/c")), "{text}");
+        assert_eq!(
+            files_below(&root.join(FROM)),
+            [".hidden/k/c", "files/k/a.py", "files/k/b.py"],
+            "nothing moved"
+        );
     }
 
     // mutation: count a `!` row of `git check-ignore -v` as an ignoring rule.

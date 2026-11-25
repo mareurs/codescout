@@ -2136,6 +2136,18 @@ mod tests {
             .lines()
             .find_map(|l| l.split_once(", then run: ").map(|(_, c)| c))
             .unwrap_or_else(|| panic!("no move command: {out:?}"));
+        // The hint names the cause before the command: the file of other bytes it would overwrite.
+        let cause = out
+            .stdout
+            .lines()
+            .find_map(|l| l.split_once(", then run: ").map(|(c, _)| c))
+            .unwrap();
+        assert!(
+            cause.contains(&format!(
+                "{T_DIR}/files/{NEW_KEY}/a.py exists and holds other bytes"
+            )),
+            "{cause}"
+        );
         std::fs::remove_file(r.path().join(format!("{T_DIR}/files/{NEW_KEY}/a.py"))).unwrap();
         let status = std::process::Command::new("sh")
             .args(["-c", cmd])
@@ -2170,6 +2182,38 @@ mod tests {
             4,
             "{target}"
         );
+    }
+
+    // The one failure `mkdir -p` in the printed move changes: the folder `files/` of the target box
+    // is no folder, so the move cannot create the destination. The hint names that cause, and after
+    // it is cleared the command creates the parents and moves the file.
+    #[tokio::test]
+    async fn the_move_command_of_a_failed_move_creates_a_missing_parent() {
+        let r = boxes();
+        with_files(&r, &["a.py"], &[]);
+        r.write(&format!("{T_DIR}/files"), "not a folder");
+        let door = PromoteDoor::new(&r);
+        let out = run(&door, "s", &["cache", "--to", "t"], "", false).await;
+        assert_eq!(out.code, 1, "{out:?}");
+        let (cause, cmd) = out
+            .stdout
+            .lines()
+            .find_map(|l| l.split_once(", then run: "))
+            .unwrap_or_else(|| panic!("no move command: {out:?}"));
+        assert!(cause.contains("clear the cause first ("), "{cause}");
+        assert!(cause.contains("Not a directory"), "{cause}");
+        std::fs::remove_file(r.path().join(format!("{T_DIR}/files"))).unwrap();
+        let status = std::process::Command::new("sh")
+            .args(["-c", cmd])
+            .current_dir(r.path())
+            .status()
+            .unwrap();
+        assert!(status.success(), "{cmd}");
+        assert_eq!(
+            text_of(&r, &format!("{T_DIR}/files/{NEW_KEY}/a.py")),
+            "a.py"
+        );
+        assert!(!r.path().join(format!("{S_DIR}/files/{SRC_KEY}")).exists());
     }
 
     #[test]
