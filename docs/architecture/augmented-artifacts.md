@@ -71,8 +71,8 @@ An augmented artifact has **three controllable channels**:
 | Channel | Where it lives | Lifecycle | Edited by |
 |---|---|---|---|
 | **Body** | The `.md` file on disk | Written by whoever edits it — **never auto-rendered from params** | Auto-render OR human via `edit_file` |
-| **Params** | Catalog DB row (`augmentations.params`) | Mutated via `doc(action="augment", merge=true, augment={params: ...})` or by the producing tool | Programmatic only — never hand-edit a managed file's params via filesystem |
-| **Prompt** | Catalog DB row (`augmentations.prompt`) | Set once at augmentation; carries the LLM-facing instruction for `doc(action="gather")` | `doc(action="augment", merge=false, augment={prompt: ..., params: ...})` to replace |
+| **Params** | Catalog DB row (`augmentations.params`) | Not written: codescout does not write augmentation params; the params an older ledger holds are read-only | Read with `doc(get)` |
+| **Prompt** | Catalog DB row (`augmentations.prompt`) | Set once at augmentation; carries the LLM-facing instruction for `doc(action="gather")` | `doc(action="augment", merge=false, augment={prompt: ...})` to replace |
 
 Plus four optional fields stored alongside the prompt:
 
@@ -301,9 +301,9 @@ instead of headings contributed roughly thirty.
 
 ## Common gotchas
 
-- **Silent param wipe** (the `merge=false` foot-gun) — see lifecycle table
+- **Silent shape reset** (the `merge=false` foot-gun: omitted `render_template` and `params_schema` reset) — see lifecycle table
   above. Always prefer `merge=true` when patching.
-- **The body file looks unchanged after a params update** — that is the designed
+- **The body file looks unchanged after the stored data changes** — that is the designed
   behaviour, not a stale render. The stored `render_template` is projected into
   `librarian(action="context")`, never into the file, and the refresh path does
   not consume it at all. A refresh cycle cannot fix this because there is nothing
