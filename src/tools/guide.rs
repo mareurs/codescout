@@ -24,6 +24,15 @@ impl GetGuide {
         }
         Self { topics }
     }
+
+    /// The text of `topic`: a registered body, or, for `box`, the card and the citation grammar
+    /// built from the running binary. `None` for a name no guide has.
+    fn topic_text(&self, topic: &str) -> Option<String> {
+        if topic == "box" {
+            return Some(box_topic_body());
+        }
+        self.topics.get(topic).map(|body| (*body).to_string())
+    }
 }
 
 impl Default for GetGuide {
@@ -70,7 +79,7 @@ impl Tool for GetGuide {
                     "scribe": "hand a tracker edit to a background fork and keep working: launch recipe, scribe contract, reply shape"
                 }
             })),
-            Some(t) => match self.topics.get(t) {
+            Some(t) => match self.topic_text(t) {
                 Some(body) => {
                     // Participate in the per-session `guide_hints_emitted` ledger so
                     // explicit fetches and auto-injected hints share one keyspace:
@@ -107,7 +116,11 @@ impl Tool for GetGuide {
                              copy can skip re-reading; re-fetch after compaction is normal.)"
                         )
                     };
-                    Ok(json!({ "topic": t, "body": *body, "note": note }))
+                    if t == "box" {
+                        let ledger = ctx.guide_hints_emitted.lock();
+                        stamp_box_card(&ledger, crate::cli::call::guide_hints_dir());
+                    }
+                    Ok(json!({ "topic": t, "body": body, "note": note }))
                 }
                 None => {
                     let available = crate::prompts::PUBLIC_GUIDE_TOPICS.join(", ");
@@ -127,6 +140,44 @@ impl Tool for GetGuide {
         // body inline, regardless of size.
         true
     }
+}
+
+/// The body of `get_guide("box")`: the box CLI card as the running binary prints it, shown with
+/// the call that prints it, then the citation grammar every box shares.
+///
+/// The card comes from [`crate::cli::boxes::core::help_text`] in this process, so the guide
+/// cannot drift from the binary and no second `codescout` on `PATH` can answer instead. The
+/// grammar is the `## Citing` part of `tracker-conventions`, which stays its one home.
+fn box_topic_body() -> String {
+    let card = crate::cli::boxes::core::help_text(std::path::Path::new("."), None, None)
+        .unwrap_or_else(|e| e.to_string());
+    let grammar = crate::prompts::topic_body("tracker-conventions")
+        .and_then(|body| body.find("\n## Citing").map(|i| &body[i + 1..]))
+        .unwrap_or_default();
+    format!(
+        "# Boxes\n\n\
+         `codescout box` lists the boxes of this project; `codescout box <key>` opens one.\n\n\
+         `codescout box help` prints:\n\n\
+         ```text\n{card}\n```\n\n{grammar}"
+    )
+}
+
+/// Record that the box card reached the agent, so its next `codescout box <key>` prints the one
+/// core line and not the card again. `true` when this call recorded it.
+///
+/// Only the parent principal stamps: a subagent shares the parent's box ledger, and the parent
+/// may not have seen the card. The id is the ledger's current key, never the process
+/// environment: after `/clear` the server keeps the old `CLAUDE_CODE_SESSION_ID` while the
+/// ledger is rekeyed to the new conversation. An unkeyed ledger (Codex, a script) stamps nothing.
+fn stamp_box_card(
+    ledger: &crate::tools::guide_ledger::GuideLedger,
+    hints_dir: Option<std::path::PathBuf>,
+) -> bool {
+    if ledger.caller_is_subagent() {
+        return false;
+    }
+    let session = crate::cli::boxes::core::Session::new(ledger.key().map(String::from), hints_dir);
+    crate::cli::boxes::core::first_box_call(&session)
 }
 
 #[cfg(test)]
@@ -212,6 +263,91 @@ mod tests {
             .downcast_ref::<RecoverableError>()
             .expect("should be RecoverableError");
         assert!(rec.message.contains("unknown topic"));
+    }
+
+    fn session_in(dir: &tempfile::TempDir, id: &str) -> crate::cli::boxes::core::Session {
+        crate::cli::boxes::core::Session::new(Some(id.into()), Some(dir.path().to_path_buf()))
+    }
+
+    #[tokio::test]
+    async fn box_body_is_the_live_help_then_the_citation_grammar() {
+        let body = box_topic_body();
+        let card =
+            crate::cli::boxes::core::help_text(std::path::Path::new("."), None, None).unwrap();
+        assert!(body.contains("`codescout box help` prints:"));
+        assert!(
+            body.contains(&format!("```text\n{card}\n```")),
+            "the card must appear verbatim in a text fence"
+        );
+        assert!(body.contains(
+            "`codescout box` lists the boxes of this project; `codescout box <key>` opens one."
+        ));
+        assert!(body.contains("## Citing"));
+        assert!(body.contains("**Rests on:**"));
+        assert!(
+            !body.contains("A file outside"),
+            "the layout paragraph of tracker-conventions is not copied"
+        );
+    }
+
+    #[tokio::test]
+    async fn get_guide_box_returns_the_composed_body() {
+        let result = GetGuide::new()
+            .call(json!({ "topic": "box" }), &ctx().await)
+            .await
+            .unwrap();
+        assert_eq!(result["topic"].as_str(), Some("box"));
+        assert_eq!(result["body"].as_str(), Some(box_topic_body().as_str()));
+    }
+
+    #[tokio::test]
+    async fn a_parent_fetch_stamps_the_card_and_a_subagent_or_anonymous_one_does_not() {
+        use crate::cli::boxes::core::first_box_call;
+        let dir = tempfile::TempDir::new().unwrap();
+        let hints = Some(dir.path().to_path_buf());
+
+        let mut parent = crate::tools::guide_ledger::GuideLedger::anonymous(None);
+        parent.rekey("s1");
+        assert!(stamp_box_card(&parent, hints.clone()));
+        assert!(!first_box_call(&session_in(&dir, "s1")));
+
+        let mut sub = crate::tools::guide_ledger::GuideLedger::anonymous(None);
+        sub.rekey("s2");
+        sub.set_caller_is_subagent(true);
+        assert!(!stamp_box_card(&sub, hints.clone()));
+        assert!(first_box_call(&session_in(&dir, "s2")));
+
+        let anonymous = crate::tools::guide_ledger::GuideLedger::anonymous(None);
+        assert!(!stamp_box_card(&anonymous, hints));
+    }
+
+    #[tokio::test]
+    async fn a_second_box_fetch_keeps_the_body_and_the_stamp() {
+        let g = GetGuide::new();
+        let tc = ctx().await;
+        let first = g.call(json!({ "topic": "box" }), &tc).await.unwrap();
+        let second = g.call(json!({ "topic": "box" }), &tc).await.unwrap();
+        assert_eq!(first["body"], second["body"]);
+        assert!(first["note"].as_str().unwrap().contains("Don't re-call"));
+        assert!(second["note"]
+            .as_str()
+            .unwrap()
+            .contains("already delivered"));
+    }
+
+    /// After `/clear` the server keeps the old `CLAUDE_CODE_SESSION_ID` while the ledger is
+    /// rekeyed to the new conversation, so the stamp follows the ledger's key. No environment
+    /// variable is set here.
+    #[tokio::test]
+    async fn a_rekeyed_ledger_stamps_the_new_conversation() {
+        use crate::cli::boxes::core::first_box_call;
+        let dir = tempfile::TempDir::new().unwrap();
+        let mut ledger = crate::tools::guide_ledger::GuideLedger::anonymous(None);
+        ledger.rekey("old");
+        ledger.rekey("new");
+        assert!(stamp_box_card(&ledger, Some(dir.path().to_path_buf())));
+        assert!(!first_box_call(&session_in(&dir, "new")));
+        assert!(first_box_call(&session_in(&dir, "old")));
     }
 
     #[tokio::test]
