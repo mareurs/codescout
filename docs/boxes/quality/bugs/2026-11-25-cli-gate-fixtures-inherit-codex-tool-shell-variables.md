@@ -38,7 +38,7 @@ Command-local workaround: `env -u CODEX_TOOL_CALL_ID CODESCOUT_EMBEDDER_URL= ./s
 
 ## Tests added
 
-The existing assertions provide the reproduction.
+The existing assertions provide the reproduction. The uv half is fixed in `eff359f7b` (the recorder splits on `\nCALL`): with `CODEX_TOOL_CALL_ID=probe` the test failed before and passes after (checked on 2026-11-26). The boxed half is NOT reproduced: with `CODESCOUT_EMBEDDER_URL=http://127.0.0.1:1` set, `the_json_skeleton_view_carries_the_lines_in_one_object` passed without any change, so the warning came from another source of the embedding setting in that shell. A change that removed `CODESCOUT_EMBEDDER_URL` in the fixture was reverted for that reason.
 
 ## Resume
 
