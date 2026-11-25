@@ -20,8 +20,8 @@ use super::super::record::{
 };
 use super::{
     attach_arg, changed, context_of, ignored_note, input_of, is_attach, is_json_arg, no_value_note,
-    pending_answer, project_flag, refusal_of, refused, take_last, text_arg, unknown_box,
-    worktree_write_refusal, Flag, Refusal, Source,
+    pending_answer_with, project_flag, refusal_of, refused, size_fields, take_last, text_arg,
+    unknown_box, worktree_write_refusal, Flag, Refusal, Source,
 };
 use crate::cli::hot_view::Outcome;
 use crate::cli::text_fields::TextArg;
@@ -560,6 +560,8 @@ pub(super) async fn rewrite(
             return refused(json, &with_gitignore_note(r, key, gitignore_added));
         }
     }
+    // The size of the entry against the cap of its box, which `now` and `edit` name in their answer.
+    let mut size = Value::Null;
     let (entry_key, rel) = match change {
         Some(change) => {
             let done = match change {
@@ -581,6 +583,9 @@ pub(super) async fn rewrite(
                     )
                 }
             };
+            if matches!(change, Change::Now { .. } | Change::Edit { .. }) {
+                size = size_fields(&answer);
+            }
             // The key and the path are the resolved entry's. The box functions refuse a box that
             // cannot be read whole, so an answer without a resolved entry is not expected; its path
             // is the fallback.
@@ -656,13 +661,13 @@ pub(super) async fn rewrite(
     let mut rels = vec![rel.as_str()];
     rels.extend(committed.iter().map(String::as_str));
     let out = match step {
-        Step::Pending => pending_answer(json, key, &entry_key, &rel),
+        Step::Pending => pending_answer_with(json, key, &entry_key, &rel, &size),
         Step::NotRecorded(why) => {
             say_not_recorded(notes, key, verb, &why, std::slice::from_ref(&rel));
-            changed(json, key, verb, &entry_key, &rels, Value::Null)
+            changed(json, key, verb, &entry_key, &rels, size)
         }
         // `Commit` is for new files: a changed entry is never committed here.
-        Step::Line | Step::Commit(_) => changed(json, key, verb, &entry_key, &rels, Value::Null),
+        Step::Line | Step::Commit(_) => changed(json, key, verb, &entry_key, &rels, size),
     };
     match &attach {
         Some(step) => with_files(out, json, step, key, &entry_key, &rel, true, batched),
@@ -872,9 +877,9 @@ mod tests {
     use super::super::super::record::PENDING;
     use super::super::super::tests::Repo;
     use super::super::tests::{
-        batched_box_with_cache, blob, box_k, committed, entry_with, file_text, files_of_box_k, git,
-        head_blob_of, k_file, no_global_excludes, outside_file, rec, records, rewrite_as,
-        rewrite_through, strings, FakeDoor, BATCHED_README, CACHE, GOAL_AND_NOW,
+        batched_box_with_cache, blob, box_k, capped_box_k, committed, entry_with, file_text,
+        files_of_box_k, git, head_blob_of, k_file, no_global_excludes, outside_file, rec, records,
+        rewrite_as, rewrite_through, strings, FakeDoor, BATCHED_README, CACHE, GOAL_AND_NOW,
     };
     use super::*;
     use serde_json::json;
@@ -1064,6 +1069,147 @@ mod tests {
         rewrite_through(door, "now", &[entry, "{\"text\": \"x\"}"], "", false)
             .await
             .stdout
+    }
+
+    /// The body of the entry file `rel` of `r`, as the cap measures it: what follows the frontmatter.
+    fn body_len_of(r: &Repo, rel: &str) -> usize {
+        let text = file_text(r, rel);
+        FakeDoor::split(&text).1.len()
+    }
+
+    /// `now` and `edit` in a box with a cap name the size the entry has after the write, on the line
+    /// after the key and before the commit line; `--json` carries `bytes` and `entry_cap`.
+    // mutation: `rewrite` drops `bytes` and `entry_cap` from the answer of `now` or `edit`.
+    #[tokio::test]
+    async fn now_and_edit_in_a_box_with_a_cap_name_the_size_after_the_write() {
+        let r = capped_box_k(200);
+        entry_with(
+            &r,
+            "2026-11-05-cache-policy",
+            "Cache policy",
+            "open",
+            false,
+            GOAL_AND_NOW,
+        );
+        committed(&r);
+        let door = FakeDoor::new(&r);
+        let out = rewrite_through(
+            &door,
+            "now",
+            &["cache", "--text", "body", "-"],
+            "fresh state\n",
+            false,
+        )
+        .await;
+        assert_eq!(out.code, 0, "{out:?}");
+        let used = body_len_of(&r, CACHE);
+        assert_eq!(
+            out.stdout,
+            format!(
+                "2026-11-05-cache-policy\nbytes: {used} of 200\ngit add -- {CACHE} && git commit -m 'docs(trackers): k: now 2026-11-05-cache-policy' -- {CACHE}\n"
+            )
+        );
+
+        let out = rewrite_through(
+            &door,
+            "edit",
+            &["cache", "--old", "keep me", "--new", "kept"],
+            "",
+            false,
+        )
+        .await;
+        assert_eq!(out.code, 0, "{out:?}");
+        let used = body_len_of(&r, CACHE);
+        assert!(
+            out.stdout.starts_with(&format!(
+                "2026-11-05-cache-policy\nbytes: {used} of 200\ngit add"
+            )),
+            "{out:?}"
+        );
+
+        let out = rewrite_through(
+            &door,
+            "edit",
+            &["cache", "--old", "kept", "--new", "kept again"],
+            "",
+            true,
+        )
+        .await;
+        let v: Value = serde_json::from_str(&out.stdout).unwrap();
+        assert_eq!(v["bytes"], json!(body_len_of(&r, CACHE)), "{v}");
+        assert_eq!(v["entry_cap"], json!(200), "{v}");
+    }
+
+    /// In a box without a cap `now` and `edit` print no size: the text is the key and the commit line,
+    /// and `--json` has neither field.
+    // mutation: `rewrite` copies `bytes` into the answer of a box that has no cap.
+    #[tokio::test]
+    async fn now_and_edit_in_a_box_without_a_cap_name_no_size() {
+        let r = box_with_cache(GOAL_AND_NOW);
+        let door = FakeDoor::new(&r);
+        let out = rewrite_through(&door, "now", &["cache", "{\"text\": \"x\"}"], "", true).await;
+        let v: Value = serde_json::from_str(&out.stdout).unwrap();
+        assert!(
+            v.get("bytes").is_none() && v.get("entry_cap").is_none(),
+            "{v}"
+        );
+        let out = rewrite_through(
+            &door,
+            "edit",
+            &["cache", "--old", "keep me", "--new", "kept"],
+            "",
+            false,
+        )
+        .await;
+        assert!(!out.stdout.contains("bytes"), "{out:?}");
+    }
+
+    /// A batched box with a cap: the size line comes after the key and before the pending line.
+    // mutation: the size is left out of the answer that replaces the commit line with the pending line.
+    #[tokio::test]
+    async fn now_in_a_batched_box_with_a_cap_names_the_size_before_the_pending_line() {
+        let r = box_k(&["finding"], false);
+        r.write(
+            "docs/trackers/ledgers/k/readme.md",
+            &BATCHED_README.replace("commit: batched\n", "commit: batched\nentry_cap: 200\n"),
+        );
+        entry_with(
+            &r,
+            "2026-11-05-cache-policy",
+            "Cache policy",
+            "open",
+            false,
+            GOAL_AND_NOW,
+        );
+        committed(&r);
+        let door = FakeDoor::new(&r);
+        let (out, notes) = rewrite_as(
+            &door,
+            &rec("s1"),
+            "now",
+            &["cache", "--text", "body", "-"],
+            "fresh state\n",
+            false,
+        )
+        .await;
+        assert_eq!(out.code, 0, "{out:?} {notes}");
+        let used = body_len_of(&r, CACHE);
+        assert_eq!(
+            out.stdout,
+            format!("2026-11-05-cache-policy\nbytes: {used} of 200\n{PENDING}\n")
+        );
+        let (out, _) = rewrite_as(
+            &door,
+            &rec("s1"),
+            "now",
+            &["cache", "--text", "body", "-"],
+            "newer state\n",
+            true,
+        )
+        .await;
+        let v: Value = serde_json::from_str(&out.stdout).unwrap();
+        assert_eq!(v["entry_cap"], json!(200), "{v}");
+        assert_eq!(v["bytes"], json!(body_len_of(&r, CACHE)), "{v}");
     }
 
     #[tokio::test]
