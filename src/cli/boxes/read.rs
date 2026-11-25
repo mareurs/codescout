@@ -23,6 +23,7 @@ use crate::librarian::lifecycle::collection::{
     load_collection_lenient, CollectionLoadError, LoadedCollection, Unread,
 };
 pub(crate) use crate::librarian::lifecycle::listing::{rows, unparsed_only, unread_json, Row};
+use crate::librarian::lifecycle::ranking::{hint, rank_key, rank_values};
 use crate::memory::intent::boxes::{
     box_query, entry_section_heading, linked_worktree, normalise, DocDoor,
 };
@@ -403,11 +404,28 @@ pub fn list(root: &Path, key: &str, args: &[String], json: bool) -> Result<Outco
             .is_none_or(|word| row.node.meta.status == word)
             && has_tag(row, opts.tag.as_deref())
     };
-    let shown: Vec<&Row<'_>> = all
+    let mut shown: Vec<&Row<'_>> = all
         .iter()
         .filter(|row| searched(row))
         .filter(|row| asked_for(row))
         .collect();
+    // The readme's `rank` and `sink`: live entries first, then by rank key; the stable sort keeps
+    // the newest-first order of `rows` inside equal keys.
+    let ranking = &node.schema.ranking;
+    let fields = &node.schema.fields;
+    if !ranking.is_empty() {
+        shown.sort_by_cached_key(|row| {
+            (
+                !row.live,
+                rank_key(
+                    ranking,
+                    fields,
+                    &row.node.meta.status,
+                    &row.node.meta.fields,
+                ),
+            )
+        });
+    }
     let live = all.iter().filter(|row| row.live).count();
     // A row that is not live and not archived is terminal.
     let hidden_terminal = all
@@ -426,7 +444,7 @@ pub fn list(root: &Path, key: &str, args: &[String], json: bool) -> Result<Outco
         let entries: Vec<_> = shown
             .iter()
             .map(|row| {
-                json!({
+                let mut entry = json!({
                     "key": row.node.key.as_str(),
                     "status": row.node.meta.status,
                     "title": row.node.meta.title,
@@ -434,7 +452,15 @@ pub fn list(root: &Path, key: &str, args: &[String], json: bool) -> Result<Outco
                     "path": row.node.rel_path,
                     "archived": row.node.archived,
                     "tags": row.node.meta.tags,
-                })
+                });
+                let values = rank_values(ranking, fields, &row.node.meta.fields);
+                if !values.is_empty() {
+                    entry["rank"] = json!(values);
+                }
+                if let Some(hint) = hint(ranking, &row.node.meta.status) {
+                    entry["hint"] = json!(hint);
+                }
+                entry
             })
             .collect();
         let mut value = json!({
@@ -456,8 +482,17 @@ pub fn list(root: &Path, key: &str, args: &[String], json: bool) -> Result<Outco
     } else {
         let mut text = String::new();
         for row in &shown {
+            let values = rank_values(ranking, fields, &row.node.meta.fields);
+            let values = if values.is_empty() {
+                String::new()
+            } else {
+                format!("{}  ", values.join(" "))
+            };
+            let hint = hint(ranking, &row.node.meta.status)
+                .map(|h| format!(" — {h}"))
+                .unwrap_or_default();
             text.push_str(&format!(
-                "{}  {}  {}\n",
+                "{}  {}  {values}{}{hint}\n",
                 row.node.key,
                 row.node.meta.status,
                 clipped(&row.node.meta.title)
@@ -1632,6 +1667,154 @@ mod tests {
 
     fn list_of(r: &Repo, rest: &[&str]) -> Outcome {
         call(r, Some("k"), Some("list"), rest, false, false)
+    }
+
+    /// A box `k` whose readme ranks by `severity` (high first), sinks `zombie` and hints `landed`.
+    /// Entries: `low-open` (newest), `high-open` (oldest), `high-zombie`, `mid-landed`, `high-fixed`
+    /// (terminal) and `plain-open` (no severity).
+    fn ranked_box() -> Repo {
+        let r = Repo::new();
+        r.write(
+            "docs/boxes/k/k/readme.md",
+            "---\ntitle: L\nlifetime: ledger\nentry_kinds: [f]\nstatuses: {open: open, landed: open, zombie: open, fixed: terminal}\ninitial_status: open\nfields:\n  severity: {type: enum, values: [high, medium, low]}\nrank: [severity]\nsink: [zombie]\nhints: {landed: verify}\n---\nBody.\n",
+        );
+        let entry = |name: &str,
+                     title: &str,
+                     status: &str,
+                     created: &str,
+                     severity: Option<&str>| {
+            let sev = severity
+                .map(|s| format!("severity: {s}\n"))
+                .unwrap_or_default();
+            r.write(
+                &format!("docs/boxes/k/k/{name}.md"),
+                &format!(
+                    "---\nentry_kind: f\ntitle: {title}\nstatus: {status}\nstatus_since: {created}\ncreated: {created}\n{sev}---\n"
+                ),
+            );
+        };
+        entry(
+            "2026-11-09-low-open",
+            "Low open",
+            "open",
+            "2026-11-09",
+            Some("low"),
+        );
+        entry(
+            "2026-11-01-high-open",
+            "High open",
+            "open",
+            "2026-11-01",
+            Some("high"),
+        );
+        entry(
+            "2026-11-05-high-zombie",
+            "High zombie",
+            "zombie",
+            "2026-11-05",
+            Some("high"),
+        );
+        entry(
+            "2026-11-03-mid-landed",
+            "Mid landed",
+            "landed",
+            "2026-11-03",
+            Some("medium"),
+        );
+        entry(
+            "2026-11-02-high-fixed",
+            "High fixed",
+            "fixed",
+            "2026-11-02",
+            Some("high"),
+        );
+        r
+    }
+
+    #[test]
+    fn list_with_rank_puts_high_first_and_zombie_last() {
+        let r = ranked_box();
+        let out = list_of(&r, &[]);
+        assert_eq!(out.code, 0, "{out:?}");
+        assert_eq!(
+            out.stdout,
+            "2026-11-01-high-open  open  high  High open\n\
+             2026-11-03-mid-landed  landed  medium  Mid landed — verify\n\
+             2026-11-09-low-open  open  low  Low open\n\
+             2026-11-05-high-zombie  zombie  high  High zombie\n\
+             4 live of 5 entries; 1 terminal and 0 archived are not shown (--all)\n"
+        );
+    }
+
+    #[test]
+    fn list_shows_the_hint_after_the_title() {
+        let r = ranked_box();
+        let out = list_of(&r, &[]);
+        let line = out
+            .stdout
+            .lines()
+            .find(|l| l.contains("landed"))
+            .expect("a landed row");
+        assert!(line.ends_with("Mid landed — verify"), "{line}");
+    }
+
+    #[test]
+    fn list_all_puts_terminal_entries_after_live_ones_with_rank() {
+        let r = ranked_box();
+        let out = list_of(&r, &["--all"]);
+        let keys: Vec<&str> = out
+            .stdout
+            .lines()
+            .map(|l| l.split("  ").next().unwrap())
+            .take(5)
+            .collect();
+        assert_eq!(
+            keys,
+            [
+                "2026-11-01-high-open",
+                "2026-11-03-mid-landed",
+                "2026-11-09-low-open",
+                "2026-11-05-high-zombie",
+                "2026-11-02-high-fixed"
+            ]
+        );
+    }
+
+    #[test]
+    fn list_json_carries_rank_and_hint() {
+        let r = ranked_box();
+        r.write(
+            "docs/boxes/k/k/2026-11-04-plain-open.md",
+            "---\nentry_kind: f\ntitle: Plain\nstatus: open\nstatus_since: 2026-11-04\ncreated: 2026-11-04\n---\n",
+        );
+        let out = call(&r, Some("k"), Some("list"), &[], false, true);
+        let v = parse(&out);
+        let entries = v["entries"].as_array().unwrap();
+        let by_key = |k: &str| entries.iter().find(|e| e["key"] == k).unwrap();
+        let landed = by_key("2026-11-03-mid-landed");
+        assert_eq!(landed["rank"], json!(["medium"]));
+        assert_eq!(landed["hint"], "verify");
+        let high = by_key("2026-11-01-high-open");
+        assert_eq!(high["rank"], json!(["high"]));
+        assert!(high.get("hint").is_none(), "{high}");
+        let plain = by_key("2026-11-04-plain-open");
+        assert!(plain.get("rank").is_none(), "{plain}");
+        assert!(plain.get("hint").is_none(), "{plain}");
+    }
+
+    #[test]
+    fn find_order_is_unchanged_on_a_ranked_box() {
+        let r = ranked_box();
+        let out = call(&r, Some("k"), Some("find"), &["open"], false, false);
+        let keys: Vec<usize> = ["2026-11-09-low-open", "2026-11-01-high-open"]
+            .iter()
+            .map(|k| {
+                out.stdout
+                    .find(k)
+                    .unwrap_or_else(|| panic!("{k} in {out:?}"))
+            })
+            .collect();
+        assert!(keys[0] < keys[1], "created-desc order: {out:?}");
     }
 
     /// The key `resolve` takes for `wanted` in the box `k`, or its refusal.
