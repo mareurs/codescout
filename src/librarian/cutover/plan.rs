@@ -3861,6 +3861,56 @@ mod tests {
         assert_fixed_point(&second);
     }
 
+    /// E7b-1 R7: a link from a ledger has no committed home and stays `unrecoverable` in both
+    /// plans, a link from a plain document is exported once, and the second plan moves nothing.
+    #[test]
+    fn a_link_from_a_ledger_is_reported_and_the_link_of_a_plain_document_is_exported_once() {
+        let (first, second) = plan_commit_and_replan(
+            &[
+                ("docs/led.md", LEDGER_MD.as_bytes()),
+                ("docs/plain.md", b"# Plain\n"),
+                ("docs/b.md", b"# B\n"),
+            ],
+            |cat, root| {
+                add_doc(cat, root, "led", "docs/led.md");
+                add_doc(cat, root, "plain", "docs/plain.md");
+                add_doc(cat, root, "bee", "docs/b.md");
+                add_link(cat, "led", "bee", "depends_on");
+                add_link(cat, "plain", "bee", "depends_on");
+            },
+        );
+        let reasons = |plan: &ExportPlan, path: &str| -> Vec<(Status, String)> {
+            items_of(plan, Class::ManualLink)
+                .into_iter()
+                .filter(|i| i.path.as_deref() == Some(path))
+                .map(|i| (i.status, i.reason.clone()))
+                .collect()
+        };
+        let refused = || {
+            vec![(
+                Status::Unrecoverable,
+                "no committed home: not a single-writer document: a ledger".to_string(),
+            )]
+        };
+        assert_eq!(reasons(&first, "docs/led.md"), refused());
+        assert_eq!(reasons(&second, "docs/led.md"), refused());
+        assert!(
+            !first.files.contains_key("docs/led.md"),
+            "{:#?}",
+            first.files
+        );
+        assert_eq!(
+            reasons(&first, "docs/plain.md")[0].0,
+            Status::Moved,
+            "{:#?}",
+            first.items
+        );
+        assert!(first.files["docs/plain.md"]
+            .new_text
+            .contains("**Depends on:** [[b]]"));
+        assert_fixed_point(&second);
+    }
+
     /// D12 (1), R2: a file under a dot directory takes an event section, and the report lists it
     /// when code reads it by path.
     #[test]
