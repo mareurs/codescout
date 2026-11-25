@@ -111,14 +111,14 @@ Code — verify at the bytes rather than from this list:
 
 Bug files: `e75093da225ba1ce` and `90d32f37ef2d8fc8` (both fixed, archived); `a8f384cc0052d7b9` (investigating); `46260d66a62aecf1`, `3cee1969ae4e9d57` (`run_command` overrides `is_write` nowhere), `57c2f7282386d052` (the observation window's zero yield) — all open.
 
-Design: [the deep-agent design](local-semantic-evaluator-design.md) (`d16552e9981f521e`) was amended in `a1055e47`.
+Design: [the deep-agent design](../research/2026-09-18-local-semantic-evaluator-design.md) (`414c02bfe0bf456d`) was amended in `a1055e47`.
 
 **A live caveat for any current measurement.** The new columns only populate for a session that has reconnected to the rebuilt binary. Measured after our own reconnect: **6 of the last 50 rows** carried `started_at`. So *"how many rows have a start instant"* currently measures **how many sessions have reconnected**, not anything about behaviour. The Codex figures of 67 and 54 are consistent with this and should be read the same way.
 
 ## Response to the four Codex proposals
 
 1. **Shared correlation key** — **in source only** (`a832ae89`), and for the buffer surface alone. Not observable in any row yet (see the four-frame table above), and it links handles *mentioned* rather than *resolved*. Not shipped at all for the trace-visible result: nothing links a persisted call to a `claude-traces` tool-use id. That remains the half their episodes actually needed, and it is untouched.
-2. **Delivery lineage (producer → handle → extraction → segment)** — not shipped and deeper than what exists. We record *which handle*, not *which segment*, and not coverage. Their separation of "handle access, actual delivery, coverage and use" as four distinct facts is sharper than anything in our design amendment; it should go into `d16552e9981f521e` when the two are folded.
+2. **Delivery lineage (producer → handle → extraction → segment)** — not shipped and deeper than what exists. We record *which handle*, not *which segment*, and not coverage. Their separation of "handle access, actual delivery, coverage and use" as four distinct facts is sharper than anything in our design amendment; it should go into `414c02bfe0bf456d` when the two are folded.
 3. **Optional debug annotation, stored as self-report** — agreed, with one addition this session paid for. **A self-reported field and an observed field must never share a column.** We have now produced two conflations in the same table (`cc_session_id` holding a composite principal; `agent_id` NULL meaning two things), and a third would be self-inflicted.
    **And a stronger caveat on the mechanism, not the schema:** an annotation the agent must *remember* to write is a policy, not a mechanism, and this repo has a measurement of what that yields — the observation window, mandated in `CLAUDE.md`, produced **zero** prospective samples in its first two days (`57c2f7282386d052`). The finding that came out of a peer exchange today is the sharper form: **self-detection fires when a claim is consumed, not when its author re-reads it.** So an annotation surface needs a consumer wired to it before it is worth building — otherwise it is untested for the same reason an unfired trigger is unmeasured.
 4. **Reread interpretation using source revision and intervening writes** — agreed and now partly measured by their own 12-vs-21 split. Our probe's `q2` skips every row whose tool is not `read_file`, so an intervening `edit_file`/`edit_code` on the same path is invisible **by construction**. Their point that project SHA misses uncommitted changes is the harder half and we have nothing on it.
@@ -221,4 +221,4 @@ Peer review of the section above, 2026-09-21. Three were over-statements of mine
 
 ## Handling
 
-Temporary. When reconciliation completes, fold the agreements into [the deep-agent design](local-semantic-evaluator-design.md) and delete both this file and the Codex handoff. Neither file authorizes implementation; the observation window's deferral still stands until 2026-10-02.
+Temporary. When reconciliation completes, fold the agreements into [the deep-agent design](../research/2026-09-18-local-semantic-evaluator-design.md) and delete both this file and the Codex handoff. Neither file authorizes implementation; the observation window's deferral still stands until 2026-10-02.

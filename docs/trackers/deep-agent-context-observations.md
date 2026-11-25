@@ -18,7 +18,7 @@ snapshot_anchor: '| ID | Date UTC | Sampling | Capture key | Observation |'
 
 # Deep-agent context timing observations
 
-**Status: CLOSED 2026-11-04.** The planned day-7 and day-14 reviews were never held; the retrospective review is § *Review at day 7 and day 14* below. Was: collecting, 18 September–2 October 2026 (UTC). First review: 25 September. Stop routine capture at 00:00 UTC on 2 October unless the user extends it. This ledger collects evidence before implementing the [codescout deep agent](local-semantic-evaluator-design.md). Its companion is [workflow observations and session coverage](deep-agent-workflow-observations.md). Baseline and instrument limits: [measurement report](../research/2026-09-18-deep-agent-observation-baseline.md).
+**Status: CLOSED 2026-11-04.** The planned day-7 and day-14 reviews were never held; the retrospective review is § *Review at day 7 and day 14* below. Was: collecting, 18 September–2 October 2026 (UTC). First review: 25 September. Stop routine capture at 00:00 UTC on 2 October unless the user extends it. This ledger collects evidence before implementing the [codescout deep agent](../research/2026-09-18-local-semantic-evaluator-design.md). Its companion is [workflow observations and session coverage](deep-agent-workflow-observations.md). Baseline and instrument limits: [measurement report](../research/2026-09-18-deep-agent-observation-baseline.md).
 
 ## Question and scope
 

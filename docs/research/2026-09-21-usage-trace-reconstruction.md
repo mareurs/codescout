@@ -33,7 +33,7 @@ Local scratch exports in /tmp are disposable; the table anchors and sanitized ob
 
 | usage row | UTC, 20 September | Transcript tool-use ID | Observed event |
 |---|---|---|---|
-| 132481 | 10:03:01 | toolu_01KQA9sEmcvLR4Wuye7WCmU4 | doc get, full=true, design artifact d16552e9981f521e; emits @tool_be44e73b |
+| 132481 | 10:03:01 | toolu_01KQA9sEmcvLR4Wuye7WCmU4 | doc get, full=true, design artifact 414c02bfe0bf456d; emits @tool_be44e73b |
 | 132493 | 10:06:17 | toolu_01Vx78SZbVTtQiSucs1tjUo7 | Extract $.body from that handle; response names @file_be47e558 and 101 lines, without delivering the body |
 | 132494 | 10:06:21 | toolu_01NqrpoWZfsQik9UHZ4TBq4K | Requests lines 1–101; response says 27 of 101 shown and next start 28 |
 | 132495 | 10:06:26 | toolu_01T1Phecq6et8EpQ4EzG7hpN | Requests 28–101; response says 36 shown and next start 65 |
@@ -89,4 +89,4 @@ The smallest next design should address three demonstrated gaps:
 
 These are recommendations from three deliberately selected cases, not a finalized schema or implementation plan. They do not establish which interventions improve task outcomes. No costs, tokens saved, or failure rates were inferred.
 
-Related question: [overflow retrieval handoff](../trackers/archive/2026-09-20-handoff-overflow-retrieval-discriminator-2026-11-24.md). Related design: [deep-agent integration](../trackers/local-semantic-evaluator-design.md). This reconstruction narrows that question but does not resolve semantic necessity; the handoff remains open.
+Related question: [overflow retrieval handoff](../trackers/archive/2026-09-20-handoff-overflow-retrieval-discriminator-2026-11-24.md). Related design: [deep-agent integration](2026-09-18-local-semantic-evaluator-design.md). This reconstruction narrows that question but does not resolve semantic necessity; the handoff remains open.
