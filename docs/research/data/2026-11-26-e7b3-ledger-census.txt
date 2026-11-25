@@ -1,0 +1,270 @@
+== claim-decay [7d813ce54cb9f1c5] rows 6 sections 6
+DC-1     row+sec  fixed-once     DC-1: server.rs` calls tracker-conventions "10.4 KB"; it is 33.4 KB, and the c
+DC-2     row+sec  check-shipped  DC-2: Bug-file citations written at a future `archive/` path: the sweep that r
+DC-3     row+sec  fixed-once     DC-3: TAXONOMY.md's "Thirteen are declared today" was exact when measured and 
+DC-4     row+sec  check-proposed DC-4: Four IC-N deferral rationales kept their verdicts after the counts benea
+DC-5     row+sec  check-proposed DC-5: A count of this class's own instances is itself a member of it — "third 
+DC-6     row+sec  open           DC-6: A test's doc comment recorded a corpus snapshot as the reason for its ow
+statuses: {'fixed-once': 2, 'check-shipped': 1, 'check-proposed': 2, 'open': 1} | fields: ['actual', 'asserted', 'automatable', 'cost', 'date', 'decay_kind', 'detectable_by', 'first_written', 'fixed_by', 'found_by', 'id', 'magnitude', 'narrated_in', 'repair_trigger', 'site', 'status', 'surface', 'title']
+== system-retrospective-improvements [6f5ec09c63aef864] rows 17 sections 17
+SRI-1    row+sec  done           SRI-1: Catalog append-only audit trail (WAL of mutations)
+SRI-2    row+sec  open           SRI-2: Unknown-field rejection as a workspace-wide invariant
+SRI-3    row+sec  open           SRI-3: Name System B: librarian as a second product
+SRI-4    row+sec  open           SRI-4: Escape hatches for IC-6 top offenders
+SRI-5    row+sec  open           SRI-5: Archive back-tagging sweep
+SRI-6    row+sec  open           SRI-6: Two-representations-one-truth seams
+SRI-7    row+sec  done           SRI-7: Committed audit shards (phase 2 of SRI-1)
+SRI-8    row+sec  done           SRI-8: Advertise `graft`'s required params
+SRI-9    row+sec  done           SRI-9: Action→schema guard: required params must be advertised
+SRI-10   row+sec  done           SRI-10: Correct the tool-surface-budget spec's instance count
+SRI-11   row+sec  done           SRI-11: Fix the bare missing-param error, then cut the prose compensating for 
+SRI-12   row+sec  dropped        SRI-12: artifact_event` legibility
+SRI-13   row+sec  done           SRI-13: Audit volume prerequisites for SRI-7
+SRI-14   row+sec  done           SRI-14: artifact(create) stamps an `id:` that guard-locks the file
+SRI-15   row+sec  open           SRI-15: Wire the eight unannotated guides into section-grain `get_guide
+SRI-16   row+sec  done           SRI-16: Overflow hint on a heading-scoped `artifact(get)` points at metadata
+SRI-17   row+sec  in-progress    SRI-17: Both shell gates evaluate a per-command predicate over the whole comma
+statuses: {'done': 9, 'open': 6, 'dropped': 1, 'in-progress': 1} | fields: ['id', 'notes', 'status', 'task']
+== tool-usage-patterns [f2ecdd76a6189efb] rows 34 sections 34
+T-001    row+sec  recorded       T-001: Multi-symbol property scan across constraint directory
+T-002    row+sec  recorded       T-002: Access-pattern refinement via boundary regex
+T-003    row+sec  recorded       T-003: Enum/constant + property name mix
+T-004    row+sec  recorded       T-004: Concept search scoped to known purpose directory
+T-005    row+sec  recorded       T-005: npm run build 2>&1 | grep` × 7 in one session
+T-006    row+sec  recorded       T-006: cat file | head -50` to read source (#123)
+T-007    row+sec  recorded       T-007: grep(^import, specific_file)` before editing
+T-008    row+sec  recorded       T-008: edit_file` drift for structural TS mutation callbacks
+T-009    row+sec  recorded       T-009: workspace onboarding HARD-GATE checked one topic per project
+T-010    row+sec  recorded       T-010: artifact(find)` with `rel_path` filter hits SQLite column-not-found
+T-011    row+sec  recorded       T-011: artifact(get, start_line, end_line)` off-by-one via an invisible blank 
+T-012    row+sec  recorded       T-012: artifact(get, heading=)` required the full heading text, not a short id
+T-013    row+sec  recorded       T-013: cargo test 2>&1 | tail -25`, then grepping that 25-line buffer as proof
+T-14     row+sec  recorded       T-14: The ledger query that was never made: `artifact(find, kind="bug")` befor
+T-15     row+sec  recorded       T-15: A throwaway printing test beat reading the source, for an internal pure 
+T-16     row+sec  recorded       T-16: Reporting a three-command local subset as "the gate"
+T-17     row+sec  recorded       T-17: Following the overflow hint literally, into an unsupported grammar
+T-18     row+sec  recorded       T-18: The guard refuses the read Iron Law 1 says is correct
+T-19     row+sec  recorded       T-19: A `limit` turned "none of these" into "none exist"
+T-20     row+sec  recorded       T-20: Three proxies for "what code is running", none of them the process
+T-21     row+sec  recorded       T-21: The docs demonstrated the dangerous path for the narrow task
+T-22     row+sec  recorded       T-22: A gate that approves the tool name is not a gate on the operation
+T-23     row+sec  recorded       T-23: edit_markdown(action="edit")` given `content` instead of `new_string`, f
+T-24     row+sec  recorded       T-24: A `git log -S` zero that was about to overturn a peer's dated claim
+T-25     row+sec  recorded       T-25: IL-3 refusals are 42% of all tool errors, and the error text is not the 
+T-26     row+sec  recorded       T-26: grepping transcripts for friction is a wrong-tool choice with a measured
+T-27     row+sec  recorded       T-27: grep -n` on a `@tool_*` buffer numbers the buffer, not the source
+T-28     row+sec  open           T-28: sqlite3` on a store file answered five questions about a store that was 
+T-29     row+sec  open           T-29: Two OVERLAPPING `read_file` ranges, stitched as if continuous
+T-30     row+sec  recorded       T-30: symbols(include_body=true)`'s rendered indentation copied straight into 
+T-31     row+sec  recorded       T-31: memory(write)` used to ADD to a topic, which replaces it wholesale
+T-32     row+sec  recorded       T-32: grep used as a proxy for a tool call it cannot stand in for
+T-33     row+sec  recorded       T-33: native `Read` on an `@tool_*` codescout buffer handle
+T-34     row+sec  recorded       T-34: a chained `run_command` reports the ECHO's exit code, not the command's
+statuses: {'recorded': 32, 'open': 2} | fields: ['id', 'ideal', 'observed', 'prompt_gap', 'refs', 'session', 'severity', 'status', 'summary', 'tool', 'verdict']
+== review-catches [3fc46942aafb886e] rows 56 sections 56
+RC-1     row+sec  promoted       RC-1: Score A accepted incomplete rule sweeps and scored a partial group as a 
+RC-2     row+sec  promoted       RC-2: A verbatim quote was treated as locating the claim, though it proves onl
+RC-3     row+sec  promoted       RC-3: RTD-3's 0/10 was read as the reminder stopping the violation, though 3 o
+RC-4     row+sec  promoted       RC-4: The Stage 2 miner stored the corrected text as the positive's context, a
+RC-5     row+sec  promoted       RC-5: The miner's overlap census counted 20 document pairs sharing a shingle; 
+RC-6     row+sec  promoted       RC-6: The verdict that mined pairs 'would bring no rule' to 50 positives went 
+RC-7     row+sec  duplicate      RC-7: The local-classifier plan chose C1 on held-out T while promising T is ne
+RC-8     row+sec  promoted       RC-8: Stage 2 labelled every other sentence a negative for every rule, and did
+RC-9     row+sec  promoted       RC-9: Score A accepted rows files missing whole case/side texts and reported z
+RC-10    row+sec  promoted       RC-10: The phase-2 scorer kept no per-row votes or provenance, and ran on any 
+RC-11    row+sec  promoted       RC-11: JevK5's cannot_happen score on its violation text exactly ties clean-1,
+RC-12    row+sec  promoted       RC-12: 'Four of five' L0 texts was false: only three meet both properties toge
+RC-13    row+sec  promoted       RC-13: The stripped-arm prediction was marked 'Holds', though 7/8 is below thi
+RC-14    row+sec  promoted       RC-14: Family-level recall 5/17 was called an upper bound on spec tightening; 
+RC-15    row+sec  promoted       RC-15: The Phase 1b audit sampled distinct keys, dropping the paragraph contex
+RC-16    row+sec  promoted       RC-16: The audit's Wilson bound was estimated on distinct keys, while training
+RC-17    row+sec  promoted       RC-17: The draft compared D with L2-1b on final pass/fail after pruning heads 
+RC-18    row+sec  promoted       RC-18: Known limits says D controls the threshold half but not calibration, th
+RC-19    row+sec  promoted       RC-19: The Stage 2 freeze asserted counts taken before segmentation, not the p
+RC-20    row+sec  promoted       RC-20: Calibration held only 4 positives each for d_semicolon and member_vs_po
+RC-21    row+sec  promoted       RC-21: Running the synthetic test module directly skipped the FreezeMenuGuard 
+RC-22    row+sec  promoted       RC-22: L1's overfit check and pair alignment were said to rule out an engineer
+RC-23    row+sec  promoted       RC-23: L2's 39% cross-rule firing was presented as the failure's mechanism, th
+RC-24    row+sec  promoted       RC-24: The synthetic-pairs audit let test-set audit results decide what enters
+RC-25    row+sec  promoted       RC-25: The leakage filter did not explicitly protect the seed set S, T-syn-in 
+RC-26    row+sec  promoted       RC-26: Overlap with T was checked on positive and twin sentences only, missing
+RC-27    row+sec  promoted       RC-27: Seed selection allowed the campaign documents that the miner deliberate
+RC-28    row+sec  promoted       RC-28: Seed sampling and the pilot were not reproducibly fixed, and the pilot'
+RC-29    row+sec  promoted       RC-29: Audit size, denominator and execution were underspecified; max(10%, 8) 
+RC-30    row+sec  promoted       RC-30: Both generators got the same shortcut cues, so cross-generator success 
+RC-31    row+sec  promoted       RC-31: The mechanical construction checks did not establish sentence-level lab
+RC-32    row+sec  promoted       RC-32: Independent filtering could break the pairing between the two generator
+RC-33    row+sec  promoted       RC-33: The shortcut prediction named T-syn-in while its rule was defined on T-
+RC-34    row+sec  promoted       RC-34: Admitting audits by cell would silently accept individually disputed pa
+RC-35    row+sec  promoted       RC-35: A top-up sized to reach 50 before the final filters could still fall sh
+RC-36    row+sec  promoted       RC-36: The labeller's stop on a terminal failure waited behind earlier batches
+RC-37    row+sec  promoted       RC-37: Relaunching the labeller paid for model calls again and overwrote the p
+RC-38    row+sec  promoted       RC-38: The labeller checked cheap preconditions only after spending on the Cod
+RC-39    row+sec  promoted       RC-39: The judge-channel control (412 vs 412 tokens) could not show synced ski
+RC-40    row+sec  promoted       RC-40: The counterexample miner checked candidates against the frozen folds on
+RC-41    row+sec  promoted       RC-41: A passing permutation null was said to show 'the split carries no link 
+RC-42    row+sec  promoted       RC-42: 'The loss only fell from there' went beyond the logging resolution of r
+RC-43    row+sec  promoted       RC-43: A temperature at its lower bound was read as proof that a head's calibr
+RC-44    row+sec  promoted       RC-44: The Phase 1b Stage-2 shell wrappers exited 0 after a child failed
+RC-45    row+sec  promoted       RC-45: The gate's claim took the first unit of highest P, so a float-saturated
+RC-46    row+sec  promoted       RC-46: A failure after the gate's reservation would lose all evidence, and err
+RC-47    row+sec  promoted       RC-47: The gate result did not record which code produced it, and could run fr
+RC-48    row+sec  promoted       RC-48: 'Each checkpoint's gate runs once' depended on the paths the caller pas
+RC-49    row+sec  promoted       RC-49: Nothing checked where common.json came from, and the summary never chec
+RC-50    row+sec  promoted       RC-50: Predictions 4 and 5 would count an unjudged or errored clean-12 cell as
+RC-51    row+sec  promoted       RC-51: The gate scored its texts in worker threads, while parity was checked i
+RC-52    row+sec  promoted       RC-52: A NaN logit read as YES, because the NO branch tested p < t
+RC-53    row+sec  promoted       RC-53: Failed instrument checks left no durable record, and the result file wa
+RC-54    row+sec  duplicate      RC-54: Step 5's tests gave both menus one gate-ability value and never drove r
+RC-55    row+sec  promoted       RC-55: Review advice to make lesson assignment a judge-gate pass condition wou
+RC-56    row+sec  duplicate      RC-56: The review said every RTD gate case records the rule it serves; only th
+statuses: {'promoted': 53, 'duplicate': 3} | fields: ['author', 'bug', 'cluster', 'date', 'fix', 'id', 'lesson_home', 'outcome', 'promoted_to', 'promotion', 'reviewer', 'source', 'title']
+== provenance-subsystem [e12cd7e0060ed9b8] rows 68 sections 30
+PV-1     ROW-ONLY settled        PV-1: Tier 0 join key is exact — linkability confirmed
+PV-2     row+sec  settled        PV-2: M1's verdict rests on a biased sample
+PV-3     ROW-ONLY descoped       PV-3: M2 kill condition FIRED — Tier 4 clustering is descoped
+PV-4     row+sec  settled        PV-4: Exact-match attribution structurally undercounts path references
+PV-5     row+sec  open           PV-5: M3 passes its threshold but does not measure confabulation
+PV-6     ROW-ONLY open           PV-6: M5 survives marginally — upper half of the distribution is at the failur
+PV-7     row+sec  settled        PV-7: The one robust result is about retrieval shape, not provenance
+PV-8     row+sec  settled        PV-8: large-context regime reconstructed from Langfuse
+PV-9     row+sec  settled        PV-9: DONE — M6 measured: spec churn is same-session, not long-horizon drift
+PV-10    ROW-ONLY open           PV-10: M4 not computed — deliberately skipped in the probe brief
+PV-11    row+sec  settled        PV-11: RESOLVED — `unrecorded` dominates only at whole-repo scope, NOT at work
+PV-12    ROW-ONLY descoped       PV-12: DO NOT BUILD — the addressable population is 0.20% of references
+PV-13    ROW-ONLY open           PV-13: Single-developer corpus — no cross-developer generalisation
+PV-14    ROW-ONLY open           PV-14: Dependency-symbol exclusion is uneven across languages
+PV-15    ROW-ONLY open           PV-15: Does /provenance write a machine-readable sidecar every run, or on requ
+PV-16    ROW-ONLY settled        PV-16: The classifier choice decides the verdict — never run this without the 
+PV-17    ROW-ONLY open           PV-17: Is the default scope the working diff or the whole session/repo? — now 
+PV-18    ROW-ONLY open           PV-18: Do unsourced spans ever block, or only ever warn?
+PV-19    ROW-ONLY carried        PV-19: Sufficiency vs. necessity — single leave-one-out marks both sources irr
+PV-20    ROW-ONLY carried        PV-20: Nondeterminism — ablation compares two sampled generations
+PV-21    ROW-ONLY carried        PV-21: 'Influenced' is not 'should have influenced'
+PV-22    ROW-ONLY carried        PV-22: No model internals — behavioral methods only, hard precision ceiling
+PV-23    ROW-ONLY settled        PV-23: The instrument must not write into the corpus it measures
+PV-24    ROW-ONLY open           PV-24: Is provenance-stale drift worth building? — weak NO, repo-dependent
+PV-25    row+sec  settled        PV-25: Metric granularity is a free parameter, so pre-register the unit with t
+PV-26    row+sec  settled        PV-26: Closed as a class: measured on the corrected target and found to be opp
+PV-27    row+sec  open           PV-27: A provenance sidecar sits inside its own measurement domain permanently
+PV-28    ROW-ONLY settled        PV-28: M3 rises with context size for REAL — symbol-driven, not a path artifac
+PV-29    row+sec  killed         PV-29: Killed: the buffering hook's trigger population is empty once browser d
+PV-30    row+sec  settled        PV-30: There is a FOURTH state, `invented`, and the unit definition excludes i
+PV-31    row+sec  settled        PV-31: A count-threshold target inflates any count-correlated trigger — confir
+PV-32    ROW-ONLY settled        PV-32: Source type x context size: the granularity reading is CONFIRMED — deca
+PV-33    ROW-ONLY settled        PV-33: All metrics recomputed with the corrected matcher — M3 falls 3x, M2 and
+PV-34    ROW-ONLY settled        PV-34: Unsourced-ness is a SYMBOL phenomenon — paths are ~fully resolvable onc
+PV-35    ROW-ONLY settled        PV-35: Retrieval precision and recall degrade TOGETHER as context grows — the 
+PV-36    ROW-ONLY settled        PV-36: The symbol residual is 43% atomic — atomic is NOT irreducible, only uns
+PV-37    ROW-ONLY settled        PV-37: Gate cost models err in a direction CORRELATED with the trigger, not ra
+PV-38    row+sec  settled        PV-38: The atomic residual carries a convergent-naming signature, rarer in-rep
+PV-39    ROW-ONLY settled        PV-39: Cross-repo breadth beats prose rate as a discriminator, and reveals the
+PV-40    row+sec  settled        PV-40: When every result is a ceiling, build the population from evidence of b
+PV-41    ROW-ONLY open           PV-41: Tier 3's cost exemption depends on HOW Tier 2 narrows — pin it in the s
+PV-42    ROW-ONLY settled        PV-42: REVERSED — shell share is NOT monotonic; the climber is THIRD-PARTY MCP
+PV-43    ROW-ONLY open           PV-43: The output-buffer threshold is a PER-CALL flat constant with no cumulat
+PV-44    row+sec  settled        PV-44: A classifier's DEFAULT return value masquerading as a category
+PV-45    ROW-ONLY settled        PV-45: Shell-output redundancy hypothesis NOT supported — and moot once the bu
+PV-46    row+sec  open           PV-46: A per-event budget in a system with an unbounded event count is statica
+PV-47    ROW-ONLY settled        PV-47: REFUTED — utilisation is NOT one decay law; source predicts in the norm
+PV-48    ROW-ONLY superseded     PV-48: 74 tool calls carry 51.3% of all information-bearing context and are re
+PV-49    ROW-ONLY open           PV-49: Redundant computation as deliberate practice — disagreement is the only
+PV-50    ROW-ONLY settled        PV-50: Within-instrument comparison does NOT validate the instrument's classif
+PV-51    ROW-ONLY settled        PV-51: RESOLVED — PostToolUse CAN rewrite results and matchers reach third-par
+PV-52    ROW-ONLY settled        PV-52: PV-48's cost figure is a LOWER BOUND — the metric cannot price the cont
+PV-53    row+sec  settled        PV-53: THE CHECK: what would be invisible to this metric even if it were happe
+PV-54    ROW-ONLY settled        PV-54: Utilisation has THREE structural blind spots, not one — and the chosen 
+PV-55    row+sec  open           PV-55: Pre-registration needs three lines: unit per metric, what it cannot see
+PV-56    row+sec  settled        PV-56: A hypothesis is a bet, a verdict line is a report, and only one of them
+PV-57    ROW-ONLY settled        PV-57: file_read's decay is COMPOSITION — source-file utilisation RISES with c
+PV-58    row+sec  settled        PV-58: THE DOMAIN TEST: can the things compared even have the same mix, given 
+PV-59    ROW-ONLY settled        PV-59: CONSTRAINT ON FUTURE WORK — repo-source reads IMPROVE under context pre
+PV-60    row+sec  settled        PV-60: Closed: retrieval exposure confirmed, remediated and verified
+PV-61    row+sec  settled        PV-61: Base64 image data was counted as text — 60% of the sample, ~10% of the 
+PV-62    row+sec  settled        PV-62: Stratifying by size selected for the artifact that creates size
+PV-63    row+sec  settled        PV-63: The programme now yields ZERO buildable interventions
+PV-64    row+sec  settled        PV-64: codescout's own output discipline is confirmed healthy — by absence
+PV-65    row+sec  settled        PV-65: The Langfuse arm sampled 64 requests from 63,574, and requests are not 
+PV-66    row+sec  settled        PV-66: Full-population re-run: what actually changed, and what held
+PV-67    row+sec  open           PV-67: M1 is undefined for 70% of the corpus, and systematically for the small
+PV-68    row+sec  open           PV-68: An inline provenance Iron Law does not fit the server_instructions slic
+statuses: {'settled': 43, 'descoped': 2, 'open': 17, 'carried': 4, 'killed': 1, 'superseded': 1} | fields: ['detail', 'evidence', 'gated_on', 'id', 'priority', 'status', 'title', 'type']
+== open-issue-work-queue [9a892c2a5976e296] rows 77 sections 77
+BL-1     row+sec  done           BL-1: json_path: add a Segment::Wildcard arm so the overflow hint's own recove
+BL-2     row+sec  done-archived  BL-2: grep: stop printing a self-refuting "Showing N of N" when collection hit
+BL-3     row+sec  done-archived  BL-3: Tool schemas: stop advertising conditionally-required params as optional
+BL-4     row+sec  done-archived  BL-4: usage.db: derive the backfill gate from the taxonomy, not a hand-maintai
+BL-5     row+sec  done           BL-5: librarian: split tracker_design so its guidance arrives inline
+BL-6     row+sec  done           BL-6: read_file: give the buffered full-read summary an incompleteness signal
+BL-7     row+sec  done           BL-7: Write-scope denial should name approve_write
+BL-8     row+sec  done           BL-8: truncate_compact cuts from the tail, destroying the overflow signal
+BL-9     row+sec  done-archived  BL-9: server_instructions arrives truncated mid-word, dropping the guide point
+BL-10    row+sec  done           BL-10: audit_doc_refs reads bare comment markers as file paths
+BL-11    row+sec  done           BL-11: context and workspace_state_at never dedup the worktree overlay
+BL-12    row+sec  done           BL-12: worktree divergence guard covers writes but not reads
+BL-13    row+sec  done-archived  BL-13: IL1: run subtract-and-measure on the step-3 wording
+BL-14    row+sec  done           BL-14: read_file: force=true silently discarded on whole-file reads
+BL-15    row+sec  done           BL-15: read-only metadata commands blocked on source paths
+BL-16    row+sec  done-archived  BL-16: worktree activation diverges memory set and sub-project topology
+BL-17    row+sec  done           BL-17: reconcile a bug that sits in archive/ while still marked status: open
+BL-18    row+sec  done           BL-18: artifact(create): augment silently discarded five of its seven fields
+BL-19    row+sec  done-archived  BL-19: overflow envelopes with no compact summary waste a whole call
+BL-20    row+sec  done-archived  BL-20: params merge-patch wipes entry arrays wholesale
+BL-21    row+sec  done-archived  BL-21: edit_file's replace_all and batch paths write managed artifacts unguard
+BL-22    row+sec  done-archived  BL-22: reindex re-keys moved artifacts and cascade-deletes their events
+BL-23    row+sec  done-archived  BL-23: a moved artifact's frontmatter still asserts its pre-move id
+BL-24    row+sec  done-archived  BL-24: usage.db records a sha that need not describe the built code
+BL-25    row+sec  done           BL-25: the byte cap evicts rules into get_guide topics nothing triggers
+BL-26    row+sec  done-archived  BL-26: get_guide("librarian-runtime") said a move preserves the id
+BL-27    row+sec  done-archived  BL-27: update_entry's entry-param guard only fires when fields is absent
+BL-28    row+sec  done-archived  BL-28: a directory named `--help` sits untracked in the repo root
+BL-29    row+sec  done-archived  BL-29: append_entry writes catalog-only state, so the committed snapshot drift
+BL-30    row+sec  done           BL-30: FRICTION: adding one tracker entry costs four bookkeeping sub-tasks
+BL-31    row+sec  done-archived  BL-31: grep: cap_grouped's file-diversity round-robin is unreachable
+BL-32    row+sec  done           BL-32: reconnaissance-patterns.md reused nine ids for unrelated lessons
+BL-33    row+sec  done-archived  BL-33: the librarian guard keys on YAML quoting, leaving trackers unprotected
+BL-34    row+sec  done-archived  BL-34: repairing a frontmatter id re-serializes the whole block
+BL-35    row+sec  done-archived  BL-35: guard_worktree_write is dead code in production
+BL-36    row+sec  done-archived  BL-36: artifact(update) re-serializes the whole frontmatter block on a single-
+BL-37    row+sec  done           BL-37: Kotlin warnings, workspace table and Custom Instructions cannot fit the
+BL-38    row+sec  done           BL-38: the librarian guard is blind to any artifact whose frontmatter omits `i
+BL-39    row+sec  done-archived  BL-39: the two sanctioned entry formats are not equivalent
+BL-40    row+sec  done-archived  BL-40: every drift check asks whether the body kept up with params, never the 
+BL-41    row+sec  done-archived  BL-41: link_scan's dangling count is prefix-gated, so a whole namespace can re
+BL-42    row+sec  done           BL-42: DATA REPAIR: rows live in a body and in no params row, so params-based 
+BL-43    row+sec  done-archived  BL-43: complete BL-41's coverage: an undeclared, undefined ledger is still inv
+BL-44    row+sec  done-archived  BL-44: a params row can drift out of sync with its body counterpart with no ch
+BL-45    row+sec  done           BL-45: Decision 1: may a process on an unlinked binary re-index?
+BL-46    row+sec  done           BL-46: Decision 2: the write-root split
+BL-47    row+sec  done           BL-47: tags.in` returns zero while `tags.contains` finds the same row
+BL-48    row+sec  done           BL-48: edit_markdown`'s frontmatter write never touches the catalog
+BL-49    row+sec  done-archived  BL-49: workspace(post_compact)` flushes LSP without prewarming
+BL-50    row+sec  done           BL-50: expects_augmentation` records existence, not shape
+BL-51    row+sec  dropped        BL-51: A rendezvous slot that misses its SessionStart stamp can never be stamp
+BL-52    row+sec  blocked        BL-52: The rendezvous gate latches open
+BL-53    row+sec  open           BL-53: Guide topics are atomic nodes in an unmodelled graph
+BL-54    row+sec  done-archived  BL-54: Workspace `read_only` flips mid-session with no `activate` call
+BL-55    row+sec  open           BL-55: Three unrelated tests failed together on the wine lane under load
+BL-56    row+sec  zombie         BL-56: SDD ledger directory and its catalog rows both vanished between session
+BL-57    row+sec  done-archived  BL-57: @tool_*` buffer grep returns the JSON envelope, not the stdout
+BL-58    row+sec  done-archived  BL-58: ListAgents omits live cross-profile sessions, and the counts are incomp
+BL-59    row+sec  blocked        BL-59: the buddy compact banner names a peer's session as your own
+BL-60    row+sec  done-archived  BL-60: the CLI's `artifact create` / `artifact update` silently drop `time_sco
+BL-61    row+sec  done-archived  BL-61: ZOMBIE WATCH: `references` answers a warming LSP with `symbol not found
+BL-62    row+sec  open           BL-62: ZOMBIE WATCH: two Windows CI timing flakes
+BL-63    row+sec  done-archived  BL-63: ZOMBIE WATCH: `symbols` search 0-matches then succeeds on retry
+BL-64    row+sec  done           BL-64: reindex_cli` carries a broken copy of a deliberately removed DELETE
+BL-65    row+sec  done           BL-65: the CLI's `doctor` exposes no `--fix`, so all six repairs are MCP-only
+BL-66    row+sec  done-archived  BL-66: probe_ollama` is the one TLS site that installs no crypto provider
+BL-67    row+sec  done-archived  BL-67: export_augmentations` will not rewrite a sidecar whose shape changed
+BL-68    row+sec  done           BL-68: 37 tests in `crates/codescout-embed/` are not compiled by either gate t
+BL-69    row+sec  done           BL-69: repair the 3 files with an unterminated fence
+BL-70    row+sec  done           BL-70: catalog-integrity sweep: the 3 in-repo doctor findings
+BL-71    row+sec  done           BL-71: triage the link-graph findings, and test whether the volume gate discri
+BL-72    row+sec  done           BL-72: Raise `max_per_artifact` to 2 and the page limit to 10 — the largest me
+BL-73    row+sec  done           BL-73: IC-5: rule whether the class promotes, now that the blocker it named is
+BL-74    row+sec  done           BL-74: BL-29's validity condition names an event no reader can check
+BL-75    row+sec  done           BL-75: terminal_status_with_caveat` is 77% of the doctor report and has never 
+BL-76    row+sec  done           BL-76: unverified:` has no discharged form the scan can read
+BL-77    row+sec  done           BL-77: body_snapshot_row_indices` cannot tell which table a row belongs to
+statuses: {'done': 35, 'done-archived': 35, 'dropped': 1, 'blocked': 2, 'open': 3, 'zombie': 1} | fields: ['bug', 'id', 'next', 'phase', 'status', 'status_note', 'task']
