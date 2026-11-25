@@ -1,5 +1,5 @@
 {"boxes": {"runtime": ["runtime", "residuals", "recon", "work-streams", "context-migration"],
-           "quality": ["bugs", "frictions", "albert-feedback"],
+           "quality": ["bugs", "frictions", "albert-feedback", "windows", "prompt-hamsa"],
            "knowledge": ["adr", "laws", "debug", "horizon"]},
  "skip": [".codescout/audit/", "docs/research/data/", "src/", "tests/",
           "docs/superpowers/plans/2026-11-11-artifact-identity-plan-a-identity-and-grammar.md",
