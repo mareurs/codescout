@@ -17656,17 +17656,35 @@ mod guide_hint_tests {
             .as_str()
             .expect("create id")
             .to_string();
+        // The source is a plain document: a link from a ledger is refused (E7b-1 R5).
+        let source = primary(
+            &call_tool(
+                &server,
+                "doc",
+                json!({
+                    "action": "create",
+                    "rel_path": "docs/specs/write-routing-link-source.md",
+                    "kind": "spec",
+                    "title": "link source",
+                    "body": "link source body"
+                }),
+            )
+            .await,
+        )["id"]
+            .as_str()
+            .expect("create id")
+            .to_string();
         let out = call_tool(
             &server,
             "doc",
-            json!({"action": "link", "src_id": tracker, "dst_id": other, "rel": "implements"}),
+            json!({"action": "link", "src_id": source, "dst_id": other, "rel": "implements"}),
         )
         .await;
         assert!(
             primary(&out)["abs_path"]
                 .as_str()
                 .unwrap_or("")
-                .contains("docs/trackers/write-routing-probe.md"),
+                .contains("docs/specs/write-routing-link-source.md"),
             "link must name the artifact it wrote on, got {:?}",
             primary(&out)
         );
