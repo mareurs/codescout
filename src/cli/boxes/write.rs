@@ -1028,7 +1028,12 @@ async fn file(
                 Err(r) => {
                     return refused(
                         json,
-                        &super::files::with_gitignore_note(r, key, gitignore_added),
+                        &super::files::with_gitignore_note(
+                            r,
+                            key,
+                            gitignore_added,
+                            super::files::gitignore_dirty(root, gitignore_added),
+                        ),
                     )
                 }
             }
@@ -1054,7 +1059,12 @@ async fn file(
     let created = match filed {
         Ok(created) => created,
         Err(e) => {
-            let refusal = super::files::with_gitignore_note(refusal_of(e), key, gitignore_added);
+            let refusal = super::files::with_gitignore_note(
+                refusal_of(e),
+                key,
+                gitignore_added,
+                super::files::gitignore_dirty(root, gitignore_added),
+            );
             // A refusal writes nothing: the readme goes back to what it was before the set-up.
             if let Some(setup) = &readme_setup {
                 if let Err(why) = update_readme(door, key, &setup.undo).await {

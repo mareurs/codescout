@@ -37,8 +37,8 @@ use serde_json::{json, Value};
 
 use super::door::LibrarianDoor;
 use super::files::{
-    entry_files, file_values, move_entry_files, prepare_hidden_for, refuse_ignored,
-    rewrite_file_links, with_gitignore_note, EntryFile, ANY_KEY, HIDDEN_ADDED,
+    entry_files, file_values, gitignore_dirty, move_entry_files, prepare_hidden_for,
+    refuse_ignored, rewrite_file_links, with_gitignore_note, EntryFile, ANY_KEY, HIDDEN_ADDED,
 };
 use super::read::{resolve, rows};
 use super::record::commit_line;
@@ -443,7 +443,14 @@ fn target_refused(
 /// The refusal for a source that could not be closed after the target was written: the source is
 /// unchanged, the target entry exists, and the command that finishes the job is named, as the last
 /// line of the hint. A second `promote` would meet the duplicate title of the target entry.
-fn close_failed(key: &str, source: &Source, line: &str, target: &Placed, why: &str) -> Refusal {
+fn close_failed(
+    key: &str,
+    source: &Source,
+    line: &str,
+    target: &Placed,
+    parts: &[&str],
+    why: &str,
+) -> Refusal {
     let Placed::Entry {
         box_key,
         key: target_key,
@@ -452,9 +459,15 @@ fn close_failed(key: &str, source: &Source, line: &str, target: &Placed, why: &s
     else {
         return Refusal::new(why);
     };
+    // The parts of a split body are filed too: the commit of the promotion needs them.
+    let parts = if parts.is_empty() {
+        String::new()
+    } else {
+        format!(" and its split parts {}", parts.join(", "))
+    };
     Refusal {
         reason: format!(
-            "the entry {target_key} was filed in box `{box_key}` ({rel}), but moving {} to `{PROMOTED}` \
+            "the entry {target_key} was filed in box `{box_key}` ({rel}{parts}), but moving {} to `{PROMOTED}` \
              failed: {why}; box `{key}` is unchanged",
             source.key
         ),
@@ -527,7 +540,9 @@ async fn steps(door: &dyn DocDoor, key: &str, args: &PromoteArgs) -> Result<Done
     };
     deliver(door, key, args, source, files, gitignore)
         .await
-        .map_err(|stop| stop.map(|r| with_gitignore_note(r, key, gitignore)))
+        .map_err(|stop| {
+            stop.map(|r| with_gitignore_note(r, key, gitignore, gitignore_dirty(root, gitignore)))
+        })
 }
 
 /// The folder of the repo-relative file `rel`.
@@ -766,7 +781,8 @@ async fn deliver(
     box_close_with(door, key, &source.title, PROMOTED, Some(&line))
         .await
         .map_err(|e| {
-            let mut r = close_failed(key, &source, &line, &placed, &refusal_of(e).reason);
+            let parts: Vec<&str> = filed.iter().skip(1).map(|f| f.rel.as_str()).collect();
+            let mut r = close_failed(key, &source, &line, &placed, &parts, &refusal_of(e).reason);
             if let Placed::Entry { rel, key: new, .. } = &placed {
                 let folders = moved_folders(&moved, parent_of(rel), new);
                 if !folders.is_empty() {
@@ -2722,6 +2738,38 @@ mod tests {
             .contains(&format!("files/{NEW_KEY}/a.py")));
         assert!(text_of(&r, &format!("{c_dir}/{}.md", parts[1]))
             .contains(&format!(".hidden/{SRC_KEY}/b.pdf")));
+    }
+
+    /// A split promote whose close fails has filed the index entry and its parts: the refusal names
+    /// them all, or the parts stay untracked after the agent finishes by hand.
+    #[tokio::test]
+    async fn a_split_promote_whose_close_fails_names_the_index_entry_and_its_parts() {
+        let r = boxes();
+        r.write(
+            "docs/trackers/ledgers/c/readme.md",
+            "---\ntitle: c\nentry_kinds: [lesson]\nstatuses: {open: open, done: terminal}\ninitial_status: open\nentry_cap: 200\n---\nThe readme body.\n",
+        );
+        r.write(
+            SRC,
+            "---\nentry_kind: finding\ntitle: Cache policy\nstatus: open\nstatus_since: 2026-11-05\ncreated: 2026-11-05\n---\nCache everything.\n\n## Part one\n\nThe first part says a little more and more again, to have a length over the cap.\n\n## Part two\n\nThe second part says a little more and more again, to have a length over the cap.\n",
+        );
+        let mut door = PromoteDoor::new(&r);
+        door.fail_body = Some("**Promoted to:**".to_string());
+        let out = run(&door, "s", &["cache", "--to", "c"], "", false).await;
+        assert_eq!(out.code, 1, "{out:?}");
+        let c_dir = "docs/trackers/ledgers/c";
+        assert!(
+            out.stdout.contains(&format!("{c_dir}/{NEW_KEY}.md")),
+            "{}",
+            out.stdout
+        );
+        for part in ["2026-11-22-part-one", "2026-11-22-part-two"] {
+            assert!(
+                out.stdout.contains(&format!("{c_dir}/{part}.md")),
+                "{}",
+                out.stdout
+            );
+        }
     }
 
     /// A target box that splits the body under its `entry_cap`: the commit line names every child

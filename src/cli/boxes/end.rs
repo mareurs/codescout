@@ -61,7 +61,7 @@ use anyhow::Result;
 use chrono::NaiveDate;
 use serde_json::json;
 
-use super::files::{prepare_hidden_for, with_gitignore_note, HIDDEN_ADDED};
+use super::files::{gitignore_dirty, prepare_hidden_for, with_gitignore_note, HIDDEN_ADDED};
 use super::names::{SCRIPTS_DIR, STATE_DIR};
 use super::promote::quoted;
 use super::record::commit_line;
@@ -576,7 +576,14 @@ fn ended(root: &Path, key: &str) -> Result<Moved, Refusal> {
     move_dir(&root.join(&old), &root.join(&new), |from, to| {
         std::fs::rename(from, to)
     })
-    .map_err(|e| with_gitignore_note(move_failed(key, &old, &new, &e), key, gitignore))?;
+    .map_err(|e| {
+        with_gitignore_note(
+            move_failed(key, &old, &new, &e),
+            key,
+            gitignore,
+            gitignore_dirty(root, gitignore),
+        )
+    })?;
     let (released, left) = release_folders(root, key);
     Ok(Moved {
         old,

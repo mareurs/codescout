@@ -11,8 +11,8 @@ use serde_json::{json, Map, Value};
 use super::super::batch;
 use super::super::door::LibrarianDoor;
 use super::super::files::{
-    attach_step, check_destinations, check_sources, hidden_in_worktree, prepare_hidden,
-    root_relative_notes, with_gitignore_note, AttachStep,
+    attach_step, check_destinations, check_sources, gitignore_dirty, hidden_in_worktree,
+    prepare_hidden, root_relative_notes, with_gitignore_note, AttachStep,
 };
 use super::super::read::{resolve, rows, Row};
 use super::super::record::{
@@ -557,7 +557,15 @@ pub(super) async fn rewrite(
         (rw.attach.is_empty(), &plan, &located)
     {
         if let Err(r) = check_destinations(root, dir, entry_key, &rw.attach, rw.hidden) {
-            return refused(json, &with_gitignore_note(r, key, gitignore_added));
+            return refused(
+                json,
+                &with_gitignore_note(
+                    r,
+                    key,
+                    gitignore_added,
+                    gitignore_dirty(root, gitignore_added),
+                ),
+            );
         }
     }
     // The size of the entry against the cap of its box, which `now` and `edit` name in their answer.
@@ -579,7 +587,7 @@ pub(super) async fn rewrite(
                 Err(e) => {
                     return refused(
                         json,
-                        &with_gitignore_note(refusal_of(e), key, gitignore_added),
+                        &with_gitignore_note(refusal_of(e), key, gitignore_added, gitignore_dirty(root, gitignore_added)),
                     )
                 }
             };
@@ -707,7 +715,10 @@ fn with_files(
 ) -> Outcome {
     let failed = step.failed.as_ref();
     if let (Some(r), false) = (failed, entry_changed || step.wrote) {
-        return refused(json, &with_gitignore_note(r.clone(), key, step.gitignore));
+        return refused(
+            json,
+            &with_gitignore_note(r.clone(), key, step.gitignore, step.gitignore_dirty),
+        );
     }
     let failed = failed.map(|r| match entry_changed {
         true => Refusal {

@@ -96,6 +96,13 @@ pub(super) fn ensure_hidden_ignored(root: &Path, collection_dir: &str) -> std::i
     Ok(true)
 }
 
+/// Whether a call that printed the commit line of `.gitignore` takes changes no commit has with it:
+/// `appended` is whether the call added the line `.hidden/`, and without that no line is printed.
+/// Every path that prints the line asks this one check ([`gitignore_has_other_changes`]).
+pub(super) fn gitignore_dirty(root: &Path, appended: bool) -> bool {
+    appended && gitignore_has_other_changes(root)
+}
+
 /// Whether `<root>/.gitignore` holds more than its committed bytes and the line `.hidden/` that
 /// [`ensure_hidden_ignored`] appended: a change no commit has, which the printed pathspec commit of
 /// `.gitignore` takes along. A file `HEAD` lacks counts as empty.
@@ -511,7 +518,12 @@ pub(super) fn ignore_hidden(root: &Path, collection_dir: &str) -> (bool, Option<
         Ok(true) => (
             true,
             Some(format!(
-                "added the line .hidden/ to .gitignore, but git still does not ignore {collection_dir}/.hidden/: a .gitignore in a subfolder overrides it"
+                "added the line .hidden/ to .gitignore, but git still does not ignore {collection_dir}/.hidden/: a .gitignore in a subfolder overrides it{}",
+                if gitignore_dirty(root, true) {
+                    format!("; {GITIGNORE_DIRTY}")
+                } else {
+                    String::new()
+                }
             )),
         ),
         Ok(false) => (false, None),
@@ -548,7 +560,7 @@ const GITIGNORE_STAYS: &str = "this call added the line .hidden/ to .gitignore; 
 /// `r`, a refusal that follows [`prepare_hidden`] in the box `key`: when that call appended the line
 /// (`added`) the hint says so and prints the git line that commits `.gitignore`, because the next
 /// call finds the line and says nothing of it.
-pub(super) fn with_gitignore_note(r: Refusal, key: &str, added: bool) -> Refusal {
+pub(super) fn with_gitignore_note(r: Refusal, key: &str, added: bool, dirty: bool) -> Refusal {
     if !added {
         return r;
     }
@@ -560,6 +572,10 @@ pub(super) fn with_gitignore_note(r: Refusal, key: &str, added: bool) -> Refusal
     let line = commit_line(key, "ignore", ".hidden/", &[".gitignore"]);
     hint.push('\n');
     hint.push_str(&line.unwrap_or_else(|why| why));
+    if dirty {
+        hint.push('\n');
+        hint.push_str(GITIGNORE_DIRTY);
+    }
     Refusal {
         reason: r.reason,
         hint: Some(hint),
@@ -983,7 +999,7 @@ pub(super) fn attach_step(
     AttachStep {
         attached,
         gitignore,
-        gitignore_dirty: gitignore && gitignore_has_other_changes(root),
+        gitignore_dirty: gitignore_dirty(root, gitignore),
         failed,
         wrote,
     }
@@ -1515,6 +1531,49 @@ mod tests {
         assert!(!gitignore_has_other_changes(d.path()));
         std::fs::write(d.path().join(".git/config"), "[core\n").unwrap();
         assert!(gitignore_has_other_changes(d.path()));
+    }
+
+    /// The refusal of a hidden attach that follows the append prints the `.gitignore` commit line,
+    /// and warns the same way as the note of the append when the file holds other changes. The
+    /// branch that added the line but finds a subfolder rule overriding it warns too, since its
+    /// line goes into the commit of the box.
+    #[test]
+    fn every_gitignore_commit_line_of_the_files_module_warns_of_other_changes() {
+        let refusal = || Refusal {
+            reason: "no".to_string(),
+            hint: None,
+        };
+        let dirty = repo();
+        commit_gitignore(&dirty, "target/\n");
+        std::fs::write(
+            dirty.path().join(".gitignore"),
+            "target/\npeer/\n.hidden/\n",
+        )
+        .unwrap();
+        let hint = with_gitignore_note(refusal(), "k", true, gitignore_dirty(dirty.path(), true))
+            .hint
+            .unwrap();
+        assert!(hint.contains("git add"), "{hint}");
+        assert!(hint.contains(GITIGNORE_DIRTY), "{hint}");
+
+        let clean = repo();
+        commit_gitignore(&clean, "target/\n");
+        std::fs::write(clean.path().join(".gitignore"), "target/\n.hidden/\n").unwrap();
+        let hint = with_gitignore_note(refusal(), "k", true, gitignore_dirty(clean.path(), true))
+            .hint
+            .unwrap();
+        assert!(!hint.contains(GITIGNORE_DIRTY), "{hint}");
+
+        let overridden = repo();
+        commit_gitignore(&overridden, "target/\n");
+        std::fs::write(overridden.path().join(".gitignore"), "target/\npeer/\n").unwrap();
+        std::fs::create_dir_all(overridden.path().join("docs")).unwrap();
+        std::fs::write(overridden.path().join("docs/.gitignore"), "!.hidden/\n").unwrap();
+        let (added, note) = ignore_hidden(overridden.path(), DIR);
+        let note = note.unwrap();
+        assert!(added);
+        assert!(note.contains("still does not ignore"), "{note}");
+        assert!(note.contains(GITIGNORE_DIRTY), "{note}");
     }
 
     /// A `.gitignore` that `HEAD` lacks counts as empty, and one deleted from the working tree is
