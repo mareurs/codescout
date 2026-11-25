@@ -1030,8 +1030,8 @@ actions: one wants better evidence, the other wants a new hypothesis.
 ## Promoted from the rule-tell review catches (2026-09-28)
 
 The seven sections below distil 32 catches a reviewer other than the author made during the
-rule-tell campaign (2026-09-24 to 27); each cites its rows in `docs/trackers/review-catches.md`,
-which holds what was missed, how it was found and the fix. They are instances, and the
+rule-tell campaign (2026-09-24 to 27); each cites its entries in the box `review-catches`
+(`codescout box review-catches`), which holds what was missed, how it was found and the fix. They are instances, and the
 sections are the classes: read the row before reusing a number.
 
 ## A missing judgment is not a NO
