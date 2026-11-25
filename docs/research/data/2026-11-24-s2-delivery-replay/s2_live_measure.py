@@ -3,7 +3,10 @@
 Run: python3 -I s2_live_measure.py <repo root> [--since 'YYYY-MM-DD[ HH:MM]'] [--sha SHA ...] [--clean-only]
 
 Reads <root>/.codescout/usage.db (`tool_calls`) and the entry files of
-<root>/docs/trackers/{ledgers,streams,temp}/<box>/*.md (an `archive/` folder left out).
+<root>/docs/boxes/<box>/<collection>/*.md (an entry with `archived:` left out). An entry is
+named by its collection's address `<box>/<collection>`; a delivery key from a binary that
+predates the box layout (`anchored:<collection>/<key>`) is read as that address when exactly
+one box holds the collection.
 
 Only the rows of a binary that has the engine count: the history of `codescout_sha` holds
 5d471e3cb (`git merge-base --is-ancestor`) or, because the branch is rebased, a commit with its
@@ -75,36 +78,44 @@ def status_classes(fm):
 
 
 def load_entries(root):
-    """(box, key) -> anchored paths, for the live entries that anchor at least one file."""
+    """(address, key) -> anchored paths, for the live entries that anchor at least one file."""
     entries = {}
-    for lifecycle in ("ledgers", "streams", "temp"):
-        for readme in sorted((root / "docs/trackers" / lifecycle).glob("*/readme.md")):
-            fm = frontmatter(readme.read_text())
-            if not fm or not re.search(r"^kind: collection$", fm, re.M):
+    for readme in sorted((root / "docs/boxes").glob("*/*/readme.md")):
+        fm = frontmatter(readme.read_text())
+        if not fm or not re.search(r"^kind: collection$", fm, re.M):
+            continue
+        box = f"{readme.parent.parent.name}/{readme.parent.name}"
+        classes = status_classes(fm)
+        for f in sorted(readme.parent.glob("*.md")):
+            if f.name == "readme.md":
                 continue
-            box = readme.parent.name
-            classes = status_classes(fm)
-            for f in sorted(readme.parent.rglob("*.md")):
-                if f.name == "readme.md" or "archive" in f.relative_to(readme.parent).parts:
-                    continue
-                efm = frontmatter(f.read_text())
-                if not efm:
-                    continue
-                st = re.search(r"^status: (.*)$", efm, re.M)
-                if not st or classes.get(st.group(1).strip(), "open") == "terminal":
-                    continue
-                if not re.search(r"^anchors:", efm, re.M):
-                    continue
-                paths = []
-                for line in re.split(r"^anchors:\s*\n", efm, maxsplit=1, flags=re.M)[1].splitlines():
-                    if not line.lstrip().startswith("- "):
-                        break  # the list ends at the first line that is not an item
-                    m = re.match(r"\s*- ['\"]?([^ '\"]+)", line)
-                    if m:  # an odd item line is skipped, not fatal
-                        paths.append(m.group(1).split("#")[0])
-                if paths:
-                    entries[(box, f.stem)] = paths
+            efm = frontmatter(f.read_text())
+            if not efm or re.search(r"^archived:", efm, re.M):
+                continue
+            st = re.search(r"^status: (.*)$", efm, re.M)
+            if not st or classes.get(st.group(1).strip(), "open") == "terminal":
+                continue
+            if not re.search(r"^anchors:", efm, re.M):
+                continue
+            paths = []
+            for line in re.split(r"^anchors:\s*\n", efm, maxsplit=1, flags=re.M)[1].splitlines():
+                if not line.lstrip().startswith("- "):
+                    break  # the list ends at the first line that is not an item
+                m = re.match(r"\s*- ['\"]?([^ '\"]+)", line)
+                if m:  # an odd item line is skipped, not fatal
+                    paths.append(m.group(1).split("#")[0])
+            if paths:
+                entries[(box, f.stem)] = paths
     return entries
+
+
+def address_of(box, addresses):
+    """The address `<box>/<collection>` of a delivery's box: as given when it has one, else the
+    one address whose collection has that name (a key from a binary before the box layout)."""
+    if "/" in box:
+        return box
+    named = [a for a in addresses if a.rsplit("/", 1)[1] == box]
+    return named[0] if len(named) == 1 else box
 
 
 def rel_path(p, project_root, root):
@@ -274,7 +285,7 @@ def main():
         for rec in records if isinstance(records, list) else []:
             if not isinstance(rec, dict) or rec.get("engine") != ENGINE:
                 continue
-            keys = [k[len(PREFIX):].split("/", 1) for k in rec.get("ledger_keys", [])
+            keys = [k[len(PREFIX):].rsplit("/", 1) for k in rec.get("ledger_keys", [])
                     if isinstance(k, str) and k.startswith(PREFIX) and "/" in k]
             if not keys:
                 continue
@@ -299,7 +310,15 @@ def main():
           f"({'left out by --clean-only' if clean_only else 'counted; --clean-only leaves them out'})")
 
     # (a) combinations at an edit
-    by_root = {}  # root -> {path: {(box, key)}}, the anchors of that root's entry files today
+    addresses = {box for box, _ in load_entries(root)} | {
+        f"{r.parent.parent.name}/{r.parent.name}" for r in (root / "docs/boxes").glob("*/*/readme.md")}
+    for pair in list(delivered):
+        merged = {}
+        for (box, key), cid in delivered[pair].items():
+            k = (address_of(box, addresses), key)
+            merged[k] = min(cid, merged.get(k, cid))  # the first delivery of the entry
+        delivered[pair] = merged
+    by_root = {}  # root -> {path: {(address, key)}}, the anchors of that root's entry files today
     combos = before = 0
     for pair, calls in pairs.items():
         first_edit = {}
@@ -341,7 +360,8 @@ def main():
                     continue
                 if tool == "run_command":
                     cmd = str(j.get("command", ""))
-                    if re.search(rf"\bbox\s+{re.escape(box)}\s+show\s+{re.escape(key)}(\s|$|;|\|)", cmd):
+                    shown = rf"(?:{re.escape(box)}|{re.escape(box.rsplit('/', 1)[-1])})"
+                    if re.search(rf"\bbox\s+{shown}\s+show\s+{re.escape(key)}(\s|$|;|\|)", cmd):
                         used.add((box, key))
                 elif tool == "memory" and j.get("action") == "read" and j.get("topic") == key:
                     used.add((box, key))
