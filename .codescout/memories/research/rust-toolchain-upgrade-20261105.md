@@ -1,6 +1,6 @@
 # Rust 1.97.1 -> 1.99.1: findings and decision (2026-11-05)
 
-Tracker that carries the work queue: docs/trackers/rust-toolchain-upgrade.md (id b9a5f911cf1cfcfa). Bug records (archived, status fixed): docs/issues/archive/2026-11-05-build-rs-watches-shared-refs-so-any-commit-rebuilds-codescout.md (60d07b752885b353) and docs/issues/archive/2026-11-05-truncated-tool-query-test-failed-once-in-eight-gate-runs.md (99a91afd5d137c59).
+Tracker that carries the work queue: docs/research/2026-11-05-rust-toolchain-upgrade.md (id b9a5f911cf1cfcfa). Bug records (archived, status fixed): docs/issues/archive/2026-11-05-build-rs-watches-shared-refs-so-any-commit-rebuilds-codescout.md (60d07b752885b353) and docs/issues/archive/2026-11-05-truncated-tool-query-test-failed-once-in-eight-gate-runs.md (99a91afd5d137c59).
 
 NAMING PITFALL: a memory topic name must contain no dot. `research/rust-1.99-upgrade-20261105` was stored as `rust-1.md` (the name was cut at the first dot) and its anchors file kept the full name. This topic replaces it.
 
