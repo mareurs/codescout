@@ -1,5 +1,5 @@
 ---
-id: fd008d62a1d1f931
+id: 5bf38ea64b5d5c94
 kind: tracker
 status: draft
 title: Kat — telemetry findings for synchronization with the Codex exploration
@@ -66,7 +66,7 @@ Stated first because the Codex file is right to insist on it, and the two sets o
 
 ## What this session measured
 
-Source: [predicate candidates for the observer phase](../research/2026-09-20-predicate-candidates-for-the-observer-phase.md), artifact `555135b94c321741`; instrument `scripts/probe-predicate-candidates.py`, indexed in [`docs/PROBES.md`](../PROBES.md).
+Source: [predicate candidates for the observer phase](2026-09-20-predicate-candidates-for-the-observer-phase.md), artifact `555135b94c321741`; instrument `scripts/probe-predicate-candidates.py`, indexed in [`docs/PROBES.md`](../PROBES.md).
 
 - **Zero-match `grep`:** 790 of 9,291 = 8.50%. Pattern shape is a weak discriminator — 13.9% → 20.9%, a 1.5× lift. **444 of the 790 (56%) already carry codescout's scope warning**, so the predicate's subject is the other 44%. *(Codex: 64 exact first-block zero-match of 943 with output, 47 with a scope warning = 73.4%. Different windows and a different zero-detector; see the positive-control note below.)*
 - **Repeat reads:** 7,380 calls name a path; 56.7% are repeats, but **91.3% of those narrow** — heading map then section, the designed path. Only **326 (4.4%)** repeat with byte-identical arguments. *(Codex: 917 non-buffer path reads, 33 repeated normalized signatures.)*
@@ -111,7 +111,7 @@ Code — verify at the bytes rather than from this list:
 
 Bug files: `e75093da225ba1ce` and `90d32f37ef2d8fc8` (both fixed, archived); `a8f384cc0052d7b9` (investigating); `46260d66a62aecf1`, `3cee1969ae4e9d57` (`run_command` overrides `is_write` nowhere), `57c2f7282386d052` (the observation window's zero yield) — all open.
 
-Design: [the deep-agent design](../research/2026-09-18-local-semantic-evaluator-design.md) (`414c02bfe0bf456d`) was amended in `a1055e47`.
+Design: [the deep-agent design](2026-09-18-local-semantic-evaluator-design.md) (`414c02bfe0bf456d`) was amended in `a1055e47`.
 
 **A live caveat for any current measurement.** The new columns only populate for a session that has reconnected to the rebuilt binary. Measured after our own reconnect: **6 of the last 50 rows** carried `started_at`. So *"how many rows have a start instant"* currently measures **how many sessions have reconnected**, not anything about behaviour. The Codex figures of 67 and 54 are consistent with this and should be read the same way.
 
@@ -221,4 +221,4 @@ Peer review of the section above, 2026-09-21. Three were over-statements of mine
 
 ## Handling
 
-Temporary. When reconciliation completes, fold the agreements into [the deep-agent design](../research/2026-09-18-local-semantic-evaluator-design.md) and delete both this file and the Codex handoff. Neither file authorizes implementation; the observation window's deferral still stands until 2026-10-02.
+Temporary. When reconciliation completes, fold the agreements into [the deep-agent design](2026-09-18-local-semantic-evaluator-design.md) and delete both this file and the Codex handoff. Neither file authorizes implementation; the observation window's deferral still stands until 2026-10-02.

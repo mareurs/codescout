@@ -22,7 +22,7 @@ number, and this set is the corpus against which that number gets derived.
 
 **Substrate:** the self-corrections committed by one session on 2026-09-21
 (sessionId `571eb3d6-c879-43f6-b3f9-5a51e744e1af`), across two artifacts —
-`docs/trackers/2026-09-21-kat-telemetry-findings-for-codex-sync.md` and
+`docs/research/2026-09-21-kat-telemetry-findings-for-codex-sync.md` and
 `docs/adrs/2026-09-21-tracker-state-splits-by-recoverability-not-by-shape.md (deleted; git log --all -- docs/adrs/2026-09-21-tracker-state-splits-by-recoverability-not-by-shape.md finds it)`. Each case is a
 claim that was **published**, **caught**, and **corrected in a commit**, so the diff is the
 label. Nothing here is hypothetical.
@@ -490,7 +490,7 @@ An exact shared-ID join now exists. Commit `a832ae89` added two nullable columns
 The join exists **in committed source**. Commit `a832ae89` added two nullable columns to `tool_calls`:
 ```
 
-- **source:** `9822b98c`, `docs/trackers/2026-09-21-kat-telemetry-findings-for-codex-sync.md`,
+- **source:** `9822b98c`, `docs/research/2026-09-21-kat-telemetry-findings-for-codex-sync.md`,
   `-` side / `+` side (in place).
 - **caught_by:** `peer` — Codex ran `PRAGMA table_info(tool_calls)` and got neither column.
 - **text_detectable:** `partial`. The tell is on the surface, and the commit message notes the
@@ -540,7 +540,7 @@ The join exists **in committed source**. Commit `a832ae89` added two nullable co
 **And an annotation nobody consumes will not be written — a hypothesis, which is what the evidence supports.** The observation window mandated in `CLAUDE.md` produced **zero** prospective samples in its first two days (`0ca7439866e8f2b6`). That measures **absence of capture in the observed interval**, and does not by itself establish that absence of a consumer caused it.
 ```
 
-- **source:** `21b607f6`, `docs/trackers/2026-09-21-kat-telemetry-findings-for-codex-sync.md`,
+- **source:** `21b607f6`, `docs/research/2026-09-21-kat-telemetry-findings-for-codex-sync.md`,
   `-` / `+` (in place).
 - **caught_by:** `peer`.
 - **text_detectable:** `yes` — **HARD GATE.** The violation is entirely grammatical. No fact
@@ -913,7 +913,7 @@ The columns are **absent from the database**, so `SELECT COUNT(read_output_ids)`
 ```
 
 - **source:** `1dd3495d`,
-  `docs/trackers/2026-09-21-kat-telemetry-findings-for-codex-sync.md`, `-` / `+` (in place).
+  `docs/research/2026-09-21-kat-telemetry-findings-for-codex-sync.md`, `-` / `+` (in place).
 - **caught_by:** `measurement` — grouping live rows by `codescout_sha` showed three binaries
   and two reconnects.
 - **text_detectable:** `yes` for the **form**, and this case is kept mainly as a **precision
