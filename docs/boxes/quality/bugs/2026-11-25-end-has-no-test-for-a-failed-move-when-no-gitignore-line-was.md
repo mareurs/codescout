@@ -24,4 +24,4 @@ Copy the test at `end.rs:1662` and drop the line setup.
 
 ## Closed
 
-Not reproducible on experiments HEAD, and no test can be written: commit 4cee51707 (box collections) removed the move from `end`. `src/cli/boxes/end.rs` has no `move_failed`, no `with_gitignore_note` and no `.gitignore` handling; `end` writes `ended` and moves nothing (cli_box end_writes_ended_and_moves_nothing). The entry describes the code of the branch feat/box-json-dir-hot-cap-20261124 from before that change. The remaining callers of `with_gitignore_note` (write.rs, write/rewrite.rs, promote.rs) have end-level tests of both branches.
+Not reproducible on experiments HEAD, and no test can be written: commit 4cee51707 (box collections) removed the move from `end`. `src/cli/boxes/end.rs` has no `move_failed`, no `with_gitignore_note` and no `.gitignore` handling; `end` writes `ended` and moves nothing (cli_box end_writes_ended_and_moves_nothing). The entry describes the code of the branch feat/box-json-dir-hot-cap-20261124 from before that change. The remaining callers of `with_gitignore_note` are write.rs, write/rewrite.rs and promote.rs.
