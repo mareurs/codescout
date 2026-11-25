@@ -11,7 +11,11 @@
 //! 1. every refusal that needs no row: the payload checks (`parse_args`), a `resolves_intent_event_id`
 //!    on another kind than `verdict`, and the field refusals of a `status_change` or `field_patch`
 //!    ([`refuse_field_write`]: a lifecycle entry's status, title or tags, judged by its path, so a
-//!    rowless entry is refused too, I-8; a field the writer cannot write);
+//!    rowless entry is refused too, I-8; a field the writer cannot write); and, for a kind with a text
+//!    twin, [`preflight_twin`] (E7b-1 R3), after the write guard: a document that cannot be read, a
+//!    shared document (a ledger, a collection index, frontmatter that does not parse) and an
+//!    `also_mutates` target with no `[[key]]` form refuse; a document that code or a harness reads
+//!    by content is skipped, as in step 4;
 //! 2. the rows, each through [`ensure_old_row`] in its own transaction: the document and every
 //!    nested target the index holds, the foreign-key ends of `events`, `event_edges` and
 //!    `artifact_link`. In a linked worktree this forks a document the main checkout has a row for
@@ -21,9 +25,9 @@
 //!    refusal that may leave an ensured row or fork behind;
 //! 4. the file writes, with no catalog lock held: a `status_change` or `field_patch` through
 //!    [`write_field_to_file`], or the text twin of a home document (any but a ledger or a collection
-//!    index). The twin rules
-//!    (`twin_kind_refusal`, `twin_home_refusal`, a `mutates` target with no `[[key]]` form) refuse
-//!    nothing: they give the reason the twin is skipped and the event is still recorded (R10);
+//!    index). The kind with no twin (`twin_kind_refusal`) and the document read by code are skipped
+//!    with a reason and the event is still recorded (R10); the refusals of step 1 are checked again
+//!    here and skip only after a race;
 //! 5. one short transaction: the document's row brought in step with the file written, then the
 //!    event's rows. A failure puts back every file written, newest first, and refuses naming
 //!    `rel_path`; the ensured rows stay (they name files that exist).
@@ -42,7 +46,9 @@ use super::update::{refuse_field_write, write_field_to_file};
 use super::write_target::{resolve_many, WriteResolution, WriteTarget};
 use super::{LibrarianRecoverableError, ToolContext};
 use crate::librarian::catalog::dual_write::{without_path, TwinWhat, TwinWrite};
-use crate::librarian::catalog::event_text::{splice_event, twin_home_refusal, twin_kind_refusal};
+use crate::librarian::catalog::event_text::{
+    refusal_on_shared, shared_document_refusal, splice_event, twin_home_refusal, twin_kind_refusal,
+};
 use crate::librarian::catalog::events;
 use crate::librarian::current_project::CurrentProject;
 use crate::librarian::derived::query;
@@ -111,6 +117,15 @@ pub(super) async fn call(
     // path, so the two arms of one process exclude each other (M-10).
     let key = crate::librarian::ids::artifact_id_from_abs(&target.abs_path);
     let _write_guard = write_locks().lock_for(&key).lock_owned().await;
+
+    // E7b-1 R3: an event with no text home is refused here, before any row or fork.
+    preflight_twin(
+        ctx,
+        &target.rel_path,
+        &target.abs_path,
+        &a.kind,
+        &twin_forms,
+    )?;
 
     // 2. The rows, each foreign-key end through `ensure_old_row` (its own transaction).
     let rows = ensure_rows(ctx, &target, mutates_refs, superseded_ref)?;
@@ -263,6 +278,49 @@ pub(super) fn old_hex(field: &str, text: &str) -> Result<String> {
     }
 }
 
+/// E7b-1 R3: for a kind with a text twin, refuse before step 2 an event the twin cannot be written
+/// for, so no row-only event is recorded. A document that code or a harness reads by content is the
+/// one skip kept ([`twin`] gives its reason, O2); the others refuse, each naming `rel_path`: a
+/// document that cannot be read, a shared document ([`refusal_on_shared`]), an `also_mutates` target
+/// with no `[[key]]` form (`forms` an `Err`). [`twin`] keeps the same checks as a second line of
+/// defence, which only a race can reach.
+pub(super) fn preflight_twin(
+    ctx: &ToolContext,
+    rel_path: &str,
+    path: &std::path::Path,
+    kind: &str,
+    forms: &std::result::Result<Vec<String>, String>,
+) -> Result<()> {
+    if twin_kind_refusal(kind).is_some()
+        || super::event_create::read_by_a_program_refusal(ctx, path).is_some()
+    {
+        return Ok(());
+    }
+    let shown = format!("`{rel_path}`");
+    let text = crate::librarian::read_door::ReadDoor::new(super::managed_roots(ctx))
+        .text(path)
+        .map_err(|e| {
+            LibrarianRecoverableError::new(format!(
+                "event_create: {shown} is not written: document unreadable: {}",
+                without_path(&e.to_string(), path, &shown)
+            ))
+        })?;
+    if let Some(reason) = shared_document_refusal(&text) {
+        return Err(LibrarianRecoverableError::new(refusal_on_shared(
+            "event_create",
+            &shown,
+            reason,
+        )));
+    }
+    if let Err(reason) = forms {
+        return Err(LibrarianRecoverableError::new(format!(
+            "event_create: {shown} is not written: {reason}; name the targets of also_mutates by documents that have one key"
+        ))
+        );
+    }
+    Ok(())
+}
+
 /// The row ids an event writes, once each foreign-key end has its row.
 struct Rows {
     /// `events.artifact_id`.
@@ -325,7 +383,8 @@ enum Twin {
 
 /// The text twin of the event `id` of `a` in the document `target`, with no catalog lock held: the
 /// kind's and the document's rules as the old arm applies them (`single_writer_target`), from the
-/// file's text, its `mutates` line the forms `forms` (or their skip reason). A document that cannot
+/// file's text. [`preflight_twin`] has refused what has no home (E7b-1 R3), so a skip here follows a
+/// race, except a kind with no twin and a document read by code. The `mutates` line has the forms `forms` (or their skip reason). A document that cannot
 /// be read is a reason, named by `rel_path`; a section that cannot be added or a write that fails is
 /// a refusal naming `rel_path`.
 fn twin(

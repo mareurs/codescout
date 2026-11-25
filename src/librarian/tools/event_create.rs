@@ -415,12 +415,17 @@ pub(super) fn read_by_a_program_refusal(
         .then_some(crate::librarian::catalog::event_text::TWIN_READ_BY_PROGRAM)
 }
 
+/// What the reasons of `event_text::shared_document_refusal` start with; the old arm's own skip
+/// `not a single-writer document` (no `single_writer: true`) has no `: ` after it (E7b-1 R4).
+const SHARED_DOCUMENT_PREFIX: &str = "not a single-writer document: ";
+
 /// The document at the write target when it takes a text twin of this event kind on the old
 /// catalog's arm: a home (any document but a ledger or a collection index, and not one that code
 /// or a harness reads by content) whose frontmatter has `single_writer: true`; or the reason it
 /// takes no text twin. A document whose file cannot be read has its own reason, which names the cause by the
 /// document's label and never by its path. The rules about the kind and the document's text are
-/// `event_text::twin_home_refusal`'s, shared with the cutover.
+/// `event_text::twin_home_refusal`'s, shared with the cutover. The reasons that start with
+/// [`SHARED_DOCUMENT_PREFIX`] are the ones `call` refuses (E7b-1 R4); every other `Err` is a skip.
 fn single_writer_target(
     ctx: &ToolContext,
     cat: &crate::librarian::catalog::Catalog,
@@ -790,6 +795,23 @@ pub async fn call(ctx: &ToolContext, args: Value) -> Result<Value> {
         // row recorded.
         let mut twin_file: Option<TwinWrite> = None;
         match single_writer_target(ctx, &cat, &a.artifact_id, &a.kind) {
+            // E7b-1 R4: a shared document (a ledger, a collection index, frontmatter that does not
+            // parse) has no text home for the event, so the call refuses and the transaction drops
+            // with no row recorded. Every other reason is a skip.
+            Err(reason) if reason.starts_with(SHARED_DOCUMENT_PREFIX) => {
+                let shown = crate::librarian::catalog::artifact::get(&cat, &a.artifact_id)
+                    .ok()
+                    .flatten()
+                    .map(|row| crate::librarian::catalog::dual_write::document_label(&row.abs_path))
+                    .unwrap_or_else(|| "the document".to_string());
+                return Err(LibrarianRecoverableError::new(
+                    crate::librarian::catalog::event_text::refusal_on_shared(
+                        "event_create",
+                        &shown,
+                        &reason,
+                    ),
+                ));
+            }
             Err(reason) => text_twin = format!("skipped: {reason}"),
             Ok(doc) => match twin_mutates_forms(&cat, &doc.path, &mutates_ids) {
                 Err(reason) => text_twin = format!("skipped: {reason}"),
@@ -1392,7 +1414,7 @@ pub(crate) mod tests {
     /// document with no flag, a false or a string flag, no frontmatter, or a box entry gets the row
     /// and no section, as on the arm before E7a. E7c removes this arm.
     #[tokio::test]
-    async fn a_note_on_a_document_that_is_not_flagged_gets_the_row_and_no_section() {
+    async fn the_old_arm_still_skips_a_document_without_the_flag() {
         for (label, text) in [
             ("no flag", "---\nkind: spec\n---\n\n# Plain\n"),
             ("flag false", "---\nsingle_writer: false\n---\n\n# Plain\n"),
@@ -1417,32 +1439,44 @@ pub(crate) mod tests {
         }
     }
 
-    /// E7a R3: a ledger (a declared `entry_prefix`) and a collection index take no section; the
-    /// skip says which, and the row is kept.
+    /// E7b-1 R4: a ledger (a declared `entry_prefix`) and a collection index are shared
+    /// documents: the old arm refuses the note before its row is written, naming the document and
+    /// why.
     #[tokio::test]
-    async fn a_ledger_or_a_collection_index_gets_no_text() {
+    async fn the_old_arm_refuses_a_note_on_a_ledger() {
         for (label, text, reason) in [
             (
                 "declared entry_prefix",
                 "---\nentry_prefix: F\n---\n\n# Ledger\n",
-                "skipped: not a single-writer document: a ledger",
+                "a ledger",
             ),
             (
                 "flagged entry_prefix",
                 "---\nsingle_writer: true\nentry_prefix: F\n---\n\n# Ledger\n",
-                "skipped: not a single-writer document: a ledger",
+                "a ledger",
             ),
             (
                 "collection index",
                 "---\nkind: collection\n---\n\n# Index\n",
-                "skipped: not a single-writer document: a collection index",
+                "a collection index",
             ),
         ] {
-            let (_tmp, ctx, path) = twin_fixture(text);
-            let r = note(&ctx, "d0c1000000000000", "a thought").await.unwrap();
-            assert_eq!(r["text_twin"], reason, "{label}");
+            let (tmp, ctx, path) = twin_fixture(text);
+            let err = note(&ctx, "d0c1000000000000", "a thought")
+                .await
+                .expect_err(label);
+            let msg = format!("{err:#}");
+            assert!(msg.contains(reason), "{label}: {msg}");
+            assert!(
+                msg.contains("notes.md"),
+                "{label}: names the document: {msg}"
+            );
+            assert!(
+                !msg.contains(&tmp.path().display().to_string()),
+                "{label}: no path: {msg}"
+            );
             assert_eq!(std::fs::read_to_string(&path).unwrap(), text, "{label}");
-            assert_eq!(event_rows(&ctx, "d0c1000000000000"), 1, "{label}");
+            assert_eq!(event_rows(&ctx, "d0c1000000000000"), 0, "{label}");
         }
     }
 

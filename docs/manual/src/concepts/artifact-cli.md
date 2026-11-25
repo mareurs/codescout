@@ -113,15 +113,16 @@ is a blockquote for a `note` whose payload is only text, and a fenced
 
 Both commands report a skipped text in `text_twin` as `skipped: <reason>`.
 A plain `link` prints `ok` when the line was written; `--json` shows
-`{"status": "ok", "abs_path": …, "rel_path": …}`. `event create`
+`{"status": "ok", "abs_path": …, "rel_path": …}`. `event create` refuses, before any row or
+file is written, an event with no text home: a ledger, a collection index, a document whose
+frontmatter does not parse (`not a single-writer document: <which>`), a document that cannot
+be read, and an `also_mutates` target with no `[[key]]` form (`target not nameable: <why>`).
+The old catalog refuses the three shared documents the same way. `event create`
 skips with `the document has no row`,
-`not a single-writer document: a ledger`,
-`not a single-writer document: a collection index`,
-`not a single-writer document: frontmatter does not parse`,
 `not a single-writer document` (the old catalog, no flag),
-`the document is read by code or a harness, so no event section is written into it`,
-`document unreadable: <why>` or `kind has no text twin`. It also skips with
-`target not nameable: <why>`. `link` skips with
+`the document is read by code or a harness, so no event section is written into it`
+or `kind has no text twin`. The old catalog also skips with
+`document unreadable: <why>` or `target not nameable: <why>`. `link` skips with
 `rel is not a label: <why>`, `target not nameable: <why>`, `source file is not in this worktree` or `already present`.
 
 ## Output modes

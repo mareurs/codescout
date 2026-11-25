@@ -213,10 +213,11 @@ A document that is not a ledger or a collection index also keeps its `note`, `ve
 `### <kind> — <UTC time> — <author>` section each under a closing `## Events` heading. The
 text is written before the row, `text_twin` reports `written` or `skipped: <reason>`, and a
 failed text write records no row. A ledger (it declares `entry_prefix` or an augmentation, or it is
-a `kind: tracker` document with two or more `## F-3 — …` entry headings) and a collection
-index (`kind: collection`) keep the row only, and so does a document that code or a harness
+a `kind: tracker` document with two or more `## F-3 — …` entry headings), a collection
+index (`kind: collection`) and a document whose frontmatter does not parse are refused: no event
+is recorded, and the refusal says where to record it instead. A document that code or a harness
 reads by content (a file under a dot directory, a page of an mdBook, a root `CLAUDE.md` or
-`AGENTS.md`, a file that an `include_str!` names). A checkout that reads the derived index
+`AGENTS.md`, a file that an `include_str!` names) keeps the row only, with the skip in `text_twin`. A checkout that reads the derived index
 writes the event as text into any home document; the old catalog writes text only into a
 document with `single_writer: true`.
 

@@ -488,9 +488,14 @@ pub(crate) const TWIN_READ_BY_PROGRAM: &str =
 /// spec names tokens in its headings. The `single_writer` flag is not read: it is a writer's
 /// habit, and the rule does not depend on it.
 pub(crate) fn twin_home_refusal(doc: &str, kind: &str) -> Option<&'static str> {
-    if let Some(reason) = twin_kind_refusal(kind) {
-        return Some(reason);
-    }
+    twin_kind_refusal(kind).or_else(|| shared_document_refusal(doc))
+}
+
+/// `None` when the document with text `doc` holds one record or one subject; else the reason it is a
+/// shared document: `"not a single-writer document: frontmatter does not parse"`, `"… a ledger"` or
+/// `"… a collection index"`, judged in that order. The one predicate behind `twin_home_refusal`, the
+/// refusals of `event_create` and `doc(link)` and the cutover's exports (E7b-1 R1).
+pub(crate) fn shared_document_refusal(doc: &str) -> Option<&'static str> {
     let Ok((fm, _)) = frontmatter::parse(doc) else {
         return Some("not a single-writer document: frontmatter does not parse");
     };
@@ -518,6 +523,20 @@ pub(crate) fn twin_home_refusal(doc: &str, kind: &str) -> Option<&'static str> {
         return Some("not a single-writer document: a collection index");
     }
     None
+}
+
+/// The one-line refusal of `verb` (`event_create`, `doc(link)`) for the shared document `shown`
+/// (E7b-1 R2): what is not written, why (`reason`, verbatim), and where the record goes instead.
+/// `shown` is the document's backticked path or label, never an absolute path.
+pub(crate) fn refusal_on_shared(verb: &str, shown: &str, reason: &str) -> String {
+    let instead = if reason.ends_with("a ledger") {
+        "record it in an entry document of its own (in a box: codescout box <key> add)".to_string()
+    } else if reason.ends_with("a collection index") {
+        "record it in the entry it is about".to_string()
+    } else {
+        format!("fix the frontmatter of {shown} first")
+    };
+    format!("{verb}: {shown} is not written: {reason}; {instead}")
 }
 
 #[cfg(test)]
@@ -803,6 +822,55 @@ mod tests {
             twin_home_refusal("---\nkind: collection\ntitle: C\n---\n\n# C\n", "note"),
             Some("not a single-writer document: a collection index")
         );
+    }
+
+    /// E7b-1 R1: the document half of `twin_home_refusal` is one predicate.
+    #[test]
+    fn shared_document_refusal_gives_the_three_reasons_of_twin_home_refusal() {
+        for doc in [
+            "---\nentry_prefix: F\n---\n\n# L\n",
+            "---\nkind: collection\ntitle: C\n---\n\n# C\n",
+            "---\nsingle_writer: [true\n---\n\n# Doc\n",
+        ] {
+            let reason = shared_document_refusal(doc);
+            assert!(reason.is_some(), "{doc}");
+            assert_eq!(reason, twin_home_refusal(doc, "note"), "{doc}");
+        }
+        for doc in [
+            "---\nkind: entry\nentry_kind: finding\nstatus: open\n---\n\n# E\n",
+            "# Plain\n",
+        ] {
+            assert_eq!(shared_document_refusal(doc), None, "{doc}");
+            assert_eq!(twin_home_refusal(doc, "note"), None, "{doc}");
+        }
+    }
+
+    /// E7b-1 R2: what is not written, why verbatim, where instead; no absolute path.
+    #[test]
+    fn refusal_on_shared_names_the_document_the_reason_and_where_instead() {
+        let shown = "`docs/trackers/log.md`";
+        for (reason, instead) in [
+            (
+                "not a single-writer document: a ledger",
+                "record it in an entry document of its own",
+            ),
+            (
+                "not a single-writer document: a collection index",
+                "record it in the entry it is about",
+            ),
+            (
+                "not a single-writer document: frontmatter does not parse",
+                "fix the frontmatter of `docs/trackers/log.md` first",
+            ),
+        ] {
+            let line = refusal_on_shared("event_create", shown, reason);
+            assert!(line.starts_with("event_create: "), "{line}");
+            assert!(line.contains(shown), "{line}");
+            assert!(line.contains(reason), "{line}");
+            assert!(line.contains(instead), "{line}");
+            assert!(!line.contains("/home") && !line.starts_with('/'), "{line}");
+            assert!(!line.contains('\n'), "{line}");
+        }
     }
 
     /// A document whose frontmatter does not parse cannot be read for a home, so it is not one.

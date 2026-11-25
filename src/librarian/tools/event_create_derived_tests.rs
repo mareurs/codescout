@@ -456,36 +456,169 @@ async fn a_status_change_on_an_entry_is_refused() {
     assert_eq!(count(&wctx, "artifact_link"), 0);
 }
 
-/// R10: a note on a ledger records its row and leaves the file alone, with the ledger reason.
+/// E7b-1 R3: a note on a ledger (flagged or not) is refused before any write: the file keeps its
+/// bytes, no event row and no `artifact` row is made, and the refusal names the document and why.
 #[tokio::test]
-async fn a_note_on_a_flagged_ledger_records_the_row_and_skips_the_twin() {
+async fn a_note_on_a_ledger_is_refused_and_writes_nothing() {
     let (_tmp, root, ctx) = derived(&[(LEDGER, LEDGER_TEXT)]);
 
-    let out = event(&ctx, "log", note("ledger")).await.unwrap();
+    let msg = refusal(event(&ctx, "log", note("ledger")).await);
 
+    assert!(msg.contains(&format!("`{LEDGER}`")), "{msg}");
+    assert!(msg.contains("a ledger"), "{msg}");
+    assert!(msg.contains("codescout box <key> add"), "{msg}");
+    assert_eq!(read(&root.join(LEDGER)), LEDGER_TEXT);
+    assert_eq!(count(&ctx, "events"), 0);
+    assert_eq!(count(&ctx, "artifact"), 0, "no row was ensured");
+    assert_names_no_path(&[msg], &[&root]);
+}
+
+/// E7b-1 R3: the same for a collection index.
+#[tokio::test]
+async fn a_note_on_a_collection_index_is_refused_and_writes_nothing() {
+    const INDEX: &str = "docs/index.md";
+    const INDEX_TEXT: &str = "---\nkind: collection\ntitle: Index\n---\n\n# Index\n";
+    let (_tmp, root, ctx) = derived(&[(INDEX, INDEX_TEXT)]);
+
+    let msg = refusal(event(&ctx, "index", note("x")).await);
+
+    assert!(msg.contains(&format!("`{INDEX}`")), "{msg}");
+    assert!(msg.contains("a collection index"), "{msg}");
+    assert_eq!(read(&root.join(INDEX)), INDEX_TEXT);
+    assert_eq!(count(&ctx, "events"), 0);
+    assert_eq!(count(&ctx, "artifact"), 0, "no row was ensured");
+}
+
+/// E7b-1 R3: an `also_mutates` target the grammar cannot name (a hex id outside the key space)
+/// leaves the twin without a `mutates` line, so the event is refused and nothing is written.
+#[tokio::test]
+async fn a_note_whose_also_mutates_target_has_no_key_is_refused() {
+    let (_tmp, root) = opted_in(&[
+        (".codescout/key-space.toml", "exclude = [\"contrib\"]\n"),
+        ("contrib/vendor.md", "# Vendor\n"),
+        (NOTES, NOTES_TEXT),
+    ]);
+    let ctx = derived_ctx(plain(&root), &[]);
+    let vendor = index_row(&ctx.catalog.lock(), &root, "contrib/vendor.md");
+    let artifacts = count(&ctx, "artifact");
+    let mut ev = note("touches vendor");
+    ev["also_mutates"] = json!([vendor]);
+
+    let msg = refusal(event(&ctx, "notes", ev).await);
+
+    assert!(msg.contains("target not nameable: "), "{msg}");
+    assert!(msg.contains("outside the key space"), "{msg}");
+    assert!(msg.contains(&format!("`{NOTES}`")), "{msg}");
+    assert_eq!(read(&root.join(NOTES)), NOTES_TEXT);
+    assert_eq!(count(&ctx, "events"), 0);
+    assert_eq!(count(&ctx, "artifact"), artifacts, "no row was ensured");
+}
+
+/// E7b-1 R3: a document that cannot be read has no text to judge, so the note is refused.
+#[tokio::test]
+async fn a_note_on_an_unreadable_document_is_refused() {
+    // The index never lists a file the user cannot read or one that is not UTF-8, so the check
+    // that guards a race is called directly: a link to a file outside the checkout, which the read
+    // door refuses.
+    #[cfg(unix)]
+    {
+        let (_tmp, root, ctx) = derived(&[(NOTES, NOTES_TEXT)]);
+        let outside = tempfile::tempdir().unwrap();
+        let target = outside.path().join("outside.md");
+        std::fs::write(&target, NOTES_TEXT).unwrap();
+        std::fs::remove_file(root.join(NOTES)).unwrap();
+        std::os::unix::fs::symlink(&target, root.join(NOTES)).unwrap();
+
+        let err = super::event_create_derived::preflight_twin(
+            &ctx,
+            NOTES,
+            &root.join(NOTES),
+            "note",
+            &Ok(Vec::new()),
+        )
+        .expect_err("an unreadable document is refused");
+        let msg = format!("{err:#}");
+
+        assert!(msg.contains("document unreadable"), "{msg}");
+        assert!(msg.contains(&format!("`{NOTES}`")), "{msg}");
+        assert_names_no_path(&[msg], &[&root, outside.path()]);
+        // A kind with no twin is not asked.
+        super::event_create_derived::preflight_twin(
+            &ctx,
+            NOTES,
+            &root.join(NOTES),
+            "status_change",
+            &Ok(Vec::new()),
+        )
+        .unwrap();
+    }
+}
+
+/// Review Focus 1: a `status_change` has no text twin, so a ledger still takes its field.
+#[tokio::test]
+async fn a_status_change_on_a_ledger_still_writes_its_field() {
+    let (_tmp, root, ctx) = derived(&[(LEDGER, LEDGER_TEXT)]);
+
+    let out = event(
+        &ctx,
+        "log",
+        json!({"kind": "status_change", "payload": {"to": "paused"}}),
+    )
+    .await
+    .unwrap();
+
+    assert!(read(&root.join(LEDGER)).contains("status: paused"));
     assert_eq!(
         out["text_twin"],
-        json!("skipped: not a single-writer document: a ledger"),
+        json!("skipped: kind has no text twin"),
         "{out}"
     );
-    assert_eq!(
-        event_row(&ctx, out["event_id"].as_str().unwrap()),
-        Some((id_at(&root, LEDGER), "note".to_string()))
-    );
-    assert_eq!(read(&root.join(LEDGER)), LEDGER_TEXT);
+    assert_eq!(count(&ctx, "events"), 1);
+}
 
-    // R10's residual: a row-only event is not in the file's sections, so the derived `event_list`,
-    // which reads them, does not list it.
-    let listed = Artifact
-        .call(&ctx, json!({"action": "event_list", "id": "log"}))
-        .await
-        .unwrap();
+/// Review Focus 2: a ledger that code also reads is skipped with the O2 reason (O2 runs first),
+/// and its row is written.
+#[tokio::test]
+async fn a_note_on_a_ledger_that_code_reads_is_skipped_not_refused() {
+    const REL: &str = ".codescout/log.md";
+    let (_tmp, root, ctx) = derived(&[(REL, LEDGER_TEXT)]);
+    let key = crate::librarian::identity::key::key_of(REL).unwrap();
+
+    let out = event(&ctx, key.as_str(), note("x")).await.unwrap();
+
+    let twin = out["text_twin"].as_str().unwrap();
     assert!(
-        !listed
-            .to_string()
-            .contains(out["event_id"].as_str().unwrap()),
-        "{listed}"
+        twin.starts_with("skipped: ")
+            && twin.contains(crate::librarian::catalog::event_text::TWIN_READ_BY_PROGRAM),
+        "{out}"
     );
+    assert_eq!(read(&root.join(REL)), LEDGER_TEXT);
+    assert_eq!(count(&ctx, "events"), 1);
+}
+
+/// Review Focus 3: a refused note in a linked worktree, for a document the main checkout has a row
+/// for, forks nothing: no shadow row, no `worktree_fork` event, no file change.
+#[tokio::test]
+async fn a_refused_note_in_a_linked_worktree_forks_nothing() {
+    let (_wtmp, main, wt, project) = linked_worktree(&[(LEDGER, LEDGER_TEXT)]);
+    let main_row = artifact::TestArtifactRowBuilder::new(&id_at(&main, LEDGER))
+        .with_abs_path(main.join(LEDGER))
+        .build();
+    let wctx = derived_ctx(project, std::slice::from_ref(&main_row));
+    let snapshot = catalog_snapshot(&wctx, &main);
+
+    let msg = refusal(event(&wctx, "log", note("x")).await);
+
+    assert!(msg.contains("a ledger"), "{msg}");
+    assert_eq!(read(&wt.join(LEDGER)), LEDGER_TEXT);
+    assert_eq!(read(&main.join(LEDGER)), LEDGER_TEXT);
+    assert_eq!(
+        catalog_snapshot(&wctx, &main),
+        snapshot,
+        "no shadow, no worktree_fork event, no worktree_of link"
+    );
+    assert_eq!(count(&wctx, "events"), 0);
+    assert_eq!(count(&wctx, "artifact_link"), 0);
 }
 
 /// O2: a note on a document that code or a harness reads by its content (a dot directory, a root
@@ -760,40 +893,6 @@ async fn a_failed_row_write_restores_every_file_written() {
         );
     }
     assert_eq!(count(&ctx, "events"), 0);
-}
-
-/// A `mutates` target outside the key space is a hex id only the old catalog holds: the edge keeps
-/// that id, the twin is skipped with the old arm's reason, and the event is recorded on the derived
-/// arm (the document, which had no row, gets one).
-#[tokio::test]
-async fn a_mutates_target_outside_the_key_space_skips_the_twin_and_keeps_the_row_on_the_derived_arm(
-) {
-    let (_tmp, root) = opted_in(&[
-        (".codescout/key-space.toml", "exclude = [\"contrib\"]\n"),
-        ("contrib/vendor.md", "# Vendor\n"),
-        (NOTES, NOTES_TEXT),
-    ]);
-    let ctx = derived_ctx(plain(&root), &[]);
-    let vendor = index_row(&ctx.catalog.lock(), &root, "contrib/vendor.md");
-    let mut ev = note("touches vendor");
-    ev["also_mutates"] = json!([vendor]);
-
-    let out = event(&ctx, "notes", ev).await.unwrap();
-
-    let twin = out["text_twin"].as_str().unwrap();
-    assert!(
-        twin.starts_with("skipped: target not nameable: ")
-            && twin.contains("outside the key space"),
-        "{out}"
-    );
-    let event_id = out["event_id"].as_str().unwrap();
-    assert_eq!(mutates_of(&ctx, event_id), vec![vendor]);
-    assert_eq!(
-        event_row(&ctx, event_id).unwrap().0,
-        id_at(&root, NOTES),
-        "the document got its row on the derived arm"
-    );
-    assert_eq!(read(&root.join(NOTES)), NOTES_TEXT);
 }
 
 /// The goal tracker's auto-close note of `augment` (`augment.rs`, a hex id) is recorded through
