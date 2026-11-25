@@ -778,7 +778,11 @@ async fn deliver(
             for why in &stale {
                 r.reason.push_str(&format!("; {why}"));
             }
-            r
+            // A promotion to a file has written nothing; one to a box has filed its target entry.
+            match &placed {
+                Placed::Entry { .. } => Stop::Failed(r),
+                Placed::File(_) => Stop::Refused(r),
+            }
         })?;
     let committed = match &placed {
         Placed::Entry { rel, .. } => committed_paths(root, &moved, parent_of(rel)),
@@ -1614,6 +1618,29 @@ mod tests {
         );
     }
 
+    // mutation: exit 1 for every failed close (a promotion to a file has written nothing).
+    #[tokio::test]
+    async fn a_failed_close_of_a_promotion_to_a_file_is_refused_with_exit_2() {
+        let r = boxes();
+        r.write("docs/lessons.md", "# Lessons\n");
+        let before = text_of(&r, SRC);
+        let mut door = PromoteDoor::new(&r);
+        door.fail_update = true;
+        let out = run(
+            &door,
+            "s",
+            &["cache", "--to-file", "docs/lessons.md"],
+            "",
+            false,
+        )
+        .await;
+        assert_eq!(out.code, 2, "nothing was written: {out:?}");
+        assert!(out.stdout.starts_with("NOT DONE — "), "{out:?}");
+        assert!(out.stdout.contains("locked"), "{out:?}");
+        assert_eq!(text_of(&r, SRC), before);
+        assert_eq!(text_of(&r, "docs/lessons.md"), "# Lessons\n");
+    }
+
     #[tokio::test]
     async fn promote_to_a_missing_file_is_refused() {
         let r = boxes();
@@ -1827,7 +1854,10 @@ mod tests {
         let mut door = PromoteDoor::new(&r);
         door.fail_update = true;
         let out = run(&door, "s", &["cache", "--to", "t"], "", false).await;
-        assert_eq!(out.code, 2, "{out:?}");
+        assert_eq!(
+            out.code, 1,
+            "the target is filed, so it failed after writing: {out:?}"
+        );
         assert_eq!(text_of(&r, SRC), before, "the source is unchanged");
         assert!(
             out.stdout.contains("2026-11-22-cache-policy"),
@@ -1908,7 +1938,7 @@ mod tests {
         let mut bad = PromoteDoor::new(&r);
         bad.fail_update = true;
         let out = run(&bad, "s", &["cache", "--to", "t"], "", false).await;
-        assert_eq!(out.code, 2, "{out:?}");
+        assert_eq!(out.code, 1, "the target is filed: {out:?}");
         // The same call again meets the orphan's title.
         let good = PromoteDoor::new(&r);
         let out = run(&good, "s", &["cache", "--to", "t"], "", false).await;
@@ -2694,7 +2724,7 @@ mod tests {
         let mut bad = PromoteDoor::new(&r);
         bad.fail_update = true;
         let out = run(&bad, "s", &["cache", "--to", "t"], "", false).await;
-        assert_eq!(out.code, 2, "{out:?}");
+        assert_eq!(out.code, 1, "the target is filed: {out:?}");
         assert!(
             out.stdout.contains(&format!(
                 "the files of {SRC_KEY} moved to {T_DIR}/files/{NEW_KEY}/"
