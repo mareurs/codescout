@@ -201,7 +201,7 @@ first-class citizens in the defect taxonomy here.
 | What defect classes exist? | `docs/trackers/issue-clusters.md` (via `doc(get)`) |
 | Fresh machine / big pull | `docs/conventions/cross-machine-catalog-resume.md` |
 | This guide's origin and the honest system critique | `docs/trackers/2026-09-01-fable-system-review.md` |
-| The improvement backlog that critique feeds | `docs/trackers/system-retrospective-improvements.md` |
+| The improvement backlog that critique feeds | the box `system-retrospective-improvements` (`codescout box system-retrospective-improvements`) |
 
 ## FAQ
 
