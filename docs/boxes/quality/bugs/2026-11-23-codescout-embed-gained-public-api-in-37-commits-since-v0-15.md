@@ -31,8 +31,8 @@ error[E0425]: cannot find value `CONNECT_FAILED_MARKER` in crate `codescout_embe
 
 **Evidence:** `cargo search codescout` lists `codescout-embed = "0.2.0"`. The registry source `~/.cargo/registry/src/*/codescout-embed-0.2.0/src/` has no `ceiling.rs`; the in-tree `crates/codescout-embed/src/` has it.
 
-**Fix:** not started. Bump `codescout-embed` (0.2.0 to 0.2.1 if the change is only additive, else 0.3.0) and the requirement in `Cargo.toml:68`, and publish it first at the next release. A durable guard: a release-time check that builds the packaged `codescout` against the published `codescout-embed`, or a test that fails when `crates/codescout-embed` changed since the last tag while its version did not.
+**Fix:** the bump is done in `3b53ed2e6` (2026-11-25): `codescout-embed` 0.2.1 and `Cargo.toml:68` requires 0.2.1. Checked first: from `v0.15.0` to HEAD the crate removed no public item (`git diff` shows one `-pub` line, `pub use embedder::{Embedder, Embedding}`, which is re-exported again with four more names), so the change is additive. Still open: the durable guard below, and publishing, which stays a release action. Original plan: bump `codescout-embed` (0.2.0 to 0.2.1 if the change is only additive, else 0.3.0) and the requirement in `Cargo.toml:68`, and publish it first at the next release. A durable guard: a release-time check that builds the packaged `codescout` against the published `codescout-embed`, or a test that fails when `crates/codescout-embed` changed since the last tag while its version did not.
 
-**Tests added:** none yet.
+**Tests added:** none yet; no guard exists.
 
-**Resume:** decide with the operator whether the 37 commits are additive only, then bump; publishing stays a release action for the operator.
+**Resume:** the operator publishes `codescout-embed` 0.2.1 first at the next release (`docs/RELEASE.md:57`). Then build the guard, or close the bug as mitigated.
