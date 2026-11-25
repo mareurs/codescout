@@ -4,15 +4,14 @@
 //! ## Why this lives in `tests/` and not beside the code
 //!
 //! The hook lives in a process-wide slot (`util::librarian_sync::HOOK`), last-writer-wins
-//! for the reason `librarian_guard::ORACLE` documents. In the unit-test binary that slot
+//! (a test binary builds many servers, each installing its own). In the unit-test binary that slot
 //! is contested: server-building test helpers construct a librarian runtime, which
 //! installs the real syncer and would replace a test's recorder mid-run. A test asserting
 //! "my hook was called" would then fail depending on scheduling.
 //!
-//! `librarian_guard` has the identical exposure and resolves it by never testing the
-//! global path — its own tests pass an oracle explicitly. That leaves the wiring itself
-//! unproven, which is exactly the shape `bug-fix-session-log:W-73` warns about: a
-//! guard that is written, tested, and never called reads as fully covered.
+//! A unit test of the hook object alone leaves the wiring itself unproven, which is
+//! exactly the shape `bug-fix-session-log:W-73` warns about: a hook that is written,
+//! tested, and never called reads as fully covered.
 //!
 //! An integration test is its own binary, so nothing else installs here. That makes the
 //! global path testable without a race, and without weakening the assertion to tolerate

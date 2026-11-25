@@ -239,9 +239,9 @@ mod tests {
         )
     }
 
-    /// Proposition: `expects_augmentation: true` is not a refusal reason. A document that
-    /// carries it and declares no `entry_prefix` is writable by every access. Fails if the
-    /// guard reads an augmentation marker again.
+    /// Proposition: an `expects_augmentation: true` marker alone does not make a document
+    /// refused. A document that carries it and declares no `entry_prefix` is writable by
+    /// every access. Fails if the guard starts reading that marker.
     #[test]
     fn a_document_with_expects_augmentation_and_no_entry_prefix_is_writable() {
         let text = "---\nkind: tracker\nstatus: active\nexpects_augmentation: true\n---\n\n# T\n";

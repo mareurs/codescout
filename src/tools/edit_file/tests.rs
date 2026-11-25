@@ -2915,27 +2915,22 @@ async fn librarian_guard_fires_on_every_edit_file_write_path() {
 /// "mutate once per guarded SITE, not once per feature" is a rule.
 /// `docs/issues/2026-09-03-markdown-grammar-librarian-guard-has-zero-test-coverage.md`
 ///
-/// **The two sites are asymmetric BY DESIGN, so the sibling's table cannot be re-pointed
-/// here.** The raw-text route always passes `Access::FrontmatterWrite` — "the conservative
-/// value, not a claim" — because an `old_string` may match inside the frontmatter block, so
-/// it cannot bound its own extent. The markdown-grammar route CAN bound it: it passes
-/// `FrontmatterWrite` only when the caller sent a `frontmatter` param, and `BodyWrite`
-/// otherwise. A test asserting "a heading edit on a stamped artifact is refused" would
-/// encode the OPPOSITE of the 2026-09-01 narrowing, and would pass today only because the
-/// guard is missing from this path — a wrong test that a red-green cycle would confirm.
+/// The two sites differ in the `Access` they pass: the raw-text route always passes
+/// `Access::FrontmatterWrite` (an `old_string` may match inside the frontmatter block), the
+/// markdown-grammar route passes it only when the caller sent a `frontmatter` param. The
+/// guard refuses a declared `entry_prefix` on every access, so the table's refusing rows are
+/// ledgers, and a stamped `id:` is a control that must pass on both accesses.
 ///
-/// **The two `stamped` + body-write rows are the load-bearing ones, and they fail in the
-/// opposite direction from every other row.** Delete them and what remains is satisfied by
-/// a guard that refuses everything — precisely the behaviour the narrowing removed. They
-/// are the only rows that discriminate a correct guard from a maximally conservative one.
+/// **The `stamped` rows are the discriminators**: delete them and what remains is satisfied
+/// by a guard that refuses everything. They are the only rows that tell a guard keyed on
+/// `entry_prefix` from one that also reads the stamp.
 ///
 /// The `assert_ne!` on the allowed rows is not decoration: without it an allowed row is
 /// satisfied by a write that silently did nothing, so the row would keep passing if the
 /// route stopped applying edits at all.
 #[tokio::test]
 async fn librarian_guard_fires_on_the_markdown_grammar_write_route() {
-    // One property each, and none implies another (see `Access`'s table).
-    // `id:` alone is STAMPED. `entry_prefix:` alone is a LEDGER — it carries no id,
+    // `id:` alone is STAMPED and is not refused. `entry_prefix:` alone is a LEDGER — it carries no id,
     // because the catalog derives one from the path. Neither key is PLAIN.
     const STAMPED: &str = "---\nid: abc513d3ee0f0b50\nkind: tracker\n---\n\n## S\n\nalpha\n";
     const LEDGER: &str = "---\nentry_prefix: T\nkind: tracker\n---\n\n## S\n\nalpha\n";
