@@ -2239,7 +2239,9 @@ mod tests {
             "`git add -A -- <paths>` names its paths",
             // A batched box commits at a flush, and a linked worktree needs `--project`.
             "run `codescout box flush` before you reply",
-            "`--project <main>` right after `box`",
+            // A linked worktree writes in place; only a refusal sends the write to main.
+            "Write in the current checkout.",
+            "Only when the box refuses a linked worktree, put `--project <main>` right after `box`",
             "A verb that prints a git line commits nothing: run that line.",
             "Touch no code.",
             "At most three lines: the keys filed, the paths committed, anything you refused.",
