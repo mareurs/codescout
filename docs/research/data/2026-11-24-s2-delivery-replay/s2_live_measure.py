@@ -1,17 +1,22 @@
 """S2 live measure: what the `anchored-entries` engine delivered, by (session, agent) pair.
 
-Run: python3 -I s2_live_measure.py <repo root> [--since 'YYYY-MM-DD[ HH:MM]'] [--sha SHA ...]
+Run: python3 -I s2_live_measure.py <repo root> [--since 'YYYY-MM-DD[ HH:MM]'] [--sha SHA ...] [--clean-only]
 
 Reads <root>/.codescout/usage.db (`tool_calls`) and the entry files of
 <root>/docs/trackers/{ledgers,streams,temp}/<box>/*.md (an `archive/` folder left out).
 
-Only the rows of a binary that has the engine count: `codescout_dirty` is 0 or null, and the
-history of `codescout_sha` holds 5d471e3cb (`git merge-base --is-ancestor`) or, because the
-branch is rebased, a commit with its patch-id 7cf5d66149d0. `--sha` (repeatable, prefix match)
-accepts a binary that fails that check. The script prints how many rows and pairs it left out,
-and why. Day 0 of the window is the restart of the first clean binary with the engine: pass it
-with --since (UTC, as `called_at`). Without --since the window starts at the first counted row
-with a delivery, which is at or after that restart.
+Only the rows of a binary that has the engine count: the history of `codescout_sha` holds
+5d471e3cb (`git merge-base --is-ancestor`) or, because the branch is rebased, a commit with its
+patch-id 7cf5d66149d0. A dirty build (`codescout_dirty` set) counts too: the shared checkout always
+holds a peer's uncommitted files, so a rule that left every dirty build out counted 8 deliveries
+in 0.7 days of 3,300 rows (2026-11-25). The script prints how many counted rows came from a dirty
+build; `--clean-only` leaves them out. `--sha` (repeatable, prefix match) accepts a binary that
+fails the engine check. The script prints how many rows and pairs it left out, and why. Day 0 of
+the window is the restart of the first binary with the engine: pass it with --since (UTC, as
+`called_at`). Without --since the window starts at the first counted row with a delivery.
+A row whose `project_root` is another project, or a worktree that is gone, is left out. A row of a
+linked worktree of this repository counts, and its edits are judged against the entry files of
+that worktree (its branch's entries), as the engine reads them.
 
 A delivery is a record of `deliveries_json` with engine `anchored-entries`. Its `ledger_keys`
 hold one `anchored:<box>/<key>` per entry shown, and its `blocks` hold the bytes of the one
@@ -141,8 +146,8 @@ def has_engine(root, sha):
 class Binaries:
     """Classifies the binary of a row: None when it counts, else the reason it is left out."""
 
-    def __init__(self, root, allow):
-        self.root, self.allow, self.cache = root, allow, {}
+    def __init__(self, root, allow, clean_only=False):
+        self.root, self.allow, self.clean_only, self.cache = root, allow, clean_only, {}
 
     def reason(self, sha, dirty):
         k = (sha, dirty)
@@ -155,7 +160,7 @@ class Binaries:
             return None
         if not sha or sha == "unknown":
             return "no sha"
-        if dirty:
+        if dirty and self.clean_only:
             return "dirty build"
         if git(self.root, "cat-file", "-e", f"{sha}^{{commit}}").returncode != 0:
             return "sha not in this clone"
@@ -186,6 +191,8 @@ def main():
         i = args.index("--since")
         since = parse_since(args[i + 1])
         del args[i:i + 2]
+    clean_only = "--clean-only" in args
+    args = [a for a in args if a != "--clean-only"]
     while "--sha" in args:
         i = args.index("--sha")
         allow += [a for a in args[i + 1].split(",") if a]
@@ -201,7 +208,12 @@ def main():
     if not has_rows:
         print(f"no tool calls in {path}")
         return 0
-    binaries = Binaries(root, allow)
+    binaries = Binaries(root, allow, clean_only)
+    # The roots of this repository: the checkout and its linked worktrees. The engine reads the box
+    # files of the call's own root, so a row is judged against the entries of that root.
+    listed = git(root, "worktree", "list", "--porcelain").stdout.decode().splitlines()
+    roots = {root} | {pathlib.Path(ln[len("worktree "):]).resolve()
+                      for ln in listed if ln.startswith("worktree ")}
 
     if since is None:
         # The first COUNTED row with a delivery: a dirty or pre-engine build does not set it.
@@ -233,15 +245,23 @@ def main():
     rows_out = collections.Counter()
     pairs_all = set()
     n_deliveries = 0
+    counted = counted_dirty = 0
     last_at = since
     for cid, sid, aid, tool, outcome, inp, proot, dj, at, sha, dirty in rows:
         pair = (sid, aid)
         pairs_all.add(pair)
         r = binaries.reason(sha, dirty)
+        if r is None and proot:
+            # A root of this repository that is gone cannot be judged; another project is no part of
+            # this rule.
+            home = pathlib.Path(proot).resolve()
+            r = None if home in roots and home.is_dir() else "another or gone project root"
         if r is not None:
             rows_out[r] += 1
             continue
         last_at = at
+        counted += 1
+        counted_dirty += bool(dirty)
         try:
             j = json.loads(inp or "{}")
         except Exception:
@@ -275,20 +295,24 @@ def main():
     print(f"window {since}..{last_at[:19]} ({days:.1f} days"
           f"{'' if days >= 7 else ', UNDER 7 days: no ruling'}); pairs {n}; deliveries {n_deliveries}")
     print(left)
+    print(f"counted: {counted} rows, {counted_dirty} from a dirty build "
+          f"({'left out by --clean-only' if clean_only else 'counted; --clean-only leaves them out'})")
 
     # (a) combinations at an edit
-    entries = load_entries(root)
-    by_path = collections.defaultdict(set)
-    for k, paths in entries.items():
-        for p in paths:
-            by_path[p].add(k)
+    by_root = {}  # root -> {path: {(box, key)}}, the anchors of that root's entry files today
     combos = before = 0
     for pair, calls in pairs.items():
         first_edit = {}
         for cid, tool, outcome, j, proot in calls:
             if tool in EDIT and outcome == "success":
+                home = pathlib.Path(proot).resolve() if proot else root
+                if home not in by_root:
+                    by_root[home] = collections.defaultdict(set)
+                    for k, paths in load_entries(home).items():
+                        for p in paths:
+                            by_root[home][p].add(k)
                 p = rel_path(j.get("path"), proot, root)
-                for k in by_path.get(p, ()):
+                for k in by_root[home].get(p, ()):
                     first_edit.setdefault(k, cid)
         for k, eid in first_edit.items():
             combos += 1
