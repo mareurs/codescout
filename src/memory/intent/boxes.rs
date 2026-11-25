@@ -2920,7 +2920,7 @@ mod tests {
     fn let_findings_share_anchors(fx: &Fixture, key: &str) {
         std::fs::write(
             format!("{}/readme.md", box_dir(fx, key)),
-            "---\nkind: collection\ntitle: Box notes\nentry_kinds: [finding, note]\n\
+            "---\nkind: collection\ntitle: Box notes\nlifetime: ledger\nentry_kinds: [finding, note]\n\
          anchored_kinds: [finding]\n\
          statuses: {open: open, parked: blocked, done: terminal, dropped: terminal}\n\
          initial_status: open\nshared_anchor_kinds: [finding]\n---\nA box.\n",

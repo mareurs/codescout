@@ -1856,7 +1856,7 @@ mod tests {
     #[tokio::test]
     async fn a_move_rewrites_the_citations_of_a_committed_entry_file_and_no_local_one() {
         let (tmp, ctx) = cleared_fixture().await;
-        let box_dir = "docs/trackers/ledgers/bugs";
+        let box_dir = "docs/boxes/bugs/bugs";
         let notes = format!("{box_dir}/files/2026-01-01-k/notes.md");
         let local = format!("{box_dir}/.hidden/2026-01-01-k/local.md");
         write_citer(&tmp, &notes, "See [[2026-09-13-example-bug]].\n");

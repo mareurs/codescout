@@ -125,8 +125,8 @@ pub(super) fn require_top_level(project_root: &Path, git_for: GitFor) -> anyhow:
 }
 
 /// The repo-relative paths git lists: tracked or untracked, not ignored, sorted and without
-/// duplicates (git lists a path with a merge conflict once per stage), entry files of a box
-/// included.
+/// duplicates (git lists a path with a merge conflict once per stage), entry files of a
+/// collection included.
 fn listed_paths(project_root: &Path, git_for: GitFor) -> anyhow::Result<Vec<String>> {
     let mut cmd = git_for(project_root);
     cmd.args([
@@ -180,7 +180,7 @@ fn list_checkout_paths_with(root: &Path, git_for: GitFor) -> anyhow::Result<Vec<
     list_paths(root, git_for)
 }
 
-/// [`list_checkout_paths`] with the entry files of a box: the files that can cite a key, where
+/// [`list_checkout_paths`] with the entry files of a collection: the files that can cite a key, where
 /// `list_checkout_paths` gives the documents that can hold one.
 pub(crate) fn list_checkout_paths_and_entry_files(root: &Path) -> anyhow::Result<Vec<String>> {
     require_top_level(root, &git)?;

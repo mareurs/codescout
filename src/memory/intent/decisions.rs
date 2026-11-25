@@ -1941,12 +1941,12 @@ mod tests {
     fn law_box(c: &Checkout) -> (String, String) {
         put(
             &c.root,
-            "docs/trackers/ledgers/l/readme.md",
-            "---\nkind: collection\ntitle: L\nentry_kinds: [law, note]\nanchored_kinds: [law]\n\
+            "docs/boxes/l/l/readme.md",
+            "---\nkind: collection\ntitle: L\nlifetime: ledger\nentry_kinds: [law, note]\nanchored_kinds: [law]\n\
              statuses: {open: open, done: terminal, dropped: terminal}\ninitial_status: open\n---\n\
              A box.\n",
         );
-        let law = "docs/trackers/ledgers/l/2026-11-01-never.md";
+        let law = "docs/boxes/l/l/2026-11-01-never.md";
         put(
             &c.root,
             law,
@@ -1957,7 +1957,7 @@ mod tests {
                 anchor_line(ALPHA_TARGET, LIB_RS)
             ),
         );
-        let note = "docs/trackers/ledgers/l/2026-11-01-aside.md";
+        let note = "docs/boxes/l/l/2026-11-01-aside.md";
         put(
             &c.root,
             note,
@@ -2047,7 +2047,7 @@ mod tests {
         let c = checkout();
         put(
             &c.root,
-            "docs/trackers/ledgers/a/2026-11-01-seen.md",
+            "docs/boxes/a/a/2026-11-01-seen.md",
             "---\nentry_kind: finding\ntitle: Seen\nstatus: open\nstatus_since: 2026-11-01\n\
              created: 2026-11-01\nlog:\n  - \"2026-11-01 open created me\"\n---\nSeen.\n",
         );

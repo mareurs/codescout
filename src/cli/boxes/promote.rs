@@ -2818,14 +2818,14 @@ mod tests {
     async fn promote_into_a_box_that_splits_the_body_commits_every_part() {
         let r = boxes();
         r.write(
-            "docs/trackers/ledgers/c/readme.md",
-            "---\ntitle: c\nentry_kinds: [lesson]\nstatuses: {open: open, done: terminal}\ninitial_status: open\nentry_cap: 200\n---\nThe readme body.\n",
+            "docs/boxes/c/c/readme.md",
+            "---\ntitle: c\nlifetime: ledger\nentry_kinds: [lesson]\nstatuses: {open: open, done: terminal}\ninitial_status: open\nentry_cap: 200\n---\nThe readme body.\n",
         );
         r.write(
             SRC,
             "---\nentry_kind: finding\ntitle: Cache policy\nstatus: open\nstatus_since: 2026-11-05\ncreated: 2026-11-05\n---\nCache everything.\n\n## Part one\n\nThe first part says a little more and more again, to have a length over the cap.\n\n## Part two\n\nThe second part says a little more and more again, to have a length over the cap.\n",
         );
-        let c_dir = "docs/trackers/ledgers/c";
+        let c_dir = "docs/boxes/c/c";
         let door = PromoteDoor::new(&r);
         let out = run(&door, "s", &["cache", "--to", "c"], "", false).await;
         assert_eq!(out.code, 0, "{out:?}");
