@@ -3799,7 +3799,7 @@ mod tests {
         let v: Value = serde_json::from_str(&out.stdout).unwrap();
         assert_eq!(
             v["attached"],
-            json!([{"path": file, "hidden": false, "unchanged": false}]),
+            json!([{"path": file, "state": "committed", "unchanged": false}]),
             "{v}"
         );
     }

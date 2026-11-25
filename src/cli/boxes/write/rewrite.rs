@@ -2223,7 +2223,7 @@ mod tests {
         assert_eq!(v["key"], json!(CACHE_KEY), "{v}");
         assert_eq!(
             v["attached"],
-            json!([{"path": b, "hidden": false, "unchanged": false}])
+            json!([{"path": b, "state": "committed", "unchanged": false}])
         );
         assert!(v["files_commit"].as_str().unwrap().contains(&b), "{v}");
     }

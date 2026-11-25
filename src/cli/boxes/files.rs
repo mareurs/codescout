@@ -255,14 +255,17 @@ fn plan_attach<'a>(
             continue;
         }
         let dest = root.join(&rel);
-        let other = || Refusal {
+        let other = || {
+            Refusal {
             reason: format!(
                 "{rel} exists and holds other bytes than {}; nothing is copied",
                 src.display()
             ),
             hint: Some(format!(
-                "move {rel} away, or attach the file under another name"
+                "to replace it, run rm -- {} and attach again; or attach the file under another name",
+                super::promote::quoted(&rel)
             )),
+        }
         };
         let unchanged = match std::fs::symlink_metadata(&dest) {
             Err(e) if e.kind() == std::io::ErrorKind::NotFound => false,
@@ -904,7 +907,10 @@ impl AttachStep {
             json!(self
                 .attached
                 .iter()
-                .map(|a| json!({"path": a.rel, "hidden": a.hidden, "unchanged": a.unchanged}))
+                .map(|a| {
+                    let state = if a.hidden { "hidden" } else { "committed" };
+                    json!({"path": a.rel, "state": state, "unchanged": a.unchanged})
+                })
                 .collect::<Vec<_>>()),
         );
         let committed = self.committed();
@@ -1367,6 +1373,36 @@ mod tests {
         assert!(step.failed.is_some() && !step.wrote);
     }
 
+    // mutation: the attach answer names the state with a `hidden` bool, unlike `show`.
+    #[test]
+    fn the_attach_answer_names_each_file_by_the_state_show_uses() {
+        let step = AttachStep {
+            attached: vec![
+                Attached {
+                    rel: "d/.hidden/e/b.pdf".into(),
+                    hidden: true,
+                    unchanged: true,
+                },
+                Attached {
+                    rel: "d/files/e/a.py".into(),
+                    hidden: false,
+                    unchanged: false,
+                },
+            ],
+            gitignore: false,
+            failed: None,
+            wrote: false,
+        };
+        let (_, fields) = step.answer("k", "e", false);
+        assert_eq!(
+            fields["attached"],
+            json!([
+                {"path": "d/.hidden/e/b.pdf", "state": "hidden", "unchanged": true},
+                {"path": "d/files/e/a.py", "state": "committed", "unchanged": false},
+            ])
+        );
+    }
+
     #[test]
     fn attach_of_other_bytes_to_an_existing_name_is_refused_and_copies_nothing() {
         let (_s, src) = sources(&[("first.txt", "1"), ("a.pdf", "new")]);
@@ -1387,6 +1423,15 @@ mod tests {
             "the first source is not copied either"
         );
         assert_eq!(std::fs::read_to_string(&held).unwrap(), "old");
+        // The way to replace it is one command, then the same attach.
+        assert_eq!(
+            why.hint.as_deref(),
+            Some(&*format!(
+                "to replace it, run rm -- {DIR}/files/e/a.pdf and attach again; or attach the file \
+                 under another name"
+            )),
+            "{why:?}"
+        );
     }
 
     #[test]
