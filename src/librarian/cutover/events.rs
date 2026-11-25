@@ -23,7 +23,7 @@ use crate::librarian::cutover::plan::{Class, Item, RewriteAdded, Status};
 const REASON_NO_HOME_YET: &str = "no committed home yet";
 /// The start of the reason of an `unrecoverable` row: its document is no home, and no later step
 /// gives the fact one.
-const REASON_NO_HOME: &str = "no committed home";
+pub(super) const REASON_NO_HOME: &str = "no committed home";
 const REASON_CARRIED: &str = "carried by its note event";
 const REASON_HELD: &str = "the text already holds it";
 const REASON_WRITTEN: &str = "section written";

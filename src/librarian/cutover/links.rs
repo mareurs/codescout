@@ -6,10 +6,9 @@
 use crate::librarian::catalog::event_text::shared_document_refusal;
 use crate::librarian::catalog::link_text::{label_for_rel, splice_relation};
 use crate::librarian::cutover::entries::item;
+use crate::librarian::cutover::events::REASON_NO_HOME;
 use crate::librarian::cutover::plan::{Class, Item, Status};
 
-/// The start of the reason of a link whose document is shared; the same words as the events' (E7b-1 R7).
-const REASON_NO_HOME: &str = "no committed home";
 const REASON_NO_LABEL: &str = "the rel gives no relation label";
 const REASON_NO_FORM: &str = "the target has no name in the key space";
 const REASON_HELD: &str = "the text already holds it";
@@ -26,8 +25,7 @@ const REASON_WRITTEN: &str = "relation line written";
 /// as it was. Otherwise a link is:
 /// - `already_exported` when the identical line is already under `## Relations`;
 /// - `unrecoverable` when its `rel` gives no label (a digit or another character), when its
-///   destination has no form, or when `splice_relation` refuses (an unclosed code fence, malformed
-///   frontmatter); the error text carries no path, and the text stays as it was;
+///   destination has no form, or when `splice_relation` refuses (an unclosed code fence); the error text carries no path, and the text stays as it was;
 /// - `moved` otherwise.
 pub fn export_links(
     rel_path: &str,
@@ -205,7 +203,7 @@ mod tests {
 
     #[test]
     fn a_link_on_an_unflagged_document_is_exported() {
-        // A relation goes into any document (`doc(link)` writes into any source): no flag is read.
+        // No flag is read; a document that is not shared takes the line.
         for text in ["# Doc\n", "---\ntitle: x\n---\n\n# Doc\n"] {
             let (out, items) = export_links(REL, text, &[link("depends_on", Some("[[t]]"))]);
             assert!(out.contains("**Depends on:** [[t]]"), "{out}");

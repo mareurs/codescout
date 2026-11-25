@@ -145,8 +145,9 @@ pub(crate) fn peek_write_target(cat: &Catalog, ctx: &ToolContext, id: &str) -> R
 
 /// Where a write to `id` lands, without forking: the id of the row and, when that row does not exist
 /// yet (a main-checkout artifact not yet forked into this worktree session), the path of the
-/// worktree's copy the fork will give it. `(id, None)` when the row exists, outside a worktree
-/// session and for an unknown id.
+/// worktree's copy the fork will give it. `(shadow_id, None)` when the shadow exists,
+/// `(id, Some(shadow_path))` when no shadow exists yet, and `(id, None)` outside a worktree
+/// session or for a row that is not in the main checkout.
 pub(crate) fn write_landing(
     cat: &Catalog,
     ctx: &ToolContext,

@@ -612,9 +612,12 @@ async fn apply(ctx: &ToolContext, a: Args) -> Result<Value> {
 
         // D11 — emit gate_check note event after the catalog lock is
         // released. Best-effort: if event emission fails, the augment
-        // itself still succeeded.
+        // itself still succeeded. A refused note (a goal tracker that declares
+        // `expects_augmentation` is a ledger, which takes no event section) is
+        // reported in the answer as `gate_check`, not dropped.
+        let mut not_recorded: Option<String> = None;
         if let Some(payload) = gate_check_evidence {
-            let _ = crate::librarian::tools::event_create::call(
+            if let Err(e) = crate::librarian::tools::event_create::call(
                 ctx,
                 json!({
                     "artifact_id": &a.id,
@@ -622,10 +625,23 @@ async fn apply(ctx: &ToolContext, a: Args) -> Result<Value> {
                     "payload": payload,
                 }),
             )
-            .await;
+            .await
+            {
+                not_recorded = Some(format!("not recorded: {e}"));
+            }
         }
 
-        return Ok(merge_result(entry_counts));
+        let mut answer = merge_result(entry_counts);
+        if let Some(reason) = not_recorded {
+            answer = match answer {
+                Value::Object(mut o) => {
+                    o.insert("gate_check".into(), json!(reason));
+                    Value::Object(o)
+                }
+                _ => json!({"status": "ok", "gate_check": reason}),
+            };
+        }
+        return Ok(answer);
     }
 
     create_or_replace_augmentation(ctx, a)
@@ -643,13 +659,21 @@ mod tests {
     }
 
     fn seed_artifact(ctx: &ToolContext, id: &str) {
+        seed_artifact_at(
+            ctx,
+            id,
+            std::path::PathBuf::from(format!("/test/repo/{id}.md")),
+        );
+    }
+
+    fn seed_artifact_at(ctx: &ToolContext, id: &str, abs_path: std::path::PathBuf) {
         let now = chrono::Utc::now().timestamp_millis();
         let cat = ctx.catalog.lock();
         artifact::upsert(
             &cat,
             &artifact::ArtifactRow {
                 id: id.to_string(),
-                abs_path: std::path::PathBuf::from(format!("/test/repo/{id}.md")),
+                abs_path,
                 kind: "tracker".to_string(),
                 status: "active".to_string(),
                 title: Some("T".to_string()),
@@ -1043,6 +1067,81 @@ mod tests {
         assert_eq!(payload["evidence"]["children_done"], 2);
         assert_eq!(payload["evidence"]["signal_count_total"], 2);
         assert_eq!(payload["evidence"]["signal_count_met"], 2);
+    }
+
+    /// A goal document on disk (`frontmatter` as given) with an old-catalog row, whose gate
+    /// passes on the merge that flips it to `done`. Returns the merge's answer and the number of
+    /// `gate_check` note rows.
+    async fn close_goal_on_disk(frontmatter: &str) -> (Value, usize) {
+        let tmp = tempfile::TempDir::new().unwrap();
+        let path = tmp.path().join("goal.md");
+        std::fs::write(&path, format!("---\n{frontmatter}---\n\n# Goal\n")).unwrap();
+        let cat = Catalog::open_in_memory().unwrap();
+        let ctx = TestToolContextBuilder::new(cat)
+            .with_root(crate::librarian::workspace::Root {
+                name: "r".into(),
+                path: tmp.path().to_path_buf(),
+            })
+            .build();
+        let goal_id = "9a55000000000001";
+        seed_artifact_at(&ctx, goal_id, path);
+        call(
+            &ctx,
+            serde_json::json!({
+                "id": goal_id,
+                "prompt": "p",
+                "params": {
+                    "criterion": "x",
+                    "status": "active",
+                    "acceptance_signals": [
+                        {"description":"A","met":true,"kind":"freeform"},
+                        {"description":"B","met":true,"kind":"freeform"}
+                    ],
+                    "children": [
+                        {"id":"C-1","artifact_id":"a","title":"A","archetype":"task_list","status":"done"},
+                        {"id":"C-2","artifact_id":"b","title":"B","archetype":"task_list","status":"done"}
+                    ]
+                }
+            }),
+        )
+        .await
+        .unwrap();
+        let answer = call(
+            &ctx,
+            serde_json::json!({"id": goal_id, "merge": true, "params": {"status": "done"}}),
+        )
+        .await
+        .unwrap();
+        let cat = ctx.catalog.lock();
+        let notes =
+            crate::librarian::catalog::events::timeline_for_artifact(&cat, goal_id, None, None, 50)
+                .unwrap()
+                .iter()
+                .filter(|e| e.kind == "note" && e.payload.contains("\"gate_check\""))
+                .count();
+        (answer, notes)
+    }
+
+    /// A goal document that declares `expects_augmentation` is a ledger: its auto-close note is
+    /// refused, and the answer of `augment` says so instead of dropping the evidence in silence.
+    #[tokio::test]
+    async fn a_declared_goal_tracker_reports_that_its_gate_check_was_not_recorded() {
+        let (answer, notes) = close_goal_on_disk(
+            "kind: goal\ntitle: Goal\nstatus: active\nexpects_augmentation: docs/augmentations/goal.yaml\n",
+        )
+        .await;
+        assert_eq!(notes, 0, "{answer}");
+        let reason = answer["gate_check"].as_str().unwrap_or_default();
+        assert!(reason.starts_with("not recorded: "), "{answer}");
+        assert!(reason.len() > "not recorded: ".len(), "{answer}");
+    }
+
+    /// Control: an undeclared goal document records the note and the answer is unchanged.
+    #[tokio::test]
+    async fn an_undeclared_goal_tracker_records_its_gate_check_and_reports_nothing() {
+        let (answer, notes) = close_goal_on_disk("kind: goal\ntitle: Goal\nstatus: active\n").await;
+        assert_eq!(notes, 1, "{answer}");
+        assert!(answer.get("gate_check").is_none(), "{answer}");
     }
 
     #[tokio::test]
