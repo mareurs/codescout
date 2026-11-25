@@ -654,7 +654,14 @@ pub fn show(root: &Path, key: &str, args: &[String], json: bool) -> Result<Outco
         if !out.ends_with('\n') {
             out.push('\n');
         }
-        out.push_str(&super::files::file_lines(collection_dir, &entry_files));
+        // A section was asked for: the count says there are files, the list stays out.
+        if opts.section.is_some() && !opts.full {
+            if !entry_files.is_empty() {
+                out.push_str(&format!("files: {}\n", entry_files.len()));
+            }
+        } else {
+            out.push_str(&super::files::file_lines(collection_dir, &entry_files));
+        }
         out
     };
     Ok(with_notes(Outcome { code: 0, stdout }, &notes, json))
@@ -2402,6 +2409,25 @@ mod tests {
             ),
             "{out:?}"
         );
+    }
+
+    #[test]
+    fn show_with_a_section_counts_the_files_and_does_not_list_them() {
+        let r = Repo::new();
+        r.ledger("k");
+        entry_with_body(
+            &r,
+            "2026-11-05-new",
+            "New one",
+            false,
+            "## Now\n\nn\n\n## Notes\n\nthe notes\n",
+        );
+        r.write(&format!("{K}/files/2026-11-05-new/a.pdf"), "twelve bytes");
+        r.write(&format!("{K}/.hidden/2026-11-05-new/b.pdf"), "abc");
+        let out = show_of(&r, &["new", "--section", "Notes"]);
+        assert_eq!(out.code, 0, "{out:?}");
+        assert!(out.stdout.ends_with("the notes\nfiles: 2\n"), "{out:?}");
+        assert!(!out.stdout.contains("a.pdf"), "{out:?}");
     }
 
     #[test]
