@@ -342,10 +342,11 @@ pub(crate) fn classify_worktree_index_state(
 /// to fix it, or the filesystem-backed tools that are already correct here.
 pub(crate) fn worktree_no_index_hint(delta_id: &str) -> String {
     format!(
-        "No index for worktree project `{delta_id}`. A worktree's files differ from the main \
-         checkout, so main's vectors are not served for changed files. Run index(action=\"build\") \
-         here to index them — it only embeds what differs. `symbols`, `grep` and `references` \
-         are computed from the filesystem and are already correct in this worktree."
+        "No semantic results for worktree project `{delta_id}`: it has no delta index, and the \
+         main checkout's index cannot stand in (main holds no chunks, or the changed files \
+         cannot be listed, or too many changed). Run index(action=\"build\") here to index \
+         them — it only embeds what differs. `symbols`, `grep` and `references` are computed \
+         from the filesystem and are already correct in this worktree."
     )
 }
 

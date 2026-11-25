@@ -4,6 +4,10 @@ All notable changes to codescout are documented here.
 
 ## [Unreleased]
 
+### Changed — `semantic_search` answers in a worktree that has no delta index
+
+- **One call, results.** In a linked worktree without a delta index, `semantic_search` searches the main checkout's index and leaves out the files the worktree changed. The response carries `approximate_note` with the number of files left out. Run `index(action="build")` in the worktree to search them too. The call stays read-only. When main holds no chunks, git cannot list the changed files, or more than 500 changed, the call returns zero results and the no-index `hint`, as before.
+
 ### Changed — a box is a folder of collections; the old layout needs `codescout box migrate` (breaking)
 
 - **Layout.** A box is `docs/boxes/<box>/`, and each collection of it is `docs/boxes/<box>/<collection>/` with its own readme, schema, statuses and verbs. A collection is addressed `<box>/<collection>`; the bare name (`codescout box recon`) works wherever one box holds it. Verbs and state move to `.codescout/box/{scripts,state}/<box>/<collection>/`. The old `docs/trackers/{ledgers,streams,temp}/<key>/` folders are gone.
