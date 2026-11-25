@@ -1036,6 +1036,35 @@ mod tests {
             .build()
     }
 
+    /// Seed an augmentation holding `params` (a library call: no tool writes params now).
+    fn seed_params(
+        ctx: &ToolContext,
+        id: &str,
+        prompt: &str,
+        params: serde_json::Value,
+        entry_collection: &str,
+    ) {
+        crate::librarian::catalog::augmentation::upsert(
+            &ctx.catalog.lock(),
+            &crate::librarian::catalog::augmentation::AugmentationRow {
+                artifact_id: id.to_string(),
+                prompt: prompt.to_string(),
+                params: params.to_string(),
+                last_refreshed_at: None,
+                refresh_count: 0,
+                created_at: "2026-01-01T00:00:00.000Z".into(),
+                updated_at: "2026-01-01T00:00:00.000Z".into(),
+                render_template: None,
+                params_schema: None,
+                append_mode: false,
+                history_cap: None,
+                entry_collection: Some(entry_collection.to_string()),
+                refreshed_at_commit: None,
+            },
+        )
+        .unwrap();
+    }
+
     #[tokio::test]
     async fn get_with_links_and_observations() {
         let cat = Catalog::open_in_memory().unwrap();
@@ -2825,25 +2854,20 @@ mod tests {
 
     #[tokio::test]
     async fn entry_filter_returns_matching_rows() {
-        use crate::librarian::tools::augment::call as augment_call;
         let cat = crate::librarian::catalog::Catalog::open_in_memory().unwrap();
         artifact::upsert(&cat, &mk_row("0ad0000000000001")).unwrap();
         let ctx = mk_ctx(cat);
-        augment_call(
+        seed_params(
             &ctx,
-            json!({
-                "id": "0ad0000000000001",
-                "prompt": "maintain items",
-                "params": { "items": [
-                    {"id": "R-1", "category": "hardware", "status": "open"},
-                    {"id": "R-2", "category": "software", "status": "open"},
-                    {"id": "R-3", "category": "hardware", "status": "done"}
-                ]},
-                "entry_collection": "items"
-            }),
-        )
-        .await
-        .unwrap();
+            "0ad0000000000001",
+            "maintain items",
+            json!({ "items": [
+                {"id": "R-1", "category": "hardware", "status": "open"},
+                {"id": "R-2", "category": "software", "status": "open"},
+                {"id": "R-3", "category": "hardware", "status": "done"}
+            ]}),
+            "items",
+        );
 
         let out = call(
             &ctx,
@@ -2865,24 +2889,19 @@ mod tests {
     }
     #[tokio::test]
     async fn entry_filter_warns_on_unknown_field() {
-        use crate::librarian::tools::augment::call as augment_call;
         let cat = crate::librarian::catalog::Catalog::open_in_memory().unwrap();
         artifact::upsert(&cat, &mk_row("0ad0000000000002")).unwrap();
         let ctx = mk_ctx(cat);
-        augment_call(
+        seed_params(
             &ctx,
-            json!({
-                "id": "0ad0000000000002",
-                "prompt": "maintain items",
-                "params": { "items": [
-                    {"id": "R-1", "category": "hardware", "status": "open"},
-                    {"id": "R-2", "category": "software", "status": "done"}
-                ]},
-                "entry_collection": "items"
-            }),
-        )
-        .await
-        .unwrap();
+            "0ad0000000000002",
+            "maintain items",
+            json!({ "items": [
+                {"id": "R-1", "category": "hardware", "status": "open"},
+                {"id": "R-2", "category": "software", "status": "done"}
+            ]}),
+            "items",
+        );
 
         // Typo'd field ("statuss") is present in no entry → silent empty result
         // plus a filter_warnings.unknown_fields entry (F-7).
@@ -2937,21 +2956,16 @@ mod tests {
     }
     #[tokio::test]
     async fn entry_filter_missing_collection_key_is_error() {
-        use crate::librarian::tools::augment::call as augment_call;
         let cat = crate::librarian::catalog::Catalog::open_in_memory().unwrap();
         artifact::upsert(&cat, &mk_row("0ad0000000000003")).unwrap();
         let ctx = mk_ctx(cat);
-        augment_call(
+        seed_params(
             &ctx,
-            json!({
-                "id": "0ad0000000000003",
-                "prompt": "p",
-                "params": { "items": [] },
-                "entry_collection": "nonexistent"
-            }),
-        )
-        .await
-        .unwrap();
+            "0ad0000000000003",
+            "p",
+            json!({ "items": [] }),
+            "nonexistent",
+        );
         let err = call(
             &ctx,
             json!({

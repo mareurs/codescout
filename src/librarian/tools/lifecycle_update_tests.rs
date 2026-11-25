@@ -480,7 +480,7 @@ async fn one_call_repairs_a_stray_key_and_a_bad_status() {
 }
 
 #[tokio::test]
-async fn owners_topic_time_scope_and_params_are_refused_on_an_entry() {
+async fn owners_topic_and_time_scope_are_refused_on_an_entry() {
     let tmp = project(&[]);
     let ctx = mk_ctx(tmp.path());
     let id = seed(&ctx, tmp.path(), ENTRY, &open_entry(), "entry", "open");
@@ -490,7 +490,6 @@ async fn owners_topic_time_scope_and_params_are_refused_on_an_entry() {
         ("owners", json!({"owners": ["me"], "status": "done"})),
         ("topic", json!({"topic": "t"})),
         ("time_scope", json!({"time_scope": "2026-W46"})),
-        ("params", json!({"params": {"a": 1}})),
     ] {
         let text = refusal(&ctx, &id, patch).await;
         assert!(text.contains("an entry has no"), "{name}: {text}");
@@ -501,11 +500,11 @@ async fn owners_topic_time_scope_and_params_are_refused_on_an_entry() {
     let text = refusal(
         &ctx,
         &id,
-        json!({"owners": ["me"], "topic": "t", "time_scope": "x", "params": {}}),
+        json!({"owners": ["me"], "topic": "t", "time_scope": "x"}),
     )
     .await;
     assert!(
-        text.contains("owners, topic, time_scope, params"),
+        text.contains("owners, topic, time_scope"),
         "names every one given: {text}"
     );
     assert_eq!(row(&ctx, &id).status, "open");

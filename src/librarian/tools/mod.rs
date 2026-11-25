@@ -1063,6 +1063,7 @@ pub mod constitution_check;
 
 pub mod augment;
 pub mod goal_aggregation;
+mod params_refusal;
 pub mod refresh;
 pub mod refresh_stale;
 pub mod render;
@@ -1161,6 +1162,10 @@ mod create_derived_tests;
 /// `reindex` and the row-upkeep rule: a checkout whose rows are not kept skips the old phase.
 #[cfg(test)]
 mod reindex_upkeep_tests;
+
+/// Every write of augmentation params is refused before any write (E7b-2).
+#[cfg(test)]
+mod params_refusal_tests;
 
 /// The derived arm of `doc(append_entry)`: the id allocated from the ledger's file.
 #[cfg(test)]

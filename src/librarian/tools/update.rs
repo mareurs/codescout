@@ -544,6 +544,11 @@ pub(crate) fn preflight(args: &Value) -> Result<()> {
 
 pub async fn call(ctx: &ToolContext, args: Value) -> Result<Value> {
     let mut a = parse_args(args)?;
+    // Above the arm branch, so the derived arm and the old arm refuse alike, before any row is
+    // ensured, any worktree forked or any byte written.
+    if a.patch.params.is_some() {
+        return Err(super::params_refusal::params_write_refusal(&a.id).into());
+    }
 
     // Every top-level param the artifact schema advertises for `update` is lifted
     // into `patch`, which is where the write actually reads from. Skipping one does
@@ -4313,127 +4318,6 @@ text
         assert!(content.contains("entry 3"), "newest missing");
         assert!(content.contains("entry 2"), "second missing");
         assert!(!content.contains("entry 1"), "oldest should be dropped");
-    }
-
-    #[tokio::test]
-    async fn patch_params_updates_augmentation() {
-        let tmp = TempDir::new().unwrap();
-        let ctx = mk_ctx(tmp.path().to_path_buf());
-        let id = seed_with_augment(&ctx, "p1.md", false, None).await;
-
-        call(
-            &ctx,
-            serde_json::json!({
-                "id": id,
-                "patch": {"params": {"entries": [{"id": "x", "title": "X"}]}}
-            }),
-        )
-        .await
-        .unwrap();
-
-        let cat = ctx.catalog.lock();
-        let aug = augmentation::get(&cat, &id).unwrap().unwrap();
-        let params: serde_json::Value = serde_json::from_str(&aug.params).unwrap();
-        assert_eq!(params["entries"][0]["id"], "x");
-    }
-
-    #[tokio::test]
-    async fn patch_params_with_commit_refresh() {
-        let tmp = TempDir::new().unwrap();
-        let ctx = mk_ctx(tmp.path().to_path_buf());
-        let id = seed_with_augment(&ctx, "p2.md", false, None).await;
-
-        let result = call(
-            &ctx,
-            serde_json::json!({
-                "id": id,
-                "patch": {"params": {"count": 3}},
-                "commit_refresh": true
-            }),
-        )
-        .await
-        .unwrap();
-
-        assert_eq!(result["committed"], serde_json::json!(true));
-        let cat = ctx.catalog.lock();
-        let aug = augmentation::get(&cat, &id).unwrap().unwrap();
-        let params: serde_json::Value = serde_json::from_str(&aug.params).unwrap();
-        assert_eq!(params["count"], 3);
-        assert_eq!(aug.refresh_count, 1);
-    }
-    #[tokio::test]
-    async fn params_schema_violation_leaves_body_unchanged() {
-        // Regression: docs/issues/archive/2026-06-13-artifact-update-body-applies-before-params-validation.md
-        // A schema-violating params patch must abort BEFORE the body write, so a
-        // combined {body, params} update is atomic — never body-written-but-params-stale.
-        let tmp = TempDir::new().unwrap();
-        let ctx = mk_ctx(tmp.path().to_path_buf());
-        let id = seed_with_augment(&ctx, "p1.md", false, None).await;
-
-        // Attach a params_schema requiring `count: integer`, no extra keys.
-        {
-            let cat = ctx.catalog.lock();
-            let schema = serde_json::json!({
-                "type": "object",
-                "properties": {"count": {"type": "integer"}},
-                "additionalProperties": false
-            });
-            augmentation::upsert(
-                &cat,
-                &augmentation::AugmentationRow {
-                    artifact_id: id.clone(),
-                    prompt: "test".to_string(),
-                    params: "{}".to_string(),
-                    last_refreshed_at: None,
-                    refresh_count: 0,
-                    created_at: "2026-01-01T00:00:00.000Z".to_string(),
-                    updated_at: "2026-01-01T00:00:00.000Z".to_string(),
-                    render_template: None,
-                    params_schema: Some(serde_json::to_string(&schema).unwrap()),
-                    append_mode: false,
-                    history_cap: None,
-                    entry_collection: None,
-                    refreshed_at_commit: None,
-                },
-            )
-            .unwrap();
-        }
-
-        let path = {
-            let cat = ctx.catalog.lock();
-            artifact::get(&cat, &id).unwrap().unwrap().abs_path
-        };
-        let before = std::fs::read_to_string(&path).unwrap();
-
-        // Valid body overwrite + schema-violating params in the SAME update.
-        let result = call(
-            &ctx,
-            serde_json::json!({
-                "id": id,
-                "patch": {
-                    "body": "REPLACEMENT BODY that must never reach disk on a failed params validation",
-                    "params": {"count": "not-a-number"}
-                }
-            }),
-        )
-        .await;
-
-        assert!(result.is_err(), "schema violation must error");
-        assert!(
-            result.unwrap_err().to_string().contains("params_schema"),
-            "error should name the schema violation"
-        );
-
-        // Atomicity: the body write must NOT have happened.
-        let after = std::fs::read_to_string(&path).unwrap();
-        assert_eq!(
-            before, after,
-            "body changed despite a failed params validation"
-        );
-        assert!(
-            !after.contains("REPLACEMENT BODY"),
-            "body overwrite leaked to disk"
-        );
     }
 
     #[tokio::test]

@@ -32,20 +32,10 @@ fn seed_other(ctx: &ToolContext) -> String {
 
 type BuildArgs = fn(&str, &str) -> Value;
 
-const CASES: [(&str, BuildArgs); 3] = [
-    ("update_entry", |id, _| {
-        json!({"action": "update_entry", "id": id, "entry_collection": "items",
-               "entry_id": "F-1", "fields": {"t": "b"}})
-    }),
-    ("augment", |id, _| {
-        json!({"action": "augment", "id": id, "merge": true,
-               "augment": {"params": {"note": "x"}}})
-    }),
-    (
-        "link",
-        |id, dst| json!({"action": "link", "src_id": id, "dst_id": dst, "rel": "implements"}),
-    ),
-];
+const CASES: [(&str, BuildArgs); 1] = [(
+    "link",
+    |id, dst| json!({"action": "link", "src_id": id, "dst_id": dst, "rel": "implements"}),
+)];
 
 #[tokio::test]
 async fn a_write_by_a_main_id_in_a_worktree_session_names_the_id_it_was_given() {
@@ -79,7 +69,7 @@ async fn a_write_outside_a_worktree_session_carries_no_requested_id() {
     .unwrap();
     let other = seed_other(&ctx);
     let out = Artifact
-        .call(&ctx, CASES[2].1(&main_id, &other))
+        .call(&ctx, CASES[0].1(&main_id, &other))
         .await
         .unwrap();
     assert!(out.get("abs_path").is_some(), "{out}");

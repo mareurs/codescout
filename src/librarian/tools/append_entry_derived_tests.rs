@@ -13,7 +13,7 @@ use serde_json::{json, Value};
 
 use super::append_entry_derived::take_file_writes;
 use super::ToolContext;
-use super::{artifact::Artifact, LibrarianRecoverableError, TestToolContextBuilder, Tool};
+use super::{artifact::Artifact, TestToolContextBuilder, Tool};
 use crate::librarian::catalog::augmentation::{self, AugmentationRow};
 use crate::librarian::catalog::{artifact, Catalog};
 use crate::librarian::current_project::CurrentProject;
@@ -1027,116 +1027,6 @@ async fn two_worktrees_that_allocate_one_id_at_two_anchors_merge_and_doctor_repo
     );
 }
 
-/// R21: a params append in the main checkout runs the old catalog's allocator on the row at the
-/// ledger's path; the answer names the ledger by key.
-#[tokio::test]
-async fn a_params_append_on_the_main_checkout_runs_the_params_allocator_on_the_row_at_its_path() {
-    let (_tmp, root) = opted_in(&[(TASKS, &tasks_text(false))]);
-    let id = id_at(&root, TASKS);
-    let row = artifact::TestArtifactRowBuilder::new(&id)
-        .with_abs_path(root.join(TASKS))
-        .with_kind("tracker")
-        .build();
-    let ctx = derived_ctx(plain(&root), std::slice::from_ref(&row));
-    augmentation::upsert(&ctx.catalog.lock(), &aug(&id, r#"{"items":[]}"#)).unwrap();
-
-    let out = append(&ctx, params_args("One")).await.unwrap();
-
-    assert_eq!(out["id"], json!("T-1"), "{out}");
-    assert_eq!(out["section_written"], json!(true), "{out}");
-    assert_eq!(out["key"], json!("tasks"), "{out}");
-    assert_eq!(out["rel_path"], json!(TASKS), "{out}");
-    assert!(out.get("artifact_id").is_none(), "{out}");
-    let params = augmentation::get(&ctx.catalog.lock(), &id)
-        .unwrap()
-        .unwrap()
-        .params;
-    assert!(params.contains(r#""id":"T-1""#), "{params}");
-    assert!(read(&root.join(TASKS)).contains("## T-1 — One"));
-    assert_eq!(count(&ctx, "artifact"), 1, "no other row");
-}
-
-/// R21: a declared tracker with no row gets its row and its augmentation from the committed
-/// sidecar through `ensure_old_row`, and the append runs on it.
-#[tokio::test]
-async fn a_params_append_on_a_declared_tracker_with_no_row_gets_its_augmentation_from_ensure_old_row(
-) {
-    let (_tmp, root) = opted_in(&[
-        (TASKS, &tasks_text(true)),
-        (SIDECAR, "prompt: Track tasks.\nentry_collection: items\n"),
-    ]);
-    let ctx = derived_ctx(plain(&root), &[]);
-
-    let out = append(&ctx, params_args("One")).await.unwrap();
-
-    assert_eq!(out["id"], json!("T-1"), "{out}");
-    let aug = augmentation::get(&ctx.catalog.lock(), &id_at(&root, TASKS))
-        .unwrap()
-        .expect("the sidecar's augmentation is on the row");
-    assert_eq!(aug.prompt, "Track tasks.");
-    assert!(aug.params.contains(r#""id":"T-1""#), "{}", aug.params);
-}
-
-#[tokio::test]
-async fn a_params_append_without_an_augmentation_refuses_naming_rel_path_with_the_augment_hint() {
-    let (tmp, root) = opted_in(&[(TASKS, &tasks_text(false))]);
-    let ctx = derived_ctx(plain(&root), &[]);
-    let before = std::fs::read(root.join(TASKS)).unwrap();
-
-    let err = append(&ctx, params_args("One")).await.unwrap_err();
-
-    let refusal = err
-        .downcast::<LibrarianRecoverableError>()
-        .expect("a recoverable refusal");
-    assert!(
-        refusal.message.contains(&format!("`{TASKS}`")),
-        "{}",
-        refusal.message
-    );
-    assert_eq!(
-        refusal.hint.as_deref(),
-        Some(
-            "Give it one: doc(action=\"augment\", id=\"tasks\", augment={\"prompt\": \"…\", \
-             \"entry_collection\": \"…\"}), or declare a committed sidecar with \
-             expects_augmentation: <path>.yaml. Nothing has been written."
-        )
-    );
-    assert_eq!(std::fs::read(root.join(TASKS)).unwrap(), before);
-    assert_names_no_path(&[refusal.message], &[tmp.path(), &root]);
-}
-
-/// R16, R21: params live in the old catalog and are applied only from the main checkout.
-#[tokio::test]
-async fn a_params_append_in_a_worktree_refuses_naming_the_main_checkout() {
-    let (_tmp, main, wt, project) = linked_worktree(&[(TASKS, &tasks_text(false))]);
-    let main_id = id_at(&main, TASKS);
-    let main_row = artifact::TestArtifactRowBuilder::new(&main_id)
-        .with_abs_path(main.join(TASKS))
-        .with_kind("tracker")
-        .build();
-    let ctx = derived_ctx(project, std::slice::from_ref(&main_row));
-    augmentation::upsert(&ctx.catalog.lock(), &aug(&main_id, r#"{"items":[]}"#)).unwrap();
-    let (main_before, wt_before) = (
-        std::fs::read(main.join(TASKS)).unwrap(),
-        std::fs::read(wt.join(TASKS)).unwrap(),
-    );
-    let snapshot = catalog_snapshot(&ctx, &main);
-
-    let msg = refusal(append(&ctx, params_args("One")).await);
-
-    assert_eq!(
-        msg,
-        format!(
-            "doc(action=\"append_entry\") on `{TASKS}` from a linked worktree cannot apply a \
-             params entry: it is kept in the old catalog and applied only from the main checkout \
-             (hint: Run it in the main checkout. Nothing has been written.)"
-        )
-    );
-    assert_eq!(std::fs::read(main.join(TASKS)).unwrap(), main_before);
-    assert_eq!(std::fs::read(wt.join(TASKS)).unwrap(), wt_before);
-    assert_eq!(catalog_snapshot(&ctx, &main), snapshot, "nothing forked");
-}
-
 /// E4a-R10: no refusal of the derived append names an absolute path or `reindex`. The cases that
 /// need a symbolic link or a directory mode are in
 /// [`refusals_through_links_and_modes_name_no_absolute_path`] (unix only).
@@ -1223,7 +1113,7 @@ async fn refusals_through_links_and_modes_name_no_absolute_path() {
 }
 
 /// A checkout that has not opted in, and an opted-in one with the rollback switch set, append as
-/// the old arm did: a prose entry with a cite and an index row, a reserve-only id, a params entry.
+/// the old arm did: a prose entry with a cite and an index row, a reserve-only id.
 /// The two legs write alike (files and catalogs) and differ only in how the answer names the
 /// ledger. A linked worktree with the switch set is refused by the old arm, as before.
 #[tokio::test]
@@ -1242,18 +1132,12 @@ async fn a_checkout_that_has_not_opted_in_writes_exactly_as_before() {
     for leg in [&not_opted, &switch] {
         let (label, root, ctx) = (leg.label, &leg.root, &leg.ctx);
         let opted = !std::ptr::eq(leg, &not_opted);
-        augmentation::upsert(
-            &ctx.catalog.lock(),
-            &aug(&id_at(root, TASKS), r#"{"items":[]}"#),
-        )
-        .unwrap();
         let mut prose = with_cites(section_args("First"), &[CONVENTIONS]);
         prose["index_row"] = json!("| {id} | First |");
         prose["index_after_line"] = json!(SEPARATOR);
         let calls = [
             (prose, LEDGER, "log"),
             (json!({"id": "log", "id_prefix": "F"}), LEDGER, "log"),
-            (params_args("One"), TASKS, "tasks"),
         ];
         let mut answers = Vec::new();
         for (args, rel, key) in calls {

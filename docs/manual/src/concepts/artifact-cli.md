@@ -57,8 +57,9 @@ A key works wherever the table says `<id>`.
 
 ### `codescout doc augment <id>` — attach or patch augmentation
 
-Mirrors the `doc(action="augment")` MCP tool. Accepts `--prompt`, `--params`
-(JSON), and `--merge` for params-only RFC 7396 merge-patch.
+Mirrors the `doc(action="augment")` MCP tool. Accepts `--prompt` and `--merge`. `--params` is
+refused: params ledgers live in boxes (`codescout trackers`, the `migrating-trackers` skill), and
+new records are added with `codescout box <key> add`.
 
 ## Text in the document
 

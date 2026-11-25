@@ -730,15 +730,11 @@ pub(crate) mod tests {
         const SHADOW: &str = "/repo/.worktrees/feat/docs/trackers/t.md";
 
         type BuildArgs = fn(&str, &str) -> Value;
-        let cases: [(&str, BuildArgs); 3] = [
-            ("update_entry", |id, _| {
-                json!({"action": "update_entry", "id": id, "entry_collection": "items",
-                       "entry_id": "F-1", "fields": {"t": "b"}})
-            }),
-            ("augment", |id, _| {
-                json!({"action": "augment", "id": id, "merge": true,
-                       "augment": {"params": {"note": "x"}}})
-            }),
+        let cases: [(&str, BuildArgs); 2] = [
+            (
+                "augment",
+                |id, _| json!({"action": "augment", "id": id, "augment": {"prompt": "p"}}),
+            ),
             (
                 "link",
                 |id, dst| json!({"action": "link", "src_id": id, "dst_id": dst, "rel": "implements"}),
@@ -1959,7 +1955,7 @@ pub(crate) mod tests {
         let err = Artifact
             .call(
                 &ctx,
-                json!({"action": "augment", "id": id, "augment": {"params": {"a": 1}}}),
+                json!({"action": "augment", "id": id, "augment": {"render_template": "x"}}),
             )
             .await
             .unwrap_err();
@@ -1969,7 +1965,7 @@ pub(crate) mod tests {
             "expected the refusal to name the merge=true escape hatch: {msg}"
         );
 
-        // merge=true, no prompt: succeeds (patches params only).
+        // merge=true, no prompt: succeeds (patches the sibling fields only).
         Artifact
             .call(
                 &ctx,
@@ -1977,11 +1973,11 @@ pub(crate) mod tests {
                     "action": "augment",
                     "id": id,
                     "merge": true,
-                    "augment": {"params": {"a": 1}}
+                    "augment": {"render_template": "x"}
                 }),
             )
             .await
-            .expect("merge=true without prompt must succeed — it patches params only");
+            .expect("merge=true without prompt must succeed — it patches the siblings only");
     }
 
     /// The doc half of
@@ -2177,7 +2173,7 @@ pub(crate) mod tests {
             .call(
                 &ctx,
                 json!({"action": "augment", "id": id, "merge": true,
-                               "augment": {"params": {"n": 1}}}),
+                               "augment": {"render_template": "{{ n }}"}}),
             )
             .await
             .expect("merge");
@@ -2189,8 +2185,7 @@ pub(crate) mod tests {
             aug.prompt, "keep me",
             "merge=true must not touch the prompt"
         );
-        let params: Value = serde_json::from_str(&aug.params).unwrap();
-        assert_eq!(params["n"], 1);
+        assert_eq!(aug.render_template.as_deref(), Some("{{ n }}"));
     }
 
     /// Inverted guard: pins the ABSENCE of a refuted intervention.
@@ -2464,20 +2459,18 @@ pub(crate) mod tests {
                  still be accepted — a typo in a struct field name reds here and nowhere else",
             );
 
-        // `augment`, same question. `params_path` is omitted on purpose: it is declared
-        // mutually exclusive with `params`, so sending both is refused for a reason that
-        // has nothing to do with unknown fields.
+        // `augment`, same question. `params`, `params_path` and `entry_collection` are omitted on
+        // purpose: every write of params is refused, for a reason that has nothing to do with
+        // unknown fields.
         Artifact
             .call(
                 &ctx,
                 json!({"action": "augment", "id": PROBE_ID, "merge": false, "augment": {
                     "prompt": "p",
-                    "params": {"k": 1},
                     "render_template": "{{ k }}",
                     "params_schema": {"type": "object"},
                     "append_mode": false,
-                    "history_cap": 3,
-                    "entry_collection": "rows"
+                    "history_cap": 3
                 }}),
             )
             .await

@@ -226,7 +226,7 @@ async fn a_bare_ok_write_answer_is_promoted_and_names_both_paths() {
         .call(
             &ctx,
             json!({"action": "augment", "id": id,
-                   "augment": {"prompt": "p", "params": {"note": "x"}}}),
+                   "augment": {"prompt": "p"}}),
         )
         .await
         .unwrap();

@@ -67,14 +67,14 @@ A tracker is an artifact with `kind: tracker`. A tracker that is a box collectio
 ### Reach for augmentation — don't hand-maintain the table
 <!-- serves: doc.append_entry -->
 
-A tracker with repeating rows is an augmented artifact: attach `params`,
-`render_template` and `entry_collection` once with `doc(action="augment")`, then add a row
-with `append_entry`, change one with `update_entry` and filter them with
-`doc(action="get", entry_filter=…)`.
+A tracker with repeating rows keeps its records in a box, not in augmentation params:
+codescout no longer writes params. Record a row with `codescout box <box> add`. A ledger
+that still holds params is moved into a box with `codescout trackers` (the
+`migrating-trackers` skill). `append_entry` with `entry_collection`, `update_entry`, and
+`doc(action="augment")`, `doc(action="update")` or `doc(action="create")` carrying `params` or
+`entry_collection` are refused before any write.
 
-It is the rows you do not hand-maintain, not the table. `render_template` projects params
-into `librarian(action="context")` only; nothing writes it into the file, so a table in the
-committed markdown is hand-written. `link_scan` binds a `PREFIX-N` citation only to a
+A table in the committed markdown is hand-written. `link_scan` binds a `PREFIX-N` citation only to a
 `## <ID> — <title>` heading, so an entry that lives only in a table row cannot be cited:
 give each entry a heading.
 
@@ -82,15 +82,9 @@ give each entry a heading.
 <!-- serves: doc.augment, doc.gather, doc.list_stale -->
 
 Augmentation attaches a persistent prompt to any artifact. `merge=false` (the default)
-replaces all seven augmentation fields and resets those you omit. `merge=true` is a JSON Merge
-Patch (RFC 7396) of `params`, plus an overlay of any sibling field you pass. Arrays are
-replaced whole, so a patch must hold the full array under its key; a bare array as the patch
-is a silent no-op.
-
-**Params too large to pass inline (≳9 KB).** Do not read them back to re-send them: a
-buffered read cannot round-trip them. Let the server read the file, with
-`augment={params_path: "/abs/path.json"}` (exclusive with `params`) or with
-`codescout doc augment <id> --params @<file> [--merge]` (`--params -` reads stdin).
+replaces the augmentation fields and resets those you omit. `merge=true` overlays the sibling
+fields you pass (prompt, `params_schema`, `render_template`). `params`, `params_path` and
+`entry_collection` are refused: params are not written.
 
 Which parts persist where, and which travel to another machine:
 get_guide("librarian-runtime") § *Where catalog state lives*.
@@ -98,11 +92,8 @@ get_guide("librarian-runtime") § *Where catalog state lives*.
 ### Changing ONE entry — don't hand-build the array
 <!-- serves: doc.update_entry -->
 
-**A params patch replaces an entry collection; it does not merge into it.** Sending
-`{tasks: [one row]}` deletes every other row, and params live only in the catalog, so git
-cannot restore them. Add a row with `append_entry`, change one with `update_entry`. Every
-params write reports `entries_before` and `entries_after`, and `entries_removed` with a
-`warning` when the collection shrank.
+Codescout does not change one entry of a params ledger: `update_entry` is refused. Records
+live in a box; change one there.
 
 To move a whole `PREFIX-N` namespace, `doc(action="rekey_prefix", id=…, from="T", to="SRI")`
 moves the params ids, the `params_schema` pattern, the defining headings, the in-body
