@@ -1,11 +1,13 @@
 ---
 kind: entry
-status: open
+status: fixed
 title: The issues template tells an agent to leave the body empty on `box add`, and `box add` refuses an empty body
+closed: 2026-11-25
 created: 2026-11-25
 entry_kind: bug
 log:
 - '2026-11-25 open created codescout:49e636cc-40a1-4734-b0a8-38417b41be6c'
+- '2026-11-25 open -> fixed codescout:e92f6828-30de-424b-8042-683a37e13e68'
 status_since: 2026-11-25
 ---
 
@@ -26,3 +28,12 @@ The agent-facing text of a box and its refusals must agree (IRON LAW 5 of claude
 **Tests added:** none yet. A test should run `box add` with a title and no body against a box made from `issues`, and expect either an entry with the skeleton (option 1) or a refusal whose text names `--text body -` (option 2).
 
 **Found by:** a live audit of the prompt-hamsa skill after its release (buddy 0.12.3); the claude-plugins skill and template had copied the sentence and are fixed there (`40c87e1`).
+
+## Closed
+
+Fixed with option 1: a missing `body` is no longer refused; the lifecycle writer fills the `## Entry template` skeleton. An explicitly blank body is still refused. Test: an_add_with_a_title_and_no_body_files_the_entry_template.
+
+## Fix provenance
+
+- **SHA:** `74630008b687bd2884901e4e3ee4fce96a454759` (`experiments`)
+- **patch-id:** `28c95fb9d4a1e0527dca1339b763bd4e2cbcc73f`
