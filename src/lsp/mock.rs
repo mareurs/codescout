@@ -68,6 +68,8 @@ pub struct MockLspClient {
     references_delays: std::sync::Mutex<std::collections::VecDeque<std::time::Duration>>,
     /// Sleep before `prepare_call_hierarchy` and `incoming_calls` answer (a server still cold).
     call_hierarchy_delay: std::time::Duration,
+    /// Sleep before `document_symbols` answers (a server still cold).
+    document_symbols_delay: std::time::Duration,
     /// How many times `incoming_calls` was called (`prepare_call_hierarchy_calls` counts the other).
     pub incoming_calls_count: std::sync::atomic::AtomicUsize,
     /// What `cold_start_window_open` answers. Starts `true`, a freshly started client, which is
@@ -103,6 +105,7 @@ impl MockLspClient {
             references_failing_after_script: None,
             references_delays: std::sync::Mutex::new(std::collections::VecDeque::new()),
             call_hierarchy_delay: std::time::Duration::ZERO,
+            document_symbols_delay: std::time::Duration::ZERO,
             incoming_calls_count: std::sync::atomic::AtomicUsize::new(0),
             cold_start_window: std::sync::atomic::AtomicBool::new(true),
             references_warmup_done: std::sync::atomic::AtomicBool::new(true),
@@ -168,6 +171,12 @@ impl MockLspClient {
     /// Sleep `delay` before `prepare_call_hierarchy` and `incoming_calls` answer.
     pub fn with_call_hierarchy_delay(mut self, delay: std::time::Duration) -> Self {
         self.call_hierarchy_delay = delay;
+        self
+    }
+
+    /// Sleep `delay` before `document_symbols` answers.
+    pub fn with_document_symbols_delay(mut self, delay: std::time::Duration) -> Self {
+        self.document_symbols_delay = delay;
         self
     }
 
@@ -249,6 +258,9 @@ impl LspClientOps for MockLspClient {
     ) -> anyhow::Result<Vec<SymbolInfo>> {
         self.document_symbols_calls
             .fetch_add(1, std::sync::atomic::Ordering::SeqCst);
+        if !self.document_symbols_delay.is_zero() {
+            tokio::time::sleep(self.document_symbols_delay).await;
+        }
         if let Some(message) = self.symbols_errors.get(path) {
             return Err(anyhow::anyhow!("{message}"));
         }
