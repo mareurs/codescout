@@ -129,8 +129,8 @@ struct RewriteArgs {
     hidden: bool,
 }
 
-/// Read the arguments of `verb`: the entry, the status after it (`close`), `--old` and `--new`
-/// (`edit`), `--text`, `--encoded` and one JSON object. A flag given twice keeps its last value, a
+/// Read the arguments of `verb`: the entry, the status after it (`close`), `--old`, `--new` and
+/// `--status` (`edit`), `--text`, `--encoded` and one JSON object. A flag given twice keeps its last value, a
 /// flag without its value and a flag the verb does not have are ignored, and so are the words that
 /// no use is found for; each says so in `notes`. The words after the entry of `now` are its text,
 /// and the words after the status of `close` are its reason. `--project` (moved before the key
@@ -147,11 +147,11 @@ fn rewrite_flags(
     while i < args.len() {
         let arg = args[i].as_str();
         match arg {
-            "--old" | "--new" if verb.takes_old_and_new() => {
-                let slot = if arg == "--old" {
-                    &mut a.old
-                } else {
-                    &mut a.new
+            "--old" | "--new" | "--status" if verb.takes_old_and_new() => {
+                let slot = match arg {
+                    "--old" => &mut a.old,
+                    "--new" => &mut a.new,
+                    _ => &mut a.status,
                 };
                 match args.get(i + 1) {
                     Some(value) => take_last(slot, arg, value, notes),
@@ -403,10 +403,11 @@ pub(super) fn rewrite_args(
             vec![
                 Flag::new("--old", "old", None, &a.old),
                 Flag::new("--new", "new", None, &a.new),
+                Flag::new("--status", "status", None, &a.status),
             ],
             "no change was given: pass --old T --new T, or one JSON object {\"old\": …, \"new\": …} \
-             (the body) or {\"title\": …, \"fields\": {…}} (the frontmatter) as an argument or on \
-             stdin, or --attach F",
+             (the body) or {\"title\": …, \"fields\": {…}, \"status\": …} (the frontmatter; --status S \
+             sets the status) as an argument or on stdin, or --attach F",
         ),
         RewriteVerb::Now => (
             vec![Flag::new(
@@ -1632,6 +1633,10 @@ mod tests {
             ),
             (&["cache", "{\"status\": \"  \"}"], "`status` is empty"),
             (&["cache", "{\"status\": 3}"], "`status` must be a string"),
+            (
+                &["cache", "--status", "zombie", "--old", "a", "--new", "b"],
+                "one kind of change per call",
+            ),
         ];
         for (args, words) in cases {
             let (out, _) = rewrite_as(&door, &rec("s1"), "edit", args, "", false).await;
@@ -1653,6 +1658,29 @@ mod tests {
     fn edit_parses_status_as_a_set() {
         let r = box_with_cache(GOAL_AND_NOW);
         let args = vec!["cache".to_string(), "{\"status\": \"zombie\"}".to_string()];
+        let rw = rewrite_args(
+            r.path(),
+            "k",
+            RewriteVerb::Edit,
+            &args,
+            &mut "".as_bytes(),
+            &mut Vec::new(),
+        )
+        .unwrap_or_else(|e| panic!("{e:?}"));
+        assert_eq!(
+            rw.change,
+            Some(Change::Set {
+                title: None,
+                fields: Map::new(),
+                status: Some("zombie".to_string()),
+            })
+        );
+        // The flag form `--status S` reads as the same change.
+        let args = vec![
+            "cache".to_string(),
+            "--status".to_string(),
+            "zombie".to_string(),
+        ];
         let rw = rewrite_args(
             r.path(),
             "k",

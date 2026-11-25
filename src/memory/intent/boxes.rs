@@ -4167,6 +4167,14 @@ mod tests {
         let fx = fixture().await;
         make_box_with_zombie(&fx, "notes").await;
         let path = path_of(&add(&fx, "notes", "Cache policy", SECTIONS).await);
+        // An older `status_since`, so a refresh to today shows.
+        let text = read(&path);
+        let old_line = text
+            .lines()
+            .find(|l| l.starts_with("status_since:"))
+            .unwrap_or_else(|| panic!("no status_since: {text}"))
+            .to_string();
+        std::fs::write(&path, text.replace(&old_line, "status_since: 2026-11-01")).unwrap();
 
         box_set(
             &door(&fx).await,
@@ -4182,6 +4190,11 @@ mod tests {
         let after = read(&path);
         assert_eq!(status_of_file(&after), "open", "{after}");
         let log = log_items(&after);
+        assert_eq!(
+            crate::librarian::lifecycle::log::log_disagreement("open", &log),
+            None,
+            "{after}"
+        );
         let last = log.last().unwrap();
         assert!(
             last.render().is_some_and(|l| l.contains("open confirmed")),
@@ -4190,6 +4203,10 @@ mod tests {
         assert!(
             after.contains(&format!("status_since: {}", last.date)),
             "status_since is the date of the log item: {after}"
+        );
+        assert!(
+            !after.contains("status_since: 2026-11-01"),
+            "the older status_since is refreshed: {after}"
         );
     }
 
