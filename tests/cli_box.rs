@@ -10836,6 +10836,75 @@ fn an_untracked_file_in_an_old_collection_moves_and_is_listed_by_hand() {
     assert_eq!(status_lines(&fx), Vec::<String>::new());
 }
 
+// A repository that used `add --attach` and `--attach --hidden`: the committed `files/<entry>/` and
+// the ignored `.hidden/<entry>/` move with their collection to the same place below it, the
+// citation of an attached file is rewritten, and the commit line leaves the hidden file out.
+// mutation: refuse the entry files as a folder below the collection, leave the hidden file behind,
+// or list it as a file the commit line adds.
+#[test]
+fn migrate_moves_the_entry_files_of_a_collection_with_it() {
+    let fx = old_layout_repo();
+    put(&fx, ".gitignore", ".hidden/\n");
+    put(
+        &fx,
+        "docs/trackers/ledgers/bugs/files/2026-11-10-x/a.txt",
+        "attached\n",
+    );
+    put(
+        &fx,
+        "docs/attached.md",
+        "docs/trackers/ledgers/bugs/files/2026-11-10-x/a.txt\n",
+    );
+    git(&fx.root, &["add", "-A"]);
+    git(&fx.root, &["commit", "-q", "-m", "attach"]);
+    put(
+        &fx,
+        "docs/trackers/ledgers/bugs/.hidden/2026-11-10-x/b.txt",
+        "local\n",
+    );
+    let out = boxed(&fx, &["migrate"]);
+    let stdout = text(&out.stdout);
+    assert_eq!(out.status.code(), Some(0), "{stdout}");
+    assert!(!stdout.contains("problem:"), "{stdout}");
+    assert!(
+        !stdout.contains(".hidden/2026-11-10-x/b.txt: untracked"),
+        "{stdout}"
+    );
+    let out = boxed(&fx, &["migrate", "--apply"]);
+    let stdout = text(&out.stdout);
+    assert_eq!(out.status.code(), Some(0), "{stdout}{}", text(&out.stderr));
+    let read = |rel: &str| {
+        std::fs::read_to_string(fx.root.join(rel))
+            .unwrap_or_else(|e| panic!("{rel}: {e}\n{stdout}\n{:#?}", tree_files(&fx)))
+    };
+    assert_eq!(
+        read("docs/boxes/bugs/bugs/files/2026-11-10-x/a.txt"),
+        "attached\n"
+    );
+    assert_eq!(
+        read("docs/boxes/bugs/bugs/.hidden/2026-11-10-x/b.txt"),
+        "local\n"
+    );
+    assert!(!fx.root.join("docs/trackers/ledgers/bugs").exists());
+    assert_eq!(
+        read("docs/attached.md"),
+        "docs/boxes/bugs/bugs/files/2026-11-10-x/a.txt\n"
+    );
+    run_commit_line(&fx, &stdout);
+    assert_eq!(
+        git(
+            &fx.root,
+            &[
+                "ls-files",
+                "docs/boxes/bugs/bugs/files",
+                "docs/boxes/bugs/bugs/.hidden"
+            ]
+        ),
+        "docs/boxes/bugs/bugs/files/2026-11-10-x/a.txt"
+    );
+    assert_eq!(status_lines(&fx), Vec::<String>::new());
+}
+
 // mutation: print text under --json, or leave a list out of the object.
 #[test]
 fn migrate_json_carries_the_same_lists() {

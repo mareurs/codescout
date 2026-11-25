@@ -850,6 +850,63 @@ fn an_archived_entry_moves_flat_and_gains_archived() {
     assert!(plan.problems[0].contains("notes/n.md"));
 }
 
+// The entry files of an old collection (`add --attach`, `--attach --hidden`) keep their place
+// relative to the collection: `files/<entry>/` and `.hidden/<entry>/` are folders a box collection
+// holds. A citation of one is rewritten with its folder.
+// mutation: refuse a file below `files/` or `.hidden/` as a folder below the collection, or flatten
+// it into the collection folder.
+#[test]
+fn the_entry_files_of_a_collection_move_with_it_to_the_same_place() {
+    let m = Mapping::default();
+    let tf = files(&[
+        (
+            "docs/trackers/ledgers/bugs/files/2026-x/a.txt",
+            "attached\n",
+        ),
+        (
+            "docs/notes.md",
+            "see docs/trackers/ledgers/bugs/files/2026-x/a.txt\n",
+        ),
+    ]);
+    let plan = plan_of(
+        &m,
+        vec![old(
+            "ledgers",
+            "bugs",
+            &[
+                "readme.md",
+                "2026-x.md",
+                "files/2026-x/a.txt",
+                ".hidden/2026-x/b.txt",
+            ],
+            Some(&readme("B")),
+        )],
+        &tf,
+    );
+    assert_eq!(plan.problems, Vec::<String>::new());
+    for (from, to) in [
+        (
+            "docs/trackers/ledgers/bugs/files/2026-x/a.txt",
+            "docs/boxes/bugs/bugs/files/2026-x/a.txt",
+        ),
+        (
+            "docs/trackers/ledgers/bugs/.hidden/2026-x/b.txt",
+            "docs/boxes/bugs/bugs/.hidden/2026-x/b.txt",
+        ),
+    ] {
+        assert!(
+            plan.moves.contains(&(from.to_string(), to.to_string())),
+            "{from}: {:?}",
+            plan.moves
+        );
+    }
+    assert!(plan.rewrites.contains(&Rewrite {
+        path: "docs/notes.md".into(),
+        text: "see docs/boxes/bugs/bugs/files/2026-x/a.txt\n".into(),
+        count: 1,
+    }));
+}
+
 // ---- idempotence --------------------------------------------------------------------------
 
 /// Apply `plan` to the in-memory tree `tree` the way `codescout box migrate --apply` does: moves,

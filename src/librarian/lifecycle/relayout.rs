@@ -28,7 +28,7 @@ use regex::Regex;
 use serde::{Deserialize, Serialize};
 
 use super::entry::KEY_ARCHIVED;
-use super::layout::BOXES_DIR;
+use super::layout::{BOXES_DIR, FILES_DIR, HIDDEN_DIR};
 use super::schema::{Lifetime, KEY_LIFETIME};
 use crate::librarian::frontmatter::{self, Frontmatter};
 use crate::librarian::identity::key::{is_folder_index, Key, KeyError};
@@ -322,9 +322,14 @@ pub fn plan_relayout(input: &RelayoutInput) -> RelayoutPlan {
                     archived.insert(file.clone());
                     format!("{}/{name}", m.new_dir)
                 }
+                // The entry files (`files/<entry>/`, `.hidden/<entry>/`) keep their place below the
+                // collection: the new layout holds these folders too.
+                Some((top, _)) if top == FILES_DIR || top == HIDDEN_DIR => {
+                    format!("{}/{rel}", m.new_dir)
+                }
                 Some(_) => {
                     plan.problems.push(format!(
-                        "{file} sits in a folder below its collection, and a box collection holds no folder; move it by hand first"
+                        "{file} sits in a folder below its collection, and a box collection holds no folder but {FILES_DIR}/ and {HIDDEN_DIR}/; move it by hand first"
                     ));
                     continue;
                 }

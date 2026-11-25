@@ -41,7 +41,7 @@ use serde_json::json;
 use super::{BoxArgs, Evaluated};
 use crate::cli::hot_view::{one_line, Outcome};
 use crate::librarian::identity::key::is_folder_index;
-use crate::librarian::lifecycle::layout::{BOXES_DIR, TRACKERS_DIR};
+use crate::librarian::lifecycle::layout::{BOXES_DIR, HIDDEN_DIR, TRACKERS_DIR};
 use crate::librarian::lifecycle::relayout::{
     parse_mapping, plan_relayout, rewrite_citations, Mapping, OldCollection, RelayoutInput,
     RelayoutPlan, VERB_ROOTS,
@@ -548,8 +548,15 @@ fn scan(root: &Path, mapping: &Mapping) -> Result<Scan> {
                     }
                 },
             };
-            scan.untracked
-                .extend(files.iter().filter(|f| !scan.tracked.contains(*f)).cloned());
+            // A file below `.hidden/` is one git never commits: it moves with its folder, and no
+            // commit line adds it.
+            let hidden = format!("{prefix}{HIDDEN_DIR}/");
+            scan.untracked.extend(
+                files
+                    .iter()
+                    .filter(|f| !scan.tracked.contains(*f) && !f.starts_with(&hidden))
+                    .cloned(),
+            );
             scan.old.push(OldCollection {
                 key,
                 lifetime,
@@ -739,11 +746,13 @@ fn prepare(root: &Path, source: &MappingSource, today: NaiveDate) -> Result<Work
             .filter(|(from, _)| from.starts_with(&prefix))
             .cloned()
             .collect();
-        let Some(to) = files
-            .first()
-            .and_then(|(_, to)| to.rsplit_once('/'))
-            .map(|(dir, _)| dir.to_string())
-        else {
+        // The new folder is the destination of any file with the file's place below the folder
+        // taken off: an archived entry lands flat, an entry file keeps its folders.
+        let Some(to) = files.iter().find_map(|(from, to)| {
+            let rel = from.strip_prefix(&prefix)?;
+            let rel = rel.strip_prefix("archive/").unwrap_or(rel);
+            to.strip_suffix(rel)?.strip_suffix('/').map(str::to_string)
+        }) else {
             continue;
         };
         if root.join(&to).exists() {
