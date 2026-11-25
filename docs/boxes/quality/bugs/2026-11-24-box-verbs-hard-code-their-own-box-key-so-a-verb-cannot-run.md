@@ -28,7 +28,7 @@ grep -n 'COLLECTION = ' .codescout/scripts/*/*.py
 
 **Evidence:** a literal-key count per verb file (a regex count, not a read of each hit): every one of the 14 files holds its key 2 to 9 times, mostly in help text. The two code bindings above were read line by line. The four `frictions` verbs are byte-identical in codescout and claude-plugins (`cmp`), with the key `frictions` in both.
 
-**Fix:** the two verbs take the key from `codescout.box.key()`, and help and refusal text is built from the key. A test runs one verb under two keys. Not started.
+**Fix:** the two verbs take the key from `codescout.box.key()`, and help and refusal text is built from the key. A test runs one verb under two keys. STATE 2026-11-25: the two code bindings are done (`note.py` and `albert-feedback/file.py` now pass `codescout.box.key()`, since `658f014a0`). Not done: help and refusal text still names the key literally (for example `prog="codescout box frictions note"` in `.codescout/box/scripts/quality/frictions/note.py`), and no test runs a verb under two keys.
 
 **Tests added:** none yet.
 
