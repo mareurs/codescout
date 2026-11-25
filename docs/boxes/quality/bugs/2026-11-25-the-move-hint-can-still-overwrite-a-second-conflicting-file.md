@@ -1,13 +1,15 @@
 ---
 kind: entry
-status: open
+status: fixed
 title: The move hint can still overwrite a second conflicting file silently, and two comments of the attach fix are stale
 anchors:
 - src/cli/boxes/promote.rs sha256:4086097da79b0d292d1893ef83a86b9f163155792f3a0897071bfd31e7f9d3ad
+closed: 2026-11-25
 created: 2026-11-25
 entry_kind: bug
 log:
 - '2026-11-25 open created codescout:72b5fd28-6ef7-470e-a187-fd7e23bdd49d'
+- '2026-11-25 open -> fixed codescout:72b5fd28-6ef7-470e-a187-fd7e23bdd49d'
 status_since: 2026-11-25
 ---
 
@@ -22,3 +24,12 @@ Collect every conflict into the error, or make the command refuse to clobber (`c
 
 ## Resume
 Start with the all-conflicts error, then the test.
+
+## Fix provenance
+
+- **SHA:** `8bcd30b2968d232b47a02ae17db2aed6c6fa70a5` (`experiments`)
+- **patch-id:** `ce9b7478c880efd1e981da1cde782cbc841fed27`
+
+## Closed
+
+Fixed in 8bcd30b29: `move_entry_files` collects every destination file of other bytes into one error (test move_entry_files_names_every_conflicting_destination_and_moves_nothing, red before); the three stale comments say "destination does not exist" / "not unchanged"; the hint test now asserts the cause is named before the command, and a new test (the_move_command_of_a_failed_move_creates_a_missing_parent) runs the printed command after clearing a missing-parent cause. `why` still appears in both the reason line and the hint; left as it is.
