@@ -737,7 +737,7 @@ Live state: the table exists in 3 of 96 `usage.db` files on this machine; codesc
 - **positive:**
 
 ```
-**The surface that answers all three today is the T-N ledger**, `docs/trackers/tool-usage-patterns.md` (`f2ecdd76a6189efb`): action = an edit to `src/prompts/source.md`; recipient = every session, via the server-instructions surface; verification = the `prompt-engineering` eval harness plus re-measured usage.
+**The surface that answers all three today is the T-N ledger**, the box `tool-usage-patterns` (`codescout box tool-usage-patterns`): action = an edit to `src/prompts/source.md`; recipient = every session, via the server-instructions surface; verification = the `prompt-engineering` eval harness plus re-measured usage.
 ```
 
 - **negative:**

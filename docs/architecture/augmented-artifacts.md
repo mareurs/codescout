@@ -279,11 +279,9 @@ read_file("@tool_*", json_path="$.augmentation.params")
 
 ### `tool-usage-patterns` — id `f2ecdd76a6189efb`
 
-- **Body** (`docs/trackers/tool-usage-patterns.md`): full markdown prose,
-  ~200+ lines. Per-observation analysis.
-- **Params**: structured `observations` array — id, tool, verdict, prompt
-  gap, status — per T-N entry.
-- **Prompt**: refreshes the top-of-body table from `observations`.
+Its observations are entries of the box `tool-usage-patterns` (`docs/boxes/quality/tool-usage-patterns/`),
+one file per T-N, with the verdict as a line of the entry. The params that the augmentation held stay
+readable in the catalog; codescout writes no params.
 - **`render_template`**: projects `observations[]` into a table that appears in
   the `librarian(action="context")` bundle. **It is not in the file.**
 
