@@ -1,5 +1,7 @@
 # Setup A/B eval (codescout vs bare vs full) — Stage 3 COMPLETE; Stage 4 control batch DONE (2026-11-01 02:30), decision pending
 
+> Current location (2026-11-25). The experiment harness, registrations, plans and specifications live on the local Git branch `research/setup-ab-eval`, checked out at `/home/marius/.codex/worktrees/4b34/codescout`. Raw evidence remains under `/home/marius/work/claude/setup-ab-data/`. The notes below describe the historical study and its original paths.
+
 Branch `research/setup-ab-eval-20261027` in worktree `/home/marius/work/claude/codescout/.worktrees/setup-ab-eval` (from `experiments`), HEAD d297762f7, clean. Merge into `experiments` is ON HOLD (operator chose "merge locally"; a peer session has `bug-triage-2026-10-27.md` staged in the shared index; branch holds a `tools/setup-ab-eval/vendor/` tree). Spec Stage 0-3: `docs/superpowers/specs/2026-10-27-codescout-setup-ab-design.md`; report `docs/research/2026-10-31-setup-ab-stage3.md`. Raw evidence (not in git; keep): `/home/marius/work/claude/setup-ab-data/` (study/, live/, sdd-ledger-2026-10-27.md, sdd-ledger-2026-10-31-live-tasks.md). Related memory: `research/setup-ab-eval-token-files`.
 
 ## Stage 3 result (96 scored runs, $69.03 of $200)
