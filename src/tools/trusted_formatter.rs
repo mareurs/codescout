@@ -96,6 +96,27 @@ const SCRIPTS: &[(&str, &str)] = &[
             "/bundled/native_provenance_history.py"
         )),
     ),
+    (
+        "observation_store.py",
+        include_str!(concat!(
+            env!("CARGO_MANIFEST_DIR"),
+            "/bundled/observation_store.py"
+        )),
+    ),
+    (
+        "operation_observations.py",
+        include_str!(concat!(
+            env!("CARGO_MANIFEST_DIR"),
+            "/bundled/operation_observations.py"
+        )),
+    ),
+    (
+        "observation_contract.py",
+        include_str!(concat!(
+            env!("CARGO_MANIFEST_DIR"),
+            "/bundled/observation_contract.py"
+        )),
+    ),
 ];
 
 pub(crate) fn verify(root: &Path, input: &Value) -> anyhow::Result<()> {

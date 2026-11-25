@@ -177,3 +177,31 @@ fn formatter_environment_excludes_startup_and_helper_overrides() {
         Some(&std::ffi::OsString::from("1"))
     );
 }
+
+#[test]
+fn every_local_helper_imported_by_a_shipped_script_is_verified() {
+    let bundled = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("bundled");
+    let shipped: std::collections::BTreeSet<&str> = SCRIPTS.iter().map(|(n, _)| *n).collect();
+    let mut missing = std::collections::BTreeSet::new();
+    for (name, body) in SCRIPTS {
+        if !name.ends_with(".py") {
+            continue;
+        }
+        for line in body.lines() {
+            let line = line.trim_start();
+            let module = line
+                .strip_prefix("from ")
+                .or_else(|| line.strip_prefix("import "))
+                .and_then(|rest| rest.split([' ', ',', '.']).next());
+            let Some(module) = module else { continue };
+            let file = format!("{module}.py");
+            if bundled.join(&file).is_file() && !shipped.contains(file.as_str()) {
+                missing.insert(file);
+            }
+        }
+    }
+    assert!(
+        missing.is_empty(),
+        "bundled scripts import helpers that verify() does not byte-check: {missing:?}"
+    );
+}
