@@ -2347,8 +2347,11 @@ mod tests {
         assert_eq!(out.code, 0, "{out:?}");
         assert!(out.stdout.contains("git add -- "), "{out:?}");
         assert!(!out.stdout.contains("(unchanged)"), "{out:?}");
-        // Tracked, it is unchanged: said so, and no line to commit.
+        // Tracked, it is unchanged: said so, and no line to commit. Staged only is not committed.
         git(r.path(), &["add", "--", &file]);
+        let out = rewrite_through(&door, "edit", &["cache", "--attach", &src], "", false).await;
+        assert!(!out.stdout.contains("(unchanged)"), "staged only: {out:?}");
+        git(r.path(), &["commit", "-q", "-m", "attach"]);
         let out = rewrite_through(&door, "edit", &["cache", "--attach", &src], "", false).await;
         assert_eq!(out.code, 0, "{out:?}");
         assert_eq!(

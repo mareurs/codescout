@@ -326,14 +326,21 @@ pub(super) fn check_destinations(
     plan_attach(root, collection_dir, entry_key, sources, hidden).map(|_| ())
 }
 
-/// Whether git tracks the repo-relative `rel`. Where git cannot answer (no repository, no git) it is
-/// taken as tracked: the file is then left alone, as it was before git was asked.
+/// Whether HEAD holds the repo-relative `rel` (the index does not count: a staged file is not
+/// committed). Where git cannot answer (no repository, no git) it is taken as held: the file is
+/// then left alone, as it was before git was asked. A repository with no commit holds nothing.
 fn git_tracks(root: &Path, rel: &str) -> bool {
-    super::batch::git(root)
-        .args(["ls-files", "-z", "--", rel])
-        .env("GIT_LITERAL_PATHSPECS", "1")
+    let in_repo = super::batch::git(root)
+        .args(["rev-parse", "--git-dir"])
         .output()
-        .map_or(true, |o| !o.status.success() || !o.stdout.is_empty())
+        .is_ok_and(|o| o.status.success());
+    if !in_repo {
+        return true;
+    }
+    super::batch::git(root)
+        .args(["cat-file", "-e", &format!("HEAD:./{rel}")])
+        .output()
+        .map_or(true, |o| o.status.success())
 }
 
 /// Where each of `sources` goes, read-only: the destination of every file (one per name) and
@@ -1821,6 +1828,7 @@ mod tests {
         let paths = check_sources(root.path(), &src).unwrap();
         attach(root.path(), DIR, "e", &paths, false).unwrap();
         git_in(root.path(), &["add", "--", &format!("{DIR}/files/e/a.pdf")]);
+        commit_in(root.path());
         let dest = root.path().join(format!("{DIR}/files/e/a.pdf"));
         // A read-only destination: a rewrite would fail, so a pass shows it was left alone.
         let mut perms = std::fs::metadata(&dest).unwrap().permissions();
@@ -1859,6 +1867,7 @@ mod tests {
             root.path(),
             &["add", "--", &format!("{DIR}/files/e/a1.pdf")],
         );
+        commit_in(root.path());
         let again = attach(root.path(), DIR, "e", &paths, false).unwrap();
         assert!(!again[0].unchanged, "{first:?} {again:?}");
     }
@@ -1882,6 +1891,40 @@ mod tests {
         assert_eq!(step.committed(), [again[0].rel.clone()]);
     }
 
+    /// Commit what is staged in `dir`, with an inline identity.
+    fn commit_in(dir: &Path) {
+        git_in(
+            dir,
+            &[
+                "-c",
+                "user.name=t",
+                "-c",
+                "user.email=t@t",
+                "commit",
+                "-q",
+                "-m",
+                "c",
+            ],
+        );
+    }
+
+    // bug 2026-11-25-a-staged-only-attached-file-is-labelled-committed-and: `unchanged` says HEAD
+    // holds the file; a file that is only staged is in the index and not committed.
+    #[test]
+    fn attach_of_a_staged_only_file_of_the_same_bytes_is_not_unchanged() {
+        let (_s, src) = sources(&[("a.pdf", "A")]);
+        let root = tempfile::tempdir().unwrap();
+        git_in(root.path(), &["init", "-q", "."]);
+        let paths = check_sources(root.path(), &src).unwrap();
+        let first = attach(root.path(), DIR, "e", &paths, false).unwrap();
+        git_in(root.path(), &["add", "--", &first[0].rel]);
+        let staged = attach(root.path(), DIR, "e", &paths, false).unwrap();
+        assert!(!staged[0].unchanged, "staged only: {staged:?}");
+        commit_in(root.path());
+        let committed = attach(root.path(), DIR, "e", &paths, false).unwrap();
+        assert!(committed[0].unchanged, "committed: {committed:?}");
+    }
+
     // bug 2026-11-25-add-attach-labels-an-untracked-unchanged-file-committed: `unchanged` says
     // git holds the file, so an untracked file of the same bytes is not unchanged and is committed.
     #[test]
@@ -1895,6 +1938,7 @@ mod tests {
         let again = attach(root.path(), DIR, "e", &paths, false).unwrap();
         assert!(!again[0].unchanged, "untracked: {again:?}");
         git(&["add", "--", &again[0].rel]);
+        commit_in(root.path());
         let tracked = attach(root.path(), DIR, "e", &paths, false).unwrap();
         assert!(tracked[0].unchanged, "tracked: {tracked:?}");
     }
