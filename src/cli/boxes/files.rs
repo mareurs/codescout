@@ -320,13 +320,25 @@ pub(super) fn refuse_ignored(
         .stderr(std::process::Stdio::null())
         .spawn()
         .and_then(|mut child| {
-            if let Some(mut input) = child.stdin.take() {
-                for d in dests {
-                    input.write_all(d.as_bytes())?;
-                    input.write_all(b"\0")?;
-                }
-            }
-            child.wait_with_output()
+            let input = child.stdin.take();
+            // The paths go in from a thread while `wait_with_output` reads the answer: written
+            // first, a long list fills both pipes and git and this process wait on each other.
+            std::thread::scope(|s| {
+                let writer = s.spawn(move || -> std::io::Result<()> {
+                    if let Some(mut input) = input {
+                        for d in dests {
+                            input.write_all(d.as_bytes())?;
+                            input.write_all(b"\0")?;
+                        }
+                    }
+                    Ok(())
+                });
+                let out = child.wait_with_output();
+                let wrote = writer
+                    .join()
+                    .unwrap_or_else(|_| Err(std::io::Error::other("the writer panicked")));
+                wrote.and(out)
+            })
         });
     let Ok(out) = run else {
         return Ok(());
@@ -1683,5 +1695,25 @@ mod tests {
             refuse_ignored(d.path(), &[dest("keep.log"), dest("other.log")], "i", "n").unwrap_err();
         assert!(r.reason.contains("other.log (.gitignore:1:*.log)"), "{r:?}");
         assert!(!r.reason.contains("keep.log"), "{r:?}");
+    }
+
+    // mutation: write every path to stdin before reading stdout (both pipes fill and it hangs).
+    #[test]
+    fn refuse_ignored_reads_while_it_writes_so_thousands_of_paths_finish() {
+        let d = repo();
+        std::fs::write(d.path().join(".gitignore"), "*.log\n").unwrap();
+        let dests: Vec<String> = (0..20_000)
+            .map(|i| format!("{DIR}/files/k/a-rather-long-file-name-that-fills-the-pipe-{i}.log"))
+            .collect();
+        let root = d.path().to_path_buf();
+        let (tx, rx) = std::sync::mpsc::channel();
+        std::thread::spawn(move || {
+            let r = refuse_ignored(&root, &dests, "i", "n");
+            let _ = tx.send(r.map_err(|r| r.reason.matches(".log (").count()));
+        });
+        let got = rx
+            .recv_timeout(std::time::Duration::from_secs(60))
+            .expect("refuse_ignored finishes on 20000 paths");
+        assert_eq!(got, Err(20_000));
     }
 }
