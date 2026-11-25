@@ -1,18 +1,20 @@
 ---
 kind: entry
-status: inbox
+status: fixed-verified
 title: a collection readme needs a property for raw files of any type (raw_docs or a better name)
 tags:
 - box
 - ledger
+closed: 2026-11-25
 created: 2026-11-24
 entry_kind: friction
 friction_kind: other
 log:
 - '2026-11-24 inbox created codescout:f47d3b58-e0be-4595-8bf4-237fc0cbce1b'
+- '2026-11-25 inbox -> fixed-verified codescout:72b5fd28-6ef7-470e-a187-fd7e23bdd49d'
 session: f47d3b58-e0be-4595-8bf4-237fc0cbce1b
 severity: low
-status_since: 2026-11-24
+status_since: 2026-11-25
 tool: codescout box
 ---
 
@@ -34,3 +36,7 @@ tool: codescout box
 ## Now
 
 2026-11-24: designed and approved in `docs/superpowers/specs/2026-11-24-box-memories-and-attachments-design.md` (approach A). Raw files are files of an entry in `files/<entry-key>/`, local (gitignored) by default; `--attach <file> [--track]` on `add` and `edit`. No readme key: one default for every box. The plan follows.
+
+## Closed
+
+Fixed by the box memories and entry files feature (commits 878444c49 to 32afcea9c on experiments; spec and plan of 2026-11-24). Raw files and scripts are files of an entry: `files/<entry-key>/` committed, `.hidden/<entry-key>/` never committed; `add` and `edit` take `--attach F [--hidden]`.
