@@ -61,7 +61,7 @@ use anyhow::Result;
 use chrono::NaiveDate;
 use serde_json::json;
 
-use super::files::{prepare_hidden_for, HIDDEN_ADDED};
+use super::files::{prepare_hidden_for, with_gitignore_note, HIDDEN_ADDED};
 use super::names::{SCRIPTS_DIR, STATE_DIR};
 use super::promote::quoted;
 use super::record::commit_line;
@@ -576,7 +576,7 @@ fn ended(root: &Path, key: &str) -> Result<Moved, Refusal> {
     move_dir(&root.join(&old), &root.join(&new), |from, to| {
         std::fs::rename(from, to)
     })
-    .map_err(|e| move_failed(key, &old, &new, &e))?;
+    .map_err(|e| with_gitignore_note(move_failed(key, &old, &new, &e), key, gitignore))?;
     let (released, left) = release_folders(root, key);
     Ok(Moved {
         old,
@@ -1657,6 +1657,53 @@ mod tests {
             staged.contains(&format!("{}/files/{k}/a.py", archive_dir("s"))),
             "{staged}"
         );
+    }
+
+    /// A move that fails after `end` added the line `.hidden/` says the line stays and prints its
+    /// commit line: the next `end` finds the line and says nothing of it.
+    // mutation: the move-failed refusal leaves out the gitignore note.
+    #[cfg(unix)]
+    #[test]
+    fn a_move_that_fails_after_the_line_was_added_says_the_line_stays_with_its_commit_line() {
+        use std::os::unix::fs::PermissionsExt;
+        // Root ignores file modes, so the rename would succeed.
+        if unsafe { libc::geteuid() } == 0 {
+            return;
+        }
+        let r = Repo::new();
+        stream(&r, "s", "");
+        let k = "2026-11-17-one";
+        entry(&r, "s", k, "done");
+        r.write(&format!("{}/.hidden/{k}/diary.txt", stream_dir("s")), "D");
+        // The archive folder exists and takes no new entry, so the rename fails.
+        let archive = r.path().join("docs/trackers/streams/archive");
+        std::fs::create_dir_all(&archive).unwrap();
+        std::fs::set_permissions(&archive, std::fs::Permissions::from_mode(0o555)).unwrap();
+        let out = end_in(r.path(), "s", false, None);
+        std::fs::set_permissions(&archive, std::fs::Permissions::from_mode(0o755)).unwrap();
+        assert_eq!(out.code, 2, "{out:?}");
+        assert!(
+            out.stdout.contains("cannot move") && out.stdout.contains("nothing was moved"),
+            "{out:?}"
+        );
+        assert!(
+            std::fs::read_to_string(r.path().join(".gitignore"))
+                .unwrap()
+                .lines()
+                .any(|l| l == ".hidden/"),
+            "the line is added"
+        );
+        assert!(
+            out.stdout
+                .contains("this call added the line .hidden/ to .gitignore; it stays there"),
+            "{out:?}"
+        );
+        assert!(
+            out.stdout.lines().any(|l| l
+                == "git add -- .gitignore && git commit -m 'docs(trackers): s: ignore .hidden/' -- .gitignore"),
+            "{out:?}"
+        );
+        assert!(old_exists(&r, "s") && !archived_exists(&r, "s"));
     }
 
     /// The count of an end names the hidden files among the files moved, which its git lines leave.
