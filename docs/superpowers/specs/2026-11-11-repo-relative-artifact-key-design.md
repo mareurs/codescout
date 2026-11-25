@@ -137,7 +137,7 @@ Every state class has one committed home. Nothing in the catalog lacks one.
 | Augmentation prompt, schema, render template | yes | a committed sidecar per document, extending what `export_augmentations` writes today |
 | `field_patch` events (11,346) | yes | none needed: git history of the file records more (the diff) |
 | `status_change`, `superseded_by` events | yes | the frontmatter field, with the entry's `log` list as its log (amended 2026-11-17: a squash merge or a PR erases git history, so an entry carries its own status history; see `docs/superpowers/specs/2026-11-17-box-pattern-design.md` § 7 and § 8) |
-| `note`, `verdict`, `intent`, `reviewed`, `external_signal` events (73) | yes | in a single-writer document, a section of that document; on a shared document (a collection index, a long ledger), an entry document of its own (`entry_kind: note` in `codescout-37`'s format) (amended 2026-11-25: on a shared document the live write refuses and the cutover reports the row `unrecoverable`, `no committed home: <why>`; see `docs/superpowers/specs/2026-11-25-typed-state-file-homes-design.md` § E7b-1) |
+| `note`, `verdict`, `intent`, `reviewed`, `external_signal` events (73) | yes | in a single-writer document, a section of that document; on a shared document (a collection index, a long ledger), an entry document of its own (`entry_kind: note` in `codescout-37`'s format) (amended 2026-11-25: on a shared document the live write refuses and the cutover reports the row `unrecoverable`, `no committed home: <why>`; a document that code reads keeps the O2 skip; see `docs/superpowers/specs/2026-11-25-typed-state-file-homes-design.md` § E7b-1) |
 | `worktree_fork` / `worktree_merge` events (111) | yes | none: the worktree overlay is removed |
 | Observations (57) | yes | as for notes |
 | Entry reservations / high-water marks | partly (frontmatter holds `entry_high_water_*`) | frontmatter, or none if `codescout-37` chooses per-entry files |
@@ -245,11 +245,13 @@ Every write tool writes files, then reindexes what it wrote:
   (single-writer rule). Amended 2026-11-25 (`docs/superpowers/specs/2026-11-25-typed-state-file-homes-design.md`
   § E7b-1): a shared document (a ledger, a collection index, a document whose frontmatter does
   not parse) has no home for the fact, so `event_create` refuses it with a reason and writes
-  nothing; the cutover reports the same fact as `unrecoverable`, `no committed home: <why>`.
+  nothing (a document that code reads keeps the O2 skip); the cutover reports the same fact as
+  `unrecoverable`, `no committed home: <why>`.
 - `doc(link)` writes the labelled grammar reference into the source document. Amended 2026-11-25
-  (same reference): a source that is a shared document gets no relation line and a reason; a
-  link the old catalog still handles keeps its row, as before. The cutover reports the links of
-  a shared source `unrecoverable`.
+  (same reference): a source that is a shared document is refused on both arms with a reason and
+  nothing is written. Only the old arm's `rel is not a label` and `target not nameable` keep the
+  row and skip the line (removed with the old arm in E7c). The cutover reports the links of a
+  shared source `unrecoverable`.
 - `doc(update)` writes frontmatter or body; git records the change.
 - `doc(augment)` writes the committed sidecar.
 

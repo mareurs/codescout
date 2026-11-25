@@ -83,8 +83,9 @@ twice leaves one line and one row. On a checkout that reads the derived index, a
 that has no text home is refused before any row or file is written: a source that is a
 ledger, a collection index or a document whose frontmatter does not parse (a link to a
 ledger is written), a rel that cannot make a valid label, and a destination with no
-`[[key]]` form. The old catalog refuses the same three shared source documents and, for
-the other two, keeps the row and skips the line.
+`[[key]]` form. When the old catalog handles the call (a closed gate, or a source or
+superseded destination only it holds), it refuses the same three shared source documents and,
+for the other two, keeps the row and skips the line.
 
 An event is written as text when the document is a home: any document but a ledger or a
 collection index. A ledger declares `entry_prefix` or an augmentation
@@ -121,7 +122,8 @@ A plain `link` prints `ok` when the line was written; `--json` shows
 file is written, an event with no text home: a ledger, a collection index, a document whose
 frontmatter does not parse (`not a single-writer document: <which>`), a document that cannot
 be read, and an `also_mutates` target with no `[[key]]` form (`target not nameable: <why>`).
-The old catalog refuses the three shared documents the same way. `event create`
+When the old catalog handles the call (a closed gate, or a document only it holds), it refuses
+the three shared documents the same way. `event create`
 skips with `the document has no row`,
 `not a single-writer document` (the old catalog, no flag),
 `the document is read by code or a harness, so no event section is written into it`

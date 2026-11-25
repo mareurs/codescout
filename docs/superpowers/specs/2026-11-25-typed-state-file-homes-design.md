@@ -103,17 +103,20 @@ plain text without migration were rejected: (A) keeps two ledger models, (C) giv
   document is refused before any row or file is written. Today the twin is skipped and the row
   is kept (`event_create_derived.rs` step 4, R10). The kinds without a twin are unchanged
   (`status_change` and `superseded_by` write frontmatter; `field_patch` writes nothing).
-- **`doc(link)`**: refused before any write when the source document is shared, or when the
-  destination has no `[[key]]` form (`target_form` gives none). Today the first writes a line
+- **`doc(link)`**: refused before any write when the source document is shared, or, on the
+  derived arm, when the destination has no `[[key]]` form (`target_form` gives none). Today the first writes a line
   into the shared source and the second writes the edge row only. Only the source is judged: a
   link *to* a ledger writes into its source and stays allowed (builder's call, controller).
-- **Every other row-only skip of the derived arm is refused too** (controller's call, from Goal 1
+- **Every row-only skip of the derived arm is refused too, except O2** (controller's call, from Goal 1
   and D11: after E7c a row-only fact is lost): an `also_mutates` target with no `[[key]]` form,
   frontmatter that does not parse, a document that cannot be read, a `rel` with no label
   (`link_derived.rs:191-193`).
-- **The skips that stay:** "read by code or a harness" (O2, operator ruling in E7a: the row is
-  recorded, no text), and the old arm's contained `single_writer` condition (E7a, removed with
-  the old arm in E7c). These are the only named exceptions to Goal 1.
+- **The skips that stay:** on both arms, "read by code or a harness" (O2, operator ruling in
+  E7a: the row is recorded, no text). On the old arm only the shared-document refusal is new; its
+  other row-only skips stay until E7c removes the old arm: `target not nameable` (an
+  `also_mutates` target and a link destination), `rel is not a label`, `document unreadable`,
+  `source file is not in this worktree` (a source with no worktree copy cannot be judged), and
+  its contained `single_writer` condition (E7a).
 - **Refusal text** (agent-facing, one line, names the document by `rel_path`, no absolute path,
   and the next step):
   - ledger: `<rel_path> is a ledger shared by many writers; record this in one of its entries

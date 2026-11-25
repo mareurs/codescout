@@ -248,7 +248,8 @@ A `skipped` event has one of these reasons:
 - `the worktree overlay is removed`
 
 An event, an observation or a manual link is `unrecoverable` with one of these reasons when
-its document cannot hold a section or a relation line. A ledger declares `entry_prefix` or an augmentation
+its document cannot hold a section or a relation line. Only the source of a link is judged, so
+a link to a ledger is still written. A ledger declares `entry_prefix` or an augmentation
 (`expects_augmentation`, as a flat tracker does), or is a `kind: tracker` document with two
 or more `## F-3 — title` entry headings, and a collection index has
 `kind: collection`. A box entry, a bug file and a spec are homes. The cutover edits a

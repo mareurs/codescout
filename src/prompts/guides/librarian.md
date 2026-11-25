@@ -217,7 +217,8 @@ a `kind: tracker` document with two or more `## F-3 — …` entry headings), a 
 index (`kind: collection`) and a document whose frontmatter does not parse are refused: no event
 is recorded, and the refusal says where to record it instead. A document that code or a harness
 reads by content (a file under a dot directory, a page of an mdBook, a root `CLAUDE.md` or
-`AGENTS.md`, a file that an `include_str!` names) keeps the row only, with the skip in `text_twin`. A checkout that reads the derived index
+`AGENTS.md`, a file that an `include_str!` names) keeps the row only, with the skip in
+`text_twin`, even when it is a ledger (a ledger under a dot directory is skipped, not refused). A checkout that reads the derived index
 writes the event as text into any home document; the old catalog writes text only into a
 document with `single_writer: true`.
 
@@ -239,8 +240,9 @@ an opted-in checkout the file and git are the record, and no `field_patch` is wr
 (`depends_on` gives `Depends on`). The line is written before the row; the result names the
 file by `key` and `rel_path`, and a skipped line returns `text_twin: "skipped: <reason>"`.
 The same link twice leaves one line and one row. A link whose source is a ledger or a
-collection index is refused with the reason, since a line there names no one subject; so is
-a link whose rel gives no label or whose destination has no key to cite. A link to a ledger
+collection index is refused with the reason, since a line there names no one subject. On a
+checkout that reads the derived index, a link whose rel gives no label or whose destination has
+no key to cite is refused too; elsewhere both keep the row and skip the line. A link to a ledger
 is written.
 
 ---
