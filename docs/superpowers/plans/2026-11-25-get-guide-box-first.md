@@ -82,7 +82,7 @@ This lands and is released first. The release itself (version bump, cache refres
 - Produces:
   - `pub fn mark_card_seen(session: &Session) -> bool` in `src/cli/boxes/core.rs`: inserts `CARD_TOPIC` into the `box-<id>` ledger; `false` without an id; same ledger and topic as `first_box_call`.
   - `fn box_topic_body() -> String` in `src/tools/guide.rs`.
-  - `fn stamp_box_card(ledger: &GuideLedger, hints_dir: Option<PathBuf>) -> bool` in `src/tools/guide.rs`: `false` for a subagent or an unkeyed ledger, else `mark_card_seen(&Session::new(ledger.key().map(String::from), hints_dir))`.
+  - `fn stamp_box_card(ledger: &GuideLedger, hints_dir: Option<PathBuf>) -> bool` in `src/tools/guide.rs`: `false` for a subagent or an unkeyed ledger, else `mark_card_seen(&Session::new(ledger.key().map(String::from), hints_dir))`. **The id is the ledger's current key, never the process environment.** After `/clear` the server process keeps the old `CLAUDE_CODE_SESSION_ID` while the ledger is rekeyed to the new conversation (memory `claude-code-mcp-env`, lifecycle matrix). A stale id would stamp the wrong file, and the card would never print again: the unsafe direction. A mismatch with the CLI's id (an operator-set `CODESCOUT_SESSION_ID`) only costs a repeated card.
 
 - [ ] **Step 1: Write the failing tests.**
   - core.rs: `mark_card_seen_makes_the_next_box_call_print_the_core_line_only` — tempdir; `mark_card_seen(&Session::new(Some("s1".into()), Some(dir)))` is `true`, then `first_box_call` on the same session is `false`; with `Session::none()` it returns `false`.
@@ -90,6 +90,7 @@ This lands and is released first. The release itself (version bump, cache refres
   - guide.rs: `get_guide_box_returns_the_composed_body` — `call(json!({"topic":"box"}))` → `body == box_topic_body()`.
   - guide.rs: `a_parent_fetch_stamps_the_card_and_a_subagent_or_anonymous_one_does_not` — a ledger keyed `s1` stamps (`true`, then `first_box_call` for `s1` is `false`); a ledger keyed `s2` with `set_caller_is_subagent(true)` returns `false` and `first_box_call` for `s2` stays `true`; an unkeyed ledger returns `false`.
   - guide.rs: `a_second_box_fetch_keeps_the_body_and_the_stamp` — two calls return the same body; the second carries the existing repeat note.
+  - guide.rs: `a_rekeyed_ledger_stamps_the_new_conversation` — a ledger keyed `old`, then `rekey("new")` (`GuideLedger::rekey(&mut self, session: &str)`), then `stamp_box_card`: `first_box_call` for `new` is `false` and for `old` is `true`. The test sets no environment variable.
 - [ ] **Step 2: Run** `scripts/with-slot.sh cargo test --lib cli::boxes::core::tests::mark_card_seen` and `scripts/with-slot.sh cargo test --lib tools::guide::tests`. Expected: FAIL (functions missing).
 - [ ] **Step 3: Implement.** Body layout, exact copy:
 
