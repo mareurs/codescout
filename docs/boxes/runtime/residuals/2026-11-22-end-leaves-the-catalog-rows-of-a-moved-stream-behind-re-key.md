@@ -1,13 +1,15 @@
 ---
 kind: entry
-status: open
+status: dropped
 title: 'end on a checkout that is not opted in leaves the catalog rows of a moved stream behind: the re-key in the verb serves only that arm'
+closed: 2026-11-25
 created: 2026-11-22
 entry_kind: residual
 log:
 - '2026-11-22 open created codescout:150acfa9-7af0-461a-b307-7948c276939a'
 - '2026-11-24 edited:title codescout:0f3e4e37-cd57-4998-b432-92250011c889'
-status_since: 2026-11-22
+- '2026-11-25 open -> dropped codescout:e92f6828-30de-424b-8042-683a37e13e68'
+status_since: 2026-11-25
 ---
 
 `codescout box <key> end` renames the stream folder. The artifact id is `sha256(absolute path)`, so after the rename a reindex makes new empty rows at the new paths and the old rows keep the events, links and vectors. `end` says so and counts the rows with events; the operator then grafts each file by hand (`doc(action="graft", from_id, into_id)`, `force=true` to apply).
@@ -29,3 +31,7 @@ status_since: 2026-11-22
 **Checked 2026-11-24 at the bytes.** E6a Task 4 and Task 5 are on `experiments` (`54703e85b` and `b06c91d15` are ancestors of `HEAD`). `end` has two arms, chosen by `derived_writes_open`, which reads the opt-in from the committed `.gitignore`. This checkout is opted in (the committed `.gitignore` holds `/.codescout/derived.db*` and `.codescout/derived.db` exists), so here `end` takes the typed-events arm of R8: no reindex step and no graft step. I did not run `end`, and the rollback switch `derived_writes_off` would force the old arm.
 
 The re-key described above therefore serves only a checkout that is not opted in, and no checkout of this repository is one. It would also undo R8 and fail the test `doc_graft_from_the_old_id_to_the_new_path_refuses_on_a_derived_checkout`. Decision of 2026-11-24 (operator, on the recommendation to write no code): do not build the re-key now. What stays broken on an opted-in checkout is filed as [[2026-11-24-after-box-end-typed-events-and-cited-hex-ids-stay-under-the]]. This entry stays open for the old arm only: close it as `wontfix` when the old arm is removed, or reopen the work if a checkout that is not opted in needs `end`.
+
+## Closed
+
+The premise is gone. After `b871a93d5` (fix `03cb4e1a2`) `box <key> end` moves no file: a stream stays in `docs/boxes/<box>/<collection>/` and `end` writes `ended:` in its readme (`src/cli/boxes/end.rs`, `ended`). The only removal is `release_folders`: the verb copy and the state folder. No path changes, so no catalogue row, event or vector is orphaned and no graft is needed. Checked in the code on 2026-11-25; `end` was not run on a real stream.
