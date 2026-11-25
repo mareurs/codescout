@@ -43,6 +43,11 @@
 //! the readme says `commit: new-entries`, the entry is committed by the step the script verbs use
 //! ([`commit_new_entries`]), and what that step did goes to stderr. A refusal is `NOT DONE —
 //! <reason>` (and its hint on the lines after it), exit 2, and nothing is written.
+//!
+//! `add --attach <file>` (repeatable) copies the file beside the new entry, into
+//! `files/<entry-key>/`, committed with the entry (a batched box prints its git line, because the
+//! flush records entries only), or with `--hidden` into `.hidden/<entry-key>/`, never committed
+//! ([`super::files`]). The sources are checked before the entry is filed.
 
 use std::collections::{BTreeMap, BTreeSet};
 use std::io::{Read, Write};
@@ -184,6 +189,10 @@ struct AddArgs {
     texts: Vec<TextArg>,
     /// Each `--anchor TARGET`, in the order given.
     anchors: Vec<String>,
+    /// Each `--attach <file>`, in the order given.
+    attach: Vec<String>,
+    /// `--hidden`: the attached files go to `.hidden/<entry-key>/`, never committed.
+    hidden: bool,
     encoded: bool,
     /// The first argument that is not a flag, when it starts with `{`.
     json: Option<String>,
@@ -307,6 +316,36 @@ pub(super) fn no_value_note(flag: &str) -> String {
     format!("`{flag}` had no value; ignored")
 }
 
+/// Whether `arg` is an `--attach` flag: `--attach F` or the one-argument form `--attach=F`.
+pub(super) fn is_attach(arg: &str) -> bool {
+    arg == "--attach" || arg.starts_with("--attach=")
+}
+
+/// The value of the `--attach` at `args[i]` ([`is_attach`]) and the number of arguments it takes.
+/// `--attach=F` holds its value. For `--attach F`, a value that starts with `--` is the next flag,
+/// not a path: it is left to be read as a flag. An `--attach` with no value is ignored, with the note
+/// of [`no_value_note`]. `add` and `edit` read `--attach` through it.
+pub(super) fn attach_arg(
+    args: &[String],
+    i: usize,
+    notes: &mut Vec<String>,
+) -> (Option<String>, usize) {
+    if let Some(path) = args[i].strip_prefix("--attach=") {
+        if path.is_empty() {
+            notes.push(no_value_note("--attach"));
+            return (None, 1);
+        }
+        return (Some(path.to_string()), 1);
+    }
+    match args.get(i + 1) {
+        Some(path) if !path.starts_with("--") => (Some(path.clone()), 2),
+        _ => {
+            notes.push(no_value_note("--attach"));
+            (None, 1)
+        }
+    }
+}
+
 /// The note for arguments a verb has no use for: they are ignored, and `how` says where what they
 /// may have meant goes.
 pub(super) fn ignored_note(words: &[&str], how: &str) -> String {
@@ -344,6 +383,15 @@ fn add_args(args: &[String], notes: &mut Vec<String>) -> Result<AddArgs, String>
                 a.anchors.push(anchor_arg(args, i)?);
                 i += 2;
             }
+            _ if is_attach(arg) => {
+                let (path, used) = attach_arg(args, i, notes);
+                a.attach.extend(path);
+                i += used;
+            }
+            "--hidden" => {
+                a.hidden = true;
+                i += 1;
+            }
             "--encoded" => {
                 a.encoded = true;
                 i += 1;
@@ -363,6 +411,10 @@ fn add_args(args: &[String], notes: &mut Vec<String>) -> Result<AddArgs, String>
             &rest,
             "the title, kind and status are flags, and the body goes in the JSON or in `--text body -`",
         ));
+    }
+    if a.hidden && a.attach.is_empty() {
+        notes.push("`--hidden` applies to `--attach`, and no `--attach` was given; ignored".into());
+        a.hidden = false;
     }
     Ok(a)
 }
@@ -462,6 +514,10 @@ struct AddEntry {
     anchors: Vec<String>,
     /// The keys of live entries this one is declared different from (`distinct_from` of the JSON).
     distinct_from: Vec<String>,
+    /// The files of `--attach`, checked ([`super::files::check_sources`]).
+    attach: Vec<std::path::PathBuf>,
+    /// `--hidden`: they go to `.hidden/<entry-key>/`.
+    hidden: bool,
 }
 
 /// The entry of `obj`, or the refusal of what breaks the contract of `add`: a key that is not one of
@@ -532,11 +588,15 @@ fn entry_of(obj: &Map<String, Value>) -> Result<AddEntry, Refusal> {
         fields,
         anchors: Vec::new(),
         distinct_from,
+        attach: Vec::new(),
+        hidden: false,
     })
 }
 
-/// The entry `args` and `stdin` describe, or the refusal of the input.
+/// The entry `args` and `stdin` describe, with the files of `--attach` checked against the
+/// checkout `root` ([`super::files::check_sources`]), or the refusal of the input.
 fn parse(
+    root: &Path,
     args: &[String],
     stdin: &mut dyn Read,
     notes: &mut Vec<String>,
@@ -544,6 +604,11 @@ fn parse(
     let a = add_args(args, notes)?;
     let mut entry = entry_of(&input_of(&a.source(), stdin)?)?;
     entry.anchors = a.anchors;
+    if !a.attach.is_empty() {
+        entry.attach = super::files::check_sources(root, &a.attach)?;
+        entry.hidden = a.hidden;
+        notes.extend(super::files::root_relative_notes(root, &a.attach));
+    }
     Ok(entry)
 }
 
@@ -699,10 +764,18 @@ pub async fn add(
         return Ok(refused(json, &r));
     }
     let mut parse_notes = Vec::new();
-    let entry = match parse(args, stdin, &mut parse_notes) {
+    let entry = match parse(root, args, stdin, &mut parse_notes) {
         Ok(entry) => entry,
         Err(r) => return Ok(refused(json, &r)),
     };
+    if entry.hidden {
+        if let Some(wt) = linked_worktree(root) {
+            return Ok(refused(
+                json,
+                &super::files::hidden_in_worktree(key, "add", &wt),
+            ));
+        }
+    }
     let ctx = context_of(root).await?;
     let _lock = crate::cli::write_lock::take(&ctx, &format!("box {key} add")).await?;
     let door = LibrarianDoor::new(&ctx)?;
@@ -906,6 +979,21 @@ async fn file(
         }
         Err(_) => None,
     };
+    // `--hidden` needs git to ignore the box's `.hidden/`: settled before anything is filed.
+    let mut gitignore_added = false;
+    if let (true, Some((dir, _, _))) = (entry.hidden, &plan) {
+        match super::files::prepare_hidden(root, dir) {
+            Ok(added) => gitignore_added = added,
+            Err(r) => return refused(json, &r),
+        }
+    }
+    // A committed file that git ignores would be forced into the commit: refused before filing.
+    if let (false, Some((dir, _, _))) = (entry.hidden, &plan) {
+        let any = super::files::ANY_KEY;
+        if let Err(r) = super::files::refuse_ignored_attach(root, dir, any, &entry.attach) {
+            return refused(json, &r);
+        }
+    }
     // A memory takes its kind and its first status from the readme: a box without the kind is
     // set up here, and the answer names the change.
     let mut entry = entry.clone();
@@ -915,7 +1003,12 @@ async fn file(
         if let Some((dir, schema, _)) = plan.as_mut() {
             match set_up_memory(door, key, dir, schema, &mut entry).await {
                 Ok(setup) => readme_setup = setup,
-                Err(r) => return refused(json, &r),
+                Err(r) => {
+                    return refused(
+                        json,
+                        &super::files::with_gitignore_note(r, key, gitignore_added),
+                    )
+                }
             }
         }
     }
@@ -939,7 +1032,7 @@ async fn file(
     let created = match filed {
         Ok(created) => created,
         Err(e) => {
-            let refusal = refusal_of(e);
+            let refusal = super::files::with_gitignore_note(refusal_of(e), key, gitignore_added);
             // A refusal writes nothing: the readme goes back to what it was before the set-up.
             if let Some(setup) = &readme_setup {
                 if let Err(why) = update_readme(door, key, &setup.undo).await {
@@ -999,10 +1092,32 @@ async fn file(
                 .collect()
         })
         .unwrap_or_default();
+    // The files of `--attach` go beside the filed entry. A batched box's flush records entries
+    // only, so there the committed files get their own git line; elsewhere they join the entry.
+    let batched = plan
+        .as_ref()
+        .is_some_and(|(_, schema, _)| schema.commit == CommitMode::Batched);
+    let attach = (!entry.attach.is_empty()).then(|| {
+        let dir = plan.as_ref().map_or_else(
+            || rel.rsplit_once('/').map_or("", |(d, _)| d).to_string(),
+            |(dir, _, _)| dir.clone(),
+        );
+        super::files::attach_step(
+            root,
+            &dir,
+            &entry_key,
+            &entry.attach,
+            entry.hidden,
+            gitignore_added,
+        )
+    });
     let mut created_rels = vec![rel.clone()];
     created_rels.extend(children.iter().map(|(_, rel)| rel.clone()));
+    if let (Some(a), false) = (&attach, batched) {
+        created_rels.extend(a.committed());
+    }
     let mut pending = false;
-    let code = match plan {
+    let mut code = match plan {
         Some((dir, schema, before)) => {
             let run = VerbRun {
                 code: 0,
@@ -1053,6 +1168,32 @@ async fn file(
     if !created["related"].is_null() {
         done["related"] = created["related"].clone();
     }
+    let attach_lines = attach.as_ref().map(|a| {
+        let (lines, fields) = a.answer(key, &entry_key, batched);
+        if let Value::Object(done) = &mut done {
+            done.extend(fields);
+        }
+        lines
+    });
+    // The entry is filed and the copy was refused: exit 1, naming the entry.
+    let attach_failed = attach
+        .as_ref()
+        .and_then(|a| a.failed.as_ref())
+        .map(|r| Refusal {
+            reason: format!(
+                "the entry {entry_key} is filed ({rel}) without its files: {}",
+                r.reason
+            ),
+            hint: r.hint.clone(),
+        });
+    if let Some(r) = &attach_failed {
+        code = 1;
+        done["done"] = json!(false);
+        done["not_done"] = json!(r.reason);
+        if let Some(hint) = &r.hint {
+            done["hint"] = json!(hint);
+        }
+    }
     let readme_line = readme_setup
         .as_ref()
         .map(|s| commit_line(key, "readme", "memory", &[s.rel.as_str()]));
@@ -1066,7 +1207,14 @@ async fn file(
     let stdout = if json {
         format!("{done}\n")
     } else {
-        let mut text = format!("{entry_key}\n");
+        let mut text = match &attach_failed {
+            Some(r) => refused(false, r).stdout,
+            None => String::new(),
+        };
+        text.push_str(&format!("{entry_key}\n"));
+        for line in attach_lines.iter().flatten() {
+            text.push_str(&format!("{line}\n"));
+        }
         if let (Some(s), Some(line)) = (&readme_setup, &readme_line) {
             for change in &s.changes {
                 text.push_str(&format!("readme {}: {change}\n", s.rel));
@@ -2212,7 +2360,12 @@ mod tests {
     ) -> (Outcome, String) {
         let mut notes = Vec::new();
         let mut reason = String::new();
-        let out = match parse(&strings(args), &mut stdin.as_bytes(), &mut Vec::new()) {
+        let out = match parse(
+            door.root(),
+            &strings(args),
+            &mut stdin.as_bytes(),
+            &mut Vec::new(),
+        ) {
             Ok(entry) => file(door, "k", &entry, json, &mut notes, &mut reason, rec).await,
             Err(r) => refused(json, &r),
         };
@@ -3211,6 +3364,685 @@ mod tests {
         assert!(notes.starts_with("committed "), "{notes}");
     }
 
+    // ---- add --attach copies files beside the new entry -----------------------------------------
+
+    /// A file outside the repository to attach: its folder (kept alive by the caller) and its
+    /// absolute path.
+    pub(super) fn outside_file(name: &str, bytes: &str) -> (tempfile::TempDir, String) {
+        let d = tempfile::tempdir().unwrap();
+        let p = d.path().join(name);
+        std::fs::write(&p, bytes).unwrap();
+        (d, p.to_string_lossy().into_owned())
+    }
+
+    /// The key the fake door gives the first entry titled "Cache policy".
+    const CACHE_KEY: &str = "2026-11-21-cache-policy";
+
+    /// The path of the file `name` of the entry `entry` of the box `k`, below `files/` or `.hidden/`.
+    pub(super) fn k_file(folder: &str, entry: &str, name: &str) -> String {
+        format!("docs/trackers/ledgers/k/{folder}/{entry}/{name}")
+    }
+
+    /// The repository of `r` reads no excludes file of the machine: only its own `.gitignore` decides.
+    pub(super) fn no_global_excludes(r: &Repo) {
+        let empty = r.path().join(".git/empty-excludes");
+        std::fs::write(&empty, "").unwrap();
+        git(
+            r.path(),
+            &["config", "core.excludesFile", empty.to_str().unwrap()],
+        );
+    }
+
+    // mutation: leave the attached file out of `created_rels`, or copy it after the commit step.
+    #[tokio::test]
+    async fn add_with_attach_copies_into_files_and_commits_it_with_the_entry() {
+        let r = box_k(&["finding"], true);
+        committed(&r);
+        let head = git(r.path(), &["rev-parse", "HEAD"]);
+        let (_d, src) = outside_file("a.pdf", "%PDF-1.7");
+        let door = FakeDoor::new(&r);
+        let (out, notes) = add_through(
+            &door,
+            &[
+                "--title",
+                "Cache policy",
+                "--text",
+                "body",
+                "-",
+                "--attach",
+                &src,
+            ],
+            "b\n",
+            false,
+        )
+        .await;
+        assert_eq!(out.code, 0, "{out:?} {notes}");
+        let file = k_file("files", CACHE_KEY, "a.pdf");
+        assert_eq!(
+            std::fs::read_to_string(r.path().join(&file)).unwrap(),
+            "%PDF-1.7"
+        );
+        assert_eq!(git(r.path(), &["rev-parse", "HEAD~1"]), head, "{notes}");
+        assert_eq!(
+            git(r.path(), &["show", "--name-only", "--format=", "HEAD"]),
+            format!("{NEW_ENTRY}\n{file}")
+        );
+        assert_eq!(
+            git(r.path(), &["log", "-1", "--format=%s"]),
+            "docs(trackers): k: add filed 1 entry + 1 file"
+        );
+        assert_eq!(
+            out.stdout,
+            format!("{CACHE_KEY}\nattached: {file} (committed)\n"),
+            "the commit holds the file: no git line"
+        );
+    }
+
+    // mutation: commit the hidden file, or skip `ensure_hidden_ignored`, or print no `.gitignore` line.
+    #[tokio::test]
+    async fn add_with_attach_hidden_copies_into_hidden_and_commits_only_the_entry() {
+        let r = box_k(&["finding"], true);
+        no_global_excludes(&r);
+        committed(&r);
+        let (_d, src) = outside_file("scan.pdf", "secret");
+        let door = FakeDoor::new(&r);
+        let (out, notes) = add_through(
+            &door,
+            &[
+                "--title",
+                "Cache policy",
+                "--text",
+                "body",
+                "-",
+                "--attach",
+                &src,
+                "--hidden",
+            ],
+            "b\n",
+            false,
+        )
+        .await;
+        assert_eq!(out.code, 0, "{out:?} {notes}");
+        let file = k_file(".hidden", CACHE_KEY, "scan.pdf");
+        assert_eq!(
+            std::fs::read_to_string(r.path().join(&file)).unwrap(),
+            "secret"
+        );
+        assert_eq!(
+            git(r.path(), &["show", "--name-only", "--format=", "HEAD"]),
+            NEW_ENTRY,
+            "the commit holds the entry alone"
+        );
+        assert_eq!(
+            std::fs::read_to_string(r.path().join(".gitignore")).unwrap(),
+            ".hidden/\n"
+        );
+        assert_eq!(
+            out.stdout,
+            format!(
+                "{CACHE_KEY}\nattached: {file} (hidden)\n\
+             added the line .hidden/ to .gitignore: the local files of a box are never committed\n\
+             git add -- .gitignore && git commit -m 'docs(trackers): k: ignore .hidden/' -- .gitignore\n"
+            )
+        );
+        assert_eq!(
+            git(r.path(), &["status", "--porcelain"]),
+            "?? .gitignore",
+            "git does not see the hidden file"
+        );
+        // The next hidden attach finds the line: no `.gitignore` line.
+        let (out, notes) = add_through(
+            &door,
+            &[
+                "--title", "Other", "--text", "body", "-", "--attach", &src, "--hidden",
+            ],
+            "b\n",
+            false,
+        )
+        .await;
+        assert_eq!(out.code, 0, "{out:?} {notes}");
+        assert!(!out.stdout.contains(".gitignore"), "{}", out.stdout);
+    }
+
+    // mutation: check the sources after the entry is filed.
+    #[tokio::test]
+    async fn add_with_a_missing_attach_source_files_nothing() {
+        let r = box_k(&["finding"], true);
+        committed(&r);
+        let head = git(r.path(), &["rev-parse", "HEAD"]);
+        let d = tempfile::tempdir().unwrap();
+        let missing = d.path().join("nope.pdf").to_string_lossy().into_owned();
+        let door = FakeDoor::new(&r);
+        let before = files_of_box_k(&r);
+        let (out, notes) = add_through(
+            &door,
+            &[
+                "--title",
+                "Cache policy",
+                "--text",
+                "body",
+                "-",
+                "--attach",
+                &missing,
+            ],
+            "b\n",
+            false,
+        )
+        .await;
+        assert_eq!(out.code, 2, "{out:?} {notes}");
+        assert!(out.stdout.starts_with("NOT DONE — "), "{}", out.stdout);
+        assert!(out.stdout.contains(&missing), "{}", out.stdout);
+        assert!(door.calls().is_empty(), "no door call: {:?}", door.calls());
+        assert_eq!(files_of_box_k(&r), before);
+        assert_eq!(git(r.path(), &["rev-parse", "HEAD"]), head);
+    }
+
+    // mutation: skip the ignore check of the committed destinations, or run it after filing.
+    #[tokio::test]
+    async fn add_with_an_attach_that_git_ignores_is_refused_and_files_nothing() {
+        let r = box_k(&["finding"], true);
+        no_global_excludes(&r);
+        r.write(".gitignore", "*.log\n");
+        committed(&r);
+        let head = git(r.path(), &["rev-parse", "HEAD"]);
+        let (_d, src) = outside_file("run.log", "log");
+        let door = FakeDoor::new(&r);
+        let before = files_of_box_k(&r);
+        let args = |hidden: bool| {
+            let mut a = vec![
+                "--title".to_string(),
+                "Cache policy".into(),
+                "--text".into(),
+                "body".into(),
+                "-".into(),
+                "--attach".into(),
+                src.clone(),
+            ];
+            if hidden {
+                a.push("--hidden".into());
+            }
+            a
+        };
+        let plain = args(false);
+        let plain: Vec<&str> = plain.iter().map(String::as_str).collect();
+        let (out, notes) = add_through(&door, &plain, "b\n", false).await;
+        assert_eq!(out.code, 2, "{out:?} {notes}");
+        assert!(out.stdout.starts_with("NOT DONE — "), "{}", out.stdout);
+        assert!(
+            out.stdout.contains("run.log") && out.stdout.contains(".gitignore:1:*.log"),
+            "names the rule: {}",
+            out.stdout
+        );
+        assert!(out.stdout.contains("--hidden"), "{}", out.stdout);
+        assert!(door.calls().is_empty(), "no door call: {:?}", door.calls());
+        assert_eq!(files_of_box_k(&r), before);
+        assert_eq!(git(r.path(), &["rev-parse", "HEAD"]), head);
+        // The same file kept local is no commit, so git's ignore does not stand in the way.
+        let hidden = args(true);
+        let hidden: Vec<&str> = hidden.iter().map(String::as_str).collect();
+        let (out, notes) = add_through(&door, &hidden, "b\n", false).await;
+        assert_eq!(out.code, 0, "{out:?} {notes}");
+        assert!(
+            r.path()
+                .join(k_file(".hidden", CACHE_KEY, "run.log"))
+                .is_file(),
+            "{}",
+            out.stdout
+        );
+    }
+
+    // mutation: the refusal of an add after `prepare_hidden` appended the line says nothing of it.
+    #[tokio::test]
+    async fn add_refused_after_the_gitignore_line_was_added_names_the_line_and_its_commit() {
+        let r = box_k(&["finding"], true);
+        no_global_excludes(&r);
+        entry_with(
+            &r,
+            "2026-11-05-cache-policy",
+            "Cache policy",
+            "open",
+            false,
+            GOAL_AND_NOW,
+        );
+        committed(&r);
+        let (_d, src) = outside_file("s.pdf", "S");
+        let door = FakeDoor::new(&r);
+        // A live entry has the title: the door refuses the add after `.hidden/` was settled.
+        let (out, notes) = add_through(
+            &door,
+            &[
+                "--title",
+                "Cache policy",
+                "--text",
+                "body",
+                "-",
+                "--attach",
+                &src,
+                "--hidden",
+            ],
+            "b\n",
+            false,
+        )
+        .await;
+        assert_eq!(out.code, 2, "{out:?} {notes}");
+        assert_eq!(
+            std::fs::read_to_string(r.path().join(".gitignore")).unwrap(),
+            ".hidden/\n"
+        );
+        assert!(
+            out.stdout
+                .contains("this call added the line .hidden/ to .gitignore; it stays there"),
+            "{}",
+            out.stdout
+        );
+        assert!(
+            out.stdout.contains(
+                "git add -- .gitignore && git commit -m 'docs(trackers): k: ignore .hidden/' -- .gitignore"
+            ),
+            "{}",
+            out.stdout
+        );
+    }
+
+    // mutation: `add --attach` takes the next flag as its path.
+    #[test]
+    fn add_attach_followed_by_a_flag_has_no_value_and_the_flag_is_read() {
+        let mut notes = Vec::new();
+        let a = add_args(
+            &strings(&["--attach", "--title", "T", "--attach"]),
+            &mut notes,
+        )
+        .unwrap();
+        assert!(a.attach.is_empty(), "{:?}", a.attach);
+        assert_eq!(a.title.as_deref(), Some("T"));
+        assert_eq!(notes, vec![no_value_note("--attach"); 2]);
+    }
+
+    // mutation: `--attach=F` is read as an argument `add` has no use for.
+    #[test]
+    fn add_attach_written_with_an_equals_sign_is_the_path() {
+        let mut notes = Vec::new();
+        let a = add_args(
+            &strings(&["--attach=a.pdf", "--title", "T", "--attach=", "--hidden"]),
+            &mut notes,
+        )
+        .unwrap();
+        assert_eq!(a.attach, ["a.pdf"], "{notes:?}");
+        assert!(a.hidden);
+        assert_eq!(notes, vec![no_value_note("--attach")]);
+    }
+
+    // mutation: drop the worktree test of `--hidden` from `add`, or run it after the entry is filed.
+    #[tokio::test]
+    async fn add_with_attach_hidden_in_a_linked_worktree_is_refused_naming_the_main_checkout() {
+        use super::super::door::worktree_testkit::{session, snapshot};
+        let s = session(None, &[]);
+        let (_d, src) = outside_file("scan.pdf", "secret");
+        let before = snapshot(&s.wt);
+        let mut reason = String::new();
+        let out = add(
+            &s.wt,
+            "k",
+            &strings(&[
+                "--title", "Scan", "--kind", "finding", "--text", "body", "-", "--attach", &src,
+                "--hidden",
+            ]),
+            false,
+            &mut "b\n".as_bytes(),
+            &mut reason,
+            &Recorder::none(),
+        )
+        .await
+        .unwrap();
+        assert_eq!(out.code, 2, "{out:?}");
+        let main = crate::util::fs::to_forward_slash(&s.main);
+        assert!(out.stdout.starts_with("NOT DONE — "), "{}", out.stdout);
+        assert!(
+            out.stdout
+                .contains(&format!("codescout box --project {main} k add")),
+            "{}",
+            out.stdout
+        );
+        assert_eq!(snapshot(&s.wt), before, "nothing is written");
+        // Without `--hidden` the file is committed on the worktree's branch: the attach runs there.
+        let door = LibrarianDoor::new(&s.ctx).unwrap();
+        let (out, notes) = add_through(
+            &door,
+            &[
+                "--title", "Scan", "--kind", "finding", "--text", "body", "-", "--attach", &src,
+            ],
+            "b\n",
+            false,
+        )
+        .await;
+        assert_eq!(out.code, 0, "{out:?} {notes}");
+        let key = out.stdout.lines().next().unwrap();
+        assert!(
+            s.wt.join(k_file("files", key, "scan.pdf")).is_file(),
+            "{out:?}"
+        );
+    }
+
+    // mutation: record the attached file in the batch chain, or print no line for it.
+    #[tokio::test]
+    async fn add_with_attach_in_a_batched_box_prints_the_git_line_for_the_file() {
+        let r = batched_box();
+        let head = git(r.path(), &["rev-parse", "HEAD"]);
+        let (_d, src) = outside_file("a.pdf", "A");
+        let door = FakeDoor::new(&r);
+        let (out, notes) = add_as(
+            &door,
+            &rec("s1"),
+            &[
+                "--title",
+                "Cache policy",
+                "--text",
+                "body",
+                "-",
+                "--attach",
+                &src,
+            ],
+            "b\n",
+            false,
+        )
+        .await;
+        assert_eq!(out.code, 0, "{out:?} {notes}");
+        let file = k_file("files", CACHE_KEY, "a.pdf");
+        assert!(r.path().join(&file).is_file());
+        let recs = records(&door);
+        assert_eq!(
+            recs.iter().map(|r| r.path.as_str()).collect::<Vec<_>>(),
+            [NEW_ENTRY],
+            "the record names the entry alone"
+        );
+        assert_eq!(
+            out.stdout,
+            format!(
+                "{CACHE_KEY}\nattached: {file} (committed)\n\
+             git add -- {file} && git commit -m 'docs(trackers): k: attach {CACHE_KEY}' -- {file}\n\
+             {PENDING}\n"
+            )
+        );
+        assert_eq!(git(r.path(), &["rev-parse", "HEAD"]), head, "no commit");
+    }
+
+    // mutation: leave the attached file out of the lines of a box that never commits.
+    #[tokio::test]
+    async fn add_with_attach_in_a_box_that_never_commits_names_the_file_in_its_line() {
+        let r = box_k(&["finding"], false);
+        committed(&r);
+        let (_d, src) = outside_file("a.pdf", "A");
+        let door = FakeDoor::new(&r);
+        let (out, notes) = add_through(
+            &door,
+            &[
+                "--title",
+                "Cache policy",
+                "--text",
+                "body",
+                "-",
+                "--attach",
+                &src,
+            ],
+            "b\n",
+            true,
+        )
+        .await;
+        assert_eq!(out.code, 0, "{out:?} {notes}");
+        let file = k_file("files", CACHE_KEY, "a.pdf");
+        assert_eq!(
+            notes,
+            format!(
+                "not committed: the box's readme does not say commit: new-entries\n  {NEW_ENTRY}\n  {file}\n"
+            )
+        );
+        let v: Value = serde_json::from_str(&out.stdout).unwrap();
+        assert_eq!(
+            v["attached"],
+            json!([{"path": file, "hidden": false, "unchanged": false}]),
+            "{v}"
+        );
+    }
+
+    // mutation: refuse the whole add when the attach fails after the entry is filed, or exit 0.
+    #[tokio::test]
+    async fn an_attach_that_fails_after_the_entry_is_filed_exits_1_and_names_the_entry() {
+        let r = box_k(&["finding"], true);
+        committed(&r);
+        let held = r.path().join(k_file("files", CACHE_KEY, "a.pdf"));
+        std::fs::create_dir_all(held.parent().unwrap()).unwrap();
+        std::fs::write(&held, "old").unwrap();
+        let (_d, src) = outside_file("a.pdf", "new");
+        let door = FakeDoor::new(&r);
+        let (out, notes) = add_through(
+            &door,
+            &[
+                "--title",
+                "Cache policy",
+                "--text",
+                "body",
+                "-",
+                "--attach",
+                &src,
+            ],
+            "b\n",
+            false,
+        )
+        .await;
+        assert_eq!(out.code, 1, "{out:?} {notes}");
+        let first = out.stdout.lines().next().unwrap();
+        assert!(first.starts_with("NOT DONE — "), "{}", out.stdout);
+        assert!(first.contains(CACHE_KEY), "{}", out.stdout);
+        assert!(
+            first.contains("exists and holds other bytes"),
+            "{}",
+            out.stdout
+        );
+        assert_eq!(std::fs::read_to_string(&held).unwrap(), "old");
+        assert_eq!(
+            git(r.path(), &["show", "--name-only", "--format=", "HEAD"]),
+            NEW_ENTRY,
+            "the entry is filed and committed without the file"
+        );
+    }
+
+    /// The box `k` in a repository whose `docs/.gitignore` says `!.hidden/`, which overrides the root
+    /// line, with the readme `commit:` mode `mode` (`None`: never), all committed.
+    fn box_under_an_override(mode: Option<&str>) -> Repo {
+        let r = box_k(&["finding"], false);
+        r.write(
+            "docs/trackers/ledgers/k/readme.md",
+            &format!(
+                "---\ntitle: K\nentry_kinds: [finding]\nstatuses: {{open: open, blocked: blocked, done: terminal}}\ninitial_status: open\n{}---\nThe readme body.\n",
+                mode.map(|m| format!("commit: {m}\n")).unwrap_or_default()
+            ),
+        );
+        r.write("docs/.gitignore", "!.hidden/\n");
+        no_global_excludes(&r);
+        committed(&r);
+        r
+    }
+
+    // mutation: copy into a `.hidden/` git does not ignore, or append the line on every call.
+    #[tokio::test]
+    async fn a_hidden_attach_that_git_would_still_see_is_refused_before_anything_is_filed() {
+        for mode in [Some("new-entries"), Some("batched"), None] {
+            let r = box_under_an_override(mode);
+            let head = git(r.path(), &["rev-parse", "HEAD"]);
+            let (_d, src) = outside_file("scan.pdf", "secret");
+            let door = FakeDoor::new(&r);
+            for attempt in 0..2 {
+                let (out, notes) = add_as(
+                    &door,
+                    &rec("s1"),
+                    &[
+                        "--title",
+                        "Cache policy",
+                        "--text",
+                        "body",
+                        "-",
+                        "--attach",
+                        &src,
+                        "--hidden",
+                    ],
+                    "b\n",
+                    false,
+                )
+                .await;
+                assert_eq!(out.code, 2, "{mode:?} {out:?} {notes}");
+                assert!(out.stdout.starts_with("NOT DONE — "), "{}", out.stdout);
+                assert!(out.stdout.contains("docs/.gitignore"), "{}", out.stdout);
+                assert_eq!(
+                    out.stdout
+                        .contains("this call added the line .hidden/ to .gitignore"),
+                    attempt == 0,
+                    "{}",
+                    out.stdout
+                );
+            }
+            assert!(door.calls().is_empty(), "{mode:?}: {:?}", door.calls());
+            assert!(
+                !r.path().join("docs/trackers/ledgers/k/.hidden").exists(),
+                "{mode:?}: no .hidden folder"
+            );
+            assert_eq!(files_of_box_k(&r), ["readme.md"], "{mode:?}");
+            assert_eq!(
+                std::fs::read_to_string(r.path().join(".gitignore")).unwrap(),
+                ".hidden/\n",
+                "{mode:?}: one line after two attempts"
+            );
+            assert_eq!(git(r.path(), &["rev-parse", "HEAD"]), head, "{mode:?}");
+            assert!(records_or_none(r.path()).is_empty(), "{mode:?}");
+        }
+    }
+
+    /// Every record of the checkout at `root`, or none when no record was ever written.
+    fn records_or_none(root: &Path) -> Vec<BatchRecord> {
+        match batch::read_records(root) {
+            Ok(set) => set.by_session.into_values().flatten().collect(),
+            Err(_) => Vec::new(),
+        }
+    }
+
+    // mutation: copy the hidden file when the line cannot be written.
+    #[cfg(unix)]
+    #[tokio::test]
+    async fn a_hidden_attach_whose_gitignore_cannot_be_written_is_refused_naming_the_error() {
+        use std::os::unix::fs::PermissionsExt;
+        let r = box_k(&["finding"], true);
+        r.write(".gitignore", "target\n");
+        no_global_excludes(&r);
+        committed(&r);
+        let gitignore = r.path().join(".gitignore");
+        std::fs::set_permissions(&gitignore, std::fs::Permissions::from_mode(0o444)).unwrap();
+        let (_d, src) = outside_file("scan.pdf", "secret");
+        let door = FakeDoor::new(&r);
+        let (out, notes) = add_through(
+            &door,
+            &[
+                "--title",
+                "Cache policy",
+                "--text",
+                "body",
+                "-",
+                "--attach",
+                &src,
+                "--hidden",
+            ],
+            "b\n",
+            false,
+        )
+        .await;
+        std::fs::set_permissions(&gitignore, std::fs::Permissions::from_mode(0o644)).unwrap();
+        assert_eq!(out.code, 2, "{out:?} {notes}");
+        assert!(
+            out.stdout.contains("could not be added to .gitignore"),
+            "{}",
+            out.stdout
+        );
+        assert!(out.stdout.contains("ermission denied"), "{}", out.stdout);
+        assert!(door.calls().is_empty(), "{:?}", door.calls());
+        assert_eq!(std::fs::read_to_string(&gitignore).unwrap(), "target\n");
+    }
+
+    #[tokio::test]
+    async fn a_committed_attach_under_an_override_of_hidden_still_works() {
+        let r = box_under_an_override(Some("new-entries"));
+        let (_d, src) = outside_file("a.pdf", "A");
+        let door = FakeDoor::new(&r);
+        let (out, notes) = add_through(
+            &door,
+            &[
+                "--title",
+                "Cache policy",
+                "--text",
+                "body",
+                "-",
+                "--attach",
+                &src,
+            ],
+            "b\n",
+            false,
+        )
+        .await;
+        assert_eq!(out.code, 0, "{out:?} {notes}");
+        let file = k_file("files", CACHE_KEY, "a.pdf");
+        assert_eq!(
+            git(r.path(), &["show", "--name-only", "--format=", "HEAD"]),
+            format!("{NEW_ENTRY}\n{file}")
+        );
+        assert!(!r.path().join(".gitignore").exists(), "no line is needed");
+    }
+
+    #[test]
+    fn a_source_found_only_at_the_root_is_said_in_one_note() {
+        let r = Repo::new();
+        std::fs::write(r.path().join("only-at-root-9c1e.txt"), "r").unwrap();
+        let mut notes = Vec::new();
+        let entry = parse(
+            r.path(),
+            &strings(&[
+                "--title",
+                "T",
+                "--text",
+                "body",
+                "-",
+                "--attach",
+                "only-at-root-9c1e.txt",
+            ]),
+            &mut "b\n".as_bytes(),
+            &mut notes,
+        )
+        .unwrap();
+        assert_eq!(entry.attach, [r.path().join("only-at-root-9c1e.txt")]);
+        assert_eq!(notes.len(), 1, "{notes:?}");
+        assert!(
+            notes[0].starts_with("understood only-at-root-9c1e.txt as ")
+                && notes[0].ends_with("(relative to the project root)"),
+            "{notes:?}"
+        );
+    }
+
+    #[test]
+    fn hidden_without_attach_is_a_note_and_attach_repeats() {
+        let mut notes = Vec::new();
+        let a = add_args(&strings(&["--title", "T", "--hidden"]), &mut notes).unwrap();
+        assert!(a.attach.is_empty());
+        assert_eq!(
+            notes,
+            ["`--hidden` applies to `--attach`, and no `--attach` was given; ignored"]
+        );
+        let mut notes = Vec::new();
+        let a = add_args(
+            &strings(&["--attach", "a b.pdf", "--hidden", "--attach", "c.txt"]),
+            &mut notes,
+        )
+        .unwrap();
+        assert_eq!(a.attach, ["a b.pdf", "c.txt"]);
+        assert!(a.hidden);
+        assert!(notes.is_empty(), "{notes:?}");
+    }
+
     // ---- a batched box records its writes instead of committing them ----------------------------
 
     pub(super) const BATCHED_README: &str = "---\ntitle: K\nentry_kinds: [finding]\nstatuses: {open: open, blocked: blocked, done: terminal}\ninitial_status: open\ncommit: batched\n---\nThe readme body.\n";
@@ -3549,8 +4381,15 @@ mod tests {
             .find(|v| v.name() == verb)
             .expect("a verb that changes an entry");
         let mut notes = Vec::new();
-        let out = match rewrite_args(verb, &strings(args), &mut stdin.as_bytes(), &mut Vec::new()) {
-            Ok((entry, change)) => rewrite(door, "k", &entry, &change, json, rec, &mut notes).await,
+        let out = match rewrite_args(
+            door.root(),
+            "k",
+            verb,
+            &strings(args),
+            &mut stdin.as_bytes(),
+            &mut Vec::new(),
+        ) {
+            Ok(rw) => rewrite(door, "k", &rw, json, rec, &mut notes).await,
             Err(r) => refused(json, &r),
         };
         (out, String::from_utf8(notes).unwrap())
@@ -3895,7 +4734,7 @@ mod tests {
         format!("anchors:\n- \"src/a.rs sha256:{hash}\"\n")
     }
 
-    fn files_of_box_k(r: &Repo) -> Vec<String> {
+    pub(super) fn files_of_box_k(r: &Repo) -> Vec<String> {
         let mut names: Vec<String> = std::fs::read_dir(r.path().join("docs/trackers/ledgers/k"))
             .unwrap()
             .flatten()
@@ -3925,6 +4764,7 @@ mod tests {
             assert!(why.contains("`--anchor` needs a target"), "{why}");
         }
         let entry = parse(
+            Path::new("."),
             &strings(&[
                 "--title", "T", "--text", "body", "-", "--anchor", "src/a.rs",
             ]),
@@ -4153,6 +4993,7 @@ mod tests {
         let mut notes = Vec::new();
         let mut reason = String::new();
         let entry = parse(
+            r.path(),
             &strings(&[
                 "--title", "Pick a", "--kind", "decision", "--text", "body", "-", "--anchor",
                 "src/a.rs",
@@ -5874,10 +6715,15 @@ mod tests {
         stdin: &str,
     ) -> Outcome {
         let mut notes = Vec::new();
-        match rewrite_args(verb, &strings(args), &mut stdin.as_bytes(), &mut Vec::new()) {
-            Ok((entry, change)) => {
-                rewrite(door, "k", &entry, &change, false, rec, &mut notes).await
-            }
+        match rewrite_args(
+            door.root(),
+            "k",
+            verb,
+            &strings(args),
+            &mut stdin.as_bytes(),
+            &mut Vec::new(),
+        ) {
+            Ok(rw) => rewrite(door, "k", &rw, false, rec, &mut notes).await,
             Err(r) => refused(false, &r),
         }
     }

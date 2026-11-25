@@ -3,33 +3,62 @@
 //! A `.hidden/` folder of a box is never committed; the repository's `.gitignore` says so, and git
 //! is the judge of whether it does.
 
+use std::collections::HashSet;
 use std::io::Write;
-use std::path::Path;
+use std::path::{Path, PathBuf};
+
+use serde_json::{json, Map, Value};
 
 use super::batch::git;
+use super::record::commit_line;
+use super::write::Refusal;
+use crate::librarian::lifecycle::collection::LoadedCollection;
+use crate::librarian::lifecycle::entry::class_of;
+use crate::librarian::lifecycle::layout::{FILES_DIR, HIDDEN_DIR};
+use crate::librarian::lifecycle::schema::StatusClass;
+use crate::memory::intent::boxes::LinkedWorktree;
 
 /// The line that keeps the `.hidden/` folders of every box out of a commit.
 const HIDDEN_LINE: &str = ".hidden/";
+
+/// What the answer says when a call added [`HIDDEN_LINE`] to `.gitignore`.
+pub(super) const HIDDEN_ADDED: &str =
+    "added the line .hidden/ to .gitignore: the local files of a box are never committed";
 
 /// Whether git ignores the `.hidden/` folder of the collection at `collection_dir` (relative to
 /// `root`). Git decides, so a pattern written another way (`**/.hidden`) counts; a git that cannot
 /// run answers false.
 pub(super) fn hidden_is_ignored(root: &Path, collection_dir: &str) -> bool {
+    ignore_verdict(root, collection_dir).unwrap_or(false)
+}
+
+/// What `git check-ignore` says of a path below the `.hidden/` folder of `collection_dir`: ignored
+/// or not, or why git gave no verdict (it could not start, or failed).
+fn ignore_verdict(root: &Path, collection_dir: &str) -> Result<bool, String> {
     let dir = collection_dir.trim_matches('/');
     let probe = if dir.is_empty() {
         format!("{HIDDEN_LINE}probe")
     } else {
         format!("{dir}/{HIDDEN_LINE}probe")
     };
-    git(root)
+    let out = git(root)
         .args(["check-ignore", "-q", "--", &probe])
         .output()
-        .is_ok_and(|out| out.status.success())
+        .map_err(|e| e.to_string())?;
+    match out.status.code() {
+        Some(0) => Ok(true),
+        Some(1) => Ok(false),
+        _ => Err(format!(
+            "git check-ignore failed: {}",
+            String::from_utf8_lossy(&out.stderr).trim()
+        )),
+    }
 }
 
 /// Make sure git ignores the `.hidden/` folder of the collection at `collection_dir`. `Ok(true)`:
 /// the line `.hidden/` was appended to `<root>/.gitignore` (the file is created when absent, and a
-/// newline goes first when it does not end in one); `Ok(false)`: git already ignores the folder.
+/// newline goes first when it does not end in one); `Ok(false)`: git already ignores the folder, or
+/// the file holds the line already (then another one would change nothing: something overrides it).
 /// The line goes last, so it wins over a `!.hidden/` before it.
 pub(super) fn ensure_hidden_ignored(root: &Path, collection_dir: &str) -> std::io::Result<bool> {
     if hidden_is_ignored(root, collection_dir) {
@@ -41,6 +70,12 @@ pub(super) fn ensure_hidden_ignored(root: &Path, collection_dir: &str) -> std::i
         Err(e) if e.kind() == std::io::ErrorKind::NotFound => Vec::new(),
         Err(e) => return Err(e),
     };
+    if String::from_utf8_lossy(&existing)
+        .lines()
+        .any(|l| l.trim() == HIDDEN_LINE)
+    {
+        return Ok(false);
+    }
     let mut add = Vec::new();
     if !existing.is_empty() && !existing.ends_with(b"\n") {
         add.push(b'\n');
@@ -54,6 +89,1038 @@ pub(super) fn ensure_hidden_ignored(root: &Path, collection_dir: &str) -> std::i
         .open(&path)?;
     file.write_all(&add)?;
     Ok(true)
+}
+
+/// A file [`attach`] placed beside an entry.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub(super) struct Attached {
+    /// The file, repo-relative.
+    pub rel: String,
+    /// Below `.hidden/`: never committed.
+    pub hidden: bool,
+    /// The destination held these bytes already, and nothing was written.
+    pub unchanged: bool,
+}
+
+/// The files `sources` name, checked before anything is written. A source is absolute, or relative
+/// to the current folder, or to `root` when only there it exists (a repo-relative path given with
+/// `--project`). Each is a regular file that can be read; a link to a file is its target. A missing
+/// path, a folder, a link to a folder, and two sources of one file name with other bytes are
+/// refused, naming them. A source given twice, or two of one name and the same bytes, is taken once.
+pub(super) fn check_sources(root: &Path, sources: &[String]) -> Result<Vec<PathBuf>, Refusal> {
+    let mut taken: Vec<(&str, PathBuf)> = Vec::new();
+    for raw in sources {
+        let (path, _) = resolve_source(root, raw);
+        let cannot = |why: String| Refusal::new(format!("cannot attach {raw}: {why}"));
+        let meta = std::fs::metadata(&path).map_err(|e| {
+            cannot(if e.kind() == std::io::ErrorKind::NotFound {
+                "no such file".to_string()
+            } else {
+                e.to_string()
+            })
+        })?;
+        if meta.is_dir() {
+            let link = std::fs::symlink_metadata(&path).is_ok_and(|m| m.file_type().is_symlink());
+            return Err(cannot(format!(
+                "it is {}; attach the files in it one by one",
+                if link {
+                    "a link to a folder"
+                } else {
+                    "a folder"
+                }
+            )));
+        }
+        if !meta.is_file() {
+            return Err(cannot("it is not a regular file".to_string()));
+        }
+        std::fs::File::open(&path).map_err(|e| cannot(format!("it cannot be read ({e})")))?;
+        let name = path
+            .file_name()
+            .and_then(|n| n.to_str())
+            .ok_or_else(|| cannot("its file name is not UTF-8".to_string()))?;
+        if let Some((first, earlier)) = taken
+            .iter()
+            .find(|(_, p)| p.file_name().and_then(|n| n.to_str()) == Some(name))
+        {
+            if same_bytes(earlier, &path).map_err(|e| cannot(e.to_string()))? {
+                continue;
+            }
+            return Err(Refusal {
+                reason: format!(
+                    "cannot attach {first} and {raw}: both are named {name}, and their bytes differ"
+                ),
+                hint: Some("rename one of them, then attach both".to_string()),
+            });
+        }
+        taken.push((raw, path));
+    }
+    Ok(taken.into_iter().map(|(_, p)| p).collect())
+}
+
+/// Whether the files `a` and `b` hold the same bytes.
+fn same_bytes(a: &Path, b: &Path) -> std::io::Result<bool> {
+    if std::fs::metadata(a)?.len() != std::fs::metadata(b)?.len() {
+        return Ok(false);
+    }
+    Ok(std::fs::read(a)? == std::fs::read(b)?)
+}
+
+/// Copy each of `sources` (checked by [`check_sources`]) to
+/// `<collection_dir>/files/<entry_key>/<file name>`, or below `.hidden/` when `hidden`. A
+/// destination that holds the same bytes is left as it is (`unchanged`); one with other bytes, or
+/// one that is no regular file, refuses the call before any copy.
+pub(super) fn attach(
+    root: &Path,
+    collection_dir: &str,
+    entry_key: &str,
+    sources: &[PathBuf],
+    hidden: bool,
+) -> Result<Vec<Attached>, Refusal> {
+    let plan = plan_attach(root, collection_dir, entry_key, sources, hidden)?;
+    let mut copied: Vec<&str> = Vec::new();
+    for (src, a) in plan.iter().filter(|(_, a)| !a.unchanged) {
+        let dest = root.join(&a.rel);
+        let done = dest
+            .parent()
+            .map_or(Ok(()), std::fs::create_dir_all)
+            .and_then(|()| std::fs::copy(src, &dest).map(|_| ()));
+        if let Err(e) = done {
+            let before = if copied.is_empty() {
+                String::new()
+            } else {
+                format!(" (copied before it: {})", copied.join(", "))
+            };
+            return Err(Refusal::new(format!(
+                "cannot copy {} to {}: {e}{before}",
+                src.display(),
+                a.rel
+            )));
+        }
+        copied.push(&a.rel);
+    }
+    Ok(plan.into_iter().map(|(_, a)| a).collect())
+}
+
+/// The read-only part of [`attach`]: the refusal it would give for a destination that holds other
+/// bytes, is no regular file or cannot be read, with nothing copied. It depends on the folder and the
+/// sources alone, so a verb that changes something else asks it first.
+pub(super) fn check_destinations(
+    root: &Path,
+    collection_dir: &str,
+    entry_key: &str,
+    sources: &[PathBuf],
+    hidden: bool,
+) -> Result<(), Refusal> {
+    plan_attach(root, collection_dir, entry_key, sources, hidden).map(|_| ())
+}
+
+/// Where each of `sources` goes, read-only: the destination of every file (one per name) and
+/// whether it holds the bytes already.
+fn plan_attach<'a>(
+    root: &Path,
+    collection_dir: &str,
+    entry_key: &str,
+    sources: &'a [PathBuf],
+    hidden: bool,
+) -> Result<Vec<(&'a PathBuf, Attached)>, Refusal> {
+    let dir = collection_dir.trim_matches('/');
+    let folder = format!(
+        "{dir}{}{}/{entry_key}",
+        if dir.is_empty() { "" } else { "/" },
+        if hidden { HIDDEN_DIR } else { FILES_DIR }
+    );
+    let mut plan: Vec<(&PathBuf, Attached)> = Vec::new();
+    for src in sources {
+        let name = src.file_name().and_then(|n| n.to_str()).ok_or_else(|| {
+            Refusal::new(format!(
+                "cannot attach {}: it has no file name",
+                src.display()
+            ))
+        })?;
+        let rel = format!("{folder}/{name}");
+        if plan.iter().any(|(_, a)| a.rel == rel) {
+            continue;
+        }
+        let dest = root.join(&rel);
+        let other = || Refusal {
+            reason: format!(
+                "{rel} exists and holds other bytes than {}; nothing is copied",
+                src.display()
+            ),
+            hint: Some(format!(
+                "move {rel} away, or attach the file under another name"
+            )),
+        };
+        let unchanged = match std::fs::symlink_metadata(&dest) {
+            Err(e) if e.kind() == std::io::ErrorKind::NotFound => false,
+            Err(e) => return Err(Refusal::new(format!("cannot read {rel}: {e}"))),
+            Ok(m) if m.is_file() => {
+                if !same_bytes(&dest, src)
+                    .map_err(|e| Refusal::new(format!("cannot read {rel}: {e}")))?
+                {
+                    return Err(other());
+                }
+                true
+            }
+            Ok(_) => return Err(other()),
+        };
+        plan.push((
+            src,
+            Attached {
+                rel,
+                hidden,
+                unchanged,
+            },
+        ));
+    }
+    if !hidden {
+        refuse_ignored_attach(root, collection_dir, entry_key, sources)?;
+    }
+    Ok(plan)
+}
+
+/// The stand-in key of a destination checked before the entry has its key (`add`, `promote`): an
+/// ignore rule names a file name or a folder, not the key of one entry.
+pub(super) const ANY_KEY: &str = "<entry-key>";
+
+/// Refuse committed files that git ignores at their destination `dests` (repo-relative paths below
+/// `files/`): `git add` would refuse them, and a commit that forces them in overrides the
+/// repository's rule without a word. `git check-ignore -v` names the rule of each; a path git
+/// tracks already is not ignored. A git that cannot run gives no refusal: the printed git line
+/// then says what fails. The refusal offers `instead` and ends with `nothing`.
+pub(super) fn refuse_ignored(
+    root: &Path,
+    dests: &[String],
+    instead: &str,
+    nothing: &str,
+) -> Result<(), Refusal> {
+    if dests.is_empty() {
+        return Ok(());
+    }
+    let run = git(root)
+        .args(["check-ignore", "-v", "-z", "--stdin"])
+        .stdin(std::process::Stdio::piped())
+        .stdout(std::process::Stdio::piped())
+        .stderr(std::process::Stdio::null())
+        .spawn()
+        .and_then(|mut child| {
+            if let Some(mut input) = child.stdin.take() {
+                for d in dests {
+                    input.write_all(d.as_bytes())?;
+                    input.write_all(b"\0")?;
+                }
+            }
+            child.wait_with_output()
+        });
+    let Ok(out) = run else {
+        return Ok(());
+    };
+    if out.status.code() != Some(0) {
+        return Ok(());
+    }
+    // `-v -z`: source, line number, pattern and path, each ended by a NUL.
+    let text = String::from_utf8_lossy(&out.stdout);
+    let fields: Vec<&str> = text.split('\0').collect();
+    let named: Vec<String> = fields
+        .chunks_exact(4)
+        .map(|f| format!("{} ({}:{}:{})", f[3], f[0], f[1], f[2]))
+        .collect();
+    if named.is_empty() {
+        return Ok(());
+    }
+    Err(Refusal {
+        reason: format!(
+            "git ignores {}, so a committed file cannot go there; {nothing}",
+            named.join(", ")
+        ),
+        hint: Some(format!("{instead}, or change that ignore rule")),
+    })
+}
+
+/// [`refuse_ignored`] for `--attach` without `--hidden`: the destination of each of `sources` in
+/// `<collection_dir>/files/<entry_key>/`.
+pub(super) fn refuse_ignored_attach(
+    root: &Path,
+    collection_dir: &str,
+    entry_key: &str,
+    sources: &[PathBuf],
+) -> Result<(), Refusal> {
+    let dir = collection_dir.trim_matches('/');
+    let dests: Vec<String> = sources
+        .iter()
+        .filter_map(|s| s.file_name().and_then(|n| n.to_str()))
+        .map(|name| {
+            format!(
+                "{dir}{}{FILES_DIR}/{entry_key}/{name}",
+                if dir.is_empty() { "" } else { "/" }
+            )
+        })
+        .collect();
+    refuse_ignored(
+        root,
+        &dests,
+        "attach it with --hidden to keep it on this machine only",
+        "nothing is written",
+    )
+}
+
+/// One line per attached file: `attached: <rel> (committed)` or `(hidden)`, and `(unchanged)`
+/// after it when the destination held the bytes already.
+pub(super) fn attach_lines(attached: &[Attached]) -> Vec<String> {
+    attached
+        .iter()
+        .map(|a| {
+            format!(
+                "attached: {} ({}){}",
+                a.rel,
+                if a.hidden { "hidden" } else { "committed" },
+                if a.unchanged { " (unchanged)" } else { "" }
+            )
+        })
+        .collect()
+}
+
+/// Make git ignore the `.hidden/` folder of the collection at `collection_dir`
+/// ([`ensure_hidden_ignored`]): whether `.gitignore` gained the line, and the note that says what
+/// happened (none when git ignored the folder already). A failure is a note.
+pub(super) fn ignore_hidden(root: &Path, collection_dir: &str) -> (bool, Option<String>) {
+    match ensure_hidden_ignored(root, collection_dir) {
+        // A `.gitignore` in a subfolder can override the line of the root one.
+        Ok(true) if hidden_is_ignored(root, collection_dir) => (true, Some(HIDDEN_ADDED.to_string())),
+        Ok(true) => (
+            true,
+            Some(format!(
+                "added the line .hidden/ to .gitignore, but git still does not ignore {collection_dir}/.hidden/: a .gitignore in a subfolder overrides it"
+            )),
+        ),
+        Ok(false) => (false, None),
+        Err(e) => (
+            false,
+            Some(format!(
+                "could not add the line .hidden/ to .gitignore ({e}); add it, or the local files of a box can be committed"
+            )),
+        ),
+    }
+}
+
+/// The refusal of `--attach --hidden` in the linked worktree `wt`: a local file lives in one
+/// checkout, and git deletes the worktree's files with it.
+pub(super) fn hidden_in_worktree(key: &str, verb: &str, wt: &LinkedWorktree) -> Refusal {
+    let slash = crate::util::fs::to_forward_slash;
+    let (checkout, main) = (slash(&wt.checkout), slash(&wt.main));
+    Refusal {
+        reason: format!(
+            "`--attach --hidden` keeps a file on this machine only, and the checkout {checkout} is \
+             a linked worktree of the main checkout {main}: git deletes the worktree's local files \
+             with it"
+        ),
+        hint: Some(format!(
+            "run it in the main checkout: codescout box --project {main} {key} {verb} … --attach F \
+             --hidden; without --hidden the file is committed on this branch"
+        )),
+    }
+}
+
+/// What a refusal says when this call added the line `.hidden/` to `.gitignore`.
+const GITIGNORE_STAYS: &str = "this call added the line .hidden/ to .gitignore; it stays there";
+
+/// `r`, a refusal that follows [`prepare_hidden`] in the box `key`: when that call appended the line
+/// (`added`) the hint says so and prints the git line that commits `.gitignore`, because the next
+/// call finds the line and says nothing of it.
+pub(super) fn with_gitignore_note(r: Refusal, key: &str, added: bool) -> Refusal {
+    if !added {
+        return r;
+    }
+    let mut hint = r.hint.unwrap_or_default();
+    if !hint.is_empty() {
+        hint.push('\n');
+    }
+    hint.push_str(GITIGNORE_STAYS);
+    let line = commit_line(key, "ignore", ".hidden/", &[".gitignore"]);
+    hint.push('\n');
+    hint.push_str(&line.unwrap_or_else(|why| why));
+    Refusal {
+        reason: r.reason,
+        hint: Some(hint),
+    }
+}
+
+/// With `--hidden`, before anything is filed: make git ignore the `.hidden/` folder of the box at
+/// `collection_dir` ([`ensure_hidden_ignored`]), then ask git again. `Ok(true)` when this call added
+/// the line to `.gitignore`. The refusal says why git would still see the files (the line cannot be
+/// written, git cannot run, or a `!` line overrides it) and what to do.
+pub(super) fn prepare_hidden(root: &Path, collection_dir: &str) -> Result<bool, Refusal> {
+    prepare_hidden_for(
+        root,
+        collection_dir,
+        "`--hidden` keeps a file out of git",
+        "attach without --hidden to commit the file",
+        "nothing is filed",
+    )
+}
+
+/// [`prepare_hidden`] for a verb whose refusal starts with `keeps` (why the folder must be ignored),
+/// whose remedy offers `instead` (the way that needs no ignored folder) and which ends with
+/// `nothing` (what the refusal left undone: `nothing is filed`).
+pub(super) fn prepare_hidden_for(
+    root: &Path,
+    collection_dir: &str,
+    keeps: &str,
+    instead: &str,
+    nothing: &str,
+) -> Result<bool, Refusal> {
+    let dir = collection_dir.trim_matches('/');
+    let folder = if dir.is_empty() {
+        HIDDEN_LINE.to_string()
+    } else {
+        format!("{dir}/{HIDDEN_LINE}")
+    };
+    let appended = ensure_hidden_ignored(root, collection_dir).map_err(|e| Refusal {
+        reason: format!(
+            "{keeps}, and the line .hidden/ could not be added to .gitignore: {e}; {nothing}"
+        ),
+        hint: Some(format!("make .gitignore writable, or {instead}")),
+    })?;
+    let (cause, remedy) = match ignore_verdict(root, collection_dir) {
+        Ok(true) => return Ok(appended),
+        Ok(false) => (override_of(root, dir), "remove that override"),
+        Err(why) => (
+            format!("git could not be run ({why})"),
+            "run it where git works",
+        ),
+    };
+    let mut hint = format!("{remedy}, or {instead}");
+    if appended {
+        hint.push('\n');
+        hint.push_str(GITIGNORE_STAYS);
+    }
+    Err(Refusal {
+        reason: format!("{keeps}, and git would not ignore {folder}: {cause}; {nothing}"),
+        hint: Some(hint),
+    })
+}
+
+/// What overrides the line `.hidden/` for the box folder `dir`: the `.gitignore` nearest to it, on
+/// the way from the root, that has a `!` line naming `.hidden`.
+fn override_of(root: &Path, dir: &str) -> String {
+    let mut at = String::new();
+    let mut found = None;
+    for part in std::iter::once("").chain(dir.split('/').filter(|p| !p.is_empty())) {
+        if !part.is_empty() {
+            if !at.is_empty() {
+                at.push('/');
+            }
+            at.push_str(part);
+        }
+        let rel = if at.is_empty() {
+            ".gitignore".to_string()
+        } else {
+            format!("{at}/.gitignore")
+        };
+        let negates = std::fs::read_to_string(root.join(&rel)).is_ok_and(|text| {
+            text.lines().any(|l| {
+                let l = l.trim();
+                l.starts_with('!') && l.contains(".hidden")
+            })
+        });
+        if negates {
+            found = Some(rel);
+        }
+    }
+    match found {
+        Some(rel) => format!("{rel} has a `!` line for .hidden, which overrides the line .hidden/"),
+        None => "a .gitignore in a subfolder, or .git/info/exclude, overrides the line .hidden/"
+            .to_string(),
+    }
+}
+
+/// Where the source `raw` is read from: absolute as given, else relative to the current folder,
+/// or to `root` when only there it exists (`true`).
+fn resolve_source(root: &Path, raw: &str) -> (PathBuf, bool) {
+    let given = Path::new(raw);
+    if given.is_absolute() {
+        return (given.to_path_buf(), false);
+    }
+    let exists = |p: &Path| std::fs::symlink_metadata(p).is_ok();
+    match std::env::current_dir() {
+        Ok(cwd) if exists(&cwd.join(given)) || !exists(&root.join(given)) => {
+            (cwd.join(given), false)
+        }
+        _ => (root.join(given), true),
+    }
+}
+
+/// One note for each relative source that [`check_sources`] read from `root` and not from the
+/// current folder, saying how it understood the path.
+pub(super) fn root_relative_notes(root: &Path, sources: &[String]) -> Vec<String> {
+    let mut notes: Vec<String> = Vec::new();
+    for raw in sources {
+        let (path, from_root) = resolve_source(root, raw);
+        let note = format!(
+            "understood {raw} as {} (relative to the project root)",
+            crate::util::fs::to_forward_slash(&path)
+        );
+        if from_root && !notes.contains(&note) {
+            notes.push(note);
+        }
+    }
+    notes
+}
+
+/// One file of an entry, as `show` lists it.
+pub(super) struct EntryFile {
+    /// The path relative to the box folder: `files/<entry>/a.pdf` or `.hidden/<entry>/a.pdf`.
+    pub rel: String,
+    pub bytes: u64,
+    /// Below `.hidden/` (never committed), not below `files/`.
+    pub hidden: bool,
+}
+
+/// The files of the entry `entry_key` of the box folder `collection_dir`: everything below
+/// `files/<entry_key>/` and `.hidden/<entry_key>/`, sorted by `rel`. A link to a file is a file of
+/// its own name and the size of its target; a folder, a link to a folder and a link that does not
+/// resolve are skipped, so a link loop is never followed. A folder that cannot be read is skipped.
+pub(super) fn entry_files(root: &Path, collection_dir: &str, entry_key: &str) -> Vec<EntryFile> {
+    let dir = collection_dir.trim_matches('/');
+    let mut out = Vec::new();
+    for (top, hidden) in [(FILES_DIR, false), (HIDDEN_DIR, true)] {
+        let base = format!("{top}/{entry_key}");
+        let mut dirs = vec![root.join(dir).join(&base)];
+        while let Some(path) = dirs.pop() {
+            let Ok(read) = std::fs::read_dir(&path) else {
+                continue;
+            };
+            for e in read.flatten() {
+                let p = e.path();
+                let Ok(kind) = e.file_type() else { continue };
+                if kind.is_dir() {
+                    dirs.push(p);
+                    continue;
+                }
+                let Ok(meta) = std::fs::metadata(&p) else {
+                    continue;
+                };
+                if !meta.is_file() {
+                    continue;
+                }
+                let Ok(below) = p.strip_prefix(root.join(dir)) else {
+                    continue;
+                };
+                out.push(EntryFile {
+                    rel: below.to_string_lossy().replace('\\', "/"),
+                    bytes: meta.len(),
+                    hidden,
+                });
+            }
+        }
+    }
+    out.sort_by(|a, b| a.rel.cmp(&b.rel));
+    out
+}
+
+/// A size as `N B` under 1024 bytes, else one decimal of KB, MB or GB (1024 steps, cut not rounded).
+pub(super) fn size_text(bytes: u64) -> String {
+    if bytes < 1024 {
+        return format!("{bytes} B");
+    }
+    let (mut unit, mut scaled) = ("KB", bytes * 10 / 1024);
+    for next in ["MB", "GB"] {
+        if scaled < 10 * 1024 {
+            break;
+        }
+        unit = next;
+        scaled /= 1024;
+    }
+    format!("{}.{} {unit}", scaled / 10, scaled % 10)
+}
+
+/// The repo-relative path of `f`, a file of the box folder `dir`: every answer names a file so.
+fn repo_path(dir: &str, f: &EntryFile) -> String {
+    match dir.trim_matches('/') {
+        "" => f.rel.clone(),
+        dir => format!("{dir}/{}", f.rel),
+    }
+}
+
+/// The lines `show` the files of one entry of the box folder `dir` are printed with: `files:`, one
+/// line per file (repo-relative) up to [`FILES_SHOWN`], then `  … N more`. Empty when there is no
+/// file.
+pub(super) fn file_lines(dir: &str, files: &[EntryFile]) -> String {
+    if files.is_empty() {
+        return String::new();
+    }
+    let mut text = String::from("files:\n");
+    for f in files.iter().take(FILES_SHOWN) {
+        let state = if f.hidden { "hidden" } else { "committed" };
+        text.push_str(&format!(
+            "  - {} ({}, {state})\n",
+            repo_path(dir, f),
+            size_text(f.bytes)
+        ));
+    }
+    if files.len() > FILES_SHOWN {
+        text.push_str(&format!("  … {} more\n", files.len() - FILES_SHOWN));
+    }
+    text
+}
+
+/// The JSON of the files of one entry of the box folder `dir`, each path repo-relative; the caller
+/// leaves the key out when there is none.
+pub(super) fn file_values(dir: &str, files: &[EntryFile]) -> Value {
+    Value::Array(
+        files
+            .iter()
+            .map(|f| {
+                json!({
+                    "path": repo_path(dir, f),
+                    "bytes": f.bytes,
+                    "state": if f.hidden { "hidden" } else { "committed" },
+                })
+            })
+            .collect(),
+    )
+}
+
+/// The body `body` with each link to a file of the entry `old_key` turned to the entry `new_key`: the
+/// prefixes `files/<old_key>/` and `.hidden/<old_key>/` where a link begins as `check` reads one (at
+/// the start of the text, or after whitespace, `( ) [ ] < >`, a quote or a backtick). The same text
+/// inside a longer path or a URL (`docs/files/<old_key>/`, `https://x/files/<old_key>/`) and the
+/// folder of another key (`files/<old_key>-2/`) stay as they are.
+pub(super) fn rewrite_file_links(body: &str, old_key: &str, new_key: &str) -> String {
+    let prefixes = [FILES_DIR, HIDDEN_DIR]
+        .map(|top| (format!("{top}/{old_key}/"), format!("{top}/{new_key}/")));
+    let mut out = String::with_capacity(body.len());
+    let (mut rest, mut begins) = (body, true);
+    'text: while let Some(c) = rest.chars().next() {
+        if begins {
+            for (old, new) in &prefixes {
+                if let Some(after) = rest.strip_prefix(old.as_str()) {
+                    out.push_str(new);
+                    (rest, begins) = (after, false);
+                    continue 'text;
+                }
+            }
+        }
+        out.push(c);
+        rest = &rest[c.len_utf8()..];
+        begins = c.is_whitespace() || is_delimiter(c);
+    }
+    out
+}
+
+/// Move the files of the entry `old_key` of the box folder `from_dir` to the entry `new_key` of the
+/// box folder `to_dir` (both relative to `root`): `files/<old_key>/` to `files/<new_key>/` and
+/// `.hidden/<old_key>/` to `.hidden/<new_key>/`, so each file keeps its state. A folder that is
+/// absent is skipped, so a second call moves nothing. A destination file of other bytes, or one
+/// that is no regular file, refuses the call before anything moves; one of the same bytes is kept
+/// and the source copy goes. A folder whose destination is absent moves whole, with what
+/// [`entry_files`] does not list (a link to a folder); into an existing one each file moves. Returns
+/// `(old, new)`, repo-relative, for each file, sorted as [`entry_files`] sorts them.
+pub(super) fn move_entry_files(
+    root: &Path,
+    from_dir: &str,
+    old_key: &str,
+    to_dir: &str,
+    new_key: &str,
+) -> std::io::Result<Vec<(String, String)>> {
+    let (from, to) = (from_dir.trim_matches('/'), to_dir.trim_matches('/'));
+    let join = |dir: &str, rel: &str| {
+        if dir.is_empty() {
+            rel.to_string()
+        } else {
+            format!("{dir}/{rel}")
+        }
+    };
+    let files = entry_files(root, from, old_key);
+    let mut pairs: Vec<(String, String, bool)> = Vec::new();
+    for f in &files {
+        let top = if f.hidden { HIDDEN_DIR } else { FILES_DIR };
+        let below = &f.rel[top.len() + old_key.len() + 2..];
+        let new_rel = format!("{top}/{new_key}/{below}");
+        let (old, new) = (join(from, &f.rel), join(to, &new_rel));
+        let same = match std::fs::symlink_metadata(root.join(&new)) {
+            Err(e) if e.kind() == std::io::ErrorKind::NotFound => false,
+            Err(e) => return Err(e),
+            Ok(m) if m.is_file() && same_bytes(&root.join(&old), &root.join(&new))? => true,
+            Ok(_) => {
+                return Err(std::io::Error::new(
+                    std::io::ErrorKind::AlreadyExists,
+                    format!("{new} exists and holds other bytes than {old}"),
+                ))
+            }
+        };
+        pairs.push((old, new, same));
+    }
+    let mut done: Vec<&str> = Vec::new();
+    let failed = |e: std::io::Error, what: &str, done: &[&str]| {
+        let before = if done.is_empty() {
+            String::new()
+        } else {
+            format!(" (moved before it: {})", done.join(", "))
+        };
+        std::io::Error::new(e.kind(), format!("cannot move {what}: {e}{before}"))
+    };
+    for (top, hidden) in [(FILES_DIR, false), (HIDDEN_DIR, true)] {
+        if !files.iter().any(|f| f.hidden == hidden) {
+            continue;
+        }
+        let src = root.join(join(from, &format!("{top}/{old_key}")));
+        let dest = root.join(join(to, &format!("{top}/{new_key}")));
+        let ours = pairs
+            .iter()
+            .filter(|(old, _, _)| old.starts_with(&join(from, &format!("{top}/{old_key}/"))));
+        if std::fs::symlink_metadata(&dest).is_err() {
+            dest.parent()
+                .map_or(Ok(()), std::fs::create_dir_all)
+                .and_then(|()| std::fs::rename(&src, &dest))
+                .map_err(|e| failed(e, &join(from, &format!("{top}/{old_key}/")), &done))?;
+            done.extend(ours.map(|(old, _, _)| old.as_str()));
+        } else {
+            for (old, new, same) in ours {
+                let moved = if *same {
+                    std::fs::remove_file(root.join(old))
+                } else {
+                    root.join(new)
+                        .parent()
+                        .map_or(Ok(()), std::fs::create_dir_all)
+                        .and_then(|()| std::fs::rename(root.join(old), root.join(new)))
+                };
+                moved.map_err(|e| failed(e, old, &done))?;
+                done.push(old);
+            }
+            remove_empty_dirs(&src);
+        }
+        // An emptied `files/` or `.hidden/` goes; one that holds another entry's folder stays.
+        let _ = std::fs::remove_dir(src.parent().unwrap_or(&src));
+    }
+    Ok(pairs.into_iter().map(|(old, new, _)| (old, new)).collect())
+}
+
+/// Remove `dir` and the folders below it that hold no file, deepest first.
+fn remove_empty_dirs(dir: &Path) {
+    if let Ok(read) = std::fs::read_dir(dir) {
+        for e in read.flatten() {
+            if e.file_type().is_ok_and(|k| k.is_dir()) {
+                remove_empty_dirs(&e.path());
+            }
+        }
+    }
+    let _ = std::fs::remove_dir(dir);
+}
+
+/// The files a text `show` lists per entry before it counts the rest.
+const FILES_SHOWN: usize = 20;
+
+/// What `add --attach` did beside the entry it filed.
+pub(super) struct AttachStep {
+    pub attached: Vec<Attached>,
+    /// `.gitignore` gained the line `.hidden/` ([`prepare_hidden`], before the entry was filed).
+    pub gitignore: bool,
+    /// Why no file is attached: the copy was refused after the entry was filed.
+    pub failed: Option<Refusal>,
+}
+
+/// Attach `sources` to the entry `entry_key` of the box folder `collection_dir` ([`attach`]).
+/// `gitignore` says whether [`prepare_hidden`] added the `.gitignore` line for this call. A hidden
+/// copy runs only while git ignores the folder.
+pub(super) fn attach_step(
+    root: &Path,
+    collection_dir: &str,
+    entry_key: &str,
+    sources: &[PathBuf],
+    hidden: bool,
+    gitignore: bool,
+) -> AttachStep {
+    let copied = if hidden && !hidden_is_ignored(root, collection_dir) {
+        Err(Refusal::new(format!(
+            "git does not ignore {}/{HIDDEN_LINE}, so no hidden file is copied",
+            collection_dir.trim_matches('/')
+        )))
+    } else {
+        attach(root, collection_dir, entry_key, sources, hidden)
+    };
+    let (attached, failed) = match copied {
+        Ok(attached) => (attached, None),
+        Err(r) => (Vec::new(), Some(r)),
+    };
+    AttachStep {
+        attached,
+        gitignore,
+        failed,
+    }
+}
+
+impl AttachStep {
+    /// The files this call wrote below `files/`: a commit or a git line takes them.
+    pub(super) fn committed(&self) -> Vec<String> {
+        self.attached
+            .iter()
+            .filter(|a| !a.hidden && !a.unchanged)
+            .map(|a| a.rel.clone())
+            .collect()
+    }
+
+    /// The lines of the answer of `add` to the box `key`, and the keys of its `--json` object: each
+    /// file ([`attach_lines`]); when `line_for_files` (a batched box, whose flush records entries
+    /// only) the git line of the committed files; then the `.gitignore` note and its git line.
+    pub(super) fn answer(
+        &self,
+        key: &str,
+        entry_key: &str,
+        line_for_files: bool,
+    ) -> (Vec<String>, Map<String, Value>) {
+        let mut lines = attach_lines(&self.attached);
+        let mut fields = Map::new();
+        fields.insert(
+            "attached".into(),
+            json!(self
+                .attached
+                .iter()
+                .map(|a| json!({"path": a.rel, "hidden": a.hidden, "unchanged": a.unchanged}))
+                .collect::<Vec<_>>()),
+        );
+        let committed = self.committed();
+        if line_for_files && !committed.is_empty() {
+            let rels: Vec<&str> = committed.iter().map(String::as_str).collect();
+            let line = commit_line(key, "attach", entry_key, &rels);
+            fields.insert("files_commit".into(), json!(line.as_ref().ok()));
+            lines.push(line.unwrap_or_else(|why| why));
+        }
+        if self.gitignore {
+            lines.push(HIDDEN_ADDED.to_string());
+            let line = commit_line(key, "ignore", ".hidden/", &[".gitignore"]);
+            fields.insert(
+                "gitignore".into(),
+                json!({"path": ".gitignore", "note": HIDDEN_ADDED, "commit": line.as_ref().ok()}),
+            );
+            lines.push(line.unwrap_or_else(|why| why));
+        }
+        (lines, fields)
+    }
+}
+
+/// A committed file above this many bytes is noted by `check`.
+const BIG_FILE_BYTES: u64 = 5 * 1024 * 1024;
+
+/// What `check` says of the files of a box: findings (the exit code is 1) and notes (it is not).
+#[derive(Debug, Default, Clone, PartialEq, Eq)]
+pub(super) struct FileReport {
+    pub findings: Vec<String>,
+    pub notes: Vec<String>,
+}
+
+/// More words joined onto a link that is not on disk, for a name with spaces.
+const JOINED_WORDS: usize = 5;
+
+fn is_delimiter(c: char) -> bool {
+    matches!(c, '(' | ')' | '[' | ']' | '<' | '>' | '"' | '\'' | '`')
+}
+
+/// `token` without trailing `. , ; : ? ! *` and without a `:<digits>` line suffix.
+fn strip_tail(token: &str) -> &str {
+    const TAIL: [char; 7] = ['.', ',', ';', ':', '?', '!', '*'];
+    let t = token.trim_end_matches(TAIL);
+    let digits = t.len() - t.trim_end_matches(|c: char| c.is_ascii_digit()).len();
+    match t[..t.len() - digits].strip_suffix(':') {
+        Some(head) if digits > 0 => head.trim_end_matches(TAIL),
+        _ => t,
+    }
+}
+
+fn percent_decoded(s: &str) -> String {
+    let b = s.as_bytes();
+    let mut out = Vec::with_capacity(b.len());
+    let mut i = 0;
+    while i < b.len() {
+        let hex = b
+            .get(i + 1..i + 3)
+            .and_then(|h| std::str::from_utf8(h).ok());
+        match (b[i], hex.and_then(|h| u8::from_str_radix(h, 16).ok())) {
+            (b'%', Some(byte)) => {
+                out.push(byte);
+                i += 3;
+            }
+            (c, _) => {
+                out.push(c);
+                i += 1;
+            }
+        }
+    }
+    String::from_utf8_lossy(&out).into_owned()
+}
+
+/// The destinations of the markdown links `[text](dest)` and `[text](<dest>)` of `text`, percent
+/// decoded, and `text` with each destination blanked. The angle form may hold spaces.
+fn markdown_dests(text: &str) -> (Vec<String>, String) {
+    let (mut dests, mut rest_text, mut rest) = (Vec::new(), String::new(), text);
+    while let Some(i) = rest.find("](") {
+        rest_text.push_str(&rest[..i + 2]);
+        let after = &rest[i + 2..];
+        let (dest, used) = match after.strip_prefix('<') {
+            Some(a) => a.find('>').map_or(("", 0), |j| (&a[..j], j + 2)),
+            None => {
+                let j = after
+                    .find(|c: char| c.is_whitespace() || c == ')')
+                    .unwrap_or(after.len());
+                (&after[..j], j)
+            }
+        };
+        dests.push(percent_decoded(dest));
+        rest_text.push_str(&" ".repeat(used));
+        rest = &after[used..];
+    }
+    rest_text.push_str(rest);
+    (dests, rest_text)
+}
+
+/// The links of an entry body that name no file on disk, as `files/<key>/…` or `.hidden/<key>/…`
+/// (relative to the box folder `base`, whose repo-relative path is `dir`), each once.
+///
+/// A link is the destination of a markdown link (taken whole, `<…>` may hold spaces, `%20` decoded),
+/// or a run of text that ends at whitespace, `( ) [ ] < >`, a quote or a backtick. Trailing
+/// `. , ; : ? ! *` and a `:<digits>` suffix are stripped. It begins with `files/` or `.hidden/` (or
+/// `<dir>/files/`, `<dir>/.hidden/`), its second segment is the key of an entry of this box (`keys`),
+/// a third names a path below it, and no segment is empty or `..`; a token with `* { }` or `…` is a
+/// pattern and not a link. When the token is not on disk, up to [`JOINED_WORDS`] following words are
+/// joined onto it (a name with spaces, as `show` prints it) and the link stands if any such name
+/// exists. Anything else (`profiles/…`, `other/files/…`, `files/<key>` alone, a key of no entry) is
+/// not a link.
+fn unresolved_links(text: &str, dir: &str, keys: &HashSet<String>, base: &Path) -> Vec<String> {
+    let prefix = format!("{}/", dir.trim_matches('/'));
+    let rel_of = |t: &str| {
+        strip_tail(t)
+            .strip_prefix(&prefix)
+            .map_or_else(|| strip_tail(t).to_string(), str::to_string)
+    };
+    let is_link = |rel: &str| {
+        let segs: Vec<&str> = rel.split('/').collect();
+        segs.len() >= 3
+            && [FILES_DIR, HIDDEN_DIR].contains(&segs[0])
+            && keys.contains(segs[1])
+            && segs.iter().all(|s| !s.is_empty() && *s != "..")
+            && !rel.contains(['*', '{', '}', '…'])
+    };
+    let (dests, rest) = markdown_dests(text);
+    let words: Vec<&str> = rest.split_whitespace().collect();
+    let mut found: Vec<(String, Vec<String>)> = dests.iter().map(|d| (rel_of(d), vec![])).collect();
+    for (i, word) in words.iter().enumerate() {
+        let pieces: Vec<&str> = word.split(is_delimiter).collect();
+        for (n, piece) in pieces.iter().enumerate() {
+            let mut joined = Vec::new();
+            if n + 1 == pieces.len() {
+                let mut name = piece.to_string();
+                for follower in words.iter().skip(i + 1).take(JOINED_WORDS) {
+                    let head = follower.split(is_delimiter).next().unwrap_or("");
+                    name = format!("{name} {head}");
+                    joined.push(rel_of(&name));
+                    if head.len() < follower.len() {
+                        break;
+                    }
+                }
+            }
+            found.push((rel_of(piece), joined));
+        }
+    }
+    let mut out: Vec<String> = Vec::new();
+    for (rel, joined) in found {
+        let on_disk = |r: &str| base.join(r).exists();
+        if is_link(&rel)
+            && !on_disk(&rel)
+            && !joined.iter().any(|j| on_disk(j))
+            && !out.contains(&rel)
+        {
+            out.push(rel);
+        }
+    }
+    out
+}
+
+/// The files of the box `loaded`, judged for `check`:
+/// - a folder `files/<name>/` that no entry of the box (archived ones included) is keyed `<name>`;
+/// - for each live entry (status class not terminal), each link to `files/…` that is not on disk
+///   (a finding) and each link to `.hidden/…` that is not on disk (a note: another machine's file);
+/// - a `.hidden/` folder that git does not ignore (a finding; no `.hidden/` folder, no git call);
+/// - a file below `files/` above 5 MB (a note).
+///
+/// A file directly in `.hidden/` and a folder `.hidden/<name>/` with no entry are not reported.
+pub(super) fn file_report(root: &Path, loaded: &LoadedCollection) -> FileReport {
+    let dir = loaded.dir.trim_matches('/');
+    let base = root.join(dir);
+    let mut report = FileReport::default();
+    let node = loaded.node();
+    let keys: HashSet<String> = node.entries.iter().map(|e| e.key.to_string()).collect();
+
+    if let Ok(read) = std::fs::read_dir(base.join(FILES_DIR)) {
+        let mut orphans: Vec<String> = read
+            .flatten()
+            .filter(|e| std::fs::metadata(e.path()).is_ok_and(|m| m.is_dir()))
+            .filter_map(|e| e.file_name().into_string().ok())
+            .filter(|name| !keys.contains(name))
+            .collect();
+        orphans.sort();
+        report.findings.extend(orphans.into_iter().map(|name| {
+            format!("{dir}/{FILES_DIR}/{name}/: no entry of this box has the key {name}")
+        }));
+
+        let mut stack = vec![base.join(FILES_DIR)];
+        let mut big: Vec<(String, u64)> = Vec::new();
+        while let Some(folder) = stack.pop() {
+            let Ok(read) = std::fs::read_dir(&folder) else {
+                continue;
+            };
+            for e in read.flatten() {
+                let p = e.path();
+                if e.file_type().is_ok_and(|k| k.is_dir()) {
+                    stack.push(p);
+                } else if let Ok(m) = e.metadata() {
+                    // `metadata` of a directory entry does not follow a link: git commits a link as a
+                    // small blob, so a link is never a big committed file.
+                    if m.is_file() && m.len() > BIG_FILE_BYTES {
+                        if let Ok(below) = p.strip_prefix(&base) {
+                            big.push((below.to_string_lossy().replace('\\', "/"), m.len()));
+                        }
+                    }
+                }
+            }
+        }
+        big.sort();
+        report.notes.extend(big.into_iter().map(|(rel, bytes)| {
+            format!(
+                "{dir}/{rel}: {}, committed; attach it with --hidden to keep it out of git",
+                size_text(bytes)
+            )
+        }));
+    }
+
+    let schema = loaded.schema();
+    for entry in node.entries.iter().filter(|e| !e.archived) {
+        if class_of(schema, &entry.meta) == Some(StatusClass::Terminal) {
+            continue;
+        }
+        let Ok(text) = std::fs::read_to_string(root.join(&entry.rel_path)) else {
+            continue;
+        };
+        for link in unresolved_links(&text, dir, &keys, &base) {
+            if link.starts_with(HIDDEN_DIR) {
+                report.notes.push(format!(
+                    "{}: links {link}, which is not on this machine",
+                    entry.rel_path
+                ));
+            } else {
+                report.findings.push(format!(
+                    "{}: links {link}, which does not exist",
+                    entry.rel_path
+                ));
+            }
+        }
+    }
+
+    if base.join(HIDDEN_DIR).is_dir() && !hidden_is_ignored(root, dir) {
+        report.findings.push(format!(
+            "{HIDDEN_DIR}/ of this box is not ignored by git; add the line {HIDDEN_LINE} to .gitignore"
+        ));
+    }
+    report
 }
 
 #[cfg(test)]
@@ -96,6 +1163,23 @@ mod tests {
     }
 
     #[test]
+    fn size_text_is_bytes_under_1024_else_one_decimal_cut() {
+        for (bytes, text) in [
+            (0, "0 B"),
+            (1023, "1023 B"),
+            (1024, "1.0 KB"),
+            (1536, "1.5 KB"),
+            (1048575, "1023.9 KB"),
+            (1048576, "1.0 MB"),
+            (1468007, "1.4 MB"),
+            (1073741824, "1.0 GB"),
+            (5 * 1073741824, "5.0 GB"),
+        ] {
+            assert_eq!(size_text(bytes), text, "{bytes}");
+        }
+    }
+
+    #[test]
     fn ensure_appends_the_line_once() {
         let d = repo();
         assert!(ensure_hidden_ignored(d.path(), DIR).unwrap());
@@ -135,5 +1219,349 @@ mod tests {
         assert!(ensure_hidden_ignored(d.path(), DIR).unwrap());
         assert_eq!(ignore_of(&d), "!.hidden/\n.hidden/\n");
         assert!(hidden_is_ignored(d.path(), DIR));
+    }
+
+    /// A folder with the files `(name, bytes)`, each given back by its absolute path.
+    fn sources(files: &[(&str, &str)]) -> (tempfile::TempDir, Vec<String>) {
+        let d = tempfile::tempdir().unwrap();
+        let paths = files
+            .iter()
+            .map(|(name, bytes)| {
+                let p = d.path().join(name);
+                std::fs::create_dir_all(p.parent().unwrap()).unwrap();
+                std::fs::write(&p, bytes).unwrap();
+                p.to_string_lossy().into_owned()
+            })
+            .collect();
+        (d, paths)
+    }
+
+    /// Every file below `root`, root-relative and sorted.
+    fn files_below(root: &Path) -> Vec<String> {
+        let mut out = Vec::new();
+        let mut dirs = vec![root.to_path_buf()];
+        while let Some(dir) = dirs.pop() {
+            let Ok(entries) = std::fs::read_dir(&dir) else {
+                continue;
+            };
+            for e in entries.flatten() {
+                let p = e.path();
+                if p.is_dir() {
+                    dirs.push(p);
+                } else {
+                    out.push(p.strip_prefix(root).unwrap().to_string_lossy().into_owned());
+                }
+            }
+        }
+        out.sort();
+        out
+    }
+
+    #[test]
+    fn attach_copies_into_files_or_hidden_and_says_where() {
+        let (_s, src) = sources(&[("a.pdf", "A")]);
+        let root = tempfile::tempdir().unwrap();
+        let paths = check_sources(root.path(), &src).unwrap();
+        let got = attach(root.path(), DIR, "2026-11-24-e", &paths, false).unwrap();
+        let rel = format!("{DIR}/files/2026-11-24-e/a.pdf");
+        assert_eq!(
+            got,
+            [Attached {
+                rel: rel.clone(),
+                hidden: false,
+                unchanged: false
+            }]
+        );
+        assert_eq!(
+            std::fs::read_to_string(root.path().join(&rel)).unwrap(),
+            "A"
+        );
+        let hidden = attach(root.path(), DIR, "2026-11-24-e", &paths, true).unwrap();
+        assert_eq!(hidden[0].rel, format!("{DIR}/.hidden/2026-11-24-e/a.pdf"));
+        assert!(hidden[0].hidden);
+        assert_eq!(
+            attach_lines(&[got[0].clone(), hidden[0].clone()]),
+            [
+                format!("attached: {rel} (committed)"),
+                format!("attached: {DIR}/.hidden/2026-11-24-e/a.pdf (hidden)"),
+            ]
+        );
+    }
+
+    #[test]
+    fn attach_of_the_same_bytes_is_unchanged() {
+        let (_s, src) = sources(&[("a.pdf", "A")]);
+        let root = tempfile::tempdir().unwrap();
+        let paths = check_sources(root.path(), &src).unwrap();
+        attach(root.path(), DIR, "e", &paths, false).unwrap();
+        let dest = root.path().join(format!("{DIR}/files/e/a.pdf"));
+        // A read-only destination: a rewrite would fail, so a pass shows it was left alone.
+        let mut perms = std::fs::metadata(&dest).unwrap().permissions();
+        perms.set_readonly(true);
+        std::fs::set_permissions(&dest, perms).unwrap();
+        let again = attach(root.path(), DIR, "e", &paths, false).unwrap();
+        assert!(again[0].unchanged, "{again:?}");
+        assert_eq!(
+            attach_lines(&again),
+            [format!(
+                "attached: {DIR}/files/e/a.pdf (committed) (unchanged)"
+            )]
+        );
+    }
+
+    #[test]
+    fn attach_of_other_bytes_to_an_existing_name_is_refused_and_copies_nothing() {
+        let (_s, src) = sources(&[("first.txt", "1"), ("a.pdf", "new")]);
+        let root = tempfile::tempdir().unwrap();
+        let held = root.path().join(format!("{DIR}/files/e/a.pdf"));
+        std::fs::create_dir_all(held.parent().unwrap()).unwrap();
+        std::fs::write(&held, "old").unwrap();
+        let paths = check_sources(root.path(), &src).unwrap();
+        let why = attach(root.path(), DIR, "e", &paths, false).unwrap_err();
+        assert!(
+            why.reason
+                .contains(&format!("{DIR}/files/e/a.pdf exists and holds other bytes")),
+            "{why:?}"
+        );
+        assert_eq!(
+            files_below(root.path()),
+            [format!("{DIR}/files/e/a.pdf")],
+            "the first source is not copied either"
+        );
+        assert_eq!(std::fs::read_to_string(&held).unwrap(), "old");
+    }
+
+    #[test]
+    fn check_sources_refuses_a_missing_path_a_folder_and_a_link_to_a_folder() {
+        let (s, _) = sources(&[("dir/inside.txt", "x")]);
+        let root = tempfile::tempdir().unwrap();
+        let missing = s.path().join("nope.pdf").to_string_lossy().into_owned();
+        let why = check_sources(root.path(), std::slice::from_ref(&missing)).unwrap_err();
+        assert!(why.reason.contains(&missing), "{why:?}");
+        assert!(why.reason.contains("no such file"), "{why:?}");
+
+        let folder = s.path().join("dir").to_string_lossy().into_owned();
+        let why = check_sources(root.path(), std::slice::from_ref(&folder)).unwrap_err();
+        assert!(why.reason.contains(&folder), "{why:?}");
+        assert!(why.reason.contains("is a folder"), "{why:?}");
+
+        #[cfg(unix)]
+        {
+            let link = s.path().join("link");
+            std::os::unix::fs::symlink(s.path().join("dir"), &link).unwrap();
+            let link = link.to_string_lossy().into_owned();
+            let why = check_sources(root.path(), std::slice::from_ref(&link)).unwrap_err();
+            assert!(why.reason.contains(&link), "{why:?}");
+            assert!(why.reason.contains("a link to a folder"), "{why:?}");
+        }
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn a_link_to_a_file_is_copied_as_its_bytes() {
+        let (s, src) = sources(&[("real.pdf", "R")]);
+        let link = s.path().join("scan.pdf");
+        std::os::unix::fs::symlink(&src[0], &link).unwrap();
+        let root = tempfile::tempdir().unwrap();
+        let paths = check_sources(root.path(), &[link.to_string_lossy().into_owned()]).unwrap();
+        let got = attach(root.path(), DIR, "e", &paths, false).unwrap();
+        assert_eq!(
+            got[0].rel,
+            format!("{DIR}/files/e/scan.pdf"),
+            "the name given"
+        );
+        let dest = root.path().join(&got[0].rel);
+        assert!(
+            !std::fs::symlink_metadata(&dest)
+                .unwrap()
+                .file_type()
+                .is_symlink(),
+            "a regular file, not a link"
+        );
+        assert_eq!(std::fs::read_to_string(dest).unwrap(), "R");
+    }
+
+    #[test]
+    fn two_sources_of_one_name_and_other_bytes_are_refused_and_the_same_source_twice_is_one() {
+        let (_s, src) = sources(&[("x/a.pdf", "1"), ("y/a.pdf", "2"), ("z/a.pdf", "1")]);
+        let root = tempfile::tempdir().unwrap();
+        let why = check_sources(root.path(), &[src[0].clone(), src[1].clone()]).unwrap_err();
+        assert!(
+            why.reason.contains(&src[0]) && why.reason.contains(&src[1]),
+            "{why:?}"
+        );
+        assert!(why.reason.contains("a.pdf"), "{why:?}");
+        // The same file twice, or two files of one name and the same bytes: taken once.
+        let one = check_sources(
+            root.path(),
+            &[src[0].clone(), src[0].clone(), src[2].clone()],
+        )
+        .unwrap();
+        assert_eq!(one.len(), 1, "{one:?}");
+    }
+
+    #[test]
+    fn a_source_path_with_spaces_is_one_file() {
+        let (_s, src) = sources(&[("my scans/the scan.pdf", "S")]);
+        let root = tempfile::tempdir().unwrap();
+        let paths = check_sources(root.path(), &src).unwrap();
+        let got = attach(root.path(), DIR, "e", &paths, false).unwrap();
+        assert_eq!(got[0].rel, format!("{DIR}/files/e/the scan.pdf"));
+        assert_eq!(
+            std::fs::read_to_string(root.path().join(&got[0].rel)).unwrap(),
+            "S"
+        );
+    }
+
+    #[test]
+    fn a_relative_source_is_read_from_the_root_when_the_current_folder_lacks_it() {
+        let root = tempfile::tempdir().unwrap();
+        std::fs::write(root.path().join("only-at-root-7f3a.txt"), "r").unwrap();
+        let raw = ["only-at-root-7f3a.txt".to_string()];
+        let paths = check_sources(root.path(), &raw).unwrap();
+        assert_eq!(paths, [root.path().join("only-at-root-7f3a.txt")]);
+        // The answer says how it read the path, once per path.
+        let twice = [raw[0].clone(), raw[0].clone()];
+        assert_eq!(
+            root_relative_notes(root.path(), &twice),
+            [format!(
+                "understood only-at-root-7f3a.txt as {} (relative to the project root)",
+                crate::util::fs::to_forward_slash(&root.path().join("only-at-root-7f3a.txt"))
+            )]
+        );
+        // An absolute path, or one the current folder holds, needs no note.
+        let abs = [paths[0].to_string_lossy().into_owned()];
+        assert!(root_relative_notes(root.path(), &abs).is_empty());
+        assert!(root_relative_notes(root.path(), &["Cargo.toml".to_string()]).is_empty());
+    }
+
+    #[test]
+    fn ensure_adds_no_second_line_when_a_subfolder_overrides_it() {
+        let d = repo();
+        std::fs::create_dir_all(d.path().join("docs")).unwrap();
+        std::fs::write(d.path().join("docs/.gitignore"), "!.hidden/\n").unwrap();
+        assert!(ensure_hidden_ignored(d.path(), DIR).unwrap());
+        assert!(!ensure_hidden_ignored(d.path(), DIR).unwrap());
+        assert_eq!(ignore_of(&d), ".hidden/\n", "one line, however many calls");
+        assert!(!hidden_is_ignored(d.path(), DIR));
+    }
+
+    #[test]
+    fn prepare_hidden_refuses_when_git_would_still_see_the_folder_and_names_the_override() {
+        let d = repo();
+        std::fs::create_dir_all(d.path().join("docs")).unwrap();
+        std::fs::write(d.path().join("docs/.gitignore"), "!.hidden/\n").unwrap();
+        let why = prepare_hidden(d.path(), DIR).unwrap_err();
+        assert!(why.reason.contains("docs/.gitignore"), "{why:?}");
+        assert!(why.reason.contains(&format!("{DIR}/.hidden/")), "{why:?}");
+        let hint = why.hint.clone().unwrap();
+        assert!(hint.contains("without --hidden"), "{hint}");
+        assert!(
+            hint.contains("this call added the line .hidden/ to .gitignore"),
+            "{hint}"
+        );
+        // The line is there now: a second refusal says nothing of an added line.
+        let again = prepare_hidden(d.path(), DIR).unwrap_err();
+        assert!(
+            !again.hint.clone().unwrap().contains("this call added"),
+            "{again:?}"
+        );
+        // With the override gone it passes, and adds nothing.
+        std::fs::remove_file(d.path().join("docs/.gitignore")).unwrap();
+        assert!(!prepare_hidden(d.path(), DIR).unwrap());
+    }
+
+    #[test]
+    fn rewrite_file_links_changes_only_the_exact_prefix() {
+        let r = |s: &str| rewrite_file_links(s, "k", "n");
+        assert_eq!(r("files/k/a.pdf"), "files/n/a.pdf");
+        assert_eq!(r(".hidden/k/b"), ".hidden/n/b");
+        for same in [
+            "files/k-2/a.pdf",
+            "files/kk/a.pdf",
+            "files/<k>/x",
+            "files/k",
+            ".hidden/k-2/b",
+            "https://x/files/k/a",
+            "docs/files/k/a",
+            "myfiles/k/a",
+            "x.hidden/k/b",
+        ] {
+            assert_eq!(r(same), same, "{same}");
+        }
+        // A link begins where `check` reads one: after whitespace, a bracket, a quote or a backtick.
+        assert_eq!(
+            r(
+                "See files/k/a.py, [scan](.hidden/k/s%20b.pdf) and `files/k/sub/c`.\n\
+               (files/k/d) <files/k/e> \"files/k/f\" 'files/k/g'\nfiles/k/h files/k-2/i"
+            ),
+            "See files/n/a.py, [scan](.hidden/n/s%20b.pdf) and `files/n/sub/c`.\n\
+             (files/n/d) <files/n/e> \"files/n/f\" 'files/n/g'\nfiles/n/h files/k-2/i"
+        );
+    }
+
+    /// `w(root, rel, text)`: write the file `rel` below `root`.
+    fn w(root: &Path, rel: &str, text: &str) {
+        let p = root.join(rel);
+        std::fs::create_dir_all(p.parent().unwrap()).unwrap();
+        std::fs::write(p, text).unwrap();
+    }
+
+    const FROM: &str = "docs/trackers/ledgers/s";
+    const TO: &str = "docs/trackers/ledgers/t";
+
+    #[test]
+    fn move_entry_files_moves_both_folders_and_keeps_each_state() {
+        let d = tempfile::tempdir().unwrap();
+        let root = d.path();
+        w(root, &format!("{FROM}/files/k/a.py"), "A");
+        w(root, &format!("{FROM}/files/k/sub/c.txt"), "C");
+        w(root, &format!("{FROM}/.hidden/k/b.pdf"), "B");
+        w(root, &format!("{FROM}/files/k-2/x"), "X");
+        let moved = move_entry_files(root, FROM, "k", TO, "n").unwrap();
+        let pair = |old: &str, new: &str| (format!("{FROM}/{old}"), format!("{TO}/{new}"));
+        assert_eq!(
+            moved,
+            [
+                pair(".hidden/k/b.pdf", ".hidden/n/b.pdf"),
+                pair("files/k/a.py", "files/n/a.py"),
+                pair("files/k/sub/c.txt", "files/n/sub/c.txt"),
+            ]
+        );
+        assert_eq!(
+            files_below(&root.join(TO)),
+            [".hidden/n/b.pdf", "files/n/a.py", "files/n/sub/c.txt"]
+        );
+        assert_eq!(
+            std::fs::read_to_string(root.join(TO).join("files/n/sub/c.txt")).unwrap(),
+            "C"
+        );
+        // The folder of another entry stays, and an emptied `.hidden/` goes.
+        assert_eq!(files_below(&root.join(FROM)), ["files/k-2/x"]);
+        assert!(!root.join(FROM).join(".hidden").exists());
+        // Moved already: nothing to move, and no error.
+        assert_eq!(move_entry_files(root, FROM, "k", TO, "n").unwrap(), []);
+    }
+
+    #[test]
+    fn move_entry_files_refuses_other_bytes_at_the_destination_and_moves_nothing() {
+        let d = tempfile::tempdir().unwrap();
+        let root = d.path();
+        w(root, &format!("{FROM}/files/k/a.py"), "A");
+        w(root, &format!("{FROM}/.hidden/k/b"), "B");
+        w(root, &format!("{TO}/files/n/a.py"), "other");
+        let e = move_entry_files(root, FROM, "k", TO, "n").unwrap_err();
+        assert!(e.to_string().contains(&format!("{TO}/files/n/a.py")), "{e}");
+        assert_eq!(
+            files_below(&root.join(FROM)),
+            [".hidden/k/b", "files/k/a.py"],
+            "nothing moved"
+        );
+        assert_eq!(files_below(&root.join(TO)), ["files/n/a.py"]);
+        // The same bytes are no conflict: the folder is merged and the source copy goes.
+        w(root, &format!("{TO}/files/n/a.py"), "A");
+        assert_eq!(move_entry_files(root, FROM, "k", TO, "n").unwrap().len(), 2);
+        assert_eq!(files_below(&root.join(TO)), [".hidden/n/b", "files/n/a.py"]);
+        assert_eq!(files_below(&root.join(FROM)), Vec::<String>::new());
     }
 }

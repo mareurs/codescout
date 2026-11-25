@@ -615,8 +615,13 @@ pub fn show(root: &Path, key: &str, args: &[String], json: bool) -> Result<Outco
     let status = &node.meta.status;
     let since = node.meta.status_since;
     let kind = &node.meta.entry_kind;
+    // The files follow the entry's collection folder: an entry archived inside a ledger sits in
+    // `<collection>/archive/`, its files stay in `<collection>/files/`.
+    let entry_dir = node.rel_path.rsplit_once('/').map_or("", |(d, _)| d);
+    let collection_dir = entry_dir.strip_suffix("/archive").unwrap_or(entry_dir);
+    let entry_files = super::files::entry_files(root, collection_dir, node.key.as_str());
     let stdout = if json {
-        let value = json!({
+        let mut value = json!({
             "shown": true,
             "key": node.key.as_str(),
             "status": status,
@@ -629,6 +634,9 @@ pub fn show(root: &Path, key: &str, args: &[String], json: bool) -> Result<Outco
             "text": text,
             "sections": headings,
         });
+        if !entry_files.is_empty() {
+            value["files"] = super::files::file_values(collection_dir, &entry_files);
+        }
         format!("{value}\n")
     } else {
         let archived = if node.archived { "  archived" } else { "" };
@@ -645,6 +653,7 @@ pub fn show(root: &Path, key: &str, args: &[String], json: bool) -> Result<Outco
         if !out.ends_with('\n') {
             out.push('\n');
         }
+        out.push_str(&super::files::file_lines(collection_dir, &entry_files));
         out
     };
     Ok(with_notes(Outcome { code: 0, stdout }, &notes, json))
@@ -2330,6 +2339,132 @@ mod tests {
             .stdout
             .contains("path: docs/trackers/ledgers/k/archive/2026-11-05-new.md"));
         assert!(out.stdout.ends_with("old news\n"), "{out:?}");
+    }
+
+    const K: &str = "docs/trackers/ledgers/k";
+
+    #[test]
+    fn show_lists_the_files_of_the_entry_with_size_and_state() {
+        let r = Repo::new();
+        r.ledger("k");
+        entry_with_body(&r, "2026-11-05-new", "New one", false, "## Now\n\nn\n");
+        r.write(&format!("{K}/files/2026-11-05-new/a.pdf"), "twelve bytes");
+        r.write(&format!("{K}/.hidden/2026-11-05-new/b.pdf"), "abc");
+        let out = show_of(&r, &["new"]);
+        assert_eq!(out.code, 0, "{out:?}");
+        assert!(
+            out.stdout.ends_with(
+                "files:\n  - docs/trackers/ledgers/k/.hidden/2026-11-05-new/b.pdf (3 B, hidden)\n  \
+                 - docs/trackers/ledgers/k/files/2026-11-05-new/a.pdf (12 B, committed)\n"
+            ),
+            "{out:?}"
+        );
+    }
+
+    #[test]
+    fn show_of_an_entry_with_no_file_prints_no_files_line() {
+        let r = Repo::new();
+        r.ledger("k");
+        entry_with_body(&r, "2026-11-05-new", "New one", false, "## Now\n\nn\n");
+        r.write(&format!("{K}/files/2026-11-05-other/x.txt"), "x");
+        let out = show_of(&r, &["new"]);
+        assert!(!out.stdout.contains("files:"), "{out:?}");
+        let json = call(&r, Some("k"), Some("show"), &["new"], false, true);
+        let value = parse(&json);
+        assert!(value.get("files").is_none(), "{value}");
+    }
+
+    #[test]
+    fn show_json_has_files_with_path_bytes_and_state() {
+        let r = Repo::new();
+        r.ledger("k");
+        entry_with_body(&r, "2026-11-05-new", "New one", false, "## Now\n\nn\n");
+        r.write(&format!("{K}/files/2026-11-05-new/a.pdf"), "twelve bytes");
+        r.write(&format!("{K}/.hidden/2026-11-05-new/b.pdf"), "abc");
+        let out = call(&r, Some("k"), Some("show"), &["new"], false, true);
+        let value = parse(&out);
+        assert_eq!(
+            value["files"],
+            json!([
+                {"path": "docs/trackers/ledgers/k/.hidden/2026-11-05-new/b.pdf", "bytes": 3, "state": "hidden"},
+                {"path": "docs/trackers/ledgers/k/files/2026-11-05-new/a.pdf", "bytes": 12, "state": "committed"},
+            ])
+        );
+    }
+
+    #[test]
+    fn show_of_an_archived_entry_lists_the_files_of_its_collection() {
+        let r = Repo::new();
+        r.ledger("k");
+        entry_with_body(&r, "2026-11-05-new", "New one", true, "## Now\n\nn\n");
+        r.write(&format!("{K}/files/2026-11-05-new/a.pdf"), "twelve bytes");
+        let out = show_of(&r, &["new"]);
+        assert!(
+            out.stdout
+                .ends_with("files:\n  - docs/trackers/ledgers/k/files/2026-11-05-new/a.pdf (12 B, committed)\n"),
+            "{out:?}"
+        );
+    }
+
+    #[test]
+    fn show_lists_nested_files_and_a_readme_md_as_a_file() {
+        let r = Repo::new();
+        r.ledger("k");
+        entry_with_body(&r, "2026-11-05-new", "New one", false, "## Now\n\nn\n");
+        r.write(&format!("{K}/files/2026-11-05-new/sub/x.py"), "print()");
+        r.write(&format!("{K}/files/2026-11-05-new/readme.md"), "# hi\n");
+        let out = show_of(&r, &["new"]);
+        assert!(
+            out.stdout.ends_with(
+                "files:\n  - docs/trackers/ledgers/k/files/2026-11-05-new/readme.md (5 B, committed)\n  \
+                 - docs/trackers/ledgers/k/files/2026-11-05-new/sub/x.py (7 B, committed)\n"
+            ),
+            "{out:?}"
+        );
+        // The markdown file is no entry: the box still holds one.
+        let list = call(&r, Some("k"), Some("list"), &["--all"], false, false);
+        assert!(list.stdout.contains("1 live of 1 entries"), "{list:?}");
+    }
+
+    #[test]
+    fn show_cuts_the_files_at_twenty_and_json_is_whole() {
+        let r = Repo::new();
+        r.ledger("k");
+        entry_with_body(&r, "2026-11-05-new", "New one", false, "## Now\n\nn\n");
+        for i in 0..23 {
+            r.write(&format!("{K}/files/2026-11-05-new/f{i:02}.txt"), "x");
+        }
+        let out = show_of(&r, &["new"]);
+        assert_eq!(out.stdout.matches("\n  - ").count(), 20, "{out:?}");
+        assert!(
+            out.stdout
+                .ends_with("  - docs/trackers/ledgers/k/files/2026-11-05-new/f19.txt (1 B, committed)\n  … 3 more\n"),
+            "{out:?}"
+        );
+        let json = call(&r, Some("k"), Some("show"), &["new"], false, true);
+        let value = parse(&json);
+        assert_eq!(value["files"].as_array().unwrap().len(), 23);
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn show_lists_a_link_to_a_file_by_name_and_skips_a_link_to_a_folder_and_a_loop() {
+        let r = Repo::new();
+        r.ledger("k");
+        entry_with_body(&r, "2026-11-05-new", "New one", false, "## Now\n\nn\n");
+        let dir = r.path().join(K).join("files/2026-11-05-new");
+        r.write(&format!("{K}/files/2026-11-05-new/real.txt"), "hello");
+        std::os::unix::fs::symlink(dir.join("real.txt"), dir.join("link.txt")).unwrap();
+        std::os::unix::fs::symlink(&dir, dir.join("loop")).unwrap();
+        std::os::unix::fs::symlink(dir.join("gone"), dir.join("dangling")).unwrap();
+        let out = show_of(&r, &["new"]);
+        assert!(
+            out.stdout.ends_with(
+                "files:\n  - docs/trackers/ledgers/k/files/2026-11-05-new/link.txt (5 B, committed)\n  \
+                 - docs/trackers/ledgers/k/files/2026-11-05-new/real.txt (5 B, committed)\n"
+            ),
+            "{out:?}"
+        );
     }
 
     #[test]

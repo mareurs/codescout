@@ -205,11 +205,20 @@ pub(super) fn refusal(
 const NONCE_KEY: &str = "Codescout-Box-Run";
 
 /// The commit message: the subject, then one line per entry key (the file stem), then the nonce
-/// trailer after a blank line.
+/// trailer after a blank line. The files attached to an entry (below `files/`) are counted after
+/// the entries (`+ 1 file`), and named by no key line.
 fn message(key: &str, verb: &str, paths: &[String], nonce: &str) -> String {
-    let n = paths.len();
+    let (files, entries): (Vec<&String>, Vec<&String>) = paths
+        .iter()
+        .partition(|p| crate::librarian::lifecycle::layout::entry_files_of(p).is_some());
+    let n = entries.len();
     let noun = if n == 1 { "entry" } else { "entries" };
-    let keys: Vec<&str> = paths
+    let more = match files.len() {
+        0 => String::new(),
+        1 => " + 1 file".to_string(),
+        m => format!(" + {m} files"),
+    };
+    let keys: Vec<&str> = entries
         .iter()
         .map(|p| {
             let name = p.rsplit('/').next().unwrap_or(p);
@@ -217,7 +226,7 @@ fn message(key: &str, verb: &str, paths: &[String], nonce: &str) -> String {
         })
         .collect();
     format!(
-        "docs(trackers): {key}: {verb} filed {n} {noun}\n\n{}\n\n{NONCE_KEY}: {nonce}\n",
+        "docs(trackers): {key}: {verb} filed {n} {noun}{more}\n\n{}\n\n{NONCE_KEY}: {nonce}\n",
         keys.join("\n")
     )
 }
@@ -1857,6 +1866,22 @@ pub(super) mod tests {
         assert!(t
             .g(&["log", "-1", "--format=%B"])
             .starts_with("docs(trackers): l: file filed 2 entries\n\na\nb\n\nCodescout-Box-Run: "),);
+    }
+
+    #[test]
+    fn the_message_counts_the_entries_and_the_attached_files_apart() {
+        let dir = "docs/trackers/ledgers/l";
+        let paths = [
+            format!("{dir}/2026-11-24-e.md"),
+            format!("{dir}/files/2026-11-24-e/a.pdf"),
+            format!("{dir}/files/2026-11-24-e/notes.md"),
+        ];
+        assert_eq!(
+            message("l", "add", &paths, "n"),
+            "docs(trackers): l: add filed 1 entry + 2 files\n\n2026-11-24-e\n\nCodescout-Box-Run: n\n"
+        );
+        assert!(message("l", "add", &paths[..2], "n")
+            .starts_with("docs(trackers): l: add filed 1 entry + 1 file\n\n2026-11-24-e\n\n"));
     }
 
     #[cfg(unix)] // the hook is made executable with a unix mode
