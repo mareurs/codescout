@@ -818,3 +818,65 @@ async fn stock_observer_records_both_cancel_arms_before_connection_close() {
         );
     }
 }
+
+/// Kills the recorded pid on drop, so a failing assertion cannot leak the probe's `sleep`.
+#[cfg(unix)]
+struct KillPidOnDrop(Option<i32>);
+
+#[cfg(unix)]
+impl Drop for KillPidOnDrop {
+    fn drop(&mut self) {
+        if let Some(pid) = self.0 {
+            // SAFETY: a plain SIGKILL to a pid this test read from its own probe's pidfile.
+            unsafe { libc::kill(pid, libc::SIGKILL) };
+        }
+    }
+}
+
+/// An interactive call the user ends (an empty answer) must stop the whole process group, not
+/// only the shell: a background child of the command may not outlive the call.
+#[cfg(unix)]
+#[tokio::test]
+async fn an_interactive_cancel_leaves_no_descendant_of_the_command_alive() {
+    let mut wire = NativeContextWire::new("test-client").await;
+    wire.elicit_reply = json!({"action":"accept","content":{"input":""}});
+    let pidfile = wire.dir.path().join("descendant.pid");
+    // The shell is not the last command (`wait`), so it does not exec: the `sleep` is a
+    // descendant that only a group signal reaches.
+    let command = format!(
+        "sleep 4242 & echo $! > '{}'; echo ready; wait",
+        pidfile.display()
+    );
+    let response = wire
+        .call(
+            2,
+            json!({}),
+            json!({"command":command,"interactive":true,"effect":"read"}),
+        )
+        .await;
+    assert!(
+        wire.elicit_asked >= 1,
+        "the call never reached the elicitation: {response}"
+    );
+    let pid: i32 = std::fs::read_to_string(&pidfile)
+        .expect("the command wrote its child's pid before the call returned")
+        .trim()
+        .parse()
+        .unwrap();
+    let _cleanup = KillPidOnDrop(Some(pid));
+
+    // The group is signalled with SIGTERM at once and SIGKILL after a grace; poll, no fixed wait.
+    let gone = async {
+        // SAFETY: signal 0 only tests that the pid exists.
+        while unsafe { libc::kill(pid, 0) } == 0 {
+            tokio::time::sleep(std::time::Duration::from_millis(25)).await;
+        }
+    };
+    let ended = tokio::time::timeout(std::time::Duration::from_secs(5), gone)
+        .await
+        .is_ok();
+    assert!(
+        ended,
+        "descendant sleep (pid {pid}) is still alive after the interactive call ended"
+    );
+}

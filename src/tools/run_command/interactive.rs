@@ -7,6 +7,29 @@ use tokio::io::{AsyncRead, AsyncReadExt};
 
 use super::super::{RecoverableError, ToolContext};
 
+/// The guard that stops an interactive child's process group on cancellation (Unix only).
+#[cfg(unix)]
+type Guard = super::inner::PgidKillGuard;
+#[cfg(not(unix))]
+type Guard = ();
+
+/// End the interactive child on purpose: on Unix `SIGTERM` to its whole process group, `SIGKILL`
+/// after a grace, the same as the foreground path ([`super::inner::terminate_group`]); a `SIGKILL`
+/// to the leader alone would leave its descendants running and a git without cleanup. The guard is
+/// disarmed so the group is not signalled twice. Elsewhere only the child is killed.
+async fn stop_child(child: &mut tokio::process::Child, guard: &mut Guard) {
+    #[cfg(unix)]
+    {
+        if let Some(pgid) = guard.0.take() {
+            super::inner::terminate_group(pgid);
+            return;
+        }
+    }
+    #[cfg(not(unix))]
+    let _ = guard;
+    let _ = child.kill().await;
+}
+
 /// Interactive mode: spawn a process with piped stdin/stdout/stderr, then drive it
 /// via MCP elicitation in a loop until the process exits or the user cancels.
 ///
@@ -82,7 +105,14 @@ pub(crate) async fn run_command_interactive(
         .stdin(std::process::Stdio::piped())
         .stdout(std::process::Stdio::piped())
         .stderr(std::process::Stdio::piped())
+        .kill_on_drop(false)
         .spawn()?;
+    // Stops the whole group (not just the shell) when this future ends any way but a natural exit:
+    // cancelled at an await, an elicitation error, or a kill site below. Armed at spawn.
+    #[cfg(unix)]
+    let mut guard: Guard = super::inner::PgidKillGuard(child.id().map(|id| id as i32));
+    #[cfg(not(unix))]
+    let mut guard: Guard = ();
 
     let mut stdin = child.stdin.take().expect("stdin piped");
     let mut stdout_reader = tokio::io::BufReader::new(child.stdout.take().expect("stdout piped"));
@@ -103,7 +133,7 @@ pub(crate) async fn run_command_interactive(
     const MAX_ROUNDS: u32 = 50; // guard against runaway loops
     loop {
         if round >= MAX_ROUNDS {
-            let _ = child.kill().await;
+            stop_child(&mut child, &mut guard).await;
             accumulated_output.push_str("\n[interactive: max rounds reached, process killed]");
             break;
         }
@@ -120,6 +150,11 @@ pub(crate) async fn run_command_interactive(
         // is not enough once both pipes have closed).
         match child_exit(&mut child, both_eof, EXIT_WAIT_BOUND).await {
             Ok(Some(status)) => {
+                // The leader was waited on to completion: disarm, as the foreground path does.
+                #[cfg(unix)]
+                {
+                    guard.0 = None;
+                }
                 let code = status.code().unwrap_or(-1);
                 // Drain any remaining output after exit.
                 let (tail, _) = drain_with_settle(&mut stdout_reader, &mut stderr_reader, 50).await;
@@ -158,14 +193,14 @@ pub(crate) async fn run_command_interactive(
         match elicited {
             None => {
                 // Elicitation unavailable mid-session (shouldn't happen — we checked at entry).
-                let _ = child.kill().await;
+                stop_child(&mut child, &mut guard).await;
                 accumulated_output
                     .push_str("\n[interactive: elicitation unavailable, process killed]");
                 break;
             }
             Some(InteractiveInput { input }) if input.is_empty() => {
                 // User cancelled.
-                let _ = child.kill().await;
+                stop_child(&mut child, &mut guard).await;
                 accumulated_output.push_str("\n[interactive: cancelled by user]");
                 break;
             }
@@ -177,7 +212,7 @@ pub(crate) async fn run_command_interactive(
                 if let Err(e) = stdin.write_all(input.as_bytes()).await {
                     accumulated_output
                         .push_str(&format!("\n[interactive: stdin write error: {e}]"));
-                    let _ = child.kill().await;
+                    stop_child(&mut child, &mut guard).await;
                     break;
                 }
             }
