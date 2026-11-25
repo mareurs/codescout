@@ -1395,7 +1395,7 @@ falsified section itself, which continues to read as settled prose.
 composing the alternative, the correction, the newer measurement. The sections their new one
 refutes were written earlier, are internally coherent, and read as finished. Nothing in the act
 of appending points backwards. In the recorded corpus the falsifying section was **written by
-the same review, in the same pass**: `run-command-pipeline.md`'s Concern 1 introduced Strategy C
+the same review, in the same pass**: `../research/2026-05-18-run-command-pipeline.md`'s Concern 1 introduced Strategy C
 and thereby retired claims in Concerns 2 and 3 that Concerns 2 and 3 went on stating for 106
 days. **A review that introduces a new alternative does not automatically re-audit its own
 earlier concerns against it.**
@@ -1407,7 +1407,7 @@ below was found while *acting on* the document and none by reviewing it.
 
 **Plausible-answer property:** the stale section is well-formed. No dangling reference, no
 broken link, no error — a true-sounding instruction whose premise a sibling quietly removed.
-`run-command-pipeline.md` § *Resume* said *"write `run_pipeline_inner` per strategy A"* while
+`../research/2026-05-18-run-command-pipeline.md` § *Resume* said *"write `run_pipeline_inner` per strategy A"* while
 its own review rejected Strategy A; `capability-proposals.md` CAP-7 § *Resume* says *"Next:
 check 1"* above a status block listing check 1's commit and patch-id.
 
