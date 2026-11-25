@@ -2127,7 +2127,12 @@ mod tests {
             "you write to no box and commit no box path",
             "make the edit yourself at your next pause",
             "git add -- <path>",
-            "Never `git add -A`",
+            "Never a bare `git add -A`",
+            // The printed `git add -A -- <paths>` of `box end` names its paths, so it is safe.
+            "`git add -A -- <paths>` names its paths",
+            // A batched box commits at a flush, and a linked worktree needs `--project`.
+            "run `codescout box flush` before you reply",
+            "`--project <main>` right after `box`",
             "A verb that prints a git line commits nothing: run that line.",
             "Touch no code.",
             "At most three lines: the keys filed, the paths committed, anything you refused.",
