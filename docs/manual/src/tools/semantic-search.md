@@ -125,7 +125,7 @@ chunks behind a full page — without it, `total` reads as "this is everything."
 | Field | Meaning |
 |---|---|
 | `drift_note` | Main was reindexed after this worktree's delta was built, so results for unchanged files may reflect main's newer content. Re-run `index(action: build)` here. |
-| `approximate_note` | The worktree has no delta index, so the results come from main's index with the worktree's changed files left out. The note names how many files. Run `index(action: build)` here to search them. |
+| `approximate_note` | The worktree has no delta index, so the results come from main's index with the files changed in the worktree or in main left out. The note names how many files. Run `index(action: build)` here to search them. |
 | `worktree_state_warning` | The delta has chunks but no recorded dirty paths — an inconsistent state. Main was queried with no path exclusions and may serve stale chunks. Re-run `index(action: build)` here to repair the record. |
 | `main_never_indexed_note` | Main has no indexed chunks at all, so every result comes from this worktree's delta. Run `index(action: build)` in the main checkout. |
 | `hint` | Set only when the worktree has no delta index and main's index cannot stand in for it: main holds no chunks, or the changed files cannot be listed, or more than 500 changed. The response has zero results and this explains why. |
