@@ -37,49 +37,10 @@ pub async fn try_build_runtime_with(
     }
 }
 
-/// Answers the markdown guard's question "is this file only a rendered snapshot?"
-/// by asking the catalog whether the path carries an augmentation.
-///
-/// Catalog identity is `id == artifact_id_from_abs(abs_path)` (stated in
-/// `src/librarian/tools/doctor.rs`), so the lookup is a primary-key hit, not a scan.
-struct CatalogAugmentationOracle {
-    catalog: Arc<parking_lot::Mutex<crate::librarian::catalog::Catalog>>,
-}
-
-impl crate::util::librarian_guard::AugmentedArtifactOracle for CatalogAugmentationOracle {
-    fn is_augmented(&self, abs_path: &std::path::Path) -> bool {
-        // Canonicalize: the catalog stores canonical absolute paths, and a caller's
-        // resolved path may still carry a symlinked prefix. A path that cannot be
-        // canonicalized (deleted mid-call) simply does not match.
-        let Ok(abs) = std::fs::canonicalize(abs_path) else {
-            return false;
-        };
-        let id = crate::librarian::ids::artifact_id_from_abs(&abs);
-        // Plain `lock()` is safe here despite `parking_lot::Mutex` being
-        // non-reentrant: the guard is only ever called from the core markdown
-        // tools (`read_file`, `edit_file`), none of which
-        // hold the catalog lock — no librarian tool calls the guard.
-        let cat = self.catalog.lock();
-        matches!(
-            crate::librarian::catalog::augmentation::get(&cat, &id),
-            Ok(Some(_))
-        )
-    }
-}
-
-/// Wire the catalog into the markdown guard, once, at server construction.
-pub fn install_augmentation_guard_oracle(ctx: &LibToolContext) {
-    crate::util::librarian_guard::install_augmented_oracle(Arc::new(CatalogAugmentationOracle {
-        catalog: Arc::clone(&ctx.catalog),
-    }));
-}
-
 /// Writes a file's catalog row back into step after a direct frontmatter edit.
 ///
-/// The write-side twin of [`CatalogAugmentationOracle`], and deliberately its neighbour:
-/// the guard reads the catalog to decide whether to REFUSE an edit; this writes the
-/// catalog after one it allowed. The guard lets a plain catalogued file through on
-/// purpose (`a_catalogued_but_unaugmented_file_stays_directly_editable`), and that
+/// The guard refuses only a file that declares an `entry_prefix`; this writes the catalog
+/// after a direct edit it allowed. Every other catalogued file is directly editable, and that
 /// population is exactly the one whose row could silently contradict its own file.
 /// `open-issue-work-queue:BL-48`.
 struct CatalogFrontmatterSyncer {
@@ -88,7 +49,7 @@ struct CatalogFrontmatterSyncer {
 
 impl crate::util::librarian_sync::CatalogFrontmatterSync for CatalogFrontmatterSyncer {
     fn sync_frontmatter(&self, abs_path: &std::path::Path) -> bool {
-        // Canonicalize for the same reason the oracle does: the catalog stores canonical
+        // Canonicalize because the catalog stores canonical
         // absolute paths, and a resolved path may still carry a symlinked prefix.
         let Ok(abs) = std::fs::canonicalize(abs_path) else {
             return false;
@@ -105,7 +66,7 @@ impl crate::util::librarian_sync::CatalogFrontmatterSync for CatalogFrontmatterS
 
         let id = crate::librarian::ids::artifact_id_from_abs(&abs);
 
-        // Plain `lock()` is safe for the reason stated on the oracle: this is only ever
+        // Plain `lock()` is safe because this is only ever
         // reached from the core markdown tools, none of which hold the catalog lock.
         let cat = self.catalog.lock();
 
