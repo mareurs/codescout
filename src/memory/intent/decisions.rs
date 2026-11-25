@@ -508,9 +508,9 @@ fn status_unconfirmed(box_key: &str, key: &str, rehashed: bool, why: &str) -> an
     )
 }
 
-/// Records that the decision `subject` of the box `box_key` still holds. `subject` is the key of
-/// an entry, or its title. Refused, with nothing written: an entry that is not a decision, a
-/// decision that has left force, a blocked or deferred decision whose `revisit_by` has passed, a
+/// Records that the entry `subject` of the box `box_key` still holds. `subject` is the key of
+/// an entry, or its title. Refused, with nothing written: an entry of a kind the box does not anchor
+/// (`anchored_kinds` of its readme, else `decision`), an entry that has left force, a blocked or deferred decision whose `revisit_by` has passed, a
 /// corrupt stored `anchors` list when no `anchors` are given, and an anchor that cannot be hashed
 /// at `HEAD`.
 ///
@@ -552,26 +552,41 @@ pub(crate) async fn box_reaffirm_tracked(
             format!("run `codescout box {box_key} check` to see what is wrong with it"),
         )
     })?;
-    if meta.entry_kind != DECISION {
+    let declared = box_declarations(door, box_key).await?;
+    if !declared.anchored_kinds.contains(&meta.entry_kind) {
+        let kinds = declared
+            .anchored_kinds
+            .iter()
+            .map(|k| format!("`{k}`"))
+            .collect::<Vec<_>>()
+            .join(", ");
         return Err(refuse(
             format!(
-                "`{}` is an entry of kind `{}`, and only a decision is reaffirmed",
+                "`{}` is an entry of kind `{}`, and box {box_key} reaffirms only entries of kind \
+                 {kinds}",
                 at.key, meta.entry_kind
             ),
-            "name a decision, an entry of kind `decision`",
+            "name an entry of one of those kinds",
         ));
     }
     if !in_force(&meta) {
         return Err(refuse(
             format!(
-                "`{}` has left force: its status is `{}`, and only a decision in force is \
+                "`{}` has left force: its status is `{}`, and only an entry in force is \
                  reaffirmed",
                 at.key, meta.status
             ),
-            format!(
-                "file a decision that replaces it with `codescout box {box_key} supersede` or \
-                 `add --kind decision`"
-            ),
+            if meta.entry_kind == DECISION {
+                format!(
+                    "file a decision that replaces it with `codescout box {box_key} supersede` or \
+                     `add --kind decision`"
+                )
+            } else {
+                format!(
+                    "file an entry that replaces it with `codescout box {box_key} add --kind {}`",
+                    meta.entry_kind
+                )
+            },
         ));
     }
     // The status step refuses a blocked or deferred decision whose `revisit_by` has passed. It
@@ -581,11 +596,8 @@ pub(crate) async fn box_reaffirm_tracked(
         .revisit_by
         .filter(|due| *due < chrono::Utc::now().date_naive())
     {
-        let class = box_declarations(door, box_key)
-            .await
-            .ok()
-            .and_then(|declared| declared.statuses.get(&meta.status).cloned());
-        if matches!(class.as_deref(), Some("blocked" | "deferred")) {
+        let class = declared.statuses.get(&meta.status).map(String::as_str);
+        if matches!(class, Some("blocked" | "deferred")) {
             return Err(refuse(
                 format!(
                     "`{}` is `{}` and its revisit_by {due} has passed, so its status cannot be \
@@ -613,7 +625,7 @@ pub(crate) async fn box_reaffirm_tracked(
     };
     let hint = if stored {
         format!(
-            "fix the target, or replace the stored anchors with those the decision should keep: \
+            "fix the target, or replace the stored anchors with those the entry should keep: \
              codescout box {box_key} reaffirm {} --anchor <target>; a target is hashed from a \
              file committed as it is",
             at.key
@@ -756,7 +768,7 @@ pub(crate) async fn file_decision(
         door.set_anchors(&id, &hashed).await.map_err(|e| {
             refuse(
                 format!(
-                    "the decision `{key}` is filed, but its anchors are not written: {}",
+                    "the entry `{key}` is filed, but its anchors are not written: {}",
                     reason_of(&e)
                 ),
                 format!(
@@ -1877,6 +1889,138 @@ mod tests {
             )),
             "{text}"
         );
+    }
+
+    /// A box that anchors `law` (and holds `note`s, which take no anchors), a law anchored on `alpha`
+    /// as it was, and a note.
+    fn law_box(c: &Checkout) -> (String, String) {
+        put(
+            &c.root,
+            "docs/trackers/ledgers/l/readme.md",
+            "---\nkind: collection\ntitle: L\nentry_kinds: [law, note]\nanchored_kinds: [law]\n\
+             statuses: {open: open, done: terminal, dropped: terminal}\ninitial_status: open\n---\n\
+             A box.\n",
+        );
+        let law = "docs/trackers/ledgers/l/2026-11-01-never.md";
+        put(
+            &c.root,
+            law,
+            &format!(
+                "---\nentry_kind: law\ntitle: Never\nstatus: open\nstatus_since: 2026-11-01\n\
+                 created: 2026-11-01\nlog:\n  - \"2026-11-01 open created me\"\nanchors:\n{}---\n\
+                 Never.\n",
+                anchor_line(ALPHA_TARGET, LIB_RS)
+            ),
+        );
+        let note = "docs/trackers/ledgers/l/2026-11-01-aside.md";
+        put(
+            &c.root,
+            note,
+            "---\nentry_kind: note\ntitle: Aside\nstatus: open\nstatus_since: 2026-11-01\n\
+             created: 2026-11-01\nlog:\n  - \"2026-11-01 open created me\"\n---\nAn aside.\n",
+        );
+        (law.to_string(), note.to_string())
+    }
+
+    // The defect `a-kind-that-a-box-lists-in-anchored-kinds-can-take-anchors`: the readme of the
+    // `laws` box tells the agent to confirm a law with `reaffirm`, and `reaffirm` refused every kind
+    // but `decision`.
+    // mutation: gate on `entry_kind != DECISION` again, and this test fails with "only a decision".
+    #[tokio::test]
+    async fn reaffirm_accepts_a_kind_the_box_anchors() {
+        let c = checkout();
+        let (law, _) = law_box(&c);
+        put(
+            &c.root,
+            "src/lib.rs",
+            &LIB_RS.replace("    1\n", "    100\n"),
+        );
+        commit_all(&c.root);
+        reindex(&c);
+        let door = LibrarianDoor::new(&c.ctx).unwrap();
+
+        let done = box_reaffirm(&door, "l", "2026-11-01-never", None, Some("still true"))
+            .await
+            .unwrap_or_else(|e| panic!("reaffirm of a law: {e:#}"));
+
+        assert_eq!(done["key"], json!("2026-11-01-never"), "{done}");
+        assert_eq!(done["anchors"], json!(1), "{done}");
+        let text = read(&c.root, &law);
+        let new_hash = hash_text(
+            &target_text(
+                &read(&c.root, "src/lib.rs"),
+                &parse_target(ALPHA_TARGET).unwrap(),
+            )
+            .unwrap(),
+        );
+        assert!(
+            frontmatter_of(&text).contains(&new_hash),
+            "the anchor of the law is hashed again: {text}"
+        );
+        assert!(
+            frontmatter_of(&text).contains(&format!("{} open confirmed", today())),
+            "a confirmed log item: {text}"
+        );
+        assert!(
+            body_of(&text).contains(&format!("## Reaffirmed\n\n{}: still true", today())),
+            "{text}"
+        );
+    }
+
+    // mutation: test the kind against `entry_kinds` instead of the kinds the box anchors, and the
+    // note is reaffirmed.
+    #[tokio::test]
+    async fn reaffirm_refuses_a_kind_the_box_does_not_anchor_and_names_the_kinds() {
+        let c = checkout();
+        let (_, _) = law_box(&c);
+        reindex(&c);
+        let door = LibrarianDoor::new(&c.ctx).unwrap();
+        let before = snapshot(&c.root);
+
+        let err = box_reaffirm(&door, "l", "2026-11-01-aside", None, None)
+            .await
+            .expect_err("a note is not an anchored kind of the box");
+
+        let text = refusal_text(&err);
+        assert!(
+            text.contains("kind `note`")
+                && text.contains("box l reaffirms only entries of kind `law`")
+                && text.contains("name an entry of one of those kinds"),
+            "{text}"
+        );
+        assert!(
+            !text.contains("only a decision"),
+            "the text names the kinds of the box, not decision: {text}"
+        );
+        assert_eq!(snapshot(&c.root), before, "nothing was written");
+    }
+
+    // A box with no `anchored_kinds` anchors `decision` only, so a finding is refused and the text
+    // names `decision`.
+    #[tokio::test]
+    async fn reaffirm_still_takes_only_a_decision_in_a_box_without_anchored_kinds() {
+        let c = checkout();
+        put(
+            &c.root,
+            "docs/trackers/ledgers/a/2026-11-01-seen.md",
+            "---\nentry_kind: finding\ntitle: Seen\nstatus: open\nstatus_since: 2026-11-01\n\
+             created: 2026-11-01\nlog:\n  - \"2026-11-01 open created me\"\n---\nSeen.\n",
+        );
+        reindex(&c);
+        let door = LibrarianDoor::new(&c.ctx).unwrap();
+        let before = snapshot(&c.root);
+
+        let err = box_reaffirm(&door, "a", "2026-11-01-seen", None, None)
+            .await
+            .expect_err("a finding is not reaffirmed in a box that anchors decisions");
+
+        let text = refusal_text(&err);
+        assert!(
+            text.contains("kind `finding`")
+                && text.contains("box a reaffirms only entries of kind `decision`"),
+            "{text}"
+        );
+        assert_eq!(snapshot(&c.root), before, "nothing was written");
     }
 
     #[tokio::test]
