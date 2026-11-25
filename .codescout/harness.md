@@ -28,6 +28,11 @@ Without a key, a core verb other than `help`, `decisions` and `timeline` acts on
 
 A script with a core name never answers to that name, with one exception: `check.py` runs after the core `check` as the box's own extra check step, and the open view lists it under `own verbs:` as `check: … (runs after the core check)`. A script named after any other core verb is never run; the open view lists it as `shadowed scripts, never run:`, and `codescout box <key> check` reports it.
 
+## The files of an entry
+
+An entry owns files in two folders of its box: `files/<entry-key>/` is committed with the entry, `.hidden/<entry-key>/` never is. `add --attach F` and `edit <entry> --attach F` copy a file in; `--hidden` picks `.hidden/`. `box new` and the skeleton add the root `.gitignore` line `.hidden/`, and print the commit line. A script kept in either folder runs with `codescout py <path>`; it is no verb. `promote` and `end` move the files with the entry, and `check` reports a folder or link that has no entry.
+A memory is an entry of kind `memory`, and `add --kind memory` sets the kind up in a box. The readme key `memory_kinds` names the kinds the open view lists after the hot view (laws: `[law, gotcha]`); another box reaches a memory only through `[[key]]` links.
+
 ## Making a box
 
 `codescout box new` lists the templates. `codescout box new <template> <key> --title "<title>"` makes the box from one and prints the commit line. `<template>` is a name, or the path of a template folder (it has a `/` or starts with `.`, and is read from the current folder); a name no template has is read as the folder `./<name>` when it holds `readme.md`, and the answer says so.
