@@ -108,11 +108,17 @@ fn gitignore_has_other_changes(root: &Path) -> bool {
         .map(|o| o.stdout)
         .unwrap_or_default();
     let mut expected = committed;
+    let crlf_blob = expected.contains(&b'\r');
     if !expected.is_empty() && !expected.ends_with(b"\n") {
         expected.push(b'\n');
     }
     expected.extend_from_slice(HIDDEN_LINE.as_bytes());
     expected.push(b'\n');
+    // A blob that holds CRLF is kept as it is by an auto eol mode, so there an eol-only edit is a
+    // change `git add` takes, and the bytes are compared as they are.
+    if crlf_blob {
+        return std::fs::read(root.join(".gitignore")).map_or(true, |now| now != expected);
+    }
     // Compared as git would commit them (eol conversion and clean filters applied), so the CRLF of
     // a checkout under `core.autocrlf` or an eol attribute is no change.
     match (
@@ -143,15 +149,17 @@ fn gitignore_blob_id(root: &Path, bytes: Option<Vec<u8>>) -> Option<String> {
             .stdin(std::process::Stdio::null());
     }
     let mut child = cmd.spawn().ok()?;
-    // A thread feeds stdin, so a full stdout pipe cannot stall the write.
-    let feeder = bytes.and_then(|b| {
-        let mut stdin = child.stdin.take()?;
-        Some(std::thread::spawn(move || stdin.write_all(&b)))
-    });
-    let out = child.wait_with_output().ok()?;
-    if let Some(f) = feeder {
-        f.join().ok()?.ok()?;
-    }
+    let stdin = bytes.as_ref().and_then(|_| child.stdin.take());
+    // A scoped thread feeds stdin, so a full stdout pipe cannot stall the write, and the scope joins
+    // it on every path.
+    let out = std::thread::scope(|s| {
+        let feeder = bytes
+            .zip(stdin)
+            .map(|(b, mut stdin)| s.spawn(move || stdin.write_all(&b)));
+        let out = child.wait_with_output().ok();
+        let fed = feeder.is_none_or(|f| matches!(f.join(), Ok(Ok(()))));
+        out.filter(|_| fed)
+    })?;
     out.status
         .success()
         .then(|| String::from_utf8_lossy(&out.stdout).trim().to_string())
@@ -1459,6 +1467,54 @@ mod tests {
             assert!(added, "{name}");
             assert!(note.unwrap().contains(GITIGNORE_DIRTY), "{name}");
         }
+    }
+
+    /// A committed `.gitignore` that holds CRLF is not converted by an auto eol mode (git keeps the
+    /// index's CRLF), so an eol-only rewrite of it by a peer is a change `git add` takes: the note
+    /// warns of it, and not of the untouched CRLF file.
+    #[test]
+    fn the_note_of_the_append_warns_of_an_eol_only_edit_of_a_crlf_blob() {
+        let config = |d: &tempfile::TempDir, value: &str| {
+            let out = std::process::Command::new("git")
+                .args(["config", "core.autocrlf", value])
+                .current_dir(d.path())
+                .env_remove("GIT_DIR")
+                .env_remove("GIT_INDEX_FILE")
+                .env_remove("GIT_WORK_TREE")
+                .output()
+                .unwrap();
+            assert!(out.status.success(), "{out:?}");
+        };
+        let crlf_repo = || {
+            let d = repo();
+            // No conversion on the way in (a developer's global setting must not decide): the blob
+            // holds CRLF.
+            config(&d, "false");
+            commit_gitignore(&d, "target/\r\n");
+            config(&d, "true");
+            d
+        };
+        let clean = crlf_repo();
+        let (added, note) = ignore_hidden(clean.path(), DIR);
+        assert!(added);
+        assert_eq!(note.as_deref(), Some(HIDDEN_ADDED));
+
+        let eol_only = crlf_repo();
+        std::fs::write(eol_only.path().join(".gitignore"), "target/\n").unwrap();
+        let (added, note) = ignore_hidden(eol_only.path(), DIR);
+        assert!(added);
+        assert!(note.unwrap().contains(GITIGNORE_DIRTY));
+    }
+
+    /// When git itself fails the check cannot tell, so it warns: a repository whose config git
+    /// cannot read gives the warning even for a file that holds the appended line alone.
+    #[test]
+    fn the_check_warns_when_git_fails() {
+        let d = repo();
+        std::fs::write(d.path().join(".gitignore"), format!("{HIDDEN_LINE}\n")).unwrap();
+        assert!(!gitignore_has_other_changes(d.path()));
+        std::fs::write(d.path().join(".git/config"), "[core\n").unwrap();
+        assert!(gitignore_has_other_changes(d.path()));
     }
 
     /// A `.gitignore` that `HEAD` lacks counts as empty, and one deleted from the working tree is
