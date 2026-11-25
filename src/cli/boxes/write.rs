@@ -3929,6 +3929,10 @@ mod tests {
     #[tokio::test]
     async fn a_hidden_attach_whose_gitignore_cannot_be_written_is_refused_naming_the_error() {
         use std::os::unix::fs::PermissionsExt;
+        // Root ignores file modes, so the write would succeed.
+        if unsafe { libc::geteuid() } == 0 {
+            return;
+        }
         let r = box_k(&["finding"], true);
         r.write(".gitignore", "target\n");
         no_global_excludes(&r);

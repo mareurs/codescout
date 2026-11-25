@@ -2549,6 +2549,10 @@ mod tests {
     #[tokio::test]
     async fn a_move_that_fails_partway_names_what_moved_and_what_is_left() {
         use std::os::unix::fs::PermissionsExt;
+        // Root ignores file modes, so the write would succeed.
+        if unsafe { libc::geteuid() } == 0 {
+            return;
+        }
         let r = boxes();
         r.write(".gitignore", ".hidden/\n");
         with_files(&r, &["a.py"], &["b.pdf"]);

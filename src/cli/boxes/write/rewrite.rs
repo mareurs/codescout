@@ -948,6 +948,44 @@ mod tests {
         assert_eq!(records(&door).len(), 3);
     }
 
+    // mutation: in a batched box, record the attached file in the chain, or print no line for it.
+    #[tokio::test]
+    async fn edit_with_a_change_and_attach_in_a_batched_box_prints_the_git_line_for_the_file() {
+        let r = batched_box_with_cache(GOAL_AND_NOW);
+        let head = git(r.path(), &["rev-parse", "HEAD"]);
+        let (_d, src) = outside_file("a.pdf", "A");
+        let door = FakeDoor::new(&r);
+        let (out, notes) = rewrite_as(
+            &door,
+            &rec("s1"),
+            "edit",
+            &[
+                "cache", "--old", "keep me", "--new", "kept", "--attach", &src,
+            ],
+            "",
+            false,
+        )
+        .await;
+        assert_eq!(out.code, 0, "{out:?} {notes}");
+        let file = k_file("files", CACHE_KEY, "a.pdf");
+        assert_eq!(file_text(&r, &file), "A");
+        let recs = records(&door);
+        assert_eq!(
+            recs.iter().map(|r| r.path.as_str()).collect::<Vec<_>>(),
+            [CACHE],
+            "the record names the entry alone"
+        );
+        assert_eq!(
+            out.stdout,
+            format!(
+                "{CACHE_KEY}\nattached: {file} (committed)\n\
+             git add -- {file} && git commit -m 'docs(trackers): k: attach {CACHE_KEY}' -- {file}\n\
+             {PENDING}\n"
+            )
+        );
+        assert_eq!(git(r.path(), &["rev-parse", "HEAD"]), head, "no commit");
+    }
+
     // mutation: `changed_files` records the old path only.
     #[tokio::test]
     async fn close_into_archive_records_the_old_path_removed_and_the_new_path_created() {
@@ -2568,6 +2606,10 @@ mod tests {
     #[tokio::test]
     async fn edit_whose_copy_fails_on_io_after_the_change_says_the_entry_is_changed_and_exits_1() {
         use std::os::unix::fs::PermissionsExt;
+        // Root ignores file modes, so the write would succeed.
+        if unsafe { libc::geteuid() } == 0 {
+            return;
+        }
         let r = box_with_cache(GOAL_AND_NOW);
         let files = r.path().join("docs/trackers/ledgers/k/files");
         std::fs::create_dir_all(&files).unwrap();
