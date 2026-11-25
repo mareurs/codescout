@@ -455,11 +455,17 @@ pub const GUIDE_TOPICS: &[&str] = &[
     "workspace-state",
     "iron-laws-detail",
     "symbol-navigation",
-    "untrusted-content",
     "project-activation-bootstrap",
     "scripting",
     "scribe",
 ];
+
+/// The topics `get_guide` lists, advertises in its schema and names in its unknown-topic reply.
+///
+/// A view over [`GUIDE_TOPICS`] (the internal registry the guard, the opener and automatic
+/// delivery read) plus `box`, whose body is built at call time and so has no registry entry.
+/// An internal topic named exactly is still served; only the advertising is narrowed.
+pub const PUBLIC_GUIDE_TOPICS: &[&str] = &["box", "scribe"];
 
 /// Guide topics reachable **only** by an explicit `get_guide(topic)` call, each with the
 /// reason it has no `relevant_guide_topic()` trigger.
@@ -493,12 +499,6 @@ pub const PULL_ONLY_GUIDE_TOPICS: &[(&str, &str)] = &[
         "The gate text and its exceptions, expanding rules the always-loaded \
          `server_instructions` slice already states. A caller who needs the detail has \
          already read the pointer.",
-    ),
-    (
-        "untrusted-content",
-        "Named in the `get_guide` description and the activation bootstrap's topic list. A \
-         read-time trigger would add 5.3 KB to a session's first file read, and the p50 \
-         emission-byte ceiling leaves no room for it.",
     ),
     (
         "scripting",
@@ -696,7 +696,6 @@ pub fn topic_body(topic: &str) -> Option<&'static str> {
         "workspace-state" => Some(include_str!("guides/workspace-state.md")),
         "iron-laws-detail" => Some(include_str!("guides/iron-laws-detail.md")),
         "symbol-navigation" => Some(include_str!("guides/symbol-navigation.md")),
-        "untrusted-content" => Some(include_str!("guides/untrusted-content.md")),
         "project-activation-bootstrap" => {
             Some(include_str!("guides/project-activation-bootstrap.md"))
         }
@@ -2034,6 +2033,25 @@ mod tests {
             assert!(!body.is_empty(), "topic '{topic}' has an empty body");
         }
     }
+
+    /// The public list is a view of the registry plus `box`, whose body is built at call time. The
+    /// guard's topic stays registered: `GuideIndex` reads `GUIDE_TOPICS`, and a topic that leaves
+    /// it takes its `serves:` sections, and the pre-call hold they feed, with it.
+    #[test]
+    fn public_topics_are_registered_and_the_guard_topic_stays() {
+        assert_eq!(crate::prompts::PUBLIC_GUIDE_TOPICS, ["box", "scribe"]);
+        for &topic in crate::prompts::PUBLIC_GUIDE_TOPICS {
+            if topic != "box" {
+                assert!(
+                    crate::prompts::GUIDE_TOPICS.contains(&topic),
+                    "public topic '{topic}' is not in the registry"
+                );
+            }
+        }
+        assert!(crate::prompts::GUIDE_TOPICS.contains(&"librarian"));
+        assert!(!crate::prompts::GUIDE_TOPICS.contains(&"untrusted-content"));
+    }
+
     /// The `scripting` guide is the only teaching surface for `codescout py`. It is pull-only,
     /// so its text is all an agent gets: pin each commitment a script author needs, and the
     /// 2,150-byte size the guide is held to.

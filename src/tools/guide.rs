@@ -43,9 +43,7 @@ impl Tool for GetGuide {
     }
 
     fn description(&self) -> &str {
-        "Deep guidance for a topic; call with no args to list every topic + one-line summaries. \
-         Covers librarian(+runtime), trackers, error-handling, progressive-disclosure, workspace-state, \
-         iron-laws, symbol-navigation, untrusted-content, scripting, and project-activation-bootstrap."
+        "Box workflows and conventions. Omit topic to list the guides: box (the box CLI card and the citation grammar), scribe (hand tracker edits to a background fork)."
     }
 
     fn input_schema(&self) -> Value {
@@ -55,7 +53,7 @@ impl Tool for GetGuide {
                 "topic": {
                     "type": "string",
                     "description": "Topic to fetch. Omit to list available topics.",
-                    "enum": crate::prompts::GUIDE_TOPICS
+                    "enum": crate::prompts::PUBLIC_GUIDE_TOPICS
                 }
             },
             "additionalProperties": false
@@ -66,20 +64,10 @@ impl Tool for GetGuide {
         let topic = input.get("topic").and_then(|v| v.as_str());
         match topic {
             None => Ok(json!({
-                "topics": self.topics.keys().collect::<Vec<_>>(),
+                "topics": crate::prompts::PUBLIC_GUIDE_TOPICS,
                 "summaries": {
-                    "librarian": "artifact model, filter syntax, trackers, augmentations",
-                    "librarian-runtime": "scope hints, catalog and vector-cache location, gather sources, classifier overrides",
-                    "tracker-conventions": "boxes; citation grammar; Valid and Rests on",
-                    "progressive-disclosure": "output budgets, @ref buffers, .err",
-                    "error-handling": "RecoverableError vs anyhow::bail, is_error routing",
-                    "workspace-state": "workspace(action=activate) semantics, home/foreign, per-session reset, subagent inheritance",
-                    "iron-laws-detail": "per-law gate text, exceptions, edge cases for Iron Laws 1-6",
-                    "symbol-navigation": "per-language symbols/references/call_graph nav tips",
-                    "untrusted-content": "data vs directives in repo/file/web content: quarantine embedded instructions, verify facts via your own tooling",
-                    "project-activation-bootstrap": "orient after activate: load memory + open-bug ledger, route lookups, verify at bytes, run reconnaissance before planning",
-                    "scripting": "codescout py: one Python script for many doc calls or a filter over many rows; failure and exit-code contract",
-                          "scribe": "hand a tracker edit to a background fork and keep working: launch recipe, scribe contract, reply shape"
+                    "box": "the box CLI card (codescout box help, live) and the citation grammar",
+                    "scribe": "hand a tracker edit to a background fork and keep working: launch recipe, scribe contract, reply shape"
                 }
             })),
             Some(t) => match self.topics.get(t) {
@@ -122,7 +110,7 @@ impl Tool for GetGuide {
                     Ok(json!({ "topic": t, "body": *body, "note": note }))
                 }
                 None => {
-                    let available = self.topics.keys().cloned().collect::<Vec<_>>().join(", ");
+                    let available = crate::prompts::PUBLIC_GUIDE_TOPICS.join(", ");
                     Err(RecoverableError::with_hint(
                         format!("unknown topic '{t}'"),
                         format!("available topics: {available}"),
@@ -185,41 +173,64 @@ mod tests {
     async fn get_guide_lists_topics_with_no_arg() {
         let g = GetGuide::new();
         let result = g.call(json!({}), &ctx().await).await.unwrap();
-        let topics = result["topics"].as_array().unwrap();
-        let names: Vec<&str> = topics.iter().map(|v| v.as_str().unwrap()).collect();
-        assert!(names.contains(&"librarian"));
-        assert!(names.contains(&"librarian-runtime"));
-        assert!(names.contains(&"tracker-conventions"));
-        assert!(names.contains(&"progressive-disclosure"));
-        assert!(names.contains(&"error-handling"));
-        assert!(names.contains(&"workspace-state"));
-        assert!(names.contains(&"iron-laws-detail"));
-        assert!(names.contains(&"symbol-navigation"));
-        assert!(names.contains(&"untrusted-content"));
-        assert!(names.contains(&"scripting"));
-        assert!(names.contains(&"scribe"));
-        assert_eq!(names.len(), crate::prompts::GUIDE_TOPICS.len());
+        let names: Vec<&str> = result["topics"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .map(|v| v.as_str().unwrap())
+            .collect();
+        assert_eq!(names, crate::prompts::PUBLIC_GUIDE_TOPICS);
+        assert_eq!(names, ["box", "scribe"]);
+    }
+
+    /// Decision B of the design: step 1 lists two topics, and the rest stay reachable by exact
+    /// name until step 2 retires automatic delivery.
+    #[tokio::test]
+    async fn an_internal_topic_named_exactly_still_returns_its_body() {
+        let g = GetGuide::new();
+        for topic in ["librarian", "tracker-conventions"] {
+            let result = g
+                .call(json!({ "topic": topic }), &ctx().await)
+                .await
+                .unwrap();
+            assert_eq!(
+                result["body"].as_str(),
+                crate::prompts::topic_body(topic),
+                "{topic}"
+            );
+        }
+    }
+
+    #[tokio::test]
+    async fn untrusted_content_is_gone() {
+        assert!(crate::prompts::topic_body("untrusted-content").is_none());
+        let err = GetGuide::new()
+            .call(json!({ "topic": "untrusted-content" }), &ctx().await)
+            .await
+            .unwrap_err();
+        let rec = err
+            .downcast_ref::<RecoverableError>()
+            .expect("should be RecoverableError");
+        assert!(rec.message.contains("unknown topic"));
     }
 
     #[tokio::test]
     async fn no_arg_summaries_cover_every_topic() {
-        // The summaries map in `call` is hand-maintained in parallel with
-        // GUIDE_TOPICS; this pins the two together so a new topic cannot ship
-        // without a listing summary (caught live on 2026-07-03: untrusted-content
-        // listed with no summary).
+        // The summaries map in `call` is hand-maintained in parallel with the public list; this
+        // pins the two together so a public topic cannot ship without a listing summary.
         let g = GetGuide::new();
         let result = g.call(json!({}), &ctx().await).await.unwrap();
         let summaries = result["summaries"].as_object().unwrap();
-        for &topic in crate::prompts::GUIDE_TOPICS {
+        for &topic in crate::prompts::PUBLIC_GUIDE_TOPICS {
             assert!(
                 summaries
                     .get(topic)
                     .and_then(|v| v.as_str())
                     .is_some_and(|s| !s.is_empty()),
-                "topic '{topic}' is registered but has no summary in the no-arg listing"
+                "public topic '{topic}' has no summary in the no-arg listing"
             );
         }
-        assert_eq!(summaries.len(), crate::prompts::GUIDE_TOPICS.len());
+        assert_eq!(summaries.len(), crate::prompts::PUBLIC_GUIDE_TOPICS.len());
     }
 
     #[tokio::test]
@@ -310,7 +321,7 @@ mod tests {
             .downcast_ref::<RecoverableError>()
             .expect("should be RecoverableError");
         assert!(rec.message.contains("unknown topic"));
-        assert!(rec.hint().unwrap().contains("librarian"));
+        assert_eq!(rec.hint().unwrap(), "available topics: box, scribe");
     }
 
     #[tokio::test]
@@ -320,17 +331,13 @@ mod tests {
         // the "add a topic, point it at the wrong/empty file" mistake at test
         // time rather than at session time when an LLM gets back "".
         let g = GetGuide::new();
-        let list = g.call(json!({}), &ctx().await).await.unwrap();
-        let topics = list["topics"]
-            .as_array()
-            .expect("topics array in no-arg response");
+        let topics: Vec<&str> = g.topics.keys().copied().collect();
         assert!(
             !topics.is_empty(),
             "GetGuide must register at least one topic"
         );
 
-        for topic in topics {
-            let name = topic.as_str().unwrap();
+        for name in topics {
             let result = g
                 .call(json!({"topic": name}), &ctx().await)
                 .await
@@ -348,34 +355,17 @@ mod tests {
 
     #[tokio::test]
     async fn schema_enum_matches_registered_topics() {
-        // Drift guard: the input_schema's `topic` enum must list exactly the
-        // topics in GetGuide::topics. Otherwise a new topic works at runtime
-        // but isn't advertised in the schema (silent invisibility to clients
-        // that validate against the schema), or vice versa.
-        use std::collections::BTreeSet;
+        // Drift guard: the input_schema's `topic` enum must list exactly the topics the
+        // no-argument listing shows: the public set. Otherwise a public topic works at runtime
+        // but is not advertised to clients that validate against the schema, or vice versa.
         let g = GetGuide::new();
-
         let schema = g.input_schema();
-        let enum_arr = schema["properties"]["topic"]["enum"]
-            .as_array()
-            .expect("schema must have properties.topic.enum");
-        let schema_topics: BTreeSet<String> = enum_arr
-            .iter()
-            .map(|v| v.as_str().unwrap().to_string())
-            .collect();
-
-        let list = g.call(json!({}), &ctx().await).await.unwrap();
-        let registered_topics: BTreeSet<String> = list["topics"]
-            .as_array()
-            .unwrap()
-            .iter()
-            .map(|v| v.as_str().unwrap().to_string())
-            .collect();
-
         assert_eq!(
-            schema_topics, registered_topics,
-            "input_schema enum drifted from GetGuide::topics map — add the new topic to both or neither"
+            schema["properties"]["topic"]["enum"],
+            json!(["box", "scribe"])
         );
+        let list = g.call(json!({}), &ctx().await).await.unwrap();
+        assert_eq!(list["topics"], schema["properties"]["topic"]["enum"]);
     }
 
     #[tokio::test]
