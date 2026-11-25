@@ -12,6 +12,7 @@ use std::path::Path;
 
 /// Above this many changed paths the exclusion list is not worth shipping with every query,
 /// and main's results are mostly stale anyway.
+// cap-class: NOT_A_CAP — bounds the exclusion list sent with a query; above it the caller falls back to the no-index hint, so no result is shortened and nothing is presented as complete
 pub const MAX_APPROX_EXCLUDED: usize = 500;
 
 /// Paths (repo-relative, `/`-separated, sorted) that differ between the worktree's working
