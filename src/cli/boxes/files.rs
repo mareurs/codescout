@@ -584,13 +584,14 @@ pub(super) fn with_gitignore_note(r: Refusal, key: &str, added: bool, dirty: boo
         hint.push('\n');
     }
     hint.push_str(GITIGNORE_STAYS);
-    let line = commit_line(key, "ignore", ".hidden/", &[".gitignore"]);
-    hint.push('\n');
-    hint.push_str(&line.unwrap_or_else(|why| why));
+    // The warning says to read the diff first, so it stands before the line it warns about.
     if dirty {
         hint.push('\n');
         hint.push_str(GITIGNORE_DIRTY);
     }
+    let line = commit_line(key, "ignore", ".hidden/", &[".gitignore"]);
+    hint.push('\n');
+    hint.push_str(&line.unwrap_or_else(|why| why));
     Refusal {
         reason: r.reason,
         hint: Some(hint),
@@ -1606,6 +1607,11 @@ mod tests {
             .unwrap();
         assert!(hint.contains("git add"), "{hint}");
         assert!(hint.contains(GITIGNORE_DIRTY), "{hint}");
+        // The warning says to read the diff first: it comes before the line it warns about.
+        assert!(
+            hint.find(GITIGNORE_DIRTY).unwrap() < hint.find("git add").unwrap(),
+            "{hint}"
+        );
 
         let clean = repo();
         commit_gitignore(&clean, "target/\n");
@@ -1625,6 +1631,31 @@ mod tests {
         assert!(added);
         assert!(note.contains("still does not ignore"), "{note}");
         assert!(note.contains(GITIGNORE_DIRTY), "{note}");
+    }
+
+    /// A blob that holds CRLF is compared byte for byte, and a working file that cannot be read is
+    /// a change: the printed commit line cannot be trusted to hold the line alone.
+    // mutation: `map_or(false, ...)` in the CRLF branch of `gitignore_has_other_changes`.
+    #[test]
+    fn a_crlf_gitignore_that_cannot_be_read_counts_as_other_changes() {
+        let d = repo();
+        // No conversion on the way in (a developer's global setting must not decide): the blob
+        // holds CRLF.
+        let out = std::process::Command::new("git")
+            .args(["config", "core.autocrlf", "false"])
+            .current_dir(d.path())
+            .env_remove("GIT_DIR")
+            .env_remove("GIT_INDEX_FILE")
+            .env_remove("GIT_WORK_TREE")
+            .output()
+            .unwrap();
+        assert!(out.status.success(), "{out:?}");
+        commit_gitignore(&d, "target/\r\n");
+        std::fs::remove_file(d.path().join(".gitignore")).unwrap();
+        assert!(gitignore_has_other_changes(d.path()));
+        // The control: the same blob with the line appended in its own bytes is clean.
+        std::fs::write(d.path().join(".gitignore"), "target/\r\n.hidden/\n").unwrap();
+        assert!(!gitignore_has_other_changes(d.path()));
     }
 
     /// A second make in the override case adds no line and says nothing: the file holds the line
