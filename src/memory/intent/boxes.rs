@@ -31,11 +31,21 @@ use crate::librarian::lifecycle::anchor::Anchor;
 use crate::librarian::lifecycle::collection::{
     load_collection, load_collection_lenient, CollectionLoadError, Unread,
 };
+use crate::librarian::lifecycle::naming::{slug, SLUG_MAX};
 use crate::librarian::tools::derived_read::reference_of;
 use crate::memory::intent::in_scope;
 use crate::memory::intent::text::replace_section;
 use crate::tools::file_summary::{parse_all_headings, strip_inline_formatting, HeadingInfo};
 use crate::tools::RecoverableError;
+
+/// The bytes of the line a split appends to each child, besides the key of the index entry: the
+/// `\n\n**Part of:** [[` before the key (17) and the `]]\n` after it (3).
+// cap-class: NOT_A_CAP — a fixed length of text this module writes, not a limit on a result
+const PART_OF_FIXED: usize = 20;
+
+/// The bytes of the date prefix `YYYY-MM-DD-` that a dated box puts before the slug of a key.
+// cap-class: NOT_A_CAP — a fixed length of text this module writes, not a limit on a result
+const DATE_PREFIX: usize = 11;
 
 /// How the box functions reach `doc` and the checkout, whichever route called them.
 #[async_trait::async_trait]
@@ -525,8 +535,9 @@ fn after_writes(keys: &[String], cause: anyhow::Error) -> anyhow::Error {
 /// The `add` of a body over the cap: one child entry per `## ` section, then the index entry under
 /// the title asked for, whose body is the text before the first section and a `## Parts` list of the
 /// children in order. Each child then gets a `**Part of:** [[<index key>]]` line. Everything that can
-/// refuse refuses before the first write: no section, a section over the cap, a section title that
-/// the index, a live entry or another section already has, an index over the cap itself. Answers what
+/// refuse refuses before the first write: no section, a section that with its `**Part of:**` line is over the
+/// cap, a section title that has no slug or that the index, a live entry or another section has by title
+/// or by key, an index over the cap itself. Answers what
 /// `doc(create)` answers for the index entry, with `children` (`{title, path, key}` in order) and
 /// `split`, so every caller of [`file_entry`] names the index entry as it names any entry it filed.
 async fn file_split(
@@ -548,25 +559,59 @@ async fn file_split(
              headings so add splits it",
         ));
     };
-    let mut seen = vec![normalise(entry.title)];
+    // What `rewrite_entry` appends to a child below: the fixed text and the key of the index entry,
+    // `DATE_PREFIX` and the slug of its title in a dated box (a named box is shorter, so the bound
+    // never falls short).
+    let index_slug = slug(entry.title);
+    let part_of_line =
+        PART_OF_FIXED + DATE_PREFIX + index_slug.as_ref().map_or(SLUG_MAX, |s| s.len());
+    // Every title and key that a child must not repeat: the index first, then each section.
+    let mut seen = vec![(normalise(entry.title), index_slug, entry.title.to_string())];
     for (title, text) in &sections {
-        if text.len() > cap as usize {
+        // The line goes after the text with its trailing newline trimmed.
+        let with_line = text.trim_end().len() + part_of_line;
+        if with_line > cap as usize {
             return Err(refuse(
-                over(format!("the section `{title}`"), text.len()),
+                format!(
+                    "the section `{title}` is {} B, and with its Part of line {with_line} B, and box \
+                     `{key}` caps an entry at {cap} B",
+                    text.len()
+                ),
                 "shorten that section, or split it into sections of its own and add again",
             ));
         }
-        let wanted = normalise(title);
-        if seen.contains(&wanted) || live.iter().any(|e| normalise(&e.title) == wanted) {
+        let Some(child_slug) = slug(title) else {
             return Err(refuse(
                 format!(
-                    "the section `{title}` would become a child entry, and the index entry, a live \
-                     entry or another section already has that title"
+                    "the section `{title}` has no letter or digit (a-z, 0-9), so it cannot become the \
+                     key of a child entry"
+                ),
+                "rename the heading, then add again",
+            ));
+        };
+        let wanted = normalise(title);
+        let holder = seen
+            .iter()
+            .find(|(n, s, _)| *n == wanted || s.as_deref() == Some(&child_slug))
+            .map(|(_, _, t)| t.as_str())
+            .or_else(|| {
+                live.iter()
+                    .find(|e| {
+                        normalise(&e.title) == wanted
+                            || slug(&e.title).as_deref() == Some(&child_slug)
+                    })
+                    .map(|e| e.title.as_str())
+            });
+        if let Some(holder) = holder {
+            return Err(refuse(
+                format!(
+                    "the section `{title}` would become a child entry with the title or key of `{holder}`, \
+                     which the index entry, a live entry or another section already has"
                 ),
                 "rename the heading, then add again",
             ));
         }
-        seen.push(wanted);
+        seen.push((wanted, Some(child_slug), title.clone()));
     }
     let estimate = intro.len()
         + "\n\n## Parts\n\n".len()
@@ -2329,6 +2374,141 @@ mod tests {
             "{why}"
         );
         assert_eq!(files_in(&fx, "notes"), before);
+    }
+
+    /// An intro and one section of 110 B per title: over the cap of 200 B as a whole, each section
+    /// well under it.
+    fn sections_over_the_cap(titles: &[&str]) -> String {
+        let mut body = String::from("Intro.\n");
+        for title in titles {
+            body.push_str(&format!("\n## {title}\n\n{}\n", "f".repeat(109)));
+        }
+        body
+    }
+
+    /// Adds `body` as a `finding` titled `title` to the box `notes` and returns the refusal text; the
+    /// folder must hold the files it held before the call.
+    async fn a_split_refusal(fx: &Fixture, title: &str, body: &str) -> String {
+        let before = files_in(fx, "notes");
+        let why = err_text(box_add(&door(fx).await, "notes", "finding", title, body, None).await);
+        assert_eq!(files_in(fx, "notes"), before, "a refusal writes nothing");
+        why
+    }
+
+    #[tokio::test]
+    async fn a_split_refuses_two_sections_with_one_key_and_writes_nothing() {
+        let fx = fixture().await;
+        make_box(&fx, "notes").await;
+        set_cap(&fx, "notes", 200);
+        let body = sections_over_the_cap(&["A-B notes", "A B notes"]);
+
+        let why = a_split_refusal(&fx, "Big", &body).await;
+
+        assert!(
+            why.contains("`A-B notes`") && why.contains("`A B notes`"),
+            "{why}"
+        );
+    }
+
+    #[tokio::test]
+    async fn a_split_refuses_a_section_that_has_the_key_of_the_index_title_and_writes_nothing() {
+        let fx = fixture().await;
+        make_box(&fx, "notes").await;
+        set_cap(&fx, "notes", 200);
+        let body = sections_over_the_cap(&["Cache-policy", "Other part"]);
+
+        let why = a_split_refusal(&fx, "Cache policy", &body).await;
+
+        assert!(
+            why.contains("`Cache-policy`") && why.contains("`Cache policy`"),
+            "{why}"
+        );
+    }
+
+    #[tokio::test]
+    async fn a_split_refuses_a_heading_with_no_slug_and_writes_nothing() {
+        let fx = fixture().await;
+        make_box(&fx, "notes").await;
+        set_cap(&fx, "notes", 200);
+        let body = sections_over_the_cap(&["First part", "日本語"]);
+
+        let why = a_split_refusal(&fx, "Big", &body).await;
+
+        assert!(why.contains("`日本語`"), "{why}");
+    }
+
+    #[tokio::test]
+    async fn a_split_refuses_a_section_with_the_key_of_a_live_entry_and_writes_nothing() {
+        let fx = fixture().await;
+        make_box(&fx, "notes").await;
+        set_cap(&fx, "notes", 200);
+        add(&fx, "notes", "A-B notes", "already here\n").await;
+        let body = sections_over_the_cap(&["A B notes", "Other part"]);
+
+        let why = a_split_refusal(&fx, "Big", &body).await;
+
+        assert!(why.contains("`A B notes`"), "{why}");
+    }
+
+    #[tokio::test]
+    async fn a_split_leaves_room_for_the_part_of_line() {
+        let fx = fixture().await;
+        make_box(&fx, "notes").await;
+        set_cap(&fx, "notes", 200);
+        // The text of a section is its body and a newline: `cap - 10` bytes fit alone, not with the line.
+        let tight = format!(
+            "Intro.\n\n## Part 1\n\n{}\n\n## Part 2\n\nshort\n",
+            "x".repeat(200 - 10 - 1)
+        );
+
+        let why = a_split_refusal(&fx, "Big", &tight).await;
+
+        assert!(
+            why.contains("`Part 1`") && why.contains("Part of") && why.contains("200 B"),
+            "{why}"
+        );
+
+        let roomy = format!(
+            "Intro.\n\n## Part 1\n\n{}\n\n## Part 2\n\n{}\n",
+            "x".repeat(200 - 80 - 1),
+            "y".repeat(200 - 80 - 1)
+        );
+        let answer = add(&fx, "notes", "Big", &roomy).await;
+
+        let children = answer["children"].as_array().unwrap();
+        assert_eq!(children.len(), 2, "{answer}");
+        for child in children {
+            let file = read(child["path"].as_str().unwrap());
+            let body = file.splitn(3, "---\n").nth(2).unwrap();
+            assert!(body.contains("**Part of:**"), "{file}");
+            assert!(body.len() <= 200, "{} B in {file}", body.len());
+        }
+    }
+
+    #[tokio::test]
+    async fn a_split_section_that_fits_with_its_part_of_line_exactly_is_filed() {
+        let fx = fixture().await;
+        make_box(&fx, "notes").await;
+        set_cap(&fx, "notes", 200);
+        // Index key `YYYY-MM-DD-big` is 14 B, the line 20 B more: the text without its newline has
+        // `200 - 34` bytes at most.
+        let section = |n: usize| {
+            format!(
+                "Intro.\n\n## Part 1\n\n{}\n\n## Part 2\n\n{}\n",
+                "x".repeat(n),
+                "y".repeat(n)
+            )
+        };
+
+        let why = a_split_refusal(&fx, "Big", &section(200 - 34 + 1)).await;
+        assert!(why.contains("`Part 1`") && why.contains("201 B"), "{why}");
+
+        let answer = add(&fx, "notes", "Big", &section(200 - 34)).await;
+        for child in answer["children"].as_array().unwrap() {
+            let file = read(child["path"].as_str().unwrap());
+            let body = file.splitn(3, "---\n").nth(2).unwrap();
+            assert!(body.trim().len() <= 200, "{} B in {file}", body.len());
+        }
     }
 
     #[tokio::test]
