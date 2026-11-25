@@ -18,3 +18,8 @@ status_since: 2026-11-25
 **Seen by:** the re-review of the final fix wave of the box-files plan (docs/superpowers/plans/2026-11-24-box-memories-and-attachments.md); the regression came with the F2 fix (commit e001c7d56). No test covers a negation. Code: src/cli/boxes/files.rs `refuse_ignored`.
 
 **Fix:** skip rows whose pattern starts with `!` (or ask `git check-ignore -q` per path and use `-v` only to name the rule); add a test with a negation for add, edit and promote.
+
+## Fix provenance
+
+- **SHA:** `36fa25aecd6102214af48611bbdc905ddf0cc778` (`experiments`)
+- **patch-id:** `44c416553e3a4a9473b19751820a259fc668afe9`
