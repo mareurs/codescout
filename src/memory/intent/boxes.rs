@@ -31,7 +31,7 @@ use crate::librarian::lifecycle::anchor::Anchor;
 use crate::librarian::lifecycle::collection::{
     load_collection, load_collection_lenient, CollectionLoadError, Unread,
 };
-use crate::librarian::lifecycle::naming::{slug, SLUG_MAX};
+use crate::librarian::lifecycle::naming::slug;
 use crate::librarian::tools::derived_read::reference_of;
 use crate::memory::intent::in_scope;
 use crate::memory::intent::text::replace_section;
@@ -562,11 +562,31 @@ async fn file_split(
     // What `rewrite_entry` appends to a child below: the fixed text and the key of the index entry,
     // `DATE_PREFIX` and the slug of its title in a dated box (a named box is shorter, so the bound
     // never falls short).
-    let index_slug = slug(entry.title);
-    let part_of_line =
-        PART_OF_FIXED + DATE_PREFIX + index_slug.as_ref().map_or(SLUG_MAX, |s| s.len());
+    let Some(index_slug) = slug(entry.title) else {
+        return Err(refuse(
+            format!(
+                "the index entry `{}` has no letter or digit (a-z, 0-9), so it cannot become an \
+                 entry key",
+                entry.title
+            ),
+            "give the entry a title with a letter or digit",
+        ));
+    };
+    let index_wanted = normalise(entry.title);
+    if let Some(held) = live.iter().find(|e| {
+        normalise(&e.title) == index_wanted || slug(&e.title).as_ref() == Some(&index_slug)
+    }) {
+        return Err(refuse(
+            format!(
+                "the index entry `{}` would have the title or key of the live entry `{}`",
+                entry.title, held.title
+            ),
+            "give the entry another title, or update the entry that is there",
+        ));
+    }
+    let part_of_line = PART_OF_FIXED + DATE_PREFIX + index_slug.len();
     // Every title and key that a child must not repeat: the index first, then each section.
-    let mut seen = vec![(normalise(entry.title), index_slug, entry.title.to_string())];
+    let mut seen = vec![(index_wanted, Some(index_slug), entry.title.to_string())];
     for (title, text) in &sections {
         // The line goes after the text with its trailing newline trimmed.
         let with_line = text.trim_end().len() + part_of_line;
@@ -2448,6 +2468,34 @@ mod tests {
         let why = a_split_refusal(&fx, "Big", &body).await;
 
         assert!(why.contains("`A B notes`"), "{why}");
+    }
+
+    #[tokio::test]
+    async fn a_split_refuses_an_index_title_with_no_slug_and_writes_nothing() {
+        let fx = fixture().await;
+        make_box(&fx, "notes").await;
+        set_cap(&fx, "notes", 200);
+        let body = sections_over_the_cap(&["First part", "Second part"]);
+
+        let why = a_split_refusal(&fx, "日本語", &body).await;
+
+        assert!(why.contains("`日本語`"), "{why}");
+    }
+
+    #[tokio::test]
+    async fn a_split_refuses_an_index_title_with_the_key_of_a_live_entry_and_writes_nothing() {
+        let fx = fixture().await;
+        make_box(&fx, "notes").await;
+        set_cap(&fx, "notes", 200);
+        add(&fx, "notes", "A-B notes", "already here\n").await;
+        let body = sections_over_the_cap(&["First part", "Second part"]);
+
+        let why = a_split_refusal(&fx, "A B notes", &body).await;
+
+        assert!(
+            why.contains("`A B notes`") && why.contains("`A-B notes`"),
+            "{why}"
+        );
     }
 
     #[tokio::test]
