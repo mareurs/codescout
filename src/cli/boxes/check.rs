@@ -1192,7 +1192,7 @@ mod tests {
         assert_eq!(o.code, 1, "{text}");
         assert!(
             text.contains(&format!(
-                "- {FILES_DIR_L}/files/zzz/: no entry of this box has the key zzz\n"
+                "- {FILES_DIR_L}/files/zzz/: no entry of this box has the key zzz; move it to the entry's key, or delete the folder\n"
             )),
             "{text}"
         );
@@ -1230,7 +1230,7 @@ mod tests {
         assert_eq!(o.code, 1, "{text}");
         assert!(
             text.contains(&format!(
-                "- {FILES_DIR_L}/a.md: links files/a/gone.txt, which does not exist\n"
+                "- {FILES_DIR_L}/a.md: links files/a/gone.txt, which does not exist; attach the file again or edit the link\n"
             )),
             "{text}"
         );
@@ -1252,7 +1252,7 @@ mod tests {
         let (text, o) = r.check(false);
         assert_eq!(o.code, 1, "{text}");
         assert!(
-            text.contains("a.md: links files/a/missing.txt, which does not exist\n"),
+            text.contains("a.md: links files/a/missing.txt, which does not exist; attach the file again or edit the link\n"),
             "{text}"
         );
         assert_eq!(text.matches("which does not exist").count(), 1, "{text}");
@@ -1270,7 +1270,7 @@ mod tests {
         r.write(&format!("{FILES_DIR_L}/files/a/x.txt"), "x");
         let (text, _) = r.check(false);
         assert!(
-            text.contains("a.md: links files/a/no.txt, which does not exist\n"),
+            text.contains("a.md: links files/a/no.txt, which does not exist; attach the file again or edit the link\n"),
             "{text}"
         );
         assert_eq!(text.matches("which does not exist").count(), 1, "{text}");
@@ -1330,13 +1330,26 @@ mod tests {
         assert_eq!(o.code, 1, "{text}");
         assert!(
             text.contains(
-                "- .hidden/ of this box is not ignored by git; add the line .hidden/ to .gitignore\n"
+                "- .hidden/ of this box is not ignored by git, so its files are visible to git \
+                 status; add the line .hidden/ to .gitignore\n"
             ),
             "{text}"
         );
         ignore_hidden_line(&r);
         let (text, o) = r.check(false);
         assert_eq!(o.code, 0, "{text}");
+        // A `!` line overrides the line: adding it again is no remedy, the override is named.
+        r.write("docs/.gitignore", "!.hidden/\n");
+        let (text, o) = r.check(false);
+        assert_eq!(o.code, 1, "{text}");
+        assert!(
+            text.contains(
+                "- .hidden/ of this box is not ignored by git, so its files are visible to git \
+                 status: docs/.gitignore has a `!` line for .hidden, which overrides the line \
+                 .hidden/; remove that override\n"
+            ),
+            "{text}"
+        );
     }
 
     #[test]
@@ -1433,7 +1446,7 @@ mod tests {
         let (text, o) = link_check("see files/a/my gone.pdf for it\n", &[]);
         assert_eq!(o.code, 1, "{text}");
         assert!(
-            text.contains("a.md: links files/a/my, which does not exist\n"),
+            text.contains("a.md: links files/a/my, which does not exist; attach the file again or edit the link\n"),
             "{text}"
         );
     }
@@ -1465,7 +1478,7 @@ mod tests {
         let (text, o) = link_check("[x](<files/a/no such.pdf>) and more\n", &[]);
         assert_eq!(o.code, 1, "{text}");
         assert!(
-            text.contains("links files/a/no such.pdf, which does not exist\n"),
+            text.contains("links files/a/no such.pdf, which does not exist; attach the file again or edit the link\n"),
             "{text}"
         );
     }
@@ -1490,7 +1503,7 @@ mod tests {
         assert_eq!(o.code, 1, "{text}");
         assert!(
             text.contains(&format!(
-                "- {FILES_DIR_L}/a.md: links files/a/gone.pdf, which does not exist\n"
+                "- {FILES_DIR_L}/a.md: links files/a/gone.pdf, which does not exist; attach the file again or edit the link\n"
             )),
             "{text}"
         );

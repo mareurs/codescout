@@ -500,9 +500,19 @@ pub(super) fn prepare_hidden_for(
     })
 }
 
-/// What overrides the line `.hidden/` for the box folder `dir`: the `.gitignore` nearest to it, on
-/// the way from the root, that has a `!` line naming `.hidden`.
+/// What overrides the line `.hidden/` for the box folder `dir`: the `.gitignore` that has a `!` line
+/// naming `.hidden` ([`negation_of`]), or the other places an override can come from.
 fn override_of(root: &Path, dir: &str) -> String {
+    match negation_of(root, dir) {
+        Some(rel) => format!("{rel} has a `!` line for .hidden, which overrides the line .hidden/"),
+        None => "a .gitignore in a subfolder, or .git/info/exclude, overrides the line .hidden/"
+            .to_string(),
+    }
+}
+
+/// The `.gitignore` nearest to the box folder `dir`, on the way from the root, that has a `!` line
+/// naming `.hidden`.
+fn negation_of(root: &Path, dir: &str) -> Option<String> {
     let mut at = String::new();
     let mut found = None;
     for part in std::iter::once("").chain(dir.split('/').filter(|p| !p.is_empty())) {
@@ -527,11 +537,7 @@ fn override_of(root: &Path, dir: &str) -> String {
             found = Some(rel);
         }
     }
-    match found {
-        Some(rel) => format!("{rel} has a `!` line for .hidden, which overrides the line .hidden/"),
-        None => "a .gitignore in a subfolder, or .git/info/exclude, overrides the line .hidden/"
-            .to_string(),
-    }
+    found
 }
 
 /// Where the source `raw` is read from: absolute as given, else relative to the current folder,
@@ -1059,7 +1065,10 @@ pub(super) fn file_report(root: &Path, loaded: &LoadedCollection) -> FileReport 
             .collect();
         orphans.sort();
         report.findings.extend(orphans.into_iter().map(|name| {
-            format!("{dir}/{FILES_DIR}/{name}/: no entry of this box has the key {name}")
+            format!(
+                "{dir}/{FILES_DIR}/{name}/: no entry of this box has the key {name}; move it to \
+                 the entry's key, or delete the folder"
+            )
         }));
 
         let mut stack = vec![base.join(FILES_DIR)];
@@ -1108,7 +1117,7 @@ pub(super) fn file_report(root: &Path, loaded: &LoadedCollection) -> FileReport 
                 ));
             } else {
                 report.findings.push(format!(
-                    "{}: links {link}, which does not exist",
+                    "{}: links {link}, which does not exist; attach the file again or edit the link",
                     entry.rel_path
                 ));
             }
@@ -1116,8 +1125,14 @@ pub(super) fn file_report(root: &Path, loaded: &LoadedCollection) -> FileReport 
     }
 
     if base.join(HIDDEN_DIR).is_dir() && !hidden_is_ignored(root, dir) {
+        let has_line = std::fs::read_to_string(root.join(".gitignore"))
+            .is_ok_and(|t| t.lines().any(|l| l.trim() == HIDDEN_LINE));
+        let remedy = match negation_of(root, dir) {
+            None if !has_line => format!("; add the line {HIDDEN_LINE} to .gitignore"),
+            _ => format!(": {}; remove that override", override_of(root, dir)),
+        };
         report.findings.push(format!(
-            "{HIDDEN_DIR}/ of this box is not ignored by git; add the line {HIDDEN_LINE} to .gitignore"
+            "{HIDDEN_DIR}/ of this box is not ignored by git, so its files are visible to git status{remedy}"
         ));
     }
     report
