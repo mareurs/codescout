@@ -10754,6 +10754,47 @@ fn a_late_branch_entry_is_folded_in_by_a_second_run() {
     );
 }
 
+// A late branch cites collections by their old keys after the first run: `[[bugs]]` (its folder
+// comes back with the late entry) and `[[recon]]` (no old folder left). The rerun rewrites both like
+// the first run rewrote them, so no citation is left dead.
+// mutation: rewrite the old keys only of collections that move with their readme in this run.
+#[test]
+fn a_rerun_rewrites_the_old_collection_keys_a_late_branch_cites() {
+    let fx = old_layout_repo();
+    let mapping = quality_mapping(&fx);
+    let out = boxed(
+        &fx,
+        &["migrate", "--mapping", mapping.to_str().unwrap(), "--apply"],
+    );
+    let stdout = text(&out.stdout);
+    assert_eq!(out.status.code(), Some(0), "{stdout}");
+    run_commit_line(&fx, &stdout);
+    put(
+        &fx,
+        "docs/trackers/ledgers/bugs/2026-12-01-late.md",
+        "---\nentry_kind: bug\ntitle: t\nstatus: open\nstatus_since: 2026-12-01\ncreated: 2026-12-01\n---\nSee [[bugs]] and [[recon]].\n",
+    );
+    git(&fx.root, &["add", "-A"]);
+    git(&fx.root, &["commit", "-q", "-m", "late"]);
+    let out = boxed(&fx, &["migrate", "--apply"]);
+    let stdout = text(&out.stdout);
+    assert_eq!(out.status.code(), Some(0), "{stdout}{}", text(&out.stderr));
+    let late = std::fs::read_to_string(fx.root.join("docs/boxes/quality/bugs/2026-12-01-late.md"))
+        .unwrap();
+    assert!(
+        late.ends_with("See [[quality-bugs]] and [[quality-recon]].\n"),
+        "{late}\n{stdout}"
+    );
+    run_commit_line(&fx, &stdout);
+    let out = boxed(&fx, &["migrate"]);
+    assert_eq!(
+        text(&out.stdout).lines().last(),
+        Some("nothing to migrate"),
+        "{}",
+        text(&out.stdout)
+    );
+}
+
 // A late branch lands an entry in an old folder after the migration: the folder holds no readme,
 // and the box views and `check` refuse with the old-layout line instead of reading past it.
 // mutation: count only an old folder that holds a readme.

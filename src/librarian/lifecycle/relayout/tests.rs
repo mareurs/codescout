@@ -705,7 +705,8 @@ fn a_late_entry_in_an_old_folder_without_readme_moves_to_the_kept_mapping() {
     assert_eq!(plan.readmes, Vec::<(String, String)>::new());
     assert_eq!(plan.box_readmes, Vec::<(String, String)>::new());
     assert_eq!(plan.verb_dirs, Vec::<(String, String)>::new());
-    assert_eq!(plan.keys, Vec::<(String, String)>::new());
+    // The late folder's old key is rewritten like the first run rewrote it.
+    assert_eq!(plan.keys, pairs(&[("bugs", "quality-bugs")]));
 }
 
 #[test]
@@ -1303,6 +1304,78 @@ fn a_citation_of_a_collection_an_earlier_run_moved_is_rewritten() {
     let mut i = input(&m, Vec::new(), &tf);
     i.moved = pairs(&[("docs/trackers/ledgers/bugs", "docs/boxes/quality/bugs")]);
     assert!(!plan_relayout(&i).is_empty());
+}
+
+// A late branch cites a collection by its old key (`[[bugs]]`) after the first run gave the readme
+// the key `<box>-<collection>`: a rerun rewrites it like the first run did, for a collection an
+// earlier run moved and for a late folder that moves now. An old key that is a box key, or that a
+// document of the repository holds, keeps its citations: they resolve.
+// mutation: give no key pair to an earlier-moved collection or a readme-less late folder, or
+// rewrite a key some document holds.
+#[test]
+fn a_rerun_rewrites_the_old_key_of_a_collection_an_earlier_run_moved() {
+    let m = mapping(r#"{"boxes": {"quality": ["bugs", "recon", "notes"]}}"#);
+    let tf = files(&[
+        (
+            "docs/boxes/quality/readme.md",
+            "---\nkind: box\ntitle: Quality\n---\n",
+        ),
+        ("docs/boxes/quality/bugs/readme.md", &readme("Bugs")),
+        ("docs/boxes/quality/recon/readme.md", &readme("Recon")),
+        ("docs/boxes/quality/notes/readme.md", &readme("Notes")),
+        (
+            "docs/boxes/runtime/readme.md",
+            "---\nkind: box\ntitle: Runtime\n---\n",
+        ),
+        ("docs/boxes/runtime/runtime/readme.md", &readme("Runtime")),
+        // A document holds the key `notes`: `[[notes]]` resolves to it.
+        ("docs/notes.md", "A page.\n"),
+        ("docs/trackers/ledgers/bugs/2026-12-01-late.md", "late\n"),
+        (
+            "docs/late.md",
+            "[[bugs]], [[recon#F-1]], [[notes]], [[runtime]]\n",
+        ),
+    ]);
+    let mut i = input(
+        &m,
+        vec![old("ledgers", "bugs", &["2026-12-01-late.md"], None)],
+        &tf,
+    );
+    i.existing_boxes = ["quality", "runtime"]
+        .iter()
+        .map(|s| s.to_string())
+        .collect();
+    i.moved = pairs(&[
+        ("docs/trackers/streams/recon", "docs/boxes/quality/recon"),
+        ("docs/trackers/ledgers/notes", "docs/boxes/quality/notes"),
+        (
+            "docs/trackers/ledgers/runtime",
+            "docs/boxes/runtime/runtime",
+        ),
+    ]);
+    let plan = plan_relayout(&i);
+    assert_eq!(plan.problems, Vec::<String>::new());
+    assert_eq!(
+        plan.keys,
+        pairs(&[("bugs", "quality-bugs"), ("recon", "quality-recon")])
+    );
+    assert!(
+        plan.rewrites.contains(&Rewrite {
+            path: "docs/late.md".into(),
+            text: "[[quality-bugs]], [[quality-recon#F-1]], [[notes]], [[runtime]]\n".into(),
+            count: 2,
+        }),
+        "{:?}",
+        plan.rewrites
+    );
+    // With nothing left to move and nothing to rewrite, the key pairs alone are no work.
+    let tf = files(&[("docs/boxes/quality/recon/readme.md", &readme("Recon"))]);
+    let none = Mapping::default();
+    let mut i = input(&none, Vec::new(), &tf);
+    i.moved = pairs(&[("docs/trackers/streams/recon", "docs/boxes/quality/recon")]);
+    let plan = plan_relayout(&i);
+    assert_eq!(plan.keys, pairs(&[("recon", "quality-recon")]));
+    assert!(plan.is_empty(), "{plan:?}");
 }
 
 // An archived entry lands in its collection folder, not in an `archive/` below it, so a citation of

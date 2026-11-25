@@ -31,7 +31,7 @@ use super::entry::KEY_ARCHIVED;
 use super::layout::{BOXES_DIR, FILES_DIR, HIDDEN_DIR};
 use super::schema::{Lifetime, KEY_LIFETIME};
 use crate::librarian::frontmatter::{self, Frontmatter};
-use crate::librarian::identity::key::{is_folder_index, Key, KeyError};
+use crate::librarian::identity::key::{is_folder_index, key_of, Key, KeyError};
 
 #[cfg(test)]
 mod tests;
@@ -191,15 +191,17 @@ pub struct RelayoutPlan {
     pub by_hand: Vec<(String, String)>,
     /// The skip prefixes that held at least one text file.
     pub skipped: Vec<String>,
-    /// `(old key, new key)` of every collection readme whose key changes: `[[old]]` citations
-    /// become `[[new]]`.
+    /// `(old key, new key)` of every collection whose readme key changes, in this run or an
+    /// earlier one (not a key that is a box key or the key of a document): `[[old]]` citations become
+    /// `[[new]]`.
     pub keys: Vec<(String, String)>,
     /// Why the plan must not be applied; empty when it may.
     pub problems: Vec<String>,
 }
 
 impl RelayoutPlan {
-    /// True when nothing is left to do. `skipped` says only what was not read.
+    /// True when nothing is left to do. `skipped` says only what was not read, and `keys` only
+    /// how citations change: their work is in `rewrites`.
     pub fn is_empty(&self) -> bool {
         self.moves.is_empty()
             && self.readmes.is_empty()
@@ -207,7 +209,6 @@ impl RelayoutPlan {
             && self.verb_dirs.is_empty()
             && self.rewrites.is_empty()
             && self.by_hand.is_empty()
-            && self.keys.is_empty()
             && self.problems.is_empty()
     }
 }
@@ -392,6 +393,38 @@ pub fn plan_relayout(input: &RelayoutInput) -> RelayoutPlan {
                 format!("{root}/{}/{key}", m.box_key),
             ));
         }
+    }
+    // The old keys of the collections whose readme an earlier run moved: a late folder that moves
+    // now without a readme, and each collection an earlier run moved. A `[[key]]` a late branch
+    // brought is rewritten as the first run rewrote it, unless the key is a box key or the key of a
+    // document of the repository, where it resolves.
+    let held: BTreeSet<String> = text_files
+        .keys()
+        .filter_map(|p| key_of(p).ok())
+        .map(|k| k.as_str().to_string())
+        .collect();
+    let earlier = moving
+        .iter()
+        .filter(|m| m.old.readme.is_none())
+        .map(|m| (m.old.key.as_str(), m.box_key))
+        .chain(
+            input
+                .moved
+                .iter()
+                .filter(|(old, _)| !input.old.iter().any(|o| o.dir == *old))
+                .filter_map(|(_, new)| {
+                    let (box_key, key) = new
+                        .strip_prefix(&format!("{BOXES_DIR}/"))?
+                        .split_once('/')?;
+                    Some((key, box_key))
+                }),
+        );
+    for (key, box_key) in earlier {
+        if box_keys.contains(key) || held.contains(key) || plan.keys.iter().any(|(k, _)| k == key) {
+            continue;
+        }
+        plan.keys
+            .push((key.to_string(), format!("{box_key}-{key}")));
     }
     let mut paths: Vec<(String, String)> = moving
         .iter()
