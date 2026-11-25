@@ -497,13 +497,13 @@ pub const PULL_ONLY_GUIDE_TOPICS: &[(&str, &str)] = &[
     (
         "iron-laws-detail",
         "The gate text and its exceptions, expanding rules the always-loaded \
-         `server_instructions` slice already states. A caller who needs the detail has \
-         already read the pointer.",
+         `server_instructions` slice already states. A caller who needs the detail asks \
+         for it by exact name; no pointer to it is advertised.",
     ),
     (
         "scripting",
-        "no tool call is a reliable sign that a script would be better; the server \
-         instructions point to it",
+        "no tool call is a reliable sign that a script would be better; no pointer to \
+         it is advertised, so a caller reaches it only by asking for it by exact name",
     ),
     (
         "scribe",
@@ -2137,6 +2137,10 @@ mod tests {
             assert!(!full.contains(banned), "the bootstrap still says {banned}");
         }
         let short = crate::prompts::SUBAGENT_OPENING_BODY;
+        assert!(
+            !full.lines().any(|line| line.contains(".- ")),
+            "a list item is glued to the end of the one before it: {full}"
+        );
         assert!(short.contains("codescout box"), "{short}");
         assert!(!short.contains("project-activation-bootstrap"), "{short}");
     }

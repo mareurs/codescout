@@ -33,43 +33,15 @@ impl GetGuide {
         }
         self.topics.get(topic).map(|body| (*body).to_string())
     }
-}
 
-impl Default for GetGuide {
-    fn default() -> Self {
-        Self::new()
-    }
-}
-
-#[async_trait::async_trait]
-impl Tool for GetGuide {
-    fn name(&self) -> &str {
-        "get_guide"
-    }
-
-    fn annotations(&self) -> Option<rmcp::model::ToolAnnotations> {
-        crate::tools::annot::read_only_closed()
-    }
-
-    fn description(&self) -> &str {
-        "Box workflows and conventions. Omit topic to list the guides: box (the box CLI card and the citation grammar), scribe (hand tracker edits to a background fork)."
-    }
-
-    fn input_schema(&self) -> Value {
-        json!({
-            "type": "object",
-            "properties": {
-                "topic": {
-                    "type": "string",
-                    "description": "Topic to fetch. Omit to list available topics.",
-                    "enum": crate::prompts::PUBLIC_GUIDE_TOPICS
-                }
-            },
-            "additionalProperties": false
-        })
-    }
-
-    async fn call(&self, input: Value, ctx: &ToolContext) -> Result<Value> {
+    /// [`Tool::call`] with the directory of the box ledgers given, so a test records the box card
+    /// in a temporary directory and not in the per-user state folder.
+    async fn call_in(
+        &self,
+        input: Value,
+        ctx: &ToolContext,
+        hints_dir: Option<std::path::PathBuf>,
+    ) -> Result<Value> {
         let topic = input.get("topic").and_then(|v| v.as_str());
         match topic {
             None => Ok(json!({
@@ -118,7 +90,7 @@ impl Tool for GetGuide {
                     };
                     if t == "box" {
                         let ledger = ctx.guide_hints_emitted.lock();
-                        stamp_box_card(&ledger, crate::cli::call::guide_hints_dir());
+                        stamp_box_card(&ledger, hints_dir);
                     }
                     Ok(json!({ "topic": t, "body": body, "note": note }))
                 }
@@ -132,6 +104,46 @@ impl Tool for GetGuide {
                 }
             },
         }
+    }
+}
+
+impl Default for GetGuide {
+    fn default() -> Self {
+        Self::new()
+    }
+}
+
+#[async_trait::async_trait]
+impl Tool for GetGuide {
+    fn name(&self) -> &str {
+        "get_guide"
+    }
+
+    fn annotations(&self) -> Option<rmcp::model::ToolAnnotations> {
+        crate::tools::annot::read_only_closed()
+    }
+
+    fn description(&self) -> &str {
+        "Box workflows and conventions. Omit topic to list the guides: box (the box CLI card and the citation grammar), scribe (hand tracker edits to a background fork)."
+    }
+
+    fn input_schema(&self) -> Value {
+        json!({
+            "type": "object",
+            "properties": {
+                "topic": {
+                    "type": "string",
+                    "description": "Topic to fetch. Omit to list available topics.",
+                    "enum": crate::prompts::PUBLIC_GUIDE_TOPICS
+                }
+            },
+            "additionalProperties": false
+        })
+    }
+
+    async fn call(&self, input: Value, ctx: &ToolContext) -> Result<Value> {
+        self.call_in(input, ctx, crate::cli::call::guide_hints_dir())
+            .await
     }
 
     fn force_inline(&self) -> bool {
@@ -322,7 +334,7 @@ mod tests {
     }
 
     #[tokio::test]
-    async fn a_second_box_fetch_keeps_the_body_and_the_stamp() {
+    async fn a_second_box_fetch_keeps_the_body_and_flags_the_repeat() {
         let g = GetGuide::new();
         let tc = ctx().await;
         let first = g.call(json!({ "topic": "box" }), &tc).await.unwrap();
@@ -348,6 +360,36 @@ mod tests {
         assert!(stamp_box_card(&ledger, Some(dir.path().to_path_buf())));
         assert!(!first_box_call(&session_in(&dir, "new")));
         assert!(first_box_call(&session_in(&dir, "old")));
+    }
+
+    /// The fetch of a box card goes through `call_in`, so the stamp is the one the real call
+    /// makes. Only `box` records the card, and only under a keyed ledger.
+    #[tokio::test]
+    async fn a_box_fetch_through_call_stamps_the_card_of_a_keyed_ledger() {
+        use crate::cli::boxes::core::first_box_call;
+        let dir = tempfile::TempDir::new().unwrap();
+        let hints = Some(dir.path().to_path_buf());
+        let g = GetGuide::new();
+
+        let tc = ctx().await;
+        tc.guide_hints_emitted.lock().rekey("s1");
+        g.call_in(json!({ "topic": "scribe" }), &tc, hints.clone())
+            .await
+            .unwrap();
+        assert!(
+            first_box_call(&session_in(&dir, "s1")),
+            "scribe must not record the box card"
+        );
+
+        let tc = ctx().await;
+        tc.guide_hints_emitted.lock().rekey("s2");
+        g.call_in(json!({ "topic": "box" }), &tc, hints)
+            .await
+            .unwrap();
+        assert!(
+            !first_box_call(&session_in(&dir, "s2")),
+            "the fetch of box must record the card under the ledger key"
+        );
     }
 
     #[tokio::test]
