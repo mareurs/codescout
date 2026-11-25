@@ -2037,6 +2037,104 @@ eq "AB3 and exits 0" "$rc" "0"
 eq "AB4 GATE EXITS keeps the lane codes" "$(grep -c -F 'GATE EXITS -> FMT=0 CLIPPY=101 LEAN=101 DEFAULT=101' "$WORK/out-ab1")" "1"
 rm -rf "$POOL"
 
+echo "AC. a disk lease is admitted against a pool budget: sizes plus what the cold leases still have to grow"
+# Bug 2026-11-25-disk-gate-leases-lack-a-shared-space-budget-and-cleanup. Four disk slots were held at once
+# and grew 26 to 99 GiB in 34 minutes, because the disk branch of lease_gate_target looked at no space and
+# at no other lease. The rule, in MiB: committed = the size of every slot in the pool + for each HELD slot,
+# the one being leased included, max(0, COLD - its size), the growth a cold build still owes. A lease is
+# admitted when committed <= CODESCOUT_GATE_DISK_BUDGET_MB (default 131072) and COLD is
+# CODESCOUT_GATE_DISK_COLD_MB (default 32768). When it does not fit, the run empties FREE slots other than
+# its own, even fresh ones below KEEP, and measures again. If it still does not fit it exits 2, prints the
+# figures and the setting, runs no command and keeps no lock. A held slot is never touched. A NAMED slot
+# (--slot N) is never refused. BUDGET=0 turns the rule off; a value that is not a whole number exits 2.
+# Fixtures are 2 MiB files, so a slot of N fills measures about 2N+1 MiB (`du -sm` rounds up).
+ac_slot() { # ac_slot <dir> [fills]
+    local i; mkdir -p "$1"; : > "$1.lock"
+    for i in $(seq 1 "${2:-0}"); do fill "$1/f$i"; done
+}
+ac_mb()  { du -sm "$1" 2>/dev/null | cut -f1; }
+ac_run() { # ac_run <tag> [VAR=value ...] — one anonymous lease; budget 20 MiB, a cold lease owes 8 MiB
+    local tag="$1"; shift
+    rm -f "$WORK/tdir-$tag"
+    run_with "$tag" CODESCOUT_GATE_DISK_BUDGET_MB=20 CODESCOUT_GATE_DISK_COLD_MB=8 "$@" bash "$WITH" \
+        sh -c 'echo "$CARGO_TARGET_DIR" > "$1"' _ "$WORK/tdir-$tag"
+}
+ac_ran() { [ -s "$WORK/tdir-$1" ] && echo ran || echo none; }
+POOL="$WORK/pool-ac0"; ac_slot "$POOL/slot-0" 5; ac_slot "$POOL/slot-1" 6; ac_slot "$POOL/slot-2" 7
+eq "AC0 a 5-fill slot measures 10 to 12 MiB" "$([ "$(ac_mb "$POOL/slot-0")" -ge 10 ] && [ "$(ac_mb "$POOL/slot-0")" -le 12 ] && echo yes || echo "$(ac_mb "$POOL/slot-0")")" "yes"
+eq "AC0 a 6-fill slot measures 12 to 14 MiB" "$([ "$(ac_mb "$POOL/slot-1")" -ge 12 ] && [ "$(ac_mb "$POOL/slot-1")" -le 14 ] && echo yes || echo "$(ac_mb "$POOL/slot-1")")" "yes"
+eq "AC0 a 7-fill slot measures 14 to 16 MiB" "$([ "$(ac_mb "$POOL/slot-2")" -ge 14 ] && [ "$(ac_mb "$POOL/slot-2")" -le 16 ] && echo yes || echo "$(ac_mb "$POOL/slot-2")")" "yes"
+# AC1: an empty pool owes 8 MiB, under the 20 MiB budget.
+POOL="$WORK/pool-ac1"
+ac_run ac1; eq "AC1 an empty pool admits a cold lease" "$?" "0"
+eq "AC1 and the command ran" "$(ac_ran ac1)" "ran"
+# AC2: two held empty slots owe 8 each and the new lease 8 more: 24 over 20. One held slot is 16, which fits.
+POOL="$WORK/pool-ac2"; ac_slot "$POOL/slot-0"; ac_slot "$POOL/slot-1"
+if hold_lock ac2a "$POOL/slot-0.lock"; then
+    ac_run ac2a; eq "AC2 one held cold slot and a new lease (16 of 20) is admitted" "$?" "0"
+    eq "AC2 and the command ran" "$(ac_ran ac2a)" "ran"
+    if hold_lock ac2b "$POOL/slot-1.lock"; then
+        ac_run ac2b; eq "AC2 two held cold slots and a new lease (24 of 20) exit 2" "$?" "2"
+        eq "AC2 the command did not run" "$(ac_ran ac2b)" "none"
+        eq "AC2 the refusal names the setting" "$(grep -c 'CODESCOUT_GATE_DISK_BUDGET_MB' "$WORK/out-ac2b")" "1"
+        flock -n "$POOL/slot-2.lock" true; eq "AC2 the refused run keeps no lock" "$?" "0"
+        eq "AC2 the held slots are untouched" "$(state "$POOL/slot-0")$(state "$POOL/slot-1")" "keptkept"
+    else
+        no "the slot-1 holder took its lock" "it never did"
+    fi
+    rm -f "$WORK/hold-ac2b"
+else
+    no "the slot-0 holder took its lock" "it never did"
+fi
+rm -f "$WORK/hold-ac2a"
+# AC3: two free slots of 5 fills (about 22 MiB) over 20. The run leases slot-0 and empties slot-1, a fresh
+# free slot that KEEP=3 and the idle limit would both leave alone.
+POOL="$WORK/pool-ac3"; ac_slot "$POOL/slot-0" 5; ac_slot "$POOL/slot-1" 5
+ac_run ac3; eq "AC3 a pool over budget with a free slot to spare is admitted" "$?" "0"
+eq "AC3 the command ran" "$(ac_ran ac3)" "ran"
+eq "AC3 the other free slot was emptied" "$(state "$POOL/slot-1/f1")" "gone"
+eq "AC3 the run's own slot was not" "$(state "$POOL/slot-0/f1")" "kept"
+# AC4: two held slots of 6 fills (about 26 MiB) and a new lease: nothing may be emptied, so it is refused.
+POOL="$WORK/pool-ac4"; ac_slot "$POOL/slot-0" 6; ac_slot "$POOL/slot-1" 6
+if hold_lock ac4a "$POOL/slot-0.lock" && hold_lock ac4b "$POOL/slot-1.lock"; then
+    ac_run ac4; eq "AC4 a pool of held slots over budget exits 2" "$?" "2"
+    eq "AC4 the command did not run" "$(ac_ran ac4)" "none"
+    eq "AC4 no held slot lost a file" "$(state "$POOL/slot-0/f1")$(state "$POOL/slot-1/f1")" "keptkept"
+    # A NAMED slot is the operator's choice: the same pool does not refuse it. Slot-1 is held here, so the
+    # named run goes to a free slot-2 that the pool already has.
+    ac_slot "$POOL/slot-2" 6
+    rm -f "$WORK/tdir-ac4n"
+    run_with ac4n CODESCOUT_GATE_DISK_BUDGET_MB=20 CODESCOUT_GATE_DISK_COLD_MB=8 bash "$WITH" --slot 2 \
+        sh -c 'echo "$CARGO_TARGET_DIR" > "$1"' _ "$WORK/tdir-ac4n"
+    eq "AC4 a named slot is never refused for budget" "$(cat "$WORK/tdir-ac4n" 2>/dev/null)" "$POOL/slot-2"
+else
+    no "the AC4 holders took their locks" "they never did"
+fi
+rm -f "$WORK/hold-ac4a" "$WORK/hold-ac4b"
+# AC5: a warm slot owes only what is missing to COLD. A 7-fill slot (about 15 MiB) is over COLD already, so
+# it owes nothing and 15 fits; charging it the full 8 would make 23.
+POOL="$WORK/pool-ac5"; ac_slot "$POOL/slot-0" 7
+ac_run ac5; eq "AC5 a warm slot is not charged a cold build" "$?" "0"
+eq "AC5 and the command ran" "$(ac_ran ac5)" "ran"
+# AC6: BUDGET=0 turns the rule off, on the pool that AC2 refused.
+POOL="$WORK/pool-ac6"; ac_slot "$POOL/slot-0"; ac_slot "$POOL/slot-1"
+if hold_lock ac6a "$POOL/slot-0.lock" && hold_lock ac6b "$POOL/slot-1.lock"; then
+    ac_run ac6 CODESCOUT_GATE_DISK_BUDGET_MB=0; eq "AC6 BUDGET=0 admits what the budget refused" "$?" "0"
+    eq "AC6 and the command ran" "$(ac_ran ac6)" "ran"
+else
+    no "the AC6 holders took their locks" "they never did"
+fi
+rm -f "$WORK/hold-ac6a" "$WORK/hold-ac6b"
+# AC7: a setting that is not a whole number stops the run before any command, as a bad IDLE_MIN does.
+POOL="$WORK/pool-ac7"
+ac_run ac7a CODESCOUT_GATE_DISK_BUDGET_MB=20g; eq "AC7 a bad BUDGET exits 2" "$?" "2"
+eq "AC7 and the command did not run" "$(ac_ran ac7a)" "none"
+eq "AC7 and the message names the setting" "$(grep -c 'CODESCOUT_GATE_DISK_BUDGET_MB' "$WORK/out-ac7a")" "1"
+ac_run ac7b CODESCOUT_GATE_DISK_COLD_MB=x; eq "AC7 a bad COLD exits 2" "$?" "2"
+eq "AC7 and the command did not run" "$(ac_ran ac7b)" "none"
+eq "AC7 and the message names the setting" "$(grep -c 'CODESCOUT_GATE_DISK_COLD_MB' "$WORK/out-ac7b")" "1"
+rm -rf "$POOL"
+
 echo
 echo "  $PASS passed, $FAIL failed"
 [ "$FAIL" -eq 0 ]
