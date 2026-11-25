@@ -1,13 +1,15 @@
 ---
 kind: entry
-status: open
+status: adopted
 title: 'A box carries helper scripts that are not verbs: a readme directive points to a scripts folder with an index'
+closed: 2026-11-25
 created: 2026-11-24
 entry_kind: idea
 log:
 - '2026-11-24 open created codescout:ce0a6936-5650-4ce2-bd20-10d01f955692'
+- '2026-11-25 open -> adopted codescout:72b5fd28-6ef7-470e-a187-fd7e23bdd49d'
 source: claude-plugins bug migration, 2026-11-24
-status_since: 2026-11-24
+status_since: 2026-11-25
 ---
 
 **Claim:** a box can hold scripts that serve only that box and are not verbs. Its readme carries one directive line that points to a `scripts/` folder inside the box folder, and that folder has an index that lists each script with a one-line purpose, how to run it, and, for a temporary one, the event that ends it.
@@ -29,3 +31,7 @@ status_since: 2026-11-24
 ## Now
 
 2026-11-24: designed and approved in `docs/superpowers/specs/2026-11-24-box-memories-and-attachments-design.md` (approach A). A helper script is a file of an entry (`files/<entry-key>/`), and the entry that owns it is its index card; no separate index file. The plan follows.
+
+## Closed
+
+Built: spec docs/superpowers/specs/2026-11-24-box-memories-and-attachments-design.md, plan docs/superpowers/plans/2026-11-24-box-memories-and-attachments.md, ten tasks plus a final fix wave on experiments, last feature commit 32afcea9c. A helper script is a file of an entry (`files/<entry-key>/`, or `.hidden/<entry-key>/` for a local one) and runs with `codescout py <path>`. Open items: bug 2026-11-25-the-ignore-check-of-a-committed-attach-counts-a-negated-rule.
