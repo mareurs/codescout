@@ -125,8 +125,9 @@ pub(super) fn require_top_level(project_root: &Path, git_for: GitFor) -> anyhow:
 }
 
 /// The repo-relative paths git lists: tracked or untracked, not ignored, sorted and without
-/// duplicates (git lists a path with a merge conflict once per stage).
-fn list_paths(project_root: &Path, git_for: GitFor) -> anyhow::Result<Vec<String>> {
+/// duplicates (git lists a path with a merge conflict once per stage), entry files of a box
+/// included.
+fn listed_paths(project_root: &Path, git_for: GitFor) -> anyhow::Result<Vec<String>> {
     let mut cmd = git_for(project_root);
     cmd.args([
         "ls-files",
@@ -151,13 +152,20 @@ fn list_paths(project_root: &Path, git_for: GitFor) -> anyhow::Result<Vec<String
                 String::from_utf8_lossy(raw)
             )
         })?;
-        // Entry files of a box (`files/`, `.hidden/`) are not documents.
-        if entry_files_of(path).is_none() {
-            paths.insert(path.to_string());
-        }
+        paths.insert(path.to_string());
     }
     Ok(paths.into_iter().collect())
 }
+
+/// [`listed_paths`] without the entry files of a box.
+fn list_paths(project_root: &Path, git_for: GitFor) -> anyhow::Result<Vec<String>> {
+    // Entry files of a box (`files/`, `.hidden/`) are not documents.
+    Ok(listed_paths(project_root, git_for)?
+        .into_iter()
+        .filter(|path| entry_files_of(path).is_none())
+        .collect())
+}
+
 /// The repo-relative paths of the checkout at `root` that git lists, tracked or untracked and not
 /// ignored: every Markdown file and every file under `docs/trackers`, without the entry files of a
 /// box (below its `files/` and `.hidden/` folders), which are no documents. Reads no file. `root` must
@@ -170,6 +178,13 @@ pub(crate) fn list_checkout_paths(root: &Path) -> anyhow::Result<Vec<String>> {
 fn list_checkout_paths_with(root: &Path, git_for: GitFor) -> anyhow::Result<Vec<String>> {
     require_top_level(root, git_for)?;
     list_paths(root, git_for)
+}
+
+/// [`list_checkout_paths`] with the entry files of a box: the files that can cite a key, where
+/// `list_checkout_paths` gives the documents that can hold one.
+pub(crate) fn list_checkout_paths_and_entry_files(root: &Path) -> anyhow::Result<Vec<String>> {
+    require_top_level(root, &git)?;
+    listed_paths(root, &git)
 }
 
 /// The documents of the checkout at `git_root` that hold `key` (E4c2-R6 (b)), as repo-relative `/`

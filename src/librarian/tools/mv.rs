@@ -180,12 +180,13 @@ struct KeyRewrite {
 /// ambiguous). The two paths of the move itself are not "another document".
 ///
 /// **Candidates are every markdown file of the checkout that lies in the key space**, whatever its
-/// name, except the entry files of a box (below its `files/` and `.hidden/` folders): a file whose
-/// name is no valid key holds no key but can still cite one. A citation inside `files/**/*.md` is
-/// therefore not rewritten. The listing is
-/// `list_checkout_paths`, which needs `root` to be the top level of its git checkout (from a
-/// folder below it git lists only that subtree) and reads NUL-separated paths, which git does not
-/// quote. The moved file is a candidate: it cites its own entries by key (`[[oldkey:F-1]]`).
+/// name: a file whose name is no valid key holds no key but can still cite one. A committed entry
+/// file of a box (`files/**/*.md`) is a candidate and never a holder; a local one (`.hidden/`) is
+/// neither, since the rewritten files are staged and a local file is never committed. The listing
+/// is `list_checkout_paths_and_entry_files`, which needs `root` to be the top level of its git
+/// checkout (from a folder below it git lists only that subtree) and reads NUL-separated paths,
+/// which git does not quote. The moved file is a candidate: it cites its own entries by key
+/// (`[[oldkey:F-1]]`).
 ///
 /// The edit is `rewrite_record_citations` with an empty `defined` set: only an `Entry` or `File`
 /// citation of exactly the old key changes, a label stays, and a code span is no citation. A citation
@@ -202,6 +203,7 @@ fn rewrite_key_citations(
 ) -> KeyRewrite {
     use crate::librarian::identity::key::key_of;
     use crate::librarian::identity::key_space::{self, KEY_SPACE_FILE_REL};
+    use crate::librarian::lifecycle::layout::entry_files_of;
 
     let flat = |e: &anyhow::Error| format!("{e:#}").replace("; ", ", ");
     let old_raw = key_of(old_rel).ok();
@@ -256,7 +258,8 @@ fn rewrite_key_citations(
         return out;
     }
 
-    let listed = match crate::librarian::lifecycle::scan::list_checkout_paths(root) {
+    let listed = match crate::librarian::lifecycle::scan::list_checkout_paths_and_entry_files(root)
+    {
         Ok(paths) => paths,
         Err(e) => {
             out.skipped = Some(format!(
@@ -273,6 +276,7 @@ fn rewrite_key_citations(
         .iter()
         .filter(|p| p.to_ascii_lowercase().ends_with(".md"))
         .filter(|p| !space.is_outside(p))
+        .filter(|p| entry_files_of(p).is_none_or(|f| !f.hidden))
         .filter(|p| root.join(p).exists())
         .collect();
 
@@ -281,6 +285,7 @@ fn rewrite_key_citations(
         if path.as_str() == old_rel
             || path.as_str() == new_rel
             || (moved.is_some() && root.join(path.as_str()).canonicalize().ok() == moved)
+            || entry_files_of(path).is_some()
         {
             continue;
         }
@@ -1840,6 +1845,50 @@ mod tests {
             result["key_rewrite_skipped"].is_null(),
             "nothing was withheld: {}",
             result["key_rewrite_skipped"]
+        );
+    }
+
+    /// A committed entry file of a box (`files/<key>/*.md`) cites like any other markdown, so a move
+    /// that changes the key rewrites it; the move answer already names it among the citing files. It
+    /// holds no key: an attachment whose name is the old key withholds nothing. A local entry file
+    /// (`.hidden/`) is never rewritten, because the rewritten files are staged and a local file is
+    /// never committed.
+    #[tokio::test]
+    async fn a_move_rewrites_the_citations_of_a_committed_entry_file_and_no_local_one() {
+        let (tmp, ctx) = cleared_fixture().await;
+        let box_dir = "docs/trackers/ledgers/bugs";
+        let notes = format!("{box_dir}/files/2026-01-01-k/notes.md");
+        let local = format!("{box_dir}/.hidden/2026-01-01-k/local.md");
+        write_citer(&tmp, &notes, "See [[2026-09-13-example-bug]].\n");
+        write_citer(&tmp, &local, "See [[2026-09-13-example-bug]].\n");
+        write_citer(
+            &tmp,
+            &format!("{box_dir}/files/2026-01-01-k/2026-09-13-example-bug.md"),
+            "A capture named like the key.\n",
+        );
+
+        let result = move_to(
+            &ctx,
+            "aabbccdd11223399",
+            "docs/issues/archive/2026-09-13-renamed-bug.md",
+        )
+        .await;
+
+        assert!(
+            result["key_rewrite_skipped"].is_null(),
+            "an entry file holds no key: {}",
+            result["key_rewrite_skipped"]
+        );
+        assert_eq!(read_rel(&tmp, &notes), "See [[2026-09-13-renamed-bug]].\n");
+        assert_eq!(read_rel(&tmp, &local), "See [[2026-09-13-example-bug]].\n");
+        assert_eq!(
+            result["key_citations_rewritten"],
+            serde_json::json!([{ "path": notes, "count": 1 }]),
+        );
+        assert!(
+            names(&result, "inbound_path_citations").contains(&notes),
+            "the answer names the entry file it rewrote among the citing files: {}",
+            result["inbound_path_citations"]
         );
     }
 
