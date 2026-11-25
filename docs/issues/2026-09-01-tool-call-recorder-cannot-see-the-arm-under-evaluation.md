@@ -1,11 +1,11 @@
 ---
 id: dd576a520be29aba
 kind: bug
-status: open
+status: mitigated
 title: 'BUG: the tool-call recorder selects MCP calls only, so every usage question answers over a subset with no marker'
 tags:
 - cluster/selector-narrower-than-its-population
-closed: ''
+closed: 2026-11-02
 opened: 2026-09-01
 owner: marius
 severity: medium
@@ -224,6 +224,8 @@ Status stays `open` and the frontmatter `unverified:` caveat is kept: it concern
 
 ### Tier 2 recorder written, 2026-11-02 — local commit, NOT released, NOT installed
 
+> **SUPERSEDED 2026-11-02 — the recorder is dropped, not deferred.** The operator declined Tier 2 and `claude-plugins` commit `83de778` was reverted (`a73df86`). Both commits reached `origin/main` together in the `buddy` 0.11.14 push (`7461d86..6461d42`), so the hook never shipped in a `codescout-companion` release: `codescout-companion` stays at 1.20.27, with no net content change. Everything below is the record of what was built and measured; the hook is recoverable from `83de778`. Read § *Tier 2 recorder dropped* for the decision.
+
 The operator chose a hook that appends JSONL, not a `usage.db` writer. `claude-plugins` commit `83de778` (branch `main`, local, not pushed) adds `codescout-companion/hooks/native-call-record.mjs`, its test and a `PostToolUse` entry in `hooks.json` for `Read|Grep|Glob|Agent|WebFetch`, registered `"async": true`. It writes one line per call to `$XDG_STATE_HOME/codescout/native-calls/<YYYY-MM>.jsonl` (default `~/.local/state`), shared by all profiles: `v`, `ts`, `project`, `session_id`, `tool_use_id`, `tool`, `duration_ms`, `profile`, and `agent_id`/`agent_type` only on a subagent's own call, plus `ext`, `subagent_type` or `host`. No path, pattern, prompt or URL path is written. Opt out with `CS_NATIVE_CALL_LOG=off`.
 
 - **Latency, measured** (real `claude -p`, a hook that sleeps 4 s): no hook 6.6 s, synchronous 13.8 s, async 5.9 s. The hook itself costs 43 ms, of which `node` alone is 29 ms (30 runs). A test pins the async registration.
@@ -231,6 +233,21 @@ The operator chose a hook that appends JSONL, not a `usage.db` writer. `claude-p
 - **Other hooks, measured:** each costs 40 to 48 ms (11 to 19 ms over `node`); `NODE_COMPILE_CACHE` gains under 2 ms; three hooks on one matcher ran in parallel (7.4 s against 8.4 s for one hook, serial would be about 12.8 s; one run each, model noise about 1.5 s). Only `cs-liveness` looks like an async candidate, and it clears a breaker file `pre-tool-guard` reads, so it was left alone.
 
 Not done: `release.sh` (it pushes and needs a clean tree; a peer has an unstaged `docs/trackers/version-bump-checklist.md` there), the install in the four profiles, and a reader that joins the file with `tool_calls` on `session_id = cc_session_id`. Until the plugin is released and a session restarts, the file does not exist. Still not shown: `agent_id` on a subagent's `Grep`/`WebFetch`, and the payload of a failed call.
+
+
+### Tier 2 recorder dropped, 2026-11-02 — status `mitigated`
+
+Decision (operator): no recorder for native `Read`, `Grep`, `Glob`, `Agent`, `WebFetch`. The bug closes as `mitigated`: Tier 1 (`usage::RECORDER_SCOPE` on every `tool_calls` reader) is the whole of what is owed and it holds.
+
+**Why, each claim checked on 2026-11-02:**
+
+- **The `Bash` demand is closed by policy.** `permissions.deny` is `[Bash, Edit, NotebookEdit, Write]` in all four profiles (read from each `settings.json`). The deny was applied 2026-09-23 (`shell-gating-session-log` promotion status), after the `run_command`-vs-native-`Bash` eval concluded 2026-09-20.
+- **`Read`, `Grep`, `Glob` are denied by `pre-tool-guard`, not by `permissions`.** Run with an isolated session id, `pre-tool-guard.mjs` returned `permissionDecision: "deny"` for a `Read` of source, a `Grep` and a `Glob`. A `PostToolUse` hook does not fire for a call a `PreToolUse` hook refused (the payload probe above saw no payload for the blocked `Glob`), so a recorder would see only the exceptions (skill payloads, config dirs, images/PDF) and the breaker stand-down.
+- **`Agent` and `WebFetch` are allowed on purpose.** No question asks for them to be counted.
+- **The calls are not absent.** A scan of this project's transcripts, last 7 days, 5 files: `~/.claude-kat` had `Read` 6, `Grep` 3, `Glob` 5, `Agent` 18; `~/.claude-stef` had `Read` 1, `Agent` 1; plus 15 occurrences of the deny text. That counts attempts, not completions, and a deny text can repeat inside a transcript, so it does not say how many passed. Only 9.8% of sessions keep a transcript (see the coverage line above), so the sample is small.
+- **Nothing reads the file.** The reader that would join `native-calls/<YYYY-MM>.jsonl` to `tool_calls` on `session_id = cc_session_id` was not written, and would have had no real data: the file held 15 lines, all from the payload probe.
+
+**What would reopen it:** a concrete question that needs native-call counts (for example, how often the guard lets a `Read` through). Then `83de778` is the starting point and its payload shapes above are measured, not documented.
 
 ### Payload probe, 2026-11-02 (Tier 2 design input; no code written)
 
