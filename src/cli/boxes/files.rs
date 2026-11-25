@@ -862,12 +862,20 @@ pub(super) fn file_values(dir: &str, files: &[EntryFile]) -> Value {
     )
 }
 
+/// Whether a link begins after `c`, as `check` reads one ([`unresolved_links`]): after whitespace or
+/// a delimiter, and after the `*` of markdown bold when `c` itself stands where a link begins
+/// (`begins`): `**files/k/a**` is a link, `x**files/k/a` is not.
+fn link_begins_after(c: char, begins: bool) -> bool {
+    c.is_whitespace() || is_delimiter(c) || (c == '*' && begins)
+}
+
 /// The body `body` of an entry of the box folder `from_dir` with each link to a file of the entry
 /// `old_key` turned to the entry `new_key` of the box folder `to_dir`: the prefixes `files/<old_key>/`
 /// and `.hidden/<old_key>/` (to `files/<new_key>/`, `.hidden/<new_key>/`) and the same with the box
 /// folder written out, `<from_dir>/files/<old_key>/` (to `<to_dir>/files/<new_key>/`), the forms
 /// `check` reads as a link ([`unresolved_links`]), where a link begins as `check` reads one (at the
-/// start of the text, or after whitespace, `( ) [ ] < >`, a quote or a backtick). The same text
+/// start of the text, or after whitespace, `( ) [ ] < >`, a quote or a backtick, or the `*` of
+/// markdown bold, [`link_begins_after`]). The same text
 /// inside a longer path or a URL (`docs/files/<old_key>/`, `https://x/files/<old_key>/`) and the
 /// folder of another key (`files/<old_key>-2/`) stay as they are.
 pub(super) fn rewrite_file_links(
@@ -904,7 +912,7 @@ pub(super) fn rewrite_file_links(
         }
         out.push(c);
         rest = &rest[c.len_utf8()..];
-        begins = c.is_whitespace() || is_delimiter(c);
+        begins = link_begins_after(c, begins);
     }
     out
 }
@@ -1203,7 +1211,7 @@ fn markdown_dests(text: &str) -> (Vec<String>, String) {
 ///
 /// A link is the destination of a markdown link (taken whole, `<…>` may hold spaces, `%20` decoded),
 /// or a run of text that ends at whitespace, `( ) [ ] < >`, a quote or a backtick. Trailing
-/// `. , ; : ? ! *` and a `:<digits>` suffix are stripped. It begins with `files/` or `.hidden/` (or
+/// `. , ; : ? ! *` and a `:<digits>` suffix are stripped, and leading `*` of markdown bold too. It begins with `files/` or `.hidden/` (or
 /// `<dir>/files/`, `<dir>/.hidden/`), its second segment is the key of an entry of this box (`keys`),
 /// a third names a path below it, and no segment is empty or `..`; a token with `* { }` or `…` is a
 /// pattern and not a link. When the token is not on disk, up to [`JOINED_WORDS`] following words are
@@ -2076,6 +2084,22 @@ mod tests {
         let abs = [paths[0].to_string_lossy().into_owned()];
         assert!(root_relative_notes(root.path(), &abs).is_empty());
         assert!(root_relative_notes(root.path(), &["Cargo.toml".to_string()]).is_empty());
+    }
+
+    // `check` reads `**files/<k>/f**` as a link, so a promote that moves the folder rewrites it too.
+    #[test]
+    fn rewrite_file_links_follows_a_link_written_in_markdown_bold() {
+        let out = rewrite_file_links(
+            "**files/k/a.txt** and ***.hidden/k/b*** and x**files/k/c** and **files/k-2/d**",
+            "docs/boxes/a/a",
+            "k",
+            "docs/boxes/b/b",
+            "n",
+        );
+        assert_eq!(
+            out,
+            "**files/n/a.txt** and ***.hidden/n/b*** and x**files/k/c** and **files/k-2/d**"
+        );
     }
 
     #[test]
