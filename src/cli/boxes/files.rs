@@ -257,15 +257,15 @@ fn plan_attach<'a>(
         let dest = root.join(&rel);
         let other = || {
             Refusal {
-            reason: format!(
-                "{rel} exists and holds other bytes than {}; nothing is copied",
-                src.display()
-            ),
-            hint: Some(format!(
-                "to replace it, run rm -- {} and attach again; or attach the file under another name",
-                super::promote::quoted(&rel)
-            )),
-        }
+                reason: format!(
+                    "{rel} exists and holds other bytes than {}; nothing is copied",
+                    src.display()
+                ),
+                hint: Some(format!(
+                    "to replace it, run rm -- {} and attach again; or attach the file under another name",
+                    super::promote::quoted(&rel)
+                )),
+            }
         };
         let unchanged = match std::fs::symlink_metadata(&dest) {
             Err(e) if e.kind() == std::io::ErrorKind::NotFound => false,
