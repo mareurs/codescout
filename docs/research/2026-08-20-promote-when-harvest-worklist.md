@@ -1,5 +1,5 @@
 ---
-id: '0a18b891df4e1bbf'
+id: 46a21ede73070f1b
 kind: tracker
 status: draft
 title: Cross-repo Promote-when harvest — measured worklist (2026-08-20)
