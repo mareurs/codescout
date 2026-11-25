@@ -326,29 +326,44 @@ pub(super) fn check_destinations(
     plan_attach(root, collection_dir, entry_key, sources, hidden).map(|_| ())
 }
 
-/// Whether HEAD holds the repo-relative `rel` with the bytes of the working copy (the index does not
-/// count: a staged file is not committed, and a modified one is not unchanged). Where git cannot
-/// answer (no repository, no git) it is taken as held: the file is then left alone, as it was before
-/// git was asked. A repository with no commit holds nothing.
+/// Whether HEAD holds the repo-relative `rel` with the bytes of the working copy, and the index
+/// holds no other version of it (a staged file is not committed, a modified one is not unchanged, and
+/// a plain `git commit` would record another staged version). Read-only and lock-free: nothing here
+/// refreshes the stat cache, so no `.git/index.lock` is taken (a porcelain `git diff` does, and a
+/// peer's `git add` fails meanwhile). Where git cannot answer (no repository, no git) it is taken as
+/// held: the file is then left alone, as it was before git was asked. A repository with no commit
+/// holds nothing, and a check that fails after git answered counts as changed (the safe side).
 fn git_tracks(root: &Path, rel: &str) -> bool {
-    let in_repo = super::batch::git(root)
+    let git = || {
+        let mut c = super::batch::git(root);
+        c.env("GIT_LITERAL_PATHSPECS", "1");
+        c
+    };
+    let in_repo = git()
         .args(["rev-parse", "--git-dir"])
         .output()
         .is_ok_and(|o| o.status.success());
     if !in_repo {
         return true;
     }
-    let in_head = super::batch::git(root)
-        .args(["cat-file", "-e", &format!("HEAD:./{rel}")])
-        .output()
-        .map_or(true, |o| o.status.success());
-    // `diff --quiet` exits 1 when the working copy differs from HEAD (staged or not).
-    in_head
-        && super::batch::git(root)
-            .args(["diff", "--quiet", "HEAD", "--", rel])
-            .env("GIT_LITERAL_PATHSPECS", "1")
+    let out = |args: &[&str]| {
+        git()
+            .args(args)
             .output()
-            .map_or(true, |o| o.status.code() != Some(1))
+            .ok()
+            .filter(|o| o.status.success())
+    };
+    // The blob HEAD holds, against the blob the working copy would become (filters and EOL
+    // normalisation applied, as `git add` would).
+    let held = out(&["rev-parse", "--verify", "-q", &format!("HEAD:./{rel}")]);
+    let wanted = out(&["hash-object", &format!("--path={rel}"), "--", rel]);
+    let same_bytes = matches!((held, wanted), (Some(h), Some(w)) if h.stdout == w.stdout);
+    // The index against HEAD: exit 0 only when it holds no other version.
+    same_bytes
+        && git()
+            .args(["diff-index", "--quiet", "--cached", "HEAD", "--", rel])
+            .output()
+            .is_ok_and(|o| o.status.code() == Some(0))
 }
 
 /// Where each of `sources` goes, read-only: the destination of every file (one per name) and
@@ -1956,6 +1971,64 @@ mod tests {
         git_in(root.path(), &["add", "--", &first[0].rel]);
         let staged = attach(root.path(), DIR, "e", &pb, false).unwrap();
         assert!(!staged[0].unchanged, "staged modification: {staged:?}");
+    }
+
+    // bug 2026-11-25-minors-of-the-git-tracks-diff-fix-diff-takes-index-lock-a: the read-only
+    // pre-check must not write `.git/index` (a refresh of a stale stat cache does, through
+    // `index.lock`, and a peer's `git add` fails meanwhile).
+    #[test]
+    fn git_tracks_does_not_write_the_index_of_a_stale_stat_file() {
+        let (_s, src) = sources(&[("a.pdf", "A")]);
+        let root = tempfile::tempdir().unwrap();
+        git_in(root.path(), &["init", "-q", "."]);
+        let paths = check_sources(root.path(), &src).unwrap();
+        let first = attach(root.path(), DIR, "e", &paths, false).unwrap();
+        git_in(root.path(), &["add", "--", &first[0].rel]);
+        commit_in(root.path());
+        // Same bytes, other mtime: the stat cache of the index is stale.
+        let file = std::fs::File::options()
+            .write(true)
+            .open(root.path().join(&first[0].rel))
+            .unwrap();
+        file.set_modified(std::time::SystemTime::now() + std::time::Duration::from_secs(60))
+            .unwrap();
+        drop(file);
+        let index = root.path().join(".git/index");
+        let before = std::fs::read(&index).unwrap();
+        assert!(git_tracks(root.path(), &first[0].rel));
+        assert_eq!(before, std::fs::read(&index).unwrap(), "index was written");
+    }
+
+    // HEAD holds A, the index holds B, the working copy is A again: a plain `git commit` records B.
+    #[test]
+    fn attach_of_a_file_with_another_version_staged_is_not_unchanged() {
+        let (_s, src_a) = sources(&[("a.pdf", "A")]);
+        let root = tempfile::tempdir().unwrap();
+        git_in(root.path(), &["init", "-q", "."]);
+        let pa = check_sources(root.path(), &src_a).unwrap();
+        let first = attach(root.path(), DIR, "e", &pa, false).unwrap();
+        git_in(root.path(), &["add", "--", &first[0].rel]);
+        commit_in(root.path());
+        let file = root.path().join(&first[0].rel);
+        std::fs::write(&file, "B").unwrap();
+        git_in(root.path(), &["add", "--", &first[0].rel]);
+        std::fs::write(&file, "A").unwrap();
+        let again = attach(root.path(), DIR, "e", &pa, false).unwrap();
+        assert!(!again[0].unchanged, "staged B: {again:?}");
+    }
+
+    // A tracked file under a clean filter is compared as git stores it (CRLF to LF here).
+    #[test]
+    fn git_tracks_honours_eol_normalisation() {
+        let root = tempfile::tempdir().unwrap();
+        git_in(root.path(), &["init", "-q", "."]);
+        std::fs::write(root.path().join(".gitattributes"), "*.txt text eol=lf\n").unwrap();
+        std::fs::write(root.path().join("a.txt"), "x\r\ny\r\n").unwrap();
+        git_in(root.path(), &["add", "--", ".gitattributes", "a.txt"]);
+        commit_in(root.path());
+        assert!(git_tracks(root.path(), "a.txt"));
+        std::fs::write(root.path().join("a.txt"), "x\r\nz\r\n").unwrap();
+        assert!(!git_tracks(root.path(), "a.txt"));
     }
 
     // bug 2026-11-25-add-attach-labels-an-untracked-unchanged-file-committed: `unchanged` says
