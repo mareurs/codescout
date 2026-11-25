@@ -2029,7 +2029,7 @@ mod tests {
         .unwrap();
     }
 
-    /// **Slice 4's prerequisite, run.** `docs/trackers/architecture-boundary-measurement.md`
+    /// **Slice 4's prerequisite, run.** `docs/research/2026-09-13-architecture-boundary-measurement.md`
     /// listed "a crash-injection or shared-edit parity experiment" as never performed, so
     /// the file/catalog ordering and recovery semantics were claims rather than
     /// observations. This is the observation, and it is placed here because the production

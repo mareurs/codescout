@@ -138,7 +138,7 @@ fn resolve_work_dir(root: &Path, cwd_param: Option<&str>) -> anyhow::Result<std:
 /// of any command that names the handle (`OutputBuffer::job_states_in`).
 ///
 /// docs/issues/archive/2026-09-13-background-command-loses-terminal-status.md
-/// docs/trackers/architecture-boundary-measurement.md — slice 1
+/// docs/research/2026-09-13-architecture-boundary-measurement.md — slice 1
 async fn spawn_background_command(
     resolved_command: &str,
     work_dir: &Path,

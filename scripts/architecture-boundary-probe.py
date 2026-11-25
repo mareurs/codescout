@@ -16,7 +16,7 @@ The probe emits raw JSON for four independently interpretable measurements:
   ``cargo tree`` command. Package lines are not crate counts or binary bytes.
 
 The frozen populations are copied from
-``docs/trackers/architecture-boundary-measurement.md``. Unclassified Rust files,
+``docs/research/2026-09-13-architecture-boundary-measurement.md``. Unclassified Rust files,
 feature-gated source, parser blind spots, and failed controls remain visible in
 the output instead of being assigned by guesswork.
 """
