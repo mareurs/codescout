@@ -1426,7 +1426,11 @@ mod tests {
     /// warns.
     #[test]
     fn the_note_of_the_append_compares_in_gits_eol_normalization() {
-        let autocrlf = |d: &tempfile::TempDir| {
+        let eol = |d: &tempfile::TempDir, name: &str| {
+            if name == ".gitattributes" {
+                std::fs::write(d.path().join(".gitattributes"), "* text eol=crlf\n").unwrap();
+                return;
+            }
             let out = std::process::Command::new("git")
                 .args(["config", "core.autocrlf", "true"])
                 .current_dir(d.path())
@@ -1437,16 +1441,9 @@ mod tests {
                 .unwrap();
             assert!(out.status.success(), "{out:?}");
         };
-        let attributes = |d: &tempfile::TempDir| {
-            std::fs::write(d.path().join(".gitattributes"), "* text eol=crlf\n").unwrap();
-        };
-        let eols: [(&str, &dyn Fn(&tempfile::TempDir)); 2] = [
-            ("core.autocrlf", &autocrlf),
-            (".gitattributes", &attributes),
-        ];
-        for (name, eol) in eols {
+        for name in ["core.autocrlf", ".gitattributes"] {
             let clean = repo();
-            eol(&clean);
+            eol(&clean, name);
             commit_gitignore(&clean, "target/\n");
             // What a checkout writes: CRLF in the working tree, LF in the blob.
             std::fs::write(clean.path().join(".gitignore"), "target/\r\n").unwrap();
@@ -1455,7 +1452,7 @@ mod tests {
             assert_eq!(note.as_deref(), Some(HIDDEN_ADDED), "{name}");
 
             let dirty = repo();
-            eol(&dirty);
+            eol(&dirty, name);
             commit_gitignore(&dirty, "target/\n");
             std::fs::write(dirty.path().join(".gitignore"), "target/\r\npeer/\r\n").unwrap();
             let (added, note) = ignore_hidden(dirty.path(), DIR);
