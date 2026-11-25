@@ -7,11 +7,10 @@ use serde_json::{json, Value};
 #[derive(Deserialize)]
 struct Args {
     id: String,
-    /// Omit for a PROSE ledger — one whose entries live as `## PREFIX-N` body
-    /// sections rather than params rows. The call then allocates an id, and either
-    /// writes the section itself (when `title` + `body` + `anchor_heading` are
-    /// given) or reserves the id and writes nothing. See
-    /// `augmentation::allocate_entry_id`.
+    /// Refused when present: codescout does not write augmentation params. The call allocates an
+    /// id on a PROSE ledger — one whose entries live as `## PREFIX-N` body sections — and either
+    /// writes the section itself (when `title` + `body` + `anchor_heading` are given) or reserves
+    /// the id and writes nothing. See `augmentation::allocate_entry_id`.
     #[serde(default)]
     entry_collection: Option<String>,
     id_prefix: String,
@@ -19,8 +18,7 @@ struct Args {
     entry: Value,
     #[serde(default)]
     cites: Vec<String>,
-    /// Section writing. All three or none on a prose ledger, and all three required on a
-    /// params ledger (its entry is written into the markdown too): the server formats the
+    /// Section writing. All three or none: the server formats the
     /// heading as `<level> <ID> — <title>` and inserts it before `anchor_heading`,
     /// in the same file write that records the high-water mark.
     ///
@@ -75,13 +73,12 @@ pub(crate) fn preflight(args: &Value) -> Result<()> {
     parse_args(args.clone()).map(|_| ())
 }
 
-/// Refuses an id allocation that does not key to the main checkout's ledger, on both the prose
-/// and the params path.
+/// Refuses an id allocation that does not key to the main checkout's ledger.
 ///
 /// An entry id is a LEDGER-WIDE fact, and a worktree is by definition not the ledger. A write
 /// from a worktree forks a shadow whose distinct `artifact_id` misses the reservation and the
-/// committed mark, so main and the worktree both issue the same id. Both paths write the entry
-/// into the document's markdown as well, so the two `## PREFIX-N` sections then merge into one
+/// committed mark, so main and the worktree both issue the same id. The entry
+/// is written into the document's markdown, so the two `## PREFIX-N` sections then merge into one
 /// file and give the token two definers (`doctor`'s `entry_defined_twice`), and no tool
 /// renumbers an entry in both stores afterwards
 /// (docs/issues/archive/2026-08-17-prose-ledger-worktree-id-collision.md).
@@ -155,23 +152,10 @@ pub async fn call(ctx: &ToolContext, args: Value) -> Result<Value> {
             ),
         ));
     }
-    // SECTION CONSTRUCTION, HOISTED ABOVE THE BRANCH — and the hoist is the fix, not a
-    // tidy-up. These three steps used to live INSIDE the prose branch, which is this
-    // defect stated as code: the routine that honours `title`/`body`/`anchor_heading`/
-    // `index_row` sat inside the arm that excluded the params path, so a params caller
-    // passing them got `Ok`, no section, no row and no diagnostic
-    // (docs/issues/archive/2026-09-12-append-entry-drops-section-and-index-row-on-the-params-path.md).
-    //
-    // ALL THREE move together, not just the construction. The two refusals are what keep
-    // the params path from gaining a way to write a row whose id nothing defines — the
-    // dangling-citation shape the second refusal exists to prevent, arriving through the
-    // branch that was supposed to be getting safer.
-    //
-    // Built ONCE and shared rather than constructed per-branch: a second copy reproduces
-    // the original defect the moment either drifts.
-    //
-    // Built BEFORE `a.entry` is moved into `augmentation::append_entry` below, so the
-    // params call can pass `section.as_ref()` without restructuring for the borrow.
+    // SECTION CONSTRUCTION, above the derived/old branch: built once and shared by both arms, so
+    // the five fields (`title`/`body`/`anchor_heading`/`index_row`/`index_after_line`) are honoured
+    // alike. The two refusals below keep a row whose id nothing defines from being written — the
+    // dangling-citation shape.
     //
     // Both-or-neither, refused at the boundary rather than half-applied. Named
     // separately from the section triple because the missing half must be NAMED:
@@ -408,7 +392,7 @@ pub async fn call(ctx: &ToolContext, args: Value) -> Result<Value> {
 /// The refusal of `entry` fields, which have no params to go to: both arms give it.
 pub(super) fn entry_without_collection_refusal() -> anyhow::Error {
     LibrarianRecoverableError::with_hint(
-        "append_entry: `entry` fields cannot be stored: codescout no longer writes augmentation params"
+        "append_entry: `entry` fields cannot be stored: codescout does not write augmentation params"
             .to_string(),
         "Those fields would be silently dropped. Omit `entry` to reserve an id, then write \
          the fields into the markdown body yourself; record structured entries in a box \

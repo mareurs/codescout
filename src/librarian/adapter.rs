@@ -3701,11 +3701,11 @@ mod tests {
             ),
             (
                 json!({"action": "update_entry"}),
-                "requires 'id', 'entry_collection'",
+                "keeps its entries in augmentation params",
             ),
             (
                 json!({"action": "update_entry", "id": "0000000000000000", "entry_collection": "c", "entry_id": "T-1", "entry": {}}),
-                "takes `fields`",
+                "keeps its entries in augmentation params",
             ),
             (
                 json!({"action": "rekey_prefix"}),

@@ -39,7 +39,7 @@ pub(super) struct UpdatePatch {
     /// Mutually exclusive with `body`.
     #[serde(default)]
     pub(super) body_edits: Option<Vec<serde_json::Value>>,
-    /// Refused: codescout no longer writes augmentation params. Kept so the call is read and
+    /// Refused: codescout does not write augmentation params. Kept so the call is read and
     /// refused rather than rejected as an unknown field.
     #[serde(default)]
     pub(super) params: Option<serde_json::Value>,

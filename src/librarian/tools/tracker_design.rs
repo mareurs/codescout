@@ -488,7 +488,7 @@ fn archetype_constitution() -> Value {
 
 const SYSTEM_PROMPT: &str = r#"# How to design a tracker
 
-A tracker is an artifact that mixes **live state** (params, refreshed often by gather sources) with **prose** (body, edited rarely by humans). The art of designing a good tracker is putting the right thing in the right place.
+A tracker is an artifact that mixes **live state** (repeating entries, changed often) with **prose** (body, edited rarely by humans). Codescout writes no augmentation params: repeating entries live in a box (`codescout box <key> add`) or as `## PREFIX-N — title` body sections, and the augmentation carries only a prompt, a `render_template` and a `params_schema`. The archetype examples' `params_*` and `entry_collection` fields show the fields an entry carries; they are not written through `augment`.
 
 ## Step 1 — Pick an archetype
 
@@ -517,27 +517,26 @@ maintain it. A tracker is a skill for its own state.
   section, verify against current code before fixing."
 - **Then the maintenance rules** (for the synthesizer): imperative voice ("Maintain the F-N table",
   not "this tracks failures"); name which gather source feeds which field; say which source wins on
-  conflict ("newer commit beats older params"); state the body-vs-params boundary; give a length
-  budget ("body under 200 lines, params under 50 entries").
+  conflict ("newer commit beats older entries"); state the body-vs-entries boundary; give a length
+  budget ("body under 200 lines, entries under 50").
 - **Escape hatch** when consumers outnumber maintainers: "Readers: the gather/refresh rules below
   are not yours."
 
 The archetype's `prompt_template` already leads reader-first — keep that order.
 
-## Step 3 — Design the params
+## Step 3 — Design the entry fields
 
 - **Live state only.** No multi-paragraph strings, no rationale prose.
 - **Stable keys.** Renaming a key breaks the template. Pick well, don't churn.
 - **Flat-as-possible.** Templates iterate cleanly over flat arrays/dicts. Deep nesting hurts.
-- **Use the archetype's `params_shape_example` as a literal starting point**, then trim/extend.
-- **Don't put computed-from-other-fields data in params.** Compute in template.
+- **Use the archetype's `params_shape_example` as a literal starting point** for one entry's fields, then trim/extend.
+- **Don't store computed-from-other-fields data.** Compute in template.
 
 ## Step 4 — Decide the schema discipline
 
-- **Early life:** loose schema with `additionalProperties: true`. Let the shape settle over 2-3 refreshes before locking down.
-- **Mature:** add `required`, `enum`, `pattern` constraints. Schema lock prevents drift across refreshes.
-- **Skip schema entirely** for `reflective` trackers — they don't have meaningful structured params.
-- **Validation triggers** on `doc(action="augment")` (initial seed) and every `doc(action="augment", merge=true)` merge. Violations leave params untouched and return a recoverable error.
+- **Early life:** loose schema with `additionalProperties: true`. Let the shape settle before locking down.
+- **Mature:** add `required`, `enum`, `pattern` constraints.
+- **Skip schema entirely** for `reflective` trackers.
 
 ## Step 5 — Compose the render_template
 
@@ -546,14 +545,10 @@ The archetype's `prompt_template` already leads reader-first — keep that order
 - **Render output** is injected between the `[LIVE]` header and the body excerpt in `librarian_context`. Keep it scannable — tables and short status lines.
 - **No template** is fine for `reflective` trackers — omit the field.
 
-## Step 5b — Make entries filterable (optional)
-
-Set `entry_collection` to the params key holding your array of entry objects (e.g. `"failures"`). That enables `doc(get, id=..., entry_filter={field:{op:value}})` — same filter syntax as `doc(find)`. Only archetypes keeping entries in params (`failure_table`, `task_list`) support it; `reflective` keeps entries in prose — retrofit first (`docs/conventions/retrofitting-trackers-for-filtering.md`).
-
 ## Step 6 — Sketch the body skeleton
 
 - Each archetype has a `body_skeleton`. Use it.
-- **A `PREFIX-N` namespace means every entry needs its own `## <ID> — <title>` section** — the only shape a citation binds to. A params row, a `## T-4` missing the dash-and-title, and the `render_template` table (which renders into `librarian(context)`, never the file) all define nothing, so entries written that way can never be cited. `doctor` reports the gap.
+- **A `PREFIX-N` namespace means every entry needs its own `## <ID> — <title>` section** — the only shape a citation binds to. A box row, a `## T-4` missing the dash-and-title, and the `render_template` table (which renders into `librarian(context)`, never the file) all define nothing, so entries written that way can never be cited. `doctor` reports the gap.
 - Body sections are written by humans (or AI in `doc(action="gather")` synthesis), edited rarely.
 - Always include a **History** section for dated session blocks (`### YYYY-MM-DD — <event>`). This is the universal cross-project pattern.
 
@@ -568,9 +563,8 @@ duplicate that is worded differently, which is the collision that actually happe
 
 ## Anti-patterns
 
-- ❌ **Narrative in params.** Multi-sentence strings = use body.
-- ❌ **Live state in body.** Flag values, F-N statuses, metric numbers = use params.
-- ❌ **Premature schema lock-in.** First 2-3 refreshes will reveal shape changes.
+- ❌ **Narrative in an entry field.** Multi-sentence strings = use body.
+- ❌ **Premature schema lock-in.** The first entries will reveal shape changes.
 - ❌ **Manual tracker file AND `kind: tracker` artifact for one concern.** Pick one: manual for human-driven content, augmented artifact for gather+refresh-driven.
 - ❌ **Over-gathering.** Each gather source costs tokens per refresh. Pull only what the prompt needs.
 - ❌ **Empty render_template.** If you set it, make it earn its place.
@@ -581,12 +575,12 @@ One call. `doc(action="create")` — `kind=tracker`, `status=active`, `rel_path`
 (`docs/trackers/<slug>.md`), `title`, `topic`, `body` (Step 6), and `augment={...}`.
 
 `augment` takes the **whole** augmentation, so there is no follow-up call to forget:
-`prompt` (required), `params` (Step 3), `render_template` (Step 5), `params_schema` (Step 4),
-`entry_collection` (Step 5b), `append_mode`, `history_cap`. An unknown key is **rejected, not
-ignored** — a typo fails loudly instead of vanishing.
+`prompt` (required), `render_template` (Step 5), `params_schema` (Step 4), `append_mode`,
+`history_cap`. `params`, `params_path` and `entry_collection` are refused. An unknown key is
+**rejected, not ignored**. Record repeating entries in a box (`codescout box <key> add`).
 
 To change an augmentation afterwards use `doc(action="augment", id=..., merge=true, augment={...})`.
-**`merge=true` matters:** `merge=false` overwrites all seven fields, resetting everything you omit.
+**`merge=true` matters:** `merge=false` overwrites the shape fields, resetting those you omit.
 "#;
 pub async fn call(ctx: &ToolContext, args: Value) -> Result<Value> {
     // `unwrap_or_default()` here until 2026-09-01, which made ANY malformed argument

@@ -35,11 +35,9 @@ pub(crate) struct FileWrite {
 /// Bring an artifact row's content columns up to bytes this transaction just wrote to its
 /// file, so the catalog does not fall behind the file it describes.
 ///
-/// Three writers edit such a file: the prose allocator (the high-water mark, plus a
-/// section and its index row), `append_entry` (a section) and `resync_snapshot_row` (one
-/// table row). `doc(action="update")` refreshes `file_sha256` and `file_mtime` when it
-/// writes; these three did not, so every write left `doctor` reporting `row_behind_file`
-/// until a `reindex`. It runs inside the caller's transaction, so a rollback takes the
+/// The prose allocator edits such a file (the high-water mark, plus a section and its index
+/// row). `doc(action="update")` refreshes `file_sha256` and `file_mtime` when it writes; a write
+/// that did not would leave `doctor` reporting `row_behind_file` until a `reindex`. It runs inside the caller's transaction, so a rollback takes the
 /// refresh with it and the row keeps describing whatever a failed commit restores.
 /// docs/issues/archive/2026-09-28-update-entry-snapshot-resync-leaves-the-catalog-row-behind-its-file.md
 pub(crate) fn record_written_file(

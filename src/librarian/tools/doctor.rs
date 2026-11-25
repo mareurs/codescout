@@ -6822,7 +6822,7 @@ fn scan_params_behind_body(
                 "{n} of {total} `{coll}` ids are anchored in the body but have no row in \
                      `params`: {shown}{suffix}. The body ran ahead of the catalog, so these \
                      entries are absent from `entry_filter` and every params-based query, and \
-                     the committed body is their only record. Codescout no longer writes \
+                     the committed body is their only record. Codescout does not write \
                      params, so the missing rows cannot be added here: move the ledger into a \
                      box (the `migrating-trackers` skill), where each of these entries becomes a \
                      record. Do NOT re-render the body from `params`: that is \
@@ -7059,7 +7059,7 @@ fn scan_params_status_drift(
                  region does not state: {shown}{suffix}. The two representations of these \
                  entries disagree, so `entry_filter` and the committed markdown answer \
                  the same question differently — and only the body is in git. Read the \
-                 body and decide which side is right. Codescout no longer writes `params`, so \
+                 body and decide which side is right. Codescout does not write `params`, so \
                  repair the body with a `body_edits` patch, or move the ledger into a box (the \
                  `migrating-trackers` skill). This check is a HEURISTIC and both \
                  directions of error are possible: it is silent on ~8.6% of real \

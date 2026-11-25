@@ -1077,7 +1077,7 @@ async fn ensure_default_tracker(ctx: &ToolContext) -> Result<(String, String)> {
         return Ok(found);
     }
 
-    // Create the tracker file on disk first (create::call needs the parent dir)
+    // The tracker is created through `create::call`, which refuses the params it carries.
     let project_root = ctx
         .current_project
         .as_ref()

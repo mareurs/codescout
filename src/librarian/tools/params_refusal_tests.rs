@@ -20,6 +20,8 @@ struct Leg {
     label: String,
     /// The checkout whose ledger file the catalog row points at (the main checkout of a worktree).
     root: std::path::PathBuf,
+    /// The linked worktree of the session, on the worktree legs.
+    wt: Option<std::path::PathBuf>,
     ctx: ToolContext,
     /// The `id` the writer receives for the ledger: the key the caller typed where the derived arm
     /// is open, the row id the door resolved it to on the old arm.
@@ -57,17 +59,19 @@ fn legs() -> Vec<Leg> {
     legs.push(Leg {
         label: "derived, main checkout".into(),
         root,
+        wt: None,
         ctx,
         doc: "tasks".into(),
         _hold: Box::new(tmp),
     });
 
-    let (tmp, main, _wt, project) = linked_worktree(&[(TASKS, TASKS_TEXT)]);
+    let (tmp, main, wt, project) = linked_worktree(&[(TASKS, TASKS_TEXT)]);
     let ctx = derived_ctx(project, &[indexed_row(&main, TASKS)]);
     augmentation::upsert(&ctx.catalog.lock(), &aug(&id_at(&main, TASKS))).unwrap();
     legs.push(Leg {
         label: "derived, linked worktree".into(),
         root: main,
+        wt: Some(wt),
         ctx,
         doc: "tasks".into(),
         _hold: Box::new(tmp),
@@ -79,6 +83,7 @@ fn legs() -> Vec<Leg> {
             label: format!("old arm: {}", old.label),
             doc: id_at(&old.root, TASKS),
             root: old.root.clone(),
+            wt: None,
             ctx: old.ctx,
             _hold: Box::new(old.tmp),
         });
@@ -228,11 +233,20 @@ async fn create_with_augment_params_is_refused_and_writes_nothing() {
             assert_refusal(&leg.label, rel, result);
             assert_eq!(state(&leg), before, "{}: nothing is written", leg.label);
             assert!(!leg.root.join(rel).exists(), "{}: no file", leg.label);
+            if let Some(wt) = &leg.wt {
+                assert!(
+                    !wt.join(rel).exists(),
+                    "{}: no file in the worktree",
+                    leg.label
+                );
+                assert!(!wt.join("docs/trackers").join("new.md").exists());
+            }
         }
     }
 }
 
-/// An augment that carries none of the params fields is unchanged.
+/// An augment that carries none of the params fields is unchanged: the prompt is replaced, and
+/// the params and `entry_collection` the row holds are kept.
 #[tokio::test]
 async fn augment_with_a_prompt_only_still_works() {
     for leg in legs() {
@@ -246,7 +260,54 @@ async fn augment_with_a_prompt_only_still_works() {
         )
         .await;
         assert!(result.is_ok(), "{}: {:#}", leg.label, result.unwrap_err());
+        let row = augmentation::get(&leg.ctx.catalog.lock(), &id_at(&leg.root, TASKS))
+            .unwrap()
+            .unwrap();
+        assert_eq!(row.prompt, "A new prompt.", "{}", leg.label);
+        assert_eq!(row.params, PARAMS, "{}: params kept", leg.label);
+        assert_eq!(
+            row.entry_collection.as_deref(),
+            Some("items"),
+            "{}",
+            leg.label
+        );
     }
+}
+
+/// A prompt-only replace keeps the params and `entry_collection` of the row, and the sidecar it
+/// publishes still declares the collection.
+#[tokio::test]
+async fn a_prompt_only_replace_keeps_the_params_and_the_sidecars_entry_collection() {
+    const SIDECAR: &str = "docs/augmentations/tasks.yaml";
+    let tasks = TASKS_TEXT.replace(
+        "entry_prefix: T\n",
+        "entry_prefix: T\nexpects_augmentation: docs/augmentations/tasks.yaml\n",
+    );
+    let (_tmp, root) = opted_in(&[
+        (TASKS, tasks.as_str()),
+        (SIDECAR, "prompt: Old.\nentry_collection: items\n"),
+    ]);
+    let ctx = derived_ctx(plain(&root), &[indexed_row(&root, TASKS)]);
+    let id = id_at(&root, TASKS);
+    augmentation::upsert(&ctx.catalog.lock(), &aug(&id)).unwrap();
+
+    call(
+        &ctx,
+        "augment",
+        json!({"id": "tasks", "augment": {"prompt": "New prompt."}}),
+    )
+    .await
+    .unwrap();
+
+    let row = augmentation::get(&ctx.catalog.lock(), &id)
+        .unwrap()
+        .unwrap();
+    assert_eq!(row.prompt, "New prompt.");
+    assert_eq!(row.params, PARAMS, "params kept");
+    assert_eq!(row.entry_collection.as_deref(), Some("items"));
+    let sidecar = std::fs::read_to_string(root.join(SIDECAR)).unwrap();
+    assert!(sidecar.contains("prompt: New prompt."), "{sidecar}");
+    assert!(sidecar.contains("entry_collection: items"), "{sidecar}");
 }
 
 /// A linked-worktree session gets the refusal on every writer and forks nothing: the main

@@ -68,7 +68,7 @@ A tracker is an artifact with `kind: tracker`. A tracker that is a box collectio
 <!-- serves: doc.append_entry -->
 
 A tracker with repeating rows keeps its records in a box, not in augmentation params:
-codescout no longer writes params. Record a row with `codescout box <box> add`. A ledger
+codescout does not write params. Record a row with `codescout box <box> add`. A ledger
 that still holds params is moved into a box with `codescout trackers` (the
 `migrating-trackers` skill). `append_entry` with `entry_collection`, `update_entry`, and
 `doc(action="augment")`, `doc(action="update")` or `doc(action="create")` carrying `params` or

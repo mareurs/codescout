@@ -1327,12 +1327,6 @@ mod required_param_routing_tests {
                     .unwrap_err(),
             ),
             (
-                "update_entry",
-                update_entry::call(&c, json!({"id": "0000000000000000"}))
-                    .await
-                    .unwrap_err(),
-            ),
-            (
                 "rekey_prefix",
                 rekey_prefix::call(&c, json!({"id": "0000000000000000"}))
                     .await
@@ -1487,15 +1481,6 @@ mod required_param_routing_tests {
                     .unwrap_err(),
             ),
             (
-                "update_entry",
-                update_entry::call(
-                    &c,
-                    json!({"id": 5, "entry_collection": "c", "entry_id": "T-1"}),
-                )
-                .await
-                .unwrap_err(),
-            ),
-            (
                 "append_entry",
                 append_entry::call(&c, json!({"id": ID, "id_prefix": 5}))
                     .await
@@ -1539,7 +1524,7 @@ mod required_param_routing_tests {
                     .unwrap_err(),
             ),
         ];
-        assert_eq!(cases.len(), 15, "anti-vacuity: every row was built");
+        assert_eq!(cases.len(), 14, "anti-vacuity: every row was built");
 
         for (action, e) in cases {
             let r = e.downcast_ref::<RecoverableError>().unwrap_or_else(|| {
@@ -1790,11 +1775,6 @@ mod required_param_routing_tests {
                 update::call(&c, json!({})).await.unwrap_err(),
             ),
             (
-                "update_entry",
-                &["id"],
-                update_entry::call(&c, json!({"id": ID})).await.unwrap_err(),
-            ),
-            (
                 "event_create",
                 &["id"],
                 Artifact
@@ -1811,7 +1791,7 @@ mod required_param_routing_tests {
                     .unwrap_err(),
             ),
         ];
-        assert_eq!(cases.len(), 17, "anti-vacuity: every row was built");
+        assert_eq!(cases.len(), 16, "anti-vacuity: every row was built");
 
         for (action, fields, e) in cases {
             let hint = hint_of(action, e);

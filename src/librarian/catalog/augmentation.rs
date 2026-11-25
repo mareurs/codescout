@@ -1577,8 +1577,7 @@ pub(crate) fn body_snapshot_row_indices(
 /// byte for byte today's behaviour. That is the asymmetry
 /// `docs/issues/archive/2026-09-12-body-snapshot-row-indices-counts-rows-from-unrelated-tables.md`
 /// already names: a **read** may fall back, a **write** may not — which is why
-/// [`resync_snapshot_row`], the write, returns `Ok(false)` on the very same input
-/// instead of guessing a block.
+/// no write guesses a block on the same input.
 ///
 /// **Measured 2026-09-14 before wiring, and the population is why the fallback is a
 /// ruling rather than a compromise.** Of 13 params-backed ledgers in this repo, **4**
@@ -2579,9 +2578,9 @@ mod tests {
     /// back to the whole document rather than reporting an empty snapshot.
     ///
     /// This is the READ half of the asymmetry the bug file names: a read may fall
-    /// back, a write may not. `resync_snapshot_row` takes the same two inputs and
-    /// returns `Ok(false)`, declining to write, because guessing a block to SPLICE
-    /// into is unrecoverable in a way guessing a block to COUNT is not.
+    /// back, a write may not. A write declines the same input,
+    /// because guessing a block to SPLICE into is unrecoverable in a way guessing a block to
+    /// COUNT is not.
     ///
     /// Mutation that reds here and nowhere else: return `Default::default()` from the
     /// `snapshot_block_range` `None` arm instead of `whole()`.

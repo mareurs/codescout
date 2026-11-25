@@ -344,7 +344,7 @@ impl Tool for Artifact {
     }
 
     fn description(&self) -> &'static str {
-        "Document catalog: find/get/create/update/move/delete markdown documents (specs, plans, ADRs, trackers, bug files) with YAML frontmatter. Defaults: scope=project; archived/superseded hidden unless the filter names status; kind/status shortcuts AND with filter. A tracker is a kind=tracker document that may carry an augmentation (a persistent prompt + params); call librarian(tracker_design) before creating one. append_entry assigns the next PREFIX-N id atomically and writes its `## PREFIX-N — title` section into a prose ledger. Codescout writes no augmentation params: append_entry with entry_collection, update_entry and any `params` field are refused; keep records in a box (codescout box <key> add). event_create appends an immutable event (kind inside `event`). An augmentation written with merge=false (the default) is replaced wholesale, so fields you omit silently reset; merge=true patches only what you pass."
+        "Document catalog: find/get/create/update/move/delete markdown documents (specs, plans, ADRs, trackers, bug files) with YAML frontmatter. Defaults: scope=project; archived/superseded hidden unless the filter names status; kind/status shortcuts AND with filter. A tracker is a kind=tracker document that may carry an augmentation (a persistent prompt); call librarian(tracker_design) before creating one. append_entry assigns the next PREFIX-N id atomically and writes its `## PREFIX-N — title` section into a prose ledger. Codescout writes no augmentation params: append_entry with entry_collection, update_entry and any `params` field are refused; keep records in a box (codescout box <key> add). event_create appends an immutable event (kind inside `event`). An augmentation written with merge=false (the default) is replaced wholesale, so fields you omit silently reset; merge=true patches only what you pass."
     }
     fn description_cap(&self) -> usize {
         1_800
@@ -553,15 +553,7 @@ impl Tool for Artifact {
                 },
                 "entry_collection": {
                     "type": "string",
-                    "description": "append_entry/update_entry: refused. Codescout writes no augmentation params; omit it. A prose ledger (entries live as body sections) takes `title`, `body` and `anchor_heading` together to have the section written, or none to only reserve the id."
-                },
-                "entry_id": {
-                    "type": "string",
-                    "description": "update_entry: the id of the entry to patch (e.g. 'T-7'), or the `key` of a row with no `id`. An unknown one is refused with the list that exists, never a silent no-op."
-                },
-                "fields": {
-                    "type": "object",
-                    "description": "update_entry: JSON Merge Patch of that one entry (null deletes a key); other entries are untouched. It takes `fields`, not append_entry's `entry`. `id` cannot change here."
+                    "description": "append_entry: refused. Codescout writes no augmentation params; omit it. A prose ledger (entries live as body sections) takes `title`, `body` and `anchor_heading` together to have the section written, or none to only reserve the id."
                 },
                 "from": {
                     "type": "string",
@@ -1556,7 +1548,8 @@ pub(crate) mod tests {
             "doc",
             &Artifact.input_schema(),
             &probe_spec(),
-            100,
+            // Read 97 on 2026-11-26: `update_entry` takes no labelled key (it only refuses).
+            97,
             // Pinned from `sweep`'s own `unlabelled`, read 2026-10-05: nothing is skipped for want
             // of a label here, so a key that loses its `<action>:` prefix reds this call.
             &[],
@@ -1798,9 +1791,6 @@ pub(crate) mod tests {
             }
             "update_entry" => {
                 m.insert("id".into(), json!(PROBE_NO_SUCH_ID));
-                m.insert("entry_collection".into(), json!("nope"));
-                m.insert("entry_id".into(), json!("ZZ-1"));
-                m.insert("fields".into(), json!({}));
             }
             // Must fail AFTER deserialisation, like every arm here: the id resolves to
             // nothing, so `rekey_prefix` reaches its unknown-artifact path rather than a

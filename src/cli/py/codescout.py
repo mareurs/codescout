@@ -724,11 +724,11 @@ class _Doc:
         return call("doc", action="state_at", **args)
 
     def append_entry(self, **args):
-        """Append the next PREFIX-N entry to a tracker, assigning its id atomically."""
+        """Append the next PREFIX-N section to a prose ledger, assigning its id atomically."""
         return call("doc", action="append_entry", **args)
 
     def update_entry(self, **args):
-        """Patch one entry row of a tracker in place."""
+        """Refused: codescout does not write augmentation params. Records live in a box."""
         return call("doc", action="update_entry", **args)
 
     def rekey_prefix(self, **args):
@@ -744,7 +744,7 @@ class _Doc:
         return call("doc", action="event_list", **args)
 
     def augment(self, **args):
-        """Attach or replace a document's augmentation (prompt and params)."""
+        """Attach or replace a document's augmentation (prompt, schema, template; params are refused)."""
         return call("doc", action="augment", **args)
 
     def gather(self, **args):

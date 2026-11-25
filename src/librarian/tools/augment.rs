@@ -121,16 +121,19 @@ fn sidecar_write_through(
 
 /// The refusal of a replace (`merge=false`) without a prompt.
 fn prompt_required() -> anyhow::Error {
-    LibrarianRecoverableError::new("prompt is required (set merge=true to patch params only)")
+    LibrarianRecoverableError::new("prompt is required on a replace (merge=false); pass merge=true to patch the prompt, params_schema or render_template only")
 }
 
-/// The refusal of a replace whose `params_schema` the empty params (`{}`) violate; nothing to check
-/// without a schema. Needs no row.
-fn validate_initial_params(schema: Option<&Value>) -> Result<()> {
+/// The refusal of a replace whose `params_schema` the params the row carries (`{}` for a new row)
+/// violate; nothing to check without a schema. Needs no row.
+fn validate_initial_params(schema: Option<&Value>, params: Option<&str>) -> Result<()> {
     let Some(schema) = schema else {
         return Ok(());
     };
-    crate::librarian::tools::schema_validate::validate(schema, &json!({})).map_err(|e| {
+    let current: Value = params
+        .and_then(|p| serde_json::from_str(p).ok())
+        .unwrap_or_else(|| json!({}));
+    crate::librarian::tools::schema_validate::validate(schema, &current).map_err(|e| {
         LibrarianRecoverableError::new(format!("initial params violate params_schema: {e}"))
     })
 }
@@ -151,7 +154,13 @@ fn create_or_replace_augmentation(ctx: &ToolContext, a: Args) -> Result<Value> {
         )));
     }
 
-    validate_initial_params(a.params_schema.as_ref())?;
+    // A replace speaks for the shape fields only: the params and `entry_collection` the row
+    // already carries are kept as they are, and none are written here.
+    let existing = augmentation::get(&cat, &a.id)?;
+    validate_initial_params(
+        a.params_schema.as_ref(),
+        existing.as_ref().map(|e| e.params.as_str()),
+    )?;
 
     let params_schema_str = a
         .params_schema
@@ -168,7 +177,9 @@ fn create_or_replace_augmentation(ctx: &ToolContext, a: Args) -> Result<Value> {
         &augmentation::AugmentationRow {
             artifact_id: a.id.clone(),
             prompt,
-            params: "{}".to_string(),
+            params: existing
+                .as_ref()
+                .map_or_else(|| "{}".to_string(), |e| e.params.clone()),
             last_refreshed_at: None,
             refresh_count: 0,
             created_at: now.clone(),
@@ -177,13 +188,14 @@ fn create_or_replace_augmentation(ctx: &ToolContext, a: Args) -> Result<Value> {
             params_schema: params_schema_str,
             append_mode: a.append_mode.unwrap_or(false),
             history_cap: a.history_cap.map(|v| v as i64),
-            entry_collection: None,
+            entry_collection: existing.and_then(|e| e.entry_collection),
             refreshed_at_commit: None,
         },
     )?;
 
     // Replace semantics: the caller speaks for the entire shape, including the fields it
-    // omitted — those reset to None by documented design. So nothing here is unauthored.
+    // omitted — those reset by documented design. The params and `entry_collection` are not
+    // among them: they are carried over, and published to the sidecar as the row holds them.
     sidecar_write_through(
         ctx,
         &cat,
@@ -214,7 +226,7 @@ pub(crate) fn preflight(args: &Value) -> Result<()> {
     parse_args(args.clone()).map(|_| ())
 }
 
-/// `doc(action="augment", id=…, augment={prompt, params, …})` dispatches here via
+/// `doc(action="augment", id=…, augment={prompt, …})` dispatches here via
 /// `artifact.rs`'s `flatten_augment_args`, which lifts the nested `augment` object
 /// and carries `id`/`merge` into it — so this function still reads a flat `Args`.
 pub(crate) async fn call(ctx: &ToolContext, args: Value) -> Result<Value> {
@@ -281,7 +293,7 @@ async fn call_derived(
         if a.prompt.is_none() {
             return Err(prompt_required());
         }
-        validate_initial_params(a.params_schema.as_ref())?;
+        validate_initial_params(a.params_schema.as_ref(), None)?;
     }
     let facts = OldRowFacts::read(ctx, &target.abs_path, &target.rel_path, "repo")?;
     let id = {
