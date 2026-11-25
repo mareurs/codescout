@@ -19,7 +19,7 @@ The removed text is verbatim from commit `4f444dd51`
   `MAX_DECLARED_SECTION_BYTES` (2,500 B). `Reference` and `Filter Syntax` were 14 B and 71 B
   under the cap on 2026-11-11, so neither can grow. `librarian-runtime.md` declares none.
 - **Pinned strings.** `Every artifact is a markdown file with YAML frontmatter`,
-  `don't hand-maintain the table`, `Avoid this anti-pattern`,
+  `keeps its records in a box`, `Avoid this anti-pattern`,
   `**Refresh cycle** (run by the agent, not automatic)`, and the staging paragraph that starts
   `**Stage both halves: `git add -- <old> <new>`` (it must stay under 2,000 B and contain
   `column 1`, `similarit` and `stale`). `librarian-runtime` must still contain
