@@ -326,9 +326,10 @@ pub(super) fn check_destinations(
     plan_attach(root, collection_dir, entry_key, sources, hidden).map(|_| ())
 }
 
-/// Whether HEAD holds the repo-relative `rel` (the index does not count: a staged file is not
-/// committed). Where git cannot answer (no repository, no git) it is taken as held: the file is
-/// then left alone, as it was before git was asked. A repository with no commit holds nothing.
+/// Whether HEAD holds the repo-relative `rel` with the bytes of the working copy (the index does not
+/// count: a staged file is not committed, and a modified one is not unchanged). Where git cannot
+/// answer (no repository, no git) it is taken as held: the file is then left alone, as it was before
+/// git was asked. A repository with no commit holds nothing.
 fn git_tracks(root: &Path, rel: &str) -> bool {
     let in_repo = super::batch::git(root)
         .args(["rev-parse", "--git-dir"])
@@ -337,10 +338,17 @@ fn git_tracks(root: &Path, rel: &str) -> bool {
     if !in_repo {
         return true;
     }
-    super::batch::git(root)
+    let in_head = super::batch::git(root)
         .args(["cat-file", "-e", &format!("HEAD:./{rel}")])
         .output()
-        .map_or(true, |o| o.status.success())
+        .map_or(true, |o| o.status.success());
+    // `diff --quiet` exits 1 when the working copy differs from HEAD (staged or not).
+    in_head
+        && super::batch::git(root)
+            .args(["diff", "--quiet", "HEAD", "--", rel])
+            .env("GIT_LITERAL_PATHSPECS", "1")
+            .output()
+            .map_or(true, |o| o.status.code() != Some(1))
 }
 
 /// Where each of `sources` goes, read-only: the destination of every file (one per name) and
@@ -1900,6 +1908,10 @@ mod tests {
                 "user.name=t",
                 "-c",
                 "user.email=t@t",
+                "-c",
+                "commit.gpgsign=false",
+                "-c",
+                "core.hooksPath=/dev/null",
                 "commit",
                 "-q",
                 "-m",
@@ -1923,6 +1935,27 @@ mod tests {
         commit_in(root.path());
         let committed = attach(root.path(), DIR, "e", &paths, false).unwrap();
         assert!(committed[0].unchanged, "committed: {committed:?}");
+    }
+
+    // A file HEAD holds but whose working copy was changed by hand (here to the bytes of the source)
+    // is modified, not unchanged: its commit line must come back, staged or not.
+    #[test]
+    fn attach_of_a_modified_tracked_file_is_not_unchanged() {
+        let (_s, src_a) = sources(&[("a.pdf", "A")]);
+        let (_s2, src_b) = sources(&[("a.pdf", "B")]);
+        let root = tempfile::tempdir().unwrap();
+        git_in(root.path(), &["init", "-q", "."]);
+        let pa = check_sources(root.path(), &src_a).unwrap();
+        let pb = check_sources(root.path(), &src_b).unwrap();
+        let first = attach(root.path(), DIR, "e", &pa, false).unwrap();
+        git_in(root.path(), &["add", "--", &first[0].rel]);
+        commit_in(root.path());
+        std::fs::write(root.path().join(&first[0].rel), "B").unwrap();
+        let modified = attach(root.path(), DIR, "e", &pb, false).unwrap();
+        assert!(!modified[0].unchanged, "modified: {modified:?}");
+        git_in(root.path(), &["add", "--", &first[0].rel]);
+        let staged = attach(root.path(), DIR, "e", &pb, false).unwrap();
+        assert!(!staged[0].unchanged, "staged modification: {staged:?}");
     }
 
     // bug 2026-11-25-add-attach-labels-an-untracked-unchanged-file-committed: `unchanged` says
