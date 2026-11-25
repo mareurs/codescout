@@ -104,7 +104,7 @@ System SwapFree increased to 9,426,084 KiB by the final sample, but that global 
 
 ### Duplicate / related-record check
 
-- Existing linked-worktree startup-cost bug [[47e51f455165c4ed]] concerns cold-start latency and per-worktree initialization cost, not deleted-root invalidation.
+- Existing linked-worktree startup-cost bug [[2026-11-22-the-language-server-a-linked-worktree-gets-answers-its-first]] concerns cold-start latency and per-worktree initialization cost, not deleted-root invalidation.
 - Existing [[34af2515a4681274]] concerns live MCP sessions retaining their servers. Here the concrete retained resource is an LSP for a root that no longer exists.
 - Existing [[34d91e20a6896e28]] concerns external harness inventory metadata; it is not this LSP lifecycle observation.
 - Searches over catalog titles for idle eviction, deleted worktrees, LSP clients and memory leaks did not surface an equivalent report. Semantic results were capped and are not claimed to be an exhaustive corpus audit.
