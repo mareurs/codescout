@@ -19,4 +19,6 @@ status_since: 2026-11-25
 
 **Depends on:** the `rank`/`sink`/`hints` keys shipping (spec `docs/superpowers/specs/2026-11-26-box-list-ranks-what-to-work-design.md`).
 
+**Related:** [[2026-11-22-a-skill-for-box-design-and-onboarding]] chooses kinds, fields and statuses for a new box; the ranking may become one question of that skill instead of a skill of its own.
+
 **When:** after that ships and one more box besides bugs uses it.
