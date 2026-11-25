@@ -11,7 +11,7 @@ source: docs/superpowers/plans/2026-11-24-s2-anchored-entries-at-the-call.md; fi
 status_since: 2026-11-24
 ---
 
-**What is open.** The ADR `2026-11-23-repo-memories-live-in-boxes-only-with-an-entry-cap-a` is `proposed`, and S2 decides it. S2 is built (commits `e469a3cd1`, `9d0fd2b61`, `5d471e3cb`, `a3fe99e40`) and live since the restart of 2026-11-24 15:36 EET (binary built 15:36, `/mcp` after it; checked with a `read_file` of `src/server.rs`, which carried the block). Day 0 is that restart: rule on or after 2026-12-01 15:36 EET, and keep one binary until then (a rebuild splits the window; `s2_live_measure.py` counts clean binaries only). If S2 fails its rule, S3 to S5 are dropped.
+**What is open.** The ADR `2026-11-23-repo-memories-live-in-boxes-only-with-an-entry-cap-a` is `proposed`, and S2 decides it. S2 is built (commits `e469a3cd1`, `9d0fd2b61`, `5d471e3cb`, `a3fe99e40`) and delivers on any binary that has the engine: each Claude session runs its own server and binary, and a session in a linked worktree reads that worktree's own box files. Day 0 is the first counted delivery (2026-11-24; the script prints the window and says UNDER 7 days until it is long enough). `s2_live_measure.py` counts dirty builds (the shared checkout always holds a peer's uncommitted files; leaving them out counted 8 deliveries in 0.7 days) and judges each row against the entries of its own root; `--clean-only` gives the strict view. A rebuild does not split the window. First look, 0.7 days: 10 deliveries, 2 of 8 pairs reached, (a) 1 of 5 combinations: too thin to read. If S2 fails its rule, S3 to S5 are dropped.
 
 **Where it came from.** The S2 amendment of 2026-11-24 in the ADR replaced the old pass rule, which could not fail.
 
