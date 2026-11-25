@@ -334,13 +334,15 @@ pub(super) fn refuse_ignored(
     if out.status.code() != Some(0) {
         return Ok(());
     }
-    // `-v -z`: source, line number, pattern and path, each ended by a NUL.
+    // `-v -z`: source, line number, pattern and path, each ended by a NUL. `-v` also prints a path
+    // whose last matching rule is a `!` negation, which git does not ignore.
     let text = String::from_utf8_lossy(&out.stdout);
     let fields: Vec<&str> = text.split('\0').collect();
     let named: Vec<String> = fields
         .as_chunks::<4>()
         .0
         .iter()
+        .filter(|[_, _, pattern, _]| !pattern.starts_with('!'))
         .map(|[source, line, pattern, path]| format!("{path} ({source}:{line}:{pattern})"))
         .collect();
     if named.is_empty() {
@@ -1668,5 +1670,18 @@ mod tests {
         assert_eq!(move_entry_files(root, FROM, "k", TO, "n").unwrap().len(), 2);
         assert_eq!(files_below(&root.join(TO)), [".hidden/n/b", "files/n/a.py"]);
         assert_eq!(files_below(&root.join(FROM)), Vec::<String>::new());
+    }
+
+    // mutation: count a `!` row of `git check-ignore -v` as an ignoring rule.
+    #[test]
+    fn refuse_ignored_passes_a_path_a_negated_rule_unignores() {
+        let d = repo();
+        std::fs::write(d.path().join(".gitignore"), "*.log\n!keep.log\n").unwrap();
+        let dest = |name: &str| format!("{DIR}/files/k/{name}");
+        assert!(refuse_ignored(d.path(), &[dest("keep.log")], "i", "n").is_ok());
+        let r =
+            refuse_ignored(d.path(), &[dest("keep.log"), dest("other.log")], "i", "n").unwrap_err();
+        assert!(r.reason.contains("other.log (.gitignore:1:*.log)"), "{r:?}");
+        assert!(!r.reason.contains("keep.log"), "{r:?}");
     }
 }

@@ -2451,6 +2451,30 @@ mod tests {
             .any(|a| a == "create" || a == "update"));
     }
 
+    // mutation: count a `!` row of `git check-ignore -v` as an ignoring rule.
+    #[tokio::test]
+    async fn promote_moves_a_file_a_negated_rule_unignores_and_refuses_the_ignored_one() {
+        for (name, code) in [("keep.log", 0), ("other.log", 2)] {
+            let r = boxes();
+            r.write(&format!("{T_DIR}/.gitignore"), "*.log\n!keep.log\n");
+            with_files(&r, &[name], &[]);
+            let door = PromoteDoor::new(&r);
+            let out = run(&door, "s", &["cache", "--to", "t"], "", false).await;
+            assert_eq!(out.code, code, "{name}: {out:?}");
+            let moved = r
+                .path()
+                .join(format!("{T_DIR}/files/{NEW_KEY}/{name}"))
+                .is_file();
+            assert_eq!(moved, code == 0, "{name}: {out:?}");
+            if code == 2 {
+                assert!(
+                    out.stdout.contains(&format!("{T_DIR}/.gitignore:1:*.log")),
+                    "{out:?}"
+                );
+            }
+        }
+    }
+
     #[tokio::test]
     async fn promote_onto_a_folder_with_other_bytes_moves_no_file_and_names_the_way_on() {
         let r = boxes();

@@ -3591,6 +3591,62 @@ mod tests {
         );
     }
 
+    // mutation: count a `!` row of `git check-ignore -v` as an ignoring rule.
+    #[tokio::test]
+    async fn add_attaches_a_file_a_negated_rule_unignores_and_refuses_the_ignored_one() {
+        let r = box_k(&["finding"], true);
+        no_global_excludes(&r);
+        r.write(".gitignore", "*.log\n!keep.log\n");
+        committed(&r);
+        let door = FakeDoor::new(&r);
+        let (_d, keep) = outside_file("keep.log", "log");
+        let (out, notes) = add_through(
+            &door,
+            &[
+                "--title",
+                "Cache policy",
+                "--text",
+                "body",
+                "-",
+                "--attach",
+                &keep,
+            ],
+            "b\n",
+            false,
+        )
+        .await;
+        assert_eq!(out.code, 0, "{out:?} {notes}");
+        assert!(
+            r.path()
+                .join(k_file("files", CACHE_KEY, "keep.log"))
+                .is_file(),
+            "{}",
+            out.stdout
+        );
+        let (_e, other) = outside_file("other.log", "log");
+        let (out, notes) = add_through(
+            &door,
+            &[
+                "--title",
+                "Other policy",
+                "--text",
+                "body",
+                "-",
+                "--attach",
+                &other,
+            ],
+            "b\n",
+            false,
+        )
+        .await;
+        assert_eq!(out.code, 2, "{out:?} {notes}");
+        assert!(
+            out.stdout.contains("other.log") && out.stdout.contains(".gitignore:1:*.log"),
+            "{}",
+            out.stdout
+        );
+    }
+
     // mutation: the refusal of an add after `prepare_hidden` appended the line says nothing of it.
     #[tokio::test]
     async fn add_refused_after_the_gitignore_line_was_added_names_the_line_and_its_commit() {

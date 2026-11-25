@@ -2601,6 +2601,30 @@ mod tests {
             .is_file());
     }
 
+    // mutation: count a `!` row of `git check-ignore -v` as an ignoring rule.
+    #[tokio::test]
+    async fn edit_attaches_a_file_a_negated_rule_unignores_and_refuses_the_ignored_one() {
+        let r = box_with_cache(GOAL_AND_NOW);
+        no_global_excludes(&r);
+        std::fs::write(r.path().join(".gitignore"), "*.log\n!keep.log\n").unwrap();
+        let door = FakeDoor::new(&r);
+        let (_d, keep) = outside_file("keep.log", "log");
+        let out = rewrite_through(&door, "edit", &["cache", "--attach", &keep], "", false).await;
+        assert_eq!(out.code, 0, "{out:?}");
+        assert!(r
+            .path()
+            .join(k_file("files", CACHE_KEY, "keep.log"))
+            .is_file());
+        let (_e, other) = outside_file("other.log", "log");
+        let out = rewrite_through(&door, "edit", &["cache", "--attach", &other], "", false).await;
+        assert_eq!(out.code, 2, "{out:?}");
+        assert!(
+            out.stdout.contains("other.log") && out.stdout.contains(".gitignore:1:*.log"),
+            "{}",
+            out.stdout
+        );
+    }
+
     // mutation: a copy that fails after the change says nothing, or exits 0.
     #[cfg(unix)]
     #[tokio::test]
