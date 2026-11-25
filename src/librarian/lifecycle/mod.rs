@@ -14,6 +14,7 @@ pub mod layout;
 pub mod listing;
 pub mod log;
 pub mod naming;
+pub mod ranking;
 pub mod relations;
 pub mod relayout;
 pub mod scan;
