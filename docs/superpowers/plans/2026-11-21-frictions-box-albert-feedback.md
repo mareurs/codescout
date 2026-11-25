@@ -27,7 +27,7 @@ topic: frictions box
 - A verb writes only through `codescout.doc.*`: no `open` for writing, no `subprocess`, no `shutil` (`tests/test_box_verbs_write_only_through_the_door.py` scans every `*.py` under `.codescout/scripts/`).
 - A file under `docs/trackers/` changes through `codescout call doc` (or `codescout.doc.*` in a `codescout py` script), never by a direct write. Put the JSON in single quotes and a body after `--text <field> -` with a quoted heredoc delimiter.
 - The shared checkout holds many unrelated modified files (measured 2026-11-21 with `git status --short`). Commit each task by pathspec, in separate `git add`, `git diff --cached` and `git commit -- <paths>` calls (`docs/conventions/shared-checkout-commit-sequence.md`).
-- Received batch material under `docs/trackers/albert-feedback/` is not edited. Ledger entries under `docs/boxes/quality/albert-feedback/` may be.
+- Received batch material under `docs/trackers/albert-feedback/` is not edited. Ledger entries under `docs/trackers/ledgers/albert-feedback/` may be.
 - Bug `84b8087754e20965` stays unarchived: the design cites its id.
 
 ## Review Focus
@@ -46,13 +46,13 @@ topic: frictions box
 - Test: `tests/test_box_albert_feedback_file.py`
 
 **Interfaces:**
-- Consumes: `candidates(title: str) -> list[tuple[int, str, str]]` (unchanged) and `FRICTIONS_DIR = "docs/boxes/quality/frictions/"`.
+- Consumes: `candidates(title: str) -> list[tuple[int, str, str]]` (unchanged) and `FRICTIONS_DIR = "docs/trackers/ledgers/frictions/"`.
 - Produces: `OLD_FRICTIONS_DIR` no longer exists; `NOT_ENTRIES == {"readme.md"}`.
 
 - [ ] **Step 1: Write the failing tests** in `tests/test_box_albert_feedback_file.py`:
   - Replace `test_a_friction_still_in_the_old_folder_is_a_candidate` with `test_an_evidence_file_in_the_old_folder_is_not_a_candidate`. It sets `world.friction_rows = [row("Evidence — edit tool drops the final newline", path="docs/trackers/frictions/edit-newline.md", rid="f")]`, runs `good()`, and asserts the output is the key line followed by `candidates: none` (the shape of the neighbouring tests).
   - Delete `test_the_old_ledger_and_its_statistics_are_not_candidates`. The ledger `frictions.md` is gone and the old folder is no longer searched, so the test above covers `statistics.md` too.
-  - Add to `test_the_search_asks_for_open_bugs_and_the_frictions_without_a_semantic_filter` the assertion `assert not any("docs/trackers/frictions/" in json.dumps(f) for f in world.finds)`. The string `docs/boxes/quality/frictions/` does not contain it.
+  - Add to `test_the_search_asks_for_open_bugs_and_the_frictions_without_a_semantic_filter` the assertion `assert not any("docs/trackers/frictions/" in json.dumps(f) for f in world.finds)`. The string `docs/trackers/ledgers/frictions/` does not contain it.
 - [ ] **Step 2: Run them.** `python3 -m pytest tests/test_box_albert_feedback_file.py -q` → 2 failed (the new evidence test and the extended search test).
 - [ ] **Step 3: Implement.** In `file.py` delete `OLD_FRICTIONS_DIR` and its comment, shorten the `NOT_ENTRIES` comment to say that a collection readme is no entry, set `NOT_ENTRIES = {"readme.md"}`, and make the `frictions` comprehension in `candidates` search `FRICTIONS_DIR` alone.
 - [ ] **Step 4: Run the tests.** `python3 -m pytest tests/test_box_albert_feedback_file.py tests/test_box_verbs_write_only_through_the_door.py -q` → all passed.
@@ -75,13 +75,13 @@ topic: frictions box
 
 - [ ] **Step 1: Write the failing tests** in `tests/test_box_albert_feedback_ledger.py`. They read the files as text (no YAML library), as `tests/test_box_frictions_schema.py` of plan A does:
   - `test_the_ledger_rules_cite_a_friction_by_key`: the readme of the ledger holds no `docs/trackers/frictions/` and holds `[[`.
-  - `test_no_known_entry_cites_the_old_friction_folder`: for every `*.md` in `docs/boxes/quality/albert-feedback/` whose frontmatter has `status: known`, the text holds no `docs/trackers/frictions/`.
-  - `test_a_friction_key_cited_by_a_known_entry_exists`: every `[[2026-…]]` token in a `known` entry has a file `docs/boxes/quality/frictions/<key>.md`.
+  - `test_no_known_entry_cites_the_old_friction_folder`: for every `*.md` in `docs/trackers/ledgers/albert-feedback/` whose frontmatter has `status: known`, the text holds no `docs/trackers/frictions/`.
+  - `test_a_friction_key_cited_by_a_known_entry_exists`: every `[[2026-…]]` token in a `known` entry has a file `docs/trackers/ledgers/frictions/<key>.md`.
 - [ ] **Step 2: Run them.** `python3 -m pytest tests/test_box_albert_feedback_ledger.py -q` → the first two fail; the third passes (no known entry cites a key yet).
 - [ ] **Step 3: Edit the readme** with one `codescout call doc` update using `body_edits` (read `codescout call doc '{"action":"get","id":"…","full":true}'` first to copy the exact lines). In the three places, say that a friction is cited as `[[<entry key>]]` and that a bug is still cited by its `docs/issues/...` path.
-- [ ] **Step 4: Edit the two `known` entries that cite the old folder.** The `**Known?**` paragraph of the language-server entry cites two evidence files. Replace `docs/trackers/frictions/symbols-zero-matches-hides-a-failed-language-server.md` with `[[2026-11-10-symbols-answers-0-matches-as-success-when-the-language]]` (FR-5) and `docs/trackers/frictions/references-zero-warning-blames-a-warming-index.md` with `[[2026-11-10-references-blames-a-warming-index-when-the-name-only-matches]]` (FR-1). Before each replacement, read the target entry's `**Detail:**` line and check that it links the evidence file you replace; if it does not, find the right entry with `grep` for the evidence file name in `docs/boxes/quality/frictions/` (`extra` is not filterable through `find`), and report the mismatch. Keep the other two citations of the paragraph (the archived issue and the cluster) as they are. In the semantic-search-limit entry, replace `docs/trackers/frictions/semantic-search-is-almost-unused.md` (its "Related friction") with `[[2026-11-10-semantic-search-is-almost-unused]]`, after the same `**Detail:**` check. Entry bodies have no headings, so each edit is a `body_edits` item with `heading` set to `"^"` and `action` set to `"edit"`.
+- [ ] **Step 4: Edit the two `known` entries that cite the old folder.** The `**Known?**` paragraph of the language-server entry cites two evidence files. Replace `docs/trackers/frictions/symbols-zero-matches-hides-a-failed-language-server.md` with `[[2026-11-10-symbols-answers-0-matches-as-success-when-the-language]]` (FR-5) and `docs/trackers/frictions/references-zero-warning-blames-a-warming-index.md` with `[[2026-11-10-references-blames-a-warming-index-when-the-name-only-matches]]` (FR-1). Before each replacement, read the target entry's `**Detail:**` line and check that it links the evidence file you replace; if it does not, find the right entry with `grep` for the evidence file name in `docs/trackers/ledgers/frictions/` (`extra` is not filterable through `find`), and report the mismatch. Keep the other two citations of the paragraph (the archived issue and the cluster) as they are. In the semantic-search-limit entry, replace `docs/trackers/frictions/semantic-search-is-almost-unused.md` (its "Related friction") with `[[2026-11-10-semantic-search-is-almost-unused]]`, after the same `**Detail:**` check. Entry bodies have no headings, so each edit is a `body_edits` item with `heading` set to `"^"` and `action` set to `"edit"`.
 - [ ] **Step 5: Check the keys resolve.** `codescout call doc '{"action":"get","id":"[[2026-11-10-symbols-answers-0-matches-as-success-when-the-language]]"}'` and the same for the second key. Both must return `"kind": "entry"`.
-- [ ] **Step 6: Run the tests.** `python3 -m pytest tests/test_box_albert_feedback_ledger.py tests/test_box_albert_feedback_file.py -q` → all passed. Then `git status --short docs/boxes/quality/albert-feedback` must list only the readme and the two entries of Step 4.
+- [ ] **Step 6: Run the tests.** `python3 -m pytest tests/test_box_albert_feedback_ledger.py tests/test_box_albert_feedback_file.py -q` → all passed. Then `git status --short docs/trackers/ledgers/albert-feedback` must list only the readme and the two entries of Step 4.
 - [ ] **Step 7: Commit** the readme, the two entries and the test by pathspec: `docs(albert-feedback): a known entry cites a friction by its entry key`.
 
 ---

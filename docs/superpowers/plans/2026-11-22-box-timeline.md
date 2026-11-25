@@ -344,7 +344,7 @@ Usage lines (copy into `CORE`):
 Text shape (one decision per line, then the reasons indented):
 
 ```text
-decisions: residuals (docs/boxes/runtime/residuals): 4 in force, 1 suspect, 0 hidden (superseded or dropped)
+decisions: residuals (docs/trackers/streams/residuals): 4 in force, 1 suspect, 0 hidden (superseded or dropped)
 - [[2026-11-21-a-linked-worktree-gates-once-at-integration-no-baseline-of]] open, unanchored: A linked worktree gates once…
 - [[x]] done, suspect: …
     anchor src/cli/boxes/open.rs#open_box changed

@@ -13,7 +13,7 @@ status_since: 2026-11-23
 
 **Symptom:** none visible so far: `codescout box bugs close <entry> fixed` accepted a bare pair and printed no advisory (2026-11-23), and `codescout box bugs check` printed nothing for it. Whether anything downstream refuses or stays silent is not verified (see Resume).
 
-**Reproduction:** `grep -l '^- \*\*SHA:\*\* [^`]' docs/boxes/quality/bugs/*.md` lists 13 entries; `grep -l '^- \*\*SHA:\*\* `' ...` lists 18; 31 entries hold a SHA bullet (counted 2026-11-23 at `46fb958d3`).
+**Reproduction:** `grep -l '^- \*\*SHA:\*\* [^`]' docs/trackers/ledgers/bugs/*.md` lists 13 entries; `grep -l '^- \*\*SHA:\*\* `' ...` lists 18; 31 entries hold a SHA bullet (counted 2026-11-23 at `46fb958d3`).
 
 **Root cause:** two sources say different things. `docs/boxes/quality/bugs/readme.md:64` shows `- **SHA:** <sha> (<branch>)` and `- **patch-id:** <id>` as a template and does not say that the values go in backticks. `structured_fix_pointers` reads `backticked(rest)` for both values (read, not run; its tests use backticked values only). `codescout box bugs provenance` writes backticks, as the parser reads them. A bare pair gives the parser no pointer.
 

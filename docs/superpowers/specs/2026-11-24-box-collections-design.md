@@ -48,7 +48,7 @@ The operator's three reasons for the chosen layout (approach B below):
 - **Citations of the old paths:** 2166 lines in 454 files of codescout (88 files in `src/`, 207 in
   `docs/` outside `docs/trackers`), and 84 lines in 42 files of claude-plugins.
 - **Collections cited by key:** 23 citations in 13 files of codescout (15 `[[runtime]]`, 8
-  `[[knowledge-horizon]]`). `src/cli/boxes/root.rs:229` tells agents to write `**Grown from:** [[<key>]]`.
+  `[[horizon]]`). `src/cli/boxes/root.rs:229` tells agents to write `**Grown from:** [[<key>]]`.
 
 ## Goals
 
@@ -87,7 +87,7 @@ The operator's three reasons for the chosen layout (approach B below):
 - A migration that leaves a dead path citation that its dry run did not report.
 - A plugin hook that stops working in silence because a path changed. Two are measured:
   `codescout-companion/hooks/subagent-guidance.mjs:47` (`existsSync` on
-  `docs/boxes/quality/bugs/readme.md`) and `codescout-companion/hooks/hot-view.mjs:7,29`
+  `docs/trackers/ledgers/bugs/readme.md`) and `codescout-companion/hooks/hot-view.mjs:7,29`
   (`LIFECYCLE_DIRS = ['ledgers', 'streams', 'temp']`, joined under `docs/trackers`; it fails open, so
   the SessionStart hot view goes empty).
 - An agent who must learn a second way to file an entry.
@@ -244,8 +244,8 @@ docs/boxes/
   `runtime-residuals`. The open view prints both. The address never enters the citation grammar.
 - **Entries keep flat, dated keys, unique in the repository.** Every `[[entry-key]]` citation stays
   valid.
-- **The 23 collection citations** (`[[runtime]]`, `[[knowledge-horizon]]`): `migrate` rewrites each old
-  collection key to the new readme key (`[[knowledge-horizon]]` becomes `[[knowledge-horizon]]`); a citation
+- **The 23 collection citations** (`[[runtime]]`, `[[horizon]]`): `migrate` rewrites each old
+  collection key to the new readme key (`[[horizon]]` becomes `[[knowledge-horizon]]`); a citation
   of a key that is now a box key (`[[runtime]]`) is left, because it resolves to the box readme.
   `root.rs` stops telling agents to write `**Grown from:** [[<key>]]` with a collection key and
   names the readme key instead.
@@ -479,7 +479,7 @@ places that walk the old folders, and the risk is in the migration of citations.
 ## Part 2 (claude-plugins, a separate plan)
 
 After this lands, apart from the two hooks of the release order: run `codescout box migrate` there;
-fix `BUGS_BOX_DIR` in `.codescout/box/scripts/quality/frictions/note.py:57`; change the
+fix `BUGS_BOX_DIR` in `.codescout/box/scripts/frictions/note.py:57`; change the
 `migrating-trackers` skill for the new `codescout trackers` mapping; update the hook tests and the 4
 reconnaissance-eval scenarios that hold old paths.
 

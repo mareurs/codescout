@@ -163,7 +163,7 @@ Failure modes the spec implies and no task states first. Each has its test in th
 ### Task 4: Measure, gate, close the bookkeeping
 
 **Files:**
-- Modify: `docs/boxes/knowledge/horizon/` (the decision entry, by `doc(update)`), `docs/boxes/runtime/residuals/` (the finding about the door)
+- Modify: `docs/trackers/ledgers/horizon/` (the decision entry, by `doc(update)`), `docs/trackers/streams/residuals/` (the finding about the door)
 - No code.
 
 - [ ] **Step 1: Measure the cost.** Build the branch in release (`scripts/with-slot.sh cargo build --release --bin codescout`; the script prints the leased target path). Run ten `codescout call doc '{"action":"get","id":"[[knowledge-horizon]]"}'` with the installed binary and ten with the new one, alternating, on the same project. Report the medians. Pass when the limit of R7 holds (the ratio limit, the lock-holder bound and identical answers). The first measurement against the former 15 ms limit failed and led to R10 to R13; the measurements of the lean write are in `docs/research/2026-11-19-door-usage-measurement-2-where-the-cost-goes.md` and `...-measurement-3-the-lean-write-and-the-bounded-log.md` and in the residuals entries named in R7. If a measurement fails, report the number and stop: the fix is a design decision (a different write, a deferred write), not a tuning.

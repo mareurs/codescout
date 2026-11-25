@@ -31,7 +31,7 @@
 1. A folder under `docs/boxes/` whose name is not a plain name (`Bad_Name`, `.hidden`) → a placement problem that `check` reports; no panic, no silent skip. Test in Task 3.
 2. Two boxes each hold `inbox`, and an agent runs `codescout box inbox add ...` → refusal listing `quality/inbox` and `runtime/inbox`, nothing written. Test in Task 5.
 3. A path citation that is a prefix of a longer name (`docs/trackers/ledgers/bugs-old/x.md`, `docs/trackers/ledgers/bugsy`) or sits in a fenced code block → only exact folder-boundary matches are rewritten; fenced blocks are rewritten too (they are citations an agent copies). Test in Task 9.
-4. A late branch adds `docs/boxes/quality/bugs/2026-12-01-x.md` after the migration commit → a second `migrate --apply` moves it into `docs/boxes/quality/bugs/` and rewrites its citations; a third run says nothing is left. Test in Task 10.
+4. A late branch adds `docs/trackers/ledgers/bugs/2026-12-01-x.md` after the migration commit → a second `migrate --apply` moves it into `docs/boxes/quality/bugs/` and rewrites its citations; a third run says nothing is left. Test in Task 10.
 5. A verb calls `codescout.box.add(...)`, which re-enters the CLI with `$CODESCOUT_BOX_KEY` = `quality/bugs` → the CLI accepts the address as a key. Test in Task 5.
 
 ---
@@ -141,7 +141,7 @@ The path layout is still the old one in this task; readmes gain `lifetime`.
   - `scan::list_paths` pathspec becomes `BOXES_DIR`; `is_tracker_file` tests the `docs/boxes/` prefix.
 
 - [ ] **Step 1: Write failing tests**
-  - `layout.rs` `readmes_and_entries_under_docs_boxes`: `place("docs/boxes/quality/bugs/readme.md")` → `CollectionReadme`, address `quality/bugs`, dir `docs/boxes/quality/bugs`; `place("docs/boxes/quality/bugs/2026-11-24-x.md")` → `Entry`; `place("docs/boxes/quality/readme.md")` → `None`; `place("docs/boxes/quality/bugs/readme.md")` → `None`.
+  - `layout.rs` `readmes_and_entries_under_docs_boxes`: `place("docs/boxes/quality/bugs/readme.md")` → `CollectionReadme`, address `quality/bugs`, dir `docs/boxes/quality/bugs`; `place("docs/boxes/quality/bugs/2026-11-24-x.md")` → `Entry`; `place("docs/boxes/quality/readme.md")` → `None`; `place("docs/trackers/ledgers/bugs/readme.md")` → `None`.
   - `misplaced_files_under_docs_boxes_are_errors`: `docs/boxes/loose.md`, `docs/boxes/quality/loose.md`, `docs/boxes/quality/bugs/sub/x.md` → `OutsideCollection`; `docs/boxes/Bad_Name/bugs/readme.md` and `docs/boxes/quality/Bad_Name/readme.md` → `BadKey` (Review Focus 1).
   - `box_folder.rs` `a_box_readme_needs_kind_box_and_a_title` and `box_keys_and_collection_addresses_list_the_folders`.
   - `collection/tests.rs` `a_bare_name_resolves_when_one_box_holds_it` and `a_bare_name_two_boxes_hold_is_ambiguous_and_names_both` (`Ambiguous.addresses == [quality/inbox, runtime/inbox]`), `an_address_resolves_even_when_the_bare_name_is_ambiguous`.
@@ -274,7 +274,7 @@ The path layout is still the old one in this task; readmes gain `lifetime`.
 
 - [ ] **Step 1: Write failing tests**
   - `an_unmapped_collection_becomes_a_box_of_one`, `a_mapped_collection_moves_into_its_box`, `a_readme_gains_lifetime_after_title_byte_for_byte`.
-  - `rewrite_citations_respects_folder_boundaries` (Review Focus 3): `docs/boxes/quality/bugs/x.md` → rewritten; `docs/trackers/ledgers/bugs-old/x.md` and `docs/trackers/ledgers/bugsy` → untouched; a path inside a fenced block → rewritten; `[[knowledge-horizon]]` and `[[knowledge-horizon#R-2]]` → `[[knowledge-horizon]]`, `[[knowledge-horizon#R-2]]`; `horizon` outside brackets → untouched.
+  - `rewrite_citations_respects_folder_boundaries` (Review Focus 3): `docs/trackers/ledgers/bugs/x.md` → rewritten; `docs/trackers/ledgers/bugs-old/x.md` and `docs/trackers/ledgers/bugsy` → untouched; a path inside a fenced block → rewritten; `[[horizon]]` and `[[horizon#R-2]]` → `[[knowledge-horizon]]`, `[[knowledge-horizon#R-2]]`; `horizon` outside brackets → untouched.
   - `a_frontmatter_hit_is_left_for_a_hand`, `skipped_prefixes_are_listed_and_not_read`.
   - `a_late_entry_in_an_old_folder_without_readme_moves_to_the_kept_mapping` (input: `OldCollection{readme: None, files: [late entry]}`, `existing_boxes` holds `quality`) → one move, no readme, no box readme.
   - `a_second_plan_after_the_moves_is_empty`.
@@ -300,10 +300,10 @@ The path layout is still the old one in this task; readmes gain `lifetime`.
   - `--apply`: takes the write lock, refuses when a path it would write holds uncommitted changes (names them), moves each collection folder with `git mv <old> <new>` (through `move_dir` with a `git mv` closure; a folder git does not track moves with `std::fs::rename`), moves verb and state folders the same way, writes readmes, box readmes and rewrites, calls `open_fresh` when the checkout is opted in to the derived index (`derived::guard::opted_in`), and prints the `git add`/`git commit` line. It never commits.
 
 - [ ] **Step 1: Write failing tests**
-  - `migrate_dry_run_writes_nothing_and_lists_every_move` (fixture: `docs/boxes/quality/bugs`, `docs/boxes/runtime/recon`, a doc citing `docs/boxes/quality/bugs/x.md`).
+  - `migrate_dry_run_writes_nothing_and_lists_every_move` (fixture: `docs/trackers/ledgers/bugs`, `docs/trackers/streams/recon`, a doc citing `docs/trackers/ledgers/bugs/x.md`).
   - `migrate_apply_moves_with_git_mv_and_keeps_entry_counts` (after apply: `git status --porcelain` shows renames `R`, entry counts per collection equal, `codescout box check` exit 0 on each box, the citing doc points at `docs/boxes/...`).
   - `migrate_with_a_mapping_groups_collections` and `the_mapping_is_kept_for_the_next_run`.
-  - `a_late_branch_entry_is_folded_in_by_a_second_run` (Review Focus 4): after apply and commit, add `docs/boxes/quality/bugs/2026-12-01-late.md` plus a doc citing it; second `migrate --apply` moves it to the mapped collection and rewrites the citation; a third dry run prints `nothing to migrate`.
+  - `a_late_branch_entry_is_folded_in_by_a_second_run` (Review Focus 4): after apply and commit, add `docs/trackers/ledgers/bugs/2026-12-01-late.md` plus a doc citing it; second `migrate --apply` moves it to the mapped collection and rewrites the citation; a third dry run prints `nothing to migrate`.
   - `migrate_refuses_over_uncommitted_changes_it_would_write`.
 - [ ] **Step 2: Run, expect FAIL.**
 - [ ] **Step 3: Implement.**

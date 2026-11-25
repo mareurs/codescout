@@ -267,7 +267,7 @@ sketch: `lifetime: ledger`, `singleton: false`, `commit: new-entries`, `stale_af
 `codescout box new <skill-dir>/templates/recon recon --title "Reconnaissance log"`.
 
 **Migration and its risk.** A repository's existing `recon` box was made from `worklog`: a stream at
-`docs/boxes/runtime/recon/` (this repository holds one, with one entry). Its kinds and statuses
+`docs/trackers/streams/recon/` (this repository holds one, with one entry). Its kinds and statuses
 are a subset of the recon bundle's, so the entries stay valid; but a ledger lives under
 `docs/trackers/ledgers/`, so the migration **moves a folder**, and every citation of it must be
 repointed and the catalog rows grafted. The part 2 plan must find the existing move route

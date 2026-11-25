@@ -112,7 +112,7 @@ Built: one `write:` line right after the `statuses:` line, in the text form and 
 **On hold:** Step 1 below asks the semantic index, and the index lacks every entry filed since its last refresh (F-6), so the likeliest duplicates are invisible to it. The operator decides first whether layer 3 of Task B6 becomes a check by words over the folder (the change F-6 proposes). If it does, this task changes: collect the pairs by reading the folders and compare the normalised title tokens (no index, no embedder), and the two numbers become a token-overlap threshold and a related threshold, not distances.
 
 **Files:**
-- Create: `docs/boxes/knowledge/debug/<key>.md` (recipe, through `codescout box debug add`)
+- Create: `docs/trackers/ledgers/debug/<key>.md` (recipe, through `codescout box debug add`)
 - Create (scratch, not committed): the pair list for the operator
 
 **Interfaces:**
@@ -218,15 +218,15 @@ The cap on `edit` and `now`: in `rewrite_entry`, when `status` is `None` (so not
 
 **Files:**
 - Create: `docs/boxes/knowledge/laws/readme.md` (through `doc(create)`, collection mode)
-- Create: 19 entries under `docs/boxes/knowledge/laws/` (one per `##` section of `.codescout/memories/gotchas.md`)
+- Create: 19 entries under `docs/trackers/ledgers/laws/` (one per `##` section of `.codescout/memories/gotchas.md`)
 - Modify: `.codescout/memories/gotchas.md` (becomes a stub)
-- Create: `docs/boxes/knowledge/debug/<key>.md` (the measurement recipe, through `codescout box debug add`)
+- Create: `docs/trackers/ledgers/debug/<key>.md` (the measurement recipe, through `codescout box debug add`)
 
 **Interfaces:**
 - Consumes: Tasks A1, B2, B3.
 - Produces: the box `laws`; its entry keys are what S2 delivers.
 
-- [ ] **Step 1: Make the box.** `codescout call doc '{"action":"create","kind":"collection","collection":"laws","rel_path":"docs/boxes/knowledge/laws/readme.md","title":"Laws","extra":{"entry_kinds":["law","gotcha"],"statuses":{"new":"open","in-force":"deferred","superseded":"terminal","dropped":"terminal"},"initial_status":"new","key_style":"name","commit":"new-entries","hot_cap":12,"entry_cap":8192,"anchored_kinds":["law","gotcha"],"owner":"every session"}}' --text body -` with a readme body that says: what the box takes (repo-wide rules and traps that apply whatever the work stream); a new entry is `new` (hot) until someone confirms it `in-force` with a `revisit_by` date, about 90 days out; anchor each entry at the files it is about; an entry over 8192 B is split; an entry written in a linked worktree commits on that worktree's branch and is in force elsewhere after the merge (R7). If `doc(create)` refuses a key, fix the JSON from its message; do not hand-write the readme. Check: `codescout box laws` prints the contract line of Task A2.
+- [ ] **Step 1: Make the box.** `codescout call doc '{"action":"create","kind":"collection","collection":"laws","rel_path":"docs/trackers/ledgers/laws/readme.md","title":"Laws","extra":{"entry_kinds":["law","gotcha"],"statuses":{"new":"open","in-force":"deferred","superseded":"terminal","dropped":"terminal"},"initial_status":"new","key_style":"name","commit":"new-entries","hot_cap":12,"entry_cap":8192,"anchored_kinds":["law","gotcha"],"owner":"every session"}}' --text body -` with a readme body that says: what the box takes (repo-wide rules and traps that apply whatever the work stream); a new entry is `new` (hot) until someone confirms it `in-force` with a `revisit_by` date, about 90 days out; anchor each entry at the files it is about; an entry over 8192 B is split; an entry written in a linked worktree commits on that worktree's branch and is in force elsewhere after the merge (R7). If `doc(create)` refuses a key, fix the JSON from its message; do not hand-write the readme. Check: `codescout box laws` prints the contract line of Task A2.
 - [ ] **Step 2: File one entry per section.** For each of the 19 `##` sections of `gotchas.md` (`grep '^## ' .codescout/memories/gotchas.md`): `codescout box laws add --kind gotcha --status in-force --title "<heading>" --anchor <path>… --text body - '{"fields":{"revisit_by":"2027-02-21"}}'`, with each anchor a path the section names that `.codescout/memories/gotchas.anchors.toml` also lists (26 paths). A section with no such path gets no anchor. Keep the section text as it is; fix only a path that no longer exists (`git ls-files <path>`).
 - [ ] **Step 3: Stub the topic.** Replace `.codescout/memories/gotchas.md` with `memory(action="write", topic="gotchas", force=true)`: a title, one paragraph "The gotchas moved to the box `laws` on <date>: `codescout box laws` lists them, `codescout box laws show <key>` reads one, `memory(action="read", box="laws", query=…)` searches them.", and the list of the 19 keys. Repoint nothing yet (S3 does that).
 - [ ] **Step 4: Measure the pass rule of S1.** Write a recipe in the `debug` box (`codescout box debug add --kind recipe`, fields `question`, `run`, `blind_spot`) with a Python script that reuses the anchor join of `memory-architecture-session-log:F-3` and, for each anchor path of the 44 missed `(pair, gotchas)` combinations, counts the `laws` entries whose `anchors` hold that path (parse the frontmatter list; an anchor renders as `path[#symbol] sha256:…`). Pass: no path maps to more than 3 entries.

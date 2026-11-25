@@ -15,7 +15,7 @@ status_since: 2026-11-23
 **Symptom:** No refusal. On 2026-11-23, before this entry was filed, `docs/boxes/quality/bugs/` held 77 entries (78 Markdown files, the readme left out; `archive/` is empty), all with `kind: entry`. None has a `## Class fit` section, and none has a `tags:` key, so none carries a `cluster/` tag. Two entries mention `cluster/unclassified` in their body text, as prose imported from `docs/issues/` (`2026-11-22-edit-file-s-heading-grammar-was-reported-writing-to-the-main`, `2026-11-22-read-file-reportedly-returned-file-not-found-on-a-real`); they are not tags.
 
 **Reproduction:** At `82b5f6a1953b6b5ba61f7a53b91337e10615846a` (`git rev-parse HEAD`), in the main checkout:
-- `ls docs/boxes/quality/bugs/*.md | wc -l` prints 78; the readme is one of them, so there are 77 entries.
+- `ls docs/trackers/ledgers/bugs/*.md | wc -l` prints 78; the readme is one of them, so there are 77 entries.
 - `cd docs/boxes/quality/bugs && grep -h '^kind:' -- *.md | sort | uniq -c` prints `1 kind: collection` (the readme) and `77 kind: entry`.
 - `grep -l -E '^#+ *Class fit' -- *.md | wc -l` prints 0; `grep -l '^tags:' -- *.md | wc -l` prints 0; `grep -l 'cluster/' -- *.md` lists the two entries above, each with the string once in its body.
 - `codescout box bugs add` files an entry with no tag and no `## Class fit` section, and nothing refuses it (this entry is one).

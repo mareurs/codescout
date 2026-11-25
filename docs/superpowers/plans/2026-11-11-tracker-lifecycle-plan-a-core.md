@@ -62,7 +62,7 @@ tags:
   - `pub const TRACKERS_DIR: &str = "docs/trackers";`, `pub const ARCHIVE_DIR: &str = "archive";`
   - `pub enum Lifecycle { Ledger, Stream, Temp }` — `Clone, Copy, Debug, PartialEq, Eq, Hash`; `pub fn dir_name(self) -> &'static str` (`"ledgers"`, `"streams"`, `"temp"`); `pub fn from_dir(s: &str) -> Option<Lifecycle>`; `pub fn requires_exit(self) -> bool` (true for `Stream`, `Temp`).
   - `pub enum Role { CollectionReadme, Entry }`.
-  - `pub struct Placement { pub lifecycle: Lifecycle, pub collection: Key, pub collection_dir: String, pub role: Role, pub archived: bool }` — `collection_dir` is the repo-relative folder of the collection (`docs/boxes/quality/frictions` or `docs/trackers/streams/archive/x`); `archived` is true when the collection itself is under `<lifecycle>/archive/` or the entry is under an `archive/` folder below the collection.
+  - `pub struct Placement { pub lifecycle: Lifecycle, pub collection: Key, pub collection_dir: String, pub role: Role, pub archived: bool }` — `collection_dir` is the repo-relative folder of the collection (`docs/trackers/ledgers/frictions` or `docs/trackers/streams/archive/x`); `archived` is true when the collection itself is under `<lifecycle>/archive/` or the entry is under an `archive/` folder below the collection.
   - `pub enum PlacementError { NotMarkdown(String), OutsideCollection(String), NestedCollection(String), BadKey(KeyError) }`.
   - `pub fn place(rel_path: &str) -> Option<Result<Placement, PlacementError>>` — `None` when the path is not below `docs/trackers/<lifecycle>/` (legacy flat trackers, other docs). Normalizes `\` to `/`.
   - `pub fn has_nested_readme(rel_path: &str, readme_dirs: &std::collections::BTreeSet<String>) -> bool` — true when a folder strictly between the collection folder and the file is in `readme_dirs`; `place` cannot see sibling files, so the caller (Task 6) passes the set.
@@ -74,18 +74,18 @@ fn p(path: &str) -> Placement { place(path).expect("in tree").expect("valid") }
 
 #[test]
 fn readmes_and_entries_in_each_lifecycle() {
-    let r = p("docs/boxes/quality/frictions/readme.md");
+    let r = p("docs/trackers/ledgers/frictions/readme.md");
     assert_eq!((r.lifecycle, r.collection.as_str(), r.role, r.archived), (Lifecycle::Ledger, "frictions", Role::CollectionReadme, false));
     let e = p("docs/trackers/streams/tracker-organization/2026-11-11-a-friction.md");
     assert_eq!((e.lifecycle, e.collection.as_str(), e.role), (Lifecycle::Stream, "tracker-organization", Role::Entry));
     assert_eq!(e.collection_dir, "docs/trackers/streams/tracker-organization");
     assert_eq!(p("docs/trackers/temp/x/README.md").role, Role::CollectionReadme);
-    assert_eq!(p("docs/boxes/quality/frictions/reports/2026-01-01-r.md").role, Role::Entry);
+    assert_eq!(p("docs/trackers/ledgers/frictions/reports/2026-01-01-r.md").role, Role::Entry);
 }
 
 #[test]
 fn archived_entries_and_archived_collections() {
-    assert!(p("docs/boxes/quality/frictions/2026-01-01-old.md").archived);
+    assert!(p("docs/trackers/ledgers/frictions/archive/2026-01-01-old.md").archived);
     let s = p("docs/trackers/streams/archive/local-onnx/readme.md");
     assert_eq!((s.collection.as_str(), s.role, s.archived), ("local-onnx", Role::CollectionReadme, true));
     assert_eq!(s.collection_dir, "docs/trackers/streams/archive/local-onnx");
@@ -106,9 +106,9 @@ fn outside_the_tree_is_none_and_misplaced_files_are_errors() {
 
 #[test]
 fn a_subfolder_with_its_own_readme_is_a_nested_collection() {
-    let dirs: std::collections::BTreeSet<String> = ["docs/boxes/quality/frictions".into(), "docs/boxes/quality/frictions/reports".into()].into();
-    assert!(has_nested_readme("docs/boxes/quality/frictions/reports/2026-01-01-r.md", &dirs));
-    assert!(!has_nested_readme("docs/boxes/quality/frictions/2026-01-01-r.md", &dirs));
+    let dirs: std::collections::BTreeSet<String> = ["docs/trackers/ledgers/frictions".into(), "docs/trackers/ledgers/frictions/reports".into()].into();
+    assert!(has_nested_readme("docs/trackers/ledgers/frictions/reports/2026-01-01-r.md", &dirs));
+    assert!(!has_nested_readme("docs/trackers/ledgers/frictions/2026-01-01-r.md", &dirs));
 }
 ```
 
@@ -348,9 +348,9 @@ fn stems_follow_the_key_style() {
 
 #[test]
 fn archive_paths_are_the_nearest_sibling_archive() {
-    let e = super::layout::place("docs/boxes/quality/frictions/reports/2026-01-01-r.md").unwrap().unwrap();
-    assert_eq!(archive_rel_path("docs/boxes/quality/frictions/reports/2026-01-01-r.md", &e).as_deref(),
-        Some("docs/boxes/quality/frictions/2026-01-01-r.md"));
+    let e = super::layout::place("docs/trackers/ledgers/frictions/reports/2026-01-01-r.md").unwrap().unwrap();
+    assert_eq!(archive_rel_path("docs/trackers/ledgers/frictions/reports/2026-01-01-r.md", &e).as_deref(),
+        Some("docs/trackers/ledgers/frictions/archive/2026-01-01-r.md"));
     let c = super::layout::place("docs/trackers/streams/x/readme.md").unwrap().unwrap();
     assert_eq!(archive_rel_path("docs/trackers/streams/x/readme.md", &c).as_deref(), Some("docs/trackers/streams/archive/x"));
     let done = super::layout::place("docs/trackers/streams/archive/x/readme.md").unwrap().unwrap();

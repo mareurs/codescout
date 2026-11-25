@@ -35,7 +35,7 @@ title: Default box (build steps 1, 2, 3 and 5 of the default box spec) Implement
 
 ## Global Constraints
 
-- The root ledger key is `runtime`, at `docs/boxes/runtime/runtime/`. No configuration names another key.
+- The root ledger key is `runtime`, at `docs/trackers/ledgers/runtime/`. No configuration names another key.
 - Every refusal is one line: `NOT DONE — <reason>; <remedy>` (or `NOT SHOWN — …` for a view).
 - The core card stays within its 800 bytes; key-less teaching goes in `ROOT_HELP` and `.codescout/system-prompt.md`.
 - The root text view is at most 4,000 bytes (`ROOT_VIEW_CAP`), the core card not counted; `--json` is not capped.
@@ -108,7 +108,7 @@ The template file, header and readme, with exactly the schema of spec D4:
   - `names::scripts_dir(root, Some(ROOT_LEDGER))` returns `.codescout/scripts/`.
 
 - [ ] **Step 1: Write the failing tests** (`tests/cli_box.rs`, each in a temporary repository with the `runtime` ledger unless it says otherwise)
-  - `keyless_add_files_an_entry_in_runtime`: `codescout box add --title "Lock wait" --kind question` exits 0; one new file under `docs/boxes/runtime/runtime/`.
+  - `keyless_add_files_an_entry_in_runtime`: `codescout box add --title "Lock wait" --kind question` exits 0; one new file under `docs/trackers/ledgers/runtime/`.
   - `runtime_add_is_the_same_write`: `codescout box runtime add --title "X" --kind note` exits 0 into the same folder.
   - `keyless_add_takes_json_and_a_trailing_json_flag`: `codescout box add '{"title":"T","kind":"note","fields":{"topics":["gate"]}}' --json` prints one JSON object with the new key; the entry's frontmatter holds `topics: [gate]`.
   - `the_project_flag_goes_before_the_keyless_verb`: `codescout box --project <dir> add --title T --kind note` exits 0; `codescout box add --project <dir> --title T` exits 2 and its line names `codescout box --project <dir>`.

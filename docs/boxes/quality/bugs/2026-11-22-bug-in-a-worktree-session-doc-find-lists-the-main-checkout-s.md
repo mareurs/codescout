@@ -21,7 +21,7 @@ Active project: `.worktrees/albert-fixes-20261117` (a worktree of this repositor
 
 ```
 doc(action="find", filter={"rel_path": {"contains": "ledgers/albert-feedback/2026-11-17-"}})
--> id "10db2ff7c2691177", abs_path "<main checkout>/docs/boxes/quality/albert-feedback/2026-11-17-tree-answers-…md"
+-> id "10db2ff7c2691177", abs_path "<main checkout>/docs/trackers/ledgers/albert-feedback/2026-11-17-tree-answers-…md"
 doc(action="update", id="10db2ff7c2691177", patch={body_edits: [...]})
 -> {"id": "0054e60b17e23378", "updated": true}          (a different id; no "wrote_to")
 git status in the main checkout: unchanged

@@ -17,7 +17,7 @@ tool: box
 
 **The guidance, from `codescout box work-streams`:** "A reader who comes back after a compaction reads the entry of the stream first", and "`## Now`: what is true at this moment and what comes next".
 
-**Calls:** 4 parallel `read_file(path="docs/boxes/runtime/work-streams/<entry>.md", heading="## Now")`.
+**Calls:** 4 parallel `read_file(path="docs/trackers/streams/work-streams/<entry>.md", heading="## Now")`.
 
 **Result:** 1 hit (`2026-11-20-box-pattern-for-trackers`) and 3 `error: heading '## Now' not found` (`2026-11-20-lifecycle-line`, `2026-11-20-session-channel`, `2026-11-20-collection-hot-view`). The one `## Now` that exists says the sections above it are a memory topic "unchanged", and that some open items "are older than this paragraph".
 

@@ -47,7 +47,7 @@ Why: `docs/issues/_TEMPLATE.md` is 251 lines. 165 of them are one HTML comment o
 ## Goals
 
 - `codescout box new issues <key> --title "<title>"` makes a bug box in any repository.
-- This repository gets the box `bugs` at `docs/boxes/quality/bugs/`.
+- This repository gets the box `bugs` at `docs/trackers/ledgers/bugs/`.
 - `codescout box bugs add` creates a bug entry with the skeleton, without a copy of a template.
 - The open view of the box is short enough to print on every call.
 - Closing a box entry as `fixed` or `mitigated` meets the same fix-anchor rule as a `kind: bug` file.
