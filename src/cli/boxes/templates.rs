@@ -656,17 +656,37 @@ mod tests {
         );
         assert_eq!(
             t.extra["fields"]["severity"]["values"],
-            serde_json::json!(["low", "medium", "high"])
+            serde_json::json!(["high", "medium", "low"])
         );
     }
 
     #[test]
-    fn the_issues_statuses_are_four_open_and_four_terminal() {
+    fn the_issues_template_ranks_by_severity_and_sinks_zombie() {
+        use crate::librarian::lifecycle::schema::StatusClass;
+
+        let t = builtin_named("issues");
+        let fm = Frontmatter {
+            title: Some("Bugs".into()),
+            extra: t.extra.clone(),
+            ..Default::default()
+        };
+        let schema = crate::librarian::lifecycle::schema::parse_schema(&fm)
+            .expect("the issues schema parses");
+        assert_eq!(schema.ranking.rank, ["severity"]);
+        assert_eq!(schema.ranking.sink, ["zombie"]);
+        assert_eq!(schema.ranking.hints["landed"], "verify");
+        assert_eq!(schema.ranking.hints["zombie"], "reproduce first");
+        assert_eq!(schema.statuses["landed"], StatusClass::Open);
+    }
+
+    #[test]
+    fn the_issues_statuses_are_five_open_and_four_terminal() {
         let t = builtin_named("issues");
         assert_eq!(
             t.extra["statuses"],
             serde_json::json!({
                 "open": "open", "taken": "open", "investigating": "open", "zombie": "open",
+                "landed": "open",
                 "fixed": "terminal", "mitigated": "terminal", "wontfix": "terminal",
                 "superseded": "terminal"
             })
@@ -971,14 +991,15 @@ mod tests {
     }
 
     #[test]
-    fn the_builtin_set_is_issues_runtime_and_worklog_each_at_version_1() {
+    fn the_builtin_set_is_issues_at_version_2_runtime_and_worklog_at_version_1() {
         let all = builtin();
         assert_eq!(
             all.iter().map(|t| t.name.as_str()).collect::<Vec<_>>(),
             ["issues", "runtime", "worklog"]
         );
         for t in &all {
-            assert_eq!(t.version, 1, "{}", t.name);
+            let want = if t.name == "issues" { 2 } else { 1 };
+            assert_eq!(t.version, want, "{}", t.name);
             assert!(!t.version_defaulted, "{} states its version", t.name);
             assert!(t.files.is_empty() && t.left_out.is_empty(), "{}", t.name);
         }

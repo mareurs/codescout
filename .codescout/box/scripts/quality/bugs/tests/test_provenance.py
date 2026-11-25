@@ -67,9 +67,25 @@ class FakeCodescout(types.ModuleType):
             "c3": (SHA_C, PID_C),
         }
         self.current_branch = "experiments"
+        # The entry status that `doc get` answers with (`None`: the answer has no status) and the
+        # status classes of the collection readme; `status_edits` records every `edit(status=...)`.
+        self.status = None
+        self.statuses = {
+            "open": "open",
+            "taken": "open",
+            "landed": "open",
+            "blocked": "deferred",
+            "fixed": "terminal",
+        }
+        self.collection_rows = [{"key": "bugs-readme", "kind": "collection"}]
+        self.status_edits = []
+        self.status_refusal = None
 
         class Doc:
             def find_iter(self, *, page=200, **filters):
+                if "eq" in filters["filter"]["rel_path"]:
+                    assert filters["filter"]["rel_path"]["eq"] == f"{BOX_DIR}/readme.md"
+                    return iter(fake.collection_rows)
                 fake.finds.append(filters)
                 tail = filters["filter"]["rel_path"]["contains"]
                 return iter(
@@ -81,8 +97,13 @@ class FakeCodescout(types.ModuleType):
                 )
 
             def get(self, **args):
+                if args["id"] == "bugs-readme":
+                    return {"id": "bugs-readme", "extra": {"statuses": fake.statuses}}
                 fake.gets.append(args)
-                return {"id": args["id"], "extra": {"entry_kind": fake.entry_kind}, "body": fake.body}
+                got = {"id": args["id"], "extra": {"entry_kind": fake.entry_kind}, "body": fake.body}
+                if fake.status is not None:
+                    got["status"] = fake.status
+                return got
 
         class Box:
             def key(self):
@@ -91,7 +112,13 @@ class FakeCodescout(types.ModuleType):
             def dir(self):
                 return BOX_DIR
 
-            def edit(self, entry, old, new):
+            def edit(self, entry, old=None, new=None, *, status=None):
+                if status is not None:
+                    if fake.status_refusal is not None:
+                        raise fake.status_refusal
+                    fake.status_edits.append((entry, status))
+                    fake.status = status
+                    return entry
                 count = fake.body.count(old)
                 if count != 1:
                     raise fake.CodescoutError(f"`old` occurs {count} times in the body")
@@ -480,3 +507,38 @@ def test_bullets_after_other_text_in_the_section_are_refused_not_duplicated(
     code, out = run(world, monkeypatch, capsys, KEY, "a1")
     assert code == 2 and out.startswith(REFUSAL) and "by hand" in out
     assert world.edits == [] and world.body == body
+
+
+def test_provenance_sets_landed_on_an_open_entry(world, monkeypatch, capsys):
+    world.status = "taken"
+    code, out = run(world, monkeypatch, capsys, KEY, "a1")
+    assert (code, out) == (0, KEY + "; status landed\n")
+    assert world.status_edits == [(KEY, "landed")]
+    assert world.status == "landed" and section((SHA_A, PID_A)) in world.body
+
+
+def test_provenance_leaves_a_terminal_entry_status(world, monkeypatch, capsys):
+    world.status = "fixed"
+    code, out = run(world, monkeypatch, capsys, KEY, "a1")
+    assert (code, out) == (0, KEY + "\n")
+    assert world.status_edits == [] and world.status == "fixed"
+    assert section((SHA_A, PID_A)) in world.body
+
+
+def test_provenance_leaves_a_landed_or_non_open_class_status(world, monkeypatch, capsys):
+    for status in ("landed", "blocked"):
+        world.status, world.body, world.edits = status, BODY, []
+        code, out = run(world, monkeypatch, capsys, KEY, "a1")
+        assert (code, out) == (0, KEY + "\n")
+        assert world.status_edits == [] and world.status == status
+
+
+def test_a_refused_status_move_says_the_section_is_written(world, monkeypatch, capsys):
+    world.status = "open"
+    world.status_refusal = world.CodescoutError("status landed is not allowed")
+    code, out = run(world, monkeypatch, capsys, KEY, "a1")
+    assert code == 2 and out.startswith(REFUSAL), out
+    assert f"the provenance section of {KEY} is written" in out, out
+    assert "only the status move to landed failed" in out, out
+    assert "status landed is not allowed" in out
+    assert section((SHA_A, PID_A)) in world.body

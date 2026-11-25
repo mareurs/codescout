@@ -15,7 +15,9 @@ The verb does not close the entry: `codescout box bugs close <entry> fixed` does
 `<entry-key>` is the exact key that `codescout box bugs list` prints. The branch in each bullet is
 the current branch, or `--branch B` (needed on a detached HEAD).
 
-Output: the entry key on one line.
+Output: the entry key on one line; `; status landed` follows it when the entry was of class `open` and moved to `landed`
+(a terminal, `landed` or other-class entry keeps its status). The two writes are not atomic: when the status
+move is refused, the section is already written and the refusal says so.
 
 A refusal prints `NOT DONE — <reason>` and exits 2, and writes nothing:
   - no entry key, no commit, or an option the verb does not know;
@@ -32,6 +34,7 @@ import sys
 import codescout
 
 REFUSAL = "NOT DONE — "
+LANDED = "landed"
 HEADING = "## Fix provenance"
 SHA_PREFIX = "- **SHA:**"
 PATCH_PREFIX = "- **patch-id:**"
@@ -235,6 +238,15 @@ def resolve(shas):
     return pairs
 
 
+def status_class(status):
+    """The class (`open`, `terminal`, ...) that the collection readme gives `status`, else `None`."""
+    path = f"{codescout.box.dir().rstrip('/')}/readme.md"
+    for row in codescout.doc.find_iter(filter={"rel_path": {"eq": path}}):
+        readme = codescout.doc.get(id=row.get("id") or row.get("key"))
+        return ((readme.get("extra") or {}).get("statuses") or {}).get(status)
+    return None
+
+
 def write_provenance(argv):
     key, shas, branch, replace = parse(argv)
     row = find_entry(key)
@@ -249,8 +261,20 @@ def write_provenance(argv):
         except codescout.CodescoutError:
             raise Refusal("HEAD is detached, so the branch is unknown: pass --branch B")
     old, new = plan_edit(entry.get("body") or "", pairs, branch, replace)
+    # Only an entry of class `open` moves to `landed`; a terminal, `landed` or other-class entry keeps its status.
+    status = entry.get("status")
+    moves = bool(status) and status != LANDED and status_class(status) == "open"
     codescout.box.edit(key, old, new)
-    print(key)
+    if not moves:
+        print(key)
+        return
+    try:
+        codescout.box.edit(key, status=LANDED)
+    except codescout.CodescoutError as e:
+        raise Refusal(
+            f"the provenance section of {key} is written; only the status move to {LANDED} failed: {e}"
+        )
+    print(f"{key}; status {LANDED}")
 
 
 def main():

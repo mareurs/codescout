@@ -2,7 +2,7 @@
 lifetime: ledger
 singleton: false
 summary: bugs of a repository, from open to fixed, each fix with its anchor
-version: 1
+version: 2
 entry_kinds:
 - bug
 statuses:
@@ -10,6 +10,7 @@ statuses:
   taken: open
   investigating: open
   zombie: open
+  landed: open
   fixed: terminal
   mitigated: terminal
   wontfix: terminal
@@ -17,13 +18,16 @@ statuses:
 initial_status: open
 key_style: dated
 fields:
-  severity: {type: enum, values: [low, medium, high]}
+  severity: {type: enum, values: [high, medium, low]}
   claimed_by: {type: scalar}
   unverified: {type: scalar}
   no_fix_commit: {type: scalar}
   last_observed: {type: scalar}
   related: {type: list}
 commit: new-entries
+rank: [severity]
+sink: [zombie]
+hints: {landed: verify, zombie: reproduce first}
 hot_cap: 12
 stale_after: 30d
 ---
@@ -37,12 +41,13 @@ The bugs of this repository. One entry per bug. An entry ends as `fixed`, `mitig
 - The user asks to log it, or it blocks the current task.
 - You notice a bug that you will not fix in this session.
 - A fixed bug whose investigation is worth keeping.
-- Not here: a typo (the commit message is enough), a feature idea, a dislike.
+- Not here: a typo, a feature idea, a dislike.
 
 ## Statuses
 
 - `open`: logged, not started. `taken`: a live session holds it; set `claimed_by` to its session id.
-- `investigating`: worked, no live owner. `zombie`: not seen again, cause unconfirmed; set `last_observed`.
+- `investigating`: worked, no live owner. `zombie`: not reproduced; set `last_observed` with `edit <entry> {"status": "zombie", "fields": {"last_observed": "YYYY-MM-DD"}}`.
+- `landed`: a fix is committed (see `## Fix provenance`); verify it, then `close … fixed`.
 - `fixed`: cause removed, regression test, verified. `mitigated`: workaround only.
 - `wontfix`: the entry says why. `superseded`: another entry covers it.
 
