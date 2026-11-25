@@ -130,6 +130,61 @@ fn an_address_resolves_even_when_the_bare_name_is_ambiguous() {
 }
 
 #[test]
+fn a_readme_key_resolves_to_the_collection_it_names_when_no_bare_name_does() {
+    // `codescout box recon` prints `key runtime-recon`: the key a citation uses must open it too.
+    let t = checkout(&[
+        ("docs/boxes/runtime/recon/readme.md", STREAM),
+        ("docs/boxes/runtime/residuals/readme.md", LEDGER),
+        ("docs/boxes/runtime/runtime/readme.md", LEDGER),
+    ]);
+    for (target, want) in [
+        ("runtime-recon", "runtime/recon"),
+        ("runtime-residuals", "runtime/residuals"),
+        ("runtime-runtime", "runtime/runtime"),
+    ] {
+        assert_eq!(
+            resolve(t.path(), target).unwrap(),
+            address(want),
+            "{target}"
+        );
+        assert!(is_live_collection(t.path(), target), "{target}");
+    }
+    // A bare name still resolves as it did.
+    assert_eq!(
+        resolve(t.path(), "recon").unwrap(),
+        address("runtime/recon")
+    );
+    // A key that names nothing stays NotFound.
+    assert!(matches!(
+        resolve(t.path(), "runtime-nope"),
+        Err(CollectionLoadError::NotFound(target)) if target == "runtime-nope"
+    ));
+}
+
+#[test]
+fn a_bare_name_beats_a_readme_key_and_two_readme_keys_are_ambiguous() {
+    let t = checkout(&[
+        ("docs/boxes/x/runtime-recon/readme.md", LEDGER),
+        ("docs/boxes/runtime/recon/readme.md", STREAM),
+        ("docs/boxes/a-b/c/readme.md", LEDGER),
+        ("docs/boxes/a/b-c/readme.md", LEDGER),
+    ]);
+    // `runtime-recon` is a collection name in box x and the readme key of runtime/recon: the name wins.
+    assert_eq!(
+        resolve(t.path(), "runtime-recon").unwrap(),
+        address("x/runtime-recon")
+    );
+    // `a-b-c` is the readme key of both a-b/c and a/b-c: refuse, name both.
+    match resolve(t.path(), "a-b-c") {
+        Err(CollectionLoadError::Ambiguous { key, addresses }) => {
+            assert_eq!(key, "a-b-c");
+            assert_eq!(addresses, [address("a/b-c"), address("a-b/c")]);
+        }
+        other => panic!("{other:?}"),
+    }
+}
+
+#[test]
 fn a_dir_is_read_without_a_trailing_separator() {
     let t = checkout(&[("docs/boxes/a/a/readme.md", LEDGER)]);
     for dir in ["docs/boxes/a/a/", r"docs\boxes\a\a", "./docs/boxes/a/a"] {
