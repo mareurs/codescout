@@ -1026,7 +1026,46 @@ mod tests {
     /// The body of the entry file `rel` of `r`, as the cap measures it: what follows the frontmatter.
     fn body_len_of(r: &Repo, rel: &str) -> usize {
         let text = file_text(r, rel);
-        FakeDoor::split(&text).1.len()
+        FakeDoor::split(&text).1.trim().len()
+    }
+
+    /// The cap counts the text of the body, the number `add` checks and prints, not the line break
+    /// the stored body ends with: an entry of cap minus one bytes grows by one byte to the cap.
+    #[tokio::test]
+    async fn an_entry_one_byte_under_the_cap_grows_by_one_byte_to_the_cap() {
+        let r = capped_box_k(200);
+        let body = format!("Q{}", "x".repeat(198));
+        assert_eq!(body.len(), 199);
+        entry_with(
+            &r,
+            "2026-11-05-cache-policy",
+            "Cache policy",
+            "open",
+            false,
+            &body,
+        );
+        committed(&r);
+        let door = FakeDoor::new(&r);
+        let out = rewrite_through(
+            &door,
+            "edit",
+            &["cache", "--old", "Q", "--new", "RR"],
+            "",
+            true,
+        )
+        .await;
+        assert_eq!(out.code, 0, "{out:?}");
+        let v: Value = serde_json::from_str(&out.stdout).unwrap();
+        assert_eq!(v["bytes"], json!(200), "{v}");
+        let out = rewrite_through(
+            &door,
+            "edit",
+            &["cache", "--old", "RR", "--new", "SSS"],
+            "",
+            true,
+        )
+        .await;
+        assert_ne!(out.code, 0, "the cap is 200: {out:?}");
     }
 
     /// `now` and `edit` in a box with a cap name the size the entry has after the write, on the line

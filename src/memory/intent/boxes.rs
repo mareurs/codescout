@@ -295,13 +295,13 @@ pub(crate) async fn file_entry_in(
         return Err(NearDuplicate { matches: clashes }.into());
     }
     let mut created = match bx.entry_cap {
-        Some(cap) if entry.body.len() > cap as usize => {
+        Some(cap) if entry.body.trim().len() > cap as usize => {
             file_split(door, &bx, &kind, entry, cap, &live).await?
         }
         _ => {
             let mut created =
                 create_entry(door, &bx, &kind, entry.title, entry.body, entry).await?;
-            created["bytes"] = json!(entry.body.len());
+            created["bytes"] = json!(entry.body.trim().len());
             if let Some(cap) = bx.entry_cap {
                 created["entry_cap"] = json!(cap);
             }
@@ -566,7 +566,7 @@ async fn file_split(
     };
     let Some((intro, sections)) = split_by_sections(entry.body) else {
         return Err(refuse(
-            over("the body".to_string(), entry.body.len()),
+            over("the body".to_string(), entry.body.trim().len()),
             "split it: file each part with add and link them from one index entry, or add `## ` \
              headings so add splits it",
         ));
@@ -1743,19 +1743,20 @@ pub(super) async fn rewrite_entry(
     let new_body = change(body).map_err(|e| in_scope(&scope, e))?;
     // A change that grows an entry past the cap of its box is refused. A close (`status` given) and a
     // change that does not grow the body pass: an entry over the cap must stay editable, shorter.
+    // The cap counts the text of the body, as `add` does: the line break the stored body ends
+    // with, which `doc(get)` keeps, is not counted.
+    let new_len = new_body.trim().len();
     if let Some(cap) = cap.filter(|_| status.is_none()) {
-        if new_body.len() > cap as usize && new_body.len() > body.len() {
+        if new_len > cap as usize && new_len > body.trim().len() {
             return Err(refuse(
                 format!(
-                    "the change would make the entry `{path}` {} B, and box `{box_key}` caps an \
-                     entry at {cap} B",
-                    new_body.len()
+                    "the change would make the entry `{path}` {new_len} B, and box `{box_key}` caps an \
+                           entry at {cap} B",
                 ),
                 "move a section to a new entry with add, and link it from this one",
             ));
         }
     }
-    let new_len = new_body.len();
     let mut patch = json!({ "body": new_body });
     if let Some(status) = status {
         patch["status"] = json!(status);
@@ -2687,20 +2688,20 @@ mod tests {
         make_box(&fx, "notes").await;
         set_cap(&fx, "notes", 10);
 
-        // 11 bytes, 6 chars.
+        // 12 bytes, 6 chars; the line break at the end is not counted.
         let why = err_text(
             box_add(
                 &door(&fx).await,
                 "notes",
                 "finding",
                 "Accents",
-                "ééééé\n",
+                "éééééé\n",
                 None,
             )
             .await,
         );
 
-        assert!(why.contains("11 B") && why.contains("10 B"), "{why}");
+        assert!(why.contains("12 B") && why.contains("10 B"), "{why}");
     }
 
     #[tokio::test]
@@ -2711,11 +2712,11 @@ mod tests {
         make_box(&fx, "free").await;
 
         let capped = add(&fx, "capped", "A note", "short\n").await;
-        assert_eq!(capped["bytes"], json!(6), "{capped}");
+        assert_eq!(capped["bytes"], json!(5), "{capped}");
         assert_eq!(capped["entry_cap"], json!(200), "{capped}");
 
         let free = add(&fx, "free", "Another note", "short\n").await;
-        assert_eq!(free["bytes"], json!(6), "{free}");
+        assert_eq!(free["bytes"], json!(5), "{free}");
         assert!(free.get("entry_cap").is_none(), "{free}");
 
         let now = box_now(&door(&fx).await, "capped", "A note", "state")
