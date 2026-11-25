@@ -383,6 +383,12 @@ fn prepare_one(
                 target: target_string(),
             })
         }
+        Ok(real) if real.is_dir() => {
+            return Err(PrepareError::Unreadable {
+                target: target_string(),
+                why: "is a directory; an anchor names a file".to_string(),
+            })
+        }
         Ok(_) => {}
         Err(e) if e.kind() == std::io::ErrorKind::NotFound => {
             return Err(PrepareError::Missing {
@@ -799,6 +805,16 @@ mod prepare_tests {
             PrepareError::Untracked {
                 target: "new.rs".into()
             }
+        );
+    }
+
+    #[test]
+    fn prepare_refuses_a_directory_and_says_a_directory_is_why() {
+        let (_tmp, root) = repo();
+        let err = refused(&root, "src");
+        assert!(
+            matches!(&err, PrepareError::Unreadable { why, .. } if why.contains("directory")),
+            "{err:?}"
         );
     }
 
