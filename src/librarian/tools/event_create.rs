@@ -445,11 +445,14 @@ fn shared_document_error(
 /// document's label and never by its path. The rules about the kind and the document's text are
 /// `event_text::twin_home_refusal`'s, shared with the cutover. The reasons that start with
 /// [`SHARED_DOCUMENT_PREFIX`] are the ones `call` refuses (E7b-1 R4); every other `Err` is a skip.
+/// `landing` is the file the write will go into when the row's own path is not it: the worktree's
+/// copy of a main-checkout row that is not forked yet (`worktree::write_landing`).
 fn single_writer_target(
     ctx: &ToolContext,
     cat: &crate::librarian::catalog::Catalog,
     artifact_id: &str,
     kind: &str,
+    landing: Option<&std::path::Path>,
 ) -> std::result::Result<TwinDocument, String> {
     if let Some(reason) = crate::librarian::catalog::event_text::twin_kind_refusal(kind) {
         return Err(reason.to_string());
@@ -457,7 +460,7 @@ fn single_writer_target(
     let Ok(Some(row)) = crate::librarian::catalog::artifact::get(cat, artifact_id) else {
         return Err("the document has no row".to_string());
     };
-    let path = row.abs_path;
+    let path = landing.map_or(row.abs_path, std::path::Path::to_path_buf);
     if let Some(reason) = read_by_a_program_refusal(ctx, &path) {
         return Err(reason.to_string());
     }
@@ -755,10 +758,12 @@ pub async fn call(ctx: &ToolContext, args: Value) -> Result<Value> {
         let mut cat = ctx.catalog.lock();
         // E7b-1 R4: judge the document the id names BEFORE the fork, so a refusal leaves no shadow
         // row, `worktree_fork` event, `worktree_of` link or registration. The text judged is the
-        // file of the shadow when it exists, else of the row passed. The refusal inside the event
-        // transaction below stays as the second line of defence (a race).
-        let judged = super::worktree::peek_write_target(&cat, ctx, &a.artifact_id)?;
-        if let Err(reason) = single_writer_target(ctx, &cat, &judged, &a.kind) {
+        // file the note will be written into: the shadow's when it exists, else the worktree's copy
+        // at the shadow's path (a first fork), else the row's own. The refusal inside the event
+        // transaction below stays as the second line of defence: it fires when the file changed
+        // between the two reads.
+        let (judged, landing) = super::worktree::write_landing(&cat, ctx, &a.artifact_id)?;
+        if let Err(reason) = single_writer_target(ctx, &cat, &judged, &a.kind, landing.as_deref()) {
             if reason.starts_with(SHARED_DOCUMENT_PREFIX) {
                 return Err(shared_document_error(&cat, &judged, &reason));
             }
@@ -823,7 +828,7 @@ pub async fn call(ctx: &ToolContext, args: Value) -> Result<Value> {
         // row; a write that is refused or fails is an error, and the transaction drops with no
         // row recorded.
         let mut twin_file: Option<TwinWrite> = None;
-        match single_writer_target(ctx, &cat, &a.artifact_id, &a.kind) {
+        match single_writer_target(ctx, &cat, &a.artifact_id, &a.kind, None) {
             // E7b-1 R4: a shared document (a ledger, a collection index, frontmatter that does not
             // parse) has no text home for the event, so the call refuses and the transaction drops
             // with no row recorded. Every other reason is a skip.
@@ -1509,6 +1514,108 @@ pub(crate) mod tests {
         std::path::PathBuf,
         std::path::PathBuf,
     ) {
+        linked_fixture_with(text, Some(text))
+    }
+
+    const LEDGER_COPY: &str = "---\nsingle_writer: true\nentry_prefix: F\n---\n\n# Ledger\n";
+
+    /// The first fork judges the file the note is written into: the worktree's copy, which is a
+    /// ledger although the main checkout's file is a plain flagged document. Nothing is forked.
+    #[tokio::test]
+    async fn the_old_arm_refuses_a_note_when_the_worktree_copy_is_a_ledger_without_a_fork() {
+        let (_tmp, ctx, main, wt, wt_file) = linked_fixture_with(FLAGGED, Some(LEDGER_COPY));
+
+        let err = note(&ctx, "d0c1000000000000", "x")
+            .await
+            .expect_err("refused");
+        let msg = format!("{err:#}");
+
+        assert!(
+            msg.contains("a ledger") && msg.contains("notes.md"),
+            "{msg}"
+        );
+        assert_eq!(
+            count_of(&ctx, "SELECT count(*) FROM artifact"),
+            1,
+            "no shadow row"
+        );
+        assert_eq!(
+            count_of(&ctx, "SELECT count(*) FROM events"),
+            0,
+            "no fork event"
+        );
+        assert_eq!(
+            count_of(&ctx, "SELECT count(*) FROM artifact_link"),
+            0,
+            "no worktree_of"
+        );
+        assert!(
+            crate::librarian::catalog::worktree::get(&ctx.catalog.lock(), &wt.to_string_lossy())
+                .unwrap()
+                .is_none(),
+            "no registration"
+        );
+        assert_eq!(std::fs::read_to_string(&wt_file).unwrap(), LEDGER_COPY);
+        assert_eq!(
+            std::fs::read_to_string(main.join("docs/notes.md")).unwrap(),
+            FLAGGED
+        );
+    }
+
+    /// The main checkout's file is a ledger but the worktree's copy is a plain flagged document:
+    /// the note goes into the copy, so it is written.
+    #[tokio::test]
+    async fn the_old_arm_writes_a_note_when_only_the_main_copy_is_a_ledger() {
+        let (_tmp, ctx, main, _wt, wt_file) = linked_fixture_with(LEDGER_COPY, Some(FLAGGED));
+
+        let r = note(&ctx, "d0c1000000000000", "x").await.unwrap();
+
+        assert_eq!(r["text_twin"], "written", "{r}");
+        assert!(std::fs::read_to_string(&wt_file)
+            .unwrap()
+            .contains("## Events"));
+        assert_eq!(
+            std::fs::read_to_string(main.join("docs/notes.md")).unwrap(),
+            LEDGER_COPY
+        );
+        assert_eq!(
+            count_of(&ctx, "SELECT count(*) FROM artifact"),
+            2,
+            "the shadow row"
+        );
+    }
+
+    /// The worktree has no copy of the file: it cannot be judged, so the note is not refused as
+    /// shared; the fork happens and the twin is skipped as unreadable, as the transaction's own
+    /// check sees the same missing file.
+    #[tokio::test]
+    async fn the_old_arm_skips_the_twin_when_the_worktree_has_no_copy() {
+        let (_tmp, ctx, _main, _wt, wt_file) = linked_fixture_with(LEDGER_COPY, None);
+
+        let r = note(&ctx, "d0c1000000000000", "x").await.unwrap();
+
+        assert!(
+            r["text_twin"]
+                .as_str()
+                .unwrap()
+                .starts_with("skipped: document unreadable: "),
+            "{r}"
+        );
+        assert!(!wt_file.exists());
+    }
+
+    /// A linked-worktree session whose main checkout has a row (`d0c1000000000000`) for
+    /// `docs/notes.md`; the worktree holds the same text (git's checkout copy).
+    fn linked_fixture_with(
+        text: &str,
+        wt_text: Option<&str>,
+    ) -> (
+        TempDir,
+        ToolContext,
+        std::path::PathBuf,
+        std::path::PathBuf,
+        std::path::PathBuf,
+    ) {
         use crate::librarian::current_project::CurrentProject;
         use crate::librarian::workspace::Root;
         let tmp = TempDir::new().unwrap();
@@ -1517,7 +1624,9 @@ pub(crate) mod tests {
         std::fs::create_dir_all(main.join("docs")).unwrap();
         std::fs::create_dir_all(wt.join("docs")).unwrap();
         std::fs::write(main.join("docs/notes.md"), text).unwrap();
-        std::fs::write(wt.join("docs/notes.md"), text).unwrap();
+        if let Some(wt_text) = wt_text {
+            std::fs::write(wt.join("docs/notes.md"), wt_text).unwrap();
+        }
         let ctx = TestToolContextBuilder::new(
             crate::librarian::catalog::Catalog::open_in_memory().unwrap(),
         )
@@ -1750,7 +1859,7 @@ pub(crate) mod tests {
         let ctx = mk_ctx(tmp.path().to_path_buf());
         let cat = ctx.catalog.lock();
         assert_eq!(
-            single_writer_target(&ctx, &cat, "d0c1000000000000", "note")
+            single_writer_target(&ctx, &cat, "d0c1000000000000", "note", None)
                 .err()
                 .as_deref(),
             Some("the document has no row")

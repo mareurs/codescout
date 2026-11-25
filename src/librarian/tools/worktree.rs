@@ -130,39 +130,48 @@ pub(crate) fn shadow_coordinates(
     (shadow_id, shadow_path)
 }
 
-/// The id a write to `id` landed on, read AFTER the write and WITHOUT forking anything.
+/// The id a write to `id` lands on, read WITHOUT forking anything.
 ///
 /// [`resolve_write_target`] answers "which row must this write go to, forking it if need be";
-/// this answers "which row did it go to", for a caller that only wants to name the file. In a
-/// worktree session a write to a main-checkout artifact lands on its overlay shadow, so the
-/// artifact the caller passed and the one that changed are different rows at different
-/// paths. Returns the shadow's id when it exists, otherwise `id` unchanged, which is also the
-/// answer outside a worktree session and for an unknown id.
+/// this answers "which row does it go to (or did it go to)", for a caller that must judge or name
+/// the file before, or after, the write. In a worktree session a write to a main-checkout artifact
+/// lands on its overlay shadow, so the artifact the caller passed and the one that changes are
+/// different rows at different paths. Returns the shadow's id when it exists, otherwise `id`
+/// unchanged, which is also the answer outside a worktree session and for an unknown id. Before the
+/// first write the shadow does not exist yet: [`write_landing`] names the file it will be written at.
 pub(crate) fn peek_write_target(cat: &Catalog, ctx: &ToolContext, id: &str) -> Result<String> {
+    Ok(write_landing(cat, ctx, id)?.0)
+}
+
+/// Where a write to `id` lands, without forking: the id of the row and, when that row does not exist
+/// yet (a main-checkout artifact not yet forked into this worktree session), the path of the
+/// worktree's copy the fork will give it. `(id, None)` when the row exists, outside a worktree
+/// session and for an unknown id.
+pub(crate) fn write_landing(
+    cat: &Catalog,
+    ctx: &ToolContext,
+    id: &str,
+) -> Result<(String, Option<std::path::PathBuf>)> {
     let Some(cp) = ctx.current_project.as_deref() else {
-        return Ok(id.to_string());
+        return Ok((id.to_string(), None));
     };
     let Some(main_root) = cp.main_root.as_ref() else {
-        return Ok(id.to_string());
+        return Ok((id.to_string(), None));
     };
     let Some(row) = artifact::get(cat, id)? else {
-        return Ok(id.to_string());
+        return Ok((id.to_string(), None));
     };
     if !is_main_checkout_artifact(cp, &row.abs_path) {
-        return Ok(id.to_string());
+        return Ok((id.to_string(), None));
     }
-    let (shadow_id, _) = shadow_coordinates(cp, main_root.as_path(), &row);
-    // The `else` is defensive, not a live path: every SUCCESSFUL write to a main-checkout row
-    // from a worktree session has already forked its shadow (`resolve_write_target` runs first),
-    // so the shadow exists by the time anything asks. It is kept so a caller that asks about a
-    // write that never reached the fork (a refused call, a new caller) still gets a real id back
-    // instead of a missing row.
+    let (shadow_id, shadow_path) = shadow_coordinates(cp, main_root.as_path(), &row);
     if artifact::get(cat, &shadow_id)?.is_some() {
-        Ok(shadow_id)
+        Ok((shadow_id, None))
     } else {
-        Ok(id.to_string())
+        Ok((id.to_string(), Some(std::path::PathBuf::from(shadow_path))))
     }
 }
+
 /// Refuse, BEFORE anything is forked, a write whose overlay shadow could not hold the file.
 ///
 /// [`resolve_write_target`] commits a shadow row on the assumption that the file at the shadow
