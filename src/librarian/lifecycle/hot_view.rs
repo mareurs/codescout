@@ -17,7 +17,8 @@ use serde::Serialize;
 
 use super::collection::LoadedCollection;
 use super::entry::revisit_due;
-use super::schema::StatusClass;
+use super::ranking::{hint, rank_key, rank_values, RankKey};
+use super::schema::{FieldType, Ranking, StatusClass};
 use super::table::{self, cell, EntryRow};
 use crate::librarian::identity::key::Key;
 
@@ -55,6 +56,13 @@ pub struct HotEntry {
     /// entry that is not a suspect decision. Left out of the JSON when `None`.
     #[serde(skip_serializing_if = "Option::is_none")]
     pub suspect: Option<String>,
+    /// The values of the readme's `rank` fields the entry has, in `rank` order. Left out of the
+    /// JSON when empty.
+    #[serde(skip_serializing_if = "Vec::is_empty")]
+    pub rank: Vec<String>,
+    /// The readme's hint for the entry's status. Left out of the JSON when `None`.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub hint: Option<String>,
 }
 
 /// The hot view of one collection.
@@ -113,10 +121,10 @@ impl std::error::Error for EndedCollection {}
 /// `done` decision, or a `blocked` one not yet due) is hot for being suspect. An entry that is
 /// not a decision, or not suspect, is not in the map and is ranked as before.
 ///
-/// Rank: revisit-due entries first, then the flagged `open` entries (stale or suspect) and the
-/// suspect decisions that are not live, then the other `open` entries; inside a group
-/// `status_since` descending, then key ascending. `hot_cap` keeps the first `hot_cap` of that
-/// order.
+/// Rank: revisit-due entries first, then the other entries; in each part the readme's `rank` and
+/// `sink` key first (see `ranking`), then flagged `open` entries (stale or suspect) and suspect
+/// decisions that are not live before the other `open` ones, then `status_since` descending, then
+/// key ascending. `hot_cap` keeps the first `hot_cap` of that order.
 pub fn hot_view(
     loaded: &LoadedCollection,
     today: NaiveDate,
@@ -133,6 +141,8 @@ pub fn hot_view(
     let rows = table::rows(&loaded.tree, &loaded.address, false)
         .expect("a LoadedCollection is only built from a tree that holds its collection");
     let live = rows.len();
+    let ranking = &node.schema.ranking;
+    let fields = &node.schema.fields;
 
     let mut unclassified = 0;
     // (rank group, entry): group 0 revisit due, 1 stale or suspect, 2 other open.
@@ -151,6 +161,8 @@ pub fn hot_view(
                 hot.push((
                     group,
                     HotEntry {
+                        rank: rank_values(ranking, fields, &row.fields),
+                        hint: hint(ranking, &row.status).map(str::to_string),
                         row,
                         reason: HotReason::Open,
                         stale,
@@ -164,6 +176,8 @@ pub fn hot_view(
                     hot.push((
                         0,
                         HotEntry {
+                            rank: rank_values(ranking, fields, &row.fields),
+                            hint: hint(ranking, &row.status).map(str::to_string),
                             row,
                             reason: HotReason::RevisitDue,
                             stale: false,
@@ -176,23 +190,35 @@ pub fn hot_view(
                         unclassified += 1;
                     }
                     if let Some(why) = flag {
-                        hot.push((1, suspect_entry(row, why, idle_days)));
+                        hot.push((1, suspect_entry(ranking, fields, row, why, idle_days)));
                     }
                 }
             }
             StatusClass::Terminal => {
                 if let Some(why) = flag {
-                    hot.push((1, suspect_entry(row, why, idle_days)));
+                    hot.push((1, suspect_entry(ranking, fields, row, why, idle_days)));
                 }
             }
         }
     }
-    hot.sort_by(|(ga, a), (gb, b)| {
-        ga.cmp(gb)
+    // Ascending: revisit due first, then the readme's rank key, then flagged before plain open,
+    // then `status_since` descending, then key. An empty `Ranking` gives every entry the same key.
+    let mut keyed: Vec<(u8, RankKey, HotEntry)> = hot
+        .into_iter()
+        .map(|(g, e)| {
+            let k = rank_key(ranking, fields, &e.row.status, &e.row.fields);
+            (g, k, e)
+        })
+        .collect();
+    keyed.sort_by(|(ga, ka, a), (gb, kb, b)| {
+        (*ga != 0)
+            .cmp(&(*gb != 0))
+            .then_with(|| ka.cmp(kb))
+            .then_with(|| ga.cmp(gb))
             .then_with(|| b.row.status_since.cmp(&a.row.status_since))
             .then_with(|| a.row.key.cmp(&b.row.key))
     });
-    let mut entries: Vec<HotEntry> = hot.into_iter().map(|(_, e)| e).collect();
+    let mut entries: Vec<HotEntry> = keyed.into_iter().map(|(_, _, e)| e).collect();
     let hot_count = entries.len();
     let keep = cap.map_or(usize::MAX, |n| usize::try_from(n).unwrap_or(usize::MAX));
     let hidden_entries = entries.split_off(keep.min(hot_count));
@@ -215,8 +241,16 @@ pub fn hot_view(
 }
 
 /// A decision in force that is suspect and whose status is not live: hot for that alone.
-fn suspect_entry(row: EntryRow, why: String, idle_days: i64) -> HotEntry {
+fn suspect_entry(
+    ranking: &Ranking,
+    fields: &BTreeMap<String, FieldType>,
+    row: EntryRow,
+    why: String,
+    idle_days: i64,
+) -> HotEntry {
     HotEntry {
+        rank: rank_values(ranking, fields, &row.fields),
+        hint: hint(ranking, &row.status).map(str::to_string),
         row,
         reason: HotReason::Suspect,
         stale: false,
@@ -256,6 +290,12 @@ pub fn render_markdown(view: &HotView) -> String {
             HotReason::Suspect => {
                 let _ = write!(out, "{} since {}", e.row.status, e.row.status_since);
             }
+        }
+        if !e.rank.is_empty() {
+            let _ = write!(out, " · {}", e.rank.join(" "));
+        }
+        if let Some(h) = &e.hint {
+            let _ = write!(out, " — {h}");
         }
         if let Some(why) = &e.suspect {
             // One line: a reason can carry the text of an error. `[[key]]` stays as written, so the
@@ -823,5 +863,115 @@ hot view: l (docs/boxes/l/l): 1 of 1 hot, 1 live. Scope: this collection only; r
         );
         assert_eq!(none, ignored);
         assert!(!render_markdown(&none).contains("SUSPECT"));
+    }
+
+    /// A readme with `rank: [severity]`, `sink: [zombie]` and a hint for `landed`; `extra` is more
+    /// frontmatter lines.
+    fn ranked_readme(extra: &str) -> String {
+        format!("---\ntitle: L\nlifetime: ledger\nentry_kinds: [f]\nstatuses: {{open: open, landed: open, zombie: open, waiting: blocked, fixed: terminal}}\ninitial_status: open\nfields:\n  severity: {{type: enum, values: [high, medium, low]}}\nrank: [severity]\nsink: [zombie]\nhints: {{landed: verify}}\n{extra}---\n")
+    }
+
+    #[test]
+    fn a_cap_keeps_high_entries_over_newer_unrated_ones() {
+        let entries = [
+            (
+                "a-high",
+                entry("open", "2026-10-01", "2026-10-01", "severity: high\n"),
+            ),
+            (
+                "b-medium",
+                entry("open", "2026-10-02", "2026-10-02", "severity: medium\n"),
+            ),
+            ("c-new", entry("open", "2026-11-10", "2026-11-10", "")),
+            ("d-new", entry("open", "2026-11-10", "2026-11-10", "")),
+        ];
+        let v = view(&ranked_readme("hot_cap: 2\n"), &entries);
+        assert_eq!(keys(&v), ["a-high", "b-medium"]);
+        assert_eq!(v.hidden, 2);
+    }
+
+    #[test]
+    fn a_high_zombie_ranks_below_a_low_open() {
+        let entries = [
+            (
+                "a-zombie",
+                entry("zombie", "2026-11-10", "2026-11-10", "severity: high\n"),
+            ),
+            (
+                "b-open",
+                entry("open", "2026-11-01", "2026-11-01", "severity: low\n"),
+            ),
+        ];
+        let v = view(&ranked_readme(""), &entries);
+        assert_eq!(keys(&v), ["b-open", "a-zombie"]);
+    }
+
+    #[test]
+    fn severity_ranks_above_the_stale_flag() {
+        let entries = [
+            (
+                "a-stale",
+                entry("open", "2026-08-01", "2026-08-01", "severity: low\n"),
+            ),
+            (
+                "b-fresh",
+                entry("open", "2026-11-10", "2026-11-10", "severity: high\n"),
+            ),
+        ];
+        let v = view(&ranked_readme("stale_after: 30d\n"), &entries);
+        assert!(v.entries[1].stale);
+        assert_eq!(keys(&v), ["b-fresh", "a-stale"]);
+    }
+
+    #[test]
+    fn a_revisit_due_entry_stays_first() {
+        let entries = [
+            (
+                "a-high",
+                entry("open", "2026-11-10", "2026-11-10", "severity: high\n"),
+            ),
+            (
+                "b-due",
+                entry(
+                    "waiting",
+                    "2026-10-01",
+                    "2026-10-01",
+                    "revisit_by: 2026-11-01\n",
+                ),
+            ),
+        ];
+        let v = view(&ranked_readme(""), &entries);
+        assert_eq!(keys(&v), ["b-due", "a-high"]);
+    }
+
+    #[test]
+    fn a_landed_entry_is_hot_and_its_line_ends_with_the_hint() {
+        let entries = [(
+            "k",
+            entry("landed", "2026-11-25", "2026-11-25", "severity: high\n"),
+        )];
+        let v = view(&ranked_readme(""), &entries);
+        assert_eq!(v.entries[0].rank, ["high"]);
+        assert_eq!(v.entries[0].hint.as_deref(), Some("verify"));
+        assert!(
+            render_markdown(&v).contains("· high — verify"),
+            "{}",
+            render_markdown(&v)
+        );
+    }
+
+    #[test]
+    fn a_view_without_ranking_has_no_rank_or_hint_in_its_json() {
+        let entries = [(
+            "k",
+            entry("open", "2026-11-10", "2026-11-10", "severity: high\n"),
+        )];
+        let v = view(&readme(""), &entries);
+        let json = serde_json::to_string(&v).unwrap();
+        assert!(
+            !json.contains("\"rank\"") && !json.contains("\"hint\""),
+            "{json}"
+        );
+        assert!(!render_markdown(&v).contains('·'));
     }
 }
