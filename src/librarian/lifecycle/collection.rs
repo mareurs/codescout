@@ -177,8 +177,8 @@ fn load_collection_in(
 }
 
 /// `OldLayout` while the checkout has `docs/trackers/<lifecycle>/<key>/` collections: nothing is
-/// read in both layouts. Task 10's `box migrate` must validate what it writes without these
-/// loaders, which refuse on exactly the checkout it works on.
+/// read in both layouts. `codescout box migrate` validates what it writes without these loaders,
+/// which refuse on exactly the checkout it works on.
 pub fn refuse_old_layout(root: &Path) -> Result<(), CollectionLoadError> {
     if super::layout::old_layout(root).is_empty() {
         Ok(())
