@@ -29,6 +29,8 @@ The agent-facing text of a box and its refusals must agree (IRON LAW 5 of claude
 
 **Found by:** a live audit of the prompt-hamsa skill after its release (buddy 0.12.3); the claude-plugins skill and template had copied the sentence and are fixed there (`40c87e1`).
 
+**Follow-up:** a box without an `## Entry template` took a title-only `add` as an empty entry and filed it with exit 0. `add` now refuses it before writing and says to give the body with `--text body -`. Test: an_add_with_no_body_in_a_box_without_a_template_is_refused_and_writes_nothing. Fix: 1eeecadbb.
+
 ## Closed
 
 Fixed with option 1: a missing `body` is no longer refused; the lifecycle writer fills the `## Entry template` skeleton. An explicitly blank body is still refused. Test: an_add_with_a_title_and_no_body_files_the_entry_template.
