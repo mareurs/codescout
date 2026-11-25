@@ -7,6 +7,7 @@ columns of `tool_calls` the verb reads.
 import importlib.util
 import io
 import json
+import os
 import sqlite3
 import sys
 import types
@@ -18,6 +19,7 @@ import pytest
 VERB_PATH = Path(__file__).resolve().parent.parent / "note.py"
 ROOT = "/home/dev/checkout"
 BOX_DIR = "docs/trackers/ledgers/frictions"
+ADDRESS = "quality/frictions"
 BUGS_BOX_DIR = "docs/trackers/ledgers/bugs/"
 SESSION = "11111111-aaaa-bbbb-cccc-222222222222"
 REFUSAL = "NOT DONE — "
@@ -61,8 +63,15 @@ class FakeCodescout(types.ModuleType):
                 return fake.create_result
 
         class Box:
+            # The real helper reads the address from the variable `codescout box` sets.
             def key(self):
-                return "frictions"
+                return os.environ["CODESCOUT_BOX_KEY"]
+
+            def box(self):
+                return self.key().partition("/")[0]
+
+            def collection(self):
+                return self.key().partition("/")[2]
 
             def dir(self):
                 return BOX_DIR
@@ -76,6 +85,7 @@ def world(monkeypatch):
     fake = FakeCodescout()
     monkeypatch.setitem(sys.modules, "codescout", fake)
     monkeypatch.setenv("CODESCOUT_PROJECT", ROOT)
+    monkeypatch.setenv("CODESCOUT_BOX_KEY", ADDRESS)
     monkeypatch.setenv("CLAUDE_CODE_SESSION_ID", SESSION)
     spec = importlib.util.spec_from_file_location("frictions_note_under_test", VERB_PATH)
     module = importlib.util.module_from_spec(spec)
@@ -151,7 +161,7 @@ def test_note_files_an_inbox_entry_with_the_tool_and_session(world, monkeypatch,
     assert code == 0, out
     assert len(world.creates) == 1
     sent = world.creates[0]
-    assert sent["collection"] == "frictions"
+    assert sent["collection"] == ADDRESS
     assert sent["kind"] == "friction"
     assert sent["title"] == "Grep hides the regex error"
     assert sent["extra"] == {
@@ -162,6 +172,15 @@ def test_note_files_an_inbox_entry_with_the_tool_and_session(world, monkeypatch,
     }
     assert "status" not in sent  # the readme's initial_status says `inbox`
     assert out.splitlines()[0] == "2026-11-21-a-friction"
+
+
+# The verb files into the collection it runs in: the address `codescout box` gives it, so one copy
+# of the verb serves a `frictions` collection in any box.
+def test_note_files_in_the_box_it_runs_in(world, monkeypatch, capsys):
+    monkeypatch.setenv("CODESCOUT_BOX_KEY", "other/frictions")
+    code, out = run(world, monkeypatch, capsys, base_argv())
+    assert code == 0, out
+    assert world.creates[0]["collection"] == "other/frictions"
 
 
 def test_only_failed_rows_of_the_callers_root_session_are_attached(
@@ -279,12 +298,18 @@ def test_the_frictions_boxs_own_refusals_are_not_evidence(world, monkeypatch, ca
             {"id": 1, "tool_name": "call:box", "input_json": box_input("frictions", "note")},
             {"id": 2, "tool_name": "call:box", "input_json": box_input("horizon", "add")},
             {"id": 3, "tool_name": "call:box", "input_json": box_input("frictions", "promote")},
+            # The call typed with the address is this box's too; a `frictions` of another box is not.
+            {"id": 4, "tool_name": "call:box", "input_json": box_input(ADDRESS, "note")},
+            {"id": 5, "tool_name": "call:box", "input_json": box_input("other/frictions", "note")},
         ],
     )
     code, out = run(world, monkeypatch, capsys, base_argv(**{"--no-evidence": False, "--db": db}))
     assert code == 0, out
-    assert evidence_tools(world.creates[0]["body"]) == ["call:box horizon/add"]
-    assert "evidence: 1 rows" in out
+    assert evidence_tools(world.creates[0]["body"]) == [
+        "call:box other/frictions/note",
+        "call:box horizon/add",
+    ]
+    assert "evidence: 2 rows" in out
 
 # `note` creates its entry through the door, which writes a `call:doc` row naming the collection. A
 # create that fails there is the box's own failure, so it is not evidence either; a failed `doc`
@@ -293,6 +318,7 @@ def test_a_failed_create_into_the_frictions_collection_is_not_evidence(
     world, monkeypatch, capsys, tmp_path
 ):
     own = json.dumps({"action": "create", "collection": "frictions", "kind": "friction"})
+    own_address = json.dumps({"action": "create", "collection": ADDRESS, "kind": "friction"})
     other = json.dumps({"action": "create", "collection": "bugs", "kind": "bug"})
     no_collection = json.dumps({"action": "find", "scope": "project"})
     db = make_db(
@@ -302,6 +328,7 @@ def test_a_failed_create_into_the_frictions_collection_is_not_evidence(
             {"id": 2, "tool_name": "call:doc", "input_json": other},
             {"id": 3, "tool_name": "call:doc", "input_json": no_collection},
             {"id": 4, "tool_name": "call:doc"},
+            {"id": 5, "tool_name": "call:doc", "input_json": own_address},
         ],
     )
     code, out = run(world, monkeypatch, capsys, base_argv(**{"--no-evidence": False, "--db": db}))

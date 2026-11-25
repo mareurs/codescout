@@ -37,7 +37,6 @@ from pathlib import Path
 
 import codescout
 
-COLLECTION = "frictions"
 ENTRY_KIND = "friction"
 KINDS = [
     "wrong-guidance", "misleading-output", "gate-too-strict", "gate-too-loose", "param-confusion",
@@ -62,10 +61,11 @@ REFUSAL = "NOT DONE — "
 # attached to the next `note` it would be a loop, so these rows are neither evidence nor part of a run.
 # `note` also creates its entry through the door, which writes a `call:doc` row that names the
 # collection: a create that fails there is the box's own failure, so the second clause leaves it out.
+# A call names this collection by its address or by its bare name: the parameters are `own_names()`.
 OWN_BOX_ROWS = (
-    "NOT (tool_name = 'call:box' AND COALESCE(json_extract(input_json, '$.key'), '') = 'frictions')"
+    "NOT (tool_name = 'call:box' AND COALESCE(json_extract(input_json, '$.key'), '') IN (?, ?))"
     " AND NOT (tool_name = 'call:doc'"
-    " AND COALESCE(json_extract(input_json, '$.collection'), '') = 'frictions')"
+    " AND COALESCE(json_extract(input_json, '$.collection'), '') IN (?, ?))"
 )
 
 # A path that belongs to someone's machine: a home or temp directory, or a Windows drive path.
@@ -96,6 +96,13 @@ def usage_db_path(root):
         if match:
             return Path(match.group(1)) / ".codescout" / "usage.db"
     return root_path / ".codescout" / "usage.db"
+
+
+def own_names():
+    """The parameters of `OWN_BOX_ROWS`: the address this verb runs under and its bare collection
+    name, once for the `call:box` clause and once for the `call:doc` clause."""
+    names = [codescout.box.key(), codescout.box.collection()]
+    return names + names
 
 
 def root_session(value):
@@ -145,7 +152,7 @@ def failed_rows(conn, session, since, limit):
         "SELECT id, tool_name, err_family, called_at, error_msg, cc_session_id, input_json"
         f" FROM tool_calls WHERE outcome != 'success' AND called_at >= ? AND {OWN_BOX_ROWS}"
     )
-    params = [since]
+    params = [since] + own_names()
     if session:
         escaped = session.replace("\\", "\\\\").replace("%", "\\%").replace("_", "\\_")
         sql += " AND (cc_session_id = ? OR cc_session_id LIKE ? ESCAPE '\\')"
@@ -228,7 +235,7 @@ class Parser(argparse.ArgumentParser):
 
 
 def parse(argv):
-    p = Parser(prog="codescout box frictions note", add_help=False)
+    p = Parser(prog=f"codescout box {codescout.box.key()} note", add_help=False)
     p.add_argument("--title")
     p.add_argument("--tool")
     p.add_argument("--body")
@@ -464,7 +471,7 @@ def file_note(argv):
     if session:
         extra["session"] = session
     result = codescout.doc.create(
-        collection=COLLECTION, kind=ENTRY_KIND, title=title, extra=extra, body=body,
+        collection=codescout.box.key(), kind=ENTRY_KIND, title=title, extra=extra, body=body,
         **({"tags": fields["tags"]} if fields["tags"] else {}),
     )
     key = result.get("key") if isinstance(result, dict) else None

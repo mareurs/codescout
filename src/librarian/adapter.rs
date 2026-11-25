@@ -801,7 +801,8 @@ pub(crate) fn librarian_content_topic(result: &Value) -> &'static str {
     }
 }
 
-/// Whether a librarian response names a path under the tracker directory.
+/// Whether a librarian response names a path under the tracker directory or the box directory
+/// (`docs/boxes/`).
 ///
 /// Scans `abs_path`/`rel_path` at the top level and one level into a `find`-style `items`
 /// array, plus `path` inside a `doctor`-style `violations` array — deliberately shallow. A
@@ -841,6 +842,10 @@ fn names_tracker_path(result: &Value) -> bool {
         return false;
     }
     names_path_containing(result, "docs/trackers/")
+        || names_path_containing(
+            result,
+            &format!("{}/", crate::librarian::lifecycle::layout::BOXES_DIR),
+        )
 }
 
 /// Compact summary shown in place of a buffered librarian response.
@@ -2813,6 +2818,27 @@ mod tests {
         // re-routing unrelated calls.
         assert!(!names_tracker_path(&json!({
             "path": "docs/trackers/x.md"
+        })));
+    }
+
+    #[test]
+    fn a_box_path_routes_to_the_tracker_guide() {
+        // A box lives under `docs/boxes/<box>/<collection>/`: its entries, collection readmes and
+        // box readmes are trackers, so a `doc` result that names one gets `tracker-conventions`.
+        for path in [
+            "/r/docs/boxes/quality/bugs/2026-11-24-a-bug.md",
+            "docs/boxes/quality/bugs/readme.md",
+            "docs/boxes/quality/readme.md",
+        ] {
+            assert!(names_tracker_path(&json!({ "abs_path": path })), "{path}");
+            assert!(
+                names_tracker_path(&json!({ "items": [{ "rel_path": path }] })),
+                "{path}"
+            );
+        }
+        // A folder that only ends in `boxes` is not the box root.
+        assert!(!names_tracker_path(&json!({
+            "abs_path": "/r/docs/toolboxes/x.md"
         })));
     }
 

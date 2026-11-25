@@ -1,8 +1,8 @@
 """Tests for `sweep.py` of the `sprint` template: what it prints for the open entries, and that it writes nothing.
 
 A fake `codescout` module goes into `sys.modules` before the verb loads. Its `run` returns a prepared
-answer and records its argv, its `box.key()` gives `plan-x`, and it has no write method, so a verb
-that files, closes or updates anything fails with an `AttributeError`.
+answer and records its argv, its `box.key()` gives the address `plan-x/plan-x`, and it has no write
+method, so a verb that files, closes or updates anything fails with an `AttributeError`.
 """
 import importlib.util
 import sys
@@ -12,7 +12,7 @@ from pathlib import Path
 import pytest
 
 VERB_PATH = Path(__file__).resolve().parent.parent / "sweep.py"
-BOX = "plan-x"
+BOX = "plan-x/plan-x"
 KEY = "2026-11-24-e"
 
 
@@ -82,7 +82,7 @@ def test_the_groups_print_in_a_fixed_order(load):
 def test_nothing_open_prints_the_end_command(load):
     verb, _ = load()
     expected = [
-        f"nothing open in {BOX}; run: codescout box {BOX} end, then the git lines it prints"
+        f"nothing open in {BOX}; run: codescout box {BOX} end, then the git line it prints"
     ]
     assert verb.sweep_lines(BOX, []) == expected
     assert verb.sweep_lines(BOX, [entry("note", status="done")]) == expected

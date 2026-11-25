@@ -36,8 +36,9 @@ class FakeCodescout(types.ModuleType):
                 return fake.create_result
 
         class Box:
+            # The address of the root ledger, as `codescout box runtime measure` sets it.
             def key(self):
-                return "runtime"
+                return "runtime/runtime"
 
             def dir(self):
                 return str(LEDGER)
@@ -232,7 +233,7 @@ def test_the_entry_is_a_measurement_with_its_topic(world):
     file_it(world)
     call = world.creates[0]
     assert call["kind"] == "measurement"
-    assert call["collection"] == "runtime"
+    assert call["collection"] == "runtime/runtime"
     assert call["extra"]["topics"] == ["runtime-experiment"]
 
 
@@ -324,6 +325,18 @@ def test_a_grown_from_line_counts_only_in_a_readme(world):
     (stream / "readme.md").write_text("---\nkind: collection\n---\n\n**Grown from:** [[runtime]]\n", encoding="utf-8")
     world.creates.clear()
     assert "grown boxes: 1 (worklog)" in file_it(world)
+
+
+def test_a_grown_from_line_names_the_root_ledger_by_its_readme_key_or_its_box(world):
+    # `codescout box check` tells an agent to write the root ledger's readme key,
+    # `[[runtime-runtime]]`; a line written before names `[[runtime]]`, the box readme.
+    for name, cited in (("notes", "runtime-runtime"), ("logs", "runtime"), ("other", "runtime-other")):
+        folder = world.root / "docs" / "trackers" / "ledgers" / name
+        folder.mkdir(parents=True)
+        (folder / "readme.md").write_text(
+            f"---\nkind: collection\n---\n\n**Grown from:** [[{cited}]]\n", encoding="utf-8"
+        )
+    assert "grown boxes: 2 (logs, notes)" in file_it(world)
 
 
 @pytest.mark.parametrize("argv", [["--days", "x"], ["--bogus"], ["--days"]])
@@ -495,4 +508,16 @@ def test_a_run_outside_the_root_ledger_refuses_to_file_and_a_dry_run_still_print
     assert world.creates == []
     code = world.verb.run(["--dry-run", "--db", str(db)], now=NOW)
     assert code == 0
+    assert world.creates == []
+
+
+def test_a_collection_named_runtime_in_another_box_is_not_the_root_ledger(world, capsys):
+    # The root ledger is the address `runtime/runtime`; a `runtime` collection of another box is
+    # an ordinary collection, and what it files is not the root ledger's numbers.
+    world.box.key = lambda: "other/runtime"
+    db = empty_db(world)
+    code = world.verb.run(["--db", str(db)], now=NOW)
+    out = capsys.readouterr().out
+    assert code == 2
+    assert out.startswith(REFUSAL + "not run as a verb of the root ledger"), out
     assert world.creates == []

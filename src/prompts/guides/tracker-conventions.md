@@ -1,13 +1,13 @@
 # Tracker Conventions
 
-A box is a tracker folder under `docs/trackers/ledgers/`, `streams/` or `temp/`, with a `readme.md` and one file per entry. `codescout box` lists the boxes, `codescout box <key>` prints a box's rules, fields and statuses, `codescout box help` the verbs.
+A box is `docs/boxes/<box>/`; each collection, `<box>/<collection>/`, has a `readme.md` and one file per entry. `codescout box` lists them, `codescout box <box>/<collection>` shows one, `codescout box help` the verbs. An old layout is refused: `codescout box help migrate`.
 
-A tracker file directly under `docs/trackers/` is not a box, nor is one in its `archive/` or any non-box folder: use the `doc` tool.
+A file directly under `docs/trackers/` is not a box: use the `doc` tool.
 
 ## Citing
 
 - `[[key]]` cites a document, `[[key:TOKEN]]` one of its entries. A bare token is safe only inside its own document. `[[repo/key]]` and `[[repo/key:TOKEN]]` cite across repos.
-- A key is a lowercase file stem; `readme.md` takes its folder's name.
+- A key is a lowercase file stem; `readme.md` takes its folder's name (a collection's: `<box>-<collection>`).
 
 ## Two entry lines the server reads
 

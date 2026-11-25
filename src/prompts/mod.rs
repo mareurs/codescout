@@ -2854,6 +2854,64 @@ mod tests {
         }
     }
 
+    /// Agent text names the box layout, `docs/boxes/<box>/<collection>/`, and nothing of the
+    /// lifecycle folders a repository on the old layout keeps until `codescout box migrate`
+    /// moves it: a path into them dangles after the move, and the agent that follows it reads
+    /// an empty folder as "no box".
+    ///
+    /// The scope is the files an agent reads without being asked to: every file under
+    /// `src/prompts/` (the guides, `source.md`, the builders) and the harness index and system
+    /// prompt of `.codescout/`. This file is skipped, because it names the needles.
+    #[test]
+    fn no_agent_text_names_the_lifecycle_folders() {
+        const NEEDLES: &[&str] = &[
+            "docs/trackers/ledgers",
+            "docs/trackers/streams",
+            "ledgers, streams or temp",
+        ];
+        fn walk(dir: &std::path::Path, out: &mut Vec<std::path::PathBuf>) {
+            for entry in std::fs::read_dir(dir).expect("read a folder of src/prompts") {
+                let path = entry.expect("a folder entry").path();
+                if path.is_dir() {
+                    walk(&path, out);
+                } else {
+                    out.push(path);
+                }
+            }
+        }
+        let root = std::path::Path::new(env!("CARGO_MANIFEST_DIR"));
+        let this_file = root.join(file!());
+        let mut files = vec![
+            root.join(".codescout/harness.md"),
+            root.join(".codescout/system-prompt.md"),
+        ];
+        walk(&root.join("src/prompts"), &mut files);
+        assert!(
+            files.contains(&root.join("src/prompts/guides/tracker-conventions.md")),
+            "the walk of src/prompts missed the guides: {files:?}"
+        );
+        let mut hits = Vec::new();
+        for file in files.iter().filter(|f| **f != this_file) {
+            let bytes = std::fs::read(file)
+                .unwrap_or_else(|e| panic!("{} cannot be read: {e}", file.display()));
+            let text = String::from_utf8_lossy(&bytes);
+            for (n, line) in text.lines().enumerate() {
+                for needle in NEEDLES {
+                    if line.contains(needle) {
+                        let rel = file.strip_prefix(root).unwrap_or(file);
+                        hits.push(format!("{}:{}: {needle}", rel.display(), n + 1));
+                    }
+                }
+            }
+        }
+        assert!(
+            hits.is_empty(),
+            "agent text names the old lifecycle folders; name docs/boxes/<box>/<collection>/ \
+             or the address <box>/<collection> instead:\n{}",
+            hits.join("\n")
+        );
+    }
+
     /// Retired tool names must not survive as CALL FORMS in the reader-facing docs.
     ///
     /// A hand-enumerated sweep reports the surfaces it changed, never the ones it missed

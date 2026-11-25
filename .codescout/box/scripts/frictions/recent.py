@@ -61,7 +61,7 @@ def window_rows(conn, session, since):
         "SELECT id, outcome, cc_session_id FROM tool_calls"
         f" WHERE called_at >= ? AND {note.OWN_BOX_ROWS}"
     )
-    params = [since]
+    params = [since] + note.own_names()
     if session:
         escaped = session.replace("\\", "\\\\").replace("%", "\\%").replace("_", "\\_")
         sql += " AND (cc_session_id = ? OR cc_session_id LIKE ? ESCAPE '\\')"

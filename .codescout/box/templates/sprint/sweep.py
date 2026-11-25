@@ -1,21 +1,22 @@
 """List what is still open in a sprint box and print the command that places each entry.
 
 Read-only: the verb creates, updates and closes nothing. It reads the box through the core,
-`codescout box <key> list --json`, and prints; a person or an agent runs the commands it prints.
+`codescout box <address> list --json`, and prints; a person or an agent runs the commands it prints.
+The address `<box>/<collection>` is the one the verb runs under (`codescout.box.key()`).
 
-    codescout box <key> sweep
+    codescout box <address> sweep
 
 Output:
-  - `nothing open in <box>; run: codescout box <box> end, then the git lines it prints` when no entry is open (`end`
-    archives the entries and removes the copy of this verb and the state folder);
-  - otherwise `<n> open in <box>:`, then for each kind present (decision, invariant, lesson, residual,
+  - `nothing open in <address>; run: codescout box <address> end, then the git line it prints` when no entry
+    is open (`end` writes `ended:` into the readme and removes the copy of this verb and the state folder);
+  - otherwise `<n> open in <address>:`, then for each kind present (decision, invariant, lesson, residual,
     bug, note, then any other kind) a header `<kind> (<count>)`, with a hint where the destination asks
     something of the entry, and one line per open entry,
-    `  codescout box <box> <command>  # <title>`. A kind with no destination prints
+    `  codescout box <address> <command>  # <title>`. A kind with no destination prints
     `  # <title> (kind <kind>: sweep.py has no destination for it)`.
   - what `end` will refuse, after the open entries: `stuck (<n>)`, an entry whose status the readme does not
     declare (it is neither open nor terminal), and `unjudged (<n>)`, a file the core cannot read as an entry.
-    With no open entry the first line is `nothing open in <box>, but end will refuse:`.
+    With no open entry the first line is `nothing open in <address>, but end will refuse:`.
 A refusal (`NOT DONE — <reason>`, exit 2): the core could not list the box, its answer holds no `entries`
 list, or the verb was given an argument.
 """
@@ -31,7 +32,7 @@ REFUSAL = "NOT DONE — "
 TERMINAL = ("done", "promoted", "dropped")
 # The print order: what must be decided first comes first, the notes that need no place come last.
 GROUPS = ("decision", "invariant", "lesson", "residual", "bug", "note")
-# kind -> the command after `codescout box <box> `, with `{key}` for the quoted entry key. A promote
+# kind -> the command after `codescout box <address> `, with `{key}` for the quoted entry key. A promote
 # to a box files a new entry that holds the text; `--to-file` would only note a path and move no text.
 COMMANDS = {
     "decision": "promote {key} --to adr --kind decision",
@@ -62,7 +63,7 @@ def sweep_lines(box, entries, unjudged=()):
     open_entries = [e for e in entries if e.get("status") == "open"]
     stuck = [e for e in entries if e.get("status") not in ("open", *TERMINAL)]
     if not (open_entries or stuck or unjudged):
-        return [f"nothing open in {box}; run: codescout box {box} end, then the git lines it prints"]
+        return [f"nothing open in {box}; run: codescout box {box} end, then the git line it prints"]
     by_kind = {}
     for e in open_entries:
         by_kind.setdefault(e.get("kind"), []).append(e)

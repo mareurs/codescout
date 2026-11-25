@@ -49,6 +49,9 @@ class FakeCodescout(types.ModuleType):
 
         class Box:
             def key(self):
+                return "quality/frictions"
+
+            def collection(self):
                 return "frictions"
 
             def dir(self):

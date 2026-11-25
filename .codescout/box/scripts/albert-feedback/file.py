@@ -29,7 +29,6 @@ import sys
 
 import codescout
 
-COLLECTION = "albert-feedback"
 OPEN_BUG_STATUSES = ["open", "taken", "investigating"]
 FRICTIONS_DIR = "docs/trackers/ledgers/frictions/"
 # A collection readme is no entry. Entry keys start with a date, so no entry of a box carries
@@ -228,7 +227,7 @@ def file_entry():
     found = candidates(title)
 
     args = {
-        "collection": COLLECTION,
+        "collection": codescout.box.key(),
         "kind": data["entry_kind"],
         "title": title,
         "extra": fields,

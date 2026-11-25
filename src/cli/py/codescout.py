@@ -28,6 +28,8 @@ A verb of a box files and changes entries with the core's own writes, for the bo
     codescout.box.close(key, "done", "why")
 
 Each returns the key of the entry; a refusal raises `CodescoutError` with the reason.
+`codescout.box.key()` is the address `<box>/<collection>` the verb runs under, and `box()` and
+`collection()` are its two parts: a verb files into `key()`, never into a name written in its code.
 
 A verb may not import `subprocess`, so `git` answers come from here, read-only:
 
@@ -127,7 +129,7 @@ def _failure(proc):
 
 
 def _box_failure(proc, key, verb):
-    """The error of a `codescout box <key> <verb> --json` that exited non-zero.
+    """The error of a `codescout box <address> <verb> --json` that exited non-zero.
 
     A refusal (`NOT DONE`, exit 2) is an object with `not_done` and maybe `hint`: its reason is the
     error. A write that wrote and then failed (`add` exits 1 when its commit step fails) answers
@@ -184,7 +186,8 @@ def run(*argv):
 
 
 def hot_view(key):
-    """Return the hot-view object for a collection key; `{"shown": false, ...}` when it cannot show."""
+    """Return the hot-view object for a collection (its address `<box>/<collection>`, or its bare name
+    when one box holds it); `{"shown": false, ...}` when it cannot show."""
     binary = _environment("CODESCOUT_BIN")
     project = _environment("CODESCOUT_PROJECT")
     proc = _execute([binary, "hot-view", key, "--json", "--project", project])
@@ -561,7 +564,7 @@ def read_input(argv=None, stdin=None, *, json_argument=True):
 def _record_created(result):
     """Append the repository-relative path of a file `doc.create` made to `$CODESCOUT_BOX_CREATED`.
 
-    Only when that variable is set (`codescout box <key> <verb>` sets it) and the result names the
+    Only when that variable is set (`codescout box <address> <verb>` sets it) and the result names the
     file: in `rel_path` (git-root-relative), else in `abs_path` (made relative to the project
     root). A failed create raises before this runs.
     """
@@ -622,7 +625,7 @@ class _Box:
     def add(self, **fields):
         """File a new entry in this box; return its key.
 
-        `fields` is the entry object of `codescout box <key> add`: `entry_kind` (or `kind`),
+        `fields` is the entry object of `codescout box <address> add`: `entry_kind` (or `kind`),
         `title`, `body`, and optionally `status` and `fields` (a dict). The core refuses any
         other key, and a live entry with the same title.
         """

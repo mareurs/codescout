@@ -4694,15 +4694,29 @@ fn citing_sources_clause(corpus: &CorpusTokens, broken: &[String]) -> String {
 /// meaning the bug/tracker
 /// OUTCOME, not archival state. So archived-ness is encoded by location for roughly
 /// 70% of this corpus's archived rows, and a status-only filter reads all of them as
-/// live.
+/// live. A box entry never moves: it is archived by an `archived:` line in its frontmatter
+/// ([`retired_where_it_lies`]).
 ///
 /// **The status half is deliberately kept in parity with `link_scan/resolve.rs:61`'s
 /// exact vocabulary (`"archived" | "superseded"`), not `HIDDEN_STATUSES`** (which adds
 /// `retired` — zero live rows carry it today, but that is not a guarantee). Do not
 /// "fix" this into `HIDDEN_STATUSES`: it would silently change the population this
 /// function and `resolve()` agree on.
-fn row_is_archived(abs_path: &str, status: &str) -> bool {
-    matches!(status, "archived" | "superseded") || abs_path.contains("/archive/")
+fn row_is_archived(abs_path: &str, status: &str, text: &str) -> bool {
+    matches!(status, "archived" | "superseded") || retired_where_it_lies(abs_path, text)
+}
+
+/// Whether the document at `abs_path`, whose text is `text`, is retired by its place or by what
+/// it says: under an `archive/` folder ([`in_archive_dir`], which reads no folder below
+/// `docs/boxes/` as one), or carrying an `archived:` line in its frontmatter, as an archived box
+/// entry does where it lies.
+fn retired_where_it_lies(abs_path: &str, text: &str) -> bool {
+    use crate::librarian::lifecycle::entry::KEY_ARCHIVED;
+    in_archive_dir(Path::new(abs_path))
+        || matches!(
+            crate::librarian::frontmatter::parse(text),
+            Ok((Some(fm), _)) if fm.extra.contains_key(KEY_ARCHIVED)
+        )
 }
 
 /// `(defining file, token)` → how many OTHER files cite that entry.
@@ -4915,7 +4929,7 @@ fn entry_indegree_over(
         let Ok(text) = door.text(std::path::Path::new(&path)) else {
             continue;
         };
-        let citable = !row_is_archived(&path, &status);
+        let citable = !row_is_archived(&path, &status, &text);
         if citable {
             active_paths.insert(path.clone());
         }
@@ -5458,12 +5472,12 @@ fn scan_conditional_past_due(
         // an archived definer is reported here carrying the exposure its active twin
         // earned, which is the double-attribution Ruling 14 exists to prevent,
         // surviving one layer down. MF-2, 2026-08-20.
-        if row_is_archived(&path, &status) {
-            continue;
-        }
         let Some(text) = scope.read_text(&path) else {
             continue;
         };
+        if row_is_archived(&path, &status, &text) {
+            continue;
+        }
         let sections = entry_sections(&text);
         for s in &sections {
             // Keyed by (defining file, token): `F-1` is defined in every session log,
@@ -5617,12 +5631,12 @@ fn scan_dated_stale(
         let (path, status) = (doc.abs_path.clone(), doc.status.clone());
         // An archived row is excluded from the REPORTED population — same guard as
         // `scan_conditional_past_due` and `scan_cited_but_undeclared`; MF-2, 2026-08-20.
-        if row_is_archived(&path, &status) {
-            continue;
-        }
         let Some(text) = scope.read_text(&path) else {
             continue;
         };
+        if row_is_archived(&path, &status, &text) {
+            continue;
+        }
         let sections = entry_sections(&text);
         for s in &sections {
             // Keyed by (defining file, token): `F-1` is defined in every session log,
@@ -5741,12 +5755,12 @@ fn scan_cited_but_undeclared(
         let (path, status) = (doc.abs_path.clone(), doc.status.clone());
         // An archived row is excluded from the REPORTED population — same guard as
         // `scan_conditional_past_due` and `scan_dated_stale`; MF-2, 2026-08-20.
-        if row_is_archived(&path, &status) {
-            continue;
-        }
         let Some(text) = scope.read_text(&path) else {
             continue;
         };
+        if row_is_archived(&path, &status, &text) {
+            continue;
+        }
         let sections = entry_sections(&text);
         // One entry id can own more than one `EntrySection` *instance* when the file
         // has duplicate headings (`## A-38` twice) — a distinct anomaly from a genuinely
@@ -5862,12 +5876,12 @@ fn scan_validity_unparseable(
         let (path, status) = (doc.abs_path.clone(), doc.status.clone());
         // An archived row is excluded from the REPORTED population — same guard as
         // the other three validity checks; MF-2, 2026-08-20.
-        if row_is_archived(&path, &status) {
-            continue;
-        }
         let Some(text) = scope.read_text(&path) else {
             continue;
         };
+        if row_is_archived(&path, &status, &text) {
+            continue;
+        }
         let sections = entry_sections(&text);
         for s in &sections {
             let declared = declared_section_text(s, &sections);
@@ -6638,7 +6652,8 @@ fn cited_archive_basenames(text: &str) -> std::collections::BTreeSet<String> {
 /// it, this reaches the two in markdown — exactly the two that carried full severity anyway
 /// — and the two in this file's own doc comments stay `audit_doc_refs` territory, capped.
 ///
-/// A citer under any `archive/` directory is exempt, matching `apply_drops`' `archive_drop`:
+/// A citer under any `archive/` directory, or a box entry with an `archived:` line, is exempt
+/// ([`retired_where_it_lies`]), matching `apply_drops`' `archive_drop`:
 /// a retired document citing a path that was correct when written is a record, not drift,
 /// and rewriting it would falsify the record to satisfy a linter.
 fn scan_premature_archive_citation(
@@ -6671,12 +6686,12 @@ fn scan_premature_archive_citation(
     let mut out = Vec::new();
     for doc in &corpus {
         let path = &doc.abs_path;
-        if path.contains("/archive/") {
-            continue;
-        }
         let Some(text) = scope.read_text(path) else {
             continue;
         };
+        if retired_where_it_lies(path, &text) {
+            continue;
+        }
         for name in cited_archive_basenames(&text) {
             // The archive path is real — an ordinary, correct citation.
             if archived.contains(name.as_str()) {
@@ -17073,6 +17088,91 @@ mod tests {
                 .is_empty(),
             "an archived citer is a historical snapshot and is exempt"
         );
+    }
+
+    /// Below `docs/boxes/` there is no archive folder: `archive` there names a box or a
+    /// collection, so a live entry of a collection named `archive` still cites, and an entry is
+    /// retired by its `archived:` line, where it lies.
+    #[test]
+    fn premature_archive_citation_reads_a_box_entry_by_its_archived_line_not_its_folder() {
+        let tmp = tempfile::tempdir().unwrap();
+        let cat = Catalog::open_in_memory().unwrap();
+        seed_artifact(&cat, "bug", "/repo/docs/issues/2026-08-26-still-open.md");
+        let entry = tmp
+            .path()
+            .join("docs/boxes/runtime/archive/2026-11-24-live.md");
+        seed_ledger(
+            &cat,
+            "live",
+            &entry,
+            "---\ntitle: live\n---\nSee `docs/issues/archive/2026-08-26-still-open.md`.\n",
+        );
+        let mut ds = scope::DoctorScope::new(
+            super::super::scope::Scope::All,
+            &unscoped_ctx(),
+            &unscoped_conn(),
+        )
+        .unwrap();
+        let v = scan_premature_archive_citation(&cat.conn, &mut ds).unwrap();
+        assert_eq!(
+            v.len(),
+            1,
+            "a live entry of a collection named `archive` is no retired citer: {v:?}"
+        );
+
+        std::fs::write(
+            &entry,
+            "---\ntitle: live\narchived: 2026-11-24\n---\nSee `docs/issues/archive/2026-08-26-still-open.md`.\n",
+        )
+        .unwrap();
+        let mut ds = scope::DoctorScope::new(
+            super::super::scope::Scope::All,
+            &unscoped_ctx(),
+            &unscoped_conn(),
+        )
+        .unwrap();
+        assert!(
+            scan_premature_archive_citation(&cat.conn, &mut ds)
+                .unwrap()
+                .is_empty(),
+            "an entry with an `archived:` line is a retired citer"
+        );
+    }
+
+    /// The archived test of the validity checks: a status, an `archive/` folder outside
+    /// `docs/boxes/`, or an `archived:` line. A box or a collection named `archive` is no archive
+    /// folder.
+    #[test]
+    fn row_is_archived_reads_a_box_entry_by_its_archived_line_not_its_folder() {
+        let live = "---\ntitle: x\n---\nbody\n";
+        let archived = "---\ntitle: x\narchived: 2026-11-24\n---\nbody\n";
+        assert!(!row_is_archived(
+            "/r/docs/boxes/runtime/archive/2026-11-24-x.md",
+            "open",
+            live
+        ));
+        assert!(!row_is_archived(
+            "/r/docs/boxes/archive/notes/2026-11-24-x.md",
+            "open",
+            live
+        ));
+        assert!(row_is_archived(
+            "/r/docs/boxes/runtime/archive/2026-11-24-x.md",
+            "open",
+            archived
+        ));
+        assert!(row_is_archived("/r/docs/issues/archive/x.md", "open", live));
+        assert!(row_is_archived(
+            "/r/docs/trackers/archive/x.md",
+            "active",
+            live
+        ));
+        assert!(row_is_archived(
+            "/r/docs/boxes/b/c/x.md",
+            "superseded",
+            live
+        ));
+        assert!(!row_is_archived("/r/docs/boxes/b/c/x.md", "open", live));
     }
 
     /// The extractor must not read documentation ABOUT the convention as a citation. Both

@@ -7,6 +7,7 @@ for them, as the real `doc(find)` does, so a verb that asked for them would fail
 import importlib.util
 import io
 import json
+import os
 import sys
 import types
 from pathlib import Path
@@ -19,6 +20,7 @@ assert (REPO / "Cargo.toml").is_file(), f"{REPO} is not the repository root (no 
 HELPER_PATH = REPO / "src" / "cli" / "py" / "codescout.py"
 ROOT = "/home/dev/checkout"
 BOX_DIR = "docs/trackers/ledgers/albert-feedback"
+ADDRESS = "quality/albert-feedback"
 REFUSAL = "NOT DONE — "
 
 
@@ -70,8 +72,15 @@ class FakeCodescout(types.ModuleType):
                 return fake.create_result
 
         class Box:
+            # The real helper reads the address from the variable `codescout box` sets.
             def key(self):
-                return "albert-feedback"
+                return os.environ["CODESCOUT_BOX_KEY"]
+
+            def box(self):
+                return self.key().partition("/")[0]
+
+            def collection(self):
+                return self.key().partition("/")[2]
 
             def dir(self):
                 return BOX_DIR
@@ -91,6 +100,7 @@ def world(monkeypatch):
     fake.InputError = helper.InputError
     monkeypatch.setitem(sys.modules, "codescout", fake)
     monkeypatch.setenv("CODESCOUT_PROJECT", ROOT)
+    monkeypatch.setenv("CODESCOUT_BOX_KEY", ADDRESS)
     spec = importlib.util.spec_from_file_location("albert_feedback_file_under_test", VERB_PATH)
     module = importlib.util.module_from_spec(spec)
     spec.loader.exec_module(module)
@@ -310,10 +320,19 @@ def test_no_closed_field_is_sent(world, monkeypatch, capsys):
 def test_the_entry_is_created_through_the_door_in_the_right_shape(world, monkeypatch, capsys):
     run(world, monkeypatch, capsys, good())
     sent = world.creates[0]
-    assert sent["collection"] == "albert-feedback"
+    assert sent["collection"] == ADDRESS
     assert sent["kind"] == "bug"
     assert sent["extra"] == {"severity": "med", "surface": "edit_file", "build": "abc1234"}
     assert sent["body"].startswith("**Did:**")
+
+
+# The verb files into the collection it runs in: the address `codescout box` gives it, so one copy
+# of the verb serves an `albert-feedback` collection in any box.
+def test_file_files_in_the_box_it_runs_in(world, monkeypatch, capsys):
+    monkeypatch.setenv("CODESCOUT_BOX_KEY", "other/albert-feedback")
+    code, out = run(world, monkeypatch, capsys, good())
+    assert code == 0, out
+    assert world.creates[0]["collection"] == "other/albert-feedback"
 
 
 def test_the_first_output_line_is_the_key(world, monkeypatch, capsys):

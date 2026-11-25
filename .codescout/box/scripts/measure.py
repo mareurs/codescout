@@ -3,7 +3,8 @@
 Counts three things about the root ledger `runtime` and files them as one `measurement` entry that names
 the method, the window and the blind spot of each number:
 
-- Emergence: readmes under `docs/trackers/` with the line `**Grown from:** [[runtime]]`, entries that left
+- Emergence: readmes under `docs/trackers/` with the line `**Grown from:** [[runtime-runtime]]` (or
+  `[[runtime]]`), entries that left
   `runtime` as `promoted` in the window, and live `decision` entries with `not_a_box`.
 - Closure: per ISO week, the entries opened and closed (from the `log:` of each entry), the net open
   count at the end of the week, and the age of the oldest open entry.
@@ -41,15 +42,16 @@ REFUSAL = "NOT DONE — "
 DEFAULT_DB = ".codescout/usage.db"
 DEFAULT_DAYS = 30
 LEDGER = "docs/trackers/ledgers/runtime"
-# The key of the root ledger: the box key a verb of `runtime` runs under.
-LEDGER_KEY = "runtime"
+# The address of the root ledger, which `codescout box runtime measure` runs under.
+LEDGER_KEY = "runtime/runtime"
 ARCHIVE = "archive"
 TRACKERS = "docs/trackers"
 TOPIC = "runtime-experiment"
 # The terminal statuses of the `runtime` ledger; any other status is open.
 TERMINAL = {"done", "promoted", "dropped"}
 NOT_ENTRIES = {"readme.md", "index.md", "statistics.md"}
-GROWN_FROM = re.compile(r"^\*\*Grown from:\*\*.*\[\[runtime\]\]", re.MULTILINE)
+# A readme cites the root ledger by its readme key, `runtime-runtime`, or by its box, `runtime`.
+GROWN_FROM = re.compile(r"^\*\*Grown from:\*\*.*\[\[runtime(?:-runtime)?\]\]", re.MULTILINE)
 LOG_ITEM = re.compile(r"^(\d{4}-\d{2}-\d{2}) (.+) (\S+)$")
 DATE = "%Y-%m-%d"
 
@@ -409,7 +411,7 @@ def render(numbers, since, today, days, source, command_line):
         "## Emergence",
         "",
         "Method: read the collection readmes (`readme.md`) under `docs/trackers/` for the line "
-        "`**Grown from:** [[runtime]]`; read the `log:` of each `runtime` entry, archived ones included, "
+        "`**Grown from:** [[runtime-runtime]]` or `[[runtime]]`; read the `log:` of each `runtime` entry, archived ones included, "
         "for a change to `promoted`; read the `decision` entries of `runtime` that are not archived for "
         "`not_a_box`.",
         f"Window: {window}. Grown boxes are counted as they stand now, not by date; promotions are "
@@ -502,7 +504,7 @@ def parse_args(argv):
 
 
 def _box_key():
-    """The box key this run has, or `None` when it runs as a root verb (no box variables)."""
+    """The address this run has (`<box>/<collection>`), or `None` when it runs as a root verb (no box variables)."""
     try:
         return codescout.box.key()
     except codescout.CodescoutError:

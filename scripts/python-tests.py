@@ -21,8 +21,8 @@ def main():
                         help="repository root (defaults to this script's repository)")
     args = parser.parse_args()
     root = args.root.resolve()
-    # A verb's test lives inside its box: `.codescout/box/scripts/<key>/tests/test_<verb>.py`, or
-    # `.codescout/box/scripts/tests/test_<verb>.py` for a root verb. A template bundle carries the
+    # A verb's test lives beside its verb: `.codescout/box/scripts/<box>/<collection>/tests/test_<verb>.py`,
+    # or `.codescout/box/scripts/tests/test_<verb>.py` for a root verb. A template bundle carries the
     # test of its verb too: `.codescout/box/templates/<name>/tests/test_<verb>.py`.
     candidates = [*(root / "tests").glob("test_*.py"),
                   *(root / ".codescout" / "box" / "scripts").glob("**/tests/test_*.py"),
