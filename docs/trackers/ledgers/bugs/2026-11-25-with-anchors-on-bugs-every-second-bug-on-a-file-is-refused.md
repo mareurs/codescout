@@ -1,11 +1,13 @@
 ---
 kind: entry
-status: open
+status: fixed
 title: With anchors on bugs, every second bug on a file is refused once by the anchor-overlap rule, which costs a retry with distinct_from
+closed: 2026-11-25
 created: 2026-11-25
 entry_kind: bug
 log:
 - '2026-11-25 open created codescout:0bed4486-6e89-40e4-a3bd-d29d9c5c4294'
+- '2026-11-25 open -> fixed codescout:0bed4486-6e89-40e4-a3bd-d29d9c5c4294'
 severity: low
 status_since: 2026-11-25
 ---
@@ -23,3 +25,12 @@ status_since: 2026-11-25
 **Fix:** none yet. Options: the check applies to `decision` and the kinds that a readme names (a key such as `anchor_unique`), not to `bug`; or the refusal is a note (`related:` already prints it) for kinds that may share a file.
 
 **Tests added:** none.
+
+## Fix provenance
+
+- **SHA:** `fde13c3b5c82c00e92939812b9851f4df33d5b19` (`experiments`)
+- **patch-id:** `28b511ccbe8b180b90f6f985587f128e23ebdddc`
+
+## Closed
+
+Fixed by `fde13c3b5`: a new readme key `shared_anchor_kinds` (parsed and validated like `anchored_kinds`) names the kinds that may share an anchor with another live entry. For such a kind, an overlapping anchor files the entry and names the holders on its `related:` line, and no refusal fires. The bugs readme sets `shared_anchor_kinds: ["bug"]`. A box without the key refuses as before. Regression: the `shared_anchor` tests in `src/librarian/lifecycle/schema.rs` and `src/memory/intent/boxes.rs`. Open as deferred minors: the `related` list shows at most three holders, so with four or more bugs on a file the real duplicate can be cut; the `add` summary in `core.rs` still says an overlapping anchor refuses. Gate green 2026-11-25.

@@ -1,13 +1,15 @@
 ---
 kind: entry
-status: open
+status: fixed
 title: A kind that a box lists in anchored_kinds can take anchors, but no verb re-hashes or judges them, and the failure hint sends a law to reaffirm, which refuses it
 anchors:
 - src/memory/intent/decisions.rs sha256:f96da90397ab52853930aa93abc18f0f87ca937d1ec79a3c6e33e40fefcdafc2
+closed: 2026-11-25
 created: 2026-11-25
 entry_kind: bug
 log:
 - '2026-11-25 open created codescout:0bed4486-6e89-40e4-a3bd-d29d9c5c4294'
+- '2026-11-25 open -> fixed codescout:0bed4486-6e89-40e4-a3bd-d29d9c5c4294'
 severity: medium
 status_since: 2026-11-25
 ---
@@ -25,3 +27,12 @@ status_since: 2026-11-25
 **Fix:** none yet. Decide whether `reaffirm` accepts the kinds of `anchored_kinds` (re-hash the anchors, re-confirm the status, as for a decision) or whether the readme and the hint drop `reaffirm` for them. The first fits the readme of `laws` as written. Then make the failure hint name a verb that works.
 
 **Tests added:** none.
+
+## Fix provenance
+
+- **SHA:** `dfbfd847f2f12233e431aa38bdce6a8bd0d2dbbe` (`experiments`)
+- **patch-id:** `e0f47a0f7976cef469e6f0f2a8c21316e2f9eeaf`
+
+## Closed
+
+Fixed by `dfbfd847f`: `reaffirm` takes an entry of any kind the box lists in `anchored_kinds` (it re-hashes the anchors, confirms the status and adds the reason paragraph), refuses another kind with a sentence that names the kinds the box anchors, and the failure hint of an anchor write after `add` now names a verb that works for the kind. The `laws` readme instruction to confirm a law with `reaffirm` now works. Regression: `reaffirm_accepts_a_kind_the_box_anchors` and `reaffirm_refuses_a_kind_the_box_does_not_anchor_and_names_the_kinds` in `src/memory/intent/decisions.rs`. NOT built, by decision: `check` and `decisions` still judge only entries of kind `decision`, so a stale anchor of a law is not reported (S2 delivers by the path of an anchor and does not need the hash); it is listed in the residual of the deferred minors of this plan. Gate green 2026-11-25.
