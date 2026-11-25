@@ -229,7 +229,34 @@ pub async fn promote(
 async fn promote_in(door: &dyn DocDoor, key: &str, args: &PromoteArgs, json: bool) -> Outcome {
     match steps(door, key, args).await {
         Ok(done) => super::read::with_notes(answer(json, key, &done), &done.notes, json),
-        Err(r) => refused(json, &r),
+        Err(Stop::Refused(r)) => refused(json, &r),
+        Err(Stop::Failed(r)) => Outcome {
+            code: 1,
+            ..refused(json, &r)
+        },
+    }
+}
+
+/// Why a promotion stopped: refused before anything was written (exit 2), or failed after the
+/// target was filed (exit 1).
+enum Stop {
+    Refused(Refusal),
+    Failed(Refusal),
+}
+
+impl From<Refusal> for Stop {
+    fn from(r: Refusal) -> Stop {
+        Stop::Refused(r)
+    }
+}
+
+impl Stop {
+    /// The same stop with its refusal changed by `f`.
+    fn map(self, f: impl FnOnce(Refusal) -> Refusal) -> Stop {
+        match self {
+            Stop::Refused(r) => Stop::Refused(f(r)),
+            Stop::Failed(r) => Stop::Failed(f(r)),
+        }
     }
 }
 
@@ -477,15 +504,15 @@ fn file_target(root: &Path, path: &str) -> Result<String, Refusal> {
 /// the new entry takes its title) is filed again once, titled by the title of the source and `(from
 /// <box>)`; a `--title` that was given is never changed, and the retitling is said in `notes`. The
 /// local files of the entry are settled before anything is filed ([`hidden_ready`]).
-async fn steps(door: &dyn DocDoor, key: &str, args: &PromoteArgs) -> Result<Done, Refusal> {
+async fn steps(door: &dyn DocDoor, key: &str, args: &PromoteArgs) -> Result<Done, Stop> {
     let root = door.root();
     let source = source_of(root, key, &args.entry)?;
     if let Target::Box(to) = &args.target {
         if to == key {
-            return Err(Refusal::new(format!(
+            return Err(Stop::Refused(Refusal::new(format!(
                 "the target `--to {to}` is the same box as the source: a promotion moves a lesson to \
                  another box"
-            )));
+            ))));
         }
     }
     let files = entry_files(root, parent_of(&source.rel), &source.key);
@@ -498,7 +525,7 @@ async fn steps(door: &dyn DocDoor, key: &str, args: &PromoteArgs) -> Result<Done
     };
     deliver(door, key, args, source, files, gitignore)
         .await
-        .map_err(|r| with_gitignore_note(r, key, gitignore))
+        .map_err(|stop| stop.map(|r| with_gitignore_note(r, key, gitignore)))
 }
 
 /// The folder of the repo-relative file `rel`.
@@ -615,7 +642,7 @@ async fn deliver(
     source: Source,
     files: Vec<EntryFile>,
     gitignore: bool,
-) -> Result<Done, Refusal> {
+) -> Result<Done, Stop> {
     let root = door.root();
     let mut notes = Vec::new();
     // The entries filed in the target box: the new entry, then the children of a split body.
@@ -637,7 +664,7 @@ async fn deliver(
                 Err(e) => {
                     let refusal = target_refused(e, args, &source, root, key, to);
                     if args.title.is_some() || !refusal.reason.contains("give a title") {
-                        return Err(refusal);
+                        return Err(refusal.into());
                     }
                     let retitled = format!("{} (from {key})", source.title);
                     let again = NewBoxEntry {
@@ -711,7 +738,14 @@ async fn deliver(
                     filed: &filed,
                     files: &files,
                 };
-                files_failed(root, key, &source, &line, &failed, &e.to_string())
+                Stop::Failed(files_failed(
+                    root,
+                    key,
+                    &source,
+                    &line,
+                    &failed,
+                    &e.to_string(),
+                ))
             })?;
             if !moved.is_empty() {
                 for entry in &filed {
@@ -2428,7 +2462,10 @@ mod tests {
         let before = text_of(&r, SRC);
         let door = PromoteDoor::new(&r);
         let out = run(&door, "s", &["cache", "--to", "t"], "", false).await;
-        assert_eq!(out.code, 2, "{out:?}");
+        assert_eq!(
+            out.code, 1,
+            "the target is filed, so it failed after writing: {out:?}"
+        );
         assert!(
             out.stdout
                 .contains(&format!("{orphan} exists and holds other bytes")),
@@ -2526,7 +2563,7 @@ mod tests {
         let door = PromoteDoor::new(&r);
         let out = run(&door, "s", &["cache", "--to", "t"], "", false).await;
         std::fs::set_permissions(&locked, std::fs::Permissions::from_mode(0o755)).unwrap();
-        assert_eq!(out.code, 2, "{out:?}");
+        assert_eq!(out.code, 1, "{out:?}");
         assert!(
             out.stdout.contains(&format!(
                 "{T_DIR}/files/{NEW_KEY}/ moved already, and box `s` is not closed"

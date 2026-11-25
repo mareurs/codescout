@@ -91,7 +91,7 @@ pub(super) fn ensure_hidden_ignored(root: &Path, collection_dir: &str) -> std::i
     Ok(true)
 }
 
-/// A file [`attach`] placed beside an entry.
+/// A file [`attach_step`] placed beside an entry.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub(super) struct Attached {
     /// The file, repo-relative.
@@ -169,6 +169,7 @@ fn same_bytes(a: &Path, b: &Path) -> std::io::Result<bool> {
 /// `<collection_dir>/files/<entry_key>/<file name>`, or below `.hidden/` when `hidden`. A
 /// destination that holds the same bytes is left as it is (`unchanged`); one with other bytes, or
 /// one that is no regular file, refuses the call before any copy.
+#[cfg(test)]
 pub(super) fn attach(
     root: &Path,
     collection_dir: &str,
@@ -177,6 +178,15 @@ pub(super) fn attach(
     hidden: bool,
 ) -> Result<Vec<Attached>, Refusal> {
     let plan = plan_attach(root, collection_dir, entry_key, sources, hidden)?;
+    copy_planned(root, plan).map_err(|(r, _)| r)
+}
+
+/// Copy each file of `plan` ([`plan_attach`]) that is not `unchanged`. A failed copy is refused,
+/// naming the files copied before it, and says whether any was (`true`: something is written).
+fn copy_planned(
+    root: &Path,
+    plan: Vec<(&PathBuf, Attached)>,
+) -> Result<Vec<Attached>, (Refusal, bool)> {
     let mut copied: Vec<&str> = Vec::new();
     for (src, a) in plan.iter().filter(|(_, a)| !a.unchanged) {
         let dest = root.join(&a.rel);
@@ -190,18 +200,21 @@ pub(super) fn attach(
             } else {
                 format!(" (copied before it: {})", copied.join(", "))
             };
-            return Err(Refusal::new(format!(
-                "cannot copy {} to {}: {e}{before}",
-                src.display(),
-                a.rel
-            )));
+            return Err((
+                Refusal::new(format!(
+                    "cannot copy {} to {}: {e}{before}",
+                    src.display(),
+                    a.rel
+                )),
+                !copied.is_empty(),
+            ));
         }
         copied.push(&a.rel);
     }
     Ok(plan.into_iter().map(|(_, a)| a).collect())
 }
 
-/// The read-only part of [`attach`]: the refusal it would give for a destination that holds other
+/// The read-only part of [`attach_step`]: the refusal it would give for a destination that holds other
 /// bytes, is no regular file or cannot be read, with nothing copied. It depends on the folder and the
 /// sources alone, so a verb that changes something else asks it first.
 pub(super) fn check_destinations(
@@ -824,9 +837,12 @@ pub(super) struct AttachStep {
     pub gitignore: bool,
     /// Why no file is attached: the copy was refused after the entry was filed.
     pub failed: Option<Refusal>,
+    /// A copy that failed came after other files were copied: something is written.
+    pub wrote: bool,
 }
 
-/// Attach `sources` to the entry `entry_key` of the box folder `collection_dir` ([`attach`]).
+/// Attach `sources` to the entry `entry_key` of the box folder `collection_dir`: [`plan_attach`],
+/// then [`copy_planned`].
 /// `gitignore` says whether [`prepare_hidden`] added the `.gitignore` line for this call. A hidden
 /// copy runs only while git ignores the folder.
 pub(super) fn attach_step(
@@ -838,21 +854,27 @@ pub(super) fn attach_step(
     gitignore: bool,
 ) -> AttachStep {
     let copied = if hidden && !hidden_is_ignored(root, collection_dir) {
-        Err(Refusal::new(format!(
-            "git does not ignore {}/{HIDDEN_LINE}, so no hidden file is copied",
-            collection_dir.trim_matches('/')
-        )))
+        Err((
+            Refusal::new(format!(
+                "git does not ignore {}/{HIDDEN_LINE}, so no hidden file is copied",
+                collection_dir.trim_matches('/')
+            )),
+            false,
+        ))
     } else {
-        attach(root, collection_dir, entry_key, sources, hidden)
+        plan_attach(root, collection_dir, entry_key, sources, hidden)
+            .map_err(|r| (r, false))
+            .and_then(|plan| copy_planned(root, plan))
     };
-    let (attached, failed) = match copied {
-        Ok(attached) => (attached, None),
-        Err(r) => (Vec::new(), Some(r)),
+    let (attached, failed, wrote) = match copied {
+        Ok(attached) => (attached, None, false),
+        Err((r, wrote)) => (Vec::new(), Some(r), wrote),
     };
     AttachStep {
         attached,
         gitignore,
         failed,
+        wrote,
     }
 }
 
@@ -1322,6 +1344,27 @@ mod tests {
                 "attached: {DIR}/files/e/a.pdf (committed) (unchanged)"
             )]
         );
+    }
+
+    // mutation: a copy that fails after another was copied says nothing was written.
+    #[cfg(target_os = "linux")]
+    #[test]
+    fn a_copy_that_fails_after_another_says_something_is_written() {
+        let (_s, src) = sources(&[("a.pdf", "A")]);
+        let root = tempfile::tempdir().unwrap();
+        // A regular file that opens and fails at its first read: the second copy fails.
+        let raw = [src[0].clone(), "/proc/self/mem".to_string()];
+        let paths = check_sources(root.path(), &raw).unwrap();
+        let step = attach_step(root.path(), DIR, "e", &paths, false, false);
+        let failed = step.failed.as_ref().expect("the second copy fails");
+        assert!(failed.reason.contains("copied before it"), "{failed:?}");
+        assert!(step.wrote);
+        // The first copy failing writes nothing.
+        let root = tempfile::tempdir().unwrap();
+        let raw = ["/proc/self/mem".to_string()];
+        let paths = check_sources(root.path(), &raw).unwrap();
+        let step = attach_step(root.path(), DIR, "e", &paths, false, false);
+        assert!(step.failed.is_some() && !step.wrote);
     }
 
     #[test]

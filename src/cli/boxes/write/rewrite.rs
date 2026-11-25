@@ -686,8 +686,9 @@ fn unchanged_answer(json: bool, key: &str, entry_key: &str, rel: &str) -> Outcom
 
 /// `out`, the answer about the entry, with the answer about the files of `step` ([`AttachStep::answer`]):
 /// under `--json` its keys join the object, in text its lines follow the key of the entry. A copy
-/// that was refused leaves the answer a refusal: exit 2 when nothing else was done, exit 1 (the entry
-/// is `changed`, at `rel`) naming the entry. `line_for_files` is for a git line of the files alone.
+/// that was refused leaves the answer a refusal: exit 2 when nothing else was done, exit 1 when
+/// something was written (the entry is `changed`, at `rel`, and the answer names it; or files were
+/// copied before the failed one). `line_for_files` is for a git line of the files alone.
 #[allow(clippy::too_many_arguments)]
 fn with_files(
     out: Outcome,
@@ -700,15 +701,18 @@ fn with_files(
     line_for_files: bool,
 ) -> Outcome {
     let failed = step.failed.as_ref();
-    if let (Some(r), false) = (failed, entry_changed) {
+    if let (Some(r), false) = (failed, entry_changed || step.wrote) {
         return refused(json, &with_gitignore_note(r.clone(), key, step.gitignore));
     }
-    let failed = failed.map(|r| Refusal {
-        reason: format!(
-            "the entry {entry_key} is changed ({rel}) without its files: {}",
-            r.reason
-        ),
-        hint: r.hint.clone(),
+    let failed = failed.map(|r| match entry_changed {
+        true => Refusal {
+            reason: format!(
+                "the entry {entry_key} is changed ({rel}) without its files: {}",
+                r.reason
+            ),
+            hint: r.hint.clone(),
+        },
+        false => r.clone(),
     });
     let (lines, fields) = step.answer(key, entry_key, line_for_files);
     let mut code = out.code;
@@ -2637,6 +2641,49 @@ mod tests {
         assert_eq!(a.attach, ["a.pdf"], "{notes:?}");
         assert!(a.hidden);
         assert!(notes.is_empty(), "{notes:?}");
+    }
+
+    // mutation: an edit whose copy failed after another was copied exits 2, "nothing written".
+    #[test]
+    fn an_attach_alone_that_fails_after_a_copy_exits_1_and_one_that_copied_nothing_exits_2() {
+        let out = || Outcome {
+            code: 0,
+            stdout: format!("{CACHE_KEY}\n"),
+        };
+        let step = |wrote: bool| AttachStep {
+            attached: Vec::new(),
+            gitignore: false,
+            failed: Some(Refusal::new(
+                "cannot copy b.pdf: denied (copied before it: a.pdf)",
+            )),
+            wrote,
+        };
+        let after = with_files(
+            out(),
+            false,
+            &step(true),
+            "k",
+            CACHE_KEY,
+            CACHE,
+            false,
+            true,
+        );
+        assert_eq!(after.code, 1, "{after:?}");
+        assert!(
+            after.stdout.contains("copied before it: a.pdf"),
+            "{after:?}"
+        );
+        let before = with_files(
+            out(),
+            false,
+            &step(false),
+            "k",
+            CACHE_KEY,
+            CACHE,
+            false,
+            true,
+        );
+        assert_eq!(before.code, 2, "{before:?}");
     }
 
     // mutation: stdin is not read when `--attach` is given, or an empty stdin refuses.
