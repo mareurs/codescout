@@ -1071,7 +1071,7 @@ fn answer(json: bool, key: &str, done: &Done) -> Outcome {
                     .collect::<Vec<_>>());
             }
             if !stay.is_empty() {
-                v["files_stay"] = file_values(stay);
+                v["files_stay"] = file_values(parent_of(&source.rel), stay);
             }
             if let Some(line) = &ignore {
                 v["gitignore"] = json!({

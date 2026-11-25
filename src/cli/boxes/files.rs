@@ -634,9 +634,18 @@ pub(super) fn size_text(bytes: u64) -> String {
     format!("{}.{} {unit}", scaled / 10, scaled % 10)
 }
 
-/// The lines `show` the files of one entry are printed with: `files:`, one line per file up to
-/// [`FILES_SHOWN`], then `  … N more`. Empty when there is no file.
-pub(super) fn file_lines(files: &[EntryFile]) -> String {
+/// The repo-relative path of `f`, a file of the box folder `dir`: every answer names a file so.
+fn repo_path(dir: &str, f: &EntryFile) -> String {
+    match dir.trim_matches('/') {
+        "" => f.rel.clone(),
+        dir => format!("{dir}/{}", f.rel),
+    }
+}
+
+/// The lines `show` the files of one entry of the box folder `dir` are printed with: `files:`, one
+/// line per file (repo-relative) up to [`FILES_SHOWN`], then `  … N more`. Empty when there is no
+/// file.
+pub(super) fn file_lines(dir: &str, files: &[EntryFile]) -> String {
     if files.is_empty() {
         return String::new();
     }
@@ -645,7 +654,7 @@ pub(super) fn file_lines(files: &[EntryFile]) -> String {
         let state = if f.hidden { "hidden" } else { "committed" };
         text.push_str(&format!(
             "  - {} ({}, {state})\n",
-            f.rel,
+            repo_path(dir, f),
             size_text(f.bytes)
         ));
     }
@@ -655,14 +664,15 @@ pub(super) fn file_lines(files: &[EntryFile]) -> String {
     text
 }
 
-/// The JSON of the files of one entry; the caller leaves the key out when there is none.
-pub(super) fn file_values(files: &[EntryFile]) -> Value {
+/// The JSON of the files of one entry of the box folder `dir`, each path repo-relative; the caller
+/// leaves the key out when there is none.
+pub(super) fn file_values(dir: &str, files: &[EntryFile]) -> Value {
     Value::Array(
         files
             .iter()
             .map(|f| {
                 json!({
-                    "path": f.rel,
+                    "path": repo_path(dir, f),
                     "bytes": f.bytes,
                     "state": if f.hidden { "hidden" } else { "committed" },
                 })
