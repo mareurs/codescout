@@ -9,6 +9,7 @@ entry_kind: decision
 log:
 - '2026-11-22 open confirmed codescout:c49182f2-8453-42a6-ac0e-5ec4bc58f43a'
 - '2026-11-25 open confirmed codescout:f28fefc6-99c0-4659-8dd2-25250cd05f33'
+- '2026-11-25 open confirmed codescout:e92f6828-30de-424b-8042-683a37e13e68'
 status_since: 2026-11-25
 ---
 
@@ -21,3 +22,5 @@ How to use it: one entry per fact; kinds `lesson`, `friction`, `script`, `decisi
 ## Reaffirmed
 
 2026-11-25: 2026-11-25: the box now also takes the claude-plugins migration entries (kinds win and residual and status dropped added). The name and the stream form still hold.
+
+2026-11-25: The readme moved to docs/boxes/runtime/context-migration/ in the box migration and gained `lifetime: stream`; the decision (the migration record is a stream) holds, so the anchor is re-taken on the moved readme.
