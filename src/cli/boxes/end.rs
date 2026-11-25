@@ -1447,6 +1447,82 @@ mod tests {
         assert_eq!(v["files"], 1, "{v}");
     }
 
+    /// `end` moves the stream folder, so the files of its entries go with it and keep their state:
+    /// the archived box reads them as the live one did, and `check` finds nothing.
+    #[test]
+    fn end_moves_the_files_with_the_stream() {
+        use super::super::files::{entry_files, file_report, FileReport};
+        let r = Repo::new();
+        r.write(".gitignore", ".hidden/\n");
+        stream(&r, "s", "");
+        let k = "2026-11-17-one";
+        entry(&r, "s", k, "done");
+        r.write(&format!("{}/files/{k}/a.py", stream_dir("s")), "A");
+        r.write(&format!("{}/.hidden/{k}/b.pdf", stream_dir("s")), "B");
+        git(r.path(), &["add", "-A"]);
+        git(r.path(), &["commit", "-q", "-m", "first"]);
+        let out = end_in(r.path(), "s", false, None);
+        assert_eq!(out.code, 0, "{out:?}");
+        let (old, new) = (stream_dir("s"), archive_dir("s"));
+        assert!(!r.path().join(&old).exists(), "the old folder is gone");
+        assert!(r.path().join(format!("{new}/files/{k}/a.py")).is_file());
+        assert!(r.path().join(format!("{new}/.hidden/{k}/b.pdf")).is_file());
+        let listed: Vec<(String, bool)> = entry_files(r.path(), &new, k)
+            .into_iter()
+            .map(|f| (f.rel, f.hidden))
+            .collect();
+        assert_eq!(
+            listed,
+            [
+                (format!(".hidden/{k}/b.pdf"), true),
+                (format!("files/{k}/a.py"), false)
+            ]
+        );
+        let loaded = load_collection_dir(r.path(), &new).unwrap();
+        assert!(
+            loaded.tree.problems.is_empty(),
+            "{:?}",
+            loaded.tree.problems
+        );
+        assert_eq!(file_report(r.path(), &loaded), FileReport::default());
+        assert!(
+            !out.stdout.contains("b.pdf") && !out.stdout.contains(".hidden"),
+            "{out:?}"
+        );
+        // The printed lines commit a.py at its new path, and never the hidden file.
+        let lines: Vec<&str> = out.stdout.lines().collect();
+        for line in [lines[1], lines[2]] {
+            let line = line.replace(
+                "git commit",
+                "git -c user.name=t -c user.email=t@example.com -c commit.gpgsign=false -c core.hooksPath=/dev/null commit",
+            );
+            let ran = std::process::Command::new("sh")
+                .current_dir(r.path())
+                .args(["-c", &line])
+                .output()
+                .unwrap();
+            assert!(ran.status.success(), "{line}: {ran:?}");
+        }
+        let committed = git(
+            r.path(),
+            &["show", "--name-only", "--no-renames", "--format=", "HEAD"],
+        );
+        assert!(
+            committed
+                .lines()
+                .any(|l| l == format!("{new}/files/{k}/a.py")),
+            "{committed}"
+        );
+        assert!(
+            committed
+                .lines()
+                .any(|l| l == format!("{old}/files/{k}/a.py")),
+            "{committed}"
+        );
+        assert!(!committed.contains("b.pdf"), "{committed}");
+        assert_eq!(git(r.path(), &["status", "--porcelain"]), "");
+    }
+
     #[test]
     fn the_root_view_lists_a_stream_with_all_entries_terminal_as_can_end_and_leaves_out_an_empty_one(
     ) {

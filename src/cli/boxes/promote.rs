@@ -9,6 +9,14 @@
 //! section. `--to-file <path>` writes no target: the file must exist, and the source's line is
 //! `**Promoted to:** <path>`.
 //!
+//! The files of the entry move with it ([`move_entry_files`]): after the target is filed (its key is
+//! known only then) `files/<old key>/` and `.hidden/<old key>/` go to the same folders under the new
+//! key in the target box, so each file keeps its state, and the links of the new body follow them
+//! ([`rewrite_file_links`]). Local files are settled before anything is filed: a linked worktree
+//! refuses them, and the target box's `.hidden/` must be one git ignores ([`hidden_ready`]). A
+//! destination that holds other bytes is found once the key is known: the target entry then exists
+//! and the refusal names the way on ([`files_failed`]). `--to-file` leaves the files and says so.
+//!
 //! Everything that can refuse is checked before the first write: the source resolves and is not
 //! closed, its readme declares `promoted: terminal`, the target is another box, a file target
 //! exists. The target is written first and the source second, so a refusal of the target leaves the
@@ -17,8 +25,9 @@
 //! `promote` would meet the duplicate title of the target.
 //!
 //! Nothing is committed. The answer is the key of the target entry (the path of the file with
-//! `--to-file`) and one `git add -- <source> <target> && git commit -m … -- <source> <target>` line
-//! ([`commit_line`]), so the two halves of a promotion are committed together or not at all.
+//! `--to-file`), one line per folder of files that moved, and one `git add -- <source> <target> && git
+//! commit -m … -- <source> <target>` line ([`commit_line`]) that also names the committed files that
+//! moved (never a local one), so the halves of a promotion are committed together or not at all.
 
 use std::io::Read;
 use std::path::Path;
@@ -27,6 +36,10 @@ use anyhow::Result;
 use serde_json::{json, Value};
 
 use super::door::LibrarianDoor;
+use super::files::{
+    entry_files, file_values, move_entry_files, prepare_hidden_for, rewrite_file_links,
+    with_gitignore_note, EntryFile, HIDDEN_ADDED,
+};
 use super::read::{resolve, rows};
 use super::record::commit_line;
 use super::write::{
@@ -36,9 +49,11 @@ use super::write::{
 use crate::cli::hot_view::Outcome;
 use crate::cli::text_fields::read_source;
 use crate::librarian::lifecycle::collection::load_collection_lenient;
+use crate::librarian::lifecycle::layout::{FILES_DIR, HIDDEN_DIR};
 use crate::librarian::lifecycle::schema::StatusClass;
 use crate::memory::intent::boxes::{
-    box_close_with, file_entry, DocDoor, LiveDuplicate, NewBoxEntry,
+    box_close_with, box_rewrite, file_entry, linked_worktree, DocDoor, LinkedWorktree,
+    LiveDuplicate, NewBoxEntry,
 };
 use crate::util::text::shell_quote;
 
@@ -240,6 +255,15 @@ enum Placed {
 struct Done {
     source: Source,
     placed: Placed,
+    /// The files that moved with the entry to the target box, `(old, new)`, repo-relative.
+    moved: Vec<(String, String)>,
+    /// The committed files of the move for the commit line: each new path, and each old path git
+    /// tracks (a path git never saw would make `git add` fail).
+    committed: Vec<String>,
+    /// The files of the source that `--to-file` leaves where they are.
+    stay: Vec<EntryFile>,
+    /// `.gitignore` gained the line `.hidden/` so the target box keeps the local files out of git.
+    gitignore: bool,
     /// What was read differently from how it was written: the retitling of a key that collided.
     notes: Vec<String>,
 }
@@ -448,13 +472,13 @@ fn file_target(root: &Path, path: &str) -> Result<String, Refusal> {
     }
 }
 
-/// Check, then write the target, then close the source ([`promote`]). A target whose key equals a
-/// key that exists (the source was filed on the day of its promotion, and the new entry takes its
-/// title) is filed again once, titled by the title of the source and `(from <box>)`; a `--title`
-/// that was given is never changed, and the retitling is said in `notes`.
+/// Check, then write the target, move the files of the entry and close the source ([`promote`]). A
+/// target whose key equals a key that exists (the source was filed on the day of its promotion, and
+/// the new entry takes its title) is filed again once, titled by the title of the source and `(from
+/// <box>)`; a `--title` that was given is never changed, and the retitling is said in `notes`. The
+/// local files of the entry are settled before anything is filed ([`hidden_ready`]).
 async fn steps(door: &dyn DocDoor, key: &str, args: &PromoteArgs) -> Result<Done, Refusal> {
     let root = door.root();
-    let mut notes = Vec::new();
     let source = source_of(root, key, &args.entry)?;
     if let Target::Box(to) = &args.target {
         if to == key {
@@ -464,6 +488,95 @@ async fn steps(door: &dyn DocDoor, key: &str, args: &PromoteArgs) -> Result<Done
             )));
         }
     }
+    let files = entry_files(root, parent_of(&source.rel), &source.key);
+    let gitignore = match &args.target {
+        Target::Box(to) => hidden_ready(root, key, to, &source, &files)?,
+        Target::File(_) => false,
+    };
+    deliver(door, key, args, source, files, gitignore)
+        .await
+        .map_err(|r| with_gitignore_note(r, key, gitignore))
+}
+
+/// The folder of the repo-relative file `rel`.
+fn parent_of(rel: &str) -> &str {
+    rel.rsplit_once('/').map_or("", |(dir, _)| dir)
+}
+
+/// Before anything is filed, for an entry with local files (below `.hidden/`, here or in the main
+/// checkout of a linked worktree): refuse a linked worktree, where a local file lives in one checkout
+/// only, naming the main checkout; then make git ignore the `.hidden/` folder of the target box
+/// ([`prepare_hidden_for`]). `Ok(true)` when `.gitignore` gained the line. A target box that cannot
+/// be read is left to the filing, which words its refusal.
+fn hidden_ready(
+    root: &Path,
+    key: &str,
+    to: &str,
+    source: &Source,
+    files: &[EntryFile],
+) -> Result<bool, Refusal> {
+    let from_dir = parent_of(&source.rel);
+    let wt = linked_worktree(root);
+    let hidden_in_main = wt.as_ref().is_some_and(|wt| {
+        entry_files(&wt.main, from_dir, &source.key)
+            .iter()
+            .any(|f| f.hidden)
+    });
+    if !hidden_in_main && !files.iter().any(|f| f.hidden) {
+        return Ok(false);
+    }
+    if let Some(wt) = wt {
+        return Err(hidden_in_a_worktree(key, &source.key, to, &wt));
+    }
+    let Ok(target) = load_collection_lenient(root, to) else {
+        return Ok(false);
+    };
+    prepare_hidden_for(
+        root,
+        &target.dir,
+        &format!(
+            "the entry {} has local files below .hidden/, which stay out of git in box `{to}`",
+            source.key
+        ),
+        &format!("move them to files/{}/ to commit them", source.key),
+    )
+}
+
+/// The refusal of a promotion of an entry with local files in the linked worktree `wt`: a local file
+/// lives in the checkout that holds it, and git deletes the worktree's local files with it.
+fn hidden_in_a_worktree(key: &str, source_key: &str, to: &str, wt: &LinkedWorktree) -> Refusal {
+    let slash = crate::util::fs::to_forward_slash;
+    let (checkout, main) = (slash(&wt.checkout), slash(&wt.main));
+    Refusal {
+        reason: format!(
+            "the entry {source_key} has local files below .hidden/, and the checkout {checkout} is a \
+             linked worktree of the main checkout {main}: a local file lives in the checkout that \
+             holds it, and git deletes the worktree's local files with it"
+        ),
+        hint: Some(format!(
+            "run it in the main checkout: codescout box --project {} {} promote {} --to {}",
+            quoted(&main),
+            quoted(key),
+            quoted(source_key),
+            quoted(to)
+        )),
+    }
+}
+
+/// The writes of [`steps`], once everything that can refuse first was checked: file the target, move
+/// the files of the entry beside it and point the links of its body at them, then close the source.
+async fn deliver(
+    door: &dyn DocDoor,
+    key: &str,
+    args: &PromoteArgs,
+    source: Source,
+    files: Vec<EntryFile>,
+    gitignore: bool,
+) -> Result<Done, Refusal> {
+    let root = door.root();
+    let mut notes = Vec::new();
+    // The title and the body the target was filed with, to point its links at the moved files.
+    let mut filed: Option<(String, String)> = None;
     let placed = match &args.target {
         Target::File(path) => Placed::File(file_target(root, path)?),
         Target::Box(to) => {
@@ -476,8 +589,8 @@ async fn steps(door: &dyn DocDoor, key: &str, args: &PromoteArgs) -> Result<Done
                 status: None,
                 fields: None,
             };
-            let created = match file_entry(door, to, &new).await {
-                Ok(created) => created,
+            let (created, used) = match file_entry(door, to, &new).await {
+                Ok(created) => (created, title.to_string()),
                 Err(e) => {
                     let refusal = target_refused(e, args, &source, root, key, to);
                     if args.title.is_some() || !refusal.reason.contains("give a title") {
@@ -496,9 +609,10 @@ async fn steps(door: &dyn DocDoor, key: &str, args: &PromoteArgs) -> Result<Done
                          exists; filed it as {:?}, and `edit` changes the title",
                         super::read::clipped(&retitled)
                     ));
-                    created
+                    (created, retitled)
                 }
             };
+            filed = Some((used, body.clone()));
             // `abs_path` (the old catalog) or the git-root-relative `rel_path` (the derived path
             // of an opted-in checkout, E4c-2): `created_path` reads either.
             let abs = crate::memory::intent::boxes::created_path(root, &created);
@@ -523,21 +637,176 @@ async fn steps(door: &dyn DocDoor, key: &str, args: &PromoteArgs) -> Result<Done
         Placed::Entry { key, .. } => format!("**Promoted to:** [[{key}]]"),
         Placed::File(path) => format!("**Promoted to:** {path}"),
     };
+    let (mut moved, mut stale) = (Vec::new(), None);
+    let mut stay = Vec::new();
+    match (&placed, filed) {
+        (
+            Placed::Entry {
+                box_key,
+                key: target_key,
+                rel,
+            },
+            Some((title, body)),
+        ) if !files.is_empty() => {
+            moved = move_entry_files(
+                root,
+                parent_of(&source.rel),
+                &source.key,
+                parent_of(rel),
+                target_key,
+            )
+            .map_err(|e| files_failed(key, &source, &line, &placed, &e.to_string()))?;
+            let pointed = rewrite_file_links(&body, &source.key, target_key);
+            if !moved.is_empty() && pointed != body {
+                let change = |b: &str| Ok(rewrite_file_links(b, &source.key, target_key));
+                if let Err(e) = box_rewrite(door, box_key, &title, change).await {
+                    let why = format!(
+                        "the links of {target_key} still name files/{old}/ and .hidden/{old}/ ({}); \
+                         edit them to name files/{target_key}/ and .hidden/{target_key}/",
+                        refusal_of(e).reason,
+                        old = source.key
+                    );
+                    notes.push(why.clone());
+                    stale = Some(why);
+                }
+            }
+        }
+        (Placed::File(_), _) => stay = files,
+        _ => {}
+    }
     box_close_with(door, key, &source.title, PROMOTED, Some(&line))
         .await
-        .map_err(|e| close_failed(key, &source, &line, &placed, &refusal_of(e).reason))?;
+        .map_err(|e| {
+            let mut r = close_failed(key, &source, &line, &placed, &refusal_of(e).reason);
+            if let Placed::Entry { rel, key: new, .. } = &placed {
+                let folders = moved_folders(&moved, parent_of(rel), new);
+                if !folders.is_empty() {
+                    r.reason.push_str(&format!(
+                        "; the files of {} moved to {}",
+                        source.key,
+                        folders.join(" and ")
+                    ));
+                }
+            }
+            if let Some(stale) = &stale {
+                r.reason.push_str(&format!("; {stale}"));
+            }
+            r
+        })?;
+    let committed = match &placed {
+        Placed::Entry { rel, .. } => committed_paths(root, &moved, parent_of(rel)),
+        Placed::File(_) => Vec::new(),
+    };
     Ok(Done {
         source,
         placed,
+        moved,
+        committed,
+        stay,
+        gitignore,
         notes,
     })
 }
 
-/// The answer of a promotion that wrote: the key of the new entry (the path of a file target) and the
-/// one line that commits both files ([`commit_line`]); a path or key that no one-line command can
-/// carry is said, not printed broken.
+/// Whether the repo-relative `rel` lies below the `.hidden/` folder of the box folder `dir`.
+fn is_hidden(rel: &str, dir: &str) -> bool {
+    rel.strip_prefix(dir)
+        .and_then(|r| r.strip_prefix('/'))
+        .is_some_and(|r| r.starts_with(&format!("{HIDDEN_DIR}/")))
+}
+
+/// The folders `moved` filled below the box folder `dir` for the entry `key`: `<dir>/files/<key>/`
+/// and `<dir>/.hidden/<key>/`, each when a file went there.
+fn moved_folders(moved: &[(String, String)], dir: &str, key: &str) -> Vec<String> {
+    [false, true]
+        .into_iter()
+        .filter(|hidden| moved.iter().any(|(_, new)| is_hidden(new, dir) == *hidden))
+        .map(|hidden| {
+            let top = if hidden { HIDDEN_DIR } else { FILES_DIR };
+            format!("{dir}/{top}/{key}/")
+        })
+        .collect()
+}
+
+/// The paths the commit line names for the committed files of `moved` (those not below the
+/// `.hidden/` folder of the target box folder `dir`): each old path git tracks, then each new one.
+/// An old path git never saw is left out, or `git add` would fail on it.
+fn committed_paths(root: &Path, moved: &[(String, String)], dir: &str) -> Vec<String> {
+    let ours: Vec<&(String, String)> = moved
+        .iter()
+        .filter(|(_, new)| !is_hidden(new, dir))
+        .collect();
+    if ours.is_empty() {
+        return Vec::new();
+    }
+    let out = super::batch::git(root)
+        .args(["ls-files", "-z", "--"])
+        .args(ours.iter().map(|(old, _)| old.as_str()))
+        .output();
+    let tracked: Vec<String> = out
+        .ok()
+        .filter(|o| o.status.success())
+        .map(|o| {
+            String::from_utf8_lossy(&o.stdout)
+                .split_terminator('\0')
+                .map(str::to_string)
+                .collect()
+        })
+        .unwrap_or_default();
+    let mut paths = Vec::new();
+    for (old, new) in ours {
+        if tracked.contains(old) {
+            paths.push(old.clone());
+        }
+        paths.push(new.clone());
+    }
+    paths
+}
+
+/// The refusal for files that could not move after the target was written: the target entry exists,
+/// the source is not closed, and the hint names the way on, ending with the command that closes the
+/// source ([`close_failed`] for the close itself).
+fn files_failed(key: &str, source: &Source, line: &str, target: &Placed, why: &str) -> Refusal {
+    let Placed::Entry {
+        box_key,
+        key: target_key,
+        rel,
+    } = target
+    else {
+        return Refusal::new(why);
+    };
+    let (from, to) = (parent_of(&source.rel), parent_of(rel));
+    Refusal {
+        reason: format!(
+            "the entry {target_key} was filed in box `{box_key}` ({rel}), but the files of {} could \
+             not move: {why}; box `{key}` is unchanged",
+            source.key
+        ),
+        hint: Some(format!(
+            "move the file the reason names out of the way, move {from}/files/{old}/ to \
+             {to}/files/{target_key}/ and {from}/.hidden/{old}/ to {to}/.hidden/{target_key}/, \
+             then finish by hand:\n{}",
+            close_command(key, &source.key, line),
+            old = source.key
+        )),
+    }
+}
+
+/// The answer of a promotion that wrote: the key of the new entry (the path of a file target), one
+/// line per folder of files that moved (or the one line that says they stay, with `--to-file`), the
+/// `.gitignore` line when this call added it, and the one line that commits both entry files and the
+/// committed files that moved ([`commit_line`]); a path or key that no one-line command can carry is
+/// said, not printed broken. No printed git line names a local file.
 fn answer(json: bool, key: &str, done: &Done) -> Outcome {
-    let Done { source, placed, .. } = done;
+    let Done {
+        source,
+        placed,
+        moved,
+        committed,
+        stay,
+        gitignore,
+        ..
+    } = done;
     let mut paths = vec![source.rel.as_str()];
     let (first, target) = match placed {
         Placed::Entry { box_key, key, rel } => {
@@ -549,6 +818,40 @@ fn answer(json: bool, key: &str, done: &Done) -> Outcome {
         }
         Placed::File(path) => (path.clone(), json!({"file": path})),
     };
+    paths.extend(committed.iter().map(String::as_str));
+    let mut lines = Vec::new();
+    if let Placed::Entry { rel, key: new, .. } = placed {
+        let (from, to) = (parent_of(&source.rel), parent_of(rel));
+        for folder in moved_folders(moved, to, new) {
+            let hidden = is_hidden(&folder, to);
+            let n = moved
+                .iter()
+                .filter(|(_, path)| is_hidden(path, to) == hidden)
+                .count();
+            let top = if hidden { HIDDEN_DIR } else { FILES_DIR };
+            lines.push(format!(
+                "moved {from}/{top}/{}/ to {folder} ({})",
+                source.key,
+                files_count(n, hidden)
+            ));
+        }
+    }
+    if !stay.is_empty() {
+        let folders: Vec<String> = [false, true]
+            .into_iter()
+            .filter_map(|hidden| {
+                let n = stay.iter().filter(|f| f.hidden == hidden).count();
+                let top = if hidden { HIDDEN_DIR } else { FILES_DIR };
+                (n > 0).then(|| format!("{top}/{}/ ({})", source.key, files_count(n, hidden)))
+            })
+            .collect();
+        lines.push(format!("files stay in {key}: {}", folders.join(", ")));
+    }
+    let ignore = gitignore.then(|| commit_line(key, "ignore", ".hidden/", &[".gitignore"]));
+    if let Some(line) = &ignore {
+        lines.push(HIDDEN_ADDED.to_string());
+        lines.push(line.clone().unwrap_or_else(|why| why));
+    }
     let commit = commit_line(key, "promote", &source.key, &paths);
     let stdout = match (json, &commit) {
         (true, commit) => {
@@ -562,12 +865,46 @@ fn answer(json: bool, key: &str, done: &Done) -> Outcome {
                     v["commit_not_printed"] = json!(why);
                 }
             }
+            if let (false, Placed::Entry { rel, .. }) = (moved.is_empty(), placed) {
+                v["moved"] = json!(moved
+                    .iter()
+                    .map(|(from, to)| json!({
+                        "from": from,
+                        "to": to,
+                        "state": if is_hidden(to, parent_of(rel)) { "hidden" } else { "committed" },
+                    }))
+                    .collect::<Vec<_>>());
+            }
+            if !stay.is_empty() {
+                v["files_stay"] = file_values(stay);
+            }
+            if let Some(line) = &ignore {
+                v["gitignore"] = json!({
+                    "path": ".gitignore", "note": HIDDEN_ADDED, "commit": line.as_ref().ok(),
+                });
+            }
             format!("{v}\n")
         }
-        (false, Ok(line)) => format!("{first}\n{line}\n"),
-        (false, Err(why)) => format!("{first}\nno commit line: {why}\n"),
+        (false, commit) => {
+            let last = match commit {
+                Ok(line) => line.clone(),
+                Err(why) => format!("no commit line: {why}"),
+            };
+            let mut text = format!("{first}\n");
+            for line in lines.iter().chain(std::iter::once(&last)) {
+                text.push_str(line);
+                text.push('\n');
+            }
+            text
+        }
     };
     Outcome { code: 0, stdout }
+}
+
+/// `1 committed file`, `2 hidden files`.
+fn files_count(n: usize, hidden: bool) -> String {
+    let state = if hidden { "hidden" } else { "committed" };
+    format!("{n} {state} file{}", if n == 1 { "" } else { "s" })
 }
 
 #[cfg(test)]
@@ -1584,6 +1921,403 @@ mod tests {
             snapshot(&s.main),
             main_before,
             "the main checkout is as it was"
+        );
+    }
+
+    /// The key and the path of the entry a promotion of [`SRC`] to `t` files (the test door's day).
+    const NEW_KEY: &str = "2026-11-22-cache-policy";
+    const TGT: &str = "docs/trackers/ledgers/t/2026-11-22-cache-policy.md";
+    const S_DIR: &str = "docs/trackers/ledgers/s";
+    const T_DIR: &str = "docs/trackers/ledgers/t";
+
+    /// [`SRC`] with a body that links its files, and the files `committed` below `files/<key>/` and
+    /// `hidden` below `.hidden/<key>/`, each holding its own name.
+    fn with_files(r: &Repo, committed: &[&str], hidden: &[&str]) {
+        r.write(
+            SRC,
+            &format!(
+                "---\nentry_kind: finding\ntitle: Cache policy\nstatus: open\nstatus_since: 2026-11-05\ncreated: 2026-11-05\n---\nCache everything. See files/{SRC_KEY}/a.py and [scan](.hidden/{SRC_KEY}/b.pdf).\n"
+            ),
+        );
+        for (top, names) in [("files", committed), (".hidden", hidden)] {
+            for name in names {
+                r.write(&format!("{S_DIR}/{top}/{SRC_KEY}/{name}"), name);
+            }
+        }
+    }
+
+    /// Run the git lines of `stdout` (each line that starts with `git `) in `dir`, as printed.
+    fn run_git_lines(dir: &Path, stdout: &str) {
+        for line in stdout.lines().filter(|l| l.starts_with("git ")) {
+            let line = line.replace(
+                "git commit",
+                "git -c user.name=t -c user.email=t@example.com -c commit.gpgsign=false -c core.hooksPath=/dev/null commit",
+            );
+            let ran = std::process::Command::new("sh")
+                .current_dir(dir)
+                .args(["-c", &line])
+                .output()
+                .unwrap();
+            assert!(
+                ran.status.success(),
+                "{line}: {}",
+                String::from_utf8_lossy(&ran.stderr)
+            );
+        }
+    }
+
+    #[tokio::test]
+    async fn promote_moves_the_files_and_rewrites_the_links_of_the_new_entry() {
+        let r = boxes();
+        r.write(".gitignore", ".hidden/\n");
+        with_files(&r, &["a.py"], &["b.pdf"]);
+        git(r.path(), &["add", "-A"]);
+        git(r.path(), &["commit", "-q", "-m", "first"]);
+        let door = PromoteDoor::new(&r);
+        let out = run(&door, "s", &["cache", "--to", "t"], "", false).await;
+        assert_eq!(out.code, 0, "{out:?}");
+        assert_eq!(
+            text_of(&r, &format!("{T_DIR}/files/{NEW_KEY}/a.py")),
+            "a.py"
+        );
+        assert_eq!(
+            text_of(&r, &format!("{T_DIR}/.hidden/{NEW_KEY}/b.pdf")),
+            "b.pdf"
+        );
+        assert!(!r.path().join(format!("{S_DIR}/files/{SRC_KEY}")).exists());
+        assert!(!r.path().join(format!("{S_DIR}/.hidden/{SRC_KEY}")).exists());
+        let target = text_of(&r, TGT);
+        assert!(
+            target.contains(&format!(
+                "See files/{NEW_KEY}/a.py and [scan](.hidden/{NEW_KEY}/b.pdf)."
+            )),
+            "{target}"
+        );
+        assert!(
+            target.contains(&format!("**Promoted from:** [[{SRC_KEY}]]")),
+            "{target}"
+        );
+        assert!(
+            text_of(&r, SRC).contains(&format!("files/{SRC_KEY}/a.py")),
+            "the source keeps its own links"
+        );
+        let old_a = format!("{S_DIR}/files/{SRC_KEY}/a.py");
+        let new_a = format!("{T_DIR}/files/{NEW_KEY}/a.py");
+        let paths = format!("{SRC} {TGT} {old_a} {new_a}");
+        assert_eq!(
+            out.stdout,
+            format!(
+                "{NEW_KEY}\n\
+                 moved {S_DIR}/files/{SRC_KEY}/ to {T_DIR}/files/{NEW_KEY}/ (1 committed file)\n\
+                 moved {S_DIR}/.hidden/{SRC_KEY}/ to {T_DIR}/.hidden/{NEW_KEY}/ (1 hidden file)\n\
+                 git add -- {paths} && git commit -m 'docs(trackers): s: promote {SRC_KEY}' -- {paths}\n"
+            )
+        );
+        // No printed git line names a hidden file, and no line names the hidden file at all.
+        for line in out.stdout.lines().filter(|l| l.starts_with("git ")) {
+            assert!(!line.contains(".hidden"), "{line}");
+        }
+        assert!(!out.stdout.contains("b.pdf"), "{out:?}");
+        // The line runs as printed: one commit holds both entries and the move of the committed file.
+        run_git_lines(r.path(), &out.stdout);
+        let mut committed: Vec<String> = git(
+            r.path(),
+            &["show", "--name-only", "--no-renames", "--format=", "HEAD"],
+        )
+        .lines()
+        .map(str::to_string)
+        .collect();
+        committed.sort();
+        let mut want = vec![SRC.to_string(), TGT.to_string(), old_a, new_a];
+        want.sort();
+        assert_eq!(committed, want);
+        assert_eq!(git(r.path(), &["status", "--porcelain"]), "");
+    }
+
+    #[tokio::test]
+    async fn promote_keeps_the_state_of_each_file() {
+        let r = boxes();
+        with_files(&r, &[], &["b.pdf"]);
+        let door = PromoteDoor::new(&r);
+        let out = run(&door, "s", &["cache", "--to", "t"], "", false).await;
+        assert_eq!(out.code, 0, "{out:?}");
+        assert_eq!(
+            text_of(&r, &format!("{T_DIR}/.hidden/{NEW_KEY}/b.pdf")),
+            "b.pdf"
+        );
+        assert!(
+            !r.path().join(format!("{T_DIR}/files")).exists(),
+            "a hidden file stays hidden"
+        );
+        assert!(super::super::files::hidden_is_ignored(r.path(), T_DIR));
+        let lines: Vec<&str> = out.stdout.lines().collect();
+        assert_eq!(
+            lines,
+            [
+                NEW_KEY.to_string(),
+                format!(
+                    "moved {S_DIR}/.hidden/{SRC_KEY}/ to {T_DIR}/.hidden/{NEW_KEY}/ (1 hidden file)"
+                ),
+                super::super::files::HIDDEN_ADDED.to_string(),
+                "git add -- .gitignore && git commit -m 'docs(trackers): s: ignore .hidden/' -- .gitignore".to_string(),
+                format!(
+                    "git add -- {SRC} {TGT} && git commit -m 'docs(trackers): s: promote {SRC_KEY}' -- {SRC} {TGT}"
+                ),
+            ]
+        );
+        // `--json` names each file with its state.
+        let r = boxes();
+        r.write(".gitignore", ".hidden/\n");
+        with_files(&r, &["a.py"], &["b.pdf"]);
+        let door = PromoteDoor::new(&r);
+        let out = run(&door, "s", &["cache", "--to", "t"], "", true).await;
+        let v: Value = serde_json::from_str(&out.stdout).unwrap();
+        assert_eq!(
+            v["moved"],
+            json!([
+                {"from": format!("{S_DIR}/.hidden/{SRC_KEY}/b.pdf"), "to": format!("{T_DIR}/.hidden/{NEW_KEY}/b.pdf"), "state": "hidden"},
+                {"from": format!("{S_DIR}/files/{SRC_KEY}/a.py"), "to": format!("{T_DIR}/files/{NEW_KEY}/a.py"), "state": "committed"},
+            ]),
+            "{v}"
+        );
+        // git never saw the old path, so the line names the new one alone, and runs as printed.
+        assert!(
+            !v["commit"]
+                .as_str()
+                .unwrap()
+                .contains(&format!("{S_DIR}/files/")),
+            "{v}"
+        );
+        run_git_lines(r.path(), v["commit"].as_str().unwrap());
+        assert!(v.get("gitignore").is_none(), "git ignored it already: {v}");
+        assert!(!v["commit"].as_str().unwrap().contains(".hidden"), "{v}");
+    }
+
+    #[tokio::test]
+    async fn promote_to_file_leaves_the_files_and_says_so() {
+        let r = boxes();
+        r.write("docs/lessons.md", "# Lessons\n");
+        with_files(&r, &["a.py", "c.txt"], &["b.pdf"]);
+        let door = PromoteDoor::new(&r);
+        let out = run(
+            &door,
+            "s",
+            &["cache", "--to-file", "docs/lessons.md"],
+            "",
+            false,
+        )
+        .await;
+        assert_eq!(out.code, 0, "{out:?}");
+        let lines: Vec<&str> = out.stdout.lines().collect();
+        assert_eq!(lines[0], "docs/lessons.md");
+        assert_eq!(
+            lines[1],
+            format!(
+                "files stay in s: files/{SRC_KEY}/ (2 committed files), .hidden/{SRC_KEY}/ (1 hidden file)"
+            )
+        );
+        assert!(
+            lines[2].starts_with(&format!("git add -- {SRC} && ")),
+            "{out:?}"
+        );
+        assert_eq!(lines.len(), 3, "{out:?}");
+        for name in ["a.py", "c.txt"] {
+            assert_eq!(
+                text_of(&r, &format!("{S_DIR}/files/{SRC_KEY}/{name}")),
+                name
+            );
+        }
+        assert_eq!(
+            text_of(&r, &format!("{S_DIR}/.hidden/{SRC_KEY}/b.pdf")),
+            "b.pdf"
+        );
+        // An entry with no files says nothing of them.
+        let r = boxes();
+        r.write("docs/lessons.md", "# Lessons\n");
+        let door = PromoteDoor::new(&r);
+        let out = run(
+            &door,
+            "s",
+            &["cache", "--to-file", "docs/lessons.md"],
+            "",
+            false,
+        )
+        .await;
+        assert_eq!(out.stdout.lines().count(), 2, "{out:?}");
+    }
+
+    #[tokio::test]
+    async fn promote_refuses_hidden_files_the_target_box_cannot_keep_out_of_git() {
+        let r = boxes();
+        r.write(&format!("{T_DIR}/.gitignore"), "!.hidden/\n");
+        with_files(&r, &["a.py"], &["b.pdf"]);
+        let before = text_of(&r, SRC);
+        let door = PromoteDoor::new(&r);
+        let out = run(&door, "s", &["cache", "--to", "t"], "", false).await;
+        assert_eq!(out.code, 2, "{out:?}");
+        assert!(out.stdout.starts_with("NOT DONE — "), "{out:?}");
+        assert!(
+            out.stdout
+                .contains(&format!("git would not ignore {T_DIR}/.hidden/")),
+            "{out:?}"
+        );
+        assert!(
+            out.stdout.contains(&format!("{T_DIR}/.gitignore")),
+            "{out:?}"
+        );
+        assert!(out.stdout.contains("nothing is filed"), "{out:?}");
+        assert_eq!(files_of(&r, "t"), [".gitignore", "readme.md"]);
+        assert_eq!(text_of(&r, SRC), before);
+        assert_eq!(
+            text_of(&r, &format!("{S_DIR}/files/{SRC_KEY}/a.py")),
+            "a.py"
+        );
+        assert_eq!(
+            text_of(&r, &format!("{S_DIR}/.hidden/{SRC_KEY}/b.pdf")),
+            "b.pdf"
+        );
+        assert!(!door
+            .actions()
+            .iter()
+            .any(|a| a == "create" || a == "update"));
+    }
+
+    #[tokio::test]
+    async fn promote_onto_a_folder_with_other_bytes_moves_no_file_and_names_the_way_on() {
+        let r = boxes();
+        with_files(&r, &["a.py"], &[]);
+        r.write(&format!("{T_DIR}/files/{NEW_KEY}/a.py"), "other");
+        let before = text_of(&r, SRC);
+        let door = PromoteDoor::new(&r);
+        let out = run(&door, "s", &["cache", "--to", "t"], "", false).await;
+        assert_eq!(out.code, 2, "{out:?}");
+        assert!(
+            out.stdout.contains(&format!(
+                "{T_DIR}/files/{NEW_KEY}/a.py exists and holds other bytes"
+            )),
+            "{out:?}"
+        );
+        assert_eq!(text_of(&r, SRC), before, "the source is not closed");
+        assert_eq!(
+            text_of(&r, &format!("{S_DIR}/files/{SRC_KEY}/a.py")),
+            "a.py"
+        );
+        assert_eq!(
+            text_of(&r, &format!("{T_DIR}/files/{NEW_KEY}/a.py")),
+            "other"
+        );
+        let args = printed_args(&out.stdout, "codescout box s close");
+        assert_eq!(args[..3], ["s", "close", SRC_KEY]);
+        // The same bytes are no conflict.
+        let r = boxes();
+        with_files(&r, &["a.py"], &[]);
+        r.write(&format!("{T_DIR}/files/{NEW_KEY}/a.py"), "a.py");
+        let door = PromoteDoor::new(&r);
+        let out = run(&door, "s", &["cache", "--to", "t"], "", false).await;
+        assert_eq!(out.code, 0, "{out:?}");
+        assert!(!r.path().join(format!("{S_DIR}/files/{SRC_KEY}")).exists());
+        assert!(out.stdout.contains("(1 committed file)"), "{out:?}");
+    }
+
+    #[tokio::test]
+    async fn a_second_promote_after_the_files_moved_has_nothing_to_move() {
+        let r = boxes();
+        with_files(&r, &["a.py"], &[]);
+        let mut bad = PromoteDoor::new(&r);
+        bad.fail_update = true;
+        let out = run(&bad, "s", &["cache", "--to", "t"], "", false).await;
+        assert_eq!(out.code, 2, "{out:?}");
+        assert!(
+            out.stdout.contains(&format!(
+                "the files of {SRC_KEY} moved to {T_DIR}/files/{NEW_KEY}/"
+            )),
+            "{out:?}"
+        );
+        assert!(
+            out.stdout.contains(&format!("still name files/{SRC_KEY}/")),
+            "the rewrite of the links failed too: {out:?}"
+        );
+        assert_eq!(
+            text_of(&r, &format!("{T_DIR}/files/{NEW_KEY}/a.py")),
+            "a.py"
+        );
+        let good = PromoteDoor::new(&r);
+        let out = run(
+            &good,
+            "s",
+            &["cache", "--to", "t", "--title", "Cache rule"],
+            "",
+            false,
+        )
+        .await;
+        assert_eq!(out.code, 0, "{out:?}");
+        assert!(!out.stdout.contains("moved"), "{out:?}");
+        assert_eq!(
+            text_of(&r, &format!("{T_DIR}/files/{NEW_KEY}/a.py")),
+            "a.py"
+        );
+    }
+
+    /// A local file lives in the checkout that holds it: a promotion in a linked worktree of an entry
+    /// with files below `.hidden/` (there or in the main checkout) is refused, naming the main
+    /// checkout, before anything is written; committed files move in the worktree.
+    #[tokio::test]
+    async fn promote_in_a_linked_worktree_refuses_hidden_files_and_moves_committed_ones() {
+        use super::super::door::worktree_testkit::{
+            readme, session, snapshot, LOCK_WAIT, LOCK_WAIT_TEXT,
+        };
+        let key = "2026-11-01-lock-wait";
+        let committed = format!("docs/trackers/ledgers/k/files/{key}/a.py");
+        let lessons = readme("lessons", "lesson", None);
+        let s = session(
+            None,
+            &[
+                (LOCK_WAIT, LOCK_WAIT_TEXT),
+                ("docs/trackers/ledgers/lessons/readme.md", lessons.as_str()),
+                (committed.as_str(), "A"),
+            ],
+        );
+        let hidden = s
+            .main
+            .join(format!("docs/trackers/ledgers/k/.hidden/{key}/b.pdf"));
+        std::fs::create_dir_all(hidden.parent().unwrap()).unwrap();
+        std::fs::write(&hidden, "B").unwrap();
+        let door = LibrarianDoor::new(&s.ctx).unwrap();
+        let (main_before, wt_before) = (snapshot(&s.main), snapshot(&s.wt));
+        let args = PromoteArgs {
+            entry: "Lock wait".to_string(),
+            target: Target::Box("lessons".to_string()),
+            kind: None,
+            title: None,
+            body: None,
+        };
+        let out = promote_in(&door, "k", &args, false).await;
+        assert_eq!(out.code, 2, "{out:?}");
+        let main = crate::util::fs::to_forward_slash(&s.main);
+        assert!(out.stdout.contains("linked worktree"), "{out:?}");
+        assert!(
+            out.stdout
+                .contains(&format!("codescout box --project {main} k promote")),
+            "{out:?}"
+        );
+        assert_eq!(snapshot(&s.main), main_before);
+        assert_eq!(snapshot(&s.wt), wt_before, "nothing is written");
+        // Without the local file, the committed file moves with the entry in the worktree.
+        std::fs::remove_file(&hidden).unwrap();
+        let out = promote_in(&door, "k", &args, false).await;
+        assert_eq!(out.code, 0, "{out:?}");
+        let new_key = out.stdout.lines().next().unwrap();
+        assert_eq!(
+            std::fs::read_to_string(s.wt.join(format!(
+                "docs/trackers/ledgers/lessons/files/{new_key}/a.py"
+            )))
+            .unwrap(),
+            "A"
+        );
+        assert!(!s.wt.join(&committed).exists());
+        assert!(
+            s.main.join(&committed).exists(),
+            "the main checkout keeps its copy"
         );
     }
 }

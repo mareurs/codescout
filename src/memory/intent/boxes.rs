@@ -1082,12 +1082,23 @@ pub(crate) async fn box_edit(
     old_string: &str,
     new_string: &str,
 ) -> Result<Value> {
-    let bx = open_box(door, box_key, Opening::Write).await?;
-    let entry = find_entry(&bx, subject)?;
-    let bytes = rewrite(door, &bx, &entry, None, |body| {
+    box_rewrite(door, box_key, subject, |body| {
         edit_in_entry(body, old_string, new_string)
     })
-    .await?;
+    .await
+}
+
+/// Writes `change` of the whole body of the live entry titled `subject` (its frontmatter is not
+/// touched).
+pub(crate) async fn box_rewrite(
+    door: &dyn DocDoor,
+    box_key: &str,
+    subject: &str,
+    change: impl FnOnce(&str) -> Result<String>,
+) -> Result<Value> {
+    let bx = open_box(door, box_key, Opening::Write).await?;
+    let entry = find_entry(&bx, subject)?;
+    let bytes = rewrite(door, &bx, &entry, None, change).await?;
     Ok(written(&bx, &entry, Some(bytes)))
 }
 /// Sets the `title` and the declared `fields` of the live entry titled `subject`, without touching its

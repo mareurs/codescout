@@ -80,7 +80,7 @@ pub const CORE: &[CoreVerb] = &[
     CoreVerb {
         name: "promote",
         usage: "codescout box <key> promote <entry> (--to <box> | --to-file <path>) [--kind K] [--title T] [--text body -]",
-        summary: "file the entry in another box through that box's add (the kind, title and body of the entry unless given), or name a file that exists, then move the entry to its terminal status promoted with a **Promoted to:** line (the new entry ends with **Promoted from:**); a source filed today gives the new entry its own key, so pass --title then; the readme of the box must declare promoted: terminal; commits nothing and prints the one git commit line for both files",
+        summary: "file the entry in another box through that box's add (the kind, title and body of the entry unless given), or name a file that exists, then move the entry to its terminal status promoted with a **Promoted to:** line (the new entry ends with **Promoted from:**); a source filed today gives the new entry its own key, so pass --title then; the readme of the box must declare promoted: terminal; the files of the entry (files/<key>/, .hidden/<key>/) move to the new entry, each keeping its state, and the links of its body follow (--to-file leaves them); commits nothing and prints the one git commit line for both files and the committed files",
     },
     CoreVerb {
         name: "reaffirm",

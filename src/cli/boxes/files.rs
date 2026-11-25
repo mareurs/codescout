@@ -22,7 +22,7 @@ use crate::memory::intent::boxes::LinkedWorktree;
 const HIDDEN_LINE: &str = ".hidden/";
 
 /// What the answer says when a call added [`HIDDEN_LINE`] to `.gitignore`.
-const HIDDEN_ADDED: &str =
+pub(super) const HIDDEN_ADDED: &str =
     "added the line .hidden/ to .gitignore: the local files of a box are never committed";
 
 /// Whether git ignores the `.hidden/` folder of the collection at `collection_dir` (relative to
@@ -362,6 +362,22 @@ pub(super) fn with_gitignore_note(r: Refusal, key: &str, added: bool) -> Refusal
 /// the line to `.gitignore`. The refusal says why git would still see the files (the line cannot be
 /// written, git cannot run, or a `!` line overrides it) and what to do.
 pub(super) fn prepare_hidden(root: &Path, collection_dir: &str) -> Result<bool, Refusal> {
+    prepare_hidden_for(
+        root,
+        collection_dir,
+        "`--hidden` keeps a file out of git",
+        "attach without --hidden to commit the file",
+    )
+}
+
+/// [`prepare_hidden`] for a verb whose refusal starts with `keeps` (why the folder must be ignored)
+/// and whose remedy offers `instead` (the way that needs no ignored folder).
+pub(super) fn prepare_hidden_for(
+    root: &Path,
+    collection_dir: &str,
+    keeps: &str,
+    instead: &str,
+) -> Result<bool, Refusal> {
     let dir = collection_dir.trim_matches('/');
     let folder = if dir.is_empty() {
         HIDDEN_LINE.to_string()
@@ -370,34 +386,25 @@ pub(super) fn prepare_hidden(root: &Path, collection_dir: &str) -> Result<bool, 
     };
     let appended = ensure_hidden_ignored(root, collection_dir).map_err(|e| Refusal {
         reason: format!(
-            "`--hidden` keeps a file out of git, and the line .hidden/ could not be added to \
-             .gitignore: {e}; nothing is filed"
+            "{keeps}, and the line .hidden/ could not be added to .gitignore: {e}; nothing is filed"
         ),
-        hint: Some(
-            "make .gitignore writable, or attach without --hidden to commit the file".to_string(),
-        ),
+        hint: Some(format!("make .gitignore writable, or {instead}")),
     })?;
     let (cause, remedy) = match ignore_verdict(root, collection_dir) {
         Ok(true) => return Ok(appended),
-        Ok(false) => (
-            override_of(root, dir),
-            "remove that override, or attach without --hidden to commit the file",
-        ),
+        Ok(false) => (override_of(root, dir), "remove that override"),
         Err(why) => (
             format!("git could not be run ({why})"),
-            "run it where git works, or attach without --hidden to commit the file",
+            "run it where git works",
         ),
     };
-    let mut hint = remedy.to_string();
+    let mut hint = format!("{remedy}, or {instead}");
     if appended {
         hint.push('\n');
         hint.push_str(GITIGNORE_STAYS);
     }
     Err(Refusal {
-        reason: format!(
-            "`--hidden` keeps a file out of git, and git would not ignore {folder}: {cause}; \
-             nothing is filed"
-        ),
+        reason: format!("{keeps}, and git would not ignore {folder}: {cause}; nothing is filed"),
         hint: Some(hint),
     })
 }
@@ -571,6 +578,133 @@ pub(super) fn file_values(files: &[EntryFile]) -> Value {
             })
             .collect(),
     )
+}
+
+/// The body `body` with each link to a file of the entry `old_key` turned to the entry `new_key`: the
+/// prefixes `files/<old_key>/` and `.hidden/<old_key>/` where a link begins as `check` reads one (at
+/// the start of the text, or after whitespace, `( ) [ ] < >`, a quote or a backtick). The same text
+/// inside a longer path or a URL (`docs/files/<old_key>/`, `https://x/files/<old_key>/`) and the
+/// folder of another key (`files/<old_key>-2/`) stay as they are.
+pub(super) fn rewrite_file_links(body: &str, old_key: &str, new_key: &str) -> String {
+    let prefixes = [FILES_DIR, HIDDEN_DIR]
+        .map(|top| (format!("{top}/{old_key}/"), format!("{top}/{new_key}/")));
+    let mut out = String::with_capacity(body.len());
+    let (mut rest, mut begins) = (body, true);
+    'text: while let Some(c) = rest.chars().next() {
+        if begins {
+            for (old, new) in &prefixes {
+                if let Some(after) = rest.strip_prefix(old.as_str()) {
+                    out.push_str(new);
+                    (rest, begins) = (after, false);
+                    continue 'text;
+                }
+            }
+        }
+        out.push(c);
+        rest = &rest[c.len_utf8()..];
+        begins = c.is_whitespace() || is_delimiter(c);
+    }
+    out
+}
+
+/// Move the files of the entry `old_key` of the box folder `from_dir` to the entry `new_key` of the
+/// box folder `to_dir` (both relative to `root`): `files/<old_key>/` to `files/<new_key>/` and
+/// `.hidden/<old_key>/` to `.hidden/<new_key>/`, so each file keeps its state. A folder that is
+/// absent is skipped, so a second call moves nothing. A destination file of other bytes, or one
+/// that is no regular file, refuses the call before anything moves; one of the same bytes is kept
+/// and the source copy goes. A folder whose destination is absent moves whole, with what
+/// [`entry_files`] does not list (a link to a folder); into an existing one each file moves. Returns
+/// `(old, new)`, repo-relative, for each file, sorted as [`entry_files`] sorts them.
+pub(super) fn move_entry_files(
+    root: &Path,
+    from_dir: &str,
+    old_key: &str,
+    to_dir: &str,
+    new_key: &str,
+) -> std::io::Result<Vec<(String, String)>> {
+    let (from, to) = (from_dir.trim_matches('/'), to_dir.trim_matches('/'));
+    let join = |dir: &str, rel: &str| {
+        if dir.is_empty() {
+            rel.to_string()
+        } else {
+            format!("{dir}/{rel}")
+        }
+    };
+    let files = entry_files(root, from, old_key);
+    let mut pairs: Vec<(String, String, bool)> = Vec::new();
+    for f in &files {
+        let top = if f.hidden { HIDDEN_DIR } else { FILES_DIR };
+        let below = &f.rel[top.len() + old_key.len() + 2..];
+        let new_rel = format!("{top}/{new_key}/{below}");
+        let (old, new) = (join(from, &f.rel), join(to, &new_rel));
+        let same = match std::fs::symlink_metadata(root.join(&new)) {
+            Err(e) if e.kind() == std::io::ErrorKind::NotFound => false,
+            Err(e) => return Err(e),
+            Ok(m) if m.is_file() && same_bytes(&root.join(&old), &root.join(&new))? => true,
+            Ok(_) => {
+                return Err(std::io::Error::new(
+                    std::io::ErrorKind::AlreadyExists,
+                    format!("{new} exists and holds other bytes than {old}"),
+                ))
+            }
+        };
+        pairs.push((old, new, same));
+    }
+    let mut done: Vec<&str> = Vec::new();
+    let failed = |e: std::io::Error, what: &str, done: &[&str]| {
+        let before = if done.is_empty() {
+            String::new()
+        } else {
+            format!(" (moved before it: {})", done.join(", "))
+        };
+        std::io::Error::new(e.kind(), format!("cannot move {what}: {e}{before}"))
+    };
+    for (top, hidden) in [(FILES_DIR, false), (HIDDEN_DIR, true)] {
+        if !files.iter().any(|f| f.hidden == hidden) {
+            continue;
+        }
+        let src = root.join(join(from, &format!("{top}/{old_key}")));
+        let dest = root.join(join(to, &format!("{top}/{new_key}")));
+        let ours = pairs
+            .iter()
+            .filter(|(old, _, _)| old.starts_with(&join(from, &format!("{top}/{old_key}/"))));
+        if std::fs::symlink_metadata(&dest).is_err() {
+            dest.parent()
+                .map_or(Ok(()), std::fs::create_dir_all)
+                .and_then(|()| std::fs::rename(&src, &dest))
+                .map_err(|e| failed(e, &join(from, &format!("{top}/{old_key}/")), &done))?;
+            done.extend(ours.map(|(old, _, _)| old.as_str()));
+        } else {
+            for (old, new, same) in ours {
+                let moved = if *same {
+                    std::fs::remove_file(root.join(old))
+                } else {
+                    root.join(new)
+                        .parent()
+                        .map_or(Ok(()), std::fs::create_dir_all)
+                        .and_then(|()| std::fs::rename(root.join(old), root.join(new)))
+                };
+                moved.map_err(|e| failed(e, old, &done))?;
+                done.push(old);
+            }
+            remove_empty_dirs(&src);
+        }
+        // An emptied `files/` or `.hidden/` goes; one that holds another entry's folder stays.
+        let _ = std::fs::remove_dir(src.parent().unwrap_or(&src));
+    }
+    Ok(pairs.into_iter().map(|(old, new, _)| (old, new)).collect())
+}
+
+/// Remove `dir` and the folders below it that hold no file, deepest first.
+fn remove_empty_dirs(dir: &Path) {
+    if let Ok(read) = std::fs::read_dir(dir) {
+        for e in read.flatten() {
+            if e.file_type().is_ok_and(|k| k.is_dir()) {
+                remove_empty_dirs(&e.path());
+            }
+        }
+    }
+    let _ = std::fs::remove_dir(dir);
 }
 
 /// The files a text `show` lists per entry before it counts the rest.
@@ -1234,5 +1368,99 @@ mod tests {
         // With the override gone it passes, and adds nothing.
         std::fs::remove_file(d.path().join("docs/.gitignore")).unwrap();
         assert!(!prepare_hidden(d.path(), DIR).unwrap());
+    }
+
+    #[test]
+    fn rewrite_file_links_changes_only_the_exact_prefix() {
+        let r = |s: &str| rewrite_file_links(s, "k", "n");
+        assert_eq!(r("files/k/a.pdf"), "files/n/a.pdf");
+        assert_eq!(r(".hidden/k/b"), ".hidden/n/b");
+        for same in [
+            "files/k-2/a.pdf",
+            "files/kk/a.pdf",
+            "files/<k>/x",
+            "files/k",
+            ".hidden/k-2/b",
+            "https://x/files/k/a",
+            "docs/files/k/a",
+            "myfiles/k/a",
+            "x.hidden/k/b",
+        ] {
+            assert_eq!(r(same), same, "{same}");
+        }
+        // A link begins where `check` reads one: after whitespace, a bracket, a quote or a backtick.
+        assert_eq!(
+            r(
+                "See files/k/a.py, [scan](.hidden/k/s%20b.pdf) and `files/k/sub/c`.\n\
+               (files/k/d) <files/k/e> \"files/k/f\" 'files/k/g'\nfiles/k/h files/k-2/i"
+            ),
+            "See files/n/a.py, [scan](.hidden/n/s%20b.pdf) and `files/n/sub/c`.\n\
+             (files/n/d) <files/n/e> \"files/n/f\" 'files/n/g'\nfiles/n/h files/k-2/i"
+        );
+    }
+
+    /// `w(root, rel, text)`: write the file `rel` below `root`.
+    fn w(root: &Path, rel: &str, text: &str) {
+        let p = root.join(rel);
+        std::fs::create_dir_all(p.parent().unwrap()).unwrap();
+        std::fs::write(p, text).unwrap();
+    }
+
+    const FROM: &str = "docs/trackers/ledgers/s";
+    const TO: &str = "docs/trackers/ledgers/t";
+
+    #[test]
+    fn move_entry_files_moves_both_folders_and_keeps_each_state() {
+        let d = tempfile::tempdir().unwrap();
+        let root = d.path();
+        w(root, &format!("{FROM}/files/k/a.py"), "A");
+        w(root, &format!("{FROM}/files/k/sub/c.txt"), "C");
+        w(root, &format!("{FROM}/.hidden/k/b.pdf"), "B");
+        w(root, &format!("{FROM}/files/k-2/x"), "X");
+        let moved = move_entry_files(root, FROM, "k", TO, "n").unwrap();
+        let pair = |old: &str, new: &str| (format!("{FROM}/{old}"), format!("{TO}/{new}"));
+        assert_eq!(
+            moved,
+            [
+                pair(".hidden/k/b.pdf", ".hidden/n/b.pdf"),
+                pair("files/k/a.py", "files/n/a.py"),
+                pair("files/k/sub/c.txt", "files/n/sub/c.txt"),
+            ]
+        );
+        assert_eq!(
+            files_below(&root.join(TO)),
+            [".hidden/n/b.pdf", "files/n/a.py", "files/n/sub/c.txt"]
+        );
+        assert_eq!(
+            std::fs::read_to_string(root.join(TO).join("files/n/sub/c.txt")).unwrap(),
+            "C"
+        );
+        // The folder of another entry stays, and an emptied `.hidden/` goes.
+        assert_eq!(files_below(&root.join(FROM)), ["files/k-2/x"]);
+        assert!(!root.join(FROM).join(".hidden").exists());
+        // Moved already: nothing to move, and no error.
+        assert_eq!(move_entry_files(root, FROM, "k", TO, "n").unwrap(), []);
+    }
+
+    #[test]
+    fn move_entry_files_refuses_other_bytes_at_the_destination_and_moves_nothing() {
+        let d = tempfile::tempdir().unwrap();
+        let root = d.path();
+        w(root, &format!("{FROM}/files/k/a.py"), "A");
+        w(root, &format!("{FROM}/.hidden/k/b"), "B");
+        w(root, &format!("{TO}/files/n/a.py"), "other");
+        let e = move_entry_files(root, FROM, "k", TO, "n").unwrap_err();
+        assert!(e.to_string().contains(&format!("{TO}/files/n/a.py")), "{e}");
+        assert_eq!(
+            files_below(&root.join(FROM)),
+            [".hidden/k/b", "files/k/a.py"],
+            "nothing moved"
+        );
+        assert_eq!(files_below(&root.join(TO)), ["files/n/a.py"]);
+        // The same bytes are no conflict: the folder is merged and the source copy goes.
+        w(root, &format!("{TO}/files/n/a.py"), "A");
+        assert_eq!(move_entry_files(root, FROM, "k", TO, "n").unwrap().len(), 2);
+        assert_eq!(files_below(&root.join(TO)), [".hidden/n/b", "files/n/a.py"]);
+        assert_eq!(files_below(&root.join(FROM)), Vec::<String>::new());
     }
 }
