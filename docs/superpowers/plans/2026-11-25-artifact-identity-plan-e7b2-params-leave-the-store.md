@@ -10,6 +10,12 @@
 
 **Spec:** `docs/superpowers/specs/2026-11-25-typed-state-file-homes-design.md` (§ E7b-2). Parent: `docs/superpowers/specs/2026-11-11-repo-relative-artifact-key-design.md`. Decisions: D11, D12 of `docs/research/2026-11-22-artifact-identity-e6-e8-remeasure.md`; operator decision B (2026-11-25): params ledgers end, they migrate into boxes.
 
+## Status (2026-11-25)
+
+- **Tasks 1 and 2 are done**, in the main checkout, on `experiments`: Task 1 `df3e268d7` (the 37 entries `036f21921`..`53c07d344`, script `6b92b74ee`, live pointers `4750a3e02`); Task 2 `b69998317` (the 53 entries, script and mapping `cdcd5283f`, live pointers `09ade4a61`). Their evidence: `docs/research/data/2026-11-25-e7b2-*`.
+- **The boxes moved after the tasks ran.** Box collections landed in `experiments` (`b871a93d5`): `docs/trackers/ledgers/windows/` is now `docs/boxes/quality/windows/` (key `quality-windows`), `prompt-hamsa` is `docs/boxes/quality/prompt-hamsa/` (key `quality-prompt-hamsa`), `context-migration` is `docs/boxes/runtime/context-migration/`. The short keys still resolve. The two migration scripts name the old folder, so they are evidence and no longer run as they are.
+- **Tasks 3 to 5 are open.** Wherever their text says `docs/trackers/ledgers/<key>/`, read `docs/boxes/<box>/<key>/`.
+
 ## Global Constraints
 
 - No backward compatibility (D11). A refusal replaces a silent write.
