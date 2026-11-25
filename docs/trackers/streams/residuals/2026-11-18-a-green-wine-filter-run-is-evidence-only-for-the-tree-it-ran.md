@@ -17,6 +17,6 @@ status_since: 2026-11-21
 
 **Rule we use now:** name the tree a Windows result ran on, and re-run it on the merged tree before integration. A compile error in the test target means expect more rounds.
 
-**Tracker:** `WIN-38` in `docs/trackers/windows-platform-support.md`.
+**Tracker:** `WIN-38`, an entry of the box `windows` (`docs/trackers/ledgers/windows/2026-11-25-win-38-unix-only-test-code-in-the-box-commit-module-broke.md`).
 
 **Closed 2026-11-21:** the lesson is recorded in `WIN-38` (paragraph Lesson, read on 2026-11-21). The rule above stands as written and has no check of its own. A live run on a Windows host is still open in [[2026-11-18-no-live-run-of-codescout-py-call-doc-and-box-on-windows]].

@@ -973,7 +973,7 @@ the datapoint.
 
 **Generalization:** when rebasing/merging a branch whose purpose is a non-host target (platform gating, no_std, a different arch/ABI, a feature-flag matrix), the host build is necessary-not-sufficient. Compile the target the branch exists for before claiming the integration is correct. Mirrors R-5 ("compiler as scout") but on the *target* axis rather than the call-site axis.
 
-**Evidence:** `vdi-windows` rebase this session (master-side conflict resolve commit on the rebased tip); `src/tools/mod.rs` peer-gate; `cargo check --target x86_64-pc-windows-gnu` EXIT=0; WIN-23 dead-code warning cluster (`windows-platform-support.md`).
+**Evidence:** `vdi-windows` rebase this session (master-side conflict resolve commit on the rebased tip); `src/tools/mod.rs` peer-gate; `cargo check --target x86_64-pc-windows-gnu` EXIT=0; WIN-23 dead-code warning cluster (`WIN-23`, an entry of the box `windows`).
 ## R-35 — A tool's own error diagnostic is a hypothesis, not ground truth; reproduce the failing internal call on the real file
 
 **Status:** open — verdict `hit` (Index row), lifted 2026-08-20 by the verify-open sweep; this entry carried no `**Status:**` line. Cited by § *The seven laws* as the head of the error-message chain (R-35 → R-71 → R-82), so the lesson is distilled in-file even though the entry itself is not back-cited in the served `SKILL.md`.

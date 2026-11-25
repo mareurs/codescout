@@ -7,7 +7,7 @@
     {"id": "AE-2", "query": "the parameter your own context supplies for free",
      "expect_entry": "OB-1", "expect_path": "docs/trackers/observer-blindness.md"},
     {"id": "AE-3", "query": "no Git for Windows means no commands at all",
-     "expect_entry": "WIN-36", "expect_path": "docs/trackers/windows-platform-support.md"},
+     "expect_entry": "WIN-36", "expect_path": "docs/trackers/ledgers/windows/2026-11-25-win-36-no-git-for-windows-means-no-commands-at-all.md"},
     {"id": "AE-4", "query": "augmented tracker params are a citation surface",
      "expect_entry": "SD-11", "expect_path": "docs/trackers/archive/structural-debt-refactor.md"},
     {"id": "AE-5", "query": "a coverage ratio agreeing across two measurement scopes is a boundary someone already drew, not fresh drift",
