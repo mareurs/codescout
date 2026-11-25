@@ -11232,6 +11232,106 @@ fn a_stopped_apply_is_finished_by_a_rerun_through_the_cli() {
     }
 }
 
+/// Where a stopped `--apply` keeps its record: in the checkout's own git folder.
+fn progress_record(fx: &Fixture) -> std::path::PathBuf {
+    let rel = git(
+        &fx.root,
+        &["rev-parse", "--git-path", "codescout-migrate.progress"],
+    );
+    fx.root.join(rel.trim())
+}
+
+// A stopped run's record lives in the git folder, out of every commit and every `git status`. A
+// rerun exempts only what the stopped run recorded: a file the rerun would rewrite that someone
+// edited after the stop holds a change that is not the migration's, and the guard refuses it.
+// mutation: exempt every dirty path on a rerun, or keep the record in the work tree.
+#[test]
+fn a_rerun_refuses_a_foreign_change_the_stopped_run_did_not_record() {
+    let fx = old_layout_repo_with_state();
+    put(&fx, "docs/other.md", "No citation yet.\n");
+    git(&fx.root, &["add", "-A"]);
+    git(&fx.root, &["commit", "-q", "-m", "other"]);
+    let dir = fx.root.join(".codescout/box/scripts");
+    set_mode(&dir, 0o555);
+    if read_only_is_ignored(&dir) {
+        set_mode(&dir, 0o755);
+        eprintln!("skipped: a read-only folder does not stop this user");
+        return;
+    }
+    let out = boxed(&fx, &["migrate", "--apply"]);
+    set_mode(&dir, 0o755);
+    assert_eq!(out.status.code(), Some(1), "{}", text(&out.stdout));
+    assert!(
+        progress_record(&fx).is_file(),
+        "the stopped run left its record"
+    );
+    assert!(
+        !status_lines(&fx).iter().any(|l| l.contains("progress")),
+        "{:#?}",
+        status_lines(&fx)
+    );
+    // After the stop, someone cites an old path in a file the stopped run did not write.
+    put(
+        &fx,
+        "docs/other.md",
+        "Now it cites docs/trackers/ledgers/bugs/2026-11-10-x.md\n",
+    );
+    let before = tree_bytes(&fx);
+    let out = boxed(&fx, &["migrate", "--apply"]);
+    let stdout = text(&out.stdout);
+    assert_eq!(out.status.code(), Some(2), "{stdout}");
+    assert!(
+        stdout.starts_with(
+            "NOT DONE — 1 path(s) this run writes hold uncommitted changes: docs/other.md;"
+        ),
+        "{stdout}"
+    );
+    assert_eq!(tree_bytes(&fx), before, "nothing written");
+    // Once that change is undone, the rerun finishes what the stopped run began.
+    git(&fx.root, &["checkout", "--", "docs/other.md"]);
+    let out = boxed(&fx, &["migrate", "--apply"]);
+    let stdout = text(&out.stdout);
+    assert_eq!(out.status.code(), Some(0), "{stdout}");
+    assert!(!progress_record(&fx).exists(), "a run that ends removes it");
+    run_commit_line(&fx, &stdout);
+    assert_eq!(status_lines(&fx), Vec::<String>::new());
+}
+
+// A record that cannot be read, or that a run at another HEAD left, is refused in one line that
+// names it: the guard must not exempt paths on a record it cannot trust, and must not ignore it.
+// mutation: read an unreadable record as no record, or take a record from another HEAD.
+#[test]
+fn a_record_that_cannot_be_read_or_belongs_to_another_head_is_refused() {
+    for (record, want) in [
+        (
+            "not json".to_string(),
+            "cannot be read".to_string(),
+        ),
+        (
+            r#"{"head":"0123456789abcdef0123456789abcdef01234567","touched":{"files":["docs/notes.md"],"dirs":[]}}"#
+                .to_string(),
+            "belongs to HEAD 0123456789ab".to_string(),
+        ),
+    ] {
+        let fx = old_layout_repo();
+        let path = progress_record(&fx);
+        std::fs::write(&path, &record).unwrap();
+        let before = tree_bytes(&fx);
+        let out = boxed(&fx, &["migrate", "--apply"]);
+        let stdout = text(&out.stdout);
+        assert_eq!(out.status.code(), Some(2), "{stdout}");
+        assert_eq!(stdout.lines().count(), 1, "{stdout}");
+        assert!(
+            stdout.starts_with("NOT DONE — the record of a stopped migrate run, .git/codescout-migrate.progress, "),
+            "{stdout}"
+        );
+        assert!(stdout.contains(&want), "{want}: {stdout}");
+        assert!(stdout.contains("remove it"), "{stdout}");
+        assert_eq!(tree_bytes(&fx), before, "nothing written");
+        assert_eq!(std::fs::read_to_string(&path).unwrap(), record, "kept");
+    }
+}
+
 // The state a stop between a folder move and the move of its archived entries left when the folder
 // moved first: the entries sit in `archive/` under a box, where no loader reads them. A run moves
 // them up.

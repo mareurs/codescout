@@ -387,8 +387,18 @@ A command of the binary, so it works in every repository (the repoint verb does 
   code commits.
 - **Proof:** a second dry run after `--apply` reports nothing to do; `codescout box check` on every
   box is clean; the entry count per collection is the same before and after.
-- **Undo before the commit:** the moves are `git mv`, so `git restore --staged . && git checkout -- .`
-  restores the tree.
+- **Undo before the commit:** the tracked moves are `git mv`, so `git restore --staged . && git checkout -- .`
+  puts every tracked file back. It leaves behind: the copies at the new paths, now untracked
+  (`docs/boxes/`, the nested verb folders, the box readmes, a new `.codescout/box/migrate.json`),
+  which `git clean -fd docs/boxes .codescout/box/scripts` removes (run it with `-n` first); the
+  untracked files the run moved by rename (the state folders, `.hidden/` folders, untracked
+  entries), which exist only at their new paths, so move them back by hand before any clean; and,
+  after a run that stopped, its record `codescout-migrate.progress` in the git folder
+  (`git rev-parse --git-path codescout-migrate.progress`): remove it too, or a later `--apply` at
+  the same `HEAD` takes the changes in the paths it names as its own.
+- **The record of a stopped run** lives in the checkout's git folder, so no commit carries it and
+  each linked worktree has its own. It names the `HEAD` it belongs to and is written as a temporary
+  file and a rename. A rerun refuses, in one line, a record it cannot read or one of another `HEAD`.
 
 ### `codescout trackers`
 

@@ -21,17 +21,18 @@
 //!    folder that exists already (a late branch filed an entry in the old folder) takes the files
 //!    one by one. An entry left in an `archive/` under a box moves up too.
 //!
-//! Before the first write the run records every path it writes or moves in
-//! `.codescout/box/migrate.progress`. A rerun after a stop reads it: the uncommitted changes the
-//! stopped run made there pass the guard, and the commit line names what both runs moved. A run
-//! that ends removes it.
+//! Before the first write the run records every path it writes or moves, and the `HEAD` it runs
+//! at, in `codescout-migrate.progress` in the checkout's git folder ([`PROGRESS`]). A rerun after
+//! a stop reads it: the uncommitted changes the stopped run made there pass the guard, and the
+//! commit line names what both runs moved. A record it cannot read, or one of another `HEAD`, is
+//! refused. A run that ends removes it.
 //!
 //! It commits nothing: it prints the `git add` / `git commit` line. In a checkout that has opted in
 //! to the derived index, the index is refreshed last. The loaders of the box system refuse the old
 //! layout, so nothing here reads through them: the old folders are read as plain folders.
 
 use std::collections::{BTreeMap, BTreeSet};
-use std::path::Path;
+use std::path::{Path, PathBuf};
 use std::process::Command;
 
 use anyhow::{anyhow, Context, Result};
@@ -95,6 +96,10 @@ pub const MIGRATE_USAGE: &str = concat!(
     "../other-repo/docs/trackers/... is rewritten too. A frontmatter is never rewritten: a citation in\n",
     "one is listed `by hand`. Run it again after a late branch: it moves what was added to an old\n",
     "folder and rewrites the citations of collections already moved.\n",
+    "Undo before the commit: git restore --staged . && git checkout -- . puts the tracked files back;\n",
+    "the copies at the new paths stay untracked (git clean -n docs/boxes .codescout/box lists them),\n",
+    "and so do the untracked files it moved (state, .hidden/): move those back by hand first. After a\n",
+    "stop, also remove the record: rm \"$(git rev-parse --git-path codescout-migrate.progress)\".\n",
 );
 
 /// Whether the call is `codescout box migrate`.
@@ -230,14 +235,21 @@ pub(super) async fn migrate(
         Ok(work) => work,
         Err(e) => return super::not_done(json, &one_line(&e)),
     };
-    let recorded = read_progress(root);
+    let (progress, shown) = match progress_path(root) {
+        Ok(found) => found,
+        Err(e) => return super::not_done(json, &one_line(&e)),
+    };
+    let recorded = match read_progress(root, &progress, &shown) {
+        Ok(recorded) => recorded,
+        Err(why) => return super::not_done(json, &why),
+    };
     if work.nothing_to_do() {
         // A run that stopped after its last move: its commit line is still owed.
         if recorded == Touched::default() {
             return render(json, &source, &work, None);
         }
         let commit = commit_line(root, &recorded);
-        let _ = std::fs::remove_file(root.join(PROGRESS));
+        let _ = std::fs::remove_file(&progress);
         return render(json, &source, &work, Some((None, commit)));
     }
     if !work.plan.problems.is_empty() {
@@ -277,7 +289,7 @@ pub(super) async fn migrate(
     }
     let mut touched = recorded;
     touched.extend(work.touched(keep.is_some()));
-    if let Err(e) = write_progress(root, &touched) {
+    if let Err(e) = write_progress(root, &progress, &touched) {
         return super::not_done(json, &one_line(&e));
     }
     if let Err(e) = apply(root, &work, keep.map(Vec::as_slice), Stage::Folders) {
@@ -293,7 +305,7 @@ pub(super) async fn migrate(
     }
     let derived = refresh_derived(root).await;
     let commit = commit_line(root, &touched);
-    let _ = std::fs::remove_file(root.join(PROGRESS));
+    let _ = std::fs::remove_file(&progress);
     render(json, &source, &work, Some((derived, commit)))
 }
 
@@ -977,10 +989,14 @@ impl Work {
     }
 }
 
-/// Where an `--apply` records the paths it writes and moves until it ends. A rerun after a stop
-/// reads it: the uncommitted changes the stopped run made in those paths are its own, not ones the
-/// guard protects, and the commit line names what both runs moved. A run that ends removes it.
-const PROGRESS: &str = ".codescout/box/migrate.progress";
+/// The name of the record an `--apply` keeps of the paths it writes and moves until it ends, in the
+/// checkout's own git folder (`git rev-parse --git-path`): no commit carries it, no undo of the
+/// work tree removes it by mistake, and each linked worktree has its own. It names the `HEAD` it
+/// belongs to. A rerun after a stop reads it: the uncommitted changes the stopped run made in those
+/// paths are its own, not ones the guard protects, and the commit line names what both runs moved.
+/// A record that cannot be read, or that belongs to another `HEAD`, is refused. A run that ends
+/// removes it.
+const PROGRESS: &str = "codescout-migrate.progress";
 
 /// Files and folders, repo-relative.
 #[derive(Debug, Default, Clone, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
@@ -1005,21 +1021,74 @@ impl Touched {
     }
 }
 
-/// The paths a stopped run recorded; none when no run stopped (or the record cannot be read).
-fn read_progress(root: &Path) -> Touched {
-    std::fs::read(root.join(PROGRESS))
-        .ok()
-        .and_then(|bytes| serde_json::from_slice(&bytes).ok())
+/// The paths a stopped run recorded at `path` (`shown` as git names it); none when no run stopped.
+/// A record that cannot be read, or that a run at another `HEAD` left, is the one-line refusal: the
+/// guard must not exempt paths on a record it cannot trust.
+fn read_progress(root: &Path, path: &Path, shown: &str) -> Result<Touched, String> {
+    let what = format!("the record of a stopped migrate run, {shown},");
+    let bytes = match std::fs::read(path) {
+        Ok(bytes) => bytes,
+        Err(e) if e.kind() == std::io::ErrorKind::NotFound => return Ok(Touched::default()),
+        Err(e) => {
+            return Err(format!(
+                "{what} cannot be read ({e}); remove it if no run stopped here, then run again"
+            ))
+        }
+    };
+    let record: Record = serde_json::from_slice(&bytes).map_err(|e| {
+        format!("{what} cannot be read ({e}); remove it if no run stopped here, then run again")
+    })?;
+    let head = head_of(root);
+    if record.head != head {
+        let short = |h: &str| h.chars().take(12).collect::<String>();
+        return Err(format!(
+            "{what} belongs to HEAD {}, and HEAD is {}; finish or undo that run by hand, remove it, then run again",
+            short(&record.head),
+            short(&head)
+        ));
+    }
+    Ok(record.touched)
+}
+
+/// The record on disk: the `HEAD` it belongs to, and the paths the run writes and moves.
+#[derive(Debug, serde::Serialize, serde::Deserialize)]
+struct Record {
+    head: String,
+    touched: Touched,
+}
+
+/// Where the record of `root` lives: the full path, and the path as git names it (repo-relative
+/// in a main checkout), for the refusals.
+fn progress_path(root: &Path) -> Result<(PathBuf, String)> {
+    let out = git(root, &["rev-parse", "--git-path", PROGRESS])?;
+    let shown = String::from_utf8(out)
+        .map_err(|_| anyhow!("the path of the git folder is not UTF-8"))?
+        .trim_end_matches(['\n', '\r'])
+        .to_string();
+    Ok((root.join(&shown), shown))
+}
+
+/// The commit `HEAD` names; empty in a repository without one.
+fn head_of(root: &Path) -> String {
+    git(root, &["rev-parse", "--verify", "-q", "HEAD"])
+        .map(|out| String::from_utf8_lossy(&out).trim().to_string())
         .unwrap_or_default()
 }
 
-fn write_progress(root: &Path, touched: &Touched) -> Result<()> {
-    let path = root.join(PROGRESS);
+/// Write the record at `path` atomically: a temporary file in the same folder, then a rename, so a
+/// run that stops while it writes leaves the old record or the new one, never half of one.
+fn write_progress(root: &Path, path: &Path, touched: &Touched) -> Result<()> {
+    let record = Record {
+        head: head_of(root),
+        touched: touched.clone(),
+    };
     if let Some(parent) = path.parent() {
         std::fs::create_dir_all(parent)?;
     }
-    std::fs::write(&path, serde_json::to_vec(touched)?)
-        .with_context(|| format!("cannot write {PROGRESS}"))
+    let tmp = path.with_extension("progress.tmp");
+    std::fs::write(&tmp, serde_json::to_vec(&record)?)
+        .with_context(|| format!("cannot write {}", tmp.display()))?;
+    std::fs::rename(&tmp, path).with_context(|| format!("cannot write {}", path.display()))
 }
 
 /// `paths` without each one that lies below another of them.
@@ -1462,13 +1531,16 @@ mod tests {
         );
     }
 
-    // mutation: drop a default skip prefix from the usage, or the kept mapping's path.
+    // mutation: drop a default skip prefix from the usage, the kept mapping's path, or the undo.
     #[test]
     fn the_usage_names_the_default_skip_and_the_kept_mapping() {
         for prefix in crate::librarian::lifecycle::relayout::DEFAULT_SKIP {
             assert!(MIGRATE_USAGE.contains(&format!("\"{prefix}\"")), "{prefix}");
         }
         assert!(MIGRATE_USAGE.contains(KEPT_MAPPING));
+        // The undo, and what it leaves behind: the untracked copies and the record of a stop.
+        assert!(MIGRATE_USAGE.contains("git restore --staged . && git checkout -- ."));
+        assert!(MIGRATE_USAGE.contains(&format!("git rev-parse --git-path {PROGRESS}")));
     }
 
     #[test]
