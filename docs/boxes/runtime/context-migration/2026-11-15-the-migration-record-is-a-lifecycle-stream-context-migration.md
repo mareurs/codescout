@@ -3,7 +3,7 @@ kind: entry
 status: open
 title: The migration record is a lifecycle stream, context-migration
 anchors:
-- docs/boxes/runtime/context-migration/readme.md sha256:29aed9be6d00b0128c4ecf865a8a5ee30542eb2a3daad7b55df9d385a8f4642e
+- docs/boxes/runtime/context-migration/readme.md sha256:ae687eacf33de40bec56cca84d6cd14ce3d01cb5401707171d5b571751725c7d
 created: 2026-11-15
 entry_kind: decision
 log:
