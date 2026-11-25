@@ -46,4 +46,4 @@ status_since: 2026-11-25
 
 2026-11-23: The anchored code changed only in a comment or a message that cited a moved `docs/adrs/` path; commit 595199368 repointed that citation to the adr box. The decision, and the code it rests on, are unchanged; the anchors are re-hashed.
 
-2026-11-25: The anchored code changed only in a comment or message that cites this decision: the citation moved from docs/trackers/ledgers/adr/ to docs/boxes/knowledge/adr/ in the box migration (a15dcd567). The decision holds.
+2026-11-25: The anchored code changed only in a comment or message that cites this decision: the citation was repointed to docs/boxes/knowledge/adr/ in the box migration (a15dcd567). The decision holds.

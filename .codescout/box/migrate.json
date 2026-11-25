@@ -1,4 +1,10 @@
 {"boxes": {"runtime": ["runtime", "residuals", "recon", "work-streams", "context-migration"],
            "quality": ["bugs", "frictions", "albert-feedback"],
            "knowledge": ["adr", "laws", "debug", "horizon"]},
- "skip": [".codescout/audit/", "docs/research/data/", "src/", "tests/"]}
+ "skip": [".codescout/audit/", "docs/research/data/", "src/", "tests/",
+          "docs/superpowers/",
+          "docs/boxes/quality/bugs/2026-11-22-bug-in-a-worktree-session-doc-find-lists-the-main-checkout-s.md",
+          "docs/boxes/quality/bugs/2026-11-23-the-bugs-readme-shows-the-fix-provenance-bullets-as-a.md",
+          "docs/boxes/quality/bugs/2026-11-23-the-class-fit-requirement-never-applies-to-bugs-box-entries.md",
+          "docs/boxes/quality/frictions/2026-11-21-the-work-streams-readme-sends-a-reader-to-now-first-and-3-of.md",
+          "docs/boxes/runtime/residuals/2026-11-22-collection-mode-door-creates-carry-no-path-so-the-file.md"]}
