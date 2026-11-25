@@ -11,9 +11,9 @@ codescout MCP — code intelligence.
    cat/sed/awk on source: use read_file.
 4. `read_file` on markdown → heading-addressed (force=true raw).
 5. `edit_file` on markdown → heading+action (managed → doc).
-6. Subagents see only your brief. Name the guides they
-   must fetch themselves, prior results, paths, symbols — at every
-   spawn. Re-discovery is your dispatch defect, not theirs.
+6. Subagents see only your brief. Name prior results,
+   paths, symbols — at every spawn. Re-discovery is your
+   dispatch defect, not theirs.
 ## Search/Edit decision quickref
 
 - Know name → symbols(name=X) | symbol_at(path, line, col)
@@ -25,12 +25,5 @@ codescout MCP — code intelligence.
 
 ## Deeper guidance
 
-Call get_guide(topic) FIRST for deeper work:
-- "librarian" — artifacts, filters, trackers
-- "tracker-conventions" — boxes, citation grammar, Valid / Rests on
-- "progressive-disclosure" — output budgets, @ref buffers, .err
-- "error-handling" — RecoverableError vs anyhow::bail
-- "workspace-state" — activate, home/foreign, pinning, reset
-- "iron-laws-detail" — gate text + exceptions
-- "symbol-navigation" — per-language nav tips
-- "scripting" — bulk doc calls: codescout py
+Tracking work (bugs, decisions, notes) → get_guide("box").
+A tracker job for a background fork → get_guide("scribe").

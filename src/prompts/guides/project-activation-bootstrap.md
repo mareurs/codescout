@@ -6,16 +6,9 @@ You just activated a project. Load what it already knows before you explore or e
 
 - `memory(action="list")`, then read the topics matching your task.
   `architecture`, `gotchas`, and `conventions` usually pay off.
-- Bug or regression work:
-  `doc(action="find", kind="bug", filter={"status": {"in": ["open", "taken", "investigating", "zombie"]}})` —
-  the known-bug ledger. `open` alone hides `taken` (a live session holds it),
-  `investigating` (no live owner) and `zombie` (a recurrence check, not a task).
-  Don't re-file a filed bug as new; mark a rediscovery KNOWN and cite the ledger path.
-- If a `get_guide` topic matches your area (`error-handling`,
-  `progressive-disclosure`, `workspace-state`, `librarian`,
-  `tracker-conventions`, `untrusted-content`), read it — it states the contract whose violations you
-  hunt.
-- Long task: use `run_in_background=true`, end your turn, and the companion hook wakes you.
+- Bug or tracking work: `codescout box` lists this project's boxes. Search with
+  `codescout box find "<words>"` before you file, and do not file a known item again.
+  A rediscovery is marked KNOWN and cites the entry key.- Long task: use `run_in_background=true`, end your turn, and the companion hook wakes you.
   Do not poll. Subagents get no wake.
 
 ## Verify at the bytes — ALWAYS VERIFY
@@ -33,6 +26,5 @@ read the real symbols and tool output first, and record any gap you find.
 
 ## When you dispatch subagents — brief them
 
-Pass what you loaded: memories read, open bugs, prior results. For a guide, name the topic so
-the subagent calls `get_guide` itself; never say it is loaded, because your context is not
-theirs (Iron Law 6).
+Pass what you loaded: memories read, open bugs, prior results. Say which of them the
+subagent must read again, because your context is not theirs (Iron Law 6).

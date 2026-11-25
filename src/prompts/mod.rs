@@ -2052,6 +2052,95 @@ mod tests {
         assert!(!crate::prompts::GUIDE_TOPICS.contains(&"untrusted-content"));
     }
 
+    /// An agent that reads an advertising text and follows its `get_guide("X")` pointer must reach
+    /// a topic `get_guide` lists. The scope is the texts an agent is handed or told to read: the
+    /// server slice, the two openers, the guide bodies that carry a pointer, the onboarding
+    /// templates, the project's own prompt files and the tool description. Rust hints that name an
+    /// internal topic still resolve (the internal topics stay served by exact name) and leave with
+    /// automatic delivery.
+    #[test]
+    fn no_advertising_text_names_a_non_public_guide() {
+        use crate::tools::Tool as _;
+        let root = std::path::Path::new(env!("CARGO_MANIFEST_DIR"));
+        let mut texts: Vec<(String, String)> = [
+            "src/prompts/source.md",
+            "src/prompts/guides/project-activation-bootstrap.md",
+            "src/prompts/guides/project-activation-bootstrap-subagent.md",
+            "src/prompts/guides/scribe.md",
+            "src/prompts/guides/tracker-conventions.md",
+            "src/prompts/memory-templates.md",
+            "src/prompts/workspace_onboarding_prompt.md",
+            ".codescout/system-prompt.md",
+            ".codescout/harness.md",
+            "CLAUDE.md",
+        ]
+        .iter()
+        .map(|rel| {
+            let text = std::fs::read_to_string(root.join(rel))
+                .unwrap_or_else(|e| panic!("{rel} cannot be read: {e}"));
+            (rel.to_string(), text)
+        })
+        .collect();
+        texts.push((
+            "the get_guide description".into(),
+            crate::tools::guide::GetGuide::new()
+                .description()
+                .to_string(),
+        ));
+        let mut hits = Vec::new();
+        for (name, text) in &texts {
+            for (n, line) in text.lines().enumerate() {
+                let mut rest = line;
+                while let Some(i) = rest.find("get_guide(") {
+                    rest = &rest[i + "get_guide(".len()..];
+                    let arg = rest.trim_start_matches(['\\', ' ']);
+                    let Some(quote) = arg.chars().next().filter(|c| matches!(c, '"' | '\'')) else {
+                        continue;
+                    };
+                    let topic: String = arg[1..]
+                        .chars()
+                        .take_while(|c| c.is_ascii_lowercase() || *c == '-')
+                        .collect();
+                    if !topic.is_empty()
+                        && arg[1 + topic.len()..].starts_with(quote)
+                        && !crate::prompts::PUBLIC_GUIDE_TOPICS.contains(&topic.as_str())
+                    {
+                        hits.push(format!(
+                            "{name}:{}: get_guide({quote}{topic}{quote})",
+                            n + 1
+                        ));
+                    }
+                }
+            }
+        }
+        assert!(
+            hits.is_empty(),
+            "advertising text names a topic get_guide does not list ({:?}):\n{}",
+            crate::prompts::PUBLIC_GUIDE_TOPICS,
+            hits.join("\n")
+        );
+    }
+
+    /// Bug and tracking work goes to the box CLI: the opener names no catalog query for bugs, no
+    /// topic list and no fetch of another guide, and it works in a project whatever its boxes are
+    /// called (`codescout box find` searches every live box).
+    #[test]
+    fn the_openers_send_tracking_work_to_boxes() {
+        let full = crate::prompts::topic_body("project-activation-bootstrap").unwrap();
+        assert!(full.contains(r#"codescout box find "<words>""#), "{full}");
+        for banned in [
+            r#"kind="bug""#,
+            "untrusted-content",
+            "error-handling",
+            "progressive-disclosure",
+        ] {
+            assert!(!full.contains(banned), "the bootstrap still says {banned}");
+        }
+        let short = crate::prompts::SUBAGENT_OPENING_BODY;
+        assert!(short.contains("codescout box"), "{short}");
+        assert!(!short.contains("project-activation-bootstrap"), "{short}");
+    }
+
     /// The `scripting` guide is the only teaching surface for `codescout py`. It is pull-only,
     /// so its text is all an agent gets: pin each commitment a script author needs, and the
     /// 2,150-byte size the guide is held to.
@@ -2185,13 +2274,12 @@ mod tests {
     #[test]
     fn subagent_opening_body_is_a_pointer_and_keeps_always_verify() {
         // The `SubagentStart` hook hands every stamped subagent the Phase 0/1/2
-        // protocol. This body adds only the pointer to the full guide and the
-        // verification line that the opener carries
-        // (`session_opens_with_bootstrap_from_a_non_workspace_tool`).
+        // protocol. This body adds only the box pointer and the verification line
+        // that the opener carries (`session_opens_with_bootstrap_from_a_non_workspace_tool`).
         let b = SUBAGENT_OPENING_BODY;
         assert!(b.len() <= 400, "pointer body is {} B", b.len());
         assert!(b.contains("ALWAYS VERIFY"));
-        assert!(b.contains(r#"get_guide("project-activation-bootstrap")"#));
+        assert!(b.contains("codescout box"));
         assert!(
             b.contains("EXPLORATION PROTOCOL"),
             "the pointer names the hook's block by its title"
@@ -3952,7 +4040,7 @@ mod redesign_invariants {
         // The static slice must survive INTACT — its last line is the first thing a
         // client cut takes, and losing it costs the model every `get_guide` pointer.
         assert!(
-            rendered.contains("\"symbol-navigation\""),
+            rendered.contains("get_guide(\"scribe\")"),
             "the final static line must arrive whole; a client cut takes it first"
         );
         assert!(
