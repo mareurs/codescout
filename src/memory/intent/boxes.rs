@@ -1182,30 +1182,75 @@ pub(crate) async fn box_rewrite(
     let bytes = rewrite(door, &bx, &entry, None, change).await?;
     Ok(written(&bx, &entry, Some(bytes)))
 }
-/// Sets the `title` and the declared `fields` of the live entry titled `subject`, without touching its
-/// body. A declared field set to `null` is deleted. The box's own rules decide what is accepted:
-/// `doc(update)` checks every name and value against the readme's `fields`, accepts `valid` and
+/// Sets the `title`, the declared `fields` and the `status` of the live entry titled `subject`, without
+/// touching its body. A declared field set to `null` is deleted. The box's own rules decide what is
+/// accepted: `doc(update)` checks every name and value against the readme's `fields`, accepts `valid` and
 /// `revisit_by` too (`revisit_by` can be moved to a date that is not past, only for a status that
 /// has one, and cannot be deleted), and refuses a reserved name (`status`, `created`, `entry_kind`, …)
 /// and a title that is not one line with a slug. A title that another live entry has is refused here,
 /// as `add` refuses it, because a write finds its entry by title and two live entries of one title
 /// can no longer be reached. The file keeps its name when the title changes, so the key of the entry
-/// stays. The set is one write: a refusal of any part writes nothing.
+/// stays. A `status` is one the box declares and does not class terminal (`close` moves an entry to
+/// a terminal one), for an entry that is not closed; `doc(update)` logs the move, or `<status>
+/// confirmed` when the entry has that status already, and a blocked status also needs its
+/// `revisit_by`. The set is one write: a refusal of any part writes nothing.
 pub(crate) async fn box_set(
     door: &dyn DocDoor,
     box_key: &str,
     subject: &str,
     title: Option<&str>,
     fields: &serde_json::Map<String, Value>,
+    status: Option<&str>,
 ) -> Result<Value> {
-    if title.is_none() && fields.is_empty() {
+    if title.is_none() && fields.is_empty() && status.is_none() {
         return Err(refuse(
-            "nothing to change: neither a title nor a field was given",
-            "give `title`, or `fields` such as {\"confidence\": \"medium\"}; `null` deletes a field",
+            "nothing to change: neither a title, a field nor a status was given",
+            "give `title`, `status`, or `fields` such as {\"confidence\": \"medium\"}; `null` deletes a field",
         ));
     }
     let bx = open_box(door, box_key, Opening::Write).await?;
     let entry = find_entry(&bx, subject)?;
+    if let Some(status) = status {
+        let key = Path::new(&entry.path)
+            .file_stem()
+            .and_then(|s| s.to_str())
+            .unwrap_or(&entry.path);
+        let class = bx.statuses.get(status).map(String::as_str);
+        if class == Some("terminal") {
+            return Err(refuse(
+                format!("{status} is terminal; use close {key} {status}"),
+                format!("`edit` moves an entry to a status that is not terminal; `close {key} {status}` closes it"),
+            ));
+        }
+        if class.is_none() {
+            let open_words: Vec<&str> = bx
+                .statuses
+                .iter()
+                .filter(|(_, class)| class.as_str() != "terminal")
+                .map(|(word, _)| word.as_str())
+                .collect();
+            return Err(refuse(
+                format!("`{status}` is not a status that box `{box_key}` declares"),
+                format!("the statuses `edit` can set: {}", open_words.join(", ")),
+            ));
+        }
+        if bx
+            .statuses
+            .get(entry.status.as_str())
+            .is_some_and(|c| c == "terminal")
+        {
+            return Err(refuse(
+                format!(
+                    "the entry {key} is closed: its status is `{}`; `edit` does not reopen it",
+                    entry.status
+                ),
+                format!(
+                    "a status change of a closed entry is codescout call doc '{{\"action\":\"update\",\"id\":\"{}\",\"patch\":{{\"status\":\"…\"}}}}'",
+                    entry.id
+                ),
+            ));
+        }
+    }
     if let Some(title) = title {
         let wanted = normalise(title);
         if let Some(other) = live_entries(door, &bx, None)
@@ -1234,10 +1279,17 @@ pub(crate) async fn box_set(
     if !fields.is_empty() {
         patch["extra"] = Value::Object(fields.clone());
     }
+    if let Some(status) = status {
+        patch["status"] = json!(status);
+    }
     door.call(json!({ "action": "update", "id": entry.id, "patch": patch }))
         .await
         .map_err(|e| naming_the_declared(&bx, e))?;
-    Ok(written(&bx, &entry, None))
+    let mut answer = written(&bx, &entry, None);
+    if let Some(status) = status {
+        answer["status"] = json!(status);
+    }
+    Ok(answer)
 }
 
 /// The entry's body with `old_string` replaced once. The section functions of [`super::text`] edit
@@ -3901,6 +3953,7 @@ mod tests {
             "Cache policy",
             Some("Cache policy, v2"),
             &field_map(json!({"severity": "high"})),
+            None,
         )
         .await
         .unwrap_or_else(|e| panic!("box_set: {e:#}"));
@@ -3922,10 +3975,279 @@ mod tests {
             "Cache policy, v2",
             None,
             &field_map(json!({"severity": null})),
+            None,
         )
         .await
         .unwrap_or_else(|e| panic!("box_set: {e:#}"));
         assert!(!read(&path).contains("\nseverity:"), "{}", read(&path));
+    }
+
+    /// A box `key` like [`make_box`] that also declares the open status `zombie` and the scalar
+    /// field `last_observed`.
+    async fn make_box_with_zombie(fx: &Fixture, key: &str) {
+        fx.doc
+            .call(
+                json!({
+                    "action": "create",
+                    "kind": "collection",
+                    "rel_path": format!("docs/boxes/{key}/{key}/readme.md"),
+                    "title": format!("Box {key}"),
+                    "extra": {
+                        "lifetime": "ledger",
+                        "entry_kinds": ["finding"],
+                        "fields": {"last_observed": {"type": "scalar"}},
+                        "statuses": {
+                            "open": "open", "zombie": "open", "parked": "blocked",
+                            "done": "terminal", "dropped": "terminal"
+                        },
+                        "initial_status": "open"
+                    },
+                    "body": "A box.\n"
+                }),
+                &fx.ctx,
+            )
+            .await
+            .unwrap_or_else(|e| panic!("making box {key}: {e:#}"));
+    }
+
+    /// The log items of an entry file, in order: every frontmatter line that reads as one.
+    fn log_items(text: &str) -> Vec<crate::librarian::lifecycle::log::LogItem> {
+        let head = text.split("\n---\n").next().unwrap_or(text);
+        head.lines()
+            .filter_map(|l| {
+                let l = l.trim().trim_start_matches("- ");
+                crate::librarian::lifecycle::log::LogItem::parse(l.trim_matches(['"', '\'']))
+            })
+            .collect()
+    }
+
+    fn status_of_file(text: &str) -> String {
+        let (fm, _) = crate::librarian::frontmatter::parse(text).unwrap();
+        fm.unwrap().status.unwrap()
+    }
+
+    // mutation: `box_set` ignores the status, or writes it without the log item.
+    #[tokio::test]
+    async fn box_set_moves_an_open_entry_to_another_open_status_and_logs_it() {
+        let fx = fixture().await;
+        make_box_with_zombie(&fx, "notes").await;
+        let path = path_of(&add(&fx, "notes", "Cache policy", SECTIONS).await);
+
+        let answer = box_set(
+            &door(&fx).await,
+            "notes",
+            "Cache policy",
+            None,
+            &serde_json::Map::new(),
+            Some("zombie"),
+        )
+        .await
+        .unwrap_or_else(|e| panic!("box_set: {e:#}"));
+
+        let after = read(&path);
+        assert_eq!(status_of_file(&after), "zombie", "{after}");
+        let log = log_items(&after);
+        assert_eq!(
+            log.last().and_then(|i| i.status_after()),
+            Some("zombie"),
+            "{after}"
+        );
+        assert_eq!(
+            crate::librarian::lifecycle::log::log_disagreement("zombie", &log),
+            None,
+            "{after}"
+        );
+        assert!(after.contains("open -> zombie"), "{after}");
+        assert_eq!(answer["status"], json!("zombie"), "{answer}");
+    }
+
+    // mutation: a terminal status goes through `edit`, or the refusal does not name `close`.
+    #[tokio::test]
+    async fn edit_status_to_a_terminal_status_is_refused_naming_close() {
+        let fx = fixture().await;
+        make_box_with_zombie(&fx, "notes").await;
+        let path = path_of(&add(&fx, "notes", "Cache policy", SECTIONS).await);
+        let before = read(&path);
+
+        let err = err_text(
+            box_set(
+                &door(&fx).await,
+                "notes",
+                "Cache policy",
+                None,
+                &serde_json::Map::new(),
+                Some("done"),
+            )
+            .await,
+        );
+        assert!(
+            err.contains("done is terminal; use close ") && err.contains("-cache-policy done"),
+            "{err}"
+        );
+        assert_eq!(read(&path), before, "a refused edit writes nothing");
+    }
+
+    // mutation: an undeclared status is written, or the refusal lists the terminal words.
+    #[tokio::test]
+    async fn edit_status_to_an_undeclared_status_lists_the_non_terminal_ones() {
+        let fx = fixture().await;
+        make_box_with_zombie(&fx, "notes").await;
+        let path = path_of(&add(&fx, "notes", "Cache policy", SECTIONS).await);
+        let before = read(&path);
+
+        let err = err_text(
+            box_set(
+                &door(&fx).await,
+                "notes",
+                "Cache policy",
+                None,
+                &serde_json::Map::new(),
+                Some("bogus"),
+            )
+            .await,
+        );
+        assert!(err.contains("bogus"), "{err}");
+        assert!(err.contains("open") && err.contains("zombie"), "{err}");
+        assert!(!err.contains("done"), "{err}");
+        assert_eq!(read(&path), before, "a refused edit writes nothing");
+    }
+
+    // mutation: a closed entry is reopened by `edit`.
+    #[tokio::test]
+    async fn edit_status_of_a_terminal_entry_is_refused() {
+        let fx = fixture().await;
+        make_box_with_zombie(&fx, "notes").await;
+        let path = path_of(&add(&fx, "notes", "Cache policy", SECTIONS).await);
+        box_close_with(&door(&fx).await, "notes", "Cache policy", "done", None)
+            .await
+            .unwrap();
+        let before = read(&path);
+
+        let err = err_text(
+            box_set(
+                &door(&fx).await,
+                "notes",
+                "Cache policy",
+                None,
+                &serde_json::Map::new(),
+                Some("open"),
+            )
+            .await,
+        );
+        assert!(err.contains("done"), "{err}");
+        assert_eq!(read(&path), before, "a refused edit writes nothing");
+    }
+
+    // mutation: a blocked status is accepted without a `revisit_by`.
+    #[tokio::test]
+    async fn edit_status_to_a_blocked_status_without_revisit_by_is_refused() {
+        let fx = fixture().await;
+        make_box_with_zombie(&fx, "notes").await;
+        let path = path_of(&add(&fx, "notes", "Cache policy", SECTIONS).await);
+        let before = read(&path);
+
+        let err = err_text(
+            box_set(
+                &door(&fx).await,
+                "notes",
+                "Cache policy",
+                None,
+                &serde_json::Map::new(),
+                Some("parked"),
+            )
+            .await,
+        );
+        assert!(err.contains("revisit_by"), "{err}");
+        assert_eq!(read(&path), before, "a refused edit writes nothing");
+    }
+
+    // mutation: the same status is refused, or confirms without a log item or a fresh `status_since`.
+    #[tokio::test]
+    async fn edit_status_to_the_same_status_confirms_it() {
+        let fx = fixture().await;
+        make_box_with_zombie(&fx, "notes").await;
+        let path = path_of(&add(&fx, "notes", "Cache policy", SECTIONS).await);
+
+        box_set(
+            &door(&fx).await,
+            "notes",
+            "Cache policy",
+            None,
+            &serde_json::Map::new(),
+            Some("open"),
+        )
+        .await
+        .unwrap_or_else(|e| panic!("box_set: {e:#}"));
+
+        let after = read(&path);
+        assert_eq!(status_of_file(&after), "open", "{after}");
+        let log = log_items(&after);
+        let last = log.last().unwrap();
+        assert!(
+            last.render().is_some_and(|l| l.contains("open confirmed")),
+            "{after}"
+        );
+        assert!(
+            after.contains(&format!("status_since: {}", last.date)),
+            "status_since is the date of the log item: {after}"
+        );
+    }
+
+    // mutation: the status is written before the fields are checked.
+    #[tokio::test]
+    async fn edit_status_with_an_invalid_field_writes_nothing() {
+        let fx = fixture().await;
+        make_box_with_zombie(&fx, "notes").await;
+        let path = path_of(&add(&fx, "notes", "Cache policy", SECTIONS).await);
+        let before = read(&path);
+
+        let _ = err_text(
+            box_set(
+                &door(&fx).await,
+                "notes",
+                "Cache policy",
+                None,
+                &field_map(json!({"nope": 1})),
+                Some("zombie"),
+            )
+            .await,
+        );
+        assert_eq!(read(&path), before, "a refused edit writes nothing");
+        assert_eq!(status_of_file(&read(&path)), "open");
+    }
+
+    // mutation: the status and the field are two writes, or the status log item is lost.
+    #[tokio::test]
+    async fn edit_status_and_a_field_in_one_write() {
+        let fx = fixture().await;
+        make_box_with_zombie(&fx, "notes").await;
+        let path = path_of(&add(&fx, "notes", "Cache policy", SECTIONS).await);
+        let items_before = log_items(&read(&path)).len();
+
+        box_set(
+            &door(&fx).await,
+            "notes",
+            "Cache policy",
+            None,
+            &field_map(json!({"last_observed": "2026-11-11"})),
+            Some("zombie"),
+        )
+        .await
+        .unwrap_or_else(|e| panic!("box_set: {e:#}"));
+
+        let after = read(&path);
+        let (fm, _) = crate::librarian::frontmatter::parse(&after).unwrap();
+        let fm = fm.unwrap();
+        assert_eq!(fm.status.as_deref(), Some("zombie"), "{after}");
+        assert_eq!(
+            fm.extra.get("last_observed"),
+            Some(&json!("2026-11-11")),
+            "{after}"
+        );
+        let items = log_items(&after);
+        let status_items = items.iter().filter(|i| i.status_after().is_some()).count();
+        assert_eq!(status_items, 2, "created, then one move: {after}");
+        assert!(items.len() > items_before, "{after}");
     }
 
     // mutation: `box_set` skips the box's declarations, or writes before it has refused.
@@ -3952,6 +4274,7 @@ mod tests {
                     "Cache policy",
                     None,
                     &field_map(fields),
+                    None,
                 )
                 .await,
             );
@@ -3967,6 +4290,7 @@ mod tests {
                 "Cache policy",
                 Some("a\nb"),
                 &Default::default(),
+                None,
             )
             .await,
         );
@@ -3978,6 +4302,7 @@ mod tests {
                 "Cache policy",
                 None,
                 &Default::default(),
+                None,
             )
             .await,
         );
@@ -4011,6 +4336,7 @@ mod tests {
             "Parked thing",
             None,
             &field_map(json!({"revisit_by": "2099-02-01"})),
+            None,
         )
         .await
         .unwrap_or_else(|e| panic!("moving the date: {e:#}"));
@@ -4027,6 +4353,7 @@ mod tests {
                 "Open thing",
                 None,
                 &field_map(json!({"revisit_by": "2099-02-01"})),
+                None,
             )
             .await,
         );
@@ -4053,6 +4380,7 @@ mod tests {
                 "Cache policy",
                 Some("retry  BUDGET"),
                 &Default::default(),
+                None,
             )
             .await,
         );
@@ -4068,6 +4396,7 @@ mod tests {
                 "Cache policy",
                 Some("Cache policy v2"),
                 &field_map(json!({"bogus": 1})),
+                None,
             )
             .await,
         );

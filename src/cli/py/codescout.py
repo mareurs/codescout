@@ -635,8 +635,28 @@ class _Box:
         """Replace the `## Now` section of `entry` (a key, a fragment of one, or a title) with `text`; return its key."""
         return self._write("now", entry, {"text": text})
 
-    def edit(self, entry, old, new):
-        """Replace the one occurrence of `old` in `entry` with `new` (`""` deletes it); return its key."""
+    def edit(self, entry, old=None, new=None, *, title=None, fields=None, status=None):
+        """Change `entry`; return its key.
+
+        Either `old` and `new`: replace the one occurrence of `old` in the body with `new` (`""`
+        deletes it). Or any of `title`, `fields` (a dict; a `None` value deletes the field) and
+        `status` (a status of the box that is not terminal; `close` takes a terminal one). The two
+        forms do not mix.
+        """
+        sets = {}
+        if title is not None:
+            sets["title"] = title
+        if fields is not None:
+            sets["fields"] = fields
+        if status is not None:
+            sets["status"] = status
+        if sets and (old is not None or new is not None):
+            raise CodescoutError(
+                "edit: `old` and `new` change the body, `title`, `fields` and `status` change the frontmatter; give one kind of change per call",
+                exit_code=2,
+            )
+        if sets:
+            return self._write("edit", entry, sets)
         return self._write("edit", entry, {"old": old, "new": new})
 
     def close(self, entry, status, text=None):

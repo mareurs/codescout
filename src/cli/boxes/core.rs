@@ -51,7 +51,7 @@ pub const CORE: &[CoreVerb] = &[
     CoreVerb {
         name: "edit",
         usage: "codescout box <key> edit <entry> [--old T --new T] [--text FIELD SOURCE] [--attach F]... [--hidden] [JSON]",
-        summary: "replace the one occurrence of old with new in the entry (none, or two or more, refuse and say how many); or, with the JSON {\"title\": …, \"fields\": {…}}, set the title and the declared fields of its frontmatter (a declared field set to null is deleted; revisit_by can be moved, not deleted; the readme decides what is accepted; a body change and a frontmatter change are two calls; a refusal writes nothing; the entry keeps its file name); --text sources are raw text, not JSON; --attach F (repeats) copies a file into files/<entry-key>/ of the box, and with --hidden into .hidden/<entry-key>/, never committed (not in a linked worktree); --attach alone changes no entry file; the answer names each file `committed` or `hidden`; commits nothing and prints the git commit line to run, naming the committed files",
+        summary: "replace the one occurrence of old with new in the entry (none, or two or more, refuse and say how many); or, with the JSON {\"title\": …, \"fields\": {…}}, set the title and the declared fields of its frontmatter; {\"status\": …} moves it to a status that is not terminal, and a terminal one is `close` (a declared field set to null is deleted; revisit_by can be moved, not deleted; the readme decides what is accepted; a body change and a frontmatter change are two calls; a refusal writes nothing; the entry keeps its file name); --text sources are raw text, not JSON; --attach F (repeats) copies a file into files/<entry-key>/ of the box, and with --hidden into .hidden/<entry-key>/, never committed (not in a linked worktree); --attach alone changes no entry file; the answer names each file `committed` or `hidden`; commits nothing and prints the git commit line to run, naming the committed files",
     },
     CoreVerb {
         name: "end",
@@ -71,7 +71,7 @@ pub const CORE: &[CoreVerb] = &[
     CoreVerb {
         name: "list",
         usage: "codescout box <key> list [--status S] [--all] [--tag T]",
-        summary: "live entries: key, status, title; --tag T keeps the entries that carry the tag T in their frontmatter `tags`; a box's own verb or `codescout doc update` sets tags",
+        summary: "live entries: key, status, title; on a box that declares `rank`, `sink` or `hints` the rows carry rank values and ` — hint`, ordered by rank; --tag T keeps the entries that carry the tag T in their frontmatter `tags`; a box's own verb or `codescout doc update` sets tags",
     },
     CoreVerb {
         name: "now",

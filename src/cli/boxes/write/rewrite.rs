@@ -84,11 +84,12 @@ pub(super) enum Change {
         old: String,
         new: String,
     },
-    /// Set the `title` and the declared `fields` of the entry, by `edit`; a `null` field is deleted.
-    /// It leaves the body as it is.
+    /// Set the `title`, the declared `fields` and the `status` (a status that is not terminal) of the
+    /// entry, by `edit`; a `null` field is deleted. It leaves the body as it is.
     Set {
         title: Option<String>,
         fields: Map<String, Value>,
+        status: Option<String>,
     },
     /// Move the entry to the terminal status `status`, with the `reason` when one is given.
     Close {
@@ -217,7 +218,7 @@ fn rewrite_flags(
             RewriteVerb::Edit => notes.push(ignored_note(
                 &rest,
                 "`edit` changes the body with --old and --new, or the frontmatter with a JSON \
-                 object {\"title\": …, \"fields\": {…}}",
+                 object {\"title\": …, \"fields\": {…}, \"status\": …}",
             )),
         }
     }
@@ -238,8 +239,8 @@ fn change_of(verb: RewriteVerb, obj: &Map<String, Value>) -> Result<Change, Refu
     let (allowed, keys): (&[&str], &str) = match verb {
         RewriteVerb::Now => (&["text", "body"], "text (or body)"),
         RewriteVerb::Edit => (
-            &["old", "new", "title", "fields"],
-            "old, new (the body), or title, fields (the frontmatter)",
+            &["old", "new", "title", "fields", "status"],
+            "old, new (the body), or title, fields, status (the frontmatter)",
         ),
         RewriteVerb::Close => (&["status", "text", "reason"], "status, text (or reason)"),
     };
@@ -291,24 +292,35 @@ fn change_of(verb: RewriteVerb, obj: &Map<String, Value>) -> Result<Change, Refu
                 }
                 t => t.map(|t| t.trim().to_string()),
             };
-            let sets = title.is_some() || !fields.is_empty();
+            let status =
+                match text("status")? {
+                    Some(s) if s.trim().is_empty() => return Err(Refusal::new(
+                        "`status` is empty; it must be a status of the box that is not terminal",
+                    )),
+                    s => s.map(|s| s.trim().to_string()),
+                };
+            let sets = title.is_some() || !fields.is_empty() || status.is_some();
             let body = obj.contains_key("old") || obj.contains_key("new");
             if sets && body {
                 return Err(Refusal::new(
-                    "`old` and `new` change the body, `title` and `fields` change the frontmatter; \
-                     give one kind of change per call",
+                    "`old` and `new` change the body, `title`, `fields` and `status` change the \
+                     frontmatter; give one kind of change per call",
                 ));
             }
             if sets {
-                return Ok(Change::Set { title, fields });
+                return Ok(Change::Set {
+                    title,
+                    fields,
+                    status,
+                });
             }
             if !body {
                 return Err(Refusal::new(
                     if obj.contains_key("fields") || obj.contains_key("title") {
                         "nothing to change: `title` and `fields` are empty or null"
                     } else {
-                        "no change was given: give `old` and `new` (the body), or `title` and \
-                         `fields` (the frontmatter)"
+                        "no change was given: give `old` and `new` (the body), or `title`, \
+                         `fields` and `status` (the frontmatter)"
                     },
                 ));
             }
@@ -575,8 +587,20 @@ pub(super) async fn rewrite(
             let done = match change {
                 Change::Now { text } => box_now(door, key, &subject, text).await,
                 Change::Edit { old, new } => box_edit(door, key, &subject, old, new).await,
-                Change::Set { title, fields } => {
-                    box_set(door, key, &subject, title.as_deref(), fields).await
+                Change::Set {
+                    title,
+                    fields,
+                    status,
+                } => {
+                    box_set(
+                        door,
+                        key,
+                        &subject,
+                        title.as_deref(),
+                        fields,
+                        status.as_deref(),
+                    )
+                    .await
                 }
                 Change::Close { status, reason } => {
                     box_close_with(door, key, &subject, status, reason.as_deref()).await
@@ -1600,9 +1624,14 @@ mod tests {
             ),
             (&["cache", "{\"title\": \"  \"}"], "`title` is empty"),
             (
-                &["cache", "{\"status\": \"done\"}"],
-                "`status` is not a key",
+                &[
+                    "cache",
+                    "{\"status\": \"zombie\", \"old\": \"a\", \"new\": \"b\"}",
+                ],
+                "one kind of change per call",
             ),
+            (&["cache", "{\"status\": \"  \"}"], "`status` is empty"),
+            (&["cache", "{\"status\": 3}"], "`status` must be a string"),
         ];
         for (args, words) in cases {
             let (out, _) = rewrite_as(&door, &rec("s1"), "edit", args, "", false).await;
@@ -1616,6 +1645,30 @@ mod tests {
             door.calls().iter().all(|c| c["action"] != "update"),
             "a refusal of the grammar writes nothing: {:?}",
             door.calls()
+        );
+    }
+
+    // mutation: `status` is read as a key of the old/new grammar, or dropped from the set.
+    #[test]
+    fn edit_parses_status_as_a_set() {
+        let r = box_with_cache(GOAL_AND_NOW);
+        let args = vec!["cache".to_string(), "{\"status\": \"zombie\"}".to_string()];
+        let rw = rewrite_args(
+            r.path(),
+            "k",
+            RewriteVerb::Edit,
+            &args,
+            &mut "".as_bytes(),
+            &mut Vec::new(),
+        )
+        .unwrap_or_else(|e| panic!("{e:?}"));
+        assert_eq!(
+            rw.change,
+            Some(Change::Set {
+                title: None,
+                fields: Map::new(),
+                status: Some("zombie".to_string()),
+            })
         );
     }
 

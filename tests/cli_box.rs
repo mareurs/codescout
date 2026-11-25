@@ -570,6 +570,52 @@ fn doc_create_records_the_created_file() {
 }
 
 #[test]
+fn a_verb_edits_the_status_of_an_entry_and_the_two_forms_of_edit_do_not_mix() {
+    let fx = fixture();
+    box_with_verb(
+        &fx,
+        "st",
+        "import codescout\n\
+         box = codescout.box\n\
+         key = box.add(entry_kind='f', title='First', body='Alpha beta.')\n\
+         try:\n\
+         \x20   box.edit(key, status='fixed')\n\
+         except codescout.CodescoutError as e:\n\
+         \x20   print('refused', e.exit_code, e.error)\n\
+         print(box.edit(key, status='open') == key)\n\
+         try:\n\
+         \x20   box.edit(key, 'Alpha', 'Gamma', status='open')\n\
+         except codescout.CodescoutError as e:\n\
+         \x20   print('mixed', e.exit_code, e.error)\n",
+    );
+    let out = boxed(&fx, &["l", "st"]);
+    let stdout = text(&out.stdout);
+    assert_eq!(
+        out.status.code(),
+        Some(0),
+        "{}\n{stdout}",
+        text(&out.stderr)
+    );
+    let lines: Vec<&str> = stdout.lines().collect();
+    assert_eq!(lines.len(), 3, "{stdout}");
+    assert!(
+        lines[0].starts_with("refused 2 ") && lines[0].contains("fixed is terminal; use close"),
+        "{stdout}"
+    );
+    assert_eq!(lines[1], "True", "{stdout}");
+    assert!(
+        lines[2].starts_with("mixed 2 ") && lines[2].contains("one kind of change per call"),
+        "{stdout}"
+    );
+    let stderr = text(&out.stderr);
+    assert_eq!(
+        stderr.matches("git add -- ").count(),
+        1,
+        "the refusals and the pre-call error ran no write: {stderr}"
+    );
+}
+
+#[test]
 fn a_verb_writes_its_box_through_the_helpers_of_the_core_verbs() {
     let fx = fixture();
     box_with_verb(
