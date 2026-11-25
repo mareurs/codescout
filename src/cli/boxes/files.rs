@@ -1627,6 +1627,19 @@ mod tests {
         assert!(note.contains(GITIGNORE_DIRTY), "{note}");
     }
 
+    /// A second make in the override case adds no line and says nothing: the file holds the line
+    /// already, so the note is not repeated.
+    #[test]
+    fn a_second_ignore_hidden_in_the_override_case_is_silent() {
+        let overridden = repo();
+        commit_gitignore(&overridden, "target/\n");
+        std::fs::create_dir_all(overridden.path().join("docs")).unwrap();
+        std::fs::write(overridden.path().join("docs/.gitignore"), "!.hidden/\n").unwrap();
+        let (added, note) = ignore_hidden(overridden.path(), DIR);
+        assert!(added && note.is_some());
+        assert_eq!(ignore_hidden(overridden.path(), DIR), (false, None));
+    }
+
     /// A `.gitignore` that `HEAD` lacks counts as empty, and one deleted from the working tree is
     /// recreated holding the line alone: both differ from `HEAD` by more than the line when they do.
     #[test]
