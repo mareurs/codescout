@@ -25,7 +25,8 @@ pub fn rank_key(
         .rank
         .iter()
         .map(|name| {
-            let Some(FieldType::Enum(declared)) = fields.get(name) else {
+            let Some(declared) = enum_values(fields, name) else {
+                // parse_schema refuses a rank field that is not an enum field.
                 return 0;
             };
             values
@@ -42,13 +43,28 @@ pub fn rank_key(
 }
 
 /// The declared values of the rank fields an entry has, in `rank` order (for display).
-pub fn rank_values(ranking: &Ranking, values: &BTreeMap<String, Value>) -> Vec<String> {
+pub fn rank_values(
+    ranking: &Ranking,
+    fields: &BTreeMap<String, FieldType>,
+    values: &BTreeMap<String, Value>,
+) -> Vec<String> {
     ranking
         .rank
         .iter()
-        .filter_map(|name| values.get(name).and_then(Value::as_str))
-        .map(str::to_string)
+        .filter_map(|name| {
+            let declared = enum_values(fields, name)?;
+            let v = values.get(name)?.as_str()?;
+            declared.iter().any(|d| d == v).then(|| v.to_string())
+        })
         .collect()
+}
+
+/// The declared values of the enum field `name`, if it is one.
+fn enum_values<'a>(fields: &'a BTreeMap<String, FieldType>, name: &str) -> Option<&'a [String]> {
+    match fields.get(name) {
+        Some(FieldType::Enum(d)) => Some(d),
+        _ => None,
+    }
 }
 
 /// The one-phrase hint the readme gives a status.
@@ -115,6 +131,13 @@ mod tests {
             rank_key(&r, &f, "open", &vals(&[("severity", "High")])),
             rank_key(&r, &f, "open", &vals(&[]))
         );
+        for odd in [json!(1), json!(["high"])] {
+            let v = BTreeMap::from([("severity".to_string(), odd)]);
+            assert_eq!(
+                rank_key(&r, &f, "open", &v),
+                rank_key(&r, &f, "open", &vals(&[]))
+            );
+        }
     }
 
     #[test]
@@ -125,6 +148,12 @@ mod tests {
             rank_key(&r, &f, "open", &vals(&[("area", "core")]))
                 < rank_key(&r, &f, "open", &vals(&[("area", "edge")]))
         );
+    }
+
+    #[test]
+    fn rank_values_drops_an_undeclared_value() {
+        let r = ranking(&["severity"], &[]);
+        assert!(rank_values(&r, &fields(), &vals(&[("severity", "High")])).is_empty());
     }
 
     #[test]
@@ -148,7 +177,7 @@ mod tests {
         let mut r = ranking(&["severity"], &[]);
         r.hints.insert("landed".into(), "verify".into());
         assert_eq!(
-            rank_values(&r, &vals(&[("severity", "high")])),
+            rank_values(&r, &fields(), &vals(&[("severity", "high")])),
             vec!["high".to_string()]
         );
         assert_eq!(hint(&r, "landed"), Some("verify"));
