@@ -1,13 +1,15 @@
 ---
 kind: entry
-status: open
+status: fixed
 title: The ignore check of a committed attach counts a negated rule as ignoring, so add, edit and promote refuse a file the repository un-ignores
 anchors:
 - src/cli/boxes/commit.rs sha256:2af0ddf8a35303b87d896937afac3f0b96aae24c6fddd67a9e5f952837b02bf6
+closed: 2026-11-25
 created: 2026-11-25
 entry_kind: bug
 log:
 - '2026-11-25 open created codescout:72b5fd28-6ef7-470e-a187-fd7e23bdd49d'
+- '2026-11-25 open -> fixed codescout:72b5fd28-6ef7-470e-a187-fd7e23bdd49d'
 status_since: 2026-11-25
 ---
 
