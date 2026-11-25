@@ -1,5 +1,5 @@
 ---
-id: '54d345fc968621ec'
+id: ea7ef8d5bdeacf70
 kind: tracker
 status: active
 title: 'Claude Code tool schemas on the wire: measured sizes and what they mean for codescout'
