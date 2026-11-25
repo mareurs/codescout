@@ -4608,8 +4608,13 @@ fn core_add_over_the_cap_files_the_children_and_commits_them_with_the_index() {
     assert_eq!(out.status.code(), Some(0), "{shown}{}", text(&out.stderr));
     let lines: Vec<&str> = shown.lines().collect();
     assert!(lines[0].ends_with("-big"), "the index key first: {shown}");
+    // The size of the index entry against the cap follows the key; the value is the domain's.
     assert!(
-        lines[1].starts_with("split: 3 sections over the cap of 200 B became child entries: "),
+        lines[1].starts_with("bytes: ") && lines[1].ends_with(" of 200"),
+        "{shown}"
+    );
+    assert!(
+        lines[2].starts_with("split: 3 sections over the cap of 200 B became child entries: "),
         "{shown}"
     );
     let committed = git(&fx.root, &["show", "--name-only", "--format=", "HEAD"]);

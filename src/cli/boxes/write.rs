@@ -716,13 +716,35 @@ pub(super) async fn context_of(root: &Path) -> Result<crate::librarian::tools::T
     };
     crate::cli::open_ctx(&opts).await
 }
-/// The answer of a `now`, `edit` or `close` that wrote and recorded: the key of the entry and the
-/// pending line (`--json`: `"commit": null` and `"pending": true`).
-fn pending_answer(json: bool, key: &str, entry_key: &str, rel: &str) -> Outcome {
-    pending_answer_with(json, key, entry_key, rel, &Value::Null)
+
+/// The size of an entry against the cap of its box, from the answer of a box function (or the extra
+/// fields built from it): `(bytes, entry_cap)`, only when the box has a cap. A box without one has no
+/// size to name, so its answer prints and carries nothing more than before.
+fn size_of(answer: &Value) -> Option<(u64, u64)> {
+    Some((answer["bytes"].as_u64()?, answer["entry_cap"].as_u64()?))
 }
 
-/// [`pending_answer`] with the keys of `extra` (an object) added to the `--json` answer.
+/// The line `bytes: <used> of <cap>` for the size of `answer`, with its line break, or nothing for a box
+/// without a cap.
+fn size_line(answer: &Value) -> String {
+    size_of(answer)
+        .map(|(used, cap)| format!("bytes: {used} of {cap}\n"))
+        .unwrap_or_default()
+}
+
+/// The JSON fields `bytes` and `entry_cap` of `answer`, or `Null` for a box without a cap: the `extra`
+/// of [`changed`] and [`pending_answer_with`].
+fn size_fields(answer: &Value) -> Value {
+    match size_of(answer) {
+        Some((used, cap)) => json!({"bytes": used, "entry_cap": cap}),
+        None => Value::Null,
+    }
+}
+
+/// The answer of a `now`, `edit` or `close` that wrote and recorded: the key of the entry and the
+/// pending line (`--json`: `"commit": null` and `"pending": true`), with the keys of `extra` (an object)
+/// added to the `--json` answer. A size in `extra` ([`size_fields`]) is printed on the line after the
+/// key.
 fn pending_answer_with(
     json: bool,
     key: &str,
@@ -737,7 +759,7 @@ fn pending_answer_with(
         }
         format!("{v}\n")
     } else {
-        format!("{entry_key}\n{PENDING}\n")
+        format!("{entry_key}\n{}{PENDING}\n", size_line(extra))
     };
     Outcome { code: 0, stdout }
 }
@@ -1158,6 +1180,10 @@ async fn file(
     if pending {
         done["pending"] = json!(true);
     }
+    if let (Some((used, cap)), Value::Object(map)) = (size_of(&created), &mut done) {
+        map.insert("bytes".into(), json!(used));
+        map.insert("entry_cap".into(), json!(cap));
+    }
     if let Some(split) = created["split"].as_str() {
         done["split"] = json!(split);
         done["children"] = json!(children
@@ -1211,7 +1237,7 @@ async fn file(
             Some(r) => refused(false, r).stdout,
             None => String::new(),
         };
-        text.push_str(&format!("{entry_key}\n"));
+        text.push_str(&format!("{entry_key}\n{}", size_line(&created)));
         for line in attach_lines.iter().flatten() {
             text.push_str(&format!("{line}\n"));
         }
@@ -1284,7 +1310,8 @@ pub(super) fn refusal_of(e: anyhow::Error) -> Refusal {
     Refusal::new(one_line(&e))
 }
 
-/// The answer of a `now`, `edit` or `close` that wrote: the key of the entry and the line to commit it
+/// The answer of a `now`, `edit` or `close` that wrote: the key of the entry, the size of the entry
+/// against the cap of its box when the extra fields carry one ([`size_fields`]) and the line to commit it
 /// ([`commit_line`]). The write is done, so a path or key that no one-line command can carry is
 /// said, not printed broken.
 fn changed(
@@ -1316,8 +1343,8 @@ fn changed(
                 json!({"done": true, "box": key, "key": entry_key, "path": path, "commit": null, "commit_not_printed": why})
             )
         ),
-        (false, Ok(line)) => format!("{entry_key}\n{line}\n"),
-        (false, Err(why)) => format!("{entry_key}\nno commit line: {why}\n"),
+        (false, Ok(line)) => format!("{entry_key}\n{}{line}\n", size_line(&extra)),
+        (false, Err(why)) => format!("{entry_key}\n{}no commit line: {why}\n", size_line(&extra)),
     };
     Outcome { code: 0, stdout }
 }
@@ -2142,7 +2169,7 @@ mod tests {
         }
 
         /// The frontmatter (up to and with its closing fence) and the body of an entry file.
-        fn split(text: &str) -> (&str, &str) {
+        pub(super) fn split(text: &str) -> (&str, &str) {
             let end = text[3..].find("\n---\n").expect("a frontmatter") + 3 + 5;
             text.split_at(end)
         }
@@ -2418,6 +2445,109 @@ mod tests {
         // A `--text` source is raw: its tab and CR reach the door as they are.
         assert_eq!(door.calls()[1]["body"], "raw\ttab\r\n");
     }
+
+    /// The box `k` of the kind `finding` whose readme sets `entry_cap: cap`.
+    pub(super) fn capped_box_k(cap: u32) -> Repo {
+        let r = box_k(&["finding"], false);
+        r.write(
+            "docs/trackers/ledgers/k/readme.md",
+            &format!(
+                "---\ntitle: K\nentry_kinds: [finding]\nstatuses: {{open: open, blocked: blocked, done: terminal}}\ninitial_status: open\nentry_cap: {cap}\n---\nThe readme body.\n"
+            ),
+        );
+        r
+    }
+
+    const ADD_100: [&str; 7] = [
+        "--title", "Sized", "--kind", "finding", "--text", "body", "-",
+    ];
+
+    /// A box with an `entry_cap`: the text answer of `add` names the size of the entry against the cap on
+    /// one line after the key, and `--json` carries `bytes` and `entry_cap`.
+    // mutation: `file` drops `bytes` and `entry_cap` from the answer, or prints the line in a box without a cap.
+    #[tokio::test]
+    async fn add_in_a_box_with_a_cap_names_the_size_of_the_entry_against_the_cap() {
+        let r = capped_box_k(200);
+        let door = FakeDoor::new(&r);
+        let body = "x".repeat(100);
+        let (out, _) = add_through(&door, &ADD_100, &body, false).await;
+        assert_eq!(out.code, 0, "{out:?}");
+        assert_eq!(out.stdout, "2026-11-21-sized\nbytes: 100 of 200\n");
+
+        let (out, _) = add_through(
+            &door,
+            &[
+                "--title", "Other", "--kind", "finding", "--text", "body", "-",
+            ],
+            &body,
+            true,
+        )
+        .await;
+        let v: Value = serde_json::from_str(&out.stdout).unwrap();
+        assert_eq!(v["bytes"], json!(100), "{v}");
+        assert_eq!(v["entry_cap"], json!(200), "{v}");
+    }
+
+    /// A box without a cap prints what `add` printed before: the key alone, and no size fields in `--json`.
+    // mutation: `file` copies `bytes` into the answer of a box that has no cap.
+    #[tokio::test]
+    async fn add_in_a_box_without_a_cap_prints_no_size() {
+        let r = box_k(&["finding"], false);
+        let door = FakeDoor::new(&r);
+        let body = "x".repeat(100);
+        let (out, _) = add_through(&door, &ADD_100, &body, false).await;
+        assert_eq!(out.stdout, "2026-11-21-sized\n");
+        let (out, _) = add_through(
+            &door,
+            &[
+                "--title", "Other", "--kind", "finding", "--text", "body", "-",
+            ],
+            &body,
+            true,
+        )
+        .await;
+        let v: Value = serde_json::from_str(&out.stdout).unwrap();
+        assert_eq!(
+            v,
+            json!({"done": true, "box": "k", "key": "2026-11-22-other", "path": "docs/trackers/ledgers/k/2026-11-22-other.md"}),
+            "{v}"
+        );
+    }
+
+    /// A split `add` names the size of the INDEX entry, on the line after the key and before `split:`.
+    // mutation: the line follows `split:`, or names the size of the whole body.
+    #[tokio::test]
+    async fn a_split_add_names_the_size_of_the_index_entry_before_the_split_line() {
+        use super::super::door::worktree_testkit::{readme, session_with_readme};
+        let capped = readme("k", "finding, decision", None).replace(
+            "initial_status: open\n",
+            "initial_status: open\nentry_cap: 200\n",
+        );
+        let s = session_with_readme(&capped, &[]);
+        let door = LibrarianDoor::new(&s.ctx).unwrap();
+        let part = "word ".repeat(22);
+        let body = format!("Intro.\n\n## Part one\n\n{part}\n\n## Part two\n\n{part}\n");
+        assert!(body.len() > 200, "precondition: the body is over the cap");
+        let (out, notes) = add_through(&door, &ADD_100, &body, false).await;
+        assert_eq!(out.code, 0, "{out:?} {notes}");
+        let lines: Vec<&str> = out.stdout.lines().collect();
+        let key = lines[0];
+        let used: usize = lines[1]
+            .strip_prefix("bytes: ")
+            .and_then(|s| s.strip_suffix(" of 200"))
+            .unwrap_or_else(|| panic!("the size line follows the key: {out:?}"))
+            .parse()
+            .unwrap();
+        assert!(used <= 200 && used < body.len(), "{used} {out:?}");
+        assert!(lines[2].starts_with("split: "), "{out:?}");
+        // The size is that of the index entry's body, not of the whole text: the body on disk differs
+        // by the one line break the door puts at its end.
+        let text = std::fs::read_to_string(s.wt.join(format!("docs/trackers/ledgers/k/{key}.md")))
+            .unwrap();
+        let on_disk = FakeDoor::split(&text).1.len();
+        assert!(used.abs_diff(on_disk) <= 1, "{used} {on_disk} {text}");
+    }
+
     // mutation: look the box up after the input is read, as the verbs did.
     #[tokio::test]
     async fn a_write_on_an_unknown_box_names_the_box_before_it_reads_the_input() {
@@ -4970,6 +5100,45 @@ mod tests {
             &door,
             &[
                 "--kind", "decision", "--text", "body", "-", "--anchor", "src/a.rs", json_arg,
+            ],
+            "x\n",
+            false,
+        )
+        .await;
+
+        assert_eq!(out.code, 0, "{out:?}");
+        let lines: Vec<&str> = out.stdout.lines().collect();
+        assert!(lines[0].ends_with("another-choice"), "{out:?}");
+        assert!(
+            lines[1].starts_with("related: 2026-11-01-pick-a [anchor];"),
+            "{out:?}"
+        );
+    }
+
+    #[tokio::test]
+    async fn add_into_a_box_that_shares_anchors_files_the_entry_and_names_the_holder_as_related() {
+        let r = decision_box();
+        r.write(
+            "docs/trackers/ledgers/k/readme.md",
+            "---\ntitle: K\nentry_kinds: [decision, finding]\nanchored_kinds: [decision]\nshared_anchor_kinds: [decision]\nstatuses: {open: open, done: terminal, superseded: terminal}\ninitial_status: open\n---\nThe readme body.\n",
+        );
+        let anchors = format!("anchors:\n- src/a.rs sha256:{}\n", "a".repeat(64));
+        decision_entry(&r, "2026-11-01-pick-a", "Pick a", &anchors, "We pick a.\n");
+        committed(&r);
+        let door = FakeDoor::new(&r);
+
+        let (out, _) = add_through(
+            &door,
+            &[
+                "--title",
+                "Another choice",
+                "--kind",
+                "decision",
+                "--text",
+                "body",
+                "-",
+                "--anchor",
+                "src/a.rs",
             ],
             "x\n",
             false,

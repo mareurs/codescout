@@ -402,7 +402,8 @@ fn entry_key_of(path: &str) -> String {
 /// The live entries of the box that the new entry is near: those that hold an anchor of it and are
 /// not declared distinct (the refusals), and the `related` list for the answer (an anchor match that
 /// is declared distinct or whose new entry's `kind` the box lists in `shared_anchor_kinds`, then
-/// entries that share words with the title, best first).
+/// entries that share words with the title; each group ranked by the words it shares with the title,
+/// best first, the box's own order within a tie).
 fn near_entries(
     bx: &BoxInfo,
     kind: &str,
@@ -411,7 +412,7 @@ fn near_entries(
 ) -> (Vec<NearMatch>, Vec<Value>) {
     let shares_anchors = bx.shared_anchor_kinds.iter().any(|k| k == kind);
     let mut clashes = Vec::new();
-    let mut declared = Vec::new();
+    let mut declared: Vec<(usize, Value)> = Vec::new();
     let mut by_words: Vec<(usize, Value)> = Vec::new();
     for e in bx.entries.iter().filter(|e| e.live) {
         let key = entry_key_of(&e.path);
@@ -424,7 +425,11 @@ fn near_entries(
         shared.dedup();
         if !shared.is_empty() {
             if shares_anchors || ctx.distinct_from.contains(&key) {
-                declared.push(json!({"key": key, "title": e.title, "why": "anchor"}));
+                let words = related_by_words(entry.title, &e.title).unwrap_or(0);
+                declared.push((
+                    words,
+                    json!({"key": key, "title": e.title, "why": "anchor"}),
+                ));
             } else {
                 clashes.push(NearMatch {
                     key,
@@ -436,10 +441,13 @@ fn near_entries(
             by_words.push((words, json!({"key": key, "title": e.title, "why": "words"})));
         }
     }
+    // A stable sort: entries of one score keep the order the box lists them in.
+    declared.sort_by_key(|a| std::cmp::Reverse(a.0));
     by_words.sort_by_key(|a| std::cmp::Reverse(a.0));
     let related = declared
         .into_iter()
-        .chain(by_words.into_iter().map(|(_, v)| v))
+        .chain(by_words)
+        .map(|(_, v)| v)
         .take(RELATED_SHOWN)
         .collect();
     (clashes, related)
@@ -2763,6 +2771,18 @@ mod tests {
         title: &str,
         anchors: &[&str],
     ) -> String {
+        write_anchored_entry_of(fx, key, "finding", stem, title, anchors)
+    }
+
+    /// [`write_anchored_entry`] for an entry of the kind `kind`.
+    fn write_anchored_entry_of(
+        fx: &Fixture,
+        key: &str,
+        kind: &str,
+        stem: &str,
+        title: &str,
+        anchors: &[&str],
+    ) -> String {
         let list: String = anchors
             .iter()
             .map(|a| format!("- {a} sha256:{}\n", "a".repeat(64)))
@@ -2770,7 +2790,7 @@ mod tests {
         std::fs::write(
             format!("{}/{stem}.md", box_dir(fx, key)),
             format!(
-                "---\nentry_kind: finding\ntitle: {title}\nstatus: open\nstatus_since: 2026-11-20\n\
+                "---\nentry_kind: {kind}\ntitle: {title}\nstatus: open\nstatus_since: 2026-11-20\n\
                  created: 2026-11-20\nanchors:\n{list}---\n## Now\n\nby hand\n"
             ),
         )
@@ -2898,11 +2918,13 @@ mod tests {
     }
 
     /// Rewrites the readme of the box `key` so it declares the kinds `finding` and `note`, and lets
-    /// `finding` share an anchor (`shared_anchor_kinds`).
+    /// `finding` share an anchor (`shared_anchor_kinds`). `finding` is also in `anchored_kinds`, the
+    /// configuration a CLI `add --anchor` reaches.
     fn let_findings_share_anchors(fx: &Fixture, key: &str) {
         std::fs::write(
             format!("{}/readme.md", box_dir(fx, key)),
             "---\nkind: collection\ntitle: Box notes\nentry_kinds: [finding, note]\n\
+         anchored_kinds: [finding]\n\
          statuses: {open: open, parked: blocked, done: terminal, dropped: terminal}\n\
          initial_status: open\nshared_anchor_kinds: [finding]\n---\nA box.\n",
         )
@@ -2986,6 +3008,77 @@ mod tests {
         assert_eq!(near.matches.len(), 1, "{near}");
         assert_eq!(near.matches[0].key, held);
         assert_eq!(files_in(&fx, "notes"), before, "nothing was written");
+    }
+
+    #[tokio::test]
+    async fn the_kind_of_the_new_entry_decides_not_the_kind_of_the_held_one() {
+        let fx = fixture().await;
+        make_box(&fx, "notes").await;
+        let_findings_share_anchors(&fx, "notes");
+        // The held entry is of a kind the box does NOT list in `shared_anchor_kinds`.
+        let held = write_anchored_entry_of(
+            &fx,
+            "notes",
+            "note",
+            "2026-11-20-held-note",
+            "Held note",
+            &["src/a.rs#f"],
+        );
+
+        let answer = add_anchored_kind(&fx, "finding", "A different title", "src/a.rs#f")
+            .await
+            .unwrap_or_else(|e| panic!("the new entry's kind is shared, so it is filed: {e:#}"));
+
+        assert_eq!(
+            answer["related"],
+            json!([{"key": held, "title": "Held note", "why": "anchor"}]),
+            "{answer}"
+        );
+    }
+
+    #[tokio::test]
+    async fn the_related_list_ranks_its_anchor_matches_so_the_best_word_match_is_not_cut() {
+        let fx = fixture().await;
+        make_box(&fx, "notes").await;
+        let_findings_share_anchors(&fx, "notes");
+        // Five live entries on one file, in the order the box lists them; the fourth shares the
+        // most words with the new title, so an unranked cut to three would drop it.
+        let titles = [
+            "Alpha rollout",
+            "Cache layout",
+            "Policy cache",
+            "Retry budget cache policy",
+            "Retry budget",
+        ];
+        let keys: Vec<String> = titles
+            .iter()
+            .enumerate()
+            .map(|(i, title)| {
+                write_anchored_entry(
+                    &fx,
+                    "notes",
+                    &format!("2026-11-2{i}-held"),
+                    title,
+                    &["src/a.rs#f"],
+                )
+            })
+            .collect();
+
+        let answer = add_anchored_kind(
+            &fx,
+            "finding",
+            "Cache policy for retry budget",
+            "src/a.rs#f",
+        )
+        .await
+        .unwrap_or_else(|e| panic!("a shared anchor is filed: {e:#}"));
+
+        let related = answer["related"].as_array().expect("a related list");
+        assert_eq!(related.len(), 3, "{answer}");
+        assert_eq!(
+            related[0]["key"], keys[3],
+            "the best word match leads: {answer}"
+        );
     }
 
     #[tokio::test]
