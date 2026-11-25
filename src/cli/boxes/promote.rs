@@ -282,6 +282,8 @@ enum Placed {
 struct Done {
     source: Source,
     placed: Placed,
+    /// The child entries of a body the target box split under its `entry_cap`, repo-relative.
+    children: Vec<String>,
     /// The files that moved with the entry to the target box, `(old, new)`, repo-relative.
     moved: Vec<(String, String)>,
     /// The committed files of the move for the commit line: each new path, and each old path git
@@ -788,9 +790,12 @@ async fn deliver(
         Placed::Entry { rel, .. } => committed_paths(root, &moved, parent_of(rel)),
         Placed::File(_) => Vec::new(),
     };
+    // The first filed entry is the new entry; the others are the children of a split body.
+    let children = filed.into_iter().skip(1).map(|f| f.rel).collect();
     Ok(Done {
         source,
         placed,
+        children,
         moved,
         committed,
         stay,
@@ -1034,6 +1039,7 @@ fn answer(json: bool, key: &str, done: &Done) -> Outcome {
     let Done {
         source,
         placed,
+        children,
         moved,
         committed,
         stay,
@@ -1051,6 +1057,7 @@ fn answer(json: bool, key: &str, done: &Done) -> Outcome {
         }
         Placed::File(path) => (path.clone(), json!({"file": path})),
     };
+    paths.extend(children.iter().map(String::as_str));
     paths.extend(committed.iter().map(String::as_str));
     let mut lines = Vec::new();
     if let Placed::Entry { rel, key: new, .. } = placed {
@@ -2715,6 +2722,41 @@ mod tests {
             .contains(&format!("files/{NEW_KEY}/a.py")));
         assert!(text_of(&r, &format!("{c_dir}/{}.md", parts[1]))
             .contains(&format!(".hidden/{SRC_KEY}/b.pdf")));
+    }
+
+    /// A target box that splits the body under its `entry_cap`: the commit line names every child
+    /// entry beside the index entry, or the children stay untracked after the agent runs it.
+    #[tokio::test]
+    async fn promote_into_a_box_that_splits_the_body_commits_every_part() {
+        let r = boxes();
+        r.write(
+            "docs/trackers/ledgers/c/readme.md",
+            "---\ntitle: c\nentry_kinds: [lesson]\nstatuses: {open: open, done: terminal}\ninitial_status: open\nentry_cap: 200\n---\nThe readme body.\n",
+        );
+        r.write(
+            SRC,
+            "---\nentry_kind: finding\ntitle: Cache policy\nstatus: open\nstatus_since: 2026-11-05\ncreated: 2026-11-05\n---\nCache everything.\n\n## Part one\n\nThe first part says a little more and more again, to have a length over the cap.\n\n## Part two\n\nThe second part says a little more and more again, to have a length over the cap.\n",
+        );
+        let c_dir = "docs/trackers/ledgers/c";
+        let door = PromoteDoor::new(&r);
+        let out = run(&door, "s", &["cache", "--to", "c"], "", false).await;
+        assert_eq!(out.code, 0, "{out:?}");
+        let git = out.stdout.lines().last().unwrap_or_default();
+        let paths = [
+            SRC.to_string(),
+            format!("{c_dir}/{NEW_KEY}.md"),
+            format!("{c_dir}/2026-11-22-part-one.md"),
+            format!("{c_dir}/2026-11-22-part-two.md"),
+        ]
+        .join(" ");
+        assert_eq!(
+            git,
+            format!(
+                "git add -- {paths} && git commit -m 'docs(trackers): s: promote {SRC_KEY}' -- {paths}"
+            ),
+            "{}",
+            out.stdout
+        );
     }
 
     #[tokio::test]
