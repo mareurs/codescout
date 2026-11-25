@@ -2786,8 +2786,8 @@ mod tests {
     async fn a_split_promote_whose_close_fails_names_the_index_entry_and_its_parts() {
         let r = boxes();
         r.write(
-            "docs/trackers/ledgers/c/readme.md",
-            "---\ntitle: c\nentry_kinds: [lesson]\nstatuses: {open: open, done: terminal}\ninitial_status: open\nentry_cap: 200\n---\nThe readme body.\n",
+            "docs/boxes/c/c/readme.md",
+            "---\ntitle: c\nlifetime: ledger\nentry_kinds: [lesson]\nstatuses: {open: open, done: terminal}\ninitial_status: open\nentry_cap: 200\n---\nThe readme body.\n",
         );
         r.write(
             SRC,
@@ -2797,7 +2797,7 @@ mod tests {
         door.fail_body = Some("**Promoted to:**".to_string());
         let out = run(&door, "s", &["cache", "--to", "c"], "", false).await;
         assert_eq!(out.code, 1, "{out:?}");
-        let c_dir = "docs/trackers/ledgers/c";
+        let c_dir = "docs/boxes/c/c";
         assert!(
             out.stdout.contains(&format!("{c_dir}/{NEW_KEY}.md")),
             "{}",
