@@ -419,6 +419,25 @@ pub(super) fn read_by_a_program_refusal(
 /// `not a single-writer document` (no `single_writer: true`) has no `: ` after it (E7b-1 R4).
 const SHARED_DOCUMENT_PREFIX: &str = "not a single-writer document: ";
 
+/// The refusal of `event_create` for the shared document of row `id` (E7b-1 R4), naming it by
+/// `document_label`, never by its path.
+fn shared_document_error(
+    cat: &crate::librarian::catalog::Catalog,
+    id: &str,
+    reason: &str,
+) -> anyhow::Error {
+    let shown = crate::librarian::catalog::artifact::get(cat, id)
+        .ok()
+        .flatten()
+        .map(|row| crate::librarian::catalog::dual_write::document_label(&row.abs_path))
+        .unwrap_or_else(|| "the document".to_string());
+    LibrarianRecoverableError::new(crate::librarian::catalog::event_text::refusal_on_shared(
+        "event_create",
+        &shown,
+        reason,
+    ))
+}
+
 /// The document at the write target when it takes a text twin of this event kind on the old
 /// catalog's arm: a home (any document but a ledger or a collection index, and not one that code
 /// or a harness reads by content) whose frontmatter has `single_writer: true`; or the reason it
@@ -734,6 +753,16 @@ pub async fn call(ctx: &ToolContext, args: Value) -> Result<Value> {
 
     let a = {
         let mut cat = ctx.catalog.lock();
+        // E7b-1 R4: judge the document the id names BEFORE the fork, so a refusal leaves no shadow
+        // row, `worktree_fork` event, `worktree_of` link or registration. The text judged is the
+        // file of the shadow when it exists, else of the row passed. The refusal inside the event
+        // transaction below stays as the second line of defence (a race).
+        let judged = super::worktree::peek_write_target(&cat, ctx, &a.artifact_id)?;
+        if let Err(reason) = single_writer_target(ctx, &cat, &judged, &a.kind) {
+            if reason.starts_with(SHARED_DOCUMENT_PREFIX) {
+                return Err(shared_document_error(&cat, &judged, &reason));
+            }
+        }
         let artifact_id = super::worktree::resolve_write_target(&mut cat, ctx, &a.artifact_id)?;
         Args { artifact_id, ..a }
     };
@@ -799,18 +828,7 @@ pub async fn call(ctx: &ToolContext, args: Value) -> Result<Value> {
             // parse) has no text home for the event, so the call refuses and the transaction drops
             // with no row recorded. Every other reason is a skip.
             Err(reason) if reason.starts_with(SHARED_DOCUMENT_PREFIX) => {
-                let shown = crate::librarian::catalog::artifact::get(&cat, &a.artifact_id)
-                    .ok()
-                    .flatten()
-                    .map(|row| crate::librarian::catalog::dual_write::document_label(&row.abs_path))
-                    .unwrap_or_else(|| "the document".to_string());
-                return Err(LibrarianRecoverableError::new(
-                    crate::librarian::catalog::event_text::refusal_on_shared(
-                        "event_create",
-                        &shown,
-                        &reason,
-                    ),
-                ));
+                return Err(shared_document_error(&cat, &a.artifact_id, &reason));
             }
             Err(reason) => text_twin = format!("skipped: {reason}"),
             Ok(doc) => match twin_mutates_forms(&cat, &doc.path, &mutates_ids) {
@@ -1478,6 +1496,133 @@ pub(crate) mod tests {
             assert_eq!(std::fs::read_to_string(&path).unwrap(), text, "{label}");
             assert_eq!(event_rows(&ctx, "d0c1000000000000"), 0, "{label}");
         }
+    }
+
+    /// A linked-worktree session whose main checkout has a row (`d0c1000000000000`) for
+    /// `docs/notes.md`; the worktree holds the same text (git's checkout copy).
+    fn linked_fixture(
+        text: &str,
+    ) -> (
+        TempDir,
+        ToolContext,
+        std::path::PathBuf,
+        std::path::PathBuf,
+        std::path::PathBuf,
+    ) {
+        use crate::librarian::current_project::CurrentProject;
+        use crate::librarian::workspace::Root;
+        let tmp = TempDir::new().unwrap();
+        let main = tmp.path().join("repo");
+        let wt = main.join(".worktrees/feat");
+        std::fs::create_dir_all(main.join("docs")).unwrap();
+        std::fs::create_dir_all(wt.join("docs")).unwrap();
+        std::fs::write(main.join("docs/notes.md"), text).unwrap();
+        std::fs::write(wt.join("docs/notes.md"), text).unwrap();
+        let ctx = TestToolContextBuilder::new(
+            crate::librarian::catalog::Catalog::open_in_memory().unwrap(),
+        )
+        .with_root(Root {
+            name: "r".into(),
+            path: tmp.path().to_path_buf(),
+        })
+        .with_current_project(std::sync::Arc::new(CurrentProject {
+            abs_path: wt.clone(),
+            git_root: wt.clone(),
+            main_root: Some(main.clone()),
+            umbrella: None,
+        }))
+        .build();
+        art_insert(
+            &ctx.catalog.lock(),
+            &TestArtifactRowBuilder::new("d0c1000000000000")
+                .with_abs_path(main.join("docs/notes.md"))
+                .build(),
+        )
+        .unwrap();
+        let wt_file = wt.join("docs/notes.md");
+        (tmp, ctx, main, wt, wt_file)
+    }
+
+    fn count_of(ctx: &ToolContext, sql: &str) -> i64 {
+        ctx.catalog
+            .lock()
+            .conn
+            .query_row(sql, [], |r| r.get(0))
+            .unwrap()
+    }
+
+    /// E7b-1 R4 + the global constraint: a refused note in a linked worktree forks nothing: no
+    /// shadow row, no `worktree_fork` event, no `worktree_of` link, no registration, no file byte.
+    #[tokio::test]
+    async fn the_old_arm_refuses_a_note_on_a_ledger_in_a_linked_worktree_without_a_fork() {
+        let text = "---\nsingle_writer: true\nentry_prefix: F\n---\n\n# Ledger\n";
+        let (_tmp, ctx, main, wt, wt_file) = linked_fixture(text);
+
+        let err = note(&ctx, "d0c1000000000000", "x")
+            .await
+            .expect_err("refused");
+        let msg = format!("{err:#}");
+
+        assert!(
+            msg.contains("a ledger") && msg.contains("notes.md"),
+            "{msg}"
+        );
+        assert_eq!(
+            count_of(&ctx, "SELECT count(*) FROM artifact"),
+            1,
+            "no shadow row"
+        );
+        assert_eq!(
+            count_of(&ctx, "SELECT count(*) FROM events"),
+            0,
+            "no fork event"
+        );
+        assert_eq!(
+            count_of(&ctx, "SELECT count(*) FROM artifact_link"),
+            0,
+            "no worktree_of"
+        );
+        assert!(
+            crate::librarian::catalog::worktree::get(&ctx.catalog.lock(), &wt.to_string_lossy())
+                .unwrap()
+                .is_none(),
+            "no registration"
+        );
+        assert_eq!(std::fs::read_to_string(&wt_file).unwrap(), text);
+        assert_eq!(
+            std::fs::read_to_string(main.join("docs/notes.md")).unwrap(),
+            text
+        );
+    }
+
+    /// Control: a flagged single-writer document in a linked worktree still forks and writes.
+    #[tokio::test]
+    async fn the_old_arm_still_forks_and_writes_a_note_on_a_plain_document_in_a_linked_worktree() {
+        let (_tmp, ctx, main, _wt, wt_file) = linked_fixture(FLAGGED);
+
+        let r = note(&ctx, "d0c1000000000000", "x").await.unwrap();
+
+        assert_eq!(r["text_twin"], "written", "{r}");
+        assert!(std::fs::read_to_string(&wt_file)
+            .unwrap()
+            .contains("## Events"));
+        assert_eq!(
+            std::fs::read_to_string(main.join("docs/notes.md")).unwrap(),
+            FLAGGED
+        );
+        assert_eq!(
+            count_of(&ctx, "SELECT count(*) FROM artifact"),
+            2,
+            "the shadow row"
+        );
+        assert_eq!(
+            count_of(
+                &ctx,
+                "SELECT count(*) FROM events WHERE kind = 'worktree_fork'"
+            ),
+            1
+        );
+        assert_eq!(count_of(&ctx, "SELECT count(*) FROM artifact_link"), 1);
     }
 
     /// O2: a document that code or a harness reads by its content (a dot directory, a root
