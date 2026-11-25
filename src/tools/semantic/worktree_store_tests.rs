@@ -234,3 +234,48 @@ async fn a_worktree_client_sees_the_main_checkouts_chunks() {
         client.config.sqlite_dir.display(),
     );
 }
+
+/// End-to-end through `SemanticSearch::call` on the NotIndexed branch, for the two paths that
+/// return before any query is embedded (so no embedder is needed): they must keep the no-index
+/// hint, carry no `approximate_note`, and return no results.
+///
+/// Would fail if: the fallback ran when main holds no chunks, or ran when the changed set cannot
+/// be derived (this fixture's worktree is not a real git repo and main has no sidecar).
+#[tokio::test]
+async fn a_worktree_without_a_delta_and_without_main_chunks_keeps_the_hint() {
+    assert_sqlite_backend();
+    let layout = linked_worktree_layout();
+    let ctx = ctx_for(&layout.wt).await;
+    let out = crate::tools::semantic::SemanticSearch
+        .call(json!({ "query": "anything" }), &ctx)
+        .await
+        .unwrap();
+    assert!(
+        out["hint"]
+            .as_str()
+            .is_some_and(|h| h.contains("No semantic results")),
+        "{out}"
+    );
+    assert!(out.get("approximate_note").is_none(), "{out}");
+    assert!(out["results"].as_array().unwrap().is_empty(), "{out}");
+}
+
+#[tokio::test]
+async fn a_worktree_whose_changed_files_cannot_be_listed_keeps_the_hint() {
+    assert_sqlite_backend();
+    let layout = linked_worktree_layout();
+    seed_chunk(&layout.main.join(".codescout/embeddings"), "proj", "m.rs").await;
+    let ctx = ctx_for(&layout.wt).await;
+    let out = crate::tools::semantic::SemanticSearch
+        .call(json!({ "query": "anything" }), &ctx)
+        .await
+        .unwrap();
+    assert!(
+        out["hint"]
+            .as_str()
+            .is_some_and(|h| h.contains("No semantic results")),
+        "main has chunks but git cannot list the changes: {out}"
+    );
+    assert!(out.get("approximate_note").is_none(), "{out}");
+    assert!(out["results"].as_array().unwrap().is_empty(), "{out}");
+}

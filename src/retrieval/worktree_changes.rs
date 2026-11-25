@@ -1,8 +1,9 @@
-//! The approximate set of paths a linked worktree changed since the commit main's index was
-//! built from.
+//! The approximate set of paths a linked worktree and its main checkout changed since the commit
+//! main's index was built from.
 //!
 //! `semantic_search` in a worktree that has no delta index serves main's index and excludes
-//! these paths, so a file the worktree edited never shows main's older content. The set is
+//! these paths, so a file the worktree edited, or main edited after its last commit, never
+//! shows main's older content. The set is
 //! approximate: main's index may have been built from a dirty tree, and `dirty_paths`
 //! (`drift.rs`) is the exact, content-hash based answer that needs a delta index.
 
@@ -15,28 +16,35 @@ use std::path::Path;
 // cap-class: NOT_A_CAP — bounds the exclusion list sent with a query; above it the caller falls back to the no-index hint, so no result is shortened and nothing is presented as complete
 pub const MAX_APPROX_EXCLUDED: usize = 500;
 
-/// Paths (repo-relative, `/`-separated, sorted) that differ between the worktree's working
-/// tree and the commit recorded in main's index sidecar. A rename lists both paths. `None`
-/// when the commit is unknown or unreadable, git fails, or the set exceeds
+/// Paths (repo-relative, `/`-separated, sorted) that differ from the commit recorded in main's
+/// index sidecar, in the worktree's working tree or in main's own. A rename lists both paths.
+/// `None` when the commit is unknown or unreadable, git fails, or the set exceeds
 /// [`MAX_APPROX_EXCLUDED`].
 pub fn approximate_changed_paths(main_repo: &Path, worktree_root: &Path) -> Option<Vec<String>> {
     let commit_id = read_index_state(main_repo)?.last_indexed_commit;
     if commit_id.is_empty() {
         return None;
     }
-    let repo = git2::Repository::discover(worktree_root).ok()?;
-    let tree = repo
-        .find_commit(git2::Oid::from_str(&commit_id).ok()?)
-        .ok()?
-        .tree()
-        .ok()?;
+    let oid = git2::Oid::from_str(&commit_id).ok()?;
+    let mut paths = BTreeSet::new();
+    // Main's index is built from main's working tree, so main's own uncommitted changes are in
+    // its chunks: they join the worktree's changes in the exclusion set.
+    for root in [worktree_root, main_repo] {
+        collect_changes(root, oid, &mut paths)?;
+    }
+    (paths.len() <= MAX_APPROX_EXCLUDED).then(|| paths.into_iter().collect())
+}
+
+/// Adds every path whose working-tree content under `root` differs from commit `oid`.
+fn collect_changes(root: &Path, oid: git2::Oid, paths: &mut BTreeSet<String>) -> Option<()> {
+    let repo = git2::Repository::discover(root).ok()?;
+    let tree = repo.find_commit(oid).ok()?.tree().ok()?;
     // No `find_similar`: a rename stays a delete plus an add, so both paths are listed.
     let mut opts = git2::DiffOptions::new();
     opts.include_untracked(true).recurse_untracked_dirs(true);
     let diff = repo
         .diff_tree_to_workdir_with_index(Some(&tree), Some(&mut opts))
         .ok()?;
-    let mut paths = BTreeSet::new();
     for delta in diff.deltas() {
         for file in [delta.old_file(), delta.new_file()] {
             if let Some(p) = file.path() {
@@ -44,7 +52,7 @@ pub fn approximate_changed_paths(main_repo: &Path, worktree_root: &Path) -> Opti
             }
         }
     }
-    (paths.len() <= MAX_APPROX_EXCLUDED).then(|| paths.into_iter().collect())
+    Some(())
 }
 
 #[cfg(test)]
@@ -87,6 +95,8 @@ mod tests {
         let repo = git2::Repository::init(&main).unwrap();
         std::fs::write(main.join("a.rs"), "fn a() {}\n").unwrap();
         std::fs::write(main.join("b.rs"), "fn b() {}\n").unwrap();
+        // The index sidecar lives in main's `.codescout/`; a real project ignores it.
+        std::fs::write(main.join(".gitignore"), ".codescout/\n").unwrap();
         commit_all(&repo, "init");
         write_index_state(&main).unwrap();
         let wt = dir.path().join("wt");
@@ -145,6 +155,32 @@ mod tests {
         std::fs::write(fx.wt.join("a.rs"), "fn a() { 2; }\n").unwrap();
         commit_all(&wt_repo, "edit a in the worktree");
         assert_eq!(set(&fx), Some(vec!["a.rs".to_string()]));
+    }
+
+    #[test]
+    fn a_file_main_changed_since_the_indexed_commit_is_in_the_set() {
+        // Main's index is built from main's working tree, so an uncommitted edit in main is in
+        // its chunks even though the worktree still holds the committed version.
+        let fx = fixture();
+        std::fs::write(fx.main.join("b.rs"), "fn b() { 9; }\n").unwrap();
+        assert_eq!(set(&fx), Some(vec!["b.rs".to_string()]));
+    }
+
+    #[test]
+    fn an_untracked_file_in_main_is_in_the_set() {
+        let fx = fixture();
+        std::fs::write(fx.main.join("scratch.rs"), "fn s() {}\n").unwrap();
+        assert_eq!(set(&fx), Some(vec!["scratch.rs".to_string()]));
+    }
+
+    #[test]
+    fn an_untracked_file_in_a_new_directory_is_listed_by_file() {
+        // Without `recurse_untracked_dirs`, git reports `newdir/` as one entry, which never
+        // matches a chunk's `newdir/x.rs`: the exclusion would silently do nothing.
+        let fx = fixture();
+        std::fs::create_dir_all(fx.wt.join("newdir")).unwrap();
+        std::fs::write(fx.wt.join("newdir/x.rs"), "fn x() {}\n").unwrap();
+        assert_eq!(set(&fx), Some(vec!["newdir/x.rs".to_string()]));
     }
 
     #[test]
