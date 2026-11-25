@@ -25,8 +25,8 @@ use super::index_rows::{
 };
 use super::inventory::{dropped_frontmatter, dropped_frontmatter_line};
 use super::mapping::{
-    missing_section_message, source_stem, EntryKindRule, Mapping, Override, SectionSpec,
-    SidecarSpec, StatusSource,
+    missing_section_message, source_stem, target_names, EntryKindRule, Mapping, Override,
+    SectionSpec, SidecarSpec, StatusSource,
 };
 use super::records::{
     partition_problems, slice, split_source, ExtraRecord, Lines, PartitionProblem, SourceKind,
@@ -37,7 +37,6 @@ use crate::librarian::augmentation_sidecar::rel_path_for;
 use crate::librarian::cutover::sidecars::declared_sidecar;
 use crate::librarian::frontmatter;
 use crate::librarian::identity::grammar::{extract, Reference};
-use crate::librarian::identity::key::Key;
 use crate::librarian::lifecycle::address::Address;
 use crate::librarian::lifecycle::collection::collection_readme;
 use crate::librarian::lifecycle::entry::KEY_ARCHIVED;
@@ -82,6 +81,9 @@ pub struct MigrationInput<'a> {
     pub key_paths: &'a BTreeMap<String, BTreeSet<String>>,
     /// `target.existing`: the schema, the entry template and the entries of the collection.
     pub existing: Option<(&'a CollectionSchema, Option<&'a str>, Vec<ExistingEntry>)>,
+    /// The words no box or collection may be named (`codescout box`'s reserved words, core verbs
+    /// and root verbs).
+    pub reserved: &'a BTreeSet<String>,
     pub now: NaiveDate,
 }
 
@@ -158,19 +160,45 @@ pub(crate) fn retired_sidecar(path: &str, text: &str) -> Option<String> {
 
 /// The collection the mapping writes into: `target.box`, and `target.collection` or else
 /// `old_key`, the stem of the first source. The one rule for the target folder
-/// (`Address::dir`): the planner and the CLI both read it here.
-///
-/// `parse_mapping` refuses a box, a collection or a first-source stem that is no plain name, so
-/// a parsed mapping always has an address.
-pub fn target_address(m: &Mapping, old_key: &str) -> Address {
-    let name = |s: &str| {
-        Key::parse(s).unwrap_or_else(|_| {
-            panic!("{s:?} is no plain name, and parse_mapping refuses such a target name")
-        })
-    };
-    Address {
-        box_key: name(&m.target.r#box),
-        collection: name(m.target.collection.as_deref().unwrap_or(old_key)),
+/// (`Address::dir`): the planner and the CLI both read it here. A name that is no plain name is a
+/// problem line (`parse_mapping` refuses one first, but a `Mapping` can be built without it).
+pub fn target_address(m: &Mapping, old_key: &str) -> Result<Address, Vec<String>> {
+    let (box_key, collection) = target_names(m, old_key)?;
+    Ok(Address {
+        box_key,
+        collection,
+    })
+}
+
+/// What a reserved name refusal says after the name: `codescout box <name>` reads the word as its
+/// own command or a verb, so it would never open the box or the collection (`box new` and `box
+/// migrate` refuse the same set).
+const RESERVED_WHY: &str = "is reserved: codescout box reads it as a command or a verb";
+
+/// One problem per name of `address` that is in `reserved`: the box, then the collection, named by
+/// the mapping key it came from (`target.collection`, or the stem of the first source).
+fn reserved_problems(
+    m: &Mapping,
+    address: &Address,
+    reserved: &BTreeSet<String>,
+    problems: &mut Vec<String>,
+) {
+    let box_key = address.box_key.as_str();
+    if reserved.contains(box_key) {
+        problems.push(format!(
+            "target.box \"{box_key}\" {RESERVED_WHY}. Set target.box."
+        ));
+    }
+    let name = address.collection.as_str();
+    if reserved.contains(name) {
+        problems.push(match (&m.target.collection, m.sources.first()) {
+            (None, Some(first)) => format!(
+                "the collection takes the stem of {}, \"{name}\", which {RESERVED_WHY}. Set \
+                 target.collection.",
+                first.path
+            ),
+            _ => format!("target.collection \"{name}\" {RESERVED_WHY}. Set target.collection."),
+        });
     }
 }
 
@@ -181,7 +209,26 @@ pub fn plan_migration(input: &MigrationInput) -> MigrationPlan {
     let mut problems: Vec<String> = Vec::new();
     let mut review = Review::default();
     let old_key = m.old_key();
-    let address = target_address(m, &old_key);
+    let address = match target_address(m, &old_key) {
+        Ok(address) => address,
+        // No folder to plan into: the plan is its problems only, so apply writes nothing.
+        Err(found) => {
+            return MigrationPlan {
+                target_dir: String::new(),
+                readme_path: None,
+                writes: BTreeMap::new(),
+                deletes: BTreeSet::new(),
+                ranges: Vec::new(),
+                shortened: BTreeSet::new(),
+                defined: BTreeSet::new(),
+                new_key: old_key.clone(),
+                old_key,
+                review,
+                problems: found,
+            }
+        }
+    };
+    reserved_problems(m, &address, input.reserved, &mut problems);
     // The collection readme's key: every rewritten citation takes it, as the old key goes.
     let new_key = address.readme_key().as_str().to_string();
     let target_dir = address.dir();
@@ -1120,7 +1167,10 @@ fn new_readme(
         Some(Ok(Value::Object(map))) => map.into_iter().collect(),
         Some(_) => return Err(vec!["schema in the mapping is not a table".to_string()]),
     };
-    // `parse_mapping` refuses `schema.lifetime` and `schema.ended`: the target sets both.
+    // `parse_mapping` refuses `schema.lifetime` and `schema.ended`: the target sets both. It also
+    // checks `target.lifetime` and `ended`; for a `Mapping` built without it, `collection_readme`
+    // below reads the rendered readme back with `parse_schema`, which refuses a lifetime that is no
+    // lifetime and `ended` on a ledger. That is the one check here.
     extra.insert(
         KEY_LIFETIME.to_string(),
         Value::String(m.target.lifetime.clone()),

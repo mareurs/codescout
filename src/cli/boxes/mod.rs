@@ -63,6 +63,7 @@ mod files;
 pub mod flush;
 pub mod migrate;
 mod names;
+pub use names::reserved_words;
 pub mod new;
 mod on_box;
 pub mod open;

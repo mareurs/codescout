@@ -282,33 +282,10 @@ const PLAIN_NAME_RULE: &str =
 /// The value checks of `[target]`, and the schema keys that `[target]` sets.
 fn target_problems(m: &Mapping, problems: &mut Vec<String>) {
     let t = &m.target;
-    // The box and the collection become folder names: a path or a non-key would write outside
-    // `docs/boxes/<box>/<collection>`.
-    if Key::parse(&t.r#box).is_err() {
-        problems.push(format!(
-            "target.box \"{}\" is not a plain name. {PLAIN_NAME_RULE}",
-            t.r#box
-        ));
-    }
-    match (&t.collection, m.sources.first()) {
-        (Some(name), _) => {
-            if Key::parse(name).is_err() {
-                problems.push(format!(
-                    "target.collection \"{name}\" is not a plain name. {PLAIN_NAME_RULE}"
-                ));
-            }
-        }
-        (None, Some(first)) => {
-            let stem = source_stem(&first.path);
-            if Key::parse(&stem).is_err() {
-                problems.push(format!(
-                    "the collection takes the stem of {}, \"{stem}\", which is not a plain name. \
-                     Set target.collection.",
-                    first.path
-                ));
-            }
-        }
-        (None, None) => {}
+    // With no source there is no stem to name the collection: `sources is empty` says so already.
+    let stemless = m.sources.is_empty() && t.collection.is_none();
+    if let (Err(found), false) = (target_names(m, &m.old_key()), stemless) {
+        problems.extend(found);
     }
     match t.lifetime.as_str() {
         "ledger" if t.ended => problems.push(
@@ -334,6 +311,42 @@ fn target_problems(m: &Mapping, problems: &mut Vec<String>) {
                 "schema.{key} is set by {set_by}. Remove it from schema."
             ));
         }
+    }
+}
+
+/// The box and the collection of the target as plain names: `target.box`, and `target.collection`
+/// or else `old_key`, the stem of the first source. They become folder names, so a path or a
+/// non-key would write outside `docs/boxes/<box>/<collection>`: each one that is no plain name is
+/// one problem line. `parse_mapping` and `plan::target_address` both read the names here.
+pub(crate) fn target_names(m: &Mapping, old_key: &str) -> Result<(Key, Key), Vec<String>> {
+    let t = &m.target;
+    let mut problems = Vec::new();
+    let box_key = Key::parse(&t.r#box).map_err(|_| {
+        problems.push(format!(
+            "target.box \"{}\" is not a plain name. {PLAIN_NAME_RULE}",
+            t.r#box
+        ))
+    });
+    let collection = match &t.collection {
+        Some(name) => Key::parse(name).map_err(|_| {
+            problems.push(format!(
+                "target.collection \"{name}\" is not a plain name. {PLAIN_NAME_RULE}"
+            ))
+        }),
+        None => Key::parse(old_key).map_err(|_| {
+            let first = m
+                .sources
+                .first()
+                .map_or("the first source", |s| s.path.as_str());
+            problems.push(format!(
+                "the collection takes the stem of {first}, \"{old_key}\", which is not a plain \
+                 name. Set target.collection."
+            ))
+        }),
+    };
+    match (box_key, collection) {
+        (Ok(b), Ok(c)) => Ok((b, c)),
+        _ => Err(problems),
     }
 }
 

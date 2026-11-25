@@ -156,6 +156,19 @@ pub fn verbs(root: &Path, address: Option<&Address>) -> Vec<Verb> {
         .collect()
 }
 
+/// The words no box or collection may be named: the reserved keys of `codescout box`, the core
+/// verbs, the root verbs (`.codescout/box/scripts/<verb>.py`) and `tests`. The one construction
+/// of that set: `box migrate` and `codescout trackers` read it here.
+pub fn reserved_words(root: &Path) -> BTreeSet<String> {
+    super::new::RESERVED_KEYS
+        .iter()
+        .map(|s| s.to_string())
+        .chain(core::CORE.iter().map(|v| v.name.to_string()))
+        .chain(verbs(root, None).into_iter().map(|v| v.name))
+        .chain(std::iter::once("tests".to_string()))
+        .collect()
+}
+
 /// Whether the script `name` of `address` never runs because a box has `name` ([`names_a_box`]):
 /// true only for the root ledger, whose scripts are the root scripts. `codescout box <name>` opens
 /// that box, so `codescout box runtime <name>` does not run the script either.

@@ -122,6 +122,7 @@ fn plan_with(
         other_markdown: other,
         key_paths: keys,
         existing,
+        reserved: &BTreeSet::new(),
         now: d("2026-11-16"),
     })
 }
@@ -220,26 +221,6 @@ fn the_collection_is_the_stem_unless_the_mapping_names_it() {
         .contains("Preamble cites [[quality-findings:F-2]]."));
 }
 
-/// `target_address` is the one rule for the target folder: the plan's folder and readme key are
-/// its address, for the default collection name and for a named one. Breaks if the planner builds
-/// the folder another way than the CLI (which loads `target_address(..).dir()` in existing mode
-/// and for check).
-#[test]
-fn target_address_is_the_folder_of_the_plan() {
-    let named = parse_mapping(&BASE.replace(
-        "lifetime = \"ledger\"",
-        "lifetime = \"ledger\"\ncollection = \"findings\"",
-    ))
-    .unwrap();
-    for m in [mapping(), named] {
-        let p = plan(&m, TRACKER);
-        let address = target_address(&m, &m.old_key());
-        assert_eq!(p.target_dir, address.dir());
-        assert_eq!(p.new_key, address.readme_key().as_str());
-        assert_eq!(p.old_key, m.old_key());
-    }
-}
-
 /// The box readme is planned only when the box has none: a readme at `docs/boxes/<box>/readme.md`
 /// (its key is the box key) stops it. Breaks if an existing box readme is overwritten.
 #[test]
@@ -259,7 +240,8 @@ fn the_box_readme_is_planned_only_when_the_box_is_missing() {
 
 /// The readme key `<box>-<collection>` and, for a box the plan makes, the box key must be free:
 /// a document elsewhere that holds one is a problem that names it and the target key to change.
-/// Breaks if a clash is planned over in silence.
+/// The join can collide across boxes too: `a-b/c` and `a/b-c` both give `a-b-c`. Breaks if a clash
+/// is planned over in silence.
 #[test]
 fn a_readme_key_held_elsewhere_is_a_problem() {
     let keys_held = BTreeMap::from([
@@ -280,6 +262,120 @@ fn a_readme_key_held_elsewhere_is_a_problem() {
             "the box key quality is already used by docs/notes/quality.md. Set target.box.",
         ]
     );
+
+    let joined = parse_mapping(&BASE.replace("box = \"quality\"", "box = \"a\"").replace(
+        "lifetime = \"ledger\"",
+        "lifetime = \"ledger\"\ncollection = \"b-c\"",
+    ))
+    .unwrap();
+    let keys_held = BTreeMap::from([("a-b-c".to_string(), set(&["docs/boxes/a-b/c/readme.md"]))]);
+    let p = plan_with(
+        &joined,
+        vec![source(X, TRACKER)],
+        &BTreeMap::new(),
+        &keys_held,
+        None,
+    );
+    assert_eq!(p.target_dir, "docs/boxes/a/b-c");
+    assert_eq!(
+        p.problems,
+        vec!["the collection readme key a-b-c is already used by docs/boxes/a-b/c/readme.md. Set target.collection or target.box."]
+    );
+}
+
+/// `plan_migration` with the words `codescout box` reserves.
+fn plan_reserved(m: &Mapping, path: &str, reserved: &[&str]) -> MigrationPlan {
+    plan_migration(&MigrationInput {
+        mapping: m,
+        sources: vec![source(path, TRACKER)],
+        other_markdown: &BTreeMap::new(),
+        key_paths: &BTreeMap::new(),
+        existing: None,
+        reserved: &set(reserved),
+        now: d("2026-11-16"),
+    })
+}
+
+const RESERVED_WHY: &str = "is reserved: codescout box reads it as a command or a verb";
+
+/// A box named by a reserved word is never opened by `codescout box <name>`; `box new` and `box
+/// migrate` refuse it, so the plan does. Breaks if `target.box` is not checked against the set.
+#[test]
+fn a_reserved_box_name_is_a_problem() {
+    let m = parse_mapping(&BASE.replace("box = \"quality\"", "box = \"help\"")).unwrap();
+    let p = plan_reserved(&m, X, &["help", "timeline"]);
+    assert_eq!(
+        p.problems,
+        vec![format!(
+            "target.box \"help\" {RESERVED_WHY}. Set target.box."
+        )]
+    );
+}
+
+/// The same for a collection that `target.collection` names. Breaks if the named collection is
+/// not checked.
+#[test]
+fn a_reserved_collection_name_is_a_problem() {
+    let m = parse_mapping(&BASE.replace(
+        "lifetime = \"ledger\"",
+        "lifetime = \"ledger\"\ncollection = \"timeline\"",
+    ))
+    .unwrap();
+    let p = plan_reserved(&m, X, &["help", "timeline"]);
+    assert_eq!(
+        p.problems,
+        vec![format!(
+            "target.collection \"timeline\" {RESERVED_WHY}. Set target.collection."
+        )]
+    );
+}
+
+/// A collection named by the stem of its first source (`decisions.md`) is checked too, and the
+/// refusal names the source the name came from. Breaks if only an explicit name is checked.
+#[test]
+fn a_reserved_stem_is_a_problem_that_names_its_source() {
+    let path = "docs/trackers/decisions.md";
+    let m = parse_mapping(&BASE.replace(X, path)).unwrap();
+    let p = plan_reserved(&m, path, &["decisions", "help"]);
+    assert_eq!(
+        p.problems,
+        vec![format!(
+            "the collection takes the stem of {path}, \"decisions\", which {RESERVED_WHY}. Set target.collection."
+        )]
+    );
+}
+
+/// `plan_migration` is public and `Mapping` can be built without `parse_mapping`: a box or a
+/// collection that is no plain name, and a lifetime that is no lifetime, come back as problems,
+/// not as a panic. Breaks if the planner trusts the mapping's names or lifetime.
+#[test]
+fn a_hand_built_mapping_with_bad_names_is_a_problem_not_a_panic() {
+    let mut m = mapping();
+    m.target.r#box = "Bad Box".into();
+    m.target.collection = Some("a/b".into());
+    let p = plan(&m, TRACKER);
+    assert_eq!(
+        p.problems,
+        vec![
+            "target.box \"Bad Box\" is not a plain name. Use lowercase letters and digits, with one hyphen between runs, and not 16 hex digits.",
+            "target.collection \"a/b\" is not a plain name. Use lowercase letters and digits, with one hyphen between runs, and not 16 hex digits.",
+        ]
+    );
+    assert!(
+        p.writes.is_empty() && p.deletes.is_empty(),
+        "{:?}",
+        keys(&p)
+    );
+
+    let mut m = mapping();
+    m.target.lifetime = "ledgers".into();
+    let p = plan(&m, TRACKER);
+    assert!(
+        p.problems.iter().any(|x| x.contains("lifetime")),
+        "{:?}",
+        p.problems
+    );
+    assert!(!p.writes.contains_key(README));
 }
 
 #[test]

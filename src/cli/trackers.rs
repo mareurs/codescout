@@ -21,6 +21,8 @@ use chrono::NaiveDate;
 use clap::{Args, Subcommand};
 use serde::Serialize;
 
+use crate::cli::boxes::migrate::refusal_text;
+use crate::cli::boxes::reserved_words;
 use crate::cli::cutover::{load_and_plan, CommonArgs};
 use crate::cli::write_lock::{lock_root_for, take_at};
 use crate::librarian::augmentation_sidecar::rel_path_for;
@@ -38,7 +40,7 @@ use crate::librarian::lifecycle::collection::{
     load_collection, load_collection_dir, CollectionLoadError,
 };
 use crate::librarian::lifecycle::hot_view::hot_view;
-use crate::librarian::lifecycle::layout::TRACKERS_DIR;
+use crate::librarian::lifecycle::layout::{old_layout, OLD_LAYOUT, TRACKERS_DIR};
 use crate::librarian::lifecycle::schema::CollectionSchema;
 use crate::librarian::read_door::{ReadDoor, ReadError};
 use crate::librarian::tracker_migration::check::{
@@ -718,6 +720,33 @@ async fn apply_outcome(req: &ApplyRequest<'_>, cwd: &Path, env: &ApplyEnv) -> Ou
         },
         Err(Stop::Refused(reasons)) => refused(req.json, &reasons),
         Err(Stop::CouldNotRun(reason)) => did_not_run(req.json, &reason),
+        Err(Stop::OldLayout(found)) => old_layout_refusal(req.json, &found),
+    }
+}
+
+/// The refusal of a run on the old layout, as the box CLI prints it: `NOT DONE —` and the line
+/// that names `codescout box migrate`, then the folders found; or one JSON object. Exit 2.
+fn old_layout_refusal(json: bool, found: &[String]) -> Outcome {
+    let stdout = if json {
+        format!(
+            "{}\n",
+            serde_json::json!({"done": false, "not_done": OLD_LAYOUT, "old_layout": found})
+        )
+    } else {
+        format!("NOT DONE — {}\n", refusal_text(found))
+    };
+    Outcome { code: 2, stdout }
+}
+
+/// `Stop::OldLayout` while `git_root` has old-layout collections: `apply` and `check` work on
+/// `docs/boxes/` only, and a collection written beside the old layout is one no box command reads.
+/// `inventory` reads the flat sources only, and runs.
+fn refuse_old_layout(git_root: &Path) -> Result<(), Stop> {
+    let found = old_layout(git_root);
+    if found.is_empty() {
+        Ok(())
+    } else {
+        Err(Stop::OldLayout(found))
     }
 }
 
@@ -728,6 +757,9 @@ enum Stop {
     /// The run could not start (not a git repository, a source missing at HEAD, the lock not
     /// free): one line, exit 2.
     CouldNotRun(String),
+    /// The repository still has old-layout collections (the folders found): the box CLI's
+    /// `NOT DONE` refusal, exit 2. Nothing is planned or written beside them.
+    OldLayout(Vec<String>),
 }
 
 impl From<anyhow::Error> for Stop {
@@ -752,6 +784,7 @@ struct Applied {
 async fn apply_run(req: &ApplyRequest<'_>, cwd: &Path, env: &ApplyEnv) -> Result<Applied, Stop> {
     // 1. The git root and the project write lock, held to the end of the run.
     let (start, git_root) = project_roots(req.project, cwd)?;
+    refuse_old_layout(&git_root)?;
     let _lock = take_at(
         &lock_root_for(&start, &git_root),
         env.lock_wait,
@@ -1096,6 +1129,7 @@ fn plan_from_head(
     } else {
         None
     };
+    let reserved = reserved_words(git_root);
     let input = MigrationInput {
         mapping: m,
         sources,
@@ -1104,6 +1138,7 @@ fn plan_from_head(
         existing: existing
             .as_ref()
             .map(|(schema, template, entries)| (schema, template.as_deref(), entries.clone())),
+        reserved: &reserved,
         now,
     };
     Ok(plan_migration(&input))
@@ -1117,7 +1152,7 @@ fn existing_collection(
     git_root: &Path,
     m: &Mapping,
 ) -> Result<(CollectionSchema, Option<String>, Vec<ExistingEntry>), Stop> {
-    let address = target_address(m, &m.old_key());
+    let address = target_address(m, &m.old_key()).map_err(Stop::Refused)?;
     let dir = address.dir();
     let loaded = load_collection_dir(git_root, &dir).map_err(|e| {
         // A collection of that name in another box: name its address, so the fix is one edit.
@@ -1616,6 +1651,7 @@ fn check_outcome(req: &CheckRequest<'_>, cwd: &Path, today: NaiveDate) -> Outcom
         Ok(report) => render_checked(&report, req.json),
         Err(Stop::Refused(reasons)) => refused(req.json, &reasons),
         Err(Stop::CouldNotRun(reason)) => did_not_run(req.json, &reason),
+        Err(Stop::OldLayout(found)) => old_layout_refusal(req.json, &found),
     }
 }
 
@@ -1624,6 +1660,7 @@ fn check_outcome(req: &CheckRequest<'_>, cwd: &Path, today: NaiveDate) -> Outcom
 /// and hands every text to [`check_migration`]. It takes no lock and writes nothing.
 fn check_run(req: &CheckRequest<'_>, cwd: &Path, today: NaiveDate) -> Result<CheckReport, Stop> {
     let (_, git_root) = project_roots(req.project, cwd)?;
+    refuse_old_layout(&git_root)?;
     let mapping = read_mapping(&cwd.join(req.mapping))?;
     let repo = git2::Repository::open(&git_root)
         .map_err(|_| anyhow!("the git repository cannot be opened"))?;

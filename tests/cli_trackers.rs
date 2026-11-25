@@ -1084,6 +1084,85 @@ fn a_rerun_after_an_interrupted_apply_completes() {
     }
 }
 
+// ---- the default target: the collection takes the stem, the key becomes <box>-<stem> -------
+
+const X_PATH: &str = "docs/trackers/x.md";
+
+const X_LOG: &str = "\
+# X log
+
+## F-1 — First
+
+**Status:** open
+See F-2.
+
+## F-2 — Second
+
+**Status:** open
+Two.
+";
+
+/// No `target.collection`: the collection is `quality/x` and its readme key `quality-x`.
+const X_MAPPING: &str = r#"
+readme_body = "Findings of x."
+entry_kind = "finding"
+status_source = "body_label"
+
+[[sources]]
+path = "docs/trackers/x.md"
+kind = "file"
+
+[target]
+box = "quality"
+lifetime = "ledger"
+
+[schema]
+entry_kinds = ["finding"]
+initial_status = "open"
+hot_cap = 10
+stale_after = "30d"
+
+[schema.statuses]
+open = "open"
+done = "terminal"
+
+[status_map]
+open = "open"
+
+[[sections]]
+source = "docs/trackers/x.md"
+start = 1
+to = "readme"
+"#;
+
+/// The default path at the binary: the flat key `x` goes, so every `[[x]]` and `[[x:TOKEN]]` in
+/// the repository is rewritten to the readme key `quality-x`, and the bare tokens of the records
+/// take it too; check is then clean. Breaks if the citations keep the old key (they would resolve
+/// to nothing), or if only the records are rewritten.
+#[test]
+fn the_default_collection_rewrites_old_key_citations_repo_wide() {
+    let r = repo(&[
+        (X_PATH, X_LOG),
+        ("docs/notes.md", "See [[x]] and [[x:F-1]].\n"),
+        ("docs/plans/p.md", "Cites [[x:F-2]].\n"),
+    ]);
+    let (code, out) = apply(&r, X_MAPPING);
+    assert_eq!(code, 0, "apply: {out}");
+    assert_eq!(
+        read(&r, "docs/notes.md"),
+        "See [[quality-x]] and [[quality-x:F-1]].\n"
+    );
+    assert_eq!(read(&r, "docs/plans/p.md"), "Cites [[quality-x:F-2]].\n");
+    let written = strs(&out["written"]);
+    let first = written
+        .iter()
+        .find(|p| p.starts_with("docs/boxes/quality/x/") && p.ends_with("-first.md"))
+        .unwrap_or_else(|| panic!("no F-1 entry: {out}"));
+    let f1 = read(&r, first);
+    assert!(f1.contains("See [[quality-x:F-2]]."), "{f1}");
+    assert_clean(&r, X_MAPPING);
+}
+
 // ---- final review: a `files` source whose files carry frontmatter -------------------------
 
 /// Two cluster files with the frontmatter that every real `issue-clusters/IC-*.md` carries.

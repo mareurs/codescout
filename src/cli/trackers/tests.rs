@@ -857,6 +857,39 @@ async fn apply_refuses_a_dirty_file_in_the_target_folder() {
     assert_eq!(tree_files(&w), before);
 }
 
+/// A repository that still has an old-layout collection (`docs/trackers/ledgers/<k>/readme.md`):
+/// apply would write `docs/boxes/` beside it, which every box command refuses until `box migrate`
+/// runs. So apply and check refuse first, with the box CLI's line, exit 2, and nothing is written.
+/// Breaks if apply plans or writes on an old layout, or if check misreports it.
+#[tokio::test]
+async fn apply_and_check_refuse_an_old_layout_repository() {
+    let w = work_repo(&[
+        (X, X_TRACKER),
+        (SIDECAR, "prompt: Keep it short.\n"),
+        (
+            "docs/trackers/ledgers/old/readme.md",
+            "---\nkind: collection\ntitle: Old\nentry_kinds: [note]\nstatuses: {open: open}\ninitial_status: open\n---\n",
+        ),
+    ]);
+    let before = tree_files(&w);
+    let line = format!(
+        "NOT DONE — {OLD_LAYOUT}\nfound 1 old collection folder(s), the first \
+         docs/trackers/ledgers/old\n"
+    );
+    let out = run_apply(&w, BASE, false).await;
+    assert_eq!((out.code, out.stdout.as_str()), (2, line.as_str()));
+    assert_eq!(tree_files(&w), before);
+    let out = run_apply(&w, BASE, true).await;
+    assert_eq!(out.code, 2, "{}", out.stdout);
+    assert_eq!(
+        json_of(&out),
+        json!({"done": false, "not_done": OLD_LAYOUT, "old_layout": ["docs/trackers/ledgers/old"]})
+    );
+    let out = run_check(&w, BASE, false);
+    assert_eq!((out.code, out.stdout.as_str()), (2, line.as_str()));
+    assert_eq!(tree_files(&w), before);
+}
+
 /// A key change rewrites `[[x:…]]` in `docs/notes.md`, outside `docs/trackers/`. While that
 /// file has an uncommitted change apply refuses, so a restore of apply's list cannot destroy
 /// it; once it is clean, apply rewrites it. Breaks if the clean-tree check skips the writes
@@ -1175,6 +1208,33 @@ async fn a_late_record_after_a_committed_merge_is_added_in_existing_mode() {
     );
     assert_eq!(read(&w, F1_PATH), f1_before);
     assert!(!exists(&w, X));
+}
+
+/// `existing_collection` and `plan_migration` resolve the same folder through `target_address`,
+/// for a named collection as for the default: a first apply into `quality/findings`, committed,
+/// then existing mode with the same `collection` reads that folder (F-1 and F-2 are found, not
+/// planned again) and writes F-3 beside them. Breaks if existing mode loads another folder than the
+/// plan writes (it would refuse, or plan F-1 and F-2 again and collide).
+#[tokio::test]
+async fn existing_mode_reads_the_folder_the_plan_writes_for_a_named_collection() {
+    let named = |m: &str| {
+        m.replace(
+            "lifetime = \"ledger\"\n",
+            "lifetime = \"ledger\"\ncollection = \"findings\"\n",
+        )
+    };
+    let w = x_repo();
+    let out = run_apply(&w, &named(BASE), true).await;
+    assert_eq!(out.code, 0, "{}", out.stdout);
+    commit_all(&w.repo, at(2026, 9, 1));
+    write_files(&w.root, &[(X, &format!("{X_TRACKER}{LATE}"))]);
+    commit_all(&w.repo, at(2026, 9, 5));
+    let out = run_apply(&w, &named(EXISTING), true).await;
+    assert_eq!(out.code, 0, "{}", out.stdout);
+    assert_eq!(
+        json_of(&out)["written"],
+        json!(["docs/boxes/quality/findings/2026-09-05-third-thing.md"])
+    );
 }
 
 /// In the merged file F-2's body changed: apply refuses with the planner's line and writes

@@ -589,18 +589,6 @@ fn files_below(path: &Path, rel: &str, out: &mut Vec<String>, problems: &mut Vec
     }
 }
 
-/// The words no box or collection may be named: the reserved keys, the core verbs, the root verbs
-/// (`.codescout/box/scripts/<verb>.py`) and `tests`.
-fn reserved_words(root: &Path) -> BTreeSet<String> {
-    super::new::RESERVED_KEYS
-        .iter()
-        .map(|s| s.to_string())
-        .chain(super::core::CORE.iter().map(|v| v.name.to_string()))
-        .chain(super::names::verbs(root, None).into_iter().map(|v| v.name))
-        .chain(std::iter::once("tests".to_string()))
-        .collect()
-}
-
 /// The box keys whose folder under `docs/boxes` holds a readme.
 fn existing_boxes(root: &Path) -> BTreeSet<String> {
     super::names::folders(root, BOXES_DIR)
@@ -732,7 +720,7 @@ fn prepare(root: &Path, source: &MappingSource, today: NaiveDate) -> Result<Work
         old: scan.old.clone(),
         text_files: &scan.text_files,
         existing_boxes: existing_boxes(root),
-        reserved: reserved_words(root),
+        reserved: super::names::reserved_words(root),
         root_ledger: Some(super::new::ROOT_LEDGER.to_string()),
         moved: moved.clone(),
         today,
