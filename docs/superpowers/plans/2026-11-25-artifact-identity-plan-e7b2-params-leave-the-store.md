@@ -60,7 +60,7 @@ Params writers (grep of `params` and `entry_collection` over the write tools): `
 Main checkout, with the operator. No subagent.
 
 **Files:**
-- Create: box `docs/trackers/ledgers/windows/` (made by `codescout box new`), 37 entries
+- Create: box `docs/boxes/quality/windows/` (made by `codescout box new`), 37 entries
 - Create: `docs/research/data/2026-11-25-e7b2-windows-to-box.py` (the script, kept as evidence)
 - Move: `docs/trackers/windows-platform-support.md` to `docs/research/2026-11-25-windows-platform-support-notes.md`, cut to its static sections (scope, rules); remove `docs/augmentations/docs-trackers-windows-platform-support.yaml`
 - Modify: every file that cites the old path (dry run first)
@@ -81,7 +81,7 @@ Main checkout, with the operator. No subagent.
 Main checkout, with the operator. No subagent.
 
 **Files:**
-- Create: box `docs/trackers/ledgers/prompt-hamsa/` from the folder `/home/marius/work/claude/claude-plugins/buddy/skills/prompt-hamsa/box` (`codescout box new <folder> prompt-hamsa`), 53 entries
+- Create: box `docs/boxes/quality/prompt-hamsa/` from the folder `/home/marius/work/claude/claude-plugins/buddy/skills/prompt-hamsa/box` (`codescout box new <folder> prompt-hamsa`), 53 entries
 - Create: `docs/research/data/2026-11-25-e7b2-hamsa-to-box.py`
 - Move: `docs/trackers/prompt-hamsa-audit-log.md` to `docs/research/2026-11-25-prompt-hamsa-audit-history.md`, cut to the History and Protocol (P-1..P-8) sections; remove its sidecar
 - Modify: the citations of the old path (dry run first)

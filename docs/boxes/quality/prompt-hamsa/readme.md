@@ -1,6 +1,7 @@
 ---
 kind: collection
 title: Prompt Hamsa audits
+lifetime: ledger
 commit: new-entries
 entry_kinds:
 - audit

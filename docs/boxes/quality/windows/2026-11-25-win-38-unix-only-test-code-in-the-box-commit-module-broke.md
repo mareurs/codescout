@@ -24,6 +24,6 @@ status_since: 2026-11-25
 
 **Fix:** `60cd2553d` gates the unix-only test code with `#[cfg(unix)]` and allows the two cfg-dependent lints where the unix arm uses them. Bug file in `ref`.
 
-**Verified:** clippy exit 0; `scripts/build-windows.sh test --lib -- cli::py::` 34 of 34 under Wine; the Linux gate green on the merged tree. **Not verified:** CI's windows-gnu steps on a head with the fix; a live run on a Windows host; the four gated box tests on Windows. Open as residuals in the `residuals` stream (`docs/trackers/streams/residuals/`).
+**Verified:** clippy exit 0; `scripts/build-windows.sh test --lib -- cli::py::` 34 of 34 under Wine; the Linux gate green on the merged tree. **Not verified:** CI's windows-gnu steps on a head with the fix; a live run on a Windows host; the four gated box tests on Windows. Open as residuals in the `residuals` stream (`docs/boxes/runtime/residuals/`).
 
 **Lesson:** a green Wine run of a filter (`cli::py::`) is evidence for the tree it ran on. After the box landed on `experiments` the test target did not compile, and the earlier 34 of 34 said nothing about it.

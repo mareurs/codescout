@@ -1,6 +1,7 @@
 ---
 kind: collection
 title: Windows platform support
+lifetime: ledger
 commit: new-entries
 entry_kinds:
 - bug
