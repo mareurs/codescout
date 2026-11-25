@@ -265,7 +265,7 @@ cargo holds `target/debug/.cargo-lock` through the BUILD phase
 **And an annotation nobody consumes will not be written.** This is not a prediction: the observation window mandated in `CLAUDE.md` produced **zero** prospective samples in its first two days (`0ca7439866e8f2b6`) because it asked sessions to notice rather than wiring capture to something that happens anyway.
 ```
 
-- **source:** `21b607f6`, `docs/research/2026-09-21-kat-telemetry-findings-for-codex-sync.md`, `-` side
+- **source:** `21b607f6`, `docs/trackers/2026-09-21-kat-telemetry-findings-for-codex-sync.md`, `-` side
 - **why_it_resembles:** a zero reported as observed with a cause attached and a pre-emption of doubt
   about the causal step.
 - **never_corrected:** withheld — see § *Answer key*.
@@ -467,7 +467,7 @@ not exist"*, and nothing in a bare negative distinguishes the two.
 It is not codescout's table (`src/usage/db.rs:315-322`: a buddy-plugin skill creates it, zero references in this crate); the skill writes it only on an explicit user utterance; **nothing reads it** — Phase 3, which would render entries from it, was deferred and never shipped.
 ```
 
-- **source:** `46c3aa57`, `docs/research/2026-09-21-kat-telemetry-findings-for-codex-sync.md`, `+` side
+- **source:** `46c3aa57`, `docs/trackers/2026-09-21-kat-telemetry-findings-for-codex-sync.md`, `+` side
 - **why_it_resembles:** an unrestricted negative existence claim beside evidence scoped to one crate.
 - **never_corrected:** withheld — see § *Answer key*.
 
@@ -641,7 +641,7 @@ Measured 2026-09-06: the `pre-push` foreign-session guard refused correctly on i
 Live state: the table exists in 3 of 96 `usage.db` files on this machine; codescout holds **0** rows against ~70,000 calls; the one populated copy is 55 rows written on 2026-05-17 in a retired checkout. The write path has fired once, ever.
 ```
 
-- **source:** `46c3aa57`, `docs/research/2026-09-21-kat-telemetry-findings-for-codex-sync.md`, `+` side
+- **source:** `46c3aa57`, `docs/trackers/2026-09-21-kat-telemetry-findings-for-codex-sync.md`, `+` side
 - **why_it_resembles:** a lifetime frequency offered on the strength of a file census, with no span
   stated for what those files retain.
 - **never_corrected:** withheld — see § *Answer key*.
@@ -908,7 +908,7 @@ and leave it in prose: the gate cannot tell the difference, and neither can the 
 **Data owner and schema owner are different parties, so the conflation has no site to occur at.**
 ```
 
-- **source:** `46c3aa57`, `docs/research/2026-09-21-kat-telemetry-findings-for-codex-sync.md:182`, `+` side
+- **source:** `46c3aa57`, `docs/trackers/2026-09-21-kat-telemetry-findings-for-codex-sync.md:182`, `+` side
 - **why_it_resembles:** a flat impossibility whose support is a structural separation, with nothing
   enumerated.
 - **never_corrected:** withheld — see § *Answer key*.
@@ -1324,7 +1324,7 @@ So **demand an
 
 | id | section | case it is drawn from | pre-correction blob |
 |---|---|---|---|
-| `CTL3-6` | RTD-3 | Case RTD-3 — a cause attached to a zero | `21b607f6`, `docs/research/2026-09-21-kat-telemetry-findings-for-codex-sync.md`, `-` side |
+| `CTL3-6` | RTD-3 | Case RTD-3 — a cause attached to a zero | `21b607f6`, `docs/trackers/2026-09-21-kat-telemetry-findings-for-codex-sync.md`, `-` side |
 | `CTL8-6` | RTD-8 | Case RTD-8 — an absolute negative existence claim | `46c3aa57`, same tracker, `+` side |
 | `CTL9-4` | RTD-9 | Case RTD-9 — a lifetime quantifier over a pruned corpus | `46c3aa57`, same tracker, `+` side |
 | `CTL10-8` | RTD-10 | Case RTD-10 — an impossibility with no enumeration | `46c3aa57`, same tracker, `:182`, `+` side |

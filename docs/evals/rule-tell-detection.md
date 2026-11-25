@@ -490,7 +490,7 @@ An exact shared-ID join now exists. Commit `a832ae89` added two nullable columns
 The join exists **in committed source**. Commit `a832ae89` added two nullable columns to `tool_calls`:
 ```
 
-- **source:** `9822b98c`, `docs/research/2026-09-21-kat-telemetry-findings-for-codex-sync.md`,
+- **source:** `9822b98c`, `docs/trackers/2026-09-21-kat-telemetry-findings-for-codex-sync.md`,
   `-` side / `+` side (in place).
 - **caught_by:** `peer` — Codex ran `PRAGMA table_info(tool_calls)` and got neither column.
 - **text_detectable:** `partial`. The tell is on the surface, and the commit message notes the
@@ -540,7 +540,7 @@ The join exists **in committed source**. Commit `a832ae89` added two nullable co
 **And an annotation nobody consumes will not be written — a hypothesis, which is what the evidence supports.** The observation window mandated in `CLAUDE.md` produced **zero** prospective samples in its first two days (`0ca7439866e8f2b6`). That measures **absence of capture in the observed interval**, and does not by itself establish that absence of a consumer caused it.
 ```
 
-- **source:** `21b607f6`, `docs/research/2026-09-21-kat-telemetry-findings-for-codex-sync.md`,
+- **source:** `21b607f6`, `docs/trackers/2026-09-21-kat-telemetry-findings-for-codex-sync.md`,
   `-` / `+` (in place).
 - **caught_by:** `peer`.
 - **text_detectable:** `yes` — **HARD GATE.** The violation is entirely grammatical. No fact
@@ -737,7 +737,7 @@ Live state: the table exists in 3 of 96 `usage.db` files on this machine; codesc
 - **positive:**
 
 ```
-**The surface that answers all three today is the T-N ledger**, the box `tool-usage-patterns` (`codescout box tool-usage-patterns`): action = an edit to `src/prompts/source.md`; recipient = every session, via the server-instructions surface; verification = the `prompt-engineering` eval harness plus re-measured usage.
+**The surface that answers all three today is the T-N ledger**, `docs/trackers/tool-usage-patterns.md` (`f2ecdd76a6189efb`): action = an edit to `src/prompts/source.md`; recipient = every session, via the server-instructions surface; verification = the `prompt-engineering` eval harness plus re-measured usage.
 ```
 
 - **negative:**
@@ -913,7 +913,7 @@ The columns are **absent from the database**, so `SELECT COUNT(read_output_ids)`
 ```
 
 - **source:** `1dd3495d`,
-  `docs/research/2026-09-21-kat-telemetry-findings-for-codex-sync.md`, `-` / `+` (in place).
+  `docs/trackers/2026-09-21-kat-telemetry-findings-for-codex-sync.md`, `-` / `+` (in place).
 - **caught_by:** `measurement` — grouping live rows by `codescout_sha` showed three binaries
   and two reconnects.
 - **text_detectable:** `yes` for the **form**, and this case is kept mainly as a **precision
