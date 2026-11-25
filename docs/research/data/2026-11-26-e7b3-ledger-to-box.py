@@ -55,7 +55,14 @@ def rows(L):
 
 
 def head_text(L):
-    return subprocess.run(["git", "show", f"HEAD:{L['file']}"], capture_output=True, text=True, check=True).stdout
+    """The old file: from HEAD, or, once the move is committed, from the commit before its removal."""
+    p = subprocess.run(["git", "show", f"HEAD:{L['file']}"], capture_output=True, text=True)
+    if p.returncode == 0:
+        return p.stdout
+    last = subprocess.run(["git", "rev-list", "-n1", "HEAD", "--", L["file"]], capture_output=True, text=True,
+                          check=True).stdout.strip()
+    return subprocess.run(["git", "show", f"{last}^:{L['file']}"], capture_output=True, text=True,
+                          check=True).stdout
 
 
 def sections(text, ids):
