@@ -4314,8 +4314,19 @@ async fn a_directory_path_delivers_nothing() {
     assert!(
         !ctx.guide_hints_emitted
             .lock()
-            .contains("anchored:notes/srcdir"),
+            .contains("anchored:notes/notes/srcdir"),
         "a directory must stamp nothing"
+    );
+    // The control: a file call stamps its entry under the same spelling, so a key that drifts
+    // from `anchored:<box>/<collection>/<key>` reds here instead of passing the check above.
+    path_call(&PathTool::new(0), &ctx, "src/a.rs")
+        .await
+        .unwrap();
+    assert!(
+        ctx.guide_hints_emitted
+            .lock()
+            .contains("anchored:notes/notes/e1"),
+        "a file call stamps its entry"
     );
 }
 
