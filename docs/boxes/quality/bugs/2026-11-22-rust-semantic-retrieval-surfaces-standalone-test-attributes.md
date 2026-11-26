@@ -61,6 +61,24 @@ A new unrelated Rust file with first_test,second_test and actual_implementation 
 
 Source read after the repro: nodes_to_chunks emits any nonblank inter-declaration gap as a separate RawChunk with bare-file metadata. coalesce_small_chunks explicitly excludes gap chunks from its minimum-size merge. The AST chunker file has no diff between e6f07e9a6 and inspected mainHEAD53b3e9d75a2ffb0fae216cd95520733bb6a8a3d7. This localizes a relevant source seam; current-main runtime and ranking effects still need measurement. Archived issuec157bac9ef052351 is a related but fixed declaration-coalescing defect; it intentionally retained gaps and small isolated declarations, so do not reopen its old claim or infer all small chunks are defective. A proposed attribute/declaration association needs its own exact-range/metadata regression and relevance check.
 
+## Same mechanism, closing braces: measured and fixed — 2026-11-26
+
+**What.** The trailing-gap branch of `nodes_to_chunks` (src/embed/ast_chunker.rs) emits the closing line of every decomposed container as a chunk of its own, with the file path as its only metadata. `coalesce_small_chunks` skips gap chunks on purpose, so a lone `}` stays.
+
+**Scale.** Project codescout, collection `code_chunks`: 140,438 chunks, 1,195 with no letter or digit (1,173 are `}`). Whole collection: 3,172 of 795,951 points (0.40%) in 23 projects. By language: kotlin 2,104, rust 400, typescript 388, markdown 187, python 63, java 17, javascript 13.
+
+**Why it ranks.** A chunk is embedded as `ast_header + "\n" + content`, and the header of a gap is the file path. Recomputing that text on the embedder gave cosine 1.0 against the stored vector for 5 of 5 chunks of src/librarian/derived_vectors_qdrant.rs, a `}` chunk included; content alone gave 0.25 for the `}`. So the vector of a lone `}` stands for the file name. For "hybrid search combining dense vectors and sparse vectors in qdrant" its cosine was 0.596, against 0.371 for a normal chunk of the same file (one query). In three searches, 6 of 16 results were such chunks.
+
+**Not the embedding backend.** The AMD embedder reproduced the stored vectors; none had NaN, all had norm 1.0.
+
+**Fix.** `gap_has_meaning`: a gap becomes a chunk only if it holds a letter or digit. Commit cd383fe85 (experiments), patch-id 24d1efeb23dc09b926eef36ae2b7becc4df55616. Test `a_container_closing_brace_is_not_a_chunk_of_its_own` failed on HEAD with `RawChunk { content: "}", metadata: Some("src/s.rs") }` and passes now. Gate green: FMT, CLIPPY, LEAN and DEFAULT lanes exit 0, Python 2764 passed.
+
+**What it does not fix.** A gap that holds a letter is kept, so this entry's `#[test]`-only chunks are not covered. HEAD has a `trailing_attribute_run` step for Rust attributes; I did not check whether it already removes them. This entry stays open for that case.
+
+**Data.** After a rebuilt binary resynced project codescout, that file went from 34 chunks to 31, with no bare brace, and the punctuation-only points of the project went from 1,195 to 63. On 2026-11-26 the 2,985 punctuation-only points of the code languages were deleted from the other projects (792,967 points left). The 187 markdown points (`---` rules and similar) stay: a gap does not produce them. Sessions on an older binary can write the braces again.
+
+**Still open.** Short chunks with a letter still embed with a file-path header, for example `use super::*;`, `impl QdrantDerivedStore {` and `svc.embedder.dimensions()`. Not measured.
+
 ## Resume
 
 Locate the frozen e6f07e9a6 chunk-generation path; reproduce the attribute-only chunk creation on a minimal Rust file before changing a filter or policy. Keep complete probe evidence and distinguish stored chunk boundaries from ranking behavior and model outcomes.
