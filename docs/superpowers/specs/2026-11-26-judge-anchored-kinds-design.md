@@ -56,7 +56,7 @@ Costs, against the build-for-the-agent rules: it adds one readme key (a surface 
 
 **The key.** `CollectionSchema` gains `judged_kinds: Vec<String>` and a method `judged(&self) -> Vec<&str>` that returns `judged_kinds` when non-empty, else `["decision"]`, as `anchored()` does.
 
-**The check.** `check` reports a finding for a `judged_kinds` entry that is not in `anchored()`. The box keeps working: that entry is not judged. (My call: a finding, not a load refusal.)
+**The check.** `check` reports a finding for a `judged_kinds` entry that is not in `anchored()`. The box keeps working: that entry is not judged, and `judged()` leaves it out. The finding goes into the `problems` list of the `check` findings. (My call: a finding, not a load refusal.) A kind that `entry_kinds` does not declare is malformed, as for the other three kind-list keys: the readme gives no collection, and the box does not load. That case reuses `parse_kind_list` and is not a finding.
 
 **The seam.** `box_views` gains a parameter, the kinds to keep. A call that names one box passes that box's `schema.judged()`. The all-box call passes `["decision"]` (see "Scope of the views").
 
@@ -66,7 +66,7 @@ Costs, against the build-for-the-agent rules: it adds one readme key (a surface 
 
 **In force.** Unchanged: `in_force` by the status names `superseded` and `dropped`. (My call.) A box that judges a kind but declares neither status is reported by `check`: its entries are always in force.
 
-**The output.** In the `decisions` text, a line for a kind other than `decision` carries the kind in parentheses: `- [[key]] (law) in-force since 2026-11-01, suspect: <title>`. The JSON of `decisions` carries `kind` on each entry. The per-box empty text becomes `no judged entry` when the box judges a kind other than `decision`, and keeps its present words otherwise. (My calls.)
+**The output.** In the `decisions` text, a line for a kind other than `decision` carries the kind in parentheses: `- [[key]] (law) in-force since 2026-11-01, suspect: <title>`. The JSON of `decisions` carries `kind` on each entry. The empty text `decisions: no box holds a decision` stays. Only the root view can print it, and the root view is decision-only. A call that names one box always prints its header, with zero counts for a box that holds none. (Corrected after the plan scout: the first draft changed the empty text.)
 
 **Scope of the views.** Only `codescout box <key> decisions` lists judged kinds other than `decision`. The root all-box `decisions` view stays decision-only: its header, its JSON key and its "no box holds a decision" text do not change, and it needs no per-folder map of judged kinds. (My call, after the Snow Lion's review. Today one box, `laws`, judges a non-decision kind. Revisit when a second box sets a non-decision `judged_kinds`: then the root view and its map earn their place.)
 
@@ -74,13 +74,13 @@ Costs, against the build-for-the-agent rules: it adds one readme key (a surface 
 
 **Existing laws.** No data migration. The 11 anchored laws bound the flags that the first `check` after this change can raise, and each flag has a remedy (`reaffirm` or `close`). (My call.)
 
-**The "is gone" finding.** For a law the remedy text names the verbs of a law, not of a decision: `reaffirm` to confirm it, `close` to retire it. It does not say `supersede`. How an agent rebinds an anchor to a new path is not settled here: the builder must read the `edit` and `reaffirm` verbs, name the real way, and add it to the text only if one exists. (My call.)
+**No remedy text.** Neither `check` nor the hot view prints a remedy after a reason: `Reason::AnchorGone` reads `anchor <target> is gone: <why>` and nothing more. A law gets the same words, and no remedy text is added. (Corrected after the plan scout. The first draft assumed a remedy text.)
 
 **New entries.** A law filed with `new` is judged from its first commit, like any entry of a judged kind. (My call.)
 
-**The hot cap.** The `hot_cap` of a box counts judged entries of every judged kind, and its value does not change. The `laws` readme sets no cap today, so the hot view of `laws` stays unchanged except for the new suspect flags. (My call.)
+**The hot cap.** The hot view reads the suspect flags by entry key and does not look at the kind, so it needs no change. The `laws` readme already sets `hot_cap: 12`. A suspect law is flagged, ranks in the flagged group before plain open entries, and counts toward the cap like any flagged entry. (Corrected after the plan scout. The first draft said the readme sets no cap.)
 
-**The readme.** `docs/boxes/knowledge/laws/readme.md` adds `judged_kinds: [law, gotcha]`. The documentation of the box keys (where `anchored_kinds` and `shared_anchor_kinds` are explained for a box owner) gets one line for the new key.
+**The readme.** `docs/boxes/knowledge/laws/readme.md` adds `judged_kinds: [law, gotcha]`. The one line that documents the key goes in `.codescout/harness.md`, beside the `memory_kinds` sentence (line 34). That is the only place that names the box readme keys for an owner.
 
 ## Left to the builder
 
@@ -91,6 +91,7 @@ Costs, against the build-for-the-agent rules: it adds one readme key (a surface 
 
 - A law with no anchors is `Unanchored` and never suspect. That is the same as a decision without anchors.
 - Reason 3 (rests on a suspect decision) does not exist for laws: a law cites nothing that is judged.
+- The `check` list `suspect decisions (N):` also lists suspect laws under that heading. Renaming it would change an existing output for no gain.
 
 ## Tests
 
