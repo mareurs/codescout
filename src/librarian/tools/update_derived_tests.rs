@@ -324,7 +324,7 @@ async fn commit_refresh_and_a_prefix_claim_in_a_main_update_apply_to_the_existin
         .unwrap()
         .contains("entry_prefix: Q"));
 
-    // A claim another document owns is refused by the guard the old arm runs, file unchanged.
+    // A claim another document owns is refused by the prefix-ownership check, file unchanged.
     let before = std::fs::read(root.join("docs/bare.md")).unwrap();
     let msg = refusal(update(&ctx, "bare", json!({"extra": {"entry_prefix": "Q"}})).await);
     assert!(msg.contains("already taken"), "{msg}");
@@ -613,6 +613,7 @@ async fn a_write_in_a_checkout_that_has_not_opted_in_is_refused_and_changes_noth
     );
 
     for msg in [by_id, by_key] {
+        assert!(msg.contains("has not opted in"), "{msg}");
         assert!(msg.contains("/.codescout/derived.db*"), "{msg}");
         assert!(msg.contains(".gitignore"), "{msg}");
         assert!(
@@ -620,6 +621,38 @@ async fn a_write_in_a_checkout_that_has_not_opted_in_is_refused_and_changes_noth
             "names an absolute path: {msg}"
         );
     }
+    assert_eq!(std::fs::read(root.join(ALPHA)).unwrap(), file_before);
+    assert_eq!(catalog_snapshot(&ctx, &root), catalog_before);
+}
+
+/// A checkout whose derived catalog git ignores only through `.git/info/exclude` has not opted in
+/// (the committed `.gitignore` lacks the line), although the derived index can be read there: the
+/// write guard refuses it with its own text, before the resolver, which would accept it.
+/// Mutation: drop `derived_checkout_for_write` from `update::call` -> the update succeeds.
+#[tokio::test]
+async fn a_checkout_that_ignores_the_index_only_through_info_exclude_is_refused_by_the_guard() {
+    let alpha = spec_text("Alpha");
+    let (_tmp, root) = crate::librarian::derived::testkit::ignored_only_by_info_exclude(&[(
+        ALPHA,
+        alpha.as_str(),
+    )]);
+    // `derived_ctx` insists on an opted-in checkout: build the context by hand.
+    let ctx = TestToolContextBuilder::new(Catalog::open_in_memory().unwrap())
+        .with_root(Root {
+            name: "r".into(),
+            path: root.clone(),
+        })
+        .with_current_project(Arc::new(plain(&root)))
+        .with_derived_reads()
+        .build();
+    let file_before = std::fs::read(root.join(ALPHA)).unwrap();
+    let catalog_before = catalog_snapshot(&ctx, &root);
+
+    let msg = refusal(
+        super::update::call(&ctx, json!({"id": "alpha", "patch": {"status": "fixed"}})).await,
+    );
+    assert!(msg.contains("has not opted in"), "{msg}");
+
     assert_eq!(std::fs::read(root.join(ALPHA)).unwrap(), file_before);
     assert_eq!(catalog_snapshot(&ctx, &root), catalog_before);
 }

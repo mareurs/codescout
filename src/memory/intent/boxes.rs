@@ -716,30 +716,11 @@ pub(crate) fn created_path(root: &Path, created: &Value) -> String {
     crate::util::fs::to_forward_slash(&git_root.join(rel))
 }
 
-/// The old catalog's id of the document a `doc(create)` answer names: its `id`, else the id the
-/// old catalog keys the file's row by, `sha256` of [`created_path`] (the derived path leaves out
-/// `id` where the key addresses the document, E4c-2). The door addresses by key
-/// ([`created_anchor_handle`]), so this id is the fallback for an answer that names neither an `id`
-/// nor a key. Empty when it names no file.
-pub(crate) fn created_old_id(root: &Path, created: &Value) -> String {
-    if let Some(id) = created["id"].as_str().filter(|id| !id.is_empty()) {
-        return id.to_string();
-    }
-    let path = created_path(root, created);
-    if path.is_empty() {
-        return String::new();
-    }
-    crate::librarian::ids::artifact_id_from_abs(Path::new(&path))
-}
-
 /// The handle by which `door` writes the anchors of the document a `doc(create)` answer names:
-/// the answer's `id` when it has one (a document no key addresses), else its `key`; otherwise
-/// [`created_old_id`]. Empty when the answer names no document the door can address.
-pub(crate) fn created_anchor_handle(door: &dyn DocDoor, created: &Value) -> String {
-    if let Some(handle) = reference_of(created) {
-        return handle;
-    }
-    created_old_id(door.root(), created)
+/// the answer's `id` when it has one (a document no key addresses), else its `key`. A `create`
+/// answer carries one of the two. Empty when the answer names no document the door can address.
+pub(crate) fn created_anchor_handle(created: &Value) -> String {
+    reference_of(created).unwrap_or_default()
 }
 
 /// What a box is: its key, its folder (absolute, no trailing separator), what its readme

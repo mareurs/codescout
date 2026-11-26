@@ -10087,8 +10087,8 @@ fn a_batched_add_in_a_linked_worktree_is_flushed_on_the_worktrees_branch_through
 }
 
 /// R5 (E7c-1): a box add in a linked worktree of an opted-in checkout writes the worktree's own
-/// file: the entry is a file of the worktree, it lists there, and the main checkout holds nothing
-/// new. The one add, through the binary, with no refusal on the way.
+/// file: the entry is a file of the worktree and the main checkout holds nothing new. The one
+/// add, through the binary, with no refusal on the way (the listing is the sibling test's).
 // mutation: refuse a box write in a linked worktree before the nested `doc` call; the add then
 // exits 2 and writes nothing.
 #[test]
@@ -10129,8 +10129,8 @@ fn a_box_add_in_a_linked_worktree_of_an_opted_in_checkout_writes_the_worktrees_f
         "main's folder is as it was"
     );
     assert!(
-        !text(&out.stderr).contains("linked worktree"),
-        "no worktree refusal"
+        !stdout.contains("NOT DONE"),
+        "a refusal prints on stdout, and none was printed: {stdout}"
     );
 }
 
@@ -10151,7 +10151,7 @@ fn a_box_write_in_a_linked_worktree_of_a_checkout_that_has_not_opted_in_is_refus
     let entry = "docs/boxes/l/l/2026-11-05-retries.md";
     let wt_entry = std::fs::read(wt.join(entry)).unwrap();
 
-    for (verb, args, guard_speaks) in [
+    for (verb, args, guard_speaks, says) in [
         (
             "add",
             vec![
@@ -10160,23 +10160,30 @@ fn a_box_write_in_a_linked_worktree_of_a_checkout_that_has_not_opted_in_is_refus
                 r#"{"title": "Born here", "kind": "f", "body": "x\n"}"#,
             ],
             true,
+            "has not opted in",
         ),
         // `now` reads its entry first, and a checkout that has not opted in reads the old catalog,
-        // so the refusal is the read's, not the guard's.
+        // so the refusal is the read's, not the guard's. Its text is pinned: a box read that
+        // moves to the derived index changes it, and this test must then go red.
         (
             "now",
             vec!["l", "now", "retries", r#"{"text": "measuring"}"#],
             false,
+            "no catalogued document",
         ),
     ] {
         let out = boxed_at(&fx, &wt, None, &args);
         let shown = text(&out.stdout);
         assert_eq!(out.status.code(), Some(2), "{verb}: {shown}");
         assert!(shown.starts_with("NOT DONE — "), "{verb}: {shown}");
+        assert!(
+            shown.contains(says),
+            "{verb}: the refusal says `{says}`: {shown}"
+        );
         if guard_speaks {
             assert!(
-                shown.contains("has not opted in") && shown.contains("/.codescout/derived.db*"),
-                "{verb}: the guard's refusal: {shown}"
+                shown.contains("/.codescout/derived.db*"),
+                "{verb}: the line to commit: {shown}"
             );
         }
         assert!(
@@ -10213,6 +10220,12 @@ fn a_box_write_in_a_linked_worktree_of_a_checkout_that_has_not_opted_in_is_refus
 /// A repository that has opted in to the derived index, with the files `files` (relative path,
 /// text) and `src/lib.rs`, all committed, and its linked worktree `wt` made by `git worktree add`.
 fn opted_in_worktree_with(files: &[(&str, String)]) -> (Fixture, std::path::PathBuf) {
+    worktree_with(files, "/.codescout/derived.db*\n.codescout/\n")
+}
+
+/// [`opted_in_worktree_with`] with the committed root `.gitignore` of `gitignore`: a repository
+/// that has not opted in when the text lacks the catalog's ignore line.
+fn worktree_with(files: &[(&str, String)], gitignore: &str) -> (Fixture, std::path::PathBuf) {
     let fx = repo_fixture();
     for (k, v) in [
         ("user.name", "t"),
@@ -10221,7 +10234,7 @@ fn opted_in_worktree_with(files: &[(&str, String)]) -> (Fixture, std::path::Path
     ] {
         git(&fx.root, &["config", k, v]);
     }
-    put(&fx, ".gitignore", "/.codescout/derived.db*\n.codescout/\n");
+    put(&fx, ".gitignore", gitignore);
     put(&fx, "src/lib.rs", LIB_RS);
     for (rel, body) in files {
         put(&fx, rel, body);
@@ -10426,6 +10439,55 @@ fn end_in_a_linked_worktree_of_an_opted_in_checkout_writes_ended_in_the_worktree
         "nothing moved in the worktree"
     );
     assert!(!ended(&fx.root), "main's readme is untouched");
+}
+
+// `end` has no `doc` call: it splices the readme through the catalogued write, so the opt-in is
+// not asked and a linked worktree of a checkout that has not opted in takes it like any other.
+// Pins what is true today (the box reads that still go to the old catalog are E7e's).
+// mutation: refuse `end` in a linked worktree of a checkout that has not opted in; it then exits 2.
+#[test]
+fn end_in_a_worktree_without_the_opt_in_writes_only_the_worktrees_readme() {
+    let files = [
+        ("docs/boxes/work/work/readme.md", WORK_STREAM.to_string()),
+        (
+            "docs/boxes/work/work/2026-11-17-a-task.md",
+            stream_entry("done"),
+        ),
+    ];
+    let (fx, wt) = worktree_with(&files, ".hidden/\n");
+    let readme = "docs/boxes/work/work/readme.md";
+    let (main_before, wt_before) = (tree_of(&fx.root), tree_of(&wt));
+
+    let out = boxed_at(&fx, &wt, None, &["work", "end"]);
+    let shown = text(&out.stdout);
+    assert_eq!(
+        out.status.code(),
+        Some(0),
+        "end: {shown}{}",
+        text(&out.stderr)
+    );
+
+    let after = tree_of(&wt);
+    let changed: Vec<&String> = after
+        .iter()
+        .filter(|(path, bytes)| wt_before.get(*path) != Some(*bytes))
+        .map(|(path, _)| path)
+        .collect();
+    assert_eq!(changed, [readme], "only the worktree's readme changed");
+    assert!(
+        String::from_utf8_lossy(&after[readme])
+            .lines()
+            .any(|l| l.starts_with("ended: ")),
+        "the worktree's readme says the stream ended"
+    );
+    assert_eq!(after.len(), wt_before.len(), "no file was added or removed");
+    assert_eq!(tree_of(&fx.root), main_before, "main is as it was");
+    for root in [&wt, &fx.root] {
+        assert!(
+            !root.join(".codescout/derived.db").exists(),
+            "no derived index is made in {root:?}"
+        );
+    }
 }
 
 // ---- a box of several collections ---------------------------------------------------------------

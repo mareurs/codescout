@@ -1032,12 +1032,6 @@ mod tests {
     }
     // The dispatcher stamps AFTER `resolve_doc_refs`, so a key it refuses leaves `audit_ctx`
     // untouched, as on the MCP path. The `mk_ctx` ctx has no active project, so every key is
-    // refused ("no active project"). `update` runs by the door's recorded path, which takes the
-    // write lock and so needs a project: its ctx has one, with no catalogued document, so the key
-    // is refused there too. One call per verb that takes a key; the stamp is shared state, so
-    // each starts from a fresh ctx.
-    // The dispatcher stamps AFTER `resolve_doc_refs`, so a key it refuses leaves `audit_ctx`
-    // untouched, as on the MCP path. The `mk_ctx` ctx has no active project, so every key is
     // refused ("no active project"). One call per verb whose key the door resolves (`move`,
     // `gather`, `event_list`): the writers (`update`, `link`, `event_create`, `augment`, ...) leave
     // their keys to the verb, which resolves them over the derived index. The stamp is shared

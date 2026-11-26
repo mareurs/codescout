@@ -4,8 +4,7 @@
 //! column. The five writers (`append_entry` with an `entry_collection`, `update_entry`, `augment`
 //! with `params`, `params_path` or `entry_collection`, `update` with `patch.params`, `create` with
 //! `augment.params` or `augment.entry_collection`) each test their own fields and call
-//! [`params_write_refusal`] above their arm branch, before any write, so the derived arm and the
-//! old arm refuse alike and nothing is ensured, forked or written first.
+//! [`params_write_refusal`] before any write, so nothing is ensured, forked or written first.
 
 use super::LibrarianRecoverableError;
 

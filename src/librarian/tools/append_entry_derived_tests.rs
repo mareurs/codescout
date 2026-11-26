@@ -890,7 +890,8 @@ async fn a_reserve_only_append_in_a_worktree_forks_nothing() {
 /// one `worktree_of` link), and the main row and the main file are not changed. The cite row hangs
 /// on the shadow. (Where no row exists at the main checkout's path either, `ensure_old_row` inserts
 /// one at the worktree's path instead, and nothing is forked.)
-/// Mutation: make `record_rows` skip `ensure_old_row` for a worktree -> no shadow, event or link.
+/// Mutation: skip the worktree case of `ensure_old_row` (`old_row.rs`, the `main_root` block) -> a
+/// row is inserted at the worktree path with no `worktree_fork` event and no `worktree_of` link.
 #[tokio::test]
 async fn an_append_with_a_cite_in_a_worktree_forks_the_main_checkouts_row() {
     let (_tmp, main, wt, project) =
@@ -945,6 +946,18 @@ async fn an_append_with_a_cite_in_a_worktree_forks_the_main_checkouts_row() {
         "the main row is not changed"
     );
     assert_eq!(cite_rows(&ctx).len(), 1, "{:?}", cite_rows(&ctx));
+    let on_the_shadow: i64 = ctx
+        .catalog
+        .lock()
+        .conn
+        .query_row(
+            "SELECT count(*) FROM entry_cite c JOIN artifact a ON a.slug = c.src_slug \
+             WHERE a.abs_path = ?1",
+            rusqlite::params![shadow_path.to_str().unwrap()],
+            |r| r.get(0),
+        )
+        .unwrap();
+    assert_eq!(on_the_shadow, 1, "the cite row hangs on the shadow");
 }
 
 /// A cite-less append to a ledger the old catalog has no row for inserts none: the catalog holds

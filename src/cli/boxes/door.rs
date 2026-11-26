@@ -380,13 +380,11 @@ mod tests {
     /// On an opted-in checkout `doc(create)` names a new entry by `key` and `rel_path` and leaves
     /// out `id` and `abs_path` (E4c-2). The box writes of the command line still reach it: `add`
     /// files it and names it by its key, `now` and `close` rewrite it, `list` lists it, and the
-    /// anchors of a decision are written by the old catalog's id that `created_old_id` gives.
-    // mutation: `created_path` reads only `abs_path`; `created_old_id` reads only `id`.
+    /// anchors of a decision are written by the file's hex id, `hex_id_of`.
+    // mutation: `created_path` reads only `abs_path`.
     #[tokio::test]
     async fn box_writes_through_the_librarian_door_work_on_an_opted_in_checkout() {
-        use crate::memory::intent::boxes::{
-            box_close, created_old_id, created_path, file_entry, NewBoxEntry,
-        };
+        use crate::memory::intent::boxes::{box_close, created_path, file_entry, NewBoxEntry};
         let (_tmp, root, ctx) = opted_in_checkout_with_a_box();
         let door = LibrarianDoor::new(&ctx).unwrap();
 
@@ -438,7 +436,7 @@ mod tests {
         assert!(Path::new(&file).is_file(), "{file}: {created}");
         let anchor = Anchor::parse(&format!("src/a.rs#f sha256:{}", "c".repeat(64))).unwrap();
         let done = door
-            .set_anchors(&created_old_id(door.root(), &created), &[anchor])
+            .set_anchors(&hex_id_of(door.root(), &created), &[anchor])
             .await
             .unwrap_or_else(|e| panic!("anchors by the old id of a derived answer: {e:#}"));
         assert_eq!(done["anchors"], json!(1), "{done}");
@@ -472,6 +470,13 @@ mod tests {
         (tmp, root, ctx)
     }
 
+    /// The 16-hex id the old catalog keys the file of a `doc(create)` answer by: `sha256` of the
+    /// file's absolute path.
+    fn hex_id_of(root: &Path, created: &serde_json::Value) -> String {
+        let file = crate::memory::intent::boxes::created_path(root, created);
+        crate::librarian::ids::artifact_id_from_abs(Path::new(&file))
+    }
+
     fn row_count(ctx: &ToolContext) -> i64 {
         ctx.catalog
             .lock()
@@ -485,7 +490,7 @@ mod tests {
     /// write inserts no catalog row. `add --anchor` files the decision (its handle is the key
     /// because the derived answer has no `id`); `reaffirm` re-writes the list by the key `find`
     /// lists.
-    // mutation: `created_anchor_handle` returns `created_old_id` whatever the door says.
+    // mutation: `created_anchor_handle` returns the hex id of the file whatever the door says.
     #[tokio::test]
     async fn the_door_writes_anchors_by_key_on_an_opted_in_checkout() {
         use crate::memory::intent::boxes::{created_anchor_handle, file_entry, NewBoxEntry};
@@ -509,11 +514,11 @@ mod tests {
         .unwrap();
         assert!(created.get("id").is_none(), "precondition: {created}");
         let key = created["key"].as_str().unwrap().to_string();
-        assert_eq!(created_anchor_handle(&door, &created), key);
+        assert_eq!(created_anchor_handle(&created), key);
         let rows = row_count(&ctx);
         let anchor = Anchor::parse(&format!("src/a.rs#f sha256:{}", "c".repeat(64))).unwrap();
         let done = door
-            .set_anchors(&created_anchor_handle(&door, &created), &[anchor])
+            .set_anchors(&created_anchor_handle(&created), &[anchor])
             .await
             .unwrap_or_else(|e| panic!("anchors by the key of a derived answer: {e:#}"));
         assert_eq!(
@@ -565,12 +570,12 @@ mod tests {
     /// T14-C1 (E6b Task 12): on a checkout whose old-catalog rows are not kept (solo opted in,
     /// writes on) `create` rows no entry, and the box writes whose refusals wrap a missing catalog
     /// row (`without_a_catalog_row`, and `reaffirm`'s `set_anchors` refusal) never reach one: the
-    /// anchors by the key and by the hex id `created_old_id` gives, `reaffirm` (its anchors, then its
+    /// anchors by the key and by the hex id of the file, `reaffirm` (its anchors, then its
     /// `doc(get)` rewrite) and `set` (its `doc(get)` probe) all resolve over the derived index, and
     /// the old catalog stays empty.
     #[tokio::test]
     async fn a_stopped_checkout_writes_box_entries_that_have_no_row() {
-        use crate::memory::intent::boxes::{box_set, created_old_id, file_entry, NewBoxEntry};
+        use crate::memory::intent::boxes::{box_set, file_entry, NewBoxEntry};
         use crate::memory::intent::decisions::box_reaffirm;
         let (_tmp, root, ctx) = anchor_checkout();
         assert!(
@@ -598,7 +603,7 @@ mod tests {
         door.set_anchors(&key, std::slice::from_ref(&anchor))
             .await
             .unwrap_or_else(|e| panic!("anchors by key: {e:#}"));
-        door.set_anchors(&created_old_id(door.root(), &created), &[anchor])
+        door.set_anchors(&hex_id_of(door.root(), &created), &[anchor])
             .await
             .unwrap_or_else(|e| panic!("anchors by the hex id: {e:#}"));
         box_reaffirm(

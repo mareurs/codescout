@@ -56,9 +56,9 @@ pub struct AugmentSpec {
     #[serde(default)]
     pub append_mode: bool,
     pub history_cap: Option<i64>,
-    /// F4: `doc`'s shared `augment` schema object advertises `params_path`, so a caller
-    /// following that schema against `create` got a raw serde "unknown field" error. Accepted
-    /// here (so the error is ours to shape) and rejected in `call` with a `RecoverableError`.
+    /// `doc`'s shared `augment` schema object advertises `params_path`. Accepted here (so the
+    /// error is ours to shape, not serde's "unknown field") and refused in `call` with the
+    /// params refusal.
     pub params_path: Option<String>,
 }
 
@@ -387,9 +387,10 @@ pub(super) fn is_iso_date(v: &Value) -> bool {
 
 pub async fn call(ctx: &ToolContext, args: Value) -> Result<Value> {
     let mut a = parse_args(args)?;
-    // E7c-1, R1 and R8: the write guard and `repo` ([`write_project`]) are asked before a mode
-    // reads or writes anything, so a refusal comes before any file or catalog work. The refusals
-    // of the call's own arguments (params, below) come first: they hold whatever the checkout.
+    // E7c-1, R1 and R8: `repo`, then the write guard ([`write_project`]), are asked before a mode
+    // reads or writes anything, so a refusal comes before any file or catalog work. For a plain
+    // document the refusals of the call's own arguments (params, below) come before both: they
+    // hold whatever the checkout.
     if a.collection.is_some() {
         let project = write_project(ctx, a.repo.as_deref())?;
         return super::create_lifecycle::entry_mode(ctx, project, &a).await;
@@ -405,28 +406,14 @@ pub async fn call(ctx: &ToolContext, args: Value) -> Result<Value> {
 
     // E7b-2: no write of params. The refusal sits above every arm, before any file or catalog work;
     // `augment.prompt`, `params_schema` and `render_template` are unchanged. The new document is
-    // named by its `rel_path`, which the caller passed.
+    // named by its `rel_path`, which the caller passed. `params_path` is on the shared `augment`
+    // schema object and writes params, so it is refused with the same text as `params`.
     if let Some(aug) = &a.augment {
-        if aug.params.is_some() || aug.entry_collection.is_some() {
+        if aug.params.is_some() || aug.params_path.is_some() || aug.entry_collection.is_some() {
             return Err(super::params_refusal::params_write_refusal(
                 a.rel_path.as_deref().unwrap_or("the new document"),
             )
             .into());
-        }
-    }
-
-    // F4: `params_path` is advertised on the shared `augment` schema object but writes params,
-    // which nothing does now. Reject fast, before any filesystem or catalog work, with a clean
-    // message rather than letting serde's `deny_unknown_fields` produce a raw "unknown field"
-    // error for a field the schema said was fine.
-    if let Some(aug) = &a.augment {
-        if aug.params_path.is_some() {
-            return Err(LibrarianRecoverableError::with_hint(
-                "doc(action=\"create\") augment.params_path is not supported: codescout writes no \
-                 augmentation params",
-                "Params ledgers live in boxes: record entries with codescout box <key> add. \
-                 Nothing has been written.",
-            ));
         }
     }
 
@@ -2193,16 +2180,12 @@ mod tests {
         );
     }
 
-    /// F4 (2026-09-02 fix round): the shared `augment` schema object in `artifact.rs`
-    /// advertises `params_path` (honored by `doc(action="augment")`), but this struct's
-    /// `deny_unknown_fields` used to refuse it — so `doc(action="create",
-    /// augment={prompt:"x", params_path:"/abs/p.json"})` failed with a raw serde
-    /// "unknown field" error, contradicting the schema that told the caller the field
-    /// was fine. `params_path` must now be ACCEPTED at deserialization and REFUSED with
-    /// a clean, recoverable message naming why `create` can't take it — not silently
-    /// dropped, and not a bare serde parse failure.
+    /// The shared `augment` schema object advertises `params_path`, which `create`'s struct
+    /// (`deny_unknown_fields`) once refused with a raw serde "unknown field" error. It is
+    /// accepted at deserialization and refused with the params refusal that `params` and
+    /// `entry_collection` get: one text for every params write, not a bare parse failure.
     #[tokio::test]
-    async fn create_augment_rejects_params_path_with_a_recoverable_hint() {
+    async fn create_augment_refuses_params_path_with_the_params_refusal() {
         let tmp = TempDir::new().unwrap();
         let ctx = mk_ctx(tmp.path().to_path_buf());
         let err = call(
@@ -2222,9 +2205,11 @@ mod tests {
                 "must be a RecoverableError naming the reason, not a raw parse failure: {err}"
             ),
         };
-        assert!(
-            re.to_string().contains("params_path"),
-            "the refusal must name the offending field: {re}"
+        let expected =
+            super::super::params_refusal::params_write_refusal("trackers/params-path.md");
+        assert_eq!(
+            re.message, expected.message,
+            "the same refusal text as a `params` write: {re}"
         );
     }
 

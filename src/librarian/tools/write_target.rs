@@ -1,4 +1,4 @@
-//! The write-key resolver of the derived write arm (E6a-R2, R3).
+//! The write-key resolver of the `doc` writes that address an existing document (E6a-R2, R3).
 //!
 //! [`resolve_for_write`] turns the text of a key field (a key, `[[repo/key]]` or a 16-hex id) into
 //! the document a write changes, over the derived index of the session's checkout: it is
@@ -9,12 +9,12 @@
 //! The answer is a [`WriteTarget`] for a document the index holds, whose file is
 //! `<git root>/<rel_path>` in the session's own checkout (a linked-worktree session resolves in its
 //! worktree and forks nothing, E6a-R3). A hex id that the index does not hold, whatever the old
-//! catalog says of it, is refused (E7c-1, R2): there is no old arm to take it. A refusal is a
-//! [`LibrarianRecoverableError`] led by the field that names no absolute path and never names
-//! `reindex` (E4a-R10): a shared key, a key no document of the checkout has, a document the working
-//! tree deleted, a link or a file that is not UTF-8, a file that is not a regular file, an id the
-//! index does not hold. A derived index that cannot be read is a refusal too and never a fallback
-//! to another store (E6a-R1): a fallback would mix stores.
+//! catalog says of it, is refused (E7c-1, R2): the index is the one store a write resolves over.
+//! A refusal is a [`LibrarianRecoverableError`] led by the field that names no absolute path and
+//! never names `reindex` (E4a-R10): a shared key, a key no document of the checkout has, a
+//! document the working tree deleted, a link or a file that is not UTF-8, a file that is not a
+//! regular file, an id the index does not hold. A derived index that cannot be read is a refusal
+//! too and never a fallback to another store (E6a-R1): a fallback would mix stores.
 //!
 //! A document the index holds with no key (its file name gives none) is `Derived` like any other:
 //! its [`WriteTarget::key`] is `None`, and only its hex id and its `rel_path` name it.
@@ -616,8 +616,8 @@ mod tests {
 
     /// R2 (E7c-1): a 16-hex id that only the old catalog holds (a row of another member's
     /// document, a file the key space keeps out) is refused like a key the index does not hold:
-    /// there is no old arm to take it. The refusal is led by the field and says to name the
-    /// document by its key. A document of the index still resolves.
+    /// the index is the one store a write resolves over. The refusal is led by the field and says
+    /// to name the document by its key. A document of the index still resolves.
     #[tokio::test]
     async fn a_hex_id_only_the_old_catalog_holds_is_refused() {
         let (_tmp, root) = opted_in(&[

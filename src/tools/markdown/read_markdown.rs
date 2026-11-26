@@ -887,7 +887,6 @@ pub(crate) async fn read(input: Value, ctx: &ToolContext) -> Result<Value> {
     crate::util::librarian_guard::guard_not_librarian_managed(
         path,
         &text,
-        Some(&resolved),
         crate::util::librarian_guard::Access::Read,
     )?;
 

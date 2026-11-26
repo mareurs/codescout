@@ -2911,11 +2911,9 @@ async fn librarian_guard_fires_on_every_edit_file_write_path() {
 /// "mutate once per guarded SITE, not once per feature" is a rule.
 /// `docs/issues/2026-09-03-markdown-grammar-librarian-guard-has-zero-test-coverage.md`
 ///
-/// The two sites differ in the `Access` they pass: the raw-text route always passes
-/// `Access::FrontmatterWrite` (an `old_string` may match inside the frontmatter block), the
-/// markdown-grammar route passes it only when the caller sent a `frontmatter` param. The
-/// guard refuses a declared `entry_prefix` on every access, so the table's refusing rows are
-/// ledgers, and a stamped `id:` is a control that must pass on both accesses.
+/// Both sites pass `Access::Write`. The guard refuses a declared `entry_prefix` on every
+/// write shape (a heading edit, a batch, a frontmatter patch), so the table's refusing rows
+/// are ledgers, and a stamped `id:` is a control that must pass on each shape.
 ///
 /// **The `stamped` rows are the discriminators**: delete them and what remains is satisfied
 /// by a guard that also refuses a stamped `id:` (the `plain` rows pass it, the `ledger` rows refuse). They are the only rows that tell a guard keyed on
@@ -2933,7 +2931,7 @@ async fn librarian_guard_fires_on_the_markdown_grammar_write_route() {
     const PLAIN: &str = "---\nkind: notes\n---\n\n## S\n\nalpha\n";
 
     // Every shape that routes into the heading grammar (`heading_grammar`, edit_file/mod.rs),
-    // chosen so the pair spans both `Access` values the route can pass.
+    // chosen so the table spans a body edit, a batch and a frontmatter patch.
     let heading_edit = json!({"heading": "## S", "action": "edit",
                               "old_string": "alpha", "new_string": "beta"});
     let batch_edit = json!({"edits": [{"heading": "## S", "action": "edit",
@@ -2961,7 +2959,7 @@ async fn librarian_guard_fires_on_the_markdown_grammar_write_route() {
             LEDGER,
             true,
         ),
-        // A BodyWrite on a merely-stamped file is ALLOWED, as is its frontmatter write.
+        // A body edit on a merely-stamped file is ALLOWED, as is its frontmatter write.
         (
             "heading edit",
             heading_edit.clone(),

@@ -1152,15 +1152,18 @@ mod tests {
         assert!(!t.repo.path().join(batch::BATCH_DIR).exists(), "no record");
     }
 
-    // mutation: refuse a batched box's script verb in every linked worktree, or record in the main
-    // checkout's state folder.
-    #[test]
-    fn a_script_verb_of_a_batched_box_runs_in_an_opted_in_worktree_and_records_there() {
+    /// A batched box's script verb run from a linked worktree, with the checkout opted in to the
+    /// derived index (the committed line) or not: the run and the record around the verb ask no
+    /// opt-in and no worktree check, so the verb runs and its file is recorded in the worktree,
+    /// and the main checkout is as it was. The stub verb writes its file directly; a real verb's
+    /// own `doc` writes are guarded by themselves. No derived index is made in either checkout.
+    fn a_batched_script_verb_runs_in_a_worktree_and_records_there(opted_in: bool) {
         let t = batched_repo();
-        // The checkout opts in to the derived index (the committed line).
-        t.write(".gitignore", "/.codescout/derived.db*\n");
-        t.g(&["add", ".gitignore"]);
-        t.g(&["commit", "-q", "-m", "opt in"]);
+        if opted_in {
+            t.write(".gitignore", "/.codescout/derived.db*\n");
+            t.g(&["add", ".gitignore"]);
+            t.g(&["commit", "-q", "-m", "opt in"]);
+        }
         let wt = t.repo.path().join("wt");
         t.g(&["worktree", "add", "-q", wt.to_str().unwrap()]);
         let wt = std::fs::canonicalize(&wt).unwrap();
@@ -1208,5 +1211,26 @@ mod tests {
             wt_head,
             "nothing is committed in the worktree"
         );
+        for root in [t.repo.path(), wt.as_path()] {
+            assert!(
+                !root.join(".codescout/derived.db").exists(),
+                "no derived index is made in {root:?}"
+            );
+        }
+    }
+
+    // mutation: refuse a batched box's script verb in every linked worktree, or record in the main
+    // checkout's state folder.
+    #[test]
+    fn a_script_verb_of_a_batched_box_runs_in_an_opted_in_worktree_and_records_there() {
+        a_batched_script_verb_runs_in_a_worktree_and_records_there(true);
+    }
+
+    // The same run in a worktree of a checkout that has not opted in: the run and the record ask no
+    // opt-in. Pins what is true today; the box reads that still go to the old catalog are E7e's.
+    // mutation: refuse a batched box's script verb in a worktree of a checkout that has not opted in.
+    #[test]
+    fn a_script_verb_of_a_batched_box_runs_in_a_worktree_without_the_opt_in_and_records_there() {
+        a_batched_script_verb_runs_in_a_worktree_and_records_there(false);
     }
 }

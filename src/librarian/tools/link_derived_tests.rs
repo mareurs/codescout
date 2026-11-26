@@ -517,8 +517,8 @@ async fn a_failed_row_write_restores_the_source_and_says_the_destination_changed
 }
 
 /// I-8: a `supersedes` link to a lifecycle entry is refused with `link.rs`'s words before anything
-/// is written, though no row exists for the entry (judged by its path): in the main checkout, and in
-/// a worktree whose main checkout has a row for it (no shadow, no fork event, no lineage link).
+/// is written, though no row exists for the entry (judged by its path): in the main checkout, and
+/// in a worktree whose main checkout has a row for it (no shadow, no fork event, no lineage link).
 #[tokio::test]
 async fn a_supersedes_link_to_an_entry_is_refused() {
     let refused = |msg: &str| {
@@ -856,7 +856,7 @@ async fn a_write_with_no_project_is_refused() {
     assert_eq!(count(&ctx, "artifact"), 0);
 }
 
-// ---- the behaviours every link shares: spellings, repeats, failed writes, sources that cannot take the line ----
+// ---- the behaviours every link shares: spellings, repeats, failed writes, unwritable sources ----
 
 /// A `supersedes` link in any spelling the label reader accepts is the same fact: the destination's
 /// frontmatter moves to `superseded` and the row stores the canonical rel.
@@ -1078,9 +1078,9 @@ async fn a_link_to_or_from_a_document_only_the_main_checkout_has_is_refused_and_
     assert_eq!(read(&main.join(OLD)), OLD_TEXT);
 }
 
-/// A worktree link forks the main checkout's row of the end that has one (a shadow at the worktree
-/// path with a `worktree_fork` event and a `worktree_of` link) and makes a row at the worktree path,
-/// with no fork, for the end that has none; the edge joins the two.
+/// A worktree link forks the main checkout's row of the end that has one (a shadow at the
+/// worktree path with a `worktree_fork` event and a `worktree_of` link) and makes a row at the
+/// worktree path, with no fork, for the end that has none; the edge joins the two.
 #[tokio::test]
 async fn a_worktree_link_forks_the_main_row_of_an_end_that_has_one_and_rows_one_that_has_none() {
     let (_tmp, main, wt, project) = linked_worktree(&[(NEW, NEW_TEXT), (OLD, OLD_TEXT)]);

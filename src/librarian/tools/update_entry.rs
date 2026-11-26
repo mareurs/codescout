@@ -1,7 +1,7 @@
 //! `update_entry` patched one entry of a params ledger. Codescout writes no augmentation params, so
 //! every call is refused, from the raw arguments (no strict parse: the first call reaches the
 //! refusal, whatever it carries), before any row is ensured, any worktree forked or any byte
-//! written, on the derived arm and the old arm alike.
+//! written.
 
 use super::ToolContext;
 use anyhow::Result;

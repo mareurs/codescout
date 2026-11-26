@@ -81,9 +81,12 @@ fn an_opted_in_checkout_gives_its_project() {
 }
 
 #[test]
-fn a_context_that_does_not_read_the_derived_index_is_refused_as_not_opted_in() {
-    // An opted-in checkout, but a context built without `with_derived_reads`: the guard asks
-    // `derived_checkout`, which answers `None`, so the write is refused with the line to commit.
+fn a_context_that_does_not_read_the_derived_index_is_refused_with_the_line_to_commit() {
+    // The MCP server and the command line build every context with `DerivedSource::Checkout`
+    // (`build_tool_context_with`), so this state is a test context's. The guard asks
+    // `derived_checkout`, which answers `None` for it whatever the checkout holds, and the one
+    // refusal for a `None` is the "has not opted in" text: this test pins that the guard does not
+    // let such a context write. It goes with `DerivedSource::Absent` (E7e).
     let (_tmp, root) = opted_in(&[("docs/plan.md", "# Plan\n")]);
     let ctx = TestToolContextBuilder::new(Catalog::open_in_memory().unwrap())
         .with_current_project(Arc::new(plain(&root)))

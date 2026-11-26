@@ -79,17 +79,8 @@ pub(crate) fn infer_shape(v: &Value) -> Shape {
 }
 
 /// The keys a write acknowledgement may carry and still be only an acknowledgement: the status,
-/// the `link` twin note and the location a write names its document by (`key` and `rel_path`;
-/// `abs_path` and `requested_id` are accepted too).
-const ACK_KEYS: [&str; 7] = [
-    "status",
-    "ok",
-    "text_twin",
-    "abs_path",
-    "rel_path",
-    "key",
-    "requested_id",
-];
+/// the `link` twin note and the location a write names its document by (`key` and `rel_path`).
+const ACK_KEYS: [&str; 5] = ["status", "ok", "text_twin", "rel_path", "key"];
 
 /// Is `v` a write acknowledgement: the bare `"ok"` of a no-echo write, or that answer once the write
 /// has named where it landed (`{status:"ok", key, rel_path}`), or the `{ok:true, text_twin, ..}` of
@@ -469,12 +460,12 @@ mod tests {
         String::from_utf8(buf).unwrap()
     }
 
-    // `Artifact::call` names the path a `link` or `augment` write landed on, which turns the bare
-    // `"ok"` into `{status:"ok", abs_path, rel_path}`. The human view keeps printing `ok`; the
+    // `Artifact::call` names the document a `link` or `augment` write landed on, which turns the
+    // bare `"ok"` into `{status:"ok", key, rel_path}`. The human view keeps printing `ok`; the
     // landed path is for `--json`.
     #[test]
     fn a_named_ok_prints_ok_in_human_mode_and_the_path_in_json() {
-        let v = json!({"status": "ok", "abs_path": "/r/docs/a.md", "rel_path": "docs/a.md"});
+        let v = json!({"status": "ok", "key": "a", "rel_path": "docs/a.md"});
         assert!(matches!(infer_shape(&v), Shape::WriteAck));
         assert_eq!(human(&v), "ok\n");
 
@@ -490,7 +481,7 @@ mod tests {
         .unwrap();
         let s = String::from_utf8(buf).unwrap();
         assert!(
-            s.contains("\"rel_path\": \"docs/a.md\"") && s.contains("\"abs_path\""),
+            s.contains("\"rel_path\": \"docs/a.md\"") && s.contains("\"key\": \"a\""),
             "{s}"
         );
     }
@@ -529,9 +520,8 @@ mod tests {
         let named = json!({
             "ok": true,
             "text_twin": "skipped: already present",
-            "abs_path": "/r/docs/a.md",
+            "key": "a-doc",
             "rel_path": "docs/a.md",
-            "requested_id": "0123456789abcdef",
         });
         assert!(matches!(infer_shape(&named), Shape::WriteAck));
         assert_eq!(human(&named), "ok\ntext twin: skipped: already present\n");

@@ -381,7 +381,7 @@ pub(crate) async fn box_supersede_tracked(
     let new_rel = rel_of(root, &abs);
     written.new = Some((box_key.to_string(), new_rel.clone()));
     let new_key = key_of_created(&created, &new_rel);
-    let id = super::boxes::created_anchor_handle(door, &created);
+    let id = super::boxes::created_anchor_handle(&created);
     let id = id.as_str();
     let all: Vec<&Old> = resolved.iter().collect();
     if !hashed.is_empty() {
@@ -756,7 +756,7 @@ pub(crate) async fn file_decision(
     if !hashed.is_empty() {
         // The key (or the id of a keyless document) where the door addresses by key; else the old
         // catalog's id: the derived path may leave `id` out (E4c-2).
-        let id = super::boxes::created_anchor_handle(door, &created);
+        let id = super::boxes::created_anchor_handle(&created);
         let key = created["key"].as_str().unwrap_or_default().to_string();
         door.set_anchors(&id, &hashed).await.map_err(|e| {
             refuse(

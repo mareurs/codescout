@@ -12,12 +12,8 @@ use crate::tools::RecoverableError;
 pub enum Access {
     /// A read.
     Read,
-    /// A write the caller knows is confined to the body — no frontmatter key is touched.
-    BodyWrite,
-    /// A write that touches frontmatter, **or one whose extent the caller cannot bound**.
-    /// `edit_file` replaces raw text anywhere in the file, so it passes this rather than
-    /// proving a negative about where its `old_string` matched.
-    FrontmatterWrite,
+    /// An edit, whatever part of the file it touches.
+    Write,
 }
 
 /// Returns a `RecoverableError` if `text` declares an `entry_prefix` — the one thing that
@@ -25,12 +21,11 @@ pub enum Access {
 /// before any read or mutation logic. A file with a stamped `id:`, a catalog row or an
 /// augmentation, and no `entry_prefix`, passes.
 ///
-/// `path` is the caller's own spelling, named in the refusal. `abs_path` is accepted for the
-/// call sites that hold one; the decision reads the text alone.
+/// `path` is the caller's own spelling, named in the refusal; the decision reads the text
+/// alone.
 pub fn guard_not_librarian_managed(
     path: &str,
     text: &str,
-    _abs_path: Option<&std::path::Path>,
     access: Access,
 ) -> Result<(), anyhow::Error> {
     if declared_entry_prefixes(text).is_empty() {
@@ -227,10 +222,10 @@ fn strip_matching_quotes(val: &str) -> &str {
 mod tests {
     use super::*;
 
-    const ALL_ACCESS: [Access; 3] = [Access::Read, Access::BodyWrite, Access::FrontmatterWrite];
+    const ALL_ACCESS: [Access; 2] = [Access::Read, Access::Write];
 
     fn refusal(path: &str, text: &str, access: Access) -> (String, String) {
-        let err = guard_not_librarian_managed(path, text, None, access)
+        let err = guard_not_librarian_managed(path, text, access)
             .expect_err("a declared ledger must be refused");
         let re = err.downcast_ref::<RecoverableError>().unwrap();
         (
@@ -247,13 +242,8 @@ mod tests {
         let text = "---\nkind: tracker\nstatus: active\nexpects_augmentation: true\n---\n\n# T\n";
         assert!(declared_entry_prefixes(text).is_empty(), "precondition");
         for access in ALL_ACCESS {
-            guard_not_librarian_managed(
-                "docs/trackers/t.md",
-                text,
-                Some(std::path::Path::new("/repo/docs/trackers/t.md")),
-                access,
-            )
-            .unwrap_or_else(|e| panic!("{access:?}: must be writable, got {e}"));
+            guard_not_librarian_managed("docs/trackers/t.md", text, access)
+                .unwrap_or_else(|e| panic!("{access:?}: must be writable, got {e}"));
         }
     }
 
@@ -269,16 +259,16 @@ mod tests {
         );
         assert!(declared_entry_prefixes(text).is_empty(), "precondition");
         for access in ALL_ACCESS {
-            guard_not_librarian_managed("docs/g.md", text, None, access)
+            guard_not_librarian_managed("docs/g.md", text, access)
                 .unwrap_or_else(|e| panic!("{access:?}: must be writable, got {e}"));
         }
     }
 
-    /// Proposition: a declared `entry_prefix` refuses a frontmatter write, even on a file that
+    /// Proposition: a declared `entry_prefix` refuses a write, even on a file that
     /// also carries a stamped id and `expects_augmentation` (the prefix is the reason, and the
     /// other two markers change nothing).
     #[test]
-    fn a_document_with_an_entry_prefix_stays_refused_for_frontmatter_writes() {
+    fn a_document_with_an_entry_prefix_stays_refused_for_writes() {
         for (label, text) in [
             ("bare ledger", "---\nkind: tracker\nentry_prefix: ZZ\n---\n\n# L\n"),
             (
@@ -286,7 +276,7 @@ mod tests {
                 "---\nid: '23421bbc5b226368'\nkind: tracker\nexpects_augmentation: true\nentry_prefix: ZZ\n---\n\n# L\n",
             ),
         ] {
-            let (msg, hint) = refusal("docs/trackers/l.md", text, Access::FrontmatterWrite);
+            let (msg, hint) = refusal("docs/trackers/l.md", text, Access::Write);
             assert!(msg.contains("librarian-managed artifact"), "{label}: {msg}");
             assert!(msg.contains("a ledger"), "{label}: names its reason: {msg}");
             assert!(hint.contains("append_entry"), "{label}: {hint}");
@@ -351,10 +341,7 @@ mod tests {
     #[test]
     fn guard_passes_for_plain_markdown() {
         let text = "# A plain markdown file\nNo frontmatter.\n";
-        assert!(
-            guard_not_librarian_managed("docs/notes.md", text, None, Access::FrontmatterWrite)
-                .is_ok()
-        );
+        assert!(guard_not_librarian_managed("docs/notes.md", text, Access::Write).is_ok());
     }
 
     /// A session log legitimately owns two namespaces (F-N frictions, W-N wins), and
@@ -471,11 +458,7 @@ mod tests {
     #[test]
     fn a_ledger_write_refusal_does_not_grow_a_read_route() {
         let text = "---\nkind: template\nentry_prefix: F\n---\n\n## Prose\n";
-        let (_, hint) = refusal(
-            "docs/templates/session-log.md",
-            text,
-            Access::FrontmatterWrite,
-        );
+        let (_, hint) = refusal("docs/templates/session-log.md", text, Access::Write);
         assert!(!hint.contains("doc(action=\"get\""), "got: {hint}");
     }
 
@@ -484,7 +467,7 @@ mod tests {
     #[test]
     fn a_ledger_refusal_names_the_files_own_id_not_a_placeholder() {
         let text = "---\nid: 'abc513d3ee0f0b50'\nkind: bug\nentry_prefix: B\n---\n\n## Summary\n";
-        let (_, hint) = refusal("docs/issues/b.md", text, Access::FrontmatterWrite);
+        let (_, hint) = refusal("docs/issues/b.md", text, Access::Write);
         assert!(hint.contains("id=\"abc513d3ee0f0b50\""), "got: {hint}");
         assert!(
             !hint.contains("<id>"),
@@ -498,11 +481,7 @@ mod tests {
     #[test]
     fn a_refusal_with_no_id_in_the_file_says_how_to_find_it() {
         let text = "---\nkind: template\nentry_prefix: F\n---\n\n## Prose\n";
-        let (_, hint) = refusal(
-            "docs/templates/session-log.md",
-            text,
-            Access::FrontmatterWrite,
-        );
+        let (_, hint) = refusal("docs/templates/session-log.md", text, Access::Write);
         assert!(
             hint.contains("doc(action=\"find\", rel_path=\"docs/templates/session-log.md\")"),
             "must name the lookup by the path the call used: {hint}"

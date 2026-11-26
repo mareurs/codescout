@@ -691,6 +691,7 @@ async fn a_write_in_a_checkout_that_has_not_opted_in_is_refused_and_changes_noth
         ));
     }
     for msg in messages {
+        assert!(msg.contains("has not opted in"), "{msg}");
         assert!(msg.contains("/.codescout/derived.db*"), "{msg}");
         assert!(msg.contains(".gitignore"), "{msg}");
         assert!(
@@ -701,6 +702,39 @@ async fn a_write_in_a_checkout_that_has_not_opted_in_is_refused_and_changes_noth
     assert_eq!(std::fs::read(root.join(ALPHA)).unwrap(), file_before);
     assert_eq!(catalog_snapshot(&ctx, &root), catalog_before);
     assert_eq!(store.chunks_under(&a), 2, "the vectors stay");
+}
+
+/// A checkout whose derived catalog git ignores only through `.git/info/exclude` has not opted in
+/// (the committed `.gitignore` lacks the line), although the derived index can be read there: the
+/// write guard refuses it with its own text, before the resolver, which would accept it.
+/// Mutation: drop `derived_checkout_for_write` from `delete::call` -> the delete succeeds.
+#[tokio::test]
+async fn a_checkout_that_ignores_the_index_only_through_info_exclude_is_refused_by_the_guard() {
+    let alpha = spec_text("Alpha");
+    let (_tmp, root) = crate::librarian::derived::testkit::ignored_only_by_info_exclude(&[(
+        ALPHA,
+        alpha.as_str(),
+    )]);
+    // `derived_ctx` insists on an opted-in checkout: build the context by hand.
+    let ctx =
+        crate::librarian::tools::TestToolContextBuilder::new(Catalog::open_in_memory().unwrap())
+            .with_root(crate::librarian::workspace::Root {
+                name: "r".into(),
+                path: root.clone(),
+            })
+            .with_current_project(Arc::new(plain(&root)))
+            .with_derived_reads()
+            .build();
+    let file_before = std::fs::read(root.join(ALPHA)).unwrap();
+    let catalog_before = catalog_snapshot(&ctx, &root);
+
+    for force in [false, true] {
+        let msg = refusal(super::delete::call(&ctx, json!({"id": "alpha", "force": force})).await);
+        assert!(msg.contains("has not opted in"), "{msg}");
+    }
+
+    assert_eq!(std::fs::read(root.join(ALPHA)).unwrap(), file_before);
+    assert_eq!(catalog_snapshot(&ctx, &root), catalog_before);
 }
 
 /// E6b-R25, the stale-row repair: a committed document the working tree deleted, whose old row is

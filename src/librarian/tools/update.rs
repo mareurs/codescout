@@ -678,7 +678,7 @@ async fn call_derived(
             (Some(cat), Some(id)) => Some(CatalogProbe {
                 cat,
                 id,
-                show_below: Some(&project.git_root),
+                show_below: &project.git_root,
             }),
             _ => None,
         };
@@ -806,13 +806,12 @@ pub(crate) struct DocFacts {
 struct CatalogProbe<'a> {
     cat: &'a crate::librarian::catalog::Catalog,
     id: &'a str,
-    /// The git root a refusal names paths below instead of by their stored absolute spelling:
-    /// `Some` on the derived arm, `None` on the old arm (which names the stored path).
-    show_below: Option<&'a std::path::Path>,
+    /// The git root a refusal names paths below instead of by their stored absolute spelling.
+    show_below: &'a std::path::Path,
 }
 
 /// `stored` (an `abs_path` as the catalog spells it) shown below `root`; a path outside `root`
-/// is shown by its file name, so no refusal of the derived arm names an absolute path.
+/// is shown by its file name, so no refusal of `update` names an absolute path.
 pub(super) fn shown_below(root: &std::path::Path, stored: &str) -> String {
     let root = crate::util::fs::RepoPath::from(root).into_string();
     match stored.strip_prefix(root.trim_end_matches('/')) {
@@ -842,7 +841,7 @@ fn augmentation_of(
 
 /// One owner per prefix per repository: the claims `extra` makes, checked against the catalog
 /// `probe` names. The artifact's own path is excluded inside, so re-sending its own declaration is
-/// not a conflict. Without a row there is no catalog to check against; the derived arm refuses a
+/// not a conflict. Without a row there is no catalog to check against; `call_derived` refuses a
 /// claim before it reaches here.
 fn refuse_taken_prefixes_of(
     probe: Option<CatalogProbe<'_>>,
@@ -853,19 +852,12 @@ fn refuse_taken_prefixes_of(
         return Ok(());
     };
     let prefixes = crate::librarian::catalog::augmentation::claimed_prefixes(extra);
-    match probe.show_below {
-        None => crate::librarian::catalog::augmentation::refuse_taken_prefixes(
-            &probe.cat.conn,
-            full,
-            &prefixes,
-        ),
-        Some(root) => crate::librarian::catalog::augmentation::refuse_taken_prefixes_shown(
-            &probe.cat.conn,
-            full,
-            &prefixes,
-            &|stored| shown_below(root, stored),
-        ),
-    }
+    crate::librarian::catalog::augmentation::refuse_taken_prefixes_shown(
+        &probe.cat.conn,
+        full,
+        &prefixes,
+        &|stored| shown_below(probe.show_below, stored),
+    )
 }
 
 /// The file-edit body of `update`: everything up to the write. Reads the file of `facts`, applies

@@ -72,8 +72,9 @@ fn ctx_over(
 
 /// Opt the checkout at `root` in to the derived index: a git repository whose committed root
 /// `.gitignore` holds the derived catalog's line, with the files made so far committed. Returns a
-/// session of that checkout over `ctx`'s catalog, as production builds one (`DerivedSource::Checkout`
-/// and a current project): what `create`, `event_create` and `link` need to write (E7c-1). Its
+/// session of that checkout over `ctx`'s catalog, as production builds one
+/// (`DerivedSource::Checkout` and a current project): what `create`, `event_create` and `link`
+/// need to write (E7c-1). Its
 /// workspace holds an umbrella with a member that has no git repository, so the checkout's
 /// old-catalog rows are kept (`old_rows_maintained`) and a `create` rows its document, which the
 /// reads below find. They stay on `ctx`, which reads the old catalog this test asserts on.
@@ -703,13 +704,15 @@ async fn a_plain_document_reads_stale_after_its_review_known_wrong() {
     )
     .await
     .expect("reviewed event should succeed");
-    std::thread::sleep(std::time::Duration::from_millis(20));
-    event_create::call(
+    tokio::time::sleep(std::time::Duration::from_millis(20)).await;
+    let note = event_create::call(
         &writer,
         json!({"artifact_id": id, "kind": "note", "payload": {"text": "after the review"}}),
     )
     .await
     .expect("note event should succeed");
+    // The mechanism the comment above names: the note's text twin is written into the document.
+    assert_eq!(note["text_twin"], json!("written"), "{note}");
 
     let got = get::call(&ctx, json!({"id": id}))
         .await

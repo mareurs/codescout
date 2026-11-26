@@ -1801,8 +1801,7 @@ mod with_a_doc_tool {
     // mutation: `derived_checkout(ctx)?.or(ctx.current_project.as_deref())` in
     // `derived_checkout_for_write` (the opt-in is no longer asked); the add then writes.
     #[tokio::test]
-    async fn a_box_write_in_a_worktree_of_a_checkout_that_has_not_opted_in_is_refused_and_writes_nothing(
-    ) {
+    async fn a_box_write_in_a_worktree_without_the_opt_in_is_refused_and_writes_nothing() {
         let (readme, entry) = notes_files(false);
         let (_tmp, main) = crate::librarian::derived::testkit::ignored_only_by_info_exclude(&[
             (NOTES_README, readme.as_str()),
@@ -1825,12 +1824,14 @@ mod with_a_doc_tool {
         let (main_before, wt_before) = (text_of(&main, LOCK_WAIT), text_of(&wt, LOCK_WAIT));
         let wt_files = box_files(&wt);
 
-        for (input, guard_speaks) in [
+        for (input, guard_speaks, says) in [
             // `now` reads the entry first, and a checkout that has not opted in reads the old
-            // catalog, so the refusal is the read's, not the guard's.
+            // catalog, so the refusal is the read's, not the guard's. Its text is pinned: a
+            // box read that moves to the derived index changes it, and this test must then go red.
             (
                 json!({ "action": "now", "box": "notes", "subject": "Lock wait", "content": "m" }),
                 false,
+                "no catalogued document",
             ),
             (
                 json!({
@@ -1838,6 +1839,7 @@ mod with_a_doc_tool {
                     "subject": "Born here", "content": "x\n"
                 }),
                 true,
+                "has not opted in",
             ),
         ] {
             let action = input["action"].as_str().unwrap().to_string();
@@ -1846,11 +1848,11 @@ mod with_a_doc_tool {
                 .await
                 .expect_err("a write in a checkout that has not opted in is refused");
             let message = format!("{:?}", refusal(&err));
+            assert!(
+                message.contains(says),
+                "`{action}`: the refusal says `{says}`: {message}"
+            );
             if guard_speaks {
-                assert!(
-                    message.contains("has not opted in"),
-                    "`{action}`: the guard's refusal: {message}"
-                );
                 assert!(
                     message.contains("/.codescout/derived.db*"),
                     "`{action}`: the line to commit: {message}"

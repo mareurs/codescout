@@ -363,7 +363,7 @@ async fn sweep_outputs(root: &Path, ctx: &ToolContext) -> Value {
         )
         .await,
     );
-    // A derived create writes no `id:` (E6b O-1), and a file the old arm wrote holds its hex id:
+    // A create writes no `id:` (E6b O-1), and a file written before that holds its hex id:
     // seeded here, so `get_created` reads a file whose frontmatter holds the id it must not echo.
     let gamma = root.join("docs/specs/gamma.md");
     let text = std::fs::read_to_string(&gamma).unwrap();
