@@ -1,0 +1,51 @@
+---
+kind: entry
+status: open
+title: A completed trusted formatter makes the next Codex fmt-mine refuse ownership
+anchors:
+- bundled/native_provenance_history.py#apply_checkpoint sha256:e0dbe7477b647df3fb09f065623ba62ae777ccd6e92634174568ebcfa65186a8
+created: 2026-11-26
+entry_kind: bug
+log:
+- '2026-11-26 open created codescout:anonymous'
+severity: medium
+status_since: 2026-11-26
+---
+
+## Summary
+
+With native Codex provenance enabled, a successful fenced `fmt-mine` prevents the next `fmt-mine` from using an otherwise complete history. This affects consecutive runs in one process as well as runs separated by a cold resume.
+
+## Symptom
+
+The first formatter exits 0 and reports `fmt-mine: formatted 1 file(s) written by this session`. A new MCP edit succeeds. The second formatter returns exit 1 and `UNKNOWN`, with `native execution checkpoint refused: prior shell effects are not fully recoverable`. The new edit remains byte for byte.
+
+## Reproduction
+
+Tested with local Codex `codex:019180abbbf15aef36a7c2f0293bf1f9f228c3e9` and Codescout `448477282db6b791597bdf0cde2487bc03b35461` using the isolated profile and coordination mount from [[2026-11-26-codex-code-mode-writes-stay-unknown-after-cold-resume]].
+
+1. In `functions.exec`, edit a tracked Rust fixture through Codescout MCP.
+2. Run `./bundled/fmt-mine.sh` through Codescout `run_command` in a separate cell. Verify exit 0 and formatted bytes.
+3. Edit the same fixture to make formatting necessary again, then run the same formatter. Repeat from a fresh fixture with a cold resume between steps 2 and 3.
+
+## Root cause
+
+`bundled/native_provenance_history.py` in `apply_checkpoint` refuses every earlier `run_command`. In the cold reproduction, the new checkpoint verified the sealed epochs and lifecycle coverage before that refusal. The policy returned the earlier effects in order as `edit_file`, `run_command`, `edit_file`.
+
+The recorded successful formatter has the generic negotiated `fence_capability: true`, which the recorded `edit_file` also has. Its result contains `content` and `isError`. The journal has no formatter-specific attestation from the server that verified the shipped scripts and supplied the live exclusive lease to the child.
+
+## Evidence
+
+The same-process replay had one journal and four wrapper receipts. The cold replay had two sealed journals and the resumed proof covered the same four wrappers. Both second formatter calls had exit 1 with the same checkpoint refusal and preserved the fresh MCP edit.
+
+## Fix
+
+Pending. Carry a versioned receipt in Codescout's MCP result metadata for an exact foreground formatter that completes successfully under the validated native lease and trusted script closure. Bind the receipt to the invocation and checkout. Codex's native recorder serializes the MCP result and its transport retains result metadata in source. Verify that boundary in a live replay. A later proof can treat this verified formatting pass as preserving previously established ownership. A command name, stdout message or generic fence capability alone must never certify an earlier shell effect.
+
+## Tests added
+
+None. The real replay verified the same-process and cold-resume failure with isolated checkouts and profiles.
+
+## Resume
+
+Pin the successful second formatter in both replays. Exercise missing, mismatched or client-supplied receipt metadata and an arbitrary shell command. Those cases must retain `UNKNOWN` and preserve the requested file.
